@@ -2248,7 +2248,7 @@ export const openPage = defineTool({
     }
     if (page === 'drafts' && (input.cardId || input.personId))
       href = `/inbox?${input.cardId ? `card=${input.cardId}` : `person=${input.personId}`}`;
-    if (page === 'add_note' && input.personId) href = `/notes/new?person=${input.personId}`;
+    if (page === 'add_note' && input.personId) href = `/people/${input.personId}?note=1`;
     const label = page.replace(/_/g, ' ');
     return autoOpen(ok('text', { href, page }, { href, page }, `Open ${label} in the app.`, href));
   },

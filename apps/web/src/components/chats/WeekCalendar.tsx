@@ -539,7 +539,7 @@ function CallList({
                       )}
                       {p && past && (
                         <Link
-                          to={`/notes/new?person=${p.id}`}
+                          to={`/people/${p.id}?note=${encodeURIComponent(c.startAt)}`}
                           className="inline-flex h-7 items-center rounded-[6px] px-2.5 text-[12.5px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
                           data-testid="chats-list-note"
                         >

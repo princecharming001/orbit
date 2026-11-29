@@ -193,6 +193,8 @@ export interface DraftContext {
     remembered?: string[];
     /** what the student told Orbit about this recipient, in the third person */
     rememberedAboutThem?: string[];
+    /** the student's own running notes on this person (their page's Notes, with what was said on each call) */
+    notesAboutThem?: string;
     schedulingLink?: string;
     timezone: string;
     pastOrgs?: string[]; // from the resume: employers/orgs the student has been at

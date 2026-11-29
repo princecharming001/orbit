@@ -650,6 +650,9 @@ export const DRAFT_CONVERSATION = { messages: 8, chars: 600 };
  * The last few messages between the student and this person, oldest first, on any channel (email, LinkedIn, texts):
  * only what passed directly between them, never sent-but-pending ones, quoted text and long signatures cut.
  */
+/** How much of the student's own notes on a person a draft reads, from the end (the newest call). */
+export const NOTES_FOR_DRAFT = 1500;
+
 export async function recentConversation(
   userId: string,
   personId: string,
@@ -1062,6 +1065,8 @@ export async function buildDraftContext(
         : {}),
       ...(remembered.length ? { remembered } : {}),
       ...(rememberedAboutThem.length ? { rememberedAboutThem } : {}),
+      // the newest part of the student's own notes on them: what was said on the last call is at the end
+      ...(person.notes?.trim() ? { notesAboutThem: person.notes.trim().slice(-NOTES_FOR_DRAFT) } : {}),
       schedulingLink: settings?.schedulingLink,
       timezone: user.timezone,
       pastOrgs,

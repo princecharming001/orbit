@@ -179,7 +179,7 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
         </Link>
       ) : null
     ) : (
-      <Link to={`/notes/new?person=${p.id}`}>
+      <Link to={`/people/${p.id}?note=${row.startAt ? encodeURIComponent(row.startAt) : '1'}`}>
         <Button
           size="sm"
           variant={after?.kind === 'waiting' ? 'secondary' : 'primary'}

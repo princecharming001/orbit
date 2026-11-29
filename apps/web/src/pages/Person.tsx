@@ -32,6 +32,7 @@ import { MutualConnections } from '../components/MutualConnections';
 import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
+import { PersonNoteCard } from '../components/people/PersonNoteCard';
 import { PrepButton } from '../components/people/PrepButton';
 import { PrepDeck } from '../components/people/PrepDeck';
 import { ResearchDebrief } from '../components/people/ResearchDebrief';
@@ -211,6 +212,8 @@ export function PersonPage() {
   const askedTab =
     rawTab === 'prep' ? 'facts' : (rawTab as 'timeline' | 'conversation' | 'facts' | 'connections' | null);
   const prepOpen = params.get('prep') === '1' || rawTab === 'prep';
+  // opened to add a note (a call's "Add a note", the timeline's): the person's one running note, never a new one
+  const noteParam = params.get('note') ?? undefined;
   const nav = useNavigate();
   const toast = useToast();
   // null: looked it up and it is not there (merged, deleted, bad link); undefined: still loading.
@@ -1146,7 +1149,7 @@ export function PersonPage() {
               {/* adding a note sits at the top of the timeline, where it will land */}
               <li className="pl-5">
                 <Link
-                  to={`/notes/new?person=${person.id}`}
+                  to={`/people/${person.id}?note=1`}
                   className="group/add inline-flex items-center gap-2 text-[13px] text-ink-3 hover:text-ink"
                   title={`Add notes from a conversation with ${person.firstName}`}
                   aria-label="Add note"
@@ -1256,22 +1259,27 @@ export function PersonPage() {
                     </div>
                   ))}
                   <AddFact personId={person.id} userId={user.id} />
-                  {notes.length > 0 && (
+                  {/* what a notetaker or a call app brought in; what the student typed lives in their one Notes card */}
+                  {notes.some((n) => n.source !== 'manual') && (
                     <div>
-                      <div className="text-[12px] uppercase tracking-wide text-ink-3 mb-1.5">Notes</div>
-                      {notes.map((n) => (
-                        <details key={n.id} className="border border-line rounded-lg p-3 mb-2">
-                          <summary className="cursor-pointer text-[13.5px] font-medium">
-                            {n.title}{' '}
-                            <span className="text-ink-3 font-normal">
-                              · {shortDate(n.occurredAt)} · {NOTE_SOURCE_LABELS[n.source] ?? 'Note'}
-                            </span>
-                          </summary>
-                          <p className="text-[13px] text-ink-2 mt-2 whitespace-pre-line">
-                            {n.summary ?? n.rawText.slice(0, 600)}
-                          </p>
-                        </details>
-                      ))}
+                      <div className="text-[12px] uppercase tracking-wide text-ink-3 mb-1.5">
+                        From your calls
+                      </div>
+                      {notes
+                        .filter((n) => n.source !== 'manual')
+                        .map((n) => (
+                          <details key={n.id} className="border border-line rounded-lg p-3 mb-2">
+                            <summary className="cursor-pointer text-[13.5px] font-medium">
+                              {n.title}{' '}
+                              <span className="text-ink-3 font-normal">
+                                · {shortDate(n.occurredAt)} · {NOTE_SOURCE_LABELS[n.source] ?? 'Note'}
+                              </span>
+                            </summary>
+                            <p className="text-[13px] text-ink-2 mt-2 whitespace-pre-line">
+                              {n.summary ?? n.rawText.slice(0, 600)}
+                            </p>
+                          </details>
+                        ))}
                     </div>
                   )}
                 </section>
@@ -1315,6 +1323,12 @@ export function PersonPage() {
           )}
         </div>
         <div className="rail-flat">
+          <PersonNoteCard
+            user={user}
+            person={person}
+            tz={user.timezone}
+            focus={noteParam ? (noteParam === '1' ? true : noteParam) : undefined}
+          />
           <TieScoreCard person={person} userId={user.id} />
           <TextsCard personId={person.id} userId={person.userId} />
           <PersonSocialCard user={user} person={person} />

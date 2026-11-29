@@ -2057,9 +2057,10 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     // the pipeline opens their messages; notes are added from the timeline
     await page.getByRole('tab', { name: /^Timeline/ }).click();
     await page.getByTestId('person-add-note').click();
-    await expect(page.getByTestId('capture-booked-later')).toContainText(/keeps the chat booked/i);
-    await page.getByTestId('capture-text').fill('Questions for Ethan: how new grads pick a team.');
-    await page.getByTestId('capture-save').click();
+    // the note is the person's own running note, on their page: no separate note page
+    await expect(page.getByTestId('person-note-text')).toBeFocused();
+    await page.getByTestId('person-note-text').fill('Questions for Ethan: how new grads pick a team.');
+    await page.getByTestId('person-note-done').click();
     await expect(page).toHaveURL(/\/people\//);
     await expect(page.getByLabel('Chat stage')).toHaveValue('scheduled');
     await openDrafts(page);
@@ -2215,11 +2216,12 @@ test.describe('Usability round 5: chats Orbit cannot see, and notes in shorthand
     });
     await page.getByTestId('person-add-note').click();
     await page
-      .getByTestId('capture-text')
+      .getByTestId('person-note-text')
       .fill(
         '- told me to reach out to her colleague Marcus Lee who runs Ross recruiting events for McK\n- said to update her after first round apps\n- offered to look over my resume',
       );
-    await page.getByTestId('capture-save').click();
+    await page.getByTestId('person-note-done').click();
+    await expect(page.getByTestId('person-note-done')).toHaveCount(0, { timeout: 20_000 });
     await expect(page).toHaveURL(/\/people\//);
     await openDrafts(page);
     const card = page.getByTestId('suggestion-thank_you').filter({ hasText: 'Rachel Kim' });

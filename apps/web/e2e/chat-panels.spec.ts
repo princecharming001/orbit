@@ -172,14 +172,13 @@ test.describe('Side panel (laptop)', () => {
     });
     expect(sent).toBe(0);
 
-    // a person's page is reachable and its "Add note" starts a note in the same panel
+    // a person's page is reachable and its "Add note" opens their one running note in the same panel
     await page.goto(`?panel=${encodeURIComponent('/people/p1')}`);
     await expect(title(page)).not.toHaveText(/^(Profile|Drafts)$/);
     const addNote = panel(page).getByTestId('person-add-note');
     await expect(addNote).toBeVisible();
     await addNote.click();
-    await expect(title(page)).toHaveText('Add a note');
-    await expect(panel(page).getByRole('textbox').first()).toBeVisible();
+    await expect(panel(page).getByTestId('person-note-text')).toBeVisible();
   });
 });
 
