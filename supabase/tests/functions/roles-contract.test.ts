@@ -1006,10 +1006,11 @@ describe('a search, read behind the answer as production reads it', () => {
     s.wire.length = 0;
     expect(await refreshMatches(user)).toEqual({ ok: true });
     checkWire(s.wire);
-    expect(s.calls('/roles/list').map((w) => w.body)).toEqual([
-      { view: 'matches', rest: true },
-      { view: 'saved' },
-    ]);
+    // the two lists are asked for together, so they may arrive in either order
+    expect(s.calls('/roles/list').map((w) => w.body)).toEqual(
+      expect.arrayContaining([{ view: 'matches', rest: true }, { view: 'saved' }]),
+    );
+    expect(s.calls('/roles/list')).toHaveLength(2);
     const again = tableMatches(await keptMatches(user.id), await keptSearch(user.id));
     expect(again.map((m) => m.id).sort()).toEqual(table.map((m) => m.id).sort());
     expect(s.claude.requests.length).toBe(s.modelCalls('profile') + s.modelCalls('requirements') + 8);
