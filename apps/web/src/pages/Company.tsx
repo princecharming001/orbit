@@ -238,7 +238,7 @@ export function CompanyPage() {
       {plan && (plan.steps.length > 0 || plan.id === askedPlan) && (
         <section ref={planRef} className="mt-8 scroll-mt-6" data-testid="company-plan-card">
           <h2 className="text-[16px] font-semibold mb-3">Who to write first</h2>
-          <TargetPlanCard plan={plan} hideTarget />
+          <TargetPlanCard plan={plan} hideTarget reviewHere />
         </section>
       )}
     </div>

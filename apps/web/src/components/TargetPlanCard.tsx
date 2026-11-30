@@ -16,6 +16,7 @@ import { useSession } from '../state/session';
 import { Avatar, Button, Card, cx, useToast, useWorking } from '../ui';
 import { CompanyLogo } from './CompanyLogo';
 import { RouteBadge } from './map/RouteBadge';
+import { useOpenNextStep } from './people/NextStep';
 
 const STEP_STATUS: Record<TargetPlanStep['status'], string | undefined> = {
   proposed: undefined,
@@ -28,7 +29,10 @@ export function TargetPlanCard({
   plan,
   className,
   hideTarget,
+  reviewHere,
 }: {
+  /** the page shows drafts in its own panel (it mounts StepDrawers): a drafted step is reviewed there, in place */
+  reviewHere?: boolean;
   plan: TargetPlan;
   className?: string;
   /** the page already shows where the application stands and its deadline (the company page) */
@@ -37,6 +41,7 @@ export function TargetPlanCard({
   const { user } = useSession();
   const nav = useNavigate();
   const toast = useToast();
+  const openStep = useOpenNextStep();
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   // why Find people could not look: LinkedIn is not connected, or it could not be searched just now
@@ -96,8 +101,9 @@ export function TargetPlanCard({
                 : `Drafted ${r.drafted === 1 ? 'one message' : `${r.drafted} messages`}${r.held ? `; ${r.held === 1 ? 'one waits' : `${r.held} wait`} for a reply first` : ''}. Nothing is sent until you approve it.`,
             tone: 'good',
             ttl: 7000,
+            // the student stays with the plan: each drafted row has its own Review, and Drafts holds them all
+            ...(r.drafted ? { action: { label: 'Review all in Drafts', onClick: () => nav('/inbox') } } : {}),
           });
-          if (r.drafted) nav('/inbox');
         } finally {
           setPicking(false);
         }
@@ -255,7 +261,28 @@ export function TargetPlanCard({
                 className="shrink-0 text-right text-[12px] text-ink-3 pt-0.5"
                 data-testid="target-plan-when"
               >
-                {STEP_STATUS[s.status] ?? whenText(s, nameOf, now, tz)}
+                {s.status === 'drafted' && s.suggestionId ? (
+                  reviewHere ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => openStep(s.suggestionId!)}
+                      data-testid="target-plan-review"
+                    >
+                      Review
+                    </Button>
+                  ) : (
+                    <Link
+                      to={`/inbox?card=${s.suggestionId}`}
+                      className="font-medium text-ink-2 underline underline-offset-2 hover:text-ink"
+                      data-testid="target-plan-review"
+                    >
+                      Review in Drafts
+                    </Link>
+                  )
+                ) : (
+                  (STEP_STATUS[s.status] ?? whenText(s, nameOf, now, tz))
+                )}
               </div>
             </li>
           );

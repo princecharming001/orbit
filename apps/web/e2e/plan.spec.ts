@@ -46,8 +46,11 @@ test.describe('the plan from a job link', () => {
       return (await db.outbound.toArray()).filter((o) => o.status === 'sent').length;
     });
     await plan.getByTestId('target-plan-draft-all').click();
-    await expect(page).toHaveURL(/\/inbox/);
     await expect(page.getByTestId('toasts')).toContainText(/Drafted .* Nothing is sent until you approve it/);
+    // the student stays on the plan: Drafts is one press away on the toast, and each drafted row offers Review
+    await expect(page).toHaveURL(/\/map\?/);
+    await expect(page.getByTestId('toasts')).toContainText('Review all in Drafts');
+    await expect(plan.getByTestId('target-plan-review').first()).toBeVisible();
     const after = await page.evaluate(async () => {
       const db = (
         window as unknown as {

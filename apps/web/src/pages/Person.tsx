@@ -32,6 +32,7 @@ import { MutualConnections } from '../components/MutualConnections';
 import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
+import { PersonIntros } from '../components/people/PersonIntros';
 import { PersonNoteCard } from '../components/people/PersonNoteCard';
 import { PrepButton } from '../components/people/PrepButton';
 import { PrepDeck } from '../components/people/PrepDeck';
@@ -798,7 +799,13 @@ export function PersonPage() {
                   variant="ghost"
                   size="sm"
                   className="w-full justify-start"
-                  onClick={() => nav(`/map?reach=${person.id}`)}
+                  onClick={(e) => {
+                    // the routes and the ask are on this page, under Who they know
+                    (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute(
+                      'open',
+                    );
+                    setParams({ tab: 'connections' }, { replace: true });
+                  }}
                   title={`See who you know that could introduce you to ${person.firstName}`}
                 >
                   Find an intro
@@ -1292,6 +1299,8 @@ export function PersonPage() {
           )}
           {tab === 'connections' && (
             <div className="space-y-2">
+              {/* who could introduce the student, and the ask, without a trip to the Map */}
+              {user && <PersonIntros user={user} person={person} />}
               {tabsLoading && <SkeletonRows rows={4} avatar={28} testId="connections-loading" />}
               {!tabsLoading && neighbours.filter(Boolean).length === 0 && (
                 <p className="text-ink-3 text-[13px]">No inferred connections yet.</p>

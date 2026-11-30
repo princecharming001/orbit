@@ -42,7 +42,10 @@ export function useAskIntro(user: User | null | undefined, working?: ReturnType<
         openStep(r.suggestion.id);
         // the panel shows the draft itself; a line is only needed when it was written before
         if (r.existed)
-          toast.push({ text: `You already have a request to ${who} for an intro to ${to}. Here it is.`, ttl: 6000 });
+          toast.push({
+            text: `You already have a request to ${who} for an intro to ${to}. Here it is.`,
+            ttl: 6000,
+          });
       });
     },
     [user, run, openStep, toast],

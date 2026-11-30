@@ -84,7 +84,10 @@ export function DraftDrawer() {
     [id],
   );
   const o = read && read.id === id ? read.o : undefined;
-  const person = useLiveQuery(async () => (o?.personId ? db.people.get(o.personId) : undefined), [o?.personId]);
+  const person = useLiveQuery(
+    async () => (o?.personId ? db.people.get(o.personId) : undefined),
+    [o?.personId],
+  );
 
   // one close per opening: a second one (Escape while it is closing itself) would go back twice
   const closing = useRef(false);
@@ -161,20 +164,21 @@ export function StepDrawers() {
 
 /** Where an intro request stands, by "connector:target", so the button that made it can say so. */
 export function useIntroAsks(userId: string | undefined): Map<string, 'drafted' | 'asked'> {
-  const rows = useLiveQuery(
-    async () =>
-      userId
-        ? (await db.suggestions.where('userId').equals(userId).toArray()).filter(
-            (s) => s.kind === 'intro_request' && s.dedupeKey?.startsWith('intro:'),
-          )
-        : [],
-    [userId],
-  );
+  const rows = useLiveQuery(async () => {
+    if (!userId) return [];
+    const asks = (await db.suggestions.where('userId').equals(userId).toArray()).filter(
+      (s) => s.kind === 'intro_request' && s.dedupeKey?.startsWith('intro:'),
+    );
+    // a request approved a moment ago is on its way while its card waits out the Undo: that is asked, not drafted
+    const drafts = await db.outbound.bulkGet(asks.map((s) => s.outboundMessageId ?? ''));
+    const going: OutboundStatus[] = ['approved', 'queued', 'sending', 'handed_off', 'sent'];
+    return asks.map((s, i) => ({ s, sentOrGoing: going.includes(drafts[i]?.status ?? 'draft') }));
+  }, [userId]);
   const out = new Map<string, 'drafted' | 'asked'>();
-  for (const s of rows ?? []) {
+  for (const { s, sentOrGoing } of rows ?? []) {
     const key = s.dedupeKey!.slice('intro:'.length);
-    if (s.status === 'pending') out.set(key, 'drafted');
-    else if (s.status === 'sent' || s.status === 'approved' || s.status === 'edited') out.set(key, 'asked');
+    if (s.status === 'sent' || s.status === 'approved' || s.status === 'edited') out.set(key, 'asked');
+    else if (s.status === 'pending') out.set(key, sentOrGoing ? 'asked' : 'drafted');
   }
   return out;
 }

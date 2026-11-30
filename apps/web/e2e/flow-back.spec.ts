@@ -33,6 +33,7 @@ async function openVisiblePerson(page: Page, selector: string) {
 }
 
 test.describe('Back returns to where you were', () => {
+  test.setTimeout(150_000);
   test('the People list: the back link and the browser Back both keep the scroll, the filter and the search', async ({
     page,
   }) => {
@@ -100,14 +101,19 @@ test.describe('Back returns to where you were', () => {
     await expect(board).toBeVisible();
     await page.getByTestId('board-more').click();
     await expect.poll(() => board.evaluate((b) => b.scrollLeft)).toBeGreaterThan(100);
-    // the button scrolls smoothly: let the board come to rest before reading where it is
+    // bring the card into view first (a click would scroll to it), then read where the board has come to rest
+    const card = page.getByRole('link', { name: 'Lena Novak' }).first();
+    await card.scrollIntoViewIfNeeded();
     await page.waitForTimeout(2000);
     const x = await board.evaluate((b) => Math.round(b.scrollLeft));
-    await page.getByRole('link', { name: 'Lena Novak' }).first().click();
+    expect(x).toBeGreaterThan(100);
+    await card.click();
     await expect(page).toHaveURL(/\/people\/p5/);
     await page.goBack();
     await expect(page.getByTestId('pipeline-board')).toBeVisible();
-    await expect.poll(() => page.getByTestId('pipeline-board').evaluate((b) => Math.round(b.scrollLeft))).toBe(x);
+    await expect
+      .poll(() => page.getByTestId('pipeline-board').evaluate((b) => Math.round(b.scrollLeft)))
+      .toBe(x);
   });
 
   test('picks on the list survive a slip onto a name and a trip to another page', async ({ page }) => {

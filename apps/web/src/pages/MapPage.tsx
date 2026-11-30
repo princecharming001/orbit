@@ -14,14 +14,14 @@ import {
   tieBand,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { X } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddTargetCompany, TargetToggle } from '../components/AddTargetCompany';
 import { useAskIntro } from '../components/askIntro';
-import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { UnsettledCompany } from '../components/CompanyChooser';
 import { CompanyLogo, LogoText } from '../components/CompanyLogo';
+import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { LensList } from '../components/map/LensList';
 import { MapPersonCard } from '../components/map/MapPersonCard';
@@ -786,8 +786,42 @@ export function MapPage() {
     const norm = normalizeCompany(r.plan.posting.company);
     setCompanyFocus({ key: `n:${norm}`, label: r.plan.posting.company });
   };
+  // "Plan my way in" on a company: the plan opens in the place of its people, and the address gains plan=1, so Back
+  // (or the link above the plan) returns to that company as it was.
+  const [planFrom, setPlanFrom] = useState<string>();
+  const planCompany = async (label: string) => {
+    await openJob(label);
+    setPlanFrom(label);
+    const next = new URLSearchParams(params);
+    next.set('reach', '1');
+    next.set('plan', '1');
+    setParams(next);
+  };
+  const planParam = params.get('plan');
+  const planShown = useRef(false);
+  const jobNow = useRef(job);
+  jobNow.current = job;
+  useEffect(() => {
+    if (!planFrom) {
+      planShown.current = false;
+      return;
+    }
+    if (planParam) {
+      planShown.current = true;
+      return;
+    }
+    // the address has not caught up with the plan yet
+    if (!planShown.current) return;
+    planShown.current = false;
+    setPlanFrom(undefined);
+    // gone back from the plan: the company's people again (a new search has already moved the panel on)
+    if (jobNow.current?.state !== 'plan') return;
+    setJob(undefined);
+    void openCompany(companyParam ?? planFrom, companyParam ?? planFrom);
+  }, [planParam, planFrom]);
   const runSearch = async (q: string) => {
     if (!userId || !q.trim()) return;
+    setPlanFrom(undefined);
     clearMiss();
     if (webMode) return searchWeb(q);
     if (linkIn(q) && isJobLink(q)) return openJob(q);
@@ -829,6 +863,21 @@ export function MapPage() {
     );
   };
   /** Take a company off the targets, with an Undo that puts it back as it was. */
+  // words carried over from another page's search box (Discover's "Find an intro on the Map"): searched at once,
+  // so the student does not type them again
+  const carried = params.get('q');
+  useEffect(() => {
+    if (!userId || !carried) return;
+    setQuery(carried);
+    void runSearch(carried);
+    setParams(
+      (p) => {
+        p.delete('q');
+        return p;
+      },
+      { replace: true },
+    );
+  }, [userId, carried]);
   const dropTarget = async (t: TargetCompany) => {
     const gone = await removeTargetCompany(t.id);
     if (!gone) return;
@@ -1503,7 +1552,10 @@ export function MapPage() {
                             loading={isAsking(p.hops[0]!.toId, target.id)}
                             data-testid="reach-path-action"
                           >
-                            {askLabel(asks.get(`${p.hops[0]!.toId}:${target.id}`), first?.firstName ?? 'them')}
+                            {askLabel(
+                              asks.get(`${p.hops[0]!.toId}:${target.id}`),
+                              first?.firstName ?? 'them',
+                            )}
                           </Button>
                         ) : (
                           <Button
@@ -1642,7 +1694,19 @@ export function MapPage() {
                 {job.message}
               </p>
             )}
-            {job?.state === 'plan' && jobPlan && <TargetPlanCard plan={jobPlan} />}
+            {job?.state === 'plan' && jobPlan && planFrom && (
+              // the plan took the place of a company's people: this is the way back to them (Back does the same)
+              <button
+                type="button"
+                onClick={() => nav(-1)}
+                className="inline-flex items-center gap-1.5 -ml-1 px-1 h-8 rounded-md text-[13px] text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                data-testid="map-plan-back"
+              >
+                <ArrowLeft size={14} aria-hidden />
+                Back to people at {planFrom}
+              </button>
+            )}
+            {job?.state === 'plan' && jobPlan && <TargetPlanCard plan={jobPlan} reviewHere />}
             {companyFocus && !company && !job && (
               <>
                 <div className="font-medium">{companyFocus.label}</div>
@@ -1778,7 +1842,7 @@ export function MapPage() {
                       variant="primary"
                       size="sm"
                       className={TAP}
-                      onClick={() => void openJob(company.org?.name ?? company.label)}
+                      onClick={() => void planCompany(company.org?.name ?? company.label)}
                       data-testid="company-plan"
                     >
                       Plan my way in
@@ -1792,7 +1856,8 @@ export function MapPage() {
                         TAP,
                       )}
                     >
-                      Open company page
+                      {/* says which page: the company's own, with its people by team and its plan */}
+                      Open {company.org.name}'s page
                     </Link>
                   )}
                 </div>

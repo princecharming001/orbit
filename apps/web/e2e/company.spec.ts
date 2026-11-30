@@ -82,8 +82,10 @@ test.describe('the company page', () => {
     const ask = page.getByTestId('company-person-action').filter({ hasText: /^Ask / }).first();
     await expect(ask).toBeVisible();
     await ask.click();
-    await expect(page).toHaveURL(/\/inbox\?card=/);
-    await expect(page.getByTestId('toasts')).toContainText(/request to \w+ for an intro/);
+    // the request opens over the company page, ready to read and send: the student stays with the list
+    await expect(page.getByTestId('next-panel')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('next-panel-title')).toHaveText(/^Ask \w+ for an intro$/);
+    await expect(page).toHaveURL(/\/companies\/[^?]+\?next=/);
   });
 
   test('a phone reads the page top to bottom with the badges intact', async ({ page }) => {
@@ -109,11 +111,15 @@ test.describe('the intro ask with its note', () => {
     const ask = page.getByTestId('company-person-action').filter({ hasText: /^Ask / }).first();
     const via = (await ask.innerText()).replace(/^Ask /, '');
     await ask.click();
-    await expect(page).toHaveURL(/\/inbox\?card=/);
-    const card = page.getByTestId('suggestion-intro_request').filter({ hasText: via }).first();
-    // no separate note under the preview, and none in the editor
+    // the card opens over the company page with its draft already open
+    await expect(page).toHaveURL(/\/companies\/[^?]+\?next=/);
+    const card = page
+      .getByTestId('next-panel')
+      .getByTestId('suggestion-intro_request')
+      .filter({ hasText: via });
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    // no separate note under the ask
     await expect(card.getByTestId('draft-preview-note')).toHaveCount(0);
-    await card.getByTestId('draft-review').click();
     await expect(card.getByTestId('forward-note')).toHaveCount(0);
     // the note is in the ask: a lead-in, then the note in quotes, about the student in the third person
     const askText = await card.getByLabel('Message body').inputValue();

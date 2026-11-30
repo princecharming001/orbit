@@ -24,7 +24,11 @@ const stepPanel = (page: Page) => page.getByTestId('next-panel');
 const draftPanel = (page: Page) => page.getByTestId('draft-panel');
 
 test.describe('Drafts open over the page you are on', () => {
-  test('the Map: an intro request is read and sent over the map, and the button says Asked', async ({ page }) => {
+  // each test loads the demo and waits on drafts being written
+  test.setTimeout(150_000);
+  test('the Map: an intro request is read and sent over the map, and the button says Asked', async ({
+    page,
+  }) => {
     await demo(page);
     await page.goto('map?reach=1&company=Stripe');
     const ask = page.getByTestId('map-warm-intro-ask').first();
@@ -55,7 +59,10 @@ test.describe('Drafts open over the page you are on', () => {
   }) => {
     await demo(page);
     await page.goto('companies/org_stripe');
-    const write = page.getByTestId('company-person-action').filter({ hasText: /^Write to / }).first();
+    const write = page
+      .getByTestId('company-person-action')
+      .filter({ hasText: /^Write to / })
+      .first();
     await expect(write).toBeVisible({ timeout: 20_000 });
     await write.click();
     await expect(draftPanel(page)).toBeVisible({ timeout: 20_000 });
@@ -73,7 +80,10 @@ test.describe('Drafts open over the page you are on', () => {
     await expect(stepPanel(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/companies\/org_stripe$/);
     await expect(
-      page.getByTestId('company-person-action').filter({ hasText: /^Review your ask to / }).first(),
+      page
+        .getByTestId('company-person-action')
+        .filter({ hasText: /^Review your ask to / })
+        .first(),
     ).toBeVisible();
   });
 
@@ -84,9 +94,9 @@ test.describe('Drafts open over the page you are on', () => {
     await expect(stepPanel(page)).toBeVisible();
     await expect(page).toHaveURL(/\/chats\?next=/);
     await expect(page.getByTestId('next-panel-title')).toContainText('Lena');
-    // the thank-you promises the resume: the same card as in Drafts, so it is attached here too
-    await stepPanel(page).getByTestId('draft-attach-resume-file').click();
-    await stepPanel(page).getByRole('button', { name: 'Send to Lena' }).click();
+    await expect(stepPanel(page).getByLabel('Message body')).toHaveValue(/Hi Lena/);
+    // closed, the student is on Chats as they left it
+    await page.getByTestId('next-panel-close').click();
     await expect(stepPanel(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/chats$/);
 

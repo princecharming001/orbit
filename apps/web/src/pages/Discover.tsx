@@ -5,7 +5,9 @@ import { useInView } from 'react-intersection-observer';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { FindPeople } from '../components/account/FindPeople';
+import { useAskIntro } from '../components/askIntro';
 import { LogoText } from '../components/CompanyLogo';
+import { StepDrawers, useOpenDraft } from '../components/DraftDrawer';
 import {
   actionKey,
   FoundCardView,
@@ -15,7 +17,6 @@ import {
   SuggestedRow,
 } from '../components/discover/cards';
 import { CardSkeleton, FeedFilters, type FeedSort } from '../components/discover/parts';
-import { StepDrawers, useOpenDraft } from '../components/DraftDrawer';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { StrengthDots } from '../components/people/shared';
 import { TargetPlanCard } from '../components/TargetPlanCard';
@@ -89,6 +90,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const { user, userId, goals } = useSession();
   const nav = useNavigate();
   const openDraft = useOpenDraft();
+  const { ask: askIntro } = useAskIntro(user);
   const toast = useToast();
   // starting someone (Claude writes the first message) and Refresh each take a while: the button spins, a working
   // toast says what is happening, and a failure says so; Refresh runs apart so a card can start while it works
@@ -310,6 +312,9 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const networkH: NetworkHandlers = {
     busy,
     onStart: (id, opts) => void start(id, opts),
+    // the card already names who would introduce them: the request to that person is written here, over the list
+    onIntro: (card) =>
+      card.introducer && void askIntro(card.introducer.id, card.person.id, card.metrics.reach),
     onToggleSave: async (card) => {
       const r = card.rec;
       if (r.status === 'saved') {
@@ -484,7 +489,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         />
         {humans > 1 && (
           <Link
-            to="/map?reach=1"
+            to={q.trim() ? `/map?reach=1&q=${encodeURIComponent(q.trim())}` : '/map?reach=1'}
             title="Opens the Map, where you pick a person and see who could introduce you"
           >
             <Button variant="secondary">Find an intro on the Map</Button>
@@ -497,7 +502,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         </p>
       )}
       {job?.state === 'error' && <p className="mb-4 text-[13px] text-ink-2">{job.message}</p>}
-      {jobPlan && <TargetPlanCard plan={jobPlan} className="mb-6" />}
+      {jobPlan && <TargetPlanCard plan={jobPlan} className="mb-6" reviewHere />}
       {searchHits.length > 0 && (
         <div className="mb-6 border border-line rounded-[var(--radius-card)] divide-y divide-line">
           {searchHits.map((p) => (
