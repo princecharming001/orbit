@@ -226,8 +226,8 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
   };
   return (
     <div data-testid="company-people-list">
-      <div className="flex items-baseline gap-2 mb-1">
-        <h3 className="text-[13.5px] font-medium">People at {found.company}</h3>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mb-1">
+        <h3 className="text-[13.5px] font-medium whitespace-nowrap">People at {found.company}</h3>
         <span className="text-[12.5px] text-ink-3" data-testid="company-people-why">
           {weak
             ? 'No strong way in, so these are the best people to write to directly'
