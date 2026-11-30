@@ -270,7 +270,7 @@ export function SettingsPage() {
   return (
     <div>
       <PageHeader title="Settings" />
-      <div className="grid @3xl:grid-cols-[208px_minmax(0,1fr)] gap-x-10 gap-y-6 items-start">
+      <div className="grid grid-cols-1 @3xl:grid-cols-[208px_minmax(0,1fr)] gap-x-10 gap-y-6 items-start">
         {/* on a phone the six sections are one menu, not three rows of buttons */}
         <label className="@3xl:hidden">
           <span className="sr-only">Settings section</span>

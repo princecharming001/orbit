@@ -1127,7 +1127,7 @@ export function PersonPage() {
         </section>
       )}
 
-      <div className="grid @4xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
+      <div className="grid grid-cols-1 @4xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
         <div className="min-w-0">
           <Tabs
             value={tab}
@@ -1572,7 +1572,7 @@ function PersonLoading() {
         </div>
         <Skeleton className="h-9 w-28 rounded-full hidden sm:block" />
       </div>
-      <div className="grid @4xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start mt-8">
+      <div className="grid grid-cols-1 @4xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start mt-8">
         <div>
           <div className="flex gap-5 border-b border-line pb-2.5 mb-5">
             {[64, 70, 52, 92].map((w) => (

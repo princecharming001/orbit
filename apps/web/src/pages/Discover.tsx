@@ -524,7 +524,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
               Checking your network…
             </p>
           ) : null}
-          <div className="grid @3xl:grid-cols-2 @7xl:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 @3xl:grid-cols-2 @7xl:grid-cols-3 gap-3">
             <CardSkeleton />
             <CardSkeleton />
             <CardSkeleton />
@@ -562,7 +562,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
             role="feed"
             aria-busy={loading || networkLoading}
             data-testid="discover-feed"
-            className="stagger grid @3xl:grid-cols-2 @7xl:grid-cols-3 @[104rem]:grid-cols-4 gap-3 [&>*]:min-w-0"
+            className="stagger grid grid-cols-1 @3xl:grid-cols-2 @7xl:grid-cols-3 @[104rem]:grid-cols-4 gap-3 [&>*]:min-w-0"
           >
             {feed.map((c) =>
               c.kind === 'found' ? (
