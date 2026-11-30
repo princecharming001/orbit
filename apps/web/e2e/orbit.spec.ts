@@ -387,7 +387,7 @@ test.describe('Orbit demo flow', () => {
     await expect(
       page
         .getByRole('button', { name: /write to|ask .* for an intro/i })
-        .or(page.getByText(/no route found/i))
+        .or(page.getByText(/no route to \S+ yet/i))
         .first(),
     ).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('reach-input').fill('Stripe');
@@ -509,7 +509,7 @@ test.describe('Map readability', () => {
     }
   });
 
-  test('reach never shows "No route found" before the routes load, and company search is normalised', async ({
+  test('reach never shows "No route to them yet" before the routes load, and company search is normalised', async ({
     page,
   }) => {
     await loadDemo(page);
@@ -520,7 +520,7 @@ test.describe('Map readability', () => {
       const w = window as unknown as { __sawNoRoute: boolean };
       w.__sawNoRoute = false;
       new MutationObserver(() => {
-        if (document.body.innerText.includes('No route found')) w.__sawNoRoute = true;
+        if (document.body.innerText.includes('No route to')) w.__sawNoRoute = true;
       }).observe(document.body, {
         subtree: true,
         childList: true,
@@ -562,7 +562,7 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await expect(result.getByTestId('map-linkedin-add')).toHaveText(/Add$/);
     await result.dispatchEvent('mousedown');
     await expect(page.getByTestId('toasts')).toContainText('Saved Kenji Watanabe to People.');
-    // never "No route found" for him: the routes go through the people LinkedIn says know him
+    // never "No route to Kenji yet" for him: the routes go through the people LinkedIn says know him
     const route = page.getByTestId('reach-path').first();
     await expect(route).toBeVisible({ timeout: 30_000 });
     // why the route goes through them: on hover by default (the grey line shows only with explanations on)
@@ -577,7 +577,7 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
       /^(Strong route|Possible route|Long shot) · \d+$/,
     );
     await expect(route.getByTestId('reach-hop-tie').first()).toHaveText(/^ · your \w+ tie · \d+$/);
-    await expect(page.getByText(/no route found/i)).toHaveCount(0);
+    await expect(page.getByText(/no route to \S+ yet/i)).toHaveCount(0);
     // the panel: who knows him, closest to the student first, each with how close and an intro to ask for
     const panel = page.getByTestId('reach-mutuals');
     await expect(panel).toContainText('People who know Kenji');

@@ -39,7 +39,7 @@ import { db } from '../../../db/schema';
 import { conversationWith } from '../../../engine/conversation';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
-import { Avatar, Button, Chip, cx, LinkedInMark, relDate } from '../../../ui';
+import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
 import { readClarify } from '../../clarify';
 import type { ResultEnvelope, StepRun } from '../../types';
 import { Markdown } from '../Markdown';
@@ -241,11 +241,14 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
       return <ConfirmCard block={block} env={env} actions={actions} />;
     case 'error':
       return (
-        <GlassCard kind="error" tone="bad">
-          <div className="flex items-start gap-2">
-            <TriangleAlert size={15} className="text-bad shrink-0 mt-0.5" aria-hidden />
-            <span>{plainError(readError(d) ?? env.summary)}</span>
-          </div>
+        // a step that failed: amber and calm (the turn's own Retry asks again), never an alarm
+        <GlassCard kind="error" tone="warn">
+          <StateCard
+            tone="problem"
+            size="inline"
+            title="This step did not finish"
+            body={plainError(readError(d) ?? env.summary)}
+          />
         </GlassCard>
       );
     default:

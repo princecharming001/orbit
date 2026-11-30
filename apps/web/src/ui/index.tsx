@@ -1,6 +1,16 @@
 import { FUNCTION_LABELS, initials } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, CircleAlert, Info, Instagram, MessageCircle, Twitter, X } from 'lucide-react';
+import {
+  Check,
+  CircleAlert,
+  Compass,
+  Info,
+  Instagram,
+  type LucideIcon,
+  MessageCircle,
+  Twitter,
+  X,
+} from 'lucide-react';
 import {
   type ButtonHTMLAttributes,
   type CSSProperties,
@@ -21,6 +31,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { db } from '../db/schema';
 import { photoBroken, photoWanted } from '../engine/photoSignals';
 import { linkedInImageExpired } from '../engine/photos';
+import { StateCard } from './StateCard';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ');
@@ -476,14 +487,35 @@ export function PageHeader({
   );
 }
 
-export function EmptyState({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
+export { type StateAction, StateCard, type StateSize, type StateTone } from './StateCard';
+
+/**
+ * An empty list, flat on the page: the shared state (`StateCard`, tone `empty`, size `page`) with the page's own
+ * buttons. New code can use `StateCard` directly; this is the short form for "nothing here yet".
+ */
+export function EmptyState({
+  title,
+  body,
+  action,
+  icon,
+  testId,
+}: {
+  title: string;
+  body?: string;
+  action?: ReactNode;
+  icon?: LucideIcon;
+  testId?: string;
+}) {
   return (
-    // flat on the page: an empty list is a quiet sentence and the next step, not a box around nothing
-    <div className="py-14 px-4 text-center">
-      <p className="text-[15px] font-medium tracking-[-0.01em]">{title}</p>
-      {body && <p className="text-ink-3 mt-1.5 text-[13.5px] leading-relaxed max-w-md mx-auto">{body}</p>}
-      {action && <div className="mt-5 flex justify-center">{action}</div>}
-    </div>
+    <StateCard
+      tone="empty"
+      size="page"
+      icon={icon}
+      title={title}
+      body={body}
+      actions={action}
+      testId={testId}
+    />
   );
 }
 
@@ -501,17 +533,14 @@ export function NotFound({
 }) {
   return (
     <div className="py-10" data-testid="not-found">
-      <EmptyState
+      <StateCard
+        tone="empty"
+        size="page"
+        icon={Compass}
         title={title}
         body={body}
-        action={
-          <Link
-            to={to}
-            className="inline-flex items-center h-9 px-4 rounded-[6px] bg-ink text-white text-[14px] font-medium hover:bg-[#262626]"
-          >
-            {linkLabel}
-          </Link>
-        }
+        action={{ label: linkLabel, to }}
+        secondary={to === '/' ? undefined : { label: 'Go home', to: '/' }}
       />
     </div>
   );

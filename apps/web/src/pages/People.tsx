@@ -9,7 +9,7 @@ import {
   STAGE_LABELS,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ChevronDown, Search } from 'lucide-react';
+import { Check, ChevronDown, EyeOff, MessagesSquare, Search, SearchX, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
@@ -30,7 +30,7 @@ import { oneCardEach } from '../engine/pipelineAdd';
 import { filterPeople, type PeopleSort } from '../engine/search';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { Button, cx, EmptyState, Input, PageHeader, Select, Skeleton, SkeletonRows } from '../ui';
+import { Button, cx, EmptyState, Input, PageHeader, Select, Skeleton, SkeletonRows, StateCard } from '../ui';
 
 const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
 /** How many people the list draws at once; "Show more" adds as many again. */
@@ -247,7 +247,6 @@ export function People() {
       // app is open; without them the student moves chats along
       <RepliesChecked fallback="Orbit cannot see your inbox: move a card when someone replies." />
     );
-  const quietNote = `Nobody has gone quiet: no one has been waiting more than ${QUIET_DAYS} days for a reply to your last message.`;
   return (
     <div ref={rootRef}>
       <PageHeader
@@ -402,6 +401,7 @@ export function People() {
       ) : total === 0 && filter !== 'hidden' ? (
         <div data-testid="people-empty-network">
           <EmptyState
+            icon={Users}
             title="No one here yet"
             body="Add the people you want to talk to, or import your LinkedIn connections to bring everyone in at once."
             action={
@@ -478,18 +478,52 @@ export function People() {
             )}
           </>
         ) : (
-          <EmptyState
+          // nothing in the list: say which list is empty, and for a search or a filter, the one press that undoes it
+          <StateCard
+            tone="empty"
+            size="page"
+            icon={s ? SearchX : filter === 'hidden' ? EyeOff : Users}
             title={
-              filter === 'hidden'
-                ? 'Nobody is hidden'
-                : filter === 'quiet'
-                  ? 'Nobody has gone quiet'
-                  : 'Nobody matches'
+              s
+                ? `Nobody matches "${q.trim()}"`
+                : filter === 'hidden'
+                  ? 'Nobody is hidden'
+                  : filter === 'quiet'
+                    ? 'Nobody has gone quiet'
+                    : 'Nobody matches'
             }
+            body={
+              s
+                ? 'Try a shorter name, or a company.'
+                : filter === 'hidden'
+                  ? 'People you hide from the list wait here.'
+                  : filter === 'quiet'
+                    ? `No one has been waiting more than ${QUIET_DAYS} days for a reply to your last message.`
+                    : 'No one fits this filter yet.'
+            }
+            action={
+              s
+                ? {
+                    label: 'Clear search',
+                    onClick: () => setQ(''),
+                    look: 'secondary',
+                    testId: 'people-clear-search',
+                  }
+                : filter !== 'all'
+                  ? {
+                      label: 'Show everyone',
+                      onClick: () => setFilter('all'),
+                      look: 'secondary',
+                      testId: 'people-clear-filter',
+                    }
+                  : undefined
+            }
+            testId="people-list-empty"
           />
         )
       ) : visibleChats.length === 0 && filter !== 'hidden' ? (
         <EmptyState
+          icon={MessagesSquare}
           title="No chats yet"
           body="A chat starts when you send someone a first message or start a warm-up. Add the people you want to talk to, or pick someone Orbit recommends."
           action={
@@ -515,9 +549,35 @@ export function People() {
           setTime={setTime}
         />
       ) : (
-        <p className="text-[13px] text-ink-3 mt-2">
-          {filter === 'quiet' ? quietNote : 'No chats match these filters.'}
-        </p>
+        <StateCard
+          tone="empty"
+          size="page"
+          icon={s ? SearchX : MessagesSquare}
+          title={filter === 'quiet' ? 'Nobody has gone quiet' : 'No chats match these filters'}
+          body={
+            filter === 'quiet'
+              ? `No one has been waiting more than ${QUIET_DAYS} days for a reply to your last message.`
+              : undefined
+          }
+          action={
+            s
+              ? {
+                  label: 'Clear search',
+                  onClick: () => setQ(''),
+                  look: 'secondary',
+                  testId: 'people-clear-search',
+                }
+              : filter !== 'all'
+                ? {
+                    label: 'Show everyone',
+                    onClick: () => setFilter('all'),
+                    look: 'secondary',
+                    testId: 'people-clear-filter',
+                  }
+                : undefined
+          }
+          testId="people-board-empty"
+        />
       )}
       {dialogs}
       {/* a next step's pill (on a board card or a list row) opens here, over the page, not in Drafts */}

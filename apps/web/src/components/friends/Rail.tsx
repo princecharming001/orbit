@@ -6,10 +6,10 @@
  */
 import type { Friend, FriendInvite } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Link2, Mail } from 'lucide-react';
+import { Check, Link2, Mail, Users } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { db } from '../../db/schema';
-import { Avatar, Button, cx, Skeleton, useToast } from '../../ui';
+import { Avatar, Button, cx, Skeleton, StateCard, useToast } from '../../ui';
 import { NameLink } from './Discover';
 import { friendStatus } from './FriendRow';
 
@@ -548,9 +548,15 @@ export function FriendsListSection({
           ))}
         </ul>
       ) : (
-        <p className="mt-1 text-[13.5px] text-ink-3" data-testid="friends-empty">
-          None yet. People who accept show up here.
-        </p>
+        <StateCard
+          tone="empty"
+          size="inline"
+          icon={Users}
+          title="No friends yet"
+          body="People who accept show up here."
+          className="mt-2"
+          testId="friends-empty"
+        />
       )}
     </RailSection>
   );

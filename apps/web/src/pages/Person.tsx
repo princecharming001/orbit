@@ -20,7 +20,7 @@ import {
   tieBand,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronDown, Linkedin, Mail, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, History, Linkedin, Mail, NotebookPen, Plus, Trash2, Waypoints } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
@@ -89,6 +89,7 @@ import {
   Skeleton,
   SkeletonRows,
   SkeletonText,
+  StateCard,
   Tabs,
   useToast,
   useWorking,
@@ -1166,7 +1167,18 @@ export function PersonPage() {
                   <SkeletonRows rows={4} avatar={0} testId="timeline-loading" />
                 </li>
               ) : (
-                timeline.length === 0 && <li className="pl-5 text-ink-3 text-[13px]">No interactions yet.</li>
+                timeline.length === 0 && (
+                  <li className="pl-5">
+                    <StateCard
+                      tone="empty"
+                      size="inline"
+                      icon={History}
+                      title="No interactions yet"
+                      body={`Emails, messages, calls and notes with ${person.firstName || 'them'} show here.`}
+                      testId="timeline-empty"
+                    />
+                  </li>
+                )
               )}
               {groupTimeline(timeline, person.firstName || person.displayName)
                 .slice(0, 100)
@@ -1198,9 +1210,14 @@ export function PersonPage() {
                   <h2 className="section-title">What you've learned yourself</h2>
                   {tabsLoading && <SkeletonText lines={4} testId="facts-loading" />}
                   {!tabsLoading && ownFacts.length === 0 && (
-                    <p className="text-ink-3 text-[13px]" data-testid="facts-empty">
-                      Nothing yet. Facts come in from your emails and meeting notes, or add one below.
-                    </p>
+                    <StateCard
+                      tone="empty"
+                      size="inline"
+                      icon={NotebookPen}
+                      title="Nothing learned yet"
+                      body="Facts come in from your emails and meeting notes, or add one below."
+                      testId="facts-empty"
+                    />
                   )}
                   {[...grouped.entries()].map(([type, fs]) => (
                     <div key={type}>
@@ -1290,7 +1307,14 @@ export function PersonPage() {
             <div className="space-y-2">
               {tabsLoading && <SkeletonRows rows={4} avatar={28} testId="connections-loading" />}
               {!tabsLoading && neighbours.filter(Boolean).length === 0 && (
-                <p className="text-ink-3 text-[13px]">No inferred connections yet.</p>
+                <StateCard
+                  tone="empty"
+                  size="inline"
+                  icon={Waypoints}
+                  title="No connections found yet"
+                  body={`People Orbit works out ${person.firstName || 'they'} know${person.firstName ? 's' : ''} show here.`}
+                  testId="connections-empty"
+                />
               )}
               {edges.map((e) => {
                 const other = neighbours.find(

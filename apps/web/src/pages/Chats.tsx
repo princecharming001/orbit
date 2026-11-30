@@ -4,7 +4,7 @@
  * notetaker has nothing). Opening the page asks the notetaker about chats that just ended (engine/notesCheck.ts).
  */
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronDown, Video } from 'lucide-react';
+import { CalendarClock, ChevronDown, Video } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { WeekCalendar } from '../components/chats/WeekCalendar';
@@ -23,7 +23,7 @@ import {
 import { useFlag } from '../engine/flags';
 import { checkNotes, connectedNotetaker } from '../engine/notesCheck';
 import { useSession } from '../state/session';
-import { Button, cx, PageHeader, SkeletonRows } from '../ui';
+import { Button, cx, PageHeader, SkeletonRows, StateCard } from '../ui';
 
 /** Everything the view reads, live, so a note landing or a time booked updates the page at once. */
 export function useChatsView() {
@@ -106,12 +106,16 @@ export function ChatsPage() {
       <PageHeader title="Chats" />
       {user && <WeekCalendar userId={user.id} />}
       {empty && (
-        <div className="max-w-[760px]" data-testid="chats-empty">
-          <p className="text-[14px] text-ink-2">No chats booked yet.</p>
-          <Link to="/inbox" className="inline-block mt-3">
-            <Button variant="secondary">Who's replied?</Button>
-          </Link>
-        </div>
+        <StateCard
+          tone="empty"
+          size="page"
+          icon={CalendarClock}
+          title="No chats booked yet"
+          body="When someone agrees to talk, the chat shows here with its day and time."
+          action={{ label: "Who's replied?", to: '/inbox' }}
+          className="max-w-[760px]"
+          testId="chats-empty"
+        />
       )}
       {view.justHappened.length > 0 && (
         <Group title="Just happened" testId="chats-just-happened">

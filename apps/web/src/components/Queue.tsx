@@ -5,7 +5,7 @@
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { draftKindLabel } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowRight, Send, X } from 'lucide-react';
+import { ArrowRight, CalendarClock, Send, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type BatchRow, db } from '../db/schema';
@@ -51,6 +51,7 @@ export function Queue({
   if (!total)
     return (
       <EmptyState
+        icon={CalendarClock}
         title="Nothing scheduled"
         body="Pick people on People and choose Write to them, and the emails wait here with the time each one goes."
         action={

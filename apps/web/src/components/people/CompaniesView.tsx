@@ -1,6 +1,6 @@
 import type { ChatStage, Person } from '@orbit/core';
 import { ACTIVE_STAGES, CLOSED_STAGES, normalizeCompany, STAGE_LABELS } from '@orbit/core';
-import { ChevronRight } from 'lucide-react';
+import { Building2, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar, Chip, cx, EmptyState, relDate } from '../../ui';
@@ -50,7 +50,7 @@ export function CompaniesView({ rows, targetNames }: { rows: ChatRow[]; targetNa
       b.rows.length - a.rows.length ||
       (b.last ?? '').localeCompare(a.last ?? ''),
   );
-  if (!list.length) return <EmptyState title="No companies yet" />;
+  if (!list.length) return <EmptyState icon={Building2} title="No companies yet" />;
   const toggle = (key: string) =>
     setOpen((cur) => {
       const next = new Set(cur);

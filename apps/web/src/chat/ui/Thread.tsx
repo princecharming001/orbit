@@ -1,20 +1,23 @@
 import {
   Check,
   ChevronDown,
+  CircleStop,
   Copy,
   Globe,
+  KeyRound,
   ListChecks,
+  type LucideIcon,
+  MessageCircleOff,
   RefreshCw,
   ThumbsDown,
   ThumbsUp,
   TriangleAlert,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { copyText } from '../../components/approve';
 import { isStaleChunk } from '../../components/ErrorBoundary';
 import { useShowReasoning } from '../../state/showReasoning';
-import { cx, useToast } from '../../ui';
+import { cx, StateCard, type StateTone, useToast } from '../../ui';
 import { ChoicesContext } from './cards/Choices';
 import { withoutRefs } from './cards/next';
 import { DraftOwnersContext, TurnPersonCardsContext } from './cards/parts';
@@ -388,7 +391,12 @@ function Assistant({
         </p>
       )}
       {turn.status === 'error' && turn.error && (
-        <ErrorLine kind={turn.error.kind} message={turn.error.message} />
+        <ErrorLine
+          kind={turn.error.kind}
+          message={turn.error.message}
+          onRetry={() => actions.retry(turn.id)}
+          busy={running}
+        />
       )}
       {!streaming && (
         <div
@@ -765,19 +773,32 @@ function ToolView({ block, actions }: { block: ToolBlock; actions: CardActions }
   return <ResultCard block={block} actions={actions} />;
 }
 
-const ERROR_COPY: Record<ErrorKind, { title: string; link?: { to: string; label: string } }> = {
+const ERROR_COPY: Record<
+  ErrorKind,
+  {
+    title: string;
+    tone: StateTone;
+    icon?: LucideIcon;
+    link?: { to: string; label: string };
+    /** asking again can work: the state carries a Try again */
+    retry?: boolean;
+  }
+> = {
   no_key: {
     title: 'This needs a Claude key.',
+    tone: 'locked',
+    icon: KeyRound,
     link: { to: '/settings/integrations', label: 'Add one in Settings' },
   },
   cap: {
     title: 'Today’s Claude budget is used up.',
+    tone: 'limit',
     link: { to: '/settings/limits', label: 'See your limits' },
   },
-  refusal: { title: 'Claude declined this one.' },
-  network: { title: 'Orbit could not reach Claude.' },
-  aborted: { title: 'Stopped.' },
-  other: { title: 'Something went wrong.' },
+  refusal: { title: 'Claude declined this one.', tone: 'empty', icon: MessageCircleOff },
+  network: { title: 'Orbit could not reach Claude.', tone: 'offline', retry: true },
+  aborted: { title: 'Stopped.', tone: 'empty', icon: CircleStop },
+  other: { title: 'Something went wrong.', tone: 'problem', retry: true },
 };
 
 /**
@@ -799,55 +820,64 @@ export function plainMessage(kind: ErrorKind, message: string): string {
   return 'Try again in a moment. Anything already done is kept.';
 }
 
-function ErrorLine({ kind, message }: { kind: ErrorKind; message: string }) {
+/**
+ * A turn that did not finish, as one composed state (the shared StateCard): what happened, what to do, and the one
+ * action that helps (a retry, a reload, or the page of Settings that fixes it).
+ */
+function ErrorLine({
+  kind,
+  message,
+  onRetry,
+  busy,
+}: {
+  kind: ErrorKind;
+  message: string;
+  onRetry: () => void;
+  /** another turn is running: the retry waits for it */
+  busy?: boolean;
+}) {
+  const box = 'glass glass-strong rounded-[6px] px-4 py-3.5 my-2 max-w-[560px]';
   // a part of the chat this tab had not loaded yet was replaced by a deploy: the fix is a reload, said plainly
   if (isStaleChunk(message))
     return (
-      <div
-        className="glass glass-strong rounded-[6px] px-4 py-3 my-2 text-[13.5px] flex flex-wrap items-center gap-x-3 gap-y-2"
-        role="alert"
-        data-testid="turn-error"
-        data-kind="updated"
-      >
-        <RefreshCw size={15} className="text-ink-2 shrink-0" aria-hidden />
-        <span className="min-w-0 flex-1">
-          <span className="font-medium">Orbit was just updated.</span>{' '}
-          <span className="text-ink-2">Reload to get the new version, then ask again.</span>
-        </span>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="h-8 rounded-[6px] bg-ink px-3.5 text-[13px] font-medium text-white hover:bg-ink/90"
-          data-testid="turn-error-reload"
-        >
-          Reload
-        </button>
+      <div className={box} data-testid="turn-error" data-kind="updated">
+        <StateCard
+          tone="empty"
+          size="inline"
+          icon={RefreshCw}
+          title="Orbit was just updated"
+          body="Reload to get the new version, then ask again."
+          action={{ label: 'Reload', onClick: () => window.location.reload(), testId: 'turn-error-reload' }}
+        />
       </div>
     );
   const c = ERROR_COPY[kind];
+  const title = c.title.replace(/\.$/, '');
+  // the line under the title never says the title again, or what the button beside it already says
+  const said = [title, c.link?.label].filter((t): t is string => !!t).map((t) => t.toLowerCase());
+  const rest = (plainMessage(kind, message).match(/[^.?]+[.?]*\s*/g) ?? [])
+    .filter(
+      (sentence) =>
+        !said.some((t) => sentence.trim().toLowerCase().replace(/’/g, "'").startsWith(t.replace(/’/g, "'"))),
+    )
+    .join('')
+    .trim();
   return (
-    <div
-      className="glass glass-strong rounded-[6px] px-4 py-3 my-2 border-bad/30 text-[13.5px] flex items-start gap-2"
-      role="alert"
-      data-testid="turn-error"
-      data-kind={kind}
-    >
-      <TriangleAlert size={16} className="text-bad shrink-0 mt-0.5" aria-hidden />
-      <div className="min-w-0">
-        <span className="font-medium">{c.title}</span>{' '}
-        <span className="text-ink-2">{plainMessage(kind, message)}</span>
-        {c.link && (
-          <>
-            {' '}
-            <Link
-              to={c.link.to}
-              className="font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
-            >
-              {c.link.label}
-            </Link>
-          </>
-        )}
-      </div>
+    <div className={box} data-testid="turn-error" data-kind={kind}>
+      <StateCard
+        tone={c.tone}
+        size="inline"
+        icon={c.icon}
+        title={title}
+        body={rest || (c.retry ? 'Anything already done is kept.' : undefined)}
+        action={
+          c.link
+            ? { label: c.link.label, to: c.link.to }
+            : c.retry
+              ? { label: 'Try again', onClick: onRetry, disabled: busy, testId: 'turn-error-retry' }
+              : undefined
+        }
+      />
     </div>
   );
 }

@@ -15,6 +15,7 @@ import type {
   InviteSuggestion,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { SearchX } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AskIntroBox } from '../components/friends/AskIntroBox';
@@ -60,7 +61,7 @@ import {
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { Button, Card, PageHeader, useToast, useWorking } from '../ui';
+import { Button, Card, PageHeader, StateCard, useToast, useWorking } from '../ui';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -450,11 +451,21 @@ export function FriendsPage() {
                   ))}
                 </ul>
               ) : (
-                <p className="text-[13.5px] text-ink-2 max-w-[62ch]" data-testid="friends-search-none">
-                  {query.includes('@')
-                    ? 'Nobody on Orbit uses that address. Invite them by email on the right, and they join with your request waiting.'
-                    : 'Nobody by that name on Orbit you share a contact, a friend, a school or a company with. Try their email.'}
-                </p>
+                <StateCard
+                  tone="empty"
+                  size="inline"
+                  icon={SearchX}
+                  title={
+                    query.includes('@') ? 'Nobody on Orbit uses that address' : 'Nobody by that name yet'
+                  }
+                  body={
+                    query.includes('@')
+                      ? 'Invite them by email on the right, and they join with your request waiting.'
+                      : 'Orbit shows people you share a contact, a friend, a school or a company with. Try their email.'
+                  }
+                  className="max-w-[62ch]"
+                  testId="friends-search-none"
+                />
               )}
             </section>
           )}

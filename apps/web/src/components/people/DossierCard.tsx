@@ -12,7 +12,7 @@ import {
   type ResearchResult,
   researchPerson,
 } from '../../engine/research';
-import { Button, Card, Spinner } from '../../ui';
+import { Button, Card, Spinner, StateCard } from '../../ui';
 
 const POLL_MS = 5_000;
 const POLL_TRIES = 36;
@@ -181,12 +181,21 @@ export function DossierCard({ person, userId }: { person: Person; userId: string
           </div>
         </div>
       ) : v.status === 'failed' ? (
-        <div className="mt-2">
-          <p className="text-[13px] text-ink-3">Research didn't work this time.</p>
-          <Button size="sm" className="mt-2" onClick={() => research(true)} disabled={busy}>
-            Try again
-          </Button>
-        </div>
+        <StateCard
+          tone="problem"
+          size="inline"
+          title="Research did not finish"
+          body="Orbit could not read enough about them this time. Nothing was saved."
+          action={{
+            label: 'Try again',
+            onClick: () => research(true),
+            loading: busy,
+            testId: 'dossier-retry',
+          }}
+          busy={busy}
+          className="mt-3"
+          testId="dossier-failed"
+        />
       ) : (
         <div data-testid="dossier-content">
           {v.who ? <p className="mt-2 text-[13.5px] text-ink">{v.who}</p> : null}
