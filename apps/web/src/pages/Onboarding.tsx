@@ -37,6 +37,7 @@ import {
   type ReactNode,
   type RefObject,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -68,7 +69,9 @@ import { suggestCompanies } from '../data/companies';
 import { suggestSchools } from '../data/schools';
 import { db } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
+import { adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import { LINKEDIN_RISK_SENTENCE } from '../engine/consent';
+import { DEMO_USER_ID } from '../engine/demo';
 import { archiveGoal, GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
 import { connectAndSyncGoogle } from '../engine/integrations';
 import { connectionsText, importLinkedInExport } from '../engine/linkedin';
@@ -298,6 +301,56 @@ function CheckRow({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * "I am 18 or older and agree to the Terms and Privacy Policy" (engine/ageTerms.ts): one small box on the first step a
+ * student sees, required to go on, and never shown again once ticked. `box` is undefined when there is nothing to
+ * ask (already confirmed, or still being read); `ok` is false until it is ticked.
+ */
+function useAgeTerms(userId: string) {
+  // null: read, and not confirmed yet; undefined: still reading
+  const stored = useLiveQuery(async () => (await adultConfirmedAt(userId)) ?? null, [userId]);
+  const [ticked, setTicked] = useState(false);
+  // never the made-up demo student: nobody is signing up there
+  const asking = stored === null && userId !== DEMO_USER_ID;
+  const id = useId();
+  const link = 'font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink';
+  const box = asking ? (
+    <label
+      htmlFor={id}
+      className="flex items-start gap-2.5 text-left text-[13px] leading-[1.5] text-ink-2 cursor-pointer"
+    >
+      <input
+        id={id}
+        type="checkbox"
+        required
+        aria-required="true"
+        checked={ticked}
+        onChange={(e) => setTicked(e.target.checked)}
+        className="mt-[3px] h-4 w-4 shrink-0 rounded-[4px] border-line accent-[#0a0a0a]"
+        data-testid="ob-age-terms"
+      />
+      <span>
+        I am 18 or older and agree to the{' '}
+        <a className={link} href={`${import.meta.env.BASE_URL}terms/`} target="_blank" rel="noopener">
+          Terms
+        </a>{' '}
+        and{' '}
+        <a className={link} href={`${import.meta.env.BASE_URL}privacy/`} target="_blank" rel="noopener">
+          Privacy Policy
+        </a>
+        .
+      </span>
+    </label>
+  ) : undefined;
+  return {
+    box,
+    ok: stored !== undefined && (!asking || ticked),
+    confirm: async (opts: { carry?: boolean } = {}) => {
+      if (asking && ticked) await confirmAdult(userId, opts);
+    },
+  };
+}
+
 function StepWelcome({
   onNext,
   accountMode,
@@ -309,6 +362,7 @@ function StepWelcome({
   signedIn?: boolean;
 }) {
   const offerGoogle = accountMode && !signedIn;
+  const terms = useAgeTerms(useSession().user!.id);
   return (
     <div className="text-center pt-[8vh] sm:pt-12" data-testid="ob-welcome">
       <div className="mb-7 flex justify-center">
@@ -323,12 +377,30 @@ function StepWelcome({
         Orbit finds the people in your network worth a coffee chat, and helps you write to them, one message
         at a time.
       </p>
+      {terms.box && <div className="mt-7 flex justify-center">{terms.box}</div>}
       {offerGoogle ? (
         <>
-          <ObPrimary className="mt-8" onClick={() => startGoogleSignIn()} data-testid="ob-google-signin">
+          <ObPrimary
+            className={terms.box ? 'mt-4' : 'mt-8'}
+            disabled={!terms.ok}
+            onClick={async () => {
+              // signing in makes them the account's profile in this browser: the tick goes with them
+              await terms.confirm({ carry: true });
+              startGoogleSignIn();
+            }}
+            data-testid="ob-google-signin"
+          >
             <GoogleMark /> Continue with Google
           </ObPrimary>
-          <ObQuiet className="mt-3" onClick={onNext} data-testid="ob-without-google">
+          <ObQuiet
+            className="mt-3"
+            disabled={!terms.ok}
+            onClick={async () => {
+              await terms.confirm();
+              onNext();
+            }}
+            data-testid="ob-without-google"
+          >
             Get started without Google
           </ObQuiet>
           <p className="mt-4 text-[13px] text-ink-3 text-balance">
@@ -338,7 +410,14 @@ function StepWelcome({
         </>
       ) : (
         <>
-          <ObPrimary className="mt-8" onClick={onNext}>
+          <ObPrimary
+            className={terms.box ? 'mt-4' : 'mt-8'}
+            disabled={!terms.ok}
+            onClick={async () => {
+              await terms.confirm();
+              onNext();
+            }}
+          >
             {signedIn ? 'Continue' : 'Get started'}
           </ObPrimary>
           {!signedIn && (
@@ -391,6 +470,8 @@ function StepYou({ onNext }: { onNext: () => void }) {
     graduationYear: user.graduationYear ? String(user.graduationYear) : '',
   });
   const [busy, setBusy] = useState(false);
+  // 18 or older, and the terms: asked here when Welcome was not where they started (most students land on this step)
+  const terms = useAgeTerms(user.id);
   // the resume is optional and saved as soon as it is picked, so Back and Continue never lose it
   const resume = useLiveQuery(
     async () => (await db.resumes.where('userId').equals(user.id).toArray()).find((r) => r.isCurrent) ?? null,
@@ -411,8 +492,9 @@ function StepYou({ onNext }: { onNext: () => void }) {
   ].filter(Boolean) as string[];
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (missing.length || busy) return;
+    if (missing.length || busy || !terms.ok) return;
     setBusy(true);
+    await terms.confirm();
     // saved here at once; the copy on the account goes up behind the next step, so Continue never waits on the server
     void updateProfile(user.id, {
       fullName: f.fullName,
@@ -529,11 +611,18 @@ function StepYou({ onNext }: { onNext: () => void }) {
           {resumeError && <p className="mt-1.5 text-[12.5px] text-ink-3">{resumeError}</p>}
         </div>
       </div>
-      <ObPrimary type="submit" className="mt-8" disabled={missing.length > 0 || busy || reading}>
+      {terms.box && <div className="mt-7">{terms.box}</div>}
+      <ObPrimary
+        type="submit"
+        className={terms.box ? 'mt-4' : 'mt-8'}
+        disabled={missing.length > 0 || busy || reading || !terms.ok}
+      >
         Continue
       </ObPrimary>
-      {missing.length > 0 && (
+      {missing.length > 0 ? (
         <Missing>Add your {missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to continue.</Missing>
+      ) : (
+        terms.box && !terms.ok && <Missing>Tick the box to continue.</Missing>
       )}
     </form>
   );
