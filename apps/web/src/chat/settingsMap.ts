@@ -199,7 +199,7 @@ export const SETTINGS: SettingSpot[] = [
     id: 'send-days',
     label: 'Sending days',
     section: 'autopilot',
-    target: '#lim-wdays',
+    target: '[data-testid="limits-advanced"]',
     what: 'Which days messages may go out.',
     words: /\b(send(ing)? days|work days|weekends?|which days)\b/i,
   },

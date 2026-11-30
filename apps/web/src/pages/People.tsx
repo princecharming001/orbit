@@ -304,14 +304,24 @@ export function People() {
                 aria-hidden
               />
             </summary>
-            <dl className="mt-2 grid @[40rem]:grid-cols-2 gap-x-6 gap-y-1.5 rounded-lg bg-canvas-2 p-3">
+            {/* the stages in the order a chat moves through them, down the first column then the second: one aligned
+              row each (dot, name, what it means), on the page itself, no grey box */}
+            <dl
+              className="mt-2 grid gap-x-10 border-y border-line-2 py-3 @[40rem]:grid-flow-col @[40rem]:grid-cols-2"
+              style={{ gridTemplateRows: `repeat(${Math.ceil(STAGE_ORDER.length / 2)}, auto)` }}
+            >
               {STAGE_ORDER.map((st) => (
-                <div key={st} className="flex gap-2 min-w-0">
-                  <dt className="font-medium shrink-0 inline-flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full" style={{ background: STAGE_COLOR[st] }} />
-                    {STAGE_LABELS[st]}
-                  </dt>
-                  <dd className="text-ink-2 min-w-0">{STAGE_HELP[st]}</dd>
+                <div
+                  key={st}
+                  className="grid grid-cols-[8px_9.5rem_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 leading-snug"
+                >
+                  <span
+                    className="h-2 w-2 self-center rounded-full"
+                    style={{ background: STAGE_COLOR[st] }}
+                    aria-hidden
+                  />
+                  <dt className="font-medium whitespace-nowrap">{STAGE_LABELS[st]}</dt>
+                  <dd className="min-w-0 text-ink-2">{STAGE_HELP[st]}</dd>
                 </div>
               ))}
             </dl>

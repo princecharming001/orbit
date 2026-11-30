@@ -558,16 +558,33 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await page.getByTestId('reach-input').fill('Kenji');
     const result = page.getByTestId('map-linkedin-result').filter({ hasText: 'Kenji Watanabe' });
     await expect(result).toBeVisible({ timeout: 15_000 });
-    // the row says picking him adds him to People, so the add is the student's choice
-    await expect(result.getByTestId('map-linkedin-add')).toHaveText(/Add$/);
+    // looking him up shows the routes; it puts nobody on the pipeline
     await result.dispatchEvent('mousedown');
-    await expect(page.getByTestId('toasts')).toContainText('Saved Kenji Watanabe to People.');
     // never "No route found" for him: the routes go through the people LinkedIn says know him
     const route = page.getByTestId('reach-path').first();
     await expect(route).toBeVisible({ timeout: 30_000 });
     // why the route goes through them: on hover by default (the grey line shows only with explanations on)
     await expect(route.locator('[title*="is connected to Kenji on LinkedIn"]').first()).toBeAttached();
     await expect(route.getByTestId('reach-path-action')).toHaveText(/^Ask \S+ for an intro$/);
+    // adding him to the pipeline is its own clear choice, on the panel
+    const onPipeline = () =>
+      page.evaluate(async () => {
+        const db = (
+          window as unknown as {
+            __orbitDb: {
+              people: { toArray(): Promise<{ id: string; displayName: string }[]> };
+              chats: { toArray(): Promise<{ personId: string; stage: string }[]> };
+            };
+          }
+        ).__orbitDb;
+        const kenji = (await db.people.toArray()).find((p) => p.displayName === 'Kenji Watanabe');
+        return (await db.chats.toArray()).filter((c) => c.personId === kenji?.id).length;
+      });
+    expect(await onPipeline()).toBe(0);
+    await page.getByTestId('reach-add-pipeline').click();
+    await expect(page.getByTestId('toasts')).toContainText('Added Kenji to your pipeline, under To contact.');
+    await expect(page.getByTestId('reach-in-pipeline')).toBeVisible();
+    expect(await onPipeline()).toBe(1);
     // plan 21: past the student's own tie, each hop says how well the two know each other
     await expect(route.getByTestId('reach-hop-band').first()).toHaveText(
       /^ · (close|know each other|connected|unclear) · \d+/,

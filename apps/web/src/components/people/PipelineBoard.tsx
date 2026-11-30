@@ -334,7 +334,6 @@ function BoardCard({
       onClickCapture={onClickCapture}
       // the browser's own drag of the name link would fight the card's drag
       onDragStart={(e) => e.preventDefault()}
-      title="Drag to another stage"
       // pops in on mount, so a card moved to another stage lands visibly in its new column
       className={cx(
         'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] focus-within:ring-2 focus-within:ring-accent/40 transition-[box-shadow,opacity]',
@@ -371,7 +370,8 @@ function BoardCard({
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] text-ink-3">
         <CardWhen chat={chat} meetingAt={meetingAt} onSetTime={() => setTime(chat)} />
-        {next && !(next.kind === 'warm_up_engage' && chat.warmUp?.auto?.status === 'running') && (
+        {/* a warm-up says where it stands on its own line below: no second pill for its step */}
+        {next && !(next.kind === 'warm_up_engage' && chat.warmUp && stage === 'warming') && (
           <NextLink s={next} />
         )}
       </div>
@@ -593,12 +593,13 @@ function WarmUpLine({
       ? 'today'
       : new Date(next.dueAt).toLocaleDateString('en-US', { weekday: 'short' })
     : undefined;
+  // one short line: what it is and how far along; the plan (a click away) has the rest
   const words =
     status === 'done' || (!next && total > 0)
-      ? 'Warmed up, ready for your message'
+      ? 'Warmed up'
       : running
-        ? `Orbit is running it · ${done} of ${total} done${nextDay ? `, next ${nextDay}` : ''}`
-        : `By hand · ${done} of ${total} steps`;
+        ? `Orbit is running it${nextDay ? ` · next ${nextDay}` : ''}`
+        : `Warm-up · ${done} of ${total}`;
   return (
     <div className="group/warm relative mt-2" data-testid="card-warmup" data-auto={status ?? 'manual'}>
       {/* the whole line opens the plan, step by step: it sits over the card's link, and under "Let Orbit run it" */}
@@ -613,14 +614,14 @@ function WarmUpLine({
         title="See the plan"
         data-testid="card-warmup-open"
       />
-      <div className="flex items-center justify-between gap-2 text-[11.5px] text-ink-3">
-        <span className="min-w-0 underline-offset-2 group-hover/warm:text-ink-2 group-hover/warm:underline">
+      <div className="flex items-center justify-between gap-2 whitespace-nowrap text-[12px] text-ink-2">
+        <span className="min-w-0 truncate underline-offset-2 group-hover/warm:text-ink group-hover/warm:underline">
           {words}
         </span>
         {!running && status !== 'done' && next && canAuto && (
           <button
             type="button"
-            className="relative z-20 shrink-0 rounded-md px-1.5 py-0.5 font-medium text-ink-2 underline underline-offset-2 decoration-[#cfcdc9] hover:text-ink hover:decoration-ink"
+            className="relative z-20 shrink-0 font-medium text-ink hover:underline underline-offset-2"
             onClick={(e) => {
               e.preventDefault();
               openWarmUpSheet({ personId: person.id, source: chat.source });
@@ -631,9 +632,9 @@ function WarmUpLine({
           </button>
         )}
       </div>
-      <div className="mt-1 h-1 rounded bg-line" aria-hidden>
+      <div className="mt-1.5 h-[3px] rounded bg-line-2" aria-hidden>
         <div
-          className={cx('h-1 rounded', running || status === 'done' ? 'bg-accent' : 'bg-warn')}
+          className={cx('h-[3px] rounded', running || status === 'done' ? 'bg-accent' : 'bg-ink-3')}
           style={{ width: `${total ? (done / total) * 100 : 0}%` }}
         />
       </div>

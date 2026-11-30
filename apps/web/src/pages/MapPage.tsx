@@ -60,6 +60,7 @@ import {
 import { checkHops, checkState, hopEvidenceVersion, subscribeHopEvidence } from '../engine/hopEvidence';
 import { addLinkedInFound, type FoundView } from '../engine/linkedinSearch';
 import { subscribePairNotes } from '../engine/pairNotes';
+import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
 import { maintenanceRunning, watchMaintenance } from '../engine/sync';
 import { planFromInput } from '../engine/targetPlan';
@@ -699,19 +700,39 @@ export function MapPage() {
       void openCompany(companyParam, companyParam);
   }, [userId, reachParam, companyParam]);
   /**
-   * Someone found on LinkedIn, picked from a row that says Add: they join People (a chat at "to contact", saved to
-   * contact), and the map shows the routes to them.
+   * Someone found on LinkedIn, picked from the search: the map shows the routes to them. Looking is not adding: they
+   * are kept as a person so the routes can be drawn, and nothing goes on the pipeline until the student presses
+   * Add to pipeline (or writes to them, or asks for an intro) in the panel.
    */
   const chooseLinkedIn = async (f: FoundView) => {
     if (!user) return;
-    // the server looks them up on LinkedIn first: the box spins and a toast says so meanwhile
-    await working.run(`linkedin:${f.id}`, `Adding ${f.name} to your People…`, async () => {
-      const r = await addLinkedInFound(user, [f.id]);
+    await working.run(`linkedin:${f.id}`, `Finding routes to ${f.name}…`, async () => {
+      const r = await addLinkedInFound(user, [f.id], new Date(), { pipeline: false });
       if (!r.ok) return void toast.push({ text: r.message, tone: 'neutral' });
       setQuery(f.name);
-      toast.push({ text: `Saved ${f.name} to People.`, tone: 'good' });
       setParams({ reach: r.people[0]!.id });
     });
+  };
+  // whether the person the panel is on has a card on the pipeline already
+  const targetChat = useLiveQuery(
+    async () =>
+      reachParam && reachParam !== '1'
+        ? ((await db.chats
+            .where('personId')
+            .equals(reachParam)
+            .filter((c) => c.stage !== 'archived')
+            .first()) ?? null)
+        : null,
+    [reachParam],
+  );
+  const addTargetToPipeline = async (p: Person) => {
+    if (!user) return;
+    const r = await addToPipeline(user, p.id, { reason: 'reach:added' });
+    if (r)
+      toast.push({
+        text: `Added ${p.firstName || p.displayName} to your pipeline, under To contact.`,
+        tone: 'good',
+      });
   };
   const choose = (c: ReachCandidate) => {
     setChoices(undefined);
@@ -1316,6 +1337,21 @@ export function MapPage() {
                       {target.currentTitle ?? target.currentOrganizationRaw}
                     </LogoText>
                   </div>
+                  {/* looking someone up never puts them on the pipeline: this is the one clear way to */}
+                  {targetChat === null ? (
+                    <Button
+                      size="sm"
+                      className={cx('ml-auto shrink-0', TAP)}
+                      onClick={() => void addTargetToPipeline(target)}
+                      data-testid="reach-add-pipeline"
+                    >
+                      Add to pipeline
+                    </Button>
+                  ) : targetChat ? (
+                    <span className="ml-auto shrink-0 text-[12px] text-ink-3" data-testid="reach-in-pipeline">
+                      In your pipeline
+                    </span>
+                  ) : null}
                 </div>
                 {paths === undefined && (
                   <p className="text-[13px] text-ink-3" data-testid="reach-loading" aria-busy="true">

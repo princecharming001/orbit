@@ -244,7 +244,7 @@ export function ReachSearch({
             const head =
               r.kind === 'linkedin' && (i === 0 || rows[i - 1]!.kind === 'network') ? (
                 <p key="li-head" className="label-mono flex items-center gap-2 px-1 pt-3 pb-1">
-                  On LinkedIn, pick to add to People
+                  On LinkedIn, pick to see how to reach them
                 </p>
               ) : null;
             const name = r.kind === 'network' ? r.c.label : r.f.name;
@@ -289,13 +289,13 @@ export function ReachSearch({
                     className="label-mono shrink-0 !text-[10px]"
                     data-testid={r.kind === 'linkedin' ? 'map-linkedin-add' : undefined}
                   >
-                    {/* picking someone from LinkedIn adds them to People: the row says so before the pick */}
+                    {/* picking someone from LinkedIn shows the routes to them; it adds nobody to the pipeline */}
                     {r.kind === 'linkedin'
                       ? r.f.distance === 2
-                        ? '2nd · Add'
+                        ? '2nd'
                         : r.f.distance === 3
-                          ? '3rd · Add'
-                          : 'Add'
+                          ? '3rd'
+                          : 'LinkedIn'
                       : r.c.kind === 'person'
                         ? 'Person'
                         : 'Company'}

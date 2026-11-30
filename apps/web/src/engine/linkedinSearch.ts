@@ -137,7 +137,7 @@ export function rememberFound(f: LinkedInFound): string {
 }
 
 export type AddFoundOutcome =
-  | { ok: true; people: { id: string; displayName: string; chatId: string }[] }
+  | { ok: true; people: { id: string; displayName: string; chatId?: string }[] }
   | { ok: false; message: string };
 
 /**
@@ -149,10 +149,17 @@ export async function addLinkedInFound(
   user: Pick<User, 'id' | 'school'>,
   ids: string[],
   now = new Date(),
+  opts: {
+    /**
+     * false: a look-up only (searching someone on the Map to see the routes to them). They are kept as a person so
+     * routes can be drawn, but nothing goes on the pipeline: adding them there is the student's own, separate choice.
+     */
+    pipeline?: boolean;
+  } = {},
 ): Promise<AddFoundOutcome> {
   const picked = ids.map((id) => found.get(id)).filter((p): p is LinkedInFound => !!p);
   if (!picked.length) return { ok: false, message: 'Search again, then pick who to add.' };
-  const out: { id: string; displayName: string; chatId: string }[] = [];
+  const out: { id: string; displayName: string; chatId?: string }[] = [];
   for (const f of picked) {
     const { title, org: company } = roleFromHeadline(f.headline);
     // saved to contact, not someone the student knows: the company and reach views say so
@@ -173,7 +180,7 @@ export async function addLinkedInFound(
       .equals(person.id)
       .filter((c) => c.stage !== 'archived')
       .first();
-    if (!chat) {
+    if (!chat && opts.pipeline !== false) {
       const at = now.toISOString();
       chat = {
         id: newId('c'),
@@ -203,7 +210,7 @@ export async function addLinkedInFound(
         decidedAt: at,
       });
     }
-    out.push({ id: person.id, displayName: person.displayName, chatId: chat.id });
+    out.push({ id: person.id, displayName: person.displayName, chatId: chat?.id });
   }
   if (!out.length) return { ok: false, message: 'None of them could be added.' };
   await updateEdgesFor(

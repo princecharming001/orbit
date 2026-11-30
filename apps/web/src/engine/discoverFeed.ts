@@ -768,7 +768,9 @@ export async function actOnFound(
   });
   const added = await addLinkedInFound(user, [id], now);
   if (!added.ok) return { ok: false, message: added.message };
-  const { id: personId, chatId } = added.people[0]!;
+  // an explicit Discover action always puts them on the pipeline, so the chat is there
+  const { id: personId } = added.people[0]!;
+  const chatId = added.people[0]!.chatId!;
   await serial(user.id, async () => {
     const fresh = await readFeedState(user.id, now);
     if (!fresh.acted.some((a) => a.memberId === memberId))

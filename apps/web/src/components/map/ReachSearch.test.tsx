@@ -81,7 +81,8 @@ describe('the Map search with an Orbit account', () => {
       expect.stringContaining('Priya Raman'),
       expect.stringContaining('Priya Desai'),
     ]);
-    expect(results[0]!.textContent).toContain('3rd · Add');
+    expect(results[0]!.textContent).toContain('3rd');
+    expect(results[0]!.textContent).not.toContain('Add');
     expect(api.state.linkedin.searches).toEqual(['priya']);
     // picking one hands it to the Map, which adds them to People
     await act(async () => {
