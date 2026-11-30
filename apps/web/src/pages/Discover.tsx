@@ -362,8 +362,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
             ttl: 8000,
             action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${r.personId}`) },
           });
+        // saved is saved: they are in People and nothing went on the pipeline, and the save can be taken back
         else
-          // saved is saved: they are in People and nothing went on the pipeline, and the save can be taken back
           toast.push({
             text: `Saved ${first} to People. Not added to your pipeline.`,
             tone: 'good',

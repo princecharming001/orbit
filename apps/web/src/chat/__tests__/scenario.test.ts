@@ -329,7 +329,9 @@ Devin,Park,https://www.linkedin.com/in/devin-park-chat,devin@example.com,Ramp,So
   it('a warm-up is never started by the model: its "start" shows the choice again, and the button starts it', async () => {
     const people = await db.people.where('userId').equals(user.id).toArray();
     const chats = await db.chats.where('userId').equals(user.id).toArray();
-    const drafted = new Set((await db.outbound.where('userId').equals(user.id).toArray()).map((o) => o.personId));
+    const drafted = new Set(
+      (await db.outbound.where('userId').equals(user.id).toArray()).map((o) => o.personId),
+    );
     const cold = people.find(
       (p) =>
         p.isHuman &&

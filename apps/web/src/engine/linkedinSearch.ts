@@ -163,7 +163,8 @@ export async function addLinkedInFound(
 ): Promise<AddFoundOutcome> {
   const picked = ids.map((id) => found.get(id)).filter((p): p is LinkedInFound => !!p);
   if (!picked.length) return { ok: false, message: 'Search again, then pick who to add.' };
-  const out: { id: string; displayName: string; chatId?: string; created: boolean; chatAdded: boolean }[] = [];
+  const out: { id: string; displayName: string; chatId?: string; created: boolean; chatAdded: boolean }[] =
+    [];
   for (const f of picked) {
     const { title, org: company } = roleFromHeadline(f.headline);
     // saved to contact, not someone the student knows: the company and reach views say so
@@ -216,7 +217,13 @@ export async function addLinkedInFound(
         decidedAt: at,
       });
     }
-    out.push({ id: person.id, displayName: person.displayName, chatId: chat?.id, created: r.created, chatAdded });
+    out.push({
+      id: person.id,
+      displayName: person.displayName,
+      chatId: chat?.id,
+      created: r.created,
+      chatAdded,
+    });
   }
   if (!out.length) return { ok: false, message: 'None of them could be added.' };
   await updateEdgesFor(

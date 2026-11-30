@@ -66,7 +66,9 @@ afterEach(() => {
 
 describe('a plan for a company that is not a target', () => {
   it('says so and offers one button; the click makes it a target, and Undo takes it off again', async () => {
-    const r = await planFromInput(user, 'Software Engineer Intern at Stripe', new Date(), { addTarget: false });
+    const r = await planFromInput(user, 'Software Engineer Intern at Stripe', new Date(), {
+      addTarget: false,
+    });
     if (!r.ok) throw new Error(r.message);
     expect(await db.targetCompanies.count()).toBe(0);
     await mount(r.plan);

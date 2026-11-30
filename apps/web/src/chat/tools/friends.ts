@@ -326,7 +326,9 @@ export const setFriendSharingTool = defineTool({
     const domains = shareDomains(input.companies);
     const blocked = accountBlock(ctx);
     const friend =
-      !blocked && input.friendName ? await friendNamed(ctx, input.friendName).catch(() => undefined) : undefined;
+      !blocked && input.friendName
+        ? await friendNamed(ctx, input.friendName).catch(() => undefined)
+        : undefined;
     // everyone a friend could be shown: the people in Orbit who are not hidden, private or do not contact
     const count =
       mode === 'all'

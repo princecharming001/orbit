@@ -215,7 +215,11 @@ describe('friends tools against the fake orbit-api', () => {
       /Ana sees nothing of yours now\. It took effect at once; you still see what Ana shares\./,
     );
     expect(api.state.friends[0]!.myMode).toBe('none');
-    const some = await run('set_friend_sharing', { mode: 'companies', companies: ['Ramp', 'stripe.com'] }, ctx());
+    const some = await run(
+      'set_friend_sharing',
+      { mode: 'companies', companies: ['Ramp', 'stripe.com'] },
+      ctx(),
+    );
     expect(some.kind).toBe('settings');
     expect(api.state.friendShareMode).toBe('companies');
     expect(api.state.friendCompanyDomains).toEqual(['ramp.com', 'stripe.com']);

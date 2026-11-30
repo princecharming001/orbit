@@ -328,7 +328,10 @@ describe('holding goals and profile fields for an offer', () => {
       'Noted for later: Targeting product manager internships at fintech startups in New York.',
     );
     expect(held.pending!.newTargets).toEqual(['Product Manager', 'Fintech', 'New York City']);
-    expect(pendingWords(held.pending!)).toEqual({ targets: 'Product Manager, Fintech, New York City', profile: '' });
+    expect(pendingWords(held.pending!)).toEqual({
+      targets: 'Product Manager, Fintech, New York City',
+      profile: '',
+    });
     // the yes: everything goes where it went before, and the note says so
     const applied = await applyLearned(user, held.pending!, NOW);
     expect(learnedNote(applied)).toBe('Added to your goals: Product Manager, Fintech, New York City.');
@@ -341,9 +344,9 @@ describe('holding goals and profile fields for an offer', () => {
     expect(co.pending!.newTargets).toEqual(['Stripe']);
     expect(await db.targetCompanies.where('userId').equals(user.id).count()).toBe(0);
     await applyLearned(user, co.pending!, NOW);
-    expect((await db.targetCompanies.where('userId').equals(user.id).toArray()).map((t) => t.nameRaw)).toEqual([
-      'Stripe',
-    ]);
+    expect(
+      (await db.targetCompanies.where('userId').equals(user.id).toArray()).map((t) => t.nameRaw),
+    ).toEqual(['Stripe']);
   });
 
   it('profile fields are offered, not filled, and a field the student set meanwhile is never overwritten', async () => {

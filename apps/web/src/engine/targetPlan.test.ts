@@ -200,7 +200,7 @@ describe('the plan, kept and drafted', () => {
     expect(r.plan.steps.length).toBe(3);
   });
 
-  it('a plan can be shown without making the company a target; the card\'s button adds it', async () => {
+  it("a plan can be shown without making the company a target; the card's button adds it", async () => {
     const r = await planFromInput(user, 'Software Engineer Intern at Stripe', NOW, { addTarget: false });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -238,7 +238,11 @@ describe('the plan, kept and drafted', () => {
     Object.assign(second!, {
       status: 'held',
       draft: 'warm_up',
-      when: { ...second!.when, at: new Date(NOW.getTime() - 3_600_000).toISOString(), afterPersonId: undefined },
+      when: {
+        ...second!.when,
+        at: new Date(NOW.getTime() - 3_600_000).toISOString(),
+        afterPersonId: undefined,
+      },
     });
     await db.people.update(second!.personId, {
       primaryEmail: undefined,

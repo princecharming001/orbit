@@ -457,7 +457,9 @@ describe('account mode, against a fake orbit-api', () => {
       { recommendationIds: ['rec_a'], pipeline: true },
       { ...ctx(), caller: 'router' },
     );
-    expect(carded.summary).toMatch(/^Saved Maya Chen to People and added them to your pipeline, under To contact\./);
+    expect(carded.summary).toMatch(
+      /^Saved Maya Chen to People and added them to your pipeline, under To contact\./,
+    );
     expect((await db.chats.toArray()).map((c) => c.stage)).toEqual(['identified']);
   });
 

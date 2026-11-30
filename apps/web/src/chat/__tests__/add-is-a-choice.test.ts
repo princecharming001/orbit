@@ -175,11 +175,15 @@ describe('saying which company you are applying to', () => {
   beforeEach(async () => {
     await wipeDatabase();
     setOrbitApiBaseForTests(null);
-    user = await createLocalUser({ fullName: 'Alex Rivera', firstName: 'Alex', school: 'Cornell University' });
+    user = await createLocalUser({
+      fullName: 'Alex Rivera',
+      firstName: 'Alex',
+      school: 'Cornell University',
+    });
   });
   afterEach(() => setOrbitApiBaseForTests(undefined));
 
-  it('plan_for_posting shows the plan and adds no target: the card\'s button does that', async () => {
+  it("plan_for_posting shows the plan and adds no target: the card's button does that", async () => {
     const env = await execute(
       'plan_for_posting',
       { text: 'Software Engineer Intern at Stripe' },
@@ -187,7 +191,9 @@ describe('saying which company you are applying to', () => {
     );
     expect(env.kind, env.summary).toBe('plan');
     expect(await db.targetCompanies.where('userId').equals(user.id).count()).toBe(0);
-    expect(env.summary).toMatch(/Stripe is not one of your targets: the card has a Make Stripe a target button/);
+    expect(env.summary).toMatch(
+      /Stripe is not one of your targets: the card has a Make Stripe a target button/,
+    );
     expect(env.summary).not.toMatch(/is a target now/);
     expect(env.summary).not.toMatch(/[—–!]/);
     expect((modelResult('plan_for_posting', env).data as { isTarget: boolean }).isTarget).toBe(false);

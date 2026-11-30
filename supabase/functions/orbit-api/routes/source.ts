@@ -93,7 +93,8 @@ async function search(ctx: Ctx): Promise<Response> {
 
 async function add(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
-  if (b.pipeline !== undefined && typeof b.pipeline !== 'boolean') throw badRequest('pipeline must be true or false');
+  if (b.pipeline !== undefined && typeof b.pipeline !== 'boolean')
+    throw badRequest('pipeline must be true or false');
   return json(
     200,
     await addSourced(ctx.services(), ctx.userId!, b.recommendationIds, {

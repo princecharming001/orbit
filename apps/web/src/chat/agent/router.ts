@@ -1432,7 +1432,11 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       if (recs.length)
         return viaTool(
           'add_sourced',
-          { recommendationIds: recs, ...(then ? { next: then } : {}), ...(toPipeline ? { pipeline: true } : {}) },
+          {
+            recommendationIds: recs,
+            ...(then ? { next: then } : {}),
+            ...(toPipeline ? { pipeline: true } : {}),
+          },
           undefined,
           'add people from a search',
         );

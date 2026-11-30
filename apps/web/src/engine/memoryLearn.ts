@@ -243,7 +243,11 @@ export async function learnFromTurn(
     // function codes alone ("pm") are not words to show, but they are still a change to offer
     const targetsNew = newTargets.length > 0 || (fresh?.functions.length ?? 0) > 0;
     if (targetsNew || patch)
-      out.pending = { ...(targetsNew ? { recruiting } : {}), newTargets, ...(patch ? { profile: patch } : {}) };
+      out.pending = {
+        ...(targetsNew ? { recruiting } : {}),
+        newTargets,
+        ...(patch ? { profile: patch } : {}),
+      };
     return out;
   }
   const applied = await applyLearned(user, { recruiting, newTargets: [], profile: patch }, now);

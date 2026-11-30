@@ -86,7 +86,9 @@ afterEach(() => {
 describe('Add a person by hand', () => {
   it('names both choices on its buttons: Add to pipeline, and Save to People only', async () => {
     await open();
-    const labels = [...q('add-person-form')!.querySelectorAll('form button')].map((b) => b.textContent?.trim());
+    const labels = [...q('add-person-form')!.querySelectorAll('form button')].map((b) =>
+      b.textContent?.trim(),
+    );
     expect(labels).toEqual(['Cancel', 'Save to People only', 'Add to pipeline']);
     expect(q('add-person-form')!.textContent).not.toMatch(/[—–!]/);
   });
@@ -95,7 +97,10 @@ describe('Add a person by hand', () => {
     await open();
     await fill('Priya Shah', 'priya@evercore.com');
     await act(async () => q('add-person-save')!.click());
-    await until(() => toastText().includes('Added Priya Shah to your pipeline, under To contact.'), 'the toast');
+    await until(
+      () => toastText().includes('Added Priya Shah to your pipeline, under To contact.'),
+      'the toast',
+    );
     const person = (await db.people.where('userId').equals(user.id).toArray()).find(
       (p) => p.displayName === 'Priya Shah',
     )!;
@@ -111,7 +116,10 @@ describe('Add a person by hand', () => {
     await open();
     await fill('Leo Grant', 'leo@lazard.com');
     await act(async () => q('add-person-save-only')!.click());
-    await until(() => toastText().includes('Saved Leo Grant to People. Not added to your pipeline.'), 'the toast');
+    await until(
+      () => toastText().includes('Saved Leo Grant to People. Not added to your pipeline.'),
+      'the toast',
+    );
     const person = (await db.people.where('userId').equals(user.id).toArray()).find(
       (p) => p.displayName === 'Leo Grant',
     )!;
@@ -136,12 +144,15 @@ describe('Add a person by hand', () => {
     await until(async () => (await db.chats.where('personId').equals(person.id).count()) === 1, 'the card');
     await until(() => !!toastButton('Undo'), 'Undo');
     await act(async () => toastButton('Undo')!.click());
-    await until(async () => (await db.chats.where('personId').equals(person.id).count()) === 0, 'the card to go');
+    await until(
+      async () => (await db.chats.where('personId').equals(person.id).count()) === 0,
+      'the card to go',
+    );
     expect(await db.people.get(person.id)).toBeTruthy();
     expect((await db.people.get(person.id))!.hiddenAt).toBeUndefined();
   });
 
-  it('in a note\'s picker the form only adds the person: one button, no pipeline card', async () => {
+  it("in a note's picker the form only adds the person: one button, no pipeline card", async () => {
     await open({ onAdded: (id) => added.push(id) });
     expect(q('add-person-save-only')).toBeNull();
     expect(q('add-person-save')!.textContent?.trim()).toBe('Add person');

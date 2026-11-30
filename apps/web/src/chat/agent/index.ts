@@ -387,7 +387,11 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
           { role: 'user', content: [{ type: 'text', text: trimmed }] },
           clock(),
         );
-        return sayText(conversation, { kind: 'text', text: await acceptLearnedOffer(getUser(), held) }, onEvent);
+        return sayText(
+          conversation,
+          { kind: 'text', text: await acceptLearnedOffer(getUser(), held) },
+          onEvent,
+        );
       }
       // another tab may have removed the key, turned the chat off or used up today's budget
       await refreshPrefs();

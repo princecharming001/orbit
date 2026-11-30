@@ -68,7 +68,13 @@ export async function undoAdd(
   if (added.chatId) {
     const chat = await db.chats.get(added.chatId);
     // only the untouched card: one already written from or moved is the student's work
-    if (chat && chat.userId === user.id && chat.stage === 'identified' && !chat.firstOutreachAt && !chat.warmUp) {
+    if (
+      chat &&
+      chat.userId === user.id &&
+      chat.stage === 'identified' &&
+      !chat.firstOutreachAt &&
+      !chat.warmUp
+    ) {
       const events = await db.stageEvents.where('chatId').equals(chat.id).primaryKeys();
       await db.stageEvents.bulkDelete(events);
       await db.chats.delete(chat.id);
@@ -93,7 +99,8 @@ export async function undoAdd(
   // nothing of the student's is on them: every row the add derived for them goes with the person
   for (const t of db.tables) {
     if (t.name === 'people') continue;
-    const byPerson = t.schema.primKey.name === 'personId' || t.schema.indexes.some((i) => i.name === 'personId');
+    const byPerson =
+      t.schema.primKey.name === 'personId' || t.schema.indexes.some((i) => i.name === 'personId');
     if (byPerson) await t.where('personId').equals(id).delete();
   }
   await db.edges.where('personAId').equals(id).delete();

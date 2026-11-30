@@ -164,7 +164,13 @@ export function BookCallCard({ s }: { s: Suggestion }) {
         >
           Book and send invite
         </Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void notNow()} data-testid="book-call-no">
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => void notNow()}
+          data-testid="book-call-no"
+        >
           Not now
         </Button>
       </div>

@@ -110,8 +110,10 @@ describe('after a turn, in this browser', () => {
     expect((await db.goals.get(user.id))?.targetLocations).toContain('New York City');
     // said again, there is nothing new to offer
     const again: TurnEvent[] = [];
-    await engine.send(c.id, "I'm targeting product manager internships at fintech startups in New York", (e) =>
-      again.push(e),
+    await engine.send(
+      c.id,
+      "I'm targeting product manager internships at fintech startups in New York",
+      (e) => again.push(e),
     );
     await new Promise((r) => setTimeout(r, 80));
     expect(choices(again)).toEqual([]);
@@ -119,7 +121,9 @@ describe('after a turn, in this browser', () => {
     // Not now (or any other message) drops the offer and nothing is added
     const other = await engine.startConversation({ temporary: false });
     const asked: TurnEvent[] = [];
-    await engine.send(other.id, "I'm also recruiting for data analyst roles in Chicago", (e) => asked.push(e));
+    await engine.send(other.id, "I'm also recruiting for data analyst roles in Chicago", (e) =>
+      asked.push(e),
+    );
     await vi.waitFor(() => expect(choices(asked).map((o) => o.label)).toEqual(['Yes, add them', 'Not now']));
     await engine.send(other.id, 'Not now, thanks.', () => {});
     expect((await db.goals.get(user.id))?.targetLocations).not.toContain('Chicago');
