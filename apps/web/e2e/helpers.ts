@@ -18,15 +18,28 @@ export async function prep(page: Page, opts: { clock?: boolean } = {}) {
   });
 }
 
-export async function loadDemo(page: Page, opts: { clock?: boolean } = {}) {
+export async function loadDemo(page: Page, opts: { clock?: boolean; timeout?: number } = {}) {
   await prep(page, opts);
   await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
+  const greeting = page.getByTestId('greeting');
+  const timeout = opts.timeout ?? 90_000;
+  // on a busy machine a click can land before the page answers to it: while the landing page is still there, the
+  // button is pressed again
+  const until = Date.now() + timeout;
+  for (;;) {
+    const button = page.getByRole('button', { name: /^try the demo$/i }).first();
+    if (await button.isVisible().catch(() => false))
+      await button.click({ timeout: 10_000 }).catch(() => undefined);
+    const left = until - Date.now();
+    if (left <= 0) break;
+    const shown = await expect(greeting)
+      .toContainText(/^Hey /, { timeout: Math.min(left, 30_000) })
+      .then(() => true)
+      .catch(() => false);
+    if (shown) break;
+  }
   // the demo lands on the chat, its home
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
+  await expect(greeting).toContainText(/^Hey /, { timeout: 1_000 });
   await expect(page).toHaveURL(/\/(orbit\/?)?$/);
 }
 

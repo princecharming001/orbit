@@ -63,4 +63,46 @@ test.describe('Layout', () => {
       ).toBeLessThanOrEqual(size.width);
     }
   });
+
+  test('Roles: no card label is clipped and nothing scrolls sideways, from a laptop down to a 330px phone', async ({
+    page,
+  }) => {
+    // the demo and the first read of the roles take a while on a slow machine
+    const slow = Number(process.env.ROLES_SHOTS_SLOW ?? 1);
+    test.setTimeout(300_000 * slow);
+    await loadDemo(page, { timeout: 90_000 * slow });
+    await page.goto('roles');
+    await page.getByTestId('profile-read').click();
+    await expect(page.getByTestId('roles-profile')).toBeVisible({ timeout: 15_000 * slow });
+    await page.getByTestId('profile-find').click();
+    await expect(page.getByTestId('role-row').first()).toBeVisible({ timeout: 30_000 * slow });
+    await expect(page.getByTestId('roles-reading')).toHaveCount(0, { timeout: 60_000 * slow });
+    for (const width of [1280, 390, 370, 350, 330]) {
+      await page.setViewportSize({ width, height: width > 800 ? 800 : 844 });
+      await page.waitForTimeout(300);
+      // the role opened at a wider width opens as a sheet once the window is a phone's: back to the list first
+      if (await page.getByTestId('role-drawer').isVisible()) {
+        await page.getByTestId('role-drawer-close').click();
+        await expect(page.getByTestId('role-drawer')).toHaveCount(0);
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        `Roles, ${width}`,
+      ).toBeLessThanOrEqual(width);
+      expect(await clippedLabels(page, '[data-testid="role-row"]'), `Roles cards, ${width}`).toEqual([]);
+      // the open role: its sections, at the same width
+      await page.getByTestId('role-row').first().getByTestId('role-title').click();
+      await expect(page.getByTestId('role-panel')).toBeVisible();
+      await page.waitForTimeout(300);
+      expect(
+        await clippedLabels(page, '[data-testid="role-panel"] section, [data-testid="role-panel"] header'),
+        `Open role, ${width}`,
+      ).toEqual([]);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        `Open role, ${width}`,
+      ).toBeLessThanOrEqual(width);
+      if (width < 800) await page.getByTestId('role-drawer-close').click();
+    }
+  });
 });

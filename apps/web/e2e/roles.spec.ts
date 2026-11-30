@@ -280,12 +280,16 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     // the first role is open beside the list at once
     await expect(page.getByTestId('roles-open').getByTestId('role-panel')).toBeVisible();
     const stripe = page.getByTestId('role-row').filter({ hasText: 'Stripe' }).first();
-    await expect(stripe.getByTestId('role-path')).toContainText('You know Dana there');
+    await expect(stripe.getByTestId('role-path')).toContainText('Dana at Stripe can refer you');
     await stripe.click();
     const pane = page.getByTestId('roles-open');
     await expect(pane.getByTestId('role-panel-title')).toHaveText(/Stripe|Intern|Engineer/);
     await expect(pane.getByTestId('role-panel-known')).toContainText('Dana Whitfield');
     await expect(pane.getByTestId('role-apply-where')).toHaveText('Applies on Stripe careers, on Greenhouse');
+    await expect(pane.getByTestId('role-ask-referral')).toHaveText('Ask Dana to refer you');
+    // someone they know is there: Orbit does not search LinkedIn by itself
+    await expect(pane.getByTestId('role-find-looking')).toHaveCount(0);
+    await expect(pane.getByTestId('role-way-in')).toHaveText('More people at Stripe');
     await pane.getByTestId('role-ask-referral').click();
     await expect(pane.getByTestId('role-way-draft')).toBeVisible({ timeout: 20_000 });
     await expect(pane.getByTestId('role-way-draft')).toContainText('Dana');
@@ -379,8 +383,8 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     test.setTimeout(120_000);
     await signedIn(page, { step: 3 });
     await seedResume(page);
-    // the first read takes a moment, as it does on the server
-    await page.route('**/__fake-orbit-api/roles/more', async (route) => {
+    // the first list takes a moment, as it does on the server (every role comes with its estimate in that answer)
+    await page.route('**/__fake-orbit-api/roles/search', async (route) => {
       await new Promise((r) => setTimeout(r, 2500));
       await route.fallback();
     });
@@ -393,7 +397,7 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     // beside it the open role stands in grey too, in the pane it will fill
     await expect(page.getByTestId('role-panel-skeleton')).toBeVisible();
     await expect(page.getByTestId('roles-reading')).toContainText(/Reading \d+ roles|Finding roles/);
-    // each placeholder is a card's shape: the logo, two lines, the ring, and the last line under them
+    // each placeholder is a card's shape: the logo, the title and company, the ring, and two lines under them
     expect(await skeleton.locator('li').first().locator('.skeleton').count()).toBe(6);
     await expect(page.getByTestId('roles-page').locator('[aria-label="Loading"]')).toHaveCount(0);
     await page.waitForTimeout(500);
@@ -402,7 +406,7 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     await expect(skeleton).toHaveCount(0);
   });
 
-  test('Find people stays on the role; Find a way in, from Companies, lands on the target plan with the role filled', async ({
+  test('the open role finds people by itself and stays on Roles; Find a way in, from Companies, opens the role', async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -419,23 +423,26 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     await panel.getByTestId('role-breakdown-toggle').click();
     await expect(panel.getByTestId('role-panel-part')).toHaveCount(4);
     await expect(panel.getByTestId('role-panel-req').first()).toBeVisible();
-    // Find people looks where the role is open: this account has no LinkedIn connected, and the pane says so
-    await panel.getByTestId('role-way-in').click();
+    // no way in at Stripe: Orbit looks on LinkedIn by itself, with no click; this account has none connected
     await expect(panel.getByTestId('role-find-connect')).toHaveText(
-      'Connect LinkedIn to find people at Stripe.',
+      'Connect LinkedIn and Orbit finds people at Stripe.',
       { timeout: 20_000 },
     );
+    await expect(panel.getByTestId('role-way-in')).toHaveCount(0);
     await expect(page).toHaveURL(/\/roles/);
-    // the plan for a company is one click from Companies
-    await page.goto('roles');
+    // Find a way in, from Companies: the role opens here, and Stripe is not made a target
     await page.getByRole('tab', { name: 'Companies' }).click();
     const row = page.getByTestId('roles-company-row').filter({ hasText: 'Stripe' }).first();
     await row.getByTestId('roles-company-way-in').click();
-    await expect(page).toHaveURL(/\/companies\/[^/?]+\?plan=/, { timeout: 20_000 });
-    await expect(page.getByTestId('company-plan-card').getByTestId('target-plan-title')).toContainText(
-      'Software Engineer',
-    );
-    await expect(page.getByTestId('company-target')).toBeVisible();
+    await expect(page.getByTestId('role-panel-company')).toHaveText('Stripe');
+    await expect(page).toHaveURL(/\/roles/);
+    expect(
+      await page.evaluate(async () => {
+        const db = (window as unknown as { __orbitDb: { targetCompanies: { count(): Promise<number> } } })
+          .__orbitDb;
+        return db.targetCompanies.count();
+      }),
+    ).toBe(0);
   });
 
   test('switch off: no tab, no page, no chat tool and no card', async ({ page }) => {
@@ -512,7 +519,7 @@ test.describe('Roles: a number on every card, two a company, a long list for a p
     await expect(page.getByTestId('role-fit-rough')).toHaveCount(0);
     await expect(list.getByTestId('role-fit')).toHaveCount(await rows.count());
     for (const facts of await list.getByTestId('role-facts').allTextContents())
-      expect(facts).toMatch(/SF Bay Area| and \d+ more/);
+      expect(facts).toMatch(/SF Bay Area| \+\d+\b/);
     for (const facts of await list.getByTestId('role-facts').allTextContents())
       expect(facts).not.toMatch(/San Francisco|San Jose|Palo Alto/);
     // listing them was free: asked for once, and no close read was made for the list
@@ -578,7 +585,7 @@ test.describe('Roles in the demo and the chat (plan 44 §2.6)', () => {
 test.describe('Find people, in the open role', () => {
   test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 
-  test('the demo student: a role with no way in, Find people shows people from LinkedIn in the pane', async ({
+  test('the demo student: a role with no way in finds people on LinkedIn by itself, in the pane; looking adds nobody', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -620,12 +627,22 @@ test.describe('Find people, in the open role', () => {
     await row.click();
     const pane = page.getByTestId('roles-open');
     await expect(pane.getByTestId('role-panel-company')).toHaveText(company);
-    await expect(pane.getByTestId('role-panel-way-none')).toHaveText(`No one you know is at ${company} yet.`);
-    await expect(pane.getByTestId('role-way-in')).toHaveText(`Find people at ${company}`);
-    await pane.getByTestId('role-way-in').click();
-    // the people are rows in the pane, each with why and one action; the student is still on Roles
+    const people = () =>
+      page.evaluate(async () => {
+        const db = (window as unknown as { __orbitDb: { people: { count(): Promise<number> } } }).__orbitDb;
+        return db.people.count();
+      });
+    const before = await people();
+    // no click: the pane looks on LinkedIn as it opens, and lists who it found
     const found = pane.getByTestId('role-panel-found');
     await expect(found.first()).toBeVisible({ timeout: 20_000 });
+    await expect(pane.getByTestId('role-panel-way-none')).toHaveText(
+      `No one you know is at ${company} yet. These people work there.`,
+    );
+    await expect(pane.getByTestId('role-way-in')).toHaveCount(0);
+    await expect(pane.getByTestId('role-find-again')).toHaveText('Search again');
+    // looking added nobody to People
+    expect(await people()).toBe(before);
     expect(await found.count()).toBeLessThanOrEqual(5);
     await expect(page).toHaveURL(/\/roles/);
     await expect(found.first()).toContainText(company);
@@ -633,12 +650,16 @@ test.describe('Find people, in the open role', () => {
       'href',
       /^https:\/\/www\.linkedin\.com\/in\//,
     );
-    await expect(pane.getByTestId('role-way-in')).toHaveCount(0);
+    for (const b of await found.getByRole('button').allTextContents())
+      expect(b).toMatch(/^(Write first message|Warm up)$/);
     expect(await pane.getByTestId('role-panel-way-in').innerText()).not.toMatch(/[—–!]/);
     await page.screenshot({ path: 'test-results/roles-find-inline.png' });
-    // one action: the person joins Orbit and the message is written under their row, still on Roles
+    // one action: only now does the person join Orbit, and what follows shows under their row, still on Roles
     await found.first().getByRole('button').click();
-    await expect(pane.getByTestId('role-way-draft')).toBeVisible({ timeout: 20_000 });
+    await expect(
+      found.first().getByTestId('role-way-draft').or(found.first().getByTestId('role-way-note')),
+    ).toBeVisible({ timeout: 20_000 });
+    expect(await people()).toBe(before + 1);
     await expect(page).toHaveURL(/\/roles/);
     await pane.getByTestId('role-panel-way-in').scrollIntoViewIfNeeded();
     await page.screenshot({ path: 'test-results/roles-find-inline-draft.png' });
