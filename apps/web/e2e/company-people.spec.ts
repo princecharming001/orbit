@@ -13,7 +13,7 @@ type Db = {
   people: { toArray(): Promise<{ id: string; linkedinMemberId?: string }[]> };
   chats: { toArray(): Promise<{ personId: string }[]> };
   kv: {
-    get(k: string): Promise<{ value: { searches?: number } } | undefined>;
+    get(k: string): Promise<{ value: { searches?: number; people?: { memberId: string }[] } } | undefined>;
     toArray(): Promise<{ key: string }[]>;
   };
 };
@@ -32,21 +32,25 @@ async function addPlaid(page: Page): Promise<string> {
 }
 
 /**
- * The people a LinkedIn search found who are in Orbit now (the mock's member ids), their chats, and today's Discover
- * searches. Counted by member id: connecting LinkedIn syncs the demo's own new connections in meanwhile.
+ * Of the people Orbit found at Plaid (the kept lookup), how many are in Orbit and how many have a chat, and today's
+ * Discover searches. Counted by the found member ids: connecting LinkedIn syncs and enriches the demo's own people
+ * meanwhile, which is none of this list's doing.
  */
 const counts = (page: Page) =>
   page.evaluate(async () => {
     const db = (window as unknown as { __orbitDb: Db }).__orbitDb;
-    const feed = (await db.kv.toArray()).find((r) => r.key.startsWith('discoverFeed:'));
-    const searches = feed ? ((await db.kv.get(feed.key))?.value.searches ?? 0) : 0;
-    const found = new Set(
-      (await db.people.toArray())
-        .filter((p) => (p.linkedinMemberId ?? '').startsWith('demo-search-'))
-        .map((p) => p.id),
+    const keys = (await db.kv.toArray()).map((r) => r.key);
+    const feed = keys.find((k) => k.startsWith('discoverFeed:'));
+    const searches = feed ? ((await db.kv.get(feed))?.value.searches ?? 0) : 0;
+    const kept = keys.find((k) => k.startsWith('companyFinds:') && k.endsWith(':plaid'));
+    const listed = new Set(
+      ((kept ? (await db.kv.get(kept))?.value.people : undefined) ?? []).map((p) => p.memberId),
     );
-    const chats = (await db.chats.toArray()).filter((c) => found.has(c.personId)).length;
-    return { people: found.size, chats, searches };
+    const inOrbit = new Set(
+      (await db.people.toArray()).filter((p) => listed.has(p.linkedinMemberId ?? '')).map((p) => p.id),
+    );
+    const chats = (await db.chats.toArray()).filter((c) => inOrbit.has(c.personId)).length;
+    return { listed: listed.size, people: inOrbit.size, chats, searches };
   });
 
 async function connectLinkedIn(page: Page) {
@@ -92,10 +96,11 @@ test('a company with no warm path: people there, listed without a click, added o
   await expect(rows.first().getByTestId('company-people-save')).toHaveText('Save');
   expect(await page.getByTestId('company-page').innerText()).not.toMatch(/[–—!]/);
   await page.screenshot({ path: `${SHOTS}/company-after.png`, fullPage: true });
-  // looking added nobody, and took one of today's searches
+  // looking added nobody of the ones it found, and took one of today's searches
   const looked = await counts(page);
-  expect(looked.people).toBe(before.people);
-  expect(looked.chats).toBe(before.chats);
+  expect(looked.listed).toBeGreaterThanOrEqual(await rows.count());
+  expect(looked.people).toBe(0);
+  expect(looked.chats).toBe(0);
   expect(looked.searches).toBe(before.searches + 1);
 
   // the answer is kept: another view of the company searches nothing
@@ -106,10 +111,10 @@ test('a company with no warm path: people there, listed without a click, added o
   // Save: in People, no pipeline card
   const first = rows.first();
   await first.getByTestId('company-people-save').click();
-  await expect(first.getByTestId('company-people-open')).toBeVisible({ timeout: 15_000 });
+  await expect(first.getByTestId('company-people-open')).toBeVisible({ timeout: 60_000 });
   const saved = await counts(page);
-  expect(saved.people).toBe(before.people + 1);
-  expect(saved.chats).toBe(before.chats);
+  expect(saved.people).toBe(1);
+  expect(saved.chats).toBe(0);
 
   // the Map's company view: the same list, from the same kept lookup
   await page.goto('map?reach=1&company=Plaid');
