@@ -203,7 +203,8 @@ export function AddPersonDialog({
     setAdding(o.found.id);
     try {
       // matching a note to someone (`onAdded`) only needs the person: no pipeline card comes with that
-      const r = await addLinkedInFound(user, [o.found.id], new Date(), { pipeline: false });
+      // picked here, they are the student's own: People lists them whatever the dialog does next
+      const r = await addLinkedInFound(user, [o.found.id], new Date(), { pipeline: false, saved: true });
       if (!r.ok || !r.people[0]) {
         toast.push({ text: r.ok ? 'Could not add them just now.' : r.message, tone: 'bad' });
         return;

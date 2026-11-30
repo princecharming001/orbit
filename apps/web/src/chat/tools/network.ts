@@ -1070,7 +1070,7 @@ export const addSourcedTool = defineTool({
     const where = pipeline ? ' to People and added them to your pipeline, under To contact' : ' to People';
     const fromLinkedIn = input.recommendationIds.every((id) => id.startsWith(LINKEDIN_FOUND_PREFIX));
     if (fromLinkedIn) {
-      const r = await addLinkedInFound(ctx.user, input.recommendationIds, ctx.now, { pipeline });
+      const r = await addLinkedInFound(ctx.user, input.recommendationIds, ctx.now, { pipeline, saved: true });
       if (!r.ok) throw new Error(r.message);
       if (input.next) return andThen(ctx, input.next, r.people);
       return list(

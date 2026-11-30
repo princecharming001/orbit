@@ -739,8 +739,11 @@ export async function restoreFound(userId: string, memberId: string, now = new D
 }
 
 export type ActOutcome =
-  /** `created`: they were not in Orbit before this click (what Undo may take out again) */
-  | { ok: true; personId: string; chatId?: string; draftId?: string; created: boolean }
+  /**
+   * `created`: they were not in Orbit before this click (what Undo may take out again). `marked`: this click made them
+   * one of the student's own people, listed in People (Undo takes that back too)
+   */
+  | { ok: true; personId: string; chatId?: string; draftId?: string; created: boolean; marked: boolean }
   | { ok: false; message: string };
 
 /**
@@ -768,9 +771,10 @@ export async function actOnFound(
     pictureUrl: e.pictureUrl,
     mutualCount: e.mutualCount,
   });
-  const added = await addLinkedInFound(user, [id], now, { pipeline: action === 'warm_up' });
+  // every action here is the student's own choice of this person: People lists them, with or without a card
+  const added = await addLinkedInFound(user, [id], now, { pipeline: action === 'warm_up', saved: true });
   if (!added.ok) return { ok: false, message: added.message };
-  const { id: personId, chatId, created } = added.people[0]!;
+  const { id: personId, chatId, created, marked } = added.people[0]!;
   await serial(user.id, async () => {
     const fresh = await readFeedState(user.id, now);
     if (!fresh.acted.some((a) => a.memberId === memberId))
@@ -779,10 +783,10 @@ export async function actOnFound(
   });
   if (action === 'write') {
     const r = await startWarmUpOrOutreach(user, personId, 'linkedin', 'recommendation', { skipWarmUp: true });
-    return { ok: true, personId, chatId: r.chat?.id ?? chatId, draftId: r.draft?.id, created };
+    return { ok: true, personId, chatId: r.chat?.id ?? chatId, draftId: r.draft?.id, created, marked };
   }
   if (action === 'warm_up' && chatId) await startWarmUp(user, personId, chatId, now);
-  return { ok: true, personId, chatId, created };
+  return { ok: true, personId, chatId, created, marked };
 }
 
 /**
@@ -792,7 +796,7 @@ export async function actOnFound(
 export async function undoFoundSave(
   user: Pick<User, 'id'>,
   memberId: string,
-  saved: { personId: string; created: boolean },
+  saved: { personId: string; created: boolean; marked?: boolean },
   now = new Date(),
 ): Promise<void> {
   await serial(user.id, async () => {
@@ -802,6 +806,11 @@ export async function undoFoundSave(
   });
   const { undoAdd } = await import('./pipelineAdd');
   await undoAdd(user, { personId: saved.personId, created: saved.created }, now);
+  // someone who was in Orbit before the save stays, as they were: off the People list again if the save put them on
+  if (!saved.created && saved.marked) {
+    const p = await db.people.get(saved.personId);
+    if (p) await db.people.update(p.id, { sources: p.sources.filter((x) => x !== 'manual') });
+  }
 }
 
 /**

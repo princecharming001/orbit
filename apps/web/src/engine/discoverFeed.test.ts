@@ -1,4 +1,4 @@
-import type { User } from '@orbit/core';
+import { isKnownContact, type User } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { mockLinkedInSearchPage, setConnectorsMockForTests } from '../integrations/connectorsMock';
@@ -267,6 +267,9 @@ describe('the Discover feed of new people', () => {
     // saved is only saved: they are in People and nothing is on the pipeline
     expect(await db.chats.count()).toBe(0);
     expect(r.ok && r.chatId).toBeUndefined();
+    // listed in People all the same: a save is the student's own add, which the list reads from 'manual'
+    expect(added.sources).toContain('manual');
+    expect(isKnownContact(added, { hasChat: false })).toBe(true);
     const after = await discoverView(user, NOW);
     expect(after.found.some((c) => c.entry.memberId === pick.entry.memberId)).toBe(false);
     // Undo: out of People again, and back among the people Discover suggests
@@ -280,6 +283,17 @@ describe('the Discover feed of new people', () => {
     const again = await actOnFound(user, pick.entry.memberId, 'save', NOW);
     expect(again).toMatchObject({ ok: true, created: true });
     expect(await db.people.count()).toBe(1);
+    // someone already in Orbit (a look-up from the Map, say) is listed by a save, and off the list again on Undo
+    if (again.ok) await db.people.update(again.personId, { sources: ['linkedin_search'] });
+    if (again.ok)
+      await undoFoundSave(user, pick.entry.memberId, { ...again, created: false, marked: false }, NOW);
+    const looked = await actOnFound(user, pick.entry.memberId, 'save', NOW);
+    expect(looked).toMatchObject({ ok: true, created: false, marked: true });
+    if (looked.ok) {
+      expect((await db.people.get(looked.personId))!.sources).toEqual(['linkedin_search', 'manual']);
+      await undoFoundSave(user, pick.entry.memberId, looked, NOW);
+      expect((await db.people.get(looked.personId))!.sources).toEqual(['linkedin_search']);
+    }
 
     const stripe = after.found.find((c) => c.entry.company === 'Stripe')!;
     const fitBefore = stripe.scored.fit;

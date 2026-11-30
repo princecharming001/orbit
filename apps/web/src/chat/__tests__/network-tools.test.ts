@@ -1,4 +1,4 @@
-import type { Person, User } from '@orbit/core';
+import { hasHistoryWith, isKnownContact, type Person, type User } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
@@ -179,8 +179,10 @@ describe('local mode', () => {
       // saved is only saved: they are in People, and nothing went on the pipeline
       expect(added.summary).not.toMatch(/pipeline/);
       expect(await db.chats.count()).toBe(0);
-      // someone saved from a search is not someone the student knows
-      expect(person.sources).toEqual(['linkedin_search']);
+      // someone saved from a search is the student's own add, so People lists them, but not someone they know
+      expect(person.sources).toEqual(['linkedin_search', 'manual']);
+      expect(isKnownContact(person, { hasChat: false })).toBe(true);
+      expect(hasHistoryWith(person)).toBe(false);
       // asked for the pipeline in the student's own words: the Approve card says so before it happens, and only
       // then is there a card at To contact
       const toPipeline = { recommendationIds: [results[4]!.recommendationId], pipeline: true };

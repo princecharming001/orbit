@@ -329,9 +329,11 @@ describe('POST /source/search with a school', () => {
     const rajId = saved.body.people[0]!.id;
     expect(saved.body.people[0]!.chatId).toBeUndefined();
     expect(await chatsOf(rajId)).toEqual([]);
-    const [rp] = await t.db.sql<{ primary_email: string | null }>`
-      select primary_email from orbit.people where id = ${rajId}::uuid`;
+    const [rp] = await t.db.sql<{ primary_email: string | null; sources: string[] }>`
+      select primary_email, sources from orbit.people where id = ${rajId}::uuid`;
     expect(rp!.primary_email).toBe('rpatel@berkeley.edu');
+    // saved is the student's own add: People lists him with no card ('manual', as for someone added by hand)
+    expect(rp!.sources).toContain('manual');
     const rajFacts = await t.db.sql<{ n: number }>`
       select count(*)::int as n from orbit.facts where person_id = ${rajId}::uuid`;
     expect(rajFacts[0]!.n).toBeGreaterThan(0);

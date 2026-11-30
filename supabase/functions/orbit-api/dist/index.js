@@ -42430,6 +42430,10 @@ async function addSourced(s, userId, ids, opts = {}) {
               select id from orbit.chats
                where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
                order by created_at limit 1`)[0]?.id : await ensureChat(db2, userId, personId, rec.goal_id, now);
+    if (opts.pipeline === false)
+      await db2.sql`
+        update orbit.people set sources = array_append(sources, 'manual'), updated_at = now()
+         where id = ${personId}::uuid and user_id = ${userId}::uuid and not ('manual' = any(sources))`;
     for (const text5 of (c.evidence ?? []).slice(0, 4))
       await db2.sql`
         insert into orbit.facts (user_id, person_id, type, text, source_table, source_id, confidence)

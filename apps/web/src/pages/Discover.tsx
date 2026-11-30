@@ -376,7 +376,11 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
                   next.delete(card.entry.memberId);
                   return next;
                 });
-                void undoFoundSave(user, card.entry.memberId, { personId: r.personId, created: r.created });
+                void undoFoundSave(user, card.entry.memberId, {
+                  personId: r.personId,
+                  created: r.created,
+                  marked: r.marked,
+                });
               },
             },
           });

@@ -598,6 +598,12 @@ export async function addSourced(
                order by created_at limit 1`
           )[0]?.id
         : await ensureChat(db, userId, personId, rec.goal_id, now);
+    // saved with no card: the student's own add all the same, so their People list shows them ('manual' among the
+    // sources, as for someone added by hand)
+    if (opts.pipeline === false)
+      await db.sql`
+        update orbit.people set sources = array_append(sources, 'manual'), updated_at = now()
+         where id = ${personId}::uuid and user_id = ${userId}::uuid and not ('manual' = any(sources))`;
     // what the page said about them becomes the person's facts (plan 31), the research a first message is written
     // from; the same line is never written twice
     for (const text of (c.evidence ?? []).slice(0, 4))

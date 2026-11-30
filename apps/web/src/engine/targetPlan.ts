@@ -567,7 +567,7 @@ async function draftStep(
     // a LinkedIn find joins Orbit only now, when the student picked them (after a reload, from what was kept). They
     // are a person with no pipeline card: a first draft opens none, and a warm-up opens its own when it starts
     if (step.found.raw) rememberFound(step.found.raw as Parameters<typeof rememberFound>[0]);
-    const added = await addLinkedInFound(user, [step.found.id], now, { pipeline: false });
+    const added = await addLinkedInFound(user, [step.found.id], now, { pipeline: false, saved: true });
     if (!added.ok) return undefined;
     step.personId = added.people[0]!.id;
   }
