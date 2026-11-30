@@ -3,7 +3,11 @@
  *
  *   GET  /auth/google/start?redirect=<app url>  → 302 to Google's consent screen (PKCE S256, phase-1 scopes)
  *   GET  /auth/google/callback?code&state       → user, self person, Vault refresh token, integration row,
- *                                                 login code → 302 <app>/auth/done#code=…  (errors: #error=…)
+ *                                                 login code → 302 <app>/auth/done#code=…  (errors: #error=…).
+ *                                                 While the owner's `signups` switch is off (switches.ts) someone
+ *                                                 with no account comes back with #error=signups_closed and the
+ *                                                 sentence to show in `message`; nothing is stored for them, and
+ *                                                 people who already have an account sign in as usual.
  *   POST /auth/session {code}                   → {accessToken, refreshToken, expiresAt, user, isOwner, features}
  *   POST /auth/refresh {refreshToken}           → a rotated pair
  *   POST /auth/logout {refreshToken?}           → revokes this session
@@ -14,8 +18,16 @@ import { normalizeEmail, parseName } from '@orbit/core/text/normalize';
 import { randomToken } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import { featuresShownTo } from '../_shared/features.ts';
-import { authUrl, exchangeCode, PHASE1_SCOPES, pkcePair, verifyIdToken } from '../_shared/google.ts';
+import {
+  authUrl,
+  exchangeCode,
+  PHASE1_SCOPES,
+  pkcePair,
+  revokeToken,
+  verifyIdToken,
+} from '../_shared/google.ts';
 import { badRequest, json, readJson, redirect, unauthorized } from '../_shared/http.ts';
+import { localhostAllowed } from '../_shared/origins.ts';
 import { sqlQueue } from '../_shared/queue.ts';
 import {
   createLoginCode,
@@ -24,6 +36,7 @@ import {
   refreshSession,
   revokeSession,
 } from '../_shared/session.ts';
+import { actionOn, SIGNUPS_CLOSED_TEXT } from '../_shared/switches.ts';
 import { googleRefreshName, sqlVault } from '../_shared/vault.ts';
 import type { Ctx } from './api.ts';
 import { isOwner } from './routes/admin.ts';
@@ -31,8 +44,9 @@ import { isOwner } from './routes/admin.ts';
 const STATE_TTL_MS = 10 * 60_000;
 
 /**
- * Where a sign-in may return to: the configured app's origin, or a local dev server. Returns the base URL (origin +
- * path, no query or hash, no trailing slash), or undefined when it is not allowed.
+ * Where a sign-in may return to: the configured app's origin, or a local dev server while ORBIT_ALLOW_LOCALHOST=1
+ * (origins.ts; never in production, where a login code must not be handed to a page on someone's own machine).
+ * Returns the base URL (origin + path, no query or hash, no trailing slash), or undefined when it is not allowed.
  */
 export function safeRedirect(raw: string | null, appUrl: string): string | undefined {
   if (!raw) return appUrl;
@@ -43,7 +57,10 @@ export function safeRedirect(raw: string | null, appUrl: string): string | undef
     return undefined;
   }
   const app = new URL(appUrl);
-  const local = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+  const local =
+    u.protocol === 'http:' &&
+    (u.hostname === 'localhost' || u.hostname === '127.0.0.1') &&
+    localhostAllowed();
   if (u.origin !== app.origin && !local) return undefined;
   if (u.username || u.password) return undefined;
   return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
@@ -81,8 +98,11 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
   const code = q.get('code');
   if (!code) return done(back, { error: 'no_code' });
 
+  // what Google just granted, so a sign-up that is refused can hand it straight back
+  let granted: string | undefined;
   try {
     const tokens = await exchangeCode(ctx.google!, code, st.code_verifier);
+    granted = tokens.refresh_token ?? tokens.access_token;
     if (!tokens.id_token) return done(back, { error: 'no_id_token' });
     const claims = await verifyIdToken(ctx.google!, tokens.id_token);
     if (!claims.emailVerified) return done(back, { error: 'email_unverified' });
@@ -100,8 +120,21 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
       });
     const loginCode = await createLoginCode(ctx.db, userId, ctx.now());
     return done(back, { code: loginCode });
-  } catch {
+  } catch (e) {
+    if (e instanceof SignupsClosed) {
+      // Orbit keeps nothing for them, so the access Google just gave is revoked rather than left standing
+      if (granted) await revokeToken({ fetch: ctx.fetch }, granted).catch(() => false);
+      return done(back, { error: 'signups_closed', message: SIGNUPS_CLOSED_TEXT });
+    }
     return done(back, { error: 'sign_in_failed' });
+  }
+}
+
+/** Thrown for someone with no account while the owner's `signups` switch is off. Nothing was stored for them. */
+export class SignupsClosed extends Error {
+  constructor() {
+    super(SIGNUPS_CLOSED_TEXT);
+    this.name = 'SignupsClosed';
   }
 }
 
@@ -118,9 +151,15 @@ export interface GoogleSignIn {
 
 /**
  * The user by Google `sub`, their self person with an email identity, the refresh token in Vault and the Google
- * integration row. Returns the user id, or null when the account is being deleted.
+ * integration row. Returns the user id, or null when the account is being deleted. While the owner's `signups`
+ * switch is off, a Google account Orbit has never seen is refused (`SignupsClosed`) before anything is written; one
+ * that already has an Orbit account signs in as always.
  */
 export async function upsertGoogleUser(db: Db, g: GoogleSignIn): Promise<string | null> {
+  if (!(await actionOn(db, 'signups'))) {
+    const [known] = await db.sql<{ id: string }>`select id from orbit.users where google_sub = ${g.sub}`;
+    if (!known) throw new SignupsClosed();
+  }
   const name = parseName(g.name ?? [g.givenName, g.familyName].filter(Boolean).join(' '));
   const first = g.givenName ?? (name.first || null);
   const last = g.familyName ?? (name.last || null);

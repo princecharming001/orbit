@@ -53,7 +53,7 @@ import {
 } from '../providers/unipileWarmup';
 import { firstNameOf } from '../rows.ts';
 import type { Services } from '../services.ts';
-import { switchGate } from '../switches.ts';
+import { actionOn, SWITCH_RECHECK_SEC, switchGate } from '../switches.ts';
 import { localParts, validZone, zonedTime } from '../zones.ts';
 import { writeWarmupWords } from './comment.ts';
 import { loadWarmupRun } from './shape.ts';
@@ -470,6 +470,10 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
   };
   const tomorrow = () => nextWorkingDaySlot(now, tz, s.random);
 
+  // 0. the owner's stop button (switches.ts `warmups`): while it is off no step acts. The step stays pending with
+  //    no try counted, is looked at again in a few minutes, and carries on when the switch is on again.
+  if (!(await actionOn(db, 'warmups')))
+    return defer('paused', new Date(now.getTime() + SWITCH_RECHECK_SEC * 1000));
   // 1. should this run still go on at all?
   const [stop] = await db.sql<{ reason: string | null }>`
     select orbit.warmup_stop_reason(${st.warmup_id}::uuid) as reason`;

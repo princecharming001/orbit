@@ -97,7 +97,9 @@ describe('the proxy: memory and resume reads', () => {
     expect(upstream).toHaveLength(1);
     expect(upstream[0]!.headers.get('x-api-key')).toBe('server-key');
     const keys = taken[0]!.map((b) => b.key);
-    expect(keys).toHaveLength(4);
+    // the chat's counters for a caller without a session (minute, day, everyone without a session, everyone), and
+    // the read's own
+    expect(keys).toHaveLength(5);
     expect(keys.some((k) => k.startsWith('orbit:day:'))).toBe(true);
     expect(keys.some((k) => k.startsWith('orbit:memory:'))).toBe(true);
     expect(taken[0]!.find((b) => b.key.startsWith('orbit:memory:'))!.limit).toBe(3000);

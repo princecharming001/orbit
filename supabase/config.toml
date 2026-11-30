@@ -1,0 +1,45 @@
+# Orbit's Edge Functions, as they are deployed today (checked against the project on 2026-11-30).
+#
+# Every one of them runs with Supabase's own JWT check OFF, because none of them is called with a Supabase JWT:
+# each function does its own check, named beside it below. Until this file existed the setting lived only in the
+# `--no-verify-jwt` flag of each deploy command (supabase/functions/README.md), so one deploy without the flag would
+# have turned the check on and broken sign-in with Supabase's "Invalid JWT" answer. With this file the CLI reads the
+# setting from here, and the flag is no longer needed.
+#
+# This file changes nothing by itself. It takes effect on the next `supabase functions deploy <name>`.
+# The Supabase project is shared with other products: only the functions in this folder are listed, and nothing here
+# touches any other function in the project.
+
+project_id = "orbit"
+
+# Account mode's API. Checks its own HS256 session token on every route that needs one (api.ts).
+[functions.orbit-api]
+verify_jwt = false
+
+# Drains the job queues every minute. Requires the x-orbit-cron header to equal ORBIT_CRON_SECRET.
+[functions.orbit-worker]
+verify_jwt = false
+
+# Gmail push, Unipile and Zoom webhooks. Each route checks its own shared secret or signature.
+[functions.orbit-webhooks]
+verify_jwt = false
+
+# "Orbit is ready" notices. Student routes check the Orbit session; the sweep requires the cron secret.
+[functions.orbit-notify]
+verify_jwt = false
+
+# The shared Claude proxy. Checks the Origin, counts per network and per user, and caps the dollars.
+[functions.orbit-claude]
+verify_jwt = false
+
+# LinkedIn and Village for local mode. Checks the Origin, the signed account token and per-network counters.
+[functions.orbit-connectors]
+verify_jwt = false
+
+# Deep research for local mode. Checks the Origin, the LinkedIn account token and its counters.
+[functions.orbit-research]
+verify_jwt = false
+
+# Meeting notes and scheduling links for local mode. Checks the Origin and per-network counters.
+[functions.orbit-notes]
+verify_jwt = false

@@ -139,6 +139,11 @@ export interface LogLine {
   error_message?: string;
   /** the top stack frames: function names and bundle positions */
   error_at?: string;
+  /**
+   * `kind: 'client_error'` only: a crash reported by a browser (orbit-api POST /client-error), already cut short and
+   * scrubbed of addresses, tokens and ids. Never a request body.
+   */
+  client?: { name: string; message: string; stack: string[]; route: string; build: string; ua: string };
 }
 
 export type LogSink = (line: string) => void;

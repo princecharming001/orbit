@@ -965,6 +965,10 @@ describe('/account', () => {
       gmailStop: 'done',
       googleRevoke: 'done',
       unipile: 'done',
+      // nothing of these was connected (account-cleanup.test.ts covers them)
+      instagram: 'skipped',
+      zoom: 'skipped',
+      x: 'skipped',
     });
     const urls = calls.map((c) => `${c.method} ${c.url}`);
     expect(urls).toContain('POST https://gmail.googleapis.com/gmail/v1/users/me/stop');

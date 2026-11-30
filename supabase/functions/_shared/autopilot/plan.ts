@@ -48,6 +48,7 @@ import { goalPaused } from '../replies/breaker.ts';
 import { raiseCard } from '../replies/cards.ts';
 import type { Services } from '../services.ts';
 import { NO_SOURCES, offeredOf, sourcesFor } from '../sources/states.ts';
+import { actionOn } from '../switches.ts';
 import { notesOf, storedCard } from '../voice/voice.ts';
 import { localParts, validZone, zonedTime } from '../zones.ts';
 import { firstTouchRungOf } from './autopilot.ts';
@@ -174,6 +175,8 @@ export async function runAutopilotPlan(s: Services, userId: string): Promise<Pla
     typeof settings.autopilot_paused_until === 'string' &&
     new Date(settings.autopilot_paused_until).getTime() > now.getTime();
   if (paused) return { ...out, reason: 'paused' };
+  // the owner's stop button (switches.ts `auto_sends`): while it is off no first message is written or approved
+  if (!(await actionOn(db, 'auto_sends'))) return { ...out, reason: 'paused' };
 
   const goals = (
     await db.sql<GoalRow>`
@@ -551,6 +554,7 @@ async function writeFirstTouch(
  */
 export async function firstTouchStillWanted(s: Services, userId: string, goalId: string): Promise<boolean> {
   const now = s.now();
+  if (!(await actionOn(s.db, 'auto_sends'))) return false;
   const user = await loadUserRow(s.db, userId);
   const settings = user.settings ?? {};
   if (

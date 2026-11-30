@@ -7,6 +7,7 @@ import {
   postgrestCompanyCache,
   postgrestLinks,
   postgrestSharedReads,
+  postgrestSwitchOn,
   postgrestTake,
   postgrestTargetTake,
   postgrestUsage,
@@ -87,6 +88,8 @@ Deno.serve(
       ? { externalUserId: villageExternalUser || 'orbit-local', email: villageEmail }
       : undefined,
     origins: defaultOrigins,
+    // the owner's stop button for every send (Settings, Launch): off, /send sends nothing; read every 30 seconds
+    sendsOn: url && serviceKey ? postgrestSwitchOn(url, serviceKey, 'sends') : undefined,
     // per-visitor counters in the shared store orbit-claude uses; in memory when it is not reachable from here
     take: url && serviceKey ? postgrestTake(url, serviceKey) : memoryTake(),
     salt: serviceKey.slice(-16) || 'orbit',

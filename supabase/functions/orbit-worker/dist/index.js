@@ -2310,6 +2310,24 @@ function switchGate(db2, provider, clock) {
   if (!db2) return void 0;
   return async () => !(await providersOff(db2, clock)).has(provider);
 }
+var ACTION_TTL_MS = 3e4;
+var actionCache = /* @__PURE__ */ new WeakMap();
+function actionsOff(db2, clock = Date.now) {
+  const hit = actionCache.get(db2);
+  if (hit && clock() - hit.at < ACTION_TTL_MS) return hit.off;
+  const off = Promise.resolve().then(() => db2.sql`select public.orbit_providers_off() as off`).then((rows) => new Set(rows[0]?.off ?? [])).catch(() => /* @__PURE__ */ new Set());
+  actionCache.set(db2, { at: clock(), off });
+  return off;
+}
+async function actionOn(db2, action, clock) {
+  return !(await actionsOff(db2, clock)).has(action);
+}
+var SENDS_PAUSED = "sends_paused";
+var AUTO_SENDS_PAUSED = "auto_sends_paused";
+var SENDS_PAUSED_TAP = "sends_paused_tap";
+var SENDS_PAUSED_TEXT = "Sending is paused by Orbit for a moment. Your message is kept and will go out.";
+var SENDS_PAUSED_TAP_TEXT = "Sending is paused by Orbit for a moment. Your message is kept. Send it again in a little while.";
+var SWITCH_RECHECK_SEC = 5 * 60;
 
 // supabase/functions/_shared/vault.ts
 function sqlVault(db2) {
@@ -11755,21 +11773,207 @@ function seniorityOfTitle(raw, founder, hasFamily) {
   }
 }
 
-// supabase/functions/_shared/postings.ts
-var POSTING_USER_AGENT = "Mozilla/5.0 (compatible; OrbitResearch/1.0; +https://tryorbit.today/remove-me)";
-function postingUrlProblem(raw) {
+// supabase/functions/_shared/safeFetch.ts
+var MAX_HOPS = 5;
+var MAX_BODY_BYTES = 2e6;
+var DEFAULT_TIMEOUT_MS = 8e3;
+var PRIVATE_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".intranet",
+  ".lan",
+  ".home",
+  ".corp",
+  ".home.arpa",
+  ".in-addr.arpa",
+  ".ip6.arpa"
+];
+var ADDRESS_ECHO_DOMAINS = [
+  "nip.io",
+  "sslip.io",
+  "xip.io",
+  "localtest.me",
+  "lvh.me",
+  "vcap.me",
+  "lacolhost.com"
+];
+function hostIsPrivate(hostname) {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) return true;
+  if (host.includes(":") || host.startsWith("[")) return true;
+  if (/^\d+(\.\d+){3}$/.test(host)) return true;
+  if (/^[\d.]+$/.test(host)) return true;
+  if (host === "localhost" || !host.includes(".")) return true;
+  if (PRIVATE_SUFFIXES.some((s) => host.endsWith(s))) return true;
+  if (ADDRESS_ECHO_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) return true;
+  return false;
+}
+function publicUrlProblem(raw) {
   let u2;
   try {
     u2 = new URL(raw);
   } catch {
-    return "That is not a link.";
+    return "not_a_link";
   }
-  if (u2.protocol !== "https:" && u2.protocol !== "http:") return "Only web links can be read.";
-  const host = u2.hostname.toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal") || host.endsWith(".local") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":") || !host.includes("."))
-    return "That link cannot be read.";
-  if (u2.username || u2.password) return "That link cannot be read.";
+  if (u2.protocol !== "https:" && u2.protocol !== "http:") return "not_web";
+  if (hostIsPrivate(u2.hostname)) return "private_host";
+  if (u2.username || u2.password) return "credentials";
   return void 0;
+}
+function addressIsPrivate(ip) {
+  const a = ip.trim().toLowerCase();
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
+  if (v4) {
+    const [p2, q] = [Number(v4[1]), Number(v4[2])];
+    return p2 === 0 || p2 === 10 || p2 === 127 || p2 === 100 && q >= 64 && q <= 127 || p2 === 169 && q === 254 || p2 === 172 && q >= 16 && q <= 31 || p2 === 192 && q === 168 || p2 === 192 && q === 0 || p2 === 198 && (q === 18 || q === 19) || p2 >= 224;
+  }
+  if (!a.includes(":")) return true;
+  if (a === "::" || a === "::1") return true;
+  const mapped = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(a);
+  if (mapped) return addressIsPrivate(mapped[1]);
+  if (/^::ffff:/.test(a)) return true;
+  const first = Number.parseInt(a.split(":")[0] || "0", 16);
+  if ((first & 65024) === 64512) return true;
+  if ((first & 65472) === 65152) return true;
+  if ((first & 65280) === 65280) return true;
+  return false;
+}
+var LOOKUP_TIMEOUT_MS = 1500;
+var LOOKUP_GIVE_UP_AFTER = 3;
+var LOOKUP_KEEP_MS = 5 * 6e4;
+var LOOKUP_KEEP_MAX = 500;
+function guardedResolver(lookup, clock = Date.now) {
+  const kept = /* @__PURE__ */ new Map();
+  let failures = 0;
+  return async (hostname) => {
+    if (failures >= LOOKUP_GIVE_UP_AFTER) return [];
+    const hit = kept.get(hostname);
+    if (hit && clock() - hit.at < LOOKUP_KEEP_MS) return hit.answers;
+    let timer;
+    try {
+      const answers = await Promise.race([
+        lookup(hostname),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("lookup timed out")), LOOKUP_TIMEOUT_MS);
+        })
+      ]);
+      failures = 0;
+      if (kept.size >= LOOKUP_KEEP_MAX) kept.clear();
+      kept.set(hostname, { at: clock(), answers });
+      return answers;
+    } catch {
+      failures++;
+      return [];
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+}
+var runtimeResolver = (() => {
+  const deno = globalThis.Deno;
+  const resolve = deno?.resolveDns;
+  if (typeof resolve !== "function") return void 0;
+  return guardedResolver(async (hostname) => {
+    const [a, aaaa] = await Promise.allSettled([
+      resolve.call(deno, hostname, "A"),
+      resolve.call(deno, hostname, "AAAA")
+    ]);
+    if (a.status === "rejected" && aaaa.status === "rejected") throw new Error("no answer");
+    return [...a.status === "fulfilled" ? a.value : [], ...aaaa.status === "fulfilled" ? aaaa.value : []];
+  });
+})();
+async function nameIsPrivate(hostname, resolve) {
+  if (!resolve) return false;
+  let answers;
+  try {
+    answers = await resolve(hostname);
+  } catch {
+    return false;
+  }
+  return answers.some(addressIsPrivate);
+}
+function drop(body2) {
+  void body2?.cancel().catch(() => void 0);
+}
+async function readText(res, max) {
+  const reader = res.body?.getReader();
+  if (!reader) return { text: "", truncated: false };
+  const chunks3 = [];
+  let size = 0;
+  let truncated = false;
+  for (; ; ) {
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
+    if (size + value.length >= max) {
+      chunks3.push(value.subarray(0, max - size));
+      size = max;
+      truncated = true;
+      void reader.cancel().catch(() => void 0);
+      break;
+    }
+    chunks3.push(value);
+    size += value.length;
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks3) {
+    all.set(c, at);
+    at += c.length;
+  }
+  return { text: new TextDecoder().decode(all), truncated };
+}
+async function fetchPublic(url, opts = {}) {
+  const doFetch = opts.fetch ?? fetch;
+  const resolve = opts.resolve ?? runtimeResolver;
+  const maxHops = opts.maxHops ?? MAX_HOPS;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const timedOut3 = new Promise((_, reject) => {
+    ctrl.signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true });
+  });
+  timedOut3.catch(() => void 0);
+  try {
+    let at = url;
+    for (let hop = 0; hop <= maxHops; hop++) {
+      if (publicUrlProblem(at) || opts.refuse?.(at)) return void 0;
+      if (await Promise.race([nameIsPrivate(new URL(at).hostname, resolve), timedOut3])) return void 0;
+      const res = await doFetch(at, { redirect: "manual", signal: ctrl.signal, headers: opts.headers });
+      const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+      if (next) {
+        drop(res.body);
+        try {
+          at = new URL(next, at).toString();
+        } catch {
+          return void 0;
+        }
+        continue;
+      }
+      const type = res.headers.get("content-type") ?? "";
+      const base2 = { url: at, status: res.status, ok: res.ok, type };
+      if (opts.types && type && !opts.types.test(type)) {
+        drop(res.body);
+        return { ...base2, text: "", skipped: true, truncated: false };
+      }
+      const body2 = await Promise.race([readText(res, opts.maxBytes ?? MAX_BODY_BYTES), timedOut3]);
+      return { ...base2, ...body2, skipped: false };
+    }
+    return void 0;
+  } catch {
+    return void 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// supabase/functions/_shared/postings.ts
+var POSTING_USER_AGENT = "Mozilla/5.0 (compatible; OrbitResearch/1.0; +https://tryorbit.today/remove-me)";
+function postingUrlProblem(raw) {
+  const problem = publicUrlProblem(raw);
+  if (!problem) return void 0;
+  if (problem === "not_a_link") return "That is not a link.";
+  if (problem === "not_web") return "Only web links can be read.";
+  return "That link cannot be read.";
 }
 var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 function decodeEntities(s) {
@@ -12385,7 +12589,7 @@ async function keep(db2, listings, o) {
 }
 
 // supabase/functions/_shared/roles/readers/http.ts
-var DEFAULT_TIMEOUT_MS = 15e3;
+var DEFAULT_TIMEOUT_MS2 = 15e3;
 var DEFAULT_MAX_BYTES = 8e6;
 var MAX_WAIT_MS = 2e4;
 var sleepFor = (net) => net.sleep ?? ((ms2) => new Promise((r) => setTimeout(r, ms2)));
@@ -12440,7 +12644,7 @@ async function askText(net, url, o = {}) {
           ...o.headers
         },
         body: o.body !== void 0 ? JSON.stringify(o.body) : void 0,
-        signal: AbortSignal.timeout(net.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+        signal: AbortSignal.timeout(net.timeoutMs ?? DEFAULT_TIMEOUT_MS2)
       });
     } catch (e) {
       last = fail("network", e instanceof Error ? e.message.slice(0, 200) : "fetch failed");
@@ -30150,6 +30354,7 @@ async function approveIfAllowed(s, userId, draft, cls, now, extra = {}) {
   const paused = u2.settings?.autopilot_paused_until;
   if (typeof paused === "string" && new Date(paused).getTime() > now.getTime())
     reasons.push("autopilot paused");
+  if (!await actionOn(db2, "auto_sends")) reasons.push("paused by Orbit");
   if (askUserMarkers(`${draft.subject ?? ""}
 ${draft.body}`).length) reasons.push("needs_input");
   if (reasons.length) return { action: "drafted", draftId: draft.id, reasons: [...new Set(reasons)] };
@@ -30272,6 +30477,9 @@ var FIRST_TOUCH = [...AUTO_FIRST_TOUCH_KINDS];
 var HOLD_REASONS = {
   review_window: "It waits for your evening review.",
   autopilot_paused: "Autopilot is paused.",
+  [SENDS_PAUSED]: SENDS_PAUSED_TEXT,
+  [AUTO_SENDS_PAUSED]: SENDS_PAUSED_TEXT,
+  [SENDS_PAUSED_TAP]: SENDS_PAUSED_TAP_TEXT,
   goal_paused: "The breaker paused this goal.",
   held: "You held it.",
   needs_input: "It needs one answer from you.",
@@ -30362,6 +30570,7 @@ async function runAutopilotPlan(s, userId) {
   const tz = validZone(user.timezone) ?? "America/New_York";
   const paused = typeof settings.autopilot_paused_until === "string" && new Date(settings.autopilot_paused_until).getTime() > now.getTime();
   if (paused) return { ...out, reason: "paused" };
+  if (!await actionOn(db2, "auto_sends")) return { ...out, reason: "paused" };
   const goals = (await db2.sql`
       select id, kind, title, targets, autonomy_level, priority from orbit.goals
        where user_id = ${userId}::uuid and status = 'active' and deleted_at is null
@@ -30659,6 +30868,7 @@ async function writeFirstTouch(s, userId, goal, c, ctx) {
 }
 async function firstTouchStillWanted(s, userId, goalId) {
   const now = s.now();
+  if (!await actionOn(s.db, "auto_sends")) return false;
   const user = await loadUserRow(s.db, userId);
   const settings = user.settings ?? {};
   if (typeof settings.autopilot_paused_until === "string" && new Date(settings.autopilot_paused_until).getTime() > now.getTime())
@@ -35323,10 +35533,31 @@ async function sendDraft(s, draftId) {
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2, until: iso3(at) });
     return { status: "held", reason: reason2 };
   };
+  const pausedByOrbit = async (reason2) => {
+    const at = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3);
+    await settle2("approved", { error: reason2, send_at: at });
+    await s.queue.enqueue(
+      {
+        kind: "send.draft",
+        userId,
+        payload: { draftId: d.id },
+        dedupeKey: `send:${d.id}:${reason2}:${iso3(at)}`
+      },
+      { delaySec: SWITCH_RECHECK_SEC }
+    );
+    if (d.error !== reason2) await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
+    return { status: "held", reason: reason2 };
+  };
   if (d.channel === "imessage") {
     await settle2("draft", { error: "imessage_handoff" });
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "imessage_handoff" });
     return { status: "held", reason: "imessage_handoff" };
+  }
+  if (!await actionOn(db2, "sends")) {
+    if (!isTap(d.channel)) return pausedByOrbit(SENDS_PAUSED);
+    await settle2("draft", { error: SENDS_PAUSED_TAP });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: SENDS_PAUSED_TAP });
+    return { status: "held", reason: SENDS_PAUSED_TAP };
   }
   const channel = d.channel;
   if (channel === "instagram" || channel === "x") {
@@ -35391,6 +35622,8 @@ ${d.body}`)) {
     await settle2("failed", { error: "no_user" });
     return { status: "failed", error: "no_user" };
   }
+  if (agentApproved && !userApproved && !await actionOn(db2, "auto_sends"))
+    return pausedByOrbit(AUTO_SENDS_PAUSED);
   const paused = aheadOf(u2.settings, "autopilot_paused_until", now);
   if (paused && (agentApproved && !userApproved || Number(d.autonomy_level) >= 1))
     return later(
@@ -36066,7 +36299,9 @@ async function cadenceLadder(s, userId, st, a, channel, draft) {
   const paused = !!st.pausedUntil && now.getTime() < new Date(st.pausedUntil).getTime() || goalPaused(st.settings, a.goalId ?? null, now);
   const score = st.input.people.get(a.personId)?.score ?? 0;
   if (level >= 1 && channel === "gmail" && st.autoKinds.includes(a.draftKind) && draft.validator?.ok && score >= AUTO_SEND_MIN_SCORE && !paused && askUserMarkers(`${draft.subject ?? ""}
-${draft.body}`).length === 0) {
+${draft.body}`).length === 0 && // the owner's stop button (switches.ts `auto_sends`): while it is off nothing is approved on Orbit's own, and
+  // the draft waits for the student
+  await actionOn(db2, "auto_sends")) {
     const sendAt = nextSendWindow(
       now,
       st.input.people.get(a.personId)?.timeZone ?? st.timezone,
@@ -36844,24 +37079,18 @@ function distinctiveSlug(slug) {
 async function exists(site, handle, doFetch, timeoutMs) {
   if (site.pattern && !site.pattern.test(handle)) return false;
   const target = (site.probe ?? site.url).replaceAll("{u}", encodeURIComponent(handle));
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const r = await doFetch(target, {
-      redirect: "follow",
-      signal: ctrl.signal,
-      headers: { "user-agent": "Mozilla/5.0 (Orbit research)", ...site.headers ?? {} }
-    });
-    if (site.check === "status") return r.ok;
-    if (!r.ok && r.status !== 404) return false;
-    const body2 = (await r.text()).slice(0, 4e5);
-    if (site.check === "absent") return r.ok && !(site.strs ?? []).some((s) => body2.includes(s));
-    return (site.strs ?? []).some((s) => body2.includes(s));
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
+  const r = await fetchPublic(target, {
+    fetch: doFetch,
+    timeoutMs,
+    maxBytes: 4e5,
+    headers: { "user-agent": "Mozilla/5.0 (Orbit research)", ...site.headers ?? {} }
+  });
+  if (!r) return false;
+  if (site.check === "status") return r.ok;
+  if (!r.ok && r.status !== 404) return false;
+  const body2 = r.text;
+  if (site.check === "absent") return r.ok && !(site.strs ?? []).some((s) => body2.includes(s));
+  return (site.strs ?? []).some((s) => body2.includes(s));
 }
 async function findAccounts(handles, opts = {}) {
   const doFetch = opts.fetch ?? fetch;
@@ -36877,7 +37106,7 @@ async function findAccounts(handles, opts = {}) {
 
 // supabase/functions/_shared/research/pageText.ts
 var PAGE_TEXT_CHARS = 9e3;
-var MAX_BYTES = 15e5;
+var MAX_BYTES = 2e6;
 var UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 var ENTITIES3 = {
   amp: "&",
@@ -36975,19 +37204,19 @@ function profileLinks(html, base2) {
 }
 async function fetchPage(url, opts = {}) {
   if (isBlockedSource(url) || !/^https?:\/\//i.test(url)) return void 0;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 6e3);
   try {
-    const r = await (opts.fetch ?? fetch)(url, {
-      redirect: "follow",
-      signal: ctrl.signal,
+    const r = await fetchPublic(url, {
+      fetch: opts.fetch,
+      timeoutMs: opts.timeoutMs ?? 6e3,
+      maxBytes: MAX_BYTES,
+      types: /html|xml|text\/plain/i,
+      refuse: isBlockedSource,
       headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml", "accept-language": "en-US,en" }
     });
-    if (!r.ok) return void 0;
-    const type = r.headers.get("content-type") ?? "";
-    if (type && !/html|xml|text\/plain/i.test(type)) return void 0;
-    const raw = (await r.text()).slice(0, MAX_BYTES);
-    const finalUrl = r.url || url;
+    if (!r?.ok || r.skipped) return void 0;
+    const type = r.type;
+    const raw = r.text;
+    const finalUrl = r.url;
     if (/text\/plain/i.test(type))
       return { url: finalUrl, text: raw.slice(0, PAGE_TEXT_CHARS), profiles: [], published: null };
     const read = htmlToText2(raw);
@@ -37001,8 +37230,6 @@ async function fetchPage(url, opts = {}) {
     };
   } catch {
     return void 0;
-  } finally {
-    clearTimeout(timer);
   }
 }
 for (const table of [ENTITIES3]) Object.setPrototypeOf(table, null);
@@ -39167,23 +39394,14 @@ function linksFor(anchors, people, base2) {
 }
 async function fetchHtml(url, doFetch, timeoutMs) {
   if (isBlockedSource(url) || !/^https?:\/\//i.test(url)) return void 0;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const r = await doFetch(url, {
-      redirect: "follow",
-      signal: ctrl.signal,
-      headers: { "user-agent": UA2, accept: "text/html,application/xhtml+xml", "accept-language": "en-US,en" }
-    });
-    if (!r.ok) return void 0;
-    const type = r.headers.get("content-type") ?? "";
-    if (type && !/html|xml/i.test(type)) return void 0;
-    return (await r.text()).slice(0, 15e5);
-  } catch {
-    return void 0;
-  } finally {
-    clearTimeout(timer);
-  }
+  const r = await fetchPublic(url, {
+    fetch: doFetch,
+    timeoutMs,
+    types: /html|xml/i,
+    refuse: isBlockedSource,
+    headers: { "user-agent": UA2, accept: "text/html,application/xhtml+xml", "accept-language": "en-US,en" }
+  });
+  return r?.ok && !r.skipped ? r.text : void 0;
 }
 function webProfileUser(ask, person, page2) {
   return [
@@ -39451,8 +39669,8 @@ async function sourcePeople(deps, input) {
   if (g.peopleOnly) merged = merged.filter((c) => c.entity === "person");
   if (deps.inPipeline) {
     const inPipeline2 = deps.inPipeline;
-    const drop = await mapLimit2(merged, LOOKUP_CONCURRENCY, (c) => inPipeline2(c));
-    merged = merged.filter((_, i) => !drop[i]);
+    const drop2 = await mapLimit2(merged, LOOKUP_CONCURRENCY, (c) => inPipeline2(c));
+    merged = merged.filter((_, i) => !drop2[i]);
   }
   const dedupeMs = lap();
   const rows = await rank(ctx, merged.slice(0, MAX_SCORED), batchId);
@@ -41107,6 +41325,8 @@ async function runWarmupStep(s, userId, stepId) {
     return { kind: "waiting", why, until: until.toISOString() };
   };
   const tomorrow = () => nextWorkingDaySlot(now, tz, s.random);
+  if (!await actionOn(db2, "warmups"))
+    return defer("paused", new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3));
   const [stop] = await db2.sql`
     select orbit.warmup_stop_reason(${st.warmup_id}::uuid) as reason`;
   if (stop?.reason) {
@@ -44956,7 +45176,7 @@ async function getPage(net, url, domain) {
       res = await net.fetch(at, {
         headers: { "user-agent": POSTING_USER_AGENT, accept: "text/html,application/xhtml+xml" },
         redirect: "manual",
-        signal: AbortSignal.timeout(net.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+        signal: AbortSignal.timeout(net.timeoutMs ?? DEFAULT_TIMEOUT_MS2)
       });
     } catch {
       return { status: 0, url: at };
@@ -45569,7 +45789,7 @@ async function readUrlWith(net, url, linkedin, depth) {
 function readUrl(net, url, linkedin) {
   return readUrlWith(net, url.trim(), linkedin, 0);
 }
-async function readText(net, j, linkedin) {
+async function readText2(net, j, linkedin) {
   const fromUrl = boardOfUrl(j.url);
   const token2 = j.token ?? fromUrl?.token;
   const tail = j.external_id.split("/").pop();
@@ -45639,7 +45859,7 @@ async function text2(db2, net, jobId, linkedin) {
   if (!j) return void 0;
   if (j.text && j.text_read_at && now.getTime() - new Date(j.text_read_at).getTime() < TEXT_FRESH_MS)
     return j.text;
-  const got = await readText(net, j, linkedin).catch(() => ({
+  const got = await readText2(net, j, linkedin).catch(() => ({
     ok: false,
     reason: "unreadable"
   }));

@@ -33,6 +33,13 @@ import { HttpError } from '../http.ts';
 import { type GoalPause, pausedGoalsOf, setGoalPause } from '../replies/breaker.ts';
 import { questionOf } from '../replies/replies.ts';
 import { iso } from '../rows.ts';
+import {
+  AUTO_SENDS_PAUSED,
+  SENDS_PAUSED,
+  SENDS_PAUSED_TAP,
+  SENDS_PAUSED_TAP_TEXT,
+  SENDS_PAUSED_TEXT,
+} from '../switches.ts';
 import { validZone, zonedTime } from '../zones.ts';
 
 const FIRST_TOUCH: string[] = [...AUTO_FIRST_TOUCH_KINDS];
@@ -49,6 +56,9 @@ export const RUNG_NEEDED: Record<AutopilotRung['kind'], number> = {
 export const HOLD_REASONS: Record<string, string> = {
   review_window: 'It waits for your evening review.',
   autopilot_paused: 'Autopilot is paused.',
+  [SENDS_PAUSED]: SENDS_PAUSED_TEXT,
+  [AUTO_SENDS_PAUSED]: SENDS_PAUSED_TEXT,
+  [SENDS_PAUSED_TAP]: SENDS_PAUSED_TAP_TEXT,
   goal_paused: 'The breaker paused this goal.',
   held: 'You held it.',
   needs_input: 'It needs one answer from you.',

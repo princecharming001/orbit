@@ -19,7 +19,8 @@
  * Every existing limit holds: the invite caps (SEND_CAPS, 15 a day and 60 a week, counted from the `linkedin.invite`
  * audit rows this writes too), the swarm limit on the profile look (`linkedinInvite`), and the hard rules about who
  * is never written to (do not contact, a profile that reads as under 18). Whatever stops it, the person is saved and
- * the answer says why in words the screen shows as they are.
+ * the answer says why in words the screen shows as they are. The owner's `sends` stop button (switches.ts) stops it
+ * too: the person is saved, nothing is asked of LinkedIn, and a later click can send.
  */
 import { looksLikeMinor } from '@orbit/core/safety/rules';
 import {
@@ -34,6 +35,7 @@ import { inviteCapReached, STUCK_SENDING_MS } from '../sending/send.ts';
 import { linkedinInvite } from '../sending/transport.ts';
 import type { Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
+import { actionOn, SENDS_PAUSED_CONNECT_TEXT } from '../switches.ts';
 import { addSourced, ensureChat } from './run.ts';
 
 /** Why the student's LinkedIn cannot send, by the status of their link. */
@@ -164,6 +166,9 @@ export async function connectSourced(
      where user_id = ${userId}::uuid and provider = 'linkedin'`;
   if (acct?.status !== 'active' || !acct.external_account_id)
     return saved('linkedin_not_active', (acct && NOT_ACTIVE[acct.status]) || undefined);
+
+  // the owner's stop button for every send: no request goes, and no marker is left, so a later click can send
+  if (!(await actionOn(db, 'sends'))) return saved('unavailable', SENDS_PAUSED_CONNECT_TEXT);
 
   // 5. the caps, before anything is asked of LinkedIn
   const cap = await inviteCapReached(db, userId, now);

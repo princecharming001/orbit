@@ -49,10 +49,21 @@ function windows(now: Date) {
   return { day, minute, endOfDay: endOfDay.toISOString(), endOfMinute: endOfMinute.toISOString() };
 }
 
-/** Per-minute bucket for a hashed caller IP. */
-export function ipBuckets(prefix: string, visitor: string, now: Date, perMinute: number): Bucket[] {
+/** Per-minute bucket for a hashed caller IP, and a per-day one when `perDay` is given. */
+export function ipBuckets(
+  prefix: string,
+  visitor: string,
+  now: Date,
+  perMinute: number,
+  perDay?: number,
+): Bucket[] {
   const w = windows(now);
-  return [{ key: `${prefix}:min:${w.minute}:ip:${visitor}`, limit: perMinute, expires: w.endOfMinute }];
+  return [
+    { key: `${prefix}:min:${w.minute}:ip:${visitor}`, limit: perMinute, expires: w.endOfMinute },
+    ...(perDay === undefined
+      ? []
+      : [{ key: `${prefix}:day:${w.day}:ip:${visitor}`, limit: perDay, expires: w.endOfDay }]),
+  ];
 }
 
 /** Per-minute and per-day buckets for a signed-in user (hashed). */

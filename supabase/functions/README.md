@@ -36,6 +36,10 @@ Plan: `docs/plan/16-network-agent-infrastructure.md` (§9, §11–§13, §16, §
 
 ## Deploy
 
+`supabase/config.toml` pins `verify_jwt = false` for every function here, so a deploy without the
+`--no-verify-jwt` flag no longer turns Supabase's JWT check on. The flag in the commands below is kept as a second
+guard. Stopping things without a deploy, rolling a function back and where the logs are: `docs/runbook-launch.md`.
+
 Run from the repository root, with the Supabase CLI linked to the project (`supabase link --project-ref <ref>`):
 
 ```sh
@@ -59,7 +63,9 @@ supabase functions deploy orbit-webhooks --no-verify-jwt
 | `ORBIT_SESSION_SECRET` | orbit-api | yes | 32 random bytes, base64 (`openssl rand -base64 32`). Signs Orbit access tokens |
 | `ORBIT_GOOGLE_CLIENT_ID`, `ORBIT_GOOGLE_CLIENT_SECRET` | orbit-api, orbit-worker | for `/auth/google/*` (H2) and the Google sync jobs | Web OAuth client with redirect URI below. Without them the worker ends Gmail, Calendar and contacts jobs as `skipped` |
 | `ORBIT_GOOGLE_REDIRECT_URI` | orbit-api | no | Default `<SUPABASE_URL>/functions/v1/orbit-api/auth/google/callback` |
-| `ORBIT_APP_URL` | orbit-api | no | Where sign-in returns (`<app>/auth/done#code=…`). Default `https://tryorbit.today`; `http://localhost:*` is always allowed for development |
+| `ORBIT_APP_URL` | orbit-api | no | Where sign-in returns (`<app>/auth/done#code=…`). Default `https://tryorbit.today` |
+| `ORBIT_ALLOW_LOCALHOST` | every function | no | Set to `1` on a project used for development only: `http://localhost:*` and `http://127.0.0.1:*` are then one of Orbit's origins (CORS) and a place a sign-in may return to (`_shared/origins.ts`). Leave it unset in production |
+| `ORBIT_ANON_DAILY_USD`, `ORBIT_LIMIT_ANON_GLOBAL_PER_DAY` | orbit-claude | no | The pool everyone without a signed-in session shares: dollars a day (default 3) and requests a day (default 20000). When either is used up they are told to sign in; signed-in students are not counted in it |
 | `UNIPILE_API_KEY`, `UNIPILE_BASE_URL` | orbit-api, orbit-worker | for LinkedIn (H5) | Hosted auth (`/linkedin/connect/start`), `/linkedin/sync`, the `sync.linkedin` job and account deletion. Without them LinkedIn routes answer unconfigured and LinkedIn jobs end `skipped` |
 | `GMAIL_PUBSUB_TOPIC` | orbit-worker | no (H3) | `projects/<gcp project>/topics/orbit-gmail`; without it no Gmail watch is registered and the 10-minute poll keeps mail current |
 | `ORBIT_ANTHROPIC_API_KEY` | orbit-worker | no | Haiku for replies the heuristic classifier is unsure of (§8.6); without it the heuristic answer is kept |

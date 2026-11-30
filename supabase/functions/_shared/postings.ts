@@ -10,6 +10,7 @@
  * so it runs under Node tests.
  */
 import { costUsd, type Usage } from './prices.ts';
+import { publicUrlProblem } from './safeFetch.ts';
 
 export interface Posting {
   company: string;
@@ -67,28 +68,17 @@ const MAX_BYTES = 1_500_000;
 const MAX_TEXT = 14_000;
 export const POSTING_MODEL = 'claude-haiku-5-5';
 
-/** Addresses this route never fetches: anything that is not public http(s) on a normal host. */
+/**
+ * Addresses this route never fetches: anything that is not public http(s) on a normal host. The rule itself lives in
+ * safeFetch.ts (`publicUrlProblem`), shared with the research and sourcing fetchers; this says it in the reader's
+ * words.
+ */
 export function postingUrlProblem(raw: string): string | undefined {
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    return 'That is not a link.';
-  }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return 'Only web links can be read.';
-  const host = u.hostname.toLowerCase();
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.local') ||
-    /^\d+\.\d+\.\d+\.\d+$/.test(host) ||
-    host.includes(':') ||
-    !host.includes('.')
-  )
-    return 'That link cannot be read.';
-  if (u.username || u.password) return 'That link cannot be read.';
-  return undefined;
+  const problem = publicUrlProblem(raw);
+  if (!problem) return undefined;
+  if (problem === 'not_a_link') return 'That is not a link.';
+  if (problem === 'not_web') return 'Only web links can be read.';
+  return 'That link cannot be read.';
 }
 
 /** The cache key: the address without its tracking parameters or fragment, hashed. */

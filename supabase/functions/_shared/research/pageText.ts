@@ -3,14 +3,17 @@
  * keeps its readable text, the title and description its own tags give, and the links on it that point at someone's
  * profile on a known site (GitHub, X, Instagram, YouTube, a Linktree...), which is how the loop follows a person's
  * own links. A page that cannot be fetched (blocked, too slow, not HTML) answers undefined and the caller keeps the
- * search engine's excerpt instead. Blocked sites (guards.ts) are never fetched.
+ * search engine's excerpt instead. Blocked sites (guards.ts) are never fetched, and neither is anything that is not
+ * a public web address: the fetch goes through `fetchPublic` (safeFetch.ts), which checks the address and every
+ * redirect, reads at most MAX_BYTES and holds the whole exchange to one time limit.
  */
+import { fetchPublic } from '../safeFetch';
 import { isBlockedSource } from './guards';
 
 /** Characters of a page kept for reading. */
 export const PAGE_TEXT_CHARS = 9000;
-/** Bytes of HTML read at most. */
-const MAX_BYTES = 1_500_000;
+/** Bytes of HTML read at most: the read stops there, the rest of the page is never downloaded. */
+const MAX_BYTES = 2_000_000;
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 
@@ -150,19 +153,20 @@ export async function fetchPage(
   opts: { fetch?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<FetchedPage | undefined> {
   if (isBlockedSource(url) || !/^https?:\/\//i.test(url)) return undefined;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 6000);
   try {
-    const r = await (opts.fetch ?? fetch)(url, {
-      redirect: 'follow',
-      signal: ctrl.signal,
+    // a redirect to a blocked site, or to anything that is not a public web address, ends the read
+    const r = await fetchPublic(url, {
+      fetch: opts.fetch,
+      timeoutMs: opts.timeoutMs ?? 6000,
+      maxBytes: MAX_BYTES,
+      types: /html|xml|text\/plain/i,
+      refuse: isBlockedSource,
       headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml', 'accept-language': 'en-US,en' },
     });
-    if (!r.ok) return undefined;
-    const type = r.headers.get('content-type') ?? '';
-    if (type && !/html|xml|text\/plain/i.test(type)) return undefined;
-    const raw = (await r.text()).slice(0, MAX_BYTES);
-    const finalUrl = r.url || url;
+    if (!r?.ok || r.skipped) return undefined;
+    const type = r.type;
+    const raw = r.text;
+    const finalUrl = r.url;
     if (/text\/plain/i.test(type))
       return { url: finalUrl, text: raw.slice(0, PAGE_TEXT_CHARS), profiles: [], published: null };
     const read = htmlToText(raw);
@@ -176,8 +180,6 @@ export async function fetchPage(
     };
   } catch {
     return undefined;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

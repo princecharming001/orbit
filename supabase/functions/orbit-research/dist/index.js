@@ -2709,9 +2709,22 @@ var PUBLISHED = /* @__PURE__ */ new Set([
   "https://www.tryorbit.today",
   "https://princecharming001.github.io"
 ]);
+var ALLOW_LOCALHOST_ENV = "ORBIT_ALLOW_LOCALHOST";
+function localhostAllowed() {
+  const g = globalThis;
+  try {
+    const value = g.Deno?.env?.get?.(ALLOW_LOCALHOST_ENV) ?? g.process?.env?.[ALLOW_LOCALHOST_ENV];
+    return value === "1";
+  } catch {
+    return false;
+  }
+}
+function isLocalOrigin(origin) {
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
 function defaultOrigins(origin) {
   if (PUBLISHED.has(origin)) return true;
-  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  return isLocalOrigin(origin) && localhostAllowed();
 }
 function clientIp(req) {
   const set = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-real-ip");
@@ -3712,6 +3725,199 @@ function aboutCompany(page, org) {
   return mentionsOrg([page.title ?? "", page.text ?? ""].join(" \n "), companyAliases(org));
 }
 
+// supabase/functions/_shared/safeFetch.ts
+var MAX_HOPS = 5;
+var MAX_BODY_BYTES = 2e6;
+var DEFAULT_TIMEOUT_MS = 8e3;
+var PRIVATE_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".intranet",
+  ".lan",
+  ".home",
+  ".corp",
+  ".home.arpa",
+  ".in-addr.arpa",
+  ".ip6.arpa"
+];
+var ADDRESS_ECHO_DOMAINS = [
+  "nip.io",
+  "sslip.io",
+  "xip.io",
+  "localtest.me",
+  "lvh.me",
+  "vcap.me",
+  "lacolhost.com"
+];
+function hostIsPrivate(hostname) {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) return true;
+  if (host.includes(":") || host.startsWith("[")) return true;
+  if (/^\d+(\.\d+){3}$/.test(host)) return true;
+  if (/^[\d.]+$/.test(host)) return true;
+  if (host === "localhost" || !host.includes(".")) return true;
+  if (PRIVATE_SUFFIXES.some((s) => host.endsWith(s))) return true;
+  if (ADDRESS_ECHO_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) return true;
+  return false;
+}
+function publicUrlProblem(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "not_a_link";
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return "not_web";
+  if (hostIsPrivate(u.hostname)) return "private_host";
+  if (u.username || u.password) return "credentials";
+  return void 0;
+}
+function addressIsPrivate(ip) {
+  const a = ip.trim().toLowerCase();
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
+  if (v4) {
+    const [p, q2] = [Number(v4[1]), Number(v4[2])];
+    return p === 0 || p === 10 || p === 127 || p === 100 && q2 >= 64 && q2 <= 127 || p === 169 && q2 === 254 || p === 172 && q2 >= 16 && q2 <= 31 || p === 192 && q2 === 168 || p === 192 && q2 === 0 || p === 198 && (q2 === 18 || q2 === 19) || p >= 224;
+  }
+  if (!a.includes(":")) return true;
+  if (a === "::" || a === "::1") return true;
+  const mapped = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(a);
+  if (mapped) return addressIsPrivate(mapped[1]);
+  if (/^::ffff:/.test(a)) return true;
+  const first = Number.parseInt(a.split(":")[0] || "0", 16);
+  if ((first & 65024) === 64512) return true;
+  if ((first & 65472) === 65152) return true;
+  if ((first & 65280) === 65280) return true;
+  return false;
+}
+var LOOKUP_TIMEOUT_MS = 1500;
+var LOOKUP_GIVE_UP_AFTER = 3;
+var LOOKUP_KEEP_MS = 5 * 6e4;
+var LOOKUP_KEEP_MAX = 500;
+function guardedResolver(lookup, clock = Date.now) {
+  const kept = /* @__PURE__ */ new Map();
+  let failures = 0;
+  return async (hostname) => {
+    if (failures >= LOOKUP_GIVE_UP_AFTER) return [];
+    const hit = kept.get(hostname);
+    if (hit && clock() - hit.at < LOOKUP_KEEP_MS) return hit.answers;
+    let timer;
+    try {
+      const answers = await Promise.race([
+        lookup(hostname),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("lookup timed out")), LOOKUP_TIMEOUT_MS);
+        })
+      ]);
+      failures = 0;
+      if (kept.size >= LOOKUP_KEEP_MAX) kept.clear();
+      kept.set(hostname, { at: clock(), answers });
+      return answers;
+    } catch {
+      failures++;
+      return [];
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+}
+var runtimeResolver = (() => {
+  const deno = globalThis.Deno;
+  const resolve = deno?.resolveDns;
+  if (typeof resolve !== "function") return void 0;
+  return guardedResolver(async (hostname) => {
+    const [a, aaaa] = await Promise.allSettled([
+      resolve.call(deno, hostname, "A"),
+      resolve.call(deno, hostname, "AAAA")
+    ]);
+    if (a.status === "rejected" && aaaa.status === "rejected") throw new Error("no answer");
+    return [...a.status === "fulfilled" ? a.value : [], ...aaaa.status === "fulfilled" ? aaaa.value : []];
+  });
+})();
+async function nameIsPrivate(hostname, resolve) {
+  if (!resolve) return false;
+  let answers;
+  try {
+    answers = await resolve(hostname);
+  } catch {
+    return false;
+  }
+  return answers.some(addressIsPrivate);
+}
+function drop(body) {
+  void body?.cancel().catch(() => void 0);
+}
+async function readText(res, max) {
+  const reader = res.body?.getReader();
+  if (!reader) return { text: "", truncated: false };
+  const chunks = [];
+  let size = 0;
+  let truncated = false;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (size + value.length >= max) {
+      chunks.push(value.subarray(0, max - size));
+      size = max;
+      truncated = true;
+      void reader.cancel().catch(() => void 0);
+      break;
+    }
+    chunks.push(value);
+    size += value.length;
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.length;
+  }
+  return { text: new TextDecoder().decode(all), truncated };
+}
+async function fetchPublic(url2, opts = {}) {
+  const doFetch = opts.fetch ?? fetch;
+  const resolve = opts.resolve ?? runtimeResolver;
+  const maxHops = opts.maxHops ?? MAX_HOPS;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const timedOut = new Promise((_, reject) => {
+    ctrl.signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true });
+  });
+  timedOut.catch(() => void 0);
+  try {
+    let at = url2;
+    for (let hop = 0; hop <= maxHops; hop++) {
+      if (publicUrlProblem(at) || opts.refuse?.(at)) return void 0;
+      if (await Promise.race([nameIsPrivate(new URL(at).hostname, resolve), timedOut])) return void 0;
+      const res = await doFetch(at, { redirect: "manual", signal: ctrl.signal, headers: opts.headers });
+      const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+      if (next) {
+        drop(res.body);
+        try {
+          at = new URL(next, at).toString();
+        } catch {
+          return void 0;
+        }
+        continue;
+      }
+      const type = res.headers.get("content-type") ?? "";
+      const base = { url: at, status: res.status, ok: res.ok, type };
+      if (opts.types && type && !opts.types.test(type)) {
+        drop(res.body);
+        return { ...base, text: "", skipped: true, truncated: false };
+      }
+      const body = await Promise.race([readText(res, opts.maxBytes ?? MAX_BODY_BYTES), timedOut]);
+      return { ...base, ...body, skipped: false };
+    }
+    return void 0;
+  } catch {
+    return void 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // supabase/functions/_shared/research/handles.ts
 var HANDLE_SITES = [
   {
@@ -3800,24 +4006,18 @@ function distinctiveSlug(slug) {
 async function exists(site, handle, doFetch, timeoutMs) {
   if (site.pattern && !site.pattern.test(handle)) return false;
   const target = (site.probe ?? site.url).replaceAll("{u}", encodeURIComponent(handle));
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const r = await doFetch(target, {
-      redirect: "follow",
-      signal: ctrl.signal,
-      headers: { "user-agent": "Mozilla/5.0 (Orbit research)", ...site.headers ?? {} }
-    });
-    if (site.check === "status") return r.ok;
-    if (!r.ok && r.status !== 404) return false;
-    const body = (await r.text()).slice(0, 4e5);
-    if (site.check === "absent") return r.ok && !(site.strs ?? []).some((s) => body.includes(s));
-    return (site.strs ?? []).some((s) => body.includes(s));
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
+  const r = await fetchPublic(target, {
+    fetch: doFetch,
+    timeoutMs,
+    maxBytes: 4e5,
+    headers: { "user-agent": "Mozilla/5.0 (Orbit research)", ...site.headers ?? {} }
+  });
+  if (!r) return false;
+  if (site.check === "status") return r.ok;
+  if (!r.ok && r.status !== 404) return false;
+  const body = r.text;
+  if (site.check === "absent") return r.ok && !(site.strs ?? []).some((s) => body.includes(s));
+  return (site.strs ?? []).some((s) => body.includes(s));
 }
 async function findAccounts(handles, opts = {}) {
   const doFetch = opts.fetch ?? fetch;
@@ -3833,7 +4033,7 @@ async function findAccounts(handles, opts = {}) {
 
 // supabase/functions/_shared/research/pageText.ts
 var PAGE_TEXT_CHARS = 9e3;
-var MAX_BYTES = 15e5;
+var MAX_BYTES = 2e6;
 var UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 var ENTITIES = {
   amp: "&",
@@ -3931,19 +4131,19 @@ function profileLinks(html, base) {
 }
 async function fetchPage(url2, opts = {}) {
   if (isBlockedSource(url2) || !/^https?:\/\//i.test(url2)) return void 0;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 6e3);
   try {
-    const r = await (opts.fetch ?? fetch)(url2, {
-      redirect: "follow",
-      signal: ctrl.signal,
+    const r = await fetchPublic(url2, {
+      fetch: opts.fetch,
+      timeoutMs: opts.timeoutMs ?? 6e3,
+      maxBytes: MAX_BYTES,
+      types: /html|xml|text\/plain/i,
+      refuse: isBlockedSource,
       headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml", "accept-language": "en-US,en" }
     });
-    if (!r.ok) return void 0;
-    const type = r.headers.get("content-type") ?? "";
-    if (type && !/html|xml|text\/plain/i.test(type)) return void 0;
-    const raw = (await r.text()).slice(0, MAX_BYTES);
-    const finalUrl = r.url || url2;
+    if (!r?.ok || r.skipped) return void 0;
+    const type = r.type;
+    const raw = r.text;
+    const finalUrl = r.url;
     if (/text\/plain/i.test(type))
       return { url: finalUrl, text: raw.slice(0, PAGE_TEXT_CHARS), profiles: [], published: null };
     const read = htmlToText(raw);
@@ -3957,8 +4157,6 @@ async function fetchPage(url2, opts = {}) {
     };
   } catch {
     return void 0;
-  } finally {
-    clearTimeout(timer);
   }
 }
 for (const table of [ENTITIES]) Object.setPrototypeOf(table, null);

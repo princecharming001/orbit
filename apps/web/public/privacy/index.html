@@ -43,7 +43,7 @@
         Orbit
       </a>
       <h1>Privacy policy</h1>
-      <p class="muted">Effective November 26, 2026</p>
+      <p class="muted">Effective November 30, 2026</p>
 
       <p>
         Orbit (tryorbit.today) helps students find people worth a coffee chat, write to them, and keep track of each
@@ -114,19 +114,66 @@
       </ul>
 
       <h2>Who helps run Orbit</h2>
+      <p>
+        These are the other companies that receive data when Orbit works, and what each one receives. A service is
+        only called when the feature that needs it runs.
+      </p>
       <ul>
-        <li><strong>Supabase</strong> stores your account data and runs Orbit's server.</li>
-        <li><strong>Anthropic</strong> (Claude) writes drafts, answers your questions in the chat, and summarises conversations. It receives only what a task needs and does not use it to train its models.</li>
-        <li><strong>Unipile</strong> connects your LinkedIn and Instagram accounts when you choose to.</li>
+        <li><strong>Supabase</strong> stores your account data and runs Orbit's server. It holds everything Orbit keeps about you.</li>
+        <li><strong>Anthropic</strong> (Claude) writes drafts, answers your questions in the chat, and summarises conversations. It receives only what a task needs, such as the conversation a draft answers or the notes a summary is made from, and does not use it to train its models. When you ask for research, Claude may also search the web, with the person's name and their company or school.</li>
+        <li><strong>Unipile</strong> connects your LinkedIn and Instagram accounts when you choose to. It holds the sign-in for those accounts, and what Orbit reads from them and sends from them passes through it.</li>
         <li><strong>X</strong> provides your X follows and messages when you sign in with X.</li>
-        <li><strong>Google</strong> provides Gmail, Calendar and Contacts when you sign in with Google.</li>
+        <li><strong>Google</strong> provides Gmail, Calendar and Contacts when you sign in with Google. The emails you approve are sent through your own Gmail.</li>
         <li><strong>GitHub Pages</strong> serves the website.</li>
+        <li>
+          <strong>Resend</strong> sends the emails that come from Orbit itself: the note that Orbit is ready, a note
+          that someone asked you something (it gives their first name, never their words), and an invitation to a
+          friend when it cannot go from your own Gmail. Resend receives the address the email goes to and the words
+          of that email.
+        </li>
+        <li>
+          <strong>Twilio</strong> sends you one text when Orbit is ready, only if you give Orbit a phone number and
+          turn texts on. It receives your phone number and that text.
+        </li>
+        <li>
+          <strong>Exa, Parallel and Serper</strong> search the public web when you ask Orbit to research a person or
+          to find people. They receive the search words: a person's name with their company or school, or the roles,
+          companies and schools you are looking for.
+        </li>
+        <li>
+          <strong>Hunter, Enrow, Icypeas and Apollo</strong> look for a person's work email address when you add
+          them, ask to email them, or ask a search to include emails. They receive that person's name, their
+          company's web address and their public LinkedIn address. Apollo also searches for people by job title,
+          company, school and place when you ask Orbit to find people. None of them receives your own email
+          address or your messages.
+        </li>
+        <li>
+          <strong>Reoon</strong>, or Hunter when Reoon is not in use, checks that an email address Orbit worked out
+          can receive mail, just before a message you approved goes to it. It receives that address only, and the
+          check sends nothing to the person. <strong>Cloudflare</strong>'s public DNS service is asked whether a
+          company's web address accepts email. It receives the web address only.
+        </li>
+        <li>
+          <strong>Semantic Scholar</strong>, a public index of research papers, is searched when you look for
+          researchers. It receives the research topic.
+        </li>
         <li>
           <strong>Gravatar</strong> shows the public photo tied to an email address you invite as a friend. Your
           browser asks it with a scrambled form of that address, never the address itself.
         </li>
-        <li>Only if you connect or turn them on: <strong>Fathom, Granola, Fireflies and Wispr Flow</strong> (your meeting notes), <strong>Cal.com</strong> (your scheduling link), and <strong>Village</strong> (warm introduction paths; it sees the names you look up).</li>
+        <li>
+          Only if you connect or turn them on: <strong>Fathom, Granola, Fireflies and Wispr Flow</strong> (your
+          meeting notes), <strong>Zoom</strong> (the transcript and summary of a coffee chat you held on Zoom, and a
+          meeting link for a call you book), <strong>Cal.com or Calendly</strong> (your scheduling link), and
+          <strong>Village</strong> (warm introduction paths; it receives your email address, an id for your Orbit
+          account, and the LinkedIn address or company you look up).
+        </li>
       </ul>
+      <p>
+        Orbit uses whichever of the search and email services it has set up at the time, so some of them may not be
+        in use. When you ask for research, Orbit's server also reads public web pages straight from the sites that
+        publish them.
+      </p>
       <p>Orbit uses no advertising or analytics trackers.</p>
 
       <h2>Friends on Orbit</h2>
@@ -158,10 +205,18 @@
       <h2>What Orbit keeps, and for how long</h2>
       <ul>
         <li>Without an Orbit account, your data stays in your own browser. Clearing the browser's site data, or Settings, Delete all data, removes it.</li>
-        <li>With an Orbit account, your data is kept on Orbit's server while your account is open.</li>
+        <li>With an Orbit account, your data is kept on Orbit's server while your account is open. The lines below say how long each kind is kept.</li>
+        <li>People, notes, drafts, goals, closeness scores, your resume and your settings: until you delete them or delete your account.</li>
+        <li>The full text of emails and messages Orbit read: 24 months after the message was sent. After that the text is removed. Orbit keeps the subject line, a short opening excerpt, who the message was with and when.</li>
+        <li>Research briefs: 90 days. Search results saved for your account: 7 days.</li>
+        <li>The record of what Orbit did for you, such as each approval and each send: 2 years.</li>
+        <li>What each action cost Orbit: 13 months. The day by day count of your chat use: 90 days. Your monthly and overall chat totals stay while your account is open.</li>
+        <li>Sign-in sessions: removed the day after they end or you sign out. One-time sign-in codes: removed the day after they expire.</li>
+        <li>Logs of Orbit's background work: 30 days. Records of background work that failed: 90 days.</li>
         <li>Disconnecting Google or LinkedIn in Settings stops Orbit from reading it. What was already brought in stays until you delete it.</li>
         <li>Instagram, X and Texts each have one switch in Settings. Off stops reading at once and keeps what was taken, hidden and left out of everything. Remove what Orbit took deletes it, including your rows in the shared follow graph. An Instagram account left off for 21 days is signed out at Unipile. X data expires after 30 days.</li>
-        <li>Deleting your account (Settings, Account) revokes Orbit's Google and X access, disconnects LinkedIn and Instagram, and deletes your data from Orbit's server, your rows in the shared follow graph included.</li>
+        <li>Deleting your account (Settings, Account) revokes Orbit's Google, Zoom and X access, disconnects LinkedIn and Instagram, and deletes your data from Orbit's server at once, your rows in the shared follow graph and your chat use records included.</li>
+        <li>After your account is deleted, Orbit keeps the id of your own Instagram or X account on a list of accounts it must not store, so another student's search does not bring it back. What belongs to other students stays theirs, such as a message a friend wrote or sent on your behalf, with the link to your account removed.</li>
         <li>You can download everything Orbit keeps about you from Settings at any time.</li>
       </ul>
 

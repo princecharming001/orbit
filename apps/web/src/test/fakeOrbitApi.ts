@@ -292,6 +292,8 @@ export interface FakeState {
   roles: RolesSim;
   /** every /roles/* call, with its body, in order */
   roleCalls: { route: string; body: Record<string, unknown> }[];
+  /** the owner's stop buttons (GET /admin/switches, PUT /admin/switches/:name): the ones turned off, and what waits */
+  stops: { off: string[]; held: Record<string, number> };
   /** plan 43: the owner's Launch list (GET /admin/sources); `offered` follows `sources.offered` */
   admin: {
     source: OptionalSource;
@@ -577,6 +579,7 @@ export function createFakeOrbitApi(
     features: [],
     roles: createRolesSim({ now: () => new Date(clock) }),
     roleCalls: [],
+    stops: { off: [], held: {} },
     admin: [
       { source: 'instagram', env: false, missing: [], students: { on: 0, connected: 0 } },
       {
@@ -775,6 +778,30 @@ export function createFakeOrbitApi(
         ? [...new Set([...state.features, name])]
         : state.features.filter((f) => f !== name);
       return json(200, { ok: true });
+    }
+    // the owner's stop buttons; anyone else is refused
+    const adminSwitch = route.match(/^\/admin\/switches\/([^/]+)$/);
+    if (route === '/admin/switches' || adminSwitch) {
+      if (!state.isOwner) return error(403, 'forbidden', 'Only the owner of this Orbit can do this.');
+      const names = ['sends', 'auto_sends', 'warmups', 'signups'];
+      if (route === '/admin/switches')
+        return json(200, {
+          switches: names.map((name) => ({
+            name,
+            on: !state.stops.off.includes(name),
+            held: state.stops.held[name] ?? 0,
+          })),
+        });
+      if (req.method !== 'PUT') return error(405, 'method_not_allowed', 'use PUT');
+      const name = decodeURIComponent(adminSwitch![1]!);
+      if (!names.includes(name)) return error(404, 'not_found', 'no such switch');
+      if (typeof body.on !== 'boolean') return error(400, 'bad_request', 'on is true or false');
+      state.stops.off = body.on
+        ? state.stops.off.filter((s) => s !== name)
+        : [...new Set([...state.stops.off, name])];
+      const resumed = body.on ? (state.stops.held[name] ?? 0) : 0;
+      if (body.on) delete state.stops.held[name];
+      return json(200, { ok: true, resumed });
     }
     // plan 44: Roles, only while the owner offers it
     if (route.startsWith('/roles/')) {

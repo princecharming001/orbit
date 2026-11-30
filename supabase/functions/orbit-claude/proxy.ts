@@ -14,6 +14,10 @@
  *   (`user:<uuid>`), the one the server's own caps read.
  *   The user is the signed-in account when the browser sends a valid Orbit session (`x-orbit-session`), else the
  *   browser's own id (`x-orbit-client`), else the hashed IP.
+ * - a small pool of their own for callers without a signed-in session (launch audit item 12): everyone who is not
+ *   signed in shares ORBIT_ANON_DAILY_USD a day ($3 by default) and ORBIT_LIMIT_ANON_GLOBAL_PER_DAY requests a day
+ *   (20,000 by default), on top of the per-network limits. When either is used up they are told to sign in, and
+ *   signed-in students carry on: the day's total across everyone can no longer be spent from outside an account
  * - a switch: when the `anthropic` row of orbit_private.provider_switches is off the proxy answers 503
  *   `x-orbit-limit: unconfigured` until it is on again (read every five minutes)
  * - one usage row per answer (tokens, cache reads and writes, web searches, the turn's iteration from
@@ -66,6 +70,8 @@ export interface Limits {
   perMinute: number;
   perDay: number;
   globalPerDay: number;
+  /** requests a day across every caller without a signed-in session (DEFAULT_ANON_GLOBAL_PER_DAY when unset) */
+  anonGlobalPerDay?: number;
   /** each visitor's daily count for one kind of call, on top of perDay */
   perDayCall?: Partial<Record<Exclude<CallType, 'chat'>, number>>;
 }
@@ -76,10 +82,16 @@ export const DEFAULT_CALL_PER_DAY: Record<Exclude<CallType, 'chat'>, number> = {
   rapport: 3000,
   judge: 5000,
 };
+/**
+ * Requests a day across everyone who is not signed in: a fifth of the day's count for everyone, so callers without
+ * an account cannot use up the count signed-in students share.
+ */
+export const DEFAULT_ANON_GLOBAL_PER_DAY = 20_000;
 export const DEFAULT_LIMITS: Limits = {
   perMinute: 120,
   perDay: 5000,
   globalPerDay: 100_000,
+  anonGlobalPerDay: DEFAULT_ANON_GLOBAL_PER_DAY,
   perDayCall: DEFAULT_CALL_PER_DAY,
 };
 /** Dollars one user may spend on Orbit's key in a UTC day (plan 34: the whole product's measured peak is $4.35). */
@@ -92,6 +104,12 @@ export const DEFAULT_CAP_USD = 3;
 export const DEFAULT_ANON_IP_DAILY_USD = 1;
 /** Dollars a day on Orbit's key across everyone: the hard stop on the bill. */
 export const DEFAULT_GLOBAL_DAILY_USD = 25;
+/**
+ * Dollars a day on Orbit's key across everyone who is not signed in (ORBIT_ANON_DAILY_USD). Their spend still counts
+ * toward the day's total, but they are stopped here first, so a handful of networks without an account can take at
+ * most this much of it and never switch the chat off for signed-in students.
+ */
+export const DEFAULT_ANON_DAILY_USD = 3;
 /**
  * Dollars of Claude a signed-in student may use in a calendar month (UTC), chat and server work together: the
  * allowance the $49 subscription is priced on, so a heavy month cannot take the margin under half. The month's
@@ -147,6 +165,8 @@ export interface ProxyDeps {
   capUsd?: number;
   /** dollars a day from one network for requests without a signed-in session */
   anonIpDailyUsd?: number;
+  /** dollars a day across every request without a signed-in session (their own pool) */
+  anonDailyUsd?: number;
   /** dollars a day across everyone */
   globalDailyUsd?: number;
   /** dollars a calendar month for one signed-in student, chat and server work together */
@@ -291,7 +311,18 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf), (x) => x.toString(16).padStart(2, '0')).join('');
 }
 
-export function buckets(visitor: string, now: Date, limits: Limits, call: CallType = 'chat'): Bucket[] {
+/**
+ * The request counters one call takes from, in the order they are counted (the first that is over stops the rest
+ * from being counted). `anon`: the caller has no signed-in session, and is counted against the day's count for
+ * everyone without one before the day's count for everyone, so those callers cannot use up the shared count.
+ */
+export function buckets(
+  visitor: string,
+  now: Date,
+  limits: Limits,
+  call: CallType = 'chat',
+  anon = false,
+): Bucket[] {
   const iso = now.toISOString();
   const day = iso.slice(0, 10);
   const minute = iso.slice(0, 16);
@@ -302,6 +333,15 @@ export function buckets(visitor: string, now: Date, limits: Limits, call: CallTy
   const out: Bucket[] = [
     { key: `orbit:min:${minute}:${visitor}`, limit: limits.perMinute, expires: endOfMinute.toISOString() },
     { key: `orbit:day:${day}:${visitor}`, limit: limits.perDay, expires: endOfDay.toISOString() },
+    ...(anon
+      ? [
+          {
+            key: `orbit:anon:${day}`,
+            limit: limits.anonGlobalPerDay ?? DEFAULT_ANON_GLOBAL_PER_DAY,
+            expires: endOfDay.toISOString(),
+          },
+        ]
+      : []),
     { key: `orbit:global:${day}`, limit: limits.globalPerDay, expires: endOfDay.toISOString() },
   ];
   if (call !== 'chat')
@@ -537,6 +577,10 @@ export function meter(
   );
 }
 
+/** What a caller without a signed-in session reads when their network's day or the shared pool is used up. */
+const ANON_POOL_MESSAGE =
+  'Orbit’s shared Claude has done enough for today without a sign-in. Sign in, or add your own Anthropic key in Settings, to keep chatting.';
+
 export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response> {
   const limits = deps.limits ?? DEFAULT_LIMITS;
   const cap = deps.capUsd ?? DEFAULT_CAP_USD;
@@ -605,13 +649,30 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
     if (why) return apiError(400, 'invalid_request_error', why, h);
 
     const visitor = (await sha256(`${deps.salt ?? 'orbit'}:${clientIp(req)}`)).slice(0, 32);
+    // who is asking, before anything is counted: a caller without a signed-in session is counted in a pool of their
+    // own as well, in requests and in dollars
+    let sessionSecret: string | undefined;
+    try {
+      sessionSecret =
+        typeof deps.sessionSecret === 'function' ? await deps.sessionSecret() : deps.sessionSecret;
+    } catch {
+      sessionSecret = undefined;
+    }
+    const who = await subjectOf(req, visitor, sessionSecret, now());
+    const signedIn = who.startsWith('user:');
     let verdict: { allowed: boolean; over?: string };
     try {
-      verdict = await deps.take(buckets(visitor, now(), limits, call));
+      verdict = await deps.take(buckets(visitor, now(), limits, call, !signedIn));
     } catch {
       return apiError(503, 'api_error', 'Orbit’s shared Claude access is unavailable right now.', h);
     }
     if (!verdict.allowed) {
+      // the day's count for everyone without a session is used up: the same answer as their dollar pool
+      if (verdict.over?.includes(':anon:'))
+        return apiError(429, 'rate_limit_error', ANON_POOL_MESSAGE, h, {
+          'x-orbit-limit': 'day',
+          'x-should-retry': 'false',
+        });
       const kind = verdict.over?.includes(':min:')
         ? 'minute'
         : verdict.over?.includes(':global:')
@@ -634,20 +695,13 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
 
     // the per-user dollar cap for the day: counted before the call, charged as the answer streams back
     const day = now().toISOString().slice(0, 10);
-    let sessionSecret: string | undefined;
-    try {
-      sessionSecret =
-        typeof deps.sessionSecret === 'function' ? await deps.sessionSecret() : deps.sessionSecret;
-    } catch {
-      sessionSecret = undefined;
-    }
-    const who = await subjectOf(req, visitor, sessionSecret, now());
     const subject = `${who}:${day}`;
-    // also counted: the day's total for everyone, the day's total for this network when nobody is signed in, and a
-    // signed-in user's lifetime total (the subject the server's caps read, so chat and server spend see each other)
+    // also counted: the day's total for everyone; when nobody is signed in, the day's total for this network and the
+    // day's total for everyone without a session (their own pool); and a signed-in user's lifetime total (the
+    // subject the server's caps read, so chat and server spend see each other)
     const globalDay = `global:${day}`;
-    const signedIn = who.startsWith('user:');
     const ipDay = signedIn ? undefined : `ipday:${visitor}:${day}`;
+    const anonDay = signedIn ? undefined : `anon:${day}`;
     // a signed-in student's month, for the monthly allowance; the owner has none
     let ownerId: string | undefined;
     if (signedIn && deps.ownerId)
@@ -662,6 +716,7 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
       subject,
       globalDay,
       ...(ipDay ? [ipDay] : []),
+      ...(anonDay ? [anonDay] : []),
       ...(signedIn ? [who] : []),
       ...(monthSubject ? [monthSubject] : []),
     ];
@@ -674,12 +729,14 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
       const spend = deps.spend;
       let globalSpent = 0;
       let ipSpent = 0;
+      let anonSpent = 0;
       try {
-        [spent, globalSpent, ipSpent, monthSpent] = await Promise.all([
+        [spent, globalSpent, ipSpent, monthSpent, anonSpent] = await Promise.all([
           spend.total(subject),
           spend.total(globalDay),
           ipDay ? spend.total(ipDay) : Promise.resolve(0),
           monthSubject && monthCapped ? spend.total(monthSubject) : Promise.resolve(0),
+          anonDay ? spend.total(anonDay) : Promise.resolve(0),
         ]);
       } catch {
         return apiError(503, 'api_error', 'Orbit’s shared Claude access is unavailable right now.', h);
@@ -695,14 +752,16 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
             'x-should-retry': 'false',
           },
         );
-      if (ipDay && ipSpent >= (deps.anonIpDailyUsd ?? DEFAULT_ANON_IP_DAILY_USD))
-        return apiError(
-          429,
-          'rate_limit_error',
-          'Orbit’s shared Claude has done enough for today without a sign-in. Sign in, or add your own Anthropic key in Settings, to keep chatting.',
-          h,
-          { 'x-orbit-limit': 'day', 'x-should-retry': 'false' },
-        );
+      // without a session: this network's day, then the day's pool for everyone without one. Neither is ever asked
+      // of a signed-in student, so what is spent here cannot stop them.
+      if (
+        (ipDay && ipSpent >= (deps.anonIpDailyUsd ?? DEFAULT_ANON_IP_DAILY_USD)) ||
+        (anonDay && anonSpent >= (deps.anonDailyUsd ?? DEFAULT_ANON_DAILY_USD))
+      )
+        return apiError(429, 'rate_limit_error', ANON_POOL_MESSAGE, h, {
+          'x-orbit-limit': 'day',
+          'x-should-retry': 'false',
+        });
       if (spent >= cap)
         return apiError(
           429,

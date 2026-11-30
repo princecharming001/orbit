@@ -94,6 +94,11 @@ export function linkedinSendError(code: string | null | undefined, length?: numb
   if (code === 'replied')
     return 'They wrote back since this was written. Read their message, then write again.';
   if (code === 'needs_input') return 'A line in the message is still blank. Fill it in and send again.';
+  // the owner's stop button for sends (the server's switches.ts): the message is kept as a draft
+  if (code === 'sends_paused_tap')
+    return 'Sending is paused by Orbit for a moment. Your message is kept. Send it again in a little while.';
+  if (code === 'sends_paused' || code === 'auto_sends_paused')
+    return 'Sending is paused by Orbit for a moment. Your message is kept and will go out.';
   if (code === 'unipile_unconfigured') return 'Orbit cannot send LinkedIn messages right now.';
   if (code?.startsWith('unipile_4'))
     return 'LinkedIn would not take this message. They may have a pending request from you, or limit who can message them.';

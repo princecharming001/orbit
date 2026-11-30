@@ -101,6 +101,7 @@ function harness(
     usage?: (row: UsageRow) => Promise<void>;
     headers?: Record<string, string>;
     monthlyUsd?: number;
+    anonDailyUsd?: number;
     ownerId?: string | (() => Promise<string | undefined>);
   } = {},
 ) {
@@ -114,6 +115,7 @@ function harness(
     enabled: opts.enabled,
     usage: opts.usage,
     monthlyUsd: opts.monthlyUsd,
+    anonDailyUsd: opts.anonDailyUsd,
     ownerId: opts.ownerId,
     take:
       opts.take ??
@@ -186,7 +188,9 @@ describe('Orbit Claude proxy', () => {
     expect(upstream[0]!.body.model).toBe('claude-opus-5-5');
     // the visitor is a hash, never the raw IP
     expect(taken[0]!.map((b) => b.key).join(' ')).not.toContain('203.0.113.7');
-    expect(taken[0]).toHaveLength(3);
+    // nobody is signed in: the minute and the day for this network, the day for everyone without a session, and
+    // the day for everyone
+    expect(taken[0]).toHaveLength(4);
   });
 
   it('answers the CORS preflight for Orbit and refuses other sites', async () => {
@@ -347,6 +351,15 @@ describe('Orbit Claude proxy', () => {
       '2026-10-13T00:00:00.000Z',
     ]);
     expect(bs[2]!.key).toBe('orbit:global:2026-10-12');
+    // a caller without a session is counted against the day for everyone without one first, then the day for all
+    const anon = buckets('v', new Date('2026-10-12T13:45:10Z'), DEFAULT_LIMITS, 'chat', true);
+    expect(anon.map((b) => b.key)).toEqual([
+      'orbit:min:2026-10-12T13:45:v',
+      'orbit:day:2026-10-12:v',
+      'orbit:anon:2026-10-12',
+      'orbit:global:2026-10-12',
+    ]);
+    expect(anon[2]).toMatchObject({ limit: 20_000, expires: '2026-10-13T00:00:00.000Z' });
   });
 
   it('keeps only known betas and checks bodies', () => {
@@ -389,7 +402,10 @@ describe('the app on shared access', () => {
 
   it('pauses until tomorrow after the daily limit, then explains why the chat is on commands', async () => {
     setSharedClaudeUrlForTests(BASE);
-    const { client } = harness({ take: async (bs) => ({ allowed: false, over: bs[2]!.key }) });
+    const { client } = harness({
+      // the day's count for everyone is used up
+      take: async (bs) => ({ allowed: false, over: bs.find((b) => b.key.startsWith('orbit:global:'))!.key }),
+    });
     const raw = await client.beta.messages.create(chatParams).catch((e) => e);
     const err = toLlmError(raw);
     expect(err.reason).toBe('shared_limit');
@@ -455,6 +471,8 @@ describe('the $3 per-user daily cap on Orbit’s key', () => {
     const day = new Date().toISOString().slice(0, 10);
     expect(m.adds.filter(([s]) => s === `global:${day}`)).toHaveLength(2);
     expect(m.adds.filter(([s]) => s.startsWith('ipday:') && s.endsWith(day))).toHaveLength(2);
+    // and the day's pool for everyone without a session
+    expect(m.adds.filter(([s]) => s === `anon:${day}`)).toHaveLength(2);
   });
 
   it('a script rotating its browser id gets no fresh allowance: the network’s day stops it, and a signed-in user is not counted there', async () => {
@@ -754,5 +772,122 @@ describe('the $3 per-user daily cap on Orbit’s key', () => {
       }),
     ).text();
     expect(still).toBe(STREAM);
+  });
+});
+
+describe('callers without a session have a pool of their own (launch audit item 12)', () => {
+  const day = () => new Date().toISOString().slice(0, 10);
+  const session = async () =>
+    accessToken({ sub: USER, aud: 'orbit', exp: Math.floor(Date.now() / 1000) + 600 });
+
+  it('when their pool is used up they are told to sign in, and a signed-in student still chats', async () => {
+    // everyone without a session has spent the pool's $3; the day's total for everyone is far from its $25
+    const m = memSpend({ [`anon:${day()}`]: 3, [`global:${day()}`]: 3 });
+    const anon = harness({ spend: m.spend, headers: { 'x-orbit-client': CLIENT } });
+    const raw = await anon.client.beta.messages.create(chatParams).catch((e) => e);
+    expect(raw).toBeInstanceOf(Anthropic.RateLimitError);
+    expect(raw.headers.get('x-orbit-limit')).toBe('day');
+    expect(raw.message).toMatch(/without a sign-in\. Sign in/);
+    expect(anon.upstream).toHaveLength(0);
+    // a fresh browser id or no id at all is in the same pool
+    const rotated = harness({ spend: m.spend, headers: { 'x-orbit-client': 'b'.repeat(32) } });
+    expect(await rotated.client.beta.messages.create(chatParams).catch((e) => e)).toBeInstanceOf(
+      Anthropic.RateLimitError,
+    );
+    const bare = harness({ spend: m.spend });
+    expect(await bare.client.beta.messages.create(chatParams).catch((e) => e)).toBeInstanceOf(
+      Anthropic.RateLimitError,
+    );
+    expect(m.adds).toHaveLength(0);
+
+    // the same moment, a signed-in student: allowed, and nothing of theirs is charged to the pool
+    const signedIn = harness({
+      spend: m.spend,
+      sessionSecret: SECRET,
+      headers: { 'x-orbit-session': await session(), 'x-orbit-client': CLIENT },
+    });
+    const ok = await signedIn.client.beta.messages.create({ ...chatParams, stream: true }).withResponse();
+    for await (const _ of ok.data) {
+      // read through
+    }
+    expect(signedIn.upstream).toHaveLength(1);
+    const subjects = new Set(m.adds.map(([s]) => s));
+    expect(subjects).toEqual(
+      new Set([
+        `user:${USER}:${day()}`,
+        `global:${day()}`,
+        `user:${USER}`,
+        `user:${USER}:m:${day().slice(0, 7)}`,
+      ]),
+    );
+    expect(m.totals.get(`anon:${day()}`)).toBe(3);
+  });
+
+  it('the pool is its own size (ORBIT_ANON_DAILY_USD), below the day’s total for everyone', async () => {
+    const under = memSpend({ [`anon:${day()}`]: 2.99 });
+    const ok = harness({ spend: under.spend, headers: { 'x-orbit-client': CLIENT } });
+    await ok.client.beta.messages.create(chatParams);
+    expect(ok.upstream).toHaveLength(1);
+    // a smaller pool stops them sooner, a larger one later
+    const small = harness({ spend: under.spend, anonDailyUsd: 1, headers: { 'x-orbit-client': CLIENT } });
+    expect(await small.client.beta.messages.create(chatParams).catch((e) => e)).toBeInstanceOf(
+      Anthropic.RateLimitError,
+    );
+    const over = memSpend({ [`anon:${day()}`]: 4 });
+    const large = harness({ spend: over.spend, anonDailyUsd: 10, headers: { 'x-orbit-client': CLIENT } });
+    await large.client.beta.messages.create(chatParams);
+    expect(large.upstream).toHaveLength(1);
+  });
+
+  it('the day’s total for everyone still stops a caller without a session', async () => {
+    const m = memSpend({ [`global:${day()}`]: 25 });
+    const anon = harness({ spend: m.spend, headers: { 'x-orbit-client': CLIENT } });
+    const raw = await anon.client.beta.messages.create(chatParams).catch((e) => e);
+    expect(raw.headers.get('x-orbit-limit')).toBe('global');
+    expect(anon.upstream).toHaveLength(0);
+  });
+
+  it('their requests are counted in a day of their own, which a signed-in student is never counted in', async () => {
+    const anon = harness({ headers: { 'x-orbit-client': CLIENT } });
+    await anon.client.beta.messages.create(chatParams);
+    expect(anon.taken[0]!.map((b) => b.key.split(':').slice(0, 2).join(':'))).toEqual([
+      'orbit:min',
+      'orbit:day',
+      'orbit:anon',
+      'orbit:global',
+    ]);
+    const signedIn = harness({
+      sessionSecret: SECRET,
+      headers: { 'x-orbit-session': await session(), 'x-orbit-client': CLIENT },
+    });
+    await signedIn.client.beta.messages.create(chatParams);
+    expect(signedIn.taken[0]!.some((b) => b.key.includes(':anon:'))).toBe(false);
+    expect(signedIn.taken[0]!.some((b) => b.key.startsWith('orbit:global:'))).toBe(true);
+
+    // that day used up: callers without a session are told to sign in; the count for everyone was not touched
+    const store = new Map<string, number>();
+    const take: Take = async (bs) => {
+      for (const b of bs) {
+        const n = (store.get(b.key) ?? 0) + 1;
+        store.set(b.key, n);
+        // the stored function stops at the first counter that is over
+        if (b.key.includes(':anon:')) return { allowed: false, over: b.key };
+      }
+      return { allowed: true };
+    };
+    const full = harness({ take, headers: { 'x-orbit-client': CLIENT } });
+    const raw = await full.client.beta.messages.create(chatParams).catch((e) => e);
+    expect(raw).toBeInstanceOf(Anthropic.RateLimitError);
+    expect(raw.headers.get('x-orbit-limit')).toBe('day');
+    expect(raw.message).toMatch(/without a sign-in/);
+    expect(full.upstream).toHaveLength(0);
+    expect([...store.keys()].some((k) => k.startsWith('orbit:global:'))).toBe(false);
+    const student = harness({
+      take,
+      sessionSecret: SECRET,
+      headers: { 'x-orbit-session': await session(), 'x-orbit-client': CLIENT },
+    });
+    await student.client.beta.messages.create(chatParams);
+    expect(student.upstream).toHaveLength(1);
   });
 });

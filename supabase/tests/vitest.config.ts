@@ -19,6 +19,9 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // a local dev server is one of Orbit's origins only where this is set (functions/_shared/origins.ts); production
+    // does not set it. The suite runs with it on, and origins-localhost.test.ts turns it off to check the default.
+    env: { ORBIT_ALLOW_LOCALHOST: '1' },
     include: ['**/*.test.ts'],
     exclude: ['**/node_modules/**'],
     // each test file boots its own PGlite (WASM, CPU-heavy), one file at a time. package.json lists @orbit/core and
