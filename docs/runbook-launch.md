@@ -10,12 +10,15 @@ default. Turning one off asks you to confirm. It holds everywhere within 30 seco
 
 | Switch | What turning it off does | What happens to work in flight |
 |---|---|---|
-| Sending | Nothing is sent for any student, by tap or on Orbit's own. | Approved emails stay approved and go out when you turn it back on. A LinkedIn, Instagram or X message goes back to the student's drafts with a note to send it again. |
+| Sending | Nothing is sent for any student, by tap or on Orbit's own. Connect in a people search sends no request. | Approved emails stay approved and go out when you turn it back on. A LinkedIn, Instagram or X message goes back to the student's drafts with a note to send it again. |
 | Automatic sends | Orbit sends nothing on its own (autopilot first messages, automatic replies, follow-ups it approved). Students can still send by tap. | What Orbit had approved waits and goes out when you turn it back on. New replies wait as drafts for the student. |
 | LinkedIn warm-ups | No automated profile view, like or comment runs. | Each warm-up keeps its place and carries on when you turn it back on. |
 | New sign-ups | Nobody new can create an account. They see "Orbit is not taking new sign-ups right now." | Students who already have an account sign in as usual. |
 
 The row shows how many messages are waiting behind a send switch. Turning it back on sends them at once.
+
+Not stopped by the Sending switch yet: an email a student without an Orbit account sends from their own browser
+(it goes straight to Gmail), a friend invitation, and Orbit's own notices ("Orbit is ready").
 
 If the app itself is down, flip a switch in the Supabase SQL editor instead. Use `false` to turn off, `true` to turn on:
 
