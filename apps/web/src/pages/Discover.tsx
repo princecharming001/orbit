@@ -46,7 +46,7 @@ import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { openWarmUpSheet } from '../state/warmUpSheet';
-import { Avatar, Button, EmptyState, Input, PageHeader, Tabs, useToast, useWorking } from '../ui';
+import { Avatar, Button, ButtonLink, EmptyState, Input, PageHeader, Tabs, useToast, useWorking } from '../ui';
 
 /**
  * Discover: an endless feed of people worth a coffee chat. New people first (found on LinkedIn by searches built from
@@ -471,12 +471,14 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           data-testid="discover-search"
         />
         {humans > 1 && (
-          <Link
+          // one link, as tall as the search beside it (a button inside a link was two stops for the keyboard)
+          <ButtonLink
             to="/map?reach=1"
+            className="h-10"
             title="Opens the Map, where you pick a person and see who could introduce you"
           >
-            <Button variant="secondary">Find an intro on the Map</Button>
-          </Link>
+            Find an intro on the Map
+          </ButtonLink>
         )}
       </div>
       {job?.state === 'reading' && (

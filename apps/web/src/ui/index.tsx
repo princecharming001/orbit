@@ -61,6 +61,7 @@ export function ButtonLink({
   size?: ButtonSize;
   className?: string;
   children: ReactNode;
+  title?: string;
   'data-testid'?: string;
 }) {
   return (
