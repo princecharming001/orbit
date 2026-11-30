@@ -24,7 +24,7 @@ import {
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { isServerUser } from '../integrations/orbitApi';
-import { linkIn, postingFromText, readPosting } from '../integrations/postings';
+import { linkedInProfileLink, linkIn, postingFromText, readPosting } from '../integrations/postings';
 import { startWarmUpOrOutreach, upsertSuggestions } from './brief';
 import { requestIntro } from './drafts';
 import { budgetLeft, readBudget, spend } from './enrichment/store';
@@ -649,6 +649,13 @@ export async function planFromInput(
   now = new Date(),
 ): Promise<{ ok: true; plan: TargetPlan } | { ok: false; message: string }> {
   const link = linkIn(input);
+  // a LinkedIn profile is a person, not a posting: never read as a job page
+  if (link && linkedInProfileLink(link))
+    return {
+      ok: false,
+      message:
+        "That's a LinkedIn profile, not a job posting. Paste it in the Map's search to see how to reach them.",
+    };
   // a company name or "Role at Company" needs no server; a pasted posting's text does
   const typed = link ? undefined : postingFromText(input);
   const read = link

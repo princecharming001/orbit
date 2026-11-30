@@ -7,10 +7,12 @@ import { db } from '../db/schema';
 import { addLinkedInFound, type FoundView, lookUpLinkedInPeople } from '../engine/linkedinSearch';
 import { addPersonByHand } from '../engine/people';
 import { addToPipeline } from '../engine/pipelineAdd';
+import { linkedInProfileLink } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { Avatar, Button, cx, Input, Label, Modal, Spinner, useToast } from '../ui';
 import { Suggest } from '../ui/Suggest';
 import { EmailTypoHint } from './EmailTypoHint';
+import { ProfileLinkNote, useProfileLink } from './ProfileLink';
 
 /**
  * "Add a person": the way into Orbit that needs no Google and no LinkedIn export. The student types who they want to
@@ -75,6 +77,9 @@ export function AddPersonDialog({
   // a shortcut that names the company ("Add someone at Evercore") opens the fields straight away
   const [byHand, setByHand] = useState(!!company);
   const [local, setLocal] = useState<Person[]>([]);
+  // a pasted LinkedIn profile is the one person it names: no name search, no job posting
+  const link = linkedInProfileLink(q);
+  const profile = useProfileLink(user?.id, q);
 
   // who Orbit already has, as the student types: instant, from this browser
   useEffect(() => {
@@ -104,7 +109,7 @@ export function AddPersonDialog({
   // LinkedIn, once typing settles
   useEffect(() => {
     const t = q.trim();
-    if (t.length < MIN_QUERY) {
+    if (t.length < MIN_QUERY || linkedInProfileLink(t)) {
       setSettled('');
       setFound(undefined);
       setLookupNote(undefined);
@@ -140,10 +145,16 @@ export function AddPersonDialog({
     };
   }, [settled, user]);
 
-  const options: Option[] = [
-    ...local.map((person) => ({ kind: 'mine' as const, person })),
-    ...(found ?? []).map((f) => ({ kind: 'linkedin' as const, found: f })),
-  ];
+  const options: Option[] = link
+    ? profile.status === 'person'
+      ? [{ kind: 'mine', person: profile.person }]
+      : profile.status === 'found'
+        ? [{ kind: 'linkedin', found: profile.found }]
+        : []
+    : [
+        ...local.map((person) => ({ kind: 'mine' as const, person })),
+        ...(found ?? []).map((f) => ({ kind: 'linkedin' as const, found: f })),
+      ];
   useEffect(() => setActive(0), [q]);
   if (!user) return null;
 
@@ -226,7 +237,7 @@ export function AddPersonDialog({
 
         {showList && (
           <div className="mt-2" id={listId} role="listbox" aria-label="People found">
-            {local.length > 0 && <GroupLabel>In your Orbit</GroupLabel>}
+            {options[0]?.kind === 'mine' && <GroupLabel>In your Orbit</GroupLabel>}
             {options.map((o, i) => {
               const row =
                 o.kind === 'mine'
@@ -298,6 +309,7 @@ export function AddPersonDialog({
                 ))}
               </div>
             )}
+            {link && <ProfileLinkNote state={profile} className="px-2.5 pt-2" />}
             {lookupNote && <p className="px-2.5 pt-2 text-[12.5px] text-ink-3">{lookupNote}</p>}
             {!searching && found && !options.length && !lookupNote && (
               <p className="px-2.5 pt-2 text-[12.5px] text-ink-3" data-testid="add-person-none">

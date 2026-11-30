@@ -106,8 +106,15 @@ export interface UnipileSync {
     /** which network the student signs in to (plan 43 §3.10): LinkedIn unless said */
     provider?: 'LINKEDIN' | 'INSTAGRAM';
   }): Promise<ProviderResult<{ url: string }>>;
-  /** LinkedIn's people search from the account, any degree: the people a typed name or role finds, best first */
-  searchPeople(accountId: string, keywords: string, limit?: number): Promise<ProviderResult<UnipileFound[]>>;
+  /**
+   * LinkedIn's people search from the account, any degree: the people a typed name or role finds, best first, a page
+   * at a time (`cursor` is the one the page before returned; none comes back after the last page)
+   */
+  searchPeople(
+    accountId: string,
+    keywords: string,
+    o?: { limit?: number; cursor?: string },
+  ): Promise<ProviderResult<{ people: UnipileFound[]; cursor?: string }>>;
 }
 
 /** One person a LinkedIn search found, as the app shows them: photo, name, headline. */
@@ -206,11 +213,11 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
         schema: z.looseObject({ url: z.string() }),
       });
     },
-    async searchPeople(accountId, keywords, limit = 8) {
+    async searchPeople(accountId, keywords, o = {}) {
       if (!configured) return no();
       const r = await requestJson(opts, {
         provider: 'unipile',
-        url: `${base}/api/v1/linkedin/search${query({ account_id: accountId, limit })}`,
+        url: `${base}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
         method: 'POST',
         headers: headers(),
         body: { api: 'classic', category: 'people', keywords, network_distance: [1, 2, 3] },
@@ -223,17 +230,20 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
       };
       return {
         ok: true,
-        value: r.value.items
-          .filter((p) => !!p.id && !!p.name?.trim())
-          .map((p) => ({
-            memberId: p.id!,
-            name: p.name!.trim(),
-            headline: p.headline?.trim() || undefined,
-            location: p.location?.trim() || undefined,
-            profileUrl: p.public_profile_url || p.profile_url || undefined,
-            pictureUrl: p.profile_picture_url || undefined,
-            distance: degree(p.network_distance),
-          })),
+        value: {
+          people: r.value.items
+            .filter((p) => !!p.id && !!p.name?.trim())
+            .map((p) => ({
+              memberId: p.id!,
+              name: p.name!.trim(),
+              headline: p.headline?.trim() || undefined,
+              location: p.location?.trim() || undefined,
+              profileUrl: p.public_profile_url || p.profile_url || undefined,
+              pictureUrl: p.profile_picture_url || undefined,
+              distance: degree(p.network_distance),
+            })),
+          cursor: r.value.cursor || undefined,
+        },
       };
     },
   };

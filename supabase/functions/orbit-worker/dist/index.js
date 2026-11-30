@@ -44342,11 +44342,11 @@ function createUnipileSync(opts) {
         schema: z.looseObject({ url: z.string() })
       });
     },
-    async searchPeople(accountId, keywords, limit2 = 8) {
+    async searchPeople(accountId, keywords, o = {}) {
       if (!configured2) return no2();
       const r = await requestJson(opts, {
         provider: "unipile",
-        url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: limit2 })}`,
+        url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
         method: "POST",
         headers: headers3(),
         body: { api: "classic", category: "people", keywords, network_distance: [1, 2, 3] },
@@ -44359,15 +44359,18 @@ function createUnipileSync(opts) {
       };
       return {
         ok: true,
-        value: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
-          memberId: p2.id,
-          name: p2.name.trim(),
-          headline: p2.headline?.trim() || void 0,
-          location: p2.location?.trim() || void 0,
-          profileUrl: p2.public_profile_url || p2.profile_url || void 0,
-          pictureUrl: p2.profile_picture_url || void 0,
-          distance: degree(p2.network_distance)
-        }))
+        value: {
+          people: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
+            memberId: p2.id,
+            name: p2.name.trim(),
+            headline: p2.headline?.trim() || void 0,
+            location: p2.location?.trim() || void 0,
+            profileUrl: p2.public_profile_url || p2.profile_url || void 0,
+            pictureUrl: p2.profile_picture_url || void 0,
+            distance: degree(p2.network_distance)
+          })),
+          cursor: r.value.cursor || void 0
+        }
       };
     }
   };

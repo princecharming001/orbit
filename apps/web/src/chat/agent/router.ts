@@ -1,7 +1,7 @@
 import type { ChatStage, MessageKind } from '@orbit/core';
 import { findPlaybookSection, mayHoldFacts } from '@orbit/core';
 import { flagOffInCode } from '../../engine/flags';
-import { isJobBoardLink, linkIn, saysApplying } from '../../integrations/postings';
+import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
 import { type MatchablePerson, resolvePerson } from './people-match';
@@ -411,6 +411,8 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     const drafting = /\b(re-?draft|draft|message|email|write|reply|note)\b/i.test(raw);
     if (
       link &&
+      // a LinkedIn profile is a person, never a posting, whatever else the message says
+      !linkedInProfileLink(link) &&
       !scheduling &&
       (isJobBoardLink(link) || /\b(job|posting|role|position|opening|apply|applying)\b/i.test(lower)) &&
       has('plan_for_posting')

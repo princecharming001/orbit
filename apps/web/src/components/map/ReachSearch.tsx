@@ -3,8 +3,15 @@ import { Building2, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ReachCandidate } from '../../engine/graph';
-import { type FoundView, linkedInLookupReady, lookUpLinkedInPeople } from '../../engine/linkedinSearch';
+import {
+  type FoundView,
+  linkedInLookupReady,
+  lookUpLinkedInPeople,
+  mergeFoundPages,
+} from '../../engine/linkedinSearch';
+import { linkedInProfileLink } from '../../integrations/postings';
 import { Avatar, cx, Spinner, Working } from '../../ui';
+import { ProfileLinkNote, useProfileLink } from '../ProfileLink';
 
 /** LinkedIn is asked once typing pauses this long, and only from this many letters (LinkedIn limits searches a day). */
 const LINKEDIN_PAUSE_MS = 650;
@@ -15,20 +22,24 @@ const LINKEDIN_LIMIT = "That's today's LinkedIn searches. They come back tomorro
 const LINKEDIN_DOWN = 'LinkedIn could not be searched just now. Try again in a moment.';
 
 /**
- * LinkedIn people for what the student is typing, once they pause: their photos, names and headlines, anyone on
- * LinkedIn (with an Orbit account the server searches, from the LinkedIn linked there; otherwise the LinkedIn
- * connected in this browser does). Answers are kept for the visit, so going back over a word asks LinkedIn nothing
- * new.
+ * LinkedIn people for what the student is typing, once they pause: their photos, names, headlines and degree, anyone
+ * on LinkedIn (with an Orbit account the server searches, from the LinkedIn linked there; otherwise the LinkedIn
+ * connected in this browser does). The first look is one search, LinkedIn's first page of ten, with the people of
+ * that very name first; See more (`more`) reads the next page, one more search, only when pressed. Answers are kept
+ * for the visit, so going back over a word asks LinkedIn nothing new.
  */
 function useLinkedInResults(userId: string, q: string) {
   // undefined until Orbit knows: the "Connect LinkedIn" line never flashes at someone who has it connected
   const [ready, setReady] = useState<boolean>();
-  const [state, setState] = useState<{ q: string; people: FoundView[]; loading: boolean; error?: string }>({
-    q: '',
-    people: [],
-    loading: false,
-  });
-  const cache = useRef(new Map<string, FoundView[]>());
+  const [state, setState] = useState<{
+    q: string;
+    people: FoundView[];
+    cursor?: string;
+    loading: boolean;
+    loadingMore?: boolean;
+    error?: string;
+  }>({ q: '', people: [], loading: false });
+  const cache = useRef(new Map<string, { people: FoundView[]; cursor?: string }>());
   useEffect(() => {
     let live = true;
     setReady(undefined);
@@ -40,6 +51,11 @@ function useLinkedInResults(userId: string, q: string) {
     };
   }, [userId]);
   const query = q.trim();
+  const fail = (r: { reason: 'not_connected' | 'limit' | 'unavailable' }) => {
+    // the server says LinkedIn is not linked after all (signed out by LinkedIn, or disconnected elsewhere)
+    if (r.reason === 'not_connected') setReady(false);
+    return r.reason === 'limit' ? LINKEDIN_LIMIT : r.reason === 'unavailable' ? LINKEDIN_DOWN : undefined;
+  };
   useEffect(() => {
     if (!ready || query.length < LINKEDIN_MIN_CHARS) {
       setState({ q: query, people: [], loading: false });
@@ -47,10 +63,10 @@ function useLinkedInResults(userId: string, q: string) {
     }
     const hit = cache.current.get(query.toLowerCase());
     if (hit) {
-      setState({ q: query, people: hit, loading: false });
+      setState({ q: query, ...hit, loading: false });
       return;
     }
-    setState((s) => ({ ...s, loading: true }));
+    setState((s) => ({ ...s, loading: true, loadingMore: false }));
     let live = true;
     const t = setTimeout(async () => {
       const r = await lookUpLinkedInPeople({ id: userId }, query).catch(
@@ -58,29 +74,42 @@ function useLinkedInResults(userId: string, q: string) {
       );
       if (!live) return;
       if (r.ok) {
-        const people = r.people.slice(0, 6);
-        cache.current.set(query.toLowerCase(), people);
-        setState({ q: query, people, loading: false });
+        const page = { people: r.people, cursor: r.cursor };
+        cache.current.set(query.toLowerCase(), page);
+        setState({ q: query, ...page, loading: false });
         return;
       }
-      // the server says LinkedIn is not linked after all (signed out by LinkedIn, or disconnected elsewhere)
-      if (r.reason === 'not_connected') setReady(false);
-      setState({
-        q: query,
-        people: [],
-        loading: false,
-        error: r.reason === 'limit' ? LINKEDIN_LIMIT : r.reason === 'unavailable' ? LINKEDIN_DOWN : undefined,
-      });
+      setState({ q: query, people: [], loading: false, error: fail(r) });
     }, LINKEDIN_PAUSE_MS);
     return () => {
       live = false;
       clearTimeout(t);
     };
   }, [ready, query, userId]);
-  return { ready, ...state };
+  /** The next page of the same search, added below what is shown (exact names stay first): one more search. */
+  const more = async () => {
+    const shown = state;
+    if (!shown.cursor || shown.loadingMore || shown.q !== query) return;
+    setState((s) => (s.q === shown.q ? { ...s, loadingMore: true, error: undefined } : s));
+    const r = await lookUpLinkedInPeople({ id: userId }, shown.q, { cursor: shown.cursor }).catch(
+      () => ({ ok: false, reason: 'unavailable' }) as const,
+    );
+    if (r.ok) {
+      const page = { people: mergeFoundPages(shown.q, shown.people, r.people), cursor: r.cursor };
+      cache.current.set(shown.q.toLowerCase(), page);
+      setState((s) => (s.q === shown.q ? { ...s, ...page, loadingMore: false } : s));
+      return;
+    }
+    const error = fail(r);
+    setState((s) => (s.q === shown.q ? { ...s, loadingMore: false, error } : s));
+  };
+  return { ready, ...state, more };
 }
 
 type Row = { kind: 'network'; c: ReachCandidate; person?: Person } | { kind: 'linkedin'; f: FoundView };
+
+/** How far out on LinkedIn someone is, as LinkedIn marks it. */
+const degree = (d: number | undefined) => (d === 1 ? '1st' : d === 2 ? '2nd' : d === 3 ? '3rd' : undefined);
 
 /**
  * The Reach search, at the top of the side panel: people and companies from the student's network as they type, then
@@ -125,9 +154,12 @@ export function ReachSearch({
   /** false: the box waits to be clicked (the map's own page should not open on a phone's keyboard) */
   autoFocus?: boolean;
 }) {
+  // a pasted LinkedIn profile is the person it names, never a name to search for or a job posting
+  const link = linkedInProfileLink(query);
+  const profile = useProfileLink(user.id, query, { linkedIn: withLinkedIn });
   const li = useLinkedInResults(
     user.id,
-    withLinkedIn && !/^\s*(https?:\/\/|www\.)/i.test(query) ? query : '',
+    withLinkedIn && !link && !/^\s*(https?:\/\/|www\.)/i.test(query) ? query : '',
   );
   const [open, setOpen] = useState(!compact);
   const [at, setAt] = useState(-1);
@@ -149,25 +181,42 @@ export function ReachSearch({
     el.setSelectionRange(el.value.length, el.value.length);
   }, [compact, autoFocus]);
   // someone the student already has is shown once, from their network
-  const linkedIn = li.people.filter((f) => !f.knownPersonId);
-  const rows: Row[] = useMemo(
-    () => [
+  const linkedIn = li.people.filter(
+    (f) => !f.knownPersonId || !network.some((c) => c.id === f.knownPersonId),
+  );
+  const rows: Row[] = useMemo(() => {
+    if (link) {
+      if (profile.status === 'found') return [{ kind: 'linkedin', f: profile.found }];
+      if (profile.status !== 'person') return [];
+      const p = profile.person;
+      const sub = [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' at ') || p.headline;
+      return [
+        {
+          kind: 'network',
+          c: { kind: 'person', id: p.id, label: p.displayName, sub, score: 100 },
+          person: p,
+        },
+      ];
+    }
+    return [
       ...network.map(
         (c): Row => ({ kind: 'network', c, person: c.kind === 'person' ? byId.get(c.id) : undefined }),
       ),
       ...linkedIn.map((f): Row => ({ kind: 'linkedin', f })),
-    ],
-    [network, linkedIn, byId],
-  );
+    ];
+  }, [link, profile, network, linkedIn, byId]);
   const pick = (r: Row) => {
     setOpen(false);
     setAt(-1);
     if (r.kind === 'network') onPick(r.c);
+    // someone LinkedIn found whom the student already has: the person Orbit has
+    else if (r.f.knownPersonId)
+      onPick({ kind: 'person', id: r.f.knownPersonId, label: r.f.name, sub: r.f.headline, score: 100 });
     else onPickLinkedIn(r.f);
   };
   const q = query.trim();
   // a pasted job link is read on Enter, not searched for as a name
-  const isLink = /^(https?:\/\/|www\.)/i.test(q);
+  const isLink = !link && /^(https?:\/\/|www\.)/i.test(q);
   const showList = open && q.length > 0 && !isLink;
   return (
     // pinned to the top of the panel, so it stays at hand while the routes below scroll
@@ -186,9 +235,10 @@ export function ReachSearch({
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
-          const r = at >= 0 ? rows[at] : undefined;
+          // a pasted profile opens the one person it names
+          const r = at >= 0 ? rows[at] : link ? rows[0] : undefined;
           if (r) pick(r);
-          else if (q) {
+          else if (q && !link) {
             setOpen(false);
             onSubmit(q);
           }
@@ -239,7 +289,7 @@ export function ReachSearch({
       )}
       {showList && (
         <div id="map-suggestions" role="listbox" aria-label="Results" data-testid="map-suggestions">
-          {network.length > 0 && <p className="label-mono px-1 pb-1">In your network</p>}
+          {rows[0]?.kind === 'network' && <p className="label-mono px-1 pb-1">In your network</p>}
           {rows.map((r, i) => {
             const head =
               r.kind === 'linkedin' && (i === 0 || rows[i - 1]!.kind === 'network') ? (
@@ -291,11 +341,7 @@ export function ReachSearch({
                   >
                     {/* picking someone from LinkedIn shows the routes to them; it adds nobody to the pipeline */}
                     {r.kind === 'linkedin'
-                      ? r.f.distance === 2
-                        ? '2nd'
-                        : r.f.distance === 3
-                          ? '3rd'
-                          : 'LinkedIn'
+                      ? (degree(r.f.distance) ?? 'LinkedIn')
                       : r.c.kind === 'person'
                         ? 'Person'
                         : 'Company'}
@@ -304,6 +350,26 @@ export function ReachSearch({
               </div>
             );
           })}
+          {!link && li.cursor && li.q === q && !li.loading && (
+            // the next page of the same search, one more search, only when pressed; the list stays where it is
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void li.more()}
+              disabled={li.loadingMore}
+              className="mt-1 flex h-10 w-full items-center justify-center gap-2 rounded-[12px] text-[13px] font-medium text-ink-2 hover:bg-canvas-2 hover:text-ink disabled:cursor-progress"
+              data-testid="map-linkedin-more"
+            >
+              {li.loadingMore ? (
+                <>
+                  <Spinner /> Searching LinkedIn…
+                </>
+              ) : (
+                'See more'
+              )}
+            </button>
+          )}
+          {link && <ProfileLinkNote state={profile} className="px-1 pt-3" />}
           {li.loading && q.length >= LINKEDIN_MIN_CHARS && (
             <p
               className="flex items-center gap-2 px-1 pt-3 text-[12.5px] text-ink-3"
@@ -317,7 +383,7 @@ export function ReachSearch({
               {li.error}
             </p>
           )}
-          {!rows.length && !li.loading && !(li.error && li.q === q) && (
+          {!rows.length && !link && !li.loading && !(li.error && li.q === q) && (
             <p className="px-1 text-[13px] text-ink-3">
               {li.ready && q.length < LINKEDIN_MIN_CHARS
                 ? 'Keep typing to search LinkedIn.'
