@@ -97,7 +97,12 @@ export async function connectSourced(
   let found: { memberId?: string; degree?: number } = {};
   if (who.recommendationId) {
     const { people } = await addSourced(s, userId, [who.recommendationId]);
-    person = people[0]!;
+    const saved = people[0]!;
+    person = {
+      id: saved.id,
+      displayName: saved.displayName,
+      chatId: saved.chatId ?? (await ensureChat(db, userId, saved.id, null, now)),
+    };
     const [rec] = await db.sql<{ candidate: { memberId?: string; networkDistance?: number } }>`
       select candidate from orbit.recommendations
        where id = ${who.recommendationId}::uuid and user_id = ${userId}::uuid`;

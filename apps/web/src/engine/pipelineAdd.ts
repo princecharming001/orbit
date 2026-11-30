@@ -53,6 +53,55 @@ export async function addToPipeline(
   return { chat, added: true };
 }
 
+/**
+ * Undo for an add made a moment ago (Add a person, Save in Discover): the pipeline card it opened goes, when nothing
+ * has happened on it yet, and someone who was not in Orbit before the add is taken out again with what the add
+ * worked out about them (where they work, who they connect to). Someone with anything of the student's on them
+ * already (a draft, a chat, a note, a message) is only hidden, never deleted. Someone who was in Orbit before the
+ * add stays as they were.
+ */
+export async function undoAdd(
+  user: Pick<User, 'id'>,
+  added: { personId: string; chatId?: string; created?: boolean },
+  now = new Date(),
+): Promise<void> {
+  if (added.chatId) {
+    const chat = await db.chats.get(added.chatId);
+    // only the untouched card: one already written from or moved is the student's work
+    if (chat && chat.userId === user.id && chat.stage === 'identified' && !chat.firstOutreachAt && !chat.warmUp) {
+      const events = await db.stageEvents.where('chatId').equals(chat.id).primaryKeys();
+      await db.stageEvents.bulkDelete(events);
+      await db.chats.delete(chat.id);
+    }
+  }
+  if (!added.created) return;
+  const id = added.personId;
+  const person = await db.people.get(id);
+  if (!person || person.userId !== user.id) return;
+  const count = (table: 'chats' | 'outbound' | 'touchpoints' | 'actionItems') =>
+    db[table].where('personId').equals(id).count();
+  const theirs =
+    (await count('chats')) +
+    (await count('outbound')) +
+    (await count('touchpoints')) +
+    (await count('actionItems')) +
+    (await db.notes.filter((n) => n.personIds.includes(id)).count());
+  if (theirs > 0) {
+    await db.people.update(id, { hiddenAt: now.toISOString() });
+    return;
+  }
+  // nothing of the student's is on them: every row the add derived for them goes with the person
+  for (const t of db.tables) {
+    if (t.name === 'people') continue;
+    const byPerson = t.schema.primKey.name === 'personId' || t.schema.indexes.some((i) => i.name === 'personId');
+    if (byPerson) await t.where('personId').equals(id).delete();
+  }
+  await db.edges.where('personAId').equals(id).delete();
+  await db.edges.where('personBId').equals(id).delete();
+  await db.merges.filter((m) => m.personAId === id || m.personBId === id).delete();
+  await db.people.delete(id);
+}
+
 const UUID_IN_ID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 /** A row's id without the prefix this browser gives the rows it makes: `c_<uuid>` and `<uuid>` are one row. */
 const sameRowKey = (id: string) => UUID_IN_ID.exec(id)?.[1]?.toLowerCase() ?? id;

@@ -815,6 +815,11 @@ export async function addPersonByHand(
     userSchool,
     source: inp.source ?? 'manual',
   });
+  // adding someone again is asking to see them again: an add that was undone (or a person hidden earlier) comes back
+  if (r.person.hiddenAt) {
+    await db.people.update(r.person.id, { hiddenAt: undefined });
+    return { person: { ...r.person, hiddenAt: undefined }, created: r.created };
+  }
   return { person: r.person, created: r.created };
 }
 

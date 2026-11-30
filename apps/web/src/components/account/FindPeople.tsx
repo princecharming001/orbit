@@ -174,7 +174,9 @@ export function FindPeople({
     const ids = todo.map((r) => r.recommendationId!);
     if (!ids.length) return {};
     setError(undefined);
-    const r = await addSourced({ id: userId }, ids);
+    // Save is only a save: nobody goes on the pipeline for it. On the way to writing to them (`keepPicked`) each
+    // keeps the chat the send page works from
+    const r = await addSourced({ id: userId }, ids, { pipeline: keepPicked });
     if (!r.ok) {
       setError(r.message);
       return undefined;

@@ -1,7 +1,8 @@
 /**
  * Sourcing (§6):
  *   POST /source/search {goalId?, purpose, query?, homeCity?, filters?, limit?}  → {batchId, results, unconfigured, relaxed}
- *   POST /source/add {recommendationIds}                              → {people: [{id, displayName, chatId}]}
+ *   POST /source/add {recommendationIds, pipeline?}                   → {people: [{id, displayName, chatId?}]}
+ *        pipeline false saves to People only: no chat is opened, so nobody lands on the pipeline
  *   POST /source/connect {recommendationId} | {personId}              → {person: {id, displayName, chatId}, sent, code?, reason?}
  *        saves them as /source/add does, then one LinkedIn connection request with no note from the student's own
  *        LinkedIn, once per person; whatever stops the request, they are saved and `reason` says why (connect.ts)
@@ -92,7 +93,13 @@ async function search(ctx: Ctx): Promise<Response> {
 
 async function add(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
-  return json(200, await addSourced(ctx.services(), ctx.userId!, b.recommendationIds));
+  if (b.pipeline !== undefined && typeof b.pipeline !== 'boolean') throw badRequest('pipeline must be true or false');
+  return json(
+    200,
+    await addSourced(ctx.services(), ctx.userId!, b.recommendationIds, {
+      pipeline: b.pipeline as boolean | undefined,
+    }),
+  );
 }
 
 async function connect(ctx: Ctx): Promise<Response> {

@@ -176,10 +176,34 @@ describe('local mode', () => {
       expect(added.summary).toMatch(/^Saved .+ to People, ready to write to on LinkedIn/);
       const person = (await db.people.toArray()).find((p) => p.id !== 'p_priya')!;
       expect(person.linkedinMemberId).toMatch(/^demo-search-/);
-      const chat = await db.chats.where('personId').equals(person.id).first();
-      expect(chat).toMatchObject({ stage: 'identified', outreachChannel: 'linkedin' });
+      // saved is only saved: they are in People, and nothing went on the pipeline
+      expect(added.summary).not.toMatch(/pipeline/);
+      expect(await db.chats.count()).toBe(0);
       // someone saved from a search is not someone the student knows
       expect(person.sources).toEqual(['linkedin_search']);
+      // asked for the pipeline in the student's own words: the Approve card says so before it happens, and only
+      // then is there a card at To contact
+      const toPipeline = { recommendationIds: [results[4]!.recommendationId], pipeline: true };
+      const askedCard = await execute(
+        'add_sourced',
+        toPipeline,
+        makeCtx(user, { caller: 'llm', toolUseId: nextToolUseId() }),
+      );
+      expect(askedCard.kind).toBe('needs_confirmation');
+      expect(askedCard.summary).toMatch(
+        /^Save .+ to your People and add to your pipeline \(To contact\)\. Nothing happens until you approve it\.$/,
+      );
+      expect(await db.chats.count()).toBe(0);
+      const carded = await execute(
+        'add_sourced',
+        toPipeline,
+        makeCtx(user, { caller: 'ui', confirmation: askedCard.confirmationId, toolUseId: nextToolUseId() }),
+      );
+      expect(carded.summary).toMatch(/^Saved .+ to People and added them to your pipeline, under To contact/);
+      const chats = await db.chats.toArray();
+      expect(chats).toHaveLength(1);
+      expect(chats[0]).toMatchObject({ stage: 'identified', outreachChannel: 'linkedin' });
+      expect(chats[0]!.personId).not.toBe(person.id);
       // two more picked on the card, with the routes to each in the same turn: one card, both named as added
       const more = results.slice(1, 3).map((r) => r.recommendationId);
       // pressing Add and find routes on the card is the student's own words: it runs at once
@@ -205,6 +229,8 @@ describe('local mode', () => {
         makeCtx(user, { caller: 'router', toolUseId: nextToolUseId() }),
       );
       expect(drafted.summary).toMatch(/^Saved .* to People\./);
+      // routes and drafts are not the pipeline either: still the one card the student asked for
+      expect(await db.chats.count()).toBe(1);
     } finally {
       setConnectorsMockForTests(undefined);
     }
@@ -410,7 +436,29 @@ describe('account mode, against a fake orbit-api', () => {
     );
     expect(added.summary).not.toMatch(/has started/);
     expect((await db.people.toArray()).some((p) => p.displayName === 'Maya Chen')).toBe(true);
-    expect((await db.chats.toArray()).some((c) => c.stage === 'identified')).toBe(true);
+    // the server was asked to save only, and no pipeline card came down
+    expect(api.calls.find((c) => c.route === '/source/add')!.body).toEqual({
+      recommendationIds: ['rec_a'],
+      pipeline: false,
+    });
+    expect(await db.chats.count()).toBe(0);
+    // "add Maya to my pipeline": the card says so, and the same person gets her card at To contact
+    const asksCard = await execute(
+      'add_sourced',
+      { recommendationIds: ['rec_a'], pipeline: true },
+      { ...ctx(), caller: 'llm' },
+    );
+    expect(asksCard.summary).toMatch(
+      /^Save Maya Chen, Partner at Seed Fund to your People and add to your pipeline \(To contact\)\./,
+    );
+    expect(await db.chats.count()).toBe(0);
+    const carded = await execute(
+      'add_sourced',
+      { recommendationIds: ['rec_a'], pipeline: true },
+      { ...ctx(), caller: 'router' },
+    );
+    expect(carded.summary).toMatch(/^Saved Maya Chen to People and added them to your pipeline, under To contact\./);
+    expect((await db.chats.toArray()).map((c) => c.stage)).toEqual(['identified']);
   });
 
   it('find_routes uses /paths/find with reasons and chances, and ask_for_intro drafts through the chosen route', async () => {

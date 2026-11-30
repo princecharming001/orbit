@@ -128,14 +128,29 @@ describe('find_people never refuses', () => {
     expect(m.results).toHaveLength(10);
     // picked people can be saved to People like LinkedIn finds
     const ctx = makeCtx(user, { caller: 'ui' });
+    const chatsBefore = await db.chats.where('userId').equals(user.id).count();
     const ask = await execute('add_sourced', { recommendationIds: [items[0]!.id] }, ctx);
+    // the Approve card says exactly what happens: a save to People, with no word of the pipeline
+    expect(ask.kind).toBe('needs_confirmation');
+    expect(ask.summary).toMatch(/^Save .+ to your People\. Nothing happens until you approve it\.$/);
+    expect(ask.summary).not.toMatch(/pipeline/);
     const added = await execute(
       'add_sourced',
       { recommendationIds: [items[0]!.id] },
       { ...ctx, confirmation: ask.confirmationId, toolUseId: nextToolUseId() },
     );
     expect(added.summary).toMatch(/^Saved .+ to People/);
-    expect(added.summary).not.toMatch(/to contact/);
+    expect(added.summary).not.toMatch(/to contact|pipeline/i);
+    // and a plain save opens no chat: nobody new is on the pipeline
+    expect(await db.chats.where('userId').equals(user.id).count()).toBe(chatsBefore);
+    // asking for the pipeline says so on the card first
+    const toPipeline = await execute(
+      'add_sourced',
+      { recommendationIds: [items[1]!.id], pipeline: true },
+      makeCtx(user, { caller: 'llm', toolUseId: nextToolUseId() }),
+    );
+    expect(toPipeline.summary).toMatch(/^Save .+ to your People and add to your pipeline \(To contact\)\./);
+    expect(await db.chats.where('userId').equals(user.id).count()).toBe(chatsBefore);
   }, 60_000);
 
   it('a copy with no account and no demo goes to the web instead of refusing', async () => {

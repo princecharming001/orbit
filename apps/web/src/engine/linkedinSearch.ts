@@ -137,7 +137,11 @@ export function rememberFound(f: LinkedInFound): string {
 }
 
 export type AddFoundOutcome =
-  | { ok: true; people: { id: string; displayName: string; chatId?: string }[] }
+  | {
+      ok: true;
+      /** `created`: they were not in Orbit before this add (what an Undo may take away again) */
+      people: { id: string; displayName: string; chatId?: string; created: boolean; chatAdded: boolean }[];
+    }
   | { ok: false; message: string };
 
 /**
@@ -159,7 +163,7 @@ export async function addLinkedInFound(
 ): Promise<AddFoundOutcome> {
   const picked = ids.map((id) => found.get(id)).filter((p): p is LinkedInFound => !!p);
   if (!picked.length) return { ok: false, message: 'Search again, then pick who to add.' };
-  const out: { id: string; displayName: string; chatId?: string }[] = [];
+  const out: { id: string; displayName: string; chatId?: string; created: boolean; chatAdded: boolean }[] = [];
   for (const f of picked) {
     const { title, org: company } = roleFromHeadline(f.headline);
     // saved to contact, not someone the student knows: the company and reach views say so
@@ -180,7 +184,9 @@ export async function addLinkedInFound(
       .equals(person.id)
       .filter((c) => c.stage !== 'archived')
       .first();
+    let chatAdded = false;
     if (!chat && opts.pipeline !== false) {
+      chatAdded = true;
       const at = now.toISOString();
       chat = {
         id: newId('c'),
@@ -210,7 +216,7 @@ export async function addLinkedInFound(
         decidedAt: at,
       });
     }
-    out.push({ id: person.id, displayName: person.displayName, chatId: chat?.id });
+    out.push({ id: person.id, displayName: person.displayName, chatId: chat?.id, created: r.created, chatAdded });
   }
   if (!out.length) return { ok: false, message: 'None of them could be added.' };
   await updateEdgesFor(

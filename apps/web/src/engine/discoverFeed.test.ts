@@ -12,6 +12,7 @@ import {
   loadMoreDiscover,
   readFeedState,
   restoreFound,
+  undoFoundSave,
 } from './discoverFeed';
 import { addPersonByHand } from './people';
 
@@ -260,12 +261,25 @@ describe('the Discover feed of new people', () => {
     expect(await db.people.count()).toBe(0);
     const pick = before.found[0]!;
     const r = await actOnFound(user, pick.entry.memberId, 'save', NOW);
-    expect(r.ok).toBe(true);
+    expect(r).toMatchObject({ ok: true, created: true });
     const added = (await db.people.toArray())[0]!;
     expect(added).toMatchObject({ displayName: pick.entry.name, linkedinMemberId: pick.entry.memberId });
-    expect((await db.chats.where('personId').equals(added.id).first())?.stage).toBe('identified');
+    // saved is only saved: they are in People and nothing is on the pipeline
+    expect(await db.chats.count()).toBe(0);
+    expect(r.ok && r.chatId).toBeUndefined();
     const after = await discoverView(user, NOW);
     expect(after.found.some((c) => c.entry.memberId === pick.entry.memberId)).toBe(false);
+    // Undo: out of People again, and back among the people Discover suggests
+    if (r.ok) await undoFoundSave(user, pick.entry.memberId, r, NOW);
+    expect(await db.people.count()).toBe(0);
+    expect(await db.edges.count()).toBe(0);
+    expect((await discoverView(user, NOW)).found.some((c) => c.entry.memberId === pick.entry.memberId)).toBe(
+      true,
+    );
+    // and saving them again works as the first time
+    const again = await actOnFound(user, pick.entry.memberId, 'save', NOW);
+    expect(again).toMatchObject({ ok: true, created: true });
+    expect(await db.people.count()).toBe(1);
 
     const stripe = after.found.find((c) => c.entry.company === 'Stripe')!;
     const fitBefore = stripe.scored.fit;
@@ -295,6 +309,15 @@ describe('the Discover feed of new people', () => {
     expect(d.ok && d.draftId).toBeTruthy();
     const draft = d.ok ? await db.outbound.get(d.draftId!) : undefined;
     expect(draft).toMatchObject({ kind: 'outreach', channel: 'linkedin' });
+    // a first draft opens no pipeline card: that happens when the message is approved and sent
+    expect(d.ok && d.chatId).toBeUndefined();
+    expect(d.ok ? await db.chats.where('personId').equals(d.personId).count() : -1).toBe(0);
+    // an intro ask only needs the person, for the Map's routes
+    const c = v.found[2]!;
+    const i = await actOnFound(user, c.entry.memberId, 'intro', NOW);
+    expect(i.ok ? await db.chats.where('personId').equals(i.personId).count() : -1).toBe(0);
+    // the warm-up, which has steps to track, is the one card on the pipeline
+    expect((await db.chats.toArray()).map((x) => x.stage)).toEqual(['warming']);
   });
 
   it('names a friend at the company as the way in, for a couple of people there and not for all of them', async () => {
