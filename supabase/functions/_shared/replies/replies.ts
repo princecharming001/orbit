@@ -32,6 +32,7 @@ import { firstNameOf, iso, num } from '../rows.ts';
 import { type AgentConfig, makeServices, type Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
 import { NO_SOURCES, type SourcesInUse } from '../sources/states.ts';
+import { actionOn } from '../switches.ts';
 import { validZone, zonedTime } from '../zones.ts';
 import { DECLINES_PER_DAY, declinesToday, pushbackOnAutoFirst, tripBreaker } from './breaker.ts';
 import { mailIfAway, raiseCard, settleCard } from './cards.ts';
@@ -481,6 +482,9 @@ export async function approveIfAllowed(
   const paused = u!.settings?.autopilot_paused_until;
   if (typeof paused === 'string' && new Date(paused).getTime() > now.getTime())
     reasons.push('autopilot paused');
+  // the owner's stop button (switches.ts `auto_sends`): while it is off no answer is approved on Orbit's own, and
+  // the reply waits as a draft for the student
+  if (!(await actionOn(db, 'auto_sends'))) reasons.push('paused by Orbit');
   // the breaker's goal pause holds outreach only (breakerHolds): a reply to someone who wrote back still finishes
   if (askUserMarkers(`${draft.subject ?? ''}\n${draft.body}`).length) reasons.push('needs_input');
   if (reasons.length) return { action: 'drafted', draftId: draft.id, reasons: [...new Set(reasons)] };

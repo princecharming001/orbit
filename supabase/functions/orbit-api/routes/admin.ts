@@ -18,14 +18,31 @@
  *                      offered now (ORBIT_FEATURES or its switch). Anyone else: 403.
  *   PUT /admin/features/:feature {offered: boolean} → `{ ok: true }`: the feature's launch switch
  *                      (orbit_private.feature_launch), in effect within a minute. Audit-logged. Anyone else: 403.
+ *   GET /admin/switches → `{ switches: [{ name, on, held }] }`: the owner's stop buttons for what Orbit does to the
+ *                      outside world (switches.ts: sends, auto_sends, warmups, signups), all on unless turned off, and
+ *                      for the two send switches how many messages are waiting behind them. Anyone else: 403.
+ *   PUT /admin/switches/:name {on: boolean} → `{ ok: true, resumed }`: flips one
+ *                      (orbit_private.provider_switches through public.orbit_provider_switch_set), in effect
+ *                      everywhere within half a minute with no redeploy. Turning `sends` or `auto_sends` back on
+ *                      queues every send they were holding (`resumed`). Audit-logged. Anyone else: 403.
  */
 import { OPTIONAL_SOURCES, type OptionalSource } from '@orbit/core/sources';
 import { featuresOffered, forgetFeatures, isFeature, KNOWN_FEATURES } from '../../_shared/features.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { sqlQueue } from '../../_shared/queue.ts';
 import { resolveSecret } from '../../_shared/secrets.ts';
+import { resumePausedSends } from '../../_shared/sending/send.ts';
 import { forgetOffered } from '../../_shared/sources/states.ts';
 import { queueOwnerSwitch } from '../../_shared/sources/switch.ts';
+import {
+  ACTION_SWITCHES,
+  type ActionSwitch,
+  AUTO_SENDS_PAUSED,
+  actionsOff,
+  forgetSwitches,
+  isActionSwitch,
+  SENDS_PAUSED,
+} from '../../_shared/switches.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body } from './body.ts';
 
@@ -195,17 +212,68 @@ async function featuresPut(ctx: Ctx, raw: string): Promise<Response> {
   return json(200, { ok: true });
 }
 
+export interface AdminSwitchesResponse {
+  switches: {
+    name: ActionSwitch;
+    on: boolean;
+    /** messages waiting behind a send switch (0 for the others) */
+    held: number;
+  }[];
+}
+
+async function switchesList(ctx: Ctx): Promise<Response> {
+  owner(ctx);
+  forgetSwitches(ctx.db);
+  const off = await actionsOff(ctx.db);
+  const held = await ctx.db.sql<{ error: string; n: number }>`
+    select error, count(*)::int as n from orbit.drafts
+     where status = 'approved' and error in (${SENDS_PAUSED}, ${AUTO_SENDS_PAUSED}) group by error`;
+  const waiting = (reason: string) => held.find((h) => h.error === reason)?.n ?? 0;
+  const out: AdminSwitchesResponse = {
+    switches: ACTION_SWITCHES.map((name) => ({
+      name,
+      on: !off.has(name),
+      held: name === 'sends' ? waiting(SENDS_PAUSED) : name === 'auto_sends' ? waiting(AUTO_SENDS_PAUSED) : 0,
+    })),
+  };
+  return json(200, out);
+}
+
+async function switchesPut(ctx: Ctx, raw: string): Promise<Response> {
+  owner(ctx);
+  const name = raw.toLowerCase();
+  if (!isActionSwitch(name)) throw new HttpError(404, 'not_found', 'no such switch');
+  const b = await body(ctx);
+  if (typeof b.on !== 'boolean') throw badRequest('on is true or false');
+  const [r] = await ctx.db.sql<{ was: boolean }>`
+    select public.orbit_provider_switch_set(${name}, ${b.on}, ${b.on ? null : 'turned off by the owner'}::text) as was`;
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${ctx.userId!}::uuid, 'user', ${b.on ? 'switch.on' : 'switch.off'}, 'provider_switches',
+            ${name}, ${{ on: b.on, was: r?.was ?? true }}::jsonb)`;
+  forgetSwitches(ctx.db);
+  // back on: what the switch was holding goes now rather than at its next look
+  const resumed =
+    b.on && (name === 'sends' || name === 'auto_sends')
+      ? await resumePausedSends(ctx.db, sqlQueue(ctx.db), ctx.now())
+      : 0;
+  return json(200, { ok: true, resumed });
+}
+
 export const adminRoutes: Record<string, Route> = {
   '/admin/costs': { method: 'GET|POST', auth: true, run: costs },
   '/admin/sources': { method: 'GET', auth: true, run: sourcesList },
   '/admin/features': { method: 'GET', auth: true, run: featuresList },
+  '/admin/switches': { method: 'GET', auth: true, run: switchesList },
 };
 
-/** PUT /admin/sources/:source and /admin/features/:feature, matched by pattern. */
+/** PUT /admin/sources/:source, /admin/features/:feature and /admin/switches/:name, matched by pattern. */
 export function adminPatternRoute(path: string): Route | undefined {
   const m = /^\/admin\/sources\/([a-z]{1,20})$/i.exec(path);
   if (m) return { method: 'PUT', auth: true, run: (ctx) => sourcesPut(ctx, m[1]!) };
   const f = /^\/admin\/features\/([a-z_]{1,40})$/i.exec(path);
   if (f) return { method: 'PUT', auth: true, run: (ctx) => featuresPut(ctx, f[1]!) };
+  const s = /^\/admin\/switches\/([a-z_]{1,40})$/i.exec(path);
+  if (s) return { method: 'PUT', auth: true, run: (ctx) => switchesPut(ctx, s[1]!) };
   return undefined;
 }

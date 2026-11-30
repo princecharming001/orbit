@@ -6,9 +6,13 @@
  * One row per source with "Offered to students", whether it is ready in plain words, and how many students have it
  * on. Taking a source away asks first. Students read what is offered from GET /sources, so a source switched on here
  * shows up for them on their next read, with nothing rebuilt.
+ *
+ * Below them, the stop buttons (`StopRows`): sending, what Orbit sends on its own, the automated LinkedIn warm-ups
+ * and new sign-ups. Each is on unless the owner turns it off, which asks first and holds everywhere within half a
+ * minute, with nothing rebuilt.
  */
 import type { OptionalSource } from '@orbit/core';
-import { Briefcase, Instagram, MessageCircle, Twitter } from 'lucide-react';
+import { Bot, Briefcase, Flame, Instagram, MessageCircle, Send, Twitter, UserPlus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AppMark, IntegrationRow, RowGroup, RowStatus } from '../../components/IntegrationRow';
 import { SettingsHeader } from '../../components/settings/kit';
@@ -177,6 +181,7 @@ export function LaunchSection() {
         ))}
       </RowGroup>
       <FeatureRows />
+      <StopRows />
       {error && (
         <p className="mt-3 text-[12.5px] text-bad" role="alert" data-testid="launch-error">
           {error}
@@ -309,6 +314,143 @@ function FeatureRows() {
           {error}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * The owner's stop buttons (GET /admin/switches, PUT /admin/switches/:name): what Orbit does to the outside world,
+ * each on unless turned off. `off` is what the confirmation says before one is turned off.
+ */
+export const STOPS: Record<string, { name: string; line: string; off: string; icon: ReactNode }> = {
+  sends: {
+    name: 'Sending',
+    line: 'Every email and message Orbit sends for a student, by their tap or on its own',
+    off: 'Nothing goes out for any student. Emails they approve are kept and go out when you turn this back on. A LinkedIn, Instagram or X message goes back to their drafts for them to send again.',
+    icon: <Send size={16} aria-hidden />,
+  },
+  auto_sends: {
+    name: 'Automatic sends',
+    line: 'What Orbit sends on its own: autopilot first messages, automatic replies and follow-ups',
+    off: 'Orbit sends nothing on its own. What it had already approved is kept and goes out when you turn this back on. Students can still send by their own tap.',
+    icon: <Bot size={16} aria-hidden />,
+  },
+  warmups: {
+    name: 'LinkedIn warm-ups',
+    line: 'The automated warm-up steps on LinkedIn: the profile view, the like and the comment',
+    off: 'No warm-up step runs for any student. Each warm-up keeps its place and carries on when you turn this back on.',
+    icon: <Flame size={16} aria-hidden />,
+  },
+  signups: {
+    name: 'New sign-ups',
+    line: 'New people creating an Orbit account with Google',
+    off: 'Nobody new can create an account. They are told Orbit is not taking new sign-ups right now. Students who already have an account sign in as usual.',
+    icon: <UserPlus size={16} aria-hidden />,
+  },
+};
+
+/** "On", or "Off" with how many messages are waiting behind it. */
+export function stopStateWords(s: { on: boolean; held: number }): string {
+  if (s.on) return 'On';
+  return s.held > 0 ? `Off · ${s.held} ${s.held === 1 ? 'message is' : 'messages are'} waiting` : 'Off';
+}
+
+function StopRows() {
+  const toast = useToast();
+  const [rows, setRows] = useState<{ name: string; on: boolean; held: number }[] | null>();
+  const [busy, setBusy] = useState<string>();
+  const [stopping, setStopping] = useState<string>();
+  const [error, setError] = useState<string>();
+  const load = useCallback(async () => {
+    const r = await callApi('/admin/switches', {});
+    if (r.ok) setRows(r.value.switches.filter((s) => STOPS[s.name]));
+    else setRows(null);
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  // a server from before the stop buttons answers 404: the group is left out
+  if (!rows?.length) return null;
+  const set = async (name: string, on: boolean) => {
+    setBusy(name);
+    setError(undefined);
+    try {
+      const r = await callApi(`/admin/switches/${name}`, { on });
+      if (!r.ok) {
+        setError(r.message);
+        return;
+      }
+      const label = STOPS[name]?.name ?? name;
+      const resumed = r.value.resumed ?? 0;
+      toast.push({
+        text: on
+          ? `${label} is back on.${resumed > 0 ? ` ${resumed} waiting ${resumed === 1 ? 'message goes' : 'messages go'} out now.` : ''}`
+          : `${label} is off. It holds everywhere within half a minute.`,
+        tone: on ? 'good' : undefined,
+      });
+      await load();
+    } finally {
+      setBusy(undefined);
+      setStopping(undefined);
+    }
+  };
+  return (
+    <div className="mt-6" data-testid="launch-stops">
+      <RowGroup title="Stop buttons">
+        {rows.map((s) => (
+          <IntegrationRow
+            key={s.name}
+            testId={`launch-stop-${s.name}`}
+            mark={<AppMark>{STOPS[s.name]!.icon}</AppMark>}
+            name={STOPS[s.name]!.name}
+            status={
+              <RowStatus tone={s.on ? 'good' : 'muted'} testId={`launch-stop-${s.name}-state`}>
+                {stopStateWords(s)}
+              </RowStatus>
+            }
+            line={<span data-testid={`launch-stop-${s.name}-line`}>{STOPS[s.name]!.line}</span>}
+            actions={
+              <Switch
+                checked={s.on}
+                label={STOPS[s.name]!.name}
+                busy={busy === s.name}
+                title={s.on ? 'Turn it off' : 'Turn it back on'}
+                // turning one off asks first; turning it back on is one tap
+                onChange={(next) => (next ? void set(s.name, true) : setStopping(s.name))}
+                data-testid={`launch-stop-${s.name}-switch`}
+              />
+            }
+          />
+        ))}
+      </RowGroup>
+      {error && (
+        <p className="mt-3 text-[12.5px] text-bad" role="alert" data-testid="launch-stop-error">
+          {error}
+        </p>
+      )}
+      <Modal
+        open={!!stopping}
+        onClose={() => setStopping(undefined)}
+        title={stopping ? `Turn ${STOPS[stopping]!.name.toLowerCase()} off for everyone?` : ''}
+        width={440}
+      >
+        <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="launch-stop-confirm">
+          <p>{stopping ? STOPS[stopping]!.off : ''}</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setStopping(undefined)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={!!busy}
+              onClick={() => stopping && void set(stopping, false)}
+              data-testid="launch-stop-confirm-off"
+            >
+              Turn it off
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

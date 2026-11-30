@@ -3,7 +3,11 @@
  *
  *   GET  /auth/google/start?redirect=<app url>  → 302 to Google's consent screen (PKCE S256, phase-1 scopes)
  *   GET  /auth/google/callback?code&state       → user, self person, Vault refresh token, integration row,
- *                                                 login code → 302 <app>/auth/done#code=…  (errors: #error=…)
+ *                                                 login code → 302 <app>/auth/done#code=…  (errors: #error=…).
+ *                                                 While the owner's `signups` switch is off (switches.ts) someone
+ *                                                 with no account comes back with #error=signups_closed and the
+ *                                                 sentence to show in `message`; nothing is stored for them, and
+ *                                                 people who already have an account sign in as usual.
  *   POST /auth/session {code}                   → {accessToken, refreshToken, expiresAt, user, isOwner, features}
  *   POST /auth/refresh {refreshToken}           → a rotated pair
  *   POST /auth/logout {refreshToken?}           → revokes this session
@@ -14,7 +18,14 @@ import { normalizeEmail, parseName } from '@orbit/core/text/normalize';
 import { randomToken } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import { featuresShownTo } from '../_shared/features.ts';
-import { authUrl, exchangeCode, PHASE1_SCOPES, pkcePair, verifyIdToken } from '../_shared/google.ts';
+import {
+  authUrl,
+  exchangeCode,
+  PHASE1_SCOPES,
+  pkcePair,
+  revokeToken,
+  verifyIdToken,
+} from '../_shared/google.ts';
 import { badRequest, json, readJson, redirect, unauthorized } from '../_shared/http.ts';
 import { sqlQueue } from '../_shared/queue.ts';
 import {
@@ -25,6 +36,7 @@ import {
   revokeSession,
 } from '../_shared/session.ts';
 import { googleRefreshName, sqlVault } from '../_shared/vault.ts';
+import { actionOn, SIGNUPS_CLOSED_TEXT } from '../_shared/switches.ts';
 import type { Ctx } from './api.ts';
 import { isOwner } from './routes/admin.ts';
 
@@ -86,8 +98,11 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
     if (!tokens.id_token) return done(back, { error: 'no_id_token' });
     const claims = await verifyIdToken(ctx.google!, tokens.id_token);
     if (!claims.emailVerified) return done(back, { error: 'email_unverified' });
+  // what Google just granted, so a sign-up that is refused can hand it straight back
+  let granted: string | undefined;
     const scopes = (tokens.scope ?? '').split(/\s+/).filter(Boolean);
     const userId = await ctx.db.begin((tx) =>
+    granted = tokens.refresh_token ?? tokens.access_token;
       upsertGoogleUser(tx, { ...claims, scopes, refreshToken: tokens.refresh_token }),
     );
     if (!userId) return done(back, { error: 'account_deleted' });
@@ -100,7 +115,12 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
       });
     const loginCode = await createLoginCode(ctx.db, userId, ctx.now());
     return done(back, { code: loginCode });
-  } catch {
+  } catch (e) {
+    if (e instanceof SignupsClosed) {
+      // Orbit keeps nothing for them, so the access Google just gave is revoked rather than left standing
+      if (granted) await revokeToken({ fetch: ctx.fetch }, granted).catch(() => false);
+      return done(back, { error: 'signups_closed', message: SIGNUPS_CLOSED_TEXT });
+    }
     return done(back, { error: 'sign_in_failed' });
   }
 }
@@ -110,6 +130,14 @@ export interface GoogleSignIn {
   email: string;
   name?: string;
   givenName?: string;
+/** Thrown for someone with no account while the owner's `signups` switch is off. Nothing was stored for them. */
+export class SignupsClosed extends Error {
+  constructor() {
+    super(SIGNUPS_CLOSED_TEXT);
+    this.name = 'SignupsClosed';
+  }
+}
+
   familyName?: string;
   picture?: string;
   scopes: string[];
@@ -118,7 +146,9 @@ export interface GoogleSignIn {
 
 /**
  * The user by Google `sub`, their self person with an email identity, the refresh token in Vault and the Google
- * integration row. Returns the user id, or null when the account is being deleted.
+ * integration row. Returns the user id, or null when the account is being deleted. While the owner's `signups`
+ * switch is off, a Google account Orbit has never seen is refused (`SignupsClosed`) before anything is written; one
+ * that already has an Orbit account signs in as always.
  */
 export async function upsertGoogleUser(db: Db, g: GoogleSignIn): Promise<string | null> {
   const name = parseName(g.name ?? [g.givenName, g.familyName].filter(Boolean).join(' '));
@@ -126,6 +156,10 @@ export async function upsertGoogleUser(db: Db, g: GoogleSignIn): Promise<string 
   const last = g.familyName ?? (name.last || null);
   const full = g.name ?? (name.full || null);
   const [user] = await db.sql<{ id: string; deleted_at: Date | null }>`
+  if (!(await actionOn(db, 'signups'))) {
+    const [known] = await db.sql<{ id: string }>`select id from orbit.users where google_sub = ${g.sub}`;
+    if (!known) throw new SignupsClosed();
+  }
     insert into orbit.users (google_sub, email, full_name, first_name, last_name, avatar_url, last_seen_at)
     values (${g.sub}, ${g.email}, ${full}, ${first}, ${last}, ${g.picture ?? null}, now())
     on conflict (google_sub) do update set

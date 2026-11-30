@@ -18,6 +18,12 @@
  * and the audit log records it (`draft.sent`, or `draft.auto_sent` for one Orbit approved itself). A 429 or 5xx
  * hands it back as approved for the queue to retry.
  *
+ * The owner's stop buttons (switches.ts, Settings → Launch): while `sends` is off nothing goes out at all, and while
+ * `auto_sends` is off nothing Orbit approved itself does. A held email stays approved and queued (`sends_paused`,
+ * `auto_sends_paused`), is looked at again every few minutes and at once when the owner turns the switch back on,
+ * and is still claimed by one job only, so it is neither lost nor sent twice. A LinkedIn, Instagram or X message goes
+ * only on a fresh tap, so one stopped by `sends` goes back to a draft for the student to send again.
+ *
  * Instagram (plan 43 §4 "Sending") follows LinkedIn's rule: every message needs the student's tap, confirmed within
  * 15 minutes, never sent on Orbit's own, at most INSTAGRAM_PER_DAY a day. It goes out from the student's own account
  * through Unipile, paid from the account's rolling budget as the student's own request, and is written as an outbound
@@ -62,6 +68,13 @@ import { sendXMessage, X_SEND_REASONS } from '../social/x/send.ts';
 import { sourceIsOn } from '../sources/states.ts';
 import { draftNote } from '../sources/switch.ts';
 import { checkBuiltAddress, keepRealEmail } from '../sourcing/ondemand.ts';
+import {
+  AUTO_SENDS_PAUSED,
+  actionOn,
+  SENDS_PAUSED,
+  SENDS_PAUSED_TAP,
+  SWITCH_RECHECK_SEC,
+} from '../switches.ts';
 import { recordDraftEdit, voiceGate } from '../voice/voice.ts';
 import { validZone, zonedTime } from '../zones.ts';
 import { draftFiles } from './files.ts';
@@ -476,11 +489,39 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     return { status: 'held' as const, reason };
   };
 
+  /**
+   * Held by one of the owner's stop buttons: approved as it was, looked at again in a few minutes (and at once when
+   * the switch is turned back on, `resumePausedSends`). One audit row for the whole pause, not one per look.
+   */
+  const pausedByOrbit = async (reason: typeof SENDS_PAUSED | typeof AUTO_SENDS_PAUSED) => {
+    const at = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1000);
+    await settle('approved', { error: reason, send_at: at });
+    await s.queue.enqueue(
+      {
+        kind: 'send.draft',
+        userId,
+        payload: { draftId: d.id },
+        dedupeKey: `send:${d.id}:${reason}:${iso(at)}`,
+      },
+      { delaySec: SWITCH_RECHECK_SEC },
+    );
+    if (d.error !== reason) await audit(db, userId, 'system', 'draft.hold', d.id, { reason });
+    return { status: 'held' as const, reason };
+  };
+
   // a draft that goes by Messages is never sent by the server (plan 43 §6): it waits for the student's handoff
   if ((d.channel as string) === 'imessage') {
     await settle('draft', { error: 'imessage_handoff' });
     await audit(db, userId, 'system', 'draft.hold', d.id, { reason: 'imessage_handoff' });
     return { status: 'held', reason: 'imessage_handoff' };
+  }
+  // the owner's stop button for every send: an email waits approved and goes when it is on again; a message that
+  // needs a fresh tap (LinkedIn, Instagram, X) goes back to a draft, since nothing on those is ever sent later
+  if (!(await actionOn(db, 'sends'))) {
+    if (!isTap(d.channel)) return pausedByOrbit(SENDS_PAUSED);
+    await settle('draft', { error: SENDS_PAUSED_TAP });
+    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: SENDS_PAUSED_TAP });
+    return { status: 'held', reason: SENDS_PAUSED_TAP };
   }
   // Instagram and X go out only while the source is offered and on: otherwise the draft waits, as Off pauses it
   const channel = d.channel as string;
@@ -572,6 +613,9 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     await settle('failed', { error: 'no_user' });
     return { status: 'failed', error: 'no_user' };
   }
+  // the owner's stop button for what Orbit sends on its own: it waits approved until the switch is on again
+  if (agentApproved && !userApproved && !(await actionOn(db, 'auto_sends')))
+    return pausedByOrbit(AUTO_SENDS_PAUSED);
   // the pause (plan 29 §B2.7): what Orbit chose a time for (its own approval, or a level 1 or 2 window) waits;
   // a level 0 tap is the student sending, and goes
   const paused = aheadOf(u.settings, 'autopilot_paused_until', now);
@@ -1045,6 +1089,26 @@ export async function recoverStuckSends(s: Services, userId: string): Promise<nu
     else await audit(db, userId, 'system', 'draft.failed', d.id, { error: `${d.channel}_unconfirmed` });
   }
   return n;
+}
+
+/**
+ * The owner turned `sends` or `auto_sends` back on: every send a switch was holding is due now and queued, so it
+ * goes without waiting for its next look. One still held by the other switch is held again when its job runs.
+ * Returns how many were queued.
+ */
+export async function resumePausedSends(db: Db, queue: Services['queue'], now: Date): Promise<number> {
+  const rows = await db.sql<{ id: string; user_id: string }>`
+    update orbit.drafts set send_at = ${now}::timestamptz
+     where status = 'approved' and error in (${SENDS_PAUSED}, ${AUTO_SENDS_PAUSED})
+    returning id, user_id`;
+  for (const r of rows)
+    await queue.enqueue({
+      kind: 'send.draft',
+      userId: r.user_id,
+      payload: { draftId: r.id },
+      dedupeKey: `send:${r.id}:resume:${iso(now)}`,
+    });
+  return rows.length;
 }
 
 /**

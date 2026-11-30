@@ -40,6 +40,7 @@ import { recoverStuckSends } from '../sending/send.ts';
 import type { Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
 import { NO_SOURCES, offeredOf, type SourcesInUse, sourcesFor } from '../sources/states.ts';
+import { actionOn } from '../switches.ts';
 import { validZone } from '../zones.ts';
 
 const DAY = 86_400_000;
@@ -321,7 +322,10 @@ export async function cadenceLadder(
     draft.validator?.ok &&
     score >= AUTO_SEND_MIN_SCORE &&
     !paused &&
-    askUserMarkers(`${draft.subject ?? ''}\n${draft.body}`).length === 0
+    askUserMarkers(`${draft.subject ?? ''}\n${draft.body}`).length === 0 &&
+    // the owner's stop button (switches.ts `auto_sends`): while it is off nothing is approved on Orbit's own, and
+    // the draft waits for the student
+    (await actionOn(db, 'auto_sends'))
   ) {
     const sendAt = nextSendWindow(
       now,

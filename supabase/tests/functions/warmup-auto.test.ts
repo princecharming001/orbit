@@ -8,6 +8,7 @@
 import { inWorkingHours, WARMUP_AUTO_CAPS, type WarmUpRun } from '@orbit/core/warmup/auto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { makeServices } from '../../functions/_shared/services.ts';
+import { forgetSwitches, SWITCH_RECHECK_SEC } from '../../functions/_shared/switches.ts';
 import { finishIfOver, runWarmupStep, type StepOutcome } from '../../functions/_shared/warmup/warmup.ts';
 import { defaultHandlers, runTick } from '../../functions/orbit-worker/worker.ts';
 import {
@@ -705,6 +706,44 @@ describe('running the steps', () => {
     expect(out.filter((o) => o.kind === 'nothing')).toHaveLength(3);
     expect(k.unipile().length - before).toBe(1);
     expect((await steps(run.id))[0]).toMatchObject({ status: 'done', attempts: 1 });
+  });
+
+  it('the owner’s `warmups` stop button: no step acts while it is off, none is counted or lost, and the run carries on when it is on again', async () => {
+    const k = setup();
+    const u = await student();
+    const run = await begin(k, u.token, await priya(u.userId));
+    const [first] = await steps(run.id);
+    k.clock.now = MONDAY + 2 * MIN;
+    const before = k.unipile().length;
+    const flip = async (on: boolean) => {
+      await t.db.sql`select public.orbit_provider_switch_set('warmups', ${on}, null::text)`;
+      forgetSwitches(t.db);
+    };
+    await flip(false);
+    try {
+      const held = await runWarmupStep(k.services(), u.userId, first!.id);
+      expect(held).toMatchObject({ kind: 'waiting', why: 'paused' });
+      // nothing reached LinkedIn, no try was counted, and the step is looked at again in a few minutes
+      expect(k.unipile()).toHaveLength(before);
+      const [waiting] = await steps(run.id);
+      expect(waiting).toMatchObject({ status: 'pending', attempts: 0 });
+      expect(new Date(waiting!.due_at).getTime()).toBe(k.clock.now + SWITCH_RECHECK_SEC * 1000);
+      expect((await runRow(run.id)).status).toBe('running');
+      // still off at the next look: the same
+      k.clock.now += SWITCH_RECHECK_SEC * 1000;
+      expect((await runWarmupStep(k.services(), u.userId, first!.id)).kind).toBe('waiting');
+      expect(k.unipile()).toHaveLength(before);
+    } finally {
+      await flip(true);
+    }
+    // on again: the whole run goes through, each step once
+    expect(await runAll(k, u.userId, run.id)).toEqual([{ kind: 'done' }, { kind: 'done' }, { kind: 'done' }]);
+    expect(mutations(k.unipile().slice(before))).toHaveLength(2);
+    expect((await steps(run.id)).map((s) => [s.status, s.attempts])).toEqual([
+      ['done', 1],
+      ['done', 1],
+      ['done', 1],
+    ]);
   });
 
   it('goes through the schedule and the worker: a job per due step, run once', async () => {

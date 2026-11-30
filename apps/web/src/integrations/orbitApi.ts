@@ -374,6 +374,9 @@ export interface ApiRoutes {
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];
   [route: `/admin/features/${string}`]: [{ offered: boolean }, { ok: true }];
+  // the owner's stop buttons for sends, automatic sends, warm-ups and sign-ups (GET the list, PUT one)
+  '/admin/switches': [Record<string, never>, AdminSwitchesResponse];
+  [route: `/admin/switches/${string}`]: [{ on: boolean }, { ok: true; resumed?: number }];
   '/sync/status': [Record<string, never>, SyncStatus];
   '/sync/pull': [SyncPullRequest, SyncPullResponse];
   '/sync/push': [{ changes: PushChange[] }, { results: PushResult[] }];
@@ -563,6 +566,11 @@ export interface AdminFeaturesResponse {
   features: { feature: string; offered: boolean }[];
 }
 
+/** GET /admin/switches: the owner's stop buttons, and how many sends wait behind the two send switches. */
+export interface AdminSwitchesResponse {
+  switches: { name: string; on: boolean; held: number }[];
+}
+
 /** One `cost.digest` row the worker writes each morning (plan 34 E2), as /admin/costs returns it. */
 export interface CostDigestResponse {
   rows: { at: string; details: Record<string, unknown> }[];
@@ -671,13 +679,15 @@ export function methodOf(route: string): HttpMethod {
     route === '/social/asks' ||
     route === '/admin/sources' ||
     route === '/admin/features' ||
+    route === '/admin/switches' ||
     /^\/social\/lookups\/[^/]+$/.test(route)
   )
     return 'GET';
   if (
     route.startsWith('/sources/') ||
     route.startsWith('/admin/sources/') ||
-    route.startsWith('/admin/features/')
+    route.startsWith('/admin/features/') ||
+    route.startsWith('/admin/switches/')
   )
     return 'PUT';
   if (/^\/social\/links\/[^/]+$/.test(route)) return 'DELETE';
@@ -1019,6 +1029,8 @@ export function signInErrorText(error: string): string {
       return "Google says that email address isn't verified yet. Verify it with Google, then try again.";
     case 'account_deleted':
       return 'That Orbit account is being deleted. You can use Orbit without Google for now.';
+    case 'signups_closed':
+      return 'Orbit is not taking new sign-ups right now. If you already have an account, sign in with the Google account you used before.';
     case 'invalid_state':
     case 'no_code':
     case 'bad_redirect':
