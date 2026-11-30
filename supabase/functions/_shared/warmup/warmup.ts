@@ -2,10 +2,16 @@
  * The automated LinkedIn warm-up on the server (docs/plan/13-linkedin-warm-up.md §8).
  *
  *   previewWarmup  reads the person's recent posts once (through the student's own LinkedIn account), picks the one to
- *                  engage with, drafts the comment, and keeps all of it as a preview row. Nothing is scheduled.
- *   startWarmup    the student pressed Start: the comment they saw (edited or not, or left out) is stored as the
- *                  approved text, the steps get their times, and the run is under way. From here nothing is asked and
- *                  no words are written or changed (the table's trigger refuses a change too).
+ *                  engage with, drafts the comment, and keeps all of it as a preview row. Nothing is scheduled. A
+ *                  fresh preview is shown again as it is, and never deleted under a browser that holds it.
+ *   goWarmup       the one click: the plan is made (or the fresh preview reused) and started at once, with no id the
+ *                  browser must hold. The steps that post no words (the profile view, the like) are scheduled; the
+ *                  comment Orbit drafted waits for the student's OK of the exact words (approveWarmupComment).
+ *   startWarmup    Start on a preview: a comment sent with it is stored as the approved text; none sent leaves the
+ *                  drafted one waiting for the OK. A preview that is gone is made again for the person.
+ *   approveWarmupComment  the student's OK of the exact words (or Skip), on a running warm-up, before the comment
+ *                  step is due. Once given, the words never change (the table's trigger refuses a change too). A
+ *                  comment step that comes due with no OK is skipped; the rest of the run goes on.
  *   runWarmupStep  one step whose time has come: the visible profile view, the like, or the approved comment. Before
  *                  it acts it checks that the run should still go on, that it is working hours for the student, and
  *                  that the daily caps and the spacing allow it (orbit.warmup_take, under a lock). A step that fails
@@ -25,6 +31,7 @@ import {
   retrySlot,
   WARMUP_AUTO_CAPS,
   type WarmUpAutoKind,
+  type WarmUpCommentResult,
   type WarmUpPreview,
   type WarmUpPreviewResult,
   type WarmUpRefusal,
@@ -267,9 +274,19 @@ export async function previewWarmup(
       })
     : undefined;
 
+  // only previews no browser can still be holding are cleared: a fresh one (another tab, a second click, a preview
+  // made while this one read LinkedIn) stays, and is the answer here too, so every caller holds the same plan
+  const fresh = new Date(now.getTime() - PREVIEW_REUSE_MS);
   await db.sql`
     delete from orbit.warmups
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status = 'preview'`;
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status = 'preview'
+       and (created_at <= ${fresh}::timestamptz or linkedin_account is distinct from ${accountId})`;
+  const [meanwhile] = await db.sql<WarmupRow>`
+    select * from orbit.warmups
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status = 'preview'
+       and linkedin_account = ${accountId} and created_at > ${fresh}::timestamptz
+     order by created_at desc limit 1`;
+  if (meanwhile) return { ok: true, preview: previewOf(meanwhile, now, tz, s.random) };
   const [row] = await db.sql<WarmupRow>`
     insert into orbit.warmups (user_id, person_id, status, linkedin_account, target_member_id, target_slug,
                                post_id, post_url, post_excerpt, post_topic, post_at, comment_draft, warm_up_days,
@@ -283,24 +300,33 @@ export async function previewWarmup(
 }
 
 /**
- * Start: the comment in `comment` is the text the student saw in the sheet (null: they left it out). It is stored
- * exactly as it came and posted exactly as stored.
+ * Start on a preview. `comment` is the text the student approved (null: they left it out); unset, the comment Orbit
+ * drafted waits for their OK on the plan and is posted only once they give it. A preview that is gone (made again in
+ * another tab, or too old) is made again for `personId`, so a Start never fails for want of it.
  */
 export async function startWarmup(
   s: Services,
   userId: string,
-  input: { warmupId: string; comment: string | null },
+  input: { warmupId?: string; personId?: string; comment?: string | null; source?: string },
 ): Promise<WarmUpStartResult> {
   const db = s.db;
   const now = s.now();
-  const [row] = await db.sql<WarmupRow>`
-    select * from orbit.warmups where id = ${input.warmupId}::uuid and user_id = ${userId}::uuid`;
-  if (!row) throw new HttpError(404, 'not_found', 'no such warm-up');
+  const [row] = input.warmupId
+    ? await db.sql<WarmupRow>`
+        select * from orbit.warmups where id = ${input.warmupId}::uuid and user_id = ${userId}::uuid`
+    : [];
+  if (!row) {
+    // the plan the browser held is gone: make it again for the person. Words approved for that plan are not carried
+    // over (the post may differ); the new draft waits for the OK like any other.
+    if (input.personId) return goWarmup(s, userId, input.personId, { source: input.source });
+    throw new HttpError(404, 'not_found', 'That warm-up plan is gone. Start it again.');
+  }
   if (row.status !== 'preview') {
     const run = await loadWarmupRun(db, userId, row.id);
     // pressed twice: the run that is already under way is the answer
     if (row.status === 'running' && run) return { ok: true, run };
-    throw new HttpError(409, 'conflict', 'that warm-up is over');
+    // a run of this person's that is over: a new one is made for them
+    return goWarmup(s, userId, row.person_id, { source: input.source });
   }
   const u = await loadUserRow(db, userId);
   if (u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
@@ -308,7 +334,7 @@ export async function startWarmup(
   const noAccount = accountRefusal(acct);
   if (noAccount) return { ok: false, reason: noAccount };
   // the account that read the post is the account that acts: another one means the student connected a different
-  // LinkedIn since, and the plan is made again from it
+  // LinkedIn since, and the plan is made again from it (the browser's one click, /warmups/go, does that itself)
   if (acct!.accountId !== row.linkedin_account) return { ok: false, reason: 'not_connected' };
   const [p] = await db.sql<{ gone: boolean; connected: boolean }>`
     select (deleted_at is not null or merged_into is not null or hidden_at is not null or do_not_contact or is_self) as gone,
@@ -319,26 +345,31 @@ export async function startWarmup(
   if (running) return { ok: false, reason: 'running', run: await loadWarmupRun(db, userId, running) };
 
   const comment = input.comment;
-  if (comment !== null) {
+  if (comment !== undefined && comment !== null) {
     if (typeof comment !== 'string') throw badRequest('comment is text, or null to leave it out');
-    if (!row.post_id) throw badRequest('there is no post to comment on');
+    if (!row.post_id) throw badRequest('There is no post to comment on.');
     const wrong = approvedCommentError(comment);
     if (wrong) throw badRequest(wrong);
   }
+  // decided at Start (words, or left out), or waiting for the OK: then the step is there only when Orbit drafted
+  // words to OK
+  const decided = comment !== undefined;
+  const withComment = !!row.post_id && (decided ? comment !== null : !!row.comment_draft);
   const tz = validZone(u.timezone) ?? DEFAULT_ZONE;
   const sched = autoWarmUpSchedule({
     now,
     warmUpDays: row.warm_up_days ?? undefined,
     tz,
     hasPost: !!row.post_id,
-    withComment: comment !== null,
+    withComment,
     random: s.random,
   });
   try {
     await db.begin(async (tx) => {
       const started = await tx.sql`
         update orbit.warmups
-           set status = 'running', comment = ${comment}, comment_approved_at = ${now}::timestamptz,
+           set status = 'running', comment = ${comment ?? null},
+               comment_approved_at = ${decided ? now : null}::timestamptz,
                started_at = ${now}::timestamptz, ready_at = ${sched.readyAt}::timestamptz, timezone = ${tz},
                connected_at_start = ${p.connected}
          where id = ${row.id}::uuid and status = 'preview'
@@ -354,21 +385,119 @@ export async function startWarmup(
                 ${{
                   personId: row.person_id,
                   steps: sched.steps.map((x) => x.kind),
+                  ...(input.source ? { source: input.source } : {}),
                   // the student approved these exact words (their length is kept here, the words on the row)
-                  commentApproved: comment !== null,
+                  commentApproved: typeof comment === 'string',
+                  commentWaiting: !decided && withComment,
                   commentChars: comment?.length ?? 0,
-                  commentEdited: comment !== null && comment !== row.comment_draft,
+                  commentEdited: typeof comment === 'string' && comment !== row.comment_draft,
                 }}::jsonb)`;
     });
   } catch (e) {
-    // two Starts for one person at once: the unique index let one through
-    if (e instanceof HttpError) throw e;
+    // two Starts for one person at once: the unique index, or the preview's own status, let one through
     const other = await runningFor(db, userId, row.person_id);
-    if (other) return { ok: false, reason: 'running', run: await loadWarmupRun(db, userId, other) };
+    if (other) {
+      const run = await loadWarmupRun(db, userId, other);
+      if (run) return other === row.id ? { ok: true, run } : { ok: false, reason: 'running', run };
+    }
     throw e;
   }
   const run = await loadWarmupRun(db, userId, row.id);
   return { ok: true, run: run! };
+}
+
+/**
+ * The one click: the plan for the person, started at once. A fresh preview is reused (no second read of LinkedIn);
+ * otherwise one is made and started in the same call, so the browser never holds an id that another preview could
+ * replace. Pressed twice, or with a run already under way: that run, marked `already`.
+ */
+export async function goWarmup(
+  s: Services,
+  userId: string,
+  personId: string,
+  opts: { warmUpDays?: number; source?: string } = {},
+): Promise<WarmUpStartResult> {
+  const running = await runningFor(s.db, userId, personId);
+  if (running) {
+    const run = await loadWarmupRun(s.db, userId, running);
+    if (run) return { ok: true, run, already: true };
+  }
+  const p = await previewWarmup(s, userId, personId, { warmUpDays: opts.warmUpDays });
+  if (!p.ok) return p.reason === 'running' && p.run ? { ok: true, run: p.run, already: true } : p;
+  const r = await startWarmup(s, userId, { warmupId: p.preview.id, source: opts.source });
+  return !r.ok && r.reason === 'running' && r.run ? { ok: true, run: r.run, already: true } : r;
+}
+
+/**
+ * The student's OK of the comment Orbit drafted, on a running warm-up: `comment` is the exact text they approved
+ * (the draft, or their edit of it), stored once and posted exactly as stored; null is Skip (no comment is posted). It
+ * must come before the comment step is due; after that the step has run or been skipped.
+ */
+export async function approveWarmupComment(
+  s: Pick<Services, 'db' | 'now'>,
+  userId: string,
+  input: { warmupId: string; comment: string | null },
+): Promise<WarmUpCommentResult> {
+  const db = s.db;
+  const now = s.now();
+  const [row] = await db.sql<WarmupRow & { comment_approved_at: Date | string | null }>`
+    select * from orbit.warmups where id = ${input.warmupId}::uuid and user_id = ${userId}::uuid`;
+  if (!row || row.status === 'preview') return { ok: false, reason: 'gone' };
+  const run = () => loadWarmupRun(db, userId, row.id);
+  const [step] = await db.sql<{ id: string; status: string; due_at: Date | string }>`
+    select id, status, due_at from orbit.warmup_steps
+     where warmup_id = ${row.id}::uuid and kind = 'comment_post'`;
+  const open =
+    row.status === 'running' &&
+    !!step &&
+    step.status === 'pending' &&
+    new Date(step.due_at).getTime() > now.getTime();
+  if (!open) return { ok: false, reason: 'too_late', run: await run() };
+  const comment = input.comment;
+  if (comment === null) {
+    // Skip: the step closes now and nothing is posted; words approved earlier stay as they were, never posted
+    await db.begin(async (tx) => {
+      await tx.sql`
+        update orbit.warmups set comment_approved_at = ${now}::timestamptz
+         where id = ${row.id}::uuid and status = 'running' and comment is null and comment_approved_at is null`;
+      await tx.sql`
+        update orbit.warmup_steps set status = 'skipped', note = 'left_out', ran_at = ${now}::timestamptz
+         where id = ${step!.id}::uuid and status = 'pending'`;
+      await tx.sql`
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+        values (${userId}::uuid, 'user', 'warmup.comment', 'warmups', ${row.id}, ${{ skipped: true }}::jsonb)`;
+    });
+    await finishIfOver(s, userId, row.id, now);
+    return { ok: true, run: (await run())! };
+  }
+  if (typeof comment !== 'string') throw badRequest('comment is text, or null to skip it');
+  if (!row.post_id) throw badRequest('There is no post to comment on.');
+  const wrong = approvedCommentError(comment);
+  if (wrong) throw badRequest(wrong);
+  if (row.comment_approved_at) {
+    // already decided: the same words again are the same OK; other words never replace approved ones
+    return row.comment === comment
+      ? { ok: true, run: (await run())! }
+      : { ok: false, reason: 'decided', run: await run() };
+  }
+  const set = await db.begin(async (tx) => {
+    const r = await tx.sql`
+      update orbit.warmups set comment = ${comment}, comment_approved_at = ${now}::timestamptz, rev = rev + 1
+       where id = ${row.id}::uuid and status = 'running' and comment is null and comment_approved_at is null
+      returning id`;
+    if (r.length)
+      await tx.sql`
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+        values (${userId}::uuid, 'user', 'warmup.comment', 'warmups', ${row.id},
+                ${{
+                  commentApproved: true,
+                  commentChars: comment.length,
+                  commentEdited: comment !== row.comment_draft,
+                }}::jsonb)`;
+    return r.length > 0;
+  });
+  if (!set) return { ok: false, reason: 'decided', run: await run() };
+  return { ok: true, run: (await run())! };
 }
 
 /** The student's Stop. True when a run was under way and is now stopped. */
@@ -434,6 +563,7 @@ type StepRow = {
   target_slug: string | null;
   post_id: string | null;
   comment: string | null;
+  comment_approved_at: Date | string | null;
   timezone: string | null;
 };
 
@@ -453,7 +583,7 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
   const [st] = await db.sql<StepRow>`
     select s.id, s.seq, s.kind, s.due_at, s.status, s.attempts, s.result, s.warmup_id,
            w.person_id, w.status as run_status, w.linkedin_account, w.target_member_id, w.target_slug, w.post_id,
-           w.comment, w.timezone
+           w.comment, w.comment_approved_at, w.timezone
       from orbit.warmup_steps s join orbit.warmups w on w.id = s.warmup_id
      where s.id = ${stepId}::uuid and s.user_id = ${userId}::uuid and w.user_id = ${userId}::uuid`;
   if (!st) return { kind: 'nothing', why: 'no such step' };
@@ -481,6 +611,10 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
     await stopRun(db, userId, st.warmup_id, stop.reason, now);
     return { kind: 'stopped', reason: stop.reason };
   }
+  // the comment goes only with the student's OK of its exact words: none by now, and it is skipped quietly (the view
+  // and the like still happen)
+  if (st.kind === 'comment_post' && st.comment === null)
+    return skip(st.comment_approved_at ? 'left_out' : 'not_approved');
   // 2. the student's own account, active, and the one the run was started with (anything else stopped the run above,
   //    except an account that is mid-connect or in a passing error: those wait)
   const acct = await ownLinkedin(db, userId);
@@ -497,7 +631,6 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
     return skip(ambiguousComment ? 'unconfirmed' : 'failed');
   }
   if (st.kind !== 'view_profile' && !st.post_id) return skip('post_gone');
-  if (st.kind === 'comment_post' && st.comment === null) return skip('stopped');
   const target = st.target_member_id ?? st.target_slug;
   if (st.kind === 'view_profile' && !target) return skip('no_profile');
   // 5. the day's profile views across all of Orbit (budget.ts): over it, the view waits for tomorrow

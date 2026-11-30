@@ -11,9 +11,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import { addCompanyFind, type CompanyFind, startFromCompanyFind } from '../engine/companyFinds';
 import { type CompanyPeople, useCompanyPeople } from '../state/companyPeople';
 import { useSession } from '../state/session';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import { Avatar, Button, ButtonLink, cx, SkeletonRows, useToast, useWorking } from '../ui';
 import { useAskIntro } from './askIntro';
+import { useStartWarmUp } from './StartWarmUp';
 
 /** Rows shown before "Show all". */
 const SHOWN = 6;
@@ -180,6 +180,7 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
   const toast = useToast();
   const working = useWorking();
   const { ask } = useAskIntro(user, working);
+  const { start: startWarmUp } = useStartWarmUp();
   const [all, setAll] = useState(false);
   const shown = all ? found.people : found.people.slice(0, SHOWN);
   if (!user) return null;
@@ -194,8 +195,8 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
           toast.push({ text: r.message, tone: 'bad' });
           return;
         }
-        if (r.sheet) {
-          openWarmUpSheet({ personId: r.personId, source: 'reach' });
+        if (r.oneClick) {
+          await startWarmUp(r.personId, 'reach');
           return;
         }
         if (r.draftId) nav(`/people/${r.personId}?open=${r.draftId}`);

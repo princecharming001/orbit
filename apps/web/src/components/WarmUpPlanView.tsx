@@ -5,8 +5,9 @@
  * are ready. Orbit never sends those: they wait for the student's Send, and the plan says so.
  *
  * One dialog for the whole app, mounted in the shell and opened through state/warmUpPlan.ts from wherever a warm-up
- * is listed: the person's page, the pipeline card and Coming up on Drafts. The start sheet (WarmUpStartSheet.tsx) is
- * the same plan before a warm-up starts.
+ * is listed: the person's page, the pipeline card, Coming up on Drafts and the toast that says a warm-up started. A
+ * warm-up starts in one click (StartWarmUp.tsx), with no sheet first: the comment Orbit drafted waits here (and on the
+ * person's page) for the student's OK of its exact words (WarmUpComment.tsx), and is never posted without it.
  */
 import {
   autoDayLabel,
@@ -15,6 +16,7 @@ import {
   type User,
   type WarmUpAction,
   wallKey,
+  warmUpCommentState,
   warmUpStopWords,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -23,9 +25,11 @@ import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { useSession } from '../state/session';
 import { closeWarmUpPlan, useWarmUpPlan } from '../state/warmUpPlan';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import { Avatar, Button, Chip, cx, Modal } from '../ui';
+import { useStartWarmUp } from './StartWarmUp';
 import { useAutoWarmUp, useStopWarmUp } from './WarmUpCard';
+import { WarmUpCommentOk } from './WarmUpComment';
+import { WarmUpProgress, warmUpProgressSteps } from './WarmUpProgress';
 
 export type PlanStatus = 'done' | 'today' | 'due' | 'upcoming' | 'skipped' | 'ready' | 'sent';
 
@@ -42,8 +46,11 @@ export interface PlanRow {
   note?: string;
   /** the post the step acts on */
   post?: { excerpt?: string; url?: string };
-  /** the comment step: its words, or null when they are not written yet, with a line on how they are posted */
-  comment?: { text: string | null; note: string };
+  /**
+   * the comment step: its words, or null when they are not written yet, with a line on how they are posted;
+   * `waiting`: Orbit drafted them and they wait for the student's OK (Post this comment, Edit, Skip)
+   */
+  comment?: { text: string | null; note: string; waiting?: boolean };
   /** a step done by hand: where to do it on LinkedIn */
   url?: string;
 }
@@ -160,11 +167,14 @@ export function warmUpPlanRows(o: {
       postBefore = true;
     }
     if (a.kind === 'comment_post' && status !== 'skipped') {
+      const st = warmUpCommentState(plan);
       row.comment =
         who === 'orbit'
           ? auto?.comment
             ? { text: auto.comment, note: 'Orbit posts exactly these words, as you approved them.' }
-            : { text: null, note: 'Orbit shows it to you before anything is posted.' }
+            : st.state === 'waiting'
+              ? { text: st.draft, note: 'Posted only if you OK it.', waiting: true }
+              : { text: null, note: 'Orbit shows it to you before anything is posted.' }
           : a.doneAt
             ? undefined
             : {
@@ -248,11 +258,12 @@ export function WarmUpPlanView({
   person: Person;
   chat: CoffeeChat;
   now?: Date;
-  /** called when the student leaves the plan for another page or the start sheet */
+  /** called when the student leaves the plan for another page */
   onClose?: () => void;
 }) {
   const canAuto = useAutoWarmUp(user);
   const { stop, stopping } = useStopWarmUp(user);
+  const { start, busy } = useStartWarmUp();
   const plan = chat.warmUp;
   if (!plan) return null;
   const auto = plan.auto;
@@ -305,6 +316,10 @@ export function WarmUpPlanView({
           {status.words}
         </Chip>
       </div>
+      <WarmUpProgress
+        steps={warmUpProgressSteps({ plan, firstName: person.firstName, now, tz: user.timezone })}
+        auto={!!auto && auto.status !== 'stopped'}
+      />
 
       <ol className="space-y-3.5" data-testid="warmup-plan-steps">
         {rows.map((r) => (
@@ -362,17 +377,23 @@ export function WarmUpPlanView({
                   )}
                 </div>
               )}
-              {r.comment && (
+              {r.comment?.waiting ? (
                 <div className="mt-1.5 rounded-lg bg-canvas-2 px-3 py-2" data-testid="warmup-plan-comment">
-                  {r.comment.text ? (
-                    <p className="text-ink">{r.comment.text}</p>
-                  ) : (
-                    <p className="text-ink-2" data-testid="warmup-plan-comment-none">
-                      Comment not written yet.
-                    </p>
-                  )}
-                  <p className="text-[12px] text-ink-3">{r.comment.note}</p>
+                  <WarmUpCommentOk user={user} chat={chat} now={now} />
                 </div>
+              ) : (
+                r.comment && (
+                  <div className="mt-1.5 rounded-lg bg-canvas-2 px-3 py-2" data-testid="warmup-plan-comment">
+                    {r.comment.text ? (
+                      <p className="text-ink">{r.comment.text}</p>
+                    ) : (
+                      <p className="text-ink-2" data-testid="warmup-plan-comment-none">
+                        Comment not written yet.
+                      </p>
+                    )}
+                    <p className="text-[12px] text-ink-3">{r.comment.note}</p>
+                  </div>
+                )
               )}
               {r.note && <p className="mt-0.5 text-[12px] text-ink-3">{r.note}</p>}
             </div>
@@ -385,13 +406,11 @@ export function WarmUpPlanView({
           <Button
             size="sm"
             variant="primary"
-            onClick={() => {
-              onClose?.();
-              openWarmUpSheet({ personId: person.id, source: chat.source });
-            }}
+            loading={busy === person.id}
+            onClick={() => void start(person.id, chat.source)}
             data-testid="warmup-plan-hand-over"
           >
-            Let Orbit run it
+            Start warm-up
           </Button>
         )}
         {canStop && (

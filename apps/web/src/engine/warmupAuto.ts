@@ -1,10 +1,12 @@
 /**
  * The automated LinkedIn warm-up in the browser (docs/plan/13-linkedin-warm-up.md §8).
  *
- * With an Orbit account and the student's own LinkedIn connected, Orbit's server runs the steps: this file asks it
- * for the plan (`previewAutoWarmUp`), starts it with the exact comment the student approved (`startAutoWarmUp`),
- * stops it (`stopWarmUp`) and says once that it is done (`warmUpsToTell`). The run comes down with the sync and is
- * copied onto the chat by engine/warmupMirror.ts.
+ * With an Orbit account and the student's own LinkedIn connected, Orbit's server runs the steps: this file starts
+ * one in one click (`goAutoWarmUp`: the plan is made and started in one call, nothing for the browser to hold), keeps
+ * the student's OK of the exact words of the comment (`approveAutoComment`; without it no comment is posted), stops it
+ * (`stopWarmUp`) and says once that it is done (`warmUpsToTell`). `previewAutoWarmUp` and `startAutoWarmUp` are the
+ * plan and its Start as two calls. The run comes down with the sync and is copied onto the chat by
+ * engine/warmupMirror.ts. Every refusal comes back as a reason; engine/warmupOneClick.ts puts it in plain words.
  *
  * The local copy has no server and keeps the manual flow: `autoWarmUpMode` is undefined there, and every caller falls
  * back to the reminders. The demo, once its sample LinkedIn is connected, simulates the run in this browser with the
@@ -12,6 +14,7 @@
  */
 import {
   type AutoActionLog,
+  approvedCommentError,
   autoWarmUpSchedule,
   type CoffeeChat,
   draftWarmUpComment,
@@ -56,6 +59,11 @@ async function demoLinkedInConnected(userId: string): Promise<boolean> {
 export async function autoWarmUpMode(user: Pick<User, 'id'>): Promise<AutoWarmUpMode | undefined> {
   const settings = await db.settings.get(user.id);
   if (settings?.warmUpAuto === false) return undefined;
+  return linkedinReach(user);
+}
+
+/** Whether the student's LinkedIn can be acted through at all, whatever "Run warm-ups for me" says. */
+async function linkedinReach(user: Pick<User, 'id'>): Promise<AutoWarmUpMode | undefined> {
   if (usesMockConnectors(user.id)) return (await demoLinkedInConnected(user.id)) ? 'demo' : undefined;
   if (!isAccountMode() || !isSignedIn() || !isServerUser(user.id)) return undefined;
   const { status } = await freshLinkedinStatus();
@@ -63,23 +71,51 @@ export async function autoWarmUpMode(user: Pick<User, 'id'>): Promise<AutoWarmUp
 }
 
 /**
- * Whether starting on this person should open the start sheet: Orbit can run warm-ups for the student, and a first
- * message to this person starts with one. False: the caller starts as it always did (a manual warm-up, or a draft).
+ * Whether starting on this person is Orbit's one-click warm-up (engine/warmupOneClick.ts): the student's LinkedIn is
+ * connected, and a first message to this person starts with one. With "Run warm-ups for me" off it is still the one
+ * click: the hand-run warm-up starts and the toast says so, with a way to turn the setting on. False: the caller
+ * starts as it always did (a manual warm-up, or a draft).
  */
-export async function opensWarmUpSheet(user: Pick<User, 'id'>, personId: string): Promise<boolean> {
+export async function orbitRunsWarmUp(user: Pick<User, 'id'>, personId: string): Promise<boolean> {
   if (!(await startsWithWarmUp(user, personId, 'linkedin'))) return false;
-  return !!(await autoWarmUpMode(user));
+  return !!(await linkedinReach(user));
 }
+
+/**
+ * Why a warm-up did not start, beyond the server's own reasons: `gone`, the person is not in this browser any more;
+ * `signed_out`, the Orbit session ended; `error`, the server could not be reached or failed, after one retry.
+ */
+export type StartRefusal = WarmUpRefusal | 'gone' | 'signed_out' | 'error';
 
 export type PreviewOutcome =
   | { ok: true; preview: WarmUpPreview; mode: AutoWarmUpMode }
-  | { ok: false; reason: WarmUpRefusal | 'error'; message: string };
+  | { ok: false; reason: StartRefusal; message: string; inTouch?: boolean };
 
-const refused = (reason: WarmUpRefusal): { ok: false; reason: WarmUpRefusal; message: string } => ({
+/** Plain words for every reason (never the server's own message). */
+const REFUSAL_WORDS: Record<StartRefusal, string> = {
+  ...WARMUP_REFUSAL_WORDS,
+  gone: 'This person is no longer in your list.',
+  signed_out: 'Sign in to Orbit again to start the warm-up.',
+  error: 'Could not start it. Try again.',
+};
+
+const refused = (reason: StartRefusal): { ok: false; reason: StartRefusal; message: string } => ({
   ok: false,
   reason,
-  message: WARMUP_REFUSAL_WORDS[reason],
+  message: REFUSAL_WORDS[reason],
 });
+
+/** Plain words for an answer the server did not give (no network, a failure, a session that ended). */
+function failed(r: { reason: string; status?: number }): {
+  ok: false;
+  reason: StartRefusal;
+  message: string;
+} {
+  if (r.reason === 'signed_out') return refused('signed_out');
+  // a server from before warm-ups could be run for the student has no such route
+  if (r.reason === 'off' || r.status === 404) return refused('unconfigured');
+  return refused('error');
+}
 
 // ---- the demo's stand-in for LinkedIn -------------------------------------------------------------------------------
 
@@ -140,7 +176,7 @@ export async function previewAutoWarmUp(
 ): Promise<PreviewOutcome> {
   const mode = await autoWarmUpMode(user);
   const person = await db.people.get(personId);
-  if (!person) return refused('no_profile');
+  if (!person) return refused('gone');
   if (!mode) return refused((await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected');
   if (person.doNotContact || person.hiddenAt) return refused('blocked');
   if (!person.linkedinSlug && !person.linkedinMemberId) return refused('no_profile');
@@ -148,6 +184,7 @@ export async function previewAutoWarmUp(
     return {
       ok: false,
       reason: 'blocked',
+      inTouch: true,
       message: `You are already in touch with ${person.firstName}, so there is nothing to warm up.`,
     };
   if (mode === 'demo') return demoPreview(user, person, now);
@@ -159,16 +196,7 @@ export async function previewAutoWarmUp(
     personId: serverIdOf(person.id) ?? person.id,
     ...(typeof days === 'number' && days >= 2 && days <= 10 ? { warmUpDays: Math.round(days) } : {}),
   });
-  if (!r.ok)
-    return {
-      ok: false,
-      reason: 'error',
-      // a server from before warm-ups could be run for the student has no such route
-      message:
-        r.status === 404
-          ? 'Orbit cannot run warm-ups for you yet. You can still do the steps yourself.'
-          : r.message || 'Orbit could not make the plan. Try again in a moment.',
-    };
+  if (!r.ok) return failed(r);
   if (!r.value.ok) {
     if (r.value.reason === 'running' && r.value.run) await keepRun(user.id, person.id, r.value.run);
     return refused(r.value.reason);
@@ -193,22 +221,24 @@ async function keepRun(userId: string, personId: string, run: WarmUpRun): Promis
 }
 
 export type StartOutcome =
-  | { ok: true; run: WarmUpRun; chat: CoffeeChat }
-  | { ok: false; reason: WarmUpRefusal | 'error'; message: string };
+  /** `already`: a run for the person was under way before this click, and it is the answer */
+  | { ok: true; run: WarmUpRun; chat: CoffeeChat; already?: boolean }
+  | { ok: false; reason: StartRefusal; message: string; inTouch?: boolean };
 
 /**
- * Start. `comment` is the text in the sheet when the student pressed Start (their edits included), or null when they
- * left the comment out. It is sent as it is and is the only text Orbit ever posts for this warm-up.
+ * Start on a preview. `comment` is the text the student approved (their edits included), or null when they left the
+ * comment out; unset, the comment Orbit drafted waits for their OK on the plan (`approveAutoComment`) and is posted
+ * only then. Whatever is approved is sent as it is and is the only text Orbit ever posts for this warm-up.
  */
 export async function startAutoWarmUp(
   user: User,
   preview: WarmUpPreview,
-  comment: string | null,
+  comment?: string | null,
   source: CoffeeChat['source'] = 'manual',
   now = new Date(),
 ): Promise<StartOutcome> {
   const person = await db.people.get(preview.personId);
-  if (!person) return refused('no_profile');
+  if (!person) return refused('gone');
   const mode = await autoWarmUpMode(user);
   if (!mode) return refused((await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected');
   let run: WarmUpRun;
@@ -216,12 +246,13 @@ export async function startAutoWarmUp(
     const kept = demoPreviews.get(preview.id);
     const settings = await db.settings.get(user.id);
     const hasPost = !!preview.post;
+    const decided = comment !== undefined;
     const sched = autoWarmUpSchedule({
       now,
       warmUpDays: settings?.warmUpDays,
       tz: user.timezone,
       hasPost,
-      withComment: hasPost && comment !== null,
+      withComment: hasPost && (decided ? comment !== null : !!preview.comment),
     });
     run = {
       id: newId('wu'),
@@ -237,7 +268,9 @@ export async function startAutoWarmUp(
             },
           }
         : {}),
-      comment: hasPost ? comment : null,
+      comment: hasPost && decided ? comment : null,
+      ...(decided ? { commentApprovedAt: now.toISOString() } : {}),
+      ...(!decided && hasPost && preview.comment ? { commentDraft: preview.comment } : {}),
       steps: sched.steps.map((s) => ({
         id: newId('wus'),
         seq: s.seq,
@@ -253,27 +286,191 @@ export async function startAutoWarmUp(
     await db.warmups.put(run);
     demoPreviews.delete(preview.id);
   } else {
-    const r = await callApi('/warmups/start', { warmupId: preview.id, comment });
-    if (!r.ok)
-      return {
-        ok: false,
-        reason: 'error',
-        message: r.message || 'Orbit could not start the warm-up. Try again.',
-      };
+    // the person goes with it, so a preview that is gone is made again on the server rather than refused
+    const r = await callApi('/warmups/start', {
+      warmupId: preview.id,
+      personId: serverIdOf(person.id) ?? person.id,
+      ...(comment !== undefined ? { comment } : {}),
+    });
+    if (!r.ok) return failed(r);
     if (!r.value.ok) {
       if (r.value.reason === 'running' && r.value.run) await keepRun(user.id, person.id, r.value.run);
       return refused(r.value.reason);
     }
     run = await keepRun(user.id, person.id, r.value.run);
   }
-  // the chat goes to Warming up with Orbit's plan on it (a manual warm-up already under way is handed over)
-  const started = await startWarmUpOrOutreach(user, person.id, 'linkedin', source, {
-    plan: planFromRun(run, person.linkedinSlug ?? ''),
-  });
-  const chat = started.chat ?? (await db.chats.where('personId').equals(person.id).first());
-  if (!chat) return { ok: false, reason: 'error', message: 'Orbit could not open the warm-up. Try again.' };
+  return onChat(user, person, run, source, now);
+}
+
+/** The chat goes to Warming up with Orbit's plan on it (a manual warm-up already under way is handed over). */
+async function onChat(
+  user: User,
+  person: Person,
+  run: WarmUpRun,
+  source: CoffeeChat['source'],
+  now: Date,
+  already = false,
+): Promise<StartOutcome> {
+  const shown = await db.chats
+    .where('personId')
+    .equals(person.id)
+    .filter((c) => c.warmUp?.auto?.runId === run.id)
+    .first();
+  if (!shown)
+    await startWarmUpOrOutreach(user, person.id, 'linkedin', source, {
+      plan: planFromRun(run, person.linkedinSlug ?? ''),
+    });
   await applyWarmUpRuns(user.id, [run], now);
-  return { ok: true, run, chat: (await db.chats.get(chat.id)) ?? chat };
+  const chat =
+    (await db.chats
+      .where('personId')
+      .equals(person.id)
+      .filter((c) => c.warmUp?.auto?.runId === run.id)
+      .first()) ?? (await db.chats.where('personId').equals(person.id).first());
+  if (!chat) return refused('error');
+  return { ok: true, run, chat, ...(already ? { already: true } : {}) };
+}
+
+/** How long the one quiet retry waits (tests set it to 0). */
+export const GO_RETRY = { ms: 800 };
+
+/**
+ * The one click: the plan for the person, made and started by Orbit in one call (POST /warmups/go). No preview is
+ * held here, so nothing a second tab or a second click does can leave this click with a plan that is gone. Pressed
+ * twice, or for someone Orbit is already warming up: that run, marked `already`. A busy LinkedIn, a person the server
+ * has not received yet, or a failed call is tried once more, quietly, before it is given up.
+ */
+export async function goAutoWarmUp(
+  user: User,
+  personId: string,
+  source: CoffeeChat['source'] = 'manual',
+  now = new Date(),
+): Promise<StartOutcome> {
+  const person = await db.people.get(personId);
+  if (!person) return refused('gone');
+  const mode = await autoWarmUpMode(user);
+  if (!mode) return refused((await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected');
+  if (person.doNotContact || person.hiddenAt) return refused('blocked');
+  if (!person.linkedinSlug && !person.linkedinMemberId) return refused('no_profile');
+  const live = (await db.warmups.where('personId').equals(person.id).toArray()).find(
+    (r) => r.status === 'running',
+  );
+  if (live) return onChat(user, person, live, source, now, true);
+  if (await alreadyInTouch(person.id))
+    return {
+      ok: false,
+      reason: 'blocked',
+      inTouch: true,
+      message: `You are already in touch with ${person.firstName}, so there is nothing to warm up.`,
+    };
+  if (mode === 'demo') {
+    const pre = await demoPreview(user, person, now);
+    if (!pre.ok) return pre;
+    return startAutoWarmUp(user, pre.preview, undefined, source, now);
+  }
+  const days = (await db.settings.get(user.id))?.warmUpDays;
+  const body = {
+    personId: serverIdOf(person.id) ?? person.id,
+    source,
+    ...(typeof days === 'number' && days >= 2 && days <= 10 ? { warmUpDays: Math.round(days) } : {}),
+  };
+  const ask = async () => {
+    // someone added a moment ago goes up first, so the server knows who the plan is for
+    await pushOutbox().catch(() => undefined);
+    return callApi('/warmups/go', body);
+  };
+  let r = await ask();
+  const again = r.ok
+    ? !r.value.ok && (r.value.reason === 'busy' || r.value.reason === 'unknown_person')
+    : r.reason === 'network' ||
+      r.reason === 'rate_limited' ||
+      (r.reason === 'error' && (r.status ?? 500) >= 500);
+  if (again) {
+    if (GO_RETRY.ms) await new Promise((ok) => setTimeout(ok, GO_RETRY.ms));
+    r = await ask();
+  }
+  if (!r.ok) return failed(r);
+  if (!r.value.ok) {
+    if (r.value.reason === 'running' && r.value.run)
+      return onChat(user, person, await keepRun(user.id, person.id, r.value.run), source, now, true);
+    return refused(r.value.reason);
+  }
+  const run = await keepRun(user.id, person.id, r.value.run);
+  return onChat(user, person, run, source, now, !!r.value.already);
+}
+
+export type CommentOutcome = { ok: true } | { ok: false; message: string };
+
+/**
+ * The student's OK of the comment Orbit drafted for a warm-up under way: `comment` is the exact text they approved
+ * (the draft, or their edit of it), or null to skip the comment. It is stored once and is the only text Orbit posts;
+ * it must come before the comment's day.
+ */
+export async function approveAutoComment(
+  user: Pick<User, 'id'>,
+  chatId: string,
+  comment: string | null,
+  now = new Date(),
+): Promise<CommentOutcome> {
+  const chat = await db.chats.get(chatId);
+  const auto = chat?.warmUp?.auto;
+  if (!chat || !auto || auto.status !== 'running')
+    return { ok: false, message: 'This warm-up is no longer running.' };
+  if (comment !== null) {
+    const wrong = approvedCommentError(comment);
+    if (wrong) return { ok: false, message: wrong };
+  }
+  const TOO_LATE = 'The comment step has already come, so this comment will not be posted.';
+  let run: WarmUpRun | undefined;
+  if (usesMockConnectors(user.id)) {
+    const kept = await db.warmups.get(auto.runId);
+    const step = kept?.steps.find((s) => s.kind === 'comment_post');
+    if (
+      kept?.status !== 'running' ||
+      !step ||
+      step.status !== 'pending' ||
+      Date.parse(step.dueAt) <= now.getTime()
+    )
+      return { ok: false, message: TOO_LATE };
+    if (kept.commentApprovedAt) return { ok: false, message: 'You already decided on this comment.' };
+    const at = now.toISOString();
+    run = {
+      ...kept,
+      comment,
+      commentApprovedAt: at,
+      commentDraft: undefined,
+      steps: kept.steps.map((s) =>
+        s.id === step.id && comment === null ? { ...s, status: 'skipped', note: 'left_out', ranAt: at } : s,
+      ),
+      updatedAt: at,
+    };
+    await db.warmups.put(run);
+  } else {
+    const r = await callApi('/warmups/comment', { warmupId: serverIdOf(auto.runId) ?? auto.runId, comment });
+    if (!r.ok)
+      return {
+        ok: false,
+        message:
+          r.reason === 'signed_out'
+            ? 'Sign in to Orbit again to save your comment.'
+            : 'Could not save it. Try again.',
+      };
+    if (r.value.run) run = await keepRun(user.id, chat.personId, { ...r.value.run, id: auto.runId });
+    if (!r.value.ok) {
+      if (run) await applyWarmUpRuns(user.id, [run], now);
+      return {
+        ok: false,
+        message:
+          r.value.reason === 'decided'
+            ? 'You already decided on this comment.'
+            : r.value.reason === 'too_late'
+              ? TOO_LATE
+              : 'This warm-up is no longer running.',
+      };
+    }
+  }
+  if (run) await applyWarmUpRuns(user.id, [run], now);
+  return { ok: true };
 }
 
 /** The run Orbit has under way (or last had) for a chat's warm-up. */
@@ -486,6 +683,14 @@ export async function tickDemoWarmUps(
       let moved = false;
       for (const s of steps.sort((a, b) => a.seq - b.seq)) {
         if (s.status !== 'pending' || Date.parse(s.dueAt) > now.getTime()) continue;
+        // the comment goes only with the student's OK of its words: none by its time, and it is skipped
+        if (s.kind === 'comment_post' && !run.comment) {
+          s.status = 'skipped';
+          s.note = run.commentApprovedAt ? 'left_out' : 'not_approved';
+          s.ranAt = s.dueAt;
+          moved = true;
+          continue;
+        }
         // a step whose day is today runs inside today's caps; one from an earlier day ran on its day
         const due = new Date(s.dueAt);
         if (wallKey(due, user.timezone) === today && s.id !== opts.force) {

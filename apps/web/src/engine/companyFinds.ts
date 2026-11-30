@@ -34,7 +34,7 @@ import { startWarmUpOrOutreach } from './brief';
 import { discoverSearchesLeft, noteDiscoverLimit, takeDiscoverSearch } from './discoverFeed';
 import type { CompanyReach } from './graph';
 import { addLinkedInFound, linkedInLookupReady, rememberFound, searchLinkedInLive } from './linkedinSearch';
-import { opensWarmUpSheet } from './warmupAuto';
+import { orbitRunsWarmUp } from './warmupAuto';
 
 /** A way in this weak or weaker is a long shot (the badge's "Long shot", a faint first tie): the find runs anyway. */
 export const FAINT_ROUTE_SCORE = 0.15;
@@ -452,12 +452,12 @@ export async function addCompanyFind(
 }
 
 export type StartOutcome =
-  | { ok: true; personId: string; sheet: true }
-  | { ok: true; personId: string; sheet?: false; draftId?: string; warming: boolean }
+  | { ok: true; personId: string; oneClick: true }
+  | { ok: true; personId: string; oneClick?: false; draftId?: string; warming: boolean }
   | { ok: false; message: string };
 
 /**
- * The one step a row starts: "Warm up" (Orbit's automated warm-up, its start sheet first, when that is available;
+ * The one step a row starts: "Warm up" (Orbit's automated warm-up, started in one click, when that is available;
  * otherwise a warm-up or first message as Orbit would start it) or "Write first message" (a draft, no warm-up). The
  * person joins People and the pipeline here, not before. Every list starts its step through this one function, so a
  * one-click warm-up start can replace it in one place.
@@ -471,8 +471,9 @@ export async function startFromCompanyFind(
   const added = await addCompanyFind(user, find, { pipeline: true, now });
   if (!added.ok) return added;
   const { personId } = added;
-  if (step === 'warm_up' && (await opensWarmUpSheet(user, personId)))
-    return { ok: true, personId, sheet: true };
+  // Orbit runs it: the one-click start (components/StartWarmUp.tsx) takes over, with its own toast and plan
+  if (step === 'warm_up' && (await orbitRunsWarmUp(user, personId)))
+    return { ok: true, personId, oneClick: true };
   const r = await startWarmUpOrOutreach(user, personId, 'linkedin', 'reach', {
     skipWarmUp: step === 'write',
   });

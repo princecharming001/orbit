@@ -527,7 +527,8 @@ describe('Start', () => {
       const r = await k.call('/warmups/start', u.token, { warmupId: id, comment });
       expect(r.status, JSON.stringify(comment).slice(0, 30)).toBe(400);
     }
-    expect((await k.call('/warmups/start', u.token, { warmupId: id })).status).toBe(400);
+    // not text and not null: refused too (no comment at all is the one click's start, where the draft waits for the OK)
+    expect((await k.call('/warmups/start', u.token, { warmupId: id, comment: 42 })).status).toBe(400);
     expect((await runRow(id)).status).toBe('preview');
   });
 
@@ -1529,5 +1530,332 @@ describe('done', () => {
       'pending',
       'pending',
     ]);
+  });
+});
+
+// ---- the one click ---------------------------------------------------------------------------------------------------
+
+type Go = Started & { already?: boolean };
+type CommentOk = { ok: boolean; reason?: string; run?: WarmUpRun };
+const p0 = () => '00000000-0000-4000-8000-000000000000';
+
+describe('the one click (/warmups/go)', () => {
+  it('makes the plan and starts it in one call: the view and the like now, the comment waits for the OK', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const r = await k.call<Go>('/warmups/go', u.token, { personId: p, source: 'manual' });
+    expect(r.status).toBe(200);
+    expect(r.body.ok, JSON.stringify(r.body)).toBe(true);
+    expect(r.body.already).toBeUndefined();
+    const run = r.body.run!;
+    expect(run.status).toBe('running');
+    expect(run.personId).toBe(p);
+    expect(run.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'comment_post']);
+    // no words approved: none to post, the draft is there for the OK
+    expect(run.comment).toBeNull();
+    expect(run.commentDraft).toBe(COMMENT);
+    expect(run.commentApprovedAt).toBeUndefined();
+    // no preview row is left for a browser to hold
+    expect(
+      await t.db.sql`select 1 from orbit.warmups where person_id = ${p}::uuid and status = 'preview'`,
+    ).toHaveLength(0);
+    // LinkedIn was read (the posts), and nothing was done on it by the click
+    expect(mutations(k.unipile())).toEqual([]);
+    const [audit] = await t.db.sql<{ details: Record<string, unknown> }>`
+      select details from orbit.audit_log where target_id = ${run.id} and action = 'warmup.start'`;
+    expect(audit!.details).toMatchObject({ source: 'manual', commentApproved: false, commentWaiting: true });
+    // the browser gets the draft and that it waits, through the pull too
+    const pulled = (await k.pull(u.token)).body.changes.warmups!.find((w) => w.id === run.id)!;
+    expect(pulled).toMatchObject({ comment: null, commentDraft: COMMENT });
+    expect(pulled.commentApprovedAt).toBeUndefined();
+  });
+
+  it('pressed twice, or twice at once, answers with the run already under way', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const [a, b] = await Promise.all([
+      k.call<Go>('/warmups/go', u.token, { personId: p }),
+      k.call<Go>('/warmups/go', u.token, { personId: p }),
+    ]);
+    expect(a.body.ok, JSON.stringify(a.body)).toBe(true);
+    expect(b.body.ok, JSON.stringify(b.body)).toBe(true);
+    expect(a.body.run!.id).toBe(b.body.run!.id);
+    const again = await k.call<Go>('/warmups/go', u.token, { personId: p });
+    expect(again.body).toMatchObject({ ok: true, already: true, run: { id: a.body.run!.id } });
+    expect(
+      await t.db.sql`select 1 from orbit.warmups where person_id = ${p}::uuid and status = 'running'`,
+    ).toHaveLength(1);
+    expect(await steps(a.body.run!.id)).toHaveLength(3);
+  });
+
+  it('reuses a fresh preview without reading LinkedIn again', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const pre = await k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    const reads = k.unipile().length;
+    const r = await k.call<Go>('/warmups/go', u.token, { personId: p });
+    expect(r.body.run!.id).toBe(pre.body.preview!.id);
+    expect(k.unipile()).toHaveLength(reads);
+    expect(k.ai.requests).toHaveLength(1);
+  });
+
+  it('refuses in plain reasons, and starts nothing, when it must not run', async () => {
+    const k = setup();
+    const go = async (token: string, personId: string) =>
+      (await k.call<Go>('/warmups/go', token, { personId })).body;
+    const off = await student({ settings: { warmup_auto: false } });
+    expect(await go(off.token, await priya(off.userId))).toEqual({ ok: false, reason: 'off' });
+    const none = await student({ account: null });
+    expect(await go(none.token, await priya(none.userId))).toEqual({ ok: false, reason: 'not_connected' });
+    const reauth = await student({ status: 'needs_reauth' });
+    expect(await go(reauth.token, await priya(reauth.userId))).toEqual({ ok: false, reason: 'sign_in' });
+    const u = await student();
+    expect(await go(u.token, await priya(u.userId, { doNotContact: true }))).toEqual({
+      ok: false,
+      reason: 'blocked',
+    });
+    expect(await go(u.token, await addPerson(t, u.userId, { name: 'No Link' }))).toEqual({
+      ok: false,
+      reason: 'no_profile',
+    });
+    const other = await student();
+    expect(await go(u.token, await priya(other.userId))).toEqual({ ok: false, reason: 'unknown_person' });
+    expect(k.unipile()).toEqual([]);
+    k.world.on.posts = () => jsonRes(503, { type: 'errors/service_unavailable' });
+    expect(await go(u.token, await priya(u.userId))).toEqual({ ok: false, reason: 'busy' });
+    const bare = setup({ env: { ...ALL_KEYS, unipileKey: undefined } });
+    expect((await bare.call<Go>('/warmups/go', u.token, { personId: await priya(u.userId) })).body).toEqual({
+      ok: false,
+      reason: 'unconfigured',
+    });
+    expect(await t.db.sql`select 1 from orbit.warmup_steps where user_id = ${u.userId}::uuid`).toHaveLength(
+      0,
+    );
+    // a malformed call is a 400, never a run
+    expect((await k.call('/warmups/go', u.token, {})).status).toBe(400);
+    expect((await k.call('/warmups/go', u.token, { personId: p0(), source: 'Not a word!' })).status).toBe(
+      400,
+    );
+  });
+});
+
+describe('a second preview never breaks the first', () => {
+  it('preview, preview again, Start with the first id: it starts', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const a = await k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    const b = await k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    expect(b.body.ok).toBe(true);
+    const s = await k.call<Started>('/warmups/start', u.token, {
+      warmupId: a.body.preview!.id,
+      comment: COMMENT,
+    });
+    expect(s.status).toBe(200);
+    expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
+    expect(s.body.run!.comment).toBe(COMMENT);
+  });
+
+  it('a preview that finishes after a second one keeps the second one’s row, and Start with it works', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    // the first preview's read of LinkedIn is slow: a second one (another tab, the sheet opened again) starts and
+    // finishes meanwhile. The first used to delete the row the second had returned, and Start with it was a 404.
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => {
+      release = ok;
+    });
+    let reads = 0;
+    k.world.on.posts = (() => {
+      reads++;
+      return reads === 1
+        ? gate.then(() => jsonRes(200, { object: 'PostList', items: k.world.posts }))
+        : undefined;
+    }) as unknown as World['on']['posts'];
+    const slow = k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    while (reads < 1) await new Promise((r) => setTimeout(r, 5));
+    const second = await k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    release();
+    const first = await slow;
+    // both callers hold the same plan, and it is there
+    expect(first.body.preview!.id).toBe(second.body.preview!.id);
+    const held = second.body.preview!.id;
+    expect(await t.db.sql`select 1 from orbit.warmups where id = ${held}::uuid`).toHaveLength(1);
+    const s = await k.call<Started>('/warmups/start', u.token, { warmupId: held, comment: COMMENT });
+    expect(s.status).toBe(200);
+    expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
+  });
+
+  it('two previews at the same moment leave both ids startable, and one run', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const [a, b] = await Promise.all([
+      k.call<Preview>('/warmups/preview', u.token, { personId: p }),
+      k.call<Preview>('/warmups/preview', u.token, { personId: p }),
+    ]);
+    const first = await k.call<Started>('/warmups/start', u.token, { warmupId: a.body.preview!.id });
+    expect(first.body.ok, JSON.stringify(first.body)).toBe(true);
+    const second = await k.call<Started>('/warmups/start', u.token, {
+      warmupId: b.body.preview!.id,
+      personId: p,
+    });
+    expect(second.status).toBe(200);
+    // the same preview (pressed twice), or another one for a person whose run is under way: never a 404
+    expect(second.body.run!.id).toBe(first.body.run!.id);
+    expect(
+      await t.db.sql`select 1 from orbit.warmups where person_id = ${p}::uuid and status = 'running'`,
+    ).toHaveLength(1);
+  });
+
+  it('a Start whose preview is gone makes the plan again for the person instead of failing', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const a = await k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    // too old: the next preview replaces it
+    await t.db.sql`update orbit.warmups set created_at = ${new Date(MONDAY - 7 * HOUR)}::timestamptz
+                    where id = ${a.body.preview!.id}::uuid`;
+    await k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    expect(await t.db.sql`select 1 from orbit.warmups where id = ${a.body.preview!.id}::uuid`).toHaveLength(
+      0,
+    );
+    const s = await k.call<Started>('/warmups/start', u.token, {
+      warmupId: a.body.preview!.id,
+      personId: p,
+      comment: COMMENT,
+    });
+    expect(s.status).toBe(200);
+    expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
+    // words approved for a plan that is gone are not carried over: the new draft waits for the OK
+    expect(s.body.run!.comment).toBeNull();
+    expect(s.body.run!.commentDraft).toBe(COMMENT);
+    // without the person, the plan cannot be made again, and the answer says so in words
+    const gone = await k.call<{ error: { message: string } }>('/warmups/start', u.token, {
+      warmupId: p0(),
+      comment: COMMENT,
+    });
+    expect(gone.status).toBe(404);
+    expect(gone.body.error.message).toBe('That warm-up plan is gone. Start it again.');
+  });
+});
+
+describe('the comment waits for the OK', () => {
+  it('stores the exact words the student approved, and posts them byte for byte', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const run = (await k.call<Go>('/warmups/go', u.token, { personId: p })).body.run!;
+    const mine = 'Day two in prod.  Did that hold at 20+ people?\nAsking as a student, très curious 🙂';
+    // refused words: plain words back, nothing stored
+    for (const bad of ['', '   ', 'x'.repeat(WARMUP_AUTO_CAPS.commentMaxChars + 1), 'Hi {{0}}, nice']) {
+      const r = await k.call<{ error: { message: string } }>('/warmups/comment', u.token, {
+        warmupId: run.id,
+        comment: bad,
+      });
+      expect(r.status).toBe(400);
+      expect(r.body.error.message).toMatch(/^[A-Z].*\.$/);
+    }
+    expect((await k.call('/warmups/comment', u.token, { warmupId: run.id, comment: 42 })).status).toBe(400);
+    expect((await runRow(run.id)).comment).toBeNull();
+    const ok = await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: mine });
+    expect(ok.body.ok, JSON.stringify(ok.body)).toBe(true);
+    expect(ok.body.run!.comment).toBe(mine);
+    expect(ok.body.run!.commentApprovedAt).toBeTruthy();
+    // the same OK again is fine; other words never replace approved ones, by the route or by hand
+    expect(
+      (await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: mine })).body.ok,
+    ).toBe(true);
+    expect(
+      (await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: 'Other words' }))
+        .body,
+    ).toMatchObject({ ok: false, reason: 'decided' });
+    await expect(
+      t.db.sql`update orbit.warmups set comment = 'Other words' where id = ${run.id}::uuid`,
+    ).rejects.toThrow(/cannot change after Start/);
+    await expect(
+      t.db.sql`update orbit.warmups set comment = null where id = ${run.id}::uuid`,
+    ).rejects.toThrow(/cannot change after Start/);
+    // another student cannot approve it
+    const other = await student();
+    expect(
+      (await k.call<CommentOk>('/warmups/comment', other.token, { warmupId: run.id, comment: 'Mine' })).body,
+    ).toEqual({ ok: false, reason: 'gone' });
+    const before = k.unipile().length;
+    expect(await runAll(k, u.userId, run.id)).toEqual([{ kind: 'done' }, { kind: 'done' }, { kind: 'done' }]);
+    const posted = k
+      .unipile()
+      .slice(before)
+      .filter((c) => /\/comments$/.test(new URL(c.url).pathname));
+    expect(posted).toHaveLength(1);
+    expect((posted[0]!.body as { text: string }).text).toBe(mine);
+    const [audit] = await t.db.sql<{ details: Record<string, unknown> }>`
+      select details from orbit.audit_log where target_id = ${run.id} and action = 'warmup.comment'`;
+    expect(audit!.details).toMatchObject({ commentApproved: true, commentEdited: true });
+  });
+
+  it('a comment step that comes due with no OK is skipped quietly; the view and the like still happen', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const run = (await k.call<Go>('/warmups/go', u.token, { personId: p })).body.run!;
+    const before = k.unipile().length;
+    expect(await runAll(k, u.userId, run.id)).toEqual([
+      { kind: 'done' },
+      { kind: 'done' },
+      { kind: 'skipped', note: 'not_approved' },
+    ]);
+    const made = k.unipile().slice(before);
+    expect(made.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
+      `GET /api/v1/users/ACoAAPriya${people}`,
+      'POST /api/v1/posts/reaction',
+    ]);
+    // nothing was posted, and the run finished as a warm-up that ran
+    expect(
+      await t.db
+        .sql`select 1 from orbit.warmup_actions where kind = 'comment_post' and user_id = ${u.userId}::uuid`,
+    ).toHaveLength(0);
+    expect((await runRow(run.id)).status).toBe('done');
+    expect(await notices(u.userId)).toEqual([
+      expect.objectContaining({ title: 'Orbit finished the warm-up for Priya' }),
+    ]);
+    // after its time, an OK is too late, and says so
+    expect(
+      (await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: COMMENT })).body,
+    ).toMatchObject({ ok: false, reason: 'too_late' });
+  });
+
+  it('Skip closes the comment step at once; an OK after it is too late', async () => {
+    const k = setup();
+    const u = await student();
+    const run = (await k.call<Go>('/warmups/go', u.token, { personId: await priya(u.userId) })).body.run!;
+    const r = await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: null });
+    expect(r.body.ok).toBe(true);
+    expect(r.body.run!.steps.find((s) => s.kind === 'comment_post')).toMatchObject({
+      status: 'skipped',
+      note: 'left_out',
+    });
+    expect(r.body.run!.comment).toBeNull();
+    expect(
+      (await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: COMMENT })).body,
+    ).toMatchObject({ ok: false, reason: 'too_late' });
+    expect(await runAll(k, u.userId, run.id)).toEqual([{ kind: 'done' }, { kind: 'done' }]);
+    expect(k.unipile().filter((c) => /\/comments$/.test(new URL(c.url).pathname))).toHaveLength(0);
+  });
+
+  it('an OK given once the comment step is due is too late', async () => {
+    const k = setup();
+    const u = await student();
+    const run = (await k.call<Go>('/warmups/go', u.token, { personId: await priya(u.userId) })).body.run!;
+    const comment = (await steps(run.id)).find((s) => s.kind === 'comment_post')!;
+    k.clock.now = new Date(comment.due_at).getTime() + MIN;
+    expect(
+      (await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: COMMENT })).body,
+    ).toMatchObject({ ok: false, reason: 'too_late' });
+    expect((await runRow(run.id)).comment).toBeNull();
   });
 });

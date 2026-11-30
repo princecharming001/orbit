@@ -9,6 +9,7 @@ import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { RouteBadge } from '../components/map/RouteBadge';
 import { PersonRow } from '../components/PersonRow';
+import { useStartWarmUp } from '../components/StartWarmUp';
 import { TargetPlanCard } from '../components/TargetPlanCard';
 import { db } from '../db/schema';
 import { createBatch } from '../engine/batch';
@@ -23,11 +24,11 @@ import {
 } from '../engine/graph';
 import { setTargetStatus } from '../engine/settings';
 import { planForPosting } from '../engine/targetPlan';
-import { opensWarmUpSheet } from '../engine/warmupAuto';
+import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import {
   Button,
+  Card,
   cx,
   NotFound,
   PageHeader,
@@ -55,6 +56,7 @@ export function CompanyPage() {
   const toast = useToast();
   // one slow click at a time on the page (planning, an intro request, a warm-up), each with its spinner
   const working = useWorking();
+  const oneClick = useStartWarmUp();
   const { ask: askIntro } = useAskIntro(user, working);
   // null means "looked it up and it is not there", undefined means "still loading".
   const org = useLiveQuery(async () => (id ? ((await db.organizations.get(id)) ?? null) : null), [id]);
@@ -149,9 +151,11 @@ export function CompanyPage() {
       return;
     }
     if (c.action === 'warm_up') {
-      // Orbit can run the warm-up from the student's LinkedIn: the start sheet shows the plan and the comment first
-      if (await opensWarmUpSheet(user, c.person.id)) {
-        openWarmUpSheet({ personId: c.person.id, source: 'reach' });
+      // Orbit can run the warm-up from the student's LinkedIn: it starts in one click, the button working meanwhile
+      if (await orbitRunsWarmUp(user, c.person.id)) {
+        await working.run(actKey(c), `Starting the warm-up with ${c.person.firstName}…`, async () => {
+          await oneClick.start(c.person.id, 'reach');
+        });
         return;
       }
       await working.run(actKey(c), `Writing to ${c.person.firstName}…`, async () => {

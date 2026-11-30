@@ -1,11 +1,11 @@
 /**
  * The words of an automated warm-up: which of a person's recent posts to engage with, and the one comment the student
- * will leave on it. Written once, by the light model, before the start sheet is shown; the student reads it there,
- * edits it or leaves it out, and what they approve is what is posted. Nothing here runs after Start.
+ * will leave on it. Written once, by the light model, when the plan is made; the student reads it on the plan, posts
+ * it as it is, edits it or skips it, and only what they approve is posted. Nothing here runs after Start.
  *
  * A comment is one or two sentences about that post (a real question, or one added point), in the student's voice,
- * with no praise, no ask, no link and no tag. A draft that breaks those rules is not offered: the sheet then asks the
- * student to write their own or leave the comment out. Without Claude the first candidate post is used and no comment
+ * with no praise, no ask, no link and no tag. A draft that breaks those rules is not offered, and that warm-up has no
+ * comment. Without Claude the first candidate post is used and no comment
  * is drafted.
  */
 import {
