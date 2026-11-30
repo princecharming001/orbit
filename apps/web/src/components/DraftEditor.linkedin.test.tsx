@@ -8,6 +8,7 @@ import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { draftTypedMessage } from '../engine/brief';
 import { refreshSyncStatus, serverIdOf } from '../engine/serverSync';
+import { loadSources } from '../engine/sources';
 import { SessionProvider, useSession } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
@@ -243,6 +244,115 @@ describe('a LinkedIn message written in Orbit, on an Orbit account', () => {
     expect(ui.host.textContent!.match(/LinkedIn is paused/g)).toHaveLength(1);
     expect(opened).not.toHaveBeenCalled();
     expect(ui.q('outbox-handed_off')).toBeNull();
+    ui.unmount();
+  });
+});
+
+describe('a message waiting for "I sent it": one main button, one other, the rest under More', () => {
+  /** Not connected: the student picks the paste route, and the message waits for "I sent it". */
+  const handOff = async () => {
+    await refreshSyncStatus();
+    const ui = await mount();
+    await until(() => !!ui.q('draft-linkedin-paste'), 'the paste route');
+    await click(ui.q('draft-linkedin-paste'));
+    await until(() => !!ui.q('outbox-handed_off'), 'the hand-off');
+    return ui;
+  };
+  /** The buttons in view on the card, by what a screen reader hears. */
+  const inView = (card: HTMLElement) =>
+    [...card.querySelectorAll('button')]
+      .filter((b) => !b.closest('[role="menu"]'))
+      .map((b) => b.getAttribute('aria-label') ?? b.textContent);
+
+  it('LinkedIn cannot send it: I sent it leads, Copy sits on the message, and one line says what is left', async () => {
+    const writeText = vi.fn(async (_t: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const ui = await handOff();
+    const card = ui.q('outbox-handed_off')!;
+    const sent = ui.q('handoff-sent')!;
+    expect(sent.textContent).toBe('I sent it');
+    expect(sent.getAttribute('aria-label')).toBe('I sent it to Kelly');
+    expect(sent.className).toMatch(/bg-accent/);
+    // the one main button on the card
+    expect(card.querySelectorAll('.bg-accent')).toHaveLength(1);
+    expect(ui.q('handoff-send')).toBeNull();
+    expect(inView(card)).toEqual(['Copy the message', 'I sent it to Kelly', 'More for the message to Kelly']);
+    // one quiet line, a sentence that reads, in place of the instructions and the status
+    expect(ui.q('handoff-line')!.textContent).toBe('Opened on LinkedIn just now. Mark it sent once it is.');
+    expect(card.textContent).not.toMatch(/It waits for|press I sent it|again|Not sent, edit it/);
+    expect(card.textContent).not.toMatch(/[—–!]/);
+    // Copy is a mark on the message
+    writeText.mockClear();
+    await click(ui.q('handoff-copy'));
+    expect(writeText).toHaveBeenCalledWith(TEXT);
+    // More holds opening it again and taking it back to edit
+    await click(ui.q('handoff-more'));
+    expect([...card.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual([
+      'Open LinkedIn',
+      'Edit',
+    ]);
+    opened.mockClear();
+    await click(ui.q('handoff-open'));
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(String(opened.mock.calls[0]![0])).toMatch(/linkedin\.com/);
+    expect(approvals()).toHaveLength(0);
+    ui.unmount();
+  });
+
+  it('LinkedIn connected since: Send is the one main button, I sent it the other, and no line is needed', async () => {
+    const ui = await handOff();
+    api.state.linkedin.status = 'active';
+    await refreshSyncStatus();
+    await until(() => !!ui.q('handoff-send'), 'Send');
+    const card = ui.q('outbox-handed_off')!;
+    expect(ui.q('handoff-send')!.textContent).toBe('Send');
+    expect(ui.q('handoff-send')!.className).toMatch(/bg-accent/);
+    expect(ui.q('handoff-sent')!.className).not.toMatch(/bg-accent/);
+    expect(card.querySelectorAll('.bg-accent')).toHaveLength(1);
+    expect(inView(card)).toEqual([
+      'Copy the message',
+      'Send',
+      'I sent it to Kelly',
+      'More for the message to Kelly',
+    ]);
+    expect(ui.q('handoff-line')).toBeNull();
+    // Send sends it from Orbit, on that tap
+    await click(ui.q('handoff-send'));
+    await until(() => !!ui.q('outbox-sent'), 'the sent state');
+    expect(approvals()).toHaveLength(1);
+    ui.unmount();
+  });
+
+  it('Edit, under More, makes it a draft again', async () => {
+    const ui = await handOff();
+    await click(ui.q('handoff-more'));
+    await click(ui.q('handoff-edit'));
+    await until(() => !ui.q('outbox-handed_off'), 'the draft again');
+    expect((await db.outbound.get(draftId))?.status).toBe('draft');
+    expect(ui.host.querySelector('textarea')!.value).toBe(TEXT);
+    ui.unmount();
+  });
+
+  it('a draft with more ways to send than one: the main button, one other, and the rest under More', async () => {
+    // an email to Kelly that opens the mail app, with her number on file and Texts offered: Copy text is the other
+    // way, and Messages waits under More
+    api.state.sources.offered = ['imessage'];
+    await loadSources(user.id);
+    await db.outbound.update(draftId, { channel: 'gmail', subject: 'Hello', toEmail: 'kelly@figma.com' });
+    await db.people.update(PERSON_ID, { primaryEmail: 'kelly@figma.com', phones: ['+14155550100'] });
+    const ui = await mount();
+    await until(() => !!ui.q('draft-more'), 'More');
+    expect(ui.q('draft-copy')!.textContent).toBe('Copy text');
+    expect(ui.q('draft-copy')!.className).not.toMatch(/bg-accent/);
+    expect(ui.q('draft-messages')).toBeNull();
+    await click(ui.q('draft-more'));
+    expect([...ui.host.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual([
+      'Open in Messages',
+    ]);
+    expect(ui.q('draft-messages')).not.toBeNull();
+    // one main button in the row, never a row of them
+    const row = ui.q('draft-copy')!.parentElement!;
+    expect(row.querySelectorAll('.bg-accent')).toHaveLength(1);
     ui.unmount();
   });
 });

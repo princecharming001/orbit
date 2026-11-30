@@ -61,8 +61,53 @@ describe('who can go (plan 38 §B1)', () => {
     const none = { ...p!, id: newId('p'), primaryEmail: undefined, emails: [] } as Person;
     await db.people.add(none);
     expect(await recipientState(user, none)).toEqual({ state: 'no_email' });
-    expect(stateWords({ state: 'no_email' }, 'Sam')).toBe('No email address');
+    expect(stateWords({ state: 'no_email' }, 'Sam')).toBe('No LinkedIn or email');
     expect(stateWords({ state: 'do_not_contact' }, 'Sam')).toBe('Sam asked not to be contacted');
+  });
+  it('each person goes the way Orbit can reach them: LinkedIn first when it can send there, else email', async () => {
+    const [p] = await emailed(1);
+    const fresh = (over: Partial<Person>) => {
+      const row = {
+        ...p!,
+        id: newId('p'),
+        linkedinUrl: undefined,
+        linkedinSlug: undefined,
+        linkedinMemberId: undefined,
+        ...over,
+      } as Person;
+      return db.people.add(row).then(() => row);
+    };
+    const both = await fresh({
+      primaryEmail: 'ana@beta.io',
+      emailConfidence: 'verified',
+      linkedinSlug: 'ana-beta',
+    });
+    const linkedInOnly = await fresh({ primaryEmail: undefined, emails: [], linkedinSlug: 'li-only' });
+    const emailOnly = await fresh({ primaryEmail: 'em@beta.io', emailConfidence: 'verified' });
+    const neither = await fresh({ primaryEmail: undefined, emails: [] });
+    const on = { linkedIn: true };
+    // LinkedIn can send: someone on it goes there, whether or not they have an address
+    expect(await recipientState(user, both, new Date(), on)).toEqual({ state: 'ready', channel: 'linkedin' });
+    expect(await recipientState(user, linkedInOnly, new Date(), on)).toEqual({
+      state: 'ready',
+      channel: 'linkedin',
+    });
+    expect(await recipientState(user, emailOnly, new Date(), on)).toEqual({ state: 'ready' });
+    // the pick menu's Email puts the address first, and LinkedIn takes those without one
+    expect(await recipientState(user, both, new Date(), { ...on, via: 'email' })).toEqual({ state: 'ready' });
+    expect(await recipientState(user, linkedInOnly, new Date(), { ...on, via: 'email' })).toEqual({
+      state: 'ready',
+      channel: 'linkedin',
+    });
+    // only someone with no way to reach them is left out, and the words say why
+    const none = await recipientState(user, neither, new Date(), on);
+    expect(none).toEqual({ state: 'no_email' });
+    expect(stateWords(none, 'Ana')).toBe('No LinkedIn or email');
+    // LinkedIn off: someone only on LinkedIn is left out, and the reason names the fix
+    const off = await recipientState(user, linkedInOnly, new Date(), { linkedIn: false });
+    expect(off).toEqual({ state: 'no_email', linkedInOff: true });
+    expect(stateWords(off, 'Li')).toBe('No email, and LinkedIn is not connected');
+    expect(await recipientState(user, both, new Date(), { linkedIn: false })).toEqual({ state: 'ready' });
   });
   it('an address Orbit guessed is ready but said to be unconfirmed; one that failed a check steps aside', async () => {
     const [p] = await emailed(1);

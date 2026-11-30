@@ -9,7 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../ui';
-import { MessageRow, useOpenRows } from './DraftMessage';
+import { MessagePane, MessageRow, useOpenRows } from './DraftMessage';
 
 // the editor is tested on its own; here it only has to show where it is, and close when asked
 vi.mock('./DraftEditor', () => ({
@@ -194,5 +194,38 @@ describe('MessageRow', () => {
     });
     expect(discard).toHaveBeenCalledWith('o_1');
     expect(editor(first!)).toBeNull();
+  });
+});
+
+describe('MessagePane', () => {
+  it('a draft says how long it has waited; a message waiting for I sent it leaves that to its own card', () => {
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const r = createRoot(box);
+    const show = (o: OutboundMessage) =>
+      act(() =>
+        r.render(
+          <MemoryRouter>
+            <ToastProvider>
+              <MessagePane o={o} person={people.get(o.personId)} />
+            </ToastProvider>
+          </MemoryRouter>,
+        ),
+      );
+    show(messages[1]!);
+    expect(box.textContent).toMatch(/You started 4 days ago, not sent yet\./);
+    show(messages[0]!);
+    // the broken sentence is gone, and the card's own line says where it went
+    expect(box.textContent).not.toMatch(/It waits for/);
+    expect(box.textContent).not.toMatch(/You opened/);
+    act(() => r.unmount());
+    box.remove();
+  });
+
+  it('the header of an open message waiting for I sent it does not repeat when it went', () => {
+    const waiting = host.querySelector<HTMLElement>('[data-testid="outbox-item"]')!;
+    expect(waiting.textContent).not.toMatch(/opened 4 days ago/);
+    click(waiting.querySelector('[data-testid="outbox-item-toggle"]')!);
+    expect(waiting.textContent).toMatch(/opened 4 days ago/);
   });
 });

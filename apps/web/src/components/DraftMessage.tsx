@@ -169,7 +169,10 @@ export function MessageRow({
               {name}
             </Link>
             {person && <PersonCompanyLogo person={person} size={14} />}
-            <span className="ml-auto pl-2 shrink-0 text-[12px] text-ink-3">{when(o)}</span>
+            {/* open, a message waiting for I sent it says when it went in its own line below */}
+            <span className="ml-auto pl-2 shrink-0 text-[12px] text-ink-3">
+              {open && !draft ? '' : when(o)}
+            </span>
             <ChevronDown
               size={15}
               aria-hidden
@@ -283,9 +286,8 @@ export function MessagePane({ o, person }: { o: OutboundMessage; person?: Person
               {person?.displayName ?? 'Unknown'}
             </Link>
           </div>
-          <p className="text-[13px] text-ink-3 mt-0.5">
-            {draft ? `You ${when(o)}, not sent yet.` : `You ${when(o)}. It waits for I sent it.`}
-          </p>
+          {/* a message waiting for I sent it says where it went and when in one line under it, not here */}
+          {draft && <p className="text-[13px] text-ink-3 mt-0.5">You {when(o)}, not sent yet.</p>}
         </div>
         {draft && (
           <button

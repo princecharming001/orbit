@@ -3,9 +3,11 @@
  * them; each draft is an ordinary draft, approved as written at its planned time, so every check a single message
  * gets (the words bound by hash, the day's limit, the wait after an unanswered message, a reply since) still holds.
  *
- * Who can go: someone with an email address, who did not ask not to be contacted, and to whom a message fits now.
- * LinkedIn is never scheduled, so someone with no address is listed for a tap instead. An address Orbit built or
- * guessed can go, marked as not confirmed; one a verifier refused steps aside like no address at all.
+ * Who can go: someone Orbit can reach, who did not ask not to be contacted, and to whom a message fits now. Each
+ * person's way is picked for them: LinkedIn when they have a profile there and Orbit can send from the student's
+ * LinkedIn, else email when they have an address (the pick menu's Email puts the address first). LinkedIn is never
+ * scheduled: each LinkedIn message goes on its own tap, and only email is planned across days. An address Orbit built
+ * or guessed can go, marked as not confirmed; one a verifier refused steps aside like no address at all.
  * An account's drafts are written on the server (`/drafts/compose`, which also looks for a missing address) and held
  * there until their time, so they go with the tab closed; elsewhere they wait in this browser's outbox.
  */
@@ -17,17 +19,25 @@ import { addressUnconfirmed, UNCONFIRMED_NOTE } from './addressNote';
 import { fillTemplate } from './batchText';
 import { type BatchItem, type BatchPace, companyKey, planBatch, type TakenSend } from './batchTime';
 import { composeDraft, nextMessageKind, setDraftText } from './drafts';
+import { linkedInSendWay } from './linkedinLive';
+import { blockForStatus } from './linkedinSendWords';
 import { approveAndSend, googleSendActive } from './send';
 import { personZone } from './trust';
 
 export type { BatchRow };
 
+/** Which way a batch tries first: LinkedIn (the default), or email (the pick menu's Email). */
+export type BatchVia = 'linkedin' | 'email';
+
 /** Where one person stands for a batch. */
 export type RecipientState =
-  /** `unconfirmed`: ready, but the address is one Orbit built or guessed and nothing has confirmed it */
-  | { state: 'ready'; unconfirmed?: true }
-  /** no address yet: an account can look one up; otherwise LinkedIn by hand */
-  | { state: 'no_email' }
+  /**
+   * `channel: 'linkedin'`: the message goes on LinkedIn, on its own tap. Otherwise by email; `unconfirmed`: the address
+   * is one Orbit built or guessed and nothing has confirmed it
+   */
+  | { state: 'ready'; unconfirmed?: true; channel?: 'linkedin' }
+  /** no way to reach them: no address, and no LinkedIn Orbit can send on (`linkedInOff`: they have one, it is off) */
+  | { state: 'no_email'; linkedInOff?: true }
   /** the only address Orbit has for them failed a check: a message to it would be held, not sent */
   | { state: 'bad_email' }
   | { state: 'do_not_contact' }
@@ -35,18 +45,48 @@ export type RecipientState =
   /** a message does not fit yet (they were written to and have not answered) */
   | { state: 'wait'; until?: string };
 
+/** Whether Orbit knows who someone is on LinkedIn. */
+export const onLinkedIn = (p: Pick<Person, 'linkedinSlug' | 'linkedinMemberId' | 'linkedinUrl'>): boolean =>
+  !!(p.linkedinSlug || p.linkedinMemberId || p.linkedinUrl);
+
+/**
+ * `linkedIn`: Orbit can send LinkedIn messages from the student's own LinkedIn here (`linkedInBatchReady`). `via`: the
+ * way to try first; email first still goes on LinkedIn for someone without a working address.
+ */
 export async function recipientState(
   user: Pick<User, 'timezone'>,
   person: Person,
   now = new Date(),
+  opts: { linkedIn?: boolean; via?: BatchVia } = {},
 ): Promise<RecipientState> {
   if (person.hiddenAt) return { state: 'hidden' };
   if (person.doNotContact) return { state: 'do_not_contact' };
   const next = await nextMessageKind(user, person.id, now);
   if ('wait' in next) return { state: 'wait', until: next.wait.until };
-  if (!person.primaryEmail) return { state: 'no_email' };
+  const mailable = !!person.primaryEmail && person.emailConfidence !== 'invalid';
+  if (opts.linkedIn && onLinkedIn(person) && (opts.via !== 'email' || !mailable))
+    return { state: 'ready', channel: 'linkedin' };
+  if (!person.primaryEmail)
+    return onLinkedIn(person) && opts.linkedIn === false
+      ? { state: 'no_email', linkedInOff: true }
+      : { state: 'no_email' };
   if (person.emailConfidence === 'invalid') return { state: 'bad_email' };
   return addressUnconfirmed(person) ? { state: 'ready', unconfirmed: true } : { state: 'ready' };
+}
+
+/**
+ * Whether Orbit can send LinkedIn messages from the student's own LinkedIn here: an account's LinkedIn active on the
+ * server, or LinkedIn connected live in this browser (the demo's sample one too). Each still goes on its own tap.
+ */
+export async function linkedInBatchReady(user: Pick<User, 'id'>): Promise<boolean> {
+  if (isServerUser(user.id)) {
+    const sync = await import('./serverSync');
+    const { status, asked } = await sync
+      .freshLinkedinStatus()
+      .catch(() => ({ status: undefined, asked: false }));
+    return asked && !blockForStatus(status);
+  }
+  return (await linkedInSendWay(user)).inApp;
 }
 
 /** Why someone steps aside, in a few words; for someone ready, the note that their address is not confirmed. */
@@ -55,7 +95,7 @@ export function stateWords(s: RecipientState, firstName: string): string | undef
     case 'ready':
       return s.unconfirmed ? UNCONFIRMED_NOTE : undefined;
     case 'no_email':
-      return 'No email address';
+      return s.linkedInOff ? 'No email, and LinkedIn is not connected' : 'No LinkedIn or email';
     case 'bad_email':
       return 'The address Orbit had did not work';
     case 'do_not_contact':
@@ -123,12 +163,14 @@ export async function batchCanSend(user: Pick<User, 'id'>): Promise<boolean> {
 
 /**
  * The draft for one person in a batch: the one already started, else a new one of the kind that fits (a first
- * message, a follow-up), written on the server for an account. Undefined when nothing fits or nothing could be written.
+ * message, a follow-up), written on the server for an account, by email or on LinkedIn. Undefined when nothing fits
+ * or nothing could be written.
  */
 export async function draftForBatch(
   user: User,
   personId: string,
   now = new Date(),
+  channel: 'gmail' | 'linkedin' = 'gmail',
 ): Promise<{ draft?: OutboundMessage; why?: string }> {
   const person = await db.people.get(personId);
   if (!person) return { why: 'Not found' };
@@ -142,13 +184,13 @@ export async function draftForBatch(
       const started = await db.outbound
         .where('personId')
         .equals(personId)
-        .filter((o) => o.status === 'draft' && o.channel === 'gmail' && !!serverIdOf(o.id))
+        .filter((o) => o.status === 'draft' && o.channel === channel && !!serverIdOf(o.id))
         .first();
       if (started) return { draft: started };
       const r = await callApi('/drafts/compose', {
         personId: sid,
         kind: next.kind,
-        channel: 'gmail',
+        channel,
         ...(next.chat?.goalId ? { goalId: serverIdOf(next.chat.goalId) } : {}),
       });
       if (!r.ok) return { why: r.message };
@@ -157,9 +199,11 @@ export async function draftForBatch(
       if (d) return { draft: d };
     }
   }
-  const r = await composeDraft(user, personId, next.kind, { confirmed: true, skipWarmUp: true });
+  const r = await composeDraft(user, personId, next.kind, { confirmed: true, skipWarmUp: true, channel });
   if (r.kind !== 'draft') return { why: 'Orbit could not write this one' };
-  if (r.draft.channel !== 'gmail') return { why: 'No email address' };
+  // a draft started another way stays where it is, for the student to send from Drafts
+  if (r.draft.channel !== channel) return { why: 'A draft to them is already started in Drafts' };
+  if (channel === 'gmail' && !person.primaryEmail) return { why: 'No email address' };
   return { draft: r.draft };
 }
 
