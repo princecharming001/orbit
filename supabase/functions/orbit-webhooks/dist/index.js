@@ -764,7 +764,8 @@ var unipileSearchItemSchema = z.looseObject({
   public_profile_url: z.string().nullish(),
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
-  network_distance: z.union([z.string(), z.number()]).nullish()
+  network_distance: z.union([z.string(), z.number()]).nullish(),
+  shared_connections_count: z.number().nullish()
 });
 function unipileTime(v) {
   if (v === null || v === void 0 || v === "") return void 0;

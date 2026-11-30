@@ -146,14 +146,15 @@ test('a company nobody you know is at: Find people looks on LinkedIn from the ca
   );
   await expect(plan).not.toContainText('on the Map');
   await page.screenshot({ path: 'test-results/plan-cold-before.png' });
-  await plan.getByTestId('target-plan-find').click();
-  // LinkedIn finds people there (steps to draft), says it looked, or says how to connect it: never nothing
+  // no warm path: Orbit looks on LinkedIn by itself, with no button to press first. People there, nobody found, or
+  // how to connect LinkedIn: never nothing
+  await expect(plan.getByText(/^Find people at/)).toHaveCount(0);
   await expect(
     plan
-      .getByTestId('target-plan-step')
+      .getByTestId('company-people-row')
       .first()
-      .or(plan.getByText('Orbit looked on LinkedIn'))
-      .or(plan.getByTestId('target-plan-find-note')),
+      .or(plan.getByTestId('company-people-none'))
+      .or(plan.getByTestId('company-people-connect')),
   ).toBeVisible({ timeout: 20_000 });
   await page.screenshot({ path: 'test-results/plan-cold-after.png' });
 });

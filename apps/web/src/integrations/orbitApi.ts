@@ -388,9 +388,13 @@ export interface ApiRoutes {
   '/linkedin/connect/start': [Record<string, never>, LinkedinConnectStartResponse];
   '/linkedin/status': [Record<string, never>, LinkedinStatusResponse];
   '/linkedin/search': [
-    { q: string; cursor?: string },
+    /**
+     * `cursor`: the next page (from the page before). `company`: only people who work there now (a server before it
+     * took this searches `q` as words).
+     */
+    { q: string; cursor?: string; company?: string },
     (
-      | { ok: true; people: import('./unipile').LinkedInFound[]; cursor?: string }
+      | { ok: true; people: import('./unipile').LinkedInFound[]; cursor?: string; company?: string }
       | { ok: false; reason: 'not_connected' | 'unconfigured' | 'limit' | 'error' }
     ),
   ];

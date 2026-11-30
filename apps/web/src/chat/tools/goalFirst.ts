@@ -4,6 +4,7 @@
  */
 import { db } from '../../db/schema';
 import { afterText, type ChatRow, clockOf, upcomingChats } from '../../engine/chatsView';
+import { companyFindsForTurn, planPathsWeak } from '../../engine/companyFinds';
 import { connectedNotetaker } from '../../engine/notesCheck';
 import { planFromInput, postingLine, whenText } from '../../engine/targetPlan';
 import { buildWeekReview } from '../../engine/weekReview';
@@ -45,15 +46,55 @@ export const planForPosting = defineTool({
       when: whenText(s, first, ctx.now, ctx.user.timezone),
     }));
     const target = await db.targetCompanies.get(p.targetCompanyId);
-    const summary = p.steps.length
-      ? `Your plan for ${postingLine(p.posting)}: ${steps.map((s) => `${s.name} (${s.role}, ${s.when})`).join('; ')}. Nothing is drafted until you say so.`
-      : p.cold
-        ? `${p.posting.company} is a target now. Nobody in your network touches it yet: connect LinkedIn and Orbit finds who can get you in.`
-        : `${p.posting.company} is a target now. Everyone Orbit would pick there is already in your pipeline.`;
+    // nobody in the network there: Orbit looks on LinkedIn by itself (the card shows the same kept lookup)
+    const co = p.posting.company;
+    // every pick a long shot counts as nobody: the best people there to write to directly lead
+    const weak = p.steps.length > 0 && planPathsWeak(p.steps);
+    const found =
+      (!p.steps.length && p.cold) || weak
+        ? await companyFindsForTurn(ctx.user, co, `${ctx.conversationId}|${ctx.said ?? ''}`, ctx.now).catch(
+            () => undefined,
+          )
+        : undefined;
+    const fresh = found?.people.filter((x) => !x.personId) ?? [];
+    const summary =
+      weak && fresh.length
+        ? `No strong way in, so here are the best people at ${co} to write to directly: ${fresh
+            .slice(0, 3)
+            .map((x) => (x.title ? `${x.name} (${x.title})` : x.name))
+            .join(', ')}. Your plan's picks are long shots: ${steps.map((s) => s.name).join(', ')}.`
+        : p.steps.length
+          ? `Your plan for ${postingLine(p.posting)}: ${steps.map((s) => `${s.name} (${s.role}, ${s.when})`).join('; ')}. Nothing is drafted until you say so.`
+          : p.cold
+            ? fresh.length
+              ? `${co} is a target now. Nobody you know is there yet, so Orbit looked on LinkedIn: ${fresh
+                  .slice(0, 3)
+                  .map((x) => (x.title ? `${x.name} (${x.title})` : x.name))
+                  .join(
+                    ', ',
+                  )}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''}. None are in your People until you pick one.`
+              : found?.lookup.status === 'not_connected'
+                ? `${co} is a target now. Nobody you know is there yet. Connect LinkedIn and Orbit finds people at ${co}.`
+                : found?.lookup.status === 'none'
+                  ? `${co} is a target now. Nobody you know is there yet, and Orbit found nobody at ${co} on LinkedIn. It looks again next week.`
+                  : `${co} is a target now. Nobody you know is there yet.`
+            : `${co} is a target now. Everyone Orbit would pick there is already in your pipeline.`;
     return ok(
       'plan',
       { planId: p.id },
-      { posting: p.posting, steps, inPipeline: p.inPipeline, more: p.more },
+      {
+        posting: p.posting,
+        steps,
+        inPipeline: p.inPipeline,
+        more: p.more,
+        ...(fresh.length
+          ? {
+              onLinkedIn: fresh
+                .slice(0, 8)
+                .map((x) => ({ name: x.name, title: x.title, degree: x.distance })),
+            }
+          : {}),
+      },
       summary,
       target?.organizationId ? `/companies/${target.organizationId}` : undefined,
     );
