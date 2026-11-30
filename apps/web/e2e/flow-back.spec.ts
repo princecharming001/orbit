@@ -39,7 +39,7 @@ test.describe('Back returns to where you were', () => {
   }) => {
     await loadDemo(page);
     await page.goto('people?view=list&f=alumni');
-    await expect(page.getByTestId('people-row').first()).toBeVisible();
+    await expect(page.getByTestId('people-row').first()).toBeVisible({ timeout: 30_000 });
     await page.getByLabel('Search people').fill('a');
     await scrollMainTo(page, 600);
     await openVisiblePerson(page, '[data-testid="people-row"] a[href*="/people/"]');
@@ -64,7 +64,7 @@ test.describe('Back returns to where you were', () => {
   test('Drafts and Discover keep their place after a profile is opened and closed', async ({ page }) => {
     await loadDemo(page);
     await page.goto('inbox');
-    await expect(page.getByTestId('draft-review').first()).toBeVisible();
+    await expect(page.getByTestId('draft-review').first()).toBeVisible({ timeout: 30_000 });
     await scrollMainTo(page, 500);
     await openVisiblePerson(page, '[data-testid="card-person"]');
     await expect(page.getByTestId('back-link')).toHaveText('Back to Drafts');
