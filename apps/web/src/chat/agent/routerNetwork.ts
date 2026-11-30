@@ -448,6 +448,20 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
   if (asksToSendOnItsOwn(lower)) return { kind: 'text', text: NO_AUTO_SEND };
   if (/^(?:pause everything(?: orbit sends)?|stop sending)(?: until further notice| for now)?$/.test(lower))
     return h.viaTool('pause_outreach', { untilResumed: true }, undefined, 'pause outreach');
+  // a question someone asked in a reply, answered in one line: Orbit drafts the reply around it for the student
+  {
+    const m =
+      text.match(/^(?:answer|reply to|tell) ([A-Z][\w'-]+(?: [A-Z][\w'-]+)?)(?::| that| -)\s*(.+)$/i) ??
+      text.match(/^tell ([A-Z][\w'-]+) ((?:i am|i'm|yes|no|not yet|we|it|my|the) .+)$/i) ??
+      text.match(/^answer ([A-Z][\w'-]+)\s+(.+)$/);
+    if (m && !/^(?:me|it|them|him|her)$/i.test(m[1]!))
+      return h.viaTool(
+        'answer_reply',
+        { personName: m[1]!.trim(), answer: m[2]!.trim() },
+        undefined,
+        'answer the reply',
+      );
+  }
   if (
     /^(?:what have you learned about (?:how i write|my (?:writing|style|voice))|show (?:me )?my voice notes|what do you know about my (?:style|voice|writing))\??$/.test(
       lower,
