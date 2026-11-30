@@ -36,7 +36,9 @@ vi.mock('../../engine/sourcing', async (orig) => ({
   ...(await orig<typeof import('../../engine/sourcing')>()),
   ...sourcing,
 }));
-vi.mock('../../state/session', () => ({ useSession: () => ({ user: { id: 'u1', school: 'Berkeley' } }) }));
+vi.mock('../../state/session', () => ({
+  useSession: () => ({ user: { id: 'u1', school: 'Berkeley' }, userId: 'u1' }),
+}));
 vi.mock('../../integrations/orbitApi', async (orig) => ({
   ...(await orig<typeof import('../../integrations/orbitApi')>()),
   isServerUser: () => true,
@@ -420,6 +422,46 @@ describe('Find people inside a chat card: a search that already ran', () => {
     expect($('find-open', $$('find-result')[1]!)?.getAttribute('href')).toBe('/people/p77');
     expect($('find-picked')!.textContent).toContain('1 picked');
     expect(search.runPeopleSearch).not.toHaveBeenCalled();
+  });
+
+  it('the card Discover link carries the search even when the chat stops the click to open its side panel', async () => {
+    const { FoundTableCard } = await import('../../chat/ui/cards/PeopleCards');
+    // the chat column catches link clicks on the way down and stops them there (chat/ui/ChatWithPanel.tsx)
+    const stop = (e: { preventDefault: () => void; stopPropagation: () => void }) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ToastProvider>
+            <div onClickCapture={stop}>
+              <FoundTableCard
+                env={{ href: '/discover?tab=find' } as never}
+                block={{ toolUseId: 'tool-carry' } as never}
+                table={seed}
+              />
+            </div>
+          </ToastProvider>
+        </MemoryRouter>,
+      );
+    });
+    const link = host.querySelector<HTMLElement>('[data-testid="open-in-app"]')!;
+    await act(async () => {
+      link.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      link.click();
+    });
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <FindPeople userId="u1" />
+        </MemoryRouter>,
+      );
+    });
+    expect(($('find-query') as HTMLInputElement).value).toBe('seed investors');
+    expect($$('find-result')).toHaveLength(3);
   });
 
   it('a card never opened in this visit still carries its search to Discover from what the message kept', async () => {

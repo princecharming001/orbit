@@ -80,8 +80,16 @@ export function FoundTableCard({
         <span className="min-w-0 truncate text-[13px] text-ink-3" title={table.query}>
           {table.query}
         </span>
-        {/* the search goes with the student: Discover shows this table, picks and all, not an empty box */}
-        <span onClickCapture={() => carryFindPeople(key, userId, table)}>
+        {/* the search goes with the student: Discover shows this table, picks and all, not an empty box. It is
+            carried when the press starts: the chat column catches the click itself on its way down (to open the
+            page in the side panel) and stops it there, so a click handler here never ran and Discover opened empty */}
+        <span
+          onPointerDownCapture={() => carryFindPeople(key, userId, table)}
+          onKeyDownCapture={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') carryFindPeople(key, userId, table);
+          }}
+          onClickCapture={() => carryFindPeople(key, userId, table)}
+        >
           <OpenInApp href={env.href ?? '/discover?tab=find'} label="Discover" className="shrink-0 -mr-1.5" />
         </span>
       </div>
