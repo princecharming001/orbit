@@ -1,4 +1,4 @@
-import type { CoffeeChat, Person, Suggestion, User } from '@orbit/core';
+import { type CoffeeChat, isBusinessDayKey, type Person, type Suggestion, type User } from '@orbit/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
 import {
@@ -16,13 +16,26 @@ import { applyStage, decideProposedStage, runTimedStageRules } from './stages';
 
 const H = 3_600_000;
 const D = 86_400_000;
-// the latest weekday at noon: weekends are quiet days, when the brief holds back bumps and other nudges
+const dayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// the latest working day at noon: weekends, holidays and the winter freeze are quiet days, when the brief holds back
+// bumps and other nudges
 const now = (() => {
   const d = new Date();
   d.setHours(12, 0, 0, 0);
-  while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);
+  while (!isBusinessDayKey(dayKey(d))) d.setDate(d.getDate() - 1);
   return d;
 })();
+/** `n` working days before (negative: after) `from`, so a test about working days holds in a holiday week too */
+const workdays = (from: Date, n: number) => {
+  const d = new Date(from);
+  const step = n > 0 ? -1 : 1;
+  for (let left = Math.abs(n); left > 0; ) {
+    d.setDate(d.getDate() + step);
+    if (isBusinessDayKey(dayKey(d))) left--;
+  }
+  return d;
+};
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
 let user: User;
 let seq = 0;
@@ -421,7 +434,9 @@ describe('system expiry is not a user decision (PS-5, PS-7)', () => {
 
   it('"already did this" counts the bump, and a silent thread closes after three weeks', async () => {
     const who = { name: 'Vik Rao', email: 'vik.rao@ramp.com' };
-    await ingestEmails(user, [mail(who, 'out', ago(9 * D), OUTREACH('Vik'), 'vik')], { useLlm: false, now });
+    // six working days of silence: a bump is due (5 to 8 for email), whatever holidays fall in between
+    const sent = workdays(now, 6).toISOString();
+    await ingestEmails(user, [mail(who, 'out', sent, OUTREACH('Vik'), 'vik')], { useLlm: false, now });
     const p = await personByEmail(who.email);
     await generateBrief(user, 'daily', now);
     const bump = (await cardsOf(p.id)).find((s) => s.kind === 'follow_up_bump' && s.status === 'pending')!;
@@ -429,7 +444,7 @@ describe('system expiry is not a user decision (PS-5, PS-7)', () => {
     await dismissSuggestion(user.id, bump, 'already_did');
     let chat = await chatOf(p.id);
     expect(chat.bumpCount).toBe(1);
-    await runTimedStageRules(user.id, 2, new Date(now.getTime() + 22 * D));
+    await runTimedStageRules(user.id, 2, workdays(now, -16));
     chat = await chatOf(p.id);
     expect(chat.stage).toBe('no_response');
   });
