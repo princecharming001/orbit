@@ -118,8 +118,8 @@ export function AppShell() {
   const chat = useMemo(() => threadActions(engine), [engine]);
   // A page the student goes to starts at its top (before any card scrolls itself into view). A page they come BACK
   // to (the back or forward button) opens where they left it: down a long list, a profile opened and closed should
-  // not cost them their place. Lists fill in a moment after the page mounts, so the place is set again for a few
-  // frames until the page is tall enough, and given up the moment the student scrolls themselves.
+  // not cost them their place. Lists fill in a moment after the page mounts, so the place is set again each frame
+  // until the page is tall enough (for up to three seconds), and given up the moment the student scrolls themselves.
   // The entry on screen, and whether the shell itself is moving the page: while it is, the scroll it causes (the
   // reset for a new page, the page being left shrinking away) is not the student's and must not be written over
   // the place they left.
@@ -156,7 +156,8 @@ export function AppShell() {
       moving.current = 0;
       return;
     }
-    let frames = 0;
+    // a time, not a count of frames: on a slow machine the frames come slowly and a list can take seconds to fill
+    const started = performance.now();
     let frame = 0;
     let given = false;
     const giveUp = () => {
@@ -166,8 +167,8 @@ export function AppShell() {
     const place = () => {
       if (given) return;
       main.scrollTop = back;
-      // tall enough to hold the place, or a second has passed: done
-      if (main.scrollHeight - main.clientHeight >= back || ++frames > 60) {
+      // tall enough to hold the place, or three seconds have passed: done
+      if (main.scrollHeight - main.clientHeight >= back || performance.now() - started > 3000) {
         settled();
         return;
       }
