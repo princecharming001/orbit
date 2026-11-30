@@ -31,7 +31,7 @@ import { useSession } from '../state/session';
 import { openWarmUpSheet } from '../state/warmUpSheet';
 import { Avatar, Button, cx, useToast, useWorking } from '../ui';
 import { runApproval } from './approve';
-import { BreakerCard } from './autopilot/NeedsYou';
+import { BookCallCard, BreakerCard } from './autopilot/NeedsYou';
 import { CompanyLogo, PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor, OutboxStatus } from './DraftEditor';
 import { WhyThem } from './discover/parts';
@@ -328,6 +328,8 @@ export function SuggestionCard({
   // a reply's question is answered in the chat now (plan 37 follow-up): no card for it on the brief or in Drafts
   if (s.kind === 'needs_you') return null;
   if (s.kind === 'breaker') return <BreakerCard s={s} />;
+  // a time someone picked: one button books it, and nothing is booked before (engine/replyFunnel.ts)
+  if (s.kind === 'book_call') return <BookCallCard s={s} />;
   // what the card offers, in one row: the kind's own actions, then Dismiss as quiet text beside them (never a row of
   // its own); a card that asks a question (did the stage change, the same person, an introduction) has no Dismiss
   const canDismiss =

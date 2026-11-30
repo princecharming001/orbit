@@ -9,12 +9,24 @@
  * handed scheduling replies to Orbit, sends it in the recipient's morning); the other classes the brief's rules
  * already cover.
  *
+ * Booking sends a calendar invite to another person, so it happens on its own only when the student lets Orbit send
+ * by itself (core's `bookingAllowed`: autopilot, or "Answer simple replies for me"). In every other mode the reply
+ * check only raises a card, "Dana picked Thu 2:00 pm. Book it and send the invite?", and `bookOffered` books on the
+ * student's click.
+ *
  * Account mode reads the server's replies and status: the server's funnel did the work, so this side raises the same
- * cards here, books a named slot the server has not booked yet (the server's `/calendar/book` is idempotent) and
- * trips the breaker when the server has not. Every reply is handled once, by its id, in db.kv.
+ * cards here, books a named slot the server has not booked yet (the server's `/calendar/book` is idempotent) under the
+ * same rule, and trips the breaker when the server has not. Every reply is handled once, by its id, in db.kv.
  */
 import type { CoffeeChat, EmailMessage, ReplyClass, ReplyItem, Suggestion, User } from '@orbit/core';
-import { classifyReply, extractProposedTimes, newId, REPLY_NEXT_ACTION } from '@orbit/core';
+import {
+  AUTOPILOT_MODE_LEVEL,
+  bookingAllowed,
+  classifyReply,
+  extractProposedTimes,
+  newId,
+  REPLY_NEXT_ACTION,
+} from '@orbit/core';
 import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { autopilotStatus } from './autopilotMode';
@@ -36,8 +48,12 @@ export interface FunnelSummary {
   needsYou: number;
   closed: number;
   booked: number;
+  /** named times the student is asked about first ("Book it and send the invite?") */
+  offered: number;
   breakers: number;
 }
+
+const NONE: FunnelSummary = { handled: 0, needsYou: 0, closed: 0, booked: 0, offered: 0, breakers: 0 };
 
 async function handled(userId: string): Promise<Record<string, string>> {
   return ((await db.kv.get(`${HANDLED_KV}${userId}`))?.value as Record<string, string> | undefined) ?? {};
@@ -49,7 +65,8 @@ async function markHandled(userId: string, ids: Record<string, string>) {
 
 async function upsertCard(
   userId: string,
-  c: Omit<Suggestion, 'id' | 'userId' | 'status' | 'carriedOver' | 'expiresAt' | 'createdAt'>,
+  c: Omit<Suggestion, 'id' | 'userId' | 'status' | 'carriedOver' | 'expiresAt' | 'createdAt'> &
+    Partial<Pick<Suggestion, 'expiresAt'>>,
   now: Date,
 ): Promise<Suggestion> {
   // one read-write transaction: two funnel runs at once (the reply check and Drafts opening) must not both add it
@@ -367,17 +384,148 @@ async function offeredSlotsLocal(chat: CoffeeChat, user: User): Promise<string[]
   );
 }
 
-/** Local mode: a scheduling reply that names an offered slot books the call here and leaves the confirmation. */
+/**
+ * Whether a named slot is booked without asking (core's `bookingAllowed`): the student's mode, the goal's own level
+ * when the chat has a goal with one, and "Answer simple replies for me". `mode` is the server's when it was just read.
+ */
+export async function booksOnItsOwn(
+  userId: string,
+  chat: Pick<CoffeeChat, 'goalId'> | undefined,
+  mode?: keyof typeof AUTOPILOT_MODE_LEVEL,
+): Promise<boolean> {
+  const settings = await db.settings.get(userId);
+  const goal = chat?.goalId ? await db.userGoals.get(chat.goalId) : undefined;
+  const level = goal?.autonomyLevel;
+  return bookingAllowed({
+    userAutonomy: AUTOPILOT_MODE_LEVEL[mode ?? settings?.autopilotMode ?? 'off'],
+    goalAutonomy: level === 0 || level === 1 || level === 2 ? level : undefined,
+    autoReplies: settings?.autoReplies === true,
+  });
+}
+
+/** "Thu, Oct 8, 2:00 PM" in the student's own time zone, for the card that asks them. */
+function slotLabel(slotStart: string, tz: string | undefined): string {
+  return new Date(slotStart).toLocaleString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: tz || undefined,
+  });
+}
+
+/**
+ * The card that asks before anything is booked: who picked which time, one button to book and send the invite. It
+ * lives until the time itself; a second check for the same reply finds the card and raises nothing new.
+ */
+async function raiseBookOffer(
+  user: User,
+  p: {
+    personId: string | null;
+    personName: string;
+    chat?: CoffeeChat;
+    messageId: string;
+    slotStart: string;
+    /** account mode: the sent draft that offered the slots, which `/calendar/book` books from */
+    draftId?: string;
+    now: Date;
+  },
+): Promise<Suggestion> {
+  const first = p.personName.split(' ')[0] || 'They';
+  const card = await upsertCard(
+    user.id,
+    {
+      kind: 'book_call',
+      dedupeKey: `book:${p.messageId}`,
+      personId: p.personId ?? undefined,
+      chatId: p.chat?.id,
+      priorityScore: 0.9,
+      reasonText: `${first} picked ${slotLabel(p.slotStart, user.timezone)}. Book it and send the invite?`,
+      signals: { startAt: new Date(p.slotStart).toISOString() },
+      payload: {
+        slotStart: p.slotStart,
+        messageId: p.messageId,
+        personName: p.personName,
+        ...(p.draftId ? { draftId: p.draftId } : {}),
+      },
+      expiresAt: new Date(p.slotStart).toISOString(),
+    },
+    p.now,
+  );
+  return card;
+}
+
+export type BookOffered = { ok: true } | { ok: false; message: string };
+
+/**
+ * "Book and send invite" on the card: the student's own click. The card is claimed first (pending to approved in one
+ * transaction), so a second click or a second tab can never send a second invite; a booking that fails puts the card
+ * back with the reason.
+ */
+export async function bookOffered(user: User, suggestionId: string, now = new Date()): Promise<BookOffered> {
+  const card = await db.transaction('rw', db.suggestions, async () => {
+    const s = await db.suggestions.get(suggestionId);
+    if (!s || s.userId !== user.id || s.kind !== 'book_call' || s.status !== 'pending') return undefined;
+    await db.suggestions.update(s.id, { status: 'approved' });
+    return s;
+  });
+  if (!card) return { ok: false, message: 'This time is already booked or no longer open.' };
+  const back = async (message: string): Promise<BookOffered> => {
+    await db.suggestions.update(card.id, { status: 'pending' });
+    return { ok: false, message };
+  };
+  const slot = card.payload.slotStart as string;
+  const messageId = card.payload.messageId as string;
+  const personName = (card.payload.personName as string | undefined) ?? 'them';
+  if (!(Date.parse(slot) > now.getTime())) {
+    await db.suggestions.update(card.id, {
+      status: 'expired',
+      expiredReason: 'the time has passed',
+      decidedAt: now.toISOString(),
+    });
+    return { ok: false, message: 'That time has passed. Reply with new times instead.' };
+  }
+  try {
+    const chat = card.chatId ? await db.chats.get(card.chatId) : undefined;
+    if (isServerUser(user.id)) {
+      const draftId = card.payload.draftId as string | undefined;
+      if (!draftId) return back('Orbit could not find the message that offered this time.');
+      const b = await bookCall(user, draftId, slot);
+      if (!b.ok) return back(b.message);
+      if (!b.eventId)
+        return back('Google Calendar access is needed to send the invite. Allow it in Settings, then book again.');
+      const who = { personId: card.personId ?? null, personName, messageId };
+      const evId = await ensureBookedEvent(user, who, chat, slot, b.eventId, now);
+      await raisePrepFor(user, who, chat, evId, slot, now);
+    } else {
+      const reply = await db.messages.get(messageId);
+      if (!chat || !reply) return back('Orbit could not find the chat this time belongs to.');
+      const r = await bookLocal(user, chat, reply, slot, now);
+      if (!r.ok) return back(r.message);
+    }
+  } catch (e) {
+    return back(e instanceof Error && e.message.length < 160 ? e.message : 'The invite did not go out. Try again.');
+  }
+  await db.suggestions.update(card.id, { status: 'done', decidedAt: now.toISOString() });
+  return { ok: true };
+}
+
+/** Local mode: book the call a reply named (the invite goes out), raise the prep card and leave the confirmation. */
 async function bookLocal(
   user: User,
   chat: CoffeeChat,
   reply: EmailMessage,
   slotStart: string,
   now: Date,
-): Promise<boolean> {
-  if (!calendarInvitesAvailable(user)) return false;
+): Promise<BookOffered> {
+  if (!calendarInvitesAvailable(user))
+    return {
+      ok: false,
+      message: 'Calendar invites need Google sign-in, which this copy of Orbit does not have yet.',
+    };
   const r = await sendCalendarInvite(user, chat, { at: new Date(slotStart), now });
-  if (!r.ok) return false;
+  if (!r.ok) return { ok: false, message: r.message };
   await raisePrepCard(user, chat, r.event.id, r.event.startAt, now);
   const person = await db.people.get(chat.personId);
   const label = new Date(slotStart).toLocaleString('en-US', {
@@ -426,12 +574,12 @@ async function bookLocal(
   // the ladder (plan 23 §4.9): a scheduling reply the student handed over goes on its own in their morning
   const { maybeAutoSend } = await import('./trust');
   await maybeAutoSend(user, card, now, draft.id).catch(() => undefined);
-  return true;
+  return { ok: true };
 }
 
 /** Local mode: every chat whose newest reply has not been handled yet, through the table. */
 export async function runLocalFunnel(user: User, now = new Date()): Promise<FunnelSummary> {
-  const out: FunnelSummary = { handled: 0, needsYou: 0, closed: 0, booked: 0, breakers: 0 };
+  const out: FunnelSummary = { ...NONE };
   const done = await handled(user.id);
   const chats = await db.chats
     .where('userId')
@@ -490,8 +638,21 @@ export async function runLocalFunnel(user: User, now = new Date()): Promise<Funn
             personZone(person) ?? user.timezone,
           )
         : undefined;
-      if (slot && Date.parse(slot) > now.getTime() && (await bookLocal(user, chat, reply, slot, now)))
-        out.booked++;
+      if (!slot || Date.parse(slot) <= now.getTime()) continue;
+      if (await booksOnItsOwn(user.id, chat)) {
+        if ((await bookLocal(user, chat, reply, slot, now)).ok) out.booked++;
+      } else if (calendarInvitesAvailable(user)) {
+        // not on its own: the student is asked, and nothing is booked or sent until they press the button
+        await raiseBookOffer(user, {
+          personId: person.id,
+          personName: person.displayName,
+          chat,
+          messageId: reply.id,
+          slotStart: slot,
+          now,
+        });
+        out.offered++;
+      }
     }
   }
   await markHandled(user.id, done);
@@ -504,7 +665,7 @@ export async function runLocalFunnel(user: User, now = new Date()): Promise<Funn
  */
 async function ensureBookedEvent(
   user: Pick<User, 'id'>,
-  r: ReplyItem,
+  r: Pick<ReplyItem, 'personId' | 'personName' | 'messageId'>,
   chat: CoffeeChat | undefined,
   slot: string,
   eventId: string | undefined,
@@ -537,9 +698,36 @@ async function ensureBookedEvent(
   return id;
 }
 
+/** The prep card for a call booked in account mode: the chat's own when there is one, else by the event. */
+async function raisePrepFor(
+  user: User,
+  r: Pick<ReplyItem, 'personId' | 'personName'>,
+  chat: CoffeeChat | undefined,
+  evId: string,
+  slot: string,
+  now: Date,
+): Promise<void> {
+  // the event is here at once (the next pull brings the same row), so the prep rule (plan 22) keeps the card it
+  // raises from it; the card's key is the rule's own
+  if (chat) return raisePrepCard(user, chat, evId, slot, now);
+  await upsertCard(
+    user.id,
+    {
+      kind: 'prep_brief',
+      dedupeKey: `prep:${evId}`,
+      personId: r.personId ?? undefined,
+      priorityScore: 0.9,
+      reasonText: `Chat with ${r.personName.split(' ')[0]} is booked for ${new Date(slot).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: user.timezone || undefined })}. Prep takes two minutes.`,
+      signals: { startAt: new Date(slot).toISOString() },
+      payload: { eventId: evId, personName: r.personName },
+    },
+    now,
+  );
+}
+
 /** Account mode: the server's replies and status, mirrored as cards here; a named slot booked when the server has not. */
 export async function runAccountFunnel(user: User, now = new Date()): Promise<FunnelSummary> {
-  const out: FunnelSummary = { handled: 0, needsYou: 0, closed: 0, booked: 0, breakers: 0 };
+  const out: FunnelSummary = { ...NONE };
   const [replies, status] = await Promise.all([listReplies(user), autopilotStatus(user, now)]);
   if (!replies.ok) return out;
   const done = await handled(user.id);
@@ -554,6 +742,12 @@ export async function runAccountFunnel(user: User, now = new Date()): Promise<Fu
         user.timezone || undefined,
       );
       if (slot) await ensureBookedEvent(user, r, undefined, slot, undefined, now).catch(() => undefined);
+      // booked elsewhere since the student was asked: the question is answered
+      await db.suggestions
+        .where('dedupeKey')
+        .equals(`book:${r.messageId}`)
+        .filter((s) => s.status === 'pending')
+        .modify({ status: 'done', decidedAt: now.toISOString() });
     }
     if (done[r.messageId]) continue;
     done[r.messageId] = now.toISOString();
@@ -599,27 +793,25 @@ export async function runAccountFunnel(user: User, now = new Date()): Promise<Fu
         user.timezone || undefined,
       );
       if (slot && Date.parse(slot) > now.getTime()) {
+        if (!(await booksOnItsOwn(user.id, chat, status.ok ? status.status.mode : undefined))) {
+          // the server did not book it either (the same rule): the student is asked first
+          await raiseBookOffer(user, {
+            personId: r.personId,
+            personName: r.personName,
+            chat,
+            messageId: r.messageId,
+            slotStart: slot,
+            draftId: r.offered.draftId,
+            now,
+          });
+          out.offered++;
+          continue;
+        }
         const b = await bookCall(user, r.offered.draftId, slot);
         if (b.ok && b.eventId) {
           out.booked++;
-          // the event is here at once (the next pull brings the same row), so the prep rule (plan 22) keeps the card
-          // it raises from it; the card's key is the rule's own
           const evId = await ensureBookedEvent(user, r, chat, slot, b.eventId, now);
-          if (chat) await raisePrepCard(user, chat, evId, slot, now);
-          else
-            await upsertCard(
-              user.id,
-              {
-                kind: 'prep_brief',
-                dedupeKey: `prep:${evId}`,
-                personId: r.personId ?? undefined,
-                priorityScore: 0.9,
-                reasonText: `Chat with ${r.personName.split(' ')[0]} is booked for ${new Date(slot).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: user.timezone || undefined })}. Prep takes two minutes.`,
-                signals: { startAt: new Date(slot).toISOString() },
-                payload: { eventId: evId, personName: r.personName },
-              },
-              now,
-            );
+          await raisePrepFor(user, r, chat, evId, slot, now);
         }
       }
     }
@@ -633,6 +825,6 @@ export async function runReplyFunnel(user: User, now = new Date()): Promise<Funn
   try {
     return isServerUser(user.id) ? await runAccountFunnel(user, now) : await runLocalFunnel(user, now);
   } catch {
-    return { handled: 0, needsYou: 0, closed: 0, booked: 0, breakers: 0 };
+    return { ...NONE };
   }
 }

@@ -51,7 +51,7 @@ const QUESTIONS = new Set<Suggestion['kind']>([
   'confirm_social_match',
 ]);
 /** Cards tied to a time today (a chat to prep, a time someone is waiting on): they go first. */
-const TIMELY = new Set<Suggestion['kind']>(['prep_brief', 'schedule_confirm']);
+const TIMELY = new Set<Suggestion['kind']>(['prep_brief', 'schedule_confirm', 'book_call']);
 
 export interface MorningStats {
   sentThisWeek: number;

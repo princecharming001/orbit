@@ -17,7 +17,7 @@ import {
   setMode,
   syncAutopilotCards,
 } from './autopilotMode';
-import { runAccountFunnel, runLocalFunnel } from './replyFunnel';
+import { bookOffered, runAccountFunnel, runLocalFunnel } from './replyFunnel';
 
 // Tuesday Oct 6 2026, 10:00 in New York
 const NOW = new Date('2026-10-06T14:00:00.000Z');
@@ -289,7 +289,8 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
     expect(await answerReply(user, { suggestionId: q.id, answer: '  ' }, NOW)).toMatchObject({ ok: false });
   });
 
-  it('the local funnel books a named slot through the calendar invite and raises the prep card', async () => {
+  /** Lena names a time Ravi offered; the demo connector stands in for Google Calendar. */
+  async function lenaPicksATime() {
     await db.integrations.put({
       id: 'int_demo',
       userId: user.id,
@@ -304,23 +305,96 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
       'Thursday Oct 8 at 11 works for me. Send a calendar invite and I will be there.',
       'g1',
     );
-    const out = await runLocalFunnel(user, NOW);
-    expect(out.booked).toBe(1);
-    const events = await db.events.where('userId').equals(user.id).toArray();
-    expect(events).toHaveLength(1);
-    expect(events[0]!.startAt).toBe('2026-10-08T15:00:00.000Z');
-    expect(events[0]!.inviteSentAt).toBeTruthy();
-    const cards = await db.suggestions
+  }
+  const funnelCards = async () =>
+    db.suggestions
       .where('userId')
       .equals(user.id)
       // the plan's batch card is its own test (pages/settings/Autopilot.test.tsx)
       .filter((c) => c.kind !== 'batch_ready')
       .toArray();
+
+  it('autopilot off or assist: a named slot raises a card and no invite goes out until the student books it', async () => {
+    for (const mode of ['off', 'assist'] as const) {
+      await db.events.clear();
+      await db.suggestions.clear();
+      await db.outbound.clear();
+      await db.kv.clear();
+      await setMode(user, mode);
+      await lenaPicksATime();
+      const out = await runLocalFunnel(user, NOW);
+      expect(out, mode).toMatchObject({ booked: 0, offered: 1 });
+      // nothing on the calendar, nothing drafted, nothing sent
+      expect(await db.events.where('userId').equals(user.id).count(), mode).toBe(0);
+      expect(await db.outbound.where('userId').equals(user.id).count(), mode).toBe(0);
+      const cards = await funnelCards();
+      expect(cards.map((c) => c.kind)).toEqual(['book_call']);
+      expect(cards[0]!.reasonText).toBe('Lena picked Thu, Oct 8, 11:00 AM. Book it and send the invite?');
+      expect(cards[0]!).toMatchObject({ personId: 'p_lena', chatId: 'c_p_lena', status: 'pending' });
+      // a second check asks nothing twice and still books nothing
+      expect(await runLocalFunnel(user, NOW)).toMatchObject({ handled: 0, booked: 0, offered: 0 });
+      expect((await funnelCards()).map((c) => c.kind)).toEqual(['book_call']);
+      expect(await db.events.where('userId').equals(user.id).count()).toBe(0);
+    }
+    // the student's click books it: the invite goes, the prep card and the confirmation draft follow
+    const [ask] = await funnelCards();
+    expect(await bookOffered(user, ask!.id, NOW)).toEqual({ ok: true });
+    const events = await db.events.where('userId').equals(user.id).toArray();
+    expect(events).toHaveLength(1);
+    expect(events[0]!.startAt).toBe('2026-10-08T15:00:00.000Z');
+    expect(events[0]!.inviteSentAt).toBeTruthy();
+    expect((await db.suggestions.get(ask!.id))!.status).toBe('done');
+    const after = (await funnelCards()).filter((c) => c.status === 'pending');
+    expect(after.map((c) => c.kind).sort()).toEqual(['prep_brief', 'schedule_confirm']);
+    // a second click (or another tab) never sends a second invite
+    expect(await bookOffered(user, ask!.id, NOW)).toMatchObject({ ok: false });
+    expect(await db.events.where('userId').equals(user.id).count()).toBe(1);
+  });
+
+  it('two clicks at once on Book and send invite book one call', async () => {
+    await lenaPicksATime();
+    await runLocalFunnel(user, NOW);
+    const [ask] = await funnelCards();
+    const both = await Promise.all([bookOffered(user, ask!.id, NOW), bookOffered(user, ask!.id, NOW)]);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    expect(await db.events.where('userId').equals(user.id).count()).toBe(1);
+  });
+
+  it('on autopilot the local funnel books a named slot once, with the prep card and the confirmation', async () => {
+    await setMode(user, 'autopilot');
+    await lenaPicksATime();
+    const out = await runLocalFunnel(user, NOW);
+    expect(out).toMatchObject({ booked: 1, offered: 0 });
+    const events = await db.events.where('userId').equals(user.id).toArray();
+    expect(events).toHaveLength(1);
+    expect(events[0]!.startAt).toBe('2026-10-08T15:00:00.000Z');
+    expect(events[0]!.inviteSentAt).toBeTruthy();
+    const cards = await funnelCards();
     expect(cards.map((c) => c.kind).sort()).toEqual(['prep_brief', 'schedule_confirm']);
     const confirm = cards.find((c) => c.kind === 'schedule_confirm')!;
     const draft = await db.outbound.get(confirm.outboundMessageId!);
     expect(draft).toMatchObject({ kind: 'schedule', status: 'draft', personId: 'p_lena' });
     expect(draft!.bodyDraft).toContain('works for me, and the calendar invite is on its way');
+    // idempotent: a second check books nothing again
+    expect(await runLocalFunnel(user, NOW)).toMatchObject({ handled: 0, booked: 0 });
+    expect(await db.events.where('userId').equals(user.id).count()).toBe(1);
+  });
+
+  it('"Answer simple replies for me" books on its own too; a goal turned off asks first even on autopilot', async () => {
+    await db.settings.update(user.id, { autoReplies: true });
+    await lenaPicksATime();
+    expect(await runLocalFunnel(user, NOW)).toMatchObject({ booked: 1, offered: 0 });
+    // the goal's own level wins over the account's
+    await db.events.clear();
+    await db.suggestions.clear();
+    await db.outbound.clear();
+    await db.kv.clear();
+    await db.settings.update(user.id, { autoReplies: false });
+    await setMode(user, 'autopilot');
+    await setMode(user, 'off', 'g1');
+    await lenaPicksATime();
+    expect(await runLocalFunnel(user, NOW)).toMatchObject({ booked: 0, offered: 1 });
+    expect(await db.events.where('userId').equals(user.id).count()).toBe(0);
   });
 
   it('autopilotLine counts sends, answered replies, bookings and open questions', () => {
@@ -440,6 +514,34 @@ describe('autopilot with an account (plan 29 §B5, fake orbit-api)', () => {
     expect(prep.chatId).toBeUndefined();
     // once is enough: the second pass books nothing and raises nothing
     expect(await runAccountFunnel(user, NOW)).toMatchObject({ handled: 0, booked: 0 });
+    expect(api.calls.filter((c) => c.route === '/calendar/book')).toHaveLength(1);
+  });
+
+  it('with autopilot off the account funnel asks before booking, and the click books through the server once', async () => {
+    api.state.autopilot.mode = 'off';
+    const out = await runAccountFunnel(user, NOW);
+    expect(out).toMatchObject({ booked: 0, offered: 1 });
+    expect(api.routes()).not.toContain('/calendar/book');
+    expect(await db.events.where('userId').equals(user.id).count()).toBe(0);
+    const ask = (await db.suggestions.where('userId').equals(user.id).toArray()).find(
+      (c) => c.kind === 'book_call',
+    )!;
+    expect(ask.reasonText).toBe('Lena picked Thu, Oct 8, 11:00 AM. Book it and send the invite?');
+    expect(ask.payload).toMatchObject({ draftId: 'draft_lena_slots', slotStart: '2026-10-08T15:00:00Z' });
+    // asked once: another check raises nothing and books nothing
+    expect(await runAccountFunnel(user, NOW)).toMatchObject({ handled: 0, booked: 0, offered: 0 });
+    expect(api.routes()).not.toContain('/calendar/book');
+    expect(await bookOffered(user, ask.id, NOW)).toEqual({ ok: true });
+    const book = api.calls.filter((c) => c.route === '/calendar/book');
+    expect(book).toHaveLength(1);
+    expect(book[0]!.body).toEqual({ draftId: 'draft_lena_slots', slotStart: '2026-10-08T15:00:00Z' });
+    expect((await db.suggestions.get(ask.id))!.status).toBe('done');
+    expect(await db.events.where('userId').equals(user.id).count()).toBe(1);
+    const prep = (await db.suggestions.where('userId').equals(user.id).toArray()).find(
+      (c) => c.kind === 'prep_brief',
+    );
+    expect(prep?.payload.personName).toBe('Lena Novak');
+    expect(await bookOffered(user, ask.id, NOW)).toMatchObject({ ok: false });
     expect(api.calls.filter((c) => c.route === '/calendar/book')).toHaveLength(1);
   });
 

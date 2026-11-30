@@ -367,6 +367,23 @@ function localHour(d: Date, tz?: string): number {
 }
 
 /**
+ * Whether Orbit may book a call on its own when a reply names a time the student offered: the calendar event is
+ * created and Google emails the invite to the other person, so booking is a send like any other and needs the level
+ * that lets Orbit send by itself. That is autopilot (level 2; the goal's level when it has one), or "Answer simple
+ * replies for me", which hands Orbit the scheduling replies. At off or assist the student is asked first with one
+ * button, and nothing is booked until they press it.
+ */
+export function bookingAllowed(ctx: {
+  userAutonomy: 0 | 1 | 2;
+  goalAutonomy?: 0 | 1 | 2;
+  /** `settings.autoReplies`: "Answer simple replies for me" */
+  autoReplies?: boolean;
+}): boolean {
+  if (ctx.autoReplies) return true;
+  return (ctx.goalAutonomy ?? ctx.userAutonomy) >= 2;
+}
+
+/**
  * Whether level 2 may send this reply without asking (§8.4). All must hold: the effective level is 2; Gmail; a reply
  * inside a thread where both sides have written; a class the table lets go on its own (scheduling, an out-of-office
  * follow-up, and interested or thanks when the reply holds no question); the recipient's

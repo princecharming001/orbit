@@ -2,13 +2,19 @@
  * funnel.reply (plan 29 §B2.3, §B4): the two classes that can end in a call. For `interested`, the reply with three
  * free slots (the scheduling link too when the student has one), on its own at autopilot when the reply asked
  * nothing. For `scheduling`, the times the person named are matched against the slots Orbit offered (kept on the
- * draft they answered, `drafts.offered_slots`); when one matches and the calendar is still free, the call is booked
+ * draft they answered, `drafts.offered_slots`); when one matches, the calendar is still free and the student lets
+ * Orbit send by itself (`bookingAllowed`: autopilot, or "Answer simple replies for me"), the call is booked
  * (`bookSlot`: the event with the invite, the chat moved to scheduled), the confirmation is drafted and sent through
  * the normal send path (on its own only when `autonomyAllows`), the sent draft's outcome becomes `booked`, and an
  * audit row says `call.booked`. The prep card follows from the event the way plan 22 raises it, on the browser's
  * next brief. A time that matches nothing gets the slots reply instead.
+ *
+ * At off or assist nothing is booked and no invite goes out: an invite to another person is the student's own choice.
+ * The app asks them ("Dana picked Thu 2:00 pm. Book it and send the invite?") and books through /calendar/book on
+ * their click; here the reply only gets what any reply gets at that level (a draft that waits, or nothing).
  */
 import { extractProposedTimes } from '@orbit/core/email/triage';
+import { bookingAllowed } from '@orbit/core/safety/rules';
 import { composeDraft, loadReplyMessage } from '../compose/compose.ts';
 import type { DraftMeta, DraftRow } from '../compose/drafts.ts';
 import { NeedsReauth } from '../google.ts';
@@ -35,7 +41,29 @@ export const APP_URL = 'https://tryorbit.today';
 export type FunnelOutcome =
   | AutoReplyOutcome
   | { action: 'booked'; eventId: string; slotStart: string; draftId: string; confirmation: AutoReplyOutcome }
-  | { action: 'needs_consent'; url: string; slotStart: string };
+  | { action: 'needs_consent'; url: string; slotStart: string }
+  /** a time was named but Orbit may not book on its own: the student is asked in the app; `reply` is what the reply got */
+  | { action: 'ask_to_book'; slotStart: string; draftId: string; reply: AutoReplyOutcome };
+
+/** The level that lets Orbit send by itself, for a booking: the student's, and the goal's when the draft has one. */
+export async function booksOnItsOwn(
+  s: Services,
+  userId: string,
+  goalId: string | null | undefined,
+): Promise<boolean> {
+  const [u] = await s.db.sql<{ autonomy_level: number | null; settings: Record<string, unknown> | null }>`
+    select autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
+  const [g] = goalId
+    ? await s.db.sql<{ autonomy_level: number | null }>`
+        select autonomy_level from orbit.goals where id = ${goalId}::uuid and user_id = ${userId}::uuid`
+    : [];
+  const level = (n: number | null | undefined) => (n === 0 || n === 1 || n === 2 ? n : undefined);
+  return bookingAllowed({
+    userAutonomy: level(u?.autonomy_level) ?? 0,
+    goalAutonomy: level(g?.autonomy_level),
+    autoReplies: u?.settings?.auto_replies === true,
+  });
+}
 
 /** The slots the student offered this person, newest draft first: the sent reply or first touch that carried them. */
 export async function offeredSlotsFor(
@@ -128,6 +156,15 @@ export async function runReplyFunnel(
      where user_id = ${userId}::uuid and start_at = ${start}::timestamptz
        and ${m.from_person_id}::uuid = any(attendee_person_ids) and coalesce(status, 'confirmed') <> 'cancelled'`;
   let eventId = done?.external_id;
+  // booking sends an invite to another person: on its own only at the level that lets Orbit send by itself. Otherwise
+  // the app asks the student, and this reply is handled like any other at their level
+  if (!eventId && !(await booksOnItsOwn(s, userId, offered.draft.goal_id)))
+    return {
+      action: 'ask_to_book',
+      slotStart,
+      draftId: offered.draft.id,
+      reply: await maybeAutoReply(db, userId, messageId, { services: s }),
+    };
   // the calendar must still be free (plan 29 §B6): a slot taken since it was offered gets the slots reply instead
   if (!eventId && !(await slotStillFree(s, userId, start, userTz)))
     return maybeAutoReply(db, userId, messageId, { services: s });

@@ -2051,6 +2051,7 @@ const BRIEF_LABELS: Record<SuggestionKind, (n: number) => string> = {
   batch_ready: (n) => `${n} batch${n > 1 ? 'es' : ''} to review tonight`,
   friend_ask_ready: (n) => `${n} ask${n > 1 ? 's' : ''} for a friend's intro`,
   confirm_social_match: (n) => `${n} account${n > 1 ? 's' : ''} to confirm`,
+  book_call: (n) => `${n} call${n > 1 ? 's' : ''} to book`,
 };
 
 /** The one-line summary at the top of Today. It always names a real next step, never "all good" on an empty network. */

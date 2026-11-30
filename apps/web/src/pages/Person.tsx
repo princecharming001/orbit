@@ -40,6 +40,7 @@ import { STAGE_COLOR, StrengthDots } from '../components/people/shared';
 import { TieScoreCard } from '../components/people/TieScoreCard';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
 import { PersonSocialCard, SocialHandles } from '../components/SocialPeople';
+import { PersonAsks } from '../components/autopilot/NeedsYou';
 import { SuggestionCard } from '../components/SuggestionCard';
 import { useAutoWarmUp, WarmUpCard } from '../components/WarmUpCard';
 import { db } from '../db/schema';
@@ -954,6 +955,7 @@ export function PersonPage() {
         </div>
       </Modal>
 
+      <PersonAsks personId={person.id} />
       {(() => {
         const cardDrafts = new Set(waiting.map((w) => w.outboundMessageId).filter(Boolean));
         const handedOff = drafts.filter(

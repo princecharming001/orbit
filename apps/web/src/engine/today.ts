@@ -32,6 +32,7 @@ export const SUGGESTION_KIND_LABELS: Record<
   batch_ready: { label: "Tomorrow's batch", tone: 'accent' },
   friend_ask_ready: { label: 'Ask a friend', tone: 'accent' },
   confirm_social_match: { label: 'Same person?', tone: 'neutral' },
+  book_call: { label: 'Picked a time', tone: 'accent' },
 };
 
 /**
@@ -55,6 +56,7 @@ const NEXT_STEP_PHRASES: Partial<Record<Suggestion['kind'], string>> = {
   report_back: 'Close the loop with {name}',
   confirm_stage: 'Did this change for {name}?',
   needs_you: 'Answer {name}',
+  book_call: 'Book the call with {name}',
 };
 
 /** The title's template for a kind, with `{name}` where the person goes. */
@@ -76,7 +78,7 @@ export function stillTrue(s: Suggestion, now: Date): boolean {
     const start = (s.payload.time as { startIso?: string } | undefined)?.startIso;
     if (start && new Date(start) <= now) return false;
   }
-  if (s.kind === 'prep_brief') {
+  if (s.kind === 'prep_brief' || s.kind === 'book_call') {
     const start = s.signals.startAt as string | undefined;
     if (start && new Date(start) <= now) return false;
   }

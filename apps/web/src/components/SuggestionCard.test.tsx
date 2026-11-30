@@ -206,3 +206,76 @@ describe('a card in Drafts', () => {
     ]);
   });
 });
+
+describe('a time someone picked (autopilot off)', () => {
+  async function bookCard(): Promise<{ b: Built; s: Suggestion }> {
+    const b = await build({ name: 'book', seed: seed++, now: TUESDAY, people: 2, kinds: [] });
+    const p = b.people[0]!;
+    await db.people.update(p.id, { displayName: 'Dana Lee', firstName: 'Dana' });
+    const s: Suggestion = {
+      id: 'sug-book',
+      userId: b.user.id,
+      kind: 'book_call',
+      personId: p.id,
+      priorityScore: 0.9,
+      reasonText: 'Dana picked Thu, Oct 8, 2:00 PM. Book it and send the invite?',
+      signals: { startAt: '2026-10-08T18:00:00.000Z' },
+      payload: { slotStart: '2026-10-08T18:00:00.000Z', messageId: 'm_none', personName: 'Dana Lee' },
+      status: 'pending',
+      dedupeKey: 'book:m_none',
+      carriedOver: 0,
+      expiresAt: '2026-10-08T18:00:00.000Z',
+      createdAt: TUESDAY.toISOString(),
+    };
+    await db.suggestions.put(s);
+    return { b, s };
+  }
+  async function mountBook(b: Built, s: Suggestion) {
+    await setCurrentUserId(b.user.id);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <MemoryRouter>
+          <SessionProvider>
+            <ToastProvider>
+              <SuggestionCard s={s} />
+            </ToastProvider>
+          </SessionProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await until(() => !!q('book-call-card'), 'the booking card');
+    return q('book-call-card')!;
+  }
+
+  it('asks in one sentence with one clearly labeled button and a quiet Not now; the name links to the person', async () => {
+    const { b, s } = await bookCard();
+    const card = await mountBook(b, s);
+    expect(q('book-call-text', card)!.textContent).toBe(
+      'Dana picked Thu, Oct 8, 2:00 PM. Book it and send the invite?',
+    );
+    expect([...card.querySelectorAll('button')].map((x) => x.textContent?.trim())).toEqual([
+      'Book and send invite',
+      'Not now',
+    ]);
+    const name = card.querySelector('a')!;
+    expect(name.textContent).toBe('Dana Lee');
+    expect(name.getAttribute('href')).toBe(`/people/${s.personId}`);
+    expect(card.textContent).not.toMatch(/[—–!]/);
+  });
+
+  it('Not now books nothing and puts the card away, with Undo in the toast', async () => {
+    const { b, s } = await bookCard();
+    const card = await mountBook(b, s);
+    await act(async () => q('book-call-no', card)!.click());
+    await until(() => document.body.textContent?.includes('Not booked.') ?? false, 'the toast');
+    expect((await db.suggestions.get(s.id))!.status).toBe('dismissed');
+    expect(await db.events.where('userId').equals(b.user.id).count()).toBe(0);
+    const undo = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'Undo')!;
+    await act(async () => undo.click());
+    await settle();
+    expect((await db.suggestions.get(s.id))!.status).toBe('pending');
+  });
+});
