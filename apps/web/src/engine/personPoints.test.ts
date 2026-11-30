@@ -86,8 +86,9 @@ describe('why someone on the demo account is suggested', () => {
     const line = whyThemFor(all[signals.indexOf(named!)]!.p, all[signals.indexOf(named!)]!.r, ctx).find(
       (w) => w.kind === 'mutuals',
     );
-    // by full name, as people the student knows well
-    expect(line?.text).toMatch(/^Knows [A-Z][a-z]+ [A-Z]/);
+    // by full name, as people the student knows well ("Knows Zara Fischer and ...", or with more than three,
+    // "Knows 4 people you know well, including Zara Fischer, ...")
+    expect(line?.text).toMatch(/^Knows (\d+ people you know well, including )?[A-Z][a-z]+ [A-Z]/);
     expect(line?.people?.length).toBeGreaterThan(0);
     const alum = signals.find((s) => s.school?.gradYear);
     expect(alum?.school?.myGradYear).toBe(user.graduationYear);
