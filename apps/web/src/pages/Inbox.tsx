@@ -297,6 +297,14 @@ export function InboxPage() {
         : notSent.some((o) => o.status === 'failed')
           ? 'outbox'
           : 'pending');
+  // an empty tab is noise: only To send, tabs with something in them, and the open one show
+  const tabItems = [
+    { value: 'pending' as const, label: 'To send', count: forToday.length + messages.length },
+    { value: 'scheduled' as const, label: 'Scheduled', count: scheduled.length },
+    { value: 'outbox' as const, label: 'Not sent', count: notSent.length },
+    { value: 'snoozed' as const, label: 'Snoozed', count: snoozed.length },
+    { value: 'sent' as const, label: 'Sent', count: sent.length },
+  ].filter((t) => t.value === 'pending' || t.value === shown || t.count !== 0);
   // today's cards again, from the latest email, calendar and notes ("Check now" runs it after reading for replies)
   const rebuild = async () => {
     if (!user) return;
@@ -380,22 +388,9 @@ export function InboxPage() {
         )}
       >
         <div className="min-w-0">
-          <Tabs
-            value={shown}
-            onChange={setTab}
-            // an empty tab is noise: only To send, tabs with something in them, and the open one show
-            items={[
-              {
-                value: 'pending' as const,
-                label: 'To send',
-                count: forToday.length + messages.length,
-              },
-              { value: 'scheduled' as const, label: 'Scheduled', count: scheduled.length },
-              { value: 'outbox' as const, label: 'Not sent', count: notSent.length },
-              { value: 'snoozed' as const, label: 'Snoozed', count: snoozed.length },
-              { value: 'sent' as const, label: 'Sent', count: sent.length },
-            ].filter((t) => t.value === 'pending' || t.value === shown || t.count !== 0)}
-          />
+          {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
+              says it twice, so it shows once there is a second tab to choose */}
+          {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
           {shown === 'pending' && <TomorrowBatch view={autopilot} />}
           {shown === 'pending' && toWrite.length > 0 && userId && (
             <ToWrite people={toWrite} userId={userId} />
