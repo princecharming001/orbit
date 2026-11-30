@@ -45,7 +45,6 @@
  *   compose     _shared/compose/compose.ts: prepareCompose (loadPerson, historyWith, exemplars);
  *               _shared/compose/context.ts: loadPerson
  *   cadence     _shared/cadence/cadence.ts: loadCadence (runCadence, dueItems, batchJobs compose.cadence)
- *   autopilot   _shared/autopilot/plan.ts: runAutopilotPlan (candidateRows, the friend layer), firstTouchSendGate
  *   notify      orbit-notify/notify.ts: readinessInput (LinkedIn and Google only: optional sources never hold up
  *               "ready")
  *   readiness   orbit-api/sync.ts: countsFor (the counts /sync/status reports)

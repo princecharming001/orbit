@@ -188,15 +188,15 @@ export type SuggestionKind =
   | 'confirm_note_match'
   /** "Did Lena introduce you to Sam?": a group email the introduction cues could not call (see possibleIntroduction) */
   | 'confirm_intro'
-  /** "Want Orbit to send bumps on its own?": earned by ten approvals of one kind without an edit (plan 23 §4.9) */
-  | 'trust_offer'
   /** a reply asked something only the student knows (plan 29 §B2.3): the question, and a line to answer it */
   | 'needs_you'
-  /** the circuit breaker fired (plan 29 §B2.7): who pushed back, and which goal's first messages are paused */
+  /**
+   * Retired with autopilot (the trust ladder's offer, the breaker, tomorrow's batch, the plan's ask to a friend): never
+   * raised any more, and never shown (RETIRED_CARD_KINDS). Kept in the union for rows an older build stored.
+   */
+  | 'trust_offer'
   | 'breaker'
-  /** tomorrow's batch is ready for the evening review (plan 29 §B1): raised once a day at 18:00 when it is not empty */
   | 'batch_ready'
-  /** the plan step drafted an ask to a friend for one of their contacts (plan 29 §A2.5): sent only on a tap */
   | 'friend_ask_ready'
   /** "Is @jchen_22 on Instagram the Jason Chen you know from Stripe?" (plan 43 §3.4): payload `{ askId }` */
   | 'confirm_social_match';
@@ -335,25 +335,8 @@ export interface UserSettings {
    * minutes, in the third person. Every intro ask reuses it, with a last line written for that ask.
    */
   introNote?: { text: string; editedAt: string };
-  /** kinds of message the student handed to Orbit to send on its own, after earning it (plan 23 §4.9) */
-  autoKinds?: MessageKind[];
-  /** plan 38 §E: Orbit answers simple replies on its own (times, a booking, thanks) without Autopilot mode */
-  autoReplies?: boolean;
   /** plan 38 §G: each group's funnel, with this browser's person ids (the server keeps its own ids) */
   replyFunnels?: import('./email/funnel').ReplyFunnel[];
-  /**
-   * How much Orbit does on its own (plan 29 §B1): off, Orbit writes and the student sends; assist, one tap and it
-   * goes in the recipient's morning window, the ladder's kinds on their own; autopilot, first messages too, after
-   * the evening review. Synced as users.settings.autopilot_mode; off when unset.
-   */
-  autopilotMode?: 'off' | 'assist' | 'autopilot';
-  /** ISO: nothing Orbit would send on its own goes out before then (plan 29 §B2.7); synced as autopilot_paused_until */
-  autopilotPausedUntil?: string;
-  /**
-   * The circuit breaker's pauses, one per goal (plan 29 §B2.7): an unsubscribe, two declines in a day, a bounce or a
-   * send error paused that goal's auto sends, with the reason in a sentence; synced as autopilot_paused_goals
-   */
-  autopilotPausedGoals?: Record<string, { reason: string; text: string; until: string | null; at: string }>;
   /** the local Sunday (YYYY-MM-DD) whose weekly review the student last opened or closed (plan 23 §4.8) */
   weekReviewSeenOn?: string;
   /** read the tone of replies for closeness (plan 27); on unless turned off */
@@ -409,7 +392,7 @@ export interface Goal {
   successMetric?: string;
   priority: 1 | 2 | 3;
   status: 'active' | 'paused' | 'done';
-  /** overrides the student's autonomy level for this goal (§8.4) */
+  /** an autonomy level an older build stored for this goal; read by nothing (Orbit never sends on its own) */
   autonomyLevel?: 0 | 1 | 2;
   /** YYYY-MM-DD */
   dueAt?: string;
@@ -1072,9 +1055,12 @@ export interface OutboundMessage {
   handoffVia?: 'mailto' | 'linkedin_compose' | 'linkedin_connect' | 'copy' | 'sms' | 'instagram_dm' | 'x_dm';
   approvedAt?: string;
   queuedAt?: string;
-  /** end of the undo window for a queued provider send; for an autopilot send, the time it is planned for */
+  /** end of the undo window for a queued provider send; for a planned send, the time the student set for it */
   sendAt?: string;
-  /** approved for autopilot: Orbit sends it itself at `sendAt`, spaced from the others, after checking it again */
+  /**
+   * a planned send: the student approved it to go at `sendAt` (a time they set, or a batch they spread out), and Orbit
+   * sends it then, after checking it again. The name is older than the feature it now marks.
+   */
   autopilot?: boolean;
   sentAt?: string;
   providerMessageId?: string;
@@ -1087,12 +1073,11 @@ export interface OutboundMessage {
   holdUntil?: string;
   /** when the draft's words were last written: a draft that says "yesterday" is rewritten the next day */
   draftedAt?: string;
-  /** Orbit sent it on its own, a kind the student handed over (plan 23 §4.9): shown under Sent for you */
+  /**
+   * Orbit approved it itself, under the trust ladder or autopilot an older build ran. Both are gone: such a message
+   * is never sent, and the outbox puts it back as a draft for the student.
+   */
   autoSent?: boolean;
-  /** the evening review window (plan 29 §B2.2): an autopilot send waits in the outbox at least until then */
-  reviewUntil?: string;
-  /** which rung of the ladder sent it on its own (the kind, or `first_touch` once that rung is earned) */
-  autoRung?: string;
   /**
    * An intro ask's note for the introducer to forward (plan 23 §4.3), kept beside the ask: by email it goes in the
    * same message under a rule; on LinkedIn it becomes its own message the student sends with a tap.

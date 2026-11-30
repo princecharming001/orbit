@@ -186,7 +186,7 @@ export type BatchedCompose =
   | { batched: true; duplicate?: boolean };
 
 /**
- * A compose nobody waits on (plan 35 C2: cadence drafts, autopilot's first messages, replies drafted on their own):
+ * A compose nobody waits on (plan 35 C2: cadence drafts, replies drafted for a Send to many group):
  * the model's turn goes through Message Batches at half price and `handler` (batchJobs.ts) stores the draft when the
  * answer comes, with `payload` to carry on from there. Batching off, unavailable or over a cap: the compose runs now,
  * exactly as composeDraft. A template draft (no model needed) is stored now too.
@@ -639,7 +639,8 @@ export async function prepareCompose(
       ...(answer ? { answer } : {}),
     };
     const offeredSlots = confirms ? [confirms.start] : slots.length ? slots.map((x) => x.start) : null;
-    const level = goal?.autonomy_level ?? user.autonomy_level ?? 0;
+    // every draft runs at level 0: the student sends it (the assist and autopilot levels are gone)
+    const level = 0;
     const via = req.via ? { ...req.via } : null;
     const [row] = await db.sql<DraftRow>`
     insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, subject, body, ask, hooks, via,

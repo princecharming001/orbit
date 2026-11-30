@@ -743,9 +743,6 @@ function base64url(bytes) {
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function randomToken(n = 32) {
-  return base64url(crypto.getRandomValues(new Uint8Array(n)));
-}
 async function sha256Bytes(text4) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text4)));
 }
@@ -764,7 +761,6 @@ function isUuid(v) {
 }
 
 // supabase/functions/_shared/google.ts
-var GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 var GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 var G = "https://www.googleapis.com/auth/";
 var PHASE1_SCOPES = [
@@ -790,26 +786,6 @@ var NeedsReauth = class extends Error {
     super("needs_reauth");
   }
 };
-async function pkcePair() {
-  const verifier = randomToken(32);
-  return { verifier, challenge: base64url(await sha256Bytes(verifier)) };
-}
-function authUrl(cfg, p2) {
-  const q = new URLSearchParams({
-    client_id: cfg.clientId,
-    redirect_uri: cfg.redirectUri,
-    response_type: "code",
-    access_type: "offline",
-    prompt: "consent",
-    include_granted_scopes: "true",
-    code_challenge_method: "S256",
-    code_challenge: p2.challenge,
-    state: p2.state,
-    scope: p2.scopes.join(" ")
-  });
-  if (p2.loginHint) q.set("login_hint", p2.loginHint);
-  return `${GOOGLE_AUTH_URL}?${q}`;
-}
 async function tokenCall(cfg, form) {
   const res = await (cfg.fetch ?? fetch)(GOOGLE_TOKEN_URL, {
     method: "POST",
@@ -2323,10 +2299,7 @@ async function actionOn(db2, action, clock) {
   return !(await actionsOff(db2, clock)).has(action);
 }
 var SENDS_PAUSED = "sends_paused";
-var AUTO_SENDS_PAUSED = "auto_sends_paused";
 var SENDS_PAUSED_TAP = "sends_paused_tap";
-var SENDS_PAUSED_TEXT = "Sending is paused by Orbit for a moment. Your message is kept and will go out.";
-var SENDS_PAUSED_TAP_TEXT = "Sending is paused by Orbit for a moment. Your message is kept. Send it again in a little while.";
 var SWITCH_RECHECK_SEC = 5 * 60;
 
 // supabase/functions/_shared/vault.ts
@@ -2483,17 +2456,17 @@ var AGENT_SECRET_NAMES = [
   "PARALLEL_API_KEY"
 ];
 async function agentEnvWithSecrets(get, db2) {
-  const stored2 = /* @__PURE__ */ new Map();
+  const stored = /* @__PURE__ */ new Map();
   const missing2 = AGENT_SECRET_NAMES.filter((n) => !get(n));
   if (db2 && missing2.length) {
     try {
       const rows = await db2.sql`
         select n, public.orbit_secret(n) as v from unnest(${missing2}::text[]) as n`;
-      for (const r of rows) if (r.v) stored2.set(r.n, r.v);
+      for (const r of rows) if (r.v) stored.set(r.n, r.v);
     } catch {
     }
   }
-  return agentEnvFrom((name) => get(name) || stored2.get(name));
+  return agentEnvFrom((name) => get(name) || stored.get(name));
 }
 function agentEnvFrom(get) {
   const supabaseUrl = get("SUPABASE_URL");
@@ -12407,9 +12380,9 @@ async function keepListings(db2, listings, o = {}) {
   if (!rows.length) return { jobs: [], added: 0, updated: 0, skipped };
   const boardRows = rows.filter((r) => isBoardSource(r.source));
   const otherRows = rows.filter((r) => !isBoardSource(r.source));
-  const stored2 = [];
+  const stored = [];
   if (boardRows.length) {
-    const keyOf3 = (r) => `${r.title_key}|${(r.team ?? "").toLowerCase()}|${r.text_hash ?? ""}`;
+    const keyOf2 = (r) => `${r.title_key}|${(r.team ?? "").toLowerCase()}|${r.text_hash ?? ""}`;
     const sources = [...new Set(boardRows.map((r) => r.source))];
     const existing = await db2.sql`
       select id, source, external_id, board_id, title_key, team, text_hash, first_seen_at, posted_at, closed_at, dupe_of
@@ -12420,7 +12393,7 @@ async function keepListings(db2, listings, o = {}) {
     const byExt = new Map(existing.map((e) => [`${e.source}:${e.external_id}`, e]));
     const groups = /* @__PURE__ */ new Map();
     for (const r of boardRows) {
-      const k = `${r.board_id ?? `${r.source}:${r.company_key}`}|${keyOf3(r)}`;
+      const k = `${r.board_id ?? `${r.source}:${r.company_key}`}|${keyOf2(r)}`;
       const g = groups.get(k);
       if (g) g.push(r);
       else groups.set(k, [r]);
@@ -12438,7 +12411,7 @@ async function keepListings(db2, listings, o = {}) {
       })[0];
       const ids = new Set(g.map((r) => r.external_id));
       const before = existing.filter(
-        (e) => e.board_id === o.boardId && !ids.has(e.external_id) && keyOf3({ title_key: e.title_key, team: e.team, text_hash: e.text_hash }) === keyOf3(shown)
+        (e) => e.board_id === o.boardId && !ids.has(e.external_id) && keyOf2({ title_key: e.title_key, team: e.team, text_hash: e.text_hash }) === keyOf2(shown)
       );
       for (const e of before) {
         const first2 = iso(e.first_seen_at);
@@ -12454,11 +12427,11 @@ async function keepListings(db2, listings, o = {}) {
       for (const r of g) if (r !== shown) repeats.push([r, shown]);
     }
     const first = await upsert(db2, primaries, now);
-    stored2.push(...first);
+    stored.push(...first);
     const idOf = new Map(first.map((s) => [`${s.source}:${s.external_id}`, s.id]));
     for (const [r, shown] of repeats) r.dupe_of = idOf.get(`${shown.source}:${shown.external_id}`) ?? null;
     if (repeats.length)
-      stored2.push(
+      stored.push(
         ...await upsert(
           db2,
           repeats.map(([r]) => r),
@@ -12483,7 +12456,7 @@ async function keepListings(db2, listings, o = {}) {
          where p.id = any(${shownIds2}::uuid[])
         returning p.id, p.places, p.countries`;
       for (const m of merged) {
-        const s = stored2.find((x) => x.id === m.id);
+        const s = stored.find((x) => x.id === m.id);
         if (s) {
           s.places = (m.places ?? []).filter(Boolean);
           s.countries = m.countries ?? [];
@@ -12495,9 +12468,9 @@ async function keepListings(db2, listings, o = {}) {
   if (otherRows.length) {
     const target = await boardRolesFor(db2, otherRows);
     for (const r of otherRows) r.dupe_of = target.get(`${r.source}:${r.external_id}`) ?? null;
-    stored2.push(...await upsert(db2, otherRows, now));
+    stored.push(...await upsert(db2, otherRows, now));
   }
-  const byKey = new Map(stored2.map((s) => [`${s.source}:${s.external_id}`, s]));
+  const byKey = new Map(stored.map((s) => [`${s.source}:${s.external_id}`, s]));
   const shownIds = /* @__PURE__ */ new Set();
   const order = [];
   for (const r of forListing) {
@@ -12510,19 +12483,19 @@ async function keepListings(db2, listings, o = {}) {
       order.push(id);
     }
   }
-  const missing2 = order.filter((id) => !stored2.some((s) => s.id === id));
+  const missing2 = order.filter((id) => !stored.some((s) => s.id === id));
   if (missing2.length)
-    stored2.push(
+    stored.push(
       ...await db2.query(
         `select ${JOB_COLUMNS} from orbit_private.jobs where id = any($1::uuid[])`,
         [missing2]
       )
     );
-  const byId = new Map(stored2.map((s) => [s.id, s]));
+  const byId = new Map(stored.map((s) => [s.id, s]));
   return {
     jobs: order.map((id) => jobOf(byId.get(id))),
-    added: stored2.filter((s) => s.inserted).length,
-    updated: stored2.filter((s) => s.inserted === false).length,
+    added: stored.filter((s) => s.inserted).length,
+    updated: stored.filter((s) => s.inserted === false).length,
     skipped
   };
 }
@@ -14619,9 +14592,6 @@ async function parkCandidates(db2, now, days, limit2 = PARK_PER_RUN) {
          select 1 from orbit.sessions s
           where s.user_id = u.id and s.revoked_at is null
             and coalesce(s.last_used_at, s.created_at) >= ${cutoff}::timestamptz)
-       and coalesce(nullif(u.settings->>'autopilot_mode', ''),
-                    case when u.autonomy_level >= 2 then 'autopilot'
-                         when u.autonomy_level = 1 then 'assist' else 'off' end) = 'off'
        and not exists (
          select 1 from orbit.drafts d
           where d.user_id = u.id and d.status in ('approved', 'scheduled', 'sending'))
@@ -14768,6 +14738,35 @@ function isPaidError(err) {
   return !!err && typeof err === "object" && err.paid === true;
 }
 
+// packages/core/src/email/funnel.ts
+var LINK_REPLY = "Hi {first},\n\nThanks so much for getting back to me. Here is my calendar, pick any time that works for you:\n\n{link}\n\nLooking forward to it.";
+function funnelFor(funnels, personId) {
+  if (!funnels?.length) return void 0;
+  let best;
+  for (const f of funnels)
+    if (f.personIds.includes(personId) && (!best || f.createdAt > best.createdAt)) best = f;
+  return best;
+}
+function fillFunnelText(text4, v) {
+  const out = text4.replace(/\{\{?\s*(first|company|link)\s*\}?\}/gi, (_w, name) => {
+    const key2 = name.toLowerCase();
+    return v[key2]?.trim() || (key2 === "first" ? "there" : "");
+  }).replace(/[ \t]+([,.!?])/g, "$1").replace(/[ \t]{2,}/g, " ").trim();
+  const sign = v.signOff?.trim();
+  return sign && !out.toLowerCase().endsWith(sign.toLowerCase()) ? `${out}
+
+Best,
+${sign}` : out;
+}
+function funnelReply(f, v) {
+  if (!f || f.interested === "slots") return void 0;
+  if (f.interested === "link") {
+    if (!v.link) return void 0;
+    return fillFunnelText(f.reply?.trim() || LINK_REPLY, v);
+  }
+  return f.reply?.trim() ? fillFunnelText(f.reply, v) : void 0;
+}
+
 // packages/core/src/drafts/sector.ts
 var FINANCE_TITLE = /\b(investment bank|banking analyst|ib analyst|analyst, (m&a|tmt|healthcare|fig|leveraged)|associate, (m&a|tmt|healthcare|fig)|vice president|managing director|\bvp\b|\bmd\b|private equity|hedge fund|equity research|capital markets|sales and trading|trading|asset management|wealth management|portfolio manager|\bm&a\b|leveraged finance|\bfig\b|\btmt\b|corporate finance|venture capital|investor)\b/i;
 var FINANCE_ORG = /\b(goldman|morgan stanley|jpmorgan|j\.p\. morgan|bank of america|bofa|citi|barclays|ubs|credit suisse|deutsche bank|evercore|lazard|moelis|pjt|centerview|jefferies|rbc|wells fargo|houlihan|guggenheim|perella|rothschild|blackstone|kkr|apollo|carlyle|tpg|bain capital|jane street|citadel|two sigma|de shaw|point72|millennium|bridgewater|sequoia|a16z|andreessen|accel|benchmark|jump trading|hudson river trading|optiver|susquehanna|drw|imc trading|tower research|akuna|lightspeed venture|founders fund|greylock|kleiner|index ventures|general catalyst|insight partners|tiger global|coatue)\b/i;
@@ -14814,30 +14813,6 @@ var RECRUITER_TITLE = new RegExp(
   ].join("|"),
   "i"
 );
-var NOT_RECRUITER = /\b(?:chair(?:man|woman|person)?|ambassador|captain|rush|procurement|supply)\b/i;
-function isRecruiter(title) {
-  const t = title?.trim() ?? "";
-  return RECRUITER_TITLE.test(t) && !NOT_RECRUITER.test(t);
-}
-function yearLabel(gradYear, degree, now) {
-  const d = (degree ?? "").toUpperCase();
-  const grad = /\b(MBA|MS|MSC|MENG|MA|PHD|JD|MPA|MPP|MFIN)\b/.test(d);
-  if (/\bPHD\b|\bDPHIL\b|DOCTOR/.test(d)) return "PhD student";
-  const twoYear = /^(AA|AS|AAS|AAT|AST|AFA|A\.A\.?|A\.S\.?)$|\bASSOCIATE\b/.test(d.trim());
-  if (!gradYear) return grad ? `${d.includes("MBA") ? "MBA" : "graduate"} student` : "student";
-  const academicYear = now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
-  const left = gradYear - academicYear;
-  if (twoYear) return left >= 1 ? "first-year" : "second-year";
-  if (grad) {
-    const program = d.includes("MBA") ? "MBA" : d.includes("PHD") ? "PhD" : "master's";
-    if (left >= 1) return `first-year ${program} student`;
-    return `second-year ${program} student`;
-  }
-  if (left <= 0) return "senior";
-  if (left === 1) return "junior";
-  if (left === 2) return "sophomore";
-  return "first-year";
-}
 function maxBumpsFor(sector, settingsMax) {
   const cap = sector === "finance" || sector === "consulting" ? 2 : 1;
   return Math.max(0, Math.min(settingsMax, cap));
@@ -14878,99 +14853,102 @@ function firmKindOf(person, sector, userFunctions = []) {
   return "other";
 }
 
-// packages/core/src/drafts/neverDo.ts
-var NEGATION = /\b(never|don'?t|do not|dont|avoid|no|not|stop|without)\b/i;
-var VAGUE = /* @__PURE__ */ new Set([
-  "it",
-  "that",
-  "this",
-  "anything",
-  "things",
-  "stuff",
-  "them",
-  "me",
-  "him",
-  "her",
-  "anyone",
-  "people",
-  "too much"
-]);
-var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function hasPhrase(body2, phrase) {
-  const norm3 = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(norm3(phrase))}($|[^\\p{L}\\p{N}])`, "iu");
-  return re.test(norm3(body2));
-}
-function clauses(text4) {
-  return text4.split(
-    /[\n.;!?]+|,\s*(?:and\s+)?(?=(?:never|don'?t|do not|no|avoid)\b)|\s+and\s+(?=(?:never|don'?t|do not|no|avoid)\b)/i
-  ).map((c) => c.trim()).filter((c) => c.length > 1);
-}
-function mentionTarget(clause2) {
-  const m = /\b(?:never|don'?t|do not|dont|avoid)\s+(?:ever\s+)?(?:mention(?:ing)?|say(?:ing)?|bring(?:ing)? up|talk(?:ing)? about|reference|referencing|include|including|write|use|using|call me)\s+(.+)$/i.exec(
-    clause2
-  );
-  if (!m) return void 0;
-  const what = m[1].replace(/^that\s+/i, "").replace(/^I\s+(?:go to|attend|am at|study at|went to|transferred from|am|was|have|had)\s+/i, "").replace(/^I'm\s+(?=(an?|the)\s)/i, (x) => /\bstudent\b/i.test(m[1]) ? x : "");
-  if (/^(I|I'm|I am|I go)$/i.test(what.trim())) return void 0;
-  const words6 = what.replace(/^["'‘“]+|["'’”]+$/g, "").replace(/\b(in|to|on|with|when|unless|because|anywhere|ever|at all|please)\b.*$/i, "").replace(/^(my|the|that|about|any|a|an|our)\s+/i, "").trim().split(/\s+/).slice(0, 4);
-  const phrase = words6.join(" ").trim();
-  if (phrase.length < 2 || VAGUE.has(phrase.toLowerCase())) return void 0;
-  return phrase;
-}
-function sentence(c) {
-  const t = c.trim();
-  return `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
-}
-var YEAR_NOUN = /\b(I'm|I am)\s+an?\s+(?:(?:first|second|third|fourth|final)-year|freshman|sophomore|junior|senior|undergrad(?:uate)?)\b/i;
-function forbidsStudent(text4) {
-  return clauses(text4 ?? "").some(
-    (c) => NEGATION.test(c) && /\b(say|mention|call me|describe me as|introduce me as|write)\b[^.]*\b(student|undergrad|in school|in college)\b/i.test(
-      c
-    )
-  );
-}
-function forbidsSchool(text4) {
-  return clauses(text4 ?? "").some(
-    (c) => NEGATION.test(c) && /\b(mention|say|name|bring up|reference|include|talk about)\b[^.]*\b(my (school|university|college|uni)|where I (study|go to school))\b/i.test(
-      c
-    )
-  );
-}
-function neverDoChecks(text4, subject = {}) {
-  if (!text4?.trim()) return [];
-  const out = [];
-  const add2 = (rule, breaks) => out.push({ rule, breaks });
-  for (const raw of clauses(text4)) {
-    const c = raw.toLowerCase();
-    if (!NEGATION.test(c)) continue;
-    const rule = sentence(raw);
-    for (const q of raw.matchAll(/["“]([^"”]{2,60})["”]|(?:^|\s)'([^']{2,60})'(?=\s|$|[,.])/g)) {
-      const phrase = (q[1] ?? q[2]).trim();
-      if (phrase) add2(rule, (b) => hasPhrase(b, phrase));
-    }
-    if (/exclamation/.test(c)) add2(rule, (b) => /!/.test(b));
-    if (/\bemoji/.test(c)) add2(rule, (b) => /\p{Extended_Pictographic}/u.test(b));
-    if (/\breferr/.test(c) && /\b(ask|asking|request|requesting|mention|for)\b/.test(c))
-      add2(rule, (b) => /\breferr(al|als|ed|ing)?\b|\brefer me\b/i.test(b));
-    if (/\b(gpa|grades?)\b/.test(c)) add2(rule, (b) => /\bgpa\b|\bgrade point\b/i.test(b));
-    const schoolNames2 = forbidsSchool(raw) ? (subject.school ?? []).map((n) => n.trim()).filter((n) => n.length >= 2) : [];
-    if (schoolNames2.length) add2(rule, (b) => schoolNames2.some((n) => hasPhrase(b, n)));
-    if (forbidsStudent(raw)) add2(rule, (b) => /\bstudent\b/i.test(b) || YEAR_NOUN.test(b));
-    if (/\bcommunity college\b/i.test(c)) add2(rule, (b) => /\bcommunity college\b/i.test(b));
-    const target = mentionTarget(raw);
-    if (target && !/\b(gpa|grades?|referrals?|exclamation|emojis?)\b/i.test(target) && !(schoolNames2.length && /^(my )?(school|university|college|uni)$/i.test(target)) && !forbidsStudent(raw))
-      add2(rule, (b) => hasPhrase(b, target));
+// packages/core/src/util/ids.ts
+function todayKey(d, tz) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(d);
+    return parts;
+  } catch {
+    return d.toISOString().slice(0, 10);
   }
-  return out;
 }
-function brokenNeverRules(body2, neverDo, subject = {}) {
-  return [
-    ...new Set(
-      neverDoChecks(neverDo, subject).filter((c) => c.breaks(body2)).map((c) => c.rule)
-    )
-  ];
+
+// packages/core/src/suggestions/calendar.ts
+var DAY2 = 864e5;
+var pad = (n) => String(n).padStart(2, "0");
+var keyOf = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+var dayOfKey = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY2);
+var keyOfDay = (n) => new Date(n * DAY2).toISOString().slice(0, 10);
+function nthWeekday(year, month, weekday, n) {
+  if (n > 0) {
+    const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    return 1 + (weekday - first + 7) % 7 + (n - 1) * 7;
+  }
+  const lastDate = new Date(Date.UTC(year, month, 0));
+  const last = lastDate.getUTCDay();
+  return lastDate.getUTCDate() - (last - weekday + 7) % 7;
 }
+function observed(year, month, day2) {
+  const dow = new Date(Date.UTC(year, month - 1, day2)).getUTCDay();
+  const shift = dow === 6 ? -1 : dow === 0 ? 1 : 0;
+  return keyOfDay(dayOfKey(keyOf(year, month, day2)) + shift);
+}
+var holidayCache = /* @__PURE__ */ new Map();
+function usHolidays(year) {
+  const hit = holidayCache.get(year);
+  if (hit) return hit;
+  const thanksgiving = nthWeekday(year, 11, 4, 4);
+  const set = /* @__PURE__ */ new Set([
+    observed(year, 1, 1),
+    keyOf(year, 1, nthWeekday(year, 1, 1, 3)),
+    // Martin Luther King Jr. Day
+    keyOf(year, 2, nthWeekday(year, 2, 1, 3)),
+    // Washington's Birthday
+    keyOf(year, 5, nthWeekday(year, 5, 1, -1)),
+    // Memorial Day
+    observed(year, 6, 19),
+    observed(year, 7, 4),
+    keyOf(year, 9, nthWeekday(year, 9, 1, 1)),
+    // Labor Day
+    keyOf(year, 10, nthWeekday(year, 10, 1, 2)),
+    // Columbus Day / Indigenous Peoples' Day
+    observed(year, 11, 11),
+    keyOf(year, 11, thanksgiving),
+    keyOf(year, 11, thanksgiving + 1),
+    observed(year, 12, 25)
+  ]);
+  holidayCache.set(year, set);
+  return set;
+}
+function inWinterFreeze(key2) {
+  const m = Number(key2.slice(5, 7));
+  const d = Number(key2.slice(8, 10));
+  return m === 12 && d >= 20 || m === 1 && d <= 2;
+}
+function isBusinessDayKey(key2) {
+  const dow = (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
+  if (dow === 0 || dow === 6) return false;
+  if (inWinterFreeze(key2)) return false;
+  return !usHolidays(Number(key2.slice(0, 4))).has(key2);
+}
+function businessDaysBetween(a, b, tz) {
+  const from = dayOfKey(todayKey(a, tz));
+  const to = dayOfKey(todayKey(b, tz));
+  let n = 0;
+  for (let k = from + 1; k <= to; k++) if (isBusinessDayKey(keyOfDay(k))) n++;
+  return n;
+}
+function addBusinessDays(d, n, tz) {
+  const from = dayOfKey(todayKey(d, tz));
+  let k = from;
+  let left = n;
+  while (left > 0) {
+    k++;
+    if (isBusinessDayKey(keyOfDay(k))) left--;
+  }
+  return new Date(d.getTime() + (k - from) * DAY2);
+}
+var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
+var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
+var MONTH_EDGE = new RegExp(
+  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
+);
 
 // packages/core/src/drafts/phrasing.ts
 var SCHOOL_SHORT = {
@@ -15039,6 +15017,721 @@ var IRREGULAR = {
   "doesn't": "don't"
 };
 for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/labels.ts
+var FUNCTION_LABELS = {
+  swe: "Software engineering",
+  pm: "Product management",
+  ib: "Investment banking",
+  consulting: "Consulting",
+  data: "Data science and ML",
+  design: "Product design",
+  finance: "Finance",
+  marketing: "Marketing",
+  research: "Research",
+  vc: "Venture capital",
+  ops: "Operations"
+};
+var FUNCTION_CODES = Object.keys(FUNCTION_LABELS);
+for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/pipeline/transitions.ts
+var ACTIVE_STAGES = [
+  "identified",
+  "warming",
+  "outreach_sent",
+  "replied",
+  "scheduling",
+  "scheduled",
+  "completed",
+  "followed_up",
+  "nurturing"
+];
+var CLOSED_STAGES = ["declined", "no_response", "archived"];
+var STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
+var ALLOWED = {
+  identified: ["warming", "outreach_sent", "replied", "scheduled", "archived", "declined"],
+  warming: ["outreach_sent", "replied", "identified", "archived", "declined"],
+  outreach_sent: ["replied", "scheduling", "scheduled", "declined", "no_response", "archived", "completed"],
+  replied: ["scheduling", "scheduled", "declined", "completed", "archived", "nurturing"],
+  scheduling: ["scheduled", "declined", "completed", "archived", "replied"],
+  scheduled: ["completed", "scheduling", "declined", "archived"],
+  completed: ["followed_up", "nurturing", "archived", "scheduled"],
+  followed_up: ["nurturing", "archived", "scheduled", "scheduling"],
+  nurturing: ["outreach_sent", "scheduling", "scheduled", "declined", "archived"],
+  declined: ["identified", "archived", "outreach_sent"],
+  no_response: ["identified", "outreach_sent", "replied", "archived"],
+  archived: ["identified"]
+};
+function canTransition(from, to, actor = "system") {
+  if (from === to) return false;
+  if (actor === "user") return true;
+  return ALLOWED[from].includes(to);
+}
+function decideTransition(from, trig) {
+  const d = (to, confidence, reason2) => canTransition(from, to) ? { to, confidence, reason: reason2 } : void 0;
+  switch (trig.type) {
+    case "outbound_sent":
+      if (trig.kind === "outreach" && (from === "identified" || from === "warming" || from === "nurturing" || from === "no_response"))
+        return d("outreach_sent", 1, "outbound:outreach");
+      if (trig.kind === "schedule" && ["outreach_sent", "replied"].includes(from))
+        return d("scheduling", 1, "outbound:schedule");
+      if (trig.kind === "thank_you" && from === "completed") return d("followed_up", 1, "outbound:thank_you");
+      return void 0;
+    case "inbound_signal": {
+      const s = trig.signal;
+      if (s === "reply_decline")
+        return [
+          "outreach_sent",
+          "replied",
+          "scheduling",
+          "scheduled",
+          "nurturing",
+          "warming",
+          "identified"
+        ].includes(from) ? {
+          to: "declined",
+          confidence: Math.min(trig.confidence, 0.79),
+          reason: "inbound_signal:reply_decline"
+        } : void 0;
+      if ((s === "scheduling_proposal" || s === "scheduling_confirmation") && ["identified", "warming", "no_response"].includes(from))
+        return d("replied", trig.confidence, `inbound_signal:${s}`);
+      if (s === "scheduling_proposal")
+        return d("scheduling", trig.confidence, "inbound_signal:scheduling_proposal");
+      if (s === "scheduling_confirmation")
+        return d("scheduling", trig.confidence, "inbound_signal:scheduling_confirmation");
+      if (s === "reschedule" && from === "scheduled")
+        return d("scheduling", trig.confidence, "inbound_signal:reschedule");
+      if ([
+        "reply_positive",
+        "reply_neutral",
+        "question",
+        "referral_offer",
+        "intro_offer",
+        "thank_you"
+      ].includes(s) && ["identified", "warming", "outreach_sent", "no_response"].includes(from))
+        return d("replied", trig.confidence, `inbound_signal:${s}`);
+      return void 0;
+    }
+    case "event_scheduled":
+      return [
+        "identified",
+        "warming",
+        "outreach_sent",
+        "replied",
+        "scheduling",
+        "nurturing",
+        "followed_up"
+      ].includes(from) ? d("scheduled", trig.confidence, "calendar:event_scheduled") : void 0;
+    case "event_ended":
+      return from === "scheduled" ? d("completed", trig.confidence, "calendar:event_ended") : void 0;
+    case "event_cancelled":
+      return from === "scheduled" ? d("scheduling", 1, "calendar:event_cancelled") : void 0;
+    case "note_ingested":
+      return ["outreach_sent", "replied", "scheduling", "scheduled"].includes(from) ? d("completed", trig.confidence, "note:ingested") : void 0;
+    case "timer_followed_up_14d":
+      return from === "followed_up" ? d("nurturing", 1, "timer:followed_up_14d") : void 0;
+    case "timer_completed_14d":
+      return from === "completed" ? d("nurturing", 1, "timer:completed_14d") : void 0;
+    case "timer_no_response": {
+      const exhausted = trig.bumps >= trig.maxBumps && (trig.businessDaysSilent !== void 0 ? trig.businessDaysSilent >= NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS : trig.daysSilent >= NO_RESPONSE_AFTER_BUMPS_DAYS);
+      const stale = trig.businessDaysSilent !== void 0 ? trig.businessDaysSilent >= NO_RESPONSE_SILENT_BUSINESS_DAYS : trig.daysSilent >= NO_RESPONSE_SILENT_DAYS;
+      return from === "outreach_sent" && (exhausted || stale) ? d("no_response", 1, exhausted ? "timer:no_response" : "timer:no_response_silent") : void 0;
+    }
+    case "warmup_ready":
+      return void 0;
+  }
+}
+var NO_RESPONSE_AFTER_BUMPS_DAYS = 14;
+var NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS = 10;
+var NO_RESPONSE_SILENT_DAYS = 21;
+var NO_RESPONSE_SILENT_BUSINESS_DAYS = 15;
+
+// packages/core/src/warmup/rules.ts
+var pad2 = (n) => String(n).padStart(2, "0");
+function wallClock(ms2, tz) {
+  if (!tz) {
+    const d = new Date(ms2);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+  }
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  }).formatToParts(new Date(ms2));
+  const get = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
+  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
+}
+function atLocalHour(key2, hour, tz, minute = 0) {
+  const target = Date.parse(`${key2}T${pad2(hour)}:${pad2(minute)}:00Z`);
+  let guess = target;
+  for (let i = 0; i < 2; i++) guess = target - (wallClock(guess, tz) - guess);
+  return new Date(guess);
+}
+function wallKey(d, tz) {
+  return new Date(wallClock(d.getTime(), tz)).toISOString().slice(0, 10);
+}
+
+// packages/core/src/suggestions/rules.ts
+var DAY3 = 864e5;
+var THANK_YOU_WINDOW_DAYS = 3;
+var BUMP_AFTER_BUSINESS_DAYS = { gmail: [5, 8], linkedin: [10, 12] };
+function bumpDue(chat, person, inp) {
+  if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
+  const since = new Date(chat.lastOutboundAt);
+  if (chat.lastInboundAt && new Date(chat.lastInboundAt) >= since) return void 0;
+  const maxBumps = maxBumpsFor(
+    sectorOf({ title: person.currentTitle, org: person.currentOrganizationRaw }),
+    inp.settings.maxBumps
+  );
+  if (chat.bumpCount >= maxBumps) return void 0;
+  const steps = BUMP_AFTER_BUSINESS_DAYS[chat.outreachChannel === "linkedin" ? "linkedin" : "gmail"];
+  const threshold = steps[Math.min(chat.bumpCount, steps.length - 1)];
+  const bdays = businessDaysBetween(since, inp.now, inp.timezone);
+  if (bdays < threshold) return void 0;
+  const holds = [
+    chat.bumpNotBefore ? new Date(chat.bumpNotBefore) : void 0,
+    chat.outOfOfficeUntil ? addBusinessDays(/* @__PURE__ */ new Date(`${chat.outOfOfficeUntil}T12:00:00Z`), 2, inp.timezone) : void 0
+  ].filter((d) => !!d && !Number.isNaN(d.getTime()));
+  const notBefore = holds.length ? new Date(Math.max(...holds.map((d) => d.getTime()))) : void 0;
+  if (notBefore && inp.now < notBefore) return void 0;
+  const backFromOoo = !!notBefore && addBusinessDays(since, threshold, inp.timezone).getTime() < notBefore.getTime();
+  return { bdays, threshold, backFromOoo };
+}
+function thankYouDue(chat, now) {
+  if (!chat.completedAt) return false;
+  const completed = new Date(chat.completedAt).getTime();
+  if (now.getTime() - completed >= THANK_YOU_WINDOW_DAYS * DAY3) return false;
+  if (chat.lastOutboundAt && new Date(chat.lastOutboundAt).getTime() > completed) return false;
+  return true;
+}
+var TOUCH_WORDS = {
+  meeting: "met",
+  note: "met",
+  email_in: "emailed",
+  email_out: "emailed",
+  linkedin_in: "messaged on LinkedIn",
+  linkedin_out: "messaged on LinkedIn",
+  text_in: "texted",
+  text_out: "texted",
+  linkedin_connected: "connected on LinkedIn",
+  linkedin_engaged: "engaged on LinkedIn",
+  linkedin_comment_in: "were in touch on LinkedIn",
+  linkedin_comment_out: "commented on their LinkedIn posts",
+  linkedin_reaction_in: "engaged on LinkedIn",
+  manual_log: "were in touch",
+  email_cc: "were on the same email thread",
+  intro_observed: "were in touch"
+};
+var HARD_URGENT = ["schedule_confirm", "thank_you", "prep_brief", "confirm_stage"];
+var QUIET_DAY_KINDS = [
+  ...HARD_URGENT,
+  "schedule_propose",
+  "action_item_reminder",
+  "warm_up_engage"
+];
+for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/pipeline/cadence.ts
+var DAY4 = 864e5;
+var QUIET_DAYS = 7;
+var WAITING_STAGES = ["outreach_sent", "replied", "scheduling"];
+function wentQuiet(chat, now = /* @__PURE__ */ new Date()) {
+  if (!WAITING_STAGES.includes(chat.stage) || !chat.lastOutboundAt) return false;
+  if (chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) return false;
+  if (chat.stage !== "outreach_sent" && chat.stageEnteredAt > chat.lastOutboundAt) return false;
+  return now.getTime() - new Date(chat.lastOutboundAt).getTime() >= QUIET_DAYS * DAY4;
+}
+var SECOND_BUMP_GOALS = /* @__PURE__ */ new Set(["sales", "fundraising", "hiring"]);
+var SECOND_BUMP_AFTER_BUSINESS_DAYS = 7;
+var MAX_UNANSWERED = 3;
+var NURTURE_DAYS = { close: 60, strong: 90, goal: 30 };
+var NURTURE_PER_WEEK = 3;
+var COLD_SCORE = 40;
+function unansweredCount(personId, messages) {
+  const mine = messages.filter((m) => m.personId === personId).sort((a, b) => a.at.localeCompare(b.at));
+  let n = 0;
+  for (const m of mine) n = m.direction === "in" ? 0 : n + 1;
+  return n;
+}
+function cancelIfReplied(draft, messages) {
+  const newer2 = messages.filter((m) => m.personId === draft.personId && m.direction === "in" && m.at > draft.createdAt).sort((a, b) => b.at.localeCompare(a.at))[0];
+  return newer2 ? { cancel: true, reason: "replied", at: newer2.at } : { cancel: false };
+}
+function isSendDay(d, tz) {
+  return isBusinessDayKey(todayKey(d, tz));
+}
+function nextSendDay(d, tz) {
+  if (isSendDay(d, tz)) return d;
+  const next = addBusinessDays(d, 1, tz);
+  const key2 = todayKey(next, tz);
+  const offset = zoneOffsetMs(next, tz);
+  return new Date(Date.parse(`${key2}T09:00:00Z`) - offset);
+}
+function zoneOffsetMs(d, tz) {
+  if (!tz) return 0;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  }).formatToParts(d);
+  const get = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
+  const asUtc = Date.UTC(
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    get("hour"),
+    get("minute"),
+    get("second")
+  );
+  return asUtc - Math.floor(d.getTime() / 1e3) * 1e3;
+}
+var ACTIVE_GOAL = (g) => g.status === "active" && !g.deletedAt;
+function goalOf(chat, goals) {
+  const active = goals.filter(ACTIVE_GOAL);
+  return (chat.goalId ? active.find((g) => g.id === chat.goalId) : void 0) ?? active.find((g) => g.targets.people.includes(chat.personId));
+}
+function sentCount(chat) {
+  return (chat.firstOutreachAt ? 1 : 0) + chat.bumpCount;
+}
+function cadenceActions(inp) {
+  const { now, settings } = inp;
+  const tz = settings.timezone;
+  if (settings.quietUntil && now.getTime() < new Date(settings.quietUntil).getTime()) return [];
+  const out = [];
+  const due = (personId) => {
+    const ptz = (personId ? inp.people.get(personId)?.timeZone : void 0) ?? tz;
+    return nextSendDay(now, ptz).toISOString();
+  };
+  const blocked = (personId) => {
+    const p2 = inp.people.get(personId);
+    return !!p2?.person.doNotContact || !!p2?.person.hiddenAt;
+  };
+  const room = (personId) => unansweredCount(personId, inp.messages) < MAX_UNANSWERED;
+  for (const chat of inp.chats) {
+    if (chat.archivedAt) continue;
+    const pc = inp.people.get(chat.personId);
+    const person = pc?.person ?? { id: chat.personId, firstName: "them" };
+    const goal = goalOf(chat, inp.goals);
+    const base2 = { chatId: chat.id, personId: chat.personId, ...goal ? { goalId: goal.id } : {} };
+    if (!blocked(chat.personId) && room(chat.personId) && sentCount(chat) < MAX_UNANSWERED) {
+      const v1 = bumpDue(chat, person, {
+        now,
+        settings: { ...settings, quietDays: [] },
+        timezone: tz
+      });
+      if (v1) {
+        out.push({
+          kind: "bump",
+          ...base2,
+          bumpNumber: chat.bumpCount + 1,
+          draftKind: "bump",
+          reason: `No reply in ${v1.bdays} business days${v1.backFromOoo ? ", and they are back from time off" : ""}`,
+          dueAt: due(chat.personId)
+        });
+      } else if (goal && SECOND_BUMP_GOALS.has(goal.kind) && chat.stage === "outreach_sent" && chat.bumpCount === 1 && (pc?.score ?? 0) < COLD_SCORE && chat.lastOutboundAt && !(chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) && maxBumpsFor(
+        sectorOf({ title: person.currentTitle, org: person.currentOrganizationRaw }),
+        settings.maxBumps
+      ) < 2) {
+        const bdays = businessDaysBetween(new Date(chat.lastOutboundAt), now, tz);
+        if (bdays >= SECOND_BUMP_AFTER_BUSINESS_DAYS)
+          out.push({
+            kind: "bump",
+            ...base2,
+            bumpNumber: 2,
+            draftKind: "bump",
+            reason: `Second and last bump for ${goal.kind}: ${bdays} business days since the first`,
+            dueAt: due(chat.personId)
+          });
+      }
+    }
+    if (wentQuiet(chat, now))
+      out.push({
+        kind: "went_quiet",
+        ...base2,
+        reason: `No answer for ${Math.floor((now.getTime() - new Date(chat.lastOutboundAt).getTime()) / DAY4)} days`,
+        dueAt: now.toISOString()
+      });
+    if ((chat.stage === "completed" || chat.stage === "scheduled") && thankYouDue(chat, now) && !blocked(chat.personId))
+      out.push({
+        kind: "thank_you",
+        ...base2,
+        draftKind: "thank_you",
+        reason: "You met in the last three days and have not thanked them yet",
+        dueAt: due(chat.personId)
+      });
+    const timer = stageTimer(chat, person, settings, now);
+    if (timer)
+      out.push({
+        kind: "stage_timer",
+        ...base2,
+        toStage: timer.to,
+        reason: timer.reason,
+        dueAt: now.toISOString()
+      });
+  }
+  const weekAgo = now.getTime() - 7 * DAY4;
+  const used = (inp.recentNurtureAt ?? []).filter((t) => new Date(t).getTime() > weekAgo).length;
+  const left = Math.max(0, NURTURE_PER_WEEK - used);
+  if (left > 0) {
+    const goalPeople = /* @__PURE__ */ new Map();
+    for (const g of inp.goals.filter(ACTIVE_GOAL)) for (const id of g.targets.people) goalPeople.set(id, g);
+    for (const c of inp.chats) {
+      const g = goalOf(c, inp.goals);
+      if (g && !goalPeople.has(c.personId)) goalPeople.set(c.personId, g);
+    }
+    const busy = new Set(
+      inp.chats.filter((c) => !c.archivedAt && WAITING_STAGES.includes(c.stage)).map((c) => c.personId)
+    );
+    const pending = new Set(
+      inp.drafts.filter((d) => ["draft", "approved", "queued", "scheduled"].includes(d.status)).map((d) => d.personId)
+    );
+    const candidates = [];
+    for (const [id, p2] of inp.people) {
+      if (blocked(id) || busy.has(id) || pending.has(id) || !p2.nurtureReason || !room(id)) continue;
+      const goal = goalPeople.get(id);
+      const days = goal ? NURTURE_DAYS.goal : p2.score >= 80 ? NURTURE_DAYS.close : p2.score >= 60 ? NURTURE_DAYS.strong : 0;
+      if (!days) continue;
+      const last = p2.lastContactAt ? new Date(p2.lastContactAt).getTime() : Number.NEGATIVE_INFINITY;
+      if (now.getTime() - last < days * DAY4) continue;
+      candidates.push({
+        kind: "nurture",
+        personId: id,
+        ...goal ? { goalId: goal.id } : {},
+        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY4 ? "reengage" : "nurture",
+        reason: p2.nurtureReason,
+        dueAt: due(id),
+        score: p2.score + (goal ? 100 : 0)
+      });
+    }
+    candidates.sort((a, b) => b.score - a.score || a.personId.localeCompare(b.personId));
+    for (const { score: _s, ...c } of candidates.slice(0, left)) out.push(c);
+  }
+  for (const d of inp.drafts) {
+    if (!["approved", "scheduled", "queued"].includes(d.status) || !d.sendAt) continue;
+    if (new Date(d.sendAt).getTime() > now.getTime() || blocked(d.personId)) continue;
+    if (cancelIfReplied(d, inp.messages).cancel || !room(d.personId)) continue;
+    const ptz = inp.people.get(d.personId)?.timeZone ?? tz;
+    if (!isSendDay(now, ptz)) continue;
+    out.push({
+      kind: "send_due",
+      draftId: d.id,
+      personId: d.personId,
+      ...d.chatId ? { chatId: d.chatId } : {},
+      reason: `Scheduled for ${d.sendAt}`,
+      dueAt: d.sendAt
+    });
+  }
+  return out;
+}
+function stageTimer(chat, person, settings, now) {
+  if (!ACTIVE_STAGES.includes(chat.stage)) return void 0;
+  const entered = new Date(chat.stageEnteredAt).getTime();
+  if (chat.stage === "followed_up" && now.getTime() - entered >= 14 * DAY4)
+    return decideTransition("followed_up", { type: "timer_followed_up_14d" });
+  if (chat.stage === "completed" && now.getTime() - entered >= 14 * DAY4)
+    return decideTransition("completed", { type: "timer_completed_14d" });
+  if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
+  if (chat.lastInboundAt && chat.lastInboundAt > chat.lastOutboundAt) return void 0;
+  const fromIso = chat.bumpNotBefore && chat.bumpNotBefore > chat.lastOutboundAt ? chat.bumpNotBefore : chat.lastOutboundAt;
+  const from = new Date(fromIso);
+  if (from.getTime() > now.getTime()) return void 0;
+  const maxBumps = maxBumpsFor(
+    sectorOf({ title: person.currentTitle, org: person.currentOrganizationRaw }),
+    settings.maxBumps
+  );
+  return decideTransition("outreach_sent", {
+    type: "timer_no_response",
+    bumps: chat.bumpCount,
+    maxBumps,
+    daysSilent: (now.getTime() - from.getTime()) / DAY4,
+    businessDaysSilent: businessDaysBetween(from, now, settings.timezone)
+  });
+}
+
+// packages/core/src/knowledge/index.ts
+var ASK_RULES = {
+  bank: 'A banker is asked about their group and path: how they chose it, what the first year looks like, what separates the summer analysts who do well. Never about staffing or an office (consulting words), never whether the group still has seats, never off-cycle or diversity programs. When the summer cycle is already late, ask how they would approach recruiting from here, never "before recruiting starts".',
+  pe: `Someone in private equity is asked how they made the move and what surprised them about the work, or, if senior, what they look for in the analysts they hire. Never about a bank's group, summer analyst seats or "your bank".`,
+  trading: 'A trader or researcher is asked how they prepared and what the first months were like, or how they chose between trading and research; a desk head gets one question only they can answer. Never "the office" or "your group".',
+  vc: 'An investor is asked how they got into venture and what their week looks like, or whether to operate first; a founder raising money asks "would you be open to a look" with one line of traction. Never "your bank", never how juniors get staffed.',
+  consulting: 'A consultant is asked how they chose their office or practice, how staffing worked in their first year, or what case prep actually helped; a partner is asked for judgment, never about their first year. Never a "group" or a desk.',
+  big_tech: "An engineer or PM at a large company is asked what the team owns, how intern projects are picked or what to practise; a manager what they look for; a VP or head for a pointer to someone closer to the intern class. Proof beats adjectives. Never a referral ask to a stranger in a first message.",
+  tech: 'An engineer or PM is asked what the team owns, how they ended up there and what their first months were like; a manager what they look for in interns and new grads. One link to something the student built beats any adjective. Never a referral or "openings" in a first message to someone the student has not talked to.',
+  startup: "A founder or early employee is asked how they joined so early and what the stage is like; a founder what they look for in early hires. Never a referral in message one.",
+  academic: 'A professor is asked about their research and how students take part, or whether they take undergraduate research assistants and what they look for in one. Never their "first few months" or "the path to" their university.',
+  other: "Someone whose firm Orbit does not know is asked how they got into their field and what helped early on; a senior person what they look for in people starting out. Never bank, consulting or desk words."
+};
+
+// packages/core/src/drafts/niche.ts
+var JOB_NOW = /\b(hiring|open (role|position)s?|job (post|posting|listing)|apply(ing)? (for|to)|founding (engineer|ml|designer|pm)|new[- ]grad|full[- ]time (role|job)|internship at (a|an) (startup|seed|series))/i;
+var STARTUP_GOAL = /\b(startups?|seed|series [ab]|early[- ]stage|yc|y combinator|founding)\b/i;
+var RESEARCH_GOAL = /\b(research (position|assistant|opportunit|experience|lab)|undergrad(uate)? research|\bRA\b|lab position|join (a|the|their|his|her) (lab|group)|(a|the) lab\b|reu\b|urop\b|pura\b|research this (summer|fall|spring|winter))/i;
+var COLLAB_GOAL = /\b(collaborat|co-?author|joint (paper|project)|research partner)/i;
+var GRAD_DEGREE = /\b(phd|ph\.d|doctoral|postdoc)\b/i;
+function nicheFor(i) {
+  const goal = i.goalText ?? "";
+  const sector = sectorOf(i.recipient, i.targetFunctions ?? []);
+  const firm = firmKindOf(i.recipient, sector, i.targetFunctions ?? []);
+  switch (i.goalKind) {
+    case "fundraising":
+    case "sales":
+    case "hiring":
+    case "cofounder":
+    case "community":
+      return i.goalKind;
+    case "collaboration":
+      return firm === "academic" && !GRAD_DEGREE.test(i.degree ?? "") && RESEARCH_GOAL.test(goal) ? "research_position" : "research_collaboration";
+    default:
+      break;
+  }
+  if (firm === "academic" || RESEARCH_GOAL.test(goal))
+    return GRAD_DEGREE.test(i.degree ?? "") || COLLAB_GOAL.test(goal) ? "research_collaboration" : "research_position";
+  if (firm === "startup" && (JOB_NOW.test(goal) || STARTUP_GOAL.test(goal))) return "startup_job";
+  if (STARTUP_GOAL.test(goal) && JOB_NOW.test(goal)) return "startup_job";
+  if (firm === "bank") return "ib_coffee_chat";
+  if (firm === "consulting") return "consulting_coffee_chat";
+  if (firm === "pe" || firm === "vc" || firm === "trading") return "finance_coffee_chat";
+  if (firm === "big_tech" || firm === "tech" || firm === "startup") return "tech_recruiting";
+  return i.goalKind === "advice" ? "advice" : "general";
+}
+function stepOf(kind) {
+  switch (kind) {
+    case "first_touch":
+    case "warm_first_touch":
+    case "outreach":
+    case "intro_request":
+    case "referral_ask":
+      return "first";
+    case "bump":
+      return "follow_up";
+    case "reply":
+    case "schedule":
+      return "reply";
+    case "thank_you":
+      return "thank_you";
+    default:
+      return "other";
+  }
+}
+var COMMON_FOLLOW_UP = 'Open by pointing back to the first note in a few words ("Following up on my note from last week about ..."), then who the student is and the real link in one clause written for someone who may not remember the first note ("I am a junior at UT studying finance"), never as if they should. Add one new, true line of context, stated and never asked: something of the student’s from the inputs the first note did not use (a role, a project, a result), or a fact about them from the facts. The only question in the message is the same ask, in one line. Plain words, short sentences. Never "just bumping this", "circling back", "bringing this to the top of your inbox" or "in case it got buried", and no guilt.';
+var COMMON_REPLY = `If they named a time, check it against the free hours and take it when it is free; never turn down a free time they offered. Otherwise offer two or three exact start times (day, date, time and zone) inside the free hours that fit the week they named, at different times of day. Say how long and phone or video. Never write "I'm flexible, pick a time": choosing is the student's job. Only when nothing free fits, give the scheduling link or ask for two times that suit them. Never invent availability or hours the inputs do not give. Thanks in a few words, no gushing, no new questions.`;
+var NICHE_PLAYBOOKS = {
+  ib_coffee_chat: {
+    label: "an investment banking coffee chat",
+    first: 'Four to six short sentences. Open with the real link (same school or club, a referral, a shared employer) or one specific thing about their group. One line on who the student is, only the most relevant fact. Ask for 15 to 20 minutes by phone or Zoom to hear how they chose their group and what their first year has been like. Never a job, an interview, a referral, "openings" or a resume in a first message. Sign off with the full name.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP} Bankers expect a follow-up; two in total is normal.`,
+    reply: "They said yes: thank them in a few words, then offer two or three concrete times from the free slots (or take the time they gave), say phone or Zoom and how long, and stop. No new questions, no pitch.",
+    thankYou: "Within a day of the call: one specific thing they said and what the student will do with it, then a light permission to keep in touch. Never ask for a referral in the thank-you.",
+    firstWords: [60, 120],
+    sources: [
+      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
+      "https://www.wallstreetoasis.com/forum/investment-banking/what-kind-of-networking-cold-emails-do-you-respond-to",
+      "https://banking-at-michigan.squarespace.com/s/Email-Guide-for-IB-Recruitment-2.pdf"
+    ]
+  },
+  consulting_coffee_chat: {
+    label: "a consulting coffee chat",
+    first: 'Four to six short sentences. Open with the real link (school, club, office city) or one specific thing about their practice or office. One line on who the student is. Ask for 15 to 20 minutes to hear how they chose the firm and their office or practice, and what their first year of staffing was like. Never a referral, an interview or "openings" in a first message.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, confirm the medium and length, and stop.",
+    thankYou: "Within a day: one specific thing they said (about staffing, the case, the office) and what the student took from it, then a light permission to stay in touch.",
+    firstWords: [60, 120],
+    sources: [
+      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
+      "https://www.preplounge.com/en/blog/finance/investment-banking/interview/cold-email-ib"
+    ]
+  },
+  finance_coffee_chat: {
+    label: "a coffee chat in private equity, venture or trading",
+    first: "Four to six short sentences. The real link or one specific thing about their firm or a deal or post of theirs. One line on who the student is. Ask for 15 to 20 minutes on how they made the move into their seat and what the work is really like. Never a job or a referral in a first message.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the medium and length.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [60, 120],
+    sources: ["https://mergersandinquisitions.com/investment-banking/recruitment/networking/"]
+  },
+  tech_recruiting: {
+    label: "a recruiting chat with an engineer, PM or designer",
+    first: "Three to five sentences. The real link or one specific thing about their team or product. One line of proof about the student (something they built, with a result, or a link) rather than adjectives. Ask for 15 minutes on what the team owns and how they got there. Never a referral to a stranger in a first message.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the length.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [50, 110],
+    sources: ["https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job"]
+  },
+  startup_job: {
+    label: "a note to a startup about a role it is hiring for now",
+    first: `Direct and concrete, 60 to 130 words. Name the role (from the topic or facts) and one specific thing about the product or a recent post or launch, with the student's own short reaction to it (what it made them think, never a summary). Proof of work is the heart of it: the student's strongest project or job from the inputs, by name, with what it did and its number or result and the tools used, in one or two plain sentences, and its link when the inputs give one (a GitHub or portfolio link goes in as it is). Never "I can share what I have built": show it. One line on why this company now, tied to the student. The ask: a short call about the role, or the best way to be considered. Subject names the role and the proof in a few words ("Backend intern: Go retry queue, 80% fewer failures"). Interest in the open role is welcome here; never "any openings?", never a referral ask to a stranger, never "passionate about startups".`,
+    followUp: `After about a week, three or four sentences: point back to the first note and the role in a few words, the student's proof again in one clause (the project by name and its number), then one new, concrete thing tied to their product or a post of theirs: a specific idea (what, for whom, how the student would try it), a short take on their launch, or a new piece of work with its result or link. "I keep thinking about your product" is not new. The same ask in one line. Stop after two follow-ups.`,
+    reply: "They want to talk: say yes and name the role once, take their time or offer two or three concrete times from the free slots, and answer what they asked (a GitHub link, hours, a start date) with what the student gave, including the link itself when the inputs have it. One concrete thing the student would bring up only if it comes from the inputs. Short.",
+    thankYou: "Within a day: thank them, one thing from the conversation that made the role more interesting, and anything promised (a link, a sample) or when it will come.",
+    firstWords: [60, 130],
+    sources: [
+      "https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job",
+      "https://nextplayso.substack.com/p/extremely-practical-advice-for-getting",
+      "https://www.colinkeeley.com/blog/cold-email-your-way-into-an-internshipjob-at-any-startup"
+    ]
+  },
+  research_position: {
+    label: "an undergraduate asking about a place in a lab",
+    first: 'Formal and warm: "Dear Professor X" (a PhD student or postdoc by first name). 80 to 180 words in two or three short paragraphs. Name one specific paper or project of theirs from the facts and one honest sentence on what drew the student to it, never a copied summary. Their year and major, the relevant coursework or skills, any lab or project experience, or plainly that they are new and eager to learn. Their availability (hours a week, which terms) when the inputs give it. One ask, a single question: whether there might be a place for an undergraduate in the lab (to a PhD student or postdoc: whether they would have 15 minutes to talk about getting started). Never two questions joined by "or". Offer to send a CV and transcript; never say they are attached. Never flattery, never asking about pay first. Subject names the research area and that they are an undergraduate.',
+    followUp: "After one to two weeks, three short polite sentences, 40 to 70 words, never a second copy of the first note: point back to it and the paper or project it named; year and major with the student’s most relevant skill or result in one clause (a course grade, a tool, a project) and the availability in hours a week or terms when the inputs give it; then the same ask and the offer of a CV and transcript. Professors are busy and a follow-up is normal.",
+    reply: "Answer exactly what they asked (availability, interests, CV) with what the student gave and nothing more. Weekly availability for lab work (hours a week, which days, which terms) comes only from the student's own words; the calendar's free hours are for meeting times only and never stand in for it. When the student gave no weekly availability, say they will send their schedule. Offer times from the free hours if a meeting is proposed. When they asked about a paper, a review or a project, one honest sentence on it. Say the CV or transcript will follow today rather than claiming an attachment, and only when they asked for it. Short and formal.",
+    thankYou: "After meeting: thank them, one thing they said about the project, and the next step that was agreed (a reading, a start date, a form).",
+    firstWords: [80, 180],
+    sources: [
+      "https://urop.mit.edu/students/resources/approaching-faculty/email-templates/",
+      "https://exl.cns.utexas.edu/do-research/find-research-lab/how-reach-out-professors",
+      "https://our.unc.edu/find/emails-to-faculty/",
+      "https://pcur.princeton.edu/2025/04/21/cracking-cold-emails-reaching-out-to-professors-in-a-way-that-works/"
+    ]
+  },
+  research_collaboration: {
+    label: "a researcher proposing a collaboration",
+    first: 'Precise and collegial, 50 to 150 words. One specific question about their paper and the overlap with the student’s own work, named concretely. The ask: a 20 minute call to compare notes, or whether they would be open to it. Never flattery, never a vague "let’s collaborate".',
+    followUp: `After about two weeks, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said, propose concrete times from the free slots if they want to talk, short.",
+    thankYou: "After the call: the one idea agreed on and the next step with its owner.",
+    firstWords: [50, 150],
+    sources: ["https://urop.mit.edu/students/resources/approaching-faculty/email-templates/"]
+  },
+  fundraising: {
+    label: "a founder writing to an investor",
+    first: 'Crisp, numbers first: two lines on what the company does and why now, one line of traction only if the inputs give one, then "would you be open to a look?" Never a valuation, a fake deadline or the whole pitch.',
+    followUp: `After about a week, two sentences with one new number or milestone if the inputs give one. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they asked, offer times from the free slots, and send what they asked for if the inputs have it.",
+    thankYou: "After the meeting: thank them, the one question they raised and when the answer comes.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/fundraising.md"]
+  },
+  sales: {
+    label: "a first sales note",
+    first: 'Short and concrete: the trigger or a specific observation about them, what the product does for people like them in plain words with one result if the inputs give one, then "worth a quick look?" with an out.',
+    followUp: `After about a week, one new reason it matters to them now. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said and offer times from the free slots. No feature list.",
+    thankYou: "After the call: the one problem they named and the next step.",
+    firstWords: [40, 90],
+    sources: ["packages/core/src/knowledge/sales.md"]
+  },
+  hiring: {
+    label: "a founder recruiting someone",
+    first: 'Direct and respectful of their current job: why them (something they built or did), the company and stage and the one thing that makes the role interesting, then "open to hearing about it?"',
+    followUp: `After about a week, one new line about the role or the team. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they asked and offer times from the free slots.",
+    thankYou: "After the call: thank them and the next step.",
+    firstWords: [50, 110],
+    sources: ["packages/core/src/knowledge/hiring.md"]
+  },
+  advice: {
+    label: "asking someone for advice",
+    first: 'Warm and humble: the real link, the one question only this person can answer, and 15 to 20 minutes with an easy out. Never "any advice you have", never "be my mentor".',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Thank them briefly, take their time or offer two or three concrete times from the free slots.",
+    thankYou: "Within a day: what they said and what the student will do with it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/advice.md"]
+  },
+  cofounder: {
+    label: "looking for a co-founder",
+    first: "Peer to peer: what the student is building and why, why this person (what they built or spent years inside), and 20 minutes to compare notes on the problem. Never equity or titles.",
+    followUp: `After about a week, one new line on the problem or progress. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said and offer times from the free slots.",
+    thankYou: "After the call: the one thing to try next and who does it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/cofounder.md"]
+  },
+  community: {
+    label: "an invitation to an event or group",
+    first: "Friendly and concrete: the named event or group with the date and place, who else is coming if the inputs say so, why this person would add something, and a plain invitation.",
+    followUp: "Closer to the date, one line with the details and the invitation again.",
+    reply: "Confirm the details they asked about.",
+    thankYou: "After the event: thank them for coming and one thing from it.",
+    firstWords: [40, 100],
+    sources: ["packages/core/src/knowledge/community.md"]
+  },
+  general: {
+    label: "a networking message",
+    first: "The real link or one specific thing about them, one line on who the student is, and one small, clear ask with an easy out.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said, offer concrete times from the free slots if they want to talk, short.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/etiquette.md"]
+  }
+};
+var NICHE_FORM = {
+  ib_coffee_chat: { ask: "call", gradeMax: 7, callMinutes: 15 },
+  consulting_coffee_chat: { ask: "call", gradeMax: 7, callMinutes: 15 },
+  finance_coffee_chat: { ask: "call", gradeMax: 7, callMinutes: 15 },
+  tech_recruiting: { ask: "call", gradeMax: 7, callMinutes: 15 },
+  startup_job: { ask: "call", gradeMax: 9, callMinutes: 20 },
+  research_position: {
+    ask: "question",
+    gradeMax: 10,
+    greeting: '"Dear Professor <last name>," for faculty (a PhD student, postdoc or lab manager by first name), whatever <voice> uses for greetings',
+    callMinutes: 20
+  },
+  research_collaboration: {
+    ask: "question",
+    gradeMax: 10,
+    greeting: '"Dear Professor <last name>," for faculty not yet met, whatever <voice> uses for greetings',
+    callMinutes: 20
+  },
+  fundraising: { ask: "interest", gradeMax: 8, callMinutes: 30 },
+  sales: { ask: "interest", gradeMax: 7, callMinutes: 20 },
+  hiring: { ask: "interest", gradeMax: 7, callMinutes: 20 },
+  advice: { ask: "call", gradeMax: 7, callMinutes: 15 },
+  cofounder: { ask: "call", gradeMax: 7, callMinutes: 20 },
+  community: { ask: "question", gradeMax: 7 },
+  general: { ask: "call", gradeMax: 7, callMinutes: 15 }
+};
+var FIRM_ASK_NICHES = /* @__PURE__ */ new Set([
+  "ib_coffee_chat",
+  "consulting_coffee_chat",
+  "finance_coffee_chat",
+  "tech_recruiting",
+  "advice",
+  "general"
+]);
+function nicheWords(niche) {
+  return NICHE_PLAYBOOKS[niche].firstWords;
+}
+function draftPlaybook(i) {
+  const niche = nicheFor(i);
+  const form = NICHE_FORM[niche];
+  const lines = nicheRules(niche, i.kind, i.goalBrief);
+  const step = stepOf(i.kind);
+  if (step === "first" && FIRM_ASK_NICHES.has(niche)) {
+    const sector = sectorOf(i.recipient, i.targetFunctions ?? []);
+    lines.push(ASK_RULES[firmKindOf(i.recipient, sector, i.targetFunctions ?? [])]);
+  }
+  if (form.greeting && step !== "other") lines.push(`Greeting: ${form.greeting}.`);
+  if (form.callMinutes && (step === "first" || step === "reply"))
+    lines.push(
+      `A call here is ${form.callMinutes} minutes unless they named a length; a reply that sets one up says the length and phone or video.`
+    );
+  return { niche, label: NICHE_PLAYBOOKS[niche].label, form, lines };
+}
+function nicheRules(niche, kind, goalBrief) {
+  const p2 = NICHE_PLAYBOOKS[niche];
+  const step = stepOf(kind);
+  const rule = step === "first" ? p2.first : step === "follow_up" ? p2.followUp : step === "reply" ? `${p2.reply} ${COMMON_REPLY}` : step === "thank_you" ? p2.thankYou : "";
+  const out = rule ? [`This is ${p2.label}. ${rule}`] : [];
+  const brief = goalBrief?.trim();
+  if (brief) out.push(`For this goal in particular: ${brief.slice(0, 700)}`);
+  return out;
+}
 
 // packages/core/src/email/when.ts
 var ZONE_ABBR = {
@@ -16430,9 +17123,6 @@ ${firstName}`],
     notes: "Warm preset."
   };
 }
-function personalStyle(card) {
-  return card.builtFromCount > 0 || !!card.custom;
-}
 var STYLE_MIN_SAMPLES = 3;
 var GREETING2 = /^(hi|hey|hello|dear|good (morning|afternoon|evening))\b[^,!\n]*[,!]?/i;
 var SIGNOFF = /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|thanks so much|many thanks|best regards|kind regards|warm regards|thanks again|appreciate it)[,!.]?$/i;
@@ -16554,102 +17244,99 @@ function mergeStyleCard(learned, current) {
   };
 }
 
-// packages/core/src/util/ids.ts
-function todayKey(d, tz) {
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(d);
-    return parts;
-  } catch {
-    return d.toISOString().slice(0, 10);
+// packages/core/src/drafts/neverDo.ts
+var NEGATION = /\b(never|don'?t|do not|dont|avoid|no|not|stop|without)\b/i;
+var VAGUE = /* @__PURE__ */ new Set([
+  "it",
+  "that",
+  "this",
+  "anything",
+  "things",
+  "stuff",
+  "them",
+  "me",
+  "him",
+  "her",
+  "anyone",
+  "people",
+  "too much"
+]);
+var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function hasPhrase(body2, phrase) {
+  const norm3 = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(norm3(phrase))}($|[^\\p{L}\\p{N}])`, "iu");
+  return re.test(norm3(body2));
+}
+function clauses(text4) {
+  return text4.split(
+    /[\n.;!?]+|,\s*(?:and\s+)?(?=(?:never|don'?t|do not|no|avoid)\b)|\s+and\s+(?=(?:never|don'?t|do not|no|avoid)\b)/i
+  ).map((c) => c.trim()).filter((c) => c.length > 1);
+}
+function mentionTarget(clause2) {
+  const m = /\b(?:never|don'?t|do not|dont|avoid)\s+(?:ever\s+)?(?:mention(?:ing)?|say(?:ing)?|bring(?:ing)? up|talk(?:ing)? about|reference|referencing|include|including|write|use|using|call me)\s+(.+)$/i.exec(
+    clause2
+  );
+  if (!m) return void 0;
+  const what = m[1].replace(/^that\s+/i, "").replace(/^I\s+(?:go to|attend|am at|study at|went to|transferred from|am|was|have|had)\s+/i, "").replace(/^I'm\s+(?=(an?|the)\s)/i, (x) => /\bstudent\b/i.test(m[1]) ? x : "");
+  if (/^(I|I'm|I am|I go)$/i.test(what.trim())) return void 0;
+  const words6 = what.replace(/^["'‘“]+|["'’”]+$/g, "").replace(/\b(in|to|on|with|when|unless|because|anywhere|ever|at all|please)\b.*$/i, "").replace(/^(my|the|that|about|any|a|an|our)\s+/i, "").trim().split(/\s+/).slice(0, 4);
+  const phrase = words6.join(" ").trim();
+  if (phrase.length < 2 || VAGUE.has(phrase.toLowerCase())) return void 0;
+  return phrase;
+}
+function sentence(c) {
+  const t = c.trim();
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+}
+var YEAR_NOUN = /\b(I'm|I am)\s+an?\s+(?:(?:first|second|third|fourth|final)-year|freshman|sophomore|junior|senior|undergrad(?:uate)?)\b/i;
+function forbidsStudent(text4) {
+  return clauses(text4 ?? "").some(
+    (c) => NEGATION.test(c) && /\b(say|mention|call me|describe me as|introduce me as|write)\b[^.]*\b(student|undergrad|in school|in college)\b/i.test(
+      c
+    )
+  );
+}
+function forbidsSchool(text4) {
+  return clauses(text4 ?? "").some(
+    (c) => NEGATION.test(c) && /\b(mention|say|name|bring up|reference|include|talk about)\b[^.]*\b(my (school|university|college|uni)|where I (study|go to school))\b/i.test(
+      c
+    )
+  );
+}
+function neverDoChecks(text4, subject = {}) {
+  if (!text4?.trim()) return [];
+  const out = [];
+  const add2 = (rule, breaks) => out.push({ rule, breaks });
+  for (const raw of clauses(text4)) {
+    const c = raw.toLowerCase();
+    if (!NEGATION.test(c)) continue;
+    const rule = sentence(raw);
+    for (const q of raw.matchAll(/["“]([^"”]{2,60})["”]|(?:^|\s)'([^']{2,60})'(?=\s|$|[,.])/g)) {
+      const phrase = (q[1] ?? q[2]).trim();
+      if (phrase) add2(rule, (b) => hasPhrase(b, phrase));
+    }
+    if (/exclamation/.test(c)) add2(rule, (b) => /!/.test(b));
+    if (/\bemoji/.test(c)) add2(rule, (b) => /\p{Extended_Pictographic}/u.test(b));
+    if (/\breferr/.test(c) && /\b(ask|asking|request|requesting|mention|for)\b/.test(c))
+      add2(rule, (b) => /\breferr(al|als|ed|ing)?\b|\brefer me\b/i.test(b));
+    if (/\b(gpa|grades?)\b/.test(c)) add2(rule, (b) => /\bgpa\b|\bgrade point\b/i.test(b));
+    const schoolNames2 = forbidsSchool(raw) ? (subject.school ?? []).map((n) => n.trim()).filter((n) => n.length >= 2) : [];
+    if (schoolNames2.length) add2(rule, (b) => schoolNames2.some((n) => hasPhrase(b, n)));
+    if (forbidsStudent(raw)) add2(rule, (b) => /\bstudent\b/i.test(b) || YEAR_NOUN.test(b));
+    if (/\bcommunity college\b/i.test(c)) add2(rule, (b) => /\bcommunity college\b/i.test(b));
+    const target = mentionTarget(raw);
+    if (target && !/\b(gpa|grades?|referrals?|exclamation|emojis?)\b/i.test(target) && !(schoolNames2.length && /^(my )?(school|university|college|uni)$/i.test(target)) && !forbidsStudent(raw))
+      add2(rule, (b) => hasPhrase(b, target));
   }
+  return out;
 }
-
-// packages/core/src/suggestions/calendar.ts
-var DAY2 = 864e5;
-var pad = (n) => String(n).padStart(2, "0");
-var keyOf = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
-var dayOfKey = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY2);
-var keyOfDay = (n) => new Date(n * DAY2).toISOString().slice(0, 10);
-function nthWeekday(year, month, weekday, n) {
-  if (n > 0) {
-    const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
-    return 1 + (weekday - first + 7) % 7 + (n - 1) * 7;
-  }
-  const lastDate = new Date(Date.UTC(year, month, 0));
-  const last = lastDate.getUTCDay();
-  return lastDate.getUTCDate() - (last - weekday + 7) % 7;
+function brokenNeverRules(body2, neverDo, subject = {}) {
+  return [
+    ...new Set(
+      neverDoChecks(neverDo, subject).filter((c) => c.breaks(body2)).map((c) => c.rule)
+    )
+  ];
 }
-function observed(year, month, day2) {
-  const dow = new Date(Date.UTC(year, month - 1, day2)).getUTCDay();
-  const shift = dow === 6 ? -1 : dow === 0 ? 1 : 0;
-  return keyOfDay(dayOfKey(keyOf(year, month, day2)) + shift);
-}
-var holidayCache = /* @__PURE__ */ new Map();
-function usHolidays(year) {
-  const hit = holidayCache.get(year);
-  if (hit) return hit;
-  const thanksgiving = nthWeekday(year, 11, 4, 4);
-  const set = /* @__PURE__ */ new Set([
-    observed(year, 1, 1),
-    keyOf(year, 1, nthWeekday(year, 1, 1, 3)),
-    // Martin Luther King Jr. Day
-    keyOf(year, 2, nthWeekday(year, 2, 1, 3)),
-    // Washington's Birthday
-    keyOf(year, 5, nthWeekday(year, 5, 1, -1)),
-    // Memorial Day
-    observed(year, 6, 19),
-    observed(year, 7, 4),
-    keyOf(year, 9, nthWeekday(year, 9, 1, 1)),
-    // Labor Day
-    keyOf(year, 10, nthWeekday(year, 10, 1, 2)),
-    // Columbus Day / Indigenous Peoples' Day
-    observed(year, 11, 11),
-    keyOf(year, 11, thanksgiving),
-    keyOf(year, 11, thanksgiving + 1),
-    observed(year, 12, 25)
-  ]);
-  holidayCache.set(year, set);
-  return set;
-}
-function inWinterFreeze(key2) {
-  const m = Number(key2.slice(5, 7));
-  const d = Number(key2.slice(8, 10));
-  return m === 12 && d >= 20 || m === 1 && d <= 2;
-}
-function isBusinessDayKey(key2) {
-  const dow = (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
-  if (dow === 0 || dow === 6) return false;
-  if (inWinterFreeze(key2)) return false;
-  return !usHolidays(Number(key2.slice(0, 4))).has(key2);
-}
-function businessDaysBetween(a, b, tz) {
-  const from = dayOfKey(todayKey(a, tz));
-  const to = dayOfKey(todayKey(b, tz));
-  let n = 0;
-  for (let k = from + 1; k <= to; k++) if (isBusinessDayKey(keyOfDay(k))) n++;
-  return n;
-}
-function addBusinessDays(d, n, tz) {
-  const from = dayOfKey(todayKey(d, tz));
-  let k = from;
-  let left = n;
-  while (left > 0) {
-    k++;
-    if (isBusinessDayKey(keyOfDay(k))) left--;
-  }
-  return new Date(d.getTime() + (k - from) * DAY2);
-}
-var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
-var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
-var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
-var MONTH_EDGE = new RegExp(
-  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
-);
 
 // packages/core/src/drafts/templates.ts
 var MAX_WORDS = {
@@ -17108,7 +17795,7 @@ function placeholderIn(body2) {
 }
 function unsupportedDetails(body2, context) {
   const ctx = context.toLowerCase();
-  const has2 = (w) => {
+  const has = (w) => {
     const l = w.toLowerCase();
     return new RegExp(`(^|[^a-z0-9])${l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(ctx);
   };
@@ -17120,11 +17807,11 @@ function unsupportedDetails(body2, context) {
     if (/[A-Za-z0-9'@./-]$/.test(before)) continue;
     const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);
     const phrase = m[0].replace(/'s$/, "").replace(/[.'-]+$/, "");
-    if (!phrase || has2(phrase)) continue;
+    if (!phrase || has(phrase)) continue;
     const words6 = phrase.split(/\s+/);
     const unknown = words6.filter((w, i) => {
       const bare3 = w.replace(/'s$/, "").replace(/[.'-]+$/, "");
-      if (!bare3 || COMMON_CAPS.has(bare3.toLowerCase()) || has2(bare3)) return false;
+      if (!bare3 || COMMON_CAPS.has(bare3.toLowerCase()) || has(bare3)) return false;
       if (i === 0 && sentenceStart && words6.length === 1 && /^[A-Z][a-z]+(?:'(?:ll|ve|re|d|s|m|t))?$/.test(bare3))
         return false;
       return true;
@@ -17298,157 +17985,259 @@ ${d.bodyShort ?? ""}`.replace(/\[[^\]]*\]/g, " "),
 }
 for (const table of [NEED_DETAIL]) Object.setPrototypeOf(table, null);
 
-// packages/core/src/email/nextAction.ts
-var REPLY_NEXT_ACTION = {
-  interested: {
-    action: "draft_slots",
-    drafts: true,
-    auto: "no_question",
-    doNotContact: false,
-    closes: false,
-    tells: false,
-    holdsBumps: false,
-    outcome: "replied",
-    summary: "They are interested: Orbit drafts a reply with three free times. On autopilot it goes on its own when they asked nothing."
-  },
-  scheduling: {
-    action: "book_or_slots",
-    drafts: true,
-    auto: "always",
-    doNotContact: false,
-    closes: false,
-    tells: false,
-    holdsBumps: false,
-    outcome: "replied",
-    summary: "They picked a time: when it matches one Orbit offered and the calendar is still free, the call is booked and the confirmation sent; otherwise a reply with free times."
-  },
-  question: {
-    action: "needs_you",
-    drafts: false,
-    auto: "never",
-    doNotContact: false,
-    closes: false,
-    tells: true,
-    holdsBumps: true,
-    outcome: "replied",
-    summary: "They asked something only you know: it waits under Needs you, and your one-line answer drafts the reply."
-  },
-  objection: {
-    action: "draft",
-    drafts: true,
-    auto: "never",
-    doNotContact: false,
-    closes: false,
-    tells: false,
-    holdsBumps: true,
-    outcome: "replied",
-    summary: "They raised a concern: Orbit drafts a reply for your approval and never sends it on its own."
-  },
-  not_now: {
-    action: "draft",
-    drafts: true,
-    auto: "never",
-    doNotContact: false,
-    closes: false,
-    tells: false,
-    holdsBumps: true,
-    outcome: "replied",
-    summary: "Not now: Orbit drafts a short reply for your approval and comes back when they said to, never on its own."
-  },
-  referral: {
-    action: "draft",
-    drafts: true,
-    auto: "never",
-    doNotContact: false,
-    closes: false,
-    tells: false,
-    holdsBumps: true,
-    outcome: "replied",
-    summary: "They pointed you to someone: Orbit drafts the thank-you and the next ask for your approval."
-  },
-  decline: {
-    action: "close",
-    drafts: false,
-    auto: "never",
-    doNotContact: true,
-    closes: true,
-    tells: true,
-    holdsBumps: true,
-    outcome: "declined",
-    summary: "They declined: the chat closes, Orbit does not write to them again, and you are told."
-  },
-  unsubscribe: {
-    action: "close",
-    drafts: false,
-    auto: "never",
-    doNotContact: true,
-    closes: true,
-    tells: true,
-    holdsBumps: true,
-    outcome: "declined",
-    summary: "They asked to stop: the chat closes, they are marked do not contact, no reply goes, and you are told."
-  },
-  thanks: {
-    action: "acknowledge",
-    drafts: true,
-    auto: "no_question",
-    doNotContact: false,
-    closes: false,
-    tells: false,
-    holdsBumps: false,
-    outcome: "replied",
-    summary: "They said thanks: a short acknowledgement, which goes on its own at autopilot when they asked nothing."
-  },
-  out_of_office: {
-    action: "hold",
-    drafts: false,
-    auto: "always",
-    doNotContact: false,
-    closes: false,
-    tells: false,
-    holdsBumps: true,
-    outcome: "replied",
-    summary: "Out of office: the bumps wait, and the follow-up goes after they are back."
-  },
-  other: {
-    action: "on_request",
-    drafts: false,
-    auto: "never",
-    doNotContact: false,
-    closes: false,
-    tells: false,
-    holdsBumps: false,
-    outcome: "replied",
-    summary: "Orbit could not tell what they meant: ask for a draft when you want one."
-  }
-};
-var DRAFTED_CLASSES = Object.keys(REPLY_NEXT_ACTION).filter(
-  (c) => REPLY_NEXT_ACTION[c].drafts
-);
-var CLOSING_CLASSES = Object.keys(REPLY_NEXT_ACTION).filter(
-  (c) => REPLY_NEXT_ACTION[c].closes
-);
-var ASKING = [
-  /\b(?:let me know|tell me|curious|wondering|wonder)\b[^.!?\n]{0,40}\b(?:if|whether|what|when|where|which|who|how|why)\b/i,
-  /\b(?:i'?d|i would) (?:like|love|want) to (?:know|hear|understand)\b/i,
-  /\b(?:could|can|would) you (?:let me know|tell me|share|send|say|confirm|clarify)\b/i,
-  /\b(?:any (?:idea|chance|thoughts?|sense) (?:if|whether|what|when|where|how|why|on|of))\b/i,
-  /\b(?:quick|one) (?:question|q)\b/i,
-  /\b(?:what|when|where|which|who|how|why) (?:do|does|did|would|will|should|are|is|were|was|have|has|can|could)\b[^.!?\n]*$/im
+// packages/core/src/drafts/compose.ts
+var READING_GRADE_MAX = 7;
+var LINKEDIN_MESSAGE_MAX = 400;
+var CONNECTION_NOTE_MAX = 200;
+var SUBJECT_MAX_CHARS = 45;
+var FIRST_TOUCH_KINDS = /* @__PURE__ */ new Set([
+  "first_touch",
+  "warm_first_touch",
+  "outreach"
+]);
+var ONE_ASK_KINDS = /* @__PURE__ */ new Set([
+  "first_touch",
+  "warm_first_touch",
+  "outreach",
+  "intro_request",
+  "bump",
+  "referral_ask",
+  "schedule"
+]);
+var PLAIN_SWAPS = [
+  [/\breaching out\b/gi, "writing"],
+  [/\breached out\b/gi, "wrote"],
+  [/\breach out\b/gi, "write"]
 ];
-function holdsQuestion(text4) {
-  const stripped = stripQuotedReply(text4 ?? "");
-  const body2 = (splitSignature(stripped).body || stripped).trim();
-  if (!body2) return false;
-  const unquoted = body2.replace(/"[^"\n]*"/g, "").replace(/“[^”\n]*”/g, "");
-  if (/\?/.test(unquoted)) return true;
-  return ASKING.some((re) => re.test(unquoted));
+function plainPhrases(text4) {
+  let out = text4;
+  for (const [re, plain4] of PLAIN_SWAPS)
+    out = out.replace(
+      re,
+      (m) => m[0] === m[0].toUpperCase() ? plain4[0].toUpperCase() + plain4.slice(1) : plain4
+    );
+  return out;
 }
-function autoReplyClassAllowed(cls, replyHoldsQuestion) {
-  const rule = REPLY_NEXT_ACTION[cls].auto;
-  if (rule === "never") return false;
-  if (rule === "always") return true;
-  return !replyHoldsQuestion;
+var LONG_SUBJECT_NICHES = /* @__PURE__ */ new Set([
+  "research_position",
+  "research_collaboration",
+  "startup_job"
+]);
+var COMPOSE_BANNED_PHRASES = [
+  "amazing",
+  "incredible",
+  "inspiring",
+  "i hope this finds you well",
+  "hope this finds you well",
+  "quick question"
+];
+function wordRange(kind, goal, niche) {
+  if (FIRST_TOUCH_KINDS.has(kind)) return niche ? nicheWords(niche) : goal === "sales" ? [40, 90] : [50, 110];
+  if (kind === "bump") return niche ? [20, 75] : [15, 50];
+  return [MIN_WORDS[kind], MAX_WORDS[kind]];
+}
+function syllables(word) {
+  let w = word.toLowerCase().replace(/[^a-z]/g, "");
+  if (!w) return 0;
+  if (w.length <= 3) return 1;
+  w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, (m) => m[0]).replace(/^y/, "");
+  return Math.max(1, w.match(/[aeiouy]+/g)?.length ?? 0);
+}
+function prose(body2) {
+  const lines = body2.split("\n").map((l) => l.trim()).filter(Boolean).filter(
+    (l, i, all) => !(i === 0 && /^(hi|hey|hello|dear)\b[^.!?]{0,40}[,!]?$/i.test(l)) && !(i >= all.length - 2 && /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|[A-Z][a-z]+)[,!.]?$/.test(
+      l
+    ))
+  );
+  const text4 = lines.join(" ");
+  const sentences3 = text4.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => /[A-Za-z]/.test(s));
+  const words6 = text4.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
+  return { words: words6, sentences: sentences3 };
+}
+function fleschKincaidGrade(body2) {
+  const { words: words6, sentences: sentences3 } = prose(body2);
+  if (!words6.length || !sentences3.length) return 0;
+  const syl = words6.reduce((s, w) => s + syllables(w), 0);
+  return 0.39 * (words6.length / sentences3.length) + 11.8 * (syl / words6.length) - 15.59;
+}
+var ASK_PHRASE = /\b(would you|could you|could we|can we|can you|are you open|open to|worth a (quick )?look|happy to (chat|talk|hop)|let me know if|would it be|do you have|are you up for|might you|would love (it )?if you)\b/i;
+function asksIn(body2) {
+  return prose(body2).sentences.filter((s) => s.endsWith("?") || ASK_PHRASE.test(s));
+}
+function cleanSubject(subject) {
+  return subject.replace(/^\s*((re|fwd?)\s*:\s*)+/i, "").trim();
+}
+var READING_GRADE_SLACK = 1;
+function wordHit(lower2, phrase) {
+  return new RegExp(`(^|[^a-z])${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`).test(lower2);
+}
+function validateComposed(msg, ctx) {
+  const issues = [];
+  const block3 = (code, detail) => issues.push({ code, detail, blocking: true });
+  const body2 = msg.body;
+  const lower2 = body2.toLowerCase();
+  const words6 = wordsIn(body2);
+  const grade = Math.round(fleschKincaidGrade(body2) * 10) / 10;
+  const v1 = validateDraft(
+    {
+      body: body2,
+      subject: msg.subject ?? void 0,
+      claims: msg.hooks.map((h) => ({ text: h.text, kind: "about_person" }))
+    },
+    {
+      kind: msg.kind,
+      facts: ctx.facts ?? [],
+      allowedUrls: ctx.allowedUrls ?? [],
+      recipientEmail: ctx.recipientEmail,
+      recipientFirstName: msg.kind === "forwardable_blurb" ? "" : ctx.recipientFirstName,
+      recipientFullName: ctx.recipientFullName,
+      channel: msg.channel
+    }
+  );
+  const v1Skip = /* @__PURE__ */ new Set([
+    "too_long",
+    "too_short",
+    "no_specific_line",
+    "ask_without_number",
+    "exclamations",
+    "em_dash"
+  ]);
+  for (const i of v1) if (!v1Skip.has(i.code)) issues.push(i);
+  if (msg.channel === "linkedin") {
+    const max = ctx.connectionNote ? CONNECTION_NOTE_MAX : LINKEDIN_MESSAGE_MAX;
+    if (body2.length > max)
+      block3(
+        ctx.connectionNote ? "connection_note_too_long" : "linkedin_too_long",
+        `${body2.length} characters, at most ${max}`
+      );
+    if (FIRST_TOUCH_KINDS.has(msg.kind) && words6 < 12) block3("words_out_of_range", `${words6} words`);
+  } else {
+    const [min, max] = wordRange(msg.kind, ctx.goal, ctx.niche);
+    if (words6 < min || words6 > max) block3("words_out_of_range", `${words6} words, want ${min}–${max}`);
+  }
+  const gradeMax = ctx.niche ? NICHE_FORM[ctx.niche].gradeMax : READING_GRADE_MAX;
+  if (grade > gradeMax + READING_GRADE_SLACK)
+    block3("reading_grade", `grade ${grade}, want ${gradeMax} or lower`);
+  else if (grade > gradeMax)
+    issues.push({
+      code: "reading_grade",
+      detail: `grade ${grade}, want ${gradeMax} or lower`,
+      blocking: false
+    });
+  const asks = asksIn(body2);
+  const wantsNone = msg.kind === "reengage" && (msg.ask?.kind ?? "none") === "none";
+  if (wantsNone) {
+    if (asks.length) block3("several_asks", `a re-engage note asks nothing: ${asks[0]}`);
+  } else if (ONE_ASK_KINDS.has(msg.kind) || msg.kind === "reengage") {
+    if (!asks.length) block3("no_ask", "no ask");
+    else if (asks.length > 1) block3("several_asks", `${asks.length} asks: ${asks.join(" | ")}`);
+  } else if (asks.length > 1) block3("several_asks", `${asks.length} asks: ${asks.join(" | ")}`);
+  if (msg.channel === "gmail") {
+    const subject = cleanSubject(msg.subject ?? "");
+    if (!subject) {
+      if (FIRST_TOUCH_KINDS.has(msg.kind) || msg.kind === "intro_request")
+        block3("subject_missing", "no subject");
+    } else {
+      const n = subject.split(/\s+/).length;
+      const [maxWords, maxChars] = ctx.niche && LONG_SUBJECT_NICHES.has(ctx.niche) ? [8, 60] : [6, SUBJECT_MAX_CHARS];
+      if (n < 2 || n > maxWords || subject.length > maxChars)
+        block3(
+          "subject_length",
+          `${n} words, ${subject.length} characters (2–${maxWords} words, ≤ ${maxChars})`
+        );
+      const caps = subject.split(/\s+/).slice(1).filter(
+        (w) => /^[A-Z]/.test(w) && !new RegExp(`\\b${w.replace(/[^A-Za-z0-9]/g, "")}\\b`).test(ctx.inputs)
+      );
+      if (caps.length) block3("subject_case", `capitalised: ${caps.join(", ")}`);
+      if (BANNED_SUBJECT_PATTERNS.some((re) => re.test(subject)) || COMPOSE_BANNED_PHRASES.some((p2) => wordHit(subject.toLowerCase(), p2)) || /[!?]{2,}|\b(urgent|re:|fwd:)/i.test(subject))
+        block3("subject_banned", subject);
+    }
+  }
+  if (FIRST_TOUCH_KINDS.has(msg.kind) && !msg.hooks.some((h) => h.text.trim() && h.sourceId.trim()))
+    block3("hook_missing", "a first touch needs at least one hook with its source");
+  for (const u2 of unsupportedDetails(`${msg.subject ?? ""}
+${body2}`, ctx.inputs))
+    block3("unknown_detail", `${u2} is not in the inputs`);
+  for (const p2 of COMPOSE_BANNED_PHRASES) if (wordHit(lower2, p2)) block3("banned_phrase", p2);
+  if (/[—–]/.test(body2)) block3("em_dash", "no dashes; use a comma or a period");
+  const bangs = (body2.match(/!/g) ?? []).length;
+  const allowed2 = (ctx.style?.exclamationsPerMessage ?? 0) > 0 ? 1 : 0;
+  if (bangs > allowed2)
+    block3("exclamation", `${bangs} exclamation marks${allowed2 ? ", at most one in your voice" : ""}`);
+  if (msg.kind === "forwardable_blurb") {
+    if (/\b(I|I'm|I've|I'd|my|me)\b/.test(body2))
+      block3("third_person", "write it about the student, not as them");
+    if (ctx.userFirstName && !body2.includes(ctx.userFirstName))
+      block3("third_person", `name ${ctx.userFirstName}`);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const deduped = issues.filter((i) => {
+    const k = `${i.code}|${i.detail}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words6, grade };
+}
+
+// packages/core/src/drafts/typing.ts
+var TYPING_SAMPLES = 40;
+var MIN_SAMPLES = 5;
+var LOWER_SHARE = 0.6;
+var SIGN_SHARE = 0.3;
+var hasWords = (s) => /[A-Za-z]{3}/.test(s) && s.trim().length > 20;
+var opening = (s) => s.replace(/^[\s"'(\-*•>]+/, "");
+function learnTyping(newestFirst, firstName) {
+  const samples = newestFirst.filter(hasWords).slice(0, TYPING_SAMPLES);
+  if (samples.length < MIN_SAMPLES) return void 0;
+  const lower2 = samples.filter((s) => /^[a-z]/.test(opening(s))).length;
+  const name = firstName?.trim().toLowerCase();
+  const signed = name ? samples.filter((s) => new RegExp(`(^|[\\s,\\-])${escapeRe2(name)}[\\s.!]*$`, "i").test(s.trim())).length : 0;
+  return {
+    casing: lower2 / samples.length >= LOWER_SHARE ? "lower" : "proper",
+    signs: signed / samples.length >= SIGN_SHARE,
+    from: samples.length
+  };
+}
+function escapeRe2(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+var PROTECTED = /(https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|@\w+|\b[\w-]+\.(?:com|io|ai|co|org|net|dev|app|today)\b\S*)/g;
+function mapUnprotected(text4, fn) {
+  let out = "";
+  let at = 0;
+  for (const m of text4.matchAll(PROTECTED)) {
+    out += fn(text4.slice(at, m.index)) + m[0];
+    at = (m.index ?? 0) + m[0].length;
+  }
+  return out + fn(text4.slice(at));
+}
+var SIGNOFF_WORDS = /^(best|thanks|thank you|thanks so much|cheers|regards|best regards|warmly|talk soon|all the best)[,.!]?$/i;
+function dropSignoff(body2, firstName) {
+  const name = firstName.trim().toLowerCase();
+  if (!name) return body2;
+  const lines = body2.replace(/\s+$/, "").split("\n");
+  const last = lines[lines.length - 1]?.trim().replace(/^[-–—]\s*/, "").toLowerCase();
+  if (last !== name) return body2;
+  lines.pop();
+  const above = lines[lines.length - 1]?.trim();
+  if (above && SIGNOFF_WORDS.test(above)) lines.pop();
+  return lines.join("\n").replace(/\s+$/, "");
+}
+function properCase(text4) {
+  const withI = mapUnprotected(text4, (part2) => part2.replace(/\bi(?='(?:m|ll|d|ve|re)\b|\b)/g, "I"));
+  return withI.replace(/(^\s*|[.!?]\s+|\n\s*)([a-z])/g, (m, lead, c, at) => {
+    const rest = withI.slice(at + lead.length);
+    if (/^(https?:\/\/|www\.|[\w.+-]+@|[\w-]+\.(com|io|ai|co|org|net|dev|app|today)\b)/.test(rest)) return m;
+    return lead + c.toUpperCase();
+  });
+}
+function applyTyping(body2, style, opts) {
+  if (!style) return body2;
+  let out = body2;
+  if (opts.channel === "linkedin" && !style.signs && opts.firstName) out = dropSignoff(out, opts.firstName);
+  out = style.casing === "lower" ? mapUnprotected(out, (p2) => p2.toLowerCase()) : properCase(out);
+  return out;
 }
 
 // packages/core/src/email/triage.ts
@@ -17697,11 +18486,11 @@ var WEAK_CONFIRM = /\blooking forward to (speaking|chatting|our (call|chat|conve
 var FIND_TIME = /\b(find|set up|schedule|pick|figure out|nail down|sort out|book) (a|some|the|a good) (time|slot|date)\b|\bhelp (us )?(find|schedule|set up|coordinate|book)\b/i;
 var SCHED_CUE = /\b(does .{1,40} work|free (on|at|this|next)|available (on|at|this|next)|(do you have|are you|would you be|is there) (anything|any ?time|time|a (slot|window)|something|an opening|free|available|around|open)( free| open| available)?( on| later| earlier)?( this| next)? ((mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow)|here are (a few|some) times|my availability|pick a (time|slot)|grab (a|any) (time|slot)|calendly|cal\.com|booking link|how about|what about (mon|tue|wed|thu|fri)|would (any of )?(these|those|the following) (times )?work)\b/i;
 var SCHEDULING_QUESTION = /\b(does|do|would|will|could|can|might) [^?]{0,40}\b(work|suit)( for (you|u))?\s*\?|\b(free|available|open) (on|at|this|next|then|that|[a-z]+day)\b|\bwhat (time|day)s?\b|\bwhich (time|day|slot)s?\b|\bhow about\b|\bwhat about\b|\byour (schedule|calendar|availability)\b|\bwhen (works|is good|is best|are you free)\b/i;
-var DAY3 = /\b((mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow)\b/i;
+var DAY5 = /\b((mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow)\b/i;
 var DAY_NOT_OFFERED = /\b(not|no|never|can'?t|cannot|won'?t|don'?t|doesn'?t|isn'?t|out|busy|booked|slammed|was|were|did|had|last|still|what|which)\b/i;
 function offersDay(sentences3) {
   return sentences3.some(
-    (s) => s.question && s.text.split(/[,;:]|\s[-–—]+\s|[–—]|\b(?=but\b)/).some((c) => DAY3.test(c) && !DAY_NOT_OFFERED.test(c))
+    (s) => s.question && s.text.split(/[,;:]|\s[-–—]+\s|[–—]|\b(?=but\b)/).some((c) => DAY5.test(c) && !DAY_NOT_OFFERED.test(c))
   );
 }
 var CHECK_QUESTION = /^(still (useful|helpful|interested)|make sense|sound good|sounds good|ok|okay|right|deal)\?$/i;
@@ -17734,7 +18523,7 @@ function followUpDate(text4, reference, timeZone) {
 function laterDate(text4, today) {
   const t = text4.toLowerCase();
   const [y, m] = today.split("-").map(Number);
-  const firstOf2 = (year, month2) => {
+  const firstOf = (year, month2) => {
     const yy = year + Math.floor((month2 - 1) / 12);
     const mm = (month2 - 1) % 12 + 1;
     return `${yy}-${String(mm).padStart(2, "0")}-01`;
@@ -17744,17 +18533,17 @@ function laterDate(text4, today) {
     d.setUTCDate(d.getUTCDate() + n);
     return d.toISOString().slice(0, 10);
   };
-  const ahead = (mo) => firstOf2(mo > m ? y : y + 1, mo);
+  const ahead = (mo) => firstOf(mo > m ? y : y + 1, mo);
   const cue = "(?:in|after|around|by|until|come|early|mid|late|later in|sometime in|next)\\s+(?:the\\s+)?(?:early\\s+|mid[- ]?|late\\s+)?";
   const month = new RegExp(`${cue}(${MONTH_NAMES.join("|")})\\b`).exec(t);
   if (month) return ahead(MONTH_NAMES.indexOf(month[1]) + 1);
-  if (/\b(new year|after the (holidays|break)|next year)\b/.test(t)) return firstOf2(y + 1, 1);
+  if (/\b(new year|after the (holidays|break)|next year)\b/.test(t)) return firstOf(y + 1, 1);
   const quarter = /\b(after\s+|end of\s+)?q([1-4])\b/.exec(t);
   if (quarter) return ahead(quarter[1] ? 3 * Number(quarter[2]) + 1 : 3 * Number(quarter[2]) - 2);
   const season = new RegExp(`${cue}(spring|summer|fall|autumn|winter)\\b`).exec(t);
   if (season) return ahead(SEASON_MONTH[season[1]]);
-  if (/\bnext (month|semester)\b/.test(t)) return firstOf2(y, m + 1);
-  if (/\bnext quarter\b|\b(a few|a couple( of)?|couple|few) months\b/.test(t)) return firstOf2(y, m + 3);
+  if (/\bnext (month|semester)\b/.test(t)) return firstOf(y, m + 1);
+  if (/\bnext quarter\b|\b(a few|a couple( of)?|couple|few) months\b/.test(t)) return firstOf(y, m + 3);
   if (/\b(a few|a couple( of)?|couple|few|several) weeks\b/.test(t)) return after(21);
   if (/\bnext week\b/.test(t)) return after(7);
   return void 0;
@@ -18074,213 +18863,404 @@ function checkSend(d, ctx) {
   return approved ? all.filter((v) => v.kind === "forbidden") : all;
 }
 var SEND_CAPS = {
-  /** emails a day, by hand */
+  /** emails a day */
   gmailPerDay: 15,
-  /** LinkedIn messages a day, by hand (every one a tap) */
+  /** LinkedIn messages a day (every one a tap) */
   linkedinPerDay: 10,
   /** a sales goal's first touches by email a day: commercial email, with the postal address and the opt-out (§7.7) */
   gmailSalesFirstTouchesPerDay: 30,
-  /** what Orbit sends on its own, a day */
-  autoPerDay: 5,
-  /** first messages Orbit sends on its own, a day and a week (plan 29 §B6) */
-  autoFirstTouchesPerDay: 3,
-  autoFirstTouchesPerWeek: 12,
-  /** LinkedIn on Orbit's own: never */
-  linkedinAutoPerDay: 0,
   /** LinkedIn invites (taps only), a day and a week, as the server counts them */
   linkedinInvitesPerDay: 15,
   linkedinInvitesPerWeek: 60
 };
-var AUTO_KINDS = ["bump", "thank_you", "schedule"];
-var AUTO_FIRST_TOUCH_RUNG = 20;
-var REVIEW_WINDOW_HOURS = 8;
-var AUTO_SEND_DAILY_CAP = SEND_CAPS.autoPerDay;
-var AUTO_SEND_MIN_SCORE = 40;
-var REPLY_AUTO_WITHOUT_QUESTION = /* @__PURE__ */ new Set(["interested", "thanks"]);
-function localHour(d, tz) {
-  if (!tz) return d.getUTCHours();
-  return Number(
-    new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(d)
-  );
-}
-function autonomyAllows(d, ctx) {
-  const reasons = [];
-  const level = ctx.goalAutonomy ?? ctx.userAutonomy;
-  if (level < 2) reasons.push(`autonomy level ${level}`);
-  if (d.channel !== "gmail") reasons.push("not Gmail");
-  const bothWrote = ctx.history.some((m) => m.direction === "in") && ctx.history.some((m) => m.direction === "out");
-  if (!ctx.inThread || !bothWrote) reasons.push("not a reply in a two-way thread");
-  if (!autoReplyClassAllowed(ctx.replyClass, !!ctx.replyHoldsQuestion))
-    reasons.push(
-      ctx.replyHoldsQuestion && REPLY_AUTO_WITHOUT_QUESTION.has(ctx.replyClass) ? `reply class ${ctx.replyClass} with a question` : `reply class ${ctx.replyClass}`
-    );
-  if (ctx.recipientScore < AUTO_SEND_MIN_SCORE)
-    reasons.push(`score ${ctx.recipientScore} below ${AUTO_SEND_MIN_SCORE}`);
-  const holds = checkSend(d, { ...ctx, approvedHash: void 0 });
-  for (const v of holds) reasons.push(v.rule);
-  if (!ctx.validatorOk) reasons.push("validator failed");
-  if (ctx.autoSentToday >= AUTO_SEND_DAILY_CAP) reasons.push(`${ctx.autoSentToday} auto-sends today`);
-  const hour = localHour(ctx.now, ctx.recipientTimeZone ?? ctx.timeZone);
-  if (hour >= 21 || hour < 7) reasons.push(`${hour}:00 in their time zone`);
-  return { allowed: reasons.length === 0, reasons: [...new Set(reasons)] };
+var NO_AUTO_SENDS = "Orbit does not send on its own";
+function autonomyAllows(_d, _ctx) {
+  return { allowed: false, reasons: [NO_AUTO_SENDS] };
 }
 
-// packages/core/src/safety/firstTouch.ts
-var AUTO_FIRST_TOUCH_KINDS = [
-  "outreach",
-  "first_touch",
-  "warm_first_touch"
-];
-function isFirstTouchKind(kind) {
-  return !!kind && AUTO_FIRST_TOUCH_KINDS.includes(kind);
+// supabase/functions/_shared/compose/compose.ts
+import { z as z5 } from "npm:zod@3.25.76/v4";
+
+// supabase/functions/_shared/rows.ts
+function iso3(v) {
+  if (v === null || v === void 0 || v === "") return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
-function firstTouchRung(approvals) {
-  const n = approvals.filter((a) => isFirstTouchKind(a.kind) && !a.edited && !a.auto).length;
-  return {
-    unchanged: Math.min(n, AUTO_FIRST_TOUCH_RUNG),
-    needed: AUTO_FIRST_TOUCH_RUNG,
-    earned: n >= AUTO_FIRST_TOUCH_RUNG
-  };
+function isoRow(r) {
+  const out = {};
+  for (const [k, v] of Object.entries(r)) out[k] = v instanceof Date ? v.toISOString() : v;
+  return out;
 }
-var HOUR = 36e5;
-function reviewWindow(sendAt) {
-  const at = typeof sendAt === "string" ? new Date(sendAt) : sendAt;
-  return {
-    sendAt: at.toISOString(),
-    reviewUntil: at.toISOString(),
-    reviewOpensAt: new Date(at.getTime() - REVIEW_WINDOW_HOURS * HOUR).toISOString()
-  };
+var num3 = (v, fallback = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+var vec = (e) => `[${e.map((x) => Number.isFinite(x) ? x : 0).join(",")}]`;
+function firstNameOf(p2) {
+  const f = typeof p2.first_name === "string" && p2.first_name.trim() ? p2.first_name.trim() : "";
+  if (f) return f;
+  const d = typeof p2.display_name === "string" ? p2.display_name.trim() : "";
+  return d.split(/\s+/)[0] || "there";
 }
-function earliestPlannedSend(now) {
-  return new Date(now.getTime() + REVIEW_WINDOW_HOURS * HOUR);
+function lastNameOf(p2) {
+  const l = typeof p2.last_name === "string" && p2.last_name.trim() ? p2.last_name.trim() : "";
+  if (l) return l;
+  const words6 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
+  return words6.length > 1 ? words6[words6.length - 1] : void 0;
 }
-function firmKey(company) {
-  return normalizeCompany(company ?? "");
-}
-function isFaculty(c) {
-  return ACADEMIC_TITLE.test(`${c.title ?? ""} ${c.headline ?? ""}`);
-}
-function closeEnough(c) {
-  return !!c.isAlumni || c.score >= AUTO_SEND_MIN_SCORE || !!c.viaFriend;
-}
-function firstTouchRoute(c) {
-  const own = !!c.isAlumni || c.score >= AUTO_SEND_MIN_SCORE;
-  return own && c.hasEmail ? "direct" : c.viaFriend ? "friend" : "direct";
-}
-function firstTouchBlock(c, goal) {
-  if (c.doNotContact) return "do_not_contact";
-  if (c.hidden) return "hidden";
-  if (c.private) return "private";
-  if (looksLikeMinor({ isMinor: c.isMinor, title: c.title ?? void 0, headline: c.headline ?? void 0 }))
-    return "minor";
-  if (c.written) return "already_written";
-  if (c.openChat) return "open_chat";
-  if (c.pending) return "pending";
-  if (isRecruiter(c.title ?? void 0) || isRecruiter(c.headline ?? void 0)) return "recruiter";
-  if (isFaculty(c) && goal.kind !== "collaboration") return "faculty";
-  const firm = firmKey(c.company);
-  if (!firm || !goal.targets.some((t) => firmKey(t) === firm)) return "not_target_company";
-  if (!closeEnough(c)) return "not_close";
-  if (firstTouchRoute(c) === "direct") {
-    if (!c.hasEmail) return "no_email";
-    if (!c.hasHook) return "no_hook";
-  }
-  return void 0;
-}
-var firstOf = (name) => name.trim().split(/\s+/)[0] || name;
-function skipReason(rule, c, ctx = {}) {
-  const f = firstOf(c.name);
-  const at = c.company ? ` at ${c.company}` : "";
-  switch (rule) {
-    case "do_not_contact":
-      return `${f} asked not to be contacted, so Orbit never writes to them.`;
-    case "hidden":
-      return `You hid ${f}, so Orbit leaves them out.`;
-    case "private":
-      return `You marked ${f} private, so autopilot leaves them to you.`;
-    case "minor":
-      return `${f} looks to be under 18, so Orbit never writes to them.`;
-    case "already_written":
-      return `You have written to ${f} before. Autopilot only sends first messages; the follow ups are bumps.`;
-    case "open_chat":
-      return `You are already talking with ${f}, so there is no first message to send.`;
-    case "pending":
-      return `A first message to ${f} is already drafted or waiting in the batch.`;
-    case "recruiter":
-      return `${f} is a recruiter${at}. Autopilot never writes a first message to a recruiter; that one is yours to send.`;
-    case "faculty":
-      return `${f} is faculty. Autopilot writes to faculty only for a research goal.`;
-    case "not_target_company":
-      return c.company ? `${f} is at ${c.company}, which is not one of the companies on your goals.` : `Orbit does not know where ${f} works, so it cannot tell they are at a company on your goals.`;
-    case "not_close":
-      return `${f} is not an alum, not someone you know well (closeness ${AUTO_SEND_MIN_SCORE} or more) and not a friend's contact, so a first message to them is yours to send.`;
-    case "no_email":
-      return `Orbit has no email address for ${f}, and autopilot sends by email only.`;
-    case "no_hook":
-      return `Orbit has nothing researched about ${f} to open with yet, and a first message on its own needs one.`;
-    case "target_met":
-      return `This week's target is met, so ${f} waits for next week.`;
-    case "paced":
-      return `That morning's share of your weekly target is already planned, so ${f} moves to the next day.`;
-    case "weekly_cap":
-      return `Autopilot already has ${SEND_CAPS.autoFirstTouchesPerWeek} first messages this week, its weekly limit, so ${f} waits for next week.`;
-    case "daily_cap":
-      return `Autopilot already has ${SEND_CAPS.autoFirstTouchesPerDay} first messages for that morning, its daily limit, so ${f} moves to the next day.`;
-    case "same_firm_today":
-      return `${ctx.other ?? "Someone else"}${at} gets a first message that morning, and autopilot never writes to two people at one firm on the same day, so ${f} moves to the next day.`;
+
+// supabase/functions/_shared/zones.ts
+function validZone(tz) {
+  if (!tz) return void 0;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz;
+  } catch {
+    return void 0;
   }
 }
-function planFirstTouchDay(i) {
-  const quota = Math.max(
-    0,
-    Math.min(
-      SEND_CAPS.autoFirstTouchesPerDay - i.onDay,
-      SEND_CAPS.autoFirstTouchesPerWeek - i.thisWeek,
-      i.remaining > 0 ? Math.ceil(i.remaining / Math.max(1, i.daysLeft)) : 0
-    )
-  );
-  const order = (c) => (c.isAlumni ? 200 : 0) + (firstTouchRoute(c) === "direct" ? 100 : 0) + c.score;
-  const sorted = [...i.candidates].sort((a, b) => order(b) - order(a) || a.name.localeCompare(b.name));
-  const firms = new Map(i.firmsOnDay.map((f) => [f.firm, f.name]));
-  const picks = [];
-  const skipped = [];
-  const skip = (c, rule, other) => skipped.push({
-    personId: c.personId,
-    name: c.name,
-    company: c.company ?? null,
-    rule,
-    reason: skipReason(rule, c, { other })
+function localParts(d, tz) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    weekday: "short"
+  }).formatToParts(d);
+  const get = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
+  const year = Number(get("year"));
+  const month = Number(get("month"));
+  const day2 = Number(get("day"));
+  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
+  return {
+    key: `${get("year")}-${get("month")}-${get("day")}`,
+    year,
+    month,
+    day: day2,
+    hour: Number(get("hour")) % 24,
+    minute: Number(get("minute")),
+    weekday
+  };
+}
+function offsetMs2(d, tz) {
+  const p2 = localParts(d, tz);
+  const asUtc = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute);
+  return asUtc - Math.floor(d.getTime() / 6e4) * 6e4;
+}
+function zonedTime2(key2, hour, minute, tz) {
+  const [y, m, d] = key2.split("-").map(Number);
+  const naive = Date.UTC(y, m - 1, d, hour, minute);
+  let t = naive - offsetMs2(new Date(naive), tz);
+  t = naive - offsetMs2(new Date(t), tz);
+  return new Date(t);
+}
+function addDaysKey(key2, n) {
+  const t = Date.parse(`${key2}T00:00:00Z`) + n * 864e5;
+  return new Date(t).toISOString().slice(0, 10);
+}
+var weekdayOfKey = (key2) => (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
+function zoneAbbrev(d, tz) {
+  for (const style of ["shortGeneric", "short"]) {
+    try {
+      const name = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: style }).formatToParts(d).find((p2) => p2.type === "timeZoneName")?.value;
+      if (name && style === "short") return name;
+      if (name && name.length <= 4 && !/^GMT/.test(name)) return name;
+    } catch {
+    }
+  }
+  return tz;
+}
+
+// packages/core/src/notes/callNotes.ts
+var CALL_MATCH_WINDOW_MS = 30 * 6e4;
+
+// supabase/functions/_shared/zoom.ts
+var ZOOM_WEBHOOK_MAX_AGE_MS = 5 * 6e4;
+
+// supabase/functions/_shared/slots/slots.ts
+var SLOT_MINUTES = 30;
+var DAY_START = { hour: 9, minute: 0 };
+var DAY_END = { hour: 17, minute: 30 };
+var BUFFER_MIN = 15;
+var LEAD_HOURS = 18;
+var HORIZON_BUSINESS_DAYS = 10;
+var FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy";
+function slotLabel(start, end, tz) {
+  const day2 = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    weekday: "short",
+    month: "short",
+    day: "numeric"
+  }).format(start);
+  const hm = (d) => new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).format(d);
+  return `${day2}, ${hm(start)} to ${hm(end)} ${zoneAbbrev(start, tz)}`;
+}
+function pickSlots(busy, opts) {
+  const count3 = opts.count ?? 3;
+  const from = opts.now.getTime() + LEAD_HOURS * 36e5;
+  const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
+  const out = [];
+  const buffer = BUFFER_MIN * 6e4;
+  let key2 = localParts(new Date(from), opts.userTz).key;
+  for (let i = 0; i < 31 && out.length < count3; i++, key2 = addDaysKey(key2, 1)) {
+    const dow = weekdayOfKey(key2);
+    if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
+    const dayStart2 = zonedTime2(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
+    const dayEnd = zonedTime2(key2, DAY_END.hour, DAY_END.minute, opts.userTz).getTime();
+    if (dayStart2 > until) break;
+    for (let s = dayStart2; s + SLOT_MINUTES * 6e4 <= dayEnd; s += SLOT_MINUTES * 6e4) {
+      const e = s + SLOT_MINUTES * 6e4;
+      if (s < from || e > until) continue;
+      if (busy.some((b) => s < b.end + buffer && e > b.start - buffer)) continue;
+      out.push({
+        start: new Date(s).toISOString(),
+        end: new Date(e).toISOString(),
+        label: slotLabel(new Date(s), new Date(e), opts.labelTz)
+      });
+      break;
+    }
+  }
+  return out;
+}
+function freeWindows(busy, opts) {
+  const from = opts.now.getTime() + LEAD_HOURS * 36e5;
+  const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
+  const days = opts.days ?? HORIZON_BUSINESS_DAYS;
+  const buffer = BUFFER_MIN * 6e4;
+  const step = 15 * 6e4;
+  const hm = (d) => new Intl.DateTimeFormat("en-US", {
+    timeZone: opts.labelTz,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true
+  }).format(new Date(d)).replace(/\u202f|\s/g, " ");
+  const out = [];
+  let key2 = localParts(new Date(from), opts.userTz).key;
+  for (let i = 0; i < 31 && out.length < days; i++, key2 = addDaysKey(key2, 1)) {
+    const dow = weekdayOfKey(key2);
+    if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
+    const dayStart2 = zonedTime2(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
+    const dayEnd = zonedTime2(key2, DAY_END.hour, DAY_END.minute, opts.userTz).getTime();
+    if (dayStart2 > until) break;
+    const spans = [];
+    for (let t = Math.max(dayStart2, Math.ceil(from / step) * step); t + step <= Math.min(dayEnd, until); t += step) {
+      if (busy.some((b) => t < b.end + buffer && t + step > b.start - buffer)) continue;
+      const last = spans[spans.length - 1];
+      if (last && last[1] === t) last[1] = t + step;
+      else spans.push([t, t + step]);
+    }
+    const usable3 = spans.filter(([a, b]) => b - a >= SLOT_MINUTES * 6e4);
+    const first = usable3[0];
+    if (!first) continue;
+    const day2 = new Intl.DateTimeFormat("en-US", {
+      timeZone: opts.labelTz,
+      weekday: "short",
+      month: "short",
+      day: "numeric"
+    }).format(new Date(first[0]));
+    out.push(
+      `${day2}: ${usable3.map(([a, b]) => `${hm(a)} to ${hm(b)}`).join(", ")} ${zoneAbbrev(new Date(first[0]), opts.labelTz)}`
+    );
+  }
+  return out;
+}
+var GOOGLE_TIMEOUT_MS = 2e4;
+var timedOut = (e) => {
+  const name = e?.name;
+  return name === "TimeoutError" || name === "AbortError";
+};
+async function googleCall(s, userId, url, body2) {
+  if (!s.tokens) throw new HttpError(503, "unconfigured", "Google is not configured");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token2 = await s.tokens.accessToken(userId);
+    let res;
+    try {
+      res = await s.fetch(url, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
+        body: JSON.stringify(body2),
+        signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS)
+      });
+    } catch (e) {
+      if (timedOut(e)) throw new HttpError(504, "upstream_timeout", "calendar timed out");
+      throw e;
+    }
+    if (res.status === 401 && attempt === 0) {
+      s.tokens.invalidate(userId);
+      await res.body?.cancel();
+      continue;
+    }
+    let json2 = {};
+    try {
+      json2 = await res.json();
+    } catch (e) {
+      if (timedOut(e)) throw new HttpError(504, "upstream_timeout", "calendar timed out");
+      json2 = {};
+    }
+    return { status: res.status, json: json2 };
+  }
+  return { status: 401, json: {} };
+}
+async function freeBusy(s, userId, timeMin, timeMax, tz) {
+  const r = await googleCall(s, userId, FREEBUSY_URL, {
+    timeMin: timeMin.toISOString(),
+    timeMax: timeMax.toISOString(),
+    timeZone: tz,
+    items: [{ id: "primary" }]
   });
-  for (const c of sorted) {
-    const block3 = firstTouchBlock(c, i.goal);
-    if (block3) {
-      skip(c, block3);
-      continue;
-    }
-    if (picks.length >= quota) {
-      skip(
-        c,
-        i.remaining <= picks.length ? "target_met" : i.thisWeek + picks.length >= SEND_CAPS.autoFirstTouchesPerWeek ? "weekly_cap" : i.onDay + picks.length >= SEND_CAPS.autoFirstTouchesPerDay ? "daily_cap" : "paced"
-      );
-      continue;
-    }
-    const firm = firmKey(c.company);
-    const other = firms.get(firm);
-    if (other !== void 0) {
-      skip(c, "same_firm_today", other);
-      continue;
-    }
-    firms.set(firm, c.name);
-    picks.push({ candidate: c, route: firstTouchRoute(c) });
+  if (r.status !== 200) throw new HttpError(502, "upstream", `calendar ${r.status}`);
+  const cal = r.json.calendars?.primary;
+  return (cal?.busy ?? []).map((b) => ({ start: Date.parse(b.start), end: Date.parse(b.end) }));
+}
+async function storedBusy(db2, userId, from, to) {
+  const rows = await db2.sql`
+    select start_at, end_at from orbit.calendar_events
+     where user_id = ${userId}::uuid and coalesce(status, 'confirmed') <> 'cancelled'
+       and start_at < ${to}::timestamptz and coalesce(end_at, start_at + interval '30 minutes') > ${from}::timestamptz`;
+  return rows.map((r) => {
+    const start = new Date(r.start_at).getTime();
+    return { start, end: r.end_at ? new Date(r.end_at).getTime() : start + 30 * 6e4 };
+  });
+}
+async function slotsFor(s, userId, opts = {}) {
+  const [u2] = await s.db.sql`select timezone from orbit.users where id = ${userId}::uuid`;
+  const userTz = validZone(u2?.timezone) ?? "America/New_York";
+  let personTz;
+  if (opts.personId) {
+    const [p2] = await s.db.sql`
+      select timezone from orbit.people where id = ${opts.personId}::uuid and user_id = ${userId}::uuid`;
+    personTz = validZone(p2?.timezone);
   }
-  return { picks, skipped, quota };
+  const labelTz = validZone(opts.tz) ?? personTz ?? userTz;
+  const now = s.now();
+  const timeMin = new Date(now.getTime() + LEAD_HOURS * 36e5);
+  const timeMax = addBusinessDays(now, HORIZON_BUSINESS_DAYS, userTz);
+  let busy;
+  let source = "google";
+  try {
+    busy = await freeBusy(s, userId, timeMin, timeMax, userTz);
+  } catch (e) {
+    if (!(e instanceof NeedsReauth) && !(e instanceof HttpError)) throw e;
+    busy = await storedBusy(s.db, userId, timeMin, timeMax);
+    source = "stored";
+  }
+  const count3 = Math.max(1, Math.min(5, opts.count ?? 3));
+  return {
+    slots: pickSlots(busy, { now, userTz, labelTz, count: count3, until: timeMax }),
+    windows: freeWindows(busy, { now, userTz, labelTz, until: timeMax }),
+    tz: labelTz,
+    source
+  };
+}
+var STATE_TTL_MS = 10 * 6e4;
+async function moveChat(db2, userId, chatId, to, reason2, now, actor = "system") {
+  const [c] = await db2.sql`
+    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  if (!c || c.stage === to) return;
+  await db2.sql`
+    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
+     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  await db2.sql`
+    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason2}, ${now}::timestamptz)`;
+}
+
+// packages/core/src/ownWords.ts
+var OWN_WORDS_KEYS = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard",
+  "neverDo"
+];
+var OWN_WORDS_MAX = 600;
+var CURRENT_JOB_MAX = 500;
+function cleanAnswer(v, max = OWN_WORDS_MAX) {
+  if (typeof v !== "string") return void 0;
+  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return t ? t.slice(0, max).trim() : void 0;
+}
+function cleanJobUrl(v) {
+  if (typeof v !== "string") return void 0;
+  let u2 = v.trim().replace(/[.,;:!?]+$/, "");
+  if (!u2) return void 0;
+  if (/^www\./i.test(u2)) u2 = `https://${u2}`;
+  try {
+    const parsed2 = new URL(u2);
+    if (parsed2.protocol !== "https:" && parsed2.protocol !== "http:") return void 0;
+    if (!parsed2.hostname.includes(".")) return void 0;
+    return u2.slice(0, CURRENT_JOB_MAX);
+  } catch {
+    return void 0;
+  }
+}
+function cleanCurrentJob(v) {
+  if (!v || typeof v !== "object") return void 0;
+  const o = v;
+  const url = cleanJobUrl(o.url);
+  const text4 = cleanAnswer(o.text, CURRENT_JOB_MAX);
+  if (!url && !text4) return void 0;
+  return { ...url ? { url } : {}, ...text4 ? { text: text4 } : {} };
+}
+function ownWordsOf(g) {
+  const out = {};
+  if (!g) return out;
+  for (const k of OWN_WORDS_KEYS) {
+    const v = cleanAnswer(g[k]);
+    if (v) out[k] = v;
+  }
+  const job = cleanCurrentJob(g.currentJob);
+  if (job) out.currentJob = job;
+  return out;
+}
+var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
+var LINE_ORDER = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard"
+];
+var LINE_LABELS = {
+  aim: "Going for",
+  success: "A good cycle looks like",
+  story: "Their story",
+  proudOf: "Good at or proud of",
+  wantToMeet: "Wants to meet",
+  networkingHard: "Finds hard about networking (set your tone by it)",
+  neverDo: "Never (their own rule, always follow it)"
+};
+function clip(s, max) {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
+}
+function ownWordsLines(g, max = 240, order = LINE_ORDER) {
+  const w = ownWordsOf(g);
+  const lines = [];
+  for (const k of ["neverDo", ...order.filter((x) => x !== "neverDo")])
+    if (w[k]) lines.push(`${LINE_LABELS[k]}: ${clip(w[k], max)}`);
+  if (w.currentJob) {
+    const job = [w.currentJob.text, w.currentJob.url].filter(Boolean).join(", ");
+    lines.push(`Going for this job now: ${clip(job, max)}`);
+  }
+  return lines;
 }
 
 // packages/core/src/style/voice.ts
 var VOICE_NOTES_MAX = 8;
 var VOICE_EDITS_FOR_DISTILL = 30;
-var VOICE_JUDGE_MIN = 2;
-var VOICE_HOLD_REASON = "didn't sound like you";
 var FORGOTTEN_KEEP = 100;
 var firstLine = (s) => (s.split("\n")[0] ?? "").trim();
 function greetingWords(pattern) {
@@ -18535,132 +19515,6 @@ function editObservations(edits, max = VOICE_NOTES_MAX) {
   );
   return kept.sort((a, b) => b.n - a.n || b.key.length - a.key.length).slice(0, max).map((f) => f.note);
 }
-var GREETING_RE = /^(hi|hey|hello|dear|good (?:morning|afternoon|evening)|greetings|hiya|yo)\b/i;
-var SIGNOFF_RE = /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|thanks so much|many thanks|best regards|kind regards|warm regards|thanks again|appreciate it|thank you so much|best wishes|warm wishes|with thanks|gratefully)[,!.]?$/i;
-function greetingFamily(line) {
-  const t = line.trim();
-  const m = t.match(GREETING_RE);
-  if (m) return m[1].toLowerCase().replace(/^good .*/, "good");
-  if (/^\{first\},?$/.test(t) || /^[A-Z][a-z]+(?:\s[A-Z][a-z]+)?,$/.test(t)) return "name";
-  return void 0;
-}
-function signoffFamily(line) {
-  const t = line.trim().replace(/[,!.]$/, "").toLowerCase();
-  if (!SIGNOFF_RE.test(line.trim())) return void 0;
-  if (/^(thank|many thanks|with thanks|appreciate|gratefully)/.test(t)) return "thanks";
-  if (/regards|sincerely|warmly|warm wishes|best wishes/.test(t)) return "regards";
-  if (/^(best|all the best)$/.test(t)) return "best";
-  return t;
-}
-var linesOf = (body2) => body2.split("\n").map((l) => l.trim()).filter(Boolean);
-function signoffAt(lines) {
-  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--)
-    if (signoffFamily(lines[i])) return i;
-  return -1;
-}
-var CONTRACTION = /\b[a-z]+'(m|re|ve|ll|d|t)\b|\b(it|that|there|here|what|who|he|she|let)'s\b/gi;
-var EXPANDED = /\b(i am|do not|does not|did not|cannot|can not|it is|that is|you are|we are|they are|i will|is not|are not|was not|would not|could not|should not|have not|will not|i have not|let us|there is)\b/gi;
-var has = (body2, phrase) => {
-  const p2 = phrase.trim().toLowerCase();
-  if (p2.length < 3) return false;
-  const esc = p2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^a-z0-9])${esc}($|[^a-z0-9])`, "i").test(body2);
-};
-function voiceCheck(draft, ctx) {
-  const { card } = ctx;
-  const problems = [];
-  const body2 = draft.body.replace(/\r/g, "");
-  const lines = linesOf(body2);
-  const own = personalStyle(card);
-  const exemplars2 = (ctx.exemplars ?? []).filter((e) => e.trim());
-  const cardGreet = new Set(
-    card.greetingPatterns.map((p2) => greetingFamily(p2)).filter((x) => !!x)
-  );
-  const cardSign = new Set(
-    card.signoffs.map((s) => signoffFamily(firstLine(s))).filter((x) => !!x)
-  );
-  for (const e of exemplars2) {
-    const el = linesOf(e);
-    const g = el[0] ? greetingFamily(el[0]) : void 0;
-    if (g) cardGreet.add(g);
-    const at = signoffAt(el);
-    if (at >= 0) cardSign.add(signoffFamily(el[at]));
-  }
-  const knows = own || exemplars2.length > 0;
-  const greet = lines[0] ? greetingFamily(lines[0]) : void 0;
-  if (knows && greet && cardGreet.size && !cardGreet.has(greet))
-    problems.push({
-      code: "greeting",
-      detail: `It opens with ${greet === "name" ? "their name alone" : `'${lines[0].split(/[\s,]/)[0]}'`}; you open with ${[...cardGreet].map((g) => g === "name" ? "their name" : `'${g[0].toUpperCase()}${g.slice(1)}'`).join(" or ")}.`
-    });
-  const signIdx = signoffAt(lines);
-  const sign = signIdx >= 0 ? signoffFamily(lines[signIdx]) : void 0;
-  if (knows && sign && cardSign.size && !cardSign.has(sign))
-    problems.push({
-      code: "signoff",
-      detail: `It signs off '${lines[signIdx].replace(/[,.]$/, "")}'; you sign off ${[...cardSign].map((s) => `'${s[0].toUpperCase()}${s.slice(1)}'`).join(" or ")}.`
-    });
-  const end = signIdx >= 0 ? signIdx : lines.length;
-  const middle = lines.slice(greet ? 1 : 0, end).join(" ");
-  const sentences3 = middle.split(/(?<=[.?!])\s+/).map((s) => s.trim()).filter((s) => wordCount(s) >= 3);
-  if (sentences3.length >= 3 && card.avgSentenceWords > 0) {
-    const avg = sentences3.reduce((n, s) => n + wordCount(s), 0) / sentences3.length;
-    const top = Math.max(card.avgSentenceWords * 1.75, card.avgSentenceWords + 9);
-    if (avg > top)
-      problems.push({
-        code: "sentence_length",
-        detail: `Its sentences run about ${Math.round(avg)} words; yours run about ${Math.round(card.avgSentenceWords)}.`
-      });
-    else if (card.avgSentenceWords >= 18 && avg < card.avgSentenceWords * 0.45)
-      problems.push({
-        code: "sentence_length",
-        detail: `Its sentences run about ${Math.round(avg)} words; yours run about ${Math.round(card.avgSentenceWords)}.`
-      });
-  }
-  const said = `${draft.subject ?? ""}
-${body2}`;
-  for (const a of card.avoid)
-    if (has(said, a)) problems.push({ code: "avoid", detail: `It says '${a.trim()}', which you never say.` });
-  const seen = new Set(card.avoid.map((a) => a.trim().toLowerCase()));
-  for (const n of activeVoiceNotes(ctx.notes)) {
-    const a = avoidOf(n);
-    if (a && !seen.has(a.toLowerCase()) && has(said, a)) {
-      seen.add(a.toLowerCase());
-      problems.push({ code: "note", detail: `It says '${a}'; ${lowerFirst(n.text.replace(/[.]$/, ""))}.` });
-      continue;
-    }
-    const t = n.text.toLowerCase();
-    if (/exclamation/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /!/.test(body2))
-      problems.push({
-        code: "note",
-        detail: `It has an exclamation mark; ${lowerFirst(n.text.replace(/[.]$/, ""))}.`
-      });
-    else if (/emoji/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /\p{Extended_Pictographic}/u.test(body2))
-      problems.push({ code: "note", detail: `It has an emoji; ${lowerFirst(n.text.replace(/[.]$/, ""))}.` });
-    else if (/first name only|only your first name|just your first name/.test(t) && signIdx >= 0) {
-      const name = lines[signIdx + 1];
-      if (name && name.split(/\s+/).length >= 2 && name.length < 40)
-        problems.push({
-          code: "note",
-          detail: `It signs with your full name; ${lowerFirst(n.text.replace(/[.]$/, ""))}.`
-        });
-    }
-  }
-  const bangs = (body2.match(/!/g) ?? []).length;
-  if (card.exclamationsPerMessage < 0.1 && (bangs >= 2 || own && bangs >= 1))
-    problems.push({ code: "exclamation", detail: "It uses exclamation marks; you write without them." });
-  const emoji = (body2.match(/\p{Extended_Pictographic}/gu) ?? []).length;
-  if (!card.emoji && (emoji >= 2 || own && emoji >= 1))
-    problems.push({ code: "emoji", detail: "It has emoji; you write without them." });
-  const contracted = (body2.match(CONTRACTION) ?? []).length;
-  const expanded = (body2.match(EXPANDED) ?? []).length;
-  if (own && !card.contractions && contracted >= 2)
-    problems.push({ code: "contractions", detail: "It uses contractions like I'm; you write them out." });
-  else if (own && card.contractions && contracted === 0 && expanded >= 2 && wordCount(body2) >= 40)
-    problems.push({ code: "contractions", detail: "It writes out I am and do not; you use contractions." });
-  return { ok: problems.length === 0, problems };
-}
-var lowerFirst = (s) => s ? s[0].toLowerCase() + s.slice(1) : s;
 var VOICE_DISTILL_SYSTEM = [
   "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
   `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
@@ -18699,1292 +19553,6 @@ var VOICE_JUDGE_SYSTEM = [
   "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
   "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
 ].join("\n");
-function voiceJudgeUser(draft, exemplars2) {
-  return [
-    "<sent_by_the_student>",
-    ...exemplars2.map((e, i) => `<email n="${i + 1}">
-${e.slice(0, 1500)}
-</email>`),
-    "</sent_by_the_student>",
-    `<draft>
-${draft.subject ? `Subject: ${draft.subject}
-` : ""}${draft.body.slice(0, 3e3)}
-</draft>`
-  ].join("\n");
-}
-
-// packages/core/src/suggestions/pace.ts
-var DAY4 = 864e5;
-var dayNo = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY4);
-var keyOf2 = (n) => new Date(n * DAY4).toISOString().slice(0, 10);
-var weekdayOf = (key2) => (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
-function isSendingDay(key2, quietDays = []) {
-  return isBusinessDayKey(key2) && !quietDays.includes(weekdayOf(key2));
-}
-function weekKeys(now, tz) {
-  const today = dayNo(todayKey(now, tz));
-  const monday = today - (weekdayOf(keyOf2(today)) + 6) % 7;
-  return Array.from({ length: 7 }, (_, i) => keyOf2(monday + i));
-}
-function weekPace(i) {
-  const quiet = i.quietDays ?? [];
-  const todayK = todayKey(i.now, i.tz);
-  const startK = i.startedAt ? todayKey(new Date(i.startedAt), i.tz) : void 0;
-  const week = weekKeys(i.now, i.tz);
-  const sending = week.filter((k) => isSendingDay(k, quiet));
-  const counted2 = startK ? sending.filter((k) => k > startK) : sending;
-  const target = sending.length && counted2.length < sending.length ? Math.ceil(i.target * counted2.length / sending.length) : counted2.length ? i.target : 0;
-  const sent = i.sentThisWeek;
-  const sentToday = Math.min(i.sentToday, sent);
-  const sentBefore = sent - sentToday;
-  const remaining = Math.max(0, target - sent);
-  const left = counted2.filter((k) => k >= todayK);
-  const todayCounts = left[0] === todayK;
-  const before = counted2.filter((k) => k < todayK).length;
-  const through = before + (todayCounts ? 1 : 0);
-  const share = (days) => counted2.length ? target * days / counted2.length : 0;
-  const expected = Math.round(share(through));
-  const even = todayCounts ? Math.ceil(Math.max(0, target - sentBefore) / left.length) : 0;
-  const today = Math.min(even, Math.max(0, i.dailyCap));
-  const leftToday = Math.min(Math.max(0, today - sentToday), remaining);
-  const slack = Math.max(1, target * 0.1);
-  const status = target > 0 && sent >= target ? "done" : startK === todayK ? "starting" : !todayCounts ? "resting" : share(before) - sentBefore >= slack ? "behind" : sent - expected >= slack ? "ahead" : "on_pace";
-  return {
-    target,
-    sent,
-    sentToday,
-    remaining,
-    workDays: counted2.length,
-    daysLeft: left.length,
-    today,
-    leftToday,
-    expected,
-    status,
-    capped: even > today,
-    days: week.map((key2) => ({
-      key: key2,
-      counted: counted2.includes(key2),
-      when: key2 < todayK ? "past" : key2 === todayK ? "today" : "future"
-    }))
-  };
-}
-
-// packages/core/src/knowledge/index.ts
-var ASK_RULES = {
-  bank: 'A banker is asked about their group and path: how they chose it, what the first year looks like, what separates the summer analysts who do well. Never about staffing or an office (consulting words), never whether the group still has seats, never off-cycle or diversity programs. When the summer cycle is already late, ask how they would approach recruiting from here, never "before recruiting starts".',
-  pe: `Someone in private equity is asked how they made the move and what surprised them about the work, or, if senior, what they look for in the analysts they hire. Never about a bank's group, summer analyst seats or "your bank".`,
-  trading: 'A trader or researcher is asked how they prepared and what the first months were like, or how they chose between trading and research; a desk head gets one question only they can answer. Never "the office" or "your group".',
-  vc: 'An investor is asked how they got into venture and what their week looks like, or whether to operate first; a founder raising money asks "would you be open to a look" with one line of traction. Never "your bank", never how juniors get staffed.',
-  consulting: 'A consultant is asked how they chose their office or practice, how staffing worked in their first year, or what case prep actually helped; a partner is asked for judgment, never about their first year. Never a "group" or a desk.',
-  big_tech: "An engineer or PM at a large company is asked what the team owns, how intern projects are picked or what to practise; a manager what they look for; a VP or head for a pointer to someone closer to the intern class. Proof beats adjectives. Never a referral ask to a stranger in a first message.",
-  tech: 'An engineer or PM is asked what the team owns, how they ended up there and what their first months were like; a manager what they look for in interns and new grads. One link to something the student built beats any adjective. Never a referral or "openings" in a first message to someone the student has not talked to.',
-  startup: "A founder or early employee is asked how they joined so early and what the stage is like; a founder what they look for in early hires. Never a referral in message one.",
-  academic: 'A professor is asked about their research and how students take part, or whether they take undergraduate research assistants and what they look for in one. Never their "first few months" or "the path to" their university.',
-  other: "Someone whose firm Orbit does not know is asked how they got into their field and what helped early on; a senior person what they look for in people starting out. Never bank, consulting or desk words."
-};
-
-// packages/core/src/drafts/niche.ts
-var JOB_NOW = /\b(hiring|open (role|position)s?|job (post|posting|listing)|apply(ing)? (for|to)|founding (engineer|ml|designer|pm)|new[- ]grad|full[- ]time (role|job)|internship at (a|an) (startup|seed|series))/i;
-var STARTUP_GOAL = /\b(startups?|seed|series [ab]|early[- ]stage|yc|y combinator|founding)\b/i;
-var RESEARCH_GOAL = /\b(research (position|assistant|opportunit|experience|lab)|undergrad(uate)? research|\bRA\b|lab position|join (a|the|their|his|her) (lab|group)|(a|the) lab\b|reu\b|urop\b|pura\b|research this (summer|fall|spring|winter))/i;
-var COLLAB_GOAL = /\b(collaborat|co-?author|joint (paper|project)|research partner)/i;
-var GRAD_DEGREE = /\b(phd|ph\.d|doctoral|postdoc)\b/i;
-function nicheFor(i) {
-  const goal = i.goalText ?? "";
-  const sector = sectorOf(i.recipient, i.targetFunctions ?? []);
-  const firm = firmKindOf(i.recipient, sector, i.targetFunctions ?? []);
-  switch (i.goalKind) {
-    case "fundraising":
-    case "sales":
-    case "hiring":
-    case "cofounder":
-    case "community":
-      return i.goalKind;
-    case "collaboration":
-      return firm === "academic" && !GRAD_DEGREE.test(i.degree ?? "") && RESEARCH_GOAL.test(goal) ? "research_position" : "research_collaboration";
-    default:
-      break;
-  }
-  if (firm === "academic" || RESEARCH_GOAL.test(goal))
-    return GRAD_DEGREE.test(i.degree ?? "") || COLLAB_GOAL.test(goal) ? "research_collaboration" : "research_position";
-  if (firm === "startup" && (JOB_NOW.test(goal) || STARTUP_GOAL.test(goal))) return "startup_job";
-  if (STARTUP_GOAL.test(goal) && JOB_NOW.test(goal)) return "startup_job";
-  if (firm === "bank") return "ib_coffee_chat";
-  if (firm === "consulting") return "consulting_coffee_chat";
-  if (firm === "pe" || firm === "vc" || firm === "trading") return "finance_coffee_chat";
-  if (firm === "big_tech" || firm === "tech" || firm === "startup") return "tech_recruiting";
-  return i.goalKind === "advice" ? "advice" : "general";
-}
-function stepOf(kind) {
-  switch (kind) {
-    case "first_touch":
-    case "warm_first_touch":
-    case "outreach":
-    case "intro_request":
-    case "referral_ask":
-      return "first";
-    case "bump":
-      return "follow_up";
-    case "reply":
-    case "schedule":
-      return "reply";
-    case "thank_you":
-      return "thank_you";
-    default:
-      return "other";
-  }
-}
-var COMMON_FOLLOW_UP = 'Open by pointing back to the first note in a few words ("Following up on my note from last week about ..."), then who the student is and the real link in one clause written for someone who may not remember the first note ("I am a junior at UT studying finance"), never as if they should. Add one new, true line of context, stated and never asked: something of the student’s from the inputs the first note did not use (a role, a project, a result), or a fact about them from the facts. The only question in the message is the same ask, in one line. Plain words, short sentences. Never "just bumping this", "circling back", "bringing this to the top of your inbox" or "in case it got buried", and no guilt.';
-var COMMON_REPLY = `If they named a time, check it against the free hours and take it when it is free; never turn down a free time they offered. Otherwise offer two or three exact start times (day, date, time and zone) inside the free hours that fit the week they named, at different times of day. Say how long and phone or video. Never write "I'm flexible, pick a time": choosing is the student's job. Only when nothing free fits, give the scheduling link or ask for two times that suit them. Never invent availability or hours the inputs do not give. Thanks in a few words, no gushing, no new questions.`;
-var NICHE_PLAYBOOKS = {
-  ib_coffee_chat: {
-    label: "an investment banking coffee chat",
-    first: 'Four to six short sentences. Open with the real link (same school or club, a referral, a shared employer) or one specific thing about their group. One line on who the student is, only the most relevant fact. Ask for 15 to 20 minutes by phone or Zoom to hear how they chose their group and what their first year has been like. Never a job, an interview, a referral, "openings" or a resume in a first message. Sign off with the full name.',
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP} Bankers expect a follow-up; two in total is normal.`,
-    reply: "They said yes: thank them in a few words, then offer two or three concrete times from the free slots (or take the time they gave), say phone or Zoom and how long, and stop. No new questions, no pitch.",
-    thankYou: "Within a day of the call: one specific thing they said and what the student will do with it, then a light permission to keep in touch. Never ask for a referral in the thank-you.",
-    firstWords: [60, 120],
-    sources: [
-      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
-      "https://www.wallstreetoasis.com/forum/investment-banking/what-kind-of-networking-cold-emails-do-you-respond-to",
-      "https://banking-at-michigan.squarespace.com/s/Email-Guide-for-IB-Recruitment-2.pdf"
-    ]
-  },
-  consulting_coffee_chat: {
-    label: "a consulting coffee chat",
-    first: 'Four to six short sentences. Open with the real link (school, club, office city) or one specific thing about their practice or office. One line on who the student is. Ask for 15 to 20 minutes to hear how they chose the firm and their office or practice, and what their first year of staffing was like. Never a referral, an interview or "openings" in a first message.',
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, confirm the medium and length, and stop.",
-    thankYou: "Within a day: one specific thing they said (about staffing, the case, the office) and what the student took from it, then a light permission to stay in touch.",
-    firstWords: [60, 120],
-    sources: [
-      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
-      "https://www.preplounge.com/en/blog/finance/investment-banking/interview/cold-email-ib"
-    ]
-  },
-  finance_coffee_chat: {
-    label: "a coffee chat in private equity, venture or trading",
-    first: "Four to six short sentences. The real link or one specific thing about their firm or a deal or post of theirs. One line on who the student is. Ask for 15 to 20 minutes on how they made the move into their seat and what the work is really like. Never a job or a referral in a first message.",
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the medium and length.",
-    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
-    firstWords: [60, 120],
-    sources: ["https://mergersandinquisitions.com/investment-banking/recruitment/networking/"]
-  },
-  tech_recruiting: {
-    label: "a recruiting chat with an engineer, PM or designer",
-    first: "Three to five sentences. The real link or one specific thing about their team or product. One line of proof about the student (something they built, with a result, or a link) rather than adjectives. Ask for 15 minutes on what the team owns and how they got there. Never a referral to a stranger in a first message.",
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the length.",
-    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
-    firstWords: [50, 110],
-    sources: ["https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job"]
-  },
-  startup_job: {
-    label: "a note to a startup about a role it is hiring for now",
-    first: `Direct and concrete, 60 to 130 words. Name the role (from the topic or facts) and one specific thing about the product or a recent post or launch, with the student's own short reaction to it (what it made them think, never a summary). Proof of work is the heart of it: the student's strongest project or job from the inputs, by name, with what it did and its number or result and the tools used, in one or two plain sentences, and its link when the inputs give one (a GitHub or portfolio link goes in as it is). Never "I can share what I have built": show it. One line on why this company now, tied to the student. The ask: a short call about the role, or the best way to be considered. Subject names the role and the proof in a few words ("Backend intern: Go retry queue, 80% fewer failures"). Interest in the open role is welcome here; never "any openings?", never a referral ask to a stranger, never "passionate about startups".`,
-    followUp: `After about a week, three or four sentences: point back to the first note and the role in a few words, the student's proof again in one clause (the project by name and its number), then one new, concrete thing tied to their product or a post of theirs: a specific idea (what, for whom, how the student would try it), a short take on their launch, or a new piece of work with its result or link. "I keep thinking about your product" is not new. The same ask in one line. Stop after two follow-ups.`,
-    reply: "They want to talk: say yes and name the role once, take their time or offer two or three concrete times from the free slots, and answer what they asked (a GitHub link, hours, a start date) with what the student gave, including the link itself when the inputs have it. One concrete thing the student would bring up only if it comes from the inputs. Short.",
-    thankYou: "Within a day: thank them, one thing from the conversation that made the role more interesting, and anything promised (a link, a sample) or when it will come.",
-    firstWords: [60, 130],
-    sources: [
-      "https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job",
-      "https://nextplayso.substack.com/p/extremely-practical-advice-for-getting",
-      "https://www.colinkeeley.com/blog/cold-email-your-way-into-an-internshipjob-at-any-startup"
-    ]
-  },
-  research_position: {
-    label: "an undergraduate asking about a place in a lab",
-    first: 'Formal and warm: "Dear Professor X" (a PhD student or postdoc by first name). 80 to 180 words in two or three short paragraphs. Name one specific paper or project of theirs from the facts and one honest sentence on what drew the student to it, never a copied summary. Their year and major, the relevant coursework or skills, any lab or project experience, or plainly that they are new and eager to learn. Their availability (hours a week, which terms) when the inputs give it. One ask, a single question: whether there might be a place for an undergraduate in the lab (to a PhD student or postdoc: whether they would have 15 minutes to talk about getting started). Never two questions joined by "or". Offer to send a CV and transcript; never say they are attached. Never flattery, never asking about pay first. Subject names the research area and that they are an undergraduate.',
-    followUp: "After one to two weeks, three short polite sentences, 40 to 70 words, never a second copy of the first note: point back to it and the paper or project it named; year and major with the student’s most relevant skill or result in one clause (a course grade, a tool, a project) and the availability in hours a week or terms when the inputs give it; then the same ask and the offer of a CV and transcript. Professors are busy and a follow-up is normal.",
-    reply: "Answer exactly what they asked (availability, interests, CV) with what the student gave and nothing more. Weekly availability for lab work (hours a week, which days, which terms) comes only from the student's own words; the calendar's free hours are for meeting times only and never stand in for it. When the student gave no weekly availability, say they will send their schedule. Offer times from the free hours if a meeting is proposed. When they asked about a paper, a review or a project, one honest sentence on it. Say the CV or transcript will follow today rather than claiming an attachment, and only when they asked for it. Short and formal.",
-    thankYou: "After meeting: thank them, one thing they said about the project, and the next step that was agreed (a reading, a start date, a form).",
-    firstWords: [80, 180],
-    sources: [
-      "https://urop.mit.edu/students/resources/approaching-faculty/email-templates/",
-      "https://exl.cns.utexas.edu/do-research/find-research-lab/how-reach-out-professors",
-      "https://our.unc.edu/find/emails-to-faculty/",
-      "https://pcur.princeton.edu/2025/04/21/cracking-cold-emails-reaching-out-to-professors-in-a-way-that-works/"
-    ]
-  },
-  research_collaboration: {
-    label: "a researcher proposing a collaboration",
-    first: 'Precise and collegial, 50 to 150 words. One specific question about their paper and the overlap with the student’s own work, named concretely. The ask: a 20 minute call to compare notes, or whether they would be open to it. Never flattery, never a vague "let’s collaborate".',
-    followUp: `After about two weeks, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they said, propose concrete times from the free slots if they want to talk, short.",
-    thankYou: "After the call: the one idea agreed on and the next step with its owner.",
-    firstWords: [50, 150],
-    sources: ["https://urop.mit.edu/students/resources/approaching-faculty/email-templates/"]
-  },
-  fundraising: {
-    label: "a founder writing to an investor",
-    first: 'Crisp, numbers first: two lines on what the company does and why now, one line of traction only if the inputs give one, then "would you be open to a look?" Never a valuation, a fake deadline or the whole pitch.',
-    followUp: `After about a week, two sentences with one new number or milestone if the inputs give one. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they asked, offer times from the free slots, and send what they asked for if the inputs have it.",
-    thankYou: "After the meeting: thank them, the one question they raised and when the answer comes.",
-    firstWords: [50, 120],
-    sources: ["packages/core/src/knowledge/fundraising.md"]
-  },
-  sales: {
-    label: "a first sales note",
-    first: 'Short and concrete: the trigger or a specific observation about them, what the product does for people like them in plain words with one result if the inputs give one, then "worth a quick look?" with an out.',
-    followUp: `After about a week, one new reason it matters to them now. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they said and offer times from the free slots. No feature list.",
-    thankYou: "After the call: the one problem they named and the next step.",
-    firstWords: [40, 90],
-    sources: ["packages/core/src/knowledge/sales.md"]
-  },
-  hiring: {
-    label: "a founder recruiting someone",
-    first: 'Direct and respectful of their current job: why them (something they built or did), the company and stage and the one thing that makes the role interesting, then "open to hearing about it?"',
-    followUp: `After about a week, one new line about the role or the team. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they asked and offer times from the free slots.",
-    thankYou: "After the call: thank them and the next step.",
-    firstWords: [50, 110],
-    sources: ["packages/core/src/knowledge/hiring.md"]
-  },
-  advice: {
-    label: "asking someone for advice",
-    first: 'Warm and humble: the real link, the one question only this person can answer, and 15 to 20 minutes with an easy out. Never "any advice you have", never "be my mentor".',
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "Thank them briefly, take their time or offer two or three concrete times from the free slots.",
-    thankYou: "Within a day: what they said and what the student will do with it.",
-    firstWords: [50, 120],
-    sources: ["packages/core/src/knowledge/advice.md"]
-  },
-  cofounder: {
-    label: "looking for a co-founder",
-    first: "Peer to peer: what the student is building and why, why this person (what they built or spent years inside), and 20 minutes to compare notes on the problem. Never equity or titles.",
-    followUp: `After about a week, one new line on the problem or progress. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they said and offer times from the free slots.",
-    thankYou: "After the call: the one thing to try next and who does it.",
-    firstWords: [50, 120],
-    sources: ["packages/core/src/knowledge/cofounder.md"]
-  },
-  community: {
-    label: "an invitation to an event or group",
-    first: "Friendly and concrete: the named event or group with the date and place, who else is coming if the inputs say so, why this person would add something, and a plain invitation.",
-    followUp: "Closer to the date, one line with the details and the invitation again.",
-    reply: "Confirm the details they asked about.",
-    thankYou: "After the event: thank them for coming and one thing from it.",
-    firstWords: [40, 100],
-    sources: ["packages/core/src/knowledge/community.md"]
-  },
-  general: {
-    label: "a networking message",
-    first: "The real link or one specific thing about them, one line on who the student is, and one small, clear ask with an easy out.",
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they said, offer concrete times from the free slots if they want to talk, short.",
-    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
-    firstWords: [50, 120],
-    sources: ["packages/core/src/knowledge/etiquette.md"]
-  }
-};
-var NICHE_FORM = {
-  ib_coffee_chat: { ask: "call", gradeMax: 7, callMinutes: 15 },
-  consulting_coffee_chat: { ask: "call", gradeMax: 7, callMinutes: 15 },
-  finance_coffee_chat: { ask: "call", gradeMax: 7, callMinutes: 15 },
-  tech_recruiting: { ask: "call", gradeMax: 7, callMinutes: 15 },
-  startup_job: { ask: "call", gradeMax: 9, callMinutes: 20 },
-  research_position: {
-    ask: "question",
-    gradeMax: 10,
-    greeting: '"Dear Professor <last name>," for faculty (a PhD student, postdoc or lab manager by first name), whatever <voice> uses for greetings',
-    callMinutes: 20
-  },
-  research_collaboration: {
-    ask: "question",
-    gradeMax: 10,
-    greeting: '"Dear Professor <last name>," for faculty not yet met, whatever <voice> uses for greetings',
-    callMinutes: 20
-  },
-  fundraising: { ask: "interest", gradeMax: 8, callMinutes: 30 },
-  sales: { ask: "interest", gradeMax: 7, callMinutes: 20 },
-  hiring: { ask: "interest", gradeMax: 7, callMinutes: 20 },
-  advice: { ask: "call", gradeMax: 7, callMinutes: 15 },
-  cofounder: { ask: "call", gradeMax: 7, callMinutes: 20 },
-  community: { ask: "question", gradeMax: 7 },
-  general: { ask: "call", gradeMax: 7, callMinutes: 15 }
-};
-var FIRM_ASK_NICHES = /* @__PURE__ */ new Set([
-  "ib_coffee_chat",
-  "consulting_coffee_chat",
-  "finance_coffee_chat",
-  "tech_recruiting",
-  "advice",
-  "general"
-]);
-function nicheWords(niche) {
-  return NICHE_PLAYBOOKS[niche].firstWords;
-}
-function draftPlaybook(i) {
-  const niche = nicheFor(i);
-  const form = NICHE_FORM[niche];
-  const lines = nicheRules(niche, i.kind, i.goalBrief);
-  const step = stepOf(i.kind);
-  if (step === "first" && FIRM_ASK_NICHES.has(niche)) {
-    const sector = sectorOf(i.recipient, i.targetFunctions ?? []);
-    lines.push(ASK_RULES[firmKindOf(i.recipient, sector, i.targetFunctions ?? [])]);
-  }
-  if (form.greeting && step !== "other") lines.push(`Greeting: ${form.greeting}.`);
-  if (form.callMinutes && (step === "first" || step === "reply"))
-    lines.push(
-      `A call here is ${form.callMinutes} minutes unless they named a length; a reply that sets one up says the length and phone or video.`
-    );
-  return { niche, label: NICHE_PLAYBOOKS[niche].label, form, lines };
-}
-function nicheRules(niche, kind, goalBrief) {
-  const p2 = NICHE_PLAYBOOKS[niche];
-  const step = stepOf(kind);
-  const rule = step === "first" ? p2.first : step === "follow_up" ? p2.followUp : step === "reply" ? `${p2.reply} ${COMMON_REPLY}` : step === "thank_you" ? p2.thankYou : "";
-  const out = rule ? [`This is ${p2.label}. ${rule}`] : [];
-  const brief = goalBrief?.trim();
-  if (brief) out.push(`For this goal in particular: ${brief.slice(0, 700)}`);
-  return out;
-}
-
-// packages/core/src/drafts/compose.ts
-var READING_GRADE_MAX = 7;
-var LINKEDIN_MESSAGE_MAX = 400;
-var CONNECTION_NOTE_MAX = 200;
-var SUBJECT_MAX_CHARS = 45;
-var FIRST_TOUCH_KINDS = /* @__PURE__ */ new Set([
-  "first_touch",
-  "warm_first_touch",
-  "outreach"
-]);
-var ONE_ASK_KINDS = /* @__PURE__ */ new Set([
-  "first_touch",
-  "warm_first_touch",
-  "outreach",
-  "intro_request",
-  "bump",
-  "referral_ask",
-  "schedule"
-]);
-var PLAIN_SWAPS = [
-  [/\breaching out\b/gi, "writing"],
-  [/\breached out\b/gi, "wrote"],
-  [/\breach out\b/gi, "write"]
-];
-function plainPhrases(text4) {
-  let out = text4;
-  for (const [re, plain4] of PLAIN_SWAPS)
-    out = out.replace(
-      re,
-      (m) => m[0] === m[0].toUpperCase() ? plain4[0].toUpperCase() + plain4.slice(1) : plain4
-    );
-  return out;
-}
-var LONG_SUBJECT_NICHES = /* @__PURE__ */ new Set([
-  "research_position",
-  "research_collaboration",
-  "startup_job"
-]);
-var COMPOSE_BANNED_PHRASES = [
-  "amazing",
-  "incredible",
-  "inspiring",
-  "i hope this finds you well",
-  "hope this finds you well",
-  "quick question"
-];
-function wordRange(kind, goal, niche) {
-  if (FIRST_TOUCH_KINDS.has(kind)) return niche ? nicheWords(niche) : goal === "sales" ? [40, 90] : [50, 110];
-  if (kind === "bump") return niche ? [20, 75] : [15, 50];
-  return [MIN_WORDS[kind], MAX_WORDS[kind]];
-}
-function syllables(word) {
-  let w = word.toLowerCase().replace(/[^a-z]/g, "");
-  if (!w) return 0;
-  if (w.length <= 3) return 1;
-  w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, (m) => m[0]).replace(/^y/, "");
-  return Math.max(1, w.match(/[aeiouy]+/g)?.length ?? 0);
-}
-function prose(body2) {
-  const lines = body2.split("\n").map((l) => l.trim()).filter(Boolean).filter(
-    (l, i, all) => !(i === 0 && /^(hi|hey|hello|dear)\b[^.!?]{0,40}[,!]?$/i.test(l)) && !(i >= all.length - 2 && /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|[A-Z][a-z]+)[,!.]?$/.test(
-      l
-    ))
-  );
-  const text4 = lines.join(" ");
-  const sentences3 = text4.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => /[A-Za-z]/.test(s));
-  const words6 = text4.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
-  return { words: words6, sentences: sentences3 };
-}
-function fleschKincaidGrade(body2) {
-  const { words: words6, sentences: sentences3 } = prose(body2);
-  if (!words6.length || !sentences3.length) return 0;
-  const syl = words6.reduce((s, w) => s + syllables(w), 0);
-  return 0.39 * (words6.length / sentences3.length) + 11.8 * (syl / words6.length) - 15.59;
-}
-var ASK_PHRASE = /\b(would you|could you|could we|can we|can you|are you open|open to|worth a (quick )?look|happy to (chat|talk|hop)|let me know if|would it be|do you have|are you up for|might you|would love (it )?if you)\b/i;
-function asksIn(body2) {
-  return prose(body2).sentences.filter((s) => s.endsWith("?") || ASK_PHRASE.test(s));
-}
-function cleanSubject(subject) {
-  return subject.replace(/^\s*((re|fwd?)\s*:\s*)+/i, "").trim();
-}
-var READING_GRADE_SLACK = 1;
-function wordHit(lower2, phrase) {
-  return new RegExp(`(^|[^a-z])${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`).test(lower2);
-}
-function validateComposed(msg, ctx) {
-  const issues = [];
-  const block3 = (code, detail) => issues.push({ code, detail, blocking: true });
-  const body2 = msg.body;
-  const lower2 = body2.toLowerCase();
-  const words6 = wordsIn(body2);
-  const grade = Math.round(fleschKincaidGrade(body2) * 10) / 10;
-  const v1 = validateDraft(
-    {
-      body: body2,
-      subject: msg.subject ?? void 0,
-      claims: msg.hooks.map((h) => ({ text: h.text, kind: "about_person" }))
-    },
-    {
-      kind: msg.kind,
-      facts: ctx.facts ?? [],
-      allowedUrls: ctx.allowedUrls ?? [],
-      recipientEmail: ctx.recipientEmail,
-      recipientFirstName: msg.kind === "forwardable_blurb" ? "" : ctx.recipientFirstName,
-      recipientFullName: ctx.recipientFullName,
-      channel: msg.channel
-    }
-  );
-  const v1Skip = /* @__PURE__ */ new Set([
-    "too_long",
-    "too_short",
-    "no_specific_line",
-    "ask_without_number",
-    "exclamations",
-    "em_dash"
-  ]);
-  for (const i of v1) if (!v1Skip.has(i.code)) issues.push(i);
-  if (msg.channel === "linkedin") {
-    const max = ctx.connectionNote ? CONNECTION_NOTE_MAX : LINKEDIN_MESSAGE_MAX;
-    if (body2.length > max)
-      block3(
-        ctx.connectionNote ? "connection_note_too_long" : "linkedin_too_long",
-        `${body2.length} characters, at most ${max}`
-      );
-    if (FIRST_TOUCH_KINDS.has(msg.kind) && words6 < 12) block3("words_out_of_range", `${words6} words`);
-  } else {
-    const [min, max] = wordRange(msg.kind, ctx.goal, ctx.niche);
-    if (words6 < min || words6 > max) block3("words_out_of_range", `${words6} words, want ${min}–${max}`);
-  }
-  const gradeMax = ctx.niche ? NICHE_FORM[ctx.niche].gradeMax : READING_GRADE_MAX;
-  if (grade > gradeMax + READING_GRADE_SLACK)
-    block3("reading_grade", `grade ${grade}, want ${gradeMax} or lower`);
-  else if (grade > gradeMax)
-    issues.push({
-      code: "reading_grade",
-      detail: `grade ${grade}, want ${gradeMax} or lower`,
-      blocking: false
-    });
-  const asks = asksIn(body2);
-  const wantsNone = msg.kind === "reengage" && (msg.ask?.kind ?? "none") === "none";
-  if (wantsNone) {
-    if (asks.length) block3("several_asks", `a re-engage note asks nothing: ${asks[0]}`);
-  } else if (ONE_ASK_KINDS.has(msg.kind) || msg.kind === "reengage") {
-    if (!asks.length) block3("no_ask", "no ask");
-    else if (asks.length > 1) block3("several_asks", `${asks.length} asks: ${asks.join(" | ")}`);
-  } else if (asks.length > 1) block3("several_asks", `${asks.length} asks: ${asks.join(" | ")}`);
-  if (msg.channel === "gmail") {
-    const subject = cleanSubject(msg.subject ?? "");
-    if (!subject) {
-      if (FIRST_TOUCH_KINDS.has(msg.kind) || msg.kind === "intro_request")
-        block3("subject_missing", "no subject");
-    } else {
-      const n = subject.split(/\s+/).length;
-      const [maxWords, maxChars] = ctx.niche && LONG_SUBJECT_NICHES.has(ctx.niche) ? [8, 60] : [6, SUBJECT_MAX_CHARS];
-      if (n < 2 || n > maxWords || subject.length > maxChars)
-        block3(
-          "subject_length",
-          `${n} words, ${subject.length} characters (2–${maxWords} words, ≤ ${maxChars})`
-        );
-      const caps = subject.split(/\s+/).slice(1).filter(
-        (w) => /^[A-Z]/.test(w) && !new RegExp(`\\b${w.replace(/[^A-Za-z0-9]/g, "")}\\b`).test(ctx.inputs)
-      );
-      if (caps.length) block3("subject_case", `capitalised: ${caps.join(", ")}`);
-      if (BANNED_SUBJECT_PATTERNS.some((re) => re.test(subject)) || COMPOSE_BANNED_PHRASES.some((p2) => wordHit(subject.toLowerCase(), p2)) || /[!?]{2,}|\b(urgent|re:|fwd:)/i.test(subject))
-        block3("subject_banned", subject);
-    }
-  }
-  if (FIRST_TOUCH_KINDS.has(msg.kind) && !msg.hooks.some((h) => h.text.trim() && h.sourceId.trim()))
-    block3("hook_missing", "a first touch needs at least one hook with its source");
-  for (const u2 of unsupportedDetails(`${msg.subject ?? ""}
-${body2}`, ctx.inputs))
-    block3("unknown_detail", `${u2} is not in the inputs`);
-  for (const p2 of COMPOSE_BANNED_PHRASES) if (wordHit(lower2, p2)) block3("banned_phrase", p2);
-  if (/[—–]/.test(body2)) block3("em_dash", "no dashes; use a comma or a period");
-  const bangs = (body2.match(/!/g) ?? []).length;
-  const allowed2 = (ctx.style?.exclamationsPerMessage ?? 0) > 0 ? 1 : 0;
-  if (bangs > allowed2)
-    block3("exclamation", `${bangs} exclamation marks${allowed2 ? ", at most one in your voice" : ""}`);
-  if (msg.kind === "forwardable_blurb") {
-    if (/\b(I|I'm|I've|I'd|my|me)\b/.test(body2))
-      block3("third_person", "write it about the student, not as them");
-    if (ctx.userFirstName && !body2.includes(ctx.userFirstName))
-      block3("third_person", `name ${ctx.userFirstName}`);
-  }
-  const seen = /* @__PURE__ */ new Set();
-  const deduped = issues.filter((i) => {
-    const k = `${i.code}|${i.detail}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-  return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words6, grade };
-}
-
-// packages/core/src/drafts/typing.ts
-var TYPING_SAMPLES = 40;
-var MIN_SAMPLES = 5;
-var LOWER_SHARE = 0.6;
-var SIGN_SHARE = 0.3;
-var hasWords = (s) => /[A-Za-z]{3}/.test(s) && s.trim().length > 20;
-var opening = (s) => s.replace(/^[\s"'(\-*•>]+/, "");
-function learnTyping(newestFirst, firstName) {
-  const samples = newestFirst.filter(hasWords).slice(0, TYPING_SAMPLES);
-  if (samples.length < MIN_SAMPLES) return void 0;
-  const lower2 = samples.filter((s) => /^[a-z]/.test(opening(s))).length;
-  const name = firstName?.trim().toLowerCase();
-  const signed = name ? samples.filter((s) => new RegExp(`(^|[\\s,\\-])${escapeRe2(name)}[\\s.!]*$`, "i").test(s.trim())).length : 0;
-  return {
-    casing: lower2 / samples.length >= LOWER_SHARE ? "lower" : "proper",
-    signs: signed / samples.length >= SIGN_SHARE,
-    from: samples.length
-  };
-}
-function escapeRe2(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-var PROTECTED = /(https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|@\w+|\b[\w-]+\.(?:com|io|ai|co|org|net|dev|app|today)\b\S*)/g;
-function mapUnprotected(text4, fn) {
-  let out = "";
-  let at = 0;
-  for (const m of text4.matchAll(PROTECTED)) {
-    out += fn(text4.slice(at, m.index)) + m[0];
-    at = (m.index ?? 0) + m[0].length;
-  }
-  return out + fn(text4.slice(at));
-}
-var SIGNOFF_WORDS = /^(best|thanks|thank you|thanks so much|cheers|regards|best regards|warmly|talk soon|all the best)[,.!]?$/i;
-function dropSignoff(body2, firstName) {
-  const name = firstName.trim().toLowerCase();
-  if (!name) return body2;
-  const lines = body2.replace(/\s+$/, "").split("\n");
-  const last = lines[lines.length - 1]?.trim().replace(/^[-–—]\s*/, "").toLowerCase();
-  if (last !== name) return body2;
-  lines.pop();
-  const above = lines[lines.length - 1]?.trim();
-  if (above && SIGNOFF_WORDS.test(above)) lines.pop();
-  return lines.join("\n").replace(/\s+$/, "");
-}
-function properCase(text4) {
-  const withI = mapUnprotected(text4, (part2) => part2.replace(/\bi(?='(?:m|ll|d|ve|re)\b|\b)/g, "I"));
-  return withI.replace(/(^\s*|[.!?]\s+|\n\s*)([a-z])/g, (m, lead, c, at) => {
-    const rest = withI.slice(at + lead.length);
-    if (/^(https?:\/\/|www\.|[\w.+-]+@|[\w-]+\.(com|io|ai|co|org|net|dev|app|today)\b)/.test(rest)) return m;
-    return lead + c.toUpperCase();
-  });
-}
-function applyTyping(body2, style, opts) {
-  if (!style) return body2;
-  let out = body2;
-  if (opts.channel === "linkedin" && !style.signs && opts.firstName) out = dropSignoff(out, opts.firstName);
-  out = style.casing === "lower" ? mapUnprotected(out, (p2) => p2.toLowerCase()) : properCase(out);
-  return out;
-}
-
-// supabase/functions/_shared/compose/compose.ts
-import { z as z5 } from "npm:zod@3.25.76/v4";
-
-// supabase/functions/_shared/rows.ts
-function iso3(v) {
-  if (v === null || v === void 0 || v === "") return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-function isoRow(r) {
-  const out = {};
-  for (const [k, v] of Object.entries(r)) out[k] = v instanceof Date ? v.toISOString() : v;
-  return out;
-}
-var num3 = (v, fallback = 0) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-};
-var vec = (e) => `[${e.map((x) => Number.isFinite(x) ? x : 0).join(",")}]`;
-function firstNameOf(p2) {
-  const f = typeof p2.first_name === "string" && p2.first_name.trim() ? p2.first_name.trim() : "";
-  if (f) return f;
-  const d = typeof p2.display_name === "string" ? p2.display_name.trim() : "";
-  return d.split(/\s+/)[0] || "there";
-}
-function lastNameOf(p2) {
-  const l = typeof p2.last_name === "string" && p2.last_name.trim() ? p2.last_name.trim() : "";
-  if (l) return l;
-  const words6 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
-  return words6.length > 1 ? words6[words6.length - 1] : void 0;
-}
-
-// supabase/functions/_shared/zones.ts
-function validZone(tz) {
-  if (!tz) return void 0;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return tz;
-  } catch {
-    return void 0;
-  }
-}
-function localParts(d, tz) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    weekday: "short"
-  }).formatToParts(d);
-  const get = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
-  const year = Number(get("year"));
-  const month = Number(get("month"));
-  const day2 = Number(get("day"));
-  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
-  return {
-    key: `${get("year")}-${get("month")}-${get("day")}`,
-    year,
-    month,
-    day: day2,
-    hour: Number(get("hour")) % 24,
-    minute: Number(get("minute")),
-    weekday
-  };
-}
-function offsetMs2(d, tz) {
-  const p2 = localParts(d, tz);
-  const asUtc = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute);
-  return asUtc - Math.floor(d.getTime() / 6e4) * 6e4;
-}
-function zonedTime(key2, hour, minute, tz) {
-  const [y, m, d] = key2.split("-").map(Number);
-  const naive = Date.UTC(y, m - 1, d, hour, minute);
-  let t = naive - offsetMs2(new Date(naive), tz);
-  t = naive - offsetMs2(new Date(t), tz);
-  return new Date(t);
-}
-function addDaysKey(key2, n) {
-  const t = Date.parse(`${key2}T00:00:00Z`) + n * 864e5;
-  return new Date(t).toISOString().slice(0, 10);
-}
-var weekdayOfKey = (key2) => (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
-function zoneAbbrev(d, tz) {
-  for (const style of ["shortGeneric", "short"]) {
-    try {
-      const name = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: style }).formatToParts(d).find((p2) => p2.type === "timeZoneName")?.value;
-      if (name && style === "short") return name;
-      if (name && name.length <= 4 && !/^GMT/.test(name)) return name;
-    } catch {
-    }
-  }
-  return tz;
-}
-
-// packages/core/src/notes/callNotes.ts
-var CALL_MATCH_WINDOW_MS = 30 * 6e4;
-
-// supabase/functions/_shared/zoom.ts
-var ZOOM_TOKEN_URL = "https://zoom.us/oauth/token";
-var ZOOM_API = "https://api.zoom.us/v2";
-var zoomAccessName = (userId) => `zoom_access:${userId}`;
-var zoomRefreshName = (userId) => `zoom_refresh:${userId}`;
-var ZoomSignInNeeded = class extends Error {
-  constructor() {
-    super("zoom_sign_in_needed");
-  }
-};
-var ZoomTokenError = class extends Error {
-  constructor(status, code) {
-    super(`zoom token ${status} ${code}`);
-    this.status = status;
-    this.code = code;
-  }
-};
-var stored;
-var STORED_TTL_MS = 6e4;
-async function zoomKeys(env2, db2, now = Date.now()) {
-  if (env2?.clientId && env2.clientSecret) return { clientId: env2.clientId, clientSecret: env2.clientSecret };
-  if (!stored || now - stored.at > STORED_TTL_MS) {
-    const none = () => void 0;
-    const [id, secret] = await Promise.all([
-      providerSecret(none, db2, "ZOOM_CLIENT_ID"),
-      providerSecret(none, db2, "ZOOM_CLIENT_SECRET")
-    ]);
-    stored = { at: now, id, secret };
-  }
-  const clientId = env2?.clientId || stored.id;
-  const clientSecret = env2?.clientSecret || stored.secret;
-  return clientId && clientSecret ? { clientId, clientSecret } : void 0;
-}
-var basic = (cfg) => `Basic ${btoa(`${cfg.clientId}:${cfg.clientSecret}`)}`;
-async function tokenCall2(cfg, form) {
-  const res = await (cfg.fetch ?? fetch)(ZOOM_TOKEN_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      accept: "application/json",
-      authorization: basic(cfg)
-    },
-    body: new URLSearchParams(form).toString(),
-    signal: AbortSignal.timeout(15e3)
-  });
-  let body2 = {};
-  try {
-    body2 = await res.json();
-  } catch {
-    body2 = {};
-  }
-  if (!res.ok) throw new ZoomTokenError(res.status, String(body2.error ?? "token_error"));
-  if (typeof body2.access_token !== "string") throw new ZoomTokenError(502, "no_access_token");
-  return body2;
-}
-function zoomRefreshToken(cfg, refreshToken) {
-  return tokenCall2(cfg, { grant_type: "refresh_token", refresh_token: refreshToken });
-}
-async function loadZoomRow(db2, userId) {
-  const [a] = await db2.sql`
-    select status, external_account_id, token_secret_id, last_synced_at, sync_state->'zoom' as zoom
-      from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'zoom'`;
-  if (!a) return void 0;
-  return {
-    status: a.status,
-    zoomUserId: a.external_account_id,
-    refreshSecretId: a.token_secret_id,
-    lastSyncedAt: a.last_synced_at ? new Date(a.last_synced_at).toISOString() : null,
-    state: a.zoom ?? {}
-  };
-}
-async function saveZoomState(db2, userId, patch) {
-  await db2.sql`
-    update orbit.integration_accounts
-       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{zoom}',
-                                  coalesce(sync_state->'zoom', '{}'::jsonb) || ${patch}::jsonb)
-     where user_id = ${userId}::uuid and provider = 'zoom'`;
-}
-async function storeZoomTokens(vault, userId, t, now) {
-  const accessSecretId = await vault.put(zoomAccessName(userId), t.access_token);
-  const refreshSecretId = t.refresh_token ? await vault.put(zoomRefreshName(userId), t.refresh_token) : void 0;
-  const accessExpiresAt = new Date(now.getTime() + Math.max(60, t.expires_in ?? 3600) * 1e3).toISOString();
-  return { accessSecretId, refreshSecretId, accessExpiresAt };
-}
-function zoomTokens(db2, vault, cfg, userId, now = () => /* @__PURE__ */ new Date()) {
-  let cached2;
-  const needsReauth = async (why) => {
-    await db2.sql`
-      update orbit.integration_accounts set status = 'needs_reauth', last_error = ${why}
-       where user_id = ${userId}::uuid and provider = 'zoom'`;
-    return new ZoomSignInNeeded();
-  };
-  async function refresh() {
-    const row = await loadZoomRow(db2, userId);
-    if (!row?.refreshSecretId || row.status === "revoked") throw new ZoomSignInNeeded();
-    const refreshToken = await vault.get(row.refreshSecretId);
-    if (!refreshToken) throw await needsReauth("no_refresh_token");
-    let t;
-    try {
-      t = await zoomRefreshToken(cfg, refreshToken);
-    } catch (e) {
-      if (e instanceof ZoomTokenError && e.status >= 400 && e.status < 500)
-        throw await needsReauth(`refresh_${e.code}`.slice(0, 80));
-      throw e;
-    }
-    const s = await storeZoomTokens(vault, userId, t, now());
-    if (s.refreshSecretId && s.refreshSecretId !== row.refreshSecretId)
-      await db2.sql`update orbit.integration_accounts set token_secret_id = ${s.refreshSecretId}::uuid
-                    where user_id = ${userId}::uuid and provider = 'zoom'`;
-    await saveZoomState(db2, userId, { accessSecretId: s.accessSecretId, accessExpiresAt: s.accessExpiresAt });
-    cached2 = t.access_token;
-    return t.access_token;
-  }
-  return {
-    async accessToken() {
-      if (cached2) return cached2;
-      const row = await loadZoomRow(db2, userId);
-      if (!row || row.status === "revoked" || row.status === "needs_reauth") throw new ZoomSignInNeeded();
-      const s = row.state;
-      const fresh = s.accessExpiresAt && Date.parse(s.accessExpiresAt) - 6e4 > now().getTime();
-      if (s.accessSecretId && fresh) {
-        const token2 = await vault.get(s.accessSecretId);
-        if (token2) return cached2 = token2;
-      }
-      return refresh();
-    },
-    refreshed: () => {
-      cached2 = void 0;
-      return refresh();
-    }
-  };
-}
-var ZoomApiError = class extends Error {
-  constructor(status, path) {
-    super(`zoom ${status} ${path}`);
-    this.status = status;
-    this.path = path;
-  }
-};
-async function zoomCall(tokens2, url, init = {}) {
-  const doFetch = init.fetch ?? fetch;
-  let token2 = await tokens2.accessToken();
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await doFetch(url, {
-      method: init.method ?? "GET",
-      headers: {
-        authorization: `Bearer ${token2}`,
-        accept: init.raw ? "text/vtt, text/plain, */*" : "application/json",
-        ...init.body !== void 0 ? { "content-type": "application/json" } : {}
-      },
-      body: init.body !== void 0 ? JSON.stringify(init.body) : void 0,
-      signal: AbortSignal.timeout(2e4)
-    });
-    if (res.status === 401 && attempt === 0) {
-      await res.body?.cancel();
-      token2 = await tokens2.refreshed();
-      continue;
-    }
-    if (init.raw) {
-      if (res.ok) return { status: res.status, text: await res.text() };
-      await res.body?.cancel();
-      return { status: res.status, text: "" };
-    }
-    let json2 = {};
-    try {
-      json2 = await res.json();
-    } catch {
-      json2 = {};
-    }
-    return { status: res.status, json: json2 };
-  }
-  throw new ZoomSignInNeeded();
-}
-async function zoomCreateMeeting(tokens2, m, f) {
-  const r = await zoomCall(tokens2, `${ZOOM_API}/users/me/meetings`, {
-    method: "POST",
-    fetch: f,
-    body: {
-      topic: m.topic.slice(0, 200),
-      // a scheduled meeting
-      type: 2,
-      start_time: new Date(m.startAt).toISOString().replace(/\.\d{3}Z$/, "Z"),
-      duration: Math.max(5, Math.min(600, Math.round(m.minutes))),
-      ...m.timezone ? { timezone: m.timezone } : {},
-      settings: { join_before_host: true }
-    }
-  });
-  const joinUrl = r.json?.join_url;
-  if (r.status !== 201 && r.status !== 200) throw new ZoomApiError(r.status, "/users/me/meetings");
-  if (typeof joinUrl !== "string" || !/^https:\/\//.test(joinUrl)) throw new ZoomApiError(502, "no_join_url");
-  return { joinUrl, meetingId: String(r.json?.id ?? "") };
-}
-async function zoomFor(db2, vault, env2, redirectUri, userId, opts = {}) {
-  const keys = await zoomKeys(env2, db2);
-  if (!keys) return void 0;
-  const cfg = { ...keys, redirectUri: env2?.redirectUri ?? redirectUri, fetch: opts.fetch };
-  return { cfg, tokens: zoomTokens(db2, vault, cfg, userId, opts.now) };
-}
-var ZOOM_WEBHOOK_MAX_AGE_MS = 5 * 6e4;
-
-// supabase/functions/_shared/slots/slots.ts
-var SLOT_MINUTES = 30;
-var DAY_START = { hour: 9, minute: 0 };
-var DAY_END = { hour: 17, minute: 30 };
-var BUFFER_MIN = 15;
-var LEAD_HOURS = 18;
-var HORIZON_BUSINESS_DAYS = 10;
-var FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy";
-var EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
-function slotLabel(start, end, tz) {
-  const day2 = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    weekday: "short",
-    month: "short",
-    day: "numeric"
-  }).format(start);
-  const hm = (d) => new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23"
-  }).format(d);
-  return `${day2}, ${hm(start)} to ${hm(end)} ${zoneAbbrev(start, tz)}`;
-}
-function pickSlots(busy, opts) {
-  const count3 = opts.count ?? 3;
-  const from = opts.now.getTime() + LEAD_HOURS * 36e5;
-  const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
-  const out = [];
-  const buffer = BUFFER_MIN * 6e4;
-  let key2 = localParts(new Date(from), opts.userTz).key;
-  for (let i = 0; i < 31 && out.length < count3; i++, key2 = addDaysKey(key2, 1)) {
-    const dow = weekdayOfKey(key2);
-    if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
-    const dayStart2 = zonedTime(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
-    const dayEnd = zonedTime(key2, DAY_END.hour, DAY_END.minute, opts.userTz).getTime();
-    if (dayStart2 > until) break;
-    for (let s = dayStart2; s + SLOT_MINUTES * 6e4 <= dayEnd; s += SLOT_MINUTES * 6e4) {
-      const e = s + SLOT_MINUTES * 6e4;
-      if (s < from || e > until) continue;
-      if (busy.some((b) => s < b.end + buffer && e > b.start - buffer)) continue;
-      out.push({
-        start: new Date(s).toISOString(),
-        end: new Date(e).toISOString(),
-        label: slotLabel(new Date(s), new Date(e), opts.labelTz)
-      });
-      break;
-    }
-  }
-  return out;
-}
-function freeWindows(busy, opts) {
-  const from = opts.now.getTime() + LEAD_HOURS * 36e5;
-  const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
-  const days = opts.days ?? HORIZON_BUSINESS_DAYS;
-  const buffer = BUFFER_MIN * 6e4;
-  const step = 15 * 6e4;
-  const hm = (d) => new Intl.DateTimeFormat("en-US", {
-    timeZone: opts.labelTz,
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true
-  }).format(new Date(d)).replace(/\u202f|\s/g, " ");
-  const out = [];
-  let key2 = localParts(new Date(from), opts.userTz).key;
-  for (let i = 0; i < 31 && out.length < days; i++, key2 = addDaysKey(key2, 1)) {
-    const dow = weekdayOfKey(key2);
-    if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
-    const dayStart2 = zonedTime(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
-    const dayEnd = zonedTime(key2, DAY_END.hour, DAY_END.minute, opts.userTz).getTime();
-    if (dayStart2 > until) break;
-    const spans = [];
-    for (let t = Math.max(dayStart2, Math.ceil(from / step) * step); t + step <= Math.min(dayEnd, until); t += step) {
-      if (busy.some((b) => t < b.end + buffer && t + step > b.start - buffer)) continue;
-      const last = spans[spans.length - 1];
-      if (last && last[1] === t) last[1] = t + step;
-      else spans.push([t, t + step]);
-    }
-    const usable3 = spans.filter(([a, b]) => b - a >= SLOT_MINUTES * 6e4);
-    const first = usable3[0];
-    if (!first) continue;
-    const day2 = new Intl.DateTimeFormat("en-US", {
-      timeZone: opts.labelTz,
-      weekday: "short",
-      month: "short",
-      day: "numeric"
-    }).format(new Date(first[0]));
-    out.push(
-      `${day2}: ${usable3.map(([a, b]) => `${hm(a)} to ${hm(b)}`).join(", ")} ${zoneAbbrev(new Date(first[0]), opts.labelTz)}`
-    );
-  }
-  return out;
-}
-var GOOGLE_TIMEOUT_MS = 2e4;
-var timedOut = (e) => {
-  const name = e?.name;
-  return name === "TimeoutError" || name === "AbortError";
-};
-async function googleCall(s, userId, url, body2) {
-  if (!s.tokens) throw new HttpError(503, "unconfigured", "Google is not configured");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const token2 = await s.tokens.accessToken(userId);
-    let res;
-    try {
-      res = await s.fetch(url, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
-        body: JSON.stringify(body2),
-        signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS)
-      });
-    } catch (e) {
-      if (timedOut(e)) throw new HttpError(504, "upstream_timeout", "calendar timed out");
-      throw e;
-    }
-    if (res.status === 401 && attempt === 0) {
-      s.tokens.invalidate(userId);
-      await res.body?.cancel();
-      continue;
-    }
-    let json2 = {};
-    try {
-      json2 = await res.json();
-    } catch (e) {
-      if (timedOut(e)) throw new HttpError(504, "upstream_timeout", "calendar timed out");
-      json2 = {};
-    }
-    return { status: res.status, json: json2 };
-  }
-  return { status: 401, json: {} };
-}
-async function freeBusy(s, userId, timeMin, timeMax, tz) {
-  const r = await googleCall(s, userId, FREEBUSY_URL, {
-    timeMin: timeMin.toISOString(),
-    timeMax: timeMax.toISOString(),
-    timeZone: tz,
-    items: [{ id: "primary" }]
-  });
-  if (r.status !== 200) throw new HttpError(502, "upstream", `calendar ${r.status}`);
-  const cal = r.json.calendars?.primary;
-  return (cal?.busy ?? []).map((b) => ({ start: Date.parse(b.start), end: Date.parse(b.end) }));
-}
-async function storedBusy(db2, userId, from, to) {
-  const rows = await db2.sql`
-    select start_at, end_at from orbit.calendar_events
-     where user_id = ${userId}::uuid and coalesce(status, 'confirmed') <> 'cancelled'
-       and start_at < ${to}::timestamptz and coalesce(end_at, start_at + interval '30 minutes') > ${from}::timestamptz`;
-  return rows.map((r) => {
-    const start = new Date(r.start_at).getTime();
-    return { start, end: r.end_at ? new Date(r.end_at).getTime() : start + 30 * 6e4 };
-  });
-}
-async function slotsFor(s, userId, opts = {}) {
-  const [u2] = await s.db.sql`select timezone from orbit.users where id = ${userId}::uuid`;
-  const userTz = validZone(u2?.timezone) ?? "America/New_York";
-  let personTz;
-  if (opts.personId) {
-    const [p2] = await s.db.sql`
-      select timezone from orbit.people where id = ${opts.personId}::uuid and user_id = ${userId}::uuid`;
-    personTz = validZone(p2?.timezone);
-  }
-  const labelTz = validZone(opts.tz) ?? personTz ?? userTz;
-  const now = s.now();
-  const timeMin = new Date(now.getTime() + LEAD_HOURS * 36e5);
-  const timeMax = addBusinessDays(now, HORIZON_BUSINESS_DAYS, userTz);
-  let busy;
-  let source = "google";
-  try {
-    busy = await freeBusy(s, userId, timeMin, timeMax, userTz);
-  } catch (e) {
-    if (!(e instanceof NeedsReauth) && !(e instanceof HttpError)) throw e;
-    busy = await storedBusy(s.db, userId, timeMin, timeMax);
-    source = "stored";
-  }
-  const count3 = Math.max(1, Math.min(5, opts.count ?? 3));
-  return {
-    slots: pickSlots(busy, { now, userTz, labelTz, count: count3, until: timeMax }),
-    windows: freeWindows(busy, { now, userTz, labelTz, until: timeMax }),
-    tz: labelTz,
-    source
-  };
-}
-var STATE_TTL_MS = 10 * 6e4;
-async function calendarConsentUrl(s, userId, appUrl) {
-  if (!s.google) throw new HttpError(503, "unconfigured", "Google is not configured");
-  const [u2] = await s.db.sql`select email from orbit.users where id = ${userId}::uuid`;
-  const state = randomToken(32);
-  const { verifier, challenge } = await pkcePair();
-  const now = s.now();
-  const scopes = ["openid", "email", CALENDAR_EVENTS_SCOPE];
-  await s.db.sql`
-    insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, created_at, expires_at)
-    values (${state}, ${verifier}, ${appUrl}, ${userId}::uuid, ${scopes}::text[], ${now}::timestamptz,
-            ${new Date(now.getTime() + STATE_TTL_MS)}::timestamptz)`;
-  return authUrl(s.google, { state, challenge, scopes, loginHint: u2?.email });
-}
-async function bookSlot(s, userId, req, appUrl, opts = {}) {
-  const [d] = await s.db.sql`
-    select id, person_id, chat_id from orbit.drafts where id = ${req.draftId}::uuid and user_id = ${userId}::uuid`;
-  if (!d) throw new HttpError(404, "not_found", "no such draft");
-  const start = new Date(req.slotStart);
-  if (Number.isNaN(start.getTime())) throw new HttpError(400, "bad_request", "slotStart must be an ISO time");
-  if (start.getTime() <= s.now().getTime()) throw new HttpError(409, "slot_past", "that time has passed");
-  const end = new Date(start.getTime() + SLOT_MINUTES * 6e4);
-  const [had] = await s.db.sql`
-    select external_id from orbit.calendar_events
-     where user_id = ${userId}::uuid and start_at = ${start}::timestamptz
-       and ${d.person_id}::uuid = any(attendee_person_ids) and coalesce(status, 'confirmed') <> 'cancelled'
-     limit 1`;
-  if (had) return { eventId: had.external_id };
-  const [acct] = await s.db.sql`
-    select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
-  if (!acct?.scopes.some((x) => x.endsWith("calendar.events")))
-    return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
-  const [p2] = await s.db.sql`
-    select display_name, first_name, primary_email from orbit.people where id = ${d.person_id}::uuid`;
-  const [u2] = await s.db.sql`
-    select first_name, full_name, timezone, settings->>'meeting_link' as meeting_link
-      from orbit.users where id = ${userId}::uuid`;
-  if (!p2?.primary_email) throw new HttpError(409, "no_email", "this person has no email address to invite");
-  const tz = validZone(u2?.timezone) ?? "America/New_York";
-  const mine = u2?.first_name ?? u2?.full_name?.split(/\s+/)[0] ?? "Me";
-  const theirs = p2.first_name ?? p2.display_name.split(/\s+/)[0];
-  const title = `${mine} / ${theirs}`;
-  const link = await meetingLinkFor(s, userId, u2?.meeting_link, { title, start, tz });
-  let r;
-  try {
-    r = await googleCall(
-      s,
-      userId,
-      `${EVENTS_URL}?sendUpdates=all${link.kind === "meet" ? "&conferenceDataVersion=1" : ""}`,
-      {
-        summary: title,
-        start: { dateTime: start.toISOString(), timeZone: tz },
-        end: { dateTime: end.toISOString(), timeZone: tz },
-        attendees: [{ email: p2.primary_email }],
-        ...link.kind === "meet" ? {
-          conferenceData: {
-            createRequest: {
-              requestId: `orbit-${d.id}-${start.getTime()}`,
-              conferenceSolutionKey: { type: "hangoutsMeet" }
-            }
-          }
-        } : link.kind === "zoom" ? { location: link.url, description: `Join on Zoom: ${link.url}` } : {}
-      }
-    );
-  } catch (e) {
-    if (e instanceof NeedsReauth) throw new HttpError(409, "needs_reauth", "reconnect Google to book");
-    throw e;
-  }
-  if (r.status === 403) return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
-  if (r.status !== 200 || typeof r.json.id !== "string")
-    throw new HttpError(502, "upstream", `calendar ${r.status}`);
-  const eventId = r.json.id;
-  const meetingUrl = link.kind === "zoom" ? link.url : link.kind === "meet" ? hangoutUrl(r.json) : void 0;
-  await s.db.sql`
-    insert into orbit.calendar_events (user_id, external_id, title, start_at, end_at, status, attendees,
-                                       attendee_person_ids, attendee_count, is_one_on_one, chat_id, conference_url)
-    values (${userId}::uuid, ${eventId}, ${title}, ${start}::timestamptz, ${end}::timestamptz, 'confirmed',
-            ${JSON.stringify([{ email: p2.primary_email }])}::jsonb, ${[d.person_id]}::uuid[], 2, true,
-            ${d.chat_id}::uuid, ${meetingUrl ?? null})
-    on conflict (user_id, external_id) do nothing`;
-  await s.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, ${opts.actor ?? "user"}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso3(start) }}::jsonb)`;
-  if (d.chat_id) await moveChat(s.db, userId, d.chat_id, "scheduled", "call booked", s.now());
-  return meetingUrl ? { eventId, meetingUrl } : { eventId };
-}
-function hangoutUrl(ev) {
-  if (typeof ev.hangoutLink === "string") return ev.hangoutLink;
-  const points = ev.conferenceData?.entryPoints ?? [];
-  const uri = points.find((x) => typeof x.uri === "string" && x.uri.startsWith("https://"))?.uri;
-  return typeof uri === "string" ? uri : void 0;
-}
-async function meetingLinkFor(s, userId, choice, m) {
-  if (choice === "none") return { kind: "none" };
-  if (choice !== "zoom") return { kind: "meet" };
-  try {
-    const [row] = await s.db.sql`
-      select status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'zoom'`;
-    if (row?.status !== "active") return { kind: "meet" };
-    const z12 = await zoomFor(s.db, sqlVault(s.db), s.env.zoom, "", userId, { fetch: s.fetch, now: s.now });
-    if (!z12) return { kind: "meet" };
-    const made = await zoomCreateMeeting(
-      z12.tokens,
-      { topic: m.title, startAt: m.start.toISOString(), minutes: SLOT_MINUTES, timezone: m.tz },
-      s.fetch
-    );
-    return { kind: "zoom", url: made.joinUrl };
-  } catch {
-    return { kind: "meet" };
-  }
-}
-async function moveChat(db2, userId, chatId, to, reason2, now, actor = "system") {
-  const [c] = await db2.sql`
-    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  if (!c || c.stage === to) return;
-  await db2.sql`
-    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
-     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  await db2.sql`
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason2}, ${now}::timestamptz)`;
-}
-
-// packages/core/src/ownWords.ts
-var OWN_WORDS_KEYS = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard",
-  "neverDo"
-];
-var OWN_WORDS_MAX = 600;
-var CURRENT_JOB_MAX = 500;
-function cleanAnswer(v, max = OWN_WORDS_MAX) {
-  if (typeof v !== "string") return void 0;
-  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  return t ? t.slice(0, max).trim() : void 0;
-}
-function cleanJobUrl(v) {
-  if (typeof v !== "string") return void 0;
-  let u2 = v.trim().replace(/[.,;:!?]+$/, "");
-  if (!u2) return void 0;
-  if (/^www\./i.test(u2)) u2 = `https://${u2}`;
-  try {
-    const parsed2 = new URL(u2);
-    if (parsed2.protocol !== "https:" && parsed2.protocol !== "http:") return void 0;
-    if (!parsed2.hostname.includes(".")) return void 0;
-    return u2.slice(0, CURRENT_JOB_MAX);
-  } catch {
-    return void 0;
-  }
-}
-function cleanCurrentJob(v) {
-  if (!v || typeof v !== "object") return void 0;
-  const o = v;
-  const url = cleanJobUrl(o.url);
-  const text4 = cleanAnswer(o.text, CURRENT_JOB_MAX);
-  if (!url && !text4) return void 0;
-  return { ...url ? { url } : {}, ...text4 ? { text: text4 } : {} };
-}
-function ownWordsOf(g) {
-  const out = {};
-  if (!g) return out;
-  for (const k of OWN_WORDS_KEYS) {
-    const v = cleanAnswer(g[k]);
-    if (v) out[k] = v;
-  }
-  const job = cleanCurrentJob(g.currentJob);
-  if (job) out.currentJob = job;
-  return out;
-}
-var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
-var LINE_ORDER = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard"
-];
-var LINE_LABELS = {
-  aim: "Going for",
-  success: "A good cycle looks like",
-  story: "Their story",
-  proudOf: "Good at or proud of",
-  wantToMeet: "Wants to meet",
-  networkingHard: "Finds hard about networking (set your tone by it)",
-  neverDo: "Never (their own rule, always follow it)"
-};
-function clip(s, max) {
-  const one = s.replace(/\s+/g, " ").trim();
-  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
-}
-function ownWordsLines(g, max = 240, order = LINE_ORDER) {
-  const w = ownWordsOf(g);
-  const lines = [];
-  for (const k of ["neverDo", ...order.filter((x) => x !== "neverDo")])
-    if (w[k]) lines.push(`${LINE_LABELS[k]}: ${clip(w[k], max)}`);
-  if (w.currentJob) {
-    const job = [w.currentJob.text, w.currentJob.url].filter(Boolean).join(", ");
-    lines.push(`Going for this job now: ${clip(job, max)}`);
-  }
-  return lines;
-}
 
 // supabase/functions/_shared/voice/voice.ts
 import { z as z3 } from "npm:zod@3.25.76/v4";
@@ -23451,8 +23019,8 @@ async function relearnCard(db2, userId, now, excludedProviders = NO_SOURCES.excl
     preset === "direct" || preset === "formal" ? preset : "warm"
   );
   if (learned.builtFromCount === 0) return null;
-  const stored2 = StyleCardS.safeParse(u2.settings?.style_card);
-  const card = mergeStyleCard(learned, stored2.success ? stored2.data : void 0);
+  const stored = StyleCardS.safeParse(u2.settings?.style_card);
+  const card = mergeStyleCard(learned, stored.success ? stored.data : void 0);
   await db2.sql`
     update orbit.users set settings = settings || jsonb_build_object('style_card', ${card}::jsonb,
                                                                      'voice_relearned_at', ${now.toISOString()}::text)
@@ -23564,41 +23132,6 @@ async function applyDistill(s, userId, rows, r) {
     return merged;
   });
   return { by, added: out.added, notes: out.notes };
-}
-var JudgeS = z3.object({ score: z3.number().int().min(0).max(3), reason: z3.string().max(400) });
-async function judgeVoice(s, userId, draft, examples) {
-  if (examples.length < 2) return void 0;
-  const r = await s.claude.structured({
-    task: "voice_judge",
-    system: VOICE_JUDGE_SYSTEM,
-    user: voiceJudgeUser(draft, examples),
-    schema: JudgeS,
-    userId
-  });
-  if (!r.ok) return void 0;
-  await s.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'system', 'draft.voice_judge', 'drafts', ${draft.id},
-            ${{ score: r.data.score, reason: r.data.reason }}::jsonb)`;
-  return r.data;
-}
-async function voiceGate(s, u2, d, opts) {
-  const card = storedCard(u2.settings ?? {}, u2.first_name ?? "");
-  const notes = notesOf(u2.settings);
-  const examples = await exemplars(
-    s,
-    d.user_id,
-    d.person_id,
-    `${d.kind} ${d.subject ?? ""} ${d.body.slice(0, 400)}`
-  ).catch(() => []);
-  const check = voiceCheck({ body: d.body, subject: d.subject }, { card, notes, exemplars: examples });
-  if (!check.ok) return { ok: false, problems: check.problems.map((p2) => p2.detail) };
-  if (!opts.firstMessage) return { ok: true };
-  const judged = await judgeVoice(s, d.user_id, d, examples);
-  if (!judged)
-    return { ok: false, problems: ["Orbit could not compare it with enough of your sent mail to be sure."] };
-  if (judged.score < VOICE_JUDGE_MIN) return { ok: false, problems: [judged.reason], score: judged.score };
-  return { ok: true };
 }
 
 // supabase/functions/_shared/compose/context.ts
@@ -23954,8 +23487,8 @@ function nextSendWindow(now, tz, channel, random = Math.random) {
   let key2 = localParts(now, zone).key;
   for (let i = 0; i < 21; i++, key2 = addDaysKey(key2, 1)) {
     if (!sendDayAllowed(key2, channel)) continue;
-    const start = zonedTime(key2, WINDOW_START.hour, WINDOW_START.minute, zone).getTime();
-    const end = zonedTime(key2, WINDOW_END.hour, WINDOW_END.minute, zone).getTime();
+    const start = zonedTime2(key2, WINDOW_START.hour, WINDOW_START.minute, zone).getTime();
+    const end = zonedTime2(key2, WINDOW_END.hour, WINDOW_END.minute, zone).getTime();
     if (now.getTime() >= end) continue;
     const at = Math.min(Math.max(now.getTime(), start) + jitterMs, end);
     return { notBefore: new Date(at).toISOString(), tz: zone };
@@ -23966,11 +23499,7 @@ function nextSendWindow(now, tz, channel, random = Math.random) {
 // supabase/functions/_shared/compose/compose.ts
 var OPT_OUT_LINE = "If this isn't relevant, just say so and I won't follow up.";
 var DECLINE_COOLDOWN_DAYS = 180;
-var DAY5 = 864e5;
-async function composeDraft(s, req) {
-  const p2 = await prepareCompose(s, req);
-  return p2.finish(await runComposeModel(s, p2));
-}
+var DAY6 = 864e5;
 async function runComposeModel(s, p2, first) {
   const run = { attempts: 0, lastIssues: [] };
   if (!p2.useModel) return run;
@@ -24063,7 +23592,7 @@ async function prepareCompose(s, req, frozen) {
     const [declined] = await db2.sql`
       select count(*)::int as n from orbit.chats
        where user_id = ${req.userId}::uuid and person_id = ${person.id}::uuid and stage = 'declined'
-         and stage_entered_at > ${new Date(now.getTime() - DECLINE_COOLDOWN_DAYS * DAY5)}::timestamptz`;
+         and stage_entered_at > ${new Date(now.getTime() - DECLINE_COOLDOWN_DAYS * DAY6)}::timestamptz`;
     if ((declined?.n ?? 0) > 0)
       throw new HttpError(409, "declined_recently", "they declined in the last 180 days");
   }
@@ -24298,7 +23827,7 @@ ${footer}` : composed.body;
       ...answer ? { answer } : {}
     };
     const offeredSlots = confirms ? [confirms.start] : slots.length ? slots.map((x) => x.start) : null;
-    const level = goal?.autonomy_level ?? user.autonomy_level ?? 0;
+    const level = 0;
     const via = req.via ? { ...req.via } : null;
     const [row] = await db2.sql`
     insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, subject, body, ask, hooks, via,
@@ -24578,1009 +24107,387 @@ ${p2.slots.slice(0, 3).map((x) => `- ${x.label}`).join("\n")}`;
   };
 }
 
-// packages/core/src/scoring/rapport.ts
-var RAPPORT_VERSION = 1;
-var RAPPORT_CUES = [
-  "asks_about_you",
-  "offers_help",
-  "personal_news",
-  "plans_together",
-  "congratulates",
-  "glad_to_hear",
-  "casual",
-  "uses_your_name",
-  "thoughtful",
-  "formal",
-  "distant",
-  "asked_to_stop",
-  "hostile"
-];
-var WARM_CUES = {
-  asks_about_you: 0.35,
-  offers_help: 0.35,
-  personal_news: 0.3,
-  plans_together: 0.25,
-  congratulates: 0.25,
-  glad_to_hear: 0.2,
-  thoughtful: 0.2,
-  casual: 0.15,
-  uses_your_name: 0.1
+// supabase/functions/_shared/social/adapter.ts
+var SocialSignInNeeded = class extends Error {
+  constructor(platform) {
+    super(`${platform} needs you to sign in again`);
+    this.platform = platform;
+  }
 };
-var PATTERNS = [
-  [
-    "asks_about_you",
-    /\b(how (are|have) you|how'?s (it going|everything|life|school|the (semester|job|search|internship|program))|how (did|is|was) (your|the) [a-z]+|what (have|are) you been|what about you|how about you|hope (you'?re|you are|all is|everything|school|the semester|your)|how (are|is) (things|everything)|you doing)\b/i
-  ],
-  [
-    "offers_help",
-    /\b(happy to (help|chat|connect|introduce|intro|share|talk|hop on|look|review|refer|pass)|glad to (help|chat|connect|introduce)|(i'?d|i would) (be )?(love|happy|glad) to|i can (intro|introduce|connect you|put you in touch|send|share|refer|pass|ask|forward|look)|let me (intro|introduce|connect you|know if (i|there'?s anything))|feel free to (reach out|ping|text|call|email|send)|reach out (any ?time|whenever)|any ?time\b|my door is (always )?open|count on me)/i
-  ],
-  [
-    "personal_news",
-    /\b(i (just )?(got|started|moved|joined|became|bought|finished|graduated|launched)|we (just )?(had|moved|got|welcomed|bought)|(my|our) (wife|husband|partner|fianc[eé]e?|kids?|son|daughter|baby|dog|family|wedding|new (job|role|team|place|house))|i'?m (now|currently) (at|working|living|based))\b/i
-  ],
-  [
-    "plans_together",
-    /\b(let'?s (grab|get|meet|catch|chat|hop|find|do|set|plan)|catch up|next time (you|i|we)|when you'?re (in|back|around|free|next)|we should (grab|get|meet|catch|chat)|keep in touch|talk soon|see you (soon|then|there|next))\b/i
-  ],
-  [
-    "congratulates",
-    /\b(congrat(s|ulations)|so proud|proud of you|well[- ]deserved|huge news|amazing news|great news)\b/i
-  ],
-  [
-    "glad_to_hear",
-    /\b((great|so good|good|lovely|nice|fun) to (hear|see) from you|great to hear|so glad|really glad|excited|thrilled|delighted|made my day|love (this|that|to hear))\b/i
-  ],
-  [
-    "casual",
-    /(\b(haha+|hah|lol|lmao|omg|yeah|yep|yup|hey|heya|hiya|cheers|thx|ty|xx|xo|no worries|for sure|sounds fun)\b|:\)|:-\)|:D|\p{Extended_Pictographic})/iu
-  ],
-  [
-    "formal",
-    /(^\s*(dear|to whom)\b|\b(sincerely|kind regards|best regards|warm regards|respectfully|yours truly|regards,)\b|\b(we regret|please be advised|kindly note)\b)/im
-  ],
-  [
-    "distant",
-    /\b(not the (right|best) (person|contact)|wrong person|don'?t (really )?know you|who is this|how did you get (my|this)|i don'?t (do|take) (calls|coffee chats|informational)|i (don'?t|do not) have (the )?(time|bandwidth) for|not interested|unable to help|can'?t help you)\b/i
-  ],
-  [
-    "asked_to_stop",
-    /\b(stop (emailing|messaging|contacting|reaching out|writing)|(please )?(remove|unsubscribe) me|do not (contact|email|message) me|don'?t (contact|email|message) me|leave me alone)\b/i
-  ],
-  ["hostile", /\b(spam(ming)?|annoying|inappropriate|unprofessional|harass(ing|ment)?)\b/i]
-];
-var words2 = (text4) => text4.toLowerCase().match(/[a-z']+/g) ?? [];
-var FUNCTION_CLASSES = {
-  personal: new Set(
-    "i me my mine myself we us our ours ourselves you your yours yourself yourselves he him his she her hers they them their theirs".split(
-      " "
-    )
-  ),
-  impersonal: new Set(
-    "it its itself this that these those something anything everything nothing someone anyone".split(" ")
-  ),
-  articles: new Set("a an the".split(" ")),
-  prepositions: new Set(
-    "about above across after against along among around at before behind below beside between by during for from in inside into near of off on onto out over through to toward under until up upon with within without".split(
-      " "
-    )
-  ),
-  auxiliary: new Set(
-    "am is are was were be been being have has had do does did will would shall should can could may might must i'm you're we're they're it's i've you've we've i'd you'd i'll you'll we'll".split(
-      " "
-    )
-  ),
-  adverbs: new Set(
-    "very really just so too also then now here there even only quite rather almost always never often".split(
-      " "
-    )
-  ),
-  conjunctions: new Set(
-    "and but or so because if although though while whereas unless since nor yet".split(" ")
-  ),
-  negations: new Set(
-    "no not never none nobody nothing neither nor don't can't won't isn't aren't wasn't didn't doesn't".split(
-      " "
-    )
-  ),
-  quantifiers: new Set("all some many much more most few several any each every both lot lots".split(" "))
+var SocialBudgetSpent = class extends Error {
+  constructor(kind, retryAt) {
+    super(`budget spent for ${kind}`);
+    this.kind = kind;
+    this.retryAt = retryAt;
+  }
 };
-function styleMatch(a, b) {
-  const wa = words2(a);
-  const wb = words2(b);
-  if (wa.length < 15 || wb.length < 15) return void 0;
-  const share = (ws, set) => ws.filter((w) => set.has(w)).length / ws.length;
-  const parts = Object.values(FUNCTION_CLASSES).map((set) => {
-    const pa = share(wa, set);
-    const pb = share(wb, set);
-    return 1 - Math.abs(pa - pb) / (pa + pb + 1e-4);
+
+// packages/core/src/graph/socialLookup.ts
+var MAX_LIST_READ = 2e3;
+var COMPLETE_SHARE = 0.9;
+function listComplete(l) {
+  if (!l?.ended) return false;
+  if (typeof l.total !== "number" || l.total <= 0) return true;
+  return l.ids.size >= COMPLETE_SHARE * l.total;
+}
+function bridgeStatuses(s) {
+  const t = s.target;
+  const tFollowingDone = listComplete(t.following);
+  const tFollowersDone = listComplete(t.followers);
+  return s.circle.filter((c) => c.accountId !== s.targetAccountId).map((c) => {
+    const own = s.candidates.get(c.accountId);
+    let targetFollows = "unknown";
+    if (t.following?.ids.has(c.accountId) || own?.followers?.ids.has(s.targetAccountId))
+      targetFollows = "yes";
+    else if (tFollowingDone || listComplete(own?.followers)) targetFollows = "no";
+    let followsTarget = "unknown";
+    if (t.followers?.ids.has(c.accountId) || own?.following?.ids.has(s.targetAccountId))
+      followsTarget = "yes";
+    else if (tFollowersDone || listComplete(own?.following)) followsTarget = "no";
+    return { accountId: c.accountId, personId: c.personId, targetFollows, followsTarget };
   });
-  return parts.reduce((s, x) => s + x, 0) / parts.length;
 }
-var clamp = (x, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, x));
-function replyRapport(input) {
-  const text4 = input.text.trim();
-  const ws = words2(text4);
-  const cues = /* @__PURE__ */ new Set();
-  for (const [cue, re] of PATTERNS) if (re.test(text4)) cues.add(cue);
-  const name = input.studentFirstName?.trim();
-  if (name && name.length >= 2 && new RegExp(`\\b${name.replace(/[^\p{L}\p{N}' -]/gu, "")}\\b`, "iu").test(text4))
-    cues.add("uses_your_name");
-  const theirs = input.answering ? words2(input.answering).length : 0;
-  if (ws.length >= 60 && ws.length >= Math.max(20, theirs)) cues.add("thoughtful");
-  if (cues.has("formal")) cues.delete("uses_your_name");
-  let sum = 0;
-  for (const c of cues) sum += WARM_CUES[c] ?? 0;
-  if (input.valence && ws.length >= 3) sum += 0.25 * clamp(input.valence(text4));
-  if (cues.has("formal")) sum *= 0.5;
-  if (cues.has("distant")) sum -= 0.45;
-  if (cues.has("hostile")) sum -= 0.8;
-  const lsm = input.answering ? styleMatch(text4, input.answering) : void 0;
-  if (lsm !== void 0) sum += 0.1 * clamp((lsm - 0.5) * 2);
-  let score = Math.tanh(sum);
-  if (cues.has("asked_to_stop")) score = -1;
-  const cueCount = [...cues].filter((c) => c !== "formal").length;
-  const base2 = ws.length < 4 ? 0.3 : ws.length < 15 ? 0.6 : 0.85;
-  const confidence = Math.max(base2, cueCount ? 0.7 : 0);
+var isBridge = (b) => b.targetFollows === "yes" && b.followsTarget === "yes";
+var isOneWay = (b) => b.targetFollows === "yes" !== (b.followsTarget === "yes") && (b.targetFollows === "no" || b.followsTarget === "no");
+var settled = (b) => b.targetFollows === "no" || b.followsTarget === "no" || b.targetFollows === "yes" && b.followsTarget === "yes";
+var listSize = (l, which) => which === "followers" ? l.followerCount ?? l.followers?.total : l.followingCount ?? l.following?.total;
+function done(s, reason2) {
+  const all = bridgeStatuses(s);
+  const bridges = all.filter(isBridge);
   return {
-    score: Math.round(clamp(score) * 1e3) / 1e3,
-    by: "lexical",
-    cues: RAPPORT_CUES.filter((c) => cues.has(c)),
-    confidence,
-    v: RAPPORT_VERSION
+    do: "done",
+    bridges,
+    oneWay: all.filter(isOneWay),
+    partial: all.some((b) => !settled(b)),
+    ...reason2 ? { reason: reason2 } : !bridges.length && all.every(settled) ? { reason: "none" } : {}
   };
 }
-var FAMILIARITY = {
-  stranger: -0.05,
-  professional: 0,
-  friendly: 0.1,
-  friend: 0.2
-};
-function rapportFromLlm(r) {
-  const known = new Set(RAPPORT_CUES);
-  const cues = RAPPORT_CUES.filter((c) => (r.cues ?? []).includes(c) && known.has(c));
-  let score = clamp((Number(r.warmth) || 0) / 2) * 0.8 + (FAMILIARITY[r.familiarity] ?? 0) + clamp(r.effort, 0, 2) * 0.03;
-  if (cues.includes("asked_to_stop")) score = -1;
-  return {
-    score: Math.round(clamp(score) * 1e3) / 1e3,
-    by: "llm",
-    cues,
-    confidence: 0.9,
-    v: RAPPORT_VERSION
-  };
+function nextLookupStep(s) {
+  const circle = s.circle.filter((c) => c.accountId !== s.targetAccountId);
+  if (!circle.length) return done(s, "no_circle");
+  let open = bridgeStatuses(s).filter((b) => !settled(b));
+  if (!open.length) return done(s);
+  if (s.platform === "instagram" && !s.profileRead) return { do: "profile", accountId: s.targetAccountId };
+  if (s.target.isPrivate) return done(s, "private");
+  if (s.platform === "instagram" && s.count === 0 && circle.every((c) => c.studentFollows))
+    return done(s, "none");
+  const tried = (accountId, list3) => !!s.tried?.has(`${accountId}.${list3}`);
+  const sizes = ["following", "followers"].map((list3) => ({ list: list3, size: listSize(s.target, list3) })).filter((x) => !listComplete(s.target[x.list]) && !tried(s.targetAccountId, x.list)).sort((a, b) => (a.size ?? Number.POSITIVE_INFINITY) - (b.size ?? Number.POSITIVE_INFINITY));
+  const readTarget = sizes.filter((x) => (x.size ?? Number.POSITIVE_INFINITY) <= MAX_LIST_READ);
+  const needs = (list3) => open.some((b) => (list3 === "following" ? b.targetFollows : b.followsTarget) === "unknown");
+  const first = readTarget.find((x) => needs(x.list));
+  if (first) return { do: "list", accountId: s.targetAccountId, list: first.list };
+  open = bridgeStatuses(s).filter((b) => !settled(b));
+  const sides = open.flatMap((b) => {
+    const own = s.candidates.get(b.accountId) ?? {};
+    const out = [];
+    if (b.followsTarget === "unknown" && !listComplete(own.following) && !tried(b.accountId, "following"))
+      out.push({
+        accountId: b.accountId,
+        list: "following",
+        size: listSize(own, "following") ?? MAX_LIST_READ
+      });
+    if (b.targetFollows === "unknown" && !listComplete(own.followers) && !tried(b.accountId, "followers"))
+      out.push({
+        accountId: b.accountId,
+        list: "followers",
+        size: listSize(own, "followers") ?? MAX_LIST_READ
+      });
+    return out;
+  }).filter((x) => x.size <= MAX_LIST_READ).sort((a, b) => a.size - b.size);
+  if (sides[0]) return { do: "list", accountId: sides[0].accountId, list: sides[0].list };
+  return done(s);
 }
-function asRapportReading(x) {
-  if (!x || typeof x !== "object") return void 0;
-  const r = x;
-  if (typeof r.score !== "number" || !Number.isFinite(r.score)) return void 0;
-  return {
-    score: clamp(r.score),
-    by: r.by === "llm" ? "llm" : "lexical",
-    cues: Array.isArray(r.cues) ? RAPPORT_CUES.filter((c) => r.cues.includes(c)) : [],
-    confidence: typeof r.confidence === "number" ? clamp(r.confidence, 0, 1) : 0.6,
-    v: RAPPORT_VERSION
-  };
-}
-var RAPPORT_LLM_GUIDE = `rapport: how the sender feels about the student, separate from their answer to the request.
-- warmth −2..2: 2 = clearly warm and personal (asks about the student, offers help or intros, shares their own news, suggests meeting up); 0 = neutral or businesslike, including short replies such as "ok" or "sounds good"; −2 = distant, annoyed, or asks not to be contacted. A polite decline that wishes the student well is warm, not cold.
-- familiarity: stranger, professional, friendly, or friend, from how they write to the student.
-- effort 0..2: 0 a one-liner, 1 a normal reply, 2 a long, thoughtful reply.
-- cues: any of ${RAPPORT_CUES.join(", ")} that apply.`;
-for (const table of [FUNCTION_CLASSES]) Object.setPrototypeOf(table, null);
 
-// packages/core/src/scoring/strength.ts
-var ENGAGEMENT = /* @__PURE__ */ new Set([
-  "linkedin_comment_in",
-  "linkedin_comment_out",
-  "linkedin_reaction_in"
-]);
-var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
-
-// packages/core/src/scoring/tieScore.ts
-var TIE_MODEL_VERSION = "tie-v2";
-var DAY6 = 864e5;
-var YEAR_DAYS = 365;
-var TIE_FEATURES = [
-  "log_days_last",
-  "log_days_first",
-  "log_out",
-  "log_in",
-  "reciprocity",
-  "log_meetings",
-  "log_threads",
-  "latency",
-  "intros",
-  "shared",
-  "structural",
-  "linkedin",
-  "warmth",
-  "never",
-  "engagement",
-  "rapport",
-  "instagram_follow",
-  "x_follow"
-];
-var TIE_WEIGHTS = {
-  bias: -2.33,
-  log_days_last: -0.28,
-  log_days_first: 0.2,
-  log_out: 0.1,
-  log_in: 0.22,
-  reciprocity: 1.02,
-  log_meetings: 0.6,
-  log_threads: 0,
-  latency: 1.56,
-  intros: 0.5,
-  shared: 0.66,
-  structural: 0.8,
-  linkedin: 0.84,
-  warmth: 0.5,
-  never: -0.1,
-  engagement: 0.5,
-  rapport: 0.6,
-  // plan 43: following each other is set by hand (no anchor carries it), a little under a LinkedIn connection, and
-  // X's a little under Instagram's, where students follow the people they actually know
-  instagram_follow: 0.6,
-  x_follow: 0.4
-};
-var TIE_BASELINE = {
-  log_days_last: 5.27,
-  log_days_first: 5.52,
-  log_out: 0.31,
-  log_in: 0.25,
-  reciprocity: 0.18,
-  log_meetings: 0.12,
-  log_threads: 0.16,
-  latency: 0.03,
-  intros: 0,
-  shared: 0.4,
-  structural: 0,
-  linkedin: 0.88,
-  warmth: 0,
-  never: 0.74,
-  // the demo network had no post engagement when the baseline was taken
-  engagement: 0,
-  // no replies is neutral: silence never lowers a tie
-  rapport: 0,
-  // nobody followed anyone when the baseline was taken: a follow only ever adds
-  instagram_follow: 0,
-  x_follow: 0
-};
-var RAPPORT_MAX_POINTS = 8;
-var RAPPORT_PRIOR = 3;
-var RAPPORT_STOP_WEIGHT = 4;
-var UNRECIPROCATED_SCORE_CAP = 20;
-var TIE_BAND_LABELS = {
-  faint: "Faint",
-  light: "Light",
-  warm: "Warm",
-  strong: "Strong",
-  close: "Close"
-};
-var TIE_LABEL_MIDPOINTS = { 1: 10, 2: 30, 3: 50, 4: 70, 5: 90 };
-function tieBand(score) {
-  if (score >= 80) return "close";
-  if (score >= 60) return "strong";
-  if (score >= 40) return "warm";
-  if (score >= 20) return "light";
-  return "faint";
+// supabase/functions/_shared/social/graph.ts
+var DAY7 = 864e5;
+var GRAPH_KEEP_MS = 30 * DAY7;
+var LIST_FRESH_MS = 7 * DAY7;
+var NO_OWNER = "00000000-0000-0000-0000-000000000000";
+async function suppressedOf(db2, platform, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Set();
+  const rows = await db2.sql`
+    select account_id from orbit.social_suppressed where platform = ${platform} and account_id = any(${ids}::text[])`;
+  return new Set(rows.map((r) => r.account_id));
 }
-var sigmoid3 = (x) => 1 / (1 + Math.exp(-x));
-function ms(iso5) {
-  if (!iso5) return void 0;
-  const t = new Date(iso5).getTime();
-  return Number.isNaN(t) ? void 0 : t;
-}
-function median(xs) {
-  if (!xs.length) return void 0;
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = s.length >> 1;
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-}
-function meetingWeight(attendees) {
-  if (attendees <= 4) return 1;
-  if (attendees <= 8) return 0.3;
-  return 0;
-}
-var ENGAGEMENT_WEIGHT = {
-  comment_in: 1,
-  comment_out: 1,
-  reaction_in: 0.3,
-  chat_light: 0.3
-};
-function chatGroupWeight(participants) {
-  if (participants <= 2) return 1;
-  if (participants <= 4) return 0.5;
-  if (participants <= 8) return 0.25;
-  return 0;
-}
-function localDay(iso5, timeZone) {
-  const d = new Date(iso5);
-  if (Number.isNaN(d.getTime())) return iso5.slice(0, 10);
-  if (timeZone) {
-    try {
-      return new Intl.DateTimeFormat("en-CA", {
-        timeZone,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-      }).format(d);
-    } catch {
-    }
-  }
-  return d.toISOString().slice(0, 10);
-}
-function chatDays(h) {
-  const out = [];
-  const light = [];
-  const answered = h.intros > 0 || h.meetings.length > 0 || h.messages.some((m) => m.direction === "out" && !m.automated);
-  const days = /* @__PURE__ */ new Map();
-  for (const m of h.messages) {
-    if (!isChatChannel(m.channel)) {
-      out.push({ ...m, weight: 1 });
-      continue;
-    }
-    if (m.automated) continue;
-    const weight = chatGroupWeight(m.threadParticipants);
-    if (weight <= 0) continue;
-    if (m.direction === "in" && !answered) continue;
-    if (m.words === false) {
-      light.push({ at: m.at, kind: "chat_light" });
-      continue;
-    }
-    const key2 = `${m.channel}|${m.direction}|${localDay(m.at, h.timeZone)}`;
-    const cur = days.get(key2);
-    if (!cur) {
-      days.set(key2, { ...m, isReplyLatencyHours: void 0, weight });
-      continue;
-    }
-    if (m.at < cur.at) cur.at = m.at;
-    if (weight > cur.weight) {
-      cur.weight = weight;
-      cur.threadId = m.threadId;
-      cur.threadParticipants = m.threadParticipants;
-    }
-  }
-  out.push(...days.values());
-  return { messages: out, light };
-}
-var ENGAGEMENT_SATURATION = 8;
-function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
-  const t = now.getTime();
-  const when3 = (iso5) => {
-    const x = ms(iso5);
-    if (x === void 0 || x > t + DAY6) return void 0;
-    return Math.min(x, t);
+function accountOfRow(platform, r) {
+  return {
+    platform,
+    id: r.account_id,
+    username: r.username,
+    name: r.name ?? void 0,
+    bio: r.bio ?? void 0,
+    links: r.links ?? [],
+    email: r.email ?? void 0,
+    phone: r.phone ?? void 0,
+    followers: r.followers ?? void 0,
+    following: r.following ?? void 0,
+    verified: !!r.verified,
+    isPrivate: !!r.is_private,
+    business: !!r.business,
+    category: r.category ?? void 0,
+    pictureHash: r.picture_hash ?? void 0,
+    defaultPicture: !!r.default_picture
   };
-  const chat = chatDays(h);
-  const messages = chat.messages.filter((m) => !m.automated && m.threadParticipants <= 8).map((m) => ({ ...m, t: when3(m.at) })).filter((m) => m.t !== void 0);
-  const meetings = h.meetings.filter((m) => m.attendees <= 8).map((m) => ({ ...m, t: when3(m.at) })).filter((m) => m.t !== void 0);
-  const connectedAt = h.linkedinConnected && h.connectedAt ? when3(h.connectedAt) : void 0;
-  const directions = /* @__PURE__ */ new Map();
-  for (const m of messages) {
-    const s = directions.get(m.threadId) ?? /* @__PURE__ */ new Set();
-    s.add(m.direction);
-    directions.set(m.threadId, s);
-  }
-  const twoWay = (threadId) => (directions.get(threadId)?.size ?? 0) === 2;
-  let lastTwoWay;
-  let lastAny;
-  let firstAny;
-  const seen = (x) => {
-    if (lastAny === void 0 || x > lastAny) lastAny = x;
-    if (firstAny === void 0 || x < firstAny) firstAny = x;
-  };
-  for (const m of messages) {
-    seen(m.t);
-    if (twoWay(m.threadId) && (lastTwoWay === void 0 || m.t > lastTwoWay)) lastTwoWay = m.t;
-  }
-  for (const m of meetings) {
-    seen(m.t);
-    if (lastTwoWay === void 0 || m.t > lastTwoWay) lastTwoWay = m.t;
-  }
-  if (connectedAt !== void 0) seen(connectedAt);
-  const never = messages.length === 0 && meetings.length === 0;
-  const lastRef = lastTwoWay ?? lastAny;
-  const daysLast = lastRef === void 0 ? void 0 : (t - lastRef) / DAY6;
-  const daysFirst = firstAny === void 0 ? void 0 : (t - firstAny) / DAY6;
-  const decay = (x) => 0.5 ** ((t - x) / DAY6 / YEAR_DAYS);
-  let outD = 0;
-  let inD = 0;
-  let outCount = 0;
-  let inCount = 0;
-  for (const m of messages) {
-    if (m.direction === "out") {
-      outD += m.weight * decay(m.t);
-      outCount++;
-    } else {
-      inD += m.weight * decay(m.t);
-      inCount++;
-    }
-  }
-  for (const m of meetings) {
-    const w = meetingWeight(m.attendees) * decay(m.t);
-    outD += w;
-    inD += w;
-  }
-  const reciprocity = inD > 0 && outD > 0 ? Math.min(1, inD / outD) : 0;
-  let meetingSum = 0;
-  let meetingCount = 0;
-  for (const m of meetings) {
-    if (t - m.t > 2 * YEAR_DAYS * DAY6) continue;
-    meetingSum += meetingWeight(m.attendees);
-    meetingCount++;
-  }
-  const smallTwoWay = /* @__PURE__ */ new Set();
-  for (const m of messages) if (m.threadParticipants <= 3 && twoWay(m.threadId)) smallTwoWay.add(m.threadId);
-  const latencies = messages.filter((m) => m.direction === "in" && m.isReplyLatencyHours !== void 0 && m.isReplyLatencyHours >= 0).map((m) => m.isReplyLatencyHours);
-  const med = median(latencies);
-  const latency = med === void 0 ? 0 : 1 - Math.min(1, Math.log(1 + med) / Math.log(169));
-  const sh = h.shared;
-  const shared = Math.min(
-    2,
-    (sh.sameSchool ? 1 : 0) + (sh.overlappingEmployer ? 1 : 0) + (sh.sameCity ? 0.5 : 0)
+}
+async function loadAccounts(db2, platform, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Map();
+  const rows = await db2.sql`
+    select account_id, username, name, bio, links, email, phone, followers, following, verified, is_private, business,
+           category, picture_hash, default_picture, kind, read_at
+      from orbit.social_accounts where platform = ${platform} and account_id = any(${ids}::text[])`;
+  return new Map(rows.map((r) => [r.account_id, r]));
+}
+async function upsertAccounts(db2, accounts, o) {
+  if (!accounts.length) return [];
+  const platform = accounts[0].platform;
+  const blocked = await suppressedOf(
+    db2,
+    platform,
+    accounts.map((a) => a.id)
   );
-  const top = h.mutualScores.map((s, i) => ({ s: Math.max(0, Math.min(100, s)), name: h.mutualNames?.[i] })).sort((a, b) => b.s - a.s).slice(0, 5);
-  const structural = top.length ? top.reduce((a, b) => a + b.s, 0) / top.length / 100 : 0;
-  const warmthVals = h.noteWarmth.filter((w) => Number.isFinite(w)).map((w) => Math.max(-1, Math.min(1, w)));
-  const warmth = warmthVals.length ? warmthVals.reduce((a, b) => a + b, 0) / warmthVals.length : 0;
-  let engaged = 0;
-  let commentsIn = 0;
-  let commentsOut = 0;
-  let reactionsIn = 0;
-  let chatLight = 0;
-  for (const e of [...h.engagement ?? [], ...chat.light]) {
-    const x = when3(e.at);
-    if (x === void 0) continue;
-    engaged += ENGAGEMENT_WEIGHT[e.kind] * decay(x);
-    if (e.kind === "comment_in") commentsIn++;
-    else if (e.kind === "comment_out") commentsOut++;
-    else if (e.kind === "chat_light") chatLight++;
-    else reactionsIn++;
-  }
-  const engagement = Math.min(1, Math.log(1 + engaged) / Math.log(1 + ENGAGEMENT_SATURATION));
-  let rapportNum = 0;
-  let rapportDen = 0;
-  let rapportReadings = 0;
-  let askedToStop = false;
-  const cueCounts = /* @__PURE__ */ new Map();
-  for (const r of h.rapport ?? []) {
-    const x = when3(r.at);
-    const score = r.reading?.score;
-    if (x === void 0 || typeof score !== "number" || !Number.isFinite(score)) continue;
-    const stop = r.reading.cues.includes("asked_to_stop");
-    if (stop) askedToStop = true;
-    const w = Math.max(0, Math.min(1, r.reading.confidence ?? 0.6)) * decay(x) * (stop ? RAPPORT_STOP_WEIGHT : 1);
-    rapportNum += w * Math.max(-1, Math.min(1, score));
-    rapportDen += w;
-    rapportReadings++;
-    for (const c of r.reading.cues) cueCounts.set(c, (cueCounts.get(c) ?? 0) + 1);
-  }
-  const rapport = rapportReadings ? rapportNum / (RAPPORT_PRIOR + rapportDen) : 0;
-  const rapportCues = [...cueCounts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
-  const features = {
-    log_days_last: daysLast === void 0 ? 0 : Math.log(1 + daysLast),
-    log_days_first: daysFirst === void 0 ? 0 : Math.log(1 + daysFirst),
-    log_out: Math.log(1 + outD),
-    log_in: Math.log(1 + inD),
-    reciprocity,
-    log_meetings: Math.log(1 + meetingSum),
-    log_threads: Math.log(1 + smallTwoWay.size),
-    latency,
-    intros: Math.min(2, Math.max(0, h.intros)),
-    shared,
-    structural,
-    linkedin: h.linkedinConnected ? 1 : 0,
-    warmth,
-    never: never ? 1 : 0,
-    engagement,
-    rapport,
-    instagram_follow: h.follows?.instagram ? 1 : 0,
-    x_follow: h.follows?.x ? 1 : 0
-  };
-  const facts = {
-    name: h.name,
-    daysLast,
-    lastWasTwoWay: lastTwoWay !== void 0,
-    daysFirst,
-    inCount,
-    outCount,
-    meetings: meetingCount,
-    twoWayThreads: smallTwoWay.size,
-    medianLatencyHours: med,
-    intros: features.intros,
-    introRole: h.introRole,
-    shared: sh,
-    mutualNames: top.filter((x) => x.name && x.s > 0).map((x) => x.name),
-    linkedin: h.linkedinConnected,
-    never,
-    warmth,
-    commentsIn,
-    commentsOut,
-    reactionsIn,
-    rapport,
-    rapportReadings,
-    rapportCues,
-    askedToStop,
-    chatLight,
-    follows: { instagram: !!h.follows?.instagram, x: !!h.follows?.x }
-  };
-  return { features, facts };
-}
-function linearTie(features, weights = TIE_WEIGHTS) {
-  let z12 = weights.bias;
-  for (const k of TIE_FEATURES) z12 += weights[k] * features[k];
-  return z12;
-}
-function scoreFromZ(z12, calibration) {
-  const zz = calibration ? calibration.a * z12 + calibration.c : z12;
-  return Math.round(100 * sigmoid3(zz));
-}
-function scoreTie(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGHTS, calibration) {
-  const { features, facts } = computeTieFeatures(history, now);
-  const z12 = linearTie(features, weights);
-  let score = scoreFromZ(z12, calibration);
-  if (features.rapport !== 0) {
-    const without = scoreFromZ(z12 - weights.rapport * features.rapport, calibration);
-    score = Math.max(without - RAPPORT_MAX_POINTS, Math.min(without + RAPPORT_MAX_POINTS, score));
-  }
-  let capped = false;
-  if (facts.inCount === 0 && facts.outCount > 0 && facts.meetings === 0 && !anyMeeting(history, now) && !history.intros) {
-    if (score > UNRECIPROCATED_SCORE_CAP) {
-      score = UNRECIPROCATED_SCORE_CAP;
-      capped = true;
-    }
-  }
-  let labelled = false;
-  const label3 = history.label;
-  if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0) {
-    const at = ms(label3.at) ?? 0;
-    const newer2 = history.messages.some((m) => !m.automated && (ms(m.at) ?? 0) > at) || history.meetings.some((m) => (ms(m.at) ?? 0) > at);
-    if (!newer2) {
-      score = TIE_LABEL_MIDPOINTS[label3.closeness];
-      labelled = true;
-    }
-  }
-  const { contributions, explanation } = explainTie(features, facts, weights);
-  return {
-    score,
-    band: tieBand(score),
-    z: z12,
-    features,
-    contributions,
-    explanation,
-    modelVersion: TIE_MODEL_VERSION,
-    capped,
-    labelled,
-    facts
-  };
-}
-function anyMeeting(h, now) {
-  const t = now.getTime() + DAY6;
-  return h.meetings.some((m) => m.attendees <= 8 && (ms(m.at) ?? Number.POSITIVE_INFINITY) <= t);
-}
-var SHARE_MASKED_FEATURES = [
-  "log_days_last",
-  "log_days_first",
-  "log_out",
-  "log_in",
-  "reciprocity",
-  "log_meetings",
-  "log_threads",
-  "latency",
-  "intros",
-  "structural",
-  "never",
-  "rapport",
-  // plan 43: X's rules limit passing its data on, so following each other there is left out of what a friend sees
-  "x_follow"
-];
-function shareFeatures(features) {
-  const out = { ...features };
-  for (const k of SHARE_MASKED_FEATURES) out[k] = 0;
-  return out;
-}
-function shareScore(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGHTS, calibration) {
-  const { features } = computeTieFeatures(history, now);
-  const score = scoreFromZ(linearTie(shareFeatures(features), weights), calibration);
-  const label3 = history.label;
-  if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0)
-    return TIE_LABEL_MIDPOINTS[label3.closeness];
-  return score;
-}
-function shareCloseness(score) {
-  if (score >= 60) return 3;
-  if (score >= 40) return 2;
-  return 1;
-}
-var plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-function ago(days) {
-  if (days < 1.5) return "a day";
-  if (days < 45) return `${Math.round(days)} days`;
-  const months = Math.round(days / 30.4);
-  if (months < 18) return plural(months, "month");
-  return plural(Math.round(days / 365), "year");
-}
-function explainTie(features, facts, weights = TIE_WEIGHTS) {
-  const c = {};
-  for (const k of TIE_FEATURES) c[k] = weights[k] * (features[k] - TIE_BASELINE[k]);
-  const name = facts.name || "They";
-  const topics = [];
-  const total = facts.inCount + facts.outCount;
-  if (facts.daysLast !== void 0 && !facts.never)
-    topics.push({
-      value: c.log_days_last,
-      negative: facts.lastWasTwoWay ? `Last real exchange was ${ago(facts.daysLast)} ago` : `No real back-and-forth yet; last contact ${ago(facts.daysLast)} ago`
-    });
-  if (facts.daysFirst !== void 0 && facts.daysFirst >= 60 && !facts.never)
-    topics.push({ value: c.log_days_first, positive: `You've been in touch for ${ago(facts.daysFirst)}` });
-  if (total > 0) {
-    const oneWay = facts.outCount > 0 && facts.inCount * 2 < facts.outCount;
-    topics.push({
-      value: c.log_out + c.log_in + c.reciprocity + c.log_threads,
-      positive: facts.inCount > 0 ? `${plural(total, "message")} between you (${facts.inCount} from them)` : void 0,
-      negative: oneWay ? `Mostly one-way: ${facts.outCount} sent, ${facts.inCount} back` : void 0
-    });
-  }
-  if (facts.meetings > 0)
-    topics.push({
-      value: c.log_meetings,
-      positive: `${plural(facts.meetings, "meeting")} in the last 2 years`
-    });
-  if (facts.intros > 0)
-    topics.push({
-      value: c.intros,
-      positive: facts.introRole === "you_introduced_them" ? "You introduced them to someone" : facts.introRole === "introduced_to_you" ? "Someone you know introduced you" : `${name} introduced you to someone`
-    });
-  const sh = facts.shared;
-  if (sh.overlappingEmployer || sh.sameSchool || sh.sameCity)
-    topics.push({
-      value: c.shared,
-      positive: sh.overlappingEmployer ? `You overlapped at ${sh.employer ?? "the same company"}${sh.overlapYears ? ` (${sh.overlapYears})` : ""}` : sh.sameSchool ? `You both went to ${sh.school ?? "the same school"}` : `You both live in ${sh.city ?? "the same city"}`
-    });
-  if (facts.mutualNames.length)
-    topics.push({
-      value: c.structural,
-      positive: `Close with people you're close to (${facts.mutualNames.slice(0, 3).join(", ")})`
-    });
-  if (facts.linkedin && facts.never)
-    topics.push({
-      value: Math.min(c.linkedin + c.never, -1e-6),
-      negative: "Connected on LinkedIn, never talked",
-      negativeOnly: true
-    });
-  else if (facts.linkedin) topics.push({ value: c.linkedin, positive: "Connected on LinkedIn" });
-  else if (facts.never && !facts.follows.instagram && !facts.follows.x)
-    topics.push({ value: c.never, negative: "You haven't talked yet" });
-  if (facts.follows.instagram)
-    topics.push({ value: c.instagram_follow, positive: "You follow each other on Instagram" });
-  if (facts.follows.x) topics.push({ value: c.x_follow, positive: "You follow each other on X" });
-  if (facts.medianLatencyHours !== void 0) {
-    const h = facts.medianLatencyHours;
-    topics.push({
-      value: c.latency,
-      positive: h <= 48 ? Math.round(h) <= 1 ? "Usually replies within the hour" : `Usually replies within ${Math.round(h)} hours` : void 0,
-      negative: h > 48 ? `Takes about ${Math.round(h / 24)} days to reply` : void 0
-    });
-  }
-  if (facts.commentsIn + facts.commentsOut + facts.reactionsIn > 0)
-    topics.push({
-      value: c.engagement,
-      positive: facts.commentsIn && facts.commentsOut ? "You comment on each other's LinkedIn posts" : facts.commentsIn ? `${plural(facts.commentsIn, "comment")} on your LinkedIn posts` : facts.commentsOut ? "You comment on their LinkedIn posts" : facts.reactionsIn === 1 ? "Reacted to one of your LinkedIn posts" : `Reacted to ${facts.reactionsIn} of your LinkedIn posts`
-    });
-  if (facts.rapportReadings > 0 && facts.rapport !== 0)
-    topics.push({
-      value: c.rapport,
-      positive: facts.rapport > 0 ? rapportSentence(facts.rapportCues) : void 0,
-      negative: facts.askedToStop ? "They asked you not to contact them" : facts.rapport < 0 ? "Their replies sound distant" : void 0
-    });
-  if (facts.warmth !== 0)
-    topics.push({
-      value: c.warmth,
-      positive: facts.warmth > 0 ? "Your notes about them are warm" : void 0,
-      negative: facts.warmth < 0 ? "Your notes about them sound cool" : void 0
-    });
-  const positives = topics.filter((x) => !x.negativeOnly && x.positive && x.value > 0).sort((a, b) => b.value - a.value).slice(0, 3).map((x) => x.positive);
-  const negative = topics.filter((x) => x.negative && (x.value < 0 || x.negativeOnly)).sort((a, b) => a.value - b.value)[0]?.negative;
-  const explanation = [...positives, ...negative ? [negative] : []];
-  if (!explanation.length)
-    explanation.push(facts.never ? "You haven't been in touch yet" : "A light history so far");
-  return { contributions: c, explanation };
-}
-var CUE_PHRASES = {
-  asks_about_you: "ask how you're doing",
-  offers_help: "offer to help",
-  plans_together: "suggest meeting up",
-  personal_news: "share their own news",
-  congratulates: "congratulate you",
-  glad_to_hear: "sound glad to hear from you",
-  thoughtful: "write thoughtful replies"
-};
-function rapportSentence(cues) {
-  const phrases = cues.map((c) => CUE_PHRASES[c]).filter((p2) => !!p2).slice(0, 2);
-  if (!phrases.length) return "Their replies are warm";
-  return `Their replies are warm: they ${phrases.join(" and ")}`;
-}
-var CALIBRATION_MIN_LABELS = 8;
-var CALIBRATION_STEPS = 200;
-var CALIBRATION_RIDGE = 0.1;
-function fitCalibration(labels) {
-  const pts = labels.filter((l) => Number.isFinite(l.z) && l.closeness >= 1 && l.closeness <= 5);
-  if (pts.length < CALIBRATION_MIN_LABELS) return void 0;
-  const curvature = 2 * CALIBRATION_RIDGE + pts.reduce((s, p2) => s + 0.32 * (p2.z * p2.z + 1), 0);
-  const lr = 1 / curvature;
-  let a = 1;
-  let c = 0;
-  for (let step = 0; step < CALIBRATION_STEPS; step++) {
-    let ga = 2 * CALIBRATION_RIDGE * (a - 1);
-    let gc = 2 * CALIBRATION_RIDGE * c;
-    for (const p2 of pts) {
-      const s = sigmoid3(a * p2.z + c);
-      const y = (p2.closeness - 1) / 4;
-      const g = 2 * (s - y) * s * (1 - s);
-      ga += g * p2.z;
-      gc += g;
-    }
-    a -= lr * ga;
-    c -= lr * gc;
-  }
-  return { a, c };
-}
-var yearOf3 = (iso5) => iso5 ? Number(iso5.slice(0, 4)) || void 0 : void 0;
-function sharedContext(input) {
-  const { person, user } = input;
-  const school = user?.school ? normalizeCompany(user.school) : "";
-  const schools = [
-    person.school,
-    ...(input.affiliations ?? []).filter((a) => a.kind === "education").map((a) => a.nameRaw)
-  ].filter((s) => !!s).map((s) => ({ raw: s, norm: normalizeCompany(s) }));
-  const schoolHit = school ? schools.find((s) => s.norm === school) : void 0;
-  const sameSchool = !!person.isAlumni || !!schoolHit;
-  let employer;
-  let overlapYears;
-  for (const u2 of input.userEmployers ?? []) {
-    const norm3 = normalizeCompany(u2.name);
-    if (!norm3) continue;
-    for (const a of input.affiliations ?? []) {
-      if (a.kind !== "employment" || normalizeCompany(a.nameRaw) !== norm3) continue;
-      const us = ms(u2.startDate) ?? Number.NEGATIVE_INFINITY;
-      const ue = ms(u2.endDate) ?? Number.POSITIVE_INFINITY;
-      const as = ms(a.startDate) ?? Number.NEGATIVE_INFINITY;
-      const ae = a.isCurrent ? Number.POSITIVE_INFINITY : ms(a.endDate) ?? Number.POSITIVE_INFINITY;
-      if (Math.max(us, as) > Math.min(ue, ae)) continue;
-      employer = a.nameRaw;
-      const from = Math.max(yearOf3(u2.startDate) ?? 0, yearOf3(a.startDate) ?? 0) || void 0;
-      const to = Math.min(yearOf3(u2.endDate) ?? 9999, a.isCurrent ? 9999 : yearOf3(a.endDate) ?? 9999);
-      overlapYears = from ? to === 9999 ? `since ${from}` : to === from ? `${from}` : `${from}–${to}` : void 0;
-      break;
-    }
-    if (employer) break;
-  }
-  const city = (s) => (s ?? "").toLowerCase().split(",")[0].trim();
-  const sameCity = !!user?.currentCity && !!person.location && city(user.currentCity) === city(person.location);
-  return {
-    sameSchool,
-    overlappingEmployer: !!employer,
-    sameCity,
-    school: schoolHit?.raw ?? (sameSchool ? person.school ?? user?.school : void 0),
-    employer,
-    overlapYears,
-    city: sameCity ? person.location.split(",")[0].trim() : void 0
-  };
-}
-function gatherRapport(rows) {
   const out = [];
-  for (const r of rows) {
-    if (!r.inbound || r.automated || r.participants > 3) continue;
-    if (r.fromEmail && isAtsSender(r.fromEmail)) continue;
-    const reading = asRapportReading(r.reading);
-    if (reading) out.push({ at: r.at, reading, channel: r.channel });
+  const expires = new Date(o.now.getTime() + GRAPH_KEEP_MS);
+  for (const a of accounts) {
+    if (blocked.has(a.id) || a.platform !== platform) continue;
+    const kind = accountKind(a);
+    if (o.full)
+      await db2.sql`
+        insert into orbit.social_accounts (platform, account_id, username, name, bio, links, email, phone, followers,
+                                           following, verified, is_private, business, category, picture_hash,
+                                           default_picture, kind, read_at, expires_at)
+        values (${platform}, ${a.id}, ${a.username}, ${a.name ?? null}, ${a.bio ?? null}, ${a.links ?? []}::text[],
+                ${a.email ?? null}, ${a.phone ?? null}, ${a.followers ?? null}::int, ${a.following ?? null}::int,
+                ${!!a.verified}, ${!!a.isPrivate}, ${!!a.business}, ${a.category ?? null}, ${a.pictureHash ?? null},
+                ${!!a.defaultPicture}, ${kind}, ${o.now}::timestamptz, ${expires}::timestamptz)
+        on conflict (platform, account_id) do update set
+          username = excluded.username, name = excluded.name, bio = excluded.bio, links = excluded.links,
+          email = excluded.email, phone = excluded.phone, followers = excluded.followers,
+          following = excluded.following, verified = excluded.verified, is_private = excluded.is_private,
+          business = excluded.business, category = excluded.category,
+          picture_hash = coalesce(excluded.picture_hash, orbit.social_accounts.picture_hash),
+          default_picture = excluded.default_picture, kind = excluded.kind, read_at = excluded.read_at,
+          expires_at = excluded.expires_at`;
+    else
+      await db2.sql`
+        insert into orbit.social_accounts (platform, account_id, username, name, verified, is_private, default_picture,
+                                           kind, read_at, expires_at)
+        values (${platform}, ${a.id}, ${a.username}, ${a.name ?? null}, ${!!a.verified}, ${!!a.isPrivate},
+                ${!!a.defaultPicture}, ${kind}, ${o.now}::timestamptz, ${expires}::timestamptz)
+        on conflict (platform, account_id) do update set
+          username = excluded.username, name = coalesce(excluded.name, orbit.social_accounts.name),
+          verified = excluded.verified, is_private = excluded.is_private,
+          kind = case when orbit.social_accounts.kind = 'unknown' or excluded.verified then excluded.kind
+                      else orbit.social_accounts.kind end,
+          expires_at = greatest(orbit.social_accounts.expires_at, excluded.expires_at)`;
+    out.push(a.id);
   }
   return out;
 }
-function warmthValue(w) {
-  return w === "warm" ? 1 : w === "cool" ? -1 : 0;
+async function getListRead(db2, platform, accountId, list3, owner) {
+  const [r] = await db2.sql`
+    select rows_read, total, ended, cursor, read_at, read_by from orbit.social_list_reads
+     where platform = ${platform} and account_id = ${accountId} and list = ${list3}
+       and coalesce(owner_user_id, ${NO_OWNER}::uuid) = coalesce(${owner}::uuid, ${NO_OWNER}::uuid)
+       and expires_at > now()`;
+  return r;
+}
+var followRows = (accountId, list3, ids) => ids.map(
+  (id) => list3 === "followers" ? { follower: id, followed: accountId } : { follower: accountId, followed: id }
+);
+async function storeFollows(db2, platform, rows, o) {
+  if (!rows.length) return 0;
+  const blocked = await suppressedOf(db2, platform, [
+    ...new Set(rows.flatMap((r) => [r.follower, r.followed]))
+  ]);
+  const keep2 = rows.filter((r) => !blocked.has(r.follower) && !blocked.has(r.followed));
+  if (!keep2.length) return 0;
+  const expires = new Date(o.now.getTime() + GRAPH_KEEP_MS);
+  await db2.sql`
+    insert into orbit.social_follows (platform, follower_id, followed_id, owner_user_id, seen_at, expires_at)
+    select ${platform}, f, t, ${o.owner}::uuid, ${o.now}::timestamptz, ${expires}::timestamptz
+      from unnest(${keep2.map((r) => r.follower)}::text[], ${keep2.map((r) => r.followed)}::text[]) as x(f, t)
+    on conflict (platform, follower_id, followed_id, coalesce(owner_user_id, '00000000-0000-0000-0000-000000000000'::uuid))
+    do update set seen_at = excluded.seen_at, expires_at = excluded.expires_at`;
+  return keep2.length;
+}
+async function readListPage(db2, adapter, o) {
+  const platform = adapter.platform;
+  let row = await getListRead(db2, platform, o.accountId, o.list, o.owner);
+  if (!row || row.ended) {
+    const expires = new Date(o.now.getTime() + GRAPH_KEEP_MS);
+    await db2.sql`
+      insert into orbit.social_list_reads (platform, account_id, list, owner_user_id, read_by, rows_read, total, ended,
+                                           cursor, read_at, expires_at)
+      values (${platform}, ${o.accountId}, ${o.list}, ${o.owner}::uuid, ${o.readBy}::uuid, 0, ${o.total ?? null}::int,
+              false, null, ${o.now}::timestamptz, ${expires}::timestamptz)
+      on conflict (platform, account_id, list, coalesce(owner_user_id, '00000000-0000-0000-0000-000000000000'::uuid))
+      do update set read_by = excluded.read_by, rows_read = 0, total = coalesce(excluded.total, orbit.social_list_reads.total),
+                    ended = false, cursor = null, read_at = excluded.read_at, expires_at = excluded.expires_at`;
+    row = {
+      rows_read: 0,
+      total: o.total ?? row?.total ?? null,
+      ended: false,
+      cursor: null,
+      read_at: o.now,
+      read_by: o.readBy
+    };
+  }
+  const page2 = await adapter.listPage(o.accountId, o.list, row.cursor ?? void 0);
+  const blocked = await suppressedOf(db2, platform, page2.ids);
+  const ids = page2.ids.filter((id) => !blocked.has(id));
+  const accounts = (page2.accounts ?? []).filter((a) => !blocked.has(a.id));
+  await storeFollows(db2, platform, followRows(o.accountId, o.list, ids), { owner: o.owner, now: o.now });
+  if (o.keepAccounts) await upsertAccounts(db2, accounts, { full: false, now: o.now });
+  const ended = !page2.cursor;
+  const total = page2.total ?? o.total ?? row.total ?? null;
+  const rowsRead = row.rows_read + page2.ids.length;
+  await db2.sql`
+    update orbit.social_list_reads
+       set rows_read = ${rowsRead}::int, cursor = ${page2.cursor ?? null}, ended = ${ended},
+           total = ${total}::int, read_by = ${o.readBy}::uuid
+     where platform = ${platform} and account_id = ${o.accountId} and list = ${o.list}
+       and coalesce(owner_user_id, ${NO_OWNER}::uuid) = coalesce(${o.owner}::uuid, ${NO_OWNER}::uuid)`;
+  const complete = ended && listComplete({ ids: { size: rowsRead }, ended, total: total ?? void 0 });
+  if (complete) {
+    const start = new Date(row.read_at);
+    if (o.list === "followers")
+      await db2.sql`
+        delete from orbit.social_follows
+         where platform = ${platform} and followed_id = ${o.accountId} and seen_at < ${start}::timestamptz
+           and coalesce(owner_user_id, ${NO_OWNER}::uuid) = coalesce(${o.owner}::uuid, ${NO_OWNER}::uuid)`;
+    else
+      await db2.sql`
+        delete from orbit.social_follows
+         where platform = ${platform} and follower_id = ${o.accountId} and seen_at < ${start}::timestamptz
+           and coalesce(owner_user_id, ${NO_OWNER}::uuid) = coalesce(${o.owner}::uuid, ${NO_OWNER}::uuid)`;
+    if (o.owner && o.list === "followers") await touchLinks(db2, o.owner, platform);
+  }
+  return { ended, complete, ids, accounts };
+}
+var CountedSet = class extends Set {
+  constructor(items, n) {
+    super(items);
+    this.n = n;
+  }
+  get size() {
+    return Math.max(this.n, super.size);
+  }
+};
+async function loadListRead(db2, platform, accountId, list3, o) {
+  const owner = o.owner ?? null;
+  const row = await getListRead(db2, platform, accountId, list3, owner);
+  if (!row) return void 0;
+  const fresh = o.now.getTime() - new Date(row.read_at).getTime() <= (o.freshMs ?? LIST_FRESH_MS);
+  const usable3 = row.ended && fresh;
+  if (row.ended && !fresh)
+    return { ids: /* @__PURE__ */ new Set(), ended: false, ...row.total != null ? { total: row.total } : {} };
+  const since = usable3 ? /* @__PURE__ */ new Date(0) : new Date(row.read_at);
+  const only = o.only ?? null;
+  const rows = list3 === "followers" ? await db2.sql`
+          select distinct follower_id as id from orbit.social_follows
+           where platform = ${platform} and followed_id = ${accountId} and seen_at >= ${since}::timestamptz
+             and expires_at > now() and (owner_user_id is null or owner_user_id = ${o.userId}::uuid)
+             and (${only}::text[] is null or follower_id = any(${only}::text[]))` : await db2.sql`
+          select distinct followed_id as id from orbit.social_follows
+           where platform = ${platform} and follower_id = ${accountId} and seen_at >= ${since}::timestamptz
+             and expires_at > now() and (owner_user_id is null or owner_user_id = ${o.userId}::uuid)
+             and (${only}::text[] is null or followed_id = any(${only}::text[]))`;
+  const ids = rows.map((r) => r.id);
+  return {
+    ids: only ? new CountedSet(ids, usable3 ? row.rows_read : 0) : new Set(ids),
+    ended: usable3,
+    ...row.total != null ? { total: row.total } : {}
+  };
+}
+async function dropSharedLists(db2, platform, accountId) {
+  await db2.sql`
+    delete from orbit.social_list_reads
+     where platform = ${platform} and account_id = ${accountId} and owner_user_id is null`;
+  await db2.sql`
+    delete from orbit.social_follows
+     where platform = ${platform} and owner_user_id is null and (followed_id = ${accountId} or follower_id = ${accountId})`;
+}
+async function touchLinks(db2, userId, platform) {
+  await db2.sql`
+    update orbit.social_links set refreshed_at = clock_timestamp()
+     where user_id = ${userId}::uuid and platform = ${platform}`;
 }
 
-// packages/core/src/graph/paths.ts
-function makeGraph() {
-  return { nodes: /* @__PURE__ */ new Set(), adj: /* @__PURE__ */ new Map() };
-}
-function addEdge(g, a, b, weight, type, text4, directed = false) {
-  if (weight <= 0) return;
-  g.nodes.add(a);
-  g.nodes.add(b);
-  const set = (x, y) => {
-    const m = g.adj.get(x) ?? /* @__PURE__ */ new Map();
-    const cur = m.get(y);
-    if (!cur || cur.weight < weight) m.set(y, { weight, type, text: text4 });
-    g.adj.set(x, m);
-  };
-  set(a, b);
-  if (!directed) set(b, a);
-}
-function edgeCost(weight) {
-  return -Math.log(Math.min(weight, 0.999999));
-}
-var MinHeap = class {
-  keys = [];
-  vals = [];
-  get size() {
-    return this.keys.length;
-  }
-  push(key2, val) {
-    const k = this.keys;
-    const v = this.vals;
-    let i = k.length;
-    k.push(key2);
-    v.push(val);
-    while (i > 0) {
-      const parent = i - 1 >> 1;
-      if (k[parent] <= key2) break;
-      k[i] = k[parent];
-      v[i] = v[parent];
-      i = parent;
-    }
-    k[i] = key2;
-    v[i] = val;
-  }
-  pop() {
-    const k = this.keys;
-    const v = this.vals;
-    if (!k.length) return void 0;
-    const topK = k[0];
-    const topV = v[0];
-    const lastK = k.pop();
-    const lastV = v.pop();
-    const n = k.length;
-    if (n) {
-      let i = 0;
-      while (true) {
-        const l = 2 * i + 1;
-        if (l >= n) break;
-        const r = l + 1;
-        const c = r < n && k[r] < k[l] ? r : l;
-        if (k[c] >= lastK) break;
-        k[i] = k[c];
-        v[i] = v[c];
-        i = c;
-      }
-      k[i] = lastK;
-      v[i] = lastV;
-    }
-    return [topK, topV];
-  }
+// supabase/functions/_shared/social/keys.ts
+var identityKind = (p2) => `${p2}_id`;
+var sourceAccount = (p2, id) => `${p2}:${id}`;
+var factSource = (p2, id) => `social:${p2}:${id}`;
+var platformName = (p2) => p2 === "instagram" ? "Instagram" : "X";
+
+// supabase/functions/_shared/social/evidence.ts
+var FOLLOWS_MANY = 2e3;
+var FOLLOWED_BY_MANY = 1e4;
+var count2 = (n) => Math.round(n).toLocaleString("en-US");
+var PROOF_LINE = {
+  own_links: "Their own page links to this account",
+  links_back: "The account links to their LinkedIn",
+  contact: "The account shows an email or phone you have for them",
+  address_book: "Your contacts list this handle on their card"
 };
-function boundedSearch(g, source, maxHops, target, removedEdges, removedNodes, toTarget) {
-  const dist = /* @__PURE__ */ new Map();
-  const prev = /* @__PURE__ */ new Map();
-  const minSettledHops = /* @__PURE__ */ new Map();
-  const best = /* @__PURE__ */ new Map();
-  const heap = new MinHeap();
-  const setDist = (node, hops, d, from) => {
-    let arr2 = dist.get(node);
-    if (!arr2) {
-      arr2 = new Array(maxHops + 1).fill(Number.POSITIVE_INFINITY);
-      dist.set(node, arr2);
-      prev.set(node, new Array(maxHops + 1));
-    }
-    arr2[hops] = d;
-    prev.get(node)[hops] = from;
-  };
-  setDist(source, 0, 0, void 0);
-  heap.push(0, { node: source, hops: 0 });
-  while (heap.size) {
-    const [d, { node, hops }] = heap.pop();
-    if (d > dist.get(node)[hops]) continue;
-    const settled2 = minSettledHops.get(node);
-    if (settled2 !== void 0 && settled2 <= hops) continue;
-    minSettledHops.set(node, hops);
-    if (!best.has(node)) best.set(node, { cost: d, hops });
-    if (node === target) break;
-    if (hops >= maxHops) continue;
-    const cutEdges = removedEdges?.size ? removedEdges : void 0;
-    for (const [v, e] of g.adj.get(node) ?? []) {
-      if (v === source || removedNodes?.has(v) || cutEdges?.has(`${node}>${v}`)) continue;
-      if (toTarget && (toTarget.get(v) ?? Number.POSITIVE_INFINITY) > maxHops - hops - 1) continue;
-      const s = minSettledHops.get(v);
-      if (s !== void 0 && s <= hops + 1) continue;
-      const nd = d + edgeCost(e.weight);
-      const cur = dist.get(v)?.[hops + 1] ?? Number.POSITIVE_INFINITY;
-      if (nd < cur) {
-        setDist(v, hops + 1, nd, node);
-        heap.push(nd, { node: v, hops: hops + 1 });
-      }
-    }
+function sharedLink(a, c) {
+  const theirs = new Set((c?.links ?? []).map(normalizeLink).filter((l) => !!l));
+  for (const l of a.links ?? []) {
+    const n = normalizeLink(l);
+    if (n && theirs.has(n)) return n;
   }
-  return { best, prev };
+  return void 0;
 }
-function reconstruct(search, node) {
-  const b = search.best.get(node);
-  if (!b) return void 0;
-  const path = [node];
-  let cur = node;
-  for (let h = b.hops; h > 0; h--) {
-    cur = search.prev.get(cur)[h];
-    path.unshift(cur);
+function askLines(a, c, signals) {
+  const out = { for: [], against: [] };
+  const p2 = c?.person;
+  const where = platformName(a.platform);
+  if (signals.proof) out.for.push(PROOF_LINE[signals.proof]);
+  const accountName = (a.name ?? "").trim();
+  const personName = p2 ? (p2.displayName || `${p2.firstName ?? ""} ${p2.lastName ?? ""}`).trim() : "";
+  const name = typeof signals.name === "number" ? signals.name : accountName && personName ? compareNames(accountName, personName).score : void 0;
+  if (name !== void 0 && accountName) {
+    if (name >= 0.95) out.for.push(`The name on the account is ${accountName}`);
+    else if (name >= 0.75) out.for.push(`A close name on the account: ${accountName}`);
+    else out.against.push(`The name on the account is ${accountName}`);
   }
-  return path;
-}
-function shortestPath(g, source, target, maxHops, removedEdges, removedNodes, toTarget) {
-  if (source === target) return [source];
-  const search = boundedSearch(g, source, maxHops, target, removedEdges, removedNodes, toTarget);
-  return reconstruct(search, target);
-}
-function hopsToTarget(g, target, maxHops) {
-  const back = /* @__PURE__ */ new Map();
-  for (const [u2, nbrs] of g.adj)
-    for (const v of nbrs.keys()) {
-      const list3 = back.get(v);
-      if (list3) list3.push(u2);
-      else back.set(v, [u2]);
-    }
-  const out = /* @__PURE__ */ new Map([[target, 0]]);
-  let frontier = [target];
-  for (let h = 1; h <= maxHops && frontier.length; h++) {
-    const next = [];
-    for (const v of frontier)
-      for (const u2 of back.get(v) ?? [])
-        if (!out.has(u2)) {
-          out.set(u2, h);
-          next.push(u2);
-        }
-    frontier = next;
+  if (signals.handle) out.for.push(`The handle @${a.username} spells their name`);
+  const org = p2?.currentOrganizationRaw?.trim();
+  if (signals.employer_role_small) out.for.push(`Their bio names ${org || "their employer"} and their role`);
+  else if (signals.employer) out.for.push(`Their bio names ${org || "their employer"}`);
+  const school = p2?.school?.trim();
+  if (signals.school_year) out.for.push(`Their bio names ${school || "their school"} and their class year`);
+  else if (signals.school) out.for.push(`Their bio names ${school || "their school"}`);
+  if (signals.same_link) {
+    const l = sharedLink(a, c);
+    out.for.push(l ? `Both link to ${l}` : "Both link to the same page");
   }
+  if (signals.same_picture) out.for.push("The same profile picture");
+  if (signals.place) {
+    const city = p2?.location?.split(",")[0]?.trim();
+    out.for.push(city ? `Their bio names ${city}` : "Their bio names the same city");
+  }
+  if (signals.rare_name) out.for.push("An uncommon last name, and it matches");
+  if (signals.neighbours) {
+    const n = c?.sharedNeighbours ?? signals.neighbours;
+    out.for.push(
+      n === 1 ? "One person you know is tied to both" : `${count2(n)} people you know are tied to both`
+    );
+  }
+  if (signals.public_figure) out.against.push("The account looks like a public figure");
+  if (signals.other_handle) {
+    const other = c?.otherHandles?.[0];
+    out.against.push(
+      other ? `They already have another ${where} account attached, @${other}` : `They already have another ${where} account attached`
+    );
+  }
+  if (typeof a.following === "number" && a.following >= FOLLOWS_MANY)
+    out.against.push(`The account follows ${count2(a.following)} people`);
+  if (typeof a.followers === "number" && a.followers >= FOLLOWED_BY_MANY && !signals.public_figure)
+    out.against.push(`The account has ${count2(a.followers)} followers`);
+  if (a.defaultPicture) out.against.push("The account has no profile picture");
+  if (a.isPrivate) out.against.push("The account is private, so Orbit saw only its profile");
   return out;
-}
-function pathCost(g, path) {
-  let c = 0;
-  for (let i = 0; i < path.length - 1; i++) c += edgeCost(g.adj.get(path[i]).get(path[i + 1]).weight);
-  return c;
-}
-function kShortestPaths(g, source, target, k = 3, maxHops = 3) {
-  if (!g.nodes.has(source) || !g.nodes.has(target)) return source === target ? [[source]] : [];
-  const toTarget = hopsToTarget(g, target, maxHops);
-  if (!toTarget.has(source)) return [];
-  const full = g;
-  g = makeGraph();
-  for (const [u2, nbrs] of full.adj) {
-    if (!toTarget.has(u2)) continue;
-    const kept = /* @__PURE__ */ new Map();
-    for (const [v, e] of nbrs) if (toTarget.has(v)) kept.set(v, e);
-    g.nodes.add(u2);
-    g.adj.set(u2, kept);
-  }
-  g.nodes.add(target);
-  const first = shortestPath(g, source, target, maxHops, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), toTarget);
-  if (!first) return [];
-  const A = [first];
-  if (first.length === 1) return A;
-  const B = [];
-  const seen = /* @__PURE__ */ new Set([first.join(">")]);
-  for (let kk = 1; kk < k; kk++) {
-    const last = A[kk - 1];
-    for (let i = 0; i < last.length - 1; i++) {
-      const spur = last[i];
-      const root = last.slice(0, i + 1);
-      const removedEdges = /* @__PURE__ */ new Set();
-      const removedNodes = /* @__PURE__ */ new Set();
-      for (const p2 of A) {
-        if (p2.length > i + 1 && root.every((n, idx) => p2[idx] === n)) removedEdges.add(`${p2[i]}>${p2[i + 1]}`);
-      }
-      for (const n of root) if (n !== spur) removedNodes.add(n);
-      const spurPath = shortestPath(g, spur, target, maxHops - i, removedEdges, removedNodes, toTarget);
-      if (!spurPath) continue;
-      const total = [...root.slice(0, -1), ...spurPath];
-      const key2 = total.join(">");
-      if (seen.has(key2)) continue;
-      seen.add(key2);
-      B.push({ cost: pathCost(g, total), path: total, key: key2 });
-    }
-    if (!B.length) break;
-    B.sort((a, b) => a.cost - b.cost);
-    A.push(B.shift().path);
-  }
-  return A;
 }
 
 // packages/core/src/graph/orgSize.ts
@@ -25800,8 +24707,16 @@ function seniorityFit(a, b) {
   return Math.abs(x - y) >= 2 ? "gap" : void 0;
 }
 
+// packages/core/src/scoring/strength.ts
+var ENGAGEMENT = /* @__PURE__ */ new Set([
+  "linkedin_comment_in",
+  "linkedin_comment_out",
+  "linkedin_reaction_in"
+]);
+var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
+
 // packages/core/src/graph/edges.ts
-var DAY7 = 864e5;
+var DAY8 = 864e5;
 var FULL_PAIRING_MAX = 150;
 var CONNECTORS_PER_LARGE_GROUP = 20;
 function time(d) {
@@ -25821,7 +24736,7 @@ function monthsOverlap(a, b, now) {
   const end = Math.min(aEnd, bEnd);
   if (!Number.isFinite(start)) return a.isCurrent && b.isCurrent ? 12 : 0;
   if (Number.isNaN(end)) return 0;
-  return Math.max(0, (end - start) / (30 * DAY7));
+  return Math.max(0, (end - start) / (30 * DAY8));
 }
 var badDate = (a) => !!a.startDate && time(a.startDate) === void 0 || !!a.endDate && time(a.endDate) === void 0;
 function provablyDisjoint(a, b) {
@@ -26277,8 +25192,8 @@ function affiliationConfidence(kind, ev, now = /* @__PURE__ */ new Date(), bigOr
     return typeof ev.year === "number" ? 0.4 : ev.withinTwoYears ? 0.25 : 0.1;
   return TIE_CONFIDENCE[kind];
 }
-var DAY8 = 864e5;
-var YEAR = 365.25 * DAY8;
+var DAY9 = 864e5;
+var YEAR = 365.25 * DAY9;
 var GROUP_MAX = 8;
 var BIG_ORG = /* @__PURE__ */ new Set(["5001-10000", "10001+"]);
 var pairKey = (a, b) => a < b ? [a, b] : [b, a];
@@ -26572,7 +25487,7 @@ function engagementScore(items, ctx = {}) {
     if (followers === void 0) popularityKnown = false;
     const share = followers === void 0 ? W.unknownPopularity : W.audience / Math.max(W.audience, followers);
     const t = it.at ? Date.parse(it.at) : Number.NaN;
-    const months = Number.isFinite(t) ? (now - t) / (30.44 * DAY8) : Number.POSITIVE_INFINITY;
+    const months = Number.isFinite(t) ? (now - t) / (30.44 * DAY9) : Number.POSITIVE_INFINITY;
     const recency = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
     if (Number.isFinite(t)) {
       dated++;
@@ -26817,7 +25732,7 @@ function pairFading(pair, now = /* @__PURE__ */ new Date()) {
     if (!n || n < 3 || !Number.isFinite(first) || !Number.isFinite(last) || last <= first) continue;
     const gap2 = (last - first) / (n - 1);
     const quiet = now.getTime() - last;
-    if (quiet <= Math.max(90 * DAY8, HOP_WEIGHTS.fadingGaps * gap2)) return false;
+    if (quiet <= Math.max(90 * DAY9, HOP_WEIGHTS.fadingGaps * gap2)) return false;
     fading = true;
   }
   return fading;
@@ -26830,668 +25745,2066 @@ function isRoutable(pair) {
   return 1 - c >= 0.5;
 }
 
-// packages/core/src/graph/route.ts
-var USER_NODE = "user";
-var sigmoid4 = (x) => 1 / (1 + Math.exp(-x));
-var DAY9 = 864e5;
-function pAsk(f) {
-  return sigmoid4(
-    -2 + 4 * Math.max(0, Math.min(100, f.score)) / 100 + 0.8 * Math.max(0, Math.min(1, f.reciprocity ?? 0)) + (f.introducedUserBefore ? 0.6 : 0) + (f.sharesGoalTargetOrg ? 0.3 : 0) - (f.askedRecently ? 0.7 : 0) - (f.owesReply ? 0.5 : 0)
-  );
-}
-function pKnow(pair) {
-  return Math.max(0, Math.min(1, pair.weight));
-}
-function targetReceptivity(t) {
-  const level = seniorityClass(t.title);
-  const cLevel = level === 2;
-  const atMostManager = level === 0;
-  const r = 1 + (t.isAlum ? 0.15 : 0) + (atMostManager ? 0.1 : 0) - (cLevel ? 0.15 : 0);
-  return Math.max(0.7, Math.min(1.3, r));
-}
-function firstHopFloor(goal) {
-  if (goal === "fundraising") return 40;
-  if (goal === "recruiting" || goal === "advice") return 20;
-  return 0;
-}
-var HOP_PENALTY = 0.85;
-var OLD_EVIDENCE_YEARS = 3;
-var OLD_EVIDENCE_FACTOR = 0.7;
-var DIRECT_TIE_SCORE = 40;
-var MIN_PATH_P = 0.05;
-var MUTUAL_MIN_SCORE = 12;
-function hopBand(p2) {
-  if (p2 >= 0.65) return "close";
-  if (p2 >= 0.5) return "know";
-  if (p2 >= 0.2) return "connected";
-  return "unclear";
-}
-function pathBand(p2) {
-  if (p2 >= 0.35) return "high";
-  if (p2 >= 0.15) return "medium";
-  return "low";
-}
-var pk = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
-var pairKeyOf = pk;
-function dropBlocked(pairs, blocked) {
-  if (!blocked?.size) return pairs;
-  const out = new Map(pairs);
-  for (const k of blocked) out.delete(k);
+// supabase/functions/_shared/social/ties.ts
+var mutualKind = (p2) => `${p2}_mutual`;
+var followKind = (p2) => `${p2}_follow`;
+async function rewriteFollowTies(db2, userId, platform, pairs, o) {
+  const out = /* @__PURE__ */ new Map();
+  for (const p2 of pairs) {
+    if (p2.aPerson === p2.bPerson) continue;
+    const [aId, bId] = p2.aPerson < p2.bPerson ? [p2.aPerson, p2.bPerson] : [p2.bPerson, p2.aPerson];
+    const accounts = { [p2.aPerson]: p2.aAccount, [p2.bPerson]: p2.bAccount };
+    const mutual = p2.aFollowsB === "yes" && p2.bFollowsA === "yes";
+    const oneWay = !mutual && (p2.aFollowsB === "yes" && p2.bFollowsA === "no" || p2.bFollowsA === "yes" && p2.aFollowsB === "no");
+    const keep2 = mutual ? mutualKind(platform) : oneWay ? followKind(platform) : null;
+    for (const kind of [mutualKind(platform), followKind(platform)])
+      if (kind !== keep2)
+        await db2.sql`
+          delete from orbit.ties
+           where user_id = ${userId}::uuid and a_person_id = ${aId}::uuid and b_person_id = ${bId}::uuid
+             and kind = ${kind}`;
+    if (!keep2) {
+      out.set(`${p2.aPerson}|${p2.bPerson}`, "none");
+      continue;
+    }
+    const weight = mutual ? socialFollowWeight(p2.aFollowing, p2.bFollowing) : (
+      // a one-way follow: support only (core HOP_WEIGHTS.socialFollow)
+      0.1
+    );
+    const evidence = {
+      platform,
+      accounts,
+      ...oneWay ? { followerId: p2.aFollowsB === "yes" ? p2.aPerson : p2.bPerson } : {},
+      ...o.lookupId ? { lookupId: o.lookupId } : {}
+    };
+    await db2.sql`
+      insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                              last_seen_at)
+      values (${userId}::uuid, ${aId}::uuid, ${bId}::uuid, ${keep2}, ${weight}::real, ${TIE_CONFIDENCE[keep2]}::real,
+              ${evidence}::jsonb, ${o.now}::timestamptz, ${o.now}::timestamptz)
+      on conflict (user_id, a_person_id, b_person_id, kind) do update set
+        weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
+        last_seen_at = excluded.last_seen_at`;
+    out.set(`${p2.aPerson}|${p2.bPerson}`, mutual ? "mutual" : "follow");
+  }
   return out;
 }
-function withExternal(pairs, targetId, candidates) {
-  if (!candidates.length) return pairs;
-  const out = new Map(pairs);
-  for (const c of candidates) {
-    if (c.introducerId === targetId) continue;
-    const key2 = pk(c.introducerId, targetId);
-    const [a, b] = key2.split("|");
-    const social = c.kind === "instagram_mutual" || c.kind === "x_mutual";
-    const w = c.kind === "linkedin_mutual" ? HOP_WEIGHTS.mutual : social ? Math.max(0, Math.min(1, c.warmth ?? HOP_WEIGHTS.socialMutual.base)) : Math.max(0, Math.min(1, c.warmth ?? 0));
-    const conf = c.kind === "linkedin_mutual" ? 0.95 : c.kind === "friend_path" ? 1 : social ? TIE_CONFIDENCE[c.kind] : 0.7;
-    const tie = {
-      id: `${key2}|${c.kind}`,
-      userId: "",
-      aId: a,
-      bId: b,
-      kind: c.kind === "friend_path" ? "student_says_close" : c.kind,
-      weight: w,
-      confidence: conf,
-      evidence: {
-        source: c.kind === "linkedin_mutual" ? "unipile" : c.kind === "friend_path" ? "friend" : social ? c.kind === "instagram_mutual" ? "instagram" : "x" : "village"
-      },
-      lastSeenAt: c.seenAt
+async function deleteAccountTies(db2, userId, platform, personId, accountId) {
+  const rows = await db2.sql`
+    delete from orbit.ties
+     where user_id = ${userId}::uuid and kind in (${mutualKind(platform)}, ${followKind(platform)})
+       and (a_person_id = ${personId}::uuid or b_person_id = ${personId}::uuid)
+       and evidence -> 'accounts' ->> ${personId}::text = ${accountId}
+    returning id`;
+  return rows.length;
+}
+async function rebuildAccountTies(db2, userId, platform, accountId, personId, now) {
+  const others = await db2.sql`
+    with accts as (
+      select l.account_id, l.person_id from orbit.social_links l
+       where l.user_id = ${userId}::uuid and l.platform = ${platform}
+      union
+      select split_part(p.source_account, ':', 2), p.id from orbit.people p
+       where p.user_id = ${userId}::uuid and p.deleted_at is null and p.source_account like ${`${platform}:%`}
+    )
+    select a.account_id, a.person_id,
+           exists (select 1 from orbit.social_follows f where f.platform = ${platform} and f.follower_id = ${accountId}
+                     and f.followed_id = a.account_id and f.expires_at > now()
+                     and (f.owner_user_id is null or f.owner_user_id = ${userId}::uuid)) as out,
+           exists (select 1 from orbit.social_follows f where f.platform = ${platform} and f.follower_id = a.account_id
+                     and f.followed_id = ${accountId} and f.expires_at > now()
+                     and (f.owner_user_id is null or f.owner_user_id = ${userId}::uuid)) as back
+      from accts a
+     where a.account_id <> ${accountId} and a.person_id <> ${personId}::uuid`;
+  const counts = await db2.sql`
+    select account_id, following from orbit.social_accounts
+     where platform = ${platform} and account_id = any(${[accountId, ...others.map((o) => o.account_id)]}::text[])`;
+  const following = new Map(counts.map((c) => [c.account_id, c.following ?? void 0]));
+  await rewriteFollowTies(
+    db2,
+    userId,
+    platform,
+    others.filter((o) => o.out && o.back).map((o) => ({
+      aPerson: personId,
+      aAccount: accountId,
+      bPerson: o.person_id,
+      bAccount: o.account_id,
+      aFollowsB: "yes",
+      bFollowsA: "yes",
+      aFollowing: following.get(accountId),
+      bFollowing: following.get(o.account_id)
+    })),
+    { now }
+  );
+}
+
+// supabase/functions/_shared/social/links.ts
+async function accountPeople(db2, userId, platform, accountId, except) {
+  const rows = await db2.sql`
+    select p.id from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null
+       and p.id <> coalesce(${except ?? null}::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+       and (p.source_account = ${sourceAccount(platform, accountId)}
+         or exists (select 1 from orbit.person_identities i where i.person_id = p.id
+                      and i.kind = ${identityKind(platform)} and i.value_norm = ${accountId}))`;
+  return rows.map((r) => r.id);
+}
+var SocialMergeRefused = class extends Error {
+  constructor(personId) {
+    super(
+      "This person has an Instagram or X account attached, so they are not merged. Attach the account to the other person instead."
+    );
+    this.personId = personId;
+    this.name = "SocialMergeRefused";
+  }
+};
+async function refuseSocialMerge(db2, userId, personIds) {
+  const [r] = await db2.sql`
+    select l.person_id::text as id from orbit.social_links l
+     where l.user_id = ${userId}::uuid and l.person_id = any(${personIds}::uuid[])
+    union all
+    select p.id::text from orbit.people p
+     where p.user_id = ${userId}::uuid and p.id = any(${personIds}::uuid[]) and p.source_account is not null
+    limit 1`;
+  if (r) throw new SocialMergeRefused(r.id);
+}
+async function hasUnstamped(db2, userId, personId, accountId) {
+  const [r] = await db2.sql`
+    select exists (select 1 from orbit.notes where user_id = ${userId}::uuid and ${personId}::uuid = any(person_ids))
+        or exists (select 1 from orbit.chats where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
+        or exists (select 1 from orbit.drafts where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
+        or exists (select 1 from orbit.tie_labels where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
+        or exists (select 1 from orbit.messages m where m.user_id = ${userId}::uuid
+                     and (m.from_person_id = ${personId}::uuid or ${personId}::uuid = any(m.to_person_ids))
+                     and coalesce(m.social_account_id, '') <> ${accountId}) as any`;
+  return !!r?.any;
+}
+async function moveStamped(db2, userId, platform, accountId, from, to, o) {
+  await db2.sql`
+    update orbit.messages set from_person_id = ${to}::uuid
+     where user_id = ${userId}::uuid and social_account_id = ${accountId} and from_person_id = ${from}::uuid`;
+  await db2.sql`
+    update orbit.messages
+       set to_person_ids = array(select distinct x from unnest(array_replace(to_person_ids, ${from}::uuid, ${to}::uuid)) x)
+     where user_id = ${userId}::uuid and social_account_id = ${accountId} and ${from}::uuid = any(to_person_ids)`;
+  await db2.sql`
+    update orbit.threads t
+       set participant_person_ids = array(select distinct x from unnest(array_replace(t.participant_person_ids, ${from}::uuid, ${to}::uuid)) x)
+     where t.user_id = ${userId}::uuid and ${from}::uuid = any(t.participant_person_ids)
+       and (t.social_account_id = ${accountId}
+         or exists (select 1 from orbit.messages m where m.thread_id = t.id and m.social_account_id = ${accountId}))
+       and not exists (select 1 from orbit.messages m where m.thread_id = t.id
+                         and (m.from_person_id = ${from}::uuid or ${from}::uuid = any(m.to_person_ids)))`;
+  await db2.sql`
+    update orbit.person_identities set person_id = ${to}::uuid
+     where user_id = ${userId}::uuid and person_id = ${from}::uuid and social_account_id = ${accountId}
+       and kind = ${identityKind(platform)}`;
+  let dropped = [];
+  if (o.contacts === "move")
+    await db2.sql`
+      update orbit.person_identities set person_id = ${to}::uuid
+       where user_id = ${userId}::uuid and person_id = ${from}::uuid and social_account_id = ${accountId}`;
+  else
+    dropped = (await db2.sql`
+        delete from orbit.person_identities
+         where user_id = ${userId}::uuid and person_id = ${from}::uuid and social_account_id = ${accountId}
+        returning kind, value_norm`).map((r) => ({ kind: r.kind, value: r.value_norm }));
+  if (o.facts === "move")
+    await db2.sql`
+      update orbit.facts set person_id = ${to}::uuid
+       where user_id = ${userId}::uuid and person_id = ${from}::uuid and source_table = ${factSource(platform, accountId)}`;
+  else
+    await db2.sql`
+      delete from orbit.facts
+       where user_id = ${userId}::uuid and person_id = ${from}::uuid and source_table = ${factSource(platform, accountId)}`;
+  await db2.sql`
+    update orbit.social_lookups set target_person_id = ${to}::uuid
+     where user_id = ${userId}::uuid and target_person_id = ${from}::uuid and target_account_id = ${accountId}`;
+  await deleteAccountTies(db2, userId, platform, from, accountId);
+  return { droppedContacts: dropped };
+}
+async function audit(db2, userId, action, targetId, details) {
+  await db2.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, 'system', ${action}, 'social_links', ${targetId}, ${details}::jsonb)`;
+}
+async function rescore(db2, userId, personIds, key2) {
+  const q = sqlQueue(db2);
+  await q.enqueue({
+    kind: "score.person",
+    userId,
+    payload: { personIds },
+    dedupeKey: `score.person:${userId}:social:${key2}`
+  });
+  await q.enqueue({
+    kind: "friend_shares_refresh",
+    userId,
+    payload: {},
+    dedupeKey: `friend_shares_refresh:${userId}:social:${key2}`
+  });
+}
+async function attachAccount(db2, userId, a) {
+  const [person] = await db2.sql`
+    select id from orbit.people
+     where id = ${a.personId}::uuid and user_id = ${userId}::uuid and deleted_at is null and merged_into is null
+       and not is_self`;
+  if (!person) return { status: "no_person" };
+  const [link] = await db2.sql`
+    select id, person_id from orbit.social_links
+     where user_id = ${userId}::uuid and platform = ${a.platform} and account_id = ${a.accountId}`;
+  if (link?.person_id === a.personId) return { status: "exists", linkId: link.id };
+  if (link) return { status: "linked_elsewhere", personId: link.person_id };
+  const own = (await accountPeople(db2, userId, a.platform, a.accountId, a.personId)).map((id) => ({ id }));
+  const leave = a.ownPerson === "leave";
+  if (!leave) {
+    for (const o of own)
+      if (await hasUnstamped(db2, userId, o.id, a.accountId))
+        return { status: "conflict", accountPersonId: o.id, personId: a.personId };
+  }
+  return db2.begin(async (tx) => {
+    let folded2;
+    for (const o of own) {
+      await moveStamped(tx, userId, a.platform, a.accountId, o.id, a.personId, {
+        facts: "move",
+        contacts: "move"
+      });
+      await tx.sql`
+        update orbit.social_match_asks set person_id = ${a.personId}::uuid
+         where user_id = ${userId}::uuid and person_id = ${o.id}::uuid
+           and not exists (select 1 from orbit.social_match_asks x where x.user_id = ${userId}::uuid
+                             and x.platform = orbit.social_match_asks.platform
+                             and x.account_id = orbit.social_match_asks.account_id and x.person_id = ${a.personId}::uuid)`;
+      if (leave) continue;
+      await tx.sql`delete from orbit.people where id = ${o.id}::uuid and user_id = ${userId}::uuid`;
+      folded2 = o.id;
+    }
+    const [row] = await tx.sql`
+      insert into orbit.social_links (user_id, platform, account_id, person_id, via, proof, score)
+      values (${userId}::uuid, ${a.platform}, ${a.accountId}, ${a.personId}::uuid, ${a.via}, ${a.proof ?? null},
+              ${a.score ?? null}::real)
+      returning id`;
+    const accounts = a.account ? void 0 : await loadAccounts(tx, a.platform, [a.accountId]);
+    const acct = a.account;
+    const stored = accounts?.get(a.accountId);
+    const username = acct?.username ?? stored?.username ?? a.accountId;
+    await tx.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, social_account_id)
+      values (${userId}::uuid, ${a.personId}::uuid, ${identityKind(a.platform)}, ${a.accountId}, ${username},
+              ${a.platform}, ${a.accountId})
+      on conflict (user_id, kind, value_norm) do update set person_id = excluded.person_id,
+        social_account_id = excluded.social_account_id`;
+    const email = (acct?.email ?? stored?.email ?? "").trim().toLowerCase();
+    const phone = (acct?.phone ?? stored?.phone ?? "").replace(/[^\d+]/g, "");
+    if (email.includes("@"))
+      await tx.sql`
+        insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, social_account_id)
+        values (${userId}::uuid, ${a.personId}::uuid, 'email', ${email}, ${email}, ${a.platform}, ${a.accountId})
+        on conflict (user_id, kind, value_norm) do nothing`;
+    if (phone.replace(/\D/g, "").length >= 10)
+      await tx.sql`
+        insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, social_account_id)
+        values (${userId}::uuid, ${a.personId}::uuid, 'phone', ${phone}, ${phone}, ${a.platform}, ${a.accountId})
+        on conflict (user_id, kind, value_norm) do nothing`;
+    await tx.sql`
+      update orbit.messages set from_person_id = ${a.personId}::uuid
+       where user_id = ${userId}::uuid and social_account_id = ${a.accountId} and direction = 'in'
+         and from_person_id is null`;
+    await tx.sql`
+      update orbit.messages set to_person_ids = array[${a.personId}::uuid]
+       where user_id = ${userId}::uuid and social_account_id = ${a.accountId} and direction = 'out'
+         and cardinality(to_person_ids) = 0`;
+    await tx.sql`
+      update orbit.threads
+         set participant_person_ids = array(select distinct x from unnest(participant_person_ids || array[${a.personId}::uuid]) x)
+       where user_id = ${userId}::uuid and social_account_id = ${a.accountId}
+         and not (${a.personId}::uuid = any(participant_person_ids))`;
+    const bio = acct?.bio ?? stored?.bio;
+    if (bio?.trim())
+      await tx.sql`
+        insert into orbit.facts (user_id, person_id, type, text, source_table, occurred_at, confidence)
+        select ${userId}::uuid, ${a.personId}::uuid, 'social_bio', ${`${platformName(a.platform)} bio: ${bio.trim().slice(0, 400)}`},
+               ${factSource(a.platform, a.accountId)}, ${a.now}::timestamptz, 0.7
+         where not exists (select 1 from orbit.facts where user_id = ${userId}::uuid and person_id = ${a.personId}::uuid
+                             and source_table = ${factSource(a.platform, a.accountId)} and deleted_at is null)`;
+    await tx.sql`
+      update orbit.social_match_asks
+         set status = case when person_id = ${a.personId}::uuid then 'yes' else 'stale' end, decided_at = ${a.now}::timestamptz
+       where user_id = ${userId}::uuid and platform = ${a.platform} and account_id = ${a.accountId} and status = 'open'`;
+    if (a.via === "student")
+      await tx.sql`
+        delete from orbit.social_not_same
+         where user_id = ${userId}::uuid and platform = ${a.platform} and account_id = ${a.accountId}
+           and person_id = ${a.personId}::uuid`;
+    await rebuildAccountTies(tx, userId, a.platform, a.accountId, a.personId, a.now);
+    await audit(tx, userId, "social.attach", row.id, {
+      platform: a.platform,
+      accountId: a.accountId,
+      personId: a.personId,
+      via: a.via,
+      ...a.proof ? { proof: a.proof } : {},
+      ...folded2 ? { folded: folded2 } : {}
+    });
+    await rescore(tx, userId, [a.personId], `attach:${row.id}`);
+    return { status: "attached", linkId: row.id, ...folded2 ? { folded: folded2 } : {} };
+  });
+}
+
+// supabase/functions/_shared/social/x/match.ts
+var X_PRIVATE_PROOF_ALLOWED = false;
+var X_PUBLIC_PROOFS = /* @__PURE__ */ new Set(["own_links", "links_back"]);
+var allowed = (p2) => X_PUBLIC_PROOFS.has(p2) || X_PRIVATE_PROOF_ALLOWED;
+function publicOnly(c) {
+  return X_PRIVATE_PROOF_ALLOWED ? c : { ...c, contactHandles: void 0 };
+}
+function matchXAccount(a, candidates, opts = {}) {
+  if (a.platform !== "x") throw new Error("matchXAccount is for X accounts");
+  if (X_PRIVATE_PROOF_ALLOWED) return matchSocialAccount(a, candidates, opts);
+  const pool2 = candidates.filter((c) => !opts.rejected?.has(c.person.id)).map(publicOnly);
+  const proven = pool2.map((c) => ({ c, proof: socialProof(a, c) })).filter((x) => !!x.proof && allowed(x.proof));
+  if (proven.length === 1)
+    return { kind: "attach", personId: proven[0].c.person.id, via: "proof", proof: proven[0].proof };
+  if (proven.length > 1) return { kind: "none", reason: "ambiguous" };
+  return { kind: "none", reason: pool2.length ? "low" : "no_candidate" };
+}
+function matchXTarget(a, target) {
+  const m = matchTargetAccount(a, publicOnly(target));
+  if (m.kind === "attach" && m.via === "proof" && allowed(m.proof)) return m;
+  return { kind: "none", reason: "stranger" };
+}
+
+// supabase/functions/_shared/social/people.ts
+async function ownAccountId(db2, userId, platform) {
+  const [r] = await db2.sql`
+    select social_account_id from orbit.integration_accounts where user_id = ${userId}::uuid and provider = ${platform}`;
+  return r?.social_account_id ?? null;
+}
+async function personForAccount(db2, userId, platform, accountId) {
+  const [l] = await db2.sql`
+    select l.person_id from orbit.social_links l join orbit.people p on p.id = l.person_id
+     where l.user_id = ${userId}::uuid and l.platform = ${platform} and l.account_id = ${accountId}
+       and p.deleted_at is null`;
+  if (l) return { personId: l.person_id, via: "link" };
+  const [o] = await db2.sql`
+    select id from orbit.people
+     where user_id = ${userId}::uuid and source_account = ${sourceAccount(platform, accountId)}
+       and deleted_at is null and merged_into is null
+     order by created_at limit 1`;
+  if (o) return { personId: o.id, via: "own" };
+  const [i] = await db2.sql`
+    select pi.person_id from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
+     where pi.user_id = ${userId}::uuid and pi.kind = ${identityKind(platform)} and pi.value_norm = ${accountId}
+       and p.deleted_at is null and p.merged_into is null`;
+  if (i) return { personId: i.person_id, via: "identity" };
+  return void 0;
+}
+async function ensureAccountPerson(db2, userId, a, now) {
+  const found = await personForAccount(db2, userId, a.platform, a.id);
+  if (found) return { personId: found.personId, created: false };
+  const name = (a.name ?? "").trim() || a.username || a.id;
+  const parts = name.split(/\s+/);
+  const [row] = await db2.sql`
+    insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, sources, first_seen_at, listed,
+                              source_account)
+    values (${userId}::uuid, ${name}, ${parts[0] ?? null}, ${parts.slice(1).join(" ") || null}, ${name.toLowerCase()},
+            ${[a.platform]}::text[], ${now}::timestamptz, false, ${sourceAccount(a.platform, a.id)})
+    returning id`;
+  await db2.sql`
+    insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, social_account_id)
+    values (${userId}::uuid, ${row.id}::uuid, ${identityKind(a.platform)}, ${a.id}, ${a.username}, ${a.platform}, ${a.id})
+    on conflict (user_id, kind, value_norm) do nothing`;
+  return { personId: row.id, created: true };
+}
+var KNOWN = `(
+  p.linkedin_connected_on is not null
+  or (exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'in' and m.from_person_id = p.id)
+      and exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'out'
+                    and p.id = any(m.to_person_ids)))
+  or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and p.id = any(e.attendee_person_ids))
+  or exists (
+    select 1 from (
+      select l.platform, l.account_id from orbit.social_links l where l.user_id = $1::uuid and l.person_id = p.id
+      union all
+      select split_part(p.source_account, ':', 1), split_part(p.source_account, ':', 2) where p.source_account is not null
+    ) acc
+    join orbit.integration_accounts i on i.user_id = $1::uuid and i.provider = acc.platform and i.social_account_id is not null
+    where exists (select 1 from orbit.social_follows f where f.platform = acc.platform and f.owner_user_id = $1::uuid
+                    and f.follower_id = i.social_account_id and f.followed_id = acc.account_id)
+      and exists (select 1 from orbit.social_follows f where f.platform = acc.platform and f.owner_user_id = $1::uuid
+                    and f.follower_id = acc.account_id and f.followed_id = i.social_account_id)))`;
+async function knownPeople(db2, userId, ids) {
+  const rows = await db2.query(
+    `select p.id from orbit.people p
+      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
+        and ($2::uuid[] is null or p.id = any($2::uuid[])) and ${KNOWN}`,
+    [userId, ids ?? null]
+  );
+  return new Set(rows.map((r) => r.id));
+}
+async function listAfterExchange(db2, userId, ids) {
+  const rows = await db2.query(
+    `update orbit.people p set listed = true
+      where p.user_id = $1::uuid and not p.listed and p.deleted_at is null
+        and ($2::uuid[] is null or p.id = any($2::uuid[]))
+        and ((exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'in' and m.from_person_id = p.id)
+              and exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'out'
+                            and p.id = any(m.to_person_ids)))
+          or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and p.id = any(e.attendee_person_ids))
+          or exists (select 1 from orbit.chats c where c.user_id = $1::uuid and c.person_id = p.id)
+          or exists (select 1 from orbit.notes n where n.user_id = $1::uuid and p.id = any(n.person_ids)))
+      returning p.id`,
+    [userId, ids ?? null]
+  );
+  return rows.map((r) => r.id);
+}
+function researchLinks(sources) {
+  if (!Array.isArray(sources)) return [];
+  const out = [];
+  for (const s of sources) {
+    const url = s?.url;
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) out.push(url);
+  }
+  return out;
+}
+async function socialCandidates(db2, userId, platform, o = {}) {
+  const rows = await db2.query(
+    `select ${PERSON_COLUMNS}, d.sources as research
+       from orbit.people p
+       left join orbit.dossiers d on d.user_id = p.user_id and d.person_id = p.id and d.status in ('ready', 'partial')
+      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
+        and coalesce(p.source_account, '') not like $2 and ($3::uuid[] is null or p.id = any($3::uuid[]))
+      limit 50000`,
+    [userId, `${platform}:%`, o.ids ?? null]
+  );
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const idRows = await db2.sql`
+    select person_id, kind, value_norm, value_raw from orbit.person_identities
+     where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[])`;
+  const byPerson = /* @__PURE__ */ new Map();
+  for (const r of idRows) byPerson.set(r.person_id, [...byPerson.get(r.person_id) ?? [], r]);
+  const handles = await db2.sql`
+    select l.person_id, a.username from orbit.social_links l
+      left join orbit.social_accounts a on a.platform = l.platform and a.account_id = l.account_id
+     where l.user_id = ${userId}::uuid and l.platform = ${platform}`;
+  const known = await knownPeople(db2, userId);
+  return rows.map((r) => {
+    const own = byPerson.get(r.id) ?? [];
+    const person = toPerson(r, own);
+    const phones = own.filter((i) => i.kind === "phone").map((i) => i.value_raw ?? i.value_norm);
+    return {
+      person: { ...person, phones: [.../* @__PURE__ */ new Set([...person.phones ?? [], ...phones])] },
+      links: researchLinks(r.research),
+      knownToStudent: known.has(person.id),
+      otherHandles: handles.filter((h) => h.person_id === person.id && h.username).map((h) => h.username)
     };
-    const cur = out.get(key2);
-    if (cur?.kinds.includes(tie.kind)) continue;
-    out.set(key2, {
-      aId: a,
-      bId: b,
-      weight: 1 - (1 - (cur?.weight ?? 0)) * (1 - w * conf),
-      confidence: 1 - (1 - (cur?.confidence ?? 0)) * (1 - conf),
-      kinds: [...cur?.kinds ?? [], tie.kind],
-      ties: [...cur?.ties ?? [], tie],
-      lastSeenAt: cur?.lastSeenAt
+  });
+}
+async function rejectedFor(db2, userId, platform, accountId) {
+  const rows = await db2.sql`
+    select person_id from orbit.social_not_same
+     where user_id = ${userId}::uuid and platform = ${platform} and account_id = ${accountId}
+    union
+    select person_id from orbit.social_match_asks
+     where user_id = ${userId}::uuid and platform = ${platform} and account_id = ${accountId} and status = 'no'`;
+  return new Set(rows.map((r) => r.person_id));
+}
+async function matchAccount(db2, userId, account2, o) {
+  const linked = await personForAccount(db2, userId, account2.platform, account2.id);
+  if (linked?.via === "link") return { kind: "none", match: { kind: "none", reason: "no_candidate" } };
+  const rejected2 = await rejectedFor(db2, userId, account2.platform, account2.id);
+  const x = account2.platform === "x";
+  let match;
+  let pool2;
+  if (o.target) {
+    match = rejected2.has(o.target.person.id) ? { kind: "none", reason: "no_candidate" } : x ? matchXTarget(account2, o.target) : matchTargetAccount(account2, o.target);
+  } else if (x) {
+    pool2 = o.candidates ?? await socialCandidates(db2, userId, account2.platform);
+    match = matchXAccount(account2, pool2, { rejected: rejected2 });
+  } else {
+    pool2 = o.candidates ?? await socialCandidates(db2, userId, account2.platform);
+    match = matchSocialAccount(account2, socialBlock(account2, pool2), { rejected: rejected2 });
+  }
+  const candidate = (id) => o.target?.person.id === id ? o.target : pool2?.find((c) => c.person.id === id);
+  if (match.kind === "attach") {
+    const r = await attachAccount(db2, userId, {
+      platform: account2.platform,
+      accountId: account2.id,
+      personId: match.personId,
+      via: match.via,
+      proof: match.via === "proof" ? match.proof : void 0,
+      score: match.via === "score" ? match.score : void 0,
+      now: o.now,
+      account: account2
+    });
+    if (r.status === "attached" || r.status === "exists")
+      return { kind: "attached", personId: match.personId, match };
+    const known = await knownPeople(db2, userId, [match.personId]);
+    if (x || !known.has(match.personId)) return { kind: "none", match, conflict: true };
+    await askAbout(
+      db2,
+      userId,
+      account2,
+      match.personId,
+      match.via === "score" ? match.score : 0.94,
+      match.via === "score" ? match.signals : { proof: match.proof },
+      candidate(match.personId)
+    );
+    return { kind: "asked", personId: match.personId, match };
+  }
+  if (match.kind === "ask" && !x) {
+    await askAbout(
+      db2,
+      userId,
+      account2,
+      match.personId,
+      match.score,
+      match.signals,
+      candidate(match.personId)
+    );
+    return { kind: "asked", personId: match.personId, match };
+  }
+  return { kind: "none", match };
+}
+async function askAbout(db2, userId, account2, personId, score, signals, candidate) {
+  const raw = Object.fromEntries(Object.entries(signals).filter(([, v]) => v !== void 0));
+  const lines = askLines(account2, candidate, signals);
+  const stored = { ...raw, for: lines.for, against: lines.against };
+  await db2.sql`
+    insert into orbit.social_match_asks (user_id, platform, account_id, person_id, score, signals)
+    values (${userId}::uuid, ${account2.platform}, ${account2.id}, ${personId}::uuid, ${score}::real, ${stored}::jsonb)
+    on conflict (user_id, platform, account_id, person_id) do nothing`;
+}
+
+// supabase/functions/_shared/social/chats.ts
+var GROUP_MAX2 = 8;
+var SOCIAL_CLASSIFY_PER_DAY = 20;
+var WAITING_STAGES2 = ["outreach_sent", "no_response"];
+async function inPipeline(db2, userId, personId) {
+  const [r] = await db2.sql`
+    select exists (select 1 from orbit.chats c where c.user_id = ${userId}::uuid and c.person_id = ${personId}::uuid
+                     and c.archived_at is null and c.stage not in ('archived', 'declined'))
+        or exists (select 1 from orbit.drafts d where d.user_id = ${userId}::uuid and d.person_id = ${personId}::uuid
+                     and d.status = 'sent') as yes`;
+  return !!r?.yes;
+}
+async function storeSocialChat(db2, userId, platform, chat, messages, o) {
+  const participants = Math.max(chat.participants, chat.others.length + 1, 2);
+  const oneToOne = participants === 2 && chat.others.length === 1;
+  if (participants > GROUP_MAX2)
+    return {
+      skipped: "large_group",
+      oneToOne: false,
+      personIds: [],
+      pipeline: false,
+      inserted: 0,
+      inbound: []
+    };
+  const personOf = /* @__PURE__ */ new Map();
+  for (const other of chat.others) {
+    const p2 = await personForAccount(db2, userId, platform, other.accountId);
+    if (p2) personOf.set(other.accountId, p2.personId);
+  }
+  const partner = oneToOne ? chat.others[0] : void 0;
+  const [existing] = await db2.sql`
+    select t.id,
+           count(m.id) filter (where m.direction = 'in')::int as ins,
+           count(m.id) filter (where m.direction = 'out')::int as outs
+      from orbit.threads t left join orbit.messages m on m.thread_id = t.id
+     where t.user_id = ${userId}::uuid and t.provider = ${platform} and t.external_id = ${chat.chatId}
+     group by t.id`;
+  if (partner && !personOf.has(partner.accountId)) {
+    const both = ((existing?.ins ?? 0) > 0 || messages.some((m) => !m.fromStudent)) && ((existing?.outs ?? 0) > 0 || messages.some((m) => m.fromStudent));
+    if (both) {
+      const stored = (await loadAccounts(db2, platform, [partner.accountId])).get(partner.accountId);
+      const kind = stored?.kind ?? accountKind({
+        platform,
+        id: partner.accountId,
+        username: partner.username ?? "",
+        name: partner.name
+      });
+      if (kind === "person") {
+        const made = await ensureAccountPerson(
+          db2,
+          userId,
+          {
+            platform,
+            id: partner.accountId,
+            username: stored?.username ?? partner.username ?? partner.accountId,
+            name: stored?.name ?? partner.name
+          },
+          o.now
+        );
+        personOf.set(partner.accountId, made.personId);
+      }
+    }
+  }
+  const partnerPerson = partner ? personOf.get(partner.accountId) : void 0;
+  const pipeline = !!partnerPerson && await inPipeline(db2, userId, partnerPerson);
+  const others = [...new Set(personOf.values())];
+  const [thread] = await db2.sql`
+    insert into orbit.threads (user_id, provider, external_id, social_account_id, participant_count, category,
+                               is_networking, participant_person_ids)
+    values (${userId}::uuid, ${platform}, ${chat.chatId}, ${partner?.accountId ?? null}, ${participants - 1}::int,
+            ${pipeline ? "networking" : "personal"}, ${pipeline}, ${others}::uuid[])
+    on conflict (user_id, provider, external_id) do update set
+      social_account_id = coalesce(orbit.threads.social_account_id, excluded.social_account_id),
+      participant_count = greatest(orbit.threads.participant_count, excluded.participant_count),
+      is_networking = excluded.is_networking or (orbit.threads.is_networking and ${pipeline}),
+      category = excluded.category
+    returning id`;
+  const threadId = thread.id;
+  const out = {
+    threadId,
+    oneToOne,
+    ...partner ? { partner: { ...partner, personId: partnerPerson } } : {},
+    personIds: others,
+    pipeline,
+    inserted: 0,
+    inbound: []
+  };
+  for (const m of messages) {
+    const text4 = (m.text ?? "").trim();
+    const from = m.fromStudent ? null : personOf.get(m.senderAccountId) ?? (oneToOne ? partnerPerson : null);
+    const to = m.fromStudent ? others : [];
+    const stamp = m.fromStudent ? partner?.accountId ?? null : m.senderAccountId || partner?.accountId || null;
+    const words6 = pipeline && text4 ? text4 : null;
+    const [row] = await db2.sql`
+      insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
+                                  sent_at, snippet, body_text, social_account_id, has_words)
+      values (${userId}::uuid, ${threadId}::uuid, ${platform}, ${m.messageId}, ${m.fromStudent ? "out" : "in"},
+              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words6 ? words6.slice(0, 200) : null},
+              ${words6}, ${stamp}, ${m.hasWords && !!text4})
+      on conflict (user_id, provider, external_id) do update set
+        thread_id = excluded.thread_id,
+        body_text = coalesce(orbit.messages.body_text, excluded.body_text),
+        snippet = coalesce(orbit.messages.snippet, excluded.snippet),
+        from_person_id = coalesce(orbit.messages.from_person_id, excluded.from_person_id),
+        to_person_ids = case when cardinality(orbit.messages.to_person_ids) = 0 then excluded.to_person_ids
+                             else orbit.messages.to_person_ids end,
+        social_account_id = coalesce(orbit.messages.social_account_id, excluded.social_account_id),
+        has_words = coalesce(orbit.messages.has_words, excluded.has_words)
+      returning id, (xmax = 0) as fresh`;
+    if (!row?.fresh) continue;
+    out.inserted++;
+    if (!m.fromStudent)
+      out.inbound.push({ id: row.id, externalId: m.messageId, sentAt: m.at, personId: from ?? null });
+  }
+  await db2.sql`
+    update orbit.threads t set
+      message_count = s.n, first_at = s.first_at, last_at = s.last_at, last_direction = s.dir,
+      participant_person_ids = array(select distinct x from unnest(t.participant_person_ids || ${others}::uuid[]) x
+                                      where x is not null)
+    from (select count(*)::int as n, min(sent_at) as first_at, max(sent_at) as last_at,
+                 (array_agg(direction order by sent_at desc))[1] as dir
+            from orbit.messages where thread_id = ${threadId}::uuid) s
+    where t.id = ${threadId}::uuid`;
+  if (others.length) await listAfterExchange(db2, userId, others);
+  return out;
+}
+async function afterInbound(db2, queue, userId, platform, stored, now) {
+  const out = { replied: [], classified: [] };
+  if (stored.pipeline)
+    for (const m of stored.inbound) {
+      if (!m.personId) continue;
+      const [chat] = await db2.sql`
+        select id from orbit.chats
+         where user_id = ${userId}::uuid and person_id = ${m.personId}::uuid and archived_at is null
+           and stage = any(${[...WAITING_STAGES2]}::text[])
+         order by updated_at desc limit 1`;
+      if (!chat) continue;
+      await moveChat(db2, userId, chat.id, "replied", `${platform}_reply:${m.id}`, now);
+      out.replied.push(chat.id);
+      const [n] = await db2.sql`
+        select count(*)::int as n from orbit.audit_log
+         where user_id = ${userId}::uuid and action = 'social.classify'
+           and created_at > ${new Date(now.getTime() - 864e5)}::timestamptz`;
+      if ((n?.n ?? 0) >= SOCIAL_CLASSIFY_PER_DAY) continue;
+      await db2.sql`
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+        values (${userId}::uuid, 'system', 'social.classify', 'messages', ${m.id}, ${{ platform }}::jsonb)`;
+      await queue.enqueue({
+        kind: "classify.message",
+        userId,
+        payload: { provider: platform, messageRowId: m.id },
+        dedupeKey: `classify:${platform}:${userId}:${m.externalId}`
+      });
+      out.classified.push(m.id);
+    }
+  const people = [...new Set(stored.inbound.map((m) => m.personId).filter((x) => !!x))];
+  if (people.length)
+    await queue.enqueue({
+      kind: "score.person",
+      userId,
+      payload: { personIds: people },
+      dedupeKey: `score.person:${userId}:${platform}:${stored.inbound[0].externalId}`
+    });
+  return out;
+}
+async function fillChatWords(db2, userId, personId, queue = sqlQueue(db2)) {
+  const threads = await db2.sql`
+    update orbit.threads set is_networking = true, category = 'networking'
+     where user_id = ${userId}::uuid and provider in ('instagram', 'x') and participant_count <= 1
+       and ${personId}::uuid = any(participant_person_ids)
+    returning id, provider`;
+  await listAfterExchange(db2, userId, [personId]);
+  for (const platform of new Set(threads.map((t) => t.provider)))
+    await queue.enqueue({
+      kind: "social.words",
+      userId,
+      payload: { platform, personId },
+      dedupeKey: `social.words:${userId}:${platform}:${personId}:${(/* @__PURE__ */ new Date()).toISOString().slice(0, 15)}`
+    });
+  return threads.length;
+}
+
+// supabase/functions/_shared/social/budget.ts
+var INSTAGRAM_WINDOWS = { hour: 10, day: 100 };
+var BACKGROUND_SHARE = 0.6;
+var TARGET_SEARCH_PER_DAY = 10;
+function callerLimits(caller, windows = INSTAGRAM_WINDOWS) {
+  if (caller === "student") return { hour: windows.hour, day: windows.day };
+  const bg = {
+    hour: Math.floor(windows.hour * BACKGROUND_SHARE),
+    day: Math.floor(windows.day * BACKGROUND_SHARE)
+  };
+  return caller === "targets" ? { ...bg, callerDay: TARGET_SEARCH_PER_DAY } : bg;
+}
+function sqlSocialBudget(db2, o) {
+  const limits = callerLimits(o.caller, o.windows);
+  const budget2 = {
+    async spend(kind, opts = {}) {
+      const units = Math.max(1, Math.floor(opts.units ?? 1));
+      const [r] = await db2.sql`
+        select allowed, retry_at from orbit.social_take(
+          ${o.platform}, ${o.account}, ${kind}, ${opts.caller ?? o.caller}, ${limits.hour}::int, ${limits.day}::int,
+          ${units}::int, ${o.now().toISOString()}::timestamptz, ${limits.callerDay ?? null}::int)`;
+      if (r?.allowed) return true;
+      budget2.lastRetryAt = r?.retry_at ? new Date(r.retry_at) : void 0;
+      return false;
+    },
+    async retryAt() {
+      return budget2.lastRetryAt;
+    }
+  };
+  return budget2;
+}
+function unevenMs(baseMs, random = Math.random) {
+  return Math.round(baseMs * (0.5 + random()));
+}
+
+// supabase/functions/_shared/social/instagram.ts
+var INSTAGRAM_PAGE = { followers: 25, following: 100 };
+var INSTAGRAM_CHATS_PAGE = 50;
+var INSTAGRAM_MESSAGES_PAGE = 50;
+var InstagramCallFailed = class extends Error {
+  constructor(status, path) {
+    super(`instagram ${path}: ${status}`);
+    this.status = status;
+    this.path = path;
+  }
+};
+var str3 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
+var num4 = (v) => typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : void 0;
+var bool = (v) => v === true || v === 1 || v === "true";
+function unipileIso(v) {
+  if (v === null || v === void 0 || v === "") return void 0;
+  const d = typeof v === "number" ? new Date(v) : /^\d+$/.test(String(v)) ? new Date(Number(v)) : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? void 0 : d.toISOString();
+}
+function readRelation(v) {
+  if (v == null) return void 0;
+  const words6 = typeof v === "string" ? v.toLowerCase().split(/[\s,|]+/) : Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : void 0;
+  if (words6)
+    return {
+      following: words6.includes("following") || words6.includes("mutual"),
+      followedBy: words6.includes("followed_by") || words6.includes("mutual")
+    };
+  if (typeof v === "object") {
+    const o = v;
+    return { following: bool(o.following), followedBy: bool(o.followed_by ?? o.followedBy) };
+  }
+  return void 0;
+}
+function accountFromProfile(p2) {
+  const id = str3(p2.provider_id) ?? str3(p2.id);
+  if (!id) return void 0;
+  const business = p2.business ?? {};
+  const links = [
+    ...Array.isArray(p2.external_links) ? p2.external_links : [],
+    ...str3(p2.external_url) ? [p2.external_url] : []
+  ].map((l) => typeof l === "string" ? l : str3(l?.url)).filter((l) => !!l);
+  const first = str3(p2.first_name);
+  const last = str3(p2.last_name);
+  const picture = str3(p2.profile_picture_url);
+  return {
+    platform: "instagram",
+    id,
+    username: str3(p2.public_identifier) ?? str3(p2.username) ?? id,
+    name: str3(p2.full_name) ?? str3(p2.name) ?? ([first, last].filter(Boolean).join(" ") || void 0),
+    bio: str3(p2.biography) ?? str3(p2.bio),
+    links,
+    email: str3(business.email) ?? str3(p2.email),
+    phone: str3(business.phone_number) ?? str3(p2.phone_number),
+    followers: num4(p2.followers_count),
+    following: num4(p2.following_count),
+    verified: bool(p2.is_verified),
+    isPrivate: bool(p2.is_private),
+    business: !!str3(p2.category) || !!str3(business.email) || !!str3(business.phone_number) || bool(p2.is_business),
+    category: str3(p2.category),
+    defaultPicture: !picture || /default|anonymous/i.test(picture)
+  };
+}
+function accountFromItem(i) {
+  const id = str3(i.id) ?? str3(i.provider_id);
+  if (!id) return void 0;
+  return {
+    platform: "instagram",
+    id,
+    username: str3(i.username) ?? str3(i.public_identifier) ?? id,
+    name: str3(i.name) ?? str3(i.full_name),
+    verified: bool(i.is_verified),
+    isPrivate: bool(i.is_private),
+    defaultPicture: !str3(i.profile_picture_url)
+  };
+}
+function createInstagramAdapter(o) {
+  const base2 = (o.baseUrl ?? "").replace(/\/+$/, "");
+  if (!o.apiKey || !base2) throw new InstagramCallFailed(503, "unconfigured");
+  const q = (params) => {
+    const s = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== void 0 && v !== "") s.set(k, String(v));
+    const t = s.toString();
+    return t ? `?${t}` : "";
+  };
+  async function call(kind, path, init = {}) {
+    if (!await o.budget.spend(kind)) throw new SocialBudgetSpent(kind, await o.budget.retryAt?.(kind));
+    let res;
+    try {
+      res = await o.fetch(`${base2}${path}`, {
+        ...init,
+        headers: { "X-API-KEY": o.apiKey, accept: "application/json", ...init.headers ?? {} },
+        signal: AbortSignal.timeout(o.timeoutMs ?? 15e3)
+      });
+    } catch {
+      throw new InstagramCallFailed("network", path.split("?")[0]);
+    }
+    const body2 = await res.json().catch(() => ({}));
+    if (res.status === 401) throw new SocialSignInNeeded("instagram");
+    if (res.status === 403 && /credential|checkpoint|reconnect|login/i.test(JSON.stringify(body2)))
+      throw new SocialSignInNeeded("instagram");
+    if (!res.ok) throw new InstagramCallFailed(res.status, path.split("?")[0]);
+    return body2;
+  }
+  const profileRead = (p2) => {
+    const account2 = accountFromProfile(p2);
+    if (!account2) throw new InstagramCallFailed(502, "profile");
+    const relation = readRelation(p2.relationship_status);
+    const mutual = num4(p2.mutual_followers_count);
+    return {
+      account: account2,
+      ...mutual !== void 0 ? { mutualCount: mutual } : {},
+      ...relation ? { relation } : {}
+    };
+  };
+  return {
+    platform: "instagram",
+    pageSize: (list3) => INSTAGRAM_PAGE[list3],
+    async me() {
+      return profileRead(await call("profile", `/api/v1/users/me${q({ account_id: o.accountId })}`));
+    },
+    async profile(ref) {
+      return profileRead(
+        await call(
+          "profile",
+          `/api/v1/users/${encodeURIComponent(ref.replace(/^@/, ""))}${q({ account_id: o.accountId })}`
+        )
+      );
+    },
+    async listPage(accountId, list3, cursor) {
+      const r = await call(
+        "list",
+        `/api/v1/users/${list3}${q({ account_id: o.accountId, user_id: accountId, cursor, limit: INSTAGRAM_PAGE[list3] })}`
+      );
+      const items = Array.isArray(r.items) ? r.items : [];
+      const accounts = items.map(accountFromItem).filter((a) => !!a);
+      return {
+        ids: accounts.map((a) => a.id),
+        accounts,
+        ...str3(r.cursor) ? { cursor: str3(r.cursor) } : {},
+        ...num4(r.total_count ?? r.total) !== void 0 ? { total: num4(r.total_count ?? r.total) } : {}
+      };
+    },
+    async chats(cursor) {
+      const r = await call(
+        "chats",
+        `/api/v1/chats${q({ account_id: o.accountId, cursor, limit: INSTAGRAM_CHATS_PAGE })}`
+      );
+      const out = [];
+      for (const c of Array.isArray(r.items) ? r.items : []) {
+        const chatId = str3(c.id);
+        if (!chatId) continue;
+        const oneToOne = c.type === 0 || c.type === "0" || c.type == null && !!str3(c.attendee_provider_id);
+        let others = [];
+        let participants = 2;
+        if (oneToOne && str3(c.attendee_provider_id)) {
+          others = [{ accountId: str3(c.attendee_provider_id), name: str3(c.name) }];
+        } else {
+          const a = await call("chats", `/api/v1/chats/${encodeURIComponent(chatId)}/attendees`);
+          const items = Array.isArray(a.items) ? a.items : [];
+          participants = Math.max(items.length, 2);
+          others = items.filter((x) => !bool(x.is_self) && str3(x.provider_id)).map((x) => ({ accountId: str3(x.provider_id), name: str3(x.name) }));
+          if (!items.some((x) => bool(x.is_self))) participants = others.length + 1;
+        }
+        out.push({ chatId, participants, others, lastAt: unipileIso(c.timestamp) });
+      }
+      return { items: out, ...str3(r.cursor) ? { cursor: str3(r.cursor) } : {} };
+    },
+    async messages(chatId, cursor) {
+      const r = await call(
+        "messages",
+        `/api/v1/chats/${encodeURIComponent(chatId)}/messages${q({ cursor, limit: INSTAGRAM_MESSAGES_PAGE })}`
+      );
+      const out = [];
+      for (const m of Array.isArray(r.items) ? r.items : []) {
+        const id = str3(m.provider_id) ?? str3(m.id);
+        const at = unipileIso(m.timestamp);
+        if (!id || !at || bool(m.is_event) || bool(m.deleted) || bool(m.hidden)) continue;
+        const text4 = str3(m.text) ?? "";
+        out.push({
+          messageId: id,
+          chatId,
+          at,
+          fromStudent: bool(m.is_sender),
+          senderAccountId: str3(m.sender_id) ?? "",
+          text: text4,
+          hasWords: !!text4
+        });
+      }
+      return { items: out, ...str3(r.cursor) ? { cursor: str3(r.cursor) } : {} };
+    },
+    async send(to, text4) {
+      const form = new FormData();
+      form.set("account_id", o.accountId);
+      form.set("text", text4);
+      if (to.chatId) {
+        const r2 = await call("send", `/api/v1/chats/${encodeURIComponent(to.chatId)}/messages`, {
+          method: "POST",
+          body: form
+        });
+        const id2 = str3(r2.message_id) ?? str3(r2.id);
+        if (!id2) throw new InstagramCallFailed(502, "send");
+        return { messageId: id2, chatId: str3(r2.chat_id) ?? to.chatId };
+      }
+      if (!to.accountId) throw new InstagramCallFailed(400, "send");
+      form.set("attendees_ids", to.accountId);
+      const r = await call("send", "/api/v1/chats", { method: "POST", body: form });
+      const id = str3(r.message_id) ?? str3(r.id);
+      const chatId = str3(r.chat_id);
+      if (!id || !chatId) throw new InstagramCallFailed(502, "send");
+      return { messageId: id, chatId };
+    }
+  };
+}
+
+// supabase/functions/_shared/social/x/adapter.ts
+var X_USER_FIELDS = [
+  "username",
+  "name",
+  "description",
+  "entities",
+  "location",
+  "verified",
+  "protected",
+  "public_metrics",
+  "profile_image_url",
+  "url",
+  "connection_status",
+  "receives_your_dm"
+].join(",");
+var X_DM_FIELDS = "id,text,event_type,created_at,dm_conversation_id,sender_id,participant_ids";
+var X_LIST_PAGE = 1e3;
+var X_DM_PAGE = 100;
+var XApiError = class extends Error {
+  constructor(status, type, detail) {
+    super(`x ${status} ${type}`);
+    this.status = status;
+    this.type = type;
+    this.detail = detail;
+  }
+  /** the short name at the end of X's problem type URL ("dm-recipient-not-accepting") */
+  get problem() {
+    return this.type.split("/").pop() ?? this.type;
+  }
+};
+var XAccountGone = class extends Error {
+  constructor(ref, why) {
+    super(`x account ${why}`);
+    this.ref = ref;
+    this.why = why;
+  }
+};
+var XAccountProtected = class extends Error {
+  constructor(accountId) {
+    super("x account protected");
+    this.accountId = accountId;
+  }
+};
+var XRateLimited = class extends Error {
+  constructor(resetAt) {
+    super("x rate limited");
+    this.resetAt = resetAt;
+  }
+};
+function mapXUser(u2) {
+  const links = /* @__PURE__ */ new Set();
+  for (const e of [...u2.entities?.url?.urls ?? [], ...u2.entities?.description?.urls ?? []]) {
+    const l = e.expanded_url ?? e.display_url ?? e.url;
+    if (l) links.add(l);
+  }
+  if (!u2.entities?.url?.urls?.length && u2.url) links.add(u2.url);
+  const a = { platform: "x", id: u2.id, username: u2.username };
+  if (u2.name) a.name = u2.name;
+  if (u2.description) a.bio = u2.description;
+  if (links.size) a.links = [...links];
+  if (typeof u2.public_metrics?.followers_count === "number") a.followers = u2.public_metrics.followers_count;
+  if (typeof u2.public_metrics?.following_count === "number") a.following = u2.public_metrics.following_count;
+  if (typeof u2.verified === "boolean") a.verified = u2.verified;
+  if (typeof u2.protected === "boolean") a.isPrivate = u2.protected;
+  if (u2.profile_image_url) a.defaultPicture = /default_profile_images/.test(u2.profile_image_url);
+  return a;
+}
+function xRelation(u2) {
+  const s = new Set(u2.connection_status ?? []);
+  return { following: s.has("following"), followedBy: s.has("followed_by") };
+}
+function oneToOneIds(conversationId) {
+  const m = conversationId.match(/^(\d+)-(\d+)$/);
+  return m ? [m[1], m[2]] : void 0;
+}
+function groupDmEvents(events, meId) {
+  const byChat = /* @__PURE__ */ new Map();
+  const messages = [];
+  for (const e of events) {
+    const chatId = e.dm_conversation_id;
+    if (!chatId) continue;
+    let c = byChat.get(chatId);
+    if (!c) {
+      c = { people: new Set(oneToOneIds(chatId) ?? []) };
+      byChat.set(chatId, c);
+    }
+    if (e.sender_id) c.people.add(e.sender_id);
+    for (const p2 of e.participant_ids ?? []) c.people.add(p2);
+    if (e.created_at && (!c.lastAt || e.created_at > c.lastAt)) c.lastAt = e.created_at;
+    if (e.event_type !== "MessageCreate") continue;
+    const text4 = e.text ?? "";
+    messages.push({
+      messageId: e.id,
+      chatId,
+      at: e.created_at ?? "",
+      fromStudent: !!meId && e.sender_id === meId,
+      senderAccountId: e.sender_id ?? "",
+      text: text4,
+      hasWords: text4.trim().length > 0
     });
   }
-  return out;
+  const chats = [...byChat].map(([chatId, c]) => {
+    if (meId) c.people.add(meId);
+    const others = [...c.people].filter((p2) => p2 !== meId).map((accountId) => ({ accountId }));
+    return { chatId, participants: c.people.size, others, ...c.lastAt ? { lastAt: c.lastAt } : {} };
+  });
+  return { chats, messages };
 }
-function usable2(p2, now) {
-  if (!p2 || p2.hidden) return false;
-  if (p2.declinedIntroAt) {
-    const t = new Date(p2.declinedIntroAt).getTime();
-    if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY9) return false;
+function createXAdapter(o) {
+  const base2 = (o.base ?? X_API).replace(/\/+$/, "");
+  const doFetch = o.fetch ?? fetch;
+  async function call(method, path, query2, body2) {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(query2 ?? {})) if (v !== void 0 && v !== "") q.set(k, String(v));
+    const url = `${base2}${path}${q.size ? `?${q}` : ""}`;
+    const send = (token2) => doFetch(url, {
+      method,
+      headers: {
+        authorization: `Bearer ${token2}`,
+        accept: "application/json",
+        ...body2 !== void 0 ? { "content-type": "application/json" } : {}
+      },
+      body: body2 !== void 0 ? JSON.stringify(body2) : void 0,
+      signal: AbortSignal.timeout(2e4)
+    });
+    let res = await send(await o.tokens.accessToken());
+    if (res.status === 401) {
+      await res.body?.cancel();
+      res = await send(await o.tokens.refreshed());
+      if (res.status === 401) {
+        await res.body?.cancel();
+        throw new SocialSignInNeeded("x");
+      }
+    }
+    let parsed2 = {};
+    try {
+      parsed2 = await res.json();
+    } catch {
+      parsed2 = {};
+    }
+    if (res.status === 429) {
+      const reset = Number(res.headers.get("x-rate-limit-reset"));
+      throw new XRateLimited(Number.isFinite(reset) && reset > 0 ? new Date(reset * 1e3) : void 0);
+    }
+    if (!res.ok) {
+      const errs = parsed2.errors;
+      const type = String(parsed2.type ?? errs?.[0]?.type ?? `http_${res.status}`);
+      throw new XApiError(res.status, type, String(parsed2.detail ?? errs?.[0]?.detail ?? ""));
+    }
+    return { status: res.status, body: parsed2 };
   }
-  return true;
-}
-var strength = (t, now) => decayedTieWeight(t, now) * t.confidence;
-function strongestTie(pair, now) {
-  const sorted = [...pair.ties].sort((x, y) => strength(y, now) - strength(x, now));
-  return sorted.find((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)) ?? sorted[0];
-}
-function strongestSupport(pair, now) {
-  return [...pair.ties].filter((t) => SUPPORT_ONLY_TIE_KINDS.has(t.kind)).sort((x, y) => strength(y, now) - strength(x, now))[0];
-}
-function pairIsOld(pair, now) {
-  const cutoff = now.getTime() - OLD_EVIDENCE_YEARS * 365.25 * DAY9;
-  let newest = pair.lastSeenAt ? new Date(pair.lastSeenAt).getTime() : Number.NaN;
-  for (const t of pair.ties) {
-    const ev = t.evidence;
-    if (ev.ongoing || Array.isArray(ev.current) && ev.current.length === 2) return false;
-    if (typeof ev.toYear === "number") {
-      const end = Date.UTC(ev.toYear, 11, 31);
-      newest = Number.isNaN(newest) ? end : Math.max(newest, end);
+  async function priced(kind, units, run) {
+    const r = await o.budget.reserve(kind, units);
+    if (!r) throw new SocialBudgetSpent(kind, await o.budget.retryAt?.(kind) ?? void 0);
+    let used = 0;
+    try {
+      const out = await run();
+      used = Math.min(units, out.used);
+      return out.value;
+    } finally {
+      await r.settle(used);
     }
   }
-  return !Number.isNaN(newest) && newest < cutoff;
+  function gone(ref, b) {
+    const err = b.errors?.[0];
+    const text4 = `${err?.title ?? ""} ${err?.detail ?? ""}`.toLowerCase();
+    return new XAccountGone(ref, text4.includes("suspend") ? "suspended" : "not_found");
+  }
+  function profileRead(u2) {
+    const out = { account: mapXUser(u2), relation: xRelation(u2) };
+    if (typeof u2.receives_your_dm === "boolean") out.receivesYourDm = u2.receives_your_dm;
+    if (u2.location) out.location = u2.location;
+    return out;
+  }
+  const userPath = (ref) => {
+    const r = ref.trim().replace(/^@/, "");
+    return /^\d+$/.test(r) ? `/2/users/${r}` : `/2/users/by/username/${encodeURIComponent(r)}`;
+  };
+  async function dmPage(path, maxResults, cursor) {
+    const n = Math.max(1, Math.min(X_DM_PAGE, Math.floor(maxResults)));
+    return priced("messages", n, async () => {
+      const { body: body2 } = await call("GET", path, {
+        max_results: n,
+        pagination_token: cursor,
+        event_types: "MessageCreate,ParticipantsJoin,ParticipantsLeave",
+        "dm_event.fields": X_DM_FIELDS
+      });
+      const events = body2.data ?? [];
+      const meta2 = body2.meta ?? {};
+      const grouped = groupDmEvents(events, o.meId);
+      return {
+        value: { events, ...grouped, ...meta2.next_token ? { cursor: meta2.next_token } : {} },
+        used: meta2.result_count ?? events.length
+      };
+    });
+  }
+  return {
+    platform: "x",
+    pageSize: () => X_LIST_PAGE,
+    me: () => priced("profile", 1, async () => {
+      const { body: body2 } = await call("GET", "/2/users/me", { "user.fields": X_USER_FIELDS });
+      const u2 = body2.data;
+      if (!u2?.id) throw gone("me", body2);
+      return { value: profileRead(u2), used: 1 };
+    }),
+    profile: (ref) => priced("profile", 1, async () => {
+      const { body: body2 } = await call("GET", userPath(ref), { "user.fields": X_USER_FIELDS });
+      const data = body2.data;
+      if (!data?.id) throw gone(ref, body2);
+      return { value: profileRead(data), used: 1 };
+    }),
+    listPage: (accountId, list3, cursor, maxResults = X_LIST_PAGE) => {
+      const n = Math.max(1, Math.min(X_LIST_PAGE, Math.floor(maxResults)));
+      return priced("list", n, async () => {
+        const { body: body2 } = await call("GET", `/2/users/${encodeURIComponent(accountId)}/${list3}`, {
+          max_results: n,
+          pagination_token: cursor,
+          "user.fields": X_USER_FIELDS
+        });
+        const users = body2.data;
+        if (!users && body2.errors?.length) {
+          const err = body2.errors[0];
+          const text4 = `${err.title ?? ""} ${err.detail ?? ""} ${err.type ?? ""}`.toLowerCase();
+          if (text4.includes("suspend")) throw new XAccountGone(accountId, "suspended");
+          if (text4.includes("not-found") || text4.includes("not found"))
+            throw new XAccountGone(accountId, "not_found");
+          throw new XAccountProtected(accountId);
+        }
+        const meta2 = body2.meta ?? {};
+        const page2 = {
+          ids: (users ?? []).map((u2) => u2.id),
+          accounts: (users ?? []).map(mapXUser),
+          relations: Object.fromEntries((users ?? []).map((u2) => [u2.id, xRelation(u2)]))
+        };
+        if (meta2.next_token) page2.cursor = meta2.next_token;
+        return { value: page2, used: meta2.result_count ?? page2.ids.length };
+      });
+    },
+    dmEvents: (opts = {}) => dmPage("/2/dm_events", opts.maxResults ?? X_DM_PAGE, opts.cursor),
+    async chats(cursor) {
+      const page2 = await dmPage("/2/dm_events", X_DM_PAGE, cursor);
+      return { items: page2.chats, ...page2.cursor ? { cursor: page2.cursor } : {} };
+    },
+    async messages(chatId, cursor) {
+      const pair = oneToOneIds(chatId);
+      const other = pair && o.meId ? pair.find((p2) => p2 !== o.meId) : void 0;
+      const path = other ? `/2/dm_conversations/with/${other}/dm_events` : `/2/dm_conversations/${encodeURIComponent(chatId)}/dm_events`;
+      const page2 = await dmPage(path, X_DM_PAGE, cursor);
+      return {
+        items: page2.messages.filter((m) => m.chatId === chatId),
+        ...page2.cursor ? { cursor: page2.cursor } : {}
+      };
+    },
+    send: (to, text4) => priced("send", 1, async () => {
+      const path = to.accountId ? `/2/dm_conversations/with/${encodeURIComponent(to.accountId)}/messages` : to.chatId ? `/2/dm_conversations/${encodeURIComponent(to.chatId)}/messages` : void 0;
+      if (!path) throw new Error("send needs a chat or an account");
+      const { body: body2 } = await call("POST", path, void 0, { text: text4 });
+      const d = body2.data;
+      return {
+        value: { messageId: d?.dm_event_id ?? "", chatId: d?.dm_conversation_id ?? to.chatId ?? "" },
+        used: 1
+      };
+    })
+  };
 }
-var MONTHS2 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function monthYear(iso5) {
-  if (typeof iso5 !== "string") return void 0;
-  const d = new Date(iso5);
-  return Number.isNaN(d.getTime()) ? void 0 : `${MONTHS2[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+
+// supabase/functions/_shared/social/x/oauth.ts
+var xAccessName = (userId) => `x_access:${userId}`;
+var xRefreshName = (userId) => `x_refresh:${userId}`;
+var XTokenError = class extends Error {
+  constructor(status, code) {
+    super(`x token ${status} ${code}`);
+    this.status = status;
+    this.code = code;
+  }
+};
+var basic = (cfg) => `Basic ${btoa(`${cfg.clientId}:${cfg.clientSecret}`)}`;
+async function tokenCall2(cfg, form) {
+  const res = await (cfg.fetch ?? fetch)(X_TOKEN_URL, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      accept: "application/json",
+      authorization: basic(cfg)
+    },
+    body: new URLSearchParams({ ...form, client_id: cfg.clientId }),
+    signal: AbortSignal.timeout(15e3)
+  });
+  let body2 = {};
+  try {
+    body2 = await res.json();
+  } catch {
+    body2 = {};
+  }
+  if (!res.ok) throw new XTokenError(res.status, String(body2.error ?? "token_error"));
+  if (typeof body2.access_token !== "string") throw new XTokenError(502, "no_access_token");
+  return body2;
 }
-function hopEvidence(fromId, tie, toName) {
-  if (!tie) return `knows ${toName}`;
-  const ev = tie.evidence;
-  const org = typeof ev.orgName === "string" ? ev.orgName : void 0;
-  switch (tie.kind) {
-    case "email_exchange":
-      return `emails with ${toName}`;
-    case "email_cc":
-      return `is on email with ${toName}`;
-    case "email_cothread":
-      return `was on an email thread with ${toName}`;
-    case "meeting_coattendee": {
-      const when3 = monthYear(ev.lastAt ?? tie.lastSeenAt);
-      return `met ${toName}${when3 ? ` (${when3})` : ""}`;
+function xRefreshToken(cfg, refreshToken) {
+  return tokenCall2(cfg, { grant_type: "refresh_token", refresh_token: refreshToken });
+}
+async function loadXState(db2, userId) {
+  const [a] = await db2.sql`
+    select status, social_account_id, token_secret_id, sync_state->'x' as x
+      from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'x'`;
+  if (!a) return void 0;
+  return {
+    status: a.status,
+    socialAccountId: a.social_account_id,
+    refreshSecretId: a.token_secret_id,
+    state: a.x ?? {}
+  };
+}
+async function saveXState(db2, userId, patch) {
+  await db2.sql`
+    update orbit.integration_accounts
+       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{x}',
+                                  coalesce(sync_state->'x', '{}'::jsonb) || ${patch}::jsonb)
+     where user_id = ${userId}::uuid and provider = 'x'`;
+}
+async function storeXTokens(vault, userId, t, now) {
+  const accessSecretId = await vault.put(xAccessName(userId), t.access_token);
+  const refreshSecretId = t.refresh_token ? await vault.put(xRefreshName(userId), t.refresh_token) : void 0;
+  const accessExpiresAt = new Date(now.getTime() + Math.max(60, t.expires_in ?? 7200) * 1e3).toISOString();
+  return { accessSecretId, refreshSecretId, accessExpiresAt };
+}
+function xTokens(db2, vault, cfg, userId, now = () => /* @__PURE__ */ new Date()) {
+  let cached2;
+  const needsReauth = async (why) => {
+    await db2.sql`
+      update orbit.integration_accounts set status = 'needs_reauth', last_error = ${why}
+       where user_id = ${userId}::uuid and provider = 'x'`;
+    return new SocialSignInNeeded("x");
+  };
+  async function refresh() {
+    const row = await loadXState(db2, userId);
+    if (!row?.refreshSecretId || row.status === "revoked") throw new SocialSignInNeeded("x");
+    const refreshToken = await vault.get(row.refreshSecretId);
+    if (!refreshToken) throw await needsReauth("no_refresh_token");
+    let t;
+    try {
+      t = await xRefreshToken(cfg, refreshToken);
+    } catch (e) {
+      if (e instanceof XTokenError && e.status >= 400 && e.status < 500)
+        throw await needsReauth(`refresh_${e.code}`.slice(0, 80));
+      throw e;
     }
-    case "introduced_by":
-      return ev.introducerId === fromId ? `introduced you to ${toName}` : `was introduced to you by ${toName}`;
-    case "linkedin_mutual":
-      return `is connected to ${toName} on LinkedIn`;
-    case "village_path":
-      return `knows ${toName} (via Village)`;
-    case "co_tenure": {
-      if (ev.apart) return `also worked at ${org ?? "the same company"}, not at the same time as ${toName}`;
-      const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
-      const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
-      const years = from === void 0 ? "" : ev.ongoing ? ` (since ${from})` : to && to !== from ? ` (${from} to ${to})` : ` (${from})`;
-      return `worked with ${toName}${org ? ` at ${org}` : ""}${years}`;
+    const s = await storeXTokens(vault, userId, t, now());
+    if (s.refreshSecretId && s.refreshSecretId !== row.refreshSecretId)
+      await db2.sql`update orbit.integration_accounts set token_secret_id = ${s.refreshSecretId}::uuid
+                    where user_id = ${userId}::uuid and provider = 'x'`;
+    await saveXState(db2, userId, { accessSecretId: s.accessSecretId, accessExpiresAt: s.accessExpiresAt });
+    cached2 = t.access_token;
+    return t.access_token;
+  }
+  return {
+    async accessToken() {
+      if (cached2) return cached2;
+      const row = await loadXState(db2, userId);
+      if (!row || row.status === "revoked" || row.status === "needs_reauth")
+        throw new SocialSignInNeeded("x");
+      const s = row.state;
+      const fresh = s.accessExpiresAt && Date.parse(s.accessExpiresAt) - 6e4 > now().getTime();
+      if (s.accessSecretId && fresh) {
+        const token2 = await vault.get(s.accessSecretId);
+        if (token2) return cached2 = token2;
+      }
+      return refresh();
+    },
+    refreshed: () => {
+      cached2 = void 0;
+      return refresh();
     }
-    case "same_school_cohort":
-      return `went to ${typeof ev.school === "string" ? ev.school : "school"} with ${toName}`;
-    case "same_current_company":
-      return `works with ${toName}${org ? ` at ${org}` : ""}`;
-    case "linkedin_recommendation":
-      return ev.authorId === fromId ? `recommended ${toName} on LinkedIn` : `was recommended on LinkedIn by ${toName}`;
-    case "linkedin_mention":
-      return ev.authorId === fromId ? `mentioned ${toName} in a LinkedIn post` : `was mentioned by ${toName} in a LinkedIn post`;
-    case "student_says_close":
-      return `is close to ${toName} (you said)`;
-    case "common_contacts": {
-      const n = typeof ev.n === "number" ? ev.n : 0;
-      return n === 1 ? `has a contact in common with ${toName}` : `has ${n} contacts in common with ${toName}`;
+  };
+}
+
+// supabase/functions/_shared/social/x/lists.ts
+var DAY10 = 864e5;
+var expiry = (now) => new Date(now.getTime() + X_KEEP_DAYS * DAY10);
+var MAX_PAGES = 20;
+async function isXSuppressed(db2, accountId) {
+  const [r] = await db2.sql`
+    select count(*)::int as n from orbit.social_suppressed where platform = 'x' and account_id = ${accountId}`;
+  return (r?.n ?? 0) > 0;
+}
+async function heldXList(db2, accountId, list3, userId, now = /* @__PURE__ */ new Date()) {
+  const [read] = await db2.sql`
+    select owner_user_id from orbit.social_list_reads
+     where platform = 'x' and account_id = ${accountId} and list = ${list3} and ended
+       and expires_at > ${now}::timestamptz
+       and (owner_user_id is null or owner_user_id = ${userId}::uuid)
+     order by owner_user_id nulls last limit 1`;
+  if (!read) return void 0;
+  const rows = list3 === "followers" ? await db2.sql`
+          select follower_id as id from orbit.social_follows
+           where platform = 'x' and followed_id = ${accountId} and expires_at > ${now}::timestamptz
+             and owner_user_id is not distinct from ${read.owner_user_id}::uuid` : await db2.sql`
+          select followed_id as id from orbit.social_follows
+           where platform = 'x' and follower_id = ${accountId} and expires_at > ${now}::timestamptz
+             and owner_user_id is not distinct from ${read.owner_user_id}::uuid`;
+  return rows.map((r) => r.id);
+}
+async function upsertXAccount(db2, a, now = /* @__PURE__ */ new Date()) {
+  if (a.isPrivate) return dropXAccount(db2, a.id, "protected");
+  if (await isXSuppressed(db2, a.id)) return;
+  await db2.sql`
+    insert into orbit.social_accounts (platform, account_id, username, name, bio, links, followers, following,
+                                       verified, is_private, default_picture, kind, read_at, expires_at)
+    values ('x', ${a.id}, ${a.username}, ${a.name ?? null}, ${a.bio ?? null}, ${a.links ?? []}::text[],
+            ${a.followers ?? null}::int, ${a.following ?? null}::int, ${a.verified ?? false}, false,
+            ${a.defaultPicture ?? false}, ${accountKind(a)}, ${now}::timestamptz, ${expiry(now)}::timestamptz)
+    on conflict (platform, account_id) do update set
+      username = excluded.username, name = excluded.name, bio = excluded.bio, links = excluded.links,
+      followers = excluded.followers, following = excluded.following, verified = excluded.verified,
+      is_private = false, default_picture = excluded.default_picture, kind = excluded.kind,
+      read_at = excluded.read_at, expires_at = excluded.expires_at`;
+}
+async function dropXAccount(db2, accountId, why) {
+  await db2.begin(async (tx) => {
+    await tx.sql`delete from orbit.social_accounts where platform = 'x' and account_id = ${accountId}`;
+    await tx.sql`delete from orbit.social_list_reads where platform = 'x' and account_id = ${accountId}`;
+    if (why === "protected")
+      await tx.sql`
+        delete from orbit.social_follows
+         where platform = 'x' and owner_user_id is null
+           and (follower_id = ${accountId} or followed_id = ${accountId})`;
+    else
+      await tx.sql`
+        delete from orbit.social_follows
+         where platform = 'x' and (follower_id = ${accountId} or followed_id = ${accountId})`;
+  });
+}
+async function readXProfile(db2, adapter, ref, viewer) {
+  try {
+    const profile = await adapter.profile(ref);
+    if (profile.account.isPrivate) await dropXAccount(db2, profile.account.id, "protected");
+    if (viewer && typeof profile.receivesYourDm === "boolean")
+      await keepAcceptsDms(db2, viewer, profile.account.id, profile.receivesYourDm);
+    return { ok: true, profile };
+  } catch (e) {
+    if (e instanceof XAccountGone) {
+      if (/^\d+$/.test(e.ref)) await dropXAccount(db2, e.ref, e.why);
+      return { ok: false, reason: "gone" };
     }
-    case "linkedin_engagement":
-      return engagementPhrase(fromId, ev, toName);
-    case "instagram_mutual":
-      return `follows ${toName} on Instagram and they follow back`;
-    case "x_mutual":
-      return `follows ${toName} on X and they follow back`;
-    case "instagram_follow":
-    case "x_follow": {
-      const where = tie.kind === "instagram_follow" ? "Instagram" : "X";
-      return ev.followerId === fromId ? `follows ${toName} on ${where}` : `is followed by ${toName} on ${where}`;
-    }
-    default:
-      return `knows ${toName}`;
+    if (e instanceof SocialBudgetSpent) return { ok: false, reason: "limit" };
+    if (e instanceof XRateLimited) return { ok: false, reason: "rate_limited" };
+    throw e;
   }
 }
-var times = (n, one, many) => n === 1 ? one : many.replace("{n}", String(n));
-function engagementPhrase(fromId, ev, toName) {
-  const counts = ev.counts ?? {};
-  const mine = counts[fromId] ?? {};
-  const theirs = Object.entries(counts).find(([id]) => id !== fromId)?.[1] ?? {};
-  if (ev.reciprocal) return `trades comments with ${toName} on LinkedIn`;
-  if (theirs.replies)
-    return `has had ${times(theirs.replies, "a reply", "{n} replies")} from ${toName} on LinkedIn`;
-  if (mine.comments)
-    return `has left ${times(mine.comments, "a comment", "{n} comments")} on ${toName}’s posts`;
-  if (mine.replies) return `has replied to ${toName}’s ${times(mine.replies, "comment", "comments")}`;
-  if (theirs.comments)
-    return `has had ${times(theirs.comments, "a comment", "{n} comments")} from ${toName} on their posts`;
-  if (mine.reposts) return `has reposted ${toName}`;
-  if (theirs.reposts) return `has been reposted by ${toName}`;
-  if (mine.reactions) return `has reacted to ${times(mine.reactions, "a post", "{n} posts")} by ${toName}`;
-  if (theirs.reactions)
-    return `has had ${times(theirs.reactions, "a reaction", "{n} reactions")} from ${toName} on LinkedIn`;
-  return `follows ${toName}’s posts on LinkedIn`;
+async function keepAcceptsDms(db2, userId, accountId, accepts, now = /* @__PURE__ */ new Date()) {
+  await db2.sql`
+    update orbit.social_links set accepts_dms = ${accepts}, accepts_dms_at = ${now}::timestamptz
+     where user_id = ${userId}::uuid and platform = 'x' and account_id = ${accountId}
+       and (accepts_dms is distinct from ${accepts} or accepts_dms_at is null
+         or accepts_dms_at < ${now}::timestamptz - interval '1 day')`;
 }
-function pairPhrase(fromId, pair, toName, now = /* @__PURE__ */ new Date()) {
-  if (!pair) return `knows ${toName}`;
-  const top = strongestTie(pair, now);
-  const head = hopEvidence(fromId, top, toName);
-  const support = strongestSupport(pair, now);
-  if (!support || support === top) return head;
-  return `${head}, and ${hopEvidence(fromId, support, toName)}`;
-}
-function mutualIntroducers(pairs, targetId, candidates) {
-  const out = /* @__PURE__ */ new Set();
-  if (!targetId) return out;
-  for (const c of candidates)
-    if (MUTUAL_TIE_KINDS.has(c.kind) && c.introducerId !== targetId) out.add(c.introducerId);
-  for (const pair of pairs.values()) {
-    if (!pair.kinds.some((k) => MUTUAL_TIE_KINDS.has(k))) continue;
-    if (pair.aId === targetId) out.add(pair.bId);
-    else if (pair.bId === targetId) out.add(pair.aId);
+async function readXListToEnd(db2, adapter, o) {
+  const now = o.now ?? (() => /* @__PURE__ */ new Date());
+  if (await isXSuppressed(db2, o.accountId)) return { ok: false, reason: "suppressed" };
+  const held = await heldXList(db2, o.accountId, o.list, o.readBy, now());
+  if (held)
+    return {
+      ok: true,
+      held: true,
+      accountId: o.accountId,
+      list: o.list,
+      ids: held,
+      accounts: [],
+      relations: {}
+    };
+  let size = o.size;
+  if (size === void 0) {
+    const p2 = await readXProfile(db2, adapter, o.accountId, o.readBy);
+    if (!p2.ok) return { ok: false, reason: p2.reason === "limit" ? "budget" : p2.reason };
+    if (p2.profile.account.isPrivate) return { ok: false, reason: "protected" };
+    size = (o.list === "following" ? p2.profile.account.following : p2.profile.account.followers) ?? 0;
   }
-  return out;
-}
-function routingGraph(input, pairs, now, mutuals = /* @__PURE__ */ new Set()) {
-  const g = makeGraph();
-  const ask = /* @__PURE__ */ new Map();
-  const scores = /* @__PURE__ */ new Map();
-  const lifted = /* @__PURE__ */ new Set();
-  const floor = firstHopFloor(input.goal);
-  for (const p2 of input.people.values()) {
-    if (p2.id === input.targetId || !usable2(p2, now)) continue;
-    const mutual = mutuals.has(p2.id);
-    const score = mutual ? Math.max(p2.score, MUTUAL_MIN_SCORE) : p2.score;
-    const passes = p2.score > 0 && p2.score >= floor;
-    if (!passes && !mutual) continue;
-    if (!passes) lifted.add(p2.id);
-    const a = p2.pAsk !== void 0 ? Math.max(0, Math.min(1, p2.pAsk)) : pAsk({ ...p2, score });
-    ask.set(p2.id, a);
-    scores.set(p2.id, score);
-    addEdge(g, USER_NODE, p2.id, a, "strength", "", true);
-  }
-  for (const pair of pairs.values()) {
-    if (!isRoutable(pair)) continue;
-    const know = pKnow(pair);
-    if (know <= 0) continue;
-    const ends = [pair.aId, pair.bId];
-    if (ends.some((id) => id !== input.targetId && !usable2(input.people.get(id), now))) continue;
-    const top = strongestTie(pair, now)?.kind ?? pair.kinds[0];
-    const ab = pKnowDirected(pair, pair.aId, pair.bId);
-    const ba = pKnowDirected(pair, pair.bId, pair.aId);
-    if (ab === ba) addEdge(g, pair.aId, pair.bId, Math.min(0.999, ab * HOP_PENALTY), top, "");
-    else {
-      addEdge(g, pair.aId, pair.bId, Math.min(0.999, ab * HOP_PENALTY), top, "", true);
-      addEdge(g, pair.bId, pair.aId, Math.min(0.999, ba * HOP_PENALTY), top, "", true);
+  if (size > o.limit) return { ok: false, reason: "too_big", size };
+  const ids = [];
+  const seen = /* @__PURE__ */ new Set();
+  const accounts = [];
+  const relations = {};
+  let cursor;
+  try {
+    for (let page2 = 0; page2 < MAX_PAGES; page2++) {
+      const want = Math.max(1, Math.min(1e3, size - ids.length + LIST_SLACK));
+      const p2 = await adapter.listPage(o.accountId, o.list, cursor, want);
+      for (const id of p2.ids)
+        if (!seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      accounts.push(...p2.accounts ?? []);
+      Object.assign(relations, p2.relations ?? {});
+      cursor = p2.cursor;
+      if (!cursor) break;
+      if (ids.length >= size + LIST_SLACK) return { ok: false, reason: "too_big", size: ids.length };
     }
+    if (cursor) return { ok: false, reason: "too_big", size: ids.length };
+  } catch (e) {
+    if (e instanceof SocialBudgetSpent) return { ok: false, reason: "budget" };
+    if (e instanceof XRateLimited) return { ok: false, reason: "rate_limited" };
+    if (e instanceof XAccountProtected) {
+      await dropXAccount(db2, o.accountId, "protected");
+      return { ok: false, reason: "protected" };
+    }
+    if (e instanceof XAccountGone) {
+      await dropXAccount(db2, o.accountId, e.why);
+      return { ok: false, reason: "gone" };
+    }
+    throw e;
   }
-  return { g, ask, scores, lifted };
+  const read = { accountId: o.accountId, list: o.list, ids, accounts, relations };
+  await storeXListRead(db2, read, {
+    ownerUserId: o.ownerUserId ?? null,
+    readBy: o.readBy,
+    total: size,
+    meId: o.meId ?? null,
+    now: now()
+  });
+  return { ok: true, held: false, ...read };
 }
-function rankWarmPaths(input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const target = input.people.get(input.targetId);
-  const tName = input.target?.name ?? target?.name ?? "them";
-  const direct = target && target.score >= DIRECT_TIE_SCORE ? (() => {
-    const band = TIE_BAND_LABELS[tieBand(target.score)];
-    return { score: target.score, band, text: `You know ${tName} (${band} · ${target.score})` };
-  })() : void 0;
-  const blocked = input.blockedPairs;
-  const candidates = (input.candidates ?? []).filter(
-    (c) => !blocked?.has(pk(c.introducerId, input.targetId))
+async function storeXListRead(db2, r, o) {
+  const suppressed = new Set(
+    (await db2.sql`
+        select account_id from orbit.social_suppressed where platform = 'x' and account_id = any(${r.ids}::text[])`).map((s) => s.account_id)
   );
-  const pairs = withCommonContacts(
-    dropBlocked(withExternal(dropBlocked(input.pairs, blocked), input.targetId, candidates), blocked),
+  const ids = r.ids.filter((id) => !suppressed.has(id));
+  const until = expiry(o.now);
+  const own = !!o.ownerUserId && !!o.meId && r.accountId === o.meId;
+  await db2.begin(async (tx) => {
+    if (r.list === "followers")
+      await tx.sql`
+        delete from orbit.social_follows
+         where platform = 'x' and followed_id = ${r.accountId}
+           and owner_user_id is not distinct from ${o.ownerUserId}::uuid`;
+    else
+      await tx.sql`
+        delete from orbit.social_follows
+         where platform = 'x' and follower_id = ${r.accountId}
+           and owner_user_id is not distinct from ${o.ownerUserId}::uuid`;
+    const follower = r.list === "followers" ? ids : ids.map(() => r.accountId);
+    const followed = r.list === "followers" ? ids.map(() => r.accountId) : ids;
+    if (own && r.list === "following") {
+      for (const id of ids)
+        if (r.relations[id]?.followedBy) {
+          follower.push(id);
+          followed.push(o.meId);
+        }
+    }
+    if (follower.length)
+      await tx.sql`
+        insert into orbit.social_follows (platform, follower_id, followed_id, owner_user_id, seen_at, expires_at)
+        select 'x', f, t, ${o.ownerUserId}::uuid, ${o.now}::timestamptz, ${until}::timestamptz
+          from unnest(${follower}::text[], ${followed}::text[]) as u(f, t)
+        on conflict do nothing`;
+    await tx.sql`
+      delete from orbit.social_list_reads
+       where platform = 'x' and account_id = ${r.accountId} and list = ${r.list}
+         and owner_user_id is not distinct from ${o.ownerUserId}::uuid`;
+    await tx.sql`
+      insert into orbit.social_list_reads (platform, account_id, list, owner_user_id, read_by, rows_read, total, ended,
+                                           read_at, expires_at)
+      values ('x', ${r.accountId}, ${r.list}, ${o.ownerUserId}::uuid, ${o.readBy}::uuid, ${ids.length}::int,
+              ${o.total}::int, true, ${o.now}::timestamptz, ${until}::timestamptz)`;
+  });
+  if (own) await touchLinks(db2, o.ownerUserId, "x");
+  if (own)
+    for (const a of r.accounts) {
+      if (suppressed.has(a.id)) continue;
+      const rel = r.relations[a.id];
+      if (a.isPrivate) await dropXAccount(db2, a.id, "protected");
+      else if (rel?.following && rel.followedBy) await upsertXAccount(db2, a, o.now);
+    }
+  else for (const a of r.accounts) if (a.isPrivate) await dropXAccount(db2, a.id, "protected");
+}
+async function expireX(db2, now = /* @__PURE__ */ new Date()) {
+  const f = await db2.sql`
+    delete from orbit.social_follows where platform = 'x' and expires_at <= ${now}::timestamptz returning 1 as x`;
+  const l = await db2.sql`
+    delete from orbit.social_list_reads where platform = 'x' and expires_at <= ${now}::timestamptz returning 1 as x`;
+  const a = await db2.sql`
+    delete from orbit.social_accounts where platform = 'x' and expires_at <= ${now}::timestamptz returning 1 as x`;
+  return { follows: f.length, lists: l.length, accounts: a.length };
+}
+
+// supabase/functions/_shared/social/x/spend.ts
+function xPrice(kind, units) {
+  if (kind === "send") return roundUsd(units * X_SEND_USD);
+  return roundUsd(units * X_READ_USD);
+}
+var xListUnits = (size) => Math.max(0, Math.floor(size)) + LIST_SLACK;
+var monthStart = (now) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+var SPEND_LOCK = "orbit:x:spend";
+function xSpend(db2, o) {
+  const now = o.now ?? (() => /* @__PURE__ */ new Date());
+  const caller = o.caller ?? "x";
+  let charged = 0;
+  const count3 = (kind, made, refused, cost) => db2.sql`select orbit.social_calls_add('x', ${o.userId}, ${kind}, ${caller}, ${made}::int, 0, ${refused}::int,
+                                         ${cost}::numeric)`;
+  async function reserve2(kind, units) {
+    const n = Math.max(0, Math.floor(units));
+    const cost = xPrice(kind, n);
+    if (kind === "search") {
+      await count3(kind, 0, 1, 0);
+      return void 0;
+    }
+    if (o.ceilingUsd !== void 0 && charged + cost > o.ceilingUsd + 1e-9) {
+      await count3(kind, 0, 1, 0);
+      return void 0;
+    }
+    const at = now();
+    const id = await db2.begin(async (tx) => {
+      await tx.sql`select pg_advisory_xact_lock(hashtext(${SPEND_LOCK}))`;
+      const [row] = await tx.sql`
+        insert into orbit.usage_ledger (user_id, provider, operation, units, cost_usd, created_at)
+        values (${o.userId}::uuid, 'x', ${kind}, ${n}::numeric, ${cost}::numeric, ${at}::timestamptz)
+        returning id::text as id`;
+      const [s] = await tx.sql`
+        select coalesce(sum(cost_usd) filter (where user_id = ${o.userId}::uuid), 0)::text as student,
+               coalesce(sum(cost_usd), 0)::text as orbit
+          from orbit.usage_ledger
+         where provider = 'x' and created_at >= ${monthStart(at)}::timestamptz`;
+      const over = Number(s.student) > o.limits.studentMonthlyUsd + 1e-9 || Number(s.orbit) > o.limits.orbitMonthlyUsd + 1e-9 || // a limit of 0 is off, even for a call priced at nothing
+      o.limits.orbitMonthlyUsd <= 0 || o.limits.studentMonthlyUsd <= 0;
+      if (over) {
+        await tx.sql`delete from orbit.usage_ledger where id = ${row.id}::bigint`;
+        return void 0;
+      }
+      return row.id;
+    });
+    if (!id) {
+      await count3(kind, 0, 1, 0);
+      return void 0;
+    }
+    charged = roundUsd(charged + cost);
+    let settled2 = false;
+    return {
+      async settle(unitsUsed) {
+        if (settled2) return;
+        settled2 = true;
+        const used = Math.max(0, Math.min(n, Math.floor(unitsUsed)));
+        const actual = xPrice(kind, used);
+        charged = roundUsd(charged - cost + actual);
+        await db2.sql`
+          update orbit.usage_ledger set units = ${used}::numeric, cost_usd = ${actual}::numeric
+           where id = ${id}::bigint`;
+        await count3(kind, 1, 0, actual);
+      }
+    };
+  }
+  return {
+    reserve: reserve2,
+    async spend(kind, opts = {}) {
+      const units = opts.units ?? 1;
+      const r = await reserve2(kind, units);
+      if (!r) return false;
+      await r.settle(units);
+      return true;
+    },
+    retryAt: async () => void 0,
+    chargedUsd: () => charged
+  };
+}
+async function xCircle(db2, userId, meId) {
+  const rows = await db2.sql`
+    select account_id as id from orbit.social_links where user_id = ${userId}::uuid and platform = 'x'
+    union
+    select f.followed_id as id from orbit.social_follows f
+     where f.platform = 'x' and f.owner_user_id = ${userId}::uuid and f.follower_id = ${meId ?? ""}
+       and exists (select 1 from orbit.social_follows g
+                    where g.platform = 'x' and g.owner_user_id = ${userId}::uuid
+                      and g.follower_id = f.followed_id and g.followed_id = ${meId ?? ""})`;
+  return rows.map((r) => r.id).filter((id) => id && id !== meId);
+}
+
+// supabase/functions/_shared/social/x/client.ts
+function xOfferedNow(db2, cfg) {
+  return isOffered(db2, "x", cfg?.offered ? ["x"] : []);
+}
+async function xSetupMissing(db2, cfg) {
+  return xMissing(cfg, await xOfferedNow(db2, cfg));
+}
+function xOAuth(deps, redirectUri = "") {
+  if (!deps.cfg.clientId || !deps.cfg.clientSecret) return void 0;
+  return {
+    clientId: deps.cfg.clientId,
+    clientSecret: deps.cfg.clientSecret,
+    redirectUri: deps.cfg.redirectUri ?? redirectUri,
+    fetch: deps.fetch
+  };
+}
+async function xAdapterFor(db2, userId, deps, opts = {}) {
+  const oauth = xOAuth(deps);
+  if (!oauth) return void 0;
+  const row = await loadXState(db2, userId);
+  if (row?.status !== "active") return void 0;
+  const now = deps.now ?? (() => /* @__PURE__ */ new Date());
+  const tokens2 = xTokens(db2, deps.vault ?? sqlVault(db2), oauth, userId, now);
+  const spend = xSpend(db2, {
+    userId,
+    limits: deps.cfg,
+    caller: opts.caller,
+    ceilingUsd: opts.ceilingUsd,
     now
+  });
+  const adapter = createXAdapter({
+    tokens: tokens2,
+    budget: spend,
+    meId: row.socialAccountId ?? void 0,
+    fetch: deps.fetch,
+    base: deps.base
+  });
+  return { adapter, spend, tokens: tokens2, meId: row.socialAccountId };
+}
+
+// supabase/functions/_shared/social/factory.ts
+async function connectedAccount(db2, userId, platform) {
+  const [a] = await db2.sql`
+    select external_account_id, social_account_id, status, sync_state from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = ${platform}`;
+  const externalId = a?.external_account_id ?? (platform === "x" ? a?.social_account_id : null);
+  if (!a || !externalId) return void 0;
+  return {
+    userId,
+    externalId,
+    socialAccountId: a.social_account_id,
+    status: a.status,
+    syncState: a.sync_state?.[platform] ?? {}
+  };
+}
+var ADAPTERS = {
+  instagram: (env2, account2, budget2) => env2.unipile?.apiKey && env2.unipile.baseUrl ? createInstagramAdapter({
+    fetch: env2.fetch,
+    apiKey: env2.unipile.apiKey,
+    baseUrl: env2.unipile.baseUrl,
+    accountId: account2.externalId,
+    budget: budget2
+  }) : void 0
+};
+function adapterFor(db2, env2, platform, account2, caller) {
+  const build = ADAPTERS[platform];
+  if (!build) return void 0;
+  return build(
+    env2,
+    account2,
+    sqlSocialBudget(db2, { platform, account: account2.externalId, caller, now: env2.now })
   );
-  const mutuals = mutualIntroducers(pairs, input.targetId, candidates);
-  const rg = routingGraph(input, pairs, now, mutuals);
-  const { g, ask } = rg;
-  const rT = targetReceptivity(input.target ?? {});
-  const k = input.k ?? 12;
-  const maxHops = input.maxHops ?? 3;
-  const found = [];
-  const score = (nodes) => {
-    const hops = [];
-    let p2 = 1;
-    let old = false;
-    for (let i = 0; i < nodes.length - 1; i++) {
-      const from = nodes[i];
-      const to = nodes[i + 1];
-      if (i === 0) {
-        const a = ask.get(to);
-        hops.push({ fromId: from, toId: to, p: a, kind: "strength" });
-        p2 *= a;
-        const last = input.people.get(to)?.lastContactAt;
-        if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY9) old = true;
+}
+async function socialAdapterFor(db2, env2, platform, account2, caller, opts = {}) {
+  if (platform === "x") {
+    if (!env2.x?.cfg) return void 0;
+    const client = await xAdapterFor(
+      db2,
+      account2.userId,
+      { ...env2.x, fetch: env2.x.fetch ?? env2.fetch, now: env2.now },
+      { caller, ceilingUsd: opts.ceilingUsd }
+    );
+    return client?.adapter;
+  }
+  return adapterFor(db2, env2, platform, account2, caller);
+}
+
+// supabase/functions/_shared/social/lookup.ts
+var CALLS_PER_RUN = 3;
+async function attachedAccount(db2, userId, platform, personId) {
+  const [l] = await db2.sql`
+    select account_id from orbit.social_links
+     where user_id = ${userId}::uuid and platform = ${platform} and person_id = ${personId}::uuid
+     order by created_at desc limit 1`;
+  return l?.account_id;
+}
+async function loadCircle(db2, userId, platform) {
+  const me = await ownAccountId(db2, userId, platform);
+  const linked = await db2.sql`
+    select l.account_id, l.person_id from orbit.social_links l join orbit.people p on p.id = l.person_id
+     where l.user_id = ${userId}::uuid and l.platform = ${platform} and p.deleted_at is null and p.merged_into is null
+    union
+    select split_part(p.source_account, ':', 2), p.id from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null
+       and p.source_account like ${`${platform}:%`}`;
+  const known = await knownPeople(
+    db2,
+    userId,
+    linked.map((l) => l.person_id)
+  );
+  const following = new Set(
+    me ? (await db2.sql`
+            select followed_id as id from orbit.social_follows
+             where platform = ${platform} and owner_user_id = ${userId}::uuid and follower_id = ${me}
+               and expires_at > now()`).map((r) => r.id) : []
+  );
+  const mutual = me ? await db2.sql`
+        select f.follower_id as id from orbit.social_follows f
+          join orbit.social_accounts a on a.platform = f.platform and a.account_id = f.follower_id and a.kind = 'person'
+         where f.platform = ${platform} and f.owner_user_id = ${userId}::uuid and f.followed_id = ${me}
+           and f.expires_at > now()
+           and exists (select 1 from orbit.social_follows g where g.platform = f.platform
+                         and g.owner_user_id = ${userId}::uuid and g.follower_id = ${me} and g.followed_id = f.follower_id
+                         and g.expires_at > now())` : [];
+  const byAccount = /* @__PURE__ */ new Map();
+  for (const l of linked)
+    if (known.has(l.person_id) && l.account_id !== me)
+      byAccount.set(l.account_id, {
+        accountId: l.account_id,
+        personId: l.person_id,
+        studentFollows: following.has(l.account_id)
+      });
+  for (const m of mutual) {
+    if (byAccount.has(m.id) || m.id === me) continue;
+    const p2 = linked.find((l) => l.account_id === m.id);
+    byAccount.set(m.id, { accountId: m.id, personId: p2?.person_id ?? "", studentFollows: true });
+  }
+  const blocked = await suppressedOf(db2, platform, [...byAccount.keys()]);
+  return { circle: [...byAccount.values()].filter((c) => !blocked.has(c.accountId)), me };
+}
+async function candidateLists(db2, userId, platform, accounts, target, now) {
+  const out = /* @__PURE__ */ new Map();
+  if (!accounts.length) return out;
+  const reads = await db2.sql`
+    select account_id, list, rows_read, total, ended, read_at from orbit.social_list_reads
+     where platform = ${platform} and account_id = any(${accounts}::text[]) and owner_user_id is null
+       and expires_at > now()`;
+  const rows = await db2.sql`
+    select follower_id, followed_id, max(seen_at) as seen_at from orbit.social_follows
+     where platform = ${platform} and expires_at > now()
+       and (owner_user_id is null or owner_user_id = ${userId}::uuid)
+       and ((follower_id = any(${accounts}::text[]) and followed_id = ${target})
+         or (followed_id = any(${accounts}::text[]) and follower_id = ${target}))
+     group by follower_id, followed_id`;
+  const counts = await loadAccounts(db2, platform, accounts);
+  for (const a of accounts) {
+    const lists = {
+      followerCount: counts.get(a)?.followers ?? void 0,
+      followingCount: counts.get(a)?.following ?? void 0,
+      isPrivate: counts.get(a)?.is_private ?? void 0
+    };
+    for (const r of reads.filter((x) => x.account_id === a)) {
+      const usable3 = r.ended && now.getTime() - new Date(r.read_at).getTime() <= LIST_FRESH_MS;
+      const since = usable3 ? 0 : r.ended ? Number.POSITIVE_INFINITY : new Date(r.read_at).getTime();
+      const has = r.list === "followers" ? rows.some(
+        (x) => x.followed_id === a && x.follower_id === target && new Date(x.seen_at).getTime() >= since
+      ) : rows.some(
+        (x) => x.follower_id === a && x.followed_id === target && new Date(x.seen_at).getTime() >= since
+      );
+      const read = {
+        ids: new CountedSet(has ? [target] : [], usable3 ? r.rows_read : 0),
+        ended: usable3,
+        ...r.total != null ? { total: r.total } : {}
+      };
+      lists[r.list] = read;
+    }
+    const recent = (x) => now.getTime() - new Date(x.seen_at).getTime() <= LIST_FRESH_MS;
+    if (!lists.followers && rows.some((x) => x.followed_id === a && x.follower_id === target && recent(x)))
+      lists.followers = { ids: /* @__PURE__ */ new Set([target]), ended: false };
+    if (!lists.following && rows.some((x) => x.follower_id === a && x.followed_id === target && recent(x)))
+      lists.following = { ids: /* @__PURE__ */ new Set([target]), ended: false };
+    out.set(a, lists);
+  }
+  return out;
+}
+async function buildState(db2, userId, platform, target, saved, now) {
+  const { circle } = await loadCircle(db2, userId, platform);
+  const stored = (await loadAccounts(db2, platform, [target])).get(target);
+  if (stored?.is_private) await dropSharedLists(db2, platform, target);
+  const lists = {
+    followerCount: stored?.followers ?? void 0,
+    followingCount: stored?.following ?? void 0,
+    isPrivate: stored?.is_private ?? void 0
+  };
+  if (!stored?.is_private) {
+    lists.followers = await loadListRead(db2, platform, target, "followers", { userId, now });
+    lists.following = await loadListRead(db2, platform, target, "following", { userId, now });
+  }
+  return {
+    platform,
+    targetAccountId: target,
+    circle,
+    target: lists,
+    candidates: await candidateLists(
+      db2,
+      userId,
+      platform,
+      circle.map((c) => c.accountId),
+      target,
+      now
+    ),
+    ...saved.count !== void 0 ? { count: saved.count } : {},
+    profileRead: !!saved.profileRead,
+    tried: new Set(saved.tried ?? [])
+  };
+}
+async function runLookup(db2, adapter, lookupId, o) {
+  const [l] = await db2.sql`
+    select user_id, platform, target_person_id, target_account_id, status, state from orbit.social_lookups
+     where id = ${lookupId}::uuid`;
+  if (!l) return { status: "failed" };
+  if (l.status === "done" || l.status === "failed") return { status: l.status };
+  const userId = l.user_id;
+  const platform = l.platform;
+  const target = l.target_account_id;
+  const saved = { ...l.state ?? {} };
+  const save2 = async (status, result) => {
+    const state = status === "done" || status === "failed" ? { ...saved, count: void 0 } : saved;
+    await db2.sql`
+      update orbit.social_lookups set status = ${status}, state = ${JSON.parse(JSON.stringify(state))}::jsonb,
+             result = coalesce(${result ?? null}::jsonb, result)
+       where id = ${lookupId}::uuid`;
+  };
+  const fail2 = async (reason2) => {
+    await save2("failed", { bridges: [], oneWay: [], partial: true, reason: reason2 });
+    return { status: "failed" };
+  };
+  if (!await sourceIsOn(db2, userId, platform, o.offered)) return fail2("source_off");
+  if ((await suppressedOf(db2, platform, [target])).size) return fail2("suppressed");
+  await save2("running");
+  const allowance = o.callsPerRun ?? CALLS_PER_RUN;
+  let calls = 0;
+  try {
+    for (; ; ) {
+      const s = await buildState(db2, userId, platform, target, saved, o.now);
+      const step = nextLookupStep(s);
+      if (step.do === "done") {
+        const result = await finish(db2, adapter, userId, l.target_person_id, target, platform, s, step, {
+          lookupId,
+          now: o.now
+        });
+        await save2("done", result);
+        await notifyLookup(db2, userId, l.target_person_id, platform, result, lookupId);
+        return { status: "done" };
+      }
+      if (calls >= allowance) {
+        await save2("waiting");
+        return { status: "waiting", more: true };
+      }
+      calls++;
+      saved.calls = (saved.calls ?? 0) + 1;
+      if (step.do === "profile") {
+        const read = await adapter.profile(step.accountId);
+        await upsertAccounts(db2, [read.account], { full: true, now: o.now });
+        saved.profileRead = true;
+        if (read.mutualCount !== void 0) saved.count = read.mutualCount;
+        if (read.account.isPrivate) await dropSharedLists(db2, platform, step.accountId);
         continue;
       }
-      const pair = pairs.get(pk(from, to));
-      const know = pKnowDirected(pair, from, to);
-      hops.push({
-        fromId: from,
-        toId: to,
-        p: know,
-        kind: strongestTie(pair, now)?.kind ?? pair.kinds[0],
-        band: hopBand(know),
-        ...pairFading(pair, now) ? { fading: true } : {}
+      const key2 = `${step.accountId}.${step.list}`;
+      const total = step.accountId === target ? step.list === "followers" ? s.target.followerCount : s.target.followingCount : step.list === "followers" ? s.candidates.get(step.accountId)?.followerCount : s.candidates.get(step.accountId)?.followingCount;
+      try {
+        const page2 = await readListPage(db2, adapter, {
+          accountId: step.accountId,
+          list: step.list,
+          owner: null,
+          readBy: userId,
+          now: o.now,
+          total
+        });
+        if (page2.ended) saved.tried = [.../* @__PURE__ */ new Set([...saved.tried ?? [], key2])];
+      } catch (e) {
+        if (e instanceof SocialBudgetSpent || e instanceof SocialSignInNeeded) throw e;
+        saved.tried = [.../* @__PURE__ */ new Set([...saved.tried ?? [], key2])];
+      }
+    }
+  } catch (e) {
+    if (e instanceof SocialBudgetSpent) {
+      await save2("waiting");
+      return { status: "waiting", retryAt: e.retryAt ?? new Date(o.now.getTime() + 36e5) };
+    }
+    if (e instanceof SocialSignInNeeded) return fail2("sign_in");
+    throw e;
+  }
+}
+async function finish(db2, adapter, userId, targetPerson, target, platform, s, step, o) {
+  const statuses = /* @__PURE__ */ new Map();
+  for (const b of [...step.bridges, ...step.oneWay]) statuses.set(b.accountId, b);
+  const all = s.circle.filter((c) => c.accountId !== target);
+  const accounts = await loadAccounts(db2, platform, [target, ...all.map((c) => c.accountId)]);
+  const pairs = [];
+  const result = {
+    bridges: [],
+    oneWay: [],
+    partial: step.partial,
+    ...step.reason ? { reason: step.reason } : {}
+  };
+  if (result.reason === "none") result.partial = false;
+  for (const c of all) {
+    const st = statuses.get(c.accountId);
+    const bridge = !!st && isBridge(st);
+    const oneWay = !!st && isOneWay(st);
+    let personId = c.personId;
+    if (!personId && (bridge || oneWay)) {
+      let acct = accounts.get(c.accountId);
+      let account2 = acct ? { platform, id: c.accountId, username: acct.username, name: acct.name ?? void 0 } : { platform, id: c.accountId, username: c.accountId };
+      if (!acct?.name)
+        try {
+          const read = await adapter.profile(c.accountId);
+          await upsertAccounts(db2, [read.account], { full: true, now: o.now });
+          account2 = read.account;
+          acct = (await loadAccounts(db2, platform, [c.accountId])).get(c.accountId);
+        } catch (e) {
+          if (!(e instanceof SocialBudgetSpent)) throw e;
+        }
+      personId = (await ensureAccountPerson(db2, userId, account2, o.now)).personId;
+    }
+    if (!personId) personId = (await personForAccount(db2, userId, platform, c.accountId))?.personId ?? "";
+    if (!personId || personId === targetPerson) continue;
+    pairs.push({
+      aPerson: personId,
+      aAccount: c.accountId,
+      bPerson: targetPerson,
+      bAccount: target,
+      aFollowsB: st?.followsTarget ?? "unknown",
+      bFollowsA: st?.targetFollows ?? "unknown",
+      aFollowing: accounts.get(c.accountId)?.following ?? void 0,
+      bFollowing: accounts.get(target)?.following ?? void 0
+    });
+    if (bridge)
+      result.bridges.push({
+        personId,
+        accountId: c.accountId,
+        name: accounts.get(c.accountId)?.name ?? accounts.get(c.accountId)?.username ?? c.accountId
       });
-      p2 *= know;
-      if (pairIsOld(pair, now)) old = true;
-    }
-    p2 *= rT * HOP_PENALTY ** (hops.length - 2);
-    if (old) p2 *= OLD_EVIDENCE_FACTOR;
-    p2 = Math.min(1, p2);
-    return { nodes, hops, p: p2, band: pathBand(p2), firstHopId: nodes[1] };
-  };
-  const viaMutual = (nodes) => nodes.length === 3 && mutuals.has(nodes[1]);
-  for (const nodes of kShortestPaths(g, USER_NODE, input.targetId, k, maxHops)) {
-    if (nodes.length < 3) continue;
-    if (rg.lifted.has(nodes[1]) && !viaMutual(nodes)) continue;
-    found.push(score(nodes));
+    else if (oneWay)
+      result.oneWay.push({
+        personId,
+        accountId: c.accountId,
+        followerId: st.followsTarget === "yes" ? personId : targetPerson
+      });
   }
-  for (const m of mutuals) {
-    if (!ask.has(m) || !pairs.has(pk(m, input.targetId))) continue;
-    if (found.some((f) => f.nodes.length === 3 && f.firstHopId === m)) continue;
-    found.push(score([USER_NODE, m, input.targetId]));
-  }
-  for (const f of found)
-    if (viaMutual(f.nodes) && (f.p <= MIN_PATH_P || rg.lifted.has(f.firstHopId))) f.weak = true;
-  if (!direct && target && target.score > 0 && input.target?.pReply !== void 0) {
-    const p2 = Math.max(0, Math.min(1, input.target.pReply));
-    found.push({
-      nodes: [USER_NODE, input.targetId],
-      hops: [{ fromId: USER_NODE, toId: input.targetId, p: p2, kind: "strength" }],
-      p: p2,
-      band: pathBand(p2),
-      firstHopId: input.targetId
-    });
-  }
-  found.sort(
-    (a, b) => b.p - a.p || a.nodes.length - b.nodes.length || a.nodes.join(">").localeCompare(b.nodes.join(">"))
-  );
-  const viable = found.filter((f) => f.p > MIN_PATH_P || viaMutual(f.nodes));
-  if (!viable.length) return direct ? { paths: [], direct } : { paths: [], fallback: "cold" };
-  const firstHops = new Set(viable.map((f) => f.firstHopId));
-  const otherWays = firstHops.size - 1;
-  const chosen = [];
-  const seenFirst = /* @__PURE__ */ new Set();
-  const middle = /* @__PURE__ */ new Map();
-  for (const f of viable) {
-    if (chosen.length >= (input.limit ?? 5)) break;
-    if (seenFirst.has(f.firstHopId)) continue;
-    const mids = f.nodes.slice(2, -1);
-    if (mids.some((m) => (middle.get(m) ?? 0) >= 2)) continue;
-    seenFirst.add(f.firstHopId);
-    for (const m of mids) middle.set(m, (middle.get(m) ?? 0) + 1);
-    chosen.push(f);
-  }
-  const nameOf2 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
-  return {
-    ...direct ? { direct } : {},
-    paths: chosen.map((f) => ({
-      ...f,
-      hops: f.hops.map(
-        (h, i) => i === 0 ? h : { ...h, phrase: pairPhrase(h.fromId, pairs.get(pk(h.fromId, h.toId)), nameOf2(h.toId), now) }
-      ),
-      otherWays,
-      reasonText: reasonText(f, input, pairs, tName, otherWays, now, rg.scores)
-    }))
-  };
+  await rewriteFollowTies(db2, userId, platform, pairs, { now: o.now, lookupId: o.lookupId });
+  if (result.bridges.length || result.oneWay.length)
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'system', 'social.lookup', 'social_lookups', ${o.lookupId},
+              ${{ platform, bridges: result.bridges.length, oneWay: result.oneWay.length }}::jsonb)`;
+  return result;
 }
-function reasonText(f, input, pairs, tName, otherWays, now, scores = /* @__PURE__ */ new Map()) {
-  const others = otherWays > 0 ? ` ${otherWays} other ${otherWays === 1 ? "way" : "ways"} in.` : "";
-  if (f.nodes.length === 2) {
-    const t = input.people.get(input.targetId);
-    const band = t ? `${TIE_BAND_LABELS[tieBand(t.score)]} · ${t.score}` : "";
-    return `Write to ${tName} directly${band ? ` (${band})` : ""}.${others}`;
-  }
-  const a = input.people.get(f.nodes[1]);
-  const aScore = scores.get(a.id) ?? a.score;
-  const last = f.nodes.length === 3 ? pairs.get(pk(f.nodes[1], f.nodes[2])) : void 0;
-  if (last?.kinds.includes("linkedin_mutual")) {
-    const top = strongestTie(last, now);
-    const how = pairPhrase(a.id, last, tName, now);
-    const also = top && top.kind !== "linkedin_mutual" ? " (and is connected to them on LinkedIn)" : "";
-    const closeness = TIE_BAND_LABELS[tieBand(aScore)].toLowerCase();
-    const weak = f.weak ? " A weaker route, but a real connection." : "";
-    return `Through ${a.name}, a ${closeness} tie (${aScore}): ${a.name} ${how}${also}.${weak}${others}`;
-  }
-  const nameOf2 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
-  const phrases = [];
-  for (let i = 1; i < f.nodes.length - 1; i++) {
-    const from = f.nodes[i];
-    const to = f.nodes[i + 1];
-    phrases.push(pairPhrase(from, pairs.get(pk(from, to)), nameOf2(to), now));
-  }
-  const head = `${a.name} (${TIE_BAND_LABELS[tieBand(aScore)]} · ${aScore}) ${phrases[0]}`;
-  const rest = phrases.slice(1).map((p2) => `, who ${p2}`).join("");
-  return `${head}${rest}.${weakLink(f, input, pairs, nameOf2)}${others}`;
-}
-function weakLink(f, input, pairs, nameOf2) {
-  const later = f.hops.slice(1);
-  if (later.length < 2) return "";
-  const weakest = [...later].sort((x, y) => x.p - y.p)[0];
-  const band = hopBand(weakest.p);
-  if (band !== "connected" && band !== "unclear") return "";
-  if (later.every((h) => hopBand(h.p) === band)) return "";
-  const from = input.people.get(weakest.fromId)?.name ?? nameOf2(weakest.fromId);
-  const pair = pairs.get(pk(weakest.fromId, weakest.toId));
-  const top = pair ? strongestTie(pair, input.now ?? /* @__PURE__ */ new Date()) : void 0;
-  return ` The weak link: ${from} ${hopEvidence(weakest.fromId, top, nameOf2(weakest.toId))}.`;
+async function notifyLookup(db2, userId, personId, platform, r, lookupId) {
+  const [p2] = await db2.sql`
+    select display_name, first_name from orbit.people where id = ${personId}::uuid`;
+  const first = p2?.first_name || p2?.display_name?.split(/\s+/)[0] || "them";
+  const where = platformName(platform);
+  const names = r.bridges.map((b) => b.name.split(/\s+/)[0]);
+  const body2 = r.bridges.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""} ${names.length === 1 ? "follows" : "follow"} each other with ${first} on ${where}.` : r.reason === "private" ? `${first}'s account is private, so Orbit cannot see who they follow.` : r.partial ? `Orbit could read only part of ${first}'s lists, so this is not the whole answer yet.` : `No one you know follows each other with ${first} on ${where}.`;
+  const updated = await db2.sql`
+    update orbit.social_lookups set notified = true where id = ${lookupId}::uuid and not notified returning id`;
+  if (!updated.length) return;
+  await db2.sql`
+    insert into orbit.notifications (user_id, kind, title, body, link)
+    values (${userId}::uuid, 'social_lookup', ${`Finished checking ${where} for ${first}`}, ${body2},
+            ${`/people/${personId}`})`;
 }
 
-// packages/core/src/linkedin/headline.ts
-var PARTS = /\s+[|·•]\s+|\s+[–—-]\s+/;
-var AT = /^(.+?)\s+(?:at|@)\s*(.+)$|^(.+?)\s*@\s*(.+)$/i;
-var LEAD_OF = /^((?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|cmo|president|chair(?:man|woman|person)?|managing (?:director|partner)|general partner|partner|owner|principal)(?:\s*(?:&|and|,|\/)\s*(?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|president|chair))*)\s+of\s+(.+)$/i;
-var SENTENCE = /(?<!\b(?:Sr|Jr|Snr|Dr|Mr|Mrs|Ms|St|Prof|Mgr|Asst|Assoc|Eng|Gen|Corp|Co|Inc|Ltd|No|vs|prev|Prev|ex|Ex|approx|U\.S|e\.g|i\.e))\.\s+(?=\p{Lu})/u;
-var NOT_NOW2 = /^(?:former(?:ly)?|ex[\s-]|ex$|previously|prev\.?|past|retired|incoming|future|soon[\s-]to[\s-]be|aspiring|seeking|looking\s+for|open\s+to)\b/i;
-function roleFromHeadline(headline) {
-  const first = headline?.trim().split(PARTS)[0]?.split(SENTENCE)[0]?.trim();
-  if (!first) return {};
-  if (NOT_NOW2.test(first)) return { notCurrent: true };
-  const lead = LEAD_OF.exec(first);
-  if (lead) {
-    const org2 = lead[2].split(/\s*[,;]\s+/)[0].replace(/[.,;!]+$/, "").trim();
-    if (org2 && org2.length <= 60) return { title: lead[1].trim(), org: org2 };
-  }
-  const m = AT.exec(first);
-  if (!m) return { title: first.length <= 80 ? first : void 0 };
-  const title = (m[1] ?? m[3]).trim().replace(/[,;]$/, "");
-  const org = (m[2] ?? m[4]).trim().split(/\s*[,;]\s+|\s+\/\s+/)[0].replace(/\s*\(.*\)$/, "").replace(/[.,;!]+$/, "").trim();
-  return { title: title || void 0, org: org || void 0 };
-}
-
-// packages/core/src/recommend/wantToMeet.ts
-var ROLES = [
-  [/\b(co-?)?founders?\b/, "Founder"],
-  [/\brecruit(er|ers|ing)\b|\btalent (team|acquisition)\b/, "Recruiter"],
-  [/\b(pms|pm|apms?|product managers?|product people|product folks)\b/, "Product Manager"],
-  [/\b(software )?engineers?\b|\bswes?\b|\bdevelopers?\b/, "Software Engineer"],
-  [/\bdesigners?\b/, "Product Designer"],
-  [/\bdata scientists?\b/, "Data Scientist"],
-  [/\b(investment )?bankers?\b|\bib analysts?\b/, "Investment Banking Analyst"],
-  [/\bconsultants?\b/, "Consultant"],
-  [/\b(vcs?|venture capitalists?|investors?)\b/, "Investor"],
-  [/\btraders?\b/, "Trader"],
-  [/\bresearchers?\b|\bresearch scientists?\b/, "Research Scientist"],
-  [/\bmarketers?\b|\bmarketing (people|folks|managers?)\b/, "Marketing Manager"],
-  [/\banalysts?\b/, "Analyst"],
-  [/\bassociates?\b/, "Associate"],
-  [/\bpartners?\b/, "Partner"]
-];
-var ROLE_RE = new Map(ROLES.map(([re, title]) => [title, re]));
-var STOP2 = new Set(
-  `about above after again alumni also anyone anything area areas around because been being best better between both
-  career careers company companies could currently doing each early especially even ever every everyone field fields
-  folks from have help hope into just know learn like love maybe meet meeting more most much people person really
-  role roles same school some someone something space than that their them then there these they thing things this
-  those through want wants were what when where which while who whom with work working works would year years your
-  ahead team teams there here other others well folks firm firms industry industries kind kinds type types start
-  started starting someday likely talk talking chat chats coffee least ideally anybody`.split(/\s+/).filter(Boolean)
-);
-
-// packages/core/src/recommend/why.ts
-var CODE = {
-  referred: { kind: "warm_path", strength: 92, anchor: "tie" },
-  path: { kind: "warm_path", strength: 60 },
-  colleague: { kind: "colleague", strength: 86, anchor: "tie" },
-  alumni_target: { kind: "goal", strength: 95, anchor: "goal" },
-  alumni_field: { kind: "goal", strength: 92, anchor: "goal" },
-  target_company: { kind: "goal", strength: 85, anchor: "goal" },
-  role_industry: { kind: "goal", strength: 84, anchor: "goal" },
-  function_match: { kind: "goal", strength: 62 },
-  want_to_meet: { kind: "goal", strength: 80, anchor: "goal" },
-  shared_org_now: { kind: "past_employer", strength: 82, anchor: "goal" },
-  shared_org: { kind: "past_employer", strength: 75, anchor: "goal" },
-  mutuals: { kind: "mutuals", strength: 35 },
-  like_replied: { kind: "like", strength: 66 },
-  alumni: { kind: "school", strength: 58 },
-  warm: { kind: "history", strength: 45, anchor: "tie" },
-  like_reached: { kind: "like", strength: 50 },
-  resume_overlap: { kind: "like", strength: 40 },
-  location: { kind: "city", strength: 45 },
-  industry: { kind: "industry", strength: 40 },
-  second_degree: { kind: "mutuals", strength: 30 },
-  search: { kind: "search", strength: 20 }
+// supabase/functions/_shared/social/x/send.ts
+var X_DM_MAX_CHARS = 1e4;
+var X_SEND_REASONS = {
+  not_connected: "X is not connected. Sign in with X in Settings to send from Orbit.",
+  not_accepting: "They do not accept messages from you on X. Try another way to reach them.",
+  limit: "Orbit has reached its X spending limit for this month. Try another way to reach them.",
+  gone: "That X account is no longer there.",
+  rate_limited: "X asked Orbit to slow down. Try again in a few minutes.",
+  empty: "The message is empty.",
+  too_long: "The message is too long for X.",
+  failed: "X did not take the message. Try again, or send it another way."
 };
-for (const table of [CODE]) Object.setPrototypeOf(table, null);
+var no = (code) => ({
+  ok: false,
+  code,
+  reason: X_SEND_REASONS[code]
+});
+async function sendXMessage(db2, userId, personAccountId, text4, deps) {
+  const body2 = text4.trim();
+  if (!body2) return no("empty");
+  if (body2.length > X_DM_MAX_CHARS) return no("too_long");
+  const client = await xAdapterFor(db2, userId, deps, { caller: "send" });
+  if (!client) return no("not_connected");
+  const read = await readXProfile(db2, client.adapter, personAccountId, userId);
+  if (!read.ok) return no(read.reason === "protected" ? "not_accepting" : read.reason);
+  if (read.profile.receivesYourDm === false) return no("not_accepting");
+  const before = client.spend.chargedUsd();
+  try {
+    const sent = await client.adapter.send({ accountId: read.profile.account.id }, body2);
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'user', 'x.dm_sent', 'messages', ${sent.messageId},
+              ${{ chatId: sent.chatId }}::jsonb)`;
+    return { ok: true, ...sent, costUsd: Math.round((client.spend.chargedUsd() - before) * 1e3) / 1e3 };
+  } catch (e) {
+    if (e instanceof SocialBudgetSpent) return no("limit");
+    if (e instanceof XRateLimited) return no("rate_limited");
+    if (e instanceof XApiError)
+      return no(
+        /dm-recipient-not-accepting|dm-sender-not-permitted|forbidden/i.test(e.type) ? "not_accepting" : "failed"
+      );
+    throw e;
+  }
+}
 
-// packages/core/src/recommend/score.ts
-var FUNCTION_HINT = {
-  ib: /\b(analyst|associate|banker)\b/i
-};
-function responsePrior(p2, user) {
-  let z12 = -0.4;
-  if (p2.isAlumni) z12 += 0.8;
-  if (p2.school && user.majors.some((m) => (p2.headline ?? "").toLowerCase().includes(m.toLowerCase())))
-    z12 += 0.5;
-  const title = (p2.currentTitle ?? "").toLowerCase();
-  if (/\b(ceo|cfo|coo|cto|partner|managing director|md|founder|chief)\b/.test(title)) z12 -= 0.6;
-  else if (title) z12 += 0.3;
-  if (p2.lastInteractionAt && Date.now() - new Date(p2.lastInteractionAt).getTime() < 180 * 864e5)
-    z12 += 0.3;
-  if (p2.linkedinConnectedOn) z12 += 0.2;
-  return 1 / (1 + Math.exp(-z12));
-}
-for (const table of [FUNCTION_HINT]) Object.setPrototypeOf(table, null);
-
-// supabase/functions/_shared/friends/shares.ts
-function emailHash(email) {
-  return sha256Hex(`orbit-friend:${normalizeEmail(email)}`);
-}
-function underMode(rows, mode, domains) {
-  if (mode === "none") return [];
-  if (mode === "all") return rows;
-  const want = new Set(domains.map((d) => d.toLowerCase().trim()).filter(Boolean));
-  const names = new Set([...want].map((d) => normalizeCompany(d.replace(/\.[a-z]+$/, ""))).filter(Boolean));
-  return rows.filter(
-    (r) => r.company_domain && want.has(r.company_domain.toLowerCase()) || r.company && names.has(normalizeCompany(r.company))
-  );
-}
-async function refreshFriendShares(db2, ownerId2, now, src = NO_SOURCES) {
-  const rows = await db2.sql`
-    select p.id, p.display_name, p.title, p.headline, p.org_raw, o.name as org_name, o.domains, p.school, p.is_alumni,
-           p.linkedin_member_id, p.linkedin_slug, p.primary_email, ts.share_score::int as share_score,
-           tl.closeness::int as label
-      from orbit.people p
-      left join orbit.organizations o on o.id = p.org_id
-      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
-      left join orbit.tie_labels tl on tl.user_id = p.user_id and tl.person_id = p.id
-     where p.user_id = ${ownerId2}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
-       and p.hidden_at is null and not p.do_not_contact and not p.private and p.listed
-       and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])`;
-  const identities = await db2.sql`
-    select person_id, kind, value_norm from orbit.person_identities
-     where user_id = ${ownerId2}::uuid and kind in ('email', 'linkedin_member', 'linkedin_slug')`;
-  const byPerson = /* @__PURE__ */ new Map();
-  for (const i of identities) {
-    const cur = byPerson.get(i.person_id) ?? {};
-    if (i.kind === "email" && !cur.email) cur.email = i.value_norm;
-    if (i.kind === "linkedin_member" && !cur.member) cur.member = i.value_norm;
-    if (i.kind === "linkedin_slug" && !cur.slug) cur.slug = i.value_norm;
-    byPerson.set(i.person_id, cur);
-  }
-  const out = [];
-  for (const r of rows) {
-    const ids = byPerson.get(r.id) ?? {};
-    const member = r.linkedin_member_id ?? ids.member ?? null;
-    const slug = (r.linkedin_slug ?? ids.slug)?.toLowerCase() ?? null;
-    const email = r.primary_email ?? ids.email;
-    const hash = email?.includes("@") ? await emailHash(email) : null;
-    if (!member && !slug && !hash) continue;
-    const closeness = r.share_score !== null ? shareCloseness(r.share_score) : r.label && TIE_LABEL_MIDPOINTS[r.label] !== void 0 ? shareCloseness(TIE_LABEL_MIDPOINTS[r.label]) : 1;
-    out.push({
-      owner_user_id: ownerId2,
-      person_id: r.id,
-      display_name: r.display_name,
-      title: r.title ?? r.headline ?? null,
-      company: r.org_name ?? r.org_raw ?? null,
-      company_domain: r.domains?.[0]?.toLowerCase() ?? null,
-      linkedin_member_id: member,
-      linkedin_slug: slug,
-      email_hash: hash,
-      school: r.school ?? null,
-      is_alumni: !!r.is_alumni,
-      closeness
-    });
-  }
-  await db2.begin(async (tx) => {
-    await tx.sql`delete from orbit.friend_shares where owner_user_id = ${ownerId2}::uuid`;
-    for (let i = 0; i < out.length; i += 500) {
-      const json2 = JSON.stringify(out.slice(i, i + 500));
-      await tx.sql`
-        insert into orbit.friend_shares (owner_user_id, person_id, display_name, title, company, company_domain,
-                                         linkedin_member_id, linkedin_slug, email_hash, school, is_alumni, closeness,
-                                         updated_at)
-        select ${ownerId2}::uuid, (r ->> 'person_id')::uuid, r ->> 'display_name', r ->> 'title', r ->> 'company',
-               r ->> 'company_domain', r ->> 'linkedin_member_id', r ->> 'linkedin_slug', r ->> 'email_hash',
-               r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, ${now}::timestamptz
-          from jsonb_array_elements(${json2}::jsonb) r`;
-    }
-  });
-  return out.length;
-}
-function shareRefreshKey(ownerId2, now, why = "change") {
-  return `friends:refresh:${ownerId2}:${why}:${now.getTime()}`;
-}
-async function hasActiveFriend(db2, ownerId2) {
-  const [r] = await db2.sql`
-    select exists (select 1 from orbit.friendships f
-                    where f.status = 'active' and (f.a = ${ownerId2}::uuid or f.b = ${ownerId2}::uuid)) as ok`;
-  return !!r?.ok;
-}
-async function sharingFriends(db2, viewerId) {
-  const rows = await db2.sql`
-    select f.id as friendship_id, u.id as user_id, u.full_name, u.first_name, u.email, s.mode, s.company_domains
-      from orbit.friendships f
-      join orbit.users u on u.id = case when f.a = ${viewerId}::uuid then f.b else f.a end
-      join orbit.friend_share_settings s on s.friendship_id = f.id and s.owner_user_id = u.id
-     where f.status = 'active' and (f.a = ${viewerId}::uuid or f.b = ${viewerId}::uuid)
-       and s.mode <> 'none' and u.deleted_at is null`;
-  return rows.map((r) => {
-    const name = r.full_name?.trim() || r.first_name?.trim() || r.email.split("@")[0];
-    return {
-      friendshipId: r.friendship_id,
-      userId: r.user_id,
-      name,
-      firstName: r.first_name?.trim() || name.split(/\s+/)[0],
-      mode: r.mode,
-      domains: r.company_domains ?? []
-    };
-  });
-}
-async function visibleShares(db2, friend) {
-  const rows = await db2.sql`
-    select owner_user_id, person_id, display_name, title, company, company_domain, linkedin_member_id,
-           linkedin_slug, email_hash, school, is_alumni, closeness::int as closeness, updated_at
-      from orbit.friend_shares where owner_user_id = ${friend.userId}::uuid
-     order by display_name`;
-  return underMode(rows, friend.mode, friend.domains);
-}
-async function matchShares(db2, viewerId, shares, hidden = NO_SOURCES.hidden) {
-  const out = /* @__PURE__ */ new Map();
-  if (!shares.length) return out;
-  const people = await db2.sql`
-    select p.id, p.display_name, p.org_raw, o.name as org_name, p.linkedin_member_id, p.linkedin_slug, p.primary_email
-      from orbit.people p left join orbit.organizations o on o.id = p.org_id
-     where p.user_id = ${viewerId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
-       and orbit.person_in_use(p.sources, p.source_account, ${[...hidden]}::text[])`;
-  const identities = await db2.sql`
-    select i.person_id, i.kind, i.value_norm from orbit.person_identities i
-     where i.user_id = ${viewerId}::uuid and i.kind in ('email', 'linkedin_member', 'linkedin_slug')
-       and not exists (select 1 from orbit.people q where q.id = i.person_id
-                        and not orbit.person_in_use(q.sources, q.source_account, ${[...hidden]}::text[]))`;
-  const byMember = /* @__PURE__ */ new Map();
-  const bySlug = /* @__PURE__ */ new Map();
-  const emails = /* @__PURE__ */ new Map();
-  const byName = /* @__PURE__ */ new Map();
-  for (const p2 of people) {
-    if (p2.linkedin_member_id) byMember.set(p2.linkedin_member_id, p2.id);
-    if (p2.linkedin_slug) bySlug.set(p2.linkedin_slug.toLowerCase(), p2.id);
-    if (p2.primary_email?.includes("@")) emails.set(normalizeEmail(p2.primary_email), p2.id);
-    const key2 = `${p2.display_name.trim().toLowerCase()}|${normalizeCompany(p2.org_name ?? p2.org_raw)}`;
-    byName.set(key2, [...byName.get(key2) ?? [], p2.id]);
-  }
-  for (const i of identities) {
-    if (i.kind === "linkedin_member" && !byMember.has(i.value_norm)) byMember.set(i.value_norm, i.person_id);
-    if (i.kind === "linkedin_slug" && !bySlug.has(i.value_norm.toLowerCase()))
-      bySlug.set(i.value_norm.toLowerCase(), i.person_id);
-    if (i.kind === "email" && !emails.has(i.value_norm)) emails.set(i.value_norm, i.person_id);
-  }
-  const wanted = new Set(shares.map((s) => s.email_hash).filter((h) => !!h));
-  const byHash = /* @__PURE__ */ new Map();
-  if (wanted.size)
-    for (const [email, id] of emails) {
-      const h = await emailHash(email);
-      if (wanted.has(h) && !byHash.has(h)) byHash.set(h, id);
-    }
-  for (const s of shares) {
-    const hit = s.linkedin_member_id && byMember.get(s.linkedin_member_id) || s.linkedin_slug && bySlug.get(s.linkedin_slug.toLowerCase()) || s.email_hash && byHash.get(s.email_hash) || (() => {
-      if (!s.company) return void 0;
-      const ids = byName.get(`${s.display_name.trim().toLowerCase()}|${normalizeCompany(s.company)}`);
-      return ids?.length === 1 ? ids[0] : void 0;
-    })();
-    if (hit) out.set(s.person_id, hit);
-  }
-  return out;
-}
+// supabase/functions/_shared/sources/switch.ts
+var draftNote = (source, state) => `source_${state}:${source}`;
 
 // supabase/functions/_shared/research/bind.ts
 var UNIPILE_SEARCHES_PER_DAY = 10;
@@ -27675,6 +27988,2851 @@ function claudeDep(claude, userId) {
       return { ok: false, reason: r.error === "max_tokens" ? "max_tokens" : "error", message: r.error };
     }
   };
+}
+
+// supabase/functions/_shared/research/web.ts
+var WEB_CACHE_MS = 7 * 864e5;
+var CLAUDE_SEARCH_USD = 0.01;
+var GATHER_MODEL = "claude-haiku-5-5";
+var FETCH_MAX_TOKENS = 2500;
+var PAGE_CHARS = 6e3;
+function sqlSharedCache(db2, clock = Date.now) {
+  return {
+    async get(key2) {
+      try {
+        const rows = await db2.sql`
+          select value from public.orbit_research_cache
+           where key = ${key2} and expires_at > ${new Date(clock()).toISOString()}::timestamptz limit 1`;
+        return rows[0]?.value;
+      } catch {
+        return void 0;
+      }
+    },
+    async put(key2, kind, value, ttlMs) {
+      try {
+        await db2.sql`
+          insert into public.orbit_research_cache (key, kind, value, created_at, expires_at)
+          values (${key2}, ${kind}, ${JSON.stringify(value)}::jsonb, ${new Date(clock()).toISOString()}::timestamptz,
+                  ${new Date(clock() + ttlMs).toISOString()}::timestamptz)
+          on conflict (key) do update set kind = excluded.kind, value = excluded.value,
+            created_at = excluded.created_at, expires_at = excluded.expires_at`;
+      } catch {
+      }
+    }
+  };
+}
+var pageKey = (url) => cacheKey("page", { url: normalizeUrl(url) });
+function normalizeUrl(u2) {
+  return u2.trim().replace(/#.*$/, "").replace(/[?&](utm_[^=&]+|ref|fbclid|gclid)=[^&]*/g, "").replace(/\/+$/, "").toLowerCase();
+}
+async function cachedPages(cache4, urls) {
+  const hit = [];
+  const miss = [];
+  for (const url of urls) {
+    const v = await cache4.get(await pageKey(url));
+    if (v?.text) hit.push(v);
+    else miss.push(url);
+  }
+  return { hit, miss };
+}
+async function keepPages(cache4, pages) {
+  for (const p2 of pages)
+    if (p2.text && !isBlockedSource(p2.url)) await cache4.put(await pageKey(p2.url), "page", p2, WEB_CACHE_MS);
+}
+var dedupe = (xs) => {
+  const seen = /* @__PURE__ */ new Set();
+  return xs.filter((x) => {
+    const k = normalizeUrl(x.url);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+};
+function exaRequest(q, highlightQuestion) {
+  return {
+    query: q.query,
+    type: "auto",
+    numResults: 5,
+    ...q.category ? { category: q.category } : {},
+    ...q.since ? { startPublishedDate: q.since } : {},
+    excludeDomains: [...BLOCKED_SOURCE_DOMAINS],
+    contents: { highlights: { query: highlightQuestion, maxCharacters: 1200 } }
+  };
+}
+function exaWeb(exa, cache4) {
+  return {
+    name: "exa",
+    estimateUsd(plan2) {
+      return plan2.queries.reduce((s, q) => s + estimateExaSearchUsd(exaRequest(q, plan2.focus)), 0) + plan2.maxPages * EXA_PAGE_USD;
+    },
+    async gather(plan2, ctx) {
+      const out = { hits: [], pages: [], costUsd: 0, notes: [], steps: [] };
+      const question = `What has ${plan2.focus} worked on, said or published?`;
+      let failures = 0;
+      await Promise.all(
+        plan2.queries.map(async (q) => {
+          const req = exaRequest(q, question);
+          const key2 = await cacheKey("exa:search", req);
+          const t0 = Date.now();
+          const hit2 = await cache4.get(key2);
+          if (hit2) {
+            out.hits.push(...hit2);
+            out.steps.push({
+              step: `search:${q.id}`,
+              provider: "exa",
+              costUsd: 0,
+              ms: 0,
+              n: hit2.length,
+              cached: true
+            });
+            return;
+          }
+          const est = estimateExaSearchUsd(req);
+          if (out.costUsd + est > ctx.budgetUsd) {
+            out.notes.push(`search ${q.id} skipped: cost cap`);
+            return;
+          }
+          out.costUsd += est;
+          const r = await exa.search(req);
+          out.costUsd -= est;
+          if (!r.ok) {
+            failures++;
+            out.notes.push(`Exa search failed (${r.message})`);
+            out.steps.push({
+              step: `search:${q.id}`,
+              provider: "exa",
+              costUsd: 0,
+              ms: Date.now() - t0,
+              error: r.message
+            });
+            return;
+          }
+          const cost = exaCostUsd(r.value, est);
+          out.costUsd += cost;
+          const hits2 = r.value.results.filter((x) => !isBlockedSource(x.url)).map((x) => ({
+            url: x.url,
+            title: x.title ?? void 0,
+            published: x.publishedDate ?? null,
+            snippet: [x.text, ...x.highlights ?? []].filter(Boolean).join(" … ").slice(0, 2400) || void 0,
+            query: q.query
+          }));
+          out.hits.push(...hits2);
+          out.steps.push({
+            step: `search:${q.id}`,
+            provider: "exa",
+            costUsd: cost,
+            ms: Date.now() - t0,
+            n: hits2.length
+          });
+          await cache4.put(key2, "exa:search", hits2, WEB_CACHE_MS);
+        })
+      );
+      if (failures === plan2.queries.length) throw new WebUnavailable("Exa is not answering");
+      out.hits = dedupe(out.hits);
+      const skip = new Set((plan2.skip ?? []).map(normalizeUrl));
+      const want = ctx.select(out.hits).filter((u2) => !skip.has(normalizeUrl(u2))).slice(0, plan2.maxPages);
+      const { hit, miss } = await cachedPages(cache4, want);
+      out.pages.push(...hit);
+      if (miss.length) {
+        const est = miss.length * EXA_PAGE_USD;
+        if (out.costUsd + est > ctx.budgetUsd) out.notes.push("page text skipped: cost cap");
+        else {
+          const t0 = Date.now();
+          const r = await exa.contents({ urls: miss, text: { maxCharacters: PAGE_CHARS }, maxAgeHours: 720 });
+          if (!r.ok) {
+            out.notes.push(`Exa contents failed (${r.message})`);
+            out.steps.push({
+              step: "read",
+              provider: "exa",
+              costUsd: 0,
+              ms: Date.now() - t0,
+              error: r.message
+            });
+          } else {
+            const cost = exaCostUsd(r.value, est);
+            out.costUsd += cost;
+            const pages = r.value.results.filter((x) => x.text && !isBlockedSource(x.url)).map((x) => ({
+              url: x.url,
+              title: x.title ?? void 0,
+              published: x.publishedDate ?? null,
+              text: x.text.slice(0, PAGE_CHARS)
+            }));
+            out.pages.push(...pages);
+            out.steps.push({
+              step: "read",
+              provider: "exa",
+              costUsd: cost,
+              ms: Date.now() - t0,
+              n: pages.length
+            });
+            await keepPages(cache4, pages);
+          }
+        }
+      }
+      for (const url of want)
+        if (!out.pages.some((p2) => normalizeUrl(p2.url) === normalizeUrl(url))) {
+          const h = out.hits.find((x) => normalizeUrl(x.url) === normalizeUrl(url));
+          if (h?.snippet)
+            out.pages.push({ url: h.url, title: h.title, published: h.published, text: h.snippet });
+        }
+      return out;
+    }
+  };
+}
+var WebUnavailable = class extends Error {
+};
+function claudeWebTools(n, step) {
+  const blocked = [.../* @__PURE__ */ new Set([...BLOCKED_SOURCE_DOMAINS, "linkedin.com"])];
+  if (step === "search")
+    return [
+      {
+        type: "web_search_20260209",
+        name: "web_search",
+        max_uses: n,
+        // the results come back to Orbit as they are, so identity scoring sees every page the model saw
+        allowed_callers: ["direct"],
+        blocked_domains: blocked
+      }
+    ];
+  return [
+    {
+      type: "web_fetch_20260209",
+      name: "web_fetch",
+      max_uses: n,
+      max_content_tokens: FETCH_MAX_TOKENS,
+      allowed_callers: ["direct"],
+      blocked_domains: [.../* @__PURE__ */ new Set([...blocked, ...LINKEDIN_COPY_DOMAINS])]
+    }
+  ];
+}
+var GATHER_SYSTEM = "You run web searches and fetch pages for a research tool, exactly as asked: every call at once, in parallel, in a single step. You never write anything else. When the results are back, reply with the single word: done.";
+function searchPrompt(plan2) {
+  return [
+    "Run these web searches, exactly as written, all at once in parallel:",
+    ...plan2.queries.map((q, i) => `${i + 1}. ${q.query}`)
+  ].join("\n");
+}
+function fetchPrompt(urls) {
+  return ["Fetch these pages, all at once in parallel:", ...urls].join("\n");
+}
+function claudeGatherEstimateUsd(plan2, model = GATHER_MODEL) {
+  const search = plan2.queries.length * CLAUDE_SEARCH_USD + costUsd(model, { input_tokens: 4e3 + plan2.queries.length * 11e3, output_tokens: 600 });
+  const read = costUsd(model, {
+    input_tokens: 3e3 + plan2.maxPages * (FETCH_MAX_TOKENS + 500),
+    output_tokens: 600
+  });
+  return search + read;
+}
+function readGatherBlocks(content) {
+  const hits2 = [];
+  const pages = [];
+  const queries = /* @__PURE__ */ new Map();
+  let searches = 0;
+  for (const b of content) {
+    if (b.type === "server_tool_use" && b.name === "web_search") {
+      searches++;
+      queries.set(String(b.id), String(b.input?.query ?? ""));
+    }
+    if (b.type === "web_search_tool_result" && Array.isArray(b.content)) {
+      const q = queries.get(String(b.tool_use_id)) ?? "";
+      for (const r of b.content)
+        if (r.type === "web_search_result" && r.url && !isBlockedSource(r.url))
+          hits2.push({ url: r.url, title: r.title, published: r.page_age ?? null, query: q });
+    }
+    if (b.type === "web_fetch_tool_result") {
+      const c = b.content;
+      if (c?.type !== "web_fetch_result" || !c.url || isBlockedSource(c.url)) continue;
+      const src = c.content?.source;
+      if (src?.type !== "text" || !src.data) continue;
+      pages.push({
+        url: c.url,
+        title: c.content?.title ?? void 0,
+        published: null,
+        text: src.data.slice(0, PAGE_CHARS)
+      });
+    }
+  }
+  return { hits: dedupe(hits2), pages: dedupe(pages), searches };
+}
+async function gatherCall(client, model, user, tools, timeoutMs, maxContinuations) {
+  const messages = [{ role: "user", content: user }];
+  const blocks2 = [];
+  const use = { costUsd: 0, tokensIn: 0, tokensOut: 0, searches: 0, fetches: 0 };
+  const deadline = Date.now() + timeoutMs;
+  try {
+    for (let i = 0; i <= maxContinuations; i++) {
+      const left = deadline - Date.now();
+      if (left < 2e3) return { blocks: blocks2, use, error: "out of time" };
+      const msg = await client.messages.create(
+        {
+          model,
+          max_tokens: 1024,
+          system: GATHER_SYSTEM,
+          messages,
+          tools
+        },
+        { timeout: left, maxRetries: 0 }
+      );
+      const usage = msg.usage;
+      use.searches += usage.server_tool_use?.web_search_requests ?? 0;
+      use.fetches += usage.server_tool_use?.web_fetch_requests ?? 0;
+      use.tokensIn += usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+      use.tokensOut += usage.output_tokens;
+      use.costUsd += costUsd(model, usage);
+      blocks2.push(...msg.content);
+      if (msg.stop_reason !== "pause_turn") break;
+      messages.splice(1, messages.length - 1, {
+        role: "assistant",
+        content: blocks2
+      });
+    }
+  } catch (e) {
+    return { blocks: blocks2, use, error: e instanceof Error ? e.message.slice(0, 160) : "error" };
+  } finally {
+    use.costUsd += use.searches * CLAUDE_SEARCH_USD;
+  }
+  return { blocks: blocks2, use };
+}
+function claudeWeb(client, cache4, opts = {}) {
+  const model = opts.model ?? GATHER_MODEL;
+  const cont = opts.maxContinuations ?? 1;
+  return {
+    name: "claude",
+    estimateUsd: (plan2) => claudeGatherEstimateUsd(plan2, model),
+    async gather(plan2, ctx) {
+      const out = { hits: [], pages: [], costUsd: 0, notes: [], steps: [] };
+      const deadline = Date.now() + ctx.timeoutMs;
+      const missing2 = [];
+      for (const q of plan2.queries) {
+        const hit2 = await cache4.get(await cacheKey("claude:search", { q: q.query }));
+        if (hit2) {
+          out.hits.push(...hit2);
+          out.steps.push({
+            step: `search:${q.id}`,
+            provider: "claude",
+            costUsd: 0,
+            ms: 0,
+            n: hit2.length,
+            cached: true
+          });
+        } else missing2.push(q);
+      }
+      if (missing2.length) {
+        const est = claudeGatherEstimateUsd({ ...plan2, queries: missing2, maxPages: 0 }, model);
+        if (est > ctx.budgetUsd) out.notes.push("web search skipped: cost cap");
+        else {
+          const t0 = Date.now();
+          const r = await gatherCall(
+            client,
+            model,
+            searchPrompt({ ...plan2, queries: missing2 }),
+            claudeWebTools(missing2.length, "search"),
+            Math.max(0, Math.min(deadline - Date.now(), 25e3)),
+            cont
+          );
+          out.costUsd += r.use.costUsd;
+          const read = readGatherBlocks(r.blocks);
+          out.steps.push({
+            step: "search",
+            provider: "claude",
+            costUsd: r.use.costUsd,
+            ms: Date.now() - t0,
+            n: read.hits.length,
+            tokensIn: r.use.tokensIn,
+            tokensOut: r.use.tokensOut,
+            searches: r.use.searches,
+            ...r.error ? { error: r.error } : {}
+          });
+          if (r.error && read.hits.length === 0)
+            throw new WebUnavailable(`Claude web search failed (${r.error})`);
+          if (r.error) out.notes.push(`web search cut short (${r.error})`);
+          out.hits.push(...read.hits);
+          for (const q of missing2) {
+            const mine = read.hits.filter((h) => h.query.trim() === q.query.trim());
+            if (mine.length || !r.error)
+              await cache4.put(
+                await cacheKey("claude:search", { q: q.query }),
+                "claude:search",
+                mine,
+                WEB_CACHE_MS
+              );
+          }
+        }
+      }
+      out.hits = dedupe(out.hits);
+      const skip = new Set((plan2.skip ?? []).map(normalizeUrl));
+      const want = ctx.select(out.hits).filter((u2) => !skip.has(normalizeUrl(u2))).slice(0, plan2.maxPages);
+      const { hit, miss } = await cachedPages(cache4, want);
+      out.pages.push(...hit);
+      if (miss.length) {
+        const est = costUsd(model, {
+          input_tokens: 3e3 + miss.length * (FETCH_MAX_TOKENS + 500),
+          output_tokens: 600
+        });
+        if (out.costUsd + est > ctx.budgetUsd) out.notes.push("page text skipped: cost cap");
+        else if (deadline - Date.now() < 4e3) out.notes.push("page text skipped: out of time");
+        else {
+          const t0 = Date.now();
+          const r = await gatherCall(
+            client,
+            model,
+            fetchPrompt(miss),
+            claudeWebTools(miss.length, "fetch"),
+            Math.max(0, deadline - Date.now()),
+            cont
+          );
+          out.costUsd += r.use.costUsd;
+          const read = readGatherBlocks(r.blocks);
+          out.steps.push({
+            step: "read",
+            provider: "claude",
+            costUsd: r.use.costUsd,
+            ms: Date.now() - t0,
+            n: read.pages.length,
+            tokensIn: r.use.tokensIn,
+            tokensOut: r.use.tokensOut,
+            ...r.error ? { error: r.error } : {}
+          });
+          if (r.error) out.notes.push(`page reading cut short (${r.error})`);
+          out.pages.push(...read.pages);
+          await keepPages(cache4, read.pages);
+        }
+      }
+      for (const p2 of out.pages)
+        if (!p2.title) p2.title = out.hits.find((h) => normalizeUrl(h.url) === normalizeUrl(p2.url))?.title;
+      out.pages = dedupe(out.pages);
+      return out;
+    }
+  };
+}
+async function gatherFrom(sources, plan2, ctx) {
+  const notes = [];
+  for (const s of sources) {
+    try {
+      const r = await s.gather(plan2, ctx);
+      return { ...r, notes: [...notes, ...r.notes], provider: s.name };
+    } catch (e) {
+      notes.push(e instanceof Error ? e.message : `${s.name} unavailable`);
+    }
+  }
+  if (sources.length === 0) notes.push("no web search is configured");
+  return { hits: [], pages: [], costUsd: 0, notes, steps: [] };
+}
+
+// supabase/functions/_shared/sourcing/warmth.ts
+var WARM_SCORE = 40;
+var KNOWN_SCORE = 20;
+var TIER_BONUS = { 1: 0.6, 2: 0.45, 3: 0.3, 4: 0.15, 5: 0 };
+var PUBLIC_MAIL = /^(gmail|googlemail|yahoo|hotmail|outlook|live|icloud|me|mac|aol|proton|protonmail|msn|comcast|ymail|gmx|hey)\./i;
+function workDomain(email) {
+  const d = norm2(email?.split("@")[1]);
+  return d && !PUBLIC_MAIL.test(d) ? d : void 0;
+}
+function siteDomain(url) {
+  if (!url) return void 0;
+  try {
+    const h = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    if (/linkedin|twitter|x\.com|github|facebook|instagram|medium|substack|google|youtube|wikipedia/.test(h))
+      return void 0;
+    return registrable(h);
+  } catch {
+    return void 0;
+  }
+}
+function registrable(host) {
+  const parts = host.split(".").filter(Boolean);
+  const keep2 = parts.length >= 3 && /^(co|com|ac|org|net|gov|edu)$/.test(parts.at(-2)) && parts.at(-1).length === 2 ? 3 : 2;
+  return parts.slice(-keep2).join(".");
+}
+var words2 = (s) => norm2(s).split(/[^a-z0-9+#]+/).filter((w) => w.length >= 3 && !STOP2.has(w));
+var STOP2 = /* @__PURE__ */ new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "university",
+  "college",
+  "school",
+  "inc",
+  "llc",
+  "company",
+  "team",
+  "group",
+  "lab",
+  "labs",
+  "new",
+  "work",
+  "working",
+  "skills",
+  "business",
+  "product"
+]);
+function sameOrg(a, b) {
+  const x = normOrg(a);
+  const y = normOrg(b);
+  if (!x || !y || x.length < 2 || y.length < 2) return false;
+  if (x === y) return true;
+  const [short2, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short2.length < 3 || !long.startsWith(`${short2} `)) return false;
+  return long.slice(short2.length).split(/[^a-z0-9]+/).filter(Boolean).every((w) => ORG_QUALIFIERS.has(w));
+}
+var ORG_QUALIFIERS = /* @__PURE__ */ new Set([
+  "inc",
+  "labs",
+  "lab",
+  "ai",
+  "hq",
+  "cloud",
+  "research",
+  "technologies",
+  "technology",
+  "tech",
+  "group",
+  "holdings",
+  "corp",
+  "corporation",
+  "company",
+  "co",
+  "global",
+  "us",
+  "usa",
+  "america",
+  "americas",
+  "international",
+  "io",
+  "app",
+  "platforms",
+  "platform",
+  "software",
+  "systems",
+  "health",
+  "financial",
+  "capital",
+  "ventures",
+  "deepmind",
+  "ads",
+  "web services",
+  "aws",
+  "payments",
+  "pay"
+]);
+var NOT_AN_ORG = /^(?:yc|y combinator)?\s*[wsfx]?\s*'?\d{2,4}$|^(?:yc|ycombinator)\b|backed$|^(?:jsv|ef)\b|^(?:stealth|stealth mode|self[- ]employed|freelance|home)$/i;
+var PLACEHOLDER_ORG = /\bstealth\b|^(?:a |an |my |the )?(?:new |early[- ]stage |ai |tech )*(?:startup|start-up|company|venture|project|business)s?$|^(?:various|multiple|several|many)\b|^(?:self[- ]?employed|freelanc\w*|independent(?: consultant| contractor)?|confidential|undisclosed|private|n\/?a|none|tbd|tba|unemployed|open to work|career break|sabbatical|student|retired)$/i;
+function orgNames(raw) {
+  if (!raw) return [];
+  const out = [];
+  const add2 = (x) => {
+    const t = x.replace(/[^\p{L}\p{N}&.' -]+/gu, " ").replace(/\s+/g, " ").trim();
+    if (t.length < 2 || t.length > 40 || NOT_AN_ORG.test(t) || PLACEHOLDER_ORG.test(t) || /^(ex|former|prev|previously)\b/i.test(t))
+      return;
+    if (normOrg(t).split(" ").every((w) => ORG_QUALIFIERS.has(w)))
+      return;
+    if (!out.some((o) => normOrg(o) === normOrg(t))) out.push(t);
+  };
+  for (const part2 of raw.split(/\s*(?:[|•·│┃]+|\/\/|\s[-–—]\s|;|,\s*(?:an?\s)?)\s*/)) {
+    const inParens = [...part2.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]);
+    add2(part2.replace(/\([^)]*\)/g, " "));
+    for (const p2 of inParens) add2(p2);
+  }
+  return out;
+}
+function headlineOrgs(headline) {
+  const h = headline ?? "";
+  if (!h.trim()) return [];
+  const at = h.match(/(?:@|\bat\s)\s*([^|•·,;]+)/i)?.[1];
+  if (at) return orgNames(at);
+  if (h.trim().split(/\s+/).length <= 2 && !/\b(engineer|manager|founder|student|product|designer|analyst|investor|researcher)\b/i.test(h))
+    return orgNames(h);
+  return [];
+}
+function orgsOf(c) {
+  const fromOrg = orgNames(c.org);
+  return fromOrg.length ? fromOrg : headlineOrgs(c.headline);
+}
+function pastOrgsOf(c) {
+  const now = new Set(orgsOf(c).map((o) => normOrg(o)));
+  const out = [];
+  for (const j of c.history ?? []) {
+    if (j.current || !j.org) continue;
+    for (const o of orgNames(j.org))
+      if (!now.has(normOrg(o)) && !out.some((x) => normOrg(x) === normOrg(o))) out.push(o);
+  }
+  return out;
+}
+function orgBase(raw) {
+  const parts = normOrg(raw).split(" ").filter(Boolean);
+  while (parts.length > 1 && ORG_QUALIFIERS.has(parts[parts.length - 1])) parts.pop();
+  return parts.join(" ");
+}
+function connectionsByOrg(connections) {
+  const by = /* @__PURE__ */ new Map();
+  for (const w of connections)
+    for (const o of orgNames(w.org)) {
+      const k = orgBase(o);
+      if (k.length < 2) continue;
+      const list3 = by.get(k);
+      if (list3) list3.push(w);
+      else by.set(k, [w]);
+    }
+  for (const list3 of by.values()) list3.sort((a, b) => b.score - a.score);
+  return by;
+}
+function schoolNames(school) {
+  const s = norm2(school);
+  if (!s) return [];
+  const out = /* @__PURE__ */ new Set([s]);
+  const uc = s.match(/^university of california,?\s+(.+)$/);
+  if (uc?.[1]) {
+    out.add(`uc ${uc[1]}`);
+    out.add(uc[1]);
+    if (uc[1] === "berkeley") for (const a of ["cal", "haas", "berkeleyhaas", "berkeley haas"]) out.add(a);
+  }
+  const of = s.match(/^(.+?) university$/);
+  if (of?.[1] && of[1].length >= 4) out.add(of[1]);
+  return [...out].filter((n) => n.length >= 4 || n === "cal");
+}
+function isSchoolOrg(o, studentSchool) {
+  const n = norm2(o);
+  if (!n) return false;
+  if (/\b(university|college|institute of technology|polytechnic|school of|community college)\b/.test(n))
+    return true;
+  if (/^uc ?[a-z]+$|^uc[a-z]{1,3}$|^(mit|caltech|cmu|nyu|usc|ucla|ucsd|uci|ucsb|ucsc|ucd|uiuc|umd|asu|sjsu|ut austin|georgia tech|stanford|harvard|yale|princeton|cornell|dartmouth|upenn|wharton|duke|northwestern|berkeley|purdue|vanderbilt|emory|oxford|cambridge|eth zurich|epfl|waterloo)$/.test(
+    n
+  ))
+    return true;
+  return schoolNames(studentSchool).includes(n);
+}
+var BROAD = /* @__PURE__ */ new Set([
+  "operations",
+  "strategy",
+  "management",
+  "marketing",
+  "leadership",
+  "sales",
+  "research",
+  "design",
+  "analytics",
+  "finance",
+  "communication",
+  "teamwork"
+]);
+function isBroad(interest) {
+  return BROAD.has(norm2(interest));
+}
+var candidateText = (c) => norm2([c.title, c.org, c.headline, c.location, c.about, ...c.evidence ?? []].filter(Boolean).join(" "));
+var workText = (c) => norm2([c.title, c.org, c.headline, c.about, ...c.evidence ?? []].filter(Boolean).join(" "));
+var EDU_CONTEXT = /\b(alum|alumni|alumna|alumnus|graduate|grad|class of|b\.?s\.?|b\.?a\.?|m\.?s\.?|mba|ph\.?d\.?|student|studied|studying|haas|eecs|professor|faculty|lecturer|postdoc|school of|college of|department)\b|['’]\d{2}\b/;
+var escapeRe4 = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var hasPhrase2 = (text4, phrase) => !!phrase && new RegExp(`(^|[^a-z0-9])${escapeRe4(phrase)}([^a-z0-9]|$)`).test(text4);
+function schoolIn(text4, school) {
+  const names = schoolNames(school);
+  const full = names.filter((n) => n.includes(" "));
+  const hit = full.find((n) => hasPhrase2(text4, n));
+  if (hit) return hit;
+  if (!EDU_CONTEXT.test(text4)) return void 0;
+  return names.filter((n) => !n.includes(" ")).find((n) => hasPhrase2(text4, n));
+}
+var CLOSED_DOOR = /\b(?:not|no longer|isn['’]t|is not|aren['’]t|are not|don['’]t|do not|unable to)\s+(?:currently\s+|be\s+)?(?:accepting|taking|looking|hiring|available|able to (?:take|respond)|respond)/i;
+var OPEN_DOOR = /\b(email me|e-mail me|reach out|feel free to (?:contact|email|reach)|happy to (?:chat|help|talk|connect)|office hours|open to (?:chat|coffee|connect|mentor)|(?:prospective|interested) (?:students|undergrad)|undergraduates? (?:welcome|interested)|accepting (?:students|undergrad)|looking for (?:students|undergrad|research assistants)|mentor(?:ing|ship)?\b|dms? (?:are )?open)/i;
+function recentGrad(text4, year) {
+  for (const m of text4.matchAll(/\b(?:class of |'|’|(?:bs|ba|ms|mba|b\.s\.|b\.a\.)\s*)(20)?(\d{2})\b/gi)) {
+    const y = 2e3 + Number(m[2]);
+    if (y >= year - 3 && y <= year) return true;
+  }
+  return false;
+}
+function warmthOf(c, input) {
+  const { student, known, warm } = input;
+  const text4 = candidateText(c);
+  const name = c.firstName ?? c.name.split(/\s+/).find((w) => !/^(dr|prof|professor|mr|ms|mrs|mx)\.?$/i.test(w)) ?? c.name;
+  if (known && (known.score ?? 0) >= KNOWN_SCORE)
+    return { tier: 1, why: `You've talked with ${name} before` };
+  const domains = new Set((input.domains ?? []).map((d) => d.toLowerCase()));
+  const bigOrg = (o) => isSchoolOrg(o, student.school);
+  const theirOrgs = orgsOf(c).filter((o) => !bigOrg(o));
+  let where;
+  const bridge = [...warm].filter((w) => w.score >= WARM_SCORE).sort((a, b) => b.score - a.score).find((w) => {
+    for (const mine of orgNames(w.org).filter((o) => !bigOrg(o))) {
+      const hit = theirOrgs.find((o) => sameOrg(mine, o));
+      if (hit) {
+        where = normOrg(mine) === normOrg(hit) ? hit : mine;
+        return true;
+      }
+    }
+    const d = workDomain(w.email);
+    return !!d && domains.has(d) && !/\.edu$/.test(d);
+  });
+  if (bridge) {
+    const bridgeFirst = bridge.name.split(/\s+/)[0] ?? bridge.name;
+    where ??= theirOrgs[0] ?? c.org ?? "there";
+    return {
+      tier: 2,
+      why: `${bridgeFirst} is close to you and also at ${where}, so ask for an intro`,
+      bridge: { personId: bridge.personId, name: bridge.name, score: bridge.score }
+    };
+  }
+  if (input.connections) {
+    for (const o of theirOrgs) {
+      const there = (input.connections.get(orgBase(o)) ?? []).find(
+        (w) => w.personId !== known?.personId && orgNames(w.org).some((mine) => sameOrg(mine, o))
+      );
+      if (!there) continue;
+      const first = there.name.split(/\s+/)[0] ?? there.name;
+      const theirs = orgNames(there.org).find((mine) => sameOrg(mine, o)) ?? o;
+      return {
+        tier: 2,
+        weak: true,
+        why: `${first}, a connection of yours, works at ${normOrg(theirs) === normOrg(o) ? o : theirs}`,
+        bridge: { personId: there.personId, name: there.name, score: there.score }
+      };
+    }
+  }
+  const work = workText(c);
+  const school = schoolIn(work, student.school) ?? (c.schools?.length ? schoolIn(norm2(`studied at ${c.schools.join(" ; ")}`), student.school) : void 0);
+  if (school)
+    return {
+      tier: 3,
+      why: `Also ${/\b(student|phd|candidate|professor|faculty|lecturer|postdoc)\b/.test(work) ? "at" : "from"} ${schoolLabel(school, student.school)}`
+    };
+  const pastOrg = student.orgs.find(
+    (o) => !schoolNames(student.school).includes(norm2(o)) && (orgsOf(c).some((x) => sameOrg(o, x)) || pastOrgsOf(c).some((x) => sameOrg(o, x)) || normOrg(o).length >= 5 && hasPhrase2(work, normOrg(o)))
+  );
+  if (pastOrg) return { tier: 3, why: `Also worked at ${pastOrg}` };
+  const home = norm2(student.homeCity).split(",")[0].trim();
+  if (home.length >= 4 && hasPhrase2(norm2(c.location), home))
+    return { tier: 3, why: `Based in ${student.homeCity.split(",")[0].trim()}, your hometown` };
+  if (OPEN_DOOR.test(text4) && !CLOSED_DOOR.test(text4))
+    return { tier: 4, why: "Their page invites students to reach out" };
+  if (recentGrad(text4, input.year))
+    return { tier: 4, why: "Graduated recently, so likely to remember being a student" };
+  const hook = student.interests.find((i) => words2(i).length > 0 && !isBroad(i) && hasPhrase2(work, norm2(i)));
+  return hook ? { tier: 5, why: `Works on ${hook}, which is on your résumé` } : { tier: 5 };
+}
+function schoolLabel(hit, school) {
+  const uc = norm2(school).match(/^university of california,?\s+(.+)$/);
+  if (uc?.[1]) return `UC ${titleCase2(uc[1])}`;
+  return titleCase2(hit === "cal" ? norm2(school) : hit);
+}
+function titleCase2(s) {
+  return s.split(" ").map((w) => w.length <= 2 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)).join(" ");
+}
+function warmRank(base2, fit, tier) {
+  return base2 + TIER_BONUS[tier] * (0.4 + 0.6 * Math.max(0, Math.min(1, fit)));
+}
+function studentFromResume(parsed2, base2) {
+  const orgs = /* @__PURE__ */ new Set();
+  const interests = /* @__PURE__ */ new Set();
+  if (base2.currentOrg) orgs.add(base2.currentOrg);
+  const facets = Array.isArray(parsed2?.facets) ? parsed2.facets : [];
+  for (const f of facets) {
+    if (f.excluded === true) continue;
+    const org = [f.org, f.organization, f.organizationName].find((x) => typeof x === "string");
+    if (org && (f.kind === "experience" || f.kind === "education") && !/^freelance|self[- ]employed$/i.test(org))
+      orgs.add(org.trim());
+    for (const k of Array.isArray(f.keywords) ? f.keywords : [])
+      if (typeof k === "string" && k.trim().length >= 3 && k.length <= 40)
+        interests.add(k.trim().toLowerCase());
+    if (f.kind === "project" && typeof f.title === "string") interests.add(f.title.trim().toLowerCase());
+  }
+  return {
+    school: base2.school ?? void 0,
+    orgs: [...orgs],
+    homeCity: base2.homeCity ?? void 0,
+    interests: [...interests].slice(0, 60),
+    gradYear: base2.gradYear ?? void 0
+  };
+}
+
+// supabase/functions/_shared/sourcing/email.ts
+var MAX_LOOKUPS = 5;
+function fromTemplate(template, f, l) {
+  const local = template.toLowerCase().replace(/\{first\}/g, f).replace(/\{last\}/g, l).replace(/\{f\}/g, f[0] ?? "").replace(/\{l\}/g, l[0] ?? "");
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(local) ? local : void 0;
+}
+var MAX_VERIFIES = 5;
+var PATTERNS = {
+  "first.last": (f, l) => `${f}.${l}`,
+  first: (f) => f,
+  flast: (f, l) => `${f[0]}${l}`,
+  firstlast: (f, l) => `${f}${l}`,
+  first_last: (f, l) => `${f}_${l}`,
+  "f.last": (f, l) => `${f[0]}.${l}`,
+  firstl: (f, l) => `${f}${l[0]}`,
+  last: (_f, l) => l,
+  "last.first": (f, l) => `${l}.${f}`
+};
+var part = (s) => norm2(s).replace(/[^a-z]/g, "").slice(0, 40);
+function nameParts(name, first, last) {
+  const words6 = norm2(name).replace(/\b(dr|prof|professor|mr|ms|mrs|phd|md|jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
+  const f = part(first ?? words6[0]);
+  const l = part(last ?? words6.at(-1));
+  if (!f || !l || f === l || l.length < 2) return void 0;
+  return { f, l };
+}
+function patternOf(local, f, l) {
+  const lp = local.toLowerCase();
+  return Object.entries(PATTERNS).find(([, make]) => make(f, l) === lp)?.[0];
+}
+var ROLE_LOCAL = /^(info|hello|hi|team|founders?|support|admin|contact|office|admissions|housing|careers|jobs|hr|sales|press|media|noreply|no-reply|help|events|marketing|billing|accounts?|ops|legal|security|partners?|investors?|community|reshall|mailroom)\b/;
+var ROLE_NAME2 = /\b(team|founders|office|services|housing|support|admissions|corps|mailroom|invitational|department|committee|club|association|council|center|centre|newsletter|notifications?)\b/i;
+function isRoleAddress2(email) {
+  const local = email?.trim().toLowerCase().split("@")[0];
+  return !!local && ROLE_LOCAL.test(local);
+}
+function isEvidence(confidence) {
+  return !confidence || confidence === "verified" || confidence === "page";
+}
+function domainNamesOrg(domain, org) {
+  const label3 = domain?.toLowerCase().split(".")[0] ?? "";
+  const k = normOrg(org).replace(/[^a-z0-9]/g, "");
+  return label3.length >= 3 && k.length >= 3 && (k.includes(label3) || label3.includes(k));
+}
+function isCompanyDomain(domain, org, o) {
+  if (isPersonalEmailDomain(domain)) return false;
+  if (o.facts?.has(domain)) return true;
+  if (domainNamesOrg(domain, org)) return true;
+  if (isUniversity(domain) && !isSchoolOrg(org)) return false;
+  return o.count >= 2;
+}
+function ownSiteDomain(c) {
+  const page2 = siteDomain(c.url);
+  const orgs = [...c.org ? [c.org] : [], ...orgsOf(c)];
+  return page2 && orgs.some((o) => domainNamesOrg(page2, o)) ? page2 : void 0;
+}
+function domainPattern(known, domain) {
+  const counts = /* @__PURE__ */ new Map();
+  let people = 0;
+  let ids = 0;
+  for (const k of known) {
+    const [local, d] = k.email.toLowerCase().split("@");
+    if (!local || d !== domain || ROLE_LOCAL.test(local) || ROLE_NAME2.test(k.name)) continue;
+    const n = nameParts(k.name);
+    if (!n) continue;
+    people++;
+    if (/\d{3,}/.test(local)) ids++;
+    const p2 = patternOf(local, n.f, n.l);
+    if (p2) counts.set(p2, (counts.get(p2) ?? 0) + 1);
+  }
+  const ranked = [...counts].sort((a, b) => b[1] - a[1]);
+  const [top, second] = ranked;
+  if (!top) return void 0;
+  if (second && second[1] === top[1]) return void 0;
+  if (ids / people >= 0.25) return void 0;
+  const share = top[1] / people;
+  const need = isUniversity(domain) ? 3 : 2;
+  if (top[1] >= need && share >= 0.6) return { pattern: top[0], sure: true };
+  if (people === 1 && !isUniversity(domain)) return { pattern: top[0], sure: false };
+  return void 0;
+}
+function dnsMx(doFetch, timeoutMs = 4e3) {
+  const cache4 = /* @__PURE__ */ new Map();
+  return (domain) => {
+    let hit = cache4.get(domain);
+    if (!hit) {
+      hit = (async () => {
+        try {
+          const res = await doFetch(
+            `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=MX`,
+            { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(timeoutMs) }
+          );
+          if (!res.ok) return false;
+          const b = await res.json();
+          return b.Status === 0 && (b.Answer ?? []).some((a) => a.type === 15);
+        } catch {
+          return false;
+        }
+      })();
+      cache4.set(domain, hit);
+    }
+    return hit;
+  };
+}
+function orgDomainsOf(c, orgDomains) {
+  const out = [];
+  for (const o of [...c.org ? [c.org] : [], ...orgsOf(c)]) {
+    const d = orgDomains.get(norm2(o)) ?? orgDomains.get(normOrg(o));
+    if (d && !out.includes(d)) out.push(d);
+  }
+  return out;
+}
+function domainsOf(c, orgDomains) {
+  const out = [];
+  const add2 = (d) => {
+    if (d && !out.includes(d)) out.push(d);
+  };
+  add2(workDomain(c.email));
+  for (const d of orgDomainsOf(c, orgDomains)) add2(d);
+  add2(ownSiteDomain(c));
+  return out;
+}
+var isUniversity = (d) => /\.(edu|ac\.[a-z]{2})$/.test(d);
+async function fillEmails(cands, opts) {
+  for (const c of cands)
+    if (c.entity === "person" && c.email && isRoleAddress2(c.email)) {
+      c.email = void 0;
+      c.emailConfidence = void 0;
+    }
+  if (opts.lookup) {
+    const want = cands.filter((c) => c.entity === "person" && !c.email && !c.lastNameObfuscated).slice(0, opts.maxLookups ?? MAX_LOOKUPS);
+    const got = await Promise.all(want.map((c) => opts.lookup(c).catch(() => void 0)));
+    want.forEach((c, i) => {
+      const g = got[i];
+      if (!g) return;
+      c.email = g.email;
+      c.emailConfidence = g.status === "verified" ? "verified" : "guess";
+    });
+  }
+  const known = [
+    ...opts.known,
+    ...cands.filter((c) => c.email && isEvidence(c.emailConfidence)).map((c) => ({ name: c.name, email: c.email }))
+  ];
+  const patterns2 = /* @__PURE__ */ new Map();
+  const patternAt = (d) => {
+    if (!patterns2.has(d)) patterns2.set(d, domainPattern(known, d));
+    return patterns2.get(d);
+  };
+  let verifies = 0;
+  const maxVerifies = opts.maxVerifies ?? MAX_VERIFIES;
+  const check = (email) => opts.verify && verifies++ < maxVerifies ? opts.verify(email).catch(() => void 0) : Promise.resolve(void 0);
+  const todo = [];
+  for (const c of cands) {
+    if (c.entity !== "person") continue;
+    if (c.email) {
+      c.emailConfidence ??= "page";
+      continue;
+    }
+    const n = c.lastNameObfuscated ? void 0 : nameParts(c.name, c.firstName, c.lastName);
+    if (n && todo.length < (opts.max ?? 40)) todo.push({ c, n });
+  }
+  await Promise.all(
+    todo.map(async ({ c, n }) => {
+      for (const d of domainsOf(c, opts.orgDomains)) {
+        const p2 = patternAt(d);
+        if (p2) {
+          const email2 = `${PATTERNS[p2.pattern](n.f, n.l)}@${d}`;
+          const v2 = await check(email2);
+          if (v2 === "invalid") continue;
+          c.email = email2;
+          c.emailConfidence = v2 === "valid" ? "verified" : p2.sure ? "pattern" : "guess";
+          return;
+        }
+        if (!opts.template || isUniversity(d)) continue;
+        if (opts.mx && !await opts.mx(d)) continue;
+        const t = await opts.template(d).catch(() => void 0);
+        const local = t ? fromTemplate(t, n.f, n.l) : void 0;
+        if (!local) continue;
+        const email = `${local}@${d}`;
+        const v = await check(email);
+        if (v === "invalid") continue;
+        c.email = email;
+        c.emailConfidence = v === "valid" ? "verified" : "pattern";
+        return;
+      }
+    })
+  );
+}
+var EMAIL_DEADLINE_MS = 12e3;
+function withDeadline(work, ms2) {
+  let timer;
+  const stop = new Promise((resolve) => {
+    timer = setTimeout(resolve, ms2);
+  });
+  return Promise.race([work.catch(() => void 0), stop]).finally(() => clearTimeout(timer));
+}
+for (const table of [PATTERNS]) Object.setPrototypeOf(table, null);
+
+// supabase/functions/_shared/sourcing/lookup.ts
+var LOOKUP_TTL_MS = 30 * 24 * 3600 * 1e3;
+var CREDIT_USD = { enrow: 0.017, icypeas: 0.019, reoon: 12e-4 };
+async function take2(d, provider, operation, units, usdPerUnit = 0) {
+  const b = d.budget;
+  if (!b) return { settle: async () => void 0 };
+  const op = (u2) => u2 > 0 ? operation : `${operation}:attempt`;
+  if (b.reserve) {
+    const r = await b.reserve(d.userId, { provider, operation, units, costUsd: units * usdPerUnit });
+    if (!r.ok) return void 0;
+    return {
+      settle: (u2) => r.settle({ units: u2, operation: op(u2), costUsd: u2 * usdPerUnit }).catch(() => void 0)
+    };
+  }
+  if (!(await b.check(d.userId, provider, units)).ok) return void 0;
+  return {
+    settle: (u2) => b.record(d.userId, { provider, operation: op(u2), units: u2, costUsd: u2 * usdPerUnit }).catch(() => void 0)
+  };
+}
+function emailLookup(d) {
+  return async (c, note2) => {
+    const slug = linkedInSlugOf(cleanLinkedInUrl(c.linkedinUrl));
+    const n = c.lastNameObfuscated ? void 0 : nameParts(c.name, c.firstName, c.lastName);
+    const domain = d.domainOf?.(c);
+    const li = { failed: false };
+    const mine = await fromLinkedIn(d, c, slug, li);
+    if (mine) return mine;
+    const miss = (failed) => {
+      if (note2 && (failed || li.failed)) note2.unchecked = true;
+      return void 0;
+    };
+    const finder = d.enrow?.configured ? "e" : d.icypeas?.configured ? "i" : "";
+    const asked = `${finder}${d.hunter?.configured ? "h" : ""}${d.apollo?.configured ? "a" : ""}`;
+    if (!asked) return miss(false);
+    const who = slug ? `li:${slug}` : c.memberId ? `mid:${c.memberId}` : n && domain ? `nd:${n.f}.${n.l}@${domain}` : n && orgsOf(c)[0] ? `nc:${n.f}.${n.l}@${orgsOf(c)[0].toLowerCase()}` : void 0;
+    if (!who) return miss(false);
+    const key2 = `email:${asked}:${who}`;
+    const hit = await d.cache.get(key2).catch(() => void 0);
+    if (hit) return "none" in hit || isRoleAddress2(hit.email) ? miss(false) : hit;
+    const paid = { failed: false };
+    const found = await fromFinder(d, c, n, domain, paid) ?? await fromHunter(d, c, slug, n, domain, paid) ?? await fromApollo(d, c, domain, paid);
+    if (found || !paid.failed)
+      await d.cache.put(key2, "email_lookup", found ?? { none: true }, LOOKUP_TTL_MS).catch(() => void 0);
+    return found ?? miss(paid.failed);
+  };
+}
+function linkedInEmail(d) {
+  return async (c, note2) => {
+    const t = { failed: false };
+    const mine = await fromLinkedIn(d, c, linkedInSlugOf(cleanLinkedInUrl(c.linkedinUrl)), t);
+    if (!mine && t.failed && note2) note2.unchecked = true;
+    return mine;
+  };
+}
+async function fromLinkedIn(d, c, slug, t) {
+  if (c.networkDistance !== 1 || !d.unipile?.configured || !d.unipileAccountId) return void 0;
+  const id = c.memberId ?? slug;
+  if (!id) return void 0;
+  const fail2 = () => {
+    t.failed = true;
+    return void 0;
+  };
+  if (d.budget && !(await d.budget.check(d.userId, "unipile_profile", 1)).ok) return fail2();
+  const r = await d.unipile.profile(d.unipileAccountId, id, { sections: [] });
+  if (!r.ok) return fail2();
+  await d.budget?.record(d.userId, {
+    provider: "unipile_profile",
+    operation: "profile_view",
+    units: 1,
+    costUsd: 0
+  });
+  const email = r.value.contact_info?.emails?.find(
+    (e) => typeof e === "string" && e.includes("@") && !isRoleAddress2(e)
+  );
+  return email ? { email: email.trim().toLowerCase(), source: "linkedin", status: "verified" } : void 0;
+}
+async function fromFinder(d, c, n, domain, t) {
+  if (!n || !domain) return void 0;
+  const fail2 = () => {
+    t.failed = true;
+    return void 0;
+  };
+  if (d.enrow?.configured) {
+    const slot = await take2(d, "enrow", "find", 1, CREDIT_USD.enrow);
+    if (!slot) return fail2();
+    const r = await d.enrow.findEmail({
+      fullname: `${n.f} ${n.l}`,
+      domain,
+      linkedinUrl: cleanLinkedInUrl(c.linkedinUrl) ?? void 0
+    });
+    const email = r.ok ? r.value.email?.trim().toLowerCase() : void 0;
+    const valid = r.ok && (r.value.qualification ?? "").toLowerCase() === "valid";
+    await slot.settle(email?.includes("@") ? Math.max(1, r.ok ? r.value.credits_used ?? 1 : 1) : 0);
+    if (!r.ok) return fail2();
+    if (email?.includes("@") && valid && email.endsWith(`@${domain}`) && !isRoleAddress2(email))
+      return { email, source: "enrow", status: "verified" };
+    return void 0;
+  }
+  if (d.icypeas?.configured) {
+    const slot = await take2(d, "icypeas", "find", 1, CREDIT_USD.icypeas);
+    if (!slot) return fail2();
+    const r = await d.icypeas.findEmail({ firstname: n.f, lastname: n.l, domainOrCompany: domain });
+    await slot.settle(r.ok && r.value.debited ? 1 : 0);
+    if (!r.ok) return fail2();
+    if (!r.value.email?.includes("@") || isRoleAddress2(r.value.email)) return void 0;
+    const sure = /^(ultra_sure|very_sure)$/i.test(r.value.certainty ?? "");
+    return { email: r.value.email, source: "icypeas", status: sure ? "verified" : "guess" };
+  }
+  return void 0;
+}
+async function fromHunter(d, c, slug, n, domain, t) {
+  if (!d.hunter?.configured) return void 0;
+  const fail2 = () => {
+    t.failed = true;
+    return void 0;
+  };
+  const asks = [];
+  if (slug) asks.push({ by: "handle", params: { linkedin_handle: slug } });
+  if (n && domain) asks.push({ by: "name", params: { first_name: n.f, last_name: n.l, domain } });
+  const company = !domain ? orgsOf(c)[0] : void 0;
+  if (n && company) asks.push({ by: "name", params: { first_name: n.f, last_name: n.l, company } });
+  for (const ask of asks) {
+    const slot = await take2(d, "hunter", "find", 1);
+    if (!slot) return fail2();
+    const r = await d.hunter.findEmail(ask.params);
+    if (!r.ok) {
+      await slot.settle(0);
+      return fail2();
+    }
+    const h = r.value.data;
+    const email = h?.email?.trim().toLowerCase();
+    await slot.settle(h && email?.includes("@") ? 1 : 0);
+    if (!h || !email?.includes("@") || isRoleAddress2(email)) continue;
+    const theirs = linkedInSlugOf(cleanLinkedInUrl(h.linkedin_url));
+    if (slug && theirs && theirs !== slug) continue;
+    const v = deliverability(h.verification?.status);
+    if (v === "invalid") continue;
+    const atUniversity = isUniversity(email.split("@")[1] ?? "");
+    if (ask.by === "name" && atUniversity && notTheirRole(c, h.position)) continue;
+    const onPage = (h.sources ?? []).some((x) => x.still_on_page);
+    const proven = onPage || v === "valid" && !h.accept_all;
+    const samePerson = ask.by === "handle" || !!slug && theirs === slug || !atUniversity;
+    if (samePerson && proven) return { email, source: "hunter", status: "verified" };
+    if ((h.score ?? 0) >= 70) return { email, source: "hunter", status: "guess" };
+  }
+  return void 0;
+}
+var ACADEMIC = /\b(prof|professor|faculty|lecturer|instructor|chair|dean|postdoc)/i;
+var ACADEMIC_ROLE = /prof|faculty|lectur|research|scien|chair|dean|director|postdoc|ph\.?d|fellow|instruct|teach|assistant|associate|advis|emerit|engineer|head/i;
+function notTheirRole(c, position) {
+  if (!position) return false;
+  if (!ACADEMIC.test([c.title, c.headline].filter(Boolean).join(" "))) return false;
+  return !ACADEMIC_ROLE.test(position);
+}
+function domainTemplate(d) {
+  const hunter = d.hunter;
+  if (!hunter?.configured) return void 0;
+  const asked = /* @__PURE__ */ new Map();
+  const failed = /* @__PURE__ */ new Set();
+  const ask = async (domain) => {
+    const key2 = `pattern:${domain}`;
+    const hit = await d.cache.get(key2).catch(() => void 0);
+    if (hit) return hit.t;
+    const slot = await take2(d, "hunter", "domain", 1);
+    if (!slot) {
+      failed.add(domain);
+      return void 0;
+    }
+    const r = await hunter.domainPattern(domain);
+    if (!r.ok) {
+      await slot.settle(0);
+      failed.add(domain);
+      return void 0;
+    }
+    const t = r.value.data?.pattern ?? void 0;
+    await slot.settle(t ? 1 : 0);
+    await d.cache.put(key2, "email_pattern", t ? { t } : { none: true }, LOOKUP_TTL_MS).catch(() => void 0);
+    return t;
+  };
+  return async (domain, note2) => {
+    const k = domain.toLowerCase();
+    let p2 = asked.get(k);
+    if (!p2) {
+      p2 = ask(k);
+      asked.set(k, p2);
+    }
+    const t = await p2;
+    if (!t && note2 && failed.has(k)) note2.unchecked = true;
+    return t;
+  };
+}
+function emailVerifier(d) {
+  const { hunter, reoon } = d;
+  if (!reoon?.configured && !hunter?.configured) return void 0;
+  return async (email) => {
+    const key2 = `verify:${email.toLowerCase()}`;
+    const hit = await d.cache.get(key2).catch(() => void 0);
+    if (hit?.v) return hit.v;
+    let v;
+    if (reoon?.configured) {
+      const slot = await take2(d, "reoon", "verify", 1, CREDIT_USD.reoon);
+      if (slot) {
+        const r = await reoon.verifyEmail(email, "power");
+        await slot.settle(r.ok ? 1 : 0);
+        if (r.ok) v = reoonDeliverability(r.value);
+      }
+    }
+    if (!v && hunter?.configured) {
+      const slot = await take2(d, "hunter", "verify", 0.5);
+      if (!slot) return void 0;
+      const r = await hunter.verifyEmail(email);
+      if (!r.ok) {
+        await slot.settle(0);
+        return void 0;
+      }
+      await slot.settle(0.5);
+      v = deliverability(r.value.data?.status);
+    }
+    if (!v) return void 0;
+    await d.cache.put(key2, "email_verify", { v }, LOOKUP_TTL_MS).catch(() => void 0);
+    return v;
+  };
+}
+function cachedTemplate(cache4) {
+  return async (domain) => {
+    const hit = await cache4.get(`pattern:${domain.toLowerCase()}`).catch(() => void 0);
+    return hit?.t;
+  };
+}
+var APOLLO_LOCKED = /not_unlocked|^email_not|@domain\.com$/;
+async function fromApollo(d, c, domain, t) {
+  if (!d.apollo?.configured) return void 0;
+  const url = cleanLinkedInUrl(c.linkedinUrl);
+  const [first = "", ...rest] = c.name.trim().split(/\s+/);
+  const firstName = c.firstName ?? first;
+  const lastName = c.lastName ?? rest.join(" ");
+  const params = url ? { linkedin_url: url } : firstName && lastName && domain && !c.lastNameObfuscated ? { first_name: firstName, last_name: lastName, domain } : void 0;
+  if (!params) return void 0;
+  const slot = await take2(d, "apollo_match", "match", 1);
+  if (!slot) {
+    t.failed = true;
+    return void 0;
+  }
+  const r = await d.apollo.matchPerson({ ...params, reveal_personal_emails: false });
+  await slot.settle(r.ok ? 1 : 0);
+  if (!r.ok) {
+    t.failed = true;
+    return void 0;
+  }
+  const p2 = r.value.person;
+  const email = p2?.email?.trim().toLowerCase();
+  if (!email?.includes("@") || APOLLO_LOCKED.test(email) || isRoleAddress2(email)) return void 0;
+  const status = (p2?.email_status ?? "").trim().toLowerCase();
+  if (/unavailable|bounced|invalid/.test(status)) return void 0;
+  const at = email.split("@")[1] ?? "";
+  const orgs = [...c.org ? [c.org] : [], ...orgsOf(c)];
+  const apolloDomain = (p2?.organization?.primary_domain ?? siteDomain(p2?.organization?.website_url ?? void 0))?.toLowerCase();
+  const theirCompany = at === domain?.toLowerCase() || orgs.some((o) => domainNamesOrg(at, o)) || !orgs.length && !domain && !!url && at === apolloDomain;
+  return { email, source: "apollo", status: status === "verified" && theirCompany ? "verified" : "guess" };
+}
+
+// supabase/functions/_shared/sourcing/ondemand.ts
+var ASKED_LOOKUPS = 3;
+var WITH_EMAILS = /\b(?:with|and|plus|including|incl\.?|get|find|need|want)\s+(?:their\s+|the\s+|work\s+)?(?:e-?mails?|e-?mail addresses|contact (?:info|details))\b/i;
+function asksForEmails(req) {
+  return req.withEmails === true || WITH_EMAILS.test(req.query ?? "");
+}
+function emailToolsFor(s, userId, unipileAccountId) {
+  const budget2 = sqlBudget(s.db, s.now);
+  const cache4 = sqlSharedCache(s.db, () => s.now().getTime());
+  const deps = {
+    userId,
+    unipile: s.unipile,
+    unipileAccountId,
+    hunter: s.hunter,
+    enrow: s.enrow,
+    icypeas: s.icypeas,
+    reoon: s.reoon,
+    apollo: s.apollo,
+    budget: budget2,
+    cache: cache4
+  };
+  return {
+    cache: cache4,
+    cached: cachedTemplate(cache4),
+    template: domainTemplate(deps),
+    verify: emailVerifier(deps),
+    lookup: (domainOf) => emailLookup({ ...deps, domainOf }),
+    linkedin: linkedInEmail(deps),
+    mx: dnsMx(s.fetch)
+  };
+}
+var UNCHECKED = /* @__PURE__ */ new Set(["pattern", "guess"]);
+async function checkBuiltAddress(s, userId, person) {
+  if (person.confidence === "invalid") return "invalid";
+  if (!person.confidence || !UNCHECKED.has(person.confidence)) return "ok";
+  if (person.checkedAt) return "unconfirmed";
+  const verify = emailToolsFor(s, userId).verify;
+  const v = verify ? await verify(person.email).catch(() => void 0) : void 0;
+  if (!v) return "unconfirmed";
+  const next = v === "valid" ? "verified" : v === "invalid" ? "invalid" : person.confidence;
+  await s.db.sql`
+    update orbit.people set email_confidence = ${next}, email_checked_at = ${s.now()}::timestamptz
+     where id = ${person.id}::uuid and user_id = ${userId}::uuid`;
+  return v === "valid" ? "ok" : v === "invalid" ? "invalid" : "unconfirmed";
+}
+
+// supabase/functions/_shared/sending/files.ts
+var MAX_FILE_BYTES = 4 * 1024 * 1024;
+var MAX_DRAFT_FILE_BYTES = 5 * 1024 * 1024;
+function decodeBase64(b64) {
+  const bin = atob(b64.replace(/\s+/g, ""));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+async function draftFiles(db2, userId, attachments) {
+  const list3 = Array.isArray(attachments) ? attachments : [];
+  if (!list3.length) return [];
+  const ids = list3.map((a) => a.id).filter((x) => typeof x === "string");
+  const rows = await db2.sql`
+    select id, name, mime_type, encode(bytes, 'base64') as b64 from orbit.user_files
+     where user_id = ${userId}::uuid and id = any(${ids}::uuid[])`;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const out = [];
+  for (const a of list3) {
+    const r = byId.get(a.id);
+    if (!r) return void 0;
+    out.push({ name: r.name, mimeType: r.mime_type, bytes: decodeBase64(r.b64) });
+  }
+  return out;
+}
+
+// supabase/functions/_shared/sending/mime.ts
+var ascii = (s) => /^[\x20-\x7e]*$/.test(s);
+function headerValue(s) {
+  const one = s.replace(/[\r\n]+/g, " ").trim();
+  if (ascii(one)) return one;
+  return `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(one)))}?=`;
+}
+function address(email, name) {
+  const e = email.replace(/[\r\n<>]/g, "").trim();
+  if (!name) return e;
+  const n = name.replace(/[\r\n"]/g, "").trim();
+  return ascii(n) ? `"${n}" <${e}>` : `${headerValue(n)} <${e}>`;
+}
+function msgIds(raw) {
+  if (!raw) return void 0;
+  const ids = raw.split(/\s+/).map((x) => x.trim()).filter(Boolean).map((x) => x.startsWith("<") ? x : `<${x}>`);
+  return ids.length ? ids.join(" ") : void 0;
+}
+function b64Lines(bytes) {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return (btoa(bin).match(/.{1,76}/g) ?? []).join("\r\n");
+}
+function fileParam(name) {
+  const n = name.replace(/[\r\n]+/g, " ").trim() || "file";
+  if (ascii(n)) return `filename="${n.replace(/(["\\])/g, "\\$1")}"`;
+  const enc2 = [...new TextEncoder().encode(n)].map(
+    (b) => /[A-Za-z0-9!#$&+.^_`|~-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, "0")}`
+  ).join("");
+  return `filename*=UTF-8''${enc2}`;
+}
+function safeType(t) {
+  return /^[\w.+-]+\/[\w.+-]+$/.test(t) ? t : "application/octet-stream";
+}
+function buildMime(m) {
+  const lines = [
+    `From: ${address(m.from, m.fromName)}`,
+    `To: ${address(m.to, m.toName)}`,
+    ...m.cc ? [`Cc: ${address(m.cc, m.ccName)}`] : [],
+    `Subject: ${headerValue(m.subject)}`,
+    `Date: ${(m.date ?? /* @__PURE__ */ new Date()).toUTCString()}`,
+    "MIME-Version: 1.0",
+    `X-Orbit-Draft-Id: ${m.draftId}`
+  ];
+  const irt = msgIds(m.inReplyTo);
+  if (irt) lines.push(`In-Reply-To: ${irt}`);
+  const refs = msgIds(m.references ?? m.inReplyTo);
+  if (refs) lines.push(`References: ${refs}`);
+  const crlf = (s) => new TextEncoder().encode(s.replace(/\r?\n/g, "\r\n"));
+  const body2 = b64Lines(crlf(m.body));
+  const files = m.attachments ?? [];
+  const id = m.draftId.replace(/[^\w-]/g, "");
+  const alt = `orbit-alt-${id}`;
+  const content = m.html === void 0 ? ['Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", body2] : [
+    `Content-Type: multipart/alternative; boundary="${alt}"`,
+    "",
+    `--${alt}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    body2,
+    `--${alt}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64Lines(crlf(m.html)),
+    `--${alt}--`
+  ];
+  if (!files.length) return `${[...lines, ...content].join("\r\n")}\r
+`;
+  const boundary = `orbit-${id}-${files.length}`;
+  lines.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
+  const parts = [
+    content.join("\r\n"),
+    ...files.map(
+      (f) => [
+        `Content-Type: ${safeType(f.mimeType)}`,
+        `Content-Disposition: attachment; ${fileParam(f.name)}`,
+        "Content-Transfer-Encoding: base64",
+        "",
+        b64Lines(f.bytes)
+      ].join("\r\n")
+    )
+  ];
+  return `${lines.join("\r\n")}\r
+\r
+${parts.map((p2) => `--${boundary}\r
+${p2}\r
+`).join("")}--${boundary}--\r
+`;
+}
+
+// supabase/functions/_shared/sending/transport.ts
+var GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
+var GMAIL_UPLOAD_URL = "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart";
+var GMAIL_THREAD_URL = "https://gmail.googleapis.com/gmail/v1/users/me/threads";
+var GMAIL_MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
+var SEND_TIMEOUT_MS = 25e3;
+async function gmailSend(s, userId, raw, threadId, mime) {
+  if (!s.tokens) return { ok: false, retry: false, error: "google_unconfigured" };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let token2;
+    try {
+      token2 = await s.tokens.accessToken(userId);
+    } catch (e) {
+      if (e instanceof NeedsReauth) return { ok: false, retry: false, error: "needs_reauth" };
+      return { ok: false, retry: true, error: "token_error" };
+    }
+    let res;
+    try {
+      const boundary = "orbit-upload-boundary";
+      res = mime ? await s.fetch(GMAIL_UPLOAD_URL, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token2}`,
+          "content-type": `multipart/related; boundary=${boundary}`
+        },
+        body: [
+          `--${boundary}`,
+          "Content-Type: application/json; charset=UTF-8",
+          "",
+          JSON.stringify(threadId ? { threadId } : {}),
+          `--${boundary}`,
+          "Content-Type: message/rfc822",
+          "",
+          mime,
+          `--${boundary}--`,
+          ""
+        ].join("\r\n"),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS * 2)
+      }) : await s.fetch(GMAIL_SEND_URL, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
+        body: JSON.stringify(threadId ? { raw, threadId } : { raw }),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
+      });
+    } catch {
+      return { ok: false, retry: true, error: "network", ambiguous: true };
+    }
+    if (res.status === 401 && attempt === 0) {
+      s.tokens.invalidate(userId);
+      await res.body?.cancel();
+      continue;
+    }
+    if (res.status === 429 || res.status >= 500) {
+      await res.body?.cancel();
+      return { ok: false, retry: true, error: `gmail_${res.status}`, ambiguous: res.status >= 500 };
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      return { ok: false, retry: false, error: `gmail_${res.status}` };
+    }
+    const j = await res.json().catch(() => ({}));
+    if (!j.id) return { ok: false, retry: false, error: "gmail_no_id" };
+    return { ok: true, providerMessageId: j.id, threadId: j.threadId };
+  }
+  return { ok: false, retry: false, error: "gmail_401" };
+}
+async function gmailThreadHasNewerInbound(s, userId, threadId, since) {
+  if (!s.tokens) return void 0;
+  try {
+    const token2 = await s.tokens.accessToken(userId);
+    const res = await s.fetch(
+      `${GMAIL_THREAD_URL}/${encodeURIComponent(threadId)}?format=minimal&fields=messages(id,labelIds,internalDate)`,
+      { headers: { authorization: `Bearer ${token2}` } }
+    );
+    if (!res.ok) {
+      await res.body?.cancel();
+      return void 0;
+    }
+    const j = await res.json();
+    return (j.messages ?? []).some(
+      (m) => !(m.labelIds ?? []).includes("SENT") && Number(m.internalDate ?? 0) > since.getTime()
+    );
+  } catch {
+    return void 0;
+  }
+}
+async function gmailSentCopy(s, userId, p2) {
+  if (!s.tokens) return void 0;
+  try {
+    const token2 = await s.tokens.accessToken(userId);
+    const headers3 = { authorization: `Bearer ${token2}` };
+    const q = `in:sent to:${p2.to} after:${Math.floor(p2.since.getTime() / 1e3) - 60}`;
+    const list3 = await s.fetch(`${GMAIL_MESSAGES_URL}?maxResults=20&q=${encodeURIComponent(q)}`, {
+      headers: headers3,
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
+    });
+    if (!list3.ok) {
+      await list3.body?.cancel();
+      return void 0;
+    }
+    const j = await list3.json();
+    for (const m of j.messages ?? []) {
+      const res = await s.fetch(
+        `${GMAIL_MESSAGES_URL}/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=X-Orbit-Draft-Id&metadataHeaders=Subject`,
+        { headers: headers3, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) }
+      );
+      if (!res.ok) {
+        await res.body?.cancel();
+        return void 0;
+      }
+      const msg = await res.json();
+      const header = (n) => msg.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value;
+      const tag = header("x-orbit-draft-id")?.trim();
+      if (tag === p2.draftId) return { id: m.id, threadId: m.threadId };
+      if (!tag && p2.body && sameMessage(header("subject"), msg.snippet, p2.subject, p2.body))
+        return { id: m.id, threadId: m.threadId };
+    }
+    return null;
+  } catch {
+    return void 0;
+  }
+}
+var plain = (t) => (t ?? "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim().toLowerCase();
+function sameMessage(subject, snippet, draftSubject, body2) {
+  const s = plain(subject).replace(/^re:\s*/, "");
+  const ds = plain(draftSubject).replace(/^re:\s*/, "");
+  if (ds && s !== ds) return false;
+  const a = plain(snippet).slice(0, 80);
+  const b = plain(body2).slice(0, 80);
+  return a.length >= 20 && b.startsWith(a.slice(0, Math.min(a.length, b.length)));
+}
+var LINKEDIN_NOTE_MAX2 = 300;
+async function linkedinSend(s, p2) {
+  const base2 = (s.env.unipileBase ?? "").replace(/\/+$/, "");
+  if (!s.env.unipileKey || !base2) return { ok: false, retry: false, error: "unipile_unconfigured" };
+  const key2 = s.env.unipileKey;
+  const call = async (url, init) => {
+    try {
+      return await s.fetch(url, {
+        ...init,
+        headers: { "X-API-KEY": key2, accept: "application/json", ...init.headers ?? {} },
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
+      });
+    } catch {
+      return "network";
+    }
+  };
+  const failed = async (res2) => {
+    if (res2 === "network") return { ok: false, retry: true, error: "network", ambiguous: true };
+    await res2.body?.cancel();
+    if (res2.status === 429 || res2.status >= 500)
+      return { ok: false, retry: true, error: `unipile_${res2.status}`, ambiguous: res2.status >= 500 };
+    return { ok: false, retry: false, error: `unipile_${res2.status}` };
+  };
+  const message = async (url, form2) => {
+    const res2 = await call(url, { method: "POST", body: form2 });
+    if (res2 === "network" || !res2.ok) return { res: res2, out: await failed(res2) };
+    const j = await res2.json().catch(() => ({}));
+    const id = j.message_id ?? j.id;
+    if (!id) return { res: res2, out: { ok: false, retry: false, error: "unipile_no_id" } };
+    return { res: res2, out: { ok: true, providerMessageId: id }, chatId: j.chat_id };
+  };
+  const form = () => {
+    const f2 = new FormData();
+    f2.set("account_id", p2.accountId);
+    f2.set("text", p2.text);
+    return f2;
+  };
+  if (p2.chatId) {
+    const r = await message(`${base2}/api/v1/chats/${encodeURIComponent(p2.chatId)}/messages`, form());
+    return r.out.ok ? { ...r.out, chatId: r.chatId ?? p2.chatId } : r.out;
+  }
+  let member = p2.attendeeId ?? void 0;
+  if (!member && p2.slug) {
+    const res2 = await call(
+      `${base2}/api/v1/users/${encodeURIComponent(p2.slug)}?account_id=${encodeURIComponent(p2.accountId)}&notify=false`,
+      { method: "GET" }
+    );
+    if (res2 === "network" || res2.status === 429 || res2.status >= 500) {
+      const f2 = await failed(res2);
+      return f2.ok ? f2 : { ...f2, ambiguous: false };
+    }
+    if (res2.ok) member = (await res2.json().catch(() => ({}))).provider_id;
+    else await res2.body?.cancel();
+  }
+  if (!member) return { ok: false, retry: false, error: "no_linkedin_member" };
+  const f = form();
+  f.append("attendees_ids", member);
+  const chat = await message(`${base2}/api/v1/chats`, f);
+  if (chat.out.ok) return { ...chat.out, chatId: chat.chatId, memberId: member };
+  if (p2.connected || chat.out.retry || chat.out.error === "unipile_no_id") return chat.out;
+  if (p2.text.length > LINKEDIN_NOTE_MAX2) return { ok: false, retry: false, error: "linkedin_note_too_long" };
+  const stop = await p2.beforeInvite?.();
+  if (stop) return { ok: false, retry: false, error: stop };
+  const res = await call(`${base2}/api/v1/users/invite`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ account_id: p2.accountId, provider_id: member, message: p2.text })
+  });
+  if (res === "network" || !res.ok) return failed(res);
+  const b = await res.json().catch(() => ({}));
+  return {
+    ok: true,
+    providerMessageId: b.invitation_id ?? `invite:${member}`,
+    invited: true,
+    memberId: member
+  };
+}
+
+// supabase/functions/_shared/sending/send.ts
+var LINKEDIN_CONFIRM_MS = 15 * 6e4;
+var INSTAGRAM_PER_DAY = 10;
+var X_PER_DAY = 10;
+var TAP_CHANNELS = /* @__PURE__ */ new Set(["linkedin", "instagram", "x"]);
+var isTap = (channel) => TAP_CHANNELS.has(channel);
+var STUCK_SENDING_MS = 10 * 6e4;
+var UNCONFIRMED_WAIT_MS = 2 * 60 * 6e4;
+async function loadUser(db2, userId) {
+  const [u2] = await db2.sql`
+    select email, full_name, first_name, timezone, autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
+  return u2;
+}
+function ownCap(settings, key2, tableCap) {
+  const v = Number(settings?.[key2]);
+  return Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), tableCap) : tableCap;
+}
+var hashOf = (d) => messageHash({ channel: d.channel, subject: d.subject, body: d.body });
+async function audit2(db2, userId, actor, action, draftId, details) {
+  await db2.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, ${actor}, ${action}, 'drafts', ${draftId}, ${details}::jsonb)`;
+}
+async function goalKindOf(db2, goalId) {
+  if (!goalId) return null;
+  const [g] = await db2.sql`select kind from orbit.goals where id = ${goalId}::uuid`;
+  return g?.kind ?? null;
+}
+async function postalAddress(db2, userId) {
+  const [u2] = await db2.sql`
+    select settings from orbit.users where id = ${userId}::uuid`;
+  const v = u2?.settings?.postal_address;
+  return typeof v === "string" ? v.trim() : "";
+}
+async function salesFirstTouch(db2, d) {
+  return d.channel === "gmail" && FIRST_TOUCH_KINDS.has(d.kind) && await goalKindOf(db2, d.goal_id) === "sales";
+}
+var SendRetry = class extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "SendRetry";
+  }
+};
+async function sendDraft(s, draftId) {
+  const db2 = s.db;
+  const now = s.now();
+  const [d] = await db2.sql`
+    update orbit.drafts set status = 'sending'
+     where id = ${draftId}::uuid and status = 'approved'
+       and (send_at is null or send_at <= ${new Date(now.getTime() + 1e3)}::timestamptz)
+    returning *`;
+  if (!d) return { status: "skipped", reason: "not_claimed" };
+  const userId = d.user_id;
+  const settle2 = async (status, fields) => {
+    await db2.sql`
+      update orbit.drafts set status = ${status},
+             error = ${fields.error ?? null},
+             cancel_reason = ${fields.cancel_reason ?? null},
+             send_at = coalesce(${fields.send_at ?? null}::timestamptz, send_at)
+       where id = ${d.id}::uuid`;
+  };
+  const pausedByOrbit = async (reason2) => {
+    const at = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3);
+    await settle2("approved", { error: reason2, send_at: at });
+    await s.queue.enqueue(
+      {
+        kind: "send.draft",
+        userId,
+        payload: { draftId: d.id },
+        dedupeKey: `send:${d.id}:${reason2}:${iso3(at)}`
+      },
+      { delaySec: SWITCH_RECHECK_SEC }
+    );
+    if (d.error !== reason2) await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
+    return { status: "held", reason: reason2 };
+  };
+  if (d.channel === "imessage") {
+    await settle2("draft", { error: "imessage_handoff" });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "imessage_handoff" });
+    return { status: "held", reason: "imessage_handoff" };
+  }
+  if (!await actionOn(db2, "sends")) {
+    if (!isTap(d.channel)) return pausedByOrbit(SENDS_PAUSED);
+    await settle2("draft", { error: SENDS_PAUSED_TAP });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: SENDS_PAUSED_TAP });
+    return { status: "held", reason: SENDS_PAUSED_TAP };
+  }
+  const channel = d.channel;
+  if (channel === "instagram" || channel === "x") {
+    const source = channel;
+    const env2 = [
+      ...s.env.extraSources ?? [],
+      ...source === "x" && s.env.x?.offered ? ["x"] : []
+    ];
+    if (!await sourceIsOn(db2, userId, source, env2)) {
+      await settle2("draft", { error: draftNote(source, "off") });
+      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "source_off", source });
+      return { status: "held", reason: "source_off" };
+    }
+  }
+  if (askUserMarkers(`${d.subject ?? ""}
+${d.body}`).length || placeholderIn(`${d.subject ?? ""}
+${d.body}`)) {
+    await settle2("draft", { error: "needs_input" });
+    return { status: "held", reason: "needs_input" };
+  }
+  const [person] = await db2.sql`
+    select display_name, first_name, primary_email, title, headline, do_not_contact, linkedin_member_id,
+           linkedin_slug, linkedin_connected_on, email_confidence, email_checked_at
+      from orbit.people where id = ${d.person_id}::uuid`;
+  if (!person) {
+    await settle2("failed", { error: "no_person" });
+    return { status: "failed", error: "no_person" };
+  }
+  const history = await historyWith(db2, userId, d.person_id);
+  const createdAt = iso3(d.created_at);
+  const replied = cancelIfReplied(
+    { personId: d.person_id, createdAt },
+    history.map((h) => ({
+      personId: d.person_id,
+      direction: h.direction,
+      at: h.at,
+      channel: "email"
+    }))
+  );
+  let live;
+  if (!replied.cancel && d.channel === "gmail" && d.thread_external_id)
+    live = await gmailThreadHasNewerInbound(s, userId, d.thread_external_id, new Date(createdAt));
+  if (replied.cancel || live) {
+    await settle2("cancelled", { cancel_reason: "replied" });
+    await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: "replied" });
+    return { status: "cancelled", reason: "replied" };
+  }
+  const approvals = await db2.sql`
+    select actor, action, details, created_at from orbit.audit_log
+     where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${d.id}
+       and action in ('draft.approve', 'draft.confirm', 'draft.auto_approve', 'draft.send_unconfirmed')
+     order by created_at desc`;
+  const unconfirmed = approvals.some((a) => a.action === "draft.send_unconfirmed");
+  const hash = hashOf(d);
+  const userApproved = approvals.some((a) => a.action === "draft.approve" && a.details?.hash === hash);
+  const agentApproved = approvals.some((a) => a.action === "draft.auto_approve" && a.details?.hash === hash);
+  const u2 = await loadUser(db2, userId);
+  if (!u2) {
+    await settle2("failed", { error: "no_user" });
+    return { status: "failed", error: "no_user" };
+  }
+  if (agentApproved && !userApproved) {
+    await settle2("draft", { error: "not_approved" });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "not_approved", was: "agent_approval" });
+    return { status: "held", reason: "not_approved" };
+  }
+  if (isTap(d.channel)) {
+    const fresh = approvals.some(
+      (a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash && now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS
+    );
+    if (!fresh) {
+      const reason2 = `${d.channel}_needs_fresh_approval`;
+      await settle2("draft", { error: reason2 });
+      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
+      return { status: "held", reason: reason2 };
+    }
+  }
+  if (!userApproved) {
+    await settle2("draft", { error: "not_approved" });
+    return { status: "held", reason: "not_approved" };
+  }
+  const meta2 = d.ask ?? {};
+  const violations = checkSend(
+    { kind: d.kind, channel: d.channel, personId: d.person_id, subject: d.subject, body: d.body },
+    {
+      now,
+      userEmails: [u2.email],
+      userName: u2.full_name ?? u2.first_name ?? "",
+      recipient: {
+        doNotContact: person.do_not_contact,
+        title: person.title ?? void 0,
+        headline: person.headline ?? void 0
+      },
+      history,
+      schedulingLink: typeof u2.settings?.scheduling_link === "string" ? u2.settings.scheduling_link : void 0,
+      offeredSlots: meta2.slots,
+      timeZone: u2.timezone,
+      approvedHash: userApproved ? hash : void 0
+    }
+  );
+  const forbidden = violations.find((v) => v.kind === "forbidden");
+  if (forbidden) {
+    await settle2("cancelled", { cancel_reason: forbidden.rule });
+    await audit2(db2, userId, "system", "draft.blocked", d.id, { rule: forbidden.rule });
+    return { status: "cancelled", reason: forbidden.rule };
+  }
+  if (violations.length) {
+    await settle2("draft", { error: `needs_approval:${violations.map((v) => v.rule).join(",")}` });
+    return { status: "held", reason: violations[0].rule };
+  }
+  if (await salesFirstTouch(db2, d) && (!await postalAddress(db2, userId) || !meta2.footer)) {
+    await settle2("draft", { error: "needs_postal_address" });
+    return { status: "held", reason: "needs_postal_address" };
+  }
+  const cap = await capReached(db2, userId, d, now, u2);
+  if (cap) {
+    const next = new Date(
+      nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
+    );
+    await settle2(isTap(d.channel) ? "draft" : "approved", { error: cap, send_at: next });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap, until: iso3(next) });
+    return { status: "held", reason: cap };
+  }
+  let out;
+  let guessedAddress = false;
+  if (d.channel === "gmail") {
+    if (!person.primary_email) {
+      await settle2("failed", { error: "no_email" });
+      return { status: "failed", error: "no_email" };
+    }
+    const address2 = await checkBuiltAddress(s, userId, {
+      id: d.person_id,
+      email: person.primary_email,
+      confidence: person.email_confidence,
+      checkedAt: person.email_checked_at
+    });
+    if (address2 === "invalid") {
+      await settle2("draft", { error: "email_invalid" });
+      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "email_invalid" });
+      return { status: "held", reason: "email_invalid" };
+    }
+    guessedAddress = address2 === "unconfirmed";
+    const copy = unconfirmed ? await gmailSentCopy(s, userId, {
+      to: person.primary_email,
+      draftId: d.id,
+      since: new Date(createdAt),
+      subject: d.subject,
+      body: d.body
+    }) : null;
+    if (copy === void 0) {
+      const first = approvals.filter((a) => a.action === "draft.send_unconfirmed").reduce((t, a) => Math.min(t, new Date(a.created_at).getTime()), now.getTime());
+      if (now.getTime() - first >= UNCONFIRMED_WAIT_MS) {
+        await settle2("failed", { error: "gmail_unconfirmed" });
+        await audit2(db2, userId, "system", "draft.failed", d.id, { error: "gmail_unconfirmed" });
+        return { status: "failed", error: "gmail_unconfirmed" };
+      }
+      await settle2("approved", { error: "send_unconfirmed" });
+      throw new SendRetry("send_unconfirmed");
+    }
+    const subject = d.subject ?? await threadSubject(db2, userId, d.thread_external_id) ?? "";
+    const refs = d.in_reply_to ?? await lastMessageId(db2, userId, d.thread_external_id);
+    const forward = d.kind === "forward_intro" ? d.via : null;
+    const files = await draftFiles(db2, userId, d.attachments);
+    if (!files) {
+      await settle2("failed", { error: "attachment_missing" });
+      await audit2(db2, userId, "system", "draft.failed", d.id, { error: "attachment_missing" });
+      return { status: "failed", error: "attachment_missing" };
+    }
+    const mime = buildMime({
+      from: u2.email,
+      fromName: u2.full_name ?? void 0,
+      to: person.primary_email,
+      toName: person.display_name,
+      ...forward?.cc ? { cc: forward.cc, ccName: forward.ccName } : {},
+      subject: d.subject ? subject : subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject,
+      body: d.body,
+      inReplyTo: refs,
+      references: refs,
+      draftId: d.id,
+      date: now,
+      attachments: files
+    });
+    out = copy ? { ok: true, providerMessageId: copy.id, threadId: copy.threadId } : await gmailSend(
+      s,
+      userId,
+      base64url(new TextEncoder().encode(mime)),
+      d.thread_external_id,
+      files.length ? mime : void 0
+    );
+  } else if (d.channel === "instagram") {
+    const ig = await instagramSend(s, userId, d, now);
+    if (!ig.ok && !ig.retry && ig.error === "instagram_busy") {
+      await settle2("draft", { error: ig.error });
+      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: ig.error });
+      return { status: "held", reason: ig.error };
+    }
+    out = ig;
+  } else if (d.channel === "x") {
+    const x = await xSend(s, userId, d, now);
+    if (!x.ok && !x.retry && x.error !== "x_not_connected" && x.error !== "x_unconfigured") {
+      await settle2("draft", { error: x.error });
+      await audit2(db2, userId, "system", "draft.hold", d.id, {
+        reason: x.error,
+        text: X_SEND_REASONS[x.error.replace(/^x_/, "")] ?? void 0
+      });
+      return { status: "held", reason: x.error };
+    }
+    out = x;
+  } else {
+    const [acct] = await db2.sql`
+      select external_account_id from orbit.integration_accounts
+       where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
+    if (!acct?.external_account_id) {
+      await settle2("failed", { error: "linkedin_not_connected" });
+      return { status: "failed", error: "linkedin_not_connected" };
+    }
+    const chatId = d.thread_external_id ?? await linkedinChatId(db2, userId, d.person_id);
+    const attendee = chatId ? null : await linkedinAttendee(db2, userId, d.person_id, person.linkedin_member_id);
+    const li = await linkedinSend(s, {
+      accountId: acct.external_account_id,
+      chatId,
+      attendeeId: attendee,
+      slug: person.linkedin_slug,
+      connected: !!person.linkedin_connected_on,
+      text: d.body,
+      // connection requests have their own day and week (the cap table), counted as they go
+      beforeInvite: () => inviteCapReached(db2, userId, now)
+    });
+    if (li.ok && li.invited) await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso3(now) });
+    if (li.ok && li.memberId && !person.linkedin_member_id)
+      await db2.sql`
+        update orbit.people set linkedin_member_id = ${li.memberId}
+         where id = ${d.person_id}::uuid and linkedin_member_id is null`.catch(() => void 0);
+    out = li;
+  }
+  if (!out.ok) {
+    if (out.ambiguous)
+      await audit2(db2, userId, "system", "draft.send_unconfirmed", d.id, { error: out.error, at: iso3(now) });
+    if (out.retry && out.ambiguous && isTap(d.channel)) {
+      const error = `${d.channel}_unconfirmed`;
+      await settle2("failed", { error });
+      await audit2(db2, userId, "system", "draft.failed", d.id, { error, cause: out.error });
+      return { status: "failed", error };
+    }
+    if (out.retry) {
+      await settle2("approved", { error: out.error });
+      throw new SendRetry(out.error);
+    }
+    await settle2("failed", { error: out.error });
+    await audit2(db2, userId, "system", "draft.failed", d.id, { error: out.error });
+    return { status: "failed", error: out.error };
+  }
+  const threadId = out.chatId ?? out.threadId ?? d.thread_external_id;
+  await db2.sql`
+    update orbit.drafts set status = 'sent', sent_at = ${now}::timestamptz, provider_message_id = ${out.providerMessageId},
+                            thread_external_id = ${threadId ?? null}, error = null
+     where id = ${d.id}::uuid`;
+  await audit2(db2, userId, "user", "draft.sent", d.id, { channel: d.channel, kind: d.kind });
+  if (d.chat_id) await afterSend(db2, userId, d, now);
+  const via = d.via;
+  if (d.kind === "intro_request" && via?.introRequestId)
+    await db2.sql`update orbit.intro_requests set asked_at = ${now}::timestamptz where id = ${via.introRequestId}::uuid`;
+  if (d.kind === "forward_intro" && via?.friendAskId)
+    await db2.sql`
+      update orbit.friend_intro_asks set status = 'forwarded', forwarded_message_id = ${d.id}::uuid,
+             answered_at = coalesce(answered_at, ${now}::timestamptz)
+       where id = ${via.friendAskId}::uuid and friend_user_id = ${userId}::uuid`;
+  return {
+    status: "sent",
+    providerMessageId: out.providerMessageId,
+    ...guessedAddress ? { addressUnconfirmed: true } : {}
+  };
+}
+async function afterSend(db2, userId, d, now) {
+  const [c] = await db2.sql`
+    select stage, data from orbit.chats where id = ${d.chat_id}::uuid`;
+  if (!c) return;
+  const at = now.toISOString();
+  const data = {
+    ...c.data,
+    lastOutboundAt: at,
+    outreachChannel: d.channel === "gmail" ? "email" : d.channel === "instagram" ? "instagram" : d.channel === "x" ? "x" : "linkedin"
+  };
+  if (!data.firstOutreachAt && d.kind !== "forwardable_blurb" && d.kind !== "intro_request")
+    data.firstOutreachAt = at;
+  if (d.kind === "bump") data.bumpCount = (data.bumpCount ?? 0) + 1;
+  await db2.sql`update orbit.chats set data = ${data}::jsonb where id = ${d.chat_id}::uuid`;
+  if (["identified", "warming"].includes(c.stage) && d.kind !== "forwardable_blurb" && d.kind !== "intro_request")
+    await moveChat(db2, userId, d.chat_id, "outreach_sent", `${d.kind} sent`, now);
+}
+async function capReached(db2, userId, d, now, u2) {
+  const zone = validZone(u2.timezone) ?? "America/New_York";
+  const key2 = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(now);
+  const dayStart2 = zonedTime2(key2, 0, 0, zone);
+  const [f] = await db2.sql`
+    select count(*)::int as n,
+           count(*) filter (where o.kind in ('first_touch', 'warm_first_touch', 'outreach'))::int as first
+      from orbit.drafts o, orbit.drafts me
+     where me.id = ${d.id}::uuid and o.user_id = ${userId}::uuid and o.status = 'sending'
+       and o.channel = ${d.channel} and o.id <> me.id and (o.updated_at, o.id) < (me.updated_at, me.id)`;
+  const inFlight = f?.n ?? 0;
+  const inFlightFirst = f?.first ?? 0;
+  if (d.channel === "linkedin") {
+    const [r2] = await db2.sql`
+      select count(*)::int as n from orbit.drafts
+       where user_id = ${userId}::uuid and channel = 'linkedin' and status = 'sent'
+         and sent_at >= ${dayStart2}::timestamptz`;
+    const cap2 = ownCap(u2.settings, "daily_send_cap_linkedin", SEND_CAPS.linkedinPerDay);
+    return (r2?.n ?? 0) + inFlight >= cap2 ? "linkedin_daily_cap" : null;
+  }
+  if (d.channel === "instagram") {
+    const [r2] = await db2.sql`
+      select count(*)::int as n from orbit.drafts
+       where user_id = ${userId}::uuid and channel = 'instagram' and status = 'sent'
+         and sent_at >= ${dayStart2}::timestamptz`;
+    const cap2 = ownCap(u2.settings, "daily_send_cap_instagram", INSTAGRAM_PER_DAY);
+    return (r2?.n ?? 0) + inFlight >= cap2 ? "instagram_daily_cap" : null;
+  }
+  if (d.channel === "x") {
+    const [r2] = await db2.sql`
+      select count(*)::int as n from orbit.drafts
+       where user_id = ${userId}::uuid and channel = 'x' and status = 'sent'
+         and sent_at >= ${dayStart2}::timestamptz`;
+    const cap2 = ownCap(u2.settings, "daily_send_cap_x", X_PER_DAY);
+    return (r2?.n ?? 0) + inFlight >= cap2 ? "x_daily_cap" : null;
+  }
+  if (await salesFirstTouch(db2, d)) {
+    const [r2] = await db2.sql`
+      select count(*)::int as n from orbit.drafts dr join orbit.goals g on g.id = dr.goal_id
+       where dr.user_id = ${userId}::uuid and dr.channel = 'gmail' and dr.status = 'sent' and g.kind = 'sales'
+         and dr.kind in ('first_touch', 'warm_first_touch', 'outreach') and dr.sent_at >= ${dayStart2}::timestamptz`;
+    return (r2?.n ?? 0) + inFlightFirst >= SEND_CAPS.gmailSalesFirstTouchesPerDay ? "gmail_sales_daily_cap" : null;
+  }
+  const [r] = await db2.sql`
+    select count(*)::int as n from orbit.drafts dr
+     where dr.user_id = ${userId}::uuid and dr.channel = 'gmail' and dr.status = 'sent'
+       and dr.sent_at >= ${dayStart2}::timestamptz
+       and not (dr.kind in ('first_touch', 'warm_first_touch', 'outreach')
+                and exists (select 1 from orbit.goals g where g.id = dr.goal_id and g.kind = 'sales'))`;
+  const cap = ownCap(u2.settings, "daily_send_cap_gmail", SEND_CAPS.gmailPerDay);
+  return (r?.n ?? 0) + inFlight >= cap ? "gmail_daily_cap" : null;
+}
+async function recoverStuckSends(s, userId) {
+  const db2 = s.db;
+  const now = s.now();
+  const stuck = await db2.sql`
+    select id, channel from orbit.drafts
+     where user_id = ${userId}::uuid and status = 'sending'
+       and updated_at < ${new Date(now.getTime() - STUCK_SENDING_MS)}::timestamptz`;
+  let n = 0;
+  for (const d of stuck) {
+    const email = d.channel === "gmail";
+    const [row] = await db2.sql`
+      update orbit.drafts
+         set status = ${email ? "approved" : "failed"},
+             error = ${email ? "send_interrupted" : `${d.channel}_unconfirmed`},
+             send_at = case when ${email} then ${now}::timestamptz else send_at end
+       where id = ${d.id}::uuid and status = 'sending'
+         and updated_at < ${new Date(now.getTime() - STUCK_SENDING_MS)}::timestamptz
+      returning id`;
+    if (!row) continue;
+    n++;
+    await audit2(db2, userId, "system", "draft.send_unconfirmed", d.id, {
+      error: "send_interrupted",
+      at: iso3(now)
+    });
+    if (email)
+      await s.queue.enqueue({
+        kind: "send.draft",
+        userId,
+        payload: { draftId: d.id },
+        dedupeKey: `send:${d.id}:recover:${iso3(now)}`
+      });
+    else await audit2(db2, userId, "system", "draft.failed", d.id, { error: `${d.channel}_unconfirmed` });
+  }
+  return n;
+}
+async function inviteCapReached(db2, userId, now) {
+  const [r] = await db2.sql`
+    select count(*) filter (where created_at >= ${new Date(now.getTime() - 864e5)}::timestamptz)::int as day,
+           count(*)::int as week
+      from orbit.audit_log
+     where user_id = ${userId}::uuid and action = 'linkedin.invite'
+       and created_at >= ${new Date(now.getTime() - 7 * 864e5)}::timestamptz`;
+  if ((r?.day ?? 0) >= SEND_CAPS.linkedinInvitesPerDay) return "linkedin_invite_daily_cap";
+  if ((r?.week ?? 0) >= SEND_CAPS.linkedinInvitesPerWeek) return "linkedin_invite_weekly_cap";
+  return null;
+}
+async function threadSubject(db2, userId, threadExternalId) {
+  if (!threadExternalId) return null;
+  const [t] = await db2.sql`
+    select subject from orbit.threads where user_id = ${userId}::uuid and external_id = ${threadExternalId}`;
+  return t?.subject ?? null;
+}
+async function lastMessageId(db2, userId, threadExternalId) {
+  if (!threadExternalId) return null;
+  const [m] = await db2.sql`
+    select m.rfc_message_id from orbit.messages m join orbit.threads t on t.id = m.thread_id
+     where t.user_id = ${userId}::uuid and t.external_id = ${threadExternalId} and m.rfc_message_id is not null
+     order by m.sent_at desc limit 1`;
+  return m?.rfc_message_id ?? null;
+}
+async function linkedinChatId(db2, userId, personId) {
+  const [t] = await db2.sql`
+    select external_id from orbit.threads
+     where user_id = ${userId}::uuid and provider = 'linkedin' and ${personId}::uuid = any(participant_person_ids)
+     order by last_at desc nulls last limit 1`;
+  return t?.external_id ?? null;
+}
+async function linkedinAttendee(db2, userId, personId, memberId) {
+  const [i] = await db2.sql`
+    select value_raw, value_norm from orbit.person_identities
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and kind in ('unipile_attendee', 'linkedin_member')
+     order by (kind = 'unipile_attendee') desc limit 1`;
+  return i?.value_raw ?? i?.value_norm ?? memberId;
+}
+async function instagramSend(s, userId, d, now) {
+  const db2 = s.db;
+  const account2 = await connectedAccount(db2, userId, "instagram");
+  if (account2?.status !== "active") return { ok: false, retry: false, error: "instagram_not_connected" };
+  const adapter = adapterFor(
+    db2,
+    { fetch: s.fetch, unipile: { apiKey: s.env.unipileKey, baseUrl: s.env.unipileBase }, now: () => now },
+    "instagram",
+    account2,
+    "student"
+  );
+  if (!adapter) return { ok: false, retry: false, error: "unipile_unconfigured" };
+  const [t] = await db2.sql`
+    select external_id, social_account_id from orbit.threads
+     where user_id = ${userId}::uuid and provider = 'instagram' and participant_count <= 1
+       and ${d.person_id}::uuid = any(participant_person_ids)
+     order by last_at desc nulls last limit 1`;
+  const chatId = d.thread_external_id ?? t?.external_id;
+  const accountId = t?.social_account_id ?? await attachedAccount(db2, userId, "instagram", d.person_id);
+  if (!chatId && !accountId) return { ok: false, retry: false, error: "instagram_no_account" };
+  try {
+    const r = await adapter.send({ chatId: chatId ?? void 0, accountId: accountId ?? void 0 }, d.body);
+    await storeSocialChat(
+      db2,
+      userId,
+      "instagram",
+      { chatId: r.chatId, participants: 2, others: accountId ? [{ accountId }] : [] },
+      [
+        {
+          messageId: r.messageId,
+          chatId: r.chatId,
+          at: now.toISOString(),
+          fromStudent: true,
+          senderAccountId: account2.socialAccountId ?? "",
+          text: d.body,
+          hasWords: true
+        }
+      ],
+      { now }
+    );
+    await db2.sql`
+      update orbit.messages set body_text = ${d.body}, snippet = ${d.body.slice(0, 200)}
+       where user_id = ${userId}::uuid and provider = 'instagram' and external_id = ${r.messageId}`;
+    await fillChatWords(db2, userId, d.person_id, s.queue).catch(() => 0);
+    return { ok: true, providerMessageId: r.messageId, chatId: r.chatId };
+  } catch (e) {
+    if (e instanceof SocialBudgetSpent) return { ok: false, retry: false, error: "instagram_busy" };
+    if (e instanceof SocialSignInNeeded) return { ok: false, retry: false, error: "instagram_sign_in" };
+    if (e instanceof InstagramCallFailed) {
+      if (e.status === "network") return { ok: false, retry: true, error: "network", ambiguous: true };
+      if (e.status === 429 || e.status >= 500)
+        return { ok: false, retry: true, error: `unipile_${e.status}`, ambiguous: e.status >= 500 };
+      return { ok: false, retry: false, error: `unipile_${e.status}` };
+    }
+    throw e;
+  }
+}
+async function xSend(s, userId, d, now) {
+  const db2 = s.db;
+  const cfg = s.env.x;
+  if (!cfg?.clientId || !cfg.clientSecret) return { ok: false, retry: false, error: "x_unconfigured" };
+  const [acct] = await db2.sql`
+    select social_account_id, status from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'x'`;
+  if (acct?.status !== "active" || !acct.social_account_id)
+    return { ok: false, retry: false, error: "x_not_connected" };
+  const accountId = await attachedAccount(db2, userId, "x", d.person_id);
+  if (!accountId) return { ok: false, retry: false, error: "x_no_account" };
+  const r = await sendXMessage(db2, userId, accountId, d.body, { cfg, fetch: s.fetch, now: s.now });
+  if (!r.ok) return { ok: false, retry: false, error: `x_${r.code}` };
+  await storeSocialChat(
+    db2,
+    userId,
+    "x",
+    { chatId: r.chatId, participants: 2, others: [{ accountId }] },
+    [
+      {
+        messageId: r.messageId,
+        chatId: r.chatId,
+        at: now.toISOString(),
+        fromStudent: true,
+        senderAccountId: acct.social_account_id,
+        text: d.body,
+        hasWords: true
+      }
+    ],
+    { now }
+  );
+  await db2.sql`
+    update orbit.messages set body_text = ${d.body}, snippet = ${d.body.slice(0, 200)}
+     where user_id = ${userId}::uuid and provider = 'x' and external_id = ${r.messageId}`;
+  await fillChatWords(db2, userId, d.person_id, s.queue).catch(() => 0);
+  return { ok: true, providerMessageId: r.messageId, chatId: r.chatId };
+}
+
+// supabase/functions/_shared/cadence/cadence.ts
+var DAY11 = 864e5;
+function goalFrom(r) {
+  const due = r.due_at instanceof Date ? r.due_at.toISOString().slice(0, 10) : r.due_at;
+  return goalFromRow({ ...isoRow(r), due_at: due });
+}
+async function loadCadence(db2, userId, now, src = NO_SOURCES) {
+  const [u2] = await db2.sql`
+    select timezone, settings from orbit.users where id = ${userId}::uuid`;
+  const tz = validZone(u2?.timezone) ?? "America/New_York";
+  const settings = u2?.settings ?? {};
+  const chatRows = await db2.sql`
+    select * from orbit.chats where user_id = ${userId}::uuid and archived_at is null`;
+  const chats = chatRows.map((r) => chatFromRow(isoRow(r)));
+  const goalRows = await db2.sql`
+    select * from orbit.goals where user_id = ${userId}::uuid and deleted_at is null`;
+  const goals = goalRows.map(goalFrom);
+  const draftRows = await db2.sql`
+    select id, person_id, chat_id, kind, status, send_at, created_at from orbit.drafts
+     where user_id = ${userId}::uuid
+       and (status in ('draft', 'approved', 'scheduled', 'sending') or created_at > ${new Date(now.getTime() - 30 * DAY11)}::timestamptz)`;
+  const drafts = draftRows.map((d) => ({
+    id: d.id,
+    personId: d.person_id,
+    chatId: d.chat_id ?? void 0,
+    kind: d.kind,
+    status: d.status,
+    sendAt: iso3(d.send_at) ?? void 0,
+    createdAt: iso3(d.created_at)
+  }));
+  const msgRows = await db2.sql`
+    select direction, sent_at, provider, from_person_id, to_person_ids from orbit.messages
+     where user_id = ${userId}::uuid and not is_automated and provider <> all(${src.excluded.providers}::text[])
+       and sent_at > ${new Date(now.getTime() - 365 * DAY11)}::timestamptz`;
+  const messages = [];
+  for (const m of msgRows) {
+    const channel = m.provider === "linkedin" ? "linkedin" : "email";
+    const at = iso3(m.sent_at);
+    if (m.direction === "in") {
+      if (m.from_person_id) messages.push({ personId: m.from_person_id, direction: "in", at, channel });
+    } else
+      for (const p2 of m.to_person_ids ?? []) messages.push({ personId: p2, direction: "out", at, channel });
+  }
+  const unsynced = await db2.sql`
+    select d.person_id, d.sent_at, d.channel from orbit.drafts d
+     where d.user_id = ${userId}::uuid and d.status = 'sent' and d.sent_at is not null and d.kind <> 'forwardable_blurb'
+       and not exists (select 1 from orbit.messages m where m.user_id = d.user_id and m.external_id = d.provider_message_id)`;
+  for (const d of unsynced)
+    messages.push({
+      personId: d.person_id,
+      direction: "out",
+      at: iso3(d.sent_at),
+      channel: d.channel === "linkedin" ? "linkedin" : "email"
+    });
+  const goalPeople = goals.flatMap((g) => g.targets?.people ?? []);
+  const wanted = [
+    .../* @__PURE__ */ new Set([...chats.map((c) => c.personId), ...drafts.map((d) => d.personId), ...goalPeople])
+  ];
+  const peopleRows = await db2.sql`
+    select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.timezone,
+           p.last_interaction_at, ts.score::int as score,
+           d.content->'recently' as recently, d.updated_at as dossier_at,
+           (select f.text from orbit.facts f where f.person_id = p.id and f.deleted_at is null
+               and f.created_at > ${new Date(now.getTime() - 30 * DAY11)}::timestamptz
+             order by f.created_at desc limit 1) as fact
+      from orbit.people p
+      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
+      left join orbit.dossiers d on d.user_id = p.user_id and d.person_id = p.id and d.status in ('ready', 'partial')
+     where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
+       and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
+       and (ts.score >= 60 or p.id = any(${wanted}::uuid[]))`;
+  const people = /* @__PURE__ */ new Map();
+  for (const p2 of peopleRows) {
+    const fresh = p2.dossier_at && now.getTime() - new Date(p2.dossier_at).getTime() < 60 * DAY11;
+    const recent = fresh && Array.isArray(p2.recently) ? p2.recently[0]?.text : void 0;
+    people.set(p2.id, {
+      person: {
+        id: p2.id,
+        firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
+        currentTitle: p2.title ?? void 0,
+        currentOrganizationRaw: p2.org_raw ?? void 0,
+        hiddenAt: iso3(p2.hidden_at) ?? void 0,
+        doNotContact: p2.do_not_contact
+      },
+      score: p2.score ?? 0,
+      lastContactAt: iso3(p2.last_interaction_at) ?? void 0,
+      nurtureReason: recent ?? p2.fact ?? void 0,
+      timeZone: validZone(p2.timezone)
+    });
+  }
+  const nurtured = draftRows.filter((d) => d.kind === "nurture" || d.kind === "reengage").map((d) => iso3(d.created_at));
+  const awaiting = await db2.sql`
+    select distinct person_id from orbit.suggestions
+     where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null`;
+  const maxBumps = num3(settings.max_bumps, 2);
+  const quiet = typeof settings.quiet_until === "string" ? settings.quiet_until : void 0;
+  return {
+    input: {
+      chats,
+      drafts,
+      messages,
+      people,
+      goals,
+      settings: { maxBumps, timezone: tz, quietUntil: quiet },
+      now,
+      recentNurtureAt: nurtured
+    },
+    timezone: tz,
+    chatsById: new Map(chats.map((c) => [c.id, c])),
+    goalsById: new Map(goals.map((g) => [g.id, g])),
+    settings,
+    awaitingStudent: new Set(awaiting.map((r) => r.person_id))
+  };
+}
+async function cadenceLadder(s, _userId, st, a, _channel, draft) {
+  const db2 = s.db;
+  if (a.draftKind === "bump") {
+    const f = funnelFor(st.settings?.reply_funnels, a.personId);
+    if (f?.followUp) {
+      const [who] = await db2.sql`
+        select p.first_name, p.org_raw as org, u.full_name
+          from orbit.people p join orbit.users u on u.id = p.user_id where p.id = ${a.personId}::uuid`;
+      const words6 = fillFunnelText(f.followUp, {
+        first: who?.first_name,
+        company: who?.org,
+        link: typeof st.settings?.scheduling_link === "string" ? st.settings.scheduling_link : void 0,
+        signOff: (who?.full_name ?? "").split(/\s+/)[0] || void 0
+      });
+      await db2.sql`update orbit.drafts set body = ${words6} where id = ${draft.id}::uuid and status = 'draft'`;
+    }
+  }
+  return "none";
+}
+async function runCadence(s, userId) {
+  const db2 = s.db;
+  const now = s.now();
+  const recovered = await recoverStuckSends(s, userId);
+  const st = await loadCadence(db2, userId, now, await sourcesFor(db2, userId, offeredOf(s.env)));
+  const out = {
+    quiet: false,
+    actions: 0,
+    drafted: 0,
+    approved: 0,
+    moved: 0,
+    queued: 0,
+    skipped: 0,
+    recovered
+  };
+  const q = st.input.settings.quietUntil;
+  if (q && now.getTime() < new Date(q).getTime()) return { ...out, quiet: true };
+  const actions = cadenceActions(st.input);
+  out.actions = actions.length;
+  const pending = (chatId, personId, kinds, sinceMs) => st.input.drafts.some(
+    (d) => kinds.includes(d.kind) && (chatId ? d.chatId === chatId : d.personId === personId) && (["draft", "approved", "scheduled", "sending"].includes(d.status) || now.getTime() - new Date(d.createdAt).getTime() < sinceMs)
+  );
+  for (const a of actions) {
+    try {
+      if (a.kind === "send_due" && a.draftId) {
+        const id = await s.queue.enqueue({
+          kind: "send.draft",
+          userId,
+          payload: { draftId: a.draftId },
+          dedupeKey: `send:${a.draftId}`
+        });
+        if (id !== null) out.queued++;
+        continue;
+      }
+      if (a.kind === "stage_timer" && a.chatId && a.toStage) {
+        await moveChat(db2, userId, a.chatId, a.toStage, a.reason, now);
+        out.moved++;
+        continue;
+      }
+      if (a.kind === "went_quiet" || !a.personId || !a.draftKind) {
+        out.skipped++;
+        continue;
+      }
+      const chat = a.chatId ? st.chatsById.get(a.chatId) : void 0;
+      if (a.kind === "bump" && pending(a.chatId, a.personId, ["bump"], 2 * DAY11)) {
+        out.skipped++;
+        continue;
+      }
+      if (a.kind === "bump" && st.awaitingStudent.has(a.personId)) {
+        out.skipped++;
+        continue;
+      }
+      if (a.kind === "thank_you" && pending(a.chatId, a.personId, ["thank_you"], 7 * DAY11)) {
+        out.skipped++;
+        continue;
+      }
+      if (a.kind === "nurture" && pending(void 0, a.personId, ["nurture", "reengage"], 7 * DAY11)) {
+        out.skipped++;
+        continue;
+      }
+      const channel = chat?.outreachChannel === "linkedin" ? "linkedin" : "gmail";
+      const req = {
+        userId,
+        personId: a.personId,
+        kind: a.draftKind,
+        channel,
+        goalId: a.goalId ?? null,
+        chatId: a.chatId ?? null,
+        reason: a.reason,
+        actor: "agent"
+      };
+      const b = await composeDraftBatched(s, req, {
+        handler: "compose.cadence",
+        dedupeKey: `cadence:${userId}:${a.personId}:${a.draftKind}:${a.chatId ?? ""}`
+      });
+      if (b.batched) {
+        if (b.duplicate) out.skipped++;
+        else out.batched = (out.batched ?? 0) + 1;
+        continue;
+      }
+      const { draft } = b.result;
+      out.drafted++;
+      st.input.drafts.push({
+        id: draft.id,
+        personId: draft.person_id,
+        chatId: draft.chat_id ?? void 0,
+        kind: draft.kind,
+        status: "draft",
+        createdAt: now.toISOString()
+      });
+      const step = await cadenceLadder(
+        s,
+        userId,
+        st,
+        { draftKind: a.draftKind, goalId: a.goalId ?? null, personId: a.personId },
+        channel,
+        draft
+      );
+      if (step === "approved") out.approved++;
+      else if (step === "capped") out.skipped++;
+    } catch (e) {
+      if (e instanceof HttpError) {
+        out.skipped++;
+        continue;
+      }
+      throw e;
+    }
+  }
+  return out;
+}
+
+// packages/core/src/email/nextAction.ts
+var REPLY_NEXT_ACTION = {
+  interested: {
+    action: "draft_slots",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: false,
+    outcome: "replied",
+    summary: "They are interested: Orbit drafts a reply with three free times for you to send."
+  },
+  scheduling: {
+    action: "book_or_slots",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: false,
+    outcome: "replied",
+    summary: "They picked a time: confirm it in your reply and book the call. Nothing goes until you send it."
+  },
+  question: {
+    action: "needs_you",
+    drafts: false,
+    doNotContact: false,
+    closes: false,
+    tells: true,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "They asked something only you know: it waits under Needs you, and your one-line answer drafts the reply."
+  },
+  objection: {
+    action: "draft",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "They raised a concern: Orbit drafts a reply for your approval."
+  },
+  not_now: {
+    action: "draft",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "Not now: Orbit drafts a short reply for your approval and reminds you when they said to come back."
+  },
+  referral: {
+    action: "draft",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "They pointed you to someone: Orbit drafts the thank-you and the next ask for your approval."
+  },
+  decline: {
+    action: "close",
+    drafts: false,
+    doNotContact: true,
+    closes: true,
+    tells: true,
+    holdsBumps: true,
+    outcome: "declined",
+    summary: "They declined: the chat closes, Orbit does not write to them again, and you are told."
+  },
+  unsubscribe: {
+    action: "close",
+    drafts: false,
+    doNotContact: true,
+    closes: true,
+    tells: true,
+    holdsBumps: true,
+    outcome: "declined",
+    summary: "They asked to stop: the chat closes, they are marked do not contact, no reply goes, and you are told."
+  },
+  thanks: {
+    action: "acknowledge",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: false,
+    outcome: "replied",
+    summary: "They said thanks: a short acknowledgement, for you to send if you like."
+  },
+  out_of_office: {
+    action: "hold",
+    drafts: false,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "Out of office: the bumps wait, and the follow-up goes after they are back."
+  },
+  other: {
+    action: "on_request",
+    drafts: false,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: false,
+    outcome: "replied",
+    summary: "Orbit could not tell what they meant: ask for a draft when you want one."
+  }
+};
+var DRAFTED_CLASSES = Object.keys(REPLY_NEXT_ACTION).filter(
+  (c) => REPLY_NEXT_ACTION[c].drafts
+);
+var CLOSING_CLASSES = Object.keys(REPLY_NEXT_ACTION).filter(
+  (c) => REPLY_NEXT_ACTION[c].closes
+);
+var ASKING = [
+  /\b(?:let me know|tell me|curious|wondering|wonder)\b[^.!?\n]{0,40}\b(?:if|whether|what|when|where|which|who|how|why)\b/i,
+  /\b(?:i'?d|i would) (?:like|love|want) to (?:know|hear|understand)\b/i,
+  /\b(?:could|can|would) you (?:let me know|tell me|share|send|say|confirm|clarify)\b/i,
+  /\b(?:any (?:idea|chance|thoughts?|sense) (?:if|whether|what|when|where|how|why|on|of))\b/i,
+  /\b(?:quick|one) (?:question|q)\b/i,
+  /\b(?:what|when|where|which|who|how|why) (?:do|does|did|would|will|should|are|is|were|was|have|has|can|could)\b[^.!?\n]*$/im
+];
+function holdsQuestion(text4) {
+  const stripped = stripQuotedReply(text4 ?? "");
+  const body2 = (splitSignature(stripped).body || stripped).trim();
+  if (!body2) return false;
+  const unquoted = body2.replace(/"[^"\n]*"/g, "").replace(/“[^”\n]*”/g, "");
+  if (/\?/.test(unquoted)) return true;
+  return ASKING.some((re) => re.test(unquoted));
+}
+
+// supabase/functions/_shared/email/messages.ts
+var INBOX_URL = "https://tryorbit.today/inbox";
+function needsYouEmail(o) {
+  return renderEmail({
+    subject: `${o.personFirstName} asked one thing`,
+    preheader: "Answer it in one line and Orbit drafts the reply.",
+    headline: `${o.personFirstName} asked one thing`,
+    paragraphs: ["Answer it in one line and Orbit drafts the reply."],
+    cta: { label: "Reply in Orbit", url: INBOX_URL },
+    footer: "You get this when a reply needs you and Orbit has been closed for a few hours.",
+    text: `${o.personFirstName} asked one thing. Reply in Orbit.
+
+${INBOX_URL}`
+  });
+}
+
+// supabase/functions/_shared/replies/cards.ts
+var CARD_TTL_DAYS = 14;
+var CLOSED_AFTER_MS = 4 * 36e5;
+async function raiseCard(db2, userId, c) {
+  const expires = new Date(c.now.getTime() + CARD_TTL_DAYS * 864e5);
+  const [row] = await db2.sql`
+    insert into orbit.suggestions (user_id, kind, person_id, chat_id, draft_id, message_id, priority_score, reason_text,
+                                   signals, payload, status, dedupe_key, expires_at, created_at, updated_at)
+    values (${userId}::uuid, ${c.kind}, ${c.personId ?? null}::uuid, ${c.chatId ?? null}::uuid, ${c.draftId ?? null}::uuid,
+            ${c.messageId ?? null}::uuid, ${c.priority ?? 0.7}::real, ${c.reasonText}, ${c.signals ?? {}}::jsonb,
+            ${c.payload ?? {}}::jsonb, 'pending', ${c.dedupeKey}, ${expires}::timestamptz, ${c.now}::timestamptz,
+            ${c.now}::timestamptz)
+    on conflict (user_id, dedupe_key) do update
+      set reason_text = excluded.reason_text, signals = excluded.signals, payload = excluded.payload,
+          expires_at = excluded.expires_at, updated_at = excluded.updated_at
+    returning id, (xmax = 0) as inserted`;
+  if (row?.inserted && c.notify)
+    await db2.sql`
+      insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
+      values (${userId}::uuid, ${c.notify.kind}, ${c.notify.title}, ${c.notify.body ?? null}, ${c.notify.link ?? null},
+              ${c.now}::timestamptz, ${c.now}::timestamptz)`;
+  return row.id;
+}
+async function lastSeenAt(db2, userId) {
+  const [r] = await db2.sql`
+    select max(coalesce(last_used_at, created_at)) as at from orbit.sessions
+     where user_id = ${userId}::uuid and revoked_at is null`;
+  return r?.at ? new Date(r.at) : void 0;
+}
+async function mailIfAway(s, userId, p2) {
+  if (!s.mailer.configured) return { sent: false, reason: "unconfigured" };
+  const seen = await lastSeenAt(s.db, userId);
+  if (seen && p2.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: "app_open" };
+  const [u2] = await s.db.sql`select email from orbit.users where id = ${userId}::uuid`;
+  if (!u2?.email) return { sent: false, reason: "no_email" };
+  const r = await s.mailer.send({ to: u2.email, ...needsYouEmail({ personFirstName: p2.personFirstName }) });
+  if (!r.ok) return { sent: false, reason: r.error };
+  await s.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, 'system', 'needs_you.mailed', 'users', ${userId}, ${{ id: r.id }}::jsonb)`;
+  return { sent: true };
+}
+
+// supabase/functions/_shared/replies/replies.ts
+var needsYouKey = (messageId) => `needs_you:${messageId}`;
+function questionOf(extraction, text4) {
+  const llm = extraction?.llm?.question;
+  if (typeof llm === "string" && llm.trim()) return llm.trim();
+  const own = extraction?.question;
+  if (typeof own === "string" && own.trim()) return own.trim();
+  const body2 = stripQuotedReply(text4);
+  const sentence2 = body2.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).find((s) => s.endsWith("?"));
+  return sentence2 ?? (holdsQuestion(body2) ? body2.trim().slice(0, 200) : null);
+}
+function replyRequest(m, userId, actor) {
+  if (m.reply_class === "unsubscribe")
+    throw new HttpError(409, "unsubscribe", "they asked not to be contacted; no reply is drafted");
+  if (!m.from_person_id) throw new HttpError(409, "unknown_sender", "Orbit does not know who sent this yet");
+  return {
+    userId,
+    personId: m.from_person_id,
+    kind: "reply",
+    channel: m.provider,
+    replyToMessageId: m.id,
+    actor
+  };
+}
+async function draftsOnItsOwn(db2, userId, m) {
+  const [r] = await db2.sql`
+    select (select settings from orbit.users where id = ${userId}::uuid) as settings,
+           exists (
+             select 1 from orbit.messages o
+              where o.thread_id = ${m.thread_id}::uuid and o.user_id = ${userId}::uuid and o.direction = 'out'
+                and o.sent_at < ${new Date(m.sent_at)}::timestamptz) as wrote`;
+  const inFunnel = !!m.from_person_id && !!funnelFor(r?.settings?.reply_funnels, m.from_person_id);
+  return { theirOutreach: !!r?.wrote, drafts: inFunnel };
+}
+var DRAFT_CLASSES = new Set(
+  Object.keys(REPLY_NEXT_ACTION).filter((c) => REPLY_NEXT_ACTION[c].drafts)
+);
+async function maybeAutoReply(db2, userId, messageId, deps = {}) {
+  const s = deps.services ?? makeServices(deps.config ?? { env: {} }, { db: db2, now: deps.now });
+  const now = s.now();
+  const m = await loadReplyMessage(db2, userId, messageId);
+  const cls = m.reply_class;
+  if (!cls) return { action: "none", reason: "not_classified" };
+  const step = REPLY_NEXT_ACTION[cls];
+  if (cls === "decline" || cls === "unsubscribe") {
+    if (m.from_person_id) await closeOnReply(s, userId, m.id, m.from_person_id, cls, now, deps.history);
+    return cls === "unsubscribe" ? { action: "unsubscribed" } : { action: "closed", reason: "decline" };
+  }
+  if (!m.from_person_id) return { action: "none", reason: "unknown_sender" };
+  if (deps.history) return { action: "none", reason: "history" };
+  const own = await draftsOnItsOwn(db2, userId, m);
+  if (!own.theirOutreach) return { action: "none", reason: "not_their_outreach" };
+  if (step.action === "needs_you") {
+    const [full] = await db2.sql`
+      select body_text, snippet, extraction, answer from orbit.messages where id = ${m.id}::uuid`;
+    if (full?.answer) return { action: "none", reason: "answered" };
+    const id = await raiseNeedsYou(s, userId, {
+      messageId: m.id,
+      personId: m.from_person_id,
+      question: questionOf(
+        full?.extraction,
+        full?.body_text ?? full?.snippet ?? ""
+      ) ?? "They asked you something.",
+      now
+    });
+    return { action: "needs_you", suggestionId: id };
+  }
+  if (!step.drafts) return { action: "none", reason: `class ${cls}` };
+  if (!own.drafts) return { action: "none", reason: "not_asked" };
+  const [existing] = await db2.sql`
+    select * from orbit.drafts
+     where user_id = ${userId}::uuid and ask->>'replyToMessageId' = ${m.id}
+       and status not in ('discarded', 'cancelled')
+     order by created_at desc limit 1`;
+  let draft;
+  if (existing) {
+    if (existing.status !== "draft") return { action: "none", reason: "answered" };
+    draft = existing;
+  } else {
+    await db2.sql`
+      update orbit.drafts d set status = 'cancelled', cancel_reason = 'superseded'
+       where d.user_id = ${userId}::uuid and d.kind = 'reply' and d.status = 'draft'
+         and d.updated_at < d.created_at + interval '2 seconds'
+         and d.ask->>'replyToMessageId' in (
+           select id::text from orbit.messages
+            where user_id = ${userId}::uuid and thread_id = ${m.thread_id}::uuid and id <> ${m.id}::uuid)`;
+    try {
+      const r = await composeDraftBatched(s, replyRequest(m, userId, "agent"), {
+        handler: "compose.auto_reply",
+        payload: { messageId: m.id, cls },
+        dedupeKey: `reply:${m.id}`
+      });
+      if (r.batched) return { action: "batched" };
+      draft = r.result.draft;
+    } catch (e) {
+      if (e instanceof HttpError) return { action: "none", reason: e.code };
+      throw e;
+    }
+  }
+  return keepForStudent(s, userId, draft, cls);
+}
+async function autoReplyFromBatch(s, userId, payload, answer) {
+  const db2 = s.db;
+  const m = await loadReplyMessage(db2, userId, payload.messageId);
+  const [state] = await db2.sql`
+    select exists (select 1 from orbit.messages o
+                    where o.user_id = ${userId}::uuid and o.thread_id = ${m.thread_id}::uuid and o.id <> ${m.id}::uuid
+                      and o.sent_at > ${new Date(m.sent_at)}::timestamptz) as newer,
+           exists (select 1 from orbit.drafts d
+                    where d.user_id = ${userId}::uuid and d.ask->>'replyToMessageId' = ${m.id}
+                      and d.status not in ('discarded', 'cancelled')) as answered,
+           coalesce((select do_not_contact from orbit.people where id = ${m.from_person_id}::uuid), false) as dnc`;
+  if (!state || state.newer || state.answered || state.dnc) return null;
+  try {
+    const draft = (await composeFromBatch(s, payload.req, payload.frozen, await answer())).draft;
+    return keepForStudent(s, userId, draft, payload.cls);
+  } catch (e) {
+    if (e instanceof HttpError) return { action: "none", reason: e.code };
+    throw e;
+  }
+}
+async function keepForStudent(s, userId, draft, cls) {
+  const db2 = s.db;
+  const [u2] = await db2.sql`
+    select full_name, settings from orbit.users where id = ${userId}::uuid`;
+  const funnel = funnelFor(u2?.settings?.reply_funnels, draft.person_id);
+  if (cls === "interested" && funnel) {
+    const [who] = await db2.sql`
+      select first_name, org_raw as org from orbit.people where id = ${draft.person_id}::uuid`;
+    const words6 = funnelReply(funnel, {
+      first: who?.first_name,
+      company: who?.org,
+      link: typeof u2?.settings?.scheduling_link === "string" ? u2.settings.scheduling_link : void 0,
+      signOff: (u2?.full_name ?? "").split(/\s+/)[0] || void 0
+    });
+    if (words6 && words6 !== draft.body) {
+      const [kept] = await db2.sql`
+        update orbit.drafts set body = ${words6}, ask = coalesce(ask, '{}'::jsonb) - 'slots'
+         where id = ${draft.id}::uuid and status = 'draft' returning *`;
+      if (kept) draft = kept;
+    }
+  }
+  const verdict = autonomyAllows({
+    kind: "reply",
+    channel: draft.channel,
+    personId: draft.person_id,
+    subject: draft.subject,
+    body: draft.body
+  });
+  return { action: "drafted", draftId: draft.id, reasons: verdict.reasons };
+}
+async function closeOnReply(s, userId, messageId, personId, cls, now, history = false) {
+  const db2 = s.db;
+  const reason2 = cls === "unsubscribe" ? "asked not to be contacted" : "declined";
+  const [p2] = await db2.sql`
+    select p.display_name, p.first_name, p.org_raw, o.name as org_name, p.do_not_contact
+      from orbit.people p left join orbit.organizations o on o.id = p.org_id
+     where p.id = ${personId}::uuid and p.user_id = ${userId}::uuid`;
+  if (!p2) return;
+  if (!p2.do_not_contact) {
+    await db2.sql`update orbit.people set do_not_contact = true where id = ${personId}::uuid and user_id = ${userId}::uuid`;
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'agent', 'person.do_not_contact', 'people', ${personId}, ${{ source: "reply", reply_class: cls }}::jsonb)`;
+  }
+  await db2.sql`
+    update orbit.drafts set status = 'cancelled', cancel_reason = ${cls}
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid
+       and status in ('draft', 'approved', 'scheduled')`;
+  const chats = await db2.sql`
+    select id, goal_id from orbit.chats where user_id = ${userId}::uuid and person_id = ${personId}::uuid
+       and archived_at is null`;
+  for (const c of chats) await moveChat(db2, userId, c.id, "declined", reason2, now);
+  if (history) return;
+  const company = p2.org_name ?? p2.org_raw ?? null;
+  await raiseCard(db2, userId, {
+    kind: "needs_you",
+    dedupeKey: `closed:${messageId}`,
+    reasonText: cls === "unsubscribe" ? `${p2.display_name} asked to stop. Orbit closed the thread and will not write to them again.` : `${p2.display_name} declined. Orbit closed the thread and will not write to them again.`,
+    personId,
+    chatId: chats[0]?.id ?? null,
+    messageId,
+    signals: { replyClass: cls, closed: true },
+    payload: { replyClass: cls, closed: true, personName: p2.display_name, company },
+    priority: 0.6,
+    now,
+    notify: {
+      kind: "reply_received",
+      title: `${p2.display_name} ${cls === "unsubscribe" ? "asked to stop" : "declined"}`,
+      link: `/people/${personId}`
+    }
+  });
+}
+async function raiseNeedsYou(s, userId, p2) {
+  const [person] = await s.db.sql`
+    select display_name, first_name, org_raw from orbit.people where id = ${p2.personId}::uuid`;
+  const name = person?.display_name ?? "They";
+  const first = person ? firstNameOf({ first_name: person.first_name, display_name: person.display_name }) : "They";
+  const [chat] = await s.db.sql`
+    select id from orbit.chats where user_id = ${userId}::uuid and person_id = ${p2.personId}::uuid and archived_at is null
+     order by updated_at desc limit 1`;
+  const question = p2.question.replace(/\s+/g, " ").trim().slice(0, 300);
+  const id = await raiseCard(s.db, userId, {
+    kind: "needs_you",
+    dedupeKey: needsYouKey(p2.messageId),
+    reasonText: `${name} asked: "${question}" What should I say?`,
+    personId: p2.personId,
+    chatId: chat?.id ?? null,
+    messageId: p2.messageId,
+    signals: { replyClass: "question" },
+    payload: { question, personName: name, replyClass: "question" },
+    priority: 0.85,
+    now: p2.now,
+    notify: {
+      kind: "reply_received",
+      title: `${first} asked one thing`,
+      body: "Answer it in one line and Orbit drafts the reply.",
+      link: "/inbox?tab=needs_you"
+    }
+  });
+  await mailIfAway(s, userId, { personFirstName: first, now: p2.now }).catch(() => void 0);
+  return id;
 }
 
 // packages/core/src/search/headline.ts
@@ -28943,7508 +32101,6 @@ async function runReadingStep(db2, deps, userId, accountId, now, opts = {}) {
   return step;
 }
 
-// supabase/functions/_shared/paths/externalCandidates.ts
-var EXTERNAL_CACHE_MS = 30 * 864e5;
-
-// supabase/functions/_shared/ingest/ties.ts
-var INTERACTION_KINDS = [
-  "email_exchange",
-  "email_cc",
-  "email_cothread",
-  "meeting_coattendee"
-];
-var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company", "same_city"];
-var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
-var TIE_GROUPS = [
-  { name: "interaction", kinds: INTERACTION_KINDS },
-  { name: "employment", kinds: ["co_tenure", "same_current_company"] },
-  { name: "education", kinds: ["same_school_cohort"] },
-  { name: "same_city", kinds: ["same_city"] }
-];
-var TIE_PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
-  p.primary_email, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at, p.merged_into,
-  p.deleted_at`;
-var GROUP_MAX2 = 8;
-var SAME_CITY_MAX = 60;
-function sameCityTies(people) {
-  const byCity = /* @__PURE__ */ new Map();
-  for (const p2 of people) {
-    const city = (p2.location ?? "").toLowerCase().split(",")[0].replace(/\s+/g, " ").trim();
-    if (!city || city.length < 2) continue;
-    const arr2 = byCity.get(city) ?? [];
-    arr2.push(p2.id);
-    byCity.set(city, arr2);
-  }
-  const out = [];
-  for (const [city, ids] of byCity) {
-    if (ids.length > SAME_CITY_MAX) continue;
-    const sorted = [...ids].sort();
-    for (let i = 0; i < sorted.length; i++)
-      for (let j = i + 1; j < sorted.length; j++)
-        out.push({
-          a: sorted[i],
-          b: sorted[j],
-          kind: "same_city",
-          weight: 0.05,
-          confidence: 0.1,
-          evidence: { city, text: "Live in the same city" }
-        });
-  }
-  return out;
-}
-async function refreshTies(db2, userId, now, scope = {}) {
-  const scoped = !!scope.personIds;
-  const focus = scope.personIds ?? [];
-  if (scoped && !focus.length) return { upserted: 0, deleted: 0 };
-  const keep2 = new Set(
-    (scope.kinds ?? (scoped ? INTERACTION_KINDS : INFERRED_KINDS)).filter((k) => INFERRED_KINDS.includes(k))
-  );
-  if (!keep2.size) return { upserted: 0, deleted: 0 };
-  const interactions = INTERACTION_KINDS.some((k) => keep2.has(k));
-  const employment = keep2.has("co_tenure") || keep2.has("same_current_company");
-  const education = keep2.has("same_school_cohort");
-  const threadRows = !interactions ? [] : await db2.sql`
-        select id, participant_person_ids, last_at, first_at from orbit.threads
-         where user_id = ${userId}::uuid and cardinality(participant_person_ids) between 2 and ${GROUP_MAX2}::int
-           and (not ${scoped}::boolean or participant_person_ids && ${focus}::uuid[])`;
-  const threads = threadRows.map((t) => ({
-    id: t.id,
-    userId,
-    externalThreadId: t.id,
-    messageCount: 0,
-    participantEmails: [],
-    participantPersonIds: t.participant_person_ids,
-    isNetworking: false,
-    lastMessageAt: iso2(t.last_at) ?? void 0,
-    firstMessageAt: iso2(t.first_at) ?? void 0
-  }));
-  const threadIds = threads.map((t) => t.id);
-  const msgRows = threadIds.length ? await db2.sql`
-        select id, thread_id, direction, from_person_id, from_addr, to_addrs, cc_addrs, sent_at,
-               is_automated or list_unsubscribe as is_automated
-          from orbit.messages where user_id = ${userId}::uuid and thread_id = any(${threadIds}::uuid[])` : [];
-  const messages = msgRows.map((m) => ({
-    id: m.id,
-    userId,
-    threadId: m.thread_id,
-    externalMessageId: m.id,
-    direction: m.direction === "out" ? "outbound" : "inbound",
-    fromEmail: m.from_addr ?? "",
-    fromPersonId: m.from_person_id ?? void 0,
-    toEmails: m.to_addrs ?? [],
-    ccEmails: m.cc_addrs ?? [],
-    sentAt: iso2(m.sent_at),
-    bodyText: "",
-    headers: {},
-    isAutomated: m.is_automated
-  }));
-  const eventRows = !interactions ? [] : await db2.sql`
-        select id, start_at, end_at, status, attendees, attendee_person_ids from orbit.calendar_events
-         where user_id = ${userId}::uuid and start_at <= ${now}::timestamptz
-           and cardinality(attendee_person_ids) >= 2 and attendee_count <= ${GROUP_MAX2}::int
-           and (not ${scoped}::boolean or attendee_person_ids && ${focus}::uuid[])`;
-  const events = eventRows.map((e) => ({
-    id: e.id,
-    userId,
-    externalEventId: e.id,
-    startAt: iso2(e.start_at),
-    endAt: iso2(e.end_at) ?? iso2(e.start_at),
-    status: e.status === "cancelled" ? "cancelled" : e.status === "tentative" ? "tentative" : "confirmed",
-    attendees: (e.attendees ?? []).map((a) => ({
-      email: a.email ?? "",
-      responseStatus: a.responseStatus,
-      self: a.self
-    })),
-    attendeePersonIds: e.attendee_person_ids
-  }));
-  const narrow = scoped && !employment && !education && !keep2.has("same_city");
-  const near = new Set(focus);
-  const addrs2 = /* @__PURE__ */ new Set();
-  if (narrow) {
-    for (const t of threadRows) for (const id of t.participant_person_ids ?? []) near.add(id);
-    for (const e of eventRows) {
-      for (const id of e.attendee_person_ids ?? []) near.add(id);
-      for (const a of e.attendees ?? []) if (a.email) addrs2.add(normalizeEmail(a.email));
-    }
-    for (const m of msgRows) {
-      if (m.from_person_id) near.add(m.from_person_id);
-      for (const a of [m.from_addr, ...m.to_addrs ?? [], ...m.cc_addrs ?? []])
-        if (a) addrs2.add(normalizeEmail(a));
-    }
-  }
-  const rows = await db2.query(
-    `select ${TIE_PERSON_COLUMNS} from orbit.people p
-      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
-        and (not $2::boolean or p.id = any($3::uuid[])
-          or exists (select 1 from orbit.person_identities pi
-                      where pi.user_id = $1::uuid and pi.person_id = p.id and pi.kind = 'email'
-                        and pi.value_norm = any($4::text[]))
-          or (p.primary_email is not null and
-              case when lower(trim(p.primary_email)) ~ '@(gmail|googlemail)\\.com$'
-                   then replace(split_part(split_part(lower(trim(p.primary_email)), '@', 1), '+', 1), '.', '')
-                        || '@gmail.com'
-                   else lower(trim(p.primary_email)) end = any($4::text[])))
-      order by p.id`,
-    [userId, narrow, [...near], [...addrs2]]
-  );
-  const loaded = rows.map((r) => r.id);
-  const idRows = !interactions ? [] : await db2.sql`
-        select pi.person_id, pi.kind, pi.value_norm from orbit.person_identities pi
-          join orbit.people p on p.id = pi.person_id
-         where pi.user_id = ${userId}::uuid and pi.kind = 'email' and not p.is_self
-           and (not ${narrow}::boolean or pi.person_id = any(${narrow ? loaded : []}::uuid[]))`;
-  const idsBy = /* @__PURE__ */ new Map();
-  for (const r of idRows) {
-    const arr2 = idsBy.get(r.person_id) ?? [];
-    arr2.push(r);
-    idsBy.set(r.person_id, arr2);
-  }
-  const people = rows.map((r) => toPerson(r, idsBy.get(r.id)));
-  const affKinds = [...employment ? ["employment"] : [], ...education ? ["education"] : []];
-  const affiliations = !affKinds.length ? [] : (await db2.sql`
-          select a.* from orbit.affiliations a join orbit.people p on p.id = a.person_id
-           where a.user_id = ${userId}::uuid and p.merged_into is null and p.deleted_at is null and not p.is_self
-           order by a.id`).map((a) => {
-    const aff = affiliationFromRow({
-      ...a,
-      start_date: day(a.start_date),
-      end_date: day(a.end_date)
-    });
-    return affKinds.includes(aff.kind) ? aff : { ...aff, nameRaw: "", organizationId: void 0 };
-  });
-  const organizations = /* @__PURE__ */ new Map();
-  if (affKinds.length)
-    for (const o of await db2.sql`
-      select id, name, name_norm, domains, size_bucket from orbit.organizations where user_id = ${userId}::uuid`)
-      organizations.set(o.id, {
-        id: o.id,
-        name: o.name,
-        nameNormalized: o.name_norm,
-        domains: o.domains,
-        sizeBucket: o.size_bucket ?? void 0
-      });
-  const inFocus = (t) => !scoped || focus.includes(t.a) || focus.includes(t.b);
-  const out = [];
-  if (interactions || affKinds.length) {
-    const forEdges = people.map(
-      (p2) => employment && education ? p2 : {
-        ...p2,
-        ...employment ? {} : { currentOrganizationRaw: void 0, currentOrganizationId: void 0 },
-        ...education ? {} : { school: void 0 }
-      }
-    );
-    const inferred = inferTies({
-      userId,
-      people: forEdges,
-      affiliations,
-      organizations,
-      threads,
-      events,
-      messages,
-      now
-    });
-    for (const t of inferred) {
-      if (!keep2.has(t.kind) || !inFocus({ a: t.aId, b: t.bId })) continue;
-      out.push({
-        a: t.aId,
-        b: t.bId,
-        kind: t.kind,
-        weight: decayedTieWeight(t, now),
-        confidence: t.confidence,
-        evidence: { ...t.evidence, source: "orbit" },
-        firstSeenAt: t.firstSeenAt,
-        lastSeenAt: t.lastSeenAt
-      });
-    }
-  }
-  if (keep2.has("same_city")) out.push(...sameCityTies(people.filter((p2) => !p2.hiddenAt)).filter(inFocus));
-  for (const part2 of chunks(out, 500)) await upsertTies(db2, userId, part2, now);
-  const upserted = out.length;
-  const kinds = [...keep2];
-  const live = out.map((t) => `${t.a}|${t.b}|${t.kind}`);
-  const gone = await db2.sql`
-    delete from orbit.ties t
-     where t.user_id = ${userId}::uuid and t.kind = any(${kinds}::text[])
-       and (not ${scoped}::boolean or t.a_person_id = any(${focus}::uuid[]) or t.b_person_id = any(${focus}::uuid[]))
-       and not (t.a_person_id::text || '|' || t.b_person_id::text || '|' || t.kind = any(${live}::text[]))
-    returning t.id`;
-  return { upserted, deleted: gone.length };
-}
-async function upsertTies(db2, userId, rows, now) {
-  const payload = rows.map((t) => {
-    const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
-    return {
-      a,
-      b,
-      kind: t.kind,
-      w: Math.min(1, Math.max(0, t.weight)),
-      c: Math.min(1, Math.max(0, t.confidence)),
-      evidence: t.evidence,
-      first: t.firstSeenAt ?? null,
-      last: t.lastSeenAt ?? null
-    };
-  }).filter((r) => r.a !== r.b);
-  if (!payload.length) return;
-  await db2.sql`
-    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
-                            last_seen_at)
-    select ${userId}::uuid, (r ->> 'a')::uuid, (r ->> 'b')::uuid, r ->> 'kind', (r ->> 'w')::real, (r ->> 'c')::real,
-           r -> 'evidence', coalesce((r ->> 'first')::timestamptz, ${now}::timestamptz),
-           coalesce((r ->> 'last')::timestamptz, t.last_seen_at, ${now}::timestamptz)
-      from jsonb_array_elements(${JSON.stringify(payload)}::jsonb) r
-      left join orbit.ties t
-        on t.user_id = ${userId}::uuid and t.a_person_id = (r ->> 'a')::uuid and t.b_person_id = (r ->> 'b')::uuid
-       and t.kind = r ->> 'kind'
-    on conflict (user_id, a_person_id, b_person_id, kind) do update set
-      weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
-      first_seen_at = least(orbit.ties.first_seen_at, excluded.first_seen_at),
-      last_seen_at = excluded.last_seen_at
-    where orbit.ties.weight is distinct from excluded.weight
-       or orbit.ties.confidence is distinct from excluded.confidence
-       or orbit.ties.evidence is distinct from excluded.evidence
-       or orbit.ties.last_seen_at is distinct from excluded.last_seen_at`;
-}
-async function upsertTie(db2, userId, t, now) {
-  const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
-  if (a === b) return;
-  const w = Math.min(1, Math.max(0, t.weight));
-  const c = Math.min(1, Math.max(0, t.confidence));
-  await db2.sql`
-    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
-                            last_seen_at)
-    values (${userId}::uuid, ${a}::uuid, ${b}::uuid, ${t.kind}, ${w}::real, ${c}::real, ${t.evidence}::jsonb,
-            coalesce(${t.firstSeenAt ?? null}::timestamptz, ${now}::timestamptz),
-            coalesce(${t.lastSeenAt ?? null}::timestamptz,
-                     (select x.last_seen_at from orbit.ties x
-                       where x.user_id = ${userId}::uuid and x.a_person_id = ${a}::uuid and x.b_person_id = ${b}::uuid
-                         and x.kind = ${t.kind}),
-                     ${now}::timestamptz))
-    on conflict (user_id, a_person_id, b_person_id, kind) do update set
-      weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
-      first_seen_at = least(orbit.ties.first_seen_at, excluded.first_seen_at),
-      last_seen_at = excluded.last_seen_at
-    where orbit.ties.weight is distinct from excluded.weight
-       or orbit.ties.confidence is distinct from excluded.confidence
-       or orbit.ties.evidence is distinct from excluded.evidence
-       or orbit.ties.last_seen_at is distinct from excluded.last_seen_at`;
-}
-async function upsertIntroTie(db2, userId, i, now) {
-  await upsertTie(
-    db2,
-    userId,
-    {
-      a: i.introducerId,
-      b: i.introducedId,
-      kind: "introduced_by",
-      weight: 0.85,
-      confidence: 0.95,
-      evidence: {
-        introducerId: i.introducerId,
-        threadIds: [i.threadId],
-        messageId: i.messageId,
-        at: i.at,
-        source: "gmail",
-        text: "Introduced you"
-      },
-      firstSeenAt: i.at,
-      lastSeenAt: i.at
-    },
-    now
-  );
-}
-
-// supabase/functions/_shared/ratelimit.ts
-function sqlTake(db2) {
-  return async (bs) => {
-    const [row] = await db2.sql`
-      select allowed, over_bucket from public.orbit_proxy_take(
-        ${bs.map((b) => b.key)}::text[], ${bs.map((b) => b.limit)}::int[], ${bs.map((b) => b.expires)}::timestamptz[])`;
-    if (!row) throw new Error("counter store returned nothing");
-    return { allowed: row.allowed, over: row.over_bucket ?? void 0 };
-  };
-}
-
-// supabase/functions/_shared/paths/hopEvidence.ts
-var HOP_CACHE_MS = 30 * 864e5;
-var HOP_READS_PER_DAY = 40;
-var HOP_TOP_MUTUALS = 5;
-var HOP_THREAD_POSTS = 3;
-var HOP_READ_OPERATION = "hop_read";
-function normId(v) {
-  if (!v) return void 0;
-  const keys = postKeys(v);
-  return keys[keys.length - 1];
-}
-var byDateDesc = (a, b) => (b.at ?? "").localeCompare(a.at ?? "");
-async function gatherHopEvidence(deps, input) {
-  const now = new Date(deps.clock());
-  const acct = input.unipileAccountId;
-  const T = input.target;
-  const mutuals = dedupeRefs(input.mutuals.filter((m) => m.personId !== T.personId));
-  const out = {
-    evidence: { userId: input.userId, people: /* @__PURE__ */ new Set(), now },
-    ties: [],
-    checked: [],
-    target: {},
-    reads: 0,
-    cached: 0,
-    errors: [],
-    complete: false,
-    steps: []
-  };
-  async function page2(op, id, network, fetcher) {
-    out.steps.push(`${op}:${id}`);
-    const key2 = await cacheKey("unipile", { op: `hop_${op}`, accountId: acct, id });
-    const hit = await deps.cache.get(input.userId, key2);
-    if (hit !== void 0) {
-      out.cached++;
-      return hit;
-    }
-    if (!network || out.stoppedBy) return void 0;
-    if (op !== "thread" && deps.targetTake && !(await deps.targetTake(acct, id, "hop")).allowed) {
-      out.errors.push(`${op}: not now`);
-      return void 0;
-    }
-    if (!await deps.budget.take(acct, input.userId, op === "profile" ? "profile" : "posts")) {
-      out.stoppedBy = "budget";
-      return void 0;
-    }
-    if (out.reads > 0) await deps.pace?.();
-    const r = await fetcher();
-    if (!r.ok && r.kind === "busy") {
-      out.errors.push(`${op}: not now`);
-      return void 0;
-    }
-    out.reads++;
-    if (!r.ok && r.kind === "unconfigured") {
-      out.errors.push(`${op}: ${r.message}`);
-      return void 0;
-    }
-    let value;
-    if (r.ok) value = r.value;
-    else if (r.kind === "http" && (r.status === 403 || r.status === 422)) {
-      value = { items: [], received: [], given: [], throttled: true, failed: true };
-    } else {
-      out.errors.push(`${op}: ${r.message}`);
-      return void 0;
-    }
-    await deps.cache.put(input.userId, {
-      key: key2,
-      provider: "unipile",
-      response: value,
-      expiresAt: new Date(deps.clock() + HOP_CACHE_MS)
-    });
-    return value;
-  }
-  const profile = await page2("profile", T.memberId, true, async () => {
-    const r = await deps.unipile.profile(acct, T.memberId, { sections: HOP_PROFILE_SECTIONS });
-    if (!r.ok) return r;
-    const s = profileSignals(r.value);
-    return {
-      ok: true,
-      value: {
-        ...s.followers !== void 0 ? { followers: s.followers } : {},
-        ...s.connections !== void 0 ? { connections: s.connections } : {},
-        received: s.received,
-        given: s.given,
-        throttled: s.recommendationsThrottled
-      }
-    };
-  });
-  const pages = (op, memberId, network, read) => page2(op, memberId, network, async () => {
-    const r = await read();
-    return r.ok ? { ok: true, value: { items: r.value.items } } : r;
-  });
-  const tPosts = await pages(
-    "posts",
-    T.memberId,
-    true,
-    () => deps.unipile.postsOf(acct, T.memberId)
-  );
-  const tReactions = await pages(
-    "reactions",
-    T.memberId,
-    true,
-    () => deps.unipile.reactionsOf(acct, T.memberId)
-  );
-  const tComments = await pages(
-    "comments",
-    T.memberId,
-    true,
-    () => deps.unipile.commentsOf(acct, T.memberId)
-  );
-  const mPages = /* @__PURE__ */ new Map();
-  for (const [i, m] of mutuals.entries()) {
-    const network = i < HOP_TOP_MUTUALS;
-    const reactions = await pages(
-      "reactions",
-      m.memberId,
-      network,
-      () => deps.unipile.reactionsOf(acct, m.memberId)
-    );
-    const comments = await pages(
-      "comments",
-      m.memberId,
-      network,
-      () => deps.unipile.commentsOf(acct, m.memberId)
-    );
-    mPages.set(m.personId, { reactions, comments });
-  }
-  const posts = tPosts?.items ?? [];
-  const postBy = /* @__PURE__ */ new Map();
-  for (const p2 of posts) for (const k of p2.keys) postBy.set(k, p2);
-  const postOf = (keys) => keys.map((k) => postBy.get(k)).find((p2) => !!p2);
-  const ownReplies = (tComments?.items ?? []).filter((c) => c.threadId && postOf(c.postKeys));
-  const repliedPosts = new Set(ownReplies.map((c) => postOf(c.postKeys).id));
-  const threadPosts = posts.filter((p2) => !p2.repostOf && p2.comments !== 0).sort((a, b) => Number(repliedPosts.has(b.id)) - Number(repliedPosts.has(a.id)) || byDateDesc(a, b)).slice(0, HOP_THREAD_POSTS);
-  const threads = /* @__PURE__ */ new Map();
-  for (const p2 of threadPosts) {
-    const th = await pages("thread", p2.id, true, () => deps.unipile.postComments(acct, p2.id));
-    if (th) threads.set(p2.id, th);
-  }
-  const personOf = /* @__PURE__ */ new Map([[T.memberId, T.personId]]);
-  for (const m of mutuals) if (!personOf.has(m.memberId)) personOf.set(m.memberId, m.personId);
-  const isMutual = (memberId) => !!memberId && memberId !== T.memberId && personOf.has(memberId);
-  const engagement = [];
-  const reactionVolume = /* @__PURE__ */ new Map();
-  if (tReactions && !tReactions.failed) reactionVolume.set(T.personId, tReactions.items.length);
-  for (const m of mutuals) {
-    const pg = mPages.get(m.personId);
-    if (pg.reactions && !pg.reactions.failed) reactionVolume.set(m.personId, pg.reactions.items.length);
-    for (const r of pg.reactions?.items ?? []) {
-      if (r.onComment || r.authorId !== T.memberId) continue;
-      const post = postOf(r.postKeys);
-      engagement.push({
-        actorId: m.personId,
-        otherId: T.personId,
-        kind: "reaction",
-        postAuthorId: T.personId,
-        postId: post?.id ?? r.postKeys[0],
-        ...post?.at ? { at: post.at } : {}
-      });
-    }
-    for (const c of pg.comments?.items ?? []) {
-      const post = postOf(c.postKeys);
-      if (!post) continue;
-      engagement.push({
-        actorId: m.personId,
-        otherId: T.personId,
-        kind: "comment",
-        postAuthorId: T.personId,
-        postId: post.id,
-        commentId: normId(c.id) ?? `${post.id}:${c.at ?? ""}`,
-        ...c.at ? { at: c.at } : {}
-      });
-    }
-  }
-  for (const r of tReactions?.items ?? []) {
-    if (r.onComment || !isMutual(r.authorId)) continue;
-    const other = personOf.get(r.authorId);
-    engagement.push({
-      actorId: T.personId,
-      otherId: other,
-      kind: "reaction",
-      postAuthorId: other,
-      postId: r.postKeys[0]
-    });
-  }
-  const threadAuthor = /* @__PURE__ */ new Map();
-  for (const [postId, th] of threads) {
-    const post = postBy.get(postId);
-    for (const c of th.items) {
-      const id = normId(c.id);
-      if (id && c.authorId) threadAuthor.set(id, c.authorId);
-      if (!isMutual(c.authorId)) continue;
-      engagement.push({
-        actorId: personOf.get(c.authorId),
-        otherId: T.personId,
-        kind: "comment",
-        postAuthorId: T.personId,
-        postId,
-        commentId: id ?? c.id,
-        ...c.at ?? post?.at ? { at: c.at ?? post?.at } : {}
-      });
-    }
-  }
-  for (const c of ownReplies) {
-    const author = threadAuthor.get(normId(c.threadId) ?? "");
-    if (!isMutual(author)) continue;
-    const post = postOf(c.postKeys);
-    engagement.push({
-      actorId: T.personId,
-      otherId: personOf.get(author),
-      kind: "reply",
-      postAuthorId: T.personId,
-      postId: post.id,
-      commentId: normId(c.id) ?? `${post.id}:${c.threadId}`,
-      ...c.at ? { at: c.at } : {}
-    });
-  }
-  const mentions2 = [];
-  for (const p2 of posts) {
-    if (isMutual(p2.repostOf)) {
-      const other = personOf.get(p2.repostOf);
-      engagement.push({
-        actorId: T.personId,
-        otherId: other,
-        kind: "repost",
-        postAuthorId: other,
-        postId: p2.id,
-        ...p2.at ? { at: p2.at } : {}
-      });
-    }
-    if (p2.repostOf) continue;
-    for (const mm of p2.mentions) {
-      if (!isMutual(mm)) continue;
-      mentions2.push({
-        authorId: T.personId,
-        mentionedId: personOf.get(mm),
-        postId: p2.id,
-        ...p2.at ? { at: p2.at } : {},
-        tagged: p2.mentions.length
-      });
-    }
-  }
-  const recommendations = [];
-  if (profile && !profile.failed) {
-    for (const r of profile.received)
-      if (isMutual(r.actorId))
-        recommendations.push({
-          authorId: personOf.get(r.actorId),
-          subjectId: T.personId,
-          year: r.year,
-          caption: r.caption
-        });
-    for (const r of profile.given)
-      if (isMutual(r.actorId))
-        recommendations.push({
-          authorId: T.personId,
-          subjectId: personOf.get(r.actorId),
-          year: r.year,
-          caption: r.caption
-        });
-  }
-  const followers = /* @__PURE__ */ new Map();
-  for (const [id, n] of Object.entries(input.followers ?? {}))
-    if (typeof n === "number" && Number.isFinite(n)) followers.set(id, n);
-  if (profile?.followers !== void 0) {
-    followers.set(T.personId, profile.followers);
-    out.target.followers = profile.followers;
-  }
-  if (profile?.connections !== void 0) out.target.connections = profile.connections;
-  out.evidence = {
-    userId: input.userId,
-    people: /* @__PURE__ */ new Set([T.personId, ...mutuals.map((m) => m.personId)]),
-    engagement,
-    followers,
-    reactionVolume,
-    recommendations,
-    mentions: mentions2,
-    now
-  };
-  out.ties = pairEvidenceTies(out.evidence);
-  const seen = (p2) => !!p2 && !p2.failed;
-  const tSide = seen(tPosts) && seen(tReactions) && seen(tComments);
-  const recChecked = seen(profile) && !profile.throttled;
-  for (const m of mutuals) {
-    const pg = mPages.get(m.personId);
-    const kinds = [];
-    if (tSide && seen(pg.reactions) && seen(pg.comments)) kinds.push("linkedin_engagement");
-    if (seen(tPosts)) kinds.push("linkedin_mention");
-    if (recChecked) kinds.push("linkedin_recommendation");
-    if (!kinds.length) continue;
-    const [aId, bId] = m.personId < T.personId ? [m.personId, T.personId] : [T.personId, m.personId];
-    out.checked.push({ aId, bId, kinds });
-  }
-  out.complete = !out.stoppedBy && !!profile && !!tPosts && !!tReactions && !!tComments && mutuals.slice(0, HOP_TOP_MUTUALS).every((m) => {
-    const pg = mPages.get(m.personId);
-    return !!pg.reactions && !!pg.comments;
-  }) && threadPosts.every((p2) => threads.has(p2.id));
-  return out;
-}
-function dedupeRefs(refs) {
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  for (const r of refs) {
-    if (!r.personId || !r.memberId || seen.has(r.personId)) continue;
-    seen.add(r.personId);
-    out.push(r);
-  }
-  return out;
-}
-
-// supabase/functions/_shared/paths/hopJob.ts
-var HOP_JOB_MUTUALS = 25;
-var HOP_PACE_MS = [400, 1500];
-var dayStart = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-var SHARED_LEDGER_PER_DAY = { profile: 100, posts: 100 };
-function sharedLedgerBucket(kind, accountId, now, limit2) {
-  const day2 = now.toISOString().slice(0, 10);
-  const end = /* @__PURE__ */ new Date(`${day2}T00:00:00Z`);
-  end.setUTCDate(end.getUTCDate() + 1);
-  return { key: `connectors:li:${kind}:${day2}:${accountId}`, limit: limit2, expires: end.toISOString() };
-}
-function sqlHopBudget(db2, now, opts = {}) {
-  const limit2 = opts.limit ?? HOP_READS_PER_DAY;
-  const shared = opts.shared ?? SHARED_LEDGER_PER_DAY;
-  const take3 = sqlTake(db2);
-  return {
-    async take(accountId, userId, ledger) {
-      const t = now();
-      const [r] = await db2.sql`
-        select coalesce(sum(units), 0)::int as n from orbit.usage_ledger
-         where account_id = ${accountId} and provider = 'unipile' and operation = ${HOP_READ_OPERATION}
-           and created_at >= ${dayStart(t)}::timestamptz`;
-      if ((r?.n ?? 0) >= limit2) return false;
-      const b = sharedLedgerBucket(ledger, accountId, t, shared[ledger]);
-      const [used] = await db2.sql`
-        select count from public.orbit_proxy_counters where bucket = ${b.key} and expires_at >= ${t}::timestamptz`;
-      if ((used?.count ?? 0) >= b.limit) return false;
-      if (!(await take3([b])).allowed) return false;
-      await db2.sql`
-        insert into orbit.usage_ledger (user_id, provider, operation, units, cost_usd, account_id, created_at)
-        values (${userId}::uuid, 'unipile', ${HOP_READ_OPERATION}, 1, 0, ${accountId}, ${t}::timestamptz)`;
-      return true;
-    }
-  };
-}
-var doneKey = (accountId, memberId) => cacheKey("unipile", { op: "hop_done", accountId, memberId });
-async function linkedinAccountOf(db2, userId) {
-  const [a] = await db2.sql`
-    select external_account_id from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
-  return a?.external_account_id ?? void 0;
-}
-var tieRow = (t) => ({
-  a: t.aId,
-  b: t.bId,
-  kind: t.kind,
-  weight: t.weight,
-  confidence: t.confidence,
-  evidence: t.evidence,
-  firstSeenAt: t.firstSeenAt,
-  lastSeenAt: t.lastSeenAt
-});
-async function storeHopEvidence(db2, userId, r, now) {
-  const checked = new Map(r.checked.map((c) => [`${c.aId}|${c.bId}`, new Set(c.kinds)]));
-  const replace = [];
-  const add2 = [];
-  for (const t of r.ties) (checked.get(`${t.aId}|${t.bId}`)?.has(t.kind) ? replace : add2).push(t);
-  await upsertTies(db2, userId, replace.map(tieRow), now);
-  let added = 0;
-  for (const t of add2) {
-    const rows = await db2.sql`
-      insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
-                              last_seen_at)
-      values (${userId}::uuid, ${t.aId}::uuid, ${t.bId}::uuid, ${t.kind}, ${t.weight}::real, ${t.confidence}::real,
-              ${t.evidence}::jsonb, coalesce(${t.firstSeenAt ?? null}::timestamptz, ${now}::timestamptz),
-              coalesce(${t.lastSeenAt ?? null}::timestamptz, ${now}::timestamptz))
-      on conflict (user_id, a_person_id, b_person_id, kind) do nothing
-      returning 1`;
-    added += rows.length;
-  }
-  let deleted = 0;
-  for (const c of r.checked) {
-    const keep2 = replace.filter((t) => t.aId === c.aId && t.bId === c.bId).map((t) => t.kind);
-    deleted += await deleteTies(db2, userId, c.aId, c.bId, c.kinds, keep2);
-  }
-  return { upserted: replace.length, added, deleted };
-}
-async function deleteTies(db2, userId, aId, bId, kinds, keep2 = [], by = { actor: "system", reason: "hop_evidence" }) {
-  const [lo, hi] = aId < bId ? [aId, bId] : [bId, aId];
-  const gone = await db2.sql`
-    delete from orbit.ties
-     where user_id = ${userId}::uuid and a_person_id = ${lo}::uuid and b_person_id = ${hi}::uuid
-       and kind = any(${[...kinds]}::text[]) and not (kind = any(${[...keep2]}::text[]))
-    returning id`;
-  for (const g of gone)
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, ${by.actor}, 'sync.delete', 'ties', ${g.id}, ${{ reason: by.reason }}::jsonb)`;
-  return gone.length;
-}
-async function runHopEvidenceJob(s, userId, payload) {
-  const targetId = typeof payload.targetPersonId === "string" ? payload.targetPersonId : "";
-  const mutualIds = Array.isArray(payload.mutualPersonIds) ? payload.mutualPersonIds.filter((x) => typeof x === "string").slice(0, HOP_JOB_MUTUALS) : [];
-  if (!/^[0-9a-f-]{36}$/i.test(targetId)) return { status: "skipped", reason: "no target" };
-  if (!s.unipile.configured) return { status: "skipped", reason: "unconfigured" };
-  const accountId = await linkedinAccountOf(s.db, userId);
-  if (!accountId) return { status: "skipped", reason: "LinkedIn not connected" };
-  const ids = [targetId, ...mutualIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x))];
-  const rows = await s.db.sql`
-    select id, linkedin_member_id, linkedin_follower_count from orbit.people
-     where user_id = ${userId}::uuid and id = any(${ids}::uuid[]) and deleted_at is null and merged_into is null
-       and not is_self`;
-  const byId = new Map(rows.map((r2) => [r2.id, r2]));
-  const t = byId.get(targetId);
-  if (!t?.linkedin_member_id) return { status: "skipped", reason: "the target's member id is unknown" };
-  const mutuals = [];
-  for (const id of mutualIds) {
-    const m = byId.get(id);
-    if (m?.linkedin_member_id && id !== targetId)
-      mutuals.push({ personId: id, memberId: m.linkedin_member_id });
-  }
-  if (!mutuals.length) return { status: "skipped", reason: "no mutual with a member id" };
-  const followers = {};
-  for (const r2 of rows)
-    if (typeof r2.linkedin_follower_count === "number") followers[r2.id] = r2.linkedin_follower_count;
-  const cache4 = sqlCache(s.db, s.now);
-  const [lo, hi] = HOP_PACE_MS;
-  const r = await gatherHopEvidence(
-    {
-      unipile: s.unipile,
-      cache: cache4,
-      budget: sqlHopBudget(s.db, s.now),
-      clock: () => s.now().getTime(),
-      pace: () => s.sleep(lo + Math.floor(s.random() * (hi - lo))),
-      targetTake: s.targetTake
-    },
-    {
-      userId,
-      unipileAccountId: accountId,
-      target: { personId: targetId, memberId: t.linkedin_member_id },
-      mutuals,
-      followers
-    }
-  );
-  const now = s.now();
-  const stored2 = await storeHopEvidence(s.db, userId, r, now);
-  if (r.target.followers !== void 0 || r.target.connections !== void 0)
-    await s.db.sql`
-      update orbit.people set
-        linkedin_follower_count = coalesce(${r.target.followers ?? null}::int, linkedin_follower_count),
-        linkedin_connections_count = coalesce(${r.target.connections ?? null}::int, linkedin_connections_count)
-       where id = ${targetId}::uuid and user_id = ${userId}::uuid`;
-  if (r.complete)
-    await cache4.put(userId, {
-      key: await doneKey(accountId, t.linkedin_member_id),
-      provider: "unipile",
-      response: { at: now.toISOString(), reads: r.reads },
-      expiresAt: new Date(now.getTime() + HOP_CACHE_MS)
-    });
-  return {
-    status: "ok",
-    reads: r.reads,
-    cached: r.cached,
-    ties: r.ties.length,
-    deleted: stored2.deleted,
-    complete: r.complete,
-    ...r.stoppedBy ? { stoppedBy: r.stoppedBy } : {},
-    errors: r.errors
-  };
-}
-
-// supabase/functions/_shared/paths/find.ts
-var DAY10 = 864e5;
-var TIE_KIND_SET = new Set(TIE_KINDS);
-var personColumns = (hidden) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
-       o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
-       p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
-  from orbit.people p
-  left join orbit.organizations o on o.id = p.org_id
-  left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
- where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null
-   and orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[])`;
-var RANKING_EVIDENCE_KEYS = [
-  "reciprocal",
-  "wBy",
-  "threads",
-  "events",
-  "messages",
-  "items",
-  "firstAt",
-  "lastAt",
-  "ongoing",
-  "current",
-  "toYear"
-];
-var slimKey = (k) => k === "current" ? `'current', case when jsonb_typeof(t.evidence->'current') = 'array'
-         then (select coalesce(jsonb_agg(0), '[]'::jsonb) from jsonb_array_elements(t.evidence->'current')) end` : `'${k}', t.evidence->'${k}'`;
-var SLIM_EVIDENCE = `jsonb_strip_nulls(jsonb_build_object(${RANKING_EVIDENCE_KEYS.map(slimKey).join(", ")}))`;
-var TIE_COLUMNS = (slim) => `t.a_person_id, t.b_person_id, t.kind, t.weight, t.confidence, ${slim ? SLIM_EVIDENCE : "t.evidence"} as evidence,
-   t.first_seen_at, t.last_seen_at`;
-async function graphContext(db2, userId, now, src = NO_SOURCES) {
-  const intros = await db2.sql`
-    select introducer_person_id, status, asked_at, outcome_at from orbit.intro_requests
-     where user_id = ${userId}::uuid and introducer_person_id is not null`;
-  const goals = await db2.sql`
-    select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`;
-  const targetOrgs = new Set(
-    goals.flatMap((g) => g.targets?.organizations ?? []).map((o) => o.toLowerCase().trim())
-  );
-  const owes = await db2.sql`
-    select distinct m.from_person_id as person_id from orbit.threads t
-      join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
-     where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
-       and t.provider <> all(${src.excluded.providers}::text[])
-       and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY10)}::timestamptz`;
-  const blockedRows = await db2.sql`
-    select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`;
-  return {
-    intros,
-    targetOrgs,
-    owes: new Set(owes.map((o) => o.person_id)),
-    blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
-    src,
-    hidden: await hiddenPeople(db2, userId, src)
-  };
-}
-function graphPerson(r, c, now) {
-  const mine = c.intros.filter((i) => i.introducer_person_id === r.id);
-  const declined = mine.filter((i) => i.status === "declined").map((i) => iso3(i.outcome_at ?? i.asked_at)).sort().pop();
-  const org = r.org_name ?? r.org_raw ?? void 0;
-  return {
-    id: r.id,
-    name: r.first_name ?? r.display_name.split(/\s+/)[0],
-    displayName: r.display_name,
-    score: r.score ?? 0,
-    reciprocity: num3(r.reciprocity),
-    sharesGoalTargetOrg: !!org && c.targetOrgs.has(org.toLowerCase().trim()),
-    askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY10),
-    introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
-    owesReply: c.owes.has(r.id),
-    lastContactAt: iso3(r.last_interaction_at) ?? void 0,
-    hidden: !!r.hidden_at || r.do_not_contact,
-    declinedIntroAt: declined,
-    title: r.title ?? void 0,
-    org,
-    isAlumni: r.is_alumni,
-    linkedinUrl: r.linkedin_url ?? void 0,
-    memberId: r.linkedin_member_id ?? void 0,
-    doNotContact: r.do_not_contact
-  };
-}
-var tieKey = (a, b, kind) => `${a}|${b}|${kind}`;
-function tieOf(t, userId) {
-  return {
-    id: tieKey(t.a_person_id, t.b_person_id, t.kind),
-    userId,
-    aId: t.a_person_id,
-    bId: t.b_person_id,
-    kind: t.kind,
-    weight: num3(t.weight),
-    confidence: num3(t.confidence),
-    evidence: t.evidence ?? {},
-    firstSeenAt: iso3(t.first_seen_at) ?? void 0,
-    lastSeenAt: iso3(t.last_seen_at) ?? void 0
-  };
-}
-function addTies(g, rows) {
-  const off = new Set(g.ctx.src.excluded.tieKinds);
-  for (const t of rows) {
-    if (!TIE_KIND_SET.has(t.kind) || t.a_person_id === g.selfId || t.b_person_id === g.selfId) continue;
-    if (off.has(t.kind) || g.ctx.hidden.has(t.a_person_id) || g.ctx.hidden.has(t.b_person_id)) continue;
-    const tie = tieOf(t, g.userId);
-    g.ties.set(tie.id, tie);
-  }
-}
-function rebuildPairs(g) {
-  g.pairs = combineTies([...g.ties.values()], g.now);
-}
-async function loadGraph(db2, userId, now, opts = {}) {
-  return loadWhole(db2, userId, now, opts.slim ?? false, opts.sources);
-}
-async function loadWhole(db2, userId, now, slim, src = NO_SOURCES) {
-  const rows = await db2.query(`select ${personColumns("$2")}`, [userId, src.hidden]);
-  const ctx = await graphContext(db2, userId, now, src);
-  const g = graphOf(userId, now, ctx, rows);
-  addTies(
-    g,
-    await db2.query(`select ${TIE_COLUMNS(slim)} from orbit.ties t where t.user_id = $1::uuid`, [
-      userId
-    ])
-  );
-  rebuildPairs(g);
-  if (!slim) for (const k of g.pairs.keys()) g.full.add(k);
-  return g;
-}
-function graphOf(userId, now, ctx, rows) {
-  let selfId = null;
-  const people = /* @__PURE__ */ new Map();
-  for (const r of rows) {
-    if (r.is_self) selfId = r.id;
-    else people.set(r.id, graphPerson(r, ctx, now));
-  }
-  return {
-    userId,
-    now,
-    ctx,
-    selfId,
-    people,
-    pairs: /* @__PURE__ */ new Map(),
-    blocked: ctx.blocked,
-    ties: /* @__PURE__ */ new Map(),
-    full: /* @__PURE__ */ new Set()
-  };
-}
-async function loadFriendLayer(db2, userId, hidden = NO_SOURCES.hidden) {
-  const friends = await sharingFriends(db2, userId);
-  if (!friends.length) return { friends, shares: [] };
-  const all = [];
-  for (const friend of friends)
-    for (const share of await visibleShares(db2, friend)) all.push({ friend, share });
-  const matches = await matchShares(
-    db2,
-    userId,
-    all.map((x) => x.share),
-    hidden
-  );
-  return {
-    friends,
-    shares: all.map((x) => ({ ...x, matchesPersonId: matches.get(x.share.person_id) }))
-  };
-}
-async function resolvePersonRef(db2, userId, p2) {
-  const url = cleanLinkedInUrl(p2.linkedinUrl);
-  const slug = linkedInSlugOf(url);
-  const [hit] = await db2.sql`
-    select p.id from orbit.people p
-     where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
-       and ((${p2.memberId ?? null}::text is not null and p.linkedin_member_id = ${p2.memberId ?? null})
-         or (${slug ?? null}::text is not null and lower(p.linkedin_slug) = ${slug ?? null})
-         or (${url ?? null}::text is not null and lower(rtrim(p.linkedin_url, '/')) = ${url ?? null})
-         or exists (select 1 from orbit.person_identities i where i.person_id = p.id
-                     and ((i.kind = 'linkedin_member' and i.value_norm = ${p2.memberId ?? ""})
-                       or (i.kind = 'linkedin_slug' and i.value_norm = ${slug ?? ""}))))
-     order by p.merged_into is null desc limit 1`;
-  if (hit) return hit.id;
-  const name = p2.name.trim().toLowerCase();
-  if (!name) return null;
-  const byName = await db2.sql`
-    select id from orbit.people
-     where user_id = ${userId}::uuid and deleted_at is null and not is_self and lower(display_name) = ${name}
-     limit 2`;
-  return byName.length === 1 ? byName[0].id : null;
-}
-function bestReach(g, personId, goal, now) {
-  const p2 = g.people.get(personId);
-  if (!p2) return null;
-  const r = rankWarmPaths({
-    targetId: personId,
-    target: { name: p2.name, isAlum: p2.isAlumni, title: p2.title },
-    goal,
-    people: g.people,
-    pairs: g.pairs,
-    blockedPairs: g.blocked,
-    now,
-    limit: 1
-  });
-  if (r.direct) return Math.min(1, r.direct.score / 100);
-  return r.paths[0]?.p ?? null;
-}
-
-// supabase/functions/_shared/email/messages.ts
-var INBOX_URL = "https://tryorbit.today/inbox";
-function needsYouEmail(o) {
-  return renderEmail({
-    subject: `${o.personFirstName} asked one thing`,
-    preheader: "Answer it in one line and Orbit drafts the reply.",
-    headline: `${o.personFirstName} asked one thing`,
-    paragraphs: ["Answer it in one line and Orbit drafts the reply."],
-    cta: { label: "Reply in Orbit", url: INBOX_URL },
-    footer: "You get this when a reply needs you and Orbit has been closed for a few hours.",
-    text: `${o.personFirstName} asked one thing. Reply in Orbit.
-
-${INBOX_URL}`
-  });
-}
-
-// supabase/functions/_shared/replies/cards.ts
-var CARD_TTL_DAYS = 14;
-var CLOSED_AFTER_MS = 4 * 36e5;
-async function raiseCard(db2, userId, c) {
-  const expires = new Date(c.now.getTime() + CARD_TTL_DAYS * 864e5);
-  const [row] = await db2.sql`
-    insert into orbit.suggestions (user_id, kind, person_id, chat_id, draft_id, message_id, priority_score, reason_text,
-                                   signals, payload, status, dedupe_key, expires_at, created_at, updated_at)
-    values (${userId}::uuid, ${c.kind}, ${c.personId ?? null}::uuid, ${c.chatId ?? null}::uuid, ${c.draftId ?? null}::uuid,
-            ${c.messageId ?? null}::uuid, ${c.priority ?? 0.7}::real, ${c.reasonText}, ${c.signals ?? {}}::jsonb,
-            ${c.payload ?? {}}::jsonb, 'pending', ${c.dedupeKey}, ${expires}::timestamptz, ${c.now}::timestamptz,
-            ${c.now}::timestamptz)
-    on conflict (user_id, dedupe_key) do update
-      set reason_text = excluded.reason_text, signals = excluded.signals, payload = excluded.payload,
-          expires_at = excluded.expires_at, updated_at = excluded.updated_at
-    returning id, (xmax = 0) as inserted`;
-  if (row?.inserted && c.notify)
-    await db2.sql`
-      insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
-      values (${userId}::uuid, ${c.notify.kind}, ${c.notify.title}, ${c.notify.body ?? null}, ${c.notify.link ?? null},
-              ${c.now}::timestamptz, ${c.now}::timestamptz)`;
-  return row.id;
-}
-async function lastSeenAt(db2, userId) {
-  const [r] = await db2.sql`
-    select max(coalesce(last_used_at, created_at)) as at from orbit.sessions
-     where user_id = ${userId}::uuid and revoked_at is null`;
-  return r?.at ? new Date(r.at) : void 0;
-}
-async function mailIfAway(s, userId, p2) {
-  if (!s.mailer.configured) return { sent: false, reason: "unconfigured" };
-  const seen = await lastSeenAt(s.db, userId);
-  if (seen && p2.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: "app_open" };
-  const [u2] = await s.db.sql`select email from orbit.users where id = ${userId}::uuid`;
-  if (!u2?.email) return { sent: false, reason: "no_email" };
-  const r = await s.mailer.send({ to: u2.email, ...needsYouEmail({ personFirstName: p2.personFirstName }) });
-  if (!r.ok) return { sent: false, reason: r.error };
-  await s.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'system', 'needs_you.mailed', 'users', ${userId}, ${{ id: r.id }}::jsonb)`;
-  return { sent: true };
-}
-
-// supabase/functions/_shared/replies/breaker.ts
-var DECLINES_PER_DAY = 2;
-function pausedGoalsOf(settings) {
-  const v = settings?.autopilot_paused_goals;
-  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
-  const out = {};
-  for (const [goalId, p2] of Object.entries(v)) {
-    if (!p2 || typeof p2 !== "object") continue;
-    const g = p2;
-    out[goalId] = {
-      reason: g.reason ?? "student",
-      text: typeof g.text === "string" ? g.text : "Paused",
-      until: typeof g.until === "string" ? g.until : null,
-      at: typeof g.at === "string" ? g.at : ""
-    };
-  }
-  return out;
-}
-var OUTREACH_KINDS = /* @__PURE__ */ new Set([
-  "outreach",
-  "first_touch",
-  "warm_first_touch",
-  "bump",
-  "nurture",
-  "reengage",
-  "congratulate",
-  "referral_ask",
-  "intro_request",
-  "report_back"
-]);
-function breakerHolds(kind) {
-  return !kind || OUTREACH_KINDS.has(kind);
-}
-function goalPaused(settings, goalId, now) {
-  if (!goalId) return false;
-  const p2 = pausedGoalsOf(settings)[goalId];
-  if (!p2) return false;
-  return p2.until === null || new Date(p2.until).getTime() > now.getTime();
-}
-async function setGoalPause(db2, userId, goalId, pause) {
-  const [u2] = await db2.sql`
-    select settings from orbit.users where id = ${userId}::uuid`;
-  const goals = pausedGoalsOf(u2?.settings);
-  if (pause) goals[goalId] = pause;
-  else delete goals[goalId];
-  await db2.sql`
-    update orbit.users set settings = settings || jsonb_build_object('autopilot_paused_goals', ${goals}::jsonb)
-     where id = ${userId}::uuid`;
-  return goals;
-}
-var WHAT = {
-  unsubscribe: "asked to stop",
-  declines: "declined, the second today",
-  bounce: "bounced",
-  send_error: "could not be sent to",
-  pushback: "pushed back on a first message Orbit sent"
-};
-async function tripBreaker(db2, userId, p2) {
-  const [u2] = await db2.sql`
-    select settings from orbit.users where id = ${userId}::uuid`;
-  const goalTitle = p2.goalId ? (await db2.sql`select title from orbit.goals where id = ${p2.goalId}::uuid`)[0]?.title : void 0;
-  const where = p2.company?.trim() || goalTitle || "first messages";
-  const text4 = `${p2.personName} ${WHAT[p2.reason]}. Paused ${where}${p2.company?.trim() || goalTitle ? " first messages" : ""}.`;
-  if (p2.goalId && goalPaused(u2?.settings, p2.goalId, p2.now)) return { tripped: false, text: text4 };
-  if (p2.goalId)
-    await setGoalPause(db2, userId, p2.goalId, {
-      reason: p2.reason,
-      text: text4,
-      until: null,
-      at: p2.now.toISOString()
-    });
-  await db2.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'system', 'autopilot.breaker', 'goals', ${p2.goalId ?? userId},
-            ${{ reason: p2.reason, personId: p2.personId, messageId: p2.messageId ?? null, goalId: p2.goalId }}::jsonb)`;
-  await raiseCard(db2, userId, {
-    kind: "breaker",
-    dedupeKey: `breaker:${p2.goalId ?? "account"}:${p2.messageId ?? p2.personId ?? p2.now.toISOString()}`,
-    reasonText: `${text4} Read it?`,
-    personId: p2.personId,
-    messageId: p2.messageId ?? null,
-    signals: { reason: p2.reason, goalId: p2.goalId },
-    payload: { goalId: p2.goalId, reason: p2.reason, personName: p2.personName, company: p2.company ?? null },
-    priority: 0.9,
-    now: p2.now,
-    notify: {
-      kind: "system",
-      title: text4,
-      link: p2.personId ? `/people/${p2.personId}` : "/settings/autopilot"
-    }
-  });
-  return { tripped: true, text: text4 };
-}
-async function declinesToday(db2, userId, goalId, dayStart2) {
-  const [r] = await db2.sql`
-    select count(distinct m.id)::int as n
-      from orbit.messages m
-      join orbit.chats c on c.user_id = m.user_id and c.person_id = m.from_person_id
-     where m.user_id = ${userId}::uuid and m.direction = 'in' and m.reply_class = 'decline'
-       and m.sent_at >= ${dayStart2}::timestamptz
-       and (${goalId}::uuid is null or c.goal_id = ${goalId}::uuid)`;
-  return r?.n ?? 0;
-}
-async function pushbackOnAutoFirst(db2, userId, m, now) {
-  if (!m.from_person_id || m.reply_class !== "decline" && m.reply_class !== "objection") return false;
-  const [d] = await db2.sql`
-    select d.goal_id, p.display_name, coalesce(o.name, p.org_raw) as org from orbit.drafts d
-      join orbit.people p on p.id = d.person_id
-      left join orbit.organizations o on o.id = p.org_id
-     where d.user_id = ${userId}::uuid and d.person_id = ${m.from_person_id}::uuid and d.auto_rung = 'first_touch'
-       and d.status = 'sent' and d.sent_at <= ${new Date(m.sent_at)}::timestamptz
-       and exists (select 1 from orbit.audit_log a where a.target_table = 'drafts' and a.target_id = d.id::text
-                    and a.action = 'draft.auto_sent')
-     order by d.sent_at desc limit 1`;
-  if (!d) return false;
-  const r = await tripBreaker(db2, userId, {
-    goalId: d.goal_id,
-    reason: "pushback",
-    personId: m.from_person_id,
-    personName: d.display_name,
-    company: d.org,
-    messageId: m.id,
-    now
-  });
-  return r.tripped;
-}
-
-// packages/core/src/email/funnel.ts
-var LINK_REPLY = "Hi {first},\n\nThanks so much for getting back to me. Here is my calendar, pick any time that works for you:\n\n{link}\n\nLooking forward to it.";
-function funnelFor(funnels, personId) {
-  if (!funnels?.length) return void 0;
-  let best;
-  for (const f of funnels)
-    if (f.personIds.includes(personId) && (!best || f.createdAt > best.createdAt)) best = f;
-  return best;
-}
-function fillFunnelText(text4, v) {
-  const out = text4.replace(/\{\{?\s*(first|company|link)\s*\}?\}/gi, (_w, name) => {
-    const key2 = name.toLowerCase();
-    return v[key2]?.trim() || (key2 === "first" ? "there" : "");
-  }).replace(/[ \t]+([,.!?])/g, "$1").replace(/[ \t]{2,}/g, " ").trim();
-  const sign = v.signOff?.trim();
-  return sign && !out.toLowerCase().endsWith(sign.toLowerCase()) ? `${out}
-
-Best,
-${sign}` : out;
-}
-function funnelReply(f, v) {
-  if (!f || f.interested === "slots") return void 0;
-  if (f.interested === "link") {
-    if (!v.link) return void 0;
-    return fillFunnelText(f.reply?.trim() || LINK_REPLY, v);
-  }
-  return f.reply?.trim() ? fillFunnelText(f.reply, v) : void 0;
-}
-
-// supabase/functions/_shared/replies/replies.ts
-var needsYouKey = (messageId) => `needs_you:${messageId}`;
-function questionOf(extraction, text4) {
-  const llm = extraction?.llm?.question;
-  if (typeof llm === "string" && llm.trim()) return llm.trim();
-  const own = extraction?.question;
-  if (typeof own === "string" && own.trim()) return own.trim();
-  const body2 = stripQuotedReply(text4);
-  const sentence2 = body2.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).find((s) => s.endsWith("?"));
-  return sentence2 ?? (holdsQuestion(body2) ? body2.trim().slice(0, 200) : null);
-}
-function replyRequest(m, userId, actor) {
-  if (m.reply_class === "unsubscribe")
-    throw new HttpError(409, "unsubscribe", "they asked not to be contacted; no reply is drafted");
-  if (!m.from_person_id) throw new HttpError(409, "unknown_sender", "Orbit does not know who sent this yet");
-  return {
-    userId,
-    personId: m.from_person_id,
-    kind: "reply",
-    channel: m.provider,
-    replyToMessageId: m.id,
-    actor
-  };
-}
-async function draftsOnItsOwn(db2, userId, m) {
-  const [r] = await db2.sql`
-    select (select settings from orbit.users where id = ${userId}::uuid) as settings,
-           exists (
-             select 1 from orbit.messages o
-              where o.thread_id = ${m.thread_id}::uuid and o.user_id = ${userId}::uuid and o.direction = 'out'
-                and o.sent_at < ${new Date(m.sent_at)}::timestamptz) as wrote,
-           (select autonomy_level from orbit.users where id = ${userId}::uuid)::int as level,
-           (select g.autonomy_level from orbit.drafts d join orbit.goals g on g.id = d.goal_id
-             where d.user_id = ${userId}::uuid and d.person_id = ${m.from_person_id}::uuid and d.status = 'sent'
-             order by d.sent_at desc nulls last limit 1)::int as goal_level`;
-  const level = Math.max(num3(r?.level), num3(r?.goal_level));
-  const repliesOn = r?.settings?.auto_replies === true;
-  const inFunnel = !!m.from_person_id && !!funnelFor(r?.settings?.reply_funnels, m.from_person_id);
-  return { theirOutreach: !!r?.wrote, autopilot: level >= 1 || repliesOn || inFunnel };
-}
-var DRAFT_CLASSES = new Set(
-  Object.keys(REPLY_NEXT_ACTION).filter((c) => REPLY_NEXT_ACTION[c].drafts)
-);
-async function maybeAutoReply(db2, userId, messageId, deps = {}) {
-  const s = deps.services ?? makeServices(deps.config ?? { env: {} }, { db: db2, now: deps.now });
-  const now = s.now();
-  const m = await loadReplyMessage(db2, userId, messageId);
-  const cls = m.reply_class;
-  if (!cls) return { action: "none", reason: "not_classified" };
-  const step = REPLY_NEXT_ACTION[cls];
-  if (!deps.history) await pushbackOnAutoFirst(db2, userId, m, now);
-  if (cls === "decline" || cls === "unsubscribe") {
-    if (m.from_person_id) await closeOnReply(s, userId, m.id, m.from_person_id, cls, now, deps.history);
-    return cls === "unsubscribe" ? { action: "unsubscribed" } : { action: "closed", reason: "decline" };
-  }
-  if (!m.from_person_id) return { action: "none", reason: "unknown_sender" };
-  if (deps.history) return { action: "none", reason: "history" };
-  const own = await draftsOnItsOwn(db2, userId, m);
-  if (!own.theirOutreach) return { action: "none", reason: "not_their_outreach" };
-  if (step.action === "needs_you") {
-    const [full] = await db2.sql`
-      select body_text, snippet, extraction, answer from orbit.messages where id = ${m.id}::uuid`;
-    if (full?.answer) return { action: "none", reason: "answered" };
-    const id = await raiseNeedsYou(s, userId, {
-      messageId: m.id,
-      personId: m.from_person_id,
-      question: questionOf(
-        full?.extraction,
-        full?.body_text ?? full?.snippet ?? ""
-      ) ?? "They asked you something.",
-      now
-    });
-    return { action: "needs_you", suggestionId: id };
-  }
-  if (!step.drafts) return { action: "none", reason: `class ${cls}` };
-  if (!own.autopilot) return { action: "none", reason: "autopilot_off" };
-  const [existing] = await db2.sql`
-    select * from orbit.drafts
-     where user_id = ${userId}::uuid and ask->>'replyToMessageId' = ${m.id}
-       and status not in ('discarded', 'cancelled')
-     order by created_at desc limit 1`;
-  let draft;
-  if (existing) {
-    if (existing.status !== "draft") return { action: "auto_sent", draftId: existing.id };
-    draft = existing;
-  } else {
-    await db2.sql`
-      update orbit.drafts d set status = 'cancelled', cancel_reason = 'superseded'
-       where d.user_id = ${userId}::uuid and d.kind = 'reply' and d.status = 'draft'
-         and d.updated_at < d.created_at + interval '2 seconds'
-         and d.ask->>'replyToMessageId' in (
-           select id::text from orbit.messages
-            where user_id = ${userId}::uuid and thread_id = ${m.thread_id}::uuid and id <> ${m.id}::uuid)`;
-    try {
-      const r = await composeDraftBatched(s, replyRequest(m, userId, "agent"), {
-        handler: "compose.auto_reply",
-        payload: { messageId: m.id, cls },
-        dedupeKey: `reply:${m.id}`
-      });
-      if (r.batched) return { action: "batched" };
-      draft = r.result.draft;
-    } catch (e) {
-      if (e instanceof HttpError) return { action: "none", reason: e.code };
-      throw e;
-    }
-  }
-  return approveIfAllowed(s, userId, draft, cls, now);
-}
-async function autoReplyFromBatch(s, userId, payload, answer) {
-  const db2 = s.db;
-  const m = await loadReplyMessage(db2, userId, payload.messageId);
-  const [state] = await db2.sql`
-    select exists (select 1 from orbit.messages o
-                    where o.user_id = ${userId}::uuid and o.thread_id = ${m.thread_id}::uuid and o.id <> ${m.id}::uuid
-                      and o.sent_at > ${new Date(m.sent_at)}::timestamptz) as newer,
-           exists (select 1 from orbit.drafts d
-                    where d.user_id = ${userId}::uuid and d.ask->>'replyToMessageId' = ${m.id}
-                      and d.status not in ('discarded', 'cancelled')) as answered,
-           coalesce((select do_not_contact from orbit.people where id = ${m.from_person_id}::uuid), false) as dnc`;
-  if (!state || state.newer || state.answered || state.dnc) return null;
-  try {
-    const draft = (await composeFromBatch(s, payload.req, payload.frozen, await answer())).draft;
-    return approveIfAllowed(s, userId, draft, payload.cls, s.now());
-  } catch (e) {
-    if (e instanceof HttpError) return { action: "none", reason: e.code };
-    throw e;
-  }
-}
-async function approveIfAllowed(s, userId, draft, cls, now, extra = {}) {
-  const db2 = s.db;
-  const [u2] = await db2.sql`
-    select email, full_name, autonomy_level, timezone, settings from orbit.users where id = ${userId}::uuid`;
-  const [p2] = await db2.sql`
-    select p.timezone, p.title, p.headline, p.do_not_contact, ts.score::int as score
-      from orbit.people p left join orbit.tie_scores ts on ts.person_id = p.id and ts.user_id = p.user_id
-     where p.id = ${draft.person_id}::uuid`;
-  const [g] = draft.goal_id ? await db2.sql`select autonomy_level from orbit.goals where id = ${draft.goal_id}::uuid` : [];
-  const userTz = validZone(u2.timezone) ?? "America/New_York";
-  const dayStart2 = zonedTime(
-    new Intl.DateTimeFormat("en-CA", { timeZone: userTz }).format(now),
-    0,
-    0,
-    userTz
-  );
-  const [today] = await db2.sql`
-    select count(*)::int as n from orbit.audit_log
-     where user_id = ${userId}::uuid and action = 'draft.auto_approve' and created_at >= ${dayStart2}::timestamptz`;
-  const funnel = funnelFor(u2.settings?.reply_funnels, draft.person_id);
-  if (cls === "interested" && funnel) {
-    const [who] = await db2.sql`
-      select first_name, org_raw as org from orbit.people where id = ${draft.person_id}::uuid`;
-    const words6 = funnelReply(funnel, {
-      first: who?.first_name,
-      company: who?.org,
-      link: typeof u2.settings?.scheduling_link === "string" ? u2.settings.scheduling_link : void 0,
-      signOff: (u2.full_name ?? "").split(/\s+/)[0] || void 0
-    });
-    if (words6 && words6 !== draft.body) {
-      const [kept] = await db2.sql`
-        update orbit.drafts set body = ${words6}, ask = coalesce(ask, '{}'::jsonb) - 'slots'
-         where id = ${draft.id}::uuid and status = 'draft' returning *`;
-      if (kept) draft = kept;
-    }
-  }
-  const repliesOn = u2.settings?.auto_replies === true;
-  const meta2 = draft.ask ?? {};
-  const history = await historyWith(db2, userId, draft.person_id);
-  const level = (n) => n === 0 || n === 1 || n === 2 ? n : void 0;
-  const replyTo = meta2.replyToMessageId ? (await db2.sql`
-          select body_text, snippet from orbit.messages where id = ${meta2.replyToMessageId}::uuid`)[0] : void 0;
-  const verdict = autonomyAllows(
-    {
-      kind: "reply",
-      channel: draft.channel,
-      personId: draft.person_id,
-      subject: draft.subject,
-      body: draft.body
-    },
-    {
-      now,
-      userEmails: [u2.email],
-      userName: u2.full_name ?? "",
-      recipient: {
-        doNotContact: p2?.do_not_contact,
-        title: p2?.title ?? void 0,
-        headline: p2?.headline ?? void 0
-      },
-      history,
-      schedulingLink: typeof u2.settings?.scheduling_link === "string" ? u2.settings.scheduling_link : void 0,
-      offeredSlots: [...meta2.slots ?? [], ...extra.offeredSlots ?? []],
-      timeZone: userTz,
-      userAutonomy: repliesOn ? 2 : level(u2.autonomy_level) ?? 0,
-      goalAutonomy: repliesOn ? void 0 : level(g?.autonomy_level),
-      replyClass: cls,
-      replyHoldsQuestion: holdsQuestion(replyTo?.body_text ?? replyTo?.snippet ?? ""),
-      inThread: !!draft.thread_external_id,
-      recipientScore: repliesOn ? Math.max(p2?.score ?? 0, AUTO_SEND_MIN_SCORE) : p2?.score ?? 0,
-      validatorOk: !!draft.validator?.ok,
-      autoSentToday: today?.n ?? 0,
-      recipientTimeZone: validZone(p2?.timezone) ?? userTz
-    }
-  );
-  const reasons = [...verdict.reasons];
-  const paused = u2.settings?.autopilot_paused_until;
-  if (typeof paused === "string" && new Date(paused).getTime() > now.getTime())
-    reasons.push("autopilot paused");
-  if (!await actionOn(db2, "auto_sends")) reasons.push("paused by Orbit");
-  if (askUserMarkers(`${draft.subject ?? ""}
-${draft.body}`).length) reasons.push("needs_input");
-  if (reasons.length) return { action: "drafted", draftId: draft.id, reasons: [...new Set(reasons)] };
-  const [approved] = await db2.sql`
-    update orbit.drafts set status = 'approved', send_at = ${now}::timestamptz, autonomy_level = 2,
-                            auto_rung = ${cls === "scheduling" ? "schedule" : "reply"}
-     where id = ${draft.id}::uuid and status = 'draft' returning id`;
-  if (!approved) return { action: "drafted", draftId: draft.id, reasons: ["changed meanwhile"] };
-  await db2.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'agent', 'draft.auto_approve', 'drafts', ${draft.id},
-            ${{ hash: messageHash({ channel: draft.channel, subject: draft.subject, body: draft.body }), reply_class: cls }}::jsonb)`;
-  await db2.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'agent', 'reply.auto', 'drafts', ${draft.id}, ${{ reply_class: cls }}::jsonb)`;
-  await s.queue.enqueue({
-    kind: "send.draft",
-    userId,
-    payload: { draftId: draft.id },
-    dedupeKey: `send:${draft.id}`
-  });
-  return { action: "auto_sent", draftId: draft.id };
-}
-async function closeOnReply(s, userId, messageId, personId, cls, now, history = false) {
-  const db2 = s.db;
-  const reason2 = cls === "unsubscribe" ? "asked not to be contacted" : "declined";
-  const [p2] = await db2.sql`
-    select p.display_name, p.first_name, p.org_raw, o.name as org_name, p.do_not_contact
-      from orbit.people p left join orbit.organizations o on o.id = p.org_id
-     where p.id = ${personId}::uuid and p.user_id = ${userId}::uuid`;
-  if (!p2) return;
-  if (!p2.do_not_contact) {
-    await db2.sql`update orbit.people set do_not_contact = true where id = ${personId}::uuid and user_id = ${userId}::uuid`;
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'agent', 'person.do_not_contact', 'people', ${personId}, ${{ source: "reply", reply_class: cls }}::jsonb)`;
-  }
-  await db2.sql`
-    update orbit.drafts set status = 'cancelled', cancel_reason = ${cls}
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid
-       and status in ('draft', 'approved', 'scheduled')`;
-  const chats = await db2.sql`
-    select id, goal_id from orbit.chats where user_id = ${userId}::uuid and person_id = ${personId}::uuid
-       and archived_at is null`;
-  for (const c of chats) await moveChat(db2, userId, c.id, "declined", reason2, now);
-  if (history) return;
-  const goalId = chats.find((c) => c.goal_id)?.goal_id ?? null;
-  const company = p2.org_name ?? p2.org_raw ?? null;
-  await raiseCard(db2, userId, {
-    kind: "needs_you",
-    dedupeKey: `closed:${messageId}`,
-    reasonText: cls === "unsubscribe" ? `${p2.display_name} asked to stop. Orbit closed the thread and will not write to them again.` : `${p2.display_name} declined. Orbit closed the thread and will not write to them again.`,
-    personId,
-    chatId: chats[0]?.id ?? null,
-    messageId,
-    signals: { replyClass: cls, closed: true },
-    payload: { replyClass: cls, closed: true, personName: p2.display_name, company },
-    priority: 0.6,
-    now,
-    notify: {
-      kind: "reply_received",
-      title: `${p2.display_name} ${cls === "unsubscribe" ? "asked to stop" : "declined"}`,
-      link: `/people/${personId}`
-    }
-  });
-  const userTz = validZone(
-    (await db2.sql`select timezone from orbit.users where id = ${userId}::uuid`)[0]?.timezone
-  );
-  const dayStart2 = zonedTime(
-    new Intl.DateTimeFormat("en-CA", { timeZone: userTz ?? "America/New_York" }).format(now),
-    0,
-    0,
-    userTz ?? "America/New_York"
-  );
-  const trips = cls === "unsubscribe" || await declinesToday(db2, userId, goalId, dayStart2) >= DECLINES_PER_DAY;
-  if (trips)
-    await tripBreaker(db2, userId, {
-      goalId,
-      reason: cls === "unsubscribe" ? "unsubscribe" : "declines",
-      personId,
-      personName: p2.display_name,
-      company,
-      messageId,
-      now
-    });
-}
-async function raiseNeedsYou(s, userId, p2) {
-  const [person] = await s.db.sql`
-    select display_name, first_name, org_raw from orbit.people where id = ${p2.personId}::uuid`;
-  const name = person?.display_name ?? "They";
-  const first = person ? firstNameOf({ first_name: person.first_name, display_name: person.display_name }) : "They";
-  const [chat] = await s.db.sql`
-    select id from orbit.chats where user_id = ${userId}::uuid and person_id = ${p2.personId}::uuid and archived_at is null
-     order by updated_at desc limit 1`;
-  const question = p2.question.replace(/\s+/g, " ").trim().slice(0, 300);
-  const id = await raiseCard(s.db, userId, {
-    kind: "needs_you",
-    dedupeKey: needsYouKey(p2.messageId),
-    reasonText: `${name} asked: "${question}" What should I say?`,
-    personId: p2.personId,
-    chatId: chat?.id ?? null,
-    messageId: p2.messageId,
-    signals: { replyClass: "question" },
-    payload: { question, personName: name, replyClass: "question" },
-    priority: 0.85,
-    now: p2.now,
-    notify: {
-      kind: "reply_received",
-      title: `${first} asked one thing`,
-      body: "Answer it in one line and Orbit drafts the reply.",
-      link: "/inbox?tab=needs_you"
-    }
-  });
-  await mailIfAway(s, userId, { personFirstName: first, now: p2.now }).catch(() => void 0);
-  return id;
-}
-
-// supabase/functions/_shared/autopilot/autopilot.ts
-var FIRST_TOUCH = [...AUTO_FIRST_TOUCH_KINDS];
-var HOLD_REASONS = {
-  review_window: "It waits for your evening review.",
-  autopilot_paused: "Autopilot is paused.",
-  [SENDS_PAUSED]: SENDS_PAUSED_TEXT,
-  [AUTO_SENDS_PAUSED]: SENDS_PAUSED_TEXT,
-  [SENDS_PAUSED_TAP]: SENDS_PAUSED_TAP_TEXT,
-  goal_paused: "The breaker paused this goal.",
-  held: "You held it.",
-  needs_input: "It needs one answer from you.",
-  needs_tap: "It waited for your tap. Until twenty first messages go out as Orbit wrote them, each one in the evening batch needs one.",
-  not_approved: "It was never approved.",
-  linkedin_never_auto: "LinkedIn messages always wait for your own tap.",
-  auto_daily_cap: `Orbit already sent ${SEND_CAPS.autoPerDay} on its own today.`,
-  auto_first_touch_daily_cap: `Orbit already sent ${SEND_CAPS.autoFirstTouchesPerDay} first messages on its own today.`,
-  auto_first_touch_weekly_cap: `Orbit already sent ${SEND_CAPS.autoFirstTouchesPerWeek} first messages on its own this week.`,
-  gmail_daily_cap: `Your ${SEND_CAPS.gmailPerDay} emails a day are used up.`,
-  validator: "Orbit wrote it, but it did not pass its own checks, so it waits for you to read it.",
-  no_hook: "Orbit found nothing researched about them to open with, so it waits for you.",
-  voice: `It ${VOICE_HOLD_REASON}, so it waits for your tap.`,
-  send_unconfirmed: "Gmail did not confirm the last try, so Orbit checks your Sent mail before trying again.",
-  send_interrupted: "The send was interrupted, so Orbit checks your Sent mail before trying again.",
-  gmail_unconfirmed: "Orbit could not check your Sent mail to see whether it went. Look there before you send it again.",
-  linkedin_unconfirmed: "LinkedIn did not confirm the message went. Check the chat on LinkedIn before you send it again.",
-  same_firm_today: "Someone at the same firm got a first message this morning, so this one moved to the next morning."
-};
-async function firstTouchRungOf(db2, userId) {
-  const [t] = await db2.sql`select to_regclass('orbit.draft_edits') is not null as has`;
-  const rows = t?.has ? await db2.sql`
-        select d.kind,
-               exists (select 1 from orbit.draft_edits e where e.draft_id = d.id) as edited
-          from orbit.drafts d
-         where d.user_id = ${userId}::uuid and d.status = 'sent' and d.kind = any(${FIRST_TOUCH}::text[])
-           and exists (select 1 from orbit.audit_log a where a.target_table = 'drafts' and a.target_id = d.id::text
-                        and a.action = 'draft.approve' and a.actor = 'user')` : await db2.sql`
-        select d.kind,
-               not exists (
-                 select 1 from orbit.audit_log a
-                   join orbit.audit_log c on c.target_table = 'drafts' and c.target_id = a.target_id
-                                         and c.action = 'draft.compose' and c.details->>'hash' = a.details->>'hash'
-                  where a.target_table = 'drafts' and a.target_id = d.id::text
-                    and a.action = 'draft.approve' and a.actor = 'user') as edited
-          from orbit.drafts d
-         where d.user_id = ${userId}::uuid and d.status = 'sent' and d.kind = any(${FIRST_TOUCH}::text[])
-           and exists (select 1 from orbit.audit_log a where a.target_table = 'drafts' and a.target_id = d.id::text
-                        and a.action = 'draft.approve' and a.actor = 'user')`;
-  return firstTouchRung(rows.map((r) => ({ kind: r.kind, edited: r.edited })));
-}
-for (const table of [HOLD_REASONS]) Object.setPrototypeOf(table, null);
-
-// supabase/functions/_shared/autopilot/plan.ts
-var DAY11 = 864e5;
-var FIRST_TOUCH2 = ["outreach", "first_touch", "warm_first_touch"];
-var DEFAULT_WEEKLY_TARGET = 4;
-var BATCH_CARD_HOUR = 18;
-var SKIPS_KEPT = 40;
-async function firstMessageVoiceOk(s, user, draft) {
-  const card = storedCard(user.settings ?? {}, user.first_name ?? "");
-  const notes = notesOf(user.settings);
-  const examples = await exemplars(
-    s,
-    draft.user_id,
-    draft.person_id,
-    `${draft.kind} ${draft.subject ?? ""} ${draft.body.slice(0, 400)}`
-  ).catch(() => []);
-  const r = voiceCheck({ body: draft.body, subject: draft.subject }, { card, notes, exemplars: examples });
-  return { ok: r.ok, problems: r.problems.map((p2) => p2.detail) };
-}
-var dayKeyOf = (d, tz) => localParts(d, tz).key;
-function sendDaysLeft(key2) {
-  return weekKeys(/* @__PURE__ */ new Date(`${key2}T12:00:00Z`), "UTC").filter((k) => k >= key2 && sendDayAllowed(k, "gmail")).length;
-}
-function friendAskNote(p2) {
-  const who = [p2.school, p2.year].filter(Boolean).join(" ");
-  return [
-    `I'm ${p2.studentFirst}${who ? `, a ${who}` : ""}, working toward ${p2.goalTitle.replace(/[.]+$/, "").toLowerCase()}.`,
-    `I'd love 15 minutes to hear how ${p2.targetFirst} found ${p2.company ? `the way to ${p2.company}` : "their way into the field"} and what they wish they had known earlier.`,
-    "No worries at all if the timing is not right."
-  ].join(" ");
-}
-async function runAutopilotPlan(s, userId) {
-  const db2 = s.db;
-  const now = s.now();
-  const out = {
-    goals: 0,
-    considered: 0,
-    queued: 0,
-    asks: 0,
-    held: 0,
-    skipped: 0,
-    batchCard: false
-  };
-  const user = await loadUserRow(db2, userId);
-  const settings = user.settings ?? {};
-  const tz = validZone(user.timezone) ?? "America/New_York";
-  const paused = typeof settings.autopilot_paused_until === "string" && new Date(settings.autopilot_paused_until).getTime() > now.getTime();
-  if (paused) return { ...out, reason: "paused" };
-  if (!await actionOn(db2, "auto_sends")) return { ...out, reason: "paused" };
-  const goals = (await db2.sql`
-      select id, kind, title, targets, autonomy_level, priority from orbit.goals
-       where user_id = ${userId}::uuid and status = 'active' and deleted_at is null
-       order by priority asc, created_at asc`).filter(
-    (g) => Number(g.autonomy_level ?? user.autonomy_level ?? 0) === 2 && (g.targets?.organizations?.length ?? 0) > 0 && !goalPaused(settings, g.id, now)
-  );
-  out.goals = goals.length;
-  if (goals.length) await planGoals(s, userId, user, tz, goals, out);
-  else out.reason = "no_autopilot_goal";
-  out.batchCard = await raiseBatchCard(db2, userId, tz, now);
-  return out;
-}
-async function planGoals(s, userId, user, tz, goals, out) {
-  const db2 = s.db;
-  const now = s.now();
-  const settings = user.settings ?? {};
-  const earliest = earliestPlannedSend(now);
-  const planAt = new Date(nextSendWindow(earliest, tz, "gmail", () => 0).notBefore);
-  const planDay = dayKeyOf(planAt, tz);
-  const week = weekKeys(/* @__PURE__ */ new Date(`${planDay}T12:00:00Z`), "UTC");
-  const weekStart = zonedTime(week[0], 0, 0, tz);
-  const weekEnd = zonedTime(week[6], 23, 59, tz);
-  const rollStart = new Date(zonedTime(planDay, 0, 0, tz).getTime() - 6 * DAY11);
-  const dayEnd = zonedTime(planDay, 23, 59, tz);
-  const ownFirst = await db2.sql`
-    select coalesce(d.send_at, d.sent_at) as at, coalesce(o.name, p.org_raw) as org, p.display_name as name
-      from orbit.drafts d
-      join orbit.people p on p.id = d.person_id
-      left join orbit.organizations o on o.id = p.org_id
-     where d.user_id = ${userId}::uuid and d.auto_rung = 'first_touch'
-       and d.status in ('approved', 'scheduled', 'sending', 'sent')
-       and coalesce(d.send_at, d.sent_at) >= ${rollStart}::timestamptz
-       and coalesce(d.send_at, d.sent_at) <= ${dayEnd}::timestamptz`;
-  const onDayRows = ownFirst.filter((r) => dayKeyOf(new Date(r.at), tz) === planDay);
-  const [waiting] = await db2.sql`
-    select count(*)::int as n from orbit.claude_batch_requests
-     where user_id = ${userId}::uuid and handler = 'compose.first_touch' and status in ('queued', 'submitted')`;
-  let onDay = onDayRows.length + (waiting?.n ?? 0);
-  let thisWeek = ownFirst.length + (waiting?.n ?? 0);
-  const firmsOnDay = onDayRows.map((r) => ({ firm: firmKey(r.org), name: r.name })).filter((f) => f.firm);
-  const [wk] = await db2.sql`
-    select count(*)::int as n,
-           count(*) filter (where coalesce(send_at, sent_at) >= ${zonedTime(planDay, 0, 0, tz)}::timestamptz)::int as today
-      from orbit.drafts
-     where user_id = ${userId}::uuid and kind = any(${FIRST_TOUCH2}::text[])
-       and status in ('approved', 'scheduled', 'sending', 'sent')
-       and coalesce(send_at, sent_at) >= ${weekStart}::timestamptz
-       and coalesce(send_at, sent_at) <= ${weekEnd}::timestamptz`;
-  const target = Number(settings.weekly_target) >= 1 ? Math.floor(Number(settings.weekly_target)) : DEFAULT_WEEKLY_TARGET;
-  const pace = weekPace({
-    target,
-    sentThisWeek: wk?.n ?? 0,
-    sentToday: wk?.today ?? 0,
-    now: new Date(zonedTime(planDay, 12, 0, tz)),
-    tz,
-    dailyCap: SEND_CAPS.autoFirstTouchesPerDay
-  });
-  let remaining = pace.remaining;
-  const daysLeft = sendDaysLeft(planDay);
-  const src = await sourcesFor(db2, userId, offeredOf(s.env));
-  const people = await candidateRows(db2, userId, void 0, src.hidden);
-  const layer = await loadFriendLayer(db2, userId, src.hidden).catch(() => ({ friends: [], shares: [] }));
-  const asked = new Set(
-    (await db2.sql`
-        select friend_user_id::text || ':' || target_person_id::text as key from orbit.friend_intro_asks
-         where asker_user_id = ${userId}::uuid and status in ('asked', 'forwarded')
-        union
-        select payload->>'friendUserId' || ':' || (payload->>'targetPersonId') as key from orbit.suggestions
-         where user_id = ${userId}::uuid and kind = 'friend_ask_ready' and status in ('pending', 'snoozed', 'done')`).map((r) => r.key)
-  );
-  const meFirst = userFirstName(user);
-  const skipsAll = [];
-  for (const goal of goals) {
-    const g = { kind: goal.kind, targets: goal.targets?.organizations ?? [] };
-    const firms = new Set(g.targets.map(firmKey).filter(Boolean));
-    const byPerson = /* @__PURE__ */ new Map();
-    for (const p2 of people) {
-      if (!firms.has(firmKey(p2.org))) continue;
-      byPerson.set(p2.id, {
-        personId: p2.id,
-        name: p2.display_name,
-        company: p2.org,
-        title: p2.title,
-        headline: p2.headline,
-        isAlumni: p2.is_alumni,
-        score: p2.score,
-        hasHook: p2.has_hook,
-        hasEmail: !!p2.primary_email,
-        hidden: !!p2.hidden_at,
-        private: p2.private,
-        doNotContact: p2.do_not_contact,
-        openChat: p2.open_chat,
-        written: p2.written,
-        pending: p2.pending
-      });
-    }
-    for (const x of layer.shares) {
-      if (!firms.has(firmKey(x.share.company))) continue;
-      const via = { userId: x.friend.userId, name: x.friend.name, sharePersonId: x.share.person_id };
-      const own = x.matchesPersonId ? byPerson.get(x.matchesPersonId) : void 0;
-      if (own) {
-        own.viaFriend ??= via;
-        continue;
-      }
-      if (x.matchesPersonId) continue;
-      const key2 = `friend_person:${x.share.person_id}`;
-      if (byPerson.has(key2)) continue;
-      byPerson.set(key2, {
-        personId: key2,
-        name: x.share.display_name,
-        company: x.share.company,
-        title: x.share.title,
-        score: 0,
-        viaFriend: via,
-        hasHook: false,
-        hasEmail: false,
-        pending: asked.has(`${x.friend.userId}:${x.share.person_id}`)
-      });
-    }
-    const candidates = [...byPerson.values()];
-    out.considered += candidates.length;
-    const day2 = planFirstTouchDay({
-      candidates,
-      goal: g,
-      remaining,
-      daysLeft,
-      onDay,
-      thisWeek,
-      firmsOnDay
-    });
-    skipsAll.push(...day2.skipped);
-    for (const pick of day2.picks) {
-      const c = pick.candidate;
-      if (pick.route === "friend" && c.viaFriend) {
-        const studentYear = yearLabel(user.grad_year ?? void 0, user.degree ?? void 0, now);
-        const note2 = friendAskNote({
-          studentFirst: meFirst,
-          school: user.school,
-          year: studentYear === "student" ? void 0 : studentYear,
-          goalTitle: goal.title,
-          targetFirst: c.name.split(/\s+/)[0],
-          company: c.company
-        });
-        const friendFirst = c.viaFriend.name.split(/\s+/)[0];
-        await raiseCard(db2, userId, {
-          kind: "friend_ask_ready",
-          dedupeKey: `friend_ask:${c.viaFriend.userId}:${c.viaFriend.sharePersonId}`,
-          reasonText: `${friendFirst} knows ${c.name}${c.company ? ` at ${c.company}` : ""}. Ask ${friendFirst} for the intro? Your note is ready for ${friendFirst} to forward, and nothing goes to ${c.name.split(/\s+/)[0]} from you.`,
-          priority: 0.7,
-          signals: { goalId: goal.id, route: "friend" },
-          payload: {
-            friendUserId: c.viaFriend.userId,
-            friendName: c.viaFriend.name,
-            targetPersonId: c.viaFriend.sharePersonId,
-            targetName: c.name,
-            company: c.company ?? null,
-            note: note2,
-            goalId: goal.id
-          },
-          now
-        });
-        asked.add(`${c.viaFriend.userId}:${c.viaFriend.sharePersonId}`);
-        out.asks++;
-        remaining--;
-        continue;
-      }
-      const queued = await writeFirstTouch(s, userId, goal, c, { user, now, tz });
-      if (queued === "queued" || queued === "batched") {
-        out.queued++;
-        onDay++;
-        thisWeek++;
-        remaining--;
-        firmsOnDay.push({ firm: firmKey(c.company), name: c.name });
-      } else if (queued === "held") out.held++;
-    }
-  }
-  out.skipped = skipsAll.length;
-  await keepSkips(db2, userId, planDay, skipsAll, now);
-}
-async function candidateRows(db2, userId, one, hidden = NO_SOURCES.hidden) {
-  return db2.sql`
-    select p.id, p.display_name, p.first_name, p.title, p.headline, coalesce(o.name, p.org_raw) as org, p.is_alumni,
-           p.primary_email, p.hidden_at, p.do_not_contact, coalesce(p.private, false) as private, p.timezone,
-           coalesce(ts.score, 0)::int as score,
-           (exists (select 1 from orbit.messages m where m.user_id = p.user_id and m.direction = 'out'
-                     and p.id = any(m.to_person_ids))
-            or exists (select 1 from orbit.drafts d where d.user_id = p.user_id and d.person_id = p.id
-                        and d.status = 'sent')) as written,
-           exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id
-                    and c.archived_at is null
-                    and c.stage not in ('identified', 'declined', 'no_response', 'archived')) as open_chat,
-           exists (select 1 from orbit.drafts d where d.user_id = p.user_id and d.person_id = p.id
-                    and d.kind = any(${FIRST_TOUCH2}::text[])
-                    and d.status in ('draft', 'approved', 'scheduled', 'sending')
-                    and d.id <> ${one?.draftId ?? null}::uuid is not false)
-           or exists (select 1 from orbit.claude_batch_requests b where b.user_id = p.user_id and b.person_id = p.id
-                       and b.handler = 'compose.first_touch' and b.status in ('queued', 'submitted')) as pending,
-           (exists (select 1 from orbit.dossiers ds where ds.user_id = p.user_id and ds.person_id = p.id
-                     and ds.status in ('ready', 'partial')
-                     and jsonb_array_length(coalesce(ds.content->'openers', '[]'::jsonb)) > 0)
-            or exists (select 1 from orbit.facts f where f.user_id = p.user_id and f.person_id = p.id
-                        and f.deleted_at is null)) as has_hook
-      from orbit.people p
-      left join orbit.organizations o on o.id = p.org_id
-      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
-     where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
-       and orbit.person_in_use(p.sources, p.source_account, ${[...hidden]}::text[])
-       and (${one?.personId ?? null}::uuid is null or p.id = ${one?.personId ?? null}::uuid)
-       and (${one?.personId ?? null}::uuid is not null or coalesce(o.name, p.org_raw) is not null)`;
-}
-async function firstTouchSendGate(s, userId, d) {
-  const db2 = s.db;
-  const now = s.now();
-  const rung = await firstTouchRungOf(db2, userId);
-  if (!rung.earned) return { go: false, hold: "needs_tap" };
-  const [goal] = d.goal_id ? await db2.sql`
-        select id, kind, title, targets, autonomy_level, priority from orbit.goals
-         where id = ${d.goal_id}::uuid and user_id = ${userId}::uuid and deleted_at is null and status = 'active'` : [];
-  const [p2] = await candidateRows(
-    db2,
-    userId,
-    { personId: d.person_id, draftId: d.id },
-    (await sourcesFor(db2, userId, offeredOf(s.env))).hidden
-  );
-  if (!p2) return { go: false, hold: "first_touch:hidden", rule: "hidden" };
-  const rule = firstTouchBlock(
-    {
-      personId: p2.id,
-      name: p2.display_name,
-      company: p2.org,
-      title: p2.title,
-      headline: p2.headline,
-      isAlumni: p2.is_alumni,
-      score: p2.score,
-      hasHook: true,
-      hasEmail: !!p2.primary_email,
-      hidden: !!p2.hidden_at,
-      private: p2.private,
-      doNotContact: p2.do_not_contact,
-      openChat: p2.open_chat,
-      written: p2.written,
-      pending: p2.pending
-    },
-    { kind: goal?.kind ?? "recruiting", targets: goal?.targets?.organizations ?? [] }
-  );
-  if (rule) return { go: false, hold: `first_touch:${rule}`, rule };
-  const [u2] = await db2.sql`select timezone from orbit.users where id = ${userId}::uuid`;
-  const tz = validZone(u2?.timezone) ?? "America/New_York";
-  const dayStart2 = zonedTime(dayKeyOf(now, tz), 0, 0, tz);
-  const today = await db2.sql`
-    select coalesce(o.name, p.org_raw) as org from orbit.drafts d
-      join orbit.people p on p.id = d.person_id
-      left join orbit.organizations o on o.id = p.org_id
-     where d.user_id = ${userId}::uuid and d.auto_rung = 'first_touch' and d.status = 'sent' and d.id <> ${d.id}::uuid
-       and d.sent_at >= ${dayStart2}::timestamptz`;
-  const firm = firmKey(p2.org);
-  if (firm && today.some((x) => firmKey(x.org) === firm))
-    return {
-      go: false,
-      later: "same_firm_today",
-      until: new Date(
-        nextSendWindow(new Date(now.getTime() + DAY11), validZone(p2.timezone) ?? tz, "gmail", s.random).notBefore
-      )
-    };
-  return { go: true };
-}
-async function writeFirstTouch(s, userId, goal, c, ctx) {
-  const kind = c.score >= 40 ? "warm_first_touch" : "first_touch";
-  let draft;
-  try {
-    const b = await composeDraftBatched(
-      s,
-      {
-        userId,
-        personId: c.personId,
-        kind,
-        channel: "gmail",
-        goalId: goal.id,
-        reason: `autopilot plan for ${goal.title}`,
-        actor: "agent"
-      },
-      {
-        handler: "compose.first_touch",
-        payload: { goalId: goal.id, goalTitle: goal.title },
-        dedupeKey: `first_touch:${userId}:${c.personId}`
-      }
-    );
-    if (b.batched) return b.duplicate ? "skipped" : "batched";
-    draft = b.result.draft;
-  } catch (e) {
-    if (e instanceof HttpError) return "skipped";
-    throw e;
-  }
-  return afterFirstTouch(s, userId, { id: goal.id, title: goal.title }, c.personId, draft, ctx);
-}
-async function firstTouchStillWanted(s, userId, goalId) {
-  const now = s.now();
-  if (!await actionOn(s.db, "auto_sends")) return false;
-  const user = await loadUserRow(s.db, userId);
-  const settings = user.settings ?? {};
-  if (typeof settings.autopilot_paused_until === "string" && new Date(settings.autopilot_paused_until).getTime() > now.getTime())
-    return false;
-  const [g] = await s.db.sql`
-    select autonomy_level from orbit.goals
-     where id = ${goalId}::uuid and user_id = ${userId}::uuid and status = 'active' and deleted_at is null`;
-  return !!g && Number(g.autonomy_level ?? user.autonomy_level ?? 0) === 2 && !goalPaused(settings, goalId, now);
-}
-async function afterFirstTouch(s, userId, goal, personId, draft, ctx) {
-  const db2 = s.db;
-  const { now } = ctx;
-  const hold = async (reason2, detail) => {
-    await db2.sql`
-      update orbit.drafts set auto_rung = 'first_touch', error = ${reason2}, autonomy_level = 2
-       where id = ${draft.id}::uuid and status = 'draft'`;
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'agent', 'draft.hold', 'drafts', ${draft.id},
-              ${{ reason: reason2, detail: detail ?? [], plan: "autopilot" }}::jsonb)`;
-    return "held";
-  };
-  if (!draft.validator?.ok || askUserMarkers(`${draft.subject ?? ""}
-${draft.body}`).length)
-    return hold("validator", draft.validator?.issues ?? []);
-  const hooks = Array.isArray(draft.hooks) ? draft.hooks : [];
-  if (!hooks.some((h) => typeof h?.sourceId === "string" && h.sourceId.trim())) return hold("no_hook");
-  const voice = await firstMessageVoiceOk(s, ctx.user, draft);
-  if (!voice.ok) return hold("voice", voice.problems);
-  const [p2] = await db2.sql`
-    select timezone from orbit.people where id = ${personId}::uuid`;
-  const at = new Date(
-    nextSendWindow(earliestPlannedSend(now), validZone(p2?.timezone) ?? ctx.tz, "gmail", s.random).notBefore
-  );
-  const w = reviewWindow(at);
-  const hash = messageHash({ channel: draft.channel, subject: draft.subject, body: draft.body });
-  const [approved] = await db2.sql`
-    update orbit.drafts set status = 'approved', send_at = ${w.sendAt}::timestamptz,
-                            review_until = ${w.reviewUntil}::timestamptz, autonomy_level = 2,
-                            auto_rung = 'first_touch', error = null
-     where id = ${draft.id}::uuid and status = 'draft' returning id`;
-  if (!approved) return "skipped";
-  await db2.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'agent', 'draft.auto_approve', 'drafts', ${draft.id},
-            ${{ hash, standing: "autopilot_plan", rung: "first_touch", level: 2, goalId: goal.id, send_at: w.sendAt, review_until: w.reviewUntil }}::jsonb)`;
-  await s.queue.enqueue(
-    { kind: "send.draft", userId, payload: { draftId: draft.id }, dedupeKey: `send:${draft.id}:${w.sendAt}` },
-    { delaySec: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1e3)) }
-  );
-  return "queued";
-}
-async function keepSkips(db2, userId, day2, skips, now) {
-  const order = {
-    same_firm_today: 0,
-    daily_cap: 1,
-    paced: 1,
-    weekly_cap: 1,
-    target_met: 1,
-    no_hook: 2,
-    no_email: 2,
-    not_close: 3,
-    recruiter: 3,
-    faculty: 3,
-    minor: 4
-  };
-  const kept = [...skips].sort((a, b) => (order[a.rule] ?? 5) - (order[b.rule] ?? 5)).slice(0, SKIPS_KEPT).map((x) => ({
-    personId: x.personId.startsWith("friend_person:") ? null : x.personId,
-    personName: x.name,
-    company: x.company,
-    rule: x.rule,
-    reason: x.reason
-  }));
-  const signature = kept.map((x) => `${x.personName}:${x.rule}`).join("|");
-  const [last] = await db2.sql`
-    select details from orbit.audit_log where user_id = ${userId}::uuid and action = 'autopilot.plan'
-     order by created_at desc limit 1`;
-  if (last?.details?.signature === signature && last.details.day === day2) return;
-  await db2.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details, created_at)
-    values (${userId}::uuid, 'agent', 'autopilot.plan', 'users', ${userId},
-            ${{ day: day2, signature, skipped: kept }}::jsonb, ${now}::timestamptz)`;
-}
-async function raiseBatchCard(db2, userId, tz, now) {
-  const local = localParts(now, tz);
-  if (local.hour < BATCH_CARD_HOUR) return false;
-  const [q] = await db2.sql`
-    select count(*)::int as n from orbit.drafts
-     where user_id = ${userId}::uuid and auto_rung = 'first_touch' and status in ('approved', 'scheduled')
-       and send_at > ${now}::timestamptz and send_at <= ${new Date(now.getTime() + 36 * 36e5)}::timestamptz`;
-  const n = q?.n ?? 0;
-  if (!n) return false;
-  const key2 = `batch_ready:${local.key}`;
-  const [had] = await db2.sql`
-    select id from orbit.suggestions where user_id = ${userId}::uuid and dedupe_key = ${key2}`;
-  if (had) return false;
-  const rung = await firstTouchRungOf(db2, userId);
-  const many = n === 1 ? "first message" : "first messages";
-  const text4 = rung.earned ? `Tomorrow's batch is ready: ${n} ${many} go in the morning unless you hold ${n === 1 ? "it" : "one"}.` : `Tomorrow's batch is ready: ${n} ${many} wait for your tap tonight. Until ${rung.needed} go out as Orbit wrote them, only the ones you tap are sent.`;
-  await raiseCard(db2, userId, {
-    kind: "batch_ready",
-    dedupeKey: key2,
-    reasonText: text4,
-    priority: 0.8,
-    signals: { firstTouches: n, rungEarned: rung.earned },
-    payload: { firstTouches: n, day: local.key, rungEarned: rung.earned },
-    now,
-    notify: { kind: "system", title: text4, link: "/inbox" }
-  });
-  return true;
-}
-
-// packages/core/src/labels.ts
-var FUNCTION_LABELS = {
-  swe: "Software engineering",
-  pm: "Product management",
-  ib: "Investment banking",
-  consulting: "Consulting",
-  data: "Data science and ML",
-  design: "Product design",
-  finance: "Finance",
-  marketing: "Marketing",
-  research: "Research",
-  vc: "Venture capital",
-  ops: "Operations"
-};
-var FUNCTION_CODES = Object.keys(FUNCTION_LABELS);
-for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/pipeline/transitions.ts
-var ACTIVE_STAGES = [
-  "identified",
-  "warming",
-  "outreach_sent",
-  "replied",
-  "scheduling",
-  "scheduled",
-  "completed",
-  "followed_up",
-  "nurturing"
-];
-var CLOSED_STAGES = ["declined", "no_response", "archived"];
-var STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
-var ALLOWED = {
-  identified: ["warming", "outreach_sent", "replied", "scheduled", "archived", "declined"],
-  warming: ["outreach_sent", "replied", "identified", "archived", "declined"],
-  outreach_sent: ["replied", "scheduling", "scheduled", "declined", "no_response", "archived", "completed"],
-  replied: ["scheduling", "scheduled", "declined", "completed", "archived", "nurturing"],
-  scheduling: ["scheduled", "declined", "completed", "archived", "replied"],
-  scheduled: ["completed", "scheduling", "declined", "archived"],
-  completed: ["followed_up", "nurturing", "archived", "scheduled"],
-  followed_up: ["nurturing", "archived", "scheduled", "scheduling"],
-  nurturing: ["outreach_sent", "scheduling", "scheduled", "declined", "archived"],
-  declined: ["identified", "archived", "outreach_sent"],
-  no_response: ["identified", "outreach_sent", "replied", "archived"],
-  archived: ["identified"]
-};
-function canTransition(from, to, actor = "system") {
-  if (from === to) return false;
-  if (actor === "user") return true;
-  return ALLOWED[from].includes(to);
-}
-function decideTransition(from, trig) {
-  const d = (to, confidence, reason2) => canTransition(from, to) ? { to, confidence, reason: reason2 } : void 0;
-  switch (trig.type) {
-    case "outbound_sent":
-      if (trig.kind === "outreach" && (from === "identified" || from === "warming" || from === "nurturing" || from === "no_response"))
-        return d("outreach_sent", 1, "outbound:outreach");
-      if (trig.kind === "schedule" && ["outreach_sent", "replied"].includes(from))
-        return d("scheduling", 1, "outbound:schedule");
-      if (trig.kind === "thank_you" && from === "completed") return d("followed_up", 1, "outbound:thank_you");
-      return void 0;
-    case "inbound_signal": {
-      const s = trig.signal;
-      if (s === "reply_decline")
-        return [
-          "outreach_sent",
-          "replied",
-          "scheduling",
-          "scheduled",
-          "nurturing",
-          "warming",
-          "identified"
-        ].includes(from) ? {
-          to: "declined",
-          confidence: Math.min(trig.confidence, 0.79),
-          reason: "inbound_signal:reply_decline"
-        } : void 0;
-      if ((s === "scheduling_proposal" || s === "scheduling_confirmation") && ["identified", "warming", "no_response"].includes(from))
-        return d("replied", trig.confidence, `inbound_signal:${s}`);
-      if (s === "scheduling_proposal")
-        return d("scheduling", trig.confidence, "inbound_signal:scheduling_proposal");
-      if (s === "scheduling_confirmation")
-        return d("scheduling", trig.confidence, "inbound_signal:scheduling_confirmation");
-      if (s === "reschedule" && from === "scheduled")
-        return d("scheduling", trig.confidence, "inbound_signal:reschedule");
-      if ([
-        "reply_positive",
-        "reply_neutral",
-        "question",
-        "referral_offer",
-        "intro_offer",
-        "thank_you"
-      ].includes(s) && ["identified", "warming", "outreach_sent", "no_response"].includes(from))
-        return d("replied", trig.confidence, `inbound_signal:${s}`);
-      return void 0;
-    }
-    case "event_scheduled":
-      return [
-        "identified",
-        "warming",
-        "outreach_sent",
-        "replied",
-        "scheduling",
-        "nurturing",
-        "followed_up"
-      ].includes(from) ? d("scheduled", trig.confidence, "calendar:event_scheduled") : void 0;
-    case "event_ended":
-      return from === "scheduled" ? d("completed", trig.confidence, "calendar:event_ended") : void 0;
-    case "event_cancelled":
-      return from === "scheduled" ? d("scheduling", 1, "calendar:event_cancelled") : void 0;
-    case "note_ingested":
-      return ["outreach_sent", "replied", "scheduling", "scheduled"].includes(from) ? d("completed", trig.confidence, "note:ingested") : void 0;
-    case "timer_followed_up_14d":
-      return from === "followed_up" ? d("nurturing", 1, "timer:followed_up_14d") : void 0;
-    case "timer_completed_14d":
-      return from === "completed" ? d("nurturing", 1, "timer:completed_14d") : void 0;
-    case "timer_no_response": {
-      const exhausted = trig.bumps >= trig.maxBumps && (trig.businessDaysSilent !== void 0 ? trig.businessDaysSilent >= NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS : trig.daysSilent >= NO_RESPONSE_AFTER_BUMPS_DAYS);
-      const stale = trig.businessDaysSilent !== void 0 ? trig.businessDaysSilent >= NO_RESPONSE_SILENT_BUSINESS_DAYS : trig.daysSilent >= NO_RESPONSE_SILENT_DAYS;
-      return from === "outreach_sent" && (exhausted || stale) ? d("no_response", 1, exhausted ? "timer:no_response" : "timer:no_response_silent") : void 0;
-    }
-    case "warmup_ready":
-      return void 0;
-  }
-}
-var NO_RESPONSE_AFTER_BUMPS_DAYS = 14;
-var NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS = 10;
-var NO_RESPONSE_SILENT_DAYS = 21;
-var NO_RESPONSE_SILENT_BUSINESS_DAYS = 15;
-
-// packages/core/src/warmup/rules.ts
-var pad2 = (n) => String(n).padStart(2, "0");
-function wallClock(ms2, tz) {
-  if (!tz) {
-    const d = new Date(ms2);
-    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
-  }
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  }).formatToParts(new Date(ms2));
-  const get = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
-  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
-}
-function atLocalHour(key2, hour, tz, minute = 0) {
-  const target = Date.parse(`${key2}T${pad2(hour)}:${pad2(minute)}:00Z`);
-  let guess = target;
-  for (let i = 0; i < 2; i++) guess = target - (wallClock(guess, tz) - guess);
-  return new Date(guess);
-}
-function wallKey(d, tz) {
-  return new Date(wallClock(d.getTime(), tz)).toISOString().slice(0, 10);
-}
-
-// packages/core/src/suggestions/rules.ts
-var DAY12 = 864e5;
-var THANK_YOU_WINDOW_DAYS = 3;
-var BUMP_AFTER_BUSINESS_DAYS = { gmail: [5, 8], linkedin: [10, 12] };
-function bumpDue(chat, person, inp) {
-  if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
-  const since = new Date(chat.lastOutboundAt);
-  if (chat.lastInboundAt && new Date(chat.lastInboundAt) >= since) return void 0;
-  const maxBumps = maxBumpsFor(
-    sectorOf({ title: person.currentTitle, org: person.currentOrganizationRaw }),
-    inp.settings.maxBumps
-  );
-  if (chat.bumpCount >= maxBumps) return void 0;
-  const steps = BUMP_AFTER_BUSINESS_DAYS[chat.outreachChannel === "linkedin" ? "linkedin" : "gmail"];
-  const threshold = steps[Math.min(chat.bumpCount, steps.length - 1)];
-  const bdays = businessDaysBetween(since, inp.now, inp.timezone);
-  if (bdays < threshold) return void 0;
-  const holds = [
-    chat.bumpNotBefore ? new Date(chat.bumpNotBefore) : void 0,
-    chat.outOfOfficeUntil ? addBusinessDays(/* @__PURE__ */ new Date(`${chat.outOfOfficeUntil}T12:00:00Z`), 2, inp.timezone) : void 0
-  ].filter((d) => !!d && !Number.isNaN(d.getTime()));
-  const notBefore = holds.length ? new Date(Math.max(...holds.map((d) => d.getTime()))) : void 0;
-  if (notBefore && inp.now < notBefore) return void 0;
-  const backFromOoo = !!notBefore && addBusinessDays(since, threshold, inp.timezone).getTime() < notBefore.getTime();
-  return { bdays, threshold, backFromOoo };
-}
-function thankYouDue(chat, now) {
-  if (!chat.completedAt) return false;
-  const completed = new Date(chat.completedAt).getTime();
-  if (now.getTime() - completed >= THANK_YOU_WINDOW_DAYS * DAY12) return false;
-  if (chat.lastOutboundAt && new Date(chat.lastOutboundAt).getTime() > completed) return false;
-  return true;
-}
-var TOUCH_WORDS = {
-  meeting: "met",
-  note: "met",
-  email_in: "emailed",
-  email_out: "emailed",
-  linkedin_in: "messaged on LinkedIn",
-  linkedin_out: "messaged on LinkedIn",
-  text_in: "texted",
-  text_out: "texted",
-  linkedin_connected: "connected on LinkedIn",
-  linkedin_engaged: "engaged on LinkedIn",
-  linkedin_comment_in: "were in touch on LinkedIn",
-  linkedin_comment_out: "commented on their LinkedIn posts",
-  linkedin_reaction_in: "engaged on LinkedIn",
-  manual_log: "were in touch",
-  email_cc: "were on the same email thread",
-  intro_observed: "were in touch"
-};
-var HARD_URGENT = ["schedule_confirm", "thank_you", "prep_brief", "confirm_stage"];
-var QUIET_DAY_KINDS = [
-  ...HARD_URGENT,
-  "schedule_propose",
-  "action_item_reminder",
-  "warm_up_engage"
-];
-for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/pipeline/cadence.ts
-var DAY13 = 864e5;
-var QUIET_DAYS = 7;
-var WAITING_STAGES = ["outreach_sent", "replied", "scheduling"];
-function wentQuiet(chat, now = /* @__PURE__ */ new Date()) {
-  if (!WAITING_STAGES.includes(chat.stage) || !chat.lastOutboundAt) return false;
-  if (chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) return false;
-  if (chat.stage !== "outreach_sent" && chat.stageEnteredAt > chat.lastOutboundAt) return false;
-  return now.getTime() - new Date(chat.lastOutboundAt).getTime() >= QUIET_DAYS * DAY13;
-}
-var SECOND_BUMP_GOALS = /* @__PURE__ */ new Set(["sales", "fundraising", "hiring"]);
-var SECOND_BUMP_AFTER_BUSINESS_DAYS = 7;
-var MAX_UNANSWERED = 3;
-var NURTURE_DAYS = { close: 60, strong: 90, goal: 30 };
-var NURTURE_PER_WEEK = 3;
-var COLD_SCORE = 40;
-function unansweredCount(personId, messages) {
-  const mine = messages.filter((m) => m.personId === personId).sort((a, b) => a.at.localeCompare(b.at));
-  let n = 0;
-  for (const m of mine) n = m.direction === "in" ? 0 : n + 1;
-  return n;
-}
-function cancelIfReplied(draft, messages) {
-  const newer2 = messages.filter((m) => m.personId === draft.personId && m.direction === "in" && m.at > draft.createdAt).sort((a, b) => b.at.localeCompare(a.at))[0];
-  return newer2 ? { cancel: true, reason: "replied", at: newer2.at } : { cancel: false };
-}
-function isSendDay(d, tz) {
-  return isBusinessDayKey(todayKey(d, tz));
-}
-function nextSendDay(d, tz) {
-  if (isSendDay(d, tz)) return d;
-  const next = addBusinessDays(d, 1, tz);
-  const key2 = todayKey(next, tz);
-  const offset = zoneOffsetMs(next, tz);
-  return new Date(Date.parse(`${key2}T09:00:00Z`) - offset);
-}
-function zoneOffsetMs(d, tz) {
-  if (!tz) return 0;
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  }).formatToParts(d);
-  const get = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
-  const asUtc = Date.UTC(
-    get("year"),
-    get("month") - 1,
-    get("day"),
-    get("hour"),
-    get("minute"),
-    get("second")
-  );
-  return asUtc - Math.floor(d.getTime() / 1e3) * 1e3;
-}
-var ACTIVE_GOAL = (g) => g.status === "active" && !g.deletedAt;
-function goalOf(chat, goals) {
-  const active = goals.filter(ACTIVE_GOAL);
-  return (chat.goalId ? active.find((g) => g.id === chat.goalId) : void 0) ?? active.find((g) => g.targets.people.includes(chat.personId));
-}
-function sentCount(chat) {
-  return (chat.firstOutreachAt ? 1 : 0) + chat.bumpCount;
-}
-function cadenceActions(inp) {
-  const { now, settings } = inp;
-  const tz = settings.timezone;
-  if (settings.quietUntil && now.getTime() < new Date(settings.quietUntil).getTime()) return [];
-  const out = [];
-  const due = (personId) => {
-    const ptz = (personId ? inp.people.get(personId)?.timeZone : void 0) ?? tz;
-    return nextSendDay(now, ptz).toISOString();
-  };
-  const blocked = (personId) => {
-    const p2 = inp.people.get(personId);
-    return !!p2?.person.doNotContact || !!p2?.person.hiddenAt;
-  };
-  const room = (personId) => unansweredCount(personId, inp.messages) < MAX_UNANSWERED;
-  for (const chat of inp.chats) {
-    if (chat.archivedAt) continue;
-    const pc = inp.people.get(chat.personId);
-    const person = pc?.person ?? { id: chat.personId, firstName: "them" };
-    const goal = goalOf(chat, inp.goals);
-    const base2 = { chatId: chat.id, personId: chat.personId, ...goal ? { goalId: goal.id } : {} };
-    if (!blocked(chat.personId) && room(chat.personId) && sentCount(chat) < MAX_UNANSWERED) {
-      const v1 = bumpDue(chat, person, {
-        now,
-        settings: { ...settings, quietDays: [] },
-        timezone: tz
-      });
-      if (v1) {
-        out.push({
-          kind: "bump",
-          ...base2,
-          bumpNumber: chat.bumpCount + 1,
-          draftKind: "bump",
-          reason: `No reply in ${v1.bdays} business days${v1.backFromOoo ? ", and they are back from time off" : ""}`,
-          dueAt: due(chat.personId)
-        });
-      } else if (goal && SECOND_BUMP_GOALS.has(goal.kind) && chat.stage === "outreach_sent" && chat.bumpCount === 1 && (pc?.score ?? 0) < COLD_SCORE && chat.lastOutboundAt && !(chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) && maxBumpsFor(
-        sectorOf({ title: person.currentTitle, org: person.currentOrganizationRaw }),
-        settings.maxBumps
-      ) < 2) {
-        const bdays = businessDaysBetween(new Date(chat.lastOutboundAt), now, tz);
-        if (bdays >= SECOND_BUMP_AFTER_BUSINESS_DAYS)
-          out.push({
-            kind: "bump",
-            ...base2,
-            bumpNumber: 2,
-            draftKind: "bump",
-            reason: `Second and last bump for ${goal.kind}: ${bdays} business days since the first`,
-            dueAt: due(chat.personId)
-          });
-      }
-    }
-    if (wentQuiet(chat, now))
-      out.push({
-        kind: "went_quiet",
-        ...base2,
-        reason: `No answer for ${Math.floor((now.getTime() - new Date(chat.lastOutboundAt).getTime()) / DAY13)} days`,
-        dueAt: now.toISOString()
-      });
-    if ((chat.stage === "completed" || chat.stage === "scheduled") && thankYouDue(chat, now) && !blocked(chat.personId))
-      out.push({
-        kind: "thank_you",
-        ...base2,
-        draftKind: "thank_you",
-        reason: "You met in the last three days and have not thanked them yet",
-        dueAt: due(chat.personId)
-      });
-    const timer = stageTimer(chat, person, settings, now);
-    if (timer)
-      out.push({
-        kind: "stage_timer",
-        ...base2,
-        toStage: timer.to,
-        reason: timer.reason,
-        dueAt: now.toISOString()
-      });
-  }
-  const weekAgo = now.getTime() - 7 * DAY13;
-  const used = (inp.recentNurtureAt ?? []).filter((t) => new Date(t).getTime() > weekAgo).length;
-  const left = Math.max(0, NURTURE_PER_WEEK - used);
-  if (left > 0) {
-    const goalPeople = /* @__PURE__ */ new Map();
-    for (const g of inp.goals.filter(ACTIVE_GOAL)) for (const id of g.targets.people) goalPeople.set(id, g);
-    for (const c of inp.chats) {
-      const g = goalOf(c, inp.goals);
-      if (g && !goalPeople.has(c.personId)) goalPeople.set(c.personId, g);
-    }
-    const busy = new Set(
-      inp.chats.filter((c) => !c.archivedAt && WAITING_STAGES.includes(c.stage)).map((c) => c.personId)
-    );
-    const pending = new Set(
-      inp.drafts.filter((d) => ["draft", "approved", "queued", "scheduled"].includes(d.status)).map((d) => d.personId)
-    );
-    const candidates = [];
-    for (const [id, p2] of inp.people) {
-      if (blocked(id) || busy.has(id) || pending.has(id) || !p2.nurtureReason || !room(id)) continue;
-      const goal = goalPeople.get(id);
-      const days = goal ? NURTURE_DAYS.goal : p2.score >= 80 ? NURTURE_DAYS.close : p2.score >= 60 ? NURTURE_DAYS.strong : 0;
-      if (!days) continue;
-      const last = p2.lastContactAt ? new Date(p2.lastContactAt).getTime() : Number.NEGATIVE_INFINITY;
-      if (now.getTime() - last < days * DAY13) continue;
-      candidates.push({
-        kind: "nurture",
-        personId: id,
-        ...goal ? { goalId: goal.id } : {},
-        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY13 ? "reengage" : "nurture",
-        reason: p2.nurtureReason,
-        dueAt: due(id),
-        score: p2.score + (goal ? 100 : 0)
-      });
-    }
-    candidates.sort((a, b) => b.score - a.score || a.personId.localeCompare(b.personId));
-    for (const { score: _s, ...c } of candidates.slice(0, left)) out.push(c);
-  }
-  for (const d of inp.drafts) {
-    if (!["approved", "scheduled", "queued"].includes(d.status) || !d.sendAt) continue;
-    if (new Date(d.sendAt).getTime() > now.getTime() || blocked(d.personId)) continue;
-    if (cancelIfReplied(d, inp.messages).cancel || !room(d.personId)) continue;
-    const ptz = inp.people.get(d.personId)?.timeZone ?? tz;
-    if (!isSendDay(now, ptz)) continue;
-    out.push({
-      kind: "send_due",
-      draftId: d.id,
-      personId: d.personId,
-      ...d.chatId ? { chatId: d.chatId } : {},
-      reason: `Scheduled for ${d.sendAt}`,
-      dueAt: d.sendAt
-    });
-  }
-  return out;
-}
-function stageTimer(chat, person, settings, now) {
-  if (!ACTIVE_STAGES.includes(chat.stage)) return void 0;
-  const entered = new Date(chat.stageEnteredAt).getTime();
-  if (chat.stage === "followed_up" && now.getTime() - entered >= 14 * DAY13)
-    return decideTransition("followed_up", { type: "timer_followed_up_14d" });
-  if (chat.stage === "completed" && now.getTime() - entered >= 14 * DAY13)
-    return decideTransition("completed", { type: "timer_completed_14d" });
-  if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
-  if (chat.lastInboundAt && chat.lastInboundAt > chat.lastOutboundAt) return void 0;
-  const fromIso = chat.bumpNotBefore && chat.bumpNotBefore > chat.lastOutboundAt ? chat.bumpNotBefore : chat.lastOutboundAt;
-  const from = new Date(fromIso);
-  if (from.getTime() > now.getTime()) return void 0;
-  const maxBumps = maxBumpsFor(
-    sectorOf({ title: person.currentTitle, org: person.currentOrganizationRaw }),
-    settings.maxBumps
-  );
-  return decideTransition("outreach_sent", {
-    type: "timer_no_response",
-    bumps: chat.bumpCount,
-    maxBumps,
-    daysSilent: (now.getTime() - from.getTime()) / DAY13,
-    businessDaysSilent: businessDaysBetween(from, now, settings.timezone)
-  });
-}
-
-// supabase/functions/_shared/social/adapter.ts
-var SocialSignInNeeded = class extends Error {
-  constructor(platform) {
-    super(`${platform} needs you to sign in again`);
-    this.platform = platform;
-  }
-};
-var SocialBudgetSpent = class extends Error {
-  constructor(kind, retryAt) {
-    super(`budget spent for ${kind}`);
-    this.kind = kind;
-    this.retryAt = retryAt;
-  }
-};
-
-// packages/core/src/graph/socialLookup.ts
-var MAX_LIST_READ = 2e3;
-var COMPLETE_SHARE = 0.9;
-function listComplete(l) {
-  if (!l?.ended) return false;
-  if (typeof l.total !== "number" || l.total <= 0) return true;
-  return l.ids.size >= COMPLETE_SHARE * l.total;
-}
-function bridgeStatuses(s) {
-  const t = s.target;
-  const tFollowingDone = listComplete(t.following);
-  const tFollowersDone = listComplete(t.followers);
-  return s.circle.filter((c) => c.accountId !== s.targetAccountId).map((c) => {
-    const own = s.candidates.get(c.accountId);
-    let targetFollows = "unknown";
-    if (t.following?.ids.has(c.accountId) || own?.followers?.ids.has(s.targetAccountId))
-      targetFollows = "yes";
-    else if (tFollowingDone || listComplete(own?.followers)) targetFollows = "no";
-    let followsTarget = "unknown";
-    if (t.followers?.ids.has(c.accountId) || own?.following?.ids.has(s.targetAccountId))
-      followsTarget = "yes";
-    else if (tFollowersDone || listComplete(own?.following)) followsTarget = "no";
-    return { accountId: c.accountId, personId: c.personId, targetFollows, followsTarget };
-  });
-}
-var isBridge = (b) => b.targetFollows === "yes" && b.followsTarget === "yes";
-var isOneWay = (b) => b.targetFollows === "yes" !== (b.followsTarget === "yes") && (b.targetFollows === "no" || b.followsTarget === "no");
-var settled = (b) => b.targetFollows === "no" || b.followsTarget === "no" || b.targetFollows === "yes" && b.followsTarget === "yes";
-var listSize = (l, which) => which === "followers" ? l.followerCount ?? l.followers?.total : l.followingCount ?? l.following?.total;
-function done(s, reason2) {
-  const all = bridgeStatuses(s);
-  const bridges = all.filter(isBridge);
-  return {
-    do: "done",
-    bridges,
-    oneWay: all.filter(isOneWay),
-    partial: all.some((b) => !settled(b)),
-    ...reason2 ? { reason: reason2 } : !bridges.length && all.every(settled) ? { reason: "none" } : {}
-  };
-}
-function nextLookupStep(s) {
-  const circle = s.circle.filter((c) => c.accountId !== s.targetAccountId);
-  if (!circle.length) return done(s, "no_circle");
-  let open = bridgeStatuses(s).filter((b) => !settled(b));
-  if (!open.length) return done(s);
-  if (s.platform === "instagram" && !s.profileRead) return { do: "profile", accountId: s.targetAccountId };
-  if (s.target.isPrivate) return done(s, "private");
-  if (s.platform === "instagram" && s.count === 0 && circle.every((c) => c.studentFollows))
-    return done(s, "none");
-  const tried = (accountId, list3) => !!s.tried?.has(`${accountId}.${list3}`);
-  const sizes = ["following", "followers"].map((list3) => ({ list: list3, size: listSize(s.target, list3) })).filter((x) => !listComplete(s.target[x.list]) && !tried(s.targetAccountId, x.list)).sort((a, b) => (a.size ?? Number.POSITIVE_INFINITY) - (b.size ?? Number.POSITIVE_INFINITY));
-  const readTarget = sizes.filter((x) => (x.size ?? Number.POSITIVE_INFINITY) <= MAX_LIST_READ);
-  const needs = (list3) => open.some((b) => (list3 === "following" ? b.targetFollows : b.followsTarget) === "unknown");
-  const first = readTarget.find((x) => needs(x.list));
-  if (first) return { do: "list", accountId: s.targetAccountId, list: first.list };
-  open = bridgeStatuses(s).filter((b) => !settled(b));
-  const sides = open.flatMap((b) => {
-    const own = s.candidates.get(b.accountId) ?? {};
-    const out = [];
-    if (b.followsTarget === "unknown" && !listComplete(own.following) && !tried(b.accountId, "following"))
-      out.push({
-        accountId: b.accountId,
-        list: "following",
-        size: listSize(own, "following") ?? MAX_LIST_READ
-      });
-    if (b.targetFollows === "unknown" && !listComplete(own.followers) && !tried(b.accountId, "followers"))
-      out.push({
-        accountId: b.accountId,
-        list: "followers",
-        size: listSize(own, "followers") ?? MAX_LIST_READ
-      });
-    return out;
-  }).filter((x) => x.size <= MAX_LIST_READ).sort((a, b) => a.size - b.size);
-  if (sides[0]) return { do: "list", accountId: sides[0].accountId, list: sides[0].list };
-  return done(s);
-}
-
-// supabase/functions/_shared/social/graph.ts
-var DAY14 = 864e5;
-var GRAPH_KEEP_MS = 30 * DAY14;
-var LIST_FRESH_MS = 7 * DAY14;
-var NO_OWNER = "00000000-0000-0000-0000-000000000000";
-async function suppressedOf(db2, platform, ids) {
-  if (!ids.length) return /* @__PURE__ */ new Set();
-  const rows = await db2.sql`
-    select account_id from orbit.social_suppressed where platform = ${platform} and account_id = any(${ids}::text[])`;
-  return new Set(rows.map((r) => r.account_id));
-}
-function accountOfRow(platform, r) {
-  return {
-    platform,
-    id: r.account_id,
-    username: r.username,
-    name: r.name ?? void 0,
-    bio: r.bio ?? void 0,
-    links: r.links ?? [],
-    email: r.email ?? void 0,
-    phone: r.phone ?? void 0,
-    followers: r.followers ?? void 0,
-    following: r.following ?? void 0,
-    verified: !!r.verified,
-    isPrivate: !!r.is_private,
-    business: !!r.business,
-    category: r.category ?? void 0,
-    pictureHash: r.picture_hash ?? void 0,
-    defaultPicture: !!r.default_picture
-  };
-}
-async function loadAccounts(db2, platform, ids) {
-  if (!ids.length) return /* @__PURE__ */ new Map();
-  const rows = await db2.sql`
-    select account_id, username, name, bio, links, email, phone, followers, following, verified, is_private, business,
-           category, picture_hash, default_picture, kind, read_at
-      from orbit.social_accounts where platform = ${platform} and account_id = any(${ids}::text[])`;
-  return new Map(rows.map((r) => [r.account_id, r]));
-}
-async function upsertAccounts(db2, accounts, o) {
-  if (!accounts.length) return [];
-  const platform = accounts[0].platform;
-  const blocked = await suppressedOf(
-    db2,
-    platform,
-    accounts.map((a) => a.id)
-  );
-  const out = [];
-  const expires = new Date(o.now.getTime() + GRAPH_KEEP_MS);
-  for (const a of accounts) {
-    if (blocked.has(a.id) || a.platform !== platform) continue;
-    const kind = accountKind(a);
-    if (o.full)
-      await db2.sql`
-        insert into orbit.social_accounts (platform, account_id, username, name, bio, links, email, phone, followers,
-                                           following, verified, is_private, business, category, picture_hash,
-                                           default_picture, kind, read_at, expires_at)
-        values (${platform}, ${a.id}, ${a.username}, ${a.name ?? null}, ${a.bio ?? null}, ${a.links ?? []}::text[],
-                ${a.email ?? null}, ${a.phone ?? null}, ${a.followers ?? null}::int, ${a.following ?? null}::int,
-                ${!!a.verified}, ${!!a.isPrivate}, ${!!a.business}, ${a.category ?? null}, ${a.pictureHash ?? null},
-                ${!!a.defaultPicture}, ${kind}, ${o.now}::timestamptz, ${expires}::timestamptz)
-        on conflict (platform, account_id) do update set
-          username = excluded.username, name = excluded.name, bio = excluded.bio, links = excluded.links,
-          email = excluded.email, phone = excluded.phone, followers = excluded.followers,
-          following = excluded.following, verified = excluded.verified, is_private = excluded.is_private,
-          business = excluded.business, category = excluded.category,
-          picture_hash = coalesce(excluded.picture_hash, orbit.social_accounts.picture_hash),
-          default_picture = excluded.default_picture, kind = excluded.kind, read_at = excluded.read_at,
-          expires_at = excluded.expires_at`;
-    else
-      await db2.sql`
-        insert into orbit.social_accounts (platform, account_id, username, name, verified, is_private, default_picture,
-                                           kind, read_at, expires_at)
-        values (${platform}, ${a.id}, ${a.username}, ${a.name ?? null}, ${!!a.verified}, ${!!a.isPrivate},
-                ${!!a.defaultPicture}, ${kind}, ${o.now}::timestamptz, ${expires}::timestamptz)
-        on conflict (platform, account_id) do update set
-          username = excluded.username, name = coalesce(excluded.name, orbit.social_accounts.name),
-          verified = excluded.verified, is_private = excluded.is_private,
-          kind = case when orbit.social_accounts.kind = 'unknown' or excluded.verified then excluded.kind
-                      else orbit.social_accounts.kind end,
-          expires_at = greatest(orbit.social_accounts.expires_at, excluded.expires_at)`;
-    out.push(a.id);
-  }
-  return out;
-}
-async function getListRead(db2, platform, accountId, list3, owner) {
-  const [r] = await db2.sql`
-    select rows_read, total, ended, cursor, read_at, read_by from orbit.social_list_reads
-     where platform = ${platform} and account_id = ${accountId} and list = ${list3}
-       and coalesce(owner_user_id, ${NO_OWNER}::uuid) = coalesce(${owner}::uuid, ${NO_OWNER}::uuid)
-       and expires_at > now()`;
-  return r;
-}
-var followRows = (accountId, list3, ids) => ids.map(
-  (id) => list3 === "followers" ? { follower: id, followed: accountId } : { follower: accountId, followed: id }
-);
-async function storeFollows(db2, platform, rows, o) {
-  if (!rows.length) return 0;
-  const blocked = await suppressedOf(db2, platform, [
-    ...new Set(rows.flatMap((r) => [r.follower, r.followed]))
-  ]);
-  const keep2 = rows.filter((r) => !blocked.has(r.follower) && !blocked.has(r.followed));
-  if (!keep2.length) return 0;
-  const expires = new Date(o.now.getTime() + GRAPH_KEEP_MS);
-  await db2.sql`
-    insert into orbit.social_follows (platform, follower_id, followed_id, owner_user_id, seen_at, expires_at)
-    select ${platform}, f, t, ${o.owner}::uuid, ${o.now}::timestamptz, ${expires}::timestamptz
-      from unnest(${keep2.map((r) => r.follower)}::text[], ${keep2.map((r) => r.followed)}::text[]) as x(f, t)
-    on conflict (platform, follower_id, followed_id, coalesce(owner_user_id, '00000000-0000-0000-0000-000000000000'::uuid))
-    do update set seen_at = excluded.seen_at, expires_at = excluded.expires_at`;
-  return keep2.length;
-}
-async function readListPage(db2, adapter, o) {
-  const platform = adapter.platform;
-  let row = await getListRead(db2, platform, o.accountId, o.list, o.owner);
-  if (!row || row.ended) {
-    const expires = new Date(o.now.getTime() + GRAPH_KEEP_MS);
-    await db2.sql`
-      insert into orbit.social_list_reads (platform, account_id, list, owner_user_id, read_by, rows_read, total, ended,
-                                           cursor, read_at, expires_at)
-      values (${platform}, ${o.accountId}, ${o.list}, ${o.owner}::uuid, ${o.readBy}::uuid, 0, ${o.total ?? null}::int,
-              false, null, ${o.now}::timestamptz, ${expires}::timestamptz)
-      on conflict (platform, account_id, list, coalesce(owner_user_id, '00000000-0000-0000-0000-000000000000'::uuid))
-      do update set read_by = excluded.read_by, rows_read = 0, total = coalesce(excluded.total, orbit.social_list_reads.total),
-                    ended = false, cursor = null, read_at = excluded.read_at, expires_at = excluded.expires_at`;
-    row = {
-      rows_read: 0,
-      total: o.total ?? row?.total ?? null,
-      ended: false,
-      cursor: null,
-      read_at: o.now,
-      read_by: o.readBy
-    };
-  }
-  const page2 = await adapter.listPage(o.accountId, o.list, row.cursor ?? void 0);
-  const blocked = await suppressedOf(db2, platform, page2.ids);
-  const ids = page2.ids.filter((id) => !blocked.has(id));
-  const accounts = (page2.accounts ?? []).filter((a) => !blocked.has(a.id));
-  await storeFollows(db2, platform, followRows(o.accountId, o.list, ids), { owner: o.owner, now: o.now });
-  if (o.keepAccounts) await upsertAccounts(db2, accounts, { full: false, now: o.now });
-  const ended = !page2.cursor;
-  const total = page2.total ?? o.total ?? row.total ?? null;
-  const rowsRead = row.rows_read + page2.ids.length;
-  await db2.sql`
-    update orbit.social_list_reads
-       set rows_read = ${rowsRead}::int, cursor = ${page2.cursor ?? null}, ended = ${ended},
-           total = ${total}::int, read_by = ${o.readBy}::uuid
-     where platform = ${platform} and account_id = ${o.accountId} and list = ${o.list}
-       and coalesce(owner_user_id, ${NO_OWNER}::uuid) = coalesce(${o.owner}::uuid, ${NO_OWNER}::uuid)`;
-  const complete = ended && listComplete({ ids: { size: rowsRead }, ended, total: total ?? void 0 });
-  if (complete) {
-    const start = new Date(row.read_at);
-    if (o.list === "followers")
-      await db2.sql`
-        delete from orbit.social_follows
-         where platform = ${platform} and followed_id = ${o.accountId} and seen_at < ${start}::timestamptz
-           and coalesce(owner_user_id, ${NO_OWNER}::uuid) = coalesce(${o.owner}::uuid, ${NO_OWNER}::uuid)`;
-    else
-      await db2.sql`
-        delete from orbit.social_follows
-         where platform = ${platform} and follower_id = ${o.accountId} and seen_at < ${start}::timestamptz
-           and coalesce(owner_user_id, ${NO_OWNER}::uuid) = coalesce(${o.owner}::uuid, ${NO_OWNER}::uuid)`;
-    if (o.owner && o.list === "followers") await touchLinks(db2, o.owner, platform);
-  }
-  return { ended, complete, ids, accounts };
-}
-var CountedSet = class extends Set {
-  constructor(items, n) {
-    super(items);
-    this.n = n;
-  }
-  get size() {
-    return Math.max(this.n, super.size);
-  }
-};
-async function loadListRead(db2, platform, accountId, list3, o) {
-  const owner = o.owner ?? null;
-  const row = await getListRead(db2, platform, accountId, list3, owner);
-  if (!row) return void 0;
-  const fresh = o.now.getTime() - new Date(row.read_at).getTime() <= (o.freshMs ?? LIST_FRESH_MS);
-  const usable3 = row.ended && fresh;
-  if (row.ended && !fresh)
-    return { ids: /* @__PURE__ */ new Set(), ended: false, ...row.total != null ? { total: row.total } : {} };
-  const since = usable3 ? /* @__PURE__ */ new Date(0) : new Date(row.read_at);
-  const only = o.only ?? null;
-  const rows = list3 === "followers" ? await db2.sql`
-          select distinct follower_id as id from orbit.social_follows
-           where platform = ${platform} and followed_id = ${accountId} and seen_at >= ${since}::timestamptz
-             and expires_at > now() and (owner_user_id is null or owner_user_id = ${o.userId}::uuid)
-             and (${only}::text[] is null or follower_id = any(${only}::text[]))` : await db2.sql`
-          select distinct followed_id as id from orbit.social_follows
-           where platform = ${platform} and follower_id = ${accountId} and seen_at >= ${since}::timestamptz
-             and expires_at > now() and (owner_user_id is null or owner_user_id = ${o.userId}::uuid)
-             and (${only}::text[] is null or followed_id = any(${only}::text[]))`;
-  const ids = rows.map((r) => r.id);
-  return {
-    ids: only ? new CountedSet(ids, usable3 ? row.rows_read : 0) : new Set(ids),
-    ended: usable3,
-    ...row.total != null ? { total: row.total } : {}
-  };
-}
-async function dropSharedLists(db2, platform, accountId) {
-  await db2.sql`
-    delete from orbit.social_list_reads
-     where platform = ${platform} and account_id = ${accountId} and owner_user_id is null`;
-  await db2.sql`
-    delete from orbit.social_follows
-     where platform = ${platform} and owner_user_id is null and (followed_id = ${accountId} or follower_id = ${accountId})`;
-}
-async function touchLinks(db2, userId, platform) {
-  await db2.sql`
-    update orbit.social_links set refreshed_at = clock_timestamp()
-     where user_id = ${userId}::uuid and platform = ${platform}`;
-}
-
-// supabase/functions/_shared/social/keys.ts
-var identityKind = (p2) => `${p2}_id`;
-var sourceAccount = (p2, id) => `${p2}:${id}`;
-var factSource = (p2, id) => `social:${p2}:${id}`;
-var platformName = (p2) => p2 === "instagram" ? "Instagram" : "X";
-
-// supabase/functions/_shared/social/evidence.ts
-var FOLLOWS_MANY = 2e3;
-var FOLLOWED_BY_MANY = 1e4;
-var count2 = (n) => Math.round(n).toLocaleString("en-US");
-var PROOF_LINE = {
-  own_links: "Their own page links to this account",
-  links_back: "The account links to their LinkedIn",
-  contact: "The account shows an email or phone you have for them",
-  address_book: "Your contacts list this handle on their card"
-};
-function sharedLink(a, c) {
-  const theirs = new Set((c?.links ?? []).map(normalizeLink).filter((l) => !!l));
-  for (const l of a.links ?? []) {
-    const n = normalizeLink(l);
-    if (n && theirs.has(n)) return n;
-  }
-  return void 0;
-}
-function askLines(a, c, signals) {
-  const out = { for: [], against: [] };
-  const p2 = c?.person;
-  const where = platformName(a.platform);
-  if (signals.proof) out.for.push(PROOF_LINE[signals.proof]);
-  const accountName = (a.name ?? "").trim();
-  const personName = p2 ? (p2.displayName || `${p2.firstName ?? ""} ${p2.lastName ?? ""}`).trim() : "";
-  const name = typeof signals.name === "number" ? signals.name : accountName && personName ? compareNames(accountName, personName).score : void 0;
-  if (name !== void 0 && accountName) {
-    if (name >= 0.95) out.for.push(`The name on the account is ${accountName}`);
-    else if (name >= 0.75) out.for.push(`A close name on the account: ${accountName}`);
-    else out.against.push(`The name on the account is ${accountName}`);
-  }
-  if (signals.handle) out.for.push(`The handle @${a.username} spells their name`);
-  const org = p2?.currentOrganizationRaw?.trim();
-  if (signals.employer_role_small) out.for.push(`Their bio names ${org || "their employer"} and their role`);
-  else if (signals.employer) out.for.push(`Their bio names ${org || "their employer"}`);
-  const school = p2?.school?.trim();
-  if (signals.school_year) out.for.push(`Their bio names ${school || "their school"} and their class year`);
-  else if (signals.school) out.for.push(`Their bio names ${school || "their school"}`);
-  if (signals.same_link) {
-    const l = sharedLink(a, c);
-    out.for.push(l ? `Both link to ${l}` : "Both link to the same page");
-  }
-  if (signals.same_picture) out.for.push("The same profile picture");
-  if (signals.place) {
-    const city = p2?.location?.split(",")[0]?.trim();
-    out.for.push(city ? `Their bio names ${city}` : "Their bio names the same city");
-  }
-  if (signals.rare_name) out.for.push("An uncommon last name, and it matches");
-  if (signals.neighbours) {
-    const n = c?.sharedNeighbours ?? signals.neighbours;
-    out.for.push(
-      n === 1 ? "One person you know is tied to both" : `${count2(n)} people you know are tied to both`
-    );
-  }
-  if (signals.public_figure) out.against.push("The account looks like a public figure");
-  if (signals.other_handle) {
-    const other = c?.otherHandles?.[0];
-    out.against.push(
-      other ? `They already have another ${where} account attached, @${other}` : `They already have another ${where} account attached`
-    );
-  }
-  if (typeof a.following === "number" && a.following >= FOLLOWS_MANY)
-    out.against.push(`The account follows ${count2(a.following)} people`);
-  if (typeof a.followers === "number" && a.followers >= FOLLOWED_BY_MANY && !signals.public_figure)
-    out.against.push(`The account has ${count2(a.followers)} followers`);
-  if (a.defaultPicture) out.against.push("The account has no profile picture");
-  if (a.isPrivate) out.against.push("The account is private, so Orbit saw only its profile");
-  return out;
-}
-
-// supabase/functions/_shared/social/ties.ts
-var mutualKind = (p2) => `${p2}_mutual`;
-var followKind = (p2) => `${p2}_follow`;
-async function rewriteFollowTies(db2, userId, platform, pairs, o) {
-  const out = /* @__PURE__ */ new Map();
-  for (const p2 of pairs) {
-    if (p2.aPerson === p2.bPerson) continue;
-    const [aId, bId] = p2.aPerson < p2.bPerson ? [p2.aPerson, p2.bPerson] : [p2.bPerson, p2.aPerson];
-    const accounts = { [p2.aPerson]: p2.aAccount, [p2.bPerson]: p2.bAccount };
-    const mutual = p2.aFollowsB === "yes" && p2.bFollowsA === "yes";
-    const oneWay = !mutual && (p2.aFollowsB === "yes" && p2.bFollowsA === "no" || p2.bFollowsA === "yes" && p2.aFollowsB === "no");
-    const keep2 = mutual ? mutualKind(platform) : oneWay ? followKind(platform) : null;
-    for (const kind of [mutualKind(platform), followKind(platform)])
-      if (kind !== keep2)
-        await db2.sql`
-          delete from orbit.ties
-           where user_id = ${userId}::uuid and a_person_id = ${aId}::uuid and b_person_id = ${bId}::uuid
-             and kind = ${kind}`;
-    if (!keep2) {
-      out.set(`${p2.aPerson}|${p2.bPerson}`, "none");
-      continue;
-    }
-    const weight = mutual ? socialFollowWeight(p2.aFollowing, p2.bFollowing) : (
-      // a one-way follow: support only (core HOP_WEIGHTS.socialFollow)
-      0.1
-    );
-    const evidence = {
-      platform,
-      accounts,
-      ...oneWay ? { followerId: p2.aFollowsB === "yes" ? p2.aPerson : p2.bPerson } : {},
-      ...o.lookupId ? { lookupId: o.lookupId } : {}
-    };
-    await db2.sql`
-      insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
-                              last_seen_at)
-      values (${userId}::uuid, ${aId}::uuid, ${bId}::uuid, ${keep2}, ${weight}::real, ${TIE_CONFIDENCE[keep2]}::real,
-              ${evidence}::jsonb, ${o.now}::timestamptz, ${o.now}::timestamptz)
-      on conflict (user_id, a_person_id, b_person_id, kind) do update set
-        weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
-        last_seen_at = excluded.last_seen_at`;
-    out.set(`${p2.aPerson}|${p2.bPerson}`, mutual ? "mutual" : "follow");
-  }
-  return out;
-}
-async function deleteAccountTies(db2, userId, platform, personId, accountId) {
-  const rows = await db2.sql`
-    delete from orbit.ties
-     where user_id = ${userId}::uuid and kind in (${mutualKind(platform)}, ${followKind(platform)})
-       and (a_person_id = ${personId}::uuid or b_person_id = ${personId}::uuid)
-       and evidence -> 'accounts' ->> ${personId}::text = ${accountId}
-    returning id`;
-  return rows.length;
-}
-async function rebuildAccountTies(db2, userId, platform, accountId, personId, now) {
-  const others = await db2.sql`
-    with accts as (
-      select l.account_id, l.person_id from orbit.social_links l
-       where l.user_id = ${userId}::uuid and l.platform = ${platform}
-      union
-      select split_part(p.source_account, ':', 2), p.id from orbit.people p
-       where p.user_id = ${userId}::uuid and p.deleted_at is null and p.source_account like ${`${platform}:%`}
-    )
-    select a.account_id, a.person_id,
-           exists (select 1 from orbit.social_follows f where f.platform = ${platform} and f.follower_id = ${accountId}
-                     and f.followed_id = a.account_id and f.expires_at > now()
-                     and (f.owner_user_id is null or f.owner_user_id = ${userId}::uuid)) as out,
-           exists (select 1 from orbit.social_follows f where f.platform = ${platform} and f.follower_id = a.account_id
-                     and f.followed_id = ${accountId} and f.expires_at > now()
-                     and (f.owner_user_id is null or f.owner_user_id = ${userId}::uuid)) as back
-      from accts a
-     where a.account_id <> ${accountId} and a.person_id <> ${personId}::uuid`;
-  const counts = await db2.sql`
-    select account_id, following from orbit.social_accounts
-     where platform = ${platform} and account_id = any(${[accountId, ...others.map((o) => o.account_id)]}::text[])`;
-  const following = new Map(counts.map((c) => [c.account_id, c.following ?? void 0]));
-  await rewriteFollowTies(
-    db2,
-    userId,
-    platform,
-    others.filter((o) => o.out && o.back).map((o) => ({
-      aPerson: personId,
-      aAccount: accountId,
-      bPerson: o.person_id,
-      bAccount: o.account_id,
-      aFollowsB: "yes",
-      bFollowsA: "yes",
-      aFollowing: following.get(accountId),
-      bFollowing: following.get(o.account_id)
-    })),
-    { now }
-  );
-}
-
-// supabase/functions/_shared/social/links.ts
-async function accountPeople(db2, userId, platform, accountId, except) {
-  const rows = await db2.sql`
-    select p.id from orbit.people p
-     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null
-       and p.id <> coalesce(${except ?? null}::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
-       and (p.source_account = ${sourceAccount(platform, accountId)}
-         or exists (select 1 from orbit.person_identities i where i.person_id = p.id
-                      and i.kind = ${identityKind(platform)} and i.value_norm = ${accountId}))`;
-  return rows.map((r) => r.id);
-}
-var SocialMergeRefused = class extends Error {
-  constructor(personId) {
-    super(
-      "This person has an Instagram or X account attached, so they are not merged. Attach the account to the other person instead."
-    );
-    this.personId = personId;
-    this.name = "SocialMergeRefused";
-  }
-};
-async function refuseSocialMerge(db2, userId, personIds) {
-  const [r] = await db2.sql`
-    select l.person_id::text as id from orbit.social_links l
-     where l.user_id = ${userId}::uuid and l.person_id = any(${personIds}::uuid[])
-    union all
-    select p.id::text from orbit.people p
-     where p.user_id = ${userId}::uuid and p.id = any(${personIds}::uuid[]) and p.source_account is not null
-    limit 1`;
-  if (r) throw new SocialMergeRefused(r.id);
-}
-async function hasUnstamped(db2, userId, personId, accountId) {
-  const [r] = await db2.sql`
-    select exists (select 1 from orbit.notes where user_id = ${userId}::uuid and ${personId}::uuid = any(person_ids))
-        or exists (select 1 from orbit.chats where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
-        or exists (select 1 from orbit.drafts where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
-        or exists (select 1 from orbit.tie_labels where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
-        or exists (select 1 from orbit.messages m where m.user_id = ${userId}::uuid
-                     and (m.from_person_id = ${personId}::uuid or ${personId}::uuid = any(m.to_person_ids))
-                     and coalesce(m.social_account_id, '') <> ${accountId}) as any`;
-  return !!r?.any;
-}
-async function moveStamped(db2, userId, platform, accountId, from, to, o) {
-  await db2.sql`
-    update orbit.messages set from_person_id = ${to}::uuid
-     where user_id = ${userId}::uuid and social_account_id = ${accountId} and from_person_id = ${from}::uuid`;
-  await db2.sql`
-    update orbit.messages
-       set to_person_ids = array(select distinct x from unnest(array_replace(to_person_ids, ${from}::uuid, ${to}::uuid)) x)
-     where user_id = ${userId}::uuid and social_account_id = ${accountId} and ${from}::uuid = any(to_person_ids)`;
-  await db2.sql`
-    update orbit.threads t
-       set participant_person_ids = array(select distinct x from unnest(array_replace(t.participant_person_ids, ${from}::uuid, ${to}::uuid)) x)
-     where t.user_id = ${userId}::uuid and ${from}::uuid = any(t.participant_person_ids)
-       and (t.social_account_id = ${accountId}
-         or exists (select 1 from orbit.messages m where m.thread_id = t.id and m.social_account_id = ${accountId}))
-       and not exists (select 1 from orbit.messages m where m.thread_id = t.id
-                         and (m.from_person_id = ${from}::uuid or ${from}::uuid = any(m.to_person_ids)))`;
-  await db2.sql`
-    update orbit.person_identities set person_id = ${to}::uuid
-     where user_id = ${userId}::uuid and person_id = ${from}::uuid and social_account_id = ${accountId}
-       and kind = ${identityKind(platform)}`;
-  let dropped = [];
-  if (o.contacts === "move")
-    await db2.sql`
-      update orbit.person_identities set person_id = ${to}::uuid
-       where user_id = ${userId}::uuid and person_id = ${from}::uuid and social_account_id = ${accountId}`;
-  else
-    dropped = (await db2.sql`
-        delete from orbit.person_identities
-         where user_id = ${userId}::uuid and person_id = ${from}::uuid and social_account_id = ${accountId}
-        returning kind, value_norm`).map((r) => ({ kind: r.kind, value: r.value_norm }));
-  if (o.facts === "move")
-    await db2.sql`
-      update orbit.facts set person_id = ${to}::uuid
-       where user_id = ${userId}::uuid and person_id = ${from}::uuid and source_table = ${factSource(platform, accountId)}`;
-  else
-    await db2.sql`
-      delete from orbit.facts
-       where user_id = ${userId}::uuid and person_id = ${from}::uuid and source_table = ${factSource(platform, accountId)}`;
-  await db2.sql`
-    update orbit.social_lookups set target_person_id = ${to}::uuid
-     where user_id = ${userId}::uuid and target_person_id = ${from}::uuid and target_account_id = ${accountId}`;
-  await deleteAccountTies(db2, userId, platform, from, accountId);
-  return { droppedContacts: dropped };
-}
-async function audit(db2, userId, action, targetId, details) {
-  await db2.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'system', ${action}, 'social_links', ${targetId}, ${details}::jsonb)`;
-}
-async function rescore(db2, userId, personIds, key2) {
-  const q = sqlQueue(db2);
-  await q.enqueue({
-    kind: "score.person",
-    userId,
-    payload: { personIds },
-    dedupeKey: `score.person:${userId}:social:${key2}`
-  });
-  await q.enqueue({
-    kind: "friend_shares_refresh",
-    userId,
-    payload: {},
-    dedupeKey: `friend_shares_refresh:${userId}:social:${key2}`
-  });
-}
-async function attachAccount(db2, userId, a) {
-  const [person] = await db2.sql`
-    select id from orbit.people
-     where id = ${a.personId}::uuid and user_id = ${userId}::uuid and deleted_at is null and merged_into is null
-       and not is_self`;
-  if (!person) return { status: "no_person" };
-  const [link] = await db2.sql`
-    select id, person_id from orbit.social_links
-     where user_id = ${userId}::uuid and platform = ${a.platform} and account_id = ${a.accountId}`;
-  if (link?.person_id === a.personId) return { status: "exists", linkId: link.id };
-  if (link) return { status: "linked_elsewhere", personId: link.person_id };
-  const own = (await accountPeople(db2, userId, a.platform, a.accountId, a.personId)).map((id) => ({ id }));
-  const leave = a.ownPerson === "leave";
-  if (!leave) {
-    for (const o of own)
-      if (await hasUnstamped(db2, userId, o.id, a.accountId))
-        return { status: "conflict", accountPersonId: o.id, personId: a.personId };
-  }
-  return db2.begin(async (tx) => {
-    let folded2;
-    for (const o of own) {
-      await moveStamped(tx, userId, a.platform, a.accountId, o.id, a.personId, {
-        facts: "move",
-        contacts: "move"
-      });
-      await tx.sql`
-        update orbit.social_match_asks set person_id = ${a.personId}::uuid
-         where user_id = ${userId}::uuid and person_id = ${o.id}::uuid
-           and not exists (select 1 from orbit.social_match_asks x where x.user_id = ${userId}::uuid
-                             and x.platform = orbit.social_match_asks.platform
-                             and x.account_id = orbit.social_match_asks.account_id and x.person_id = ${a.personId}::uuid)`;
-      if (leave) continue;
-      await tx.sql`delete from orbit.people where id = ${o.id}::uuid and user_id = ${userId}::uuid`;
-      folded2 = o.id;
-    }
-    const [row] = await tx.sql`
-      insert into orbit.social_links (user_id, platform, account_id, person_id, via, proof, score)
-      values (${userId}::uuid, ${a.platform}, ${a.accountId}, ${a.personId}::uuid, ${a.via}, ${a.proof ?? null},
-              ${a.score ?? null}::real)
-      returning id`;
-    const accounts = a.account ? void 0 : await loadAccounts(tx, a.platform, [a.accountId]);
-    const acct = a.account;
-    const stored2 = accounts?.get(a.accountId);
-    const username = acct?.username ?? stored2?.username ?? a.accountId;
-    await tx.sql`
-      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, social_account_id)
-      values (${userId}::uuid, ${a.personId}::uuid, ${identityKind(a.platform)}, ${a.accountId}, ${username},
-              ${a.platform}, ${a.accountId})
-      on conflict (user_id, kind, value_norm) do update set person_id = excluded.person_id,
-        social_account_id = excluded.social_account_id`;
-    const email = (acct?.email ?? stored2?.email ?? "").trim().toLowerCase();
-    const phone = (acct?.phone ?? stored2?.phone ?? "").replace(/[^\d+]/g, "");
-    if (email.includes("@"))
-      await tx.sql`
-        insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, social_account_id)
-        values (${userId}::uuid, ${a.personId}::uuid, 'email', ${email}, ${email}, ${a.platform}, ${a.accountId})
-        on conflict (user_id, kind, value_norm) do nothing`;
-    if (phone.replace(/\D/g, "").length >= 10)
-      await tx.sql`
-        insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, social_account_id)
-        values (${userId}::uuid, ${a.personId}::uuid, 'phone', ${phone}, ${phone}, ${a.platform}, ${a.accountId})
-        on conflict (user_id, kind, value_norm) do nothing`;
-    await tx.sql`
-      update orbit.messages set from_person_id = ${a.personId}::uuid
-       where user_id = ${userId}::uuid and social_account_id = ${a.accountId} and direction = 'in'
-         and from_person_id is null`;
-    await tx.sql`
-      update orbit.messages set to_person_ids = array[${a.personId}::uuid]
-       where user_id = ${userId}::uuid and social_account_id = ${a.accountId} and direction = 'out'
-         and cardinality(to_person_ids) = 0`;
-    await tx.sql`
-      update orbit.threads
-         set participant_person_ids = array(select distinct x from unnest(participant_person_ids || array[${a.personId}::uuid]) x)
-       where user_id = ${userId}::uuid and social_account_id = ${a.accountId}
-         and not (${a.personId}::uuid = any(participant_person_ids))`;
-    const bio = acct?.bio ?? stored2?.bio;
-    if (bio?.trim())
-      await tx.sql`
-        insert into orbit.facts (user_id, person_id, type, text, source_table, occurred_at, confidence)
-        select ${userId}::uuid, ${a.personId}::uuid, 'social_bio', ${`${platformName(a.platform)} bio: ${bio.trim().slice(0, 400)}`},
-               ${factSource(a.platform, a.accountId)}, ${a.now}::timestamptz, 0.7
-         where not exists (select 1 from orbit.facts where user_id = ${userId}::uuid and person_id = ${a.personId}::uuid
-                             and source_table = ${factSource(a.platform, a.accountId)} and deleted_at is null)`;
-    await tx.sql`
-      update orbit.social_match_asks
-         set status = case when person_id = ${a.personId}::uuid then 'yes' else 'stale' end, decided_at = ${a.now}::timestamptz
-       where user_id = ${userId}::uuid and platform = ${a.platform} and account_id = ${a.accountId} and status = 'open'`;
-    if (a.via === "student")
-      await tx.sql`
-        delete from orbit.social_not_same
-         where user_id = ${userId}::uuid and platform = ${a.platform} and account_id = ${a.accountId}
-           and person_id = ${a.personId}::uuid`;
-    await rebuildAccountTies(tx, userId, a.platform, a.accountId, a.personId, a.now);
-    await audit(tx, userId, "social.attach", row.id, {
-      platform: a.platform,
-      accountId: a.accountId,
-      personId: a.personId,
-      via: a.via,
-      ...a.proof ? { proof: a.proof } : {},
-      ...folded2 ? { folded: folded2 } : {}
-    });
-    await rescore(tx, userId, [a.personId], `attach:${row.id}`);
-    return { status: "attached", linkId: row.id, ...folded2 ? { folded: folded2 } : {} };
-  });
-}
-
-// supabase/functions/_shared/social/x/match.ts
-var X_PRIVATE_PROOF_ALLOWED = false;
-var X_PUBLIC_PROOFS = /* @__PURE__ */ new Set(["own_links", "links_back"]);
-var allowed = (p2) => X_PUBLIC_PROOFS.has(p2) || X_PRIVATE_PROOF_ALLOWED;
-function publicOnly(c) {
-  return X_PRIVATE_PROOF_ALLOWED ? c : { ...c, contactHandles: void 0 };
-}
-function matchXAccount(a, candidates, opts = {}) {
-  if (a.platform !== "x") throw new Error("matchXAccount is for X accounts");
-  if (X_PRIVATE_PROOF_ALLOWED) return matchSocialAccount(a, candidates, opts);
-  const pool2 = candidates.filter((c) => !opts.rejected?.has(c.person.id)).map(publicOnly);
-  const proven = pool2.map((c) => ({ c, proof: socialProof(a, c) })).filter((x) => !!x.proof && allowed(x.proof));
-  if (proven.length === 1)
-    return { kind: "attach", personId: proven[0].c.person.id, via: "proof", proof: proven[0].proof };
-  if (proven.length > 1) return { kind: "none", reason: "ambiguous" };
-  return { kind: "none", reason: pool2.length ? "low" : "no_candidate" };
-}
-function matchXTarget(a, target) {
-  const m = matchTargetAccount(a, publicOnly(target));
-  if (m.kind === "attach" && m.via === "proof" && allowed(m.proof)) return m;
-  return { kind: "none", reason: "stranger" };
-}
-
-// supabase/functions/_shared/social/people.ts
-async function ownAccountId(db2, userId, platform) {
-  const [r] = await db2.sql`
-    select social_account_id from orbit.integration_accounts where user_id = ${userId}::uuid and provider = ${platform}`;
-  return r?.social_account_id ?? null;
-}
-async function personForAccount(db2, userId, platform, accountId) {
-  const [l] = await db2.sql`
-    select l.person_id from orbit.social_links l join orbit.people p on p.id = l.person_id
-     where l.user_id = ${userId}::uuid and l.platform = ${platform} and l.account_id = ${accountId}
-       and p.deleted_at is null`;
-  if (l) return { personId: l.person_id, via: "link" };
-  const [o] = await db2.sql`
-    select id from orbit.people
-     where user_id = ${userId}::uuid and source_account = ${sourceAccount(platform, accountId)}
-       and deleted_at is null and merged_into is null
-     order by created_at limit 1`;
-  if (o) return { personId: o.id, via: "own" };
-  const [i] = await db2.sql`
-    select pi.person_id from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
-     where pi.user_id = ${userId}::uuid and pi.kind = ${identityKind(platform)} and pi.value_norm = ${accountId}
-       and p.deleted_at is null and p.merged_into is null`;
-  if (i) return { personId: i.person_id, via: "identity" };
-  return void 0;
-}
-async function ensureAccountPerson(db2, userId, a, now) {
-  const found = await personForAccount(db2, userId, a.platform, a.id);
-  if (found) return { personId: found.personId, created: false };
-  const name = (a.name ?? "").trim() || a.username || a.id;
-  const parts = name.split(/\s+/);
-  const [row] = await db2.sql`
-    insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, sources, first_seen_at, listed,
-                              source_account)
-    values (${userId}::uuid, ${name}, ${parts[0] ?? null}, ${parts.slice(1).join(" ") || null}, ${name.toLowerCase()},
-            ${[a.platform]}::text[], ${now}::timestamptz, false, ${sourceAccount(a.platform, a.id)})
-    returning id`;
-  await db2.sql`
-    insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, social_account_id)
-    values (${userId}::uuid, ${row.id}::uuid, ${identityKind(a.platform)}, ${a.id}, ${a.username}, ${a.platform}, ${a.id})
-    on conflict (user_id, kind, value_norm) do nothing`;
-  return { personId: row.id, created: true };
-}
-var KNOWN = `(
-  p.linkedin_connected_on is not null
-  or (exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'in' and m.from_person_id = p.id)
-      and exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'out'
-                    and p.id = any(m.to_person_ids)))
-  or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and p.id = any(e.attendee_person_ids))
-  or exists (
-    select 1 from (
-      select l.platform, l.account_id from orbit.social_links l where l.user_id = $1::uuid and l.person_id = p.id
-      union all
-      select split_part(p.source_account, ':', 1), split_part(p.source_account, ':', 2) where p.source_account is not null
-    ) acc
-    join orbit.integration_accounts i on i.user_id = $1::uuid and i.provider = acc.platform and i.social_account_id is not null
-    where exists (select 1 from orbit.social_follows f where f.platform = acc.platform and f.owner_user_id = $1::uuid
-                    and f.follower_id = i.social_account_id and f.followed_id = acc.account_id)
-      and exists (select 1 from orbit.social_follows f where f.platform = acc.platform and f.owner_user_id = $1::uuid
-                    and f.follower_id = acc.account_id and f.followed_id = i.social_account_id)))`;
-async function knownPeople(db2, userId, ids) {
-  const rows = await db2.query(
-    `select p.id from orbit.people p
-      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
-        and ($2::uuid[] is null or p.id = any($2::uuid[])) and ${KNOWN}`,
-    [userId, ids ?? null]
-  );
-  return new Set(rows.map((r) => r.id));
-}
-async function listAfterExchange(db2, userId, ids) {
-  const rows = await db2.query(
-    `update orbit.people p set listed = true
-      where p.user_id = $1::uuid and not p.listed and p.deleted_at is null
-        and ($2::uuid[] is null or p.id = any($2::uuid[]))
-        and ((exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'in' and m.from_person_id = p.id)
-              and exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'out'
-                            and p.id = any(m.to_person_ids)))
-          or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and p.id = any(e.attendee_person_ids))
-          or exists (select 1 from orbit.chats c where c.user_id = $1::uuid and c.person_id = p.id)
-          or exists (select 1 from orbit.notes n where n.user_id = $1::uuid and p.id = any(n.person_ids)))
-      returning p.id`,
-    [userId, ids ?? null]
-  );
-  return rows.map((r) => r.id);
-}
-function researchLinks(sources) {
-  if (!Array.isArray(sources)) return [];
-  const out = [];
-  for (const s of sources) {
-    const url = s?.url;
-    if (typeof url === "string" && /^https?:\/\//i.test(url)) out.push(url);
-  }
-  return out;
-}
-async function socialCandidates(db2, userId, platform, o = {}) {
-  const rows = await db2.query(
-    `select ${PERSON_COLUMNS}, d.sources as research
-       from orbit.people p
-       left join orbit.dossiers d on d.user_id = p.user_id and d.person_id = p.id and d.status in ('ready', 'partial')
-      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
-        and coalesce(p.source_account, '') not like $2 and ($3::uuid[] is null or p.id = any($3::uuid[]))
-      limit 50000`,
-    [userId, `${platform}:%`, o.ids ?? null]
-  );
-  if (!rows.length) return [];
-  const ids = rows.map((r) => r.id);
-  const idRows = await db2.sql`
-    select person_id, kind, value_norm, value_raw from orbit.person_identities
-     where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[])`;
-  const byPerson = /* @__PURE__ */ new Map();
-  for (const r of idRows) byPerson.set(r.person_id, [...byPerson.get(r.person_id) ?? [], r]);
-  const handles = await db2.sql`
-    select l.person_id, a.username from orbit.social_links l
-      left join orbit.social_accounts a on a.platform = l.platform and a.account_id = l.account_id
-     where l.user_id = ${userId}::uuid and l.platform = ${platform}`;
-  const known = await knownPeople(db2, userId);
-  return rows.map((r) => {
-    const own = byPerson.get(r.id) ?? [];
-    const person = toPerson(r, own);
-    const phones = own.filter((i) => i.kind === "phone").map((i) => i.value_raw ?? i.value_norm);
-    return {
-      person: { ...person, phones: [.../* @__PURE__ */ new Set([...person.phones ?? [], ...phones])] },
-      links: researchLinks(r.research),
-      knownToStudent: known.has(person.id),
-      otherHandles: handles.filter((h) => h.person_id === person.id && h.username).map((h) => h.username)
-    };
-  });
-}
-async function rejectedFor(db2, userId, platform, accountId) {
-  const rows = await db2.sql`
-    select person_id from orbit.social_not_same
-     where user_id = ${userId}::uuid and platform = ${platform} and account_id = ${accountId}
-    union
-    select person_id from orbit.social_match_asks
-     where user_id = ${userId}::uuid and platform = ${platform} and account_id = ${accountId} and status = 'no'`;
-  return new Set(rows.map((r) => r.person_id));
-}
-async function matchAccount(db2, userId, account2, o) {
-  const linked = await personForAccount(db2, userId, account2.platform, account2.id);
-  if (linked?.via === "link") return { kind: "none", match: { kind: "none", reason: "no_candidate" } };
-  const rejected2 = await rejectedFor(db2, userId, account2.platform, account2.id);
-  const x = account2.platform === "x";
-  let match;
-  let pool2;
-  if (o.target) {
-    match = rejected2.has(o.target.person.id) ? { kind: "none", reason: "no_candidate" } : x ? matchXTarget(account2, o.target) : matchTargetAccount(account2, o.target);
-  } else if (x) {
-    pool2 = o.candidates ?? await socialCandidates(db2, userId, account2.platform);
-    match = matchXAccount(account2, pool2, { rejected: rejected2 });
-  } else {
-    pool2 = o.candidates ?? await socialCandidates(db2, userId, account2.platform);
-    match = matchSocialAccount(account2, socialBlock(account2, pool2), { rejected: rejected2 });
-  }
-  const candidate = (id) => o.target?.person.id === id ? o.target : pool2?.find((c) => c.person.id === id);
-  if (match.kind === "attach") {
-    const r = await attachAccount(db2, userId, {
-      platform: account2.platform,
-      accountId: account2.id,
-      personId: match.personId,
-      via: match.via,
-      proof: match.via === "proof" ? match.proof : void 0,
-      score: match.via === "score" ? match.score : void 0,
-      now: o.now,
-      account: account2
-    });
-    if (r.status === "attached" || r.status === "exists")
-      return { kind: "attached", personId: match.personId, match };
-    const known = await knownPeople(db2, userId, [match.personId]);
-    if (x || !known.has(match.personId)) return { kind: "none", match, conflict: true };
-    await askAbout(
-      db2,
-      userId,
-      account2,
-      match.personId,
-      match.via === "score" ? match.score : 0.94,
-      match.via === "score" ? match.signals : { proof: match.proof },
-      candidate(match.personId)
-    );
-    return { kind: "asked", personId: match.personId, match };
-  }
-  if (match.kind === "ask" && !x) {
-    await askAbout(
-      db2,
-      userId,
-      account2,
-      match.personId,
-      match.score,
-      match.signals,
-      candidate(match.personId)
-    );
-    return { kind: "asked", personId: match.personId, match };
-  }
-  return { kind: "none", match };
-}
-async function askAbout(db2, userId, account2, personId, score, signals, candidate) {
-  const raw = Object.fromEntries(Object.entries(signals).filter(([, v]) => v !== void 0));
-  const lines = askLines(account2, candidate, signals);
-  const stored2 = { ...raw, for: lines.for, against: lines.against };
-  await db2.sql`
-    insert into orbit.social_match_asks (user_id, platform, account_id, person_id, score, signals)
-    values (${userId}::uuid, ${account2.platform}, ${account2.id}, ${personId}::uuid, ${score}::real, ${stored2}::jsonb)
-    on conflict (user_id, platform, account_id, person_id) do nothing`;
-}
-
-// supabase/functions/_shared/social/chats.ts
-var GROUP_MAX3 = 8;
-var SOCIAL_CLASSIFY_PER_DAY = 20;
-var WAITING_STAGES2 = ["outreach_sent", "no_response"];
-async function inPipeline(db2, userId, personId) {
-  const [r] = await db2.sql`
-    select exists (select 1 from orbit.chats c where c.user_id = ${userId}::uuid and c.person_id = ${personId}::uuid
-                     and c.archived_at is null and c.stage not in ('archived', 'declined'))
-        or exists (select 1 from orbit.drafts d where d.user_id = ${userId}::uuid and d.person_id = ${personId}::uuid
-                     and d.status = 'sent') as yes`;
-  return !!r?.yes;
-}
-async function storeSocialChat(db2, userId, platform, chat, messages, o) {
-  const participants = Math.max(chat.participants, chat.others.length + 1, 2);
-  const oneToOne = participants === 2 && chat.others.length === 1;
-  if (participants > GROUP_MAX3)
-    return {
-      skipped: "large_group",
-      oneToOne: false,
-      personIds: [],
-      pipeline: false,
-      inserted: 0,
-      inbound: []
-    };
-  const personOf = /* @__PURE__ */ new Map();
-  for (const other of chat.others) {
-    const p2 = await personForAccount(db2, userId, platform, other.accountId);
-    if (p2) personOf.set(other.accountId, p2.personId);
-  }
-  const partner = oneToOne ? chat.others[0] : void 0;
-  const [existing] = await db2.sql`
-    select t.id,
-           count(m.id) filter (where m.direction = 'in')::int as ins,
-           count(m.id) filter (where m.direction = 'out')::int as outs
-      from orbit.threads t left join orbit.messages m on m.thread_id = t.id
-     where t.user_id = ${userId}::uuid and t.provider = ${platform} and t.external_id = ${chat.chatId}
-     group by t.id`;
-  if (partner && !personOf.has(partner.accountId)) {
-    const both = ((existing?.ins ?? 0) > 0 || messages.some((m) => !m.fromStudent)) && ((existing?.outs ?? 0) > 0 || messages.some((m) => m.fromStudent));
-    if (both) {
-      const stored2 = (await loadAccounts(db2, platform, [partner.accountId])).get(partner.accountId);
-      const kind = stored2?.kind ?? accountKind({
-        platform,
-        id: partner.accountId,
-        username: partner.username ?? "",
-        name: partner.name
-      });
-      if (kind === "person") {
-        const made = await ensureAccountPerson(
-          db2,
-          userId,
-          {
-            platform,
-            id: partner.accountId,
-            username: stored2?.username ?? partner.username ?? partner.accountId,
-            name: stored2?.name ?? partner.name
-          },
-          o.now
-        );
-        personOf.set(partner.accountId, made.personId);
-      }
-    }
-  }
-  const partnerPerson = partner ? personOf.get(partner.accountId) : void 0;
-  const pipeline = !!partnerPerson && await inPipeline(db2, userId, partnerPerson);
-  const others = [...new Set(personOf.values())];
-  const [thread] = await db2.sql`
-    insert into orbit.threads (user_id, provider, external_id, social_account_id, participant_count, category,
-                               is_networking, participant_person_ids)
-    values (${userId}::uuid, ${platform}, ${chat.chatId}, ${partner?.accountId ?? null}, ${participants - 1}::int,
-            ${pipeline ? "networking" : "personal"}, ${pipeline}, ${others}::uuid[])
-    on conflict (user_id, provider, external_id) do update set
-      social_account_id = coalesce(orbit.threads.social_account_id, excluded.social_account_id),
-      participant_count = greatest(orbit.threads.participant_count, excluded.participant_count),
-      is_networking = excluded.is_networking or (orbit.threads.is_networking and ${pipeline}),
-      category = excluded.category
-    returning id`;
-  const threadId = thread.id;
-  const out = {
-    threadId,
-    oneToOne,
-    ...partner ? { partner: { ...partner, personId: partnerPerson } } : {},
-    personIds: others,
-    pipeline,
-    inserted: 0,
-    inbound: []
-  };
-  for (const m of messages) {
-    const text4 = (m.text ?? "").trim();
-    const from = m.fromStudent ? null : personOf.get(m.senderAccountId) ?? (oneToOne ? partnerPerson : null);
-    const to = m.fromStudent ? others : [];
-    const stamp = m.fromStudent ? partner?.accountId ?? null : m.senderAccountId || partner?.accountId || null;
-    const words6 = pipeline && text4 ? text4 : null;
-    const [row] = await db2.sql`
-      insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
-                                  sent_at, snippet, body_text, social_account_id, has_words)
-      values (${userId}::uuid, ${threadId}::uuid, ${platform}, ${m.messageId}, ${m.fromStudent ? "out" : "in"},
-              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words6 ? words6.slice(0, 200) : null},
-              ${words6}, ${stamp}, ${m.hasWords && !!text4})
-      on conflict (user_id, provider, external_id) do update set
-        thread_id = excluded.thread_id,
-        body_text = coalesce(orbit.messages.body_text, excluded.body_text),
-        snippet = coalesce(orbit.messages.snippet, excluded.snippet),
-        from_person_id = coalesce(orbit.messages.from_person_id, excluded.from_person_id),
-        to_person_ids = case when cardinality(orbit.messages.to_person_ids) = 0 then excluded.to_person_ids
-                             else orbit.messages.to_person_ids end,
-        social_account_id = coalesce(orbit.messages.social_account_id, excluded.social_account_id),
-        has_words = coalesce(orbit.messages.has_words, excluded.has_words)
-      returning id, (xmax = 0) as fresh`;
-    if (!row?.fresh) continue;
-    out.inserted++;
-    if (!m.fromStudent)
-      out.inbound.push({ id: row.id, externalId: m.messageId, sentAt: m.at, personId: from ?? null });
-  }
-  await db2.sql`
-    update orbit.threads t set
-      message_count = s.n, first_at = s.first_at, last_at = s.last_at, last_direction = s.dir,
-      participant_person_ids = array(select distinct x from unnest(t.participant_person_ids || ${others}::uuid[]) x
-                                      where x is not null)
-    from (select count(*)::int as n, min(sent_at) as first_at, max(sent_at) as last_at,
-                 (array_agg(direction order by sent_at desc))[1] as dir
-            from orbit.messages where thread_id = ${threadId}::uuid) s
-    where t.id = ${threadId}::uuid`;
-  if (others.length) await listAfterExchange(db2, userId, others);
-  return out;
-}
-async function afterInbound(db2, queue, userId, platform, stored2, now) {
-  const out = { replied: [], classified: [] };
-  if (stored2.pipeline)
-    for (const m of stored2.inbound) {
-      if (!m.personId) continue;
-      const [chat] = await db2.sql`
-        select id from orbit.chats
-         where user_id = ${userId}::uuid and person_id = ${m.personId}::uuid and archived_at is null
-           and stage = any(${[...WAITING_STAGES2]}::text[])
-         order by updated_at desc limit 1`;
-      if (!chat) continue;
-      await moveChat(db2, userId, chat.id, "replied", `${platform}_reply:${m.id}`, now);
-      out.replied.push(chat.id);
-      const [n] = await db2.sql`
-        select count(*)::int as n from orbit.audit_log
-         where user_id = ${userId}::uuid and action = 'social.classify'
-           and created_at > ${new Date(now.getTime() - 864e5)}::timestamptz`;
-      if ((n?.n ?? 0) >= SOCIAL_CLASSIFY_PER_DAY) continue;
-      await db2.sql`
-        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-        values (${userId}::uuid, 'system', 'social.classify', 'messages', ${m.id}, ${{ platform }}::jsonb)`;
-      await queue.enqueue({
-        kind: "classify.message",
-        userId,
-        payload: { provider: platform, messageRowId: m.id },
-        dedupeKey: `classify:${platform}:${userId}:${m.externalId}`
-      });
-      out.classified.push(m.id);
-    }
-  const people = [...new Set(stored2.inbound.map((m) => m.personId).filter((x) => !!x))];
-  if (people.length)
-    await queue.enqueue({
-      kind: "score.person",
-      userId,
-      payload: { personIds: people },
-      dedupeKey: `score.person:${userId}:${platform}:${stored2.inbound[0].externalId}`
-    });
-  return out;
-}
-async function fillChatWords(db2, userId, personId, queue = sqlQueue(db2)) {
-  const threads = await db2.sql`
-    update orbit.threads set is_networking = true, category = 'networking'
-     where user_id = ${userId}::uuid and provider in ('instagram', 'x') and participant_count <= 1
-       and ${personId}::uuid = any(participant_person_ids)
-    returning id, provider`;
-  await listAfterExchange(db2, userId, [personId]);
-  for (const platform of new Set(threads.map((t) => t.provider)))
-    await queue.enqueue({
-      kind: "social.words",
-      userId,
-      payload: { platform, personId },
-      dedupeKey: `social.words:${userId}:${platform}:${personId}:${(/* @__PURE__ */ new Date()).toISOString().slice(0, 15)}`
-    });
-  return threads.length;
-}
-
-// supabase/functions/_shared/social/budget.ts
-var INSTAGRAM_WINDOWS = { hour: 10, day: 100 };
-var BACKGROUND_SHARE = 0.6;
-var TARGET_SEARCH_PER_DAY = 10;
-function callerLimits(caller, windows = INSTAGRAM_WINDOWS) {
-  if (caller === "student") return { hour: windows.hour, day: windows.day };
-  const bg = {
-    hour: Math.floor(windows.hour * BACKGROUND_SHARE),
-    day: Math.floor(windows.day * BACKGROUND_SHARE)
-  };
-  return caller === "targets" ? { ...bg, callerDay: TARGET_SEARCH_PER_DAY } : bg;
-}
-function sqlSocialBudget(db2, o) {
-  const limits = callerLimits(o.caller, o.windows);
-  const budget2 = {
-    async spend(kind, opts = {}) {
-      const units = Math.max(1, Math.floor(opts.units ?? 1));
-      const [r] = await db2.sql`
-        select allowed, retry_at from orbit.social_take(
-          ${o.platform}, ${o.account}, ${kind}, ${opts.caller ?? o.caller}, ${limits.hour}::int, ${limits.day}::int,
-          ${units}::int, ${o.now().toISOString()}::timestamptz, ${limits.callerDay ?? null}::int)`;
-      if (r?.allowed) return true;
-      budget2.lastRetryAt = r?.retry_at ? new Date(r.retry_at) : void 0;
-      return false;
-    },
-    async retryAt() {
-      return budget2.lastRetryAt;
-    }
-  };
-  return budget2;
-}
-function unevenMs(baseMs, random = Math.random) {
-  return Math.round(baseMs * (0.5 + random()));
-}
-
-// supabase/functions/_shared/social/instagram.ts
-var INSTAGRAM_PAGE = { followers: 25, following: 100 };
-var INSTAGRAM_CHATS_PAGE = 50;
-var INSTAGRAM_MESSAGES_PAGE = 50;
-var InstagramCallFailed = class extends Error {
-  constructor(status, path) {
-    super(`instagram ${path}: ${status}`);
-    this.status = status;
-    this.path = path;
-  }
-};
-var str3 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
-var num4 = (v) => typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : void 0;
-var bool = (v) => v === true || v === 1 || v === "true";
-function unipileIso(v) {
-  if (v === null || v === void 0 || v === "") return void 0;
-  const d = typeof v === "number" ? new Date(v) : /^\d+$/.test(String(v)) ? new Date(Number(v)) : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? void 0 : d.toISOString();
-}
-function readRelation(v) {
-  if (v == null) return void 0;
-  const words6 = typeof v === "string" ? v.toLowerCase().split(/[\s,|]+/) : Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : void 0;
-  if (words6)
-    return {
-      following: words6.includes("following") || words6.includes("mutual"),
-      followedBy: words6.includes("followed_by") || words6.includes("mutual")
-    };
-  if (typeof v === "object") {
-    const o = v;
-    return { following: bool(o.following), followedBy: bool(o.followed_by ?? o.followedBy) };
-  }
-  return void 0;
-}
-function accountFromProfile(p2) {
-  const id = str3(p2.provider_id) ?? str3(p2.id);
-  if (!id) return void 0;
-  const business = p2.business ?? {};
-  const links = [
-    ...Array.isArray(p2.external_links) ? p2.external_links : [],
-    ...str3(p2.external_url) ? [p2.external_url] : []
-  ].map((l) => typeof l === "string" ? l : str3(l?.url)).filter((l) => !!l);
-  const first = str3(p2.first_name);
-  const last = str3(p2.last_name);
-  const picture = str3(p2.profile_picture_url);
-  return {
-    platform: "instagram",
-    id,
-    username: str3(p2.public_identifier) ?? str3(p2.username) ?? id,
-    name: str3(p2.full_name) ?? str3(p2.name) ?? ([first, last].filter(Boolean).join(" ") || void 0),
-    bio: str3(p2.biography) ?? str3(p2.bio),
-    links,
-    email: str3(business.email) ?? str3(p2.email),
-    phone: str3(business.phone_number) ?? str3(p2.phone_number),
-    followers: num4(p2.followers_count),
-    following: num4(p2.following_count),
-    verified: bool(p2.is_verified),
-    isPrivate: bool(p2.is_private),
-    business: !!str3(p2.category) || !!str3(business.email) || !!str3(business.phone_number) || bool(p2.is_business),
-    category: str3(p2.category),
-    defaultPicture: !picture || /default|anonymous/i.test(picture)
-  };
-}
-function accountFromItem(i) {
-  const id = str3(i.id) ?? str3(i.provider_id);
-  if (!id) return void 0;
-  return {
-    platform: "instagram",
-    id,
-    username: str3(i.username) ?? str3(i.public_identifier) ?? id,
-    name: str3(i.name) ?? str3(i.full_name),
-    verified: bool(i.is_verified),
-    isPrivate: bool(i.is_private),
-    defaultPicture: !str3(i.profile_picture_url)
-  };
-}
-function createInstagramAdapter(o) {
-  const base2 = (o.baseUrl ?? "").replace(/\/+$/, "");
-  if (!o.apiKey || !base2) throw new InstagramCallFailed(503, "unconfigured");
-  const q = (params) => {
-    const s = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) if (v !== void 0 && v !== "") s.set(k, String(v));
-    const t = s.toString();
-    return t ? `?${t}` : "";
-  };
-  async function call(kind, path, init = {}) {
-    if (!await o.budget.spend(kind)) throw new SocialBudgetSpent(kind, await o.budget.retryAt?.(kind));
-    let res;
-    try {
-      res = await o.fetch(`${base2}${path}`, {
-        ...init,
-        headers: { "X-API-KEY": o.apiKey, accept: "application/json", ...init.headers ?? {} },
-        signal: AbortSignal.timeout(o.timeoutMs ?? 15e3)
-      });
-    } catch {
-      throw new InstagramCallFailed("network", path.split("?")[0]);
-    }
-    const body2 = await res.json().catch(() => ({}));
-    if (res.status === 401) throw new SocialSignInNeeded("instagram");
-    if (res.status === 403 && /credential|checkpoint|reconnect|login/i.test(JSON.stringify(body2)))
-      throw new SocialSignInNeeded("instagram");
-    if (!res.ok) throw new InstagramCallFailed(res.status, path.split("?")[0]);
-    return body2;
-  }
-  const profileRead = (p2) => {
-    const account2 = accountFromProfile(p2);
-    if (!account2) throw new InstagramCallFailed(502, "profile");
-    const relation = readRelation(p2.relationship_status);
-    const mutual = num4(p2.mutual_followers_count);
-    return {
-      account: account2,
-      ...mutual !== void 0 ? { mutualCount: mutual } : {},
-      ...relation ? { relation } : {}
-    };
-  };
-  return {
-    platform: "instagram",
-    pageSize: (list3) => INSTAGRAM_PAGE[list3],
-    async me() {
-      return profileRead(await call("profile", `/api/v1/users/me${q({ account_id: o.accountId })}`));
-    },
-    async profile(ref) {
-      return profileRead(
-        await call(
-          "profile",
-          `/api/v1/users/${encodeURIComponent(ref.replace(/^@/, ""))}${q({ account_id: o.accountId })}`
-        )
-      );
-    },
-    async listPage(accountId, list3, cursor) {
-      const r = await call(
-        "list",
-        `/api/v1/users/${list3}${q({ account_id: o.accountId, user_id: accountId, cursor, limit: INSTAGRAM_PAGE[list3] })}`
-      );
-      const items = Array.isArray(r.items) ? r.items : [];
-      const accounts = items.map(accountFromItem).filter((a) => !!a);
-      return {
-        ids: accounts.map((a) => a.id),
-        accounts,
-        ...str3(r.cursor) ? { cursor: str3(r.cursor) } : {},
-        ...num4(r.total_count ?? r.total) !== void 0 ? { total: num4(r.total_count ?? r.total) } : {}
-      };
-    },
-    async chats(cursor) {
-      const r = await call(
-        "chats",
-        `/api/v1/chats${q({ account_id: o.accountId, cursor, limit: INSTAGRAM_CHATS_PAGE })}`
-      );
-      const out = [];
-      for (const c of Array.isArray(r.items) ? r.items : []) {
-        const chatId = str3(c.id);
-        if (!chatId) continue;
-        const oneToOne = c.type === 0 || c.type === "0" || c.type == null && !!str3(c.attendee_provider_id);
-        let others = [];
-        let participants = 2;
-        if (oneToOne && str3(c.attendee_provider_id)) {
-          others = [{ accountId: str3(c.attendee_provider_id), name: str3(c.name) }];
-        } else {
-          const a = await call("chats", `/api/v1/chats/${encodeURIComponent(chatId)}/attendees`);
-          const items = Array.isArray(a.items) ? a.items : [];
-          participants = Math.max(items.length, 2);
-          others = items.filter((x) => !bool(x.is_self) && str3(x.provider_id)).map((x) => ({ accountId: str3(x.provider_id), name: str3(x.name) }));
-          if (!items.some((x) => bool(x.is_self))) participants = others.length + 1;
-        }
-        out.push({ chatId, participants, others, lastAt: unipileIso(c.timestamp) });
-      }
-      return { items: out, ...str3(r.cursor) ? { cursor: str3(r.cursor) } : {} };
-    },
-    async messages(chatId, cursor) {
-      const r = await call(
-        "messages",
-        `/api/v1/chats/${encodeURIComponent(chatId)}/messages${q({ cursor, limit: INSTAGRAM_MESSAGES_PAGE })}`
-      );
-      const out = [];
-      for (const m of Array.isArray(r.items) ? r.items : []) {
-        const id = str3(m.provider_id) ?? str3(m.id);
-        const at = unipileIso(m.timestamp);
-        if (!id || !at || bool(m.is_event) || bool(m.deleted) || bool(m.hidden)) continue;
-        const text4 = str3(m.text) ?? "";
-        out.push({
-          messageId: id,
-          chatId,
-          at,
-          fromStudent: bool(m.is_sender),
-          senderAccountId: str3(m.sender_id) ?? "",
-          text: text4,
-          hasWords: !!text4
-        });
-      }
-      return { items: out, ...str3(r.cursor) ? { cursor: str3(r.cursor) } : {} };
-    },
-    async send(to, text4) {
-      const form = new FormData();
-      form.set("account_id", o.accountId);
-      form.set("text", text4);
-      if (to.chatId) {
-        const r2 = await call("send", `/api/v1/chats/${encodeURIComponent(to.chatId)}/messages`, {
-          method: "POST",
-          body: form
-        });
-        const id2 = str3(r2.message_id) ?? str3(r2.id);
-        if (!id2) throw new InstagramCallFailed(502, "send");
-        return { messageId: id2, chatId: str3(r2.chat_id) ?? to.chatId };
-      }
-      if (!to.accountId) throw new InstagramCallFailed(400, "send");
-      form.set("attendees_ids", to.accountId);
-      const r = await call("send", "/api/v1/chats", { method: "POST", body: form });
-      const id = str3(r.message_id) ?? str3(r.id);
-      const chatId = str3(r.chat_id);
-      if (!id || !chatId) throw new InstagramCallFailed(502, "send");
-      return { messageId: id, chatId };
-    }
-  };
-}
-
-// supabase/functions/_shared/social/x/adapter.ts
-var X_USER_FIELDS = [
-  "username",
-  "name",
-  "description",
-  "entities",
-  "location",
-  "verified",
-  "protected",
-  "public_metrics",
-  "profile_image_url",
-  "url",
-  "connection_status",
-  "receives_your_dm"
-].join(",");
-var X_DM_FIELDS = "id,text,event_type,created_at,dm_conversation_id,sender_id,participant_ids";
-var X_LIST_PAGE = 1e3;
-var X_DM_PAGE = 100;
-var XApiError = class extends Error {
-  constructor(status, type, detail) {
-    super(`x ${status} ${type}`);
-    this.status = status;
-    this.type = type;
-    this.detail = detail;
-  }
-  /** the short name at the end of X's problem type URL ("dm-recipient-not-accepting") */
-  get problem() {
-    return this.type.split("/").pop() ?? this.type;
-  }
-};
-var XAccountGone = class extends Error {
-  constructor(ref, why) {
-    super(`x account ${why}`);
-    this.ref = ref;
-    this.why = why;
-  }
-};
-var XAccountProtected = class extends Error {
-  constructor(accountId) {
-    super("x account protected");
-    this.accountId = accountId;
-  }
-};
-var XRateLimited = class extends Error {
-  constructor(resetAt) {
-    super("x rate limited");
-    this.resetAt = resetAt;
-  }
-};
-function mapXUser(u2) {
-  const links = /* @__PURE__ */ new Set();
-  for (const e of [...u2.entities?.url?.urls ?? [], ...u2.entities?.description?.urls ?? []]) {
-    const l = e.expanded_url ?? e.display_url ?? e.url;
-    if (l) links.add(l);
-  }
-  if (!u2.entities?.url?.urls?.length && u2.url) links.add(u2.url);
-  const a = { platform: "x", id: u2.id, username: u2.username };
-  if (u2.name) a.name = u2.name;
-  if (u2.description) a.bio = u2.description;
-  if (links.size) a.links = [...links];
-  if (typeof u2.public_metrics?.followers_count === "number") a.followers = u2.public_metrics.followers_count;
-  if (typeof u2.public_metrics?.following_count === "number") a.following = u2.public_metrics.following_count;
-  if (typeof u2.verified === "boolean") a.verified = u2.verified;
-  if (typeof u2.protected === "boolean") a.isPrivate = u2.protected;
-  if (u2.profile_image_url) a.defaultPicture = /default_profile_images/.test(u2.profile_image_url);
-  return a;
-}
-function xRelation(u2) {
-  const s = new Set(u2.connection_status ?? []);
-  return { following: s.has("following"), followedBy: s.has("followed_by") };
-}
-function oneToOneIds(conversationId) {
-  const m = conversationId.match(/^(\d+)-(\d+)$/);
-  return m ? [m[1], m[2]] : void 0;
-}
-function groupDmEvents(events, meId) {
-  const byChat = /* @__PURE__ */ new Map();
-  const messages = [];
-  for (const e of events) {
-    const chatId = e.dm_conversation_id;
-    if (!chatId) continue;
-    let c = byChat.get(chatId);
-    if (!c) {
-      c = { people: new Set(oneToOneIds(chatId) ?? []) };
-      byChat.set(chatId, c);
-    }
-    if (e.sender_id) c.people.add(e.sender_id);
-    for (const p2 of e.participant_ids ?? []) c.people.add(p2);
-    if (e.created_at && (!c.lastAt || e.created_at > c.lastAt)) c.lastAt = e.created_at;
-    if (e.event_type !== "MessageCreate") continue;
-    const text4 = e.text ?? "";
-    messages.push({
-      messageId: e.id,
-      chatId,
-      at: e.created_at ?? "",
-      fromStudent: !!meId && e.sender_id === meId,
-      senderAccountId: e.sender_id ?? "",
-      text: text4,
-      hasWords: text4.trim().length > 0
-    });
-  }
-  const chats = [...byChat].map(([chatId, c]) => {
-    if (meId) c.people.add(meId);
-    const others = [...c.people].filter((p2) => p2 !== meId).map((accountId) => ({ accountId }));
-    return { chatId, participants: c.people.size, others, ...c.lastAt ? { lastAt: c.lastAt } : {} };
-  });
-  return { chats, messages };
-}
-function createXAdapter(o) {
-  const base2 = (o.base ?? X_API).replace(/\/+$/, "");
-  const doFetch = o.fetch ?? fetch;
-  async function call(method, path, query2, body2) {
-    const q = new URLSearchParams();
-    for (const [k, v] of Object.entries(query2 ?? {})) if (v !== void 0 && v !== "") q.set(k, String(v));
-    const url = `${base2}${path}${q.size ? `?${q}` : ""}`;
-    const send = (token2) => doFetch(url, {
-      method,
-      headers: {
-        authorization: `Bearer ${token2}`,
-        accept: "application/json",
-        ...body2 !== void 0 ? { "content-type": "application/json" } : {}
-      },
-      body: body2 !== void 0 ? JSON.stringify(body2) : void 0,
-      signal: AbortSignal.timeout(2e4)
-    });
-    let res = await send(await o.tokens.accessToken());
-    if (res.status === 401) {
-      await res.body?.cancel();
-      res = await send(await o.tokens.refreshed());
-      if (res.status === 401) {
-        await res.body?.cancel();
-        throw new SocialSignInNeeded("x");
-      }
-    }
-    let parsed2 = {};
-    try {
-      parsed2 = await res.json();
-    } catch {
-      parsed2 = {};
-    }
-    if (res.status === 429) {
-      const reset = Number(res.headers.get("x-rate-limit-reset"));
-      throw new XRateLimited(Number.isFinite(reset) && reset > 0 ? new Date(reset * 1e3) : void 0);
-    }
-    if (!res.ok) {
-      const errs = parsed2.errors;
-      const type = String(parsed2.type ?? errs?.[0]?.type ?? `http_${res.status}`);
-      throw new XApiError(res.status, type, String(parsed2.detail ?? errs?.[0]?.detail ?? ""));
-    }
-    return { status: res.status, body: parsed2 };
-  }
-  async function priced(kind, units, run) {
-    const r = await o.budget.reserve(kind, units);
-    if (!r) throw new SocialBudgetSpent(kind, await o.budget.retryAt?.(kind) ?? void 0);
-    let used = 0;
-    try {
-      const out = await run();
-      used = Math.min(units, out.used);
-      return out.value;
-    } finally {
-      await r.settle(used);
-    }
-  }
-  function gone(ref, b) {
-    const err = b.errors?.[0];
-    const text4 = `${err?.title ?? ""} ${err?.detail ?? ""}`.toLowerCase();
-    return new XAccountGone(ref, text4.includes("suspend") ? "suspended" : "not_found");
-  }
-  function profileRead(u2) {
-    const out = { account: mapXUser(u2), relation: xRelation(u2) };
-    if (typeof u2.receives_your_dm === "boolean") out.receivesYourDm = u2.receives_your_dm;
-    if (u2.location) out.location = u2.location;
-    return out;
-  }
-  const userPath = (ref) => {
-    const r = ref.trim().replace(/^@/, "");
-    return /^\d+$/.test(r) ? `/2/users/${r}` : `/2/users/by/username/${encodeURIComponent(r)}`;
-  };
-  async function dmPage(path, maxResults, cursor) {
-    const n = Math.max(1, Math.min(X_DM_PAGE, Math.floor(maxResults)));
-    return priced("messages", n, async () => {
-      const { body: body2 } = await call("GET", path, {
-        max_results: n,
-        pagination_token: cursor,
-        event_types: "MessageCreate,ParticipantsJoin,ParticipantsLeave",
-        "dm_event.fields": X_DM_FIELDS
-      });
-      const events = body2.data ?? [];
-      const meta2 = body2.meta ?? {};
-      const grouped = groupDmEvents(events, o.meId);
-      return {
-        value: { events, ...grouped, ...meta2.next_token ? { cursor: meta2.next_token } : {} },
-        used: meta2.result_count ?? events.length
-      };
-    });
-  }
-  return {
-    platform: "x",
-    pageSize: () => X_LIST_PAGE,
-    me: () => priced("profile", 1, async () => {
-      const { body: body2 } = await call("GET", "/2/users/me", { "user.fields": X_USER_FIELDS });
-      const u2 = body2.data;
-      if (!u2?.id) throw gone("me", body2);
-      return { value: profileRead(u2), used: 1 };
-    }),
-    profile: (ref) => priced("profile", 1, async () => {
-      const { body: body2 } = await call("GET", userPath(ref), { "user.fields": X_USER_FIELDS });
-      const data = body2.data;
-      if (!data?.id) throw gone(ref, body2);
-      return { value: profileRead(data), used: 1 };
-    }),
-    listPage: (accountId, list3, cursor, maxResults = X_LIST_PAGE) => {
-      const n = Math.max(1, Math.min(X_LIST_PAGE, Math.floor(maxResults)));
-      return priced("list", n, async () => {
-        const { body: body2 } = await call("GET", `/2/users/${encodeURIComponent(accountId)}/${list3}`, {
-          max_results: n,
-          pagination_token: cursor,
-          "user.fields": X_USER_FIELDS
-        });
-        const users = body2.data;
-        if (!users && body2.errors?.length) {
-          const err = body2.errors[0];
-          const text4 = `${err.title ?? ""} ${err.detail ?? ""} ${err.type ?? ""}`.toLowerCase();
-          if (text4.includes("suspend")) throw new XAccountGone(accountId, "suspended");
-          if (text4.includes("not-found") || text4.includes("not found"))
-            throw new XAccountGone(accountId, "not_found");
-          throw new XAccountProtected(accountId);
-        }
-        const meta2 = body2.meta ?? {};
-        const page2 = {
-          ids: (users ?? []).map((u2) => u2.id),
-          accounts: (users ?? []).map(mapXUser),
-          relations: Object.fromEntries((users ?? []).map((u2) => [u2.id, xRelation(u2)]))
-        };
-        if (meta2.next_token) page2.cursor = meta2.next_token;
-        return { value: page2, used: meta2.result_count ?? page2.ids.length };
-      });
-    },
-    dmEvents: (opts = {}) => dmPage("/2/dm_events", opts.maxResults ?? X_DM_PAGE, opts.cursor),
-    async chats(cursor) {
-      const page2 = await dmPage("/2/dm_events", X_DM_PAGE, cursor);
-      return { items: page2.chats, ...page2.cursor ? { cursor: page2.cursor } : {} };
-    },
-    async messages(chatId, cursor) {
-      const pair = oneToOneIds(chatId);
-      const other = pair && o.meId ? pair.find((p2) => p2 !== o.meId) : void 0;
-      const path = other ? `/2/dm_conversations/with/${other}/dm_events` : `/2/dm_conversations/${encodeURIComponent(chatId)}/dm_events`;
-      const page2 = await dmPage(path, X_DM_PAGE, cursor);
-      return {
-        items: page2.messages.filter((m) => m.chatId === chatId),
-        ...page2.cursor ? { cursor: page2.cursor } : {}
-      };
-    },
-    send: (to, text4) => priced("send", 1, async () => {
-      const path = to.accountId ? `/2/dm_conversations/with/${encodeURIComponent(to.accountId)}/messages` : to.chatId ? `/2/dm_conversations/${encodeURIComponent(to.chatId)}/messages` : void 0;
-      if (!path) throw new Error("send needs a chat or an account");
-      const { body: body2 } = await call("POST", path, void 0, { text: text4 });
-      const d = body2.data;
-      return {
-        value: { messageId: d?.dm_event_id ?? "", chatId: d?.dm_conversation_id ?? to.chatId ?? "" },
-        used: 1
-      };
-    })
-  };
-}
-
-// supabase/functions/_shared/social/x/oauth.ts
-var xAccessName = (userId) => `x_access:${userId}`;
-var xRefreshName = (userId) => `x_refresh:${userId}`;
-var XTokenError = class extends Error {
-  constructor(status, code) {
-    super(`x token ${status} ${code}`);
-    this.status = status;
-    this.code = code;
-  }
-};
-var basic2 = (cfg) => `Basic ${btoa(`${cfg.clientId}:${cfg.clientSecret}`)}`;
-async function tokenCall3(cfg, form) {
-  const res = await (cfg.fetch ?? fetch)(X_TOKEN_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      accept: "application/json",
-      authorization: basic2(cfg)
-    },
-    body: new URLSearchParams({ ...form, client_id: cfg.clientId }),
-    signal: AbortSignal.timeout(15e3)
-  });
-  let body2 = {};
-  try {
-    body2 = await res.json();
-  } catch {
-    body2 = {};
-  }
-  if (!res.ok) throw new XTokenError(res.status, String(body2.error ?? "token_error"));
-  if (typeof body2.access_token !== "string") throw new XTokenError(502, "no_access_token");
-  return body2;
-}
-function xRefreshToken(cfg, refreshToken) {
-  return tokenCall3(cfg, { grant_type: "refresh_token", refresh_token: refreshToken });
-}
-async function loadXState(db2, userId) {
-  const [a] = await db2.sql`
-    select status, social_account_id, token_secret_id, sync_state->'x' as x
-      from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'x'`;
-  if (!a) return void 0;
-  return {
-    status: a.status,
-    socialAccountId: a.social_account_id,
-    refreshSecretId: a.token_secret_id,
-    state: a.x ?? {}
-  };
-}
-async function saveXState(db2, userId, patch) {
-  await db2.sql`
-    update orbit.integration_accounts
-       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{x}',
-                                  coalesce(sync_state->'x', '{}'::jsonb) || ${patch}::jsonb)
-     where user_id = ${userId}::uuid and provider = 'x'`;
-}
-async function storeXTokens(vault, userId, t, now) {
-  const accessSecretId = await vault.put(xAccessName(userId), t.access_token);
-  const refreshSecretId = t.refresh_token ? await vault.put(xRefreshName(userId), t.refresh_token) : void 0;
-  const accessExpiresAt = new Date(now.getTime() + Math.max(60, t.expires_in ?? 7200) * 1e3).toISOString();
-  return { accessSecretId, refreshSecretId, accessExpiresAt };
-}
-function xTokens(db2, vault, cfg, userId, now = () => /* @__PURE__ */ new Date()) {
-  let cached2;
-  const needsReauth = async (why) => {
-    await db2.sql`
-      update orbit.integration_accounts set status = 'needs_reauth', last_error = ${why}
-       where user_id = ${userId}::uuid and provider = 'x'`;
-    return new SocialSignInNeeded("x");
-  };
-  async function refresh() {
-    const row = await loadXState(db2, userId);
-    if (!row?.refreshSecretId || row.status === "revoked") throw new SocialSignInNeeded("x");
-    const refreshToken = await vault.get(row.refreshSecretId);
-    if (!refreshToken) throw await needsReauth("no_refresh_token");
-    let t;
-    try {
-      t = await xRefreshToken(cfg, refreshToken);
-    } catch (e) {
-      if (e instanceof XTokenError && e.status >= 400 && e.status < 500)
-        throw await needsReauth(`refresh_${e.code}`.slice(0, 80));
-      throw e;
-    }
-    const s = await storeXTokens(vault, userId, t, now());
-    if (s.refreshSecretId && s.refreshSecretId !== row.refreshSecretId)
-      await db2.sql`update orbit.integration_accounts set token_secret_id = ${s.refreshSecretId}::uuid
-                    where user_id = ${userId}::uuid and provider = 'x'`;
-    await saveXState(db2, userId, { accessSecretId: s.accessSecretId, accessExpiresAt: s.accessExpiresAt });
-    cached2 = t.access_token;
-    return t.access_token;
-  }
-  return {
-    async accessToken() {
-      if (cached2) return cached2;
-      const row = await loadXState(db2, userId);
-      if (!row || row.status === "revoked" || row.status === "needs_reauth")
-        throw new SocialSignInNeeded("x");
-      const s = row.state;
-      const fresh = s.accessExpiresAt && Date.parse(s.accessExpiresAt) - 6e4 > now().getTime();
-      if (s.accessSecretId && fresh) {
-        const token2 = await vault.get(s.accessSecretId);
-        if (token2) return cached2 = token2;
-      }
-      return refresh();
-    },
-    refreshed: () => {
-      cached2 = void 0;
-      return refresh();
-    }
-  };
-}
-
-// supabase/functions/_shared/social/x/lists.ts
-var DAY15 = 864e5;
-var expiry = (now) => new Date(now.getTime() + X_KEEP_DAYS * DAY15);
-var MAX_PAGES = 20;
-async function isXSuppressed(db2, accountId) {
-  const [r] = await db2.sql`
-    select count(*)::int as n from orbit.social_suppressed where platform = 'x' and account_id = ${accountId}`;
-  return (r?.n ?? 0) > 0;
-}
-async function heldXList(db2, accountId, list3, userId, now = /* @__PURE__ */ new Date()) {
-  const [read] = await db2.sql`
-    select owner_user_id from orbit.social_list_reads
-     where platform = 'x' and account_id = ${accountId} and list = ${list3} and ended
-       and expires_at > ${now}::timestamptz
-       and (owner_user_id is null or owner_user_id = ${userId}::uuid)
-     order by owner_user_id nulls last limit 1`;
-  if (!read) return void 0;
-  const rows = list3 === "followers" ? await db2.sql`
-          select follower_id as id from orbit.social_follows
-           where platform = 'x' and followed_id = ${accountId} and expires_at > ${now}::timestamptz
-             and owner_user_id is not distinct from ${read.owner_user_id}::uuid` : await db2.sql`
-          select followed_id as id from orbit.social_follows
-           where platform = 'x' and follower_id = ${accountId} and expires_at > ${now}::timestamptz
-             and owner_user_id is not distinct from ${read.owner_user_id}::uuid`;
-  return rows.map((r) => r.id);
-}
-async function upsertXAccount(db2, a, now = /* @__PURE__ */ new Date()) {
-  if (a.isPrivate) return dropXAccount(db2, a.id, "protected");
-  if (await isXSuppressed(db2, a.id)) return;
-  await db2.sql`
-    insert into orbit.social_accounts (platform, account_id, username, name, bio, links, followers, following,
-                                       verified, is_private, default_picture, kind, read_at, expires_at)
-    values ('x', ${a.id}, ${a.username}, ${a.name ?? null}, ${a.bio ?? null}, ${a.links ?? []}::text[],
-            ${a.followers ?? null}::int, ${a.following ?? null}::int, ${a.verified ?? false}, false,
-            ${a.defaultPicture ?? false}, ${accountKind(a)}, ${now}::timestamptz, ${expiry(now)}::timestamptz)
-    on conflict (platform, account_id) do update set
-      username = excluded.username, name = excluded.name, bio = excluded.bio, links = excluded.links,
-      followers = excluded.followers, following = excluded.following, verified = excluded.verified,
-      is_private = false, default_picture = excluded.default_picture, kind = excluded.kind,
-      read_at = excluded.read_at, expires_at = excluded.expires_at`;
-}
-async function dropXAccount(db2, accountId, why) {
-  await db2.begin(async (tx) => {
-    await tx.sql`delete from orbit.social_accounts where platform = 'x' and account_id = ${accountId}`;
-    await tx.sql`delete from orbit.social_list_reads where platform = 'x' and account_id = ${accountId}`;
-    if (why === "protected")
-      await tx.sql`
-        delete from orbit.social_follows
-         where platform = 'x' and owner_user_id is null
-           and (follower_id = ${accountId} or followed_id = ${accountId})`;
-    else
-      await tx.sql`
-        delete from orbit.social_follows
-         where platform = 'x' and (follower_id = ${accountId} or followed_id = ${accountId})`;
-  });
-}
-async function readXProfile(db2, adapter, ref, viewer) {
-  try {
-    const profile = await adapter.profile(ref);
-    if (profile.account.isPrivate) await dropXAccount(db2, profile.account.id, "protected");
-    if (viewer && typeof profile.receivesYourDm === "boolean")
-      await keepAcceptsDms(db2, viewer, profile.account.id, profile.receivesYourDm);
-    return { ok: true, profile };
-  } catch (e) {
-    if (e instanceof XAccountGone) {
-      if (/^\d+$/.test(e.ref)) await dropXAccount(db2, e.ref, e.why);
-      return { ok: false, reason: "gone" };
-    }
-    if (e instanceof SocialBudgetSpent) return { ok: false, reason: "limit" };
-    if (e instanceof XRateLimited) return { ok: false, reason: "rate_limited" };
-    throw e;
-  }
-}
-async function keepAcceptsDms(db2, userId, accountId, accepts, now = /* @__PURE__ */ new Date()) {
-  await db2.sql`
-    update orbit.social_links set accepts_dms = ${accepts}, accepts_dms_at = ${now}::timestamptz
-     where user_id = ${userId}::uuid and platform = 'x' and account_id = ${accountId}
-       and (accepts_dms is distinct from ${accepts} or accepts_dms_at is null
-         or accepts_dms_at < ${now}::timestamptz - interval '1 day')`;
-}
-async function readXListToEnd(db2, adapter, o) {
-  const now = o.now ?? (() => /* @__PURE__ */ new Date());
-  if (await isXSuppressed(db2, o.accountId)) return { ok: false, reason: "suppressed" };
-  const held = await heldXList(db2, o.accountId, o.list, o.readBy, now());
-  if (held)
-    return {
-      ok: true,
-      held: true,
-      accountId: o.accountId,
-      list: o.list,
-      ids: held,
-      accounts: [],
-      relations: {}
-    };
-  let size = o.size;
-  if (size === void 0) {
-    const p2 = await readXProfile(db2, adapter, o.accountId, o.readBy);
-    if (!p2.ok) return { ok: false, reason: p2.reason === "limit" ? "budget" : p2.reason };
-    if (p2.profile.account.isPrivate) return { ok: false, reason: "protected" };
-    size = (o.list === "following" ? p2.profile.account.following : p2.profile.account.followers) ?? 0;
-  }
-  if (size > o.limit) return { ok: false, reason: "too_big", size };
-  const ids = [];
-  const seen = /* @__PURE__ */ new Set();
-  const accounts = [];
-  const relations = {};
-  let cursor;
-  try {
-    for (let page2 = 0; page2 < MAX_PAGES; page2++) {
-      const want = Math.max(1, Math.min(1e3, size - ids.length + LIST_SLACK));
-      const p2 = await adapter.listPage(o.accountId, o.list, cursor, want);
-      for (const id of p2.ids)
-        if (!seen.has(id)) {
-          seen.add(id);
-          ids.push(id);
-        }
-      accounts.push(...p2.accounts ?? []);
-      Object.assign(relations, p2.relations ?? {});
-      cursor = p2.cursor;
-      if (!cursor) break;
-      if (ids.length >= size + LIST_SLACK) return { ok: false, reason: "too_big", size: ids.length };
-    }
-    if (cursor) return { ok: false, reason: "too_big", size: ids.length };
-  } catch (e) {
-    if (e instanceof SocialBudgetSpent) return { ok: false, reason: "budget" };
-    if (e instanceof XRateLimited) return { ok: false, reason: "rate_limited" };
-    if (e instanceof XAccountProtected) {
-      await dropXAccount(db2, o.accountId, "protected");
-      return { ok: false, reason: "protected" };
-    }
-    if (e instanceof XAccountGone) {
-      await dropXAccount(db2, o.accountId, e.why);
-      return { ok: false, reason: "gone" };
-    }
-    throw e;
-  }
-  const read = { accountId: o.accountId, list: o.list, ids, accounts, relations };
-  await storeXListRead(db2, read, {
-    ownerUserId: o.ownerUserId ?? null,
-    readBy: o.readBy,
-    total: size,
-    meId: o.meId ?? null,
-    now: now()
-  });
-  return { ok: true, held: false, ...read };
-}
-async function storeXListRead(db2, r, o) {
-  const suppressed = new Set(
-    (await db2.sql`
-        select account_id from orbit.social_suppressed where platform = 'x' and account_id = any(${r.ids}::text[])`).map((s) => s.account_id)
-  );
-  const ids = r.ids.filter((id) => !suppressed.has(id));
-  const until = expiry(o.now);
-  const own = !!o.ownerUserId && !!o.meId && r.accountId === o.meId;
-  await db2.begin(async (tx) => {
-    if (r.list === "followers")
-      await tx.sql`
-        delete from orbit.social_follows
-         where platform = 'x' and followed_id = ${r.accountId}
-           and owner_user_id is not distinct from ${o.ownerUserId}::uuid`;
-    else
-      await tx.sql`
-        delete from orbit.social_follows
-         where platform = 'x' and follower_id = ${r.accountId}
-           and owner_user_id is not distinct from ${o.ownerUserId}::uuid`;
-    const follower = r.list === "followers" ? ids : ids.map(() => r.accountId);
-    const followed = r.list === "followers" ? ids.map(() => r.accountId) : ids;
-    if (own && r.list === "following") {
-      for (const id of ids)
-        if (r.relations[id]?.followedBy) {
-          follower.push(id);
-          followed.push(o.meId);
-        }
-    }
-    if (follower.length)
-      await tx.sql`
-        insert into orbit.social_follows (platform, follower_id, followed_id, owner_user_id, seen_at, expires_at)
-        select 'x', f, t, ${o.ownerUserId}::uuid, ${o.now}::timestamptz, ${until}::timestamptz
-          from unnest(${follower}::text[], ${followed}::text[]) as u(f, t)
-        on conflict do nothing`;
-    await tx.sql`
-      delete from orbit.social_list_reads
-       where platform = 'x' and account_id = ${r.accountId} and list = ${r.list}
-         and owner_user_id is not distinct from ${o.ownerUserId}::uuid`;
-    await tx.sql`
-      insert into orbit.social_list_reads (platform, account_id, list, owner_user_id, read_by, rows_read, total, ended,
-                                           read_at, expires_at)
-      values ('x', ${r.accountId}, ${r.list}, ${o.ownerUserId}::uuid, ${o.readBy}::uuid, ${ids.length}::int,
-              ${o.total}::int, true, ${o.now}::timestamptz, ${until}::timestamptz)`;
-  });
-  if (own) await touchLinks(db2, o.ownerUserId, "x");
-  if (own)
-    for (const a of r.accounts) {
-      if (suppressed.has(a.id)) continue;
-      const rel = r.relations[a.id];
-      if (a.isPrivate) await dropXAccount(db2, a.id, "protected");
-      else if (rel?.following && rel.followedBy) await upsertXAccount(db2, a, o.now);
-    }
-  else for (const a of r.accounts) if (a.isPrivate) await dropXAccount(db2, a.id, "protected");
-}
-async function expireX(db2, now = /* @__PURE__ */ new Date()) {
-  const f = await db2.sql`
-    delete from orbit.social_follows where platform = 'x' and expires_at <= ${now}::timestamptz returning 1 as x`;
-  const l = await db2.sql`
-    delete from orbit.social_list_reads where platform = 'x' and expires_at <= ${now}::timestamptz returning 1 as x`;
-  const a = await db2.sql`
-    delete from orbit.social_accounts where platform = 'x' and expires_at <= ${now}::timestamptz returning 1 as x`;
-  return { follows: f.length, lists: l.length, accounts: a.length };
-}
-
-// supabase/functions/_shared/social/x/spend.ts
-function xPrice(kind, units) {
-  if (kind === "send") return roundUsd(units * X_SEND_USD);
-  return roundUsd(units * X_READ_USD);
-}
-var xListUnits = (size) => Math.max(0, Math.floor(size)) + LIST_SLACK;
-var monthStart = (now) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-var SPEND_LOCK = "orbit:x:spend";
-function xSpend(db2, o) {
-  const now = o.now ?? (() => /* @__PURE__ */ new Date());
-  const caller = o.caller ?? "x";
-  let charged = 0;
-  const count3 = (kind, made, refused, cost) => db2.sql`select orbit.social_calls_add('x', ${o.userId}, ${kind}, ${caller}, ${made}::int, 0, ${refused}::int,
-                                         ${cost}::numeric)`;
-  async function reserve2(kind, units) {
-    const n = Math.max(0, Math.floor(units));
-    const cost = xPrice(kind, n);
-    if (kind === "search") {
-      await count3(kind, 0, 1, 0);
-      return void 0;
-    }
-    if (o.ceilingUsd !== void 0 && charged + cost > o.ceilingUsd + 1e-9) {
-      await count3(kind, 0, 1, 0);
-      return void 0;
-    }
-    const at = now();
-    const id = await db2.begin(async (tx) => {
-      await tx.sql`select pg_advisory_xact_lock(hashtext(${SPEND_LOCK}))`;
-      const [row] = await tx.sql`
-        insert into orbit.usage_ledger (user_id, provider, operation, units, cost_usd, created_at)
-        values (${o.userId}::uuid, 'x', ${kind}, ${n}::numeric, ${cost}::numeric, ${at}::timestamptz)
-        returning id::text as id`;
-      const [s] = await tx.sql`
-        select coalesce(sum(cost_usd) filter (where user_id = ${o.userId}::uuid), 0)::text as student,
-               coalesce(sum(cost_usd), 0)::text as orbit
-          from orbit.usage_ledger
-         where provider = 'x' and created_at >= ${monthStart(at)}::timestamptz`;
-      const over = Number(s.student) > o.limits.studentMonthlyUsd + 1e-9 || Number(s.orbit) > o.limits.orbitMonthlyUsd + 1e-9 || // a limit of 0 is off, even for a call priced at nothing
-      o.limits.orbitMonthlyUsd <= 0 || o.limits.studentMonthlyUsd <= 0;
-      if (over) {
-        await tx.sql`delete from orbit.usage_ledger where id = ${row.id}::bigint`;
-        return void 0;
-      }
-      return row.id;
-    });
-    if (!id) {
-      await count3(kind, 0, 1, 0);
-      return void 0;
-    }
-    charged = roundUsd(charged + cost);
-    let settled2 = false;
-    return {
-      async settle(unitsUsed) {
-        if (settled2) return;
-        settled2 = true;
-        const used = Math.max(0, Math.min(n, Math.floor(unitsUsed)));
-        const actual = xPrice(kind, used);
-        charged = roundUsd(charged - cost + actual);
-        await db2.sql`
-          update orbit.usage_ledger set units = ${used}::numeric, cost_usd = ${actual}::numeric
-           where id = ${id}::bigint`;
-        await count3(kind, 1, 0, actual);
-      }
-    };
-  }
-  return {
-    reserve: reserve2,
-    async spend(kind, opts = {}) {
-      const units = opts.units ?? 1;
-      const r = await reserve2(kind, units);
-      if (!r) return false;
-      await r.settle(units);
-      return true;
-    },
-    retryAt: async () => void 0,
-    chargedUsd: () => charged
-  };
-}
-async function xCircle(db2, userId, meId) {
-  const rows = await db2.sql`
-    select account_id as id from orbit.social_links where user_id = ${userId}::uuid and platform = 'x'
-    union
-    select f.followed_id as id from orbit.social_follows f
-     where f.platform = 'x' and f.owner_user_id = ${userId}::uuid and f.follower_id = ${meId ?? ""}
-       and exists (select 1 from orbit.social_follows g
-                    where g.platform = 'x' and g.owner_user_id = ${userId}::uuid
-                      and g.follower_id = f.followed_id and g.followed_id = ${meId ?? ""})`;
-  return rows.map((r) => r.id).filter((id) => id && id !== meId);
-}
-
-// supabase/functions/_shared/social/x/client.ts
-function xOfferedNow(db2, cfg) {
-  return isOffered(db2, "x", cfg?.offered ? ["x"] : []);
-}
-async function xSetupMissing(db2, cfg) {
-  return xMissing(cfg, await xOfferedNow(db2, cfg));
-}
-function xOAuth(deps, redirectUri = "") {
-  if (!deps.cfg.clientId || !deps.cfg.clientSecret) return void 0;
-  return {
-    clientId: deps.cfg.clientId,
-    clientSecret: deps.cfg.clientSecret,
-    redirectUri: deps.cfg.redirectUri ?? redirectUri,
-    fetch: deps.fetch
-  };
-}
-async function xAdapterFor(db2, userId, deps, opts = {}) {
-  const oauth = xOAuth(deps);
-  if (!oauth) return void 0;
-  const row = await loadXState(db2, userId);
-  if (row?.status !== "active") return void 0;
-  const now = deps.now ?? (() => /* @__PURE__ */ new Date());
-  const tokens2 = xTokens(db2, deps.vault ?? sqlVault(db2), oauth, userId, now);
-  const spend = xSpend(db2, {
-    userId,
-    limits: deps.cfg,
-    caller: opts.caller,
-    ceilingUsd: opts.ceilingUsd,
-    now
-  });
-  const adapter = createXAdapter({
-    tokens: tokens2,
-    budget: spend,
-    meId: row.socialAccountId ?? void 0,
-    fetch: deps.fetch,
-    base: deps.base
-  });
-  return { adapter, spend, tokens: tokens2, meId: row.socialAccountId };
-}
-
-// supabase/functions/_shared/social/factory.ts
-async function connectedAccount(db2, userId, platform) {
-  const [a] = await db2.sql`
-    select external_account_id, social_account_id, status, sync_state from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = ${platform}`;
-  const externalId = a?.external_account_id ?? (platform === "x" ? a?.social_account_id : null);
-  if (!a || !externalId) return void 0;
-  return {
-    userId,
-    externalId,
-    socialAccountId: a.social_account_id,
-    status: a.status,
-    syncState: a.sync_state?.[platform] ?? {}
-  };
-}
-var ADAPTERS = {
-  instagram: (env2, account2, budget2) => env2.unipile?.apiKey && env2.unipile.baseUrl ? createInstagramAdapter({
-    fetch: env2.fetch,
-    apiKey: env2.unipile.apiKey,
-    baseUrl: env2.unipile.baseUrl,
-    accountId: account2.externalId,
-    budget: budget2
-  }) : void 0
-};
-function adapterFor(db2, env2, platform, account2, caller) {
-  const build = ADAPTERS[platform];
-  if (!build) return void 0;
-  return build(
-    env2,
-    account2,
-    sqlSocialBudget(db2, { platform, account: account2.externalId, caller, now: env2.now })
-  );
-}
-async function socialAdapterFor(db2, env2, platform, account2, caller, opts = {}) {
-  if (platform === "x") {
-    if (!env2.x?.cfg) return void 0;
-    const client = await xAdapterFor(
-      db2,
-      account2.userId,
-      { ...env2.x, fetch: env2.x.fetch ?? env2.fetch, now: env2.now },
-      { caller, ceilingUsd: opts.ceilingUsd }
-    );
-    return client?.adapter;
-  }
-  return adapterFor(db2, env2, platform, account2, caller);
-}
-
-// supabase/functions/_shared/social/lookup.ts
-var CALLS_PER_RUN = 3;
-async function attachedAccount(db2, userId, platform, personId) {
-  const [l] = await db2.sql`
-    select account_id from orbit.social_links
-     where user_id = ${userId}::uuid and platform = ${platform} and person_id = ${personId}::uuid
-     order by created_at desc limit 1`;
-  return l?.account_id;
-}
-async function loadCircle(db2, userId, platform) {
-  const me = await ownAccountId(db2, userId, platform);
-  const linked = await db2.sql`
-    select l.account_id, l.person_id from orbit.social_links l join orbit.people p on p.id = l.person_id
-     where l.user_id = ${userId}::uuid and l.platform = ${platform} and p.deleted_at is null and p.merged_into is null
-    union
-    select split_part(p.source_account, ':', 2), p.id from orbit.people p
-     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null
-       and p.source_account like ${`${platform}:%`}`;
-  const known = await knownPeople(
-    db2,
-    userId,
-    linked.map((l) => l.person_id)
-  );
-  const following = new Set(
-    me ? (await db2.sql`
-            select followed_id as id from orbit.social_follows
-             where platform = ${platform} and owner_user_id = ${userId}::uuid and follower_id = ${me}
-               and expires_at > now()`).map((r) => r.id) : []
-  );
-  const mutual = me ? await db2.sql`
-        select f.follower_id as id from orbit.social_follows f
-          join orbit.social_accounts a on a.platform = f.platform and a.account_id = f.follower_id and a.kind = 'person'
-         where f.platform = ${platform} and f.owner_user_id = ${userId}::uuid and f.followed_id = ${me}
-           and f.expires_at > now()
-           and exists (select 1 from orbit.social_follows g where g.platform = f.platform
-                         and g.owner_user_id = ${userId}::uuid and g.follower_id = ${me} and g.followed_id = f.follower_id
-                         and g.expires_at > now())` : [];
-  const byAccount = /* @__PURE__ */ new Map();
-  for (const l of linked)
-    if (known.has(l.person_id) && l.account_id !== me)
-      byAccount.set(l.account_id, {
-        accountId: l.account_id,
-        personId: l.person_id,
-        studentFollows: following.has(l.account_id)
-      });
-  for (const m of mutual) {
-    if (byAccount.has(m.id) || m.id === me) continue;
-    const p2 = linked.find((l) => l.account_id === m.id);
-    byAccount.set(m.id, { accountId: m.id, personId: p2?.person_id ?? "", studentFollows: true });
-  }
-  const blocked = await suppressedOf(db2, platform, [...byAccount.keys()]);
-  return { circle: [...byAccount.values()].filter((c) => !blocked.has(c.accountId)), me };
-}
-async function candidateLists(db2, userId, platform, accounts, target, now) {
-  const out = /* @__PURE__ */ new Map();
-  if (!accounts.length) return out;
-  const reads = await db2.sql`
-    select account_id, list, rows_read, total, ended, read_at from orbit.social_list_reads
-     where platform = ${platform} and account_id = any(${accounts}::text[]) and owner_user_id is null
-       and expires_at > now()`;
-  const rows = await db2.sql`
-    select follower_id, followed_id, max(seen_at) as seen_at from orbit.social_follows
-     where platform = ${platform} and expires_at > now()
-       and (owner_user_id is null or owner_user_id = ${userId}::uuid)
-       and ((follower_id = any(${accounts}::text[]) and followed_id = ${target})
-         or (followed_id = any(${accounts}::text[]) and follower_id = ${target}))
-     group by follower_id, followed_id`;
-  const counts = await loadAccounts(db2, platform, accounts);
-  for (const a of accounts) {
-    const lists = {
-      followerCount: counts.get(a)?.followers ?? void 0,
-      followingCount: counts.get(a)?.following ?? void 0,
-      isPrivate: counts.get(a)?.is_private ?? void 0
-    };
-    for (const r of reads.filter((x) => x.account_id === a)) {
-      const usable3 = r.ended && now.getTime() - new Date(r.read_at).getTime() <= LIST_FRESH_MS;
-      const since = usable3 ? 0 : r.ended ? Number.POSITIVE_INFINITY : new Date(r.read_at).getTime();
-      const has2 = r.list === "followers" ? rows.some(
-        (x) => x.followed_id === a && x.follower_id === target && new Date(x.seen_at).getTime() >= since
-      ) : rows.some(
-        (x) => x.follower_id === a && x.followed_id === target && new Date(x.seen_at).getTime() >= since
-      );
-      const read = {
-        ids: new CountedSet(has2 ? [target] : [], usable3 ? r.rows_read : 0),
-        ended: usable3,
-        ...r.total != null ? { total: r.total } : {}
-      };
-      lists[r.list] = read;
-    }
-    const recent = (x) => now.getTime() - new Date(x.seen_at).getTime() <= LIST_FRESH_MS;
-    if (!lists.followers && rows.some((x) => x.followed_id === a && x.follower_id === target && recent(x)))
-      lists.followers = { ids: /* @__PURE__ */ new Set([target]), ended: false };
-    if (!lists.following && rows.some((x) => x.follower_id === a && x.followed_id === target && recent(x)))
-      lists.following = { ids: /* @__PURE__ */ new Set([target]), ended: false };
-    out.set(a, lists);
-  }
-  return out;
-}
-async function buildState(db2, userId, platform, target, saved, now) {
-  const { circle } = await loadCircle(db2, userId, platform);
-  const stored2 = (await loadAccounts(db2, platform, [target])).get(target);
-  if (stored2?.is_private) await dropSharedLists(db2, platform, target);
-  const lists = {
-    followerCount: stored2?.followers ?? void 0,
-    followingCount: stored2?.following ?? void 0,
-    isPrivate: stored2?.is_private ?? void 0
-  };
-  if (!stored2?.is_private) {
-    lists.followers = await loadListRead(db2, platform, target, "followers", { userId, now });
-    lists.following = await loadListRead(db2, platform, target, "following", { userId, now });
-  }
-  return {
-    platform,
-    targetAccountId: target,
-    circle,
-    target: lists,
-    candidates: await candidateLists(
-      db2,
-      userId,
-      platform,
-      circle.map((c) => c.accountId),
-      target,
-      now
-    ),
-    ...saved.count !== void 0 ? { count: saved.count } : {},
-    profileRead: !!saved.profileRead,
-    tried: new Set(saved.tried ?? [])
-  };
-}
-async function runLookup(db2, adapter, lookupId, o) {
-  const [l] = await db2.sql`
-    select user_id, platform, target_person_id, target_account_id, status, state from orbit.social_lookups
-     where id = ${lookupId}::uuid`;
-  if (!l) return { status: "failed" };
-  if (l.status === "done" || l.status === "failed") return { status: l.status };
-  const userId = l.user_id;
-  const platform = l.platform;
-  const target = l.target_account_id;
-  const saved = { ...l.state ?? {} };
-  const save2 = async (status, result) => {
-    const state = status === "done" || status === "failed" ? { ...saved, count: void 0 } : saved;
-    await db2.sql`
-      update orbit.social_lookups set status = ${status}, state = ${JSON.parse(JSON.stringify(state))}::jsonb,
-             result = coalesce(${result ?? null}::jsonb, result)
-       where id = ${lookupId}::uuid`;
-  };
-  const fail2 = async (reason2) => {
-    await save2("failed", { bridges: [], oneWay: [], partial: true, reason: reason2 });
-    return { status: "failed" };
-  };
-  if (!await sourceIsOn(db2, userId, platform, o.offered)) return fail2("source_off");
-  if ((await suppressedOf(db2, platform, [target])).size) return fail2("suppressed");
-  await save2("running");
-  const allowance = o.callsPerRun ?? CALLS_PER_RUN;
-  let calls = 0;
-  try {
-    for (; ; ) {
-      const s = await buildState(db2, userId, platform, target, saved, o.now);
-      const step = nextLookupStep(s);
-      if (step.do === "done") {
-        const result = await finish(db2, adapter, userId, l.target_person_id, target, platform, s, step, {
-          lookupId,
-          now: o.now
-        });
-        await save2("done", result);
-        await notifyLookup(db2, userId, l.target_person_id, platform, result, lookupId);
-        return { status: "done" };
-      }
-      if (calls >= allowance) {
-        await save2("waiting");
-        return { status: "waiting", more: true };
-      }
-      calls++;
-      saved.calls = (saved.calls ?? 0) + 1;
-      if (step.do === "profile") {
-        const read = await adapter.profile(step.accountId);
-        await upsertAccounts(db2, [read.account], { full: true, now: o.now });
-        saved.profileRead = true;
-        if (read.mutualCount !== void 0) saved.count = read.mutualCount;
-        if (read.account.isPrivate) await dropSharedLists(db2, platform, step.accountId);
-        continue;
-      }
-      const key2 = `${step.accountId}.${step.list}`;
-      const total = step.accountId === target ? step.list === "followers" ? s.target.followerCount : s.target.followingCount : step.list === "followers" ? s.candidates.get(step.accountId)?.followerCount : s.candidates.get(step.accountId)?.followingCount;
-      try {
-        const page2 = await readListPage(db2, adapter, {
-          accountId: step.accountId,
-          list: step.list,
-          owner: null,
-          readBy: userId,
-          now: o.now,
-          total
-        });
-        if (page2.ended) saved.tried = [.../* @__PURE__ */ new Set([...saved.tried ?? [], key2])];
-      } catch (e) {
-        if (e instanceof SocialBudgetSpent || e instanceof SocialSignInNeeded) throw e;
-        saved.tried = [.../* @__PURE__ */ new Set([...saved.tried ?? [], key2])];
-      }
-    }
-  } catch (e) {
-    if (e instanceof SocialBudgetSpent) {
-      await save2("waiting");
-      return { status: "waiting", retryAt: e.retryAt ?? new Date(o.now.getTime() + 36e5) };
-    }
-    if (e instanceof SocialSignInNeeded) return fail2("sign_in");
-    throw e;
-  }
-}
-async function finish(db2, adapter, userId, targetPerson, target, platform, s, step, o) {
-  const statuses = /* @__PURE__ */ new Map();
-  for (const b of [...step.bridges, ...step.oneWay]) statuses.set(b.accountId, b);
-  const all = s.circle.filter((c) => c.accountId !== target);
-  const accounts = await loadAccounts(db2, platform, [target, ...all.map((c) => c.accountId)]);
-  const pairs = [];
-  const result = {
-    bridges: [],
-    oneWay: [],
-    partial: step.partial,
-    ...step.reason ? { reason: step.reason } : {}
-  };
-  if (result.reason === "none") result.partial = false;
-  for (const c of all) {
-    const st = statuses.get(c.accountId);
-    const bridge = !!st && isBridge(st);
-    const oneWay = !!st && isOneWay(st);
-    let personId = c.personId;
-    if (!personId && (bridge || oneWay)) {
-      let acct = accounts.get(c.accountId);
-      let account2 = acct ? { platform, id: c.accountId, username: acct.username, name: acct.name ?? void 0 } : { platform, id: c.accountId, username: c.accountId };
-      if (!acct?.name)
-        try {
-          const read = await adapter.profile(c.accountId);
-          await upsertAccounts(db2, [read.account], { full: true, now: o.now });
-          account2 = read.account;
-          acct = (await loadAccounts(db2, platform, [c.accountId])).get(c.accountId);
-        } catch (e) {
-          if (!(e instanceof SocialBudgetSpent)) throw e;
-        }
-      personId = (await ensureAccountPerson(db2, userId, account2, o.now)).personId;
-    }
-    if (!personId) personId = (await personForAccount(db2, userId, platform, c.accountId))?.personId ?? "";
-    if (!personId || personId === targetPerson) continue;
-    pairs.push({
-      aPerson: personId,
-      aAccount: c.accountId,
-      bPerson: targetPerson,
-      bAccount: target,
-      aFollowsB: st?.followsTarget ?? "unknown",
-      bFollowsA: st?.targetFollows ?? "unknown",
-      aFollowing: accounts.get(c.accountId)?.following ?? void 0,
-      bFollowing: accounts.get(target)?.following ?? void 0
-    });
-    if (bridge)
-      result.bridges.push({
-        personId,
-        accountId: c.accountId,
-        name: accounts.get(c.accountId)?.name ?? accounts.get(c.accountId)?.username ?? c.accountId
-      });
-    else if (oneWay)
-      result.oneWay.push({
-        personId,
-        accountId: c.accountId,
-        followerId: st.followsTarget === "yes" ? personId : targetPerson
-      });
-  }
-  await rewriteFollowTies(db2, userId, platform, pairs, { now: o.now, lookupId: o.lookupId });
-  if (result.bridges.length || result.oneWay.length)
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'system', 'social.lookup', 'social_lookups', ${o.lookupId},
-              ${{ platform, bridges: result.bridges.length, oneWay: result.oneWay.length }}::jsonb)`;
-  return result;
-}
-async function notifyLookup(db2, userId, personId, platform, r, lookupId) {
-  const [p2] = await db2.sql`
-    select display_name, first_name from orbit.people where id = ${personId}::uuid`;
-  const first = p2?.first_name || p2?.display_name?.split(/\s+/)[0] || "them";
-  const where = platformName(platform);
-  const names = r.bridges.map((b) => b.name.split(/\s+/)[0]);
-  const body2 = r.bridges.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""} ${names.length === 1 ? "follows" : "follow"} each other with ${first} on ${where}.` : r.reason === "private" ? `${first}'s account is private, so Orbit cannot see who they follow.` : r.partial ? `Orbit could read only part of ${first}'s lists, so this is not the whole answer yet.` : `No one you know follows each other with ${first} on ${where}.`;
-  const updated = await db2.sql`
-    update orbit.social_lookups set notified = true where id = ${lookupId}::uuid and not notified returning id`;
-  if (!updated.length) return;
-  await db2.sql`
-    insert into orbit.notifications (user_id, kind, title, body, link)
-    values (${userId}::uuid, 'social_lookup', ${`Finished checking ${where} for ${first}`}, ${body2},
-            ${`/people/${personId}`})`;
-}
-
-// supabase/functions/_shared/social/x/send.ts
-var X_DM_MAX_CHARS = 1e4;
-var X_SEND_REASONS = {
-  not_connected: "X is not connected. Sign in with X in Settings to send from Orbit.",
-  not_accepting: "They do not accept messages from you on X. Try another way to reach them.",
-  limit: "Orbit has reached its X spending limit for this month. Try another way to reach them.",
-  gone: "That X account is no longer there.",
-  rate_limited: "X asked Orbit to slow down. Try again in a few minutes.",
-  empty: "The message is empty.",
-  too_long: "The message is too long for X.",
-  failed: "X did not take the message. Try again, or send it another way."
-};
-var no = (code) => ({
-  ok: false,
-  code,
-  reason: X_SEND_REASONS[code]
-});
-async function sendXMessage(db2, userId, personAccountId, text4, deps) {
-  const body2 = text4.trim();
-  if (!body2) return no("empty");
-  if (body2.length > X_DM_MAX_CHARS) return no("too_long");
-  const client = await xAdapterFor(db2, userId, deps, { caller: "send" });
-  if (!client) return no("not_connected");
-  const read = await readXProfile(db2, client.adapter, personAccountId, userId);
-  if (!read.ok) return no(read.reason === "protected" ? "not_accepting" : read.reason);
-  if (read.profile.receivesYourDm === false) return no("not_accepting");
-  const before = client.spend.chargedUsd();
-  try {
-    const sent = await client.adapter.send({ accountId: read.profile.account.id }, body2);
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'user', 'x.dm_sent', 'messages', ${sent.messageId},
-              ${{ chatId: sent.chatId }}::jsonb)`;
-    return { ok: true, ...sent, costUsd: Math.round((client.spend.chargedUsd() - before) * 1e3) / 1e3 };
-  } catch (e) {
-    if (e instanceof SocialBudgetSpent) return no("limit");
-    if (e instanceof XRateLimited) return no("rate_limited");
-    if (e instanceof XApiError)
-      return no(
-        /dm-recipient-not-accepting|dm-sender-not-permitted|forbidden/i.test(e.type) ? "not_accepting" : "failed"
-      );
-    throw e;
-  }
-}
-
-// supabase/functions/_shared/sources/switch.ts
-var draftNote = (source, state) => `source_${state}:${source}`;
-
-// supabase/functions/_shared/research/web.ts
-var WEB_CACHE_MS = 7 * 864e5;
-var CLAUDE_SEARCH_USD = 0.01;
-var GATHER_MODEL = "claude-haiku-5-5";
-var FETCH_MAX_TOKENS = 2500;
-var PAGE_CHARS = 6e3;
-function sqlSharedCache(db2, clock = Date.now) {
-  return {
-    async get(key2) {
-      try {
-        const rows = await db2.sql`
-          select value from public.orbit_research_cache
-           where key = ${key2} and expires_at > ${new Date(clock()).toISOString()}::timestamptz limit 1`;
-        return rows[0]?.value;
-      } catch {
-        return void 0;
-      }
-    },
-    async put(key2, kind, value, ttlMs) {
-      try {
-        await db2.sql`
-          insert into public.orbit_research_cache (key, kind, value, created_at, expires_at)
-          values (${key2}, ${kind}, ${JSON.stringify(value)}::jsonb, ${new Date(clock()).toISOString()}::timestamptz,
-                  ${new Date(clock() + ttlMs).toISOString()}::timestamptz)
-          on conflict (key) do update set kind = excluded.kind, value = excluded.value,
-            created_at = excluded.created_at, expires_at = excluded.expires_at`;
-      } catch {
-      }
-    }
-  };
-}
-var pageKey = (url) => cacheKey("page", { url: normalizeUrl(url) });
-function normalizeUrl(u2) {
-  return u2.trim().replace(/#.*$/, "").replace(/[?&](utm_[^=&]+|ref|fbclid|gclid)=[^&]*/g, "").replace(/\/+$/, "").toLowerCase();
-}
-async function cachedPages(cache4, urls) {
-  const hit = [];
-  const miss = [];
-  for (const url of urls) {
-    const v = await cache4.get(await pageKey(url));
-    if (v?.text) hit.push(v);
-    else miss.push(url);
-  }
-  return { hit, miss };
-}
-async function keepPages(cache4, pages) {
-  for (const p2 of pages)
-    if (p2.text && !isBlockedSource(p2.url)) await cache4.put(await pageKey(p2.url), "page", p2, WEB_CACHE_MS);
-}
-var dedupe = (xs) => {
-  const seen = /* @__PURE__ */ new Set();
-  return xs.filter((x) => {
-    const k = normalizeUrl(x.url);
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-};
-function exaRequest(q, highlightQuestion) {
-  return {
-    query: q.query,
-    type: "auto",
-    numResults: 5,
-    ...q.category ? { category: q.category } : {},
-    ...q.since ? { startPublishedDate: q.since } : {},
-    excludeDomains: [...BLOCKED_SOURCE_DOMAINS],
-    contents: { highlights: { query: highlightQuestion, maxCharacters: 1200 } }
-  };
-}
-function exaWeb(exa, cache4) {
-  return {
-    name: "exa",
-    estimateUsd(plan2) {
-      return plan2.queries.reduce((s, q) => s + estimateExaSearchUsd(exaRequest(q, plan2.focus)), 0) + plan2.maxPages * EXA_PAGE_USD;
-    },
-    async gather(plan2, ctx) {
-      const out = { hits: [], pages: [], costUsd: 0, notes: [], steps: [] };
-      const question = `What has ${plan2.focus} worked on, said or published?`;
-      let failures = 0;
-      await Promise.all(
-        plan2.queries.map(async (q) => {
-          const req = exaRequest(q, question);
-          const key2 = await cacheKey("exa:search", req);
-          const t0 = Date.now();
-          const hit2 = await cache4.get(key2);
-          if (hit2) {
-            out.hits.push(...hit2);
-            out.steps.push({
-              step: `search:${q.id}`,
-              provider: "exa",
-              costUsd: 0,
-              ms: 0,
-              n: hit2.length,
-              cached: true
-            });
-            return;
-          }
-          const est = estimateExaSearchUsd(req);
-          if (out.costUsd + est > ctx.budgetUsd) {
-            out.notes.push(`search ${q.id} skipped: cost cap`);
-            return;
-          }
-          out.costUsd += est;
-          const r = await exa.search(req);
-          out.costUsd -= est;
-          if (!r.ok) {
-            failures++;
-            out.notes.push(`Exa search failed (${r.message})`);
-            out.steps.push({
-              step: `search:${q.id}`,
-              provider: "exa",
-              costUsd: 0,
-              ms: Date.now() - t0,
-              error: r.message
-            });
-            return;
-          }
-          const cost = exaCostUsd(r.value, est);
-          out.costUsd += cost;
-          const hits2 = r.value.results.filter((x) => !isBlockedSource(x.url)).map((x) => ({
-            url: x.url,
-            title: x.title ?? void 0,
-            published: x.publishedDate ?? null,
-            snippet: [x.text, ...x.highlights ?? []].filter(Boolean).join(" … ").slice(0, 2400) || void 0,
-            query: q.query
-          }));
-          out.hits.push(...hits2);
-          out.steps.push({
-            step: `search:${q.id}`,
-            provider: "exa",
-            costUsd: cost,
-            ms: Date.now() - t0,
-            n: hits2.length
-          });
-          await cache4.put(key2, "exa:search", hits2, WEB_CACHE_MS);
-        })
-      );
-      if (failures === plan2.queries.length) throw new WebUnavailable("Exa is not answering");
-      out.hits = dedupe(out.hits);
-      const skip = new Set((plan2.skip ?? []).map(normalizeUrl));
-      const want = ctx.select(out.hits).filter((u2) => !skip.has(normalizeUrl(u2))).slice(0, plan2.maxPages);
-      const { hit, miss } = await cachedPages(cache4, want);
-      out.pages.push(...hit);
-      if (miss.length) {
-        const est = miss.length * EXA_PAGE_USD;
-        if (out.costUsd + est > ctx.budgetUsd) out.notes.push("page text skipped: cost cap");
-        else {
-          const t0 = Date.now();
-          const r = await exa.contents({ urls: miss, text: { maxCharacters: PAGE_CHARS }, maxAgeHours: 720 });
-          if (!r.ok) {
-            out.notes.push(`Exa contents failed (${r.message})`);
-            out.steps.push({
-              step: "read",
-              provider: "exa",
-              costUsd: 0,
-              ms: Date.now() - t0,
-              error: r.message
-            });
-          } else {
-            const cost = exaCostUsd(r.value, est);
-            out.costUsd += cost;
-            const pages = r.value.results.filter((x) => x.text && !isBlockedSource(x.url)).map((x) => ({
-              url: x.url,
-              title: x.title ?? void 0,
-              published: x.publishedDate ?? null,
-              text: x.text.slice(0, PAGE_CHARS)
-            }));
-            out.pages.push(...pages);
-            out.steps.push({
-              step: "read",
-              provider: "exa",
-              costUsd: cost,
-              ms: Date.now() - t0,
-              n: pages.length
-            });
-            await keepPages(cache4, pages);
-          }
-        }
-      }
-      for (const url of want)
-        if (!out.pages.some((p2) => normalizeUrl(p2.url) === normalizeUrl(url))) {
-          const h = out.hits.find((x) => normalizeUrl(x.url) === normalizeUrl(url));
-          if (h?.snippet)
-            out.pages.push({ url: h.url, title: h.title, published: h.published, text: h.snippet });
-        }
-      return out;
-    }
-  };
-}
-var WebUnavailable = class extends Error {
-};
-function claudeWebTools(n, step) {
-  const blocked = [.../* @__PURE__ */ new Set([...BLOCKED_SOURCE_DOMAINS, "linkedin.com"])];
-  if (step === "search")
-    return [
-      {
-        type: "web_search_20260209",
-        name: "web_search",
-        max_uses: n,
-        // the results come back to Orbit as they are, so identity scoring sees every page the model saw
-        allowed_callers: ["direct"],
-        blocked_domains: blocked
-      }
-    ];
-  return [
-    {
-      type: "web_fetch_20260209",
-      name: "web_fetch",
-      max_uses: n,
-      max_content_tokens: FETCH_MAX_TOKENS,
-      allowed_callers: ["direct"],
-      blocked_domains: [.../* @__PURE__ */ new Set([...blocked, ...LINKEDIN_COPY_DOMAINS])]
-    }
-  ];
-}
-var GATHER_SYSTEM = "You run web searches and fetch pages for a research tool, exactly as asked: every call at once, in parallel, in a single step. You never write anything else. When the results are back, reply with the single word: done.";
-function searchPrompt(plan2) {
-  return [
-    "Run these web searches, exactly as written, all at once in parallel:",
-    ...plan2.queries.map((q, i) => `${i + 1}. ${q.query}`)
-  ].join("\n");
-}
-function fetchPrompt(urls) {
-  return ["Fetch these pages, all at once in parallel:", ...urls].join("\n");
-}
-function claudeGatherEstimateUsd(plan2, model = GATHER_MODEL) {
-  const search = plan2.queries.length * CLAUDE_SEARCH_USD + costUsd(model, { input_tokens: 4e3 + plan2.queries.length * 11e3, output_tokens: 600 });
-  const read = costUsd(model, {
-    input_tokens: 3e3 + plan2.maxPages * (FETCH_MAX_TOKENS + 500),
-    output_tokens: 600
-  });
-  return search + read;
-}
-function readGatherBlocks(content) {
-  const hits2 = [];
-  const pages = [];
-  const queries = /* @__PURE__ */ new Map();
-  let searches = 0;
-  for (const b of content) {
-    if (b.type === "server_tool_use" && b.name === "web_search") {
-      searches++;
-      queries.set(String(b.id), String(b.input?.query ?? ""));
-    }
-    if (b.type === "web_search_tool_result" && Array.isArray(b.content)) {
-      const q = queries.get(String(b.tool_use_id)) ?? "";
-      for (const r of b.content)
-        if (r.type === "web_search_result" && r.url && !isBlockedSource(r.url))
-          hits2.push({ url: r.url, title: r.title, published: r.page_age ?? null, query: q });
-    }
-    if (b.type === "web_fetch_tool_result") {
-      const c = b.content;
-      if (c?.type !== "web_fetch_result" || !c.url || isBlockedSource(c.url)) continue;
-      const src = c.content?.source;
-      if (src?.type !== "text" || !src.data) continue;
-      pages.push({
-        url: c.url,
-        title: c.content?.title ?? void 0,
-        published: null,
-        text: src.data.slice(0, PAGE_CHARS)
-      });
-    }
-  }
-  return { hits: dedupe(hits2), pages: dedupe(pages), searches };
-}
-async function gatherCall(client, model, user, tools, timeoutMs, maxContinuations) {
-  const messages = [{ role: "user", content: user }];
-  const blocks2 = [];
-  const use = { costUsd: 0, tokensIn: 0, tokensOut: 0, searches: 0, fetches: 0 };
-  const deadline = Date.now() + timeoutMs;
-  try {
-    for (let i = 0; i <= maxContinuations; i++) {
-      const left = deadline - Date.now();
-      if (left < 2e3) return { blocks: blocks2, use, error: "out of time" };
-      const msg = await client.messages.create(
-        {
-          model,
-          max_tokens: 1024,
-          system: GATHER_SYSTEM,
-          messages,
-          tools
-        },
-        { timeout: left, maxRetries: 0 }
-      );
-      const usage = msg.usage;
-      use.searches += usage.server_tool_use?.web_search_requests ?? 0;
-      use.fetches += usage.server_tool_use?.web_fetch_requests ?? 0;
-      use.tokensIn += usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
-      use.tokensOut += usage.output_tokens;
-      use.costUsd += costUsd(model, usage);
-      blocks2.push(...msg.content);
-      if (msg.stop_reason !== "pause_turn") break;
-      messages.splice(1, messages.length - 1, {
-        role: "assistant",
-        content: blocks2
-      });
-    }
-  } catch (e) {
-    return { blocks: blocks2, use, error: e instanceof Error ? e.message.slice(0, 160) : "error" };
-  } finally {
-    use.costUsd += use.searches * CLAUDE_SEARCH_USD;
-  }
-  return { blocks: blocks2, use };
-}
-function claudeWeb(client, cache4, opts = {}) {
-  const model = opts.model ?? GATHER_MODEL;
-  const cont = opts.maxContinuations ?? 1;
-  return {
-    name: "claude",
-    estimateUsd: (plan2) => claudeGatherEstimateUsd(plan2, model),
-    async gather(plan2, ctx) {
-      const out = { hits: [], pages: [], costUsd: 0, notes: [], steps: [] };
-      const deadline = Date.now() + ctx.timeoutMs;
-      const missing2 = [];
-      for (const q of plan2.queries) {
-        const hit2 = await cache4.get(await cacheKey("claude:search", { q: q.query }));
-        if (hit2) {
-          out.hits.push(...hit2);
-          out.steps.push({
-            step: `search:${q.id}`,
-            provider: "claude",
-            costUsd: 0,
-            ms: 0,
-            n: hit2.length,
-            cached: true
-          });
-        } else missing2.push(q);
-      }
-      if (missing2.length) {
-        const est = claudeGatherEstimateUsd({ ...plan2, queries: missing2, maxPages: 0 }, model);
-        if (est > ctx.budgetUsd) out.notes.push("web search skipped: cost cap");
-        else {
-          const t0 = Date.now();
-          const r = await gatherCall(
-            client,
-            model,
-            searchPrompt({ ...plan2, queries: missing2 }),
-            claudeWebTools(missing2.length, "search"),
-            Math.max(0, Math.min(deadline - Date.now(), 25e3)),
-            cont
-          );
-          out.costUsd += r.use.costUsd;
-          const read = readGatherBlocks(r.blocks);
-          out.steps.push({
-            step: "search",
-            provider: "claude",
-            costUsd: r.use.costUsd,
-            ms: Date.now() - t0,
-            n: read.hits.length,
-            tokensIn: r.use.tokensIn,
-            tokensOut: r.use.tokensOut,
-            searches: r.use.searches,
-            ...r.error ? { error: r.error } : {}
-          });
-          if (r.error && read.hits.length === 0)
-            throw new WebUnavailable(`Claude web search failed (${r.error})`);
-          if (r.error) out.notes.push(`web search cut short (${r.error})`);
-          out.hits.push(...read.hits);
-          for (const q of missing2) {
-            const mine = read.hits.filter((h) => h.query.trim() === q.query.trim());
-            if (mine.length || !r.error)
-              await cache4.put(
-                await cacheKey("claude:search", { q: q.query }),
-                "claude:search",
-                mine,
-                WEB_CACHE_MS
-              );
-          }
-        }
-      }
-      out.hits = dedupe(out.hits);
-      const skip = new Set((plan2.skip ?? []).map(normalizeUrl));
-      const want = ctx.select(out.hits).filter((u2) => !skip.has(normalizeUrl(u2))).slice(0, plan2.maxPages);
-      const { hit, miss } = await cachedPages(cache4, want);
-      out.pages.push(...hit);
-      if (miss.length) {
-        const est = costUsd(model, {
-          input_tokens: 3e3 + miss.length * (FETCH_MAX_TOKENS + 500),
-          output_tokens: 600
-        });
-        if (out.costUsd + est > ctx.budgetUsd) out.notes.push("page text skipped: cost cap");
-        else if (deadline - Date.now() < 4e3) out.notes.push("page text skipped: out of time");
-        else {
-          const t0 = Date.now();
-          const r = await gatherCall(
-            client,
-            model,
-            fetchPrompt(miss),
-            claudeWebTools(miss.length, "fetch"),
-            Math.max(0, deadline - Date.now()),
-            cont
-          );
-          out.costUsd += r.use.costUsd;
-          const read = readGatherBlocks(r.blocks);
-          out.steps.push({
-            step: "read",
-            provider: "claude",
-            costUsd: r.use.costUsd,
-            ms: Date.now() - t0,
-            n: read.pages.length,
-            tokensIn: r.use.tokensIn,
-            tokensOut: r.use.tokensOut,
-            ...r.error ? { error: r.error } : {}
-          });
-          if (r.error) out.notes.push(`page reading cut short (${r.error})`);
-          out.pages.push(...read.pages);
-          await keepPages(cache4, read.pages);
-        }
-      }
-      for (const p2 of out.pages)
-        if (!p2.title) p2.title = out.hits.find((h) => normalizeUrl(h.url) === normalizeUrl(p2.url))?.title;
-      out.pages = dedupe(out.pages);
-      return out;
-    }
-  };
-}
-async function gatherFrom(sources, plan2, ctx) {
-  const notes = [];
-  for (const s of sources) {
-    try {
-      const r = await s.gather(plan2, ctx);
-      return { ...r, notes: [...notes, ...r.notes], provider: s.name };
-    } catch (e) {
-      notes.push(e instanceof Error ? e.message : `${s.name} unavailable`);
-    }
-  }
-  if (sources.length === 0) notes.push("no web search is configured");
-  return { hits: [], pages: [], costUsd: 0, notes, steps: [] };
-}
-
-// supabase/functions/_shared/sourcing/warmth.ts
-var WARM_SCORE = 40;
-var KNOWN_SCORE = 20;
-var TIER_BONUS = { 1: 0.6, 2: 0.45, 3: 0.3, 4: 0.15, 5: 0 };
-var PUBLIC_MAIL = /^(gmail|googlemail|yahoo|hotmail|outlook|live|icloud|me|mac|aol|proton|protonmail|msn|comcast|ymail|gmx|hey)\./i;
-function workDomain(email) {
-  const d = norm2(email?.split("@")[1]);
-  return d && !PUBLIC_MAIL.test(d) ? d : void 0;
-}
-function siteDomain(url) {
-  if (!url) return void 0;
-  try {
-    const h = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-    if (/linkedin|twitter|x\.com|github|facebook|instagram|medium|substack|google|youtube|wikipedia/.test(h))
-      return void 0;
-    return registrable(h);
-  } catch {
-    return void 0;
-  }
-}
-function registrable(host) {
-  const parts = host.split(".").filter(Boolean);
-  const keep2 = parts.length >= 3 && /^(co|com|ac|org|net|gov|edu)$/.test(parts.at(-2)) && parts.at(-1).length === 2 ? 3 : 2;
-  return parts.slice(-keep2).join(".");
-}
-var words3 = (s) => norm2(s).split(/[^a-z0-9+#]+/).filter((w) => w.length >= 3 && !STOP3.has(w));
-var STOP3 = /* @__PURE__ */ new Set([
-  "the",
-  "and",
-  "for",
-  "with",
-  "university",
-  "college",
-  "school",
-  "inc",
-  "llc",
-  "company",
-  "team",
-  "group",
-  "lab",
-  "labs",
-  "new",
-  "work",
-  "working",
-  "skills",
-  "business",
-  "product"
-]);
-function sameOrg(a, b) {
-  const x = normOrg(a);
-  const y = normOrg(b);
-  if (!x || !y || x.length < 2 || y.length < 2) return false;
-  if (x === y) return true;
-  const [short2, long] = x.length <= y.length ? [x, y] : [y, x];
-  if (short2.length < 3 || !long.startsWith(`${short2} `)) return false;
-  return long.slice(short2.length).split(/[^a-z0-9]+/).filter(Boolean).every((w) => ORG_QUALIFIERS.has(w));
-}
-var ORG_QUALIFIERS = /* @__PURE__ */ new Set([
-  "inc",
-  "labs",
-  "lab",
-  "ai",
-  "hq",
-  "cloud",
-  "research",
-  "technologies",
-  "technology",
-  "tech",
-  "group",
-  "holdings",
-  "corp",
-  "corporation",
-  "company",
-  "co",
-  "global",
-  "us",
-  "usa",
-  "america",
-  "americas",
-  "international",
-  "io",
-  "app",
-  "platforms",
-  "platform",
-  "software",
-  "systems",
-  "health",
-  "financial",
-  "capital",
-  "ventures",
-  "deepmind",
-  "ads",
-  "web services",
-  "aws",
-  "payments",
-  "pay"
-]);
-var NOT_AN_ORG = /^(?:yc|y combinator)?\s*[wsfx]?\s*'?\d{2,4}$|^(?:yc|ycombinator)\b|backed$|^(?:jsv|ef)\b|^(?:stealth|stealth mode|self[- ]employed|freelance|home)$/i;
-var PLACEHOLDER_ORG = /\bstealth\b|^(?:a |an |my |the )?(?:new |early[- ]stage |ai |tech )*(?:startup|start-up|company|venture|project|business)s?$|^(?:various|multiple|several|many)\b|^(?:self[- ]?employed|freelanc\w*|independent(?: consultant| contractor)?|confidential|undisclosed|private|n\/?a|none|tbd|tba|unemployed|open to work|career break|sabbatical|student|retired)$/i;
-function orgNames(raw) {
-  if (!raw) return [];
-  const out = [];
-  const add2 = (x) => {
-    const t = x.replace(/[^\p{L}\p{N}&.' -]+/gu, " ").replace(/\s+/g, " ").trim();
-    if (t.length < 2 || t.length > 40 || NOT_AN_ORG.test(t) || PLACEHOLDER_ORG.test(t) || /^(ex|former|prev|previously)\b/i.test(t))
-      return;
-    if (normOrg(t).split(" ").every((w) => ORG_QUALIFIERS.has(w)))
-      return;
-    if (!out.some((o) => normOrg(o) === normOrg(t))) out.push(t);
-  };
-  for (const part2 of raw.split(/\s*(?:[|•·│┃]+|\/\/|\s[-–—]\s|;|,\s*(?:an?\s)?)\s*/)) {
-    const inParens = [...part2.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]);
-    add2(part2.replace(/\([^)]*\)/g, " "));
-    for (const p2 of inParens) add2(p2);
-  }
-  return out;
-}
-function headlineOrgs(headline) {
-  const h = headline ?? "";
-  if (!h.trim()) return [];
-  const at = h.match(/(?:@|\bat\s)\s*([^|•·,;]+)/i)?.[1];
-  if (at) return orgNames(at);
-  if (h.trim().split(/\s+/).length <= 2 && !/\b(engineer|manager|founder|student|product|designer|analyst|investor|researcher)\b/i.test(h))
-    return orgNames(h);
-  return [];
-}
-function orgsOf(c) {
-  const fromOrg = orgNames(c.org);
-  return fromOrg.length ? fromOrg : headlineOrgs(c.headline);
-}
-function pastOrgsOf(c) {
-  const now = new Set(orgsOf(c).map((o) => normOrg(o)));
-  const out = [];
-  for (const j of c.history ?? []) {
-    if (j.current || !j.org) continue;
-    for (const o of orgNames(j.org))
-      if (!now.has(normOrg(o)) && !out.some((x) => normOrg(x) === normOrg(o))) out.push(o);
-  }
-  return out;
-}
-function orgBase(raw) {
-  const parts = normOrg(raw).split(" ").filter(Boolean);
-  while (parts.length > 1 && ORG_QUALIFIERS.has(parts[parts.length - 1])) parts.pop();
-  return parts.join(" ");
-}
-function connectionsByOrg(connections) {
-  const by = /* @__PURE__ */ new Map();
-  for (const w of connections)
-    for (const o of orgNames(w.org)) {
-      const k = orgBase(o);
-      if (k.length < 2) continue;
-      const list3 = by.get(k);
-      if (list3) list3.push(w);
-      else by.set(k, [w]);
-    }
-  for (const list3 of by.values()) list3.sort((a, b) => b.score - a.score);
-  return by;
-}
-function schoolNames(school) {
-  const s = norm2(school);
-  if (!s) return [];
-  const out = /* @__PURE__ */ new Set([s]);
-  const uc = s.match(/^university of california,?\s+(.+)$/);
-  if (uc?.[1]) {
-    out.add(`uc ${uc[1]}`);
-    out.add(uc[1]);
-    if (uc[1] === "berkeley") for (const a of ["cal", "haas", "berkeleyhaas", "berkeley haas"]) out.add(a);
-  }
-  const of = s.match(/^(.+?) university$/);
-  if (of?.[1] && of[1].length >= 4) out.add(of[1]);
-  return [...out].filter((n) => n.length >= 4 || n === "cal");
-}
-function isSchoolOrg(o, studentSchool) {
-  const n = norm2(o);
-  if (!n) return false;
-  if (/\b(university|college|institute of technology|polytechnic|school of|community college)\b/.test(n))
-    return true;
-  if (/^uc ?[a-z]+$|^uc[a-z]{1,3}$|^(mit|caltech|cmu|nyu|usc|ucla|ucsd|uci|ucsb|ucsc|ucd|uiuc|umd|asu|sjsu|ut austin|georgia tech|stanford|harvard|yale|princeton|cornell|dartmouth|upenn|wharton|duke|northwestern|berkeley|purdue|vanderbilt|emory|oxford|cambridge|eth zurich|epfl|waterloo)$/.test(
-    n
-  ))
-    return true;
-  return schoolNames(studentSchool).includes(n);
-}
-var BROAD = /* @__PURE__ */ new Set([
-  "operations",
-  "strategy",
-  "management",
-  "marketing",
-  "leadership",
-  "sales",
-  "research",
-  "design",
-  "analytics",
-  "finance",
-  "communication",
-  "teamwork"
-]);
-function isBroad(interest) {
-  return BROAD.has(norm2(interest));
-}
-var candidateText = (c) => norm2([c.title, c.org, c.headline, c.location, c.about, ...c.evidence ?? []].filter(Boolean).join(" "));
-var workText = (c) => norm2([c.title, c.org, c.headline, c.about, ...c.evidence ?? []].filter(Boolean).join(" "));
-var EDU_CONTEXT = /\b(alum|alumni|alumna|alumnus|graduate|grad|class of|b\.?s\.?|b\.?a\.?|m\.?s\.?|mba|ph\.?d\.?|student|studied|studying|haas|eecs|professor|faculty|lecturer|postdoc|school of|college of|department)\b|['’]\d{2}\b/;
-var escapeRe4 = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var hasPhrase2 = (text4, phrase) => !!phrase && new RegExp(`(^|[^a-z0-9])${escapeRe4(phrase)}([^a-z0-9]|$)`).test(text4);
-function schoolIn(text4, school) {
-  const names = schoolNames(school);
-  const full = names.filter((n) => n.includes(" "));
-  const hit = full.find((n) => hasPhrase2(text4, n));
-  if (hit) return hit;
-  if (!EDU_CONTEXT.test(text4)) return void 0;
-  return names.filter((n) => !n.includes(" ")).find((n) => hasPhrase2(text4, n));
-}
-var CLOSED_DOOR = /\b(?:not|no longer|isn['’]t|is not|aren['’]t|are not|don['’]t|do not|unable to)\s+(?:currently\s+|be\s+)?(?:accepting|taking|looking|hiring|available|able to (?:take|respond)|respond)/i;
-var OPEN_DOOR = /\b(email me|e-mail me|reach out|feel free to (?:contact|email|reach)|happy to (?:chat|help|talk|connect)|office hours|open to (?:chat|coffee|connect|mentor)|(?:prospective|interested) (?:students|undergrad)|undergraduates? (?:welcome|interested)|accepting (?:students|undergrad)|looking for (?:students|undergrad|research assistants)|mentor(?:ing|ship)?\b|dms? (?:are )?open)/i;
-function recentGrad(text4, year) {
-  for (const m of text4.matchAll(/\b(?:class of |'|’|(?:bs|ba|ms|mba|b\.s\.|b\.a\.)\s*)(20)?(\d{2})\b/gi)) {
-    const y = 2e3 + Number(m[2]);
-    if (y >= year - 3 && y <= year) return true;
-  }
-  return false;
-}
-function warmthOf(c, input) {
-  const { student, known, warm } = input;
-  const text4 = candidateText(c);
-  const name = c.firstName ?? c.name.split(/\s+/).find((w) => !/^(dr|prof|professor|mr|ms|mrs|mx)\.?$/i.test(w)) ?? c.name;
-  if (known && (known.score ?? 0) >= KNOWN_SCORE)
-    return { tier: 1, why: `You've talked with ${name} before` };
-  const domains = new Set((input.domains ?? []).map((d) => d.toLowerCase()));
-  const bigOrg = (o) => isSchoolOrg(o, student.school);
-  const theirOrgs = orgsOf(c).filter((o) => !bigOrg(o));
-  let where;
-  const bridge = [...warm].filter((w) => w.score >= WARM_SCORE).sort((a, b) => b.score - a.score).find((w) => {
-    for (const mine of orgNames(w.org).filter((o) => !bigOrg(o))) {
-      const hit = theirOrgs.find((o) => sameOrg(mine, o));
-      if (hit) {
-        where = normOrg(mine) === normOrg(hit) ? hit : mine;
-        return true;
-      }
-    }
-    const d = workDomain(w.email);
-    return !!d && domains.has(d) && !/\.edu$/.test(d);
-  });
-  if (bridge) {
-    const bridgeFirst = bridge.name.split(/\s+/)[0] ?? bridge.name;
-    where ??= theirOrgs[0] ?? c.org ?? "there";
-    return {
-      tier: 2,
-      why: `${bridgeFirst} is close to you and also at ${where}, so ask for an intro`,
-      bridge: { personId: bridge.personId, name: bridge.name, score: bridge.score }
-    };
-  }
-  if (input.connections) {
-    for (const o of theirOrgs) {
-      const there = (input.connections.get(orgBase(o)) ?? []).find(
-        (w) => w.personId !== known?.personId && orgNames(w.org).some((mine) => sameOrg(mine, o))
-      );
-      if (!there) continue;
-      const first = there.name.split(/\s+/)[0] ?? there.name;
-      const theirs = orgNames(there.org).find((mine) => sameOrg(mine, o)) ?? o;
-      return {
-        tier: 2,
-        weak: true,
-        why: `${first}, a connection of yours, works at ${normOrg(theirs) === normOrg(o) ? o : theirs}`,
-        bridge: { personId: there.personId, name: there.name, score: there.score }
-      };
-    }
-  }
-  const work = workText(c);
-  const school = schoolIn(work, student.school) ?? (c.schools?.length ? schoolIn(norm2(`studied at ${c.schools.join(" ; ")}`), student.school) : void 0);
-  if (school)
-    return {
-      tier: 3,
-      why: `Also ${/\b(student|phd|candidate|professor|faculty|lecturer|postdoc)\b/.test(work) ? "at" : "from"} ${schoolLabel(school, student.school)}`
-    };
-  const pastOrg = student.orgs.find(
-    (o) => !schoolNames(student.school).includes(norm2(o)) && (orgsOf(c).some((x) => sameOrg(o, x)) || pastOrgsOf(c).some((x) => sameOrg(o, x)) || normOrg(o).length >= 5 && hasPhrase2(work, normOrg(o)))
-  );
-  if (pastOrg) return { tier: 3, why: `Also worked at ${pastOrg}` };
-  const home = norm2(student.homeCity).split(",")[0].trim();
-  if (home.length >= 4 && hasPhrase2(norm2(c.location), home))
-    return { tier: 3, why: `Based in ${student.homeCity.split(",")[0].trim()}, your hometown` };
-  if (OPEN_DOOR.test(text4) && !CLOSED_DOOR.test(text4))
-    return { tier: 4, why: "Their page invites students to reach out" };
-  if (recentGrad(text4, input.year))
-    return { tier: 4, why: "Graduated recently, so likely to remember being a student" };
-  const hook = student.interests.find((i) => words3(i).length > 0 && !isBroad(i) && hasPhrase2(work, norm2(i)));
-  return hook ? { tier: 5, why: `Works on ${hook}, which is on your résumé` } : { tier: 5 };
-}
-function schoolLabel(hit, school) {
-  const uc = norm2(school).match(/^university of california,?\s+(.+)$/);
-  if (uc?.[1]) return `UC ${titleCase2(uc[1])}`;
-  return titleCase2(hit === "cal" ? norm2(school) : hit);
-}
-function titleCase2(s) {
-  return s.split(" ").map((w) => w.length <= 2 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)).join(" ");
-}
-function warmRank(base2, fit, tier) {
-  return base2 + TIER_BONUS[tier] * (0.4 + 0.6 * Math.max(0, Math.min(1, fit)));
-}
-function studentFromResume(parsed2, base2) {
-  const orgs = /* @__PURE__ */ new Set();
-  const interests = /* @__PURE__ */ new Set();
-  if (base2.currentOrg) orgs.add(base2.currentOrg);
-  const facets = Array.isArray(parsed2?.facets) ? parsed2.facets : [];
-  for (const f of facets) {
-    if (f.excluded === true) continue;
-    const org = [f.org, f.organization, f.organizationName].find((x) => typeof x === "string");
-    if (org && (f.kind === "experience" || f.kind === "education") && !/^freelance|self[- ]employed$/i.test(org))
-      orgs.add(org.trim());
-    for (const k of Array.isArray(f.keywords) ? f.keywords : [])
-      if (typeof k === "string" && k.trim().length >= 3 && k.length <= 40)
-        interests.add(k.trim().toLowerCase());
-    if (f.kind === "project" && typeof f.title === "string") interests.add(f.title.trim().toLowerCase());
-  }
-  return {
-    school: base2.school ?? void 0,
-    orgs: [...orgs],
-    homeCity: base2.homeCity ?? void 0,
-    interests: [...interests].slice(0, 60),
-    gradYear: base2.gradYear ?? void 0
-  };
-}
-
-// supabase/functions/_shared/sourcing/email.ts
-var MAX_LOOKUPS = 5;
-function fromTemplate(template, f, l) {
-  const local = template.toLowerCase().replace(/\{first\}/g, f).replace(/\{last\}/g, l).replace(/\{f\}/g, f[0] ?? "").replace(/\{l\}/g, l[0] ?? "");
-  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(local) ? local : void 0;
-}
-var MAX_VERIFIES = 5;
-var PATTERNS2 = {
-  "first.last": (f, l) => `${f}.${l}`,
-  first: (f) => f,
-  flast: (f, l) => `${f[0]}${l}`,
-  firstlast: (f, l) => `${f}${l}`,
-  first_last: (f, l) => `${f}_${l}`,
-  "f.last": (f, l) => `${f[0]}.${l}`,
-  firstl: (f, l) => `${f}${l[0]}`,
-  last: (_f, l) => l,
-  "last.first": (f, l) => `${l}.${f}`
-};
-var part = (s) => norm2(s).replace(/[^a-z]/g, "").slice(0, 40);
-function nameParts(name, first, last) {
-  const words6 = norm2(name).replace(/\b(dr|prof|professor|mr|ms|mrs|phd|md|jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
-  const f = part(first ?? words6[0]);
-  const l = part(last ?? words6.at(-1));
-  if (!f || !l || f === l || l.length < 2) return void 0;
-  return { f, l };
-}
-function patternOf(local, f, l) {
-  const lp = local.toLowerCase();
-  return Object.entries(PATTERNS2).find(([, make]) => make(f, l) === lp)?.[0];
-}
-var ROLE_LOCAL = /^(info|hello|hi|team|founders?|support|admin|contact|office|admissions|housing|careers|jobs|hr|sales|press|media|noreply|no-reply|help|events|marketing|billing|accounts?|ops|legal|security|partners?|investors?|community|reshall|mailroom)\b/;
-var ROLE_NAME2 = /\b(team|founders|office|services|housing|support|admissions|corps|mailroom|invitational|department|committee|club|association|council|center|centre|newsletter|notifications?)\b/i;
-function isRoleAddress2(email) {
-  const local = email?.trim().toLowerCase().split("@")[0];
-  return !!local && ROLE_LOCAL.test(local);
-}
-function isEvidence(confidence) {
-  return !confidence || confidence === "verified" || confidence === "page";
-}
-function domainNamesOrg(domain, org) {
-  const label3 = domain?.toLowerCase().split(".")[0] ?? "";
-  const k = normOrg(org).replace(/[^a-z0-9]/g, "");
-  return label3.length >= 3 && k.length >= 3 && (k.includes(label3) || label3.includes(k));
-}
-function isCompanyDomain(domain, org, o) {
-  if (isPersonalEmailDomain(domain)) return false;
-  if (o.facts?.has(domain)) return true;
-  if (domainNamesOrg(domain, org)) return true;
-  if (isUniversity(domain) && !isSchoolOrg(org)) return false;
-  return o.count >= 2;
-}
-function ownSiteDomain(c) {
-  const page2 = siteDomain(c.url);
-  const orgs = [...c.org ? [c.org] : [], ...orgsOf(c)];
-  return page2 && orgs.some((o) => domainNamesOrg(page2, o)) ? page2 : void 0;
-}
-function domainPattern(known, domain) {
-  const counts = /* @__PURE__ */ new Map();
-  let people = 0;
-  let ids = 0;
-  for (const k of known) {
-    const [local, d] = k.email.toLowerCase().split("@");
-    if (!local || d !== domain || ROLE_LOCAL.test(local) || ROLE_NAME2.test(k.name)) continue;
-    const n = nameParts(k.name);
-    if (!n) continue;
-    people++;
-    if (/\d{3,}/.test(local)) ids++;
-    const p2 = patternOf(local, n.f, n.l);
-    if (p2) counts.set(p2, (counts.get(p2) ?? 0) + 1);
-  }
-  const ranked = [...counts].sort((a, b) => b[1] - a[1]);
-  const [top, second] = ranked;
-  if (!top) return void 0;
-  if (second && second[1] === top[1]) return void 0;
-  if (ids / people >= 0.25) return void 0;
-  const share = top[1] / people;
-  const need = isUniversity(domain) ? 3 : 2;
-  if (top[1] >= need && share >= 0.6) return { pattern: top[0], sure: true };
-  if (people === 1 && !isUniversity(domain)) return { pattern: top[0], sure: false };
-  return void 0;
-}
-function dnsMx(doFetch, timeoutMs = 4e3) {
-  const cache4 = /* @__PURE__ */ new Map();
-  return (domain) => {
-    let hit = cache4.get(domain);
-    if (!hit) {
-      hit = (async () => {
-        try {
-          const res = await doFetch(
-            `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=MX`,
-            { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(timeoutMs) }
-          );
-          if (!res.ok) return false;
-          const b = await res.json();
-          return b.Status === 0 && (b.Answer ?? []).some((a) => a.type === 15);
-        } catch {
-          return false;
-        }
-      })();
-      cache4.set(domain, hit);
-    }
-    return hit;
-  };
-}
-function orgDomainsOf(c, orgDomains) {
-  const out = [];
-  for (const o of [...c.org ? [c.org] : [], ...orgsOf(c)]) {
-    const d = orgDomains.get(norm2(o)) ?? orgDomains.get(normOrg(o));
-    if (d && !out.includes(d)) out.push(d);
-  }
-  return out;
-}
-function domainsOf(c, orgDomains) {
-  const out = [];
-  const add2 = (d) => {
-    if (d && !out.includes(d)) out.push(d);
-  };
-  add2(workDomain(c.email));
-  for (const d of orgDomainsOf(c, orgDomains)) add2(d);
-  add2(ownSiteDomain(c));
-  return out;
-}
-var isUniversity = (d) => /\.(edu|ac\.[a-z]{2})$/.test(d);
-async function fillEmails(cands, opts) {
-  for (const c of cands)
-    if (c.entity === "person" && c.email && isRoleAddress2(c.email)) {
-      c.email = void 0;
-      c.emailConfidence = void 0;
-    }
-  if (opts.lookup) {
-    const want = cands.filter((c) => c.entity === "person" && !c.email && !c.lastNameObfuscated).slice(0, opts.maxLookups ?? MAX_LOOKUPS);
-    const got = await Promise.all(want.map((c) => opts.lookup(c).catch(() => void 0)));
-    want.forEach((c, i) => {
-      const g = got[i];
-      if (!g) return;
-      c.email = g.email;
-      c.emailConfidence = g.status === "verified" ? "verified" : "guess";
-    });
-  }
-  const known = [
-    ...opts.known,
-    ...cands.filter((c) => c.email && isEvidence(c.emailConfidence)).map((c) => ({ name: c.name, email: c.email }))
-  ];
-  const patterns2 = /* @__PURE__ */ new Map();
-  const patternAt = (d) => {
-    if (!patterns2.has(d)) patterns2.set(d, domainPattern(known, d));
-    return patterns2.get(d);
-  };
-  let verifies = 0;
-  const maxVerifies = opts.maxVerifies ?? MAX_VERIFIES;
-  const check = (email) => opts.verify && verifies++ < maxVerifies ? opts.verify(email).catch(() => void 0) : Promise.resolve(void 0);
-  const todo = [];
-  for (const c of cands) {
-    if (c.entity !== "person") continue;
-    if (c.email) {
-      c.emailConfidence ??= "page";
-      continue;
-    }
-    const n = c.lastNameObfuscated ? void 0 : nameParts(c.name, c.firstName, c.lastName);
-    if (n && todo.length < (opts.max ?? 40)) todo.push({ c, n });
-  }
-  await Promise.all(
-    todo.map(async ({ c, n }) => {
-      for (const d of domainsOf(c, opts.orgDomains)) {
-        const p2 = patternAt(d);
-        if (p2) {
-          const email2 = `${PATTERNS2[p2.pattern](n.f, n.l)}@${d}`;
-          const v2 = await check(email2);
-          if (v2 === "invalid") continue;
-          c.email = email2;
-          c.emailConfidence = v2 === "valid" ? "verified" : p2.sure ? "pattern" : "guess";
-          return;
-        }
-        if (!opts.template || isUniversity(d)) continue;
-        if (opts.mx && !await opts.mx(d)) continue;
-        const t = await opts.template(d).catch(() => void 0);
-        const local = t ? fromTemplate(t, n.f, n.l) : void 0;
-        if (!local) continue;
-        const email = `${local}@${d}`;
-        const v = await check(email);
-        if (v === "invalid") continue;
-        c.email = email;
-        c.emailConfidence = v === "valid" ? "verified" : "pattern";
-        return;
-      }
-    })
-  );
-}
-var EMAIL_DEADLINE_MS = 12e3;
-function withDeadline(work, ms2) {
-  let timer;
-  const stop = new Promise((resolve) => {
-    timer = setTimeout(resolve, ms2);
-  });
-  return Promise.race([work.catch(() => void 0), stop]).finally(() => clearTimeout(timer));
-}
-for (const table of [PATTERNS2]) Object.setPrototypeOf(table, null);
-
-// supabase/functions/_shared/sourcing/lookup.ts
-var LOOKUP_TTL_MS = 30 * 24 * 3600 * 1e3;
-var CREDIT_USD = { enrow: 0.017, icypeas: 0.019, reoon: 12e-4 };
-async function take2(d, provider, operation, units, usdPerUnit = 0) {
-  const b = d.budget;
-  if (!b) return { settle: async () => void 0 };
-  const op = (u2) => u2 > 0 ? operation : `${operation}:attempt`;
-  if (b.reserve) {
-    const r = await b.reserve(d.userId, { provider, operation, units, costUsd: units * usdPerUnit });
-    if (!r.ok) return void 0;
-    return {
-      settle: (u2) => r.settle({ units: u2, operation: op(u2), costUsd: u2 * usdPerUnit }).catch(() => void 0)
-    };
-  }
-  if (!(await b.check(d.userId, provider, units)).ok) return void 0;
-  return {
-    settle: (u2) => b.record(d.userId, { provider, operation: op(u2), units: u2, costUsd: u2 * usdPerUnit }).catch(() => void 0)
-  };
-}
-function emailLookup(d) {
-  return async (c, note2) => {
-    const slug = linkedInSlugOf(cleanLinkedInUrl(c.linkedinUrl));
-    const n = c.lastNameObfuscated ? void 0 : nameParts(c.name, c.firstName, c.lastName);
-    const domain = d.domainOf?.(c);
-    const li = { failed: false };
-    const mine = await fromLinkedIn(d, c, slug, li);
-    if (mine) return mine;
-    const miss = (failed) => {
-      if (note2 && (failed || li.failed)) note2.unchecked = true;
-      return void 0;
-    };
-    const finder = d.enrow?.configured ? "e" : d.icypeas?.configured ? "i" : "";
-    const asked = `${finder}${d.hunter?.configured ? "h" : ""}${d.apollo?.configured ? "a" : ""}`;
-    if (!asked) return miss(false);
-    const who = slug ? `li:${slug}` : c.memberId ? `mid:${c.memberId}` : n && domain ? `nd:${n.f}.${n.l}@${domain}` : n && orgsOf(c)[0] ? `nc:${n.f}.${n.l}@${orgsOf(c)[0].toLowerCase()}` : void 0;
-    if (!who) return miss(false);
-    const key2 = `email:${asked}:${who}`;
-    const hit = await d.cache.get(key2).catch(() => void 0);
-    if (hit) return "none" in hit || isRoleAddress2(hit.email) ? miss(false) : hit;
-    const paid = { failed: false };
-    const found = await fromFinder(d, c, n, domain, paid) ?? await fromHunter(d, c, slug, n, domain, paid) ?? await fromApollo(d, c, domain, paid);
-    if (found || !paid.failed)
-      await d.cache.put(key2, "email_lookup", found ?? { none: true }, LOOKUP_TTL_MS).catch(() => void 0);
-    return found ?? miss(paid.failed);
-  };
-}
-function linkedInEmail(d) {
-  return async (c, note2) => {
-    const t = { failed: false };
-    const mine = await fromLinkedIn(d, c, linkedInSlugOf(cleanLinkedInUrl(c.linkedinUrl)), t);
-    if (!mine && t.failed && note2) note2.unchecked = true;
-    return mine;
-  };
-}
-async function fromLinkedIn(d, c, slug, t) {
-  if (c.networkDistance !== 1 || !d.unipile?.configured || !d.unipileAccountId) return void 0;
-  const id = c.memberId ?? slug;
-  if (!id) return void 0;
-  const fail2 = () => {
-    t.failed = true;
-    return void 0;
-  };
-  if (d.budget && !(await d.budget.check(d.userId, "unipile_profile", 1)).ok) return fail2();
-  const r = await d.unipile.profile(d.unipileAccountId, id, { sections: [] });
-  if (!r.ok) return fail2();
-  await d.budget?.record(d.userId, {
-    provider: "unipile_profile",
-    operation: "profile_view",
-    units: 1,
-    costUsd: 0
-  });
-  const email = r.value.contact_info?.emails?.find(
-    (e) => typeof e === "string" && e.includes("@") && !isRoleAddress2(e)
-  );
-  return email ? { email: email.trim().toLowerCase(), source: "linkedin", status: "verified" } : void 0;
-}
-async function fromFinder(d, c, n, domain, t) {
-  if (!n || !domain) return void 0;
-  const fail2 = () => {
-    t.failed = true;
-    return void 0;
-  };
-  if (d.enrow?.configured) {
-    const slot = await take2(d, "enrow", "find", 1, CREDIT_USD.enrow);
-    if (!slot) return fail2();
-    const r = await d.enrow.findEmail({
-      fullname: `${n.f} ${n.l}`,
-      domain,
-      linkedinUrl: cleanLinkedInUrl(c.linkedinUrl) ?? void 0
-    });
-    const email = r.ok ? r.value.email?.trim().toLowerCase() : void 0;
-    const valid = r.ok && (r.value.qualification ?? "").toLowerCase() === "valid";
-    await slot.settle(email?.includes("@") ? Math.max(1, r.ok ? r.value.credits_used ?? 1 : 1) : 0);
-    if (!r.ok) return fail2();
-    if (email?.includes("@") && valid && email.endsWith(`@${domain}`) && !isRoleAddress2(email))
-      return { email, source: "enrow", status: "verified" };
-    return void 0;
-  }
-  if (d.icypeas?.configured) {
-    const slot = await take2(d, "icypeas", "find", 1, CREDIT_USD.icypeas);
-    if (!slot) return fail2();
-    const r = await d.icypeas.findEmail({ firstname: n.f, lastname: n.l, domainOrCompany: domain });
-    await slot.settle(r.ok && r.value.debited ? 1 : 0);
-    if (!r.ok) return fail2();
-    if (!r.value.email?.includes("@") || isRoleAddress2(r.value.email)) return void 0;
-    const sure = /^(ultra_sure|very_sure)$/i.test(r.value.certainty ?? "");
-    return { email: r.value.email, source: "icypeas", status: sure ? "verified" : "guess" };
-  }
-  return void 0;
-}
-async function fromHunter(d, c, slug, n, domain, t) {
-  if (!d.hunter?.configured) return void 0;
-  const fail2 = () => {
-    t.failed = true;
-    return void 0;
-  };
-  const asks = [];
-  if (slug) asks.push({ by: "handle", params: { linkedin_handle: slug } });
-  if (n && domain) asks.push({ by: "name", params: { first_name: n.f, last_name: n.l, domain } });
-  const company = !domain ? orgsOf(c)[0] : void 0;
-  if (n && company) asks.push({ by: "name", params: { first_name: n.f, last_name: n.l, company } });
-  for (const ask of asks) {
-    const slot = await take2(d, "hunter", "find", 1);
-    if (!slot) return fail2();
-    const r = await d.hunter.findEmail(ask.params);
-    if (!r.ok) {
-      await slot.settle(0);
-      return fail2();
-    }
-    const h = r.value.data;
-    const email = h?.email?.trim().toLowerCase();
-    await slot.settle(h && email?.includes("@") ? 1 : 0);
-    if (!h || !email?.includes("@") || isRoleAddress2(email)) continue;
-    const theirs = linkedInSlugOf(cleanLinkedInUrl(h.linkedin_url));
-    if (slug && theirs && theirs !== slug) continue;
-    const v = deliverability(h.verification?.status);
-    if (v === "invalid") continue;
-    const atUniversity = isUniversity(email.split("@")[1] ?? "");
-    if (ask.by === "name" && atUniversity && notTheirRole(c, h.position)) continue;
-    const onPage = (h.sources ?? []).some((x) => x.still_on_page);
-    const proven = onPage || v === "valid" && !h.accept_all;
-    const samePerson = ask.by === "handle" || !!slug && theirs === slug || !atUniversity;
-    if (samePerson && proven) return { email, source: "hunter", status: "verified" };
-    if ((h.score ?? 0) >= 70) return { email, source: "hunter", status: "guess" };
-  }
-  return void 0;
-}
-var ACADEMIC = /\b(prof|professor|faculty|lecturer|instructor|chair|dean|postdoc)/i;
-var ACADEMIC_ROLE = /prof|faculty|lectur|research|scien|chair|dean|director|postdoc|ph\.?d|fellow|instruct|teach|assistant|associate|advis|emerit|engineer|head/i;
-function notTheirRole(c, position) {
-  if (!position) return false;
-  if (!ACADEMIC.test([c.title, c.headline].filter(Boolean).join(" "))) return false;
-  return !ACADEMIC_ROLE.test(position);
-}
-function domainTemplate(d) {
-  const hunter = d.hunter;
-  if (!hunter?.configured) return void 0;
-  const asked = /* @__PURE__ */ new Map();
-  const failed = /* @__PURE__ */ new Set();
-  const ask = async (domain) => {
-    const key2 = `pattern:${domain}`;
-    const hit = await d.cache.get(key2).catch(() => void 0);
-    if (hit) return hit.t;
-    const slot = await take2(d, "hunter", "domain", 1);
-    if (!slot) {
-      failed.add(domain);
-      return void 0;
-    }
-    const r = await hunter.domainPattern(domain);
-    if (!r.ok) {
-      await slot.settle(0);
-      failed.add(domain);
-      return void 0;
-    }
-    const t = r.value.data?.pattern ?? void 0;
-    await slot.settle(t ? 1 : 0);
-    await d.cache.put(key2, "email_pattern", t ? { t } : { none: true }, LOOKUP_TTL_MS).catch(() => void 0);
-    return t;
-  };
-  return async (domain, note2) => {
-    const k = domain.toLowerCase();
-    let p2 = asked.get(k);
-    if (!p2) {
-      p2 = ask(k);
-      asked.set(k, p2);
-    }
-    const t = await p2;
-    if (!t && note2 && failed.has(k)) note2.unchecked = true;
-    return t;
-  };
-}
-function emailVerifier(d) {
-  const { hunter, reoon } = d;
-  if (!reoon?.configured && !hunter?.configured) return void 0;
-  return async (email) => {
-    const key2 = `verify:${email.toLowerCase()}`;
-    const hit = await d.cache.get(key2).catch(() => void 0);
-    if (hit?.v) return hit.v;
-    let v;
-    if (reoon?.configured) {
-      const slot = await take2(d, "reoon", "verify", 1, CREDIT_USD.reoon);
-      if (slot) {
-        const r = await reoon.verifyEmail(email, "power");
-        await slot.settle(r.ok ? 1 : 0);
-        if (r.ok) v = reoonDeliverability(r.value);
-      }
-    }
-    if (!v && hunter?.configured) {
-      const slot = await take2(d, "hunter", "verify", 0.5);
-      if (!slot) return void 0;
-      const r = await hunter.verifyEmail(email);
-      if (!r.ok) {
-        await slot.settle(0);
-        return void 0;
-      }
-      await slot.settle(0.5);
-      v = deliverability(r.value.data?.status);
-    }
-    if (!v) return void 0;
-    await d.cache.put(key2, "email_verify", { v }, LOOKUP_TTL_MS).catch(() => void 0);
-    return v;
-  };
-}
-function cachedTemplate(cache4) {
-  return async (domain) => {
-    const hit = await cache4.get(`pattern:${domain.toLowerCase()}`).catch(() => void 0);
-    return hit?.t;
-  };
-}
-var APOLLO_LOCKED = /not_unlocked|^email_not|@domain\.com$/;
-async function fromApollo(d, c, domain, t) {
-  if (!d.apollo?.configured) return void 0;
-  const url = cleanLinkedInUrl(c.linkedinUrl);
-  const [first = "", ...rest] = c.name.trim().split(/\s+/);
-  const firstName = c.firstName ?? first;
-  const lastName = c.lastName ?? rest.join(" ");
-  const params = url ? { linkedin_url: url } : firstName && lastName && domain && !c.lastNameObfuscated ? { first_name: firstName, last_name: lastName, domain } : void 0;
-  if (!params) return void 0;
-  const slot = await take2(d, "apollo_match", "match", 1);
-  if (!slot) {
-    t.failed = true;
-    return void 0;
-  }
-  const r = await d.apollo.matchPerson({ ...params, reveal_personal_emails: false });
-  await slot.settle(r.ok ? 1 : 0);
-  if (!r.ok) {
-    t.failed = true;
-    return void 0;
-  }
-  const p2 = r.value.person;
-  const email = p2?.email?.trim().toLowerCase();
-  if (!email?.includes("@") || APOLLO_LOCKED.test(email) || isRoleAddress2(email)) return void 0;
-  const status = (p2?.email_status ?? "").trim().toLowerCase();
-  if (/unavailable|bounced|invalid/.test(status)) return void 0;
-  const at = email.split("@")[1] ?? "";
-  const orgs = [...c.org ? [c.org] : [], ...orgsOf(c)];
-  const apolloDomain = (p2?.organization?.primary_domain ?? siteDomain(p2?.organization?.website_url ?? void 0))?.toLowerCase();
-  const theirCompany = at === domain?.toLowerCase() || orgs.some((o) => domainNamesOrg(at, o)) || !orgs.length && !domain && !!url && at === apolloDomain;
-  return { email, source: "apollo", status: status === "verified" && theirCompany ? "verified" : "guess" };
-}
-
-// supabase/functions/_shared/sourcing/ondemand.ts
-var ASKED_LOOKUPS = 3;
-var WITH_EMAILS = /\b(?:with|and|plus|including|incl\.?|get|find|need|want)\s+(?:their\s+|the\s+|work\s+)?(?:e-?mails?|e-?mail addresses|contact (?:info|details))\b/i;
-function asksForEmails(req) {
-  return req.withEmails === true || WITH_EMAILS.test(req.query ?? "");
-}
-function emailToolsFor(s, userId, unipileAccountId) {
-  const budget2 = sqlBudget(s.db, s.now);
-  const cache4 = sqlSharedCache(s.db, () => s.now().getTime());
-  const deps = {
-    userId,
-    unipile: s.unipile,
-    unipileAccountId,
-    hunter: s.hunter,
-    enrow: s.enrow,
-    icypeas: s.icypeas,
-    reoon: s.reoon,
-    apollo: s.apollo,
-    budget: budget2,
-    cache: cache4
-  };
-  return {
-    cache: cache4,
-    cached: cachedTemplate(cache4),
-    template: domainTemplate(deps),
-    verify: emailVerifier(deps),
-    lookup: (domainOf) => emailLookup({ ...deps, domainOf }),
-    linkedin: linkedInEmail(deps),
-    mx: dnsMx(s.fetch)
-  };
-}
-var UNCHECKED = /* @__PURE__ */ new Set(["pattern", "guess"]);
-async function checkBuiltAddress(s, userId, person) {
-  if (person.confidence === "invalid") return "invalid";
-  if (!person.confidence || !UNCHECKED.has(person.confidence)) return "ok";
-  if (person.checkedAt) return "unconfirmed";
-  const verify = emailToolsFor(s, userId).verify;
-  const v = verify ? await verify(person.email).catch(() => void 0) : void 0;
-  if (!v) return "unconfirmed";
-  const next = v === "valid" ? "verified" : v === "invalid" ? "invalid" : person.confidence;
-  await s.db.sql`
-    update orbit.people set email_confidence = ${next}, email_checked_at = ${s.now()}::timestamptz
-     where id = ${person.id}::uuid and user_id = ${userId}::uuid`;
-  return v === "valid" ? "ok" : v === "invalid" ? "invalid" : "unconfirmed";
-}
-
-// supabase/functions/_shared/sending/files.ts
-var MAX_FILE_BYTES = 4 * 1024 * 1024;
-var MAX_DRAFT_FILE_BYTES = 5 * 1024 * 1024;
-function decodeBase64(b64) {
-  const bin = atob(b64.replace(/\s+/g, ""));
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-async function draftFiles(db2, userId, attachments) {
-  const list3 = Array.isArray(attachments) ? attachments : [];
-  if (!list3.length) return [];
-  const ids = list3.map((a) => a.id).filter((x) => typeof x === "string");
-  const rows = await db2.sql`
-    select id, name, mime_type, encode(bytes, 'base64') as b64 from orbit.user_files
-     where user_id = ${userId}::uuid and id = any(${ids}::uuid[])`;
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  const out = [];
-  for (const a of list3) {
-    const r = byId.get(a.id);
-    if (!r) return void 0;
-    out.push({ name: r.name, mimeType: r.mime_type, bytes: decodeBase64(r.b64) });
-  }
-  return out;
-}
-
-// supabase/functions/_shared/sending/mime.ts
-var ascii = (s) => /^[\x20-\x7e]*$/.test(s);
-function headerValue(s) {
-  const one = s.replace(/[\r\n]+/g, " ").trim();
-  if (ascii(one)) return one;
-  return `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(one)))}?=`;
-}
-function address(email, name) {
-  const e = email.replace(/[\r\n<>]/g, "").trim();
-  if (!name) return e;
-  const n = name.replace(/[\r\n"]/g, "").trim();
-  return ascii(n) ? `"${n}" <${e}>` : `${headerValue(n)} <${e}>`;
-}
-function msgIds(raw) {
-  if (!raw) return void 0;
-  const ids = raw.split(/\s+/).map((x) => x.trim()).filter(Boolean).map((x) => x.startsWith("<") ? x : `<${x}>`);
-  return ids.length ? ids.join(" ") : void 0;
-}
-function b64Lines(bytes) {
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return (btoa(bin).match(/.{1,76}/g) ?? []).join("\r\n");
-}
-function fileParam(name) {
-  const n = name.replace(/[\r\n]+/g, " ").trim() || "file";
-  if (ascii(n)) return `filename="${n.replace(/(["\\])/g, "\\$1")}"`;
-  const enc2 = [...new TextEncoder().encode(n)].map(
-    (b) => /[A-Za-z0-9!#$&+.^_`|~-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : `%${b.toString(16).toUpperCase().padStart(2, "0")}`
-  ).join("");
-  return `filename*=UTF-8''${enc2}`;
-}
-function safeType(t) {
-  return /^[\w.+-]+\/[\w.+-]+$/.test(t) ? t : "application/octet-stream";
-}
-function buildMime(m) {
-  const lines = [
-    `From: ${address(m.from, m.fromName)}`,
-    `To: ${address(m.to, m.toName)}`,
-    ...m.cc ? [`Cc: ${address(m.cc, m.ccName)}`] : [],
-    `Subject: ${headerValue(m.subject)}`,
-    `Date: ${(m.date ?? /* @__PURE__ */ new Date()).toUTCString()}`,
-    "MIME-Version: 1.0",
-    `X-Orbit-Draft-Id: ${m.draftId}`
-  ];
-  const irt = msgIds(m.inReplyTo);
-  if (irt) lines.push(`In-Reply-To: ${irt}`);
-  const refs = msgIds(m.references ?? m.inReplyTo);
-  if (refs) lines.push(`References: ${refs}`);
-  const crlf = (s) => new TextEncoder().encode(s.replace(/\r?\n/g, "\r\n"));
-  const body2 = b64Lines(crlf(m.body));
-  const files = m.attachments ?? [];
-  const id = m.draftId.replace(/[^\w-]/g, "");
-  const alt = `orbit-alt-${id}`;
-  const content = m.html === void 0 ? ['Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", body2] : [
-    `Content-Type: multipart/alternative; boundary="${alt}"`,
-    "",
-    `--${alt}`,
-    'Content-Type: text/plain; charset="UTF-8"',
-    "Content-Transfer-Encoding: base64",
-    "",
-    body2,
-    `--${alt}`,
-    'Content-Type: text/html; charset="UTF-8"',
-    "Content-Transfer-Encoding: base64",
-    "",
-    b64Lines(crlf(m.html)),
-    `--${alt}--`
-  ];
-  if (!files.length) return `${[...lines, ...content].join("\r\n")}\r
-`;
-  const boundary = `orbit-${id}-${files.length}`;
-  lines.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
-  const parts = [
-    content.join("\r\n"),
-    ...files.map(
-      (f) => [
-        `Content-Type: ${safeType(f.mimeType)}`,
-        `Content-Disposition: attachment; ${fileParam(f.name)}`,
-        "Content-Transfer-Encoding: base64",
-        "",
-        b64Lines(f.bytes)
-      ].join("\r\n")
-    )
-  ];
-  return `${lines.join("\r\n")}\r
-\r
-${parts.map((p2) => `--${boundary}\r
-${p2}\r
-`).join("")}--${boundary}--\r
-`;
-}
-
-// supabase/functions/_shared/sending/transport.ts
-var GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
-var GMAIL_UPLOAD_URL = "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart";
-var GMAIL_THREAD_URL = "https://gmail.googleapis.com/gmail/v1/users/me/threads";
-var GMAIL_MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
-var SEND_TIMEOUT_MS = 25e3;
-async function gmailSend(s, userId, raw, threadId, mime) {
-  if (!s.tokens) return { ok: false, retry: false, error: "google_unconfigured" };
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let token2;
-    try {
-      token2 = await s.tokens.accessToken(userId);
-    } catch (e) {
-      if (e instanceof NeedsReauth) return { ok: false, retry: false, error: "needs_reauth" };
-      return { ok: false, retry: true, error: "token_error" };
-    }
-    let res;
-    try {
-      const boundary = "orbit-upload-boundary";
-      res = mime ? await s.fetch(GMAIL_UPLOAD_URL, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token2}`,
-          "content-type": `multipart/related; boundary=${boundary}`
-        },
-        body: [
-          `--${boundary}`,
-          "Content-Type: application/json; charset=UTF-8",
-          "",
-          JSON.stringify(threadId ? { threadId } : {}),
-          `--${boundary}`,
-          "Content-Type: message/rfc822",
-          "",
-          mime,
-          `--${boundary}--`,
-          ""
-        ].join("\r\n"),
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS * 2)
-      }) : await s.fetch(GMAIL_SEND_URL, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
-        body: JSON.stringify(threadId ? { raw, threadId } : { raw }),
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
-      });
-    } catch {
-      return { ok: false, retry: true, error: "network", ambiguous: true };
-    }
-    if (res.status === 401 && attempt === 0) {
-      s.tokens.invalidate(userId);
-      await res.body?.cancel();
-      continue;
-    }
-    if (res.status === 429 || res.status >= 500) {
-      await res.body?.cancel();
-      return { ok: false, retry: true, error: `gmail_${res.status}`, ambiguous: res.status >= 500 };
-    }
-    if (!res.ok) {
-      await res.body?.cancel();
-      return { ok: false, retry: false, error: `gmail_${res.status}` };
-    }
-    const j = await res.json().catch(() => ({}));
-    if (!j.id) return { ok: false, retry: false, error: "gmail_no_id" };
-    return { ok: true, providerMessageId: j.id, threadId: j.threadId };
-  }
-  return { ok: false, retry: false, error: "gmail_401" };
-}
-async function gmailThreadHasNewerInbound(s, userId, threadId, since) {
-  if (!s.tokens) return void 0;
-  try {
-    const token2 = await s.tokens.accessToken(userId);
-    const res = await s.fetch(
-      `${GMAIL_THREAD_URL}/${encodeURIComponent(threadId)}?format=minimal&fields=messages(id,labelIds,internalDate)`,
-      { headers: { authorization: `Bearer ${token2}` } }
-    );
-    if (!res.ok) {
-      await res.body?.cancel();
-      return void 0;
-    }
-    const j = await res.json();
-    return (j.messages ?? []).some(
-      (m) => !(m.labelIds ?? []).includes("SENT") && Number(m.internalDate ?? 0) > since.getTime()
-    );
-  } catch {
-    return void 0;
-  }
-}
-async function gmailSentCopy(s, userId, p2) {
-  if (!s.tokens) return void 0;
-  try {
-    const token2 = await s.tokens.accessToken(userId);
-    const headers3 = { authorization: `Bearer ${token2}` };
-    const q = `in:sent to:${p2.to} after:${Math.floor(p2.since.getTime() / 1e3) - 60}`;
-    const list3 = await s.fetch(`${GMAIL_MESSAGES_URL}?maxResults=20&q=${encodeURIComponent(q)}`, {
-      headers: headers3,
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
-    });
-    if (!list3.ok) {
-      await list3.body?.cancel();
-      return void 0;
-    }
-    const j = await list3.json();
-    for (const m of j.messages ?? []) {
-      const res = await s.fetch(
-        `${GMAIL_MESSAGES_URL}/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=X-Orbit-Draft-Id&metadataHeaders=Subject`,
-        { headers: headers3, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) }
-      );
-      if (!res.ok) {
-        await res.body?.cancel();
-        return void 0;
-      }
-      const msg = await res.json();
-      const header = (n) => msg.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value;
-      const tag = header("x-orbit-draft-id")?.trim();
-      if (tag === p2.draftId) return { id: m.id, threadId: m.threadId };
-      if (!tag && p2.body && sameMessage(header("subject"), msg.snippet, p2.subject, p2.body))
-        return { id: m.id, threadId: m.threadId };
-    }
-    return null;
-  } catch {
-    return void 0;
-  }
-}
-var plain = (t) => (t ?? "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim().toLowerCase();
-function sameMessage(subject, snippet, draftSubject, body2) {
-  const s = plain(subject).replace(/^re:\s*/, "");
-  const ds = plain(draftSubject).replace(/^re:\s*/, "");
-  if (ds && s !== ds) return false;
-  const a = plain(snippet).slice(0, 80);
-  const b = plain(body2).slice(0, 80);
-  return a.length >= 20 && b.startsWith(a.slice(0, Math.min(a.length, b.length)));
-}
-var LINKEDIN_NOTE_MAX2 = 300;
-async function linkedinSend(s, p2) {
-  const base2 = (s.env.unipileBase ?? "").replace(/\/+$/, "");
-  if (!s.env.unipileKey || !base2) return { ok: false, retry: false, error: "unipile_unconfigured" };
-  const key2 = s.env.unipileKey;
-  const call = async (url, init) => {
-    try {
-      return await s.fetch(url, {
-        ...init,
-        headers: { "X-API-KEY": key2, accept: "application/json", ...init.headers ?? {} },
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
-      });
-    } catch {
-      return "network";
-    }
-  };
-  const failed = async (res2) => {
-    if (res2 === "network") return { ok: false, retry: true, error: "network", ambiguous: true };
-    await res2.body?.cancel();
-    if (res2.status === 429 || res2.status >= 500)
-      return { ok: false, retry: true, error: `unipile_${res2.status}`, ambiguous: res2.status >= 500 };
-    return { ok: false, retry: false, error: `unipile_${res2.status}` };
-  };
-  const message = async (url, form2) => {
-    const res2 = await call(url, { method: "POST", body: form2 });
-    if (res2 === "network" || !res2.ok) return { res: res2, out: await failed(res2) };
-    const j = await res2.json().catch(() => ({}));
-    const id = j.message_id ?? j.id;
-    if (!id) return { res: res2, out: { ok: false, retry: false, error: "unipile_no_id" } };
-    return { res: res2, out: { ok: true, providerMessageId: id }, chatId: j.chat_id };
-  };
-  const form = () => {
-    const f2 = new FormData();
-    f2.set("account_id", p2.accountId);
-    f2.set("text", p2.text);
-    return f2;
-  };
-  if (p2.chatId) {
-    const r = await message(`${base2}/api/v1/chats/${encodeURIComponent(p2.chatId)}/messages`, form());
-    return r.out.ok ? { ...r.out, chatId: r.chatId ?? p2.chatId } : r.out;
-  }
-  let member = p2.attendeeId ?? void 0;
-  if (!member && p2.slug) {
-    const res2 = await call(
-      `${base2}/api/v1/users/${encodeURIComponent(p2.slug)}?account_id=${encodeURIComponent(p2.accountId)}&notify=false`,
-      { method: "GET" }
-    );
-    if (res2 === "network" || res2.status === 429 || res2.status >= 500) {
-      const f2 = await failed(res2);
-      return f2.ok ? f2 : { ...f2, ambiguous: false };
-    }
-    if (res2.ok) member = (await res2.json().catch(() => ({}))).provider_id;
-    else await res2.body?.cancel();
-  }
-  if (!member) return { ok: false, retry: false, error: "no_linkedin_member" };
-  const f = form();
-  f.append("attendees_ids", member);
-  const chat = await message(`${base2}/api/v1/chats`, f);
-  if (chat.out.ok) return { ...chat.out, chatId: chat.chatId, memberId: member };
-  if (p2.connected || chat.out.retry || chat.out.error === "unipile_no_id") return chat.out;
-  if (p2.text.length > LINKEDIN_NOTE_MAX2) return { ok: false, retry: false, error: "linkedin_note_too_long" };
-  const stop = await p2.beforeInvite?.();
-  if (stop) return { ok: false, retry: false, error: stop };
-  const res = await call(`${base2}/api/v1/users/invite`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ account_id: p2.accountId, provider_id: member, message: p2.text })
-  });
-  if (res === "network" || !res.ok) return failed(res);
-  const b = await res.json().catch(() => ({}));
-  return {
-    ok: true,
-    providerMessageId: b.invitation_id ?? `invite:${member}`,
-    invited: true,
-    memberId: member
-  };
-}
-
-// supabase/functions/_shared/sending/send.ts
-var LINKEDIN_CONFIRM_MS = 15 * 6e4;
-var INSTAGRAM_PER_DAY = 10;
-var X_PER_DAY = 10;
-var TAP_CHANNELS = /* @__PURE__ */ new Set(["linkedin", "instagram", "x"]);
-var isTap = (channel) => TAP_CHANNELS.has(channel);
-var PAUSE_RECHECK_SEC = 15 * 60;
-var STUCK_SENDING_MS = 10 * 6e4;
-var UNCONFIRMED_WAIT_MS = 2 * 60 * 6e4;
-async function loadUser(db2, userId) {
-  const [u2] = await db2.sql`
-    select email, full_name, first_name, timezone, autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
-  return u2;
-}
-function aheadOf(settings, key2, now) {
-  const v = settings?.[key2];
-  if (typeof v !== "string") return void 0;
-  const t = new Date(v);
-  return Number.isNaN(t.getTime()) || t.getTime() <= now.getTime() ? void 0 : t;
-}
-function ownCap(settings, key2, tableCap) {
-  const v = Number(settings?.[key2]);
-  return Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), tableCap) : tableCap;
-}
-var hashOf = (d) => messageHash({ channel: d.channel, subject: d.subject, body: d.body });
-async function audit2(db2, userId, actor, action, draftId, details) {
-  await db2.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, ${actor}, ${action}, 'drafts', ${draftId}, ${details}::jsonb)`;
-}
-async function goalKindOf(db2, goalId) {
-  if (!goalId) return null;
-  const [g] = await db2.sql`select kind from orbit.goals where id = ${goalId}::uuid`;
-  return g?.kind ?? null;
-}
-async function postalAddress(db2, userId) {
-  const [u2] = await db2.sql`
-    select settings from orbit.users where id = ${userId}::uuid`;
-  const v = u2?.settings?.postal_address;
-  return typeof v === "string" ? v.trim() : "";
-}
-async function salesFirstTouch(db2, d) {
-  return d.channel === "gmail" && FIRST_TOUCH_KINDS.has(d.kind) && await goalKindOf(db2, d.goal_id) === "sales";
-}
-var SendRetry = class extends Error {
-  constructor(code) {
-    super(code);
-    this.name = "SendRetry";
-  }
-};
-async function sendDraft(s, draftId) {
-  const db2 = s.db;
-  const now = s.now();
-  const [d] = await db2.sql`
-    update orbit.drafts set status = 'sending'
-     where id = ${draftId}::uuid and status = 'approved'
-       and (send_at is null or send_at <= ${new Date(now.getTime() + 1e3)}::timestamptz)
-    returning *`;
-  if (!d) return { status: "skipped", reason: "not_claimed" };
-  const userId = d.user_id;
-  const settle2 = async (status, fields) => {
-    await db2.sql`
-      update orbit.drafts set status = ${status},
-             error = ${fields.error ?? null},
-             cancel_reason = ${fields.cancel_reason ?? null},
-             send_at = coalesce(${fields.send_at ?? null}::timestamptz, send_at)
-       where id = ${d.id}::uuid`;
-  };
-  const later = async (reason2, at) => {
-    await settle2("approved", { error: reason2, send_at: at });
-    await s.queue.enqueue(
-      {
-        kind: "send.draft",
-        userId,
-        payload: { draftId: d.id },
-        dedupeKey: `send:${d.id}:${reason2}:${iso3(at)}`
-      },
-      { delaySec: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1e3)) }
-    );
-    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2, until: iso3(at) });
-    return { status: "held", reason: reason2 };
-  };
-  const pausedByOrbit = async (reason2) => {
-    const at = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3);
-    await settle2("approved", { error: reason2, send_at: at });
-    await s.queue.enqueue(
-      {
-        kind: "send.draft",
-        userId,
-        payload: { draftId: d.id },
-        dedupeKey: `send:${d.id}:${reason2}:${iso3(at)}`
-      },
-      { delaySec: SWITCH_RECHECK_SEC }
-    );
-    if (d.error !== reason2) await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
-    return { status: "held", reason: reason2 };
-  };
-  if (d.channel === "imessage") {
-    await settle2("draft", { error: "imessage_handoff" });
-    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "imessage_handoff" });
-    return { status: "held", reason: "imessage_handoff" };
-  }
-  if (!await actionOn(db2, "sends")) {
-    if (!isTap(d.channel)) return pausedByOrbit(SENDS_PAUSED);
-    await settle2("draft", { error: SENDS_PAUSED_TAP });
-    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: SENDS_PAUSED_TAP });
-    return { status: "held", reason: SENDS_PAUSED_TAP };
-  }
-  const channel = d.channel;
-  if (channel === "instagram" || channel === "x") {
-    const source = channel;
-    const env2 = [
-      ...s.env.extraSources ?? [],
-      ...source === "x" && s.env.x?.offered ? ["x"] : []
-    ];
-    if (!await sourceIsOn(db2, userId, source, env2)) {
-      await settle2("draft", { error: draftNote(source, "off") });
-      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "source_off", source });
-      return { status: "held", reason: "source_off" };
-    }
-  }
-  if (askUserMarkers(`${d.subject ?? ""}
-${d.body}`).length || placeholderIn(`${d.subject ?? ""}
-${d.body}`)) {
-    await settle2("draft", { error: "needs_input" });
-    return { status: "held", reason: "needs_input" };
-  }
-  const review = d.review_until ? new Date(d.review_until) : void 0;
-  if (review && !Number.isNaN(review.getTime()) && review.getTime() > now.getTime())
-    return later("review_window", review);
-  const [person] = await db2.sql`
-    select display_name, first_name, primary_email, title, headline, do_not_contact, linkedin_member_id,
-           linkedin_slug, linkedin_connected_on, email_confidence, email_checked_at
-      from orbit.people where id = ${d.person_id}::uuid`;
-  if (!person) {
-    await settle2("failed", { error: "no_person" });
-    return { status: "failed", error: "no_person" };
-  }
-  const history = await historyWith(db2, userId, d.person_id);
-  const createdAt = iso3(d.created_at);
-  const replied = cancelIfReplied(
-    { personId: d.person_id, createdAt },
-    history.map((h) => ({
-      personId: d.person_id,
-      direction: h.direction,
-      at: h.at,
-      channel: "email"
-    }))
-  );
-  let live;
-  if (!replied.cancel && d.channel === "gmail" && d.thread_external_id)
-    live = await gmailThreadHasNewerInbound(s, userId, d.thread_external_id, new Date(createdAt));
-  if (replied.cancel || live) {
-    await settle2("cancelled", { cancel_reason: "replied" });
-    await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: "replied" });
-    return { status: "cancelled", reason: "replied" };
-  }
-  const approvals = await db2.sql`
-    select actor, action, details, created_at from orbit.audit_log
-     where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${d.id}
-       and action in ('draft.approve', 'draft.confirm', 'draft.auto_approve', 'draft.send_unconfirmed')
-     order by created_at desc`;
-  const unconfirmed = approvals.some((a) => a.action === "draft.send_unconfirmed");
-  const hash = hashOf(d);
-  const userApproved = approvals.some((a) => a.action === "draft.approve" && a.details?.hash === hash);
-  const agentApproved = approvals.some((a) => a.action === "draft.auto_approve" && a.details?.hash === hash);
-  const u2 = await loadUser(db2, userId);
-  if (!u2) {
-    await settle2("failed", { error: "no_user" });
-    return { status: "failed", error: "no_user" };
-  }
-  if (agentApproved && !userApproved && !await actionOn(db2, "auto_sends"))
-    return pausedByOrbit(AUTO_SENDS_PAUSED);
-  const paused = aheadOf(u2.settings, "autopilot_paused_until", now);
-  if (paused && (agentApproved && !userApproved || Number(d.autonomy_level) >= 1))
-    return later(
-      "autopilot_paused",
-      new Date(Math.min(paused.getTime(), now.getTime() + PAUSE_RECHECK_SEC * 1e3))
-    );
-  if (agentApproved && !userApproved && breakerHolds(d.kind) && goalPaused(u2.settings, d.goal_id, now)) {
-    await settle2("draft", { error: "goal_paused" });
-    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "goal_paused", goalId: d.goal_id });
-    return { status: "held", reason: "goal_paused" };
-  }
-  const firstTouchStanding = d.auto_rung === "first_touch" && agentApproved && !userApproved;
-  if (firstTouchStanding) {
-    const gate = await firstTouchSendGate(s, userId, d);
-    if (!gate.go && "later" in gate) return later(gate.later, gate.until);
-    if (!gate.go && (gate.rule === "do_not_contact" || gate.rule === "minor")) {
-      await settle2("cancelled", { cancel_reason: gate.rule });
-      await audit2(db2, userId, "system", "draft.blocked", d.id, { rule: gate.rule });
-      return { status: "cancelled", reason: gate.rule };
-    }
-    if (!gate.go) {
-      await settle2("draft", { error: gate.hold });
-      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: gate.hold });
-      return { status: "held", reason: gate.hold };
-    }
-  }
-  if (isTap(d.channel) && agentApproved && !userApproved) {
-    const reason2 = `${d.channel}_never_auto`;
-    await settle2("draft", { error: reason2 });
-    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
-    return { status: "held", reason: reason2 };
-  }
-  if (isTap(d.channel)) {
-    const fresh = approvals.some(
-      (a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash && now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS
-    );
-    if (!fresh) {
-      const reason2 = `${d.channel}_needs_fresh_approval`;
-      await settle2("draft", { error: reason2 });
-      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
-      return { status: "held", reason: reason2 };
-    }
-  }
-  if (!userApproved && !agentApproved) {
-    await settle2("draft", { error: "not_approved" });
-    return { status: "held", reason: "not_approved" };
-  }
-  const meta2 = d.ask ?? {};
-  const violations = checkSend(
-    { kind: d.kind, channel: d.channel, personId: d.person_id, subject: d.subject, body: d.body },
-    {
-      now,
-      userEmails: [u2.email],
-      userName: u2.full_name ?? u2.first_name ?? "",
-      recipient: {
-        doNotContact: person.do_not_contact,
-        title: person.title ?? void 0,
-        headline: person.headline ?? void 0
-      },
-      history,
-      schedulingLink: typeof u2.settings?.scheduling_link === "string" ? u2.settings.scheduling_link : void 0,
-      offeredSlots: meta2.slots,
-      timeZone: u2.timezone,
-      approvedHash: userApproved ? hash : void 0
-    }
-    // the earned rung is the student's standing approval of a first message, and nothing else it covers
-  ).filter((v) => !(firstTouchStanding && v.rule === "first_message_needs_approval"));
-  const forbidden = violations.find((v) => v.kind === "forbidden");
-  if (forbidden) {
-    await settle2("cancelled", { cancel_reason: forbidden.rule });
-    await audit2(db2, userId, "system", "draft.blocked", d.id, { rule: forbidden.rule });
-    return { status: "cancelled", reason: forbidden.rule };
-  }
-  if (violations.length) {
-    await settle2("draft", { error: `needs_approval:${violations.map((v) => v.rule).join(",")}` });
-    return { status: "held", reason: violations[0].rule };
-  }
-  if (await salesFirstTouch(db2, d) && (!await postalAddress(db2, userId) || !meta2.footer)) {
-    await settle2("draft", { error: "needs_postal_address" });
-    return { status: "held", reason: "needs_postal_address" };
-  }
-  if (agentApproved && !userApproved) {
-    const gate = await voiceGate(s, u2, d, { firstMessage: FIRST_TOUCH_KINDS.has(d.kind) });
-    if (!gate.ok) {
-      await settle2("draft", { error: "voice" });
-      await audit2(db2, userId, "system", "draft.hold", d.id, {
-        reason: "voice",
-        text: VOICE_HOLD_REASON,
-        problems: gate.problems,
-        ...gate.score !== void 0 ? { score: gate.score } : {}
-      });
-      return { status: "held", reason: "voice" };
-    }
-  }
-  const cap = await capReached(db2, userId, d, now, u2, agentApproved && !userApproved);
-  if (cap) {
-    const next = new Date(
-      nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
-    );
-    await settle2(isTap(d.channel) ? "draft" : "approved", { error: cap, send_at: next });
-    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap, until: iso3(next) });
-    return { status: "held", reason: cap };
-  }
-  let out;
-  let guessedAddress = false;
-  if (d.channel === "gmail") {
-    if (!person.primary_email) {
-      await settle2("failed", { error: "no_email" });
-      return { status: "failed", error: "no_email" };
-    }
-    const address2 = await checkBuiltAddress(s, userId, {
-      id: d.person_id,
-      email: person.primary_email,
-      confidence: person.email_confidence,
-      checkedAt: person.email_checked_at
-    });
-    if (address2 === "invalid") {
-      await settle2("draft", { error: "email_invalid" });
-      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "email_invalid" });
-      return { status: "held", reason: "email_invalid" };
-    }
-    guessedAddress = address2 === "unconfirmed";
-    const copy = unconfirmed ? await gmailSentCopy(s, userId, {
-      to: person.primary_email,
-      draftId: d.id,
-      since: new Date(createdAt),
-      subject: d.subject,
-      body: d.body
-    }) : null;
-    if (copy === void 0) {
-      const first = approvals.filter((a) => a.action === "draft.send_unconfirmed").reduce((t, a) => Math.min(t, new Date(a.created_at).getTime()), now.getTime());
-      if (now.getTime() - first >= UNCONFIRMED_WAIT_MS) {
-        await settle2("failed", { error: "gmail_unconfirmed" });
-        await audit2(db2, userId, "system", "draft.failed", d.id, { error: "gmail_unconfirmed" });
-        return { status: "failed", error: "gmail_unconfirmed" };
-      }
-      await settle2("approved", { error: "send_unconfirmed" });
-      throw new SendRetry("send_unconfirmed");
-    }
-    const subject = d.subject ?? await threadSubject(db2, userId, d.thread_external_id) ?? "";
-    const refs = d.in_reply_to ?? await lastMessageId(db2, userId, d.thread_external_id);
-    const forward = d.kind === "forward_intro" ? d.via : null;
-    const files = await draftFiles(db2, userId, d.attachments);
-    if (!files) {
-      await settle2("failed", { error: "attachment_missing" });
-      await audit2(db2, userId, "system", "draft.failed", d.id, { error: "attachment_missing" });
-      return { status: "failed", error: "attachment_missing" };
-    }
-    const mime = buildMime({
-      from: u2.email,
-      fromName: u2.full_name ?? void 0,
-      to: person.primary_email,
-      toName: person.display_name,
-      ...forward?.cc ? { cc: forward.cc, ccName: forward.ccName } : {},
-      subject: d.subject ? subject : subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject,
-      body: d.body,
-      inReplyTo: refs,
-      references: refs,
-      draftId: d.id,
-      date: now,
-      attachments: files
-    });
-    out = copy ? { ok: true, providerMessageId: copy.id, threadId: copy.threadId } : await gmailSend(
-      s,
-      userId,
-      base64url(new TextEncoder().encode(mime)),
-      d.thread_external_id,
-      files.length ? mime : void 0
-    );
-  } else if (d.channel === "instagram") {
-    const ig = await instagramSend(s, userId, d, now);
-    if (!ig.ok && !ig.retry && ig.error === "instagram_busy") {
-      await settle2("draft", { error: ig.error });
-      await audit2(db2, userId, "system", "draft.hold", d.id, { reason: ig.error });
-      return { status: "held", reason: ig.error };
-    }
-    out = ig;
-  } else if (d.channel === "x") {
-    const x = await xSend(s, userId, d, now);
-    if (!x.ok && !x.retry && x.error !== "x_not_connected" && x.error !== "x_unconfigured") {
-      await settle2("draft", { error: x.error });
-      await audit2(db2, userId, "system", "draft.hold", d.id, {
-        reason: x.error,
-        text: X_SEND_REASONS[x.error.replace(/^x_/, "")] ?? void 0
-      });
-      return { status: "held", reason: x.error };
-    }
-    out = x;
-  } else {
-    const [acct] = await db2.sql`
-      select external_account_id from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
-    if (!acct?.external_account_id) {
-      await settle2("failed", { error: "linkedin_not_connected" });
-      return { status: "failed", error: "linkedin_not_connected" };
-    }
-    const chatId = d.thread_external_id ?? await linkedinChatId(db2, userId, d.person_id);
-    const attendee = chatId ? null : await linkedinAttendee(db2, userId, d.person_id, person.linkedin_member_id);
-    const li = await linkedinSend(s, {
-      accountId: acct.external_account_id,
-      chatId,
-      attendeeId: attendee,
-      slug: person.linkedin_slug,
-      connected: !!person.linkedin_connected_on,
-      text: d.body,
-      // connection requests have their own day and week (the cap table), counted as they go
-      beforeInvite: () => inviteCapReached(db2, userId, now)
-    });
-    if (li.ok && li.invited) await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso3(now) });
-    if (li.ok && li.memberId && !person.linkedin_member_id)
-      await db2.sql`
-        update orbit.people set linkedin_member_id = ${li.memberId}
-         where id = ${d.person_id}::uuid and linkedin_member_id is null`.catch(() => void 0);
-    out = li;
-  }
-  if (!out.ok) {
-    if (out.ambiguous)
-      await audit2(db2, userId, "system", "draft.send_unconfirmed", d.id, { error: out.error, at: iso3(now) });
-    if (out.retry && out.ambiguous && isTap(d.channel)) {
-      const error = `${d.channel}_unconfirmed`;
-      await settle2("failed", { error });
-      await audit2(db2, userId, "system", "draft.failed", d.id, { error, cause: out.error });
-      return { status: "failed", error };
-    }
-    if (out.retry) {
-      await settle2("approved", { error: out.error });
-      throw new SendRetry(out.error);
-    }
-    await settle2("failed", { error: out.error });
-    await audit2(db2, userId, "system", "draft.failed", d.id, { error: out.error });
-    if (d.channel === "gmail")
-      await tripBreaker(db2, userId, {
-        goalId: d.goal_id,
-        reason: "send_error",
-        personId: d.person_id,
-        personName: person.display_name,
-        now
-      }).catch(() => void 0);
-    return { status: "failed", error: out.error };
-  }
-  const threadId = out.chatId ?? out.threadId ?? d.thread_external_id;
-  await db2.sql`
-    update orbit.drafts set status = 'sent', sent_at = ${now}::timestamptz, provider_message_id = ${out.providerMessageId},
-                            thread_external_id = ${threadId ?? null}, error = null
-     where id = ${d.id}::uuid`;
-  const auto = agentApproved && !userApproved;
-  await audit2(db2, userId, auto ? "agent" : "user", auto ? "draft.auto_sent" : "draft.sent", d.id, {
-    channel: d.channel,
-    kind: d.kind,
-    ...auto ? { rung: d.auto_rung ?? d.kind, level: Number(d.autonomy_level) } : {}
-  });
-  if (d.chat_id) await afterSend(db2, userId, d, now);
-  const via = d.via;
-  if (d.kind === "intro_request" && via?.introRequestId)
-    await db2.sql`update orbit.intro_requests set asked_at = ${now}::timestamptz where id = ${via.introRequestId}::uuid`;
-  if (d.kind === "forward_intro" && via?.friendAskId)
-    await db2.sql`
-      update orbit.friend_intro_asks set status = 'forwarded', forwarded_message_id = ${d.id}::uuid,
-             answered_at = coalesce(answered_at, ${now}::timestamptz)
-       where id = ${via.friendAskId}::uuid and friend_user_id = ${userId}::uuid`;
-  return {
-    status: "sent",
-    providerMessageId: out.providerMessageId,
-    ...guessedAddress ? { addressUnconfirmed: true } : {}
-  };
-}
-async function afterSend(db2, userId, d, now) {
-  const [c] = await db2.sql`
-    select stage, data from orbit.chats where id = ${d.chat_id}::uuid`;
-  if (!c) return;
-  const at = now.toISOString();
-  const data = {
-    ...c.data,
-    lastOutboundAt: at,
-    outreachChannel: d.channel === "gmail" ? "email" : d.channel === "instagram" ? "instagram" : d.channel === "x" ? "x" : "linkedin"
-  };
-  if (!data.firstOutreachAt && d.kind !== "forwardable_blurb" && d.kind !== "intro_request")
-    data.firstOutreachAt = at;
-  if (d.kind === "bump") data.bumpCount = (data.bumpCount ?? 0) + 1;
-  await db2.sql`update orbit.chats set data = ${data}::jsonb where id = ${d.chat_id}::uuid`;
-  if (["identified", "warming"].includes(c.stage) && d.kind !== "forwardable_blurb" && d.kind !== "intro_request")
-    await moveChat(db2, userId, d.chat_id, "outreach_sent", `${d.kind} sent`, now);
-}
-async function capReached(db2, userId, d, now, u2, auto) {
-  const zone = validZone(u2.timezone) ?? "America/New_York";
-  const key2 = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(now);
-  const dayStart2 = zonedTime(key2, 0, 0, zone);
-  const weekStart = new Date(dayStart2.getTime() - 6 * 864e5);
-  const [f] = await db2.sql`
-    select count(*)::int as n,
-           count(*) filter (where o.kind in ('first_touch', 'warm_first_touch', 'outreach'))::int as first
-      from orbit.drafts o, orbit.drafts me
-     where me.id = ${d.id}::uuid and o.user_id = ${userId}::uuid and o.status = 'sending'
-       and o.channel = ${d.channel} and o.id <> me.id and (o.updated_at, o.id) < (me.updated_at, me.id)`;
-  const inFlight = f?.n ?? 0;
-  const inFlightFirst = f?.first ?? 0;
-  if (auto) {
-    if (isTap(d.channel)) return `${d.channel}_never_auto`;
-    const [a] = await db2.sql`
-      select count(*) filter (where created_at >= ${dayStart2}::timestamptz)::int as day,
-             count(*) filter (where created_at >= ${dayStart2}::timestamptz
-                                and details->>'kind' in ('first_touch', 'warm_first_touch', 'outreach'))::int as day_first,
-             count(*) filter (where details->>'kind' in ('first_touch', 'warm_first_touch', 'outreach'))::int as week_first
-        from orbit.audit_log
-       where user_id = ${userId}::uuid and action = 'draft.auto_sent' and created_at >= ${weekStart}::timestamptz`;
-    if ((a?.day ?? 0) + inFlight >= SEND_CAPS.autoPerDay) return "auto_daily_cap";
-    if (FIRST_TOUCH_KINDS.has(d.kind)) {
-      if ((a?.day_first ?? 0) + inFlightFirst >= SEND_CAPS.autoFirstTouchesPerDay)
-        return "auto_first_touch_daily_cap";
-      if ((a?.week_first ?? 0) + inFlightFirst >= SEND_CAPS.autoFirstTouchesPerWeek)
-        return "auto_first_touch_weekly_cap";
-    }
-  }
-  if (d.channel === "linkedin") {
-    const [r2] = await db2.sql`
-      select count(*)::int as n from orbit.drafts
-       where user_id = ${userId}::uuid and channel = 'linkedin' and status = 'sent'
-         and sent_at >= ${dayStart2}::timestamptz`;
-    const cap2 = ownCap(u2.settings, "daily_send_cap_linkedin", SEND_CAPS.linkedinPerDay);
-    return (r2?.n ?? 0) + inFlight >= cap2 ? "linkedin_daily_cap" : null;
-  }
-  if (d.channel === "instagram") {
-    const [r2] = await db2.sql`
-      select count(*)::int as n from orbit.drafts
-       where user_id = ${userId}::uuid and channel = 'instagram' and status = 'sent'
-         and sent_at >= ${dayStart2}::timestamptz`;
-    const cap2 = ownCap(u2.settings, "daily_send_cap_instagram", INSTAGRAM_PER_DAY);
-    return (r2?.n ?? 0) + inFlight >= cap2 ? "instagram_daily_cap" : null;
-  }
-  if (d.channel === "x") {
-    const [r2] = await db2.sql`
-      select count(*)::int as n from orbit.drafts
-       where user_id = ${userId}::uuid and channel = 'x' and status = 'sent'
-         and sent_at >= ${dayStart2}::timestamptz`;
-    const cap2 = ownCap(u2.settings, "daily_send_cap_x", X_PER_DAY);
-    return (r2?.n ?? 0) + inFlight >= cap2 ? "x_daily_cap" : null;
-  }
-  if (await salesFirstTouch(db2, d)) {
-    const [r2] = await db2.sql`
-      select count(*)::int as n from orbit.drafts dr join orbit.goals g on g.id = dr.goal_id
-       where dr.user_id = ${userId}::uuid and dr.channel = 'gmail' and dr.status = 'sent' and g.kind = 'sales'
-         and dr.kind in ('first_touch', 'warm_first_touch', 'outreach') and dr.sent_at >= ${dayStart2}::timestamptz`;
-    return (r2?.n ?? 0) + inFlightFirst >= SEND_CAPS.gmailSalesFirstTouchesPerDay ? "gmail_sales_daily_cap" : null;
-  }
-  const [r] = await db2.sql`
-    select count(*)::int as n from orbit.drafts dr
-     where dr.user_id = ${userId}::uuid and dr.channel = 'gmail' and dr.status = 'sent'
-       and dr.sent_at >= ${dayStart2}::timestamptz
-       and not (dr.kind in ('first_touch', 'warm_first_touch', 'outreach')
-                and exists (select 1 from orbit.goals g where g.id = dr.goal_id and g.kind = 'sales'))`;
-  const cap = ownCap(u2.settings, "daily_send_cap_gmail", SEND_CAPS.gmailPerDay);
-  return (r?.n ?? 0) + inFlight >= cap ? "gmail_daily_cap" : null;
-}
-async function recoverStuckSends(s, userId) {
-  const db2 = s.db;
-  const now = s.now();
-  const stuck = await db2.sql`
-    select id, channel from orbit.drafts
-     where user_id = ${userId}::uuid and status = 'sending'
-       and updated_at < ${new Date(now.getTime() - STUCK_SENDING_MS)}::timestamptz`;
-  let n = 0;
-  for (const d of stuck) {
-    const email = d.channel === "gmail";
-    const [row] = await db2.sql`
-      update orbit.drafts
-         set status = ${email ? "approved" : "failed"},
-             error = ${email ? "send_interrupted" : `${d.channel}_unconfirmed`},
-             send_at = case when ${email} then ${now}::timestamptz else send_at end
-       where id = ${d.id}::uuid and status = 'sending'
-         and updated_at < ${new Date(now.getTime() - STUCK_SENDING_MS)}::timestamptz
-      returning id`;
-    if (!row) continue;
-    n++;
-    await audit2(db2, userId, "system", "draft.send_unconfirmed", d.id, {
-      error: "send_interrupted",
-      at: iso3(now)
-    });
-    if (email)
-      await s.queue.enqueue({
-        kind: "send.draft",
-        userId,
-        payload: { draftId: d.id },
-        dedupeKey: `send:${d.id}:recover:${iso3(now)}`
-      });
-    else await audit2(db2, userId, "system", "draft.failed", d.id, { error: `${d.channel}_unconfirmed` });
-  }
-  return n;
-}
-async function inviteCapReached(db2, userId, now) {
-  const [r] = await db2.sql`
-    select count(*) filter (where created_at >= ${new Date(now.getTime() - 864e5)}::timestamptz)::int as day,
-           count(*)::int as week
-      from orbit.audit_log
-     where user_id = ${userId}::uuid and action = 'linkedin.invite'
-       and created_at >= ${new Date(now.getTime() - 7 * 864e5)}::timestamptz`;
-  if ((r?.day ?? 0) >= SEND_CAPS.linkedinInvitesPerDay) return "linkedin_invite_daily_cap";
-  if ((r?.week ?? 0) >= SEND_CAPS.linkedinInvitesPerWeek) return "linkedin_invite_weekly_cap";
-  return null;
-}
-async function threadSubject(db2, userId, threadExternalId) {
-  if (!threadExternalId) return null;
-  const [t] = await db2.sql`
-    select subject from orbit.threads where user_id = ${userId}::uuid and external_id = ${threadExternalId}`;
-  return t?.subject ?? null;
-}
-async function lastMessageId(db2, userId, threadExternalId) {
-  if (!threadExternalId) return null;
-  const [m] = await db2.sql`
-    select m.rfc_message_id from orbit.messages m join orbit.threads t on t.id = m.thread_id
-     where t.user_id = ${userId}::uuid and t.external_id = ${threadExternalId} and m.rfc_message_id is not null
-     order by m.sent_at desc limit 1`;
-  return m?.rfc_message_id ?? null;
-}
-async function linkedinChatId(db2, userId, personId) {
-  const [t] = await db2.sql`
-    select external_id from orbit.threads
-     where user_id = ${userId}::uuid and provider = 'linkedin' and ${personId}::uuid = any(participant_person_ids)
-     order by last_at desc nulls last limit 1`;
-  return t?.external_id ?? null;
-}
-async function linkedinAttendee(db2, userId, personId, memberId) {
-  const [i] = await db2.sql`
-    select value_raw, value_norm from orbit.person_identities
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and kind in ('unipile_attendee', 'linkedin_member')
-     order by (kind = 'unipile_attendee') desc limit 1`;
-  return i?.value_raw ?? i?.value_norm ?? memberId;
-}
-async function instagramSend(s, userId, d, now) {
-  const db2 = s.db;
-  const account2 = await connectedAccount(db2, userId, "instagram");
-  if (account2?.status !== "active") return { ok: false, retry: false, error: "instagram_not_connected" };
-  const adapter = adapterFor(
-    db2,
-    { fetch: s.fetch, unipile: { apiKey: s.env.unipileKey, baseUrl: s.env.unipileBase }, now: () => now },
-    "instagram",
-    account2,
-    "student"
-  );
-  if (!adapter) return { ok: false, retry: false, error: "unipile_unconfigured" };
-  const [t] = await db2.sql`
-    select external_id, social_account_id from orbit.threads
-     where user_id = ${userId}::uuid and provider = 'instagram' and participant_count <= 1
-       and ${d.person_id}::uuid = any(participant_person_ids)
-     order by last_at desc nulls last limit 1`;
-  const chatId = d.thread_external_id ?? t?.external_id;
-  const accountId = t?.social_account_id ?? await attachedAccount(db2, userId, "instagram", d.person_id);
-  if (!chatId && !accountId) return { ok: false, retry: false, error: "instagram_no_account" };
-  try {
-    const r = await adapter.send({ chatId: chatId ?? void 0, accountId: accountId ?? void 0 }, d.body);
-    await storeSocialChat(
-      db2,
-      userId,
-      "instagram",
-      { chatId: r.chatId, participants: 2, others: accountId ? [{ accountId }] : [] },
-      [
-        {
-          messageId: r.messageId,
-          chatId: r.chatId,
-          at: now.toISOString(),
-          fromStudent: true,
-          senderAccountId: account2.socialAccountId ?? "",
-          text: d.body,
-          hasWords: true
-        }
-      ],
-      { now }
-    );
-    await db2.sql`
-      update orbit.messages set body_text = ${d.body}, snippet = ${d.body.slice(0, 200)}
-       where user_id = ${userId}::uuid and provider = 'instagram' and external_id = ${r.messageId}`;
-    await fillChatWords(db2, userId, d.person_id, s.queue).catch(() => 0);
-    return { ok: true, providerMessageId: r.messageId, chatId: r.chatId };
-  } catch (e) {
-    if (e instanceof SocialBudgetSpent) return { ok: false, retry: false, error: "instagram_busy" };
-    if (e instanceof SocialSignInNeeded) return { ok: false, retry: false, error: "instagram_sign_in" };
-    if (e instanceof InstagramCallFailed) {
-      if (e.status === "network") return { ok: false, retry: true, error: "network", ambiguous: true };
-      if (e.status === 429 || e.status >= 500)
-        return { ok: false, retry: true, error: `unipile_${e.status}`, ambiguous: e.status >= 500 };
-      return { ok: false, retry: false, error: `unipile_${e.status}` };
-    }
-    throw e;
-  }
-}
-async function xSend(s, userId, d, now) {
-  const db2 = s.db;
-  const cfg = s.env.x;
-  if (!cfg?.clientId || !cfg.clientSecret) return { ok: false, retry: false, error: "x_unconfigured" };
-  const [acct] = await db2.sql`
-    select social_account_id, status from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = 'x'`;
-  if (acct?.status !== "active" || !acct.social_account_id)
-    return { ok: false, retry: false, error: "x_not_connected" };
-  const accountId = await attachedAccount(db2, userId, "x", d.person_id);
-  if (!accountId) return { ok: false, retry: false, error: "x_no_account" };
-  const r = await sendXMessage(db2, userId, accountId, d.body, { cfg, fetch: s.fetch, now: s.now });
-  if (!r.ok) return { ok: false, retry: false, error: `x_${r.code}` };
-  await storeSocialChat(
-    db2,
-    userId,
-    "x",
-    { chatId: r.chatId, participants: 2, others: [{ accountId }] },
-    [
-      {
-        messageId: r.messageId,
-        chatId: r.chatId,
-        at: now.toISOString(),
-        fromStudent: true,
-        senderAccountId: acct.social_account_id,
-        text: d.body,
-        hasWords: true
-      }
-    ],
-    { now }
-  );
-  await db2.sql`
-    update orbit.messages set body_text = ${d.body}, snippet = ${d.body.slice(0, 200)}
-     where user_id = ${userId}::uuid and provider = 'x' and external_id = ${r.messageId}`;
-  await fillChatWords(db2, userId, d.person_id, s.queue).catch(() => 0);
-  return { ok: true, providerMessageId: r.messageId, chatId: r.chatId };
-}
-
-// supabase/functions/_shared/cadence/cadence.ts
-var DAY16 = 864e5;
-function goalFrom(r) {
-  const due = r.due_at instanceof Date ? r.due_at.toISOString().slice(0, 10) : r.due_at;
-  return goalFromRow({ ...isoRow(r), due_at: due });
-}
-async function loadCadence(db2, userId, now, src = NO_SOURCES) {
-  const [u2] = await db2.sql`
-    select timezone, autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
-  const tz = validZone(u2?.timezone) ?? "America/New_York";
-  const settings = u2?.settings ?? {};
-  const chatRows = await db2.sql`
-    select * from orbit.chats where user_id = ${userId}::uuid and archived_at is null`;
-  const chats = chatRows.map((r) => chatFromRow(isoRow(r)));
-  const goalRows = await db2.sql`
-    select * from orbit.goals where user_id = ${userId}::uuid and deleted_at is null`;
-  const goals = goalRows.map(goalFrom);
-  const draftRows = await db2.sql`
-    select id, person_id, chat_id, kind, status, send_at, created_at from orbit.drafts
-     where user_id = ${userId}::uuid
-       and (status in ('draft', 'approved', 'scheduled', 'sending') or created_at > ${new Date(now.getTime() - 30 * DAY16)}::timestamptz)`;
-  const drafts = draftRows.map((d) => ({
-    id: d.id,
-    personId: d.person_id,
-    chatId: d.chat_id ?? void 0,
-    kind: d.kind,
-    status: d.status,
-    sendAt: iso3(d.send_at) ?? void 0,
-    createdAt: iso3(d.created_at)
-  }));
-  const msgRows = await db2.sql`
-    select direction, sent_at, provider, from_person_id, to_person_ids from orbit.messages
-     where user_id = ${userId}::uuid and not is_automated and provider <> all(${src.excluded.providers}::text[])
-       and sent_at > ${new Date(now.getTime() - 365 * DAY16)}::timestamptz`;
-  const messages = [];
-  for (const m of msgRows) {
-    const channel = m.provider === "linkedin" ? "linkedin" : "email";
-    const at = iso3(m.sent_at);
-    if (m.direction === "in") {
-      if (m.from_person_id) messages.push({ personId: m.from_person_id, direction: "in", at, channel });
-    } else
-      for (const p2 of m.to_person_ids ?? []) messages.push({ personId: p2, direction: "out", at, channel });
-  }
-  const unsynced = await db2.sql`
-    select d.person_id, d.sent_at, d.channel from orbit.drafts d
-     where d.user_id = ${userId}::uuid and d.status = 'sent' and d.sent_at is not null and d.kind <> 'forwardable_blurb'
-       and not exists (select 1 from orbit.messages m where m.user_id = d.user_id and m.external_id = d.provider_message_id)`;
-  for (const d of unsynced)
-    messages.push({
-      personId: d.person_id,
-      direction: "out",
-      at: iso3(d.sent_at),
-      channel: d.channel === "linkedin" ? "linkedin" : "email"
-    });
-  const goalPeople = goals.flatMap((g) => g.targets?.people ?? []);
-  const wanted = [
-    .../* @__PURE__ */ new Set([...chats.map((c) => c.personId), ...drafts.map((d) => d.personId), ...goalPeople])
-  ];
-  const peopleRows = await db2.sql`
-    select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.timezone,
-           p.last_interaction_at, ts.score::int as score,
-           d.content->'recently' as recently, d.updated_at as dossier_at,
-           (select f.text from orbit.facts f where f.person_id = p.id and f.deleted_at is null
-               and f.created_at > ${new Date(now.getTime() - 30 * DAY16)}::timestamptz
-             order by f.created_at desc limit 1) as fact
-      from orbit.people p
-      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
-      left join orbit.dossiers d on d.user_id = p.user_id and d.person_id = p.id and d.status in ('ready', 'partial')
-     where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
-       and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
-       and (ts.score >= 60 or p.id = any(${wanted}::uuid[]))`;
-  const people = /* @__PURE__ */ new Map();
-  for (const p2 of peopleRows) {
-    const fresh = p2.dossier_at && now.getTime() - new Date(p2.dossier_at).getTime() < 60 * DAY16;
-    const recent = fresh && Array.isArray(p2.recently) ? p2.recently[0]?.text : void 0;
-    people.set(p2.id, {
-      person: {
-        id: p2.id,
-        firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
-        currentTitle: p2.title ?? void 0,
-        currentOrganizationRaw: p2.org_raw ?? void 0,
-        hiddenAt: iso3(p2.hidden_at) ?? void 0,
-        doNotContact: p2.do_not_contact
-      },
-      score: p2.score ?? 0,
-      lastContactAt: iso3(p2.last_interaction_at) ?? void 0,
-      nurtureReason: recent ?? p2.fact ?? void 0,
-      timeZone: validZone(p2.timezone)
-    });
-  }
-  const nurtured = draftRows.filter((d) => d.kind === "nurture" || d.kind === "reengage").map((d) => iso3(d.created_at));
-  const awaiting = await db2.sql`
-    select distinct person_id from orbit.suggestions
-     where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null`;
-  const maxBumps = num3(settings.max_bumps, 2);
-  const quiet = typeof settings.quiet_until === "string" ? settings.quiet_until : void 0;
-  return {
-    input: {
-      chats,
-      drafts,
-      messages,
-      people,
-      goals,
-      settings: { maxBumps, timezone: tz, quietUntil: quiet },
-      now,
-      recentNurtureAt: nurtured
-    },
-    timezone: tz,
-    chatsById: new Map(chats.map((c) => [c.id, c])),
-    goalsById: new Map(goals.map((g) => [g.id, g])),
-    settings,
-    awaitingStudent: new Set(awaiting.map((r) => r.person_id)),
-    autonomyLevel: num3(u2?.autonomy_level, 0),
-    autoKinds: Array.isArray(settings.auto_kinds) ? settings.auto_kinds.filter(
-      (k) => typeof k === "string" && AUTO_KINDS.includes(k)
-    ) : [],
-    pausedUntil: typeof settings.autopilot_paused_until === "string" ? settings.autopilot_paused_until : void 0
-  };
-}
-async function autoApprovedOn(db2, userId, at, tz) {
-  const key2 = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(at);
-  const [r] = await db2.sql`
-    select count(*)::int as n from orbit.drafts
-     where user_id = ${userId}::uuid and auto_rung is not null
-       and status in ('approved', 'scheduled', 'sending', 'sent')
-       and to_char(coalesce(send_at, sent_at, created_at) at time zone ${tz}, 'YYYY-MM-DD') = ${key2}`;
-  return r?.n ?? 0;
-}
-async function cadenceLadder(s, userId, st, a, channel, draft) {
-  const db2 = s.db;
-  const now = s.now();
-  if (a.draftKind === "bump") {
-    const f = funnelFor(st.settings?.reply_funnels, a.personId);
-    if (f?.followUp) {
-      const [who] = await db2.sql`
-        select p.first_name, p.org_raw as org, u.full_name
-          from orbit.people p join orbit.users u on u.id = p.user_id where p.id = ${a.personId}::uuid`;
-      const words6 = fillFunnelText(f.followUp, {
-        first: who?.first_name,
-        company: who?.org,
-        link: typeof st.settings?.scheduling_link === "string" ? st.settings.scheduling_link : void 0,
-        signOff: (who?.full_name ?? "").split(/\s+/)[0] || void 0
-      });
-      const [kept] = await db2.sql`
-        update orbit.drafts set body = ${words6} where id = ${draft.id}::uuid and status = 'draft' returning *`;
-      if (kept) draft = kept;
-    }
-  }
-  const goal = a.goalId ? st.goalsById.get(a.goalId) : void 0;
-  const level = goal?.autonomyLevel ?? st.autonomyLevel;
-  const paused = !!st.pausedUntil && now.getTime() < new Date(st.pausedUntil).getTime() || goalPaused(st.settings, a.goalId ?? null, now);
-  const score = st.input.people.get(a.personId)?.score ?? 0;
-  if (level >= 1 && channel === "gmail" && st.autoKinds.includes(a.draftKind) && draft.validator?.ok && score >= AUTO_SEND_MIN_SCORE && !paused && askUserMarkers(`${draft.subject ?? ""}
-${draft.body}`).length === 0 && // the owner's stop button (switches.ts `auto_sends`): while it is off nothing is approved on Orbit's own, and
-  // the draft waits for the student
-  await actionOn(db2, "auto_sends")) {
-    const sendAt = nextSendWindow(
-      now,
-      st.input.people.get(a.personId)?.timeZone ?? st.timezone,
-      "gmail",
-      s.random
-    );
-    const at = new Date(sendAt.notBefore);
-    if (await autoApprovedOn(db2, userId, at, st.timezone) >= SEND_CAPS.autoPerDay) return "capped";
-    const hash = messageHash({ channel: draft.channel, subject: draft.subject, body: draft.body });
-    const [approved] = await db2.sql`
-          update orbit.drafts set status = 'approved', send_at = ${at}::timestamptz,
-                                  autonomy_level = ${level}::smallint, auto_rung = ${a.draftKind}
-           where id = ${draft.id}::uuid and status = 'draft' returning id`;
-    if (!approved) return "none";
-    await db2.sql`
-          insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-          values (${userId}::uuid, 'agent', 'draft.auto_approve', 'drafts', ${draft.id},
-                  ${{ hash, standing: "auto_kinds", rung: a.draftKind, level, send_at: sendAt.notBefore }}::jsonb)`;
-    await s.queue.enqueue(
-      {
-        kind: "send.draft",
-        userId,
-        payload: { draftId: draft.id },
-        dedupeKey: `send:${draft.id}:${sendAt.notBefore}`
-      },
-      { delaySec: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1e3)) }
-    );
-    return "approved";
-  }
-  return "none";
-}
-async function runCadence(s, userId) {
-  const db2 = s.db;
-  const now = s.now();
-  const recovered = await recoverStuckSends(s, userId);
-  const st = await loadCadence(db2, userId, now, await sourcesFor(db2, userId, offeredOf(s.env)));
-  const out = {
-    quiet: false,
-    actions: 0,
-    drafted: 0,
-    approved: 0,
-    moved: 0,
-    queued: 0,
-    skipped: 0,
-    recovered
-  };
-  const q = st.input.settings.quietUntil;
-  if (q && now.getTime() < new Date(q).getTime()) return { ...out, quiet: true };
-  const actions = cadenceActions(st.input);
-  out.actions = actions.length;
-  const pending = (chatId, personId, kinds, sinceMs) => st.input.drafts.some(
-    (d) => kinds.includes(d.kind) && (chatId ? d.chatId === chatId : d.personId === personId) && (["draft", "approved", "scheduled", "sending"].includes(d.status) || now.getTime() - new Date(d.createdAt).getTime() < sinceMs)
-  );
-  for (const a of actions) {
-    try {
-      if (a.kind === "send_due" && a.draftId) {
-        const id = await s.queue.enqueue({
-          kind: "send.draft",
-          userId,
-          payload: { draftId: a.draftId },
-          dedupeKey: `send:${a.draftId}`
-        });
-        if (id !== null) out.queued++;
-        continue;
-      }
-      if (a.kind === "stage_timer" && a.chatId && a.toStage) {
-        await moveChat(db2, userId, a.chatId, a.toStage, a.reason, now);
-        out.moved++;
-        continue;
-      }
-      if (a.kind === "went_quiet" || !a.personId || !a.draftKind) {
-        out.skipped++;
-        continue;
-      }
-      const chat = a.chatId ? st.chatsById.get(a.chatId) : void 0;
-      if (a.kind === "bump" && pending(a.chatId, a.personId, ["bump"], 2 * DAY16)) {
-        out.skipped++;
-        continue;
-      }
-      if (a.kind === "bump" && st.awaitingStudent.has(a.personId)) {
-        out.skipped++;
-        continue;
-      }
-      if (a.kind === "thank_you" && pending(a.chatId, a.personId, ["thank_you"], 7 * DAY16)) {
-        out.skipped++;
-        continue;
-      }
-      if (a.kind === "nurture" && pending(void 0, a.personId, ["nurture", "reengage"], 7 * DAY16)) {
-        out.skipped++;
-        continue;
-      }
-      const channel = chat?.outreachChannel === "linkedin" ? "linkedin" : "gmail";
-      const req = {
-        userId,
-        personId: a.personId,
-        kind: a.draftKind,
-        channel,
-        goalId: a.goalId ?? null,
-        chatId: a.chatId ?? null,
-        reason: a.reason,
-        actor: "agent"
-      };
-      const b = await composeDraftBatched(s, req, {
-        handler: "compose.cadence",
-        dedupeKey: `cadence:${userId}:${a.personId}:${a.draftKind}:${a.chatId ?? ""}`
-      });
-      if (b.batched) {
-        if (b.duplicate) out.skipped++;
-        else out.batched = (out.batched ?? 0) + 1;
-        continue;
-      }
-      const { draft } = b.result;
-      out.drafted++;
-      st.input.drafts.push({
-        id: draft.id,
-        personId: draft.person_id,
-        chatId: draft.chat_id ?? void 0,
-        kind: draft.kind,
-        status: "draft",
-        createdAt: now.toISOString()
-      });
-      const step = await cadenceLadder(
-        s,
-        userId,
-        st,
-        { draftKind: a.draftKind, goalId: a.goalId ?? null, personId: a.personId },
-        channel,
-        draft
-      );
-      if (step === "approved") out.approved++;
-      else if (step === "capped") out.skipped++;
-    } catch (e) {
-      if (e instanceof HttpError) {
-        out.skipped++;
-        continue;
-      }
-      throw e;
-    }
-  }
-  out.plan = await runAutopilotPlan(s, userId);
-  return out;
-}
-
 // supabase/functions/_shared/batchJobs.ts
 var composeAnswer = (answer) => answer(composeSchema);
 var BATCH_CONTINUATIONS = {
@@ -36474,24 +32130,8 @@ var BATCH_CONTINUATIONS = {
       throw e;
     }
   },
-  "compose.first_touch": async (s, row, answer) => {
-    const p2 = row.payload;
-    const userId = row.user_id;
-    if (!userId) return "no_user";
-    if (!await firstTouchStillWanted(s, userId, p2.goalId)) return "not_wanted";
-    try {
-      const draft = (await composeFromBatch(s, p2.req, p2.frozen, await composeAnswer(answer))).draft;
-      const user = await loadUserRow(s.db, userId);
-      return afterFirstTouch(s, userId, { id: p2.goalId, title: p2.goalTitle }, p2.req.personId, draft, {
-        user,
-        now: s.now(),
-        tz: validZone(user.timezone) ?? "America/New_York"
-      });
-    } catch (e) {
-      if (e instanceof HttpError) return e.code;
-      throw e;
-    }
-  },
+  // autopilot's first messages are gone: a request still waiting from before writes nothing
+  "compose.first_touch": async () => "not_wanted",
   "voice.distill": async (s, row, answer) => {
     const p2 = row.payload;
     if (!row.user_id) return "no_user";
@@ -38260,7 +33900,7 @@ function dropUncited(d, allowed2) {
     confidence: "low"
   };
 }
-var words4 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
+var words3 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 function finish2(d, history, noOutsideSources) {
   const clean4 = (xs) => xs.filter((x) => !sensitiveCategory(x.text));
   return {
@@ -38268,7 +33908,7 @@ function finish2(d, history, noOutsideSources) {
     who: stripSensitiveSentences(d.who),
     recently: clean4(d.recently).slice(0, 3),
     in_common: clean4(d.in_common),
-    openers: clean4(d.openers).filter((o) => words4(o.text) <= 25).slice(0, 3),
+    openers: clean4(d.openers).filter((o) => words3(o.text) <= 25).slice(0, 3),
     // company context only, each line cited; nothing about the person's own life (guards.ts)
     careful: carefulItems(d.careful).filter((c) => carefulAllowed(c.text) && c.source_ids.length > 0),
     career: (d.career ?? []).slice(0, 12),
@@ -38481,130 +34121,6 @@ function enrichDossier(config) {
   };
 }
 
-// supabase/functions/_shared/replies/funnel.ts
-var SLOT_MATCH_MIN = 15;
-var APP_URL = "https://tryorbit.today";
-async function offeredSlotsFor(s, userId, personId, before) {
-  const rows = await s.db.sql`
-    select * from orbit.drafts
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status = 'sent'
-       and sent_at <= ${before}::timestamptz
-       and (offered_slots is not null or ask->'slots' is not null)
-     order by sent_at desc limit 3`;
-  for (const d of rows) {
-    const fromColumn = Array.isArray(d.offered_slots) ? d.offered_slots : [];
-    const fromAsk = Array.isArray(d.ask?.slots) ? d.ask.slots : [];
-    const slots = [...fromColumn, ...fromAsk].filter((x) => typeof x === "string");
-    if (slots.length) return { draft: d, slots: [...new Set(slots)] };
-  }
-  return void 0;
-}
-function matchOfferedSlot(text4, offered2, reference, timeZone) {
-  const proposed = extractProposedTimes(text4, reference, timeZone);
-  for (const p2 of proposed) {
-    const t = new Date(p2.startIso).getTime();
-    const hit = offered2.find((o) => Math.abs(new Date(o).getTime() - t) <= SLOT_MATCH_MIN * 6e4);
-    if (hit) return hit;
-  }
-  return void 0;
-}
-async function slotStillFree(s, userId, start, tz) {
-  const end = new Date(start.getTime() + SLOT_MINUTES * 6e4);
-  const from = new Date(start.getTime() - BUFFER_MIN * 6e4);
-  const to = new Date(end.getTime() + BUFFER_MIN * 6e4);
-  let busy;
-  try {
-    busy = await freeBusy(s, userId, from, to, tz);
-  } catch (e) {
-    if (!(e instanceof NeedsReauth) && !(e instanceof HttpError)) throw e;
-    busy = await storedBusy(s.db, userId, from, to);
-  }
-  return !busy.some((b) => start.getTime() < b.end && end.getTime() > b.start);
-}
-async function runReplyFunnel(s, userId, messageId, opts = {}) {
-  const db2 = s.db;
-  const now = s.now();
-  const m = await loadReplyMessage(db2, userId, messageId);
-  if (m.reply_class !== "scheduling" || !m.from_person_id)
-    return maybeAutoReply(db2, userId, messageId, { services: s });
-  const [full] = await db2.sql`
-    select body_text, snippet from orbit.messages where id = ${m.id}::uuid`;
-  const offered2 = await offeredSlotsFor(s, userId, m.from_person_id, new Date(m.sent_at));
-  if (!offered2) return maybeAutoReply(db2, userId, messageId, { services: s });
-  const [u2] = await db2.sql`
-    select timezone, settings from orbit.users where id = ${userId}::uuid`;
-  const [p2] = await db2.sql`
-    select timezone, first_name, display_name from orbit.people where id = ${m.from_person_id}::uuid`;
-  const userTz = validZone(u2?.timezone) ?? "America/New_York";
-  const tz = validZone(p2?.timezone) ?? userTz;
-  const text4 = full?.body_text ?? full?.snippet ?? "";
-  const slotStart = matchOfferedSlot(text4, offered2.slots, new Date(m.sent_at), tz);
-  if (!slotStart) return maybeAutoReply(db2, userId, messageId, { services: s });
-  const start = new Date(slotStart);
-  if (start.getTime() <= now.getTime()) return maybeAutoReply(db2, userId, messageId, { services: s });
-  const [done2] = await db2.sql`
-    select external_id from orbit.calendar_events
-     where user_id = ${userId}::uuid and start_at = ${start}::timestamptz
-       and ${m.from_person_id}::uuid = any(attendee_person_ids) and coalesce(status, 'confirmed') <> 'cancelled'`;
-  let eventId = done2?.external_id;
-  if (!eventId && !await slotStillFree(s, userId, start, userTz))
-    return maybeAutoReply(db2, userId, messageId, { services: s });
-  if (!eventId) {
-    const booked = await bookSlot(
-      s,
-      userId,
-      { draftId: offered2.draft.id, slotStart },
-      opts.appUrl ?? APP_URL,
-      { actor: "agent" }
-    );
-    if (booked.needsConsent) {
-      await maybeAutoReply(db2, userId, messageId, { services: s });
-      return { action: "needs_consent", url: booked.needsConsent.url, slotStart };
-    }
-    eventId = booked.eventId;
-    await db2.sql`update orbit.drafts set outcome = 'booked' where id = ${offered2.draft.id}::uuid`;
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'agent', 'call.booked', 'drafts', ${offered2.draft.id},
-              ${{ start: iso3(start), eventId, messageId: m.id, personId: m.from_person_id }}::jsonb)`;
-  }
-  const label3 = slotLabel(start, new Date(start.getTime() + SLOT_MINUTES * 6e4), tz);
-  const [existing] = await db2.sql`
-    select * from orbit.drafts
-     where user_id = ${userId}::uuid and ask->>'replyToMessageId' = ${m.id}
-       and status not in ('discarded', 'cancelled')
-     order by created_at desc limit 1`;
-  let draft = existing;
-  if (!draft) {
-    try {
-      draft = (await composeDraft(s, {
-        userId,
-        personId: m.from_person_id,
-        kind: "reply",
-        channel: m.provider,
-        replyToMessageId: m.id,
-        actor: "agent",
-        confirmSlot: { start: slotStart, label: label3 }
-      })).draft;
-    } catch (e) {
-      if (e instanceof HttpError)
-        return {
-          action: "booked",
-          eventId,
-          slotStart,
-          draftId: offered2.draft.id,
-          confirmation: { action: "none", reason: e.code }
-        };
-      throw e;
-    }
-  }
-  const confirmation = draft.status !== "draft" ? { action: "auto_sent", draftId: draft.id } : (
-    // a confirmation answers someone who picked a time: the breaker (outreach only) never holds it
-    await approveIfAllowed(s, userId, draft, "scheduling", now, { offeredSlots: [slotStart] })
-  );
-  return { action: "booked", eventId, slotStart, draftId: draft.id, confirmation };
-}
-
 // supabase/functions/orbit-worker/handlers/funnel.ts
 function funnelReplyHandler(config) {
   return async (job, ctx) => {
@@ -38616,11 +34132,9 @@ function funnelReplyHandler(config) {
     const source = sourceOfProvider(m?.provider);
     if (source && !(await sourcesFor(ctx.db, job.userId, offeredOf(config.env))).inUse.has(source))
       throw new JobSkipped("source_off");
-    await runReplyFunnel(
-      makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue }),
-      job.userId,
-      id
-    );
+    await maybeAutoReply(ctx.db, job.userId, id, {
+      services: makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue })
+    });
   };
 }
 async function rollOutcomes(db2, now, userId) {
@@ -38636,6 +34150,794 @@ async function rollOutcomes(db2, now, userId) {
 function outcomesRollHandler() {
   return async (job, ctx) => {
     await rollOutcomes(ctx.db, ctx.now(), job.userId ?? void 0);
+  };
+}
+
+// supabase/functions/_shared/ingest/ties.ts
+var INTERACTION_KINDS = [
+  "email_exchange",
+  "email_cc",
+  "email_cothread",
+  "meeting_coattendee"
+];
+var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company", "same_city"];
+var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
+var TIE_GROUPS = [
+  { name: "interaction", kinds: INTERACTION_KINDS },
+  { name: "employment", kinds: ["co_tenure", "same_current_company"] },
+  { name: "education", kinds: ["same_school_cohort"] },
+  { name: "same_city", kinds: ["same_city"] }
+];
+var TIE_PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
+  p.primary_email, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at, p.merged_into,
+  p.deleted_at`;
+var GROUP_MAX3 = 8;
+var SAME_CITY_MAX = 60;
+function sameCityTies(people) {
+  const byCity = /* @__PURE__ */ new Map();
+  for (const p2 of people) {
+    const city = (p2.location ?? "").toLowerCase().split(",")[0].replace(/\s+/g, " ").trim();
+    if (!city || city.length < 2) continue;
+    const arr2 = byCity.get(city) ?? [];
+    arr2.push(p2.id);
+    byCity.set(city, arr2);
+  }
+  const out = [];
+  for (const [city, ids] of byCity) {
+    if (ids.length > SAME_CITY_MAX) continue;
+    const sorted = [...ids].sort();
+    for (let i = 0; i < sorted.length; i++)
+      for (let j = i + 1; j < sorted.length; j++)
+        out.push({
+          a: sorted[i],
+          b: sorted[j],
+          kind: "same_city",
+          weight: 0.05,
+          confidence: 0.1,
+          evidence: { city, text: "Live in the same city" }
+        });
+  }
+  return out;
+}
+async function refreshTies(db2, userId, now, scope = {}) {
+  const scoped = !!scope.personIds;
+  const focus = scope.personIds ?? [];
+  if (scoped && !focus.length) return { upserted: 0, deleted: 0 };
+  const keep2 = new Set(
+    (scope.kinds ?? (scoped ? INTERACTION_KINDS : INFERRED_KINDS)).filter((k) => INFERRED_KINDS.includes(k))
+  );
+  if (!keep2.size) return { upserted: 0, deleted: 0 };
+  const interactions = INTERACTION_KINDS.some((k) => keep2.has(k));
+  const employment = keep2.has("co_tenure") || keep2.has("same_current_company");
+  const education = keep2.has("same_school_cohort");
+  const threadRows = !interactions ? [] : await db2.sql`
+        select id, participant_person_ids, last_at, first_at from orbit.threads
+         where user_id = ${userId}::uuid and cardinality(participant_person_ids) between 2 and ${GROUP_MAX3}::int
+           and (not ${scoped}::boolean or participant_person_ids && ${focus}::uuid[])`;
+  const threads = threadRows.map((t) => ({
+    id: t.id,
+    userId,
+    externalThreadId: t.id,
+    messageCount: 0,
+    participantEmails: [],
+    participantPersonIds: t.participant_person_ids,
+    isNetworking: false,
+    lastMessageAt: iso2(t.last_at) ?? void 0,
+    firstMessageAt: iso2(t.first_at) ?? void 0
+  }));
+  const threadIds = threads.map((t) => t.id);
+  const msgRows = threadIds.length ? await db2.sql`
+        select id, thread_id, direction, from_person_id, from_addr, to_addrs, cc_addrs, sent_at,
+               is_automated or list_unsubscribe as is_automated
+          from orbit.messages where user_id = ${userId}::uuid and thread_id = any(${threadIds}::uuid[])` : [];
+  const messages = msgRows.map((m) => ({
+    id: m.id,
+    userId,
+    threadId: m.thread_id,
+    externalMessageId: m.id,
+    direction: m.direction === "out" ? "outbound" : "inbound",
+    fromEmail: m.from_addr ?? "",
+    fromPersonId: m.from_person_id ?? void 0,
+    toEmails: m.to_addrs ?? [],
+    ccEmails: m.cc_addrs ?? [],
+    sentAt: iso2(m.sent_at),
+    bodyText: "",
+    headers: {},
+    isAutomated: m.is_automated
+  }));
+  const eventRows = !interactions ? [] : await db2.sql`
+        select id, start_at, end_at, status, attendees, attendee_person_ids from orbit.calendar_events
+         where user_id = ${userId}::uuid and start_at <= ${now}::timestamptz
+           and cardinality(attendee_person_ids) >= 2 and attendee_count <= ${GROUP_MAX3}::int
+           and (not ${scoped}::boolean or attendee_person_ids && ${focus}::uuid[])`;
+  const events = eventRows.map((e) => ({
+    id: e.id,
+    userId,
+    externalEventId: e.id,
+    startAt: iso2(e.start_at),
+    endAt: iso2(e.end_at) ?? iso2(e.start_at),
+    status: e.status === "cancelled" ? "cancelled" : e.status === "tentative" ? "tentative" : "confirmed",
+    attendees: (e.attendees ?? []).map((a) => ({
+      email: a.email ?? "",
+      responseStatus: a.responseStatus,
+      self: a.self
+    })),
+    attendeePersonIds: e.attendee_person_ids
+  }));
+  const narrow = scoped && !employment && !education && !keep2.has("same_city");
+  const near = new Set(focus);
+  const addrs2 = /* @__PURE__ */ new Set();
+  if (narrow) {
+    for (const t of threadRows) for (const id of t.participant_person_ids ?? []) near.add(id);
+    for (const e of eventRows) {
+      for (const id of e.attendee_person_ids ?? []) near.add(id);
+      for (const a of e.attendees ?? []) if (a.email) addrs2.add(normalizeEmail(a.email));
+    }
+    for (const m of msgRows) {
+      if (m.from_person_id) near.add(m.from_person_id);
+      for (const a of [m.from_addr, ...m.to_addrs ?? [], ...m.cc_addrs ?? []])
+        if (a) addrs2.add(normalizeEmail(a));
+    }
+  }
+  const rows = await db2.query(
+    `select ${TIE_PERSON_COLUMNS} from orbit.people p
+      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
+        and (not $2::boolean or p.id = any($3::uuid[])
+          or exists (select 1 from orbit.person_identities pi
+                      where pi.user_id = $1::uuid and pi.person_id = p.id and pi.kind = 'email'
+                        and pi.value_norm = any($4::text[]))
+          or (p.primary_email is not null and
+              case when lower(trim(p.primary_email)) ~ '@(gmail|googlemail)\\.com$'
+                   then replace(split_part(split_part(lower(trim(p.primary_email)), '@', 1), '+', 1), '.', '')
+                        || '@gmail.com'
+                   else lower(trim(p.primary_email)) end = any($4::text[])))
+      order by p.id`,
+    [userId, narrow, [...near], [...addrs2]]
+  );
+  const loaded = rows.map((r) => r.id);
+  const idRows = !interactions ? [] : await db2.sql`
+        select pi.person_id, pi.kind, pi.value_norm from orbit.person_identities pi
+          join orbit.people p on p.id = pi.person_id
+         where pi.user_id = ${userId}::uuid and pi.kind = 'email' and not p.is_self
+           and (not ${narrow}::boolean or pi.person_id = any(${narrow ? loaded : []}::uuid[]))`;
+  const idsBy = /* @__PURE__ */ new Map();
+  for (const r of idRows) {
+    const arr2 = idsBy.get(r.person_id) ?? [];
+    arr2.push(r);
+    idsBy.set(r.person_id, arr2);
+  }
+  const people = rows.map((r) => toPerson(r, idsBy.get(r.id)));
+  const affKinds = [...employment ? ["employment"] : [], ...education ? ["education"] : []];
+  const affiliations = !affKinds.length ? [] : (await db2.sql`
+          select a.* from orbit.affiliations a join orbit.people p on p.id = a.person_id
+           where a.user_id = ${userId}::uuid and p.merged_into is null and p.deleted_at is null and not p.is_self
+           order by a.id`).map((a) => {
+    const aff = affiliationFromRow({
+      ...a,
+      start_date: day(a.start_date),
+      end_date: day(a.end_date)
+    });
+    return affKinds.includes(aff.kind) ? aff : { ...aff, nameRaw: "", organizationId: void 0 };
+  });
+  const organizations = /* @__PURE__ */ new Map();
+  if (affKinds.length)
+    for (const o of await db2.sql`
+      select id, name, name_norm, domains, size_bucket from orbit.organizations where user_id = ${userId}::uuid`)
+      organizations.set(o.id, {
+        id: o.id,
+        name: o.name,
+        nameNormalized: o.name_norm,
+        domains: o.domains,
+        sizeBucket: o.size_bucket ?? void 0
+      });
+  const inFocus = (t) => !scoped || focus.includes(t.a) || focus.includes(t.b);
+  const out = [];
+  if (interactions || affKinds.length) {
+    const forEdges = people.map(
+      (p2) => employment && education ? p2 : {
+        ...p2,
+        ...employment ? {} : { currentOrganizationRaw: void 0, currentOrganizationId: void 0 },
+        ...education ? {} : { school: void 0 }
+      }
+    );
+    const inferred = inferTies({
+      userId,
+      people: forEdges,
+      affiliations,
+      organizations,
+      threads,
+      events,
+      messages,
+      now
+    });
+    for (const t of inferred) {
+      if (!keep2.has(t.kind) || !inFocus({ a: t.aId, b: t.bId })) continue;
+      out.push({
+        a: t.aId,
+        b: t.bId,
+        kind: t.kind,
+        weight: decayedTieWeight(t, now),
+        confidence: t.confidence,
+        evidence: { ...t.evidence, source: "orbit" },
+        firstSeenAt: t.firstSeenAt,
+        lastSeenAt: t.lastSeenAt
+      });
+    }
+  }
+  if (keep2.has("same_city")) out.push(...sameCityTies(people.filter((p2) => !p2.hiddenAt)).filter(inFocus));
+  for (const part2 of chunks(out, 500)) await upsertTies(db2, userId, part2, now);
+  const upserted = out.length;
+  const kinds = [...keep2];
+  const live = out.map((t) => `${t.a}|${t.b}|${t.kind}`);
+  const gone = await db2.sql`
+    delete from orbit.ties t
+     where t.user_id = ${userId}::uuid and t.kind = any(${kinds}::text[])
+       and (not ${scoped}::boolean or t.a_person_id = any(${focus}::uuid[]) or t.b_person_id = any(${focus}::uuid[]))
+       and not (t.a_person_id::text || '|' || t.b_person_id::text || '|' || t.kind = any(${live}::text[]))
+    returning t.id`;
+  return { upserted, deleted: gone.length };
+}
+async function upsertTies(db2, userId, rows, now) {
+  const payload = rows.map((t) => {
+    const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
+    return {
+      a,
+      b,
+      kind: t.kind,
+      w: Math.min(1, Math.max(0, t.weight)),
+      c: Math.min(1, Math.max(0, t.confidence)),
+      evidence: t.evidence,
+      first: t.firstSeenAt ?? null,
+      last: t.lastSeenAt ?? null
+    };
+  }).filter((r) => r.a !== r.b);
+  if (!payload.length) return;
+  await db2.sql`
+    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                            last_seen_at)
+    select ${userId}::uuid, (r ->> 'a')::uuid, (r ->> 'b')::uuid, r ->> 'kind', (r ->> 'w')::real, (r ->> 'c')::real,
+           r -> 'evidence', coalesce((r ->> 'first')::timestamptz, ${now}::timestamptz),
+           coalesce((r ->> 'last')::timestamptz, t.last_seen_at, ${now}::timestamptz)
+      from jsonb_array_elements(${JSON.stringify(payload)}::jsonb) r
+      left join orbit.ties t
+        on t.user_id = ${userId}::uuid and t.a_person_id = (r ->> 'a')::uuid and t.b_person_id = (r ->> 'b')::uuid
+       and t.kind = r ->> 'kind'
+    on conflict (user_id, a_person_id, b_person_id, kind) do update set
+      weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
+      first_seen_at = least(orbit.ties.first_seen_at, excluded.first_seen_at),
+      last_seen_at = excluded.last_seen_at
+    where orbit.ties.weight is distinct from excluded.weight
+       or orbit.ties.confidence is distinct from excluded.confidence
+       or orbit.ties.evidence is distinct from excluded.evidence
+       or orbit.ties.last_seen_at is distinct from excluded.last_seen_at`;
+}
+async function upsertTie(db2, userId, t, now) {
+  const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
+  if (a === b) return;
+  const w = Math.min(1, Math.max(0, t.weight));
+  const c = Math.min(1, Math.max(0, t.confidence));
+  await db2.sql`
+    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                            last_seen_at)
+    values (${userId}::uuid, ${a}::uuid, ${b}::uuid, ${t.kind}, ${w}::real, ${c}::real, ${t.evidence}::jsonb,
+            coalesce(${t.firstSeenAt ?? null}::timestamptz, ${now}::timestamptz),
+            coalesce(${t.lastSeenAt ?? null}::timestamptz,
+                     (select x.last_seen_at from orbit.ties x
+                       where x.user_id = ${userId}::uuid and x.a_person_id = ${a}::uuid and x.b_person_id = ${b}::uuid
+                         and x.kind = ${t.kind}),
+                     ${now}::timestamptz))
+    on conflict (user_id, a_person_id, b_person_id, kind) do update set
+      weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
+      first_seen_at = least(orbit.ties.first_seen_at, excluded.first_seen_at),
+      last_seen_at = excluded.last_seen_at
+    where orbit.ties.weight is distinct from excluded.weight
+       or orbit.ties.confidence is distinct from excluded.confidence
+       or orbit.ties.evidence is distinct from excluded.evidence
+       or orbit.ties.last_seen_at is distinct from excluded.last_seen_at`;
+}
+async function upsertIntroTie(db2, userId, i, now) {
+  await upsertTie(
+    db2,
+    userId,
+    {
+      a: i.introducerId,
+      b: i.introducedId,
+      kind: "introduced_by",
+      weight: 0.85,
+      confidence: 0.95,
+      evidence: {
+        introducerId: i.introducerId,
+        threadIds: [i.threadId],
+        messageId: i.messageId,
+        at: i.at,
+        source: "gmail",
+        text: "Introduced you"
+      },
+      firstSeenAt: i.at,
+      lastSeenAt: i.at
+    },
+    now
+  );
+}
+
+// supabase/functions/_shared/ratelimit.ts
+function sqlTake(db2) {
+  return async (bs) => {
+    const [row] = await db2.sql`
+      select allowed, over_bucket from public.orbit_proxy_take(
+        ${bs.map((b) => b.key)}::text[], ${bs.map((b) => b.limit)}::int[], ${bs.map((b) => b.expires)}::timestamptz[])`;
+    if (!row) throw new Error("counter store returned nothing");
+    return { allowed: row.allowed, over: row.over_bucket ?? void 0 };
+  };
+}
+
+// supabase/functions/_shared/paths/hopEvidence.ts
+var HOP_CACHE_MS = 30 * 864e5;
+var HOP_READS_PER_DAY = 40;
+var HOP_TOP_MUTUALS = 5;
+var HOP_THREAD_POSTS = 3;
+var HOP_READ_OPERATION = "hop_read";
+function normId(v) {
+  if (!v) return void 0;
+  const keys = postKeys(v);
+  return keys[keys.length - 1];
+}
+var byDateDesc = (a, b) => (b.at ?? "").localeCompare(a.at ?? "");
+async function gatherHopEvidence(deps, input) {
+  const now = new Date(deps.clock());
+  const acct = input.unipileAccountId;
+  const T = input.target;
+  const mutuals = dedupeRefs(input.mutuals.filter((m) => m.personId !== T.personId));
+  const out = {
+    evidence: { userId: input.userId, people: /* @__PURE__ */ new Set(), now },
+    ties: [],
+    checked: [],
+    target: {},
+    reads: 0,
+    cached: 0,
+    errors: [],
+    complete: false,
+    steps: []
+  };
+  async function page2(op, id, network, fetcher) {
+    out.steps.push(`${op}:${id}`);
+    const key2 = await cacheKey("unipile", { op: `hop_${op}`, accountId: acct, id });
+    const hit = await deps.cache.get(input.userId, key2);
+    if (hit !== void 0) {
+      out.cached++;
+      return hit;
+    }
+    if (!network || out.stoppedBy) return void 0;
+    if (op !== "thread" && deps.targetTake && !(await deps.targetTake(acct, id, "hop")).allowed) {
+      out.errors.push(`${op}: not now`);
+      return void 0;
+    }
+    if (!await deps.budget.take(acct, input.userId, op === "profile" ? "profile" : "posts")) {
+      out.stoppedBy = "budget";
+      return void 0;
+    }
+    if (out.reads > 0) await deps.pace?.();
+    const r = await fetcher();
+    if (!r.ok && r.kind === "busy") {
+      out.errors.push(`${op}: not now`);
+      return void 0;
+    }
+    out.reads++;
+    if (!r.ok && r.kind === "unconfigured") {
+      out.errors.push(`${op}: ${r.message}`);
+      return void 0;
+    }
+    let value;
+    if (r.ok) value = r.value;
+    else if (r.kind === "http" && (r.status === 403 || r.status === 422)) {
+      value = { items: [], received: [], given: [], throttled: true, failed: true };
+    } else {
+      out.errors.push(`${op}: ${r.message}`);
+      return void 0;
+    }
+    await deps.cache.put(input.userId, {
+      key: key2,
+      provider: "unipile",
+      response: value,
+      expiresAt: new Date(deps.clock() + HOP_CACHE_MS)
+    });
+    return value;
+  }
+  const profile = await page2("profile", T.memberId, true, async () => {
+    const r = await deps.unipile.profile(acct, T.memberId, { sections: HOP_PROFILE_SECTIONS });
+    if (!r.ok) return r;
+    const s = profileSignals(r.value);
+    return {
+      ok: true,
+      value: {
+        ...s.followers !== void 0 ? { followers: s.followers } : {},
+        ...s.connections !== void 0 ? { connections: s.connections } : {},
+        received: s.received,
+        given: s.given,
+        throttled: s.recommendationsThrottled
+      }
+    };
+  });
+  const pages = (op, memberId, network, read) => page2(op, memberId, network, async () => {
+    const r = await read();
+    return r.ok ? { ok: true, value: { items: r.value.items } } : r;
+  });
+  const tPosts = await pages(
+    "posts",
+    T.memberId,
+    true,
+    () => deps.unipile.postsOf(acct, T.memberId)
+  );
+  const tReactions = await pages(
+    "reactions",
+    T.memberId,
+    true,
+    () => deps.unipile.reactionsOf(acct, T.memberId)
+  );
+  const tComments = await pages(
+    "comments",
+    T.memberId,
+    true,
+    () => deps.unipile.commentsOf(acct, T.memberId)
+  );
+  const mPages = /* @__PURE__ */ new Map();
+  for (const [i, m] of mutuals.entries()) {
+    const network = i < HOP_TOP_MUTUALS;
+    const reactions = await pages(
+      "reactions",
+      m.memberId,
+      network,
+      () => deps.unipile.reactionsOf(acct, m.memberId)
+    );
+    const comments = await pages(
+      "comments",
+      m.memberId,
+      network,
+      () => deps.unipile.commentsOf(acct, m.memberId)
+    );
+    mPages.set(m.personId, { reactions, comments });
+  }
+  const posts = tPosts?.items ?? [];
+  const postBy = /* @__PURE__ */ new Map();
+  for (const p2 of posts) for (const k of p2.keys) postBy.set(k, p2);
+  const postOf = (keys) => keys.map((k) => postBy.get(k)).find((p2) => !!p2);
+  const ownReplies = (tComments?.items ?? []).filter((c) => c.threadId && postOf(c.postKeys));
+  const repliedPosts = new Set(ownReplies.map((c) => postOf(c.postKeys).id));
+  const threadPosts = posts.filter((p2) => !p2.repostOf && p2.comments !== 0).sort((a, b) => Number(repliedPosts.has(b.id)) - Number(repliedPosts.has(a.id)) || byDateDesc(a, b)).slice(0, HOP_THREAD_POSTS);
+  const threads = /* @__PURE__ */ new Map();
+  for (const p2 of threadPosts) {
+    const th = await pages("thread", p2.id, true, () => deps.unipile.postComments(acct, p2.id));
+    if (th) threads.set(p2.id, th);
+  }
+  const personOf = /* @__PURE__ */ new Map([[T.memberId, T.personId]]);
+  for (const m of mutuals) if (!personOf.has(m.memberId)) personOf.set(m.memberId, m.personId);
+  const isMutual = (memberId) => !!memberId && memberId !== T.memberId && personOf.has(memberId);
+  const engagement = [];
+  const reactionVolume = /* @__PURE__ */ new Map();
+  if (tReactions && !tReactions.failed) reactionVolume.set(T.personId, tReactions.items.length);
+  for (const m of mutuals) {
+    const pg = mPages.get(m.personId);
+    if (pg.reactions && !pg.reactions.failed) reactionVolume.set(m.personId, pg.reactions.items.length);
+    for (const r of pg.reactions?.items ?? []) {
+      if (r.onComment || r.authorId !== T.memberId) continue;
+      const post = postOf(r.postKeys);
+      engagement.push({
+        actorId: m.personId,
+        otherId: T.personId,
+        kind: "reaction",
+        postAuthorId: T.personId,
+        postId: post?.id ?? r.postKeys[0],
+        ...post?.at ? { at: post.at } : {}
+      });
+    }
+    for (const c of pg.comments?.items ?? []) {
+      const post = postOf(c.postKeys);
+      if (!post) continue;
+      engagement.push({
+        actorId: m.personId,
+        otherId: T.personId,
+        kind: "comment",
+        postAuthorId: T.personId,
+        postId: post.id,
+        commentId: normId(c.id) ?? `${post.id}:${c.at ?? ""}`,
+        ...c.at ? { at: c.at } : {}
+      });
+    }
+  }
+  for (const r of tReactions?.items ?? []) {
+    if (r.onComment || !isMutual(r.authorId)) continue;
+    const other = personOf.get(r.authorId);
+    engagement.push({
+      actorId: T.personId,
+      otherId: other,
+      kind: "reaction",
+      postAuthorId: other,
+      postId: r.postKeys[0]
+    });
+  }
+  const threadAuthor = /* @__PURE__ */ new Map();
+  for (const [postId, th] of threads) {
+    const post = postBy.get(postId);
+    for (const c of th.items) {
+      const id = normId(c.id);
+      if (id && c.authorId) threadAuthor.set(id, c.authorId);
+      if (!isMutual(c.authorId)) continue;
+      engagement.push({
+        actorId: personOf.get(c.authorId),
+        otherId: T.personId,
+        kind: "comment",
+        postAuthorId: T.personId,
+        postId,
+        commentId: id ?? c.id,
+        ...c.at ?? post?.at ? { at: c.at ?? post?.at } : {}
+      });
+    }
+  }
+  for (const c of ownReplies) {
+    const author = threadAuthor.get(normId(c.threadId) ?? "");
+    if (!isMutual(author)) continue;
+    const post = postOf(c.postKeys);
+    engagement.push({
+      actorId: T.personId,
+      otherId: personOf.get(author),
+      kind: "reply",
+      postAuthorId: T.personId,
+      postId: post.id,
+      commentId: normId(c.id) ?? `${post.id}:${c.threadId}`,
+      ...c.at ? { at: c.at } : {}
+    });
+  }
+  const mentions2 = [];
+  for (const p2 of posts) {
+    if (isMutual(p2.repostOf)) {
+      const other = personOf.get(p2.repostOf);
+      engagement.push({
+        actorId: T.personId,
+        otherId: other,
+        kind: "repost",
+        postAuthorId: other,
+        postId: p2.id,
+        ...p2.at ? { at: p2.at } : {}
+      });
+    }
+    if (p2.repostOf) continue;
+    for (const mm of p2.mentions) {
+      if (!isMutual(mm)) continue;
+      mentions2.push({
+        authorId: T.personId,
+        mentionedId: personOf.get(mm),
+        postId: p2.id,
+        ...p2.at ? { at: p2.at } : {},
+        tagged: p2.mentions.length
+      });
+    }
+  }
+  const recommendations = [];
+  if (profile && !profile.failed) {
+    for (const r of profile.received)
+      if (isMutual(r.actorId))
+        recommendations.push({
+          authorId: personOf.get(r.actorId),
+          subjectId: T.personId,
+          year: r.year,
+          caption: r.caption
+        });
+    for (const r of profile.given)
+      if (isMutual(r.actorId))
+        recommendations.push({
+          authorId: T.personId,
+          subjectId: personOf.get(r.actorId),
+          year: r.year,
+          caption: r.caption
+        });
+  }
+  const followers = /* @__PURE__ */ new Map();
+  for (const [id, n] of Object.entries(input.followers ?? {}))
+    if (typeof n === "number" && Number.isFinite(n)) followers.set(id, n);
+  if (profile?.followers !== void 0) {
+    followers.set(T.personId, profile.followers);
+    out.target.followers = profile.followers;
+  }
+  if (profile?.connections !== void 0) out.target.connections = profile.connections;
+  out.evidence = {
+    userId: input.userId,
+    people: /* @__PURE__ */ new Set([T.personId, ...mutuals.map((m) => m.personId)]),
+    engagement,
+    followers,
+    reactionVolume,
+    recommendations,
+    mentions: mentions2,
+    now
+  };
+  out.ties = pairEvidenceTies(out.evidence);
+  const seen = (p2) => !!p2 && !p2.failed;
+  const tSide = seen(tPosts) && seen(tReactions) && seen(tComments);
+  const recChecked = seen(profile) && !profile.throttled;
+  for (const m of mutuals) {
+    const pg = mPages.get(m.personId);
+    const kinds = [];
+    if (tSide && seen(pg.reactions) && seen(pg.comments)) kinds.push("linkedin_engagement");
+    if (seen(tPosts)) kinds.push("linkedin_mention");
+    if (recChecked) kinds.push("linkedin_recommendation");
+    if (!kinds.length) continue;
+    const [aId, bId] = m.personId < T.personId ? [m.personId, T.personId] : [T.personId, m.personId];
+    out.checked.push({ aId, bId, kinds });
+  }
+  out.complete = !out.stoppedBy && !!profile && !!tPosts && !!tReactions && !!tComments && mutuals.slice(0, HOP_TOP_MUTUALS).every((m) => {
+    const pg = mPages.get(m.personId);
+    return !!pg.reactions && !!pg.comments;
+  }) && threadPosts.every((p2) => threads.has(p2.id));
+  return out;
+}
+function dedupeRefs(refs) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const r of refs) {
+    if (!r.personId || !r.memberId || seen.has(r.personId)) continue;
+    seen.add(r.personId);
+    out.push(r);
+  }
+  return out;
+}
+
+// supabase/functions/_shared/paths/hopJob.ts
+var HOP_JOB_MUTUALS = 25;
+var HOP_PACE_MS = [400, 1500];
+var dayStart = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+var SHARED_LEDGER_PER_DAY = { profile: 100, posts: 100 };
+function sharedLedgerBucket(kind, accountId, now, limit2) {
+  const day2 = now.toISOString().slice(0, 10);
+  const end = /* @__PURE__ */ new Date(`${day2}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return { key: `connectors:li:${kind}:${day2}:${accountId}`, limit: limit2, expires: end.toISOString() };
+}
+function sqlHopBudget(db2, now, opts = {}) {
+  const limit2 = opts.limit ?? HOP_READS_PER_DAY;
+  const shared = opts.shared ?? SHARED_LEDGER_PER_DAY;
+  const take3 = sqlTake(db2);
+  return {
+    async take(accountId, userId, ledger) {
+      const t = now();
+      const [r] = await db2.sql`
+        select coalesce(sum(units), 0)::int as n from orbit.usage_ledger
+         where account_id = ${accountId} and provider = 'unipile' and operation = ${HOP_READ_OPERATION}
+           and created_at >= ${dayStart(t)}::timestamptz`;
+      if ((r?.n ?? 0) >= limit2) return false;
+      const b = sharedLedgerBucket(ledger, accountId, t, shared[ledger]);
+      const [used] = await db2.sql`
+        select count from public.orbit_proxy_counters where bucket = ${b.key} and expires_at >= ${t}::timestamptz`;
+      if ((used?.count ?? 0) >= b.limit) return false;
+      if (!(await take3([b])).allowed) return false;
+      await db2.sql`
+        insert into orbit.usage_ledger (user_id, provider, operation, units, cost_usd, account_id, created_at)
+        values (${userId}::uuid, 'unipile', ${HOP_READ_OPERATION}, 1, 0, ${accountId}, ${t}::timestamptz)`;
+      return true;
+    }
+  };
+}
+var doneKey = (accountId, memberId) => cacheKey("unipile", { op: "hop_done", accountId, memberId });
+async function linkedinAccountOf(db2, userId) {
+  const [a] = await db2.sql`
+    select external_account_id from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
+  return a?.external_account_id ?? void 0;
+}
+var tieRow = (t) => ({
+  a: t.aId,
+  b: t.bId,
+  kind: t.kind,
+  weight: t.weight,
+  confidence: t.confidence,
+  evidence: t.evidence,
+  firstSeenAt: t.firstSeenAt,
+  lastSeenAt: t.lastSeenAt
+});
+async function storeHopEvidence(db2, userId, r, now) {
+  const checked = new Map(r.checked.map((c) => [`${c.aId}|${c.bId}`, new Set(c.kinds)]));
+  const replace = [];
+  const add2 = [];
+  for (const t of r.ties) (checked.get(`${t.aId}|${t.bId}`)?.has(t.kind) ? replace : add2).push(t);
+  await upsertTies(db2, userId, replace.map(tieRow), now);
+  let added = 0;
+  for (const t of add2) {
+    const rows = await db2.sql`
+      insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                              last_seen_at)
+      values (${userId}::uuid, ${t.aId}::uuid, ${t.bId}::uuid, ${t.kind}, ${t.weight}::real, ${t.confidence}::real,
+              ${t.evidence}::jsonb, coalesce(${t.firstSeenAt ?? null}::timestamptz, ${now}::timestamptz),
+              coalesce(${t.lastSeenAt ?? null}::timestamptz, ${now}::timestamptz))
+      on conflict (user_id, a_person_id, b_person_id, kind) do nothing
+      returning 1`;
+    added += rows.length;
+  }
+  let deleted = 0;
+  for (const c of r.checked) {
+    const keep2 = replace.filter((t) => t.aId === c.aId && t.bId === c.bId).map((t) => t.kind);
+    deleted += await deleteTies(db2, userId, c.aId, c.bId, c.kinds, keep2);
+  }
+  return { upserted: replace.length, added, deleted };
+}
+async function deleteTies(db2, userId, aId, bId, kinds, keep2 = [], by = { actor: "system", reason: "hop_evidence" }) {
+  const [lo, hi] = aId < bId ? [aId, bId] : [bId, aId];
+  const gone = await db2.sql`
+    delete from orbit.ties
+     where user_id = ${userId}::uuid and a_person_id = ${lo}::uuid and b_person_id = ${hi}::uuid
+       and kind = any(${[...kinds]}::text[]) and not (kind = any(${[...keep2]}::text[]))
+    returning id`;
+  for (const g of gone)
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, ${by.actor}, 'sync.delete', 'ties', ${g.id}, ${{ reason: by.reason }}::jsonb)`;
+  return gone.length;
+}
+async function runHopEvidenceJob(s, userId, payload) {
+  const targetId = typeof payload.targetPersonId === "string" ? payload.targetPersonId : "";
+  const mutualIds = Array.isArray(payload.mutualPersonIds) ? payload.mutualPersonIds.filter((x) => typeof x === "string").slice(0, HOP_JOB_MUTUALS) : [];
+  if (!/^[0-9a-f-]{36}$/i.test(targetId)) return { status: "skipped", reason: "no target" };
+  if (!s.unipile.configured) return { status: "skipped", reason: "unconfigured" };
+  const accountId = await linkedinAccountOf(s.db, userId);
+  if (!accountId) return { status: "skipped", reason: "LinkedIn not connected" };
+  const ids = [targetId, ...mutualIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x))];
+  const rows = await s.db.sql`
+    select id, linkedin_member_id, linkedin_follower_count from orbit.people
+     where user_id = ${userId}::uuid and id = any(${ids}::uuid[]) and deleted_at is null and merged_into is null
+       and not is_self`;
+  const byId = new Map(rows.map((r2) => [r2.id, r2]));
+  const t = byId.get(targetId);
+  if (!t?.linkedin_member_id) return { status: "skipped", reason: "the target's member id is unknown" };
+  const mutuals = [];
+  for (const id of mutualIds) {
+    const m = byId.get(id);
+    if (m?.linkedin_member_id && id !== targetId)
+      mutuals.push({ personId: id, memberId: m.linkedin_member_id });
+  }
+  if (!mutuals.length) return { status: "skipped", reason: "no mutual with a member id" };
+  const followers = {};
+  for (const r2 of rows)
+    if (typeof r2.linkedin_follower_count === "number") followers[r2.id] = r2.linkedin_follower_count;
+  const cache4 = sqlCache(s.db, s.now);
+  const [lo, hi] = HOP_PACE_MS;
+  const r = await gatherHopEvidence(
+    {
+      unipile: s.unipile,
+      cache: cache4,
+      budget: sqlHopBudget(s.db, s.now),
+      clock: () => s.now().getTime(),
+      pace: () => s.sleep(lo + Math.floor(s.random() * (hi - lo))),
+      targetTake: s.targetTake
+    },
+    {
+      userId,
+      unipileAccountId: accountId,
+      target: { personId: targetId, memberId: t.linkedin_member_id },
+      mutuals,
+      followers
+    }
+  );
+  const now = s.now();
+  const stored = await storeHopEvidence(s.db, userId, r, now);
+  if (r.target.followers !== void 0 || r.target.connections !== void 0)
+    await s.db.sql`
+      update orbit.people set
+        linkedin_follower_count = coalesce(${r.target.followers ?? null}::int, linkedin_follower_count),
+        linkedin_connections_count = coalesce(${r.target.connections ?? null}::int, linkedin_connections_count)
+       where id = ${targetId}::uuid and user_id = ${userId}::uuid`;
+  if (r.complete)
+    await cache4.put(userId, {
+      key: await doneKey(accountId, t.linkedin_member_id),
+      provider: "unipile",
+      response: { at: now.toISOString(), reads: r.reads },
+      expiresAt: new Date(now.getTime() + HOP_CACHE_MS)
+    });
+  return {
+    status: "ok",
+    reads: r.reads,
+    cached: r.cached,
+    ties: r.ties.length,
+    deleted: stored.deleted,
+    complete: r.complete,
+    ...r.stoppedBy ? { stoppedBy: r.stoppedBy } : {},
+    errors: r.errors
   };
 }
 
@@ -38663,6 +34965,102 @@ function sendDraftHandler(config) {
 // supabase/functions/_shared/sourcing/run.ts
 import Anthropic2 from "npm:@anthropic-ai/sdk@0.133.0";
 
+// packages/core/src/linkedin/headline.ts
+var PARTS = /\s+[|·•]\s+|\s+[–—-]\s+/;
+var AT = /^(.+?)\s+(?:at|@)\s*(.+)$|^(.+?)\s*@\s*(.+)$/i;
+var LEAD_OF = /^((?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|cmo|president|chair(?:man|woman|person)?|managing (?:director|partner)|general partner|partner|owner|principal)(?:\s*(?:&|and|,|\/)\s*(?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|president|chair))*)\s+of\s+(.+)$/i;
+var SENTENCE = /(?<!\b(?:Sr|Jr|Snr|Dr|Mr|Mrs|Ms|St|Prof|Mgr|Asst|Assoc|Eng|Gen|Corp|Co|Inc|Ltd|No|vs|prev|Prev|ex|Ex|approx|U\.S|e\.g|i\.e))\.\s+(?=\p{Lu})/u;
+var NOT_NOW2 = /^(?:former(?:ly)?|ex[\s-]|ex$|previously|prev\.?|past|retired|incoming|future|soon[\s-]to[\s-]be|aspiring|seeking|looking\s+for|open\s+to)\b/i;
+function roleFromHeadline(headline) {
+  const first = headline?.trim().split(PARTS)[0]?.split(SENTENCE)[0]?.trim();
+  if (!first) return {};
+  if (NOT_NOW2.test(first)) return { notCurrent: true };
+  const lead = LEAD_OF.exec(first);
+  if (lead) {
+    const org2 = lead[2].split(/\s*[,;]\s+/)[0].replace(/[.,;!]+$/, "").trim();
+    if (org2 && org2.length <= 60) return { title: lead[1].trim(), org: org2 };
+  }
+  const m = AT.exec(first);
+  if (!m) return { title: first.length <= 80 ? first : void 0 };
+  const title = (m[1] ?? m[3]).trim().replace(/[,;]$/, "");
+  const org = (m[2] ?? m[4]).trim().split(/\s*[,;]\s+|\s+\/\s+/)[0].replace(/\s*\(.*\)$/, "").replace(/[.,;!]+$/, "").trim();
+  return { title: title || void 0, org: org || void 0 };
+}
+
+// packages/core/src/recommend/wantToMeet.ts
+var ROLES = [
+  [/\b(co-?)?founders?\b/, "Founder"],
+  [/\brecruit(er|ers|ing)\b|\btalent (team|acquisition)\b/, "Recruiter"],
+  [/\b(pms|pm|apms?|product managers?|product people|product folks)\b/, "Product Manager"],
+  [/\b(software )?engineers?\b|\bswes?\b|\bdevelopers?\b/, "Software Engineer"],
+  [/\bdesigners?\b/, "Product Designer"],
+  [/\bdata scientists?\b/, "Data Scientist"],
+  [/\b(investment )?bankers?\b|\bib analysts?\b/, "Investment Banking Analyst"],
+  [/\bconsultants?\b/, "Consultant"],
+  [/\b(vcs?|venture capitalists?|investors?)\b/, "Investor"],
+  [/\btraders?\b/, "Trader"],
+  [/\bresearchers?\b|\bresearch scientists?\b/, "Research Scientist"],
+  [/\bmarketers?\b|\bmarketing (people|folks|managers?)\b/, "Marketing Manager"],
+  [/\banalysts?\b/, "Analyst"],
+  [/\bassociates?\b/, "Associate"],
+  [/\bpartners?\b/, "Partner"]
+];
+var ROLE_RE = new Map(ROLES.map(([re, title]) => [title, re]));
+var STOP3 = new Set(
+  `about above after again alumni also anyone anything area areas around because been being best better between both
+  career careers company companies could currently doing each early especially even ever every everyone field fields
+  folks from have help hope into just know learn like love maybe meet meeting more most much people person really
+  role roles same school some someone something space than that their them then there these they thing things this
+  those through want wants were what when where which while who whom with work working works would year years your
+  ahead team teams there here other others well folks firm firms industry industries kind kinds type types start
+  started starting someday likely talk talking chat chats coffee least ideally anybody`.split(/\s+/).filter(Boolean)
+);
+
+// packages/core/src/recommend/why.ts
+var CODE = {
+  referred: { kind: "warm_path", strength: 92, anchor: "tie" },
+  path: { kind: "warm_path", strength: 60 },
+  colleague: { kind: "colleague", strength: 86, anchor: "tie" },
+  alumni_target: { kind: "goal", strength: 95, anchor: "goal" },
+  alumni_field: { kind: "goal", strength: 92, anchor: "goal" },
+  target_company: { kind: "goal", strength: 85, anchor: "goal" },
+  role_industry: { kind: "goal", strength: 84, anchor: "goal" },
+  function_match: { kind: "goal", strength: 62 },
+  want_to_meet: { kind: "goal", strength: 80, anchor: "goal" },
+  shared_org_now: { kind: "past_employer", strength: 82, anchor: "goal" },
+  shared_org: { kind: "past_employer", strength: 75, anchor: "goal" },
+  mutuals: { kind: "mutuals", strength: 35 },
+  like_replied: { kind: "like", strength: 66 },
+  alumni: { kind: "school", strength: 58 },
+  warm: { kind: "history", strength: 45, anchor: "tie" },
+  like_reached: { kind: "like", strength: 50 },
+  resume_overlap: { kind: "like", strength: 40 },
+  location: { kind: "city", strength: 45 },
+  industry: { kind: "industry", strength: 40 },
+  second_degree: { kind: "mutuals", strength: 30 },
+  search: { kind: "search", strength: 20 }
+};
+for (const table of [CODE]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/recommend/score.ts
+var FUNCTION_HINT = {
+  ib: /\b(analyst|associate|banker)\b/i
+};
+function responsePrior(p2, user) {
+  let z12 = -0.4;
+  if (p2.isAlumni) z12 += 0.8;
+  if (p2.school && user.majors.some((m) => (p2.headline ?? "").toLowerCase().includes(m.toLowerCase())))
+    z12 += 0.5;
+  const title = (p2.currentTitle ?? "").toLowerCase();
+  if (/\b(ceo|cfo|coo|cto|partner|managing director|md|founder|chief)\b/.test(title)) z12 -= 0.6;
+  else if (title) z12 += 0.3;
+  if (p2.lastInteractionAt && Date.now() - new Date(p2.lastInteractionAt).getTime() < 180 * 864e5)
+    z12 += 0.3;
+  if (p2.linkedinConnectedOn) z12 += 0.2;
+  return 1 / (1 + Math.exp(-z12));
+}
+for (const table of [FUNCTION_HINT]) Object.setPrototypeOf(table, null);
+
 // packages/core/src/types.ts
 var GOAL_KINDS = [
   "recruiting",
@@ -38674,6 +35072,1671 @@ var GOAL_KINDS = [
   "community",
   "collaboration"
 ];
+
+// packages/core/src/scoring/rapport.ts
+var RAPPORT_VERSION = 1;
+var RAPPORT_CUES = [
+  "asks_about_you",
+  "offers_help",
+  "personal_news",
+  "plans_together",
+  "congratulates",
+  "glad_to_hear",
+  "casual",
+  "uses_your_name",
+  "thoughtful",
+  "formal",
+  "distant",
+  "asked_to_stop",
+  "hostile"
+];
+var WARM_CUES = {
+  asks_about_you: 0.35,
+  offers_help: 0.35,
+  personal_news: 0.3,
+  plans_together: 0.25,
+  congratulates: 0.25,
+  glad_to_hear: 0.2,
+  thoughtful: 0.2,
+  casual: 0.15,
+  uses_your_name: 0.1
+};
+var PATTERNS2 = [
+  [
+    "asks_about_you",
+    /\b(how (are|have) you|how'?s (it going|everything|life|school|the (semester|job|search|internship|program))|how (did|is|was) (your|the) [a-z]+|what (have|are) you been|what about you|how about you|hope (you'?re|you are|all is|everything|school|the semester|your)|how (are|is) (things|everything)|you doing)\b/i
+  ],
+  [
+    "offers_help",
+    /\b(happy to (help|chat|connect|introduce|intro|share|talk|hop on|look|review|refer|pass)|glad to (help|chat|connect|introduce)|(i'?d|i would) (be )?(love|happy|glad) to|i can (intro|introduce|connect you|put you in touch|send|share|refer|pass|ask|forward|look)|let me (intro|introduce|connect you|know if (i|there'?s anything))|feel free to (reach out|ping|text|call|email|send)|reach out (any ?time|whenever)|any ?time\b|my door is (always )?open|count on me)/i
+  ],
+  [
+    "personal_news",
+    /\b(i (just )?(got|started|moved|joined|became|bought|finished|graduated|launched)|we (just )?(had|moved|got|welcomed|bought)|(my|our) (wife|husband|partner|fianc[eé]e?|kids?|son|daughter|baby|dog|family|wedding|new (job|role|team|place|house))|i'?m (now|currently) (at|working|living|based))\b/i
+  ],
+  [
+    "plans_together",
+    /\b(let'?s (grab|get|meet|catch|chat|hop|find|do|set|plan)|catch up|next time (you|i|we)|when you'?re (in|back|around|free|next)|we should (grab|get|meet|catch|chat)|keep in touch|talk soon|see you (soon|then|there|next))\b/i
+  ],
+  [
+    "congratulates",
+    /\b(congrat(s|ulations)|so proud|proud of you|well[- ]deserved|huge news|amazing news|great news)\b/i
+  ],
+  [
+    "glad_to_hear",
+    /\b((great|so good|good|lovely|nice|fun) to (hear|see) from you|great to hear|so glad|really glad|excited|thrilled|delighted|made my day|love (this|that|to hear))\b/i
+  ],
+  [
+    "casual",
+    /(\b(haha+|hah|lol|lmao|omg|yeah|yep|yup|hey|heya|hiya|cheers|thx|ty|xx|xo|no worries|for sure|sounds fun)\b|:\)|:-\)|:D|\p{Extended_Pictographic})/iu
+  ],
+  [
+    "formal",
+    /(^\s*(dear|to whom)\b|\b(sincerely|kind regards|best regards|warm regards|respectfully|yours truly|regards,)\b|\b(we regret|please be advised|kindly note)\b)/im
+  ],
+  [
+    "distant",
+    /\b(not the (right|best) (person|contact)|wrong person|don'?t (really )?know you|who is this|how did you get (my|this)|i don'?t (do|take) (calls|coffee chats|informational)|i (don'?t|do not) have (the )?(time|bandwidth) for|not interested|unable to help|can'?t help you)\b/i
+  ],
+  [
+    "asked_to_stop",
+    /\b(stop (emailing|messaging|contacting|reaching out|writing)|(please )?(remove|unsubscribe) me|do not (contact|email|message) me|don'?t (contact|email|message) me|leave me alone)\b/i
+  ],
+  ["hostile", /\b(spam(ming)?|annoying|inappropriate|unprofessional|harass(ing|ment)?)\b/i]
+];
+var words4 = (text4) => text4.toLowerCase().match(/[a-z']+/g) ?? [];
+var FUNCTION_CLASSES = {
+  personal: new Set(
+    "i me my mine myself we us our ours ourselves you your yours yourself yourselves he him his she her hers they them their theirs".split(
+      " "
+    )
+  ),
+  impersonal: new Set(
+    "it its itself this that these those something anything everything nothing someone anyone".split(" ")
+  ),
+  articles: new Set("a an the".split(" ")),
+  prepositions: new Set(
+    "about above across after against along among around at before behind below beside between by during for from in inside into near of off on onto out over through to toward under until up upon with within without".split(
+      " "
+    )
+  ),
+  auxiliary: new Set(
+    "am is are was were be been being have has had do does did will would shall should can could may might must i'm you're we're they're it's i've you've we've i'd you'd i'll you'll we'll".split(
+      " "
+    )
+  ),
+  adverbs: new Set(
+    "very really just so too also then now here there even only quite rather almost always never often".split(
+      " "
+    )
+  ),
+  conjunctions: new Set(
+    "and but or so because if although though while whereas unless since nor yet".split(" ")
+  ),
+  negations: new Set(
+    "no not never none nobody nothing neither nor don't can't won't isn't aren't wasn't didn't doesn't".split(
+      " "
+    )
+  ),
+  quantifiers: new Set("all some many much more most few several any each every both lot lots".split(" "))
+};
+function styleMatch(a, b) {
+  const wa = words4(a);
+  const wb = words4(b);
+  if (wa.length < 15 || wb.length < 15) return void 0;
+  const share = (ws, set) => ws.filter((w) => set.has(w)).length / ws.length;
+  const parts = Object.values(FUNCTION_CLASSES).map((set) => {
+    const pa = share(wa, set);
+    const pb = share(wb, set);
+    return 1 - Math.abs(pa - pb) / (pa + pb + 1e-4);
+  });
+  return parts.reduce((s, x) => s + x, 0) / parts.length;
+}
+var clamp = (x, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, x));
+function replyRapport(input) {
+  const text4 = input.text.trim();
+  const ws = words4(text4);
+  const cues = /* @__PURE__ */ new Set();
+  for (const [cue, re] of PATTERNS2) if (re.test(text4)) cues.add(cue);
+  const name = input.studentFirstName?.trim();
+  if (name && name.length >= 2 && new RegExp(`\\b${name.replace(/[^\p{L}\p{N}' -]/gu, "")}\\b`, "iu").test(text4))
+    cues.add("uses_your_name");
+  const theirs = input.answering ? words4(input.answering).length : 0;
+  if (ws.length >= 60 && ws.length >= Math.max(20, theirs)) cues.add("thoughtful");
+  if (cues.has("formal")) cues.delete("uses_your_name");
+  let sum = 0;
+  for (const c of cues) sum += WARM_CUES[c] ?? 0;
+  if (input.valence && ws.length >= 3) sum += 0.25 * clamp(input.valence(text4));
+  if (cues.has("formal")) sum *= 0.5;
+  if (cues.has("distant")) sum -= 0.45;
+  if (cues.has("hostile")) sum -= 0.8;
+  const lsm = input.answering ? styleMatch(text4, input.answering) : void 0;
+  if (lsm !== void 0) sum += 0.1 * clamp((lsm - 0.5) * 2);
+  let score = Math.tanh(sum);
+  if (cues.has("asked_to_stop")) score = -1;
+  const cueCount = [...cues].filter((c) => c !== "formal").length;
+  const base2 = ws.length < 4 ? 0.3 : ws.length < 15 ? 0.6 : 0.85;
+  const confidence = Math.max(base2, cueCount ? 0.7 : 0);
+  return {
+    score: Math.round(clamp(score) * 1e3) / 1e3,
+    by: "lexical",
+    cues: RAPPORT_CUES.filter((c) => cues.has(c)),
+    confidence,
+    v: RAPPORT_VERSION
+  };
+}
+var FAMILIARITY = {
+  stranger: -0.05,
+  professional: 0,
+  friendly: 0.1,
+  friend: 0.2
+};
+function rapportFromLlm(r) {
+  const known = new Set(RAPPORT_CUES);
+  const cues = RAPPORT_CUES.filter((c) => (r.cues ?? []).includes(c) && known.has(c));
+  let score = clamp((Number(r.warmth) || 0) / 2) * 0.8 + (FAMILIARITY[r.familiarity] ?? 0) + clamp(r.effort, 0, 2) * 0.03;
+  if (cues.includes("asked_to_stop")) score = -1;
+  return {
+    score: Math.round(clamp(score) * 1e3) / 1e3,
+    by: "llm",
+    cues,
+    confidence: 0.9,
+    v: RAPPORT_VERSION
+  };
+}
+function asRapportReading(x) {
+  if (!x || typeof x !== "object") return void 0;
+  const r = x;
+  if (typeof r.score !== "number" || !Number.isFinite(r.score)) return void 0;
+  return {
+    score: clamp(r.score),
+    by: r.by === "llm" ? "llm" : "lexical",
+    cues: Array.isArray(r.cues) ? RAPPORT_CUES.filter((c) => r.cues.includes(c)) : [],
+    confidence: typeof r.confidence === "number" ? clamp(r.confidence, 0, 1) : 0.6,
+    v: RAPPORT_VERSION
+  };
+}
+var RAPPORT_LLM_GUIDE = `rapport: how the sender feels about the student, separate from their answer to the request.
+- warmth −2..2: 2 = clearly warm and personal (asks about the student, offers help or intros, shares their own news, suggests meeting up); 0 = neutral or businesslike, including short replies such as "ok" or "sounds good"; −2 = distant, annoyed, or asks not to be contacted. A polite decline that wishes the student well is warm, not cold.
+- familiarity: stranger, professional, friendly, or friend, from how they write to the student.
+- effort 0..2: 0 a one-liner, 1 a normal reply, 2 a long, thoughtful reply.
+- cues: any of ${RAPPORT_CUES.join(", ")} that apply.`;
+for (const table of [FUNCTION_CLASSES]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/scoring/tieScore.ts
+var TIE_MODEL_VERSION = "tie-v2";
+var DAY12 = 864e5;
+var YEAR_DAYS = 365;
+var TIE_FEATURES = [
+  "log_days_last",
+  "log_days_first",
+  "log_out",
+  "log_in",
+  "reciprocity",
+  "log_meetings",
+  "log_threads",
+  "latency",
+  "intros",
+  "shared",
+  "structural",
+  "linkedin",
+  "warmth",
+  "never",
+  "engagement",
+  "rapport",
+  "instagram_follow",
+  "x_follow"
+];
+var TIE_WEIGHTS = {
+  bias: -2.33,
+  log_days_last: -0.28,
+  log_days_first: 0.2,
+  log_out: 0.1,
+  log_in: 0.22,
+  reciprocity: 1.02,
+  log_meetings: 0.6,
+  log_threads: 0,
+  latency: 1.56,
+  intros: 0.5,
+  shared: 0.66,
+  structural: 0.8,
+  linkedin: 0.84,
+  warmth: 0.5,
+  never: -0.1,
+  engagement: 0.5,
+  rapport: 0.6,
+  // plan 43: following each other is set by hand (no anchor carries it), a little under a LinkedIn connection, and
+  // X's a little under Instagram's, where students follow the people they actually know
+  instagram_follow: 0.6,
+  x_follow: 0.4
+};
+var TIE_BASELINE = {
+  log_days_last: 5.27,
+  log_days_first: 5.52,
+  log_out: 0.31,
+  log_in: 0.25,
+  reciprocity: 0.18,
+  log_meetings: 0.12,
+  log_threads: 0.16,
+  latency: 0.03,
+  intros: 0,
+  shared: 0.4,
+  structural: 0,
+  linkedin: 0.88,
+  warmth: 0,
+  never: 0.74,
+  // the demo network had no post engagement when the baseline was taken
+  engagement: 0,
+  // no replies is neutral: silence never lowers a tie
+  rapport: 0,
+  // nobody followed anyone when the baseline was taken: a follow only ever adds
+  instagram_follow: 0,
+  x_follow: 0
+};
+var RAPPORT_MAX_POINTS = 8;
+var RAPPORT_PRIOR = 3;
+var RAPPORT_STOP_WEIGHT = 4;
+var UNRECIPROCATED_SCORE_CAP = 20;
+var TIE_BAND_LABELS = {
+  faint: "Faint",
+  light: "Light",
+  warm: "Warm",
+  strong: "Strong",
+  close: "Close"
+};
+var TIE_LABEL_MIDPOINTS = { 1: 10, 2: 30, 3: 50, 4: 70, 5: 90 };
+function tieBand(score) {
+  if (score >= 80) return "close";
+  if (score >= 60) return "strong";
+  if (score >= 40) return "warm";
+  if (score >= 20) return "light";
+  return "faint";
+}
+var sigmoid3 = (x) => 1 / (1 + Math.exp(-x));
+function ms(iso5) {
+  if (!iso5) return void 0;
+  const t = new Date(iso5).getTime();
+  return Number.isNaN(t) ? void 0 : t;
+}
+function median(xs) {
+  if (!xs.length) return void 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+function meetingWeight(attendees) {
+  if (attendees <= 4) return 1;
+  if (attendees <= 8) return 0.3;
+  return 0;
+}
+var ENGAGEMENT_WEIGHT = {
+  comment_in: 1,
+  comment_out: 1,
+  reaction_in: 0.3,
+  chat_light: 0.3
+};
+function chatGroupWeight(participants) {
+  if (participants <= 2) return 1;
+  if (participants <= 4) return 0.5;
+  if (participants <= 8) return 0.25;
+  return 0;
+}
+function localDay(iso5, timeZone) {
+  const d = new Date(iso5);
+  if (Number.isNaN(d.getTime())) return iso5.slice(0, 10);
+  if (timeZone) {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(d);
+    } catch {
+    }
+  }
+  return d.toISOString().slice(0, 10);
+}
+function chatDays(h) {
+  const out = [];
+  const light = [];
+  const answered = h.intros > 0 || h.meetings.length > 0 || h.messages.some((m) => m.direction === "out" && !m.automated);
+  const days = /* @__PURE__ */ new Map();
+  for (const m of h.messages) {
+    if (!isChatChannel(m.channel)) {
+      out.push({ ...m, weight: 1 });
+      continue;
+    }
+    if (m.automated) continue;
+    const weight = chatGroupWeight(m.threadParticipants);
+    if (weight <= 0) continue;
+    if (m.direction === "in" && !answered) continue;
+    if (m.words === false) {
+      light.push({ at: m.at, kind: "chat_light" });
+      continue;
+    }
+    const key2 = `${m.channel}|${m.direction}|${localDay(m.at, h.timeZone)}`;
+    const cur = days.get(key2);
+    if (!cur) {
+      days.set(key2, { ...m, isReplyLatencyHours: void 0, weight });
+      continue;
+    }
+    if (m.at < cur.at) cur.at = m.at;
+    if (weight > cur.weight) {
+      cur.weight = weight;
+      cur.threadId = m.threadId;
+      cur.threadParticipants = m.threadParticipants;
+    }
+  }
+  out.push(...days.values());
+  return { messages: out, light };
+}
+var ENGAGEMENT_SATURATION = 8;
+function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
+  const t = now.getTime();
+  const when3 = (iso5) => {
+    const x = ms(iso5);
+    if (x === void 0 || x > t + DAY12) return void 0;
+    return Math.min(x, t);
+  };
+  const chat = chatDays(h);
+  const messages = chat.messages.filter((m) => !m.automated && m.threadParticipants <= 8).map((m) => ({ ...m, t: when3(m.at) })).filter((m) => m.t !== void 0);
+  const meetings = h.meetings.filter((m) => m.attendees <= 8).map((m) => ({ ...m, t: when3(m.at) })).filter((m) => m.t !== void 0);
+  const connectedAt = h.linkedinConnected && h.connectedAt ? when3(h.connectedAt) : void 0;
+  const directions = /* @__PURE__ */ new Map();
+  for (const m of messages) {
+    const s = directions.get(m.threadId) ?? /* @__PURE__ */ new Set();
+    s.add(m.direction);
+    directions.set(m.threadId, s);
+  }
+  const twoWay = (threadId) => (directions.get(threadId)?.size ?? 0) === 2;
+  let lastTwoWay;
+  let lastAny;
+  let firstAny;
+  const seen = (x) => {
+    if (lastAny === void 0 || x > lastAny) lastAny = x;
+    if (firstAny === void 0 || x < firstAny) firstAny = x;
+  };
+  for (const m of messages) {
+    seen(m.t);
+    if (twoWay(m.threadId) && (lastTwoWay === void 0 || m.t > lastTwoWay)) lastTwoWay = m.t;
+  }
+  for (const m of meetings) {
+    seen(m.t);
+    if (lastTwoWay === void 0 || m.t > lastTwoWay) lastTwoWay = m.t;
+  }
+  if (connectedAt !== void 0) seen(connectedAt);
+  const never = messages.length === 0 && meetings.length === 0;
+  const lastRef = lastTwoWay ?? lastAny;
+  const daysLast = lastRef === void 0 ? void 0 : (t - lastRef) / DAY12;
+  const daysFirst = firstAny === void 0 ? void 0 : (t - firstAny) / DAY12;
+  const decay = (x) => 0.5 ** ((t - x) / DAY12 / YEAR_DAYS);
+  let outD = 0;
+  let inD = 0;
+  let outCount = 0;
+  let inCount = 0;
+  for (const m of messages) {
+    if (m.direction === "out") {
+      outD += m.weight * decay(m.t);
+      outCount++;
+    } else {
+      inD += m.weight * decay(m.t);
+      inCount++;
+    }
+  }
+  for (const m of meetings) {
+    const w = meetingWeight(m.attendees) * decay(m.t);
+    outD += w;
+    inD += w;
+  }
+  const reciprocity = inD > 0 && outD > 0 ? Math.min(1, inD / outD) : 0;
+  let meetingSum = 0;
+  let meetingCount = 0;
+  for (const m of meetings) {
+    if (t - m.t > 2 * YEAR_DAYS * DAY12) continue;
+    meetingSum += meetingWeight(m.attendees);
+    meetingCount++;
+  }
+  const smallTwoWay = /* @__PURE__ */ new Set();
+  for (const m of messages) if (m.threadParticipants <= 3 && twoWay(m.threadId)) smallTwoWay.add(m.threadId);
+  const latencies = messages.filter((m) => m.direction === "in" && m.isReplyLatencyHours !== void 0 && m.isReplyLatencyHours >= 0).map((m) => m.isReplyLatencyHours);
+  const med = median(latencies);
+  const latency = med === void 0 ? 0 : 1 - Math.min(1, Math.log(1 + med) / Math.log(169));
+  const sh = h.shared;
+  const shared = Math.min(
+    2,
+    (sh.sameSchool ? 1 : 0) + (sh.overlappingEmployer ? 1 : 0) + (sh.sameCity ? 0.5 : 0)
+  );
+  const top = h.mutualScores.map((s, i) => ({ s: Math.max(0, Math.min(100, s)), name: h.mutualNames?.[i] })).sort((a, b) => b.s - a.s).slice(0, 5);
+  const structural = top.length ? top.reduce((a, b) => a + b.s, 0) / top.length / 100 : 0;
+  const warmthVals = h.noteWarmth.filter((w) => Number.isFinite(w)).map((w) => Math.max(-1, Math.min(1, w)));
+  const warmth = warmthVals.length ? warmthVals.reduce((a, b) => a + b, 0) / warmthVals.length : 0;
+  let engaged = 0;
+  let commentsIn = 0;
+  let commentsOut = 0;
+  let reactionsIn = 0;
+  let chatLight = 0;
+  for (const e of [...h.engagement ?? [], ...chat.light]) {
+    const x = when3(e.at);
+    if (x === void 0) continue;
+    engaged += ENGAGEMENT_WEIGHT[e.kind] * decay(x);
+    if (e.kind === "comment_in") commentsIn++;
+    else if (e.kind === "comment_out") commentsOut++;
+    else if (e.kind === "chat_light") chatLight++;
+    else reactionsIn++;
+  }
+  const engagement = Math.min(1, Math.log(1 + engaged) / Math.log(1 + ENGAGEMENT_SATURATION));
+  let rapportNum = 0;
+  let rapportDen = 0;
+  let rapportReadings = 0;
+  let askedToStop = false;
+  const cueCounts = /* @__PURE__ */ new Map();
+  for (const r of h.rapport ?? []) {
+    const x = when3(r.at);
+    const score = r.reading?.score;
+    if (x === void 0 || typeof score !== "number" || !Number.isFinite(score)) continue;
+    const stop = r.reading.cues.includes("asked_to_stop");
+    if (stop) askedToStop = true;
+    const w = Math.max(0, Math.min(1, r.reading.confidence ?? 0.6)) * decay(x) * (stop ? RAPPORT_STOP_WEIGHT : 1);
+    rapportNum += w * Math.max(-1, Math.min(1, score));
+    rapportDen += w;
+    rapportReadings++;
+    for (const c of r.reading.cues) cueCounts.set(c, (cueCounts.get(c) ?? 0) + 1);
+  }
+  const rapport = rapportReadings ? rapportNum / (RAPPORT_PRIOR + rapportDen) : 0;
+  const rapportCues = [...cueCounts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  const features = {
+    log_days_last: daysLast === void 0 ? 0 : Math.log(1 + daysLast),
+    log_days_first: daysFirst === void 0 ? 0 : Math.log(1 + daysFirst),
+    log_out: Math.log(1 + outD),
+    log_in: Math.log(1 + inD),
+    reciprocity,
+    log_meetings: Math.log(1 + meetingSum),
+    log_threads: Math.log(1 + smallTwoWay.size),
+    latency,
+    intros: Math.min(2, Math.max(0, h.intros)),
+    shared,
+    structural,
+    linkedin: h.linkedinConnected ? 1 : 0,
+    warmth,
+    never: never ? 1 : 0,
+    engagement,
+    rapport,
+    instagram_follow: h.follows?.instagram ? 1 : 0,
+    x_follow: h.follows?.x ? 1 : 0
+  };
+  const facts = {
+    name: h.name,
+    daysLast,
+    lastWasTwoWay: lastTwoWay !== void 0,
+    daysFirst,
+    inCount,
+    outCount,
+    meetings: meetingCount,
+    twoWayThreads: smallTwoWay.size,
+    medianLatencyHours: med,
+    intros: features.intros,
+    introRole: h.introRole,
+    shared: sh,
+    mutualNames: top.filter((x) => x.name && x.s > 0).map((x) => x.name),
+    linkedin: h.linkedinConnected,
+    never,
+    warmth,
+    commentsIn,
+    commentsOut,
+    reactionsIn,
+    rapport,
+    rapportReadings,
+    rapportCues,
+    askedToStop,
+    chatLight,
+    follows: { instagram: !!h.follows?.instagram, x: !!h.follows?.x }
+  };
+  return { features, facts };
+}
+function linearTie(features, weights = TIE_WEIGHTS) {
+  let z12 = weights.bias;
+  for (const k of TIE_FEATURES) z12 += weights[k] * features[k];
+  return z12;
+}
+function scoreFromZ(z12, calibration) {
+  const zz = calibration ? calibration.a * z12 + calibration.c : z12;
+  return Math.round(100 * sigmoid3(zz));
+}
+function scoreTie(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGHTS, calibration) {
+  const { features, facts } = computeTieFeatures(history, now);
+  const z12 = linearTie(features, weights);
+  let score = scoreFromZ(z12, calibration);
+  if (features.rapport !== 0) {
+    const without = scoreFromZ(z12 - weights.rapport * features.rapport, calibration);
+    score = Math.max(without - RAPPORT_MAX_POINTS, Math.min(without + RAPPORT_MAX_POINTS, score));
+  }
+  let capped = false;
+  if (facts.inCount === 0 && facts.outCount > 0 && facts.meetings === 0 && !anyMeeting(history, now) && !history.intros) {
+    if (score > UNRECIPROCATED_SCORE_CAP) {
+      score = UNRECIPROCATED_SCORE_CAP;
+      capped = true;
+    }
+  }
+  let labelled = false;
+  const label3 = history.label;
+  if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0) {
+    const at = ms(label3.at) ?? 0;
+    const newer2 = history.messages.some((m) => !m.automated && (ms(m.at) ?? 0) > at) || history.meetings.some((m) => (ms(m.at) ?? 0) > at);
+    if (!newer2) {
+      score = TIE_LABEL_MIDPOINTS[label3.closeness];
+      labelled = true;
+    }
+  }
+  const { contributions, explanation } = explainTie(features, facts, weights);
+  return {
+    score,
+    band: tieBand(score),
+    z: z12,
+    features,
+    contributions,
+    explanation,
+    modelVersion: TIE_MODEL_VERSION,
+    capped,
+    labelled,
+    facts
+  };
+}
+function anyMeeting(h, now) {
+  const t = now.getTime() + DAY12;
+  return h.meetings.some((m) => m.attendees <= 8 && (ms(m.at) ?? Number.POSITIVE_INFINITY) <= t);
+}
+var SHARE_MASKED_FEATURES = [
+  "log_days_last",
+  "log_days_first",
+  "log_out",
+  "log_in",
+  "reciprocity",
+  "log_meetings",
+  "log_threads",
+  "latency",
+  "intros",
+  "structural",
+  "never",
+  "rapport",
+  // plan 43: X's rules limit passing its data on, so following each other there is left out of what a friend sees
+  "x_follow"
+];
+function shareFeatures(features) {
+  const out = { ...features };
+  for (const k of SHARE_MASKED_FEATURES) out[k] = 0;
+  return out;
+}
+function shareScore(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGHTS, calibration) {
+  const { features } = computeTieFeatures(history, now);
+  const score = scoreFromZ(linearTie(shareFeatures(features), weights), calibration);
+  const label3 = history.label;
+  if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0)
+    return TIE_LABEL_MIDPOINTS[label3.closeness];
+  return score;
+}
+function shareCloseness(score) {
+  if (score >= 60) return 3;
+  if (score >= 40) return 2;
+  return 1;
+}
+var plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+function ago(days) {
+  if (days < 1.5) return "a day";
+  if (days < 45) return `${Math.round(days)} days`;
+  const months = Math.round(days / 30.4);
+  if (months < 18) return plural(months, "month");
+  return plural(Math.round(days / 365), "year");
+}
+function explainTie(features, facts, weights = TIE_WEIGHTS) {
+  const c = {};
+  for (const k of TIE_FEATURES) c[k] = weights[k] * (features[k] - TIE_BASELINE[k]);
+  const name = facts.name || "They";
+  const topics = [];
+  const total = facts.inCount + facts.outCount;
+  if (facts.daysLast !== void 0 && !facts.never)
+    topics.push({
+      value: c.log_days_last,
+      negative: facts.lastWasTwoWay ? `Last real exchange was ${ago(facts.daysLast)} ago` : `No real back-and-forth yet; last contact ${ago(facts.daysLast)} ago`
+    });
+  if (facts.daysFirst !== void 0 && facts.daysFirst >= 60 && !facts.never)
+    topics.push({ value: c.log_days_first, positive: `You've been in touch for ${ago(facts.daysFirst)}` });
+  if (total > 0) {
+    const oneWay = facts.outCount > 0 && facts.inCount * 2 < facts.outCount;
+    topics.push({
+      value: c.log_out + c.log_in + c.reciprocity + c.log_threads,
+      positive: facts.inCount > 0 ? `${plural(total, "message")} between you (${facts.inCount} from them)` : void 0,
+      negative: oneWay ? `Mostly one-way: ${facts.outCount} sent, ${facts.inCount} back` : void 0
+    });
+  }
+  if (facts.meetings > 0)
+    topics.push({
+      value: c.log_meetings,
+      positive: `${plural(facts.meetings, "meeting")} in the last 2 years`
+    });
+  if (facts.intros > 0)
+    topics.push({
+      value: c.intros,
+      positive: facts.introRole === "you_introduced_them" ? "You introduced them to someone" : facts.introRole === "introduced_to_you" ? "Someone you know introduced you" : `${name} introduced you to someone`
+    });
+  const sh = facts.shared;
+  if (sh.overlappingEmployer || sh.sameSchool || sh.sameCity)
+    topics.push({
+      value: c.shared,
+      positive: sh.overlappingEmployer ? `You overlapped at ${sh.employer ?? "the same company"}${sh.overlapYears ? ` (${sh.overlapYears})` : ""}` : sh.sameSchool ? `You both went to ${sh.school ?? "the same school"}` : `You both live in ${sh.city ?? "the same city"}`
+    });
+  if (facts.mutualNames.length)
+    topics.push({
+      value: c.structural,
+      positive: `Close with people you're close to (${facts.mutualNames.slice(0, 3).join(", ")})`
+    });
+  if (facts.linkedin && facts.never)
+    topics.push({
+      value: Math.min(c.linkedin + c.never, -1e-6),
+      negative: "Connected on LinkedIn, never talked",
+      negativeOnly: true
+    });
+  else if (facts.linkedin) topics.push({ value: c.linkedin, positive: "Connected on LinkedIn" });
+  else if (facts.never && !facts.follows.instagram && !facts.follows.x)
+    topics.push({ value: c.never, negative: "You haven't talked yet" });
+  if (facts.follows.instagram)
+    topics.push({ value: c.instagram_follow, positive: "You follow each other on Instagram" });
+  if (facts.follows.x) topics.push({ value: c.x_follow, positive: "You follow each other on X" });
+  if (facts.medianLatencyHours !== void 0) {
+    const h = facts.medianLatencyHours;
+    topics.push({
+      value: c.latency,
+      positive: h <= 48 ? Math.round(h) <= 1 ? "Usually replies within the hour" : `Usually replies within ${Math.round(h)} hours` : void 0,
+      negative: h > 48 ? `Takes about ${Math.round(h / 24)} days to reply` : void 0
+    });
+  }
+  if (facts.commentsIn + facts.commentsOut + facts.reactionsIn > 0)
+    topics.push({
+      value: c.engagement,
+      positive: facts.commentsIn && facts.commentsOut ? "You comment on each other's LinkedIn posts" : facts.commentsIn ? `${plural(facts.commentsIn, "comment")} on your LinkedIn posts` : facts.commentsOut ? "You comment on their LinkedIn posts" : facts.reactionsIn === 1 ? "Reacted to one of your LinkedIn posts" : `Reacted to ${facts.reactionsIn} of your LinkedIn posts`
+    });
+  if (facts.rapportReadings > 0 && facts.rapport !== 0)
+    topics.push({
+      value: c.rapport,
+      positive: facts.rapport > 0 ? rapportSentence(facts.rapportCues) : void 0,
+      negative: facts.askedToStop ? "They asked you not to contact them" : facts.rapport < 0 ? "Their replies sound distant" : void 0
+    });
+  if (facts.warmth !== 0)
+    topics.push({
+      value: c.warmth,
+      positive: facts.warmth > 0 ? "Your notes about them are warm" : void 0,
+      negative: facts.warmth < 0 ? "Your notes about them sound cool" : void 0
+    });
+  const positives = topics.filter((x) => !x.negativeOnly && x.positive && x.value > 0).sort((a, b) => b.value - a.value).slice(0, 3).map((x) => x.positive);
+  const negative = topics.filter((x) => x.negative && (x.value < 0 || x.negativeOnly)).sort((a, b) => a.value - b.value)[0]?.negative;
+  const explanation = [...positives, ...negative ? [negative] : []];
+  if (!explanation.length)
+    explanation.push(facts.never ? "You haven't been in touch yet" : "A light history so far");
+  return { contributions: c, explanation };
+}
+var CUE_PHRASES = {
+  asks_about_you: "ask how you're doing",
+  offers_help: "offer to help",
+  plans_together: "suggest meeting up",
+  personal_news: "share their own news",
+  congratulates: "congratulate you",
+  glad_to_hear: "sound glad to hear from you",
+  thoughtful: "write thoughtful replies"
+};
+function rapportSentence(cues) {
+  const phrases = cues.map((c) => CUE_PHRASES[c]).filter((p2) => !!p2).slice(0, 2);
+  if (!phrases.length) return "Their replies are warm";
+  return `Their replies are warm: they ${phrases.join(" and ")}`;
+}
+var CALIBRATION_MIN_LABELS = 8;
+var CALIBRATION_STEPS = 200;
+var CALIBRATION_RIDGE = 0.1;
+function fitCalibration(labels) {
+  const pts = labels.filter((l) => Number.isFinite(l.z) && l.closeness >= 1 && l.closeness <= 5);
+  if (pts.length < CALIBRATION_MIN_LABELS) return void 0;
+  const curvature = 2 * CALIBRATION_RIDGE + pts.reduce((s, p2) => s + 0.32 * (p2.z * p2.z + 1), 0);
+  const lr = 1 / curvature;
+  let a = 1;
+  let c = 0;
+  for (let step = 0; step < CALIBRATION_STEPS; step++) {
+    let ga = 2 * CALIBRATION_RIDGE * (a - 1);
+    let gc = 2 * CALIBRATION_RIDGE * c;
+    for (const p2 of pts) {
+      const s = sigmoid3(a * p2.z + c);
+      const y = (p2.closeness - 1) / 4;
+      const g = 2 * (s - y) * s * (1 - s);
+      ga += g * p2.z;
+      gc += g;
+    }
+    a -= lr * ga;
+    c -= lr * gc;
+  }
+  return { a, c };
+}
+var yearOf3 = (iso5) => iso5 ? Number(iso5.slice(0, 4)) || void 0 : void 0;
+function sharedContext(input) {
+  const { person, user } = input;
+  const school = user?.school ? normalizeCompany(user.school) : "";
+  const schools = [
+    person.school,
+    ...(input.affiliations ?? []).filter((a) => a.kind === "education").map((a) => a.nameRaw)
+  ].filter((s) => !!s).map((s) => ({ raw: s, norm: normalizeCompany(s) }));
+  const schoolHit = school ? schools.find((s) => s.norm === school) : void 0;
+  const sameSchool = !!person.isAlumni || !!schoolHit;
+  let employer;
+  let overlapYears;
+  for (const u2 of input.userEmployers ?? []) {
+    const norm3 = normalizeCompany(u2.name);
+    if (!norm3) continue;
+    for (const a of input.affiliations ?? []) {
+      if (a.kind !== "employment" || normalizeCompany(a.nameRaw) !== norm3) continue;
+      const us = ms(u2.startDate) ?? Number.NEGATIVE_INFINITY;
+      const ue = ms(u2.endDate) ?? Number.POSITIVE_INFINITY;
+      const as = ms(a.startDate) ?? Number.NEGATIVE_INFINITY;
+      const ae = a.isCurrent ? Number.POSITIVE_INFINITY : ms(a.endDate) ?? Number.POSITIVE_INFINITY;
+      if (Math.max(us, as) > Math.min(ue, ae)) continue;
+      employer = a.nameRaw;
+      const from = Math.max(yearOf3(u2.startDate) ?? 0, yearOf3(a.startDate) ?? 0) || void 0;
+      const to = Math.min(yearOf3(u2.endDate) ?? 9999, a.isCurrent ? 9999 : yearOf3(a.endDate) ?? 9999);
+      overlapYears = from ? to === 9999 ? `since ${from}` : to === from ? `${from}` : `${from}–${to}` : void 0;
+      break;
+    }
+    if (employer) break;
+  }
+  const city = (s) => (s ?? "").toLowerCase().split(",")[0].trim();
+  const sameCity = !!user?.currentCity && !!person.location && city(user.currentCity) === city(person.location);
+  return {
+    sameSchool,
+    overlappingEmployer: !!employer,
+    sameCity,
+    school: schoolHit?.raw ?? (sameSchool ? person.school ?? user?.school : void 0),
+    employer,
+    overlapYears,
+    city: sameCity ? person.location.split(",")[0].trim() : void 0
+  };
+}
+function gatherRapport(rows) {
+  const out = [];
+  for (const r of rows) {
+    if (!r.inbound || r.automated || r.participants > 3) continue;
+    if (r.fromEmail && isAtsSender(r.fromEmail)) continue;
+    const reading = asRapportReading(r.reading);
+    if (reading) out.push({ at: r.at, reading, channel: r.channel });
+  }
+  return out;
+}
+function warmthValue(w) {
+  return w === "warm" ? 1 : w === "cool" ? -1 : 0;
+}
+
+// packages/core/src/graph/paths.ts
+function makeGraph() {
+  return { nodes: /* @__PURE__ */ new Set(), adj: /* @__PURE__ */ new Map() };
+}
+function addEdge(g, a, b, weight, type, text4, directed = false) {
+  if (weight <= 0) return;
+  g.nodes.add(a);
+  g.nodes.add(b);
+  const set = (x, y) => {
+    const m = g.adj.get(x) ?? /* @__PURE__ */ new Map();
+    const cur = m.get(y);
+    if (!cur || cur.weight < weight) m.set(y, { weight, type, text: text4 });
+    g.adj.set(x, m);
+  };
+  set(a, b);
+  if (!directed) set(b, a);
+}
+function edgeCost(weight) {
+  return -Math.log(Math.min(weight, 0.999999));
+}
+var MinHeap = class {
+  keys = [];
+  vals = [];
+  get size() {
+    return this.keys.length;
+  }
+  push(key2, val) {
+    const k = this.keys;
+    const v = this.vals;
+    let i = k.length;
+    k.push(key2);
+    v.push(val);
+    while (i > 0) {
+      const parent = i - 1 >> 1;
+      if (k[parent] <= key2) break;
+      k[i] = k[parent];
+      v[i] = v[parent];
+      i = parent;
+    }
+    k[i] = key2;
+    v[i] = val;
+  }
+  pop() {
+    const k = this.keys;
+    const v = this.vals;
+    if (!k.length) return void 0;
+    const topK = k[0];
+    const topV = v[0];
+    const lastK = k.pop();
+    const lastV = v.pop();
+    const n = k.length;
+    if (n) {
+      let i = 0;
+      while (true) {
+        const l = 2 * i + 1;
+        if (l >= n) break;
+        const r = l + 1;
+        const c = r < n && k[r] < k[l] ? r : l;
+        if (k[c] >= lastK) break;
+        k[i] = k[c];
+        v[i] = v[c];
+        i = c;
+      }
+      k[i] = lastK;
+      v[i] = lastV;
+    }
+    return [topK, topV];
+  }
+};
+function boundedSearch(g, source, maxHops, target, removedEdges, removedNodes, toTarget) {
+  const dist = /* @__PURE__ */ new Map();
+  const prev = /* @__PURE__ */ new Map();
+  const minSettledHops = /* @__PURE__ */ new Map();
+  const best = /* @__PURE__ */ new Map();
+  const heap = new MinHeap();
+  const setDist = (node, hops, d, from) => {
+    let arr2 = dist.get(node);
+    if (!arr2) {
+      arr2 = new Array(maxHops + 1).fill(Number.POSITIVE_INFINITY);
+      dist.set(node, arr2);
+      prev.set(node, new Array(maxHops + 1));
+    }
+    arr2[hops] = d;
+    prev.get(node)[hops] = from;
+  };
+  setDist(source, 0, 0, void 0);
+  heap.push(0, { node: source, hops: 0 });
+  while (heap.size) {
+    const [d, { node, hops }] = heap.pop();
+    if (d > dist.get(node)[hops]) continue;
+    const settled2 = minSettledHops.get(node);
+    if (settled2 !== void 0 && settled2 <= hops) continue;
+    minSettledHops.set(node, hops);
+    if (!best.has(node)) best.set(node, { cost: d, hops });
+    if (node === target) break;
+    if (hops >= maxHops) continue;
+    const cutEdges = removedEdges?.size ? removedEdges : void 0;
+    for (const [v, e] of g.adj.get(node) ?? []) {
+      if (v === source || removedNodes?.has(v) || cutEdges?.has(`${node}>${v}`)) continue;
+      if (toTarget && (toTarget.get(v) ?? Number.POSITIVE_INFINITY) > maxHops - hops - 1) continue;
+      const s = minSettledHops.get(v);
+      if (s !== void 0 && s <= hops + 1) continue;
+      const nd = d + edgeCost(e.weight);
+      const cur = dist.get(v)?.[hops + 1] ?? Number.POSITIVE_INFINITY;
+      if (nd < cur) {
+        setDist(v, hops + 1, nd, node);
+        heap.push(nd, { node: v, hops: hops + 1 });
+      }
+    }
+  }
+  return { best, prev };
+}
+function reconstruct(search, node) {
+  const b = search.best.get(node);
+  if (!b) return void 0;
+  const path = [node];
+  let cur = node;
+  for (let h = b.hops; h > 0; h--) {
+    cur = search.prev.get(cur)[h];
+    path.unshift(cur);
+  }
+  return path;
+}
+function shortestPath(g, source, target, maxHops, removedEdges, removedNodes, toTarget) {
+  if (source === target) return [source];
+  const search = boundedSearch(g, source, maxHops, target, removedEdges, removedNodes, toTarget);
+  return reconstruct(search, target);
+}
+function hopsToTarget(g, target, maxHops) {
+  const back = /* @__PURE__ */ new Map();
+  for (const [u2, nbrs] of g.adj)
+    for (const v of nbrs.keys()) {
+      const list3 = back.get(v);
+      if (list3) list3.push(u2);
+      else back.set(v, [u2]);
+    }
+  const out = /* @__PURE__ */ new Map([[target, 0]]);
+  let frontier = [target];
+  for (let h = 1; h <= maxHops && frontier.length; h++) {
+    const next = [];
+    for (const v of frontier)
+      for (const u2 of back.get(v) ?? [])
+        if (!out.has(u2)) {
+          out.set(u2, h);
+          next.push(u2);
+        }
+    frontier = next;
+  }
+  return out;
+}
+function pathCost(g, path) {
+  let c = 0;
+  for (let i = 0; i < path.length - 1; i++) c += edgeCost(g.adj.get(path[i]).get(path[i + 1]).weight);
+  return c;
+}
+function kShortestPaths(g, source, target, k = 3, maxHops = 3) {
+  if (!g.nodes.has(source) || !g.nodes.has(target)) return source === target ? [[source]] : [];
+  const toTarget = hopsToTarget(g, target, maxHops);
+  if (!toTarget.has(source)) return [];
+  const full = g;
+  g = makeGraph();
+  for (const [u2, nbrs] of full.adj) {
+    if (!toTarget.has(u2)) continue;
+    const kept = /* @__PURE__ */ new Map();
+    for (const [v, e] of nbrs) if (toTarget.has(v)) kept.set(v, e);
+    g.nodes.add(u2);
+    g.adj.set(u2, kept);
+  }
+  g.nodes.add(target);
+  const first = shortestPath(g, source, target, maxHops, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), toTarget);
+  if (!first) return [];
+  const A = [first];
+  if (first.length === 1) return A;
+  const B = [];
+  const seen = /* @__PURE__ */ new Set([first.join(">")]);
+  for (let kk = 1; kk < k; kk++) {
+    const last = A[kk - 1];
+    for (let i = 0; i < last.length - 1; i++) {
+      const spur = last[i];
+      const root = last.slice(0, i + 1);
+      const removedEdges = /* @__PURE__ */ new Set();
+      const removedNodes = /* @__PURE__ */ new Set();
+      for (const p2 of A) {
+        if (p2.length > i + 1 && root.every((n, idx) => p2[idx] === n)) removedEdges.add(`${p2[i]}>${p2[i + 1]}`);
+      }
+      for (const n of root) if (n !== spur) removedNodes.add(n);
+      const spurPath = shortestPath(g, spur, target, maxHops - i, removedEdges, removedNodes, toTarget);
+      if (!spurPath) continue;
+      const total = [...root.slice(0, -1), ...spurPath];
+      const key2 = total.join(">");
+      if (seen.has(key2)) continue;
+      seen.add(key2);
+      B.push({ cost: pathCost(g, total), path: total, key: key2 });
+    }
+    if (!B.length) break;
+    B.sort((a, b) => a.cost - b.cost);
+    A.push(B.shift().path);
+  }
+  return A;
+}
+
+// packages/core/src/graph/route.ts
+var USER_NODE = "user";
+var sigmoid4 = (x) => 1 / (1 + Math.exp(-x));
+var DAY13 = 864e5;
+function pAsk(f) {
+  return sigmoid4(
+    -2 + 4 * Math.max(0, Math.min(100, f.score)) / 100 + 0.8 * Math.max(0, Math.min(1, f.reciprocity ?? 0)) + (f.introducedUserBefore ? 0.6 : 0) + (f.sharesGoalTargetOrg ? 0.3 : 0) - (f.askedRecently ? 0.7 : 0) - (f.owesReply ? 0.5 : 0)
+  );
+}
+function pKnow(pair) {
+  return Math.max(0, Math.min(1, pair.weight));
+}
+function targetReceptivity(t) {
+  const level = seniorityClass(t.title);
+  const cLevel = level === 2;
+  const atMostManager = level === 0;
+  const r = 1 + (t.isAlum ? 0.15 : 0) + (atMostManager ? 0.1 : 0) - (cLevel ? 0.15 : 0);
+  return Math.max(0.7, Math.min(1.3, r));
+}
+function firstHopFloor(goal) {
+  if (goal === "fundraising") return 40;
+  if (goal === "recruiting" || goal === "advice") return 20;
+  return 0;
+}
+var HOP_PENALTY = 0.85;
+var OLD_EVIDENCE_YEARS = 3;
+var OLD_EVIDENCE_FACTOR = 0.7;
+var DIRECT_TIE_SCORE = 40;
+var MIN_PATH_P = 0.05;
+var MUTUAL_MIN_SCORE = 12;
+function hopBand(p2) {
+  if (p2 >= 0.65) return "close";
+  if (p2 >= 0.5) return "know";
+  if (p2 >= 0.2) return "connected";
+  return "unclear";
+}
+function pathBand(p2) {
+  if (p2 >= 0.35) return "high";
+  if (p2 >= 0.15) return "medium";
+  return "low";
+}
+var pk = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
+var pairKeyOf = pk;
+function dropBlocked(pairs, blocked) {
+  if (!blocked?.size) return pairs;
+  const out = new Map(pairs);
+  for (const k of blocked) out.delete(k);
+  return out;
+}
+function withExternal(pairs, targetId, candidates) {
+  if (!candidates.length) return pairs;
+  const out = new Map(pairs);
+  for (const c of candidates) {
+    if (c.introducerId === targetId) continue;
+    const key2 = pk(c.introducerId, targetId);
+    const [a, b] = key2.split("|");
+    const social = c.kind === "instagram_mutual" || c.kind === "x_mutual";
+    const w = c.kind === "linkedin_mutual" ? HOP_WEIGHTS.mutual : social ? Math.max(0, Math.min(1, c.warmth ?? HOP_WEIGHTS.socialMutual.base)) : Math.max(0, Math.min(1, c.warmth ?? 0));
+    const conf = c.kind === "linkedin_mutual" ? 0.95 : c.kind === "friend_path" ? 1 : social ? TIE_CONFIDENCE[c.kind] : 0.7;
+    const tie = {
+      id: `${key2}|${c.kind}`,
+      userId: "",
+      aId: a,
+      bId: b,
+      kind: c.kind === "friend_path" ? "student_says_close" : c.kind,
+      weight: w,
+      confidence: conf,
+      evidence: {
+        source: c.kind === "linkedin_mutual" ? "unipile" : c.kind === "friend_path" ? "friend" : social ? c.kind === "instagram_mutual" ? "instagram" : "x" : "village"
+      },
+      lastSeenAt: c.seenAt
+    };
+    const cur = out.get(key2);
+    if (cur?.kinds.includes(tie.kind)) continue;
+    out.set(key2, {
+      aId: a,
+      bId: b,
+      weight: 1 - (1 - (cur?.weight ?? 0)) * (1 - w * conf),
+      confidence: 1 - (1 - (cur?.confidence ?? 0)) * (1 - conf),
+      kinds: [...cur?.kinds ?? [], tie.kind],
+      ties: [...cur?.ties ?? [], tie],
+      lastSeenAt: cur?.lastSeenAt
+    });
+  }
+  return out;
+}
+function usable2(p2, now) {
+  if (!p2 || p2.hidden) return false;
+  if (p2.declinedIntroAt) {
+    const t = new Date(p2.declinedIntroAt).getTime();
+    if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY13) return false;
+  }
+  return true;
+}
+var strength = (t, now) => decayedTieWeight(t, now) * t.confidence;
+function strongestTie(pair, now) {
+  const sorted = [...pair.ties].sort((x, y) => strength(y, now) - strength(x, now));
+  return sorted.find((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)) ?? sorted[0];
+}
+function strongestSupport(pair, now) {
+  return [...pair.ties].filter((t) => SUPPORT_ONLY_TIE_KINDS.has(t.kind)).sort((x, y) => strength(y, now) - strength(x, now))[0];
+}
+function pairIsOld(pair, now) {
+  const cutoff = now.getTime() - OLD_EVIDENCE_YEARS * 365.25 * DAY13;
+  let newest = pair.lastSeenAt ? new Date(pair.lastSeenAt).getTime() : Number.NaN;
+  for (const t of pair.ties) {
+    const ev = t.evidence;
+    if (ev.ongoing || Array.isArray(ev.current) && ev.current.length === 2) return false;
+    if (typeof ev.toYear === "number") {
+      const end = Date.UTC(ev.toYear, 11, 31);
+      newest = Number.isNaN(newest) ? end : Math.max(newest, end);
+    }
+  }
+  return !Number.isNaN(newest) && newest < cutoff;
+}
+var MONTHS2 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function monthYear(iso5) {
+  if (typeof iso5 !== "string") return void 0;
+  const d = new Date(iso5);
+  return Number.isNaN(d.getTime()) ? void 0 : `${MONTHS2[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+function hopEvidence(fromId, tie, toName) {
+  if (!tie) return `knows ${toName}`;
+  const ev = tie.evidence;
+  const org = typeof ev.orgName === "string" ? ev.orgName : void 0;
+  switch (tie.kind) {
+    case "email_exchange":
+      return `emails with ${toName}`;
+    case "email_cc":
+      return `is on email with ${toName}`;
+    case "email_cothread":
+      return `was on an email thread with ${toName}`;
+    case "meeting_coattendee": {
+      const when3 = monthYear(ev.lastAt ?? tie.lastSeenAt);
+      return `met ${toName}${when3 ? ` (${when3})` : ""}`;
+    }
+    case "introduced_by":
+      return ev.introducerId === fromId ? `introduced you to ${toName}` : `was introduced to you by ${toName}`;
+    case "linkedin_mutual":
+      return `is connected to ${toName} on LinkedIn`;
+    case "village_path":
+      return `knows ${toName} (via Village)`;
+    case "co_tenure": {
+      if (ev.apart) return `also worked at ${org ?? "the same company"}, not at the same time as ${toName}`;
+      const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
+      const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
+      const years = from === void 0 ? "" : ev.ongoing ? ` (since ${from})` : to && to !== from ? ` (${from} to ${to})` : ` (${from})`;
+      return `worked with ${toName}${org ? ` at ${org}` : ""}${years}`;
+    }
+    case "same_school_cohort":
+      return `went to ${typeof ev.school === "string" ? ev.school : "school"} with ${toName}`;
+    case "same_current_company":
+      return `works with ${toName}${org ? ` at ${org}` : ""}`;
+    case "linkedin_recommendation":
+      return ev.authorId === fromId ? `recommended ${toName} on LinkedIn` : `was recommended on LinkedIn by ${toName}`;
+    case "linkedin_mention":
+      return ev.authorId === fromId ? `mentioned ${toName} in a LinkedIn post` : `was mentioned by ${toName} in a LinkedIn post`;
+    case "student_says_close":
+      return `is close to ${toName} (you said)`;
+    case "common_contacts": {
+      const n = typeof ev.n === "number" ? ev.n : 0;
+      return n === 1 ? `has a contact in common with ${toName}` : `has ${n} contacts in common with ${toName}`;
+    }
+    case "linkedin_engagement":
+      return engagementPhrase(fromId, ev, toName);
+    case "instagram_mutual":
+      return `follows ${toName} on Instagram and they follow back`;
+    case "x_mutual":
+      return `follows ${toName} on X and they follow back`;
+    case "instagram_follow":
+    case "x_follow": {
+      const where = tie.kind === "instagram_follow" ? "Instagram" : "X";
+      return ev.followerId === fromId ? `follows ${toName} on ${where}` : `is followed by ${toName} on ${where}`;
+    }
+    default:
+      return `knows ${toName}`;
+  }
+}
+var times = (n, one, many) => n === 1 ? one : many.replace("{n}", String(n));
+function engagementPhrase(fromId, ev, toName) {
+  const counts = ev.counts ?? {};
+  const mine = counts[fromId] ?? {};
+  const theirs = Object.entries(counts).find(([id]) => id !== fromId)?.[1] ?? {};
+  if (ev.reciprocal) return `trades comments with ${toName} on LinkedIn`;
+  if (theirs.replies)
+    return `has had ${times(theirs.replies, "a reply", "{n} replies")} from ${toName} on LinkedIn`;
+  if (mine.comments)
+    return `has left ${times(mine.comments, "a comment", "{n} comments")} on ${toName}’s posts`;
+  if (mine.replies) return `has replied to ${toName}’s ${times(mine.replies, "comment", "comments")}`;
+  if (theirs.comments)
+    return `has had ${times(theirs.comments, "a comment", "{n} comments")} from ${toName} on their posts`;
+  if (mine.reposts) return `has reposted ${toName}`;
+  if (theirs.reposts) return `has been reposted by ${toName}`;
+  if (mine.reactions) return `has reacted to ${times(mine.reactions, "a post", "{n} posts")} by ${toName}`;
+  if (theirs.reactions)
+    return `has had ${times(theirs.reactions, "a reaction", "{n} reactions")} from ${toName} on LinkedIn`;
+  return `follows ${toName}’s posts on LinkedIn`;
+}
+function pairPhrase(fromId, pair, toName, now = /* @__PURE__ */ new Date()) {
+  if (!pair) return `knows ${toName}`;
+  const top = strongestTie(pair, now);
+  const head = hopEvidence(fromId, top, toName);
+  const support = strongestSupport(pair, now);
+  if (!support || support === top) return head;
+  return `${head}, and ${hopEvidence(fromId, support, toName)}`;
+}
+function mutualIntroducers(pairs, targetId, candidates) {
+  const out = /* @__PURE__ */ new Set();
+  if (!targetId) return out;
+  for (const c of candidates)
+    if (MUTUAL_TIE_KINDS.has(c.kind) && c.introducerId !== targetId) out.add(c.introducerId);
+  for (const pair of pairs.values()) {
+    if (!pair.kinds.some((k) => MUTUAL_TIE_KINDS.has(k))) continue;
+    if (pair.aId === targetId) out.add(pair.bId);
+    else if (pair.bId === targetId) out.add(pair.aId);
+  }
+  return out;
+}
+function routingGraph(input, pairs, now, mutuals = /* @__PURE__ */ new Set()) {
+  const g = makeGraph();
+  const ask = /* @__PURE__ */ new Map();
+  const scores = /* @__PURE__ */ new Map();
+  const lifted = /* @__PURE__ */ new Set();
+  const floor = firstHopFloor(input.goal);
+  for (const p2 of input.people.values()) {
+    if (p2.id === input.targetId || !usable2(p2, now)) continue;
+    const mutual = mutuals.has(p2.id);
+    const score = mutual ? Math.max(p2.score, MUTUAL_MIN_SCORE) : p2.score;
+    const passes = p2.score > 0 && p2.score >= floor;
+    if (!passes && !mutual) continue;
+    if (!passes) lifted.add(p2.id);
+    const a = p2.pAsk !== void 0 ? Math.max(0, Math.min(1, p2.pAsk)) : pAsk({ ...p2, score });
+    ask.set(p2.id, a);
+    scores.set(p2.id, score);
+    addEdge(g, USER_NODE, p2.id, a, "strength", "", true);
+  }
+  for (const pair of pairs.values()) {
+    if (!isRoutable(pair)) continue;
+    const know = pKnow(pair);
+    if (know <= 0) continue;
+    const ends = [pair.aId, pair.bId];
+    if (ends.some((id) => id !== input.targetId && !usable2(input.people.get(id), now))) continue;
+    const top = strongestTie(pair, now)?.kind ?? pair.kinds[0];
+    const ab = pKnowDirected(pair, pair.aId, pair.bId);
+    const ba = pKnowDirected(pair, pair.bId, pair.aId);
+    if (ab === ba) addEdge(g, pair.aId, pair.bId, Math.min(0.999, ab * HOP_PENALTY), top, "");
+    else {
+      addEdge(g, pair.aId, pair.bId, Math.min(0.999, ab * HOP_PENALTY), top, "", true);
+      addEdge(g, pair.bId, pair.aId, Math.min(0.999, ba * HOP_PENALTY), top, "", true);
+    }
+  }
+  return { g, ask, scores, lifted };
+}
+function rankWarmPaths(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const target = input.people.get(input.targetId);
+  const tName = input.target?.name ?? target?.name ?? "them";
+  const direct = target && target.score >= DIRECT_TIE_SCORE ? (() => {
+    const band = TIE_BAND_LABELS[tieBand(target.score)];
+    return { score: target.score, band, text: `You know ${tName} (${band} · ${target.score})` };
+  })() : void 0;
+  const blocked = input.blockedPairs;
+  const candidates = (input.candidates ?? []).filter(
+    (c) => !blocked?.has(pk(c.introducerId, input.targetId))
+  );
+  const pairs = withCommonContacts(
+    dropBlocked(withExternal(dropBlocked(input.pairs, blocked), input.targetId, candidates), blocked),
+    now
+  );
+  const mutuals = mutualIntroducers(pairs, input.targetId, candidates);
+  const rg = routingGraph(input, pairs, now, mutuals);
+  const { g, ask } = rg;
+  const rT = targetReceptivity(input.target ?? {});
+  const k = input.k ?? 12;
+  const maxHops = input.maxHops ?? 3;
+  const found = [];
+  const score = (nodes) => {
+    const hops = [];
+    let p2 = 1;
+    let old = false;
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const from = nodes[i];
+      const to = nodes[i + 1];
+      if (i === 0) {
+        const a = ask.get(to);
+        hops.push({ fromId: from, toId: to, p: a, kind: "strength" });
+        p2 *= a;
+        const last = input.people.get(to)?.lastContactAt;
+        if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY13) old = true;
+        continue;
+      }
+      const pair = pairs.get(pk(from, to));
+      const know = pKnowDirected(pair, from, to);
+      hops.push({
+        fromId: from,
+        toId: to,
+        p: know,
+        kind: strongestTie(pair, now)?.kind ?? pair.kinds[0],
+        band: hopBand(know),
+        ...pairFading(pair, now) ? { fading: true } : {}
+      });
+      p2 *= know;
+      if (pairIsOld(pair, now)) old = true;
+    }
+    p2 *= rT * HOP_PENALTY ** (hops.length - 2);
+    if (old) p2 *= OLD_EVIDENCE_FACTOR;
+    p2 = Math.min(1, p2);
+    return { nodes, hops, p: p2, band: pathBand(p2), firstHopId: nodes[1] };
+  };
+  const viaMutual = (nodes) => nodes.length === 3 && mutuals.has(nodes[1]);
+  for (const nodes of kShortestPaths(g, USER_NODE, input.targetId, k, maxHops)) {
+    if (nodes.length < 3) continue;
+    if (rg.lifted.has(nodes[1]) && !viaMutual(nodes)) continue;
+    found.push(score(nodes));
+  }
+  for (const m of mutuals) {
+    if (!ask.has(m) || !pairs.has(pk(m, input.targetId))) continue;
+    if (found.some((f) => f.nodes.length === 3 && f.firstHopId === m)) continue;
+    found.push(score([USER_NODE, m, input.targetId]));
+  }
+  for (const f of found)
+    if (viaMutual(f.nodes) && (f.p <= MIN_PATH_P || rg.lifted.has(f.firstHopId))) f.weak = true;
+  if (!direct && target && target.score > 0 && input.target?.pReply !== void 0) {
+    const p2 = Math.max(0, Math.min(1, input.target.pReply));
+    found.push({
+      nodes: [USER_NODE, input.targetId],
+      hops: [{ fromId: USER_NODE, toId: input.targetId, p: p2, kind: "strength" }],
+      p: p2,
+      band: pathBand(p2),
+      firstHopId: input.targetId
+    });
+  }
+  found.sort(
+    (a, b) => b.p - a.p || a.nodes.length - b.nodes.length || a.nodes.join(">").localeCompare(b.nodes.join(">"))
+  );
+  const viable = found.filter((f) => f.p > MIN_PATH_P || viaMutual(f.nodes));
+  if (!viable.length) return direct ? { paths: [], direct } : { paths: [], fallback: "cold" };
+  const firstHops = new Set(viable.map((f) => f.firstHopId));
+  const otherWays = firstHops.size - 1;
+  const chosen = [];
+  const seenFirst = /* @__PURE__ */ new Set();
+  const middle = /* @__PURE__ */ new Map();
+  for (const f of viable) {
+    if (chosen.length >= (input.limit ?? 5)) break;
+    if (seenFirst.has(f.firstHopId)) continue;
+    const mids = f.nodes.slice(2, -1);
+    if (mids.some((m) => (middle.get(m) ?? 0) >= 2)) continue;
+    seenFirst.add(f.firstHopId);
+    for (const m of mids) middle.set(m, (middle.get(m) ?? 0) + 1);
+    chosen.push(f);
+  }
+  const nameOf2 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
+  return {
+    ...direct ? { direct } : {},
+    paths: chosen.map((f) => ({
+      ...f,
+      hops: f.hops.map(
+        (h, i) => i === 0 ? h : { ...h, phrase: pairPhrase(h.fromId, pairs.get(pk(h.fromId, h.toId)), nameOf2(h.toId), now) }
+      ),
+      otherWays,
+      reasonText: reasonText(f, input, pairs, tName, otherWays, now, rg.scores)
+    }))
+  };
+}
+function reasonText(f, input, pairs, tName, otherWays, now, scores = /* @__PURE__ */ new Map()) {
+  const others = otherWays > 0 ? ` ${otherWays} other ${otherWays === 1 ? "way" : "ways"} in.` : "";
+  if (f.nodes.length === 2) {
+    const t = input.people.get(input.targetId);
+    const band = t ? `${TIE_BAND_LABELS[tieBand(t.score)]} · ${t.score}` : "";
+    return `Write to ${tName} directly${band ? ` (${band})` : ""}.${others}`;
+  }
+  const a = input.people.get(f.nodes[1]);
+  const aScore = scores.get(a.id) ?? a.score;
+  const last = f.nodes.length === 3 ? pairs.get(pk(f.nodes[1], f.nodes[2])) : void 0;
+  if (last?.kinds.includes("linkedin_mutual")) {
+    const top = strongestTie(last, now);
+    const how = pairPhrase(a.id, last, tName, now);
+    const also = top && top.kind !== "linkedin_mutual" ? " (and is connected to them on LinkedIn)" : "";
+    const closeness = TIE_BAND_LABELS[tieBand(aScore)].toLowerCase();
+    const weak = f.weak ? " A weaker route, but a real connection." : "";
+    return `Through ${a.name}, a ${closeness} tie (${aScore}): ${a.name} ${how}${also}.${weak}${others}`;
+  }
+  const nameOf2 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
+  const phrases = [];
+  for (let i = 1; i < f.nodes.length - 1; i++) {
+    const from = f.nodes[i];
+    const to = f.nodes[i + 1];
+    phrases.push(pairPhrase(from, pairs.get(pk(from, to)), nameOf2(to), now));
+  }
+  const head = `${a.name} (${TIE_BAND_LABELS[tieBand(aScore)]} · ${aScore}) ${phrases[0]}`;
+  const rest = phrases.slice(1).map((p2) => `, who ${p2}`).join("");
+  return `${head}${rest}.${weakLink(f, input, pairs, nameOf2)}${others}`;
+}
+function weakLink(f, input, pairs, nameOf2) {
+  const later = f.hops.slice(1);
+  if (later.length < 2) return "";
+  const weakest = [...later].sort((x, y) => x.p - y.p)[0];
+  const band = hopBand(weakest.p);
+  if (band !== "connected" && band !== "unclear") return "";
+  if (later.every((h) => hopBand(h.p) === band)) return "";
+  const from = input.people.get(weakest.fromId)?.name ?? nameOf2(weakest.fromId);
+  const pair = pairs.get(pk(weakest.fromId, weakest.toId));
+  const top = pair ? strongestTie(pair, input.now ?? /* @__PURE__ */ new Date()) : void 0;
+  return ` The weak link: ${from} ${hopEvidence(weakest.fromId, top, nameOf2(weakest.toId))}.`;
+}
+
+// supabase/functions/_shared/friends/shares.ts
+function emailHash(email) {
+  return sha256Hex(`orbit-friend:${normalizeEmail(email)}`);
+}
+async function refreshFriendShares(db2, ownerId2, now, src = NO_SOURCES) {
+  const rows = await db2.sql`
+    select p.id, p.display_name, p.title, p.headline, p.org_raw, o.name as org_name, o.domains, p.school, p.is_alumni,
+           p.linkedin_member_id, p.linkedin_slug, p.primary_email, ts.share_score::int as share_score,
+           tl.closeness::int as label
+      from orbit.people p
+      left join orbit.organizations o on o.id = p.org_id
+      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
+      left join orbit.tie_labels tl on tl.user_id = p.user_id and tl.person_id = p.id
+     where p.user_id = ${ownerId2}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
+       and p.hidden_at is null and not p.do_not_contact and not p.private and p.listed
+       and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])`;
+  const identities = await db2.sql`
+    select person_id, kind, value_norm from orbit.person_identities
+     where user_id = ${ownerId2}::uuid and kind in ('email', 'linkedin_member', 'linkedin_slug')`;
+  const byPerson = /* @__PURE__ */ new Map();
+  for (const i of identities) {
+    const cur = byPerson.get(i.person_id) ?? {};
+    if (i.kind === "email" && !cur.email) cur.email = i.value_norm;
+    if (i.kind === "linkedin_member" && !cur.member) cur.member = i.value_norm;
+    if (i.kind === "linkedin_slug" && !cur.slug) cur.slug = i.value_norm;
+    byPerson.set(i.person_id, cur);
+  }
+  const out = [];
+  for (const r of rows) {
+    const ids = byPerson.get(r.id) ?? {};
+    const member = r.linkedin_member_id ?? ids.member ?? null;
+    const slug = (r.linkedin_slug ?? ids.slug)?.toLowerCase() ?? null;
+    const email = r.primary_email ?? ids.email;
+    const hash = email?.includes("@") ? await emailHash(email) : null;
+    if (!member && !slug && !hash) continue;
+    const closeness = r.share_score !== null ? shareCloseness(r.share_score) : r.label && TIE_LABEL_MIDPOINTS[r.label] !== void 0 ? shareCloseness(TIE_LABEL_MIDPOINTS[r.label]) : 1;
+    out.push({
+      owner_user_id: ownerId2,
+      person_id: r.id,
+      display_name: r.display_name,
+      title: r.title ?? r.headline ?? null,
+      company: r.org_name ?? r.org_raw ?? null,
+      company_domain: r.domains?.[0]?.toLowerCase() ?? null,
+      linkedin_member_id: member,
+      linkedin_slug: slug,
+      email_hash: hash,
+      school: r.school ?? null,
+      is_alumni: !!r.is_alumni,
+      closeness
+    });
+  }
+  await db2.begin(async (tx) => {
+    await tx.sql`delete from orbit.friend_shares where owner_user_id = ${ownerId2}::uuid`;
+    for (let i = 0; i < out.length; i += 500) {
+      const json2 = JSON.stringify(out.slice(i, i + 500));
+      await tx.sql`
+        insert into orbit.friend_shares (owner_user_id, person_id, display_name, title, company, company_domain,
+                                         linkedin_member_id, linkedin_slug, email_hash, school, is_alumni, closeness,
+                                         updated_at)
+        select ${ownerId2}::uuid, (r ->> 'person_id')::uuid, r ->> 'display_name', r ->> 'title', r ->> 'company',
+               r ->> 'company_domain', r ->> 'linkedin_member_id', r ->> 'linkedin_slug', r ->> 'email_hash',
+               r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, ${now}::timestamptz
+          from jsonb_array_elements(${json2}::jsonb) r`;
+    }
+  });
+  return out.length;
+}
+function shareRefreshKey(ownerId2, now, why = "change") {
+  return `friends:refresh:${ownerId2}:${why}:${now.getTime()}`;
+}
+async function hasActiveFriend(db2, ownerId2) {
+  const [r] = await db2.sql`
+    select exists (select 1 from orbit.friendships f
+                    where f.status = 'active' and (f.a = ${ownerId2}::uuid or f.b = ${ownerId2}::uuid)) as ok`;
+  return !!r?.ok;
+}
+
+// supabase/functions/_shared/paths/externalCandidates.ts
+var EXTERNAL_CACHE_MS = 30 * 864e5;
+
+// supabase/functions/_shared/paths/find.ts
+var DAY14 = 864e5;
+var TIE_KIND_SET = new Set(TIE_KINDS);
+var personColumns = (hidden) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
+       o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
+       p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
+  from orbit.people p
+  left join orbit.organizations o on o.id = p.org_id
+  left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
+ where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null
+   and orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[])`;
+var RANKING_EVIDENCE_KEYS = [
+  "reciprocal",
+  "wBy",
+  "threads",
+  "events",
+  "messages",
+  "items",
+  "firstAt",
+  "lastAt",
+  "ongoing",
+  "current",
+  "toYear"
+];
+var slimKey = (k) => k === "current" ? `'current', case when jsonb_typeof(t.evidence->'current') = 'array'
+         then (select coalesce(jsonb_agg(0), '[]'::jsonb) from jsonb_array_elements(t.evidence->'current')) end` : `'${k}', t.evidence->'${k}'`;
+var SLIM_EVIDENCE = `jsonb_strip_nulls(jsonb_build_object(${RANKING_EVIDENCE_KEYS.map(slimKey).join(", ")}))`;
+var TIE_COLUMNS = (slim) => `t.a_person_id, t.b_person_id, t.kind, t.weight, t.confidence, ${slim ? SLIM_EVIDENCE : "t.evidence"} as evidence,
+   t.first_seen_at, t.last_seen_at`;
+async function graphContext(db2, userId, now, src = NO_SOURCES) {
+  const intros = await db2.sql`
+    select introducer_person_id, status, asked_at, outcome_at from orbit.intro_requests
+     where user_id = ${userId}::uuid and introducer_person_id is not null`;
+  const goals = await db2.sql`
+    select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`;
+  const targetOrgs = new Set(
+    goals.flatMap((g) => g.targets?.organizations ?? []).map((o) => o.toLowerCase().trim())
+  );
+  const owes = await db2.sql`
+    select distinct m.from_person_id as person_id from orbit.threads t
+      join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
+     where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
+       and t.provider <> all(${src.excluded.providers}::text[])
+       and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY14)}::timestamptz`;
+  const blockedRows = await db2.sql`
+    select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`;
+  return {
+    intros,
+    targetOrgs,
+    owes: new Set(owes.map((o) => o.person_id)),
+    blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
+    src,
+    hidden: await hiddenPeople(db2, userId, src)
+  };
+}
+function graphPerson(r, c, now) {
+  const mine = c.intros.filter((i) => i.introducer_person_id === r.id);
+  const declined = mine.filter((i) => i.status === "declined").map((i) => iso3(i.outcome_at ?? i.asked_at)).sort().pop();
+  const org = r.org_name ?? r.org_raw ?? void 0;
+  return {
+    id: r.id,
+    name: r.first_name ?? r.display_name.split(/\s+/)[0],
+    displayName: r.display_name,
+    score: r.score ?? 0,
+    reciprocity: num3(r.reciprocity),
+    sharesGoalTargetOrg: !!org && c.targetOrgs.has(org.toLowerCase().trim()),
+    askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY14),
+    introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
+    owesReply: c.owes.has(r.id),
+    lastContactAt: iso3(r.last_interaction_at) ?? void 0,
+    hidden: !!r.hidden_at || r.do_not_contact,
+    declinedIntroAt: declined,
+    title: r.title ?? void 0,
+    org,
+    isAlumni: r.is_alumni,
+    linkedinUrl: r.linkedin_url ?? void 0,
+    memberId: r.linkedin_member_id ?? void 0,
+    doNotContact: r.do_not_contact
+  };
+}
+var tieKey = (a, b, kind) => `${a}|${b}|${kind}`;
+function tieOf(t, userId) {
+  return {
+    id: tieKey(t.a_person_id, t.b_person_id, t.kind),
+    userId,
+    aId: t.a_person_id,
+    bId: t.b_person_id,
+    kind: t.kind,
+    weight: num3(t.weight),
+    confidence: num3(t.confidence),
+    evidence: t.evidence ?? {},
+    firstSeenAt: iso3(t.first_seen_at) ?? void 0,
+    lastSeenAt: iso3(t.last_seen_at) ?? void 0
+  };
+}
+function addTies(g, rows) {
+  const off = new Set(g.ctx.src.excluded.tieKinds);
+  for (const t of rows) {
+    if (!TIE_KIND_SET.has(t.kind) || t.a_person_id === g.selfId || t.b_person_id === g.selfId) continue;
+    if (off.has(t.kind) || g.ctx.hidden.has(t.a_person_id) || g.ctx.hidden.has(t.b_person_id)) continue;
+    const tie = tieOf(t, g.userId);
+    g.ties.set(tie.id, tie);
+  }
+}
+function rebuildPairs(g) {
+  g.pairs = combineTies([...g.ties.values()], g.now);
+}
+async function loadGraph(db2, userId, now, opts = {}) {
+  return loadWhole(db2, userId, now, opts.slim ?? false, opts.sources);
+}
+async function loadWhole(db2, userId, now, slim, src = NO_SOURCES) {
+  const rows = await db2.query(`select ${personColumns("$2")}`, [userId, src.hidden]);
+  const ctx = await graphContext(db2, userId, now, src);
+  const g = graphOf(userId, now, ctx, rows);
+  addTies(
+    g,
+    await db2.query(`select ${TIE_COLUMNS(slim)} from orbit.ties t where t.user_id = $1::uuid`, [
+      userId
+    ])
+  );
+  rebuildPairs(g);
+  if (!slim) for (const k of g.pairs.keys()) g.full.add(k);
+  return g;
+}
+function graphOf(userId, now, ctx, rows) {
+  let selfId = null;
+  const people = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    if (r.is_self) selfId = r.id;
+    else people.set(r.id, graphPerson(r, ctx, now));
+  }
+  return {
+    userId,
+    now,
+    ctx,
+    selfId,
+    people,
+    pairs: /* @__PURE__ */ new Map(),
+    blocked: ctx.blocked,
+    ties: /* @__PURE__ */ new Map(),
+    full: /* @__PURE__ */ new Set()
+  };
+}
+async function resolvePersonRef(db2, userId, p2) {
+  const url = cleanLinkedInUrl(p2.linkedinUrl);
+  const slug = linkedInSlugOf(url);
+  const [hit] = await db2.sql`
+    select p.id from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
+       and ((${p2.memberId ?? null}::text is not null and p.linkedin_member_id = ${p2.memberId ?? null})
+         or (${slug ?? null}::text is not null and lower(p.linkedin_slug) = ${slug ?? null})
+         or (${url ?? null}::text is not null and lower(rtrim(p.linkedin_url, '/')) = ${url ?? null})
+         or exists (select 1 from orbit.person_identities i where i.person_id = p.id
+                     and ((i.kind = 'linkedin_member' and i.value_norm = ${p2.memberId ?? ""})
+                       or (i.kind = 'linkedin_slug' and i.value_norm = ${slug ?? ""}))))
+     order by p.merged_into is null desc limit 1`;
+  if (hit) return hit.id;
+  const name = p2.name.trim().toLowerCase();
+  if (!name) return null;
+  const byName = await db2.sql`
+    select id from orbit.people
+     where user_id = ${userId}::uuid and deleted_at is null and not is_self and lower(display_name) = ${name}
+     limit 2`;
+  return byName.length === 1 ? byName[0].id : null;
+}
+function bestReach(g, personId, goal, now) {
+  const p2 = g.people.get(personId);
+  if (!p2) return null;
+  const r = rankWarmPaths({
+    targetId: personId,
+    target: { name: p2.name, isAlum: p2.isAlumni, title: p2.title },
+    goal,
+    people: g.people,
+    pairs: g.pairs,
+    blockedPairs: g.blocked,
+    now,
+    limit: 1
+  });
+  if (r.direct) return Math.min(1, r.direct.score / 100);
+  return r.paths[0]?.p ?? null;
+}
 
 // supabase/functions/_shared/research/engineWeb.ts
 var PAGE_FETCH_MS = 6e3;
@@ -39112,18 +37175,18 @@ function readExaPerson(r) {
 function leadJob(jobs, filters) {
   const now = jobs.filter((j) => j.current);
   if (now.length <= 1) return now[0];
-  const has2 = (hay, needle) => {
+  const has = (hay, needle) => {
     const h = norm2(hay);
     const n = norm2(needle);
     return !!h && !!n && (h === n || h.startsWith(`${n} `) || h.includes(` ${n}`) || n.startsWith(`${h} `));
   };
   const orgs = filters?.currentOrgs ?? [];
-  const atAsked = orgs.length ? now.find((j) => orgs.some((o) => has2(j.org, o))) : void 0;
+  const atAsked = orgs.length ? now.find((j) => orgs.some((o) => has(j.org, o))) : void 0;
   if (atAsked) return atAsked;
   const titles = filters?.titles ?? [];
   const first = now[0];
-  if (titles.length && !titles.some((t) => has2(first.title, t))) {
-    const asked = now.find((j) => titles.some((t) => has2(j.title, t)));
+  if (titles.length && !titles.some((t) => has(first.title, t))) {
+    const asked = now.find((j) => titles.some((t) => has(j.title, t)));
     if (asked) return asked;
   }
   return first;
@@ -39476,14 +37539,14 @@ async function sourceFromWeb(o) {
   );
   notes.push(`searched ${gathered.hits.length} hits, read ${pages.length} pages`);
   const found = /* @__PURE__ */ new Map();
-  const keyOf3 = (name, email, dept) => email ? `em:${email}` : `nm:${name.toLowerCase()}|${(dept ?? o.ask.place).toLowerCase()}`;
+  const keyOf2 = (name, email, dept) => email ? `em:${email}` : `nm:${name.toLowerCase()}|${(dept ?? o.ask.place).toLowerCase()}`;
   const cleanName2 = (n) => n.replace(/\s+/g, " ").replace(/^(?:dr|prof|professor)\.?\s+/i, "").replace(/,.*$/, "").trim();
   for (const { page: page2, people } of read)
     for (const p2 of people) {
       const name = cleanName2(p2.name);
       if (!name || name.split(" ").length < 2) continue;
       const email = cleanEmail(p2.email);
-      const k = keyOf3(name, email, p2.department);
+      const k = keyOf2(name, email, p2.department);
       const prev = found.get(k);
       if (prev) {
         fill(prev.person, { ...p2, email: email ?? null });
@@ -41371,7 +39434,7 @@ async function runWarmupStep(s, userId, stepId) {
        where id = ${stepId}::uuid and status = 'running'`;
     await touch(db2, st.warmup_id);
   };
-  const dayStart2 = zonedTime(localParts(now, tz).key, 0, 0, tz);
+  const dayStart2 = zonedTime2(localParts(now, tz).key, 0, 0, tz);
   const [take3] = await db2.sql`
     select allowed, reason, retry_at from orbit.warmup_take(
       ${userId}::uuid, ${st.person_id}::uuid, ${stepId}::uuid, ${st.kind}, ${accountId},
@@ -42315,7 +40378,7 @@ async function ingestEvents(d, events) {
 }
 
 // supabase/functions/orbit-worker/handlers/calendar.ts
-var DAY17 = 864e5;
+var DAY15 = 864e5;
 var PAGES_MAX = 20;
 function calendarHandlers(deps) {
   const google = googleFor(deps);
@@ -42343,8 +40406,8 @@ function calendarHandlers(deps) {
           try {
             page2 = await api.events(
               syncToken ? { syncToken, pageToken } : {
-                timeMin: new Date(now.getTime() - 730 * DAY17).toISOString(),
-                timeMax: new Date(now.getTime() + 90 * DAY17).toISOString(),
+                timeMin: new Date(now.getTime() - 730 * DAY15).toISOString(),
+                timeMax: new Date(now.getTime() + 90 * DAY15).toISOString(),
                 pageToken
               }
             );
@@ -42734,31 +40797,6 @@ ${lines.join("\n")}
 }
 
 // supabase/functions/orbit-worker/handlers/classify.ts
-var BOUNCE_SENDER = /^(?:mailer-daemon|postmaster|mail delivery (?:subsystem|system)|noreply@.*bounce)/i;
-var BOUNCE_SUBJECT = /\b(?:undeliverable|delivery (?:status notification|failure|has failed)|returned mail|address not found|mail delivery failed)\b/i;
-async function maybeBounce(db2, userId, messageId, now) {
-  const [m] = await db2.sql`
-    select m.from_addr, m.subject, t.external_id as thread_external_id
-      from orbit.messages m join orbit.threads t on t.id = m.thread_id
-     where m.id = ${messageId}::uuid and m.user_id = ${userId}::uuid`;
-  if (!m) return;
-  const from = (m.from_addr ?? "").toLowerCase();
-  if (!BOUNCE_SENDER.test(from) && !BOUNCE_SUBJECT.test(m.subject ?? "")) return;
-  const [d] = await db2.sql`
-    select d.id, d.goal_id, d.person_id, p.display_name
-      from orbit.drafts d join orbit.people p on p.id = d.person_id
-     where d.user_id = ${userId}::uuid and d.status = 'sent' and d.thread_external_id = ${m.thread_external_id}
-     order by d.sent_at desc limit 1`;
-  if (!d) return;
-  await tripBreaker(db2, userId, {
-    goalId: d.goal_id,
-    reason: "bounce",
-    personId: d.person_id,
-    personName: d.display_name,
-    messageId,
-    now
-  });
-}
 var scorePersonKey = (userId, personId, now) => `score.person:${userId}:rapport:${personId}:${now.toISOString().slice(0, 13)}`;
 function classifyHandlers(deps, agents = { env: {} }) {
   return {
@@ -42775,7 +40813,6 @@ function classifyHandlers(deps, agents = { env: {} }) {
       }
       if (!id) return;
       const r = await classifyMessage(ctx.db, userId, id, { now: ctx.now(), claude: deps.claude });
-      if (r.skipped === "automated" && p2.history !== true) await maybeBounce(ctx.db, userId, id, ctx.now());
       if (!r.replyClass) return;
       const { personId } = await readRapport(ctx.db, userId, id, { claude: deps.claude, llm: r.rapport });
       if (personId)
@@ -43816,7 +41853,7 @@ async function pool(items, n, fn) {
 }
 var GROUP_MAX4 = 8;
 var CLASSIFY_WINDOW_DAYS = 180;
-var DAY18 = 864e5;
+var DAY16 = 864e5;
 var addrs = (raw) => parseAddressList(raw).map(parseAddress).filter((a) => a.email.includes("@"));
 function parseMail(m, self) {
   const labels = m.labelIds ?? [];
@@ -43856,12 +41893,12 @@ async function ingestGmail(d, refs) {
   const ids = [...new Set(refs.map((r) => r.id))];
   if (!ids.length) return stats;
   const self = await loadSelf(db2, userId);
-  const stored2 = new Set(
+  const stored = new Set(
     (await db2.sql`
         select external_id from orbit.messages
          where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${ids}::text[])`).map((r) => r.external_id)
   );
-  const todo = ids.filter((id) => !stored2.has(id));
+  const todo = ids.filter((id) => !stored.has(id));
   if (!todo.length) return stats;
   const metas = await pool(
     todo,
@@ -44014,7 +42051,7 @@ async function ingestGmail(d, refs) {
         inserted++;
         stats.stored++;
         if (m.outbound && !m.automated && exemplarText(body2)) sent.push({ id: row.id, body: body2 });
-        if (networking && !m.outbound && !m.automated && d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY18)
+        if (networking && !m.outbound && !m.automated && d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY16)
           classify.push({ id: row.id, externalId: m.id });
       } else if (body2 !== null)
         await db2.sql`
@@ -44142,7 +42179,7 @@ var DEEP_CAP = 5e4;
 var CHAIN_DELAY_SEC = 5;
 var RECOVERY_DAYS = 30;
 var HISTORY_PAGES_MAX = 20;
-var DAY19 = 864e5;
+var DAY17 = 864e5;
 var FILL_STALE_MS = 60 * 6e4;
 function bodyFillDue(state, now) {
   if (!state) return true;
@@ -44164,7 +42201,7 @@ function phaseQuery(bf, now) {
   if (bf.phase === "recent") return `newer_than:${bf.days ?? 90}d -in:chats`;
   const sec = (ms2) => Math.floor(ms2 / 1e3);
   const t = now.getTime();
-  return `after:${sec(t - 730 * DAY19)} before:${sec(t - 90 * DAY19)} -in:chats`;
+  return `after:${sec(t - 730 * DAY17)} before:${sec(t - 90 * DAY17)} -in:chats`;
 }
 var reauth = async (fn) => {
   try {
@@ -44378,12 +42415,12 @@ function gmailHandlers(deps) {
       if (!pageToken) break;
     }
     const ids = [...new Set(refs.map((r) => r.id))];
-    const stored2 = new Set(
+    const stored = new Set(
       (await ctx.db.sql`
           select external_id from orbit.messages
            where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${ids}::text[])`).map((r) => r.external_id)
     );
-    const fresh = ids.filter((id) => !stored2.has(id));
+    const fresh = ids.filter((id) => !stored.has(id));
     const batch = fresh.slice(0, PAGE_SIZE);
     await ingestGmail(
       { db: ctx.db, queue: ctx.queue, api, userId, now, jobKey: `gmail:${job.msgId}`, embed },
@@ -44789,7 +42826,7 @@ var JOB_BUDGET_MS = 6e4;
 var RELATION_PAGES_PER_JOB = 2;
 var CHATS_PER_JOB = 4;
 var FRESH_FOR_MS = 7 * 864e5;
-var DAY20 = 864e5;
+var DAY18 = 864e5;
 var str6 = (v) => typeof v === "string" && v ? v : void 0;
 function linkedinHandlers(deps) {
   const sleep = deps.sleep ?? ((ms2) => new Promise((r) => setTimeout(r, ms2)));
@@ -44931,7 +42968,7 @@ function linkedinHandlers(deps) {
           });
           continue;
         }
-        const after = state.short && state.chatsAfter ? state.chatsAfter : new Date(now.getTime() - 730 * DAY20).toISOString();
+        const after = state.short && state.chatsAfter ? state.chatsAfter : new Date(now.getTime() - 730 * DAY18).toISOString();
         const page2 = await call(() => unipile.chats(accountId, { after, cursor: state.chatsCursor }));
         if (!page2.ok) throw new Error(`unipile chats ${page2.status ?? page2.kind}`);
         const chats = page2.value.items;
@@ -44968,7 +43005,7 @@ function linkedinHandlers(deps) {
             return !at || at > floor;
           }) : msgs.value;
           if (!kept.length) continue;
-          const stored2 = await storeChat(
+          const stored = await storeChat(
             ctx.db,
             userId,
             self,
@@ -44984,9 +43021,9 @@ function linkedinHandlers(deps) {
             now,
             ownIds
           );
-          if (stored2.inserted) for (const p2 of stored2.personIds) touched.add(p2);
-          for (const m of stored2.inbound)
-            if (now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY20)
+          if (stored.inserted) for (const p2 of stored.personIds) touched.add(p2);
+          for (const m of stored.inbound)
+            if (now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY18)
               await ctx.queue.enqueue({
                 kind: "classify.message",
                 userId,
@@ -45145,9 +43182,9 @@ function looksLikeSchool(name) {
 }
 
 // supabase/functions/_shared/roles/discover.ts
-var DAY21 = 864e5;
-var LOOKUP_RECHECK_MS = 30 * DAY21;
-var LOOKUP_FAILED_RECHECK_MS = 3 * DAY21;
+var DAY19 = 864e5;
+var LOOKUP_RECHECK_MS = 30 * DAY19;
+var LOOKUP_FAILED_RECHECK_MS = 3 * DAY19;
 var DISCOVERY_PER_DAY = 500;
 var PAGES_PER_COMPANY = 4;
 var PAGE_MAX_BYTES = 15e5;
@@ -45895,13 +43932,13 @@ async function linkedinSearch(net, access, q) {
 var roleSources = { keep, text: text2, linkedinSearch, readUrl };
 
 // supabase/functions/_shared/roles/tick.ts
-var DAY22 = 864e5;
+var DAY20 = 864e5;
 var TICK_MS = 4e4;
 var TICK_MAX_BYTES = BOARD_BYTES_PER_TICK;
-var LIST_UNSEEN_MS = 3 * DAY22;
-var CLOSED_KEEP_MS = 60 * DAY22;
+var LIST_UNSEEN_MS = 3 * DAY20;
+var CLOSED_KEEP_MS = 60 * DAY20;
 var TOPUP_HOUR = 6;
-var TOPUP_ACTIVE_MS = 14 * DAY22;
+var TOPUP_ACTIVE_MS = 14 * DAY20;
 var SIMPLIFY_PART = 500;
 var SIMPLIFY_PER_TICK = 2e3;
 var TEXTS_PER_TICK = 15;
@@ -47116,10 +45153,10 @@ function listingText(j) {
     j.degrees.length ? `Degree: ${j.degrees.join(", ")}` : ""
   ].filter(Boolean).join("\n");
 }
-async function readRows(s, deps, userId, stored2, rows, timeouts = ROLE_TIMEOUTS) {
+async function readRows(s, deps, userId, stored, rows, timeouts = ROLE_TIMEOUTS) {
   const out = { read: [], unread: [], failed: 0 };
   if (!rows.length) return out;
-  const profile = stored2.profile;
+  const profile = stored.profile;
   const jobs = new Map(
     (await jobsById(
       s.db,
@@ -47138,7 +45175,7 @@ async function readRows(s, deps, userId, stored2, rows, timeouts = ROLE_TIMEOUTS
       const text4 = await textNow(deps.sources.text(s.db, net, job.id, access), timeouts.text);
       if (text4 === LATER2) {
         notes.add(NOT_READ_NOTE);
-        out.unread.push(await release(s.db, { row, job, posting: "", thin: true }, stored2));
+        out.unread.push(await release(s.db, { row, job, posting: "", thin: true }, stored));
         return;
       }
       const body2 = text4?.trim();
@@ -47157,7 +45194,7 @@ ${body2}`.slice(0, POSTING_CHARS) : listingText(job);
       const reqNote = await requirementsFor(s, b, timeouts);
       if (reqNote) notes.add(reqNote);
       const ready = b.filter((it) => it.reqs);
-      for (const it of b) if (!it.reqs) out.unread.push(await release(s.db, it, stored2));
+      for (const it of b) if (!it.reqs) out.unread.push(await release(s.db, it, stored));
       if (!ready.length) return;
       const fence = makeFence();
       const r = await s.claude.structured({
@@ -47171,7 +45208,7 @@ ${body2}`.slice(0, POSTING_CHARS) : listingText(job);
       if (!r.ok) {
         if ("budgetExceeded" in r || "unconfigured" in r) notes.add(LIMIT_NOTE);
         else notes.add(NOT_READ_NOTE);
-        for (const it of ready) out.unread.push(await release(s.db, it, stored2));
+        for (const it of ready) out.unread.push(await release(s.db, it, stored));
         return;
       }
       const matched = answersFor(
@@ -47197,7 +45234,7 @@ ${body2}`.slice(0, POSTING_CHARS) : listingText(job);
           continue;
         }
         const answers = settleAnswers(answered, it.reqs, profile, ev, it.posting, it.job);
-        out.read.push(await store(s, it, answers, stored2));
+        out.read.push(await store(s, it, answers, stored));
       }
     })
   );
@@ -47205,30 +45242,30 @@ ${body2}`.slice(0, POSTING_CHARS) : listingText(job);
   out.read.sort((a, b) => (b.fit?.score ?? 0) - (a.fit?.score ?? 0) || b.rank - a.rank);
   return out;
 }
-async function release(db2, it, stored2) {
+async function release(db2, it, stored) {
   await db2.sql`update orbit.role_matches set read_at = null where id = ${it.row.id}::uuid and state = 'to_read'`;
   return {
     ...matchOf({ ...it.row, state: "to_read" }, it.job, {
-      evidenceHash: stored2.evidenceHash,
-      profile: stored2.profile
+      evidenceHash: stored.evidenceHash,
+      profile: stored.profile
     }),
-    roughFit: roughFitOf(it.job, stored2.profile, it.thin ? void 0 : it.posting)
+    roughFit: roughFitOf(it.job, stored.profile, it.thin ? void 0 : it.posting)
   };
 }
 var fitColumn = (score) => Math.max(1, Math.min(10, Math.round(score / 10)));
-async function store(s, it, answers, stored2) {
-  const fit = fitOf(answers, { requirements: it.reqs.length, goals: goalsOf(it.job, stored2.profile) });
+async function store(s, it, answers, stored) {
+  const fit = fitOf(answers, { requirements: it.reqs.length, goals: goalsOf(it.job, stored.profile) });
   const now = s.now();
   const [row] = await s.db.sql`
     update orbit.role_matches m set state = 'read', fit = ${fitColumn(fit.score)}::smallint,
            parts = ${{ parts: fit.parts, weights: fit.weights, raw: fit.raw }}::jsonb,
            answers = ${{ ...answers, caps: fit.caps }}::jsonb, caps = ${JSON.stringify(fit.caps)}::jsonb,
            reason = ${answers.reason || null}, gaps = ${JSON.stringify(answers.gaps)}::jsonb,
-           evidence_hash = ${stored2.evidenceHash}, read_at = ${now}::timestamptz
+           evidence_hash = ${stored.evidenceHash}, read_at = ${now}::timestamptz
      where m.id = ${it.row.id}::uuid
      returning m.id::text as id, m.job_id::text as job_id, m.search_id::text as search_id, m.evidence_hash, m.state,
                m.rank, m.fit, m.parts, m.answers, m.caps, m.reason, m.gaps, m.status, m.dismiss_reason, m.read_at`;
-  return matchOf(row, it.job, { evidenceHash: stored2.evidenceHash, profile: stored2.profile });
+  return matchOf(row, it.job, { evidenceHash: stored.evidenceHash, profile: stored.profile });
 }
 function scoreUser(fence, evidence, p2, items) {
   const about = [
@@ -47255,7 +45292,7 @@ ${postings.join("\n\n")}`;
 }
 async function requirementsFor(s, items, timeouts) {
   const need = [];
-  const stored2 = new Map(
+  const stored = new Map(
     (await s.db.sql`
         select id::text as id, requirements, requirements_hash, text_hash from orbit_private.jobs
          where id = any(${items.map((i) => i.job.id)}::uuid[])`).map((r) => [r.id, r])
@@ -47265,7 +45302,7 @@ async function requirementsFor(s, items, timeouts) {
       it.reqs = [];
       continue;
     }
-    const r = stored2.get(it.job.id);
+    const r = stored.get(it.job.id);
     const hash = r?.text_hash ?? (await sha256Hex(it.posting)).slice(0, 32);
     if (r?.requirements && r.requirements_hash === hash) it.reqs = r.requirements;
     else need.push({ ...it, hash });
@@ -47356,20 +45393,20 @@ async function latestSearch(db2, userId) {
   return r;
 }
 async function topup(s, deps, userId) {
-  const stored2 = await confirmedProfile(s.db, userId);
-  if (!stored2) return { listed: 0, read: 0 };
+  const stored = await confirmedProfile(s.db, userId);
+  if (!stored) return { listed: 0, read: 0 };
   const now = s.now();
   const left = READS_PER_DAY - await readsToday(s.db, userId, now);
   if (left <= 0) return { listed: 0, read: 0, note: LIMIT_NOTE };
-  const rows = await filterRoles(s.db, userId, stored2.profile, { onlyNew: true });
-  const ranked = rankJobs(rows, stored2.profile, await warmCompanies(s.db, userId), now).slice(
+  const rows = await filterRoles(s.db, userId, stored.profile, { onlyNew: true });
+  const ranked = rankJobs(rows, stored.profile, await warmCompanies(s.db, userId), now).slice(
     0,
     Math.min(TOPUP_SIZE, left)
   );
   if (!ranked.length) return { listed: 0, read: 0 };
   const latest = await latestSearch(s.db, userId);
-  const searchId = latest && latest.evidence_hash === stored2.evidenceHash ? latest.id : null;
-  await listMatches(s.db, userId, searchId, ranked, stored2.evidenceHash);
+  const searchId = latest && latest.evidence_hash === stored.evidenceHash ? latest.id : null;
+  await listMatches(s.db, userId, searchId, ranked, stored.evidenceHash);
   const ids = (await s.db.sql`
       select id::text as id from orbit.role_matches
        where user_id = ${userId}::uuid and job_id = any(${ranked.map((r) => r.id)}::uuid[])`).map((r) => r.id);
@@ -47378,7 +45415,7 @@ async function topup(s, deps, userId) {
     await s.db.sql`update orbit.role_matches set read_at = null where id = any(${ids}::uuid[]) and state = 'to_read'`;
     return { listed: ranked.length, read: 0, note: NOT_READ_NOTE };
   }
-  const out = await readRows(s, deps, userId, stored2, claimed);
+  const out = await readRows(s, deps, userId, stored, claimed);
   return { listed: ranked.length, read: out.read.length, ...out.note ? { note: out.note } : {} };
 }
 
@@ -47522,7 +45559,7 @@ async function setAsideMarketers(db2, userId, now) {
 }
 
 // supabase/functions/_shared/ingest/score.ts
-var HOUR2 = 36e5;
+var HOUR = 36e5;
 var FLOOR_TYPES = /* @__PURE__ */ new Set(["family", "partner"]);
 var channelOf = (m) => m.text ? "text" : m.provider === "linkedin" ? "linkedin" : m.provider === "instagram" ? "instagram" : m.provider === "x" ? "x" : "email";
 function readCalibration(settings) {
@@ -47748,7 +45785,7 @@ function toTieMessages(rows) {
   for (const m of out) {
     const t = new Date(m.at).getTime();
     if (m.direction === "in" && !m.automated && prevDir.get(m.threadId) === "out") {
-      const hrs = (t - lastOut.get(m.threadId)) / HOUR2;
+      const hrs = (t - lastOut.get(m.threadId)) / HOUR;
       if (hrs >= 0) m.isReplyLatencyHours = hrs;
     }
     if (m.direction === "out") lastOut.set(m.threadId, t);
@@ -48221,15 +46258,15 @@ async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
     (o) => o.logoUrl && isLinkedInImage(o.logoUrl) && /^\d+$/.test(o.companyId ?? o.schoolId ?? "")
   );
   if (!linked.length) return 0;
-  const keyOf3 = (o) => companyNameKey(o.company ?? o.school ?? "");
-  const keys = [...new Set(linked.map(keyOf3).filter(Boolean))];
+  const keyOf2 = (o) => companyNameKey(o.company ?? o.school ?? "");
+  const keys = [...new Set(linked.map(keyOf2).filter(Boolean))];
   const rows = keys.length ? await cache4.getMany(keys).catch(() => ({})) : {};
   const copies = /* @__PURE__ */ new Map();
   let kept = 0;
   await Promise.all(
     linked.map(async (o) => {
       const id = o.companyId ?? o.schoolId;
-      const key2 = keyOf3(o);
+      const key2 = keyOf2(o);
       const row = key2 ? rows[key2] : void 0;
       let url;
       if (row?.companyId === id && row.logoUrl) url = row.logoUrl;
@@ -49908,7 +47945,7 @@ async function removeSocialRows(db2, userId, platform, o = {}) {
 // supabase/functions/_shared/social/firstDays.ts
 var SYNC_CALLS_PER_RUN = 3;
 var FIRST_CHATS = 60;
-var DAY23 = 864e5;
+var DAY21 = 864e5;
 async function patchSocialState(db2, userId, platform, patch) {
   await db2.sql`
     update orbit.integration_accounts
@@ -49980,7 +48017,7 @@ async function runSocialSync(db2, queue, adapters, userId, o) {
           calls++;
           const page3 = await a.chats(state.chatsCursor ?? void 0);
           await save2({
-            chatQueue: page3.items.filter((c) => c.participants <= GROUP_MAX3),
+            chatQueue: page3.items.filter((c) => c.participants <= GROUP_MAX2),
             chatsCursor: page3.cursor ?? null,
             chatsListed: !page3.cursor
           });
@@ -49989,13 +48026,13 @@ async function runSocialSync(db2, queue, adapters, userId, o) {
         const chat = queued[0];
         calls++;
         const msgs = await a.messages(chat.chatId);
-        const stored2 = await storeSocialChat(db2, userId, platform, chat, msgs.items, { now: o.now });
-        if (stored2.partner) await offerToMatching(queue, userId, platform, [stored2.partner.accountId]);
-        if (stored2.personIds.length)
+        const stored = await storeSocialChat(db2, userId, platform, chat, msgs.items, { now: o.now });
+        if (stored.partner) await offerToMatching(queue, userId, platform, [stored.partner.accountId]);
+        if (stored.personIds.length)
           await queue.enqueue({
             kind: "score.person",
             userId,
-            payload: { personIds: stored2.personIds },
+            payload: { personIds: stored.personIds },
             dedupeKey: `score.person:${userId}:${platform}:chat:${chat.chatId}`
           });
         await save2({ chatQueue: queued.slice(1), chatsRead: (state.chatsRead ?? 0) + 1 });
@@ -50035,7 +48072,7 @@ async function runSocialSync(db2, queue, adapters, userId, o) {
         await offerFollowBacks(db2, queue, userId, platform, me);
       }
       await listAfterExchange(db2, userId);
-      if (adapters.targets && (!state.targetsAt || o.now.getTime() - Date.parse(state.targetsAt) >= DAY23)) {
+      if (adapters.targets && (!state.targetsAt || o.now.getTime() - Date.parse(state.targetsAt) >= DAY21)) {
         await save2({ targetsAt: o.now.toISOString() });
         await matchTargets(db2, adapters.targets, userId, { now: o.now });
       }
@@ -50345,10 +48382,10 @@ function socialHandlers(deps) {
       if (!ids.length) return;
       const adapter = await socialAdapterFor(ctx.db, env2(ctx), platform, account2, "background");
       const pool2 = await socialCandidates(ctx.db, userId, platform);
-      const stored2 = await loadAccounts(ctx.db, platform, ids);
+      const stored = await loadAccounts(ctx.db, platform, ids);
       const left = [];
       for (const [i, id] of ids.entries()) {
-        let row = stored2.get(id);
+        let row = stored.get(id);
         let acct = row ? accountOfRow(platform, row) : void 0;
         const worth = !acct || socialBlock(acct, pool2).length > 0;
         if (worth && adapter && !row?.bio) {
@@ -50613,8 +48650,8 @@ async function enqueueDueXDms(db2, cfg, now = /* @__PURE__ */ new Date()) {
 
 // supabase/functions/orbit-worker/handlers/x.ts
 var personalLaneXWriter = (now) => async (db2, userId, { chat, message }) => {
-  const stored2 = await storeSocialChat(db2, userId, "x", chat, [message], { now: now() });
-  await afterInbound(db2, sqlQueue(db2), userId, "x", stored2, now());
+  const stored = await storeSocialChat(db2, userId, "x", chat, [message], { now: now() });
+  await afterInbound(db2, sqlQueue(db2), userId, "x", stored, now());
 };
 function xHandlers(deps) {
   const x = deps.x;

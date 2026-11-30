@@ -1,7 +1,6 @@
 /**
- * Agent settings (§8.4, §9.3, §14.3):
- *   POST /settings/autonomy {level, goalId?}  → the user's autonomy level, or one goal's override
- *   POST /settings/pause {until}              → users.settings.quiet_until (null resumes)
+ * Agent settings (§9.3, §14.3):
+ *   POST /settings/pause {until}              → users.settings.quiet_until (null resumes): nothing is drafted until then
  *   POST /settings/profile {postalAddress?, schedulingLink?, timezone?, onboardingCompletedAt?, school?, degree?,
  *                          majors?, graduationYear?, currentCity?, about?}
  *        → users.settings.postal_address / scheduling_link (null or '' removes), users.timezone,
@@ -9,26 +8,18 @@
  *          users.school, degree, majors, grad_year, current_city (null or '' clears), and the student's own words
  *          about their goals (plan 24) as users.settings.about (the whole set replaces the stored one; null clears),
  *          and readReplyTone (plan 27) as users.settings.read_reply_tone (false only; true removes it), which rescores,
- *          and the one rulebook's settings (plan 29 §B2.1): autoKinds as users.settings.auto_kinds (the whole list),
- *          autopilotMode as users.settings.autopilot_mode with users.autonomy_level set to match (off 0, assist 1,
- *          autopilot 2), autopilotPausedUntil as users.settings.autopilot_paused_until (null resumes), and the
- *          student's own daily limits as daily_send_cap_gmail and daily_send_cap_linkedin; and the style card the
- *          browser learned (plan 29 §B2.4a) as users.settings.style_card, its shape checked, null removing it;
- *          and the week's first-message target (weeklyOutreachTarget) as users.settings.weekly_target, which the
- *          autopilot plan step paces against (plan 29 §B4); and meetingLink (meet, zoom or none) as
- *          users.settings.meeting_link, the call link on invites Orbit books (Google Meet when unset)
- *   The pause also sets autopilot_paused_until, so the send job holds what Orbit chose a time for.
+ *          and the student's own daily limits as daily_send_cap_gmail and daily_send_cap_linkedin; and the style card
+ *          the browser learned (plan 29 §B2.4a) as users.settings.style_card, its shape checked, null removing it;
+ *          and the week's first-message target (weeklyOutreachTarget) as users.settings.weekly_target; and
+ *          meetingLink (meet, zoom or none) as users.settings.meeting_link, the call link on invites Orbit books
+ *          (Google Meet when unset).
+ *   The autopilot settings an older browser may still send (autoKinds, autoReplies, autopilotMode,
+ *   autopilotPausedUntil) are ignored: Orbit never sends on its own, so there is nothing for them to change.
  */
 
 import { parseFunnels } from '@orbit/core/email/funnel';
 import { cleanAnswer, cleanCurrentJob, OWN_WORDS_KEYS, type OwnWords } from '@orbit/core/ownWords';
-import {
-  AUTO_KINDS,
-  AUTOPILOT_MODE_LEVEL,
-  AUTOPILOT_MODES,
-  type AutopilotMode,
-  SEND_CAPS,
-} from '@orbit/core/safety/rules';
+import { SEND_CAPS } from '@orbit/core/safety/rules';
 import type { ProfileSettingsResponse } from '@orbit/core/server/api';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { bringMarketersBack, setAsideMarketers } from '../../_shared/ingest/marketers.ts';
@@ -36,30 +27,10 @@ import { sqlQueue } from '../../_shared/queue.ts';
 import { parseStyleCard } from '../../_shared/voice/voice.ts';
 import { validZone } from '../../_shared/zones.ts';
 import type { Ctx, Route } from '../api.ts';
-import { body, optUuid } from './body.ts';
+import { body } from './body.ts';
 
 /** The most first messages a week the Limits page allows (the browser's LIMIT_RANGES). */
 export const WEEKLY_TARGET_MAX = 350;
-
-async function autonomy(ctx: Ctx): Promise<Response> {
-  const b = await body(ctx);
-  const level = Number(b.level);
-  if (![0, 1, 2].includes(level)) throw badRequest('level is 0, 1 or 2');
-  const goalId = optUuid(b, 'goalId');
-  const userId = ctx.userId!;
-  if (goalId) {
-    const r = await ctx.db.sql`
-      update orbit.goals set autonomy_level = ${level}::smallint
-       where id = ${goalId}::uuid and user_id = ${userId}::uuid and deleted_at is null returning id`;
-    if (!r.length) throw new HttpError(404, 'not_found', 'no such goal');
-  } else
-    await ctx.db.sql`update orbit.users set autonomy_level = ${level}::smallint where id = ${userId}::uuid`;
-  await ctx.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'user', 'settings.autonomy', ${goalId ? 'goals' : 'users'}, ${goalId ?? userId},
-            ${{ level }}::jsonb)`;
-  return json(200, { ok: true, level, goalId: goalId ?? null });
-}
 
 async function pause(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
@@ -71,12 +42,11 @@ async function pause(ctx: Ctx): Promise<Response> {
     until = t.toISOString();
   }
   const userId = ctx.userId!;
-  // the same pause holds the drafting (quiet_until) and what Orbit chose a time for (autopilot_paused_until)
+  // the pause holds the drafting (quiet_until); nothing is sent without the student's press anyway
   await ctx.db.sql`
     update orbit.users
-       set settings = case when ${until}::text is null then (settings - 'quiet_until') - 'autopilot_paused_until'
-                           else settings || jsonb_build_object('quiet_until', ${until}::text,
-                                                                'autopilot_paused_until', ${until}::text) end
+       set settings = case when ${until}::text is null then settings - 'quiet_until'
+                           else settings || jsonb_build_object('quiet_until', ${until}::text) end
      where id = ${userId}::uuid`;
   await ctx.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
@@ -210,38 +180,9 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (b.warmUpAuto !== undefined && typeof b.warmUpAuto !== 'boolean')
     throw badRequest('warmUpAuto must be true or false');
   const warmUpAuto = b.warmUpAuto as boolean | undefined;
-  // the one rulebook (plan 29 §B2.1): the ladder's kinds, the mode, the pause and the student's own limits
-  let autoKinds: string[] | undefined;
-  if (b.autoKinds !== undefined) {
-    if (
-      !Array.isArray(b.autoKinds) ||
-      !b.autoKinds.every((k) => typeof k === 'string' && (AUTO_KINDS as readonly string[]).includes(k))
-    )
-      throw badRequest(`autoKinds must be a list from ${AUTO_KINDS.join(', ')}`);
-    autoKinds = [...new Set(b.autoKinds as string[])];
-  }
-  // plan 38 §E, §G: replies answered without Autopilot mode, and each group's funnel
-  if (b.autoReplies !== undefined && typeof b.autoReplies !== 'boolean')
-    throw badRequest('autoReplies must be true or false');
-  const autoReplies = b.autoReplies as boolean | undefined;
+  // plan 38 §G: each Send to many group's funnel (its own reply and follow-up words)
   const funnels = b.replyFunnels === undefined ? undefined : parseFunnels(b.replyFunnels);
   if (funnels && 'error' in funnels) throw badRequest(funnels.error);
-  let mode: AutopilotMode | undefined;
-  if (b.autopilotMode !== undefined) {
-    if (typeof b.autopilotMode !== 'string' || !AUTOPILOT_MODES.includes(b.autopilotMode as AutopilotMode))
-      throw badRequest('autopilotMode is off, assist or autopilot');
-    mode = b.autopilotMode as AutopilotMode;
-  }
-  let pausedUntil: string | null | undefined;
-  if (b.autopilotPausedUntil !== undefined) {
-    if (b.autopilotPausedUntil === null) pausedUntil = null;
-    else {
-      const t = new Date(String(b.autopilotPausedUntil));
-      if (typeof b.autopilotPausedUntil !== 'string' || Number.isNaN(t.getTime()))
-        throw badRequest('autopilotPausedUntil must be an ISO time or null');
-      pausedUntil = t.toISOString();
-    }
-  }
   const ownCap = (key: string, max: number): number | undefined => {
     const v = b[key];
     if (v === undefined) return undefined;
@@ -271,19 +212,13 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (hideMarketers !== undefined) given.hide_marketers = hideMarketers ? null : false;
   // and here: only "off" is stored
   if (warmUpAuto !== undefined) given.warmup_auto = warmUpAuto ? null : false;
-  if (autoKinds !== undefined) given.auto_kinds = autoKinds;
-  // off is the default, so only "on" is stored
-  if (autoReplies !== undefined) given.auto_replies = autoReplies ? true : null;
   if (funnels !== undefined) given.reply_funnels = funnels.length ? funnels : null;
-  if (mode !== undefined) given.autopilot_mode = mode;
-  if (pausedUntil !== undefined) given.autopilot_paused_until = pausedUntil;
   if (capGmail !== undefined) given.daily_send_cap_gmail = capGmail;
   if (capLinkedin !== undefined) given.daily_send_cap_linkedin = capLinkedin;
   if (weekly !== undefined) given.weekly_target = weekly;
   // Google Meet is the default, so only another choice is stored
   if (meetingLink !== undefined) given.meeting_link = meetingLink === 'meet' ? null : meetingLink;
   if (card !== undefined) given.style_card = card;
-  const level = mode === undefined ? null : AUTOPILOT_MODE_LEVEL[mode];
   const keep = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null));
   const [after] = await ctx.db.sql<{
     settings: Record<string, unknown>;
@@ -296,7 +231,6 @@ async function profile(ctx: Ctx): Promise<Response> {
   }>`
     update orbit.users
        set settings = (settings - ${Object.keys(given)}::text[]) || ${keep}::jsonb,
-           autonomy_level = coalesce(${level}::smallint, autonomy_level),
            timezone = coalesce(${tz ?? null}::text, timezone),
            onboarding = case when ${done ?? null}::text is null then onboarding
                              else coalesce(onboarding, '{}'::jsonb) || jsonb_build_object('completed_at', ${done ?? null}::text) end,
@@ -321,7 +255,6 @@ async function profile(ctx: Ctx): Promise<Response> {
     .map(([k]) => k);
   const changed = [
     ...Object.keys(given),
-    ...(level !== null ? ['autonomy_level'] : []),
     ...(tz ? ['timezone'] : []),
     ...(done ? ['onboarding'] : []),
     ...profileFields,
@@ -365,7 +298,6 @@ async function profile(ctx: Ctx): Promise<Response> {
 }
 
 export const settingsRoutes: Record<string, Route> = {
-  '/settings/autonomy': { method: 'POST', auth: true, run: autonomy },
   '/settings/pause': { method: 'POST', auth: true, run: pause },
   '/settings/profile': { method: 'POST', auth: true, run: profile },
 };

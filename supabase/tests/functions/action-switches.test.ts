@@ -1,15 +1,14 @@
 /**
  * The owner's stop buttons for what Orbit does to the outside world (launch audit item 4): four rows of
  * orbit_private.provider_switches (20261217_orbit_action_switches.sql), read through `actionOn`, flipped by the owner
- * from PUT /admin/switches/:name with no deploy. One test per gate: every send (`sends`), what Orbit sends on its own
- * (`auto_sends`, at send time and at each place Orbit approves a draft itself), and new accounts (`signups`). The
+ * from PUT /admin/switches/:name with no deploy. One test per gate: every send (`sends`) and new accounts
+ * (`signups`). `auto_sends` is still a row, but Orbit never sends on its own: the code refuses such a send whether the
+ * switch is on or off, which the tests below show. The
  * warm-up gate (`warmups`) is tested beside the warm-up's own fakes in warmup-auto.test.ts. Gmail, Unipile, Google and
  * Claude are fakes: nothing here reaches a provider.
  */
 import { messageHash } from '@orbit/core/safety/rules';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { HOLD_REASONS } from '../../functions/_shared/autopilot/autopilot.ts';
-import { runAutopilotPlan } from '../../functions/_shared/autopilot/plan.ts';
 import { runCadence } from '../../functions/_shared/cadence/cadence.ts';
 import { sqlQueue } from '../../functions/_shared/queue.ts';
 import { memoryTake } from '../../functions/_shared/ratelimit.ts';
@@ -22,7 +21,7 @@ import {
   actionOn,
   actionsOff,
   forgetSwitches,
-  SENDS_PAUSED_TEXT,
+  SENDS_PAUSED_TAP_TEXT,
   SIGNUPS_CLOSED_TEXT,
   SWITCH_RECHECK_SEC,
 } from '../../functions/_shared/switches.ts';
@@ -34,7 +33,6 @@ import {
   addPerson,
   addThread,
   agentConfig,
-  anthropic,
   api,
   BASE,
   DAY,
@@ -245,7 +243,6 @@ describe('sends: every message Orbit sends', () => {
     expect(a.status).toBe(200);
     // the student's tap is kept: approved, with the reason, and a job to look again
     expect(a.body.draft).toMatchObject({ status: 'approved', error: 'sends_paused' });
-    expect(HOLD_REASONS[a.body.draft.error!]).toBe(SENDS_PAUSED_TEXT);
     expect(gmailSends(net)).toHaveLength(0);
     expect(await sendJobs(id)).toBe(1);
     const first = await draftRow(id);
@@ -303,7 +300,7 @@ describe('sends: every message Orbit sends', () => {
     });
     expect(a.status).toBe(200);
     expect(a.body.draft).toMatchObject({ status: 'draft', error: 'sends_paused_tap' });
-    expect(HOLD_REASONS.sends_paused_tap).toMatch(/Your message is kept\. Send it again/);
+    expect(SENDS_PAUSED_TAP_TEXT).toMatch(/Your message is kept\. Send it again/);
     expect(unipileCalls(net)).toHaveLength(0);
     // back on: the student's next tap sends it
     await flip('sends', true);
@@ -316,15 +313,7 @@ describe('sends: every message Orbit sends', () => {
   });
 });
 
-describe('auto_sends: what Orbit sends on its own', () => {
-  const CONFIRM_REPLY = {
-    subject: null,
-    body: 'Hi Maya,\n\nThat works for me. I will send a calendar invite for the time you picked, and I look forward to talking then.\n\nBest,\nSam',
-    ask: { kind: 'none', text: '' },
-    hooks: [],
-  };
-  const AT = new Date('2026-10-15T15:00:00Z'); // 11:00 in New York, a Thursday
-
+describe('auto_sends: nothing left to stop, since the code itself refuses', () => {
   /** A two-way Gmail thread whose last message is a scheduling reply, and that message's id. */
   async function schedulingReply(userId: string) {
     const p = await addPerson(t, userId, {
@@ -345,30 +334,32 @@ describe('auto_sends: what Orbit sends on its own', () => {
     return th.messageIds[th.messageIds.length - 1]!;
   }
 
-  it('a send Orbit approved itself waits approved while it is off and goes when it is on again; a tap still sends', async () => {
-    const claude = anthropic(() => CONFIRM_REPLY);
-    const net = fakeNet(claude.answer, providers());
-    const cfg = agentConfig(net);
-    const { userId, token } = await signedInUser(t);
-    await t.db.sql`update orbit.users set autonomy_level = 2 where id = ${userId}::uuid`;
-    // on: Orbit approves the answer itself and queues it
-    const ok = await maybeAutoReply(t.db, userId, await schedulingReply(userId), {
-      config: cfg,
-      now: () => AT,
-    });
-    expect(ok.action).toBe('auto_sent');
-    if (ok.action !== 'auto_sent') return;
-    expect((await draftRow(ok.draftId)).status).toBe('approved');
-
-    // the owner turns automatic sends off before the job runs: it is held, approved, and nothing goes
-    await flip('auto_sends', false);
-    await runTick({ db: t.db, handlers: defaultHandlers(cfg), now: () => AT });
-    expect(gmailSends(net)).toHaveLength(0);
-    expect(await draftRow(ok.draftId)).toMatchObject({ status: 'approved', error: 'auto_sends_paused' });
-    expect(await holds(ok.draftId)).toEqual(['auto_sends_paused']);
-
-    // what the student sends by their own tap is not held by this switch
+  it('with the switch on or off, a draft Orbit approved itself is never sent: it is a draft again; a tap still sends', async () => {
+    const net = fakeNet(providers());
     const call = api(t, net, { env: {} });
+    const { userId, token } = await signedInUser(t);
+    const s = makeServices(agentConfig(net, {}), { db: t.db });
+    for (const on of [true, false]) {
+      await flip('auto_sends', on);
+      const p = await addPerson(t, userId, {
+        name: 'Omar Haddad',
+        email: `omar${Math.random()}@example.com`,
+      });
+      const [d] = await t.db.sql<{ id: string }>`
+        insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, send_at, autonomy_level,
+                                  auto_rung, generated_by)
+        values (${userId}::uuid, ${p}::uuid, 'gmail', 'bump', 'Following up', ${BODY}, 'approved', now(), 2, 'bump',
+                'template') returning id`;
+      await t.db.sql`
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+        values (${userId}::uuid, 'agent', 'draft.auto_approve', 'drafts', ${d!.id},
+                ${{ hash: messageHash({ channel: 'gmail', subject: 'Following up', body: BODY }) }}::jsonb)`;
+      expect(await sendDraft(s, d!.id), `switch ${on}`).toEqual({ status: 'held', reason: 'not_approved' });
+      expect(await draftRow(d!.id), `switch ${on}`).toMatchObject({ status: 'draft', error: 'not_approved' });
+    }
+    expect(gmailSends(net)).toHaveLength(0);
+    // what the student sends by their own tap goes
+    await flip('auto_sends', true);
     const jane = await addPerson(t, userId, { name: 'Jane Doe', email: `jane${Math.random()}@example.com` });
     const own = await emailDraft(userId, jane);
     const tap = await call<{ draft: { status: string } }>('/drafts/approve', token, {
@@ -377,110 +368,43 @@ describe('auto_sends: what Orbit sends on its own', () => {
     });
     expect(tap.body.draft.status).toBe('sent');
     expect(gmailSends(net)).toHaveLength(1);
-
-    // back on: the held send is queued at once and goes out once, as an automatic send
-    await flip('auto_sends', true);
-    const back = new Date(AT.getTime() + 10 * 60_000);
-    expect(await resumePausedSends(t.db, sqlQueue(t.db), back)).toBe(1);
-    await runTick({ db: t.db, handlers: defaultHandlers(cfg), now: () => back });
-    expect(gmailSends(net)).toHaveLength(2);
-    expect(await draftRow(ok.draftId)).toMatchObject({ status: 'sent', error: null });
-    await runTick({ db: t.db, handlers: defaultHandlers(cfg), now: () => back });
-    expect(gmailSends(net)).toHaveLength(2);
-    const audit = await t.db.sql<{ action: string }>`
-      select action from orbit.audit_log where target_id = ${ok.draftId} and action = 'draft.auto_sent'`;
-    expect(audit).toHaveLength(1);
   });
 
-  it('an automatic reply is not approved while it is off: the answer waits as a draft for the student', async () => {
-    const claude = anthropic(() => CONFIRM_REPLY);
-    const net = fakeNet(claude.answer, providers());
+  it('with the switch on, a reply at a stored level 2 is neither drafted nor approved on its own', async () => {
+    const net = fakeNet(providers());
     const cfg = agentConfig(net);
-    const { userId } = await signedInUser(t);
+    const { userId } = await signedInUser(t, { settings: { auto_replies: true } });
     await t.db.sql`update orbit.users set autonomy_level = 2 where id = ${userId}::uuid`;
-    await flip('auto_sends', false);
-    const held = await maybeAutoReply(t.db, userId, await schedulingReply(userId), {
+    await flip('auto_sends', true);
+    const out = await maybeAutoReply(t.db, userId, await schedulingReply(userId), {
       config: cfg,
-      now: () => AT,
+      now: () => new Date('2026-10-15T15:00:00Z'),
     });
-    expect(held).toMatchObject({ action: 'drafted', reasons: ['paused by Orbit'] });
-    if (held.action !== 'drafted') return;
-    expect((await draftRow(held.draftId)).status).toBe('draft');
-    expect(await sendJobs(held.draftId)).toBe(0);
+    expect(out).toEqual({ action: 'none', reason: 'not_asked' });
     const approvals = await t.db.sql`
-      select 1 from orbit.audit_log where target_id = ${held.draftId} and action = 'draft.auto_approve'`;
+      select 1 from orbit.audit_log where user_id = ${userId}::uuid and action = 'draft.auto_approve'`;
     expect(approvals).toHaveLength(0);
   });
 
-  it('the trust ladder does not approve a follow-up while it is off, and does when it is on', async () => {
+  it('with the switch on, the trust ladder approves nothing: the follow-up is drafted for the student', async () => {
     const NOW = new Date('2026-10-14T15:00:00Z'); // a Wednesday
     const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
     const net = fakeNet();
     const s = makeServices(agentConfig(net, {}), { db: t.db, now: () => NOW });
-    let n = 0;
-    const seed = async () => {
-      const { userId } = await signedInUser(t, { settings: { auto_kinds: ['bump'] } });
-      await t.db.sql`update orbit.users set autonomy_level = 1 where id = ${userId}::uuid`;
-      const p = await addPerson(t, userId, {
-        name: `Lee Switch${n++}`,
-        email: `lee.switch${n}@example.com`,
-        score: 70,
-      });
-      await addThread(t, userId, p, [
-        { direction: 'out', at: ago(12 * DAY), body: 'Hi Lee, could we talk?' },
-      ]);
-      await t.db.sql`
-        insert into orbit.chats (user_id, person_id, stage, stage_entered_at, data)
-        values (${userId}::uuid, ${p}::uuid, 'outreach_sent', ${ago(12 * DAY)}::timestamptz,
-                ${{ lastOutboundAt: ago(12 * DAY), firstOutreachAt: ago(12 * DAY), bumpCount: 0, outreachChannel: 'email' }}::jsonb)`;
-      return userId;
-    };
-    const statusOf = async (userId: string) =>
-      (
-        await t.db.sql<{ status: string }>`select status from orbit.drafts where user_id = ${userId}::uuid`
-      )[0]!.status;
-
-    await flip('auto_sends', false);
-    const off = await seed();
-    expect(await runCadence(s, off)).toMatchObject({ drafted: 1, approved: 0 });
-    expect(await statusOf(off)).toBe('draft');
-
     await flip('auto_sends', true);
-    const on = await seed();
-    expect(await runCadence(s, on)).toMatchObject({ drafted: 1, approved: 1 });
-    expect(await statusOf(on)).toBe('approved');
-  });
-
-  it('autopilot plans no first messages while it is off', async () => {
-    const net = fakeNet();
-    const s = makeServices(agentConfig(net, {}), { db: t.db, now: () => new Date('2026-10-14T15:00:00Z') });
-    const { userId } = await signedInUser(t);
-    await flip('auto_sends', false);
-    expect(await runAutopilotPlan(s, userId)).toMatchObject({ reason: 'paused', queued: 0 });
-    await flip('auto_sends', true);
-    // on again the plan runs as before (this student has no goal on autopilot)
-    expect(await runAutopilotPlan(s, userId)).toMatchObject({ reason: 'no_autopilot_goal' });
-  });
-
-  it('a draft Orbit approved itself is held at send time whatever queued it', async () => {
-    const net = fakeNet(providers());
-    const { userId } = await signedInUser(t);
-    const p = await addPerson(t, userId, { name: 'Omar Haddad', email: `omar${Math.random()}@example.com` });
-    const [d] = await t.db.sql<{ id: string }>`
-      insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, send_at, autonomy_level,
-                                auto_rung, generated_by)
-      values (${userId}::uuid, ${p}::uuid, 'gmail', 'bump', 'Following up', ${BODY}, 'approved', now(), 1, 'bump',
-              'template') returning id`;
+    const { userId } = await signedInUser(t, { settings: { auto_kinds: ['bump'] } });
+    await t.db.sql`update orbit.users set autonomy_level = 1 where id = ${userId}::uuid`;
+    const p = await addPerson(t, userId, { name: 'Lee Switch', email: 'lee.switch@example.com', score: 70 });
+    await addThread(t, userId, p, [{ direction: 'out', at: ago(12 * DAY), body: 'Hi Lee, could we talk?' }]);
     await t.db.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'agent', 'draft.auto_approve', 'drafts', ${d!.id},
-              ${{ hash: messageHash({ channel: 'gmail', subject: 'Following up', body: BODY }) }}::jsonb)`;
-    await flip('auto_sends', false);
-    const s = makeServices(agentConfig(net, {}), { db: t.db });
-    expect(await sendDraft(s, d!.id)).toEqual({ status: 'held', reason: 'auto_sends_paused' });
-    expect(gmailSends(net)).toHaveLength(0);
-    expect(await draftRow(d!.id)).toMatchObject({ status: 'approved', error: 'auto_sends_paused' });
-    expect(await sendJobs(d!.id)).toBe(1);
+      insert into orbit.chats (user_id, person_id, stage, stage_entered_at, data)
+      values (${userId}::uuid, ${p}::uuid, 'outreach_sent', ${ago(12 * DAY)}::timestamptz,
+              ${{ lastOutboundAt: ago(12 * DAY), firstOutreachAt: ago(12 * DAY), bumpCount: 0, outreachChannel: 'email' }}::jsonb)`;
+    expect(await runCadence(s, userId)).toMatchObject({ drafted: 1, approved: 0 });
+    const [d] = await t.db.sql<{
+      status: string;
+    }>`select status from orbit.drafts where user_id = ${userId}::uuid`;
+    expect(d!.status).toBe('draft');
   });
 });
 

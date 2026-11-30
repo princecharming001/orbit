@@ -1,5 +1,5 @@
 /**
- * Plan 38 §E, §G on the server: "Answer simple replies for me" without Autopilot mode, and a group's funnel (an
+ * Plan 38 §G on the server: a group's funnel (an
  * interested reply gets the booking link or the student's own words; a follow-up gets the group's words).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -59,7 +59,7 @@ const REPLY = {
   hooks: [],
 };
 
-/** A level 0 student (no Autopilot mode) who wrote first to a cold recruiter (score 10), who replied with `cls`. */
+/** A student who wrote first to a cold recruiter (score 10), who replied with `cls`. */
 async function coldReply(cls: string, body: string) {
   const { userId, token } = await signedInUser(t, { scopes: SCOPES });
   const personId = await addPerson(t, userId, {
@@ -95,29 +95,29 @@ async function setSettings(token: string, body: Record<string, unknown>) {
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 }
 
-describe('Answer simple replies for me (plan 38 §E)', () => {
-  it('off and without Autopilot mode: a cold recruiter who is interested gets nothing on its own', async () => {
-    const s = makeServices(agentConfig(fakeNet(anthropic(() => REPLY).answer, google())), {
-      db: t.db,
-      now: () => NOW,
-    });
+describe('"Answer simple replies for me" is gone (plan 38 §E)', () => {
+  it('an interested reply gets nothing on its own, even with the old switch sent on', async () => {
+    const net = fakeNet(anthropic(() => REPLY).answer, google());
+    const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
     const x = await coldReply('interested', 'Happy to chat, this sounds great.');
-    const r = await maybeAutoReply(t.db, x.userId, x.messageId, { services: s });
-    expect(r).toEqual({ action: 'none', reason: 'autopilot_off' });
-  });
-
-  it('on: the same reply is drafted and goes, though the score is low and the mode is off', async () => {
-    const s = makeServices(agentConfig(fakeNet(anthropic(() => REPLY).answer, google())), {
-      db: t.db,
-      now: () => NOW,
+    expect(await maybeAutoReply(t.db, x.userId, x.messageId, { services: s })).toEqual({
+      action: 'none',
+      reason: 'not_asked',
     });
-    const x = await coldReply('interested', 'Happy to chat, this sounds great.');
     await setSettings(x.token, { autoReplies: true });
-    const r = await maybeAutoReply(t.db, x.userId, x.messageId, { services: s });
-    expect(r.action).toBe('auto_sent');
+    const [u] = await t.db.sql<{ settings: Record<string, unknown> }>`
+      select settings from orbit.users where id = ${x.userId}::uuid`;
+    expect(u!.settings.auto_replies).toBeUndefined();
+    const y = await coldReply('interested', 'Happy to chat, this sounds great.');
+    await setSettings(y.token, { autoReplies: true });
+    expect(await maybeAutoReply(t.db, y.userId, y.messageId, { services: s })).toEqual({
+      action: 'none',
+      reason: 'not_asked',
+    });
+    expect(net.calls.filter((c) => c.url.includes('/messages/send'))).toEqual([]);
   });
 
-  it('on, but a question still waits for the student', async () => {
+  it('a question still waits for the student', async () => {
     const s = makeServices(agentConfig(fakeNet(anthropic(() => REPLY).answer, google())), {
       db: t.db,
       now: () => NOW,
@@ -138,7 +138,6 @@ describe("a group's funnel (plan 38 §G)", () => {
     const x = await coldReply('interested', 'Happy to chat, this sounds great.');
     await setSettings(x.token, {
       schedulingLink: LINK,
-      autoReplies: true,
       replyFunnels: [
         {
           id: 'g1',
@@ -150,15 +149,17 @@ describe("a group's funnel (plan 38 §G)", () => {
       ],
     });
     const r = await maybeAutoReply(t.db, x.userId, x.messageId, { services: s });
-    expect(r.action).toBe('auto_sent');
-    const [d] = await t.db.sql<{ body: string; ask: Record<string, unknown> }>`
-      select body, ask from orbit.drafts where user_id = ${x.userId}::uuid and kind = 'reply' order by created_at desc limit 1`;
+    // drafted with the group's words, and it waits for the student: nothing goes on its own
+    expect(r).toMatchObject({ action: 'drafted', reasons: ['Orbit does not send on its own'] });
+    const [d] = await t.db.sql<{ body: string; ask: Record<string, unknown>; status: string }>`
+      select body, ask, status from orbit.drafts where user_id = ${x.userId}::uuid and kind = 'reply' order by created_at desc limit 1`;
+    expect(d!.status).toBe('draft');
     expect(d!.body).toContain(LINK);
     expect(d!.body).toContain('Hi Priya');
     expect(d!.ask?.slots).toBeUndefined();
   });
 
-  it("the student's own words for a group, drafted for approval when replies are not on", async () => {
+  it("the student's own words for a group, drafted for approval", async () => {
     const s = makeServices(agentConfig(fakeNet(anthropic(() => REPLY).answer, google())), {
       db: t.db,
       now: () => NOW,

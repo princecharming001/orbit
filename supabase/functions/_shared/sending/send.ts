@@ -5,24 +5,23 @@
  * cannot be approved; LinkedIn needs `confirm: true` from a tap, recorded as a fresh approval that the send checks
  * is at most 15 minutes old; nothing on LinkedIn is ever scheduled or auto-sent.
  *
- * Approve, by level (16 §8.3, plan 29 §B4): at level 0 the student sends, so an approval without a time goes out at
- * once; at level 1 or 2 (the goal's level when it has one) it is scheduled for the recipient's next send window.
+ * Approve: the student sends, so an approval without a time goes out at once (after the undo window the app asks
+ * for), and one with a time the student set waits for it. Orbit never sends on its own (AUTO_SENDS_ALLOWED in core):
+ * whatever autonomy level a student or a goal has stored from before, every draft is approved and sent at level 0.
  *
  * Send: claimed with one `update … set status = 'sending' where status = 'approved' returning *`, so two workers or
- * two taps send once. Before the provider call: the review window (`review_until`) and the pause
- * (`autopilot_paused_until`) put it back in the queue a little later; a newer inbound message cancels it
- * (`replied`); the hard rules (`checkSend`) hold or forbid it; what Orbit approved itself must pass the voice check
- * (and, for a first message, the judge) or it falls back to approval as "didn't sound like you"; the cap table in
- * core (`SEND_CAPS`: Gmail 15 and LinkedIn 10 a day by hand, 30 sales first touches, 5 on Orbit's own, invites 15 a
- * day and 60 a week, or the student's own lower limit) pushes it to the next window. Afterwards: sent_at, provider_message_id, the chat moves,
- * and the audit log records it (`draft.sent`, or `draft.auto_sent` for one Orbit approved itself). A 429 or 5xx
- * hands it back as approved for the queue to retry.
+ * two taps send once. Before the provider call: a newer inbound message cancels it (`replied`); a draft only Orbit
+ * ever approved (an autopilot, trust ladder or automatic reply approval left from before) goes back to a draft for
+ * the student, since nothing goes without their press; the hard rules (`checkSend`) hold or forbid it; the cap table in core (`SEND_CAPS`: Gmail 15
+ * and LinkedIn 10 a day, 30 sales first touches, invites 15 a day and 60 a week, or the student's own lower limit)
+ * pushes it to the next window. Afterwards: sent_at, provider_message_id, the chat moves, and the audit log records
+ * it (`draft.sent`). A 429 or 5xx hands it back as approved for the queue to retry.
  *
- * The owner's stop buttons (switches.ts, Settings → Launch): while `sends` is off nothing goes out at all, and while
- * `auto_sends` is off nothing Orbit approved itself does. A held email stays approved and queued (`sends_paused`,
- * `auto_sends_paused`), is looked at again every few minutes and at once when the owner turns the switch back on,
- * and is still claimed by one job only, so it is neither lost nor sent twice. A LinkedIn, Instagram or X message goes
- * only on a fresh tap, so one stopped by `sends` goes back to a draft for the student to send again.
+ * The owner's stop button (switches.ts, Settings → Launch): while `sends` is off nothing goes out at all. A held email
+ * stays approved and queued (`sends_paused`), is looked at again every few minutes and at once when the owner turns
+ * the switch back on, and is still claimed by one job only, so it is neither lost nor sent twice. A LinkedIn,
+ * Instagram or X message goes only on a fresh tap, so one stopped by `sends` goes back to a draft for the student to
+ * send again. (`auto_sends` has nothing left to hold: the code refuses Orbit's own approvals whatever it says.)
  *
  * Instagram (plan 43 §4 "Sending") follows LinkedIn's rule: every message needs the student's tap, confirmed within
  * 15 minutes, never sent on Orbit's own, at most INSTAGRAM_PER_DAY a day. It goes out from the student's own account
@@ -45,9 +44,7 @@ import { placeholderIn } from '@orbit/core/drafts/validate';
 import { cancelIfReplied } from '@orbit/core/pipeline/cadence';
 import { checkSend, messageHash, type SafetyViolation, SEND_CAPS } from '@orbit/core/safety/rules';
 import type { DraftApproveRequest, ServerDraft } from '@orbit/core/server/api';
-import { VOICE_HOLD_REASON } from '@orbit/core/style/voice';
 import type { CoffeeChat } from '@orbit/core/types';
-import { firstTouchSendGate } from '../autopilot/plan.ts';
 import { historyWith } from '../compose/compose.ts';
 import { type DraftMeta, type DraftRow, draftById, loadDraft, toServerDraft } from '../compose/drafts.ts';
 import { askUserMarkers } from '../compose/prompts.ts';
@@ -55,7 +52,6 @@ import { nextSendWindow } from '../compose/window.ts';
 import { base64url } from '../crypto.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
-import { breakerHolds, goalPaused, tripBreaker } from '../replies/breaker.ts';
 import { iso } from '../rows.ts';
 import type { Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
@@ -75,7 +71,7 @@ import {
   SENDS_PAUSED_TAP,
   SWITCH_RECHECK_SEC,
 } from '../switches.ts';
-import { recordDraftEdit, voiceGate } from '../voice/voice.ts';
+import { recordDraftEdit } from '../voice/voice.ts';
 import { validZone, zonedTime } from '../zones.ts';
 import { draftFiles } from './files.ts';
 import { buildMime } from './mime.ts';
@@ -100,8 +96,6 @@ const channelName = (channel: string) =>
   channel === 'instagram' ? 'Instagram' : channel === 'x' ? 'X' : 'LinkedIn';
 /** What the student is told when they try to have the server send a draft that goes by Messages. */
 export const IMESSAGE_HANDOFF_TEXT = 'Texts go from Messages on your Mac. Open it in Messages to send it.';
-/** A send held by the pause is looked at again this often, until the pause ends. */
-export const PAUSE_RECHECK_SEC = 15 * 60;
 /** A draft still 'sending' this long after its claim was left by a worker that died mid-send. */
 export const STUCK_SENDING_MS = 10 * 60_000;
 /** How long a send Gmail could not confirm keeps waiting to ask Gmail before the student is asked to check. */
@@ -120,24 +114,6 @@ async function loadUser(db: Db, userId: string): Promise<UserRow | undefined> {
   const [u] = await db.sql<UserRow>`
     select email, full_name, first_name, timezone, autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
   return u;
-}
-
-/** The level a draft runs at: its goal's, when the goal has one, else the student's (16 §8.3). */
-async function effectiveLevel(db: Db, goalId: string | null, userLevel: number): Promise<number> {
-  if (goalId) {
-    const [g] = await db.sql<{ autonomy_level: number | null }>`
-      select autonomy_level from orbit.goals where id = ${goalId}::uuid`;
-    if (g?.autonomy_level !== null && g?.autonomy_level !== undefined) return Number(g.autonomy_level);
-  }
-  return Number(userLevel) || 0;
-}
-
-/** ISO text in settings that is still ahead of `now`, else undefined. */
-function aheadOf(settings: Record<string, unknown>, key: string, now: Date): Date | undefined {
-  const v = settings?.[key];
-  if (typeof v !== 'string') return undefined;
-  const t = new Date(v);
-  return Number.isNaN(t.getTime()) || t.getTime() <= now.getTime() ? undefined : t;
 }
 
 /** The student's own daily limit for a channel, never above the cap table. */
@@ -230,20 +206,16 @@ export async function approveDraft(
     );
 
   const now = s.now();
-  const u = await loadUser(db, userId);
-  const level = await effectiveLevel(db, d.goal_id, u?.autonomy_level ?? 0);
+  // the student sends: approving is sending, after the undo window when the app asks for one, or at the time they set.
+  // Level 0 always, whatever an older assist or autopilot setting left stored on the student or the goal.
+  const level = 0;
   let sendAt: Date;
   if (isTap(d.channel)) sendAt = now;
   else if (req.sendAt) {
     const t = new Date(req.sendAt);
     if (Number.isNaN(t.getTime())) throw new HttpError(400, 'bad_request', 'sendAt must be an ISO time');
     sendAt = t.getTime() < now.getTime() ? now : t;
-  } else if (level >= 1) {
-    // level 1 (16 §8.3): one tap schedules the send for the recipient's next window
-    const tz = validZone(p?.timezone) ?? validZone(u?.timezone) ?? 'America/New_York';
-    sendAt = new Date(nextSendWindow(now, tz, d.channel, s.random).notBefore);
   } else {
-    // level 0: the student sends, so approving is sending, after the undo window when the app asks for one
     const undoSec = Math.max(0, Math.min(60, Math.floor(Number(req.undoSec) || 0)));
     sendAt = new Date(now.getTime() + undoSec * 1000);
   }
@@ -473,27 +445,11 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
              send_at = coalesce(${(fields.send_at as Date | undefined) ?? null}::timestamptz, send_at)
        where id = ${d.id}::uuid`;
   };
-  /** Back in the queue, approved as it was, to be looked at again at `at` (never dead-lettered: nothing failed). */
-  const later = async (reason: string, at: Date) => {
-    await settle('approved', { error: reason, send_at: at });
-    await s.queue.enqueue(
-      {
-        kind: 'send.draft',
-        userId,
-        payload: { draftId: d.id },
-        dedupeKey: `send:${d.id}:${reason}:${iso(at)}`,
-      },
-      { delaySec: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1000)) },
-    );
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason, until: iso(at) });
-    return { status: 'held' as const, reason };
-  };
-
   /**
-   * Held by one of the owner's stop buttons: approved as it was, looked at again in a few minutes (and at once when
+   * Held by the owner's stop button for sends: approved as it was, looked at again in a few minutes (and at once when
    * the switch is turned back on, `resumePausedSends`). One audit row for the whole pause, not one per look.
    */
-  const pausedByOrbit = async (reason: typeof SENDS_PAUSED | typeof AUTO_SENDS_PAUSED) => {
+  const pausedByOrbit = async (reason: typeof SENDS_PAUSED) => {
     const at = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1000);
     await settle('approved', { error: reason, send_at: at });
     await s.queue.enqueue(
@@ -545,11 +501,6 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     await settle('draft', { error: 'needs_input' });
     return { status: 'held', reason: 'needs_input' };
   }
-
-  // 0. the review window (plan 29 §B2.2): not before it, whoever approved
-  const review = d.review_until ? new Date(d.review_until) : undefined;
-  if (review && !Number.isNaN(review.getTime()) && review.getTime() > now.getTime())
-    return later('review_window', review);
 
   // 1. a newer inbound message cancels it (§9.3)
   const [person] = await db.sql<{
@@ -613,49 +564,13 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     await settle('failed', { error: 'no_user' });
     return { status: 'failed', error: 'no_user' };
   }
-  // the owner's stop button for what Orbit sends on its own: it waits approved until the switch is on again
-  if (agentApproved && !userApproved && !(await actionOn(db, 'auto_sends')))
-    return pausedByOrbit(AUTO_SENDS_PAUSED);
-  // the pause (plan 29 §B2.7): what Orbit chose a time for (its own approval, or a level 1 or 2 window) waits;
-  // a level 0 tap is the student sending, and goes
-  const paused = aheadOf(u.settings, 'autopilot_paused_until', now);
-  if (paused && ((agentApproved && !userApproved) || Number(d.autonomy_level) >= 1))
-    return later(
-      'autopilot_paused',
-      new Date(Math.min(paused.getTime(), now.getTime() + PAUSE_RECHECK_SEC * 1000)),
-    );
-  // the breaker's pause for this goal (plan 29 §B2.7): outreach Orbit approved itself waits as a draft until it is
-  // lifted; a reply inside a live thread still goes
-  if (agentApproved && !userApproved && breakerHolds(d.kind) && goalPaused(u.settings, d.goal_id, now)) {
-    await settle('draft', { error: 'goal_paused' });
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: 'goal_paused', goalId: d.goal_id });
-    return { status: 'held', reason: 'goal_paused' };
-  }
-  // an autopilot first message (plan 29 §B2.2, §B6): Orbit's own approval stands for it only once the first-message
-  // rung is earned and while every condition about the person still holds; a tap in the evening batch is the
-  // student's own approval and goes like any other
-  const firstTouchStanding = d.auto_rung === 'first_touch' && agentApproved && !userApproved;
-  if (firstTouchStanding) {
-    const gate = await firstTouchSendGate(s, userId, d);
-    if (!gate.go && 'later' in gate) return later(gate.later, gate.until);
-    // someone who asked not to be contacted, or looks under 18, is never written to: cancelled, as the hard rules do
-    if (!gate.go && (gate.rule === 'do_not_contact' || gate.rule === 'minor')) {
-      await settle('cancelled', { cancel_reason: gate.rule });
-      await audit(db, userId, 'system', 'draft.blocked', d.id, { rule: gate.rule });
-      return { status: 'cancelled', reason: gate.rule };
-    }
-    if (!gate.go) {
-      await settle('draft', { error: gate.hold });
-      await audit(db, userId, 'system', 'draft.hold', d.id, { reason: gate.hold });
-      return { status: 'held', reason: gate.hold };
-    }
-  }
-  // LinkedIn is never sent on Orbit's own (plan 29 §B6): only a fresh tap below sends it
-  if (isTap(d.channel) && agentApproved && !userApproved) {
-    const reason = `${d.channel}_never_auto`;
-    await settle('draft', { error: reason });
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason });
-    return { status: 'held', reason };
+  // Orbit never sends on its own (AUTO_SENDS_ALLOWED in core): a draft only Orbit ever approved (an autopilot, trust
+  // ladder or automatic reply approval left from before) goes back to a draft for the student, whatever the owner's
+  // switches say. Nothing about it changed: it waits for their own press like any other draft.
+  if (agentApproved && !userApproved) {
+    await settle('draft', { error: 'not_approved' });
+    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: 'not_approved', was: 'agent_approval' });
+    return { status: 'held', reason: 'not_approved' };
   }
   if (isTap(d.channel)) {
     const fresh = approvals.some(
@@ -672,7 +587,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       return { status: 'held', reason };
     }
   }
-  if (!userApproved && !agentApproved) {
+  if (!userApproved) {
     await settle('draft', { error: 'not_approved' });
     return { status: 'held', reason: 'not_approved' };
   }
@@ -697,8 +612,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       timeZone: u.timezone,
       approvedHash: userApproved ? hash : undefined,
     },
-    // the earned rung is the student's standing approval of a first message, and nothing else it covers
-  ).filter((v) => !(firstTouchStanding && v.rule === 'first_message_needs_approval'));
+  );
   const forbidden = violations.find((v) => v.kind === 'forbidden');
   if (forbidden) {
     await settle('cancelled', { cancel_reason: forbidden.rule });
@@ -706,7 +620,6 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     return { status: 'cancelled', reason: forbidden.rule };
   }
   if (violations.length) {
-    // an agent approval does not cover anything a hard rule says needs the user
     await settle('draft', { error: `needs_approval:${violations.map((v) => v.rule).join(',')}` });
     return { status: 'held', reason: violations[0]!.rule };
   }
@@ -714,24 +627,8 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     await settle('draft', { error: 'needs_postal_address' });
     return { status: 'held', reason: 'needs_postal_address' };
   }
-  // 3b. the voice (plan 29 §B6): what Orbit approved itself must sound like the student, and a first message must
-  // also pass the judge; otherwise it falls back to approval with the reason in their words
-  if (agentApproved && !userApproved) {
-    const gate = await voiceGate(s, u, d, { firstMessage: FIRST_TOUCH_KINDS.has(d.kind as never) });
-    if (!gate.ok) {
-      await settle('draft', { error: 'voice' });
-      await audit(db, userId, 'system', 'draft.hold', d.id, {
-        reason: 'voice',
-        text: VOICE_HOLD_REASON,
-        problems: gate.problems,
-        ...(gate.score !== undefined ? { score: gate.score } : {}),
-      });
-      return { status: 'held', reason: 'voice' };
-    }
-  }
-
   // 4. caps (the table in core, or the student's own lower limit)
-  const cap = await capReached(db, userId, d, now, u, agentApproved && !userApproved);
+  const cap = await capReached(db, userId, d, now, u);
   if (cap) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 86_400_000), u.timezone, d.channel, s.random).notBefore,
@@ -890,16 +787,6 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     }
     await settle('failed', { error: out.error });
     await audit(db, userId, 'system', 'draft.failed', d.id, { error: out.error });
-    // a Gmail send error trips the breaker for the goal (plan 29 §B2.7): nothing more goes on its own until the
-    // student has looked
-    if (d.channel === 'gmail')
-      await tripBreaker(db, userId, {
-        goalId: d.goal_id,
-        reason: 'send_error',
-        personId: d.person_id,
-        personName: person.display_name,
-        now,
-      }).catch(() => undefined);
     return { status: 'failed', error: out.error };
   }
 
@@ -909,13 +796,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     update orbit.drafts set status = 'sent', sent_at = ${now}::timestamptz, provider_message_id = ${out.providerMessageId},
                             thread_external_id = ${threadId ?? null}, error = null
      where id = ${d.id}::uuid`;
-  // the record (plan 29 §B2.7): a send Orbit approved itself is `draft.auto_sent`, with the rung that earned it
-  const auto = agentApproved && !userApproved;
-  await audit(db, userId, auto ? 'agent' : 'user', auto ? 'draft.auto_sent' : 'draft.sent', d.id, {
-    channel: d.channel,
-    kind: d.kind,
-    ...(auto ? { rung: d.auto_rung ?? d.kind, level: Number(d.autonomy_level) } : {}),
-  });
+  await audit(db, userId, 'user', 'draft.sent', d.id, { channel: d.channel, kind: d.kind });
   if (d.chat_id) await afterSend(db, userId, d, now);
   const via = d.via as { introRequestId?: string; friendAskId?: string } | null;
   if (d.kind === 'intro_request' && via?.introRequestId)
@@ -973,12 +854,10 @@ async function capReached(
   d: DraftRow,
   now: Date,
   u: Pick<UserRow, 'timezone' | 'settings'>,
-  auto: boolean,
 ): Promise<string | null> {
   const zone = validZone(u.timezone) ?? 'America/New_York';
   const key = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(now);
   const dayStart = zonedTime(key, 0, 0, zone);
-  const weekStart = new Date(dayStart.getTime() - 6 * 86_400_000);
   // sends claimed earlier by another worker and not yet recorded count too, so two at once never pass a cap
   // together (the earlier claim goes first; the later one waits for the next window)
   const [f] = await db.sql<{ n: number; first: number }>`
@@ -989,23 +868,6 @@ async function capReached(
        and o.channel = ${d.channel} and o.id <> me.id and (o.updated_at, o.id) < (me.updated_at, me.id)`;
   const inFlight = f?.n ?? 0;
   const inFlightFirst = f?.first ?? 0;
-  if (auto) {
-    if (isTap(d.channel)) return `${d.channel}_never_auto`;
-    const [a] = await db.sql<{ day: number; week_first: number; day_first: number }>`
-      select count(*) filter (where created_at >= ${dayStart}::timestamptz)::int as day,
-             count(*) filter (where created_at >= ${dayStart}::timestamptz
-                                and details->>'kind' in ('first_touch', 'warm_first_touch', 'outreach'))::int as day_first,
-             count(*) filter (where details->>'kind' in ('first_touch', 'warm_first_touch', 'outreach'))::int as week_first
-        from orbit.audit_log
-       where user_id = ${userId}::uuid and action = 'draft.auto_sent' and created_at >= ${weekStart}::timestamptz`;
-    if ((a?.day ?? 0) + inFlight >= SEND_CAPS.autoPerDay) return 'auto_daily_cap';
-    if (FIRST_TOUCH_KINDS.has(d.kind as never)) {
-      if ((a?.day_first ?? 0) + inFlightFirst >= SEND_CAPS.autoFirstTouchesPerDay)
-        return 'auto_first_touch_daily_cap';
-      if ((a?.week_first ?? 0) + inFlightFirst >= SEND_CAPS.autoFirstTouchesPerWeek)
-        return 'auto_first_touch_weekly_cap';
-    }
-  }
   if (d.channel === 'linkedin') {
     const [r] = await db.sql<{ n: number }>`
       select count(*)::int as n from orbit.drafts

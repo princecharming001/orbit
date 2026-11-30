@@ -3,59 +3,21 @@
  * the reply classifier of ingest/classify.ts on one stored inbound message (§8.3), then, unless the message was read
  * from the user's history (`history`: a backfill, from before Orbit, where only an unsubscribe still counts), the
  * reply's next step
- * (replies.ts `maybeAutoReply`, §8.4): unsubscribe closes the person's chats and cancels their drafts, a class that
- * needs an answer gets a draft, and at autonomy level 2 a scheduling answer that meets every condition is approved and
- * queued to send. A message that is not stored (yet) or not an inbound human message ends the job quietly. Then how
+ * (replies.ts `maybeAutoReply`, §8.4): unsubscribe closes the person's chats and cancels their drafts, a question
+ * raises Needs you, and nothing is ever approved or sent: every draft waits for the student's press. A message that is
+ * not stored (yet) or not an inbound human message ends the job quietly. Then how
  * warm the reply reads (plan 27, ingest/rapport.ts), and the sender rescored with it: after the reading, so the score
  * never runs ahead of the reply it should count.
  *
  * rapport.backfill {} — a year of the user's stored replies without a reading get one, then everyone is rescored.
  */
 import { isUuid } from '../../_shared/crypto.ts';
-import type { Db } from '../../_shared/db.ts';
 import { classifyMessage } from '../../_shared/ingest/classify.ts';
 import { backfillRapport, readRapport } from '../../_shared/ingest/rapport.ts';
-import { tripBreaker } from '../../_shared/replies/breaker.ts';
 import { maybeAutoReply } from '../../_shared/replies/replies.ts';
 import { type AgentConfig, makeServices } from '../../_shared/services.ts';
 import type { JobHandler } from '../worker.ts';
 import { type HandlerDeps, JobSkipped } from './deps.ts';
-
-const BOUNCE_SENDER = /^(?:mailer-daemon|postmaster|mail delivery (?:subsystem|system)|noreply@.*bounce)/i;
-const BOUNCE_SUBJECT =
-  /\b(?:undeliverable|delivery (?:status notification|failure|has failed)|returned mail|address not found|mail delivery failed)\b/i;
-
-/**
- * A bounce (plan 29 §B2.7): an automated message from the mail system about a thread Orbit sent in trips the breaker
- * for that draft's goal. Nothing else about automated mail is read.
- */
-async function maybeBounce(db: Db, userId: string, messageId: string, now: Date): Promise<void> {
-  const [m] = await db.sql<{
-    from_addr: string | null;
-    subject: string | null;
-    thread_external_id: string;
-  }>`
-    select m.from_addr, m.subject, t.external_id as thread_external_id
-      from orbit.messages m join orbit.threads t on t.id = m.thread_id
-     where m.id = ${messageId}::uuid and m.user_id = ${userId}::uuid`;
-  if (!m) return;
-  const from = (m.from_addr ?? '').toLowerCase();
-  if (!BOUNCE_SENDER.test(from) && !BOUNCE_SUBJECT.test(m.subject ?? '')) return;
-  const [d] = await db.sql<{ id: string; goal_id: string | null; person_id: string; display_name: string }>`
-    select d.id, d.goal_id, d.person_id, p.display_name
-      from orbit.drafts d join orbit.people p on p.id = d.person_id
-     where d.user_id = ${userId}::uuid and d.status = 'sent' and d.thread_external_id = ${m.thread_external_id}
-     order by d.sent_at desc limit 1`;
-  if (!d) return;
-  await tripBreaker(db, userId, {
-    goalId: d.goal_id,
-    reason: 'bounce',
-    personId: d.person_id,
-    personName: d.display_name,
-    messageId,
-    now,
-  });
-}
 
 /** The dedupe key of the rescoring a classified reply asks for: the person and the UTC hour. */
 export const scorePersonKey = (userId: string, personId: string, now: Date): string =>
@@ -79,7 +41,6 @@ export function classifyHandlers(
       }
       if (!id) return;
       const r = await classifyMessage(ctx.db, userId, id, { now: ctx.now(), claude: deps.claude });
-      if (r.skipped === 'automated' && p.history !== true) await maybeBounce(ctx.db, userId, id, ctx.now());
       if (!r.replyClass) return;
       const { personId } = await readRapport(ctx.db, userId, id, { claude: deps.claude, llm: r.rapport });
       // one rescoring per person per hour, not one per classified message: score.person is a heavy job (one a

@@ -1430,18 +1430,6 @@ var VOICE_JUDGE_SYSTEM = [
 // supabase/functions/_shared/voice/voice.ts
 import { z as z3 } from "npm:zod@3.25.76/v4";
 
-// packages/core/src/ownWords.ts
-var OWN_WORDS_KEYS = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard",
-  "neverDo"
-];
-var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
-
 // supabase/functions/_shared/memory/memory.ts
 import { z as z2 } from "npm:zod@3.25.76/v4";
 
@@ -4378,7 +4366,6 @@ var DistillS = z3.object({
     })
   ).max(VOICE_NOTES_MAX * 2)
 });
-var JudgeS = z3.object({ score: z3.number().int().min(0).max(3), reason: z3.string().max(400) });
 
 // supabase/functions/_shared/queue.ts
 var KIND_QUEUE = {

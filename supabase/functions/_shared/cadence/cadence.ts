@@ -5,13 +5,9 @@
  * whose time has come are queued to send (dedupe `send:<draftId>`). Nothing happens while `quiet_until` is ahead,
  * nobody gets a fourth unanswered message, and nurture stays at three a week (all enforced in core).
  *
- * The ladder on the server (plan 29 §B2.1): a bump or thank-you of a kind the student handed to Orbit
- * (`users.settings.auto_kinds`, the browser's `settings.autoKinds`) is approved for the recipient's next send window
- * on its own, under the browser ladder's conditions: the goal or the student at level 1 or more, Gmail, the
- * validator passed, a tie score of 40 or more, no pause, and fewer than five of Orbit's own sends that day.
- *
- * Then the plan step (plan 29 §B4, `autopilot/plan.ts`): for the goals on autopilot, the next morning's first
- * messages, queued behind the evening review, and the batch card at 18:00.
+ * Every draft the scan writes waits for the student: Orbit never approves or sends on its own (AUTO_SENDS_ALLOWED in
+ * core). The trust ladder (`users.settings.auto_kinds`) and the autopilot plan step that once did are gone; what a
+ * student stored for them from before counts for nothing.
  */
 
 import { fillFunnelText, funnelFor, type ReplyFunnel } from '@orbit/core/email/funnel';
@@ -23,24 +19,18 @@ import type {
   CadencePerson,
 } from '@orbit/core/pipeline/cadence';
 import { cadenceActions } from '@orbit/core/pipeline/cadence';
-import { AUTO_KINDS, AUTO_SEND_MIN_SCORE, messageHash, SEND_CAPS } from '@orbit/core/safety/rules';
 import type { DueItem } from '@orbit/core/server/api';
 import { chatFromRow, goalFromRow, type Row } from '@orbit/core/server/mappers';
 import type { CoffeeChat, Goal, MessageKind } from '@orbit/core/types';
-import { type PlanSummary, runAutopilotPlan } from '../autopilot/plan.ts';
 import { type ComposeRequest, composeDraftBatched } from '../compose/compose.ts';
 import type { DraftRow } from '../compose/drafts.ts';
-import { askUserMarkers } from '../compose/prompts.ts';
-import { nextSendWindow } from '../compose/window.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
-import { goalPaused } from '../replies/breaker.ts';
 import { iso, isoRow, num } from '../rows.ts';
 import { recoverStuckSends } from '../sending/send.ts';
 import type { Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
 import { NO_SOURCES, offeredOf, type SourcesInUse, sourcesFor } from '../sources/states.ts';
-import { actionOn } from '../switches.ts';
 import { validZone } from '../zones.ts';
 
 const DAY = 86_400_000;
@@ -55,13 +45,7 @@ export interface CadenceState {
   timezone: string;
   chatsById: Map<string, CoffeeChat>;
   goalsById: Map<string, Goal>;
-  /** the student's level (16 §8.3); a goal's own level wins for its drafts */
-  autonomyLevel: number;
-  /** the ladder's kinds the student handed to Orbit (users.settings.auto_kinds) */
-  autoKinds: string[];
-  /** ISO: Orbit approves nothing on its own before then (users.settings.autopilot_paused_until) */
-  pausedUntil?: string;
-  /** users.settings as stored, for the breaker's per-goal pauses (plan 29 §B2.7) */
+  /** users.settings as stored (a Send to many group's follow-up words, the booking link) */
   settings: Record<string, unknown>;
   /** people whose reply asked the student something still unanswered: their bumps wait (plan 29 §B2.3) */
   awaitingStudent: Set<string>;
@@ -77,8 +61,8 @@ export async function loadCadence(
   now: Date,
   src: SourcesInUse = NO_SOURCES,
 ): Promise<CadenceState> {
-  const [u] = await db.sql<{ timezone: string; autonomy_level: number; settings: Record<string, unknown> }>`
-    select timezone, autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
+  const [u] = await db.sql<{ timezone: string; settings: Record<string, unknown> }>`
+    select timezone, settings from orbit.users where id = ${userId}::uuid`;
   const tz = validZone(u?.timezone) ?? 'America/New_York';
   const settings = u?.settings ?? {};
   const chatRows = await db.sql<Record<string, unknown>>`
@@ -215,26 +199,7 @@ export async function loadCadence(
     goalsById: new Map(goals.map((g) => [g.id, g])),
     settings,
     awaitingStudent: new Set(awaiting.map((r) => r.person_id)),
-    autonomyLevel: num(u?.autonomy_level, 0),
-    autoKinds: Array.isArray(settings.auto_kinds)
-      ? (settings.auto_kinds as unknown[]).filter(
-          (k): k is string => typeof k === 'string' && (AUTO_KINDS as readonly string[]).includes(k),
-        )
-      : [],
-    pausedUntil:
-      typeof settings.autopilot_paused_until === 'string' ? settings.autopilot_paused_until : undefined,
   };
-}
-
-/** Orbit's own approvals planned for the local day `at` falls on, for the cap of five a day (plan 29 §B2.1). */
-async function autoApprovedOn(db: Db, userId: string, at: Date, tz: string): Promise<number> {
-  const key = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(at);
-  const [r] = await db.sql<{ n: number }>`
-    select count(*)::int as n from orbit.drafts
-     where user_id = ${userId}::uuid and auto_rung is not null
-       and status in ('approved', 'scheduled', 'sending', 'sent')
-       and to_char(coalesce(send_at, sent_at, created_at) at time zone ${tz}, 'YYYY-MM-DD') = ${key}`;
-  return r?.n ?? 0;
 }
 
 const toDue = (a: CadenceAction): DueItem => ({
@@ -267,28 +232,25 @@ export interface CadenceSummary {
   skipped: number;
   /** sends a dead worker left half done, settled before the scan */
   recovered?: number;
-  /** autopilot's plan step: the first messages queued for the morning and the asks to friends (plan 29 §B4) */
-  plan?: PlanSummary;
   /** drafts whose model turn went to Message Batches; stored when the answer comes (plan 35 C2) */
   batched?: number;
 }
 
 /**
- * The ladder (plan 23 §4.9, plan 29 §B2.1) for one draft cadence just wrote: approved for the recipient's next
- * window on its own when the student handed its kind to Orbit and every condition holds; `capped` when the day's own
- * sends are spent. A batched draft (plan 35 C2) runs it when the answer comes, on the state as it is then.
+ * After cadence wrote a draft: a follow-up to someone in a Send to many group with its own follow-up words says those
+ * words (plan 38 §G). The draft then waits for the student; nothing is approved here, so this answers 'none' (the
+ * trust ladder that once approved a kind on its own is gone). A batched draft (plan 35 C2) runs it when the answer
+ * comes, on the state as it is then.
  */
 export async function cadenceLadder(
   s: Services,
-  userId: string,
+  _userId: string,
   st: CadenceState,
   a: { draftKind: MessageKind; goalId: string | null; personId: string },
-  channel: 'gmail' | 'linkedin',
+  _channel: 'gmail' | 'linkedin',
   draft: DraftRow,
 ): Promise<'approved' | 'capped' | 'none'> {
   const db = s.db;
-  const now = s.now();
-  // plan 38 §G: a follow-up to someone in a group with its own follow-up words says those words
   if (a.draftKind === 'bump') {
     const f = funnelFor(st.settings?.reply_funnels as ReplyFunnel[] | undefined, a.personId);
     if (f?.followUp) {
@@ -301,60 +263,8 @@ export async function cadenceLadder(
         link: typeof st.settings?.scheduling_link === 'string' ? st.settings.scheduling_link : undefined,
         signOff: (who?.full_name ?? '').split(/\s+/)[0] || undefined,
       });
-      const [kept] = await db.sql<DraftRow>`
-        update orbit.drafts set body = ${words} where id = ${draft.id}::uuid and status = 'draft' returning *`;
-      if (kept) draft = kept;
+      await db.sql`update orbit.drafts set body = ${words} where id = ${draft.id}::uuid and status = 'draft'`;
     }
-  }
-  // the ladder (plan 23 §4.9, plan 29 §B2.1): a kind the student handed to Orbit is approved for the recipient's
-  // next window on its own, under the browser's conditions; the send job checks it all again at send time
-  const goal = a.goalId ? st.goalsById.get(a.goalId) : undefined;
-  const level = goal?.autonomyLevel ?? st.autonomyLevel;
-  // the account's pause, and the breaker's for this goal (plan 29 §B2.7)
-  const paused =
-    (!!st.pausedUntil && now.getTime() < new Date(st.pausedUntil).getTime()) ||
-    goalPaused(st.settings, a.goalId ?? null, now);
-  const score = st.input.people.get(a.personId)?.score ?? 0;
-  if (
-    level >= 1 &&
-    channel === 'gmail' &&
-    st.autoKinds.includes(a.draftKind) &&
-    draft.validator?.ok &&
-    score >= AUTO_SEND_MIN_SCORE &&
-    !paused &&
-    askUserMarkers(`${draft.subject ?? ''}\n${draft.body}`).length === 0 &&
-    // the owner's stop button (switches.ts `auto_sends`): while it is off nothing is approved on Orbit's own, and
-    // the draft waits for the student
-    (await actionOn(db, 'auto_sends'))
-  ) {
-    const sendAt = nextSendWindow(
-      now,
-      st.input.people.get(a.personId)?.timeZone ?? st.timezone,
-      'gmail',
-      s.random,
-    );
-    const at = new Date(sendAt.notBefore);
-    if ((await autoApprovedOn(db, userId, at, st.timezone)) >= SEND_CAPS.autoPerDay) return 'capped';
-    const hash = messageHash({ channel: draft.channel, subject: draft.subject, body: draft.body });
-    const [approved] = await db.sql<{ id: string }>`
-          update orbit.drafts set status = 'approved', send_at = ${at}::timestamptz,
-                                  autonomy_level = ${level}::smallint, auto_rung = ${a.draftKind}
-           where id = ${draft.id}::uuid and status = 'draft' returning id`;
-    if (!approved) return 'none';
-    await db.sql`
-          insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-          values (${userId}::uuid, 'agent', 'draft.auto_approve', 'drafts', ${draft.id},
-                  ${{ hash, standing: 'auto_kinds', rung: a.draftKind, level, send_at: sendAt.notBefore }}::jsonb)`;
-    await s.queue.enqueue(
-      {
-        kind: 'send.draft',
-        userId,
-        payload: { draftId: draft.id },
-        dedupeKey: `send:${draft.id}:${sendAt.notBefore}`,
-      },
-      { delaySec: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1000)) },
-    );
-    return 'approved';
   }
   return 'none';
 }
@@ -483,7 +393,5 @@ export async function runCadence(s: Services, userId: string): Promise<CadenceSu
       throw e;
     }
   }
-  // the plan step (plan 29 §B4): first messages for the goals on autopilot, and tonight's batch card
-  out.plan = await runAutopilotPlan(s, userId);
   return out;
 }

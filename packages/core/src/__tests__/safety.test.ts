@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  type AutonomyContext,
+  AUTO_SENDS_ALLOWED,
   autonomyAllows,
   checkAttachments,
   checkCalendar,
@@ -203,52 +203,26 @@ describe('hard rules (§14.6): never', () => {
   });
 });
 
-describe('autonomy level 2 (§8.4)', () => {
-  const auto = (extra: Partial<AutonomyContext> = {}): AutonomyContext => ({
-    ...ctx({ offeredSlots: ['2026-10-15T18:00:00Z'] }),
-    userAutonomy: 2,
-    replyClass: 'scheduling',
-    inThread: true,
-    recipientScore: 55,
-    validatorOk: true,
-    autoSentToday: 0,
-    recipientTimeZone: TZ,
-    ...extra,
-  });
+describe("nothing goes on Orbit's own", () => {
   const confirm = draft({ body: 'Hi Maya,\n\nThursday at 2pm works. Talk then.\n\nBest,\nAlex' });
 
-  it('auto-sends a scheduling confirmation in a two-way Gmail thread', () => {
-    expect(autonomyAllows(confirm, auto())).toEqual({ allowed: true, reasons: [] });
-  });
-
-  it('refuses a cold first-touch reply, LinkedIn, late at night, and every other failed condition', () => {
-    const reason = (d: OutgoingAction, c: AutonomyContext) => autonomyAllows(d, c).reasons;
-    expect(reason(confirm, auto({ history: [{ direction: 'in', at: '2026-10-13T14:00:00Z' }] }))).toEqual(
-      expect.arrayContaining(['not a reply in a two-way thread', 'first_message_needs_approval']),
-    );
-    expect(reason({ ...confirm, channel: 'linkedin' }, auto())).toEqual(
-      expect.arrayContaining(['not Gmail', 'linkedin_needs_approval']),
-    );
-    expect(reason(confirm, auto({ now: new Date('2026-10-15T03:00:00Z') }))).toEqual([
-      '23:00 in their time zone',
-    ]);
-    // the quiet hours run until 7:00 too, not only from 21:00
-    expect(reason(confirm, auto({ now: new Date('2026-10-15T10:00:00Z') }))).toEqual([
-      '6:00 in their time zone',
-    ]);
-    expect(reason(confirm, auto({ now: new Date('2026-10-15T11:00:00Z') }))).toEqual([]);
-    expect(reason(confirm, auto({ userAutonomy: 1 }))).toEqual(['autonomy level 1']);
-    expect(reason(confirm, auto({ userAutonomy: 0, goalAutonomy: 2 }))).toEqual([]);
-    expect(reason(confirm, auto({ replyClass: 'question' }))).toEqual(['reply class question']);
-    expect(reason(confirm, auto({ recipientScore: 30 }))).toEqual(['score 30 below 40']);
-    expect(reason(confirm, auto({ validatorOk: false }))).toEqual(['validator failed']);
-    expect(reason(confirm, auto({ autoSentToday: 5 }))).toEqual(['5 auto-sends today']);
-    expect(reason({ ...confirm, body: `${confirm.body} The fee is $200.` }, auto())).toEqual([
-      'money_needs_approval',
-    ]);
-    expect(reason({ ...confirm, body: 'Thursday at 2pm or Friday at 9am both work.' }, auto())).toEqual([
-      'time_commitment_needs_approval',
-    ]);
-    expect(reason(confirm, auto({ inThread: false }))).toEqual(['not a reply in a two-way thread']);
+  it('says no to every message, whatever level, class or score a caller passes', () => {
+    expect(AUTO_SENDS_ALLOWED).toBe(false);
+    // the case the old level 2 let through: a scheduling confirmation in a two-way Gmail thread, by day
+    const old = {
+      ...ctx({ offeredSlots: ['2026-10-15T18:00:00Z'] }),
+      userAutonomy: 2,
+      replyClass: 'scheduling',
+      inThread: true,
+      recipientScore: 90,
+      validatorOk: true,
+      autoSentToday: 0,
+    };
+    expect(autonomyAllows(confirm, old)).toEqual({
+      allowed: false,
+      reasons: ['Orbit does not send on its own'],
+    });
+    expect(autonomyAllows({ ...confirm, channel: 'linkedin' }).allowed).toBe(false);
+    expect(autonomyAllows(confirm).allowed).toBe(false);
   });
 });

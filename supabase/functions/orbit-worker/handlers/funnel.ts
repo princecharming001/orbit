@@ -1,7 +1,8 @@
 /**
- * funnel.reply {messageId} (plan 29 §B2.3): classify.message queues this for an interested or scheduling reply. The
- * funnel offers slots, books a named one when the calendar is free, drafts the confirmation and lets the rules say
- * whether it goes on its own. Idempotent per message.
+ * funnel.reply {messageId} (plan 29 §B2.3): classify.message queues this for an interested or scheduling reply, which
+ * then goes through the class table like any other reply (`maybeAutoReply`). Nothing is booked or sent here: a time
+ * the person picked waits for the student, who books it and sends the confirmation with their own press. Idempotent
+ * per message.
  *
  * outcomes.roll {} (plan 29 §B2.5): once an hour, for every user, a sent message with no reply after QUIET_DAYS is
  * marked `silent`; the weekly review reads the outcomes by kind.
@@ -10,7 +11,7 @@ import { QUIET_DAYS } from '@orbit/core/pipeline/cadence';
 import { sourceOfProvider } from '@orbit/core/sources';
 import { isUuid } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
-import { runReplyFunnel } from '../../_shared/replies/funnel.ts';
+import { maybeAutoReply } from '../../_shared/replies/replies.ts';
 import { type AgentConfig, makeServices } from '../../_shared/services.ts';
 import { offeredOf, sourcesFor } from '../../_shared/sources/states.ts';
 import type { JobHandler } from '../worker.ts';
@@ -27,11 +28,9 @@ export function funnelReplyHandler(config: AgentConfig): JobHandler {
     const source = sourceOfProvider(m?.provider);
     if (source && !(await sourcesFor(ctx.db, job.userId, offeredOf(config.env))).inUse.has(source))
       throw new JobSkipped('source_off');
-    await runReplyFunnel(
-      makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue }),
-      job.userId,
-      id,
-    );
+    await maybeAutoReply(ctx.db, job.userId, id, {
+      services: makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue }),
+    });
   };
 }
 
