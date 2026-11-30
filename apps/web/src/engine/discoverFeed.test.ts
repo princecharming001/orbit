@@ -12,6 +12,8 @@ import {
   loadMoreDiscover,
   readFeedState,
   restoreFound,
+  rotateDiscover,
+  unrotateDiscover,
 } from './discoverFeed';
 import { addPersonByHand } from './people';
 
@@ -224,6 +226,54 @@ describe('the Discover feed of new people', () => {
     expect(v.found[0]!.scored.score).toBeGreaterThanOrEqual(v.found[v.found.length - 1]!.scored.score);
     expect(v.found.slice(0, 4).some((c) => c.entry.company === 'Stripe')).toBe(true);
     for (const c of v.found) expect(c.reason.text.length).toBeGreaterThan(3);
+  });
+
+  it('Refresh brings a new set: the people on screen move out for two weeks, and come back when nobody new turns up', async () => {
+    await loadMoreDiscover(user, { now: NOW });
+    const before = await discoverView(user, NOW);
+    expect(before.found.length).toBeGreaterThan(0);
+    const shownIds = before.found.map((c) => c.entry.memberId);
+    const moved = await rotateDiscover(user.id, { memberIds: shownIds, recIds: [] }, NOW);
+    expect(moved.memberIds).toEqual(shownIds);
+    // none of the people on screen before are in the new set
+    await loadMoreDiscover(user, { now: NOW });
+    const after = await discoverView(user, NOW);
+    expect(after.found.some((c) => shownIds.includes(c.entry.memberId))).toBe(false);
+    // two weeks on they may be suggested again
+    const later = new Date(NOW.getTime() + 15 * 86_400_000);
+    const back = await discoverView(user, later);
+    expect(back.found.some((c) => shownIds.includes(c.entry.memberId))).toBe(true);
+    // put back as it was
+    await unrotateDiscover(user.id, moved);
+    const restored = await discoverView(user, NOW);
+    expect(shownIds.every((id) => restored.found.some((c) => c.entry.memberId === id))).toBe(true);
+  });
+
+  it('Refresh moves out network suggestions too, and only the new ones (saved ones stay)', async () => {
+    const base = {
+      userId: user.id,
+      score: 0.8,
+      fitScore: 0.8,
+      reachScore: 0.8,
+      responsePrior: 0.5,
+      reasons: [],
+      batchDate: NOW.toISOString(),
+    };
+    await db.recommendations.bulkPut([
+      { ...base, id: 'r1', personId: 'p1', status: 'new' },
+      { ...base, id: 'r2', personId: 'p2', status: 'saved' },
+    ] as never);
+    const moved = await rotateDiscover(user.id, { memberIds: [], recIds: ['r1', 'r2'] }, NOW);
+    expect(moved.recIds).toEqual(['r1']);
+    expect(await db.recommendations.get('r1')).toMatchObject({
+      status: 'expired',
+      rotatedAt: NOW.toISOString(),
+    });
+    expect((await db.recommendations.get('r2'))?.status).toBe('saved');
+    await unrotateDiscover(user.id, moved);
+    const r1 = await db.recommendations.get('r1');
+    expect(r1?.status).toBe('new');
+    expect(r1?.rotatedAt).toBeUndefined();
   });
 
   it('a dismissal made while more people are loading stays dismissed', async () => {

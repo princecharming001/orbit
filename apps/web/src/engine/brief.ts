@@ -2449,7 +2449,9 @@ export async function recommendationsRefresh(
       .filter(
         (r) =>
           r.status === 'dismissed' ||
-          (r.status === 'new' && now.getTime() - new Date(r.batchDate).getTime() < 14 * DAY),
+          (r.status === 'new' && now.getTime() - new Date(r.batchDate).getTime() < 14 * DAY) ||
+          // moved out by a Refresh: a new set means new people, so these wait two weeks
+          (!!r.rotatedAt && now.getTime() - new Date(r.rotatedAt).getTime() < 14 * DAY),
       )
       .map((r) => r.personId),
   );

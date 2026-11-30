@@ -106,6 +106,8 @@ export interface FeedState {
   people: FoundEntry[];
   dismissed: { memberId: string; reason: string; title?: string; company?: string; at: string }[];
   acted: { memberId: string; personId: string; action: FoundAction; at: string }[];
+  /** people a Refresh moved out for a new set: not shown again for two weeks */
+  rotated?: { memberId: string; at: string }[];
 }
 
 const dayOf = (d: Date) => d.toISOString().slice(0, 10);
@@ -147,7 +149,12 @@ function serial<T>(userId: string, fn: () => Promise<T>): Promise<T> {
 function saveLoaded(userId: string, s: FeedState): Promise<void> {
   return serial(userId, async () => {
     const latest = await readFeedState(userId);
-    await saveFeedState(userId, { ...s, dismissed: latest.dismissed, acted: latest.acted });
+    await saveFeedState(userId, {
+      ...s,
+      dismissed: latest.dismissed,
+      acted: latest.acted,
+      rotated: latest.rotated,
+    });
   });
 }
 
@@ -510,7 +517,11 @@ export async function discoverView(
   const { profile, people, state } = ctx;
   const warmUpEnabled = settings?.warmUpEnabled ?? true;
   const known = orbitIdentities(people, user);
-  const gone = new Set([...state.dismissed.map((d) => d.memberId), ...state.acted.map((a) => a.memberId)]);
+  const gone = new Set([
+    ...state.dismissed.map((d) => d.memberId),
+    ...state.acted.map((a) => a.memberId),
+    ...rotatedIds(state, now),
+  ]);
   const byOrg = new Map<string, Person[]>();
   for (const p of people) {
     if (p.hiddenAt || !p.isHuman || !knowsWell(p)) continue;
@@ -702,6 +713,65 @@ export async function discoverView(
     hasQueries: queries.length > 0,
     warmUpEnabled,
   };
+}
+
+// ---- a new set ----------------------------------------------------------------------------------------------------
+
+const ROTATE_FOR = 14 * 24 * 3_600_000;
+
+function rotatedIds(state: FeedState, now: Date): string[] {
+  return (state.rotated ?? [])
+    .filter((r) => now.getTime() - new Date(r.at).getTime() < ROTATE_FOR)
+    .map((r) => r.memberId);
+}
+
+export interface RotatedSet {
+  memberIds: string[];
+  recIds: string[];
+}
+
+/**
+ * Refresh means a new set of people: the ones on screen now move out for two weeks (saved ones stay). Returns what
+ * moved, so the page can put it back when nobody new turns up.
+ */
+export async function rotateDiscover(
+  userId: string,
+  shown: { memberIds: string[]; recIds: string[] },
+  now = new Date(),
+): Promise<RotatedSet> {
+  const at = now.toISOString();
+  const memberIds = await serial(userId, async () => {
+    const s = await readFeedState(userId, now);
+    const already = new Set(rotatedIds(s, now));
+    const add = shown.memberIds.filter((id) => !already.has(id));
+    // old marks drop off so the list stays short
+    const kept = (s.rotated ?? []).filter((r) => now.getTime() - new Date(r.at).getTime() < ROTATE_FOR);
+    await saveFeedState(userId, { ...s, rotated: [...kept, ...add.map((memberId) => ({ memberId, at }))] });
+    return add;
+  });
+  const recs = await db.recommendations.bulkGet(shown.recIds);
+  const recIds = recs.filter((r) => r && r.userId === userId && r.status === 'new').map((r) => r!.id);
+  if (recIds.length)
+    await db.recommendations.where('id').anyOf(recIds).modify({ status: 'expired', rotatedAt: at });
+  return { memberIds, recIds };
+}
+
+/** Nobody new turned up: the set that moved out comes back as it was. */
+export async function unrotateDiscover(userId: string, moved: RotatedSet): Promise<void> {
+  const ids = new Set(moved.memberIds);
+  await serial(userId, async () => {
+    const s = await readFeedState(userId);
+    await saveFeedState(userId, { ...s, rotated: (s.rotated ?? []).filter((r) => !ids.has(r.memberId)) });
+  });
+  if (moved.recIds.length)
+    await db.recommendations
+      .where('id')
+      .anyOf(moved.recIds)
+      .modify((r) => {
+        if (r.status !== 'expired' || !r.rotatedAt) return;
+        r.status = 'new';
+        delete r.rotatedAt;
+      });
 }
 
 // ---- acting on a card --------------------------------------------------------------------------------------------

@@ -40,9 +40,9 @@ describe('the mode menu', () => {
   it('starts on Auto and lists Auto, Smart and Quick in that order', async () => {
     expect(getChatMode()).toBe('auto');
     await render();
-    expect($('[data-testid="composer-mode"]')!.textContent).toMatch(/^Auto/);
+    expect($('[data-testid="composer-mode"]')!.textContent).toMatch(/^Gravity/);
     await act(async () => $('[data-testid="composer-mode"]')!.click());
-    expect(items().map((i) => i.querySelector('div')!.textContent)).toEqual(['Auto', 'Smart', 'Quick']);
+    expect(items().map((i) => i.querySelector('div')!.textContent)).toEqual(['Gravity', 'Nova', 'Comet']);
     expect(items()[0]!.getAttribute('aria-checked')).toBe('true');
     expect($('[data-testid="mode-last-auto"]')).toBeNull();
   });
@@ -51,9 +51,9 @@ describe('the mode menu', () => {
     await render();
     act(() => setLastAutoChoice('low'));
     await act(async () => $('[data-testid="composer-mode"]')!.click());
-    expect($('[data-testid="mode-last-auto"]')!.textContent).toBe('Last reply: Quick');
+    expect($('[data-testid="mode-last-auto"]')!.textContent).toBe('Last reply: Comet');
     act(() => setLastAutoChoice('medium'));
-    expect($('[data-testid="mode-last-auto"]')!.textContent).toBe('Last reply: Smart');
+    expect($('[data-testid="mode-last-auto"]')!.textContent).toBe('Last reply: Nova');
   });
 
   it('a pick is kept, and Smart or Quick stays the student’s choice', async () => {
@@ -61,7 +61,7 @@ describe('the mode menu', () => {
     await act(async () => $('[data-testid="composer-mode"]')!.click());
     await act(async () => items()[2]!.click());
     expect(getChatMode()).toBe('quick');
-    expect($('[data-testid="composer-mode"]')!.textContent).toMatch(/^Quick/);
+    expect($('[data-testid="composer-mode"]')!.textContent).toMatch(/^Comet/);
     localStorage.setItem('orbit:chatMode', 'smart');
     expect(getChatMode()).toBe('smart');
   });

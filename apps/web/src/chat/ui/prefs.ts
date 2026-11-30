@@ -1,5 +1,6 @@
 /**
- * The composer's mode: Auto (Orbit picks per message, plan 37 §5), Smart (full Claude) or Quick (Claude at low effort).
+ * The composer's mode: Auto (shown as Gravity: Orbit picks per message, plan 37 §5), Smart (Nova: full Claude) or
+ * Quick (Comet: Claude at low effort). The ids stay auto/smart/quick; only the names the student sees changed.
  * It is a UI preference the engine reads when it builds a request; it lives here, outside React, so the engine can
  * read it without a hook. A student who never picked one gets Auto; one who picked Smart or Quick keeps it.
  */
@@ -25,11 +26,11 @@ export function setChatMode(mode: ChatMode) {
 
 export const MODE_LABEL: Record<ChatMode, { label: string; hint: string }> = {
   auto: {
-    label: 'Auto',
-    hint: 'Orbit picks. Quick for lookups and small edits, Smart for drafts and judgement calls.',
+    label: 'Gravity',
+    hint: 'Orbit pulls each message to the right one. Comet for lookups and small edits, Nova for drafts and judgement calls.',
   },
-  smart: { label: 'Smart', hint: 'Claude thinks it through. Best for drafts and judgement calls.' },
-  quick: { label: 'Quick', hint: 'Claude at low effort. Faster, for lookups and small edits.' },
+  smart: { label: 'Nova', hint: 'Claude thinks it through. Best for drafts and judgement calls.' },
+  quick: { label: 'Comet', hint: 'Claude at low effort. Fast, for lookups and small edits.' },
 };
 
 /** What Auto picked for the last reply, for the mode menu: 'smart' or 'quick', or nothing yet. */

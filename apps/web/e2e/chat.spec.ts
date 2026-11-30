@@ -348,11 +348,11 @@ test.describe('Chat home', () => {
     await home(page, '?fakeEngine=1&fakeMode=llm');
     await expect(page.getByTestId('router-note')).toHaveCount(0);
     // plan 37: a student who never picked a mode gets Auto
-    await expect(page.getByTestId('composer-mode')).toHaveText(/Auto/);
+    await expect(page.getByTestId('composer-mode')).toHaveText(/Gravity/);
     await page.getByTestId('composer-mode').click();
-    await expect(page.getByRole('menuitemradio')).toHaveText([/^Auto/, /^Smart/, /^Quick/]);
-    await page.getByRole('menuitemradio', { name: /^Quick/ }).click();
-    await expect(page.getByTestId('composer-mode')).toHaveText(/Quick/);
+    await expect(page.getByRole('menuitemradio')).toHaveText([/^Gravity/, /^Nova/, /^Comet/]);
+    await page.getByRole('menuitemradio', { name: /^Comet/ }).click();
+    await expect(page.getByTestId('composer-mode')).toHaveText(/Comet/);
     expect(await page.evaluate(() => localStorage.getItem('orbit:chatMode'))).toBe('quick');
   });
 

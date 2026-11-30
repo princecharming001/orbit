@@ -1256,6 +1256,8 @@ export interface Recommendation {
   status: 'new' | 'saved' | 'dismissed' | 'converted' | 'expired';
   dismissedReason?: string;
   batchDate: string;
+  /** a Refresh moved this one out for a new set; it is not suggested again for two weeks */
+  rotatedAt?: string;
 }
 
 export interface ReachHop {

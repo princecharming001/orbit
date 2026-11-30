@@ -29,6 +29,8 @@ import {
   loadMoreDiscover,
   type NetworkCard,
   restoreFound,
+  rotateDiscover,
+  unrotateDiscover,
 } from '../engine/discoverFeed';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
 import { type LoadedPointContext, loadPointContext } from '../engine/personPoints';
@@ -390,22 +392,28 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       });
     },
   };
+  // Refresh means a new set: everyone on screen now (saved ones aside) moves out for two weeks and the next best
+  // come in. When nobody new turns up the set comes back as it was, so the page is never left empty.
   const refresh = () =>
-    refreshing.run('refresh', 'Looking for people worth reaching…', async () => {
+    refreshing.run('refresh', 'Finding a new set of people…', async () => {
+      const shown = {
+        memberIds: (view?.found ?? []).map((c) => c.entry.memberId),
+        recIds: (view?.network ?? []).filter((c) => c.rec.status === 'new').map((c) => c.rec.id),
+      };
+      const moved = await rotateDiscover(user.id, shown);
       await recommendationsRefresh(user, new Date(), { batchSize: NETWORK_BATCH });
       if (view?.connected) await loadMore();
-      const shown = await db.recommendations
-        .where('userId')
-        .equals(user.id)
-        .filter((r) => r.status === 'new' || r.status === 'saved')
-        .count();
-      toast.push({
-        text:
-          shown || view?.found.length
-            ? 'Discover is up to date.'
-            : 'Nobody new yet. Add goals or connect LinkedIn.',
-        ttl: 5000,
-      });
+      const next = await discoverView(user, new Date());
+      const count = next.found.length + next.network.filter((c) => c.rec.status === 'new').length;
+      if (!count) {
+        if (moved.memberIds.length || moved.recIds.length) {
+          await unrotateDiscover(user.id, moved);
+          toast.push({ text: 'Nobody new yet. These are still your best matches.', ttl: 5000 });
+        } else toast.push({ text: 'Nobody new yet. Add goals or connect LinkedIn.', ttl: 5000 });
+        return;
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      toast.push({ text: `${count} new ${count === 1 ? 'person' : 'people'} for you.`, ttl: 5000 });
     });
   const connect = async () => {
     setConnecting(true);
