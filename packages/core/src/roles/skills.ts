@@ -116,6 +116,11 @@ for (const [key, names] of Object.entries(TABLE)) {
   for (const n of names) ALIAS.set(fold(n), key);
 }
 
+/** Every skill Orbit knows by name: its key and the ways it is written (the first is how Orbit shows it). */
+export function knownSkillSpellings(): [string, string[]][] {
+  return Object.entries(TABLE);
+}
+
 /** The skill's key: "JS" → "javascript", "Postgres" → "postgresql"; an unknown skill is its folded name. */
 export function canonicalSkill(name: string): string {
   const f = fold(name).replace(/[.,;:]+$/, '');
@@ -265,6 +270,11 @@ for (const [from, to] of IMPLIES)
     for (const t of to) set.add(canonicalSkill(t));
     IMPLIED.set(k, set);
   }
+
+/** The keys of the skills that having this one plainly shows ("postgresql" shows "sql"). */
+export function impliedSkillKeys(key: string): string[] {
+  return [...(IMPLIED.get(key) ?? [])];
+}
 
 /** Whether having `have` shows `want`: the same skill, or one that plainly includes it. */
 export function showsSkill(have: string, want: string): boolean {

@@ -5,12 +5,13 @@
  *   title      the role's title against the kinds the student ticked: shared words, and the same job family
  *   level      at the student's level lifts a role over one whose level is not said
  *   skills     the student's skills named in the title or team
- *   place      in a place the student wants, or remote when they want remote
+ *   place      in a place the student wants (by metro: "San Francisco" is "SF"), or remote when they want remote
  *   warm       a company where the student knows someone (§6.6: this lifts the reading order, never the score)
  *   recency    newer first, fading over two months
  */
 import { titleWords } from '../recommend/title';
 import { readTitle, type TitleFamily } from '../search/titles';
+import { placeIn } from './place';
 import { skillIn } from './skills';
 import type { JobLevel, Remote } from './types';
 
@@ -93,10 +94,19 @@ const SAME: Record<string, string> = {
   sw: 'software',
 };
 
-/** A title's words that say what the role is (level words and filler left out), one form each. */
+const titleWordsMem = new Map<string, Set<string>>();
+
+/**
+ * A title's words that say what the role is (level words and filler left out), one form each. Kept by title: a list
+ * of thousands of roles reads the same few kinds and job titles against each. The set is shared: do not change it.
+ */
 export function roleTitleWords(title: string): Set<string> {
+  const hit = titleWordsMem.get(title);
+  if (hit) return hit;
   const out = new Set<string>();
   for (const w of titleWords(title)) if (!STOP.has(w)) out.add(SAME[w] ?? w);
+  if (titleWordsMem.size > 20_000) titleWordsMem.clear();
+  titleWordsMem.set(title, out);
   return out;
 }
 
@@ -121,9 +131,6 @@ export function titleMatch(title: string, kinds: { title: string }[]): number {
   return best;
 }
 
-const placeMatch = (places: string[], wanted: string[]) =>
-  places.some((p) => wanted.some((w) => w.trim() && p.toLowerCase().includes(w.trim().toLowerCase())));
-
 /** The free rank of one role. */
 export function rankOf(c: RankCandidate, ctx: RankContext): number {
   const W = RANK_WEIGHTS;
@@ -137,7 +144,7 @@ export function rankOf(c: RankCandidate, ctx: RankContext): number {
   for (const s of ctx.skills) if (skillIn(where, s)) skills += W.skill;
   r += Math.min(W.skillsMax, skills);
   if (!ctx.places.length && !ctx.remote) r += W.anyPlace;
-  else if (placeMatch(c.places, ctx.places) || (ctx.remote && c.remote === 'remote')) r += W.place;
+  else if (placeIn(c.places, ctx.places) || (ctx.remote && c.remote === 'remote')) r += W.place;
   if (ctx.warm.has(c.companyKey)) r += W.warm;
   const at = Date.parse(c.postedAt ?? c.firstSeenAt ?? '');
   if (Number.isFinite(at)) {
