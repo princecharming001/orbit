@@ -415,6 +415,51 @@ describe('reading a sentence with the model', () => {
     expect(all.titles).toEqual(['investor', 'partner', 'angel investor']);
   });
 
+  it('"brown girls who go to berkeley that im connected with": the school, two criteria read from names, mine', async () => {
+    // the reader is told each word: brown is South Asian, girls is a woman, and every heritage word has its criterion
+    for (const said of [
+      '"Brown", "Desi" and "South Asian" are "Has a South Asian name"',
+      '"Is a woman" for women, girls, ladies, female',
+      '"Is a man" for men, guys, male',
+      '"Has a Korean name"',
+      '"Has a Chinese name"',
+      '"Has an East Asian name"',
+      '"Has a Hispanic or Latino name" for Hispanic, Latina, Latino or Latinx',
+      '"Has an Arab or Middle Eastern name"',
+      '"Has a Persian name"',
+      '"Is Black" for Black',
+      'never refused and never left out',
+    ])
+      expect(INTERPRET_SYSTEM).toContain(said);
+    const ask = 'give me 10 brown girls who go to berkeley that im connected with';
+    llm.reachable = true;
+    llm.judge.mockResolvedValue({
+      ...answer,
+      titles: [],
+      places: [],
+      keywords: [],
+      schools: ['Berkeley'],
+      criteria: [
+        { text: 'Is a woman', need: 'must' },
+        { text: 'Has a South Asian name', need: 'must' },
+      ],
+      mineOnly: true,
+    });
+    const r = await interpretAsk(ask);
+    expect(r.by).toBe('model');
+    expect(r.form.filters).toMatchObject({ schools: ['Berkeley'], places: [], titles: [], reach: 'mine' });
+    expect(r.form.criteria.map((c) => [c.text, c.need])).toEqual([
+      ['Is a woman', 'must'],
+      ['Has a South Asian name', 'must'],
+    ]);
+    // the rules alone read the same sentence: the school, the student's own people, and the same two criteria
+    llm.reachable = false;
+    const rules = (await interpretAsk(ask)).form;
+    expect(rules.filters.schools).toEqual(['berkeley']);
+    expect(rules.filters.reach).toBe('mine');
+    expect(rules.criteria.map((c) => c.text)).toEqual(['Has a South Asian name', 'Is a woman']);
+  });
+
   it('the reading is told what a filter costs, and that a job they left is not a title', () => {
     expect(INTERPRET_SYSTEM).toContain('Filters are hard');
     expect(INTERPRET_SYSTEM).toContain('Never the same company in both');
