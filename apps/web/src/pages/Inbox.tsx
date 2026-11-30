@@ -749,11 +749,32 @@ async function skipToWrite(userId: string, ids: string[]): Promise<void> {
   await db.kv.put({ key: TO_WRITE_SKIP(userId), value: [...kept].slice(-500) });
 }
 
+/** Undo for a skip: these people are back under "write to the people you added". */
+async function unskipToWrite(userId: string, ids: string[]): Promise<void> {
+  const row = await db.kv.get(TO_WRITE_SKIP(userId));
+  const gone = new Set(ids);
+  await db.kv.put({
+    key: TO_WRITE_SKIP(userId),
+    value: ((row?.value as string[] | undefined) ?? []).filter((id) => !gone.has(id)),
+  });
+}
+
 /**
  * People the student added by hand and has not written to: a button opens the first message on their page. Each row
  * and the card itself have a three-dot menu to put them away.
  */
 function ToWrite({ people, userId }: { people: Person[]; userId: string }) {
+  const toast = useToast();
+  /** Put people away from this card, and say so with Undo: there was no way back before. */
+  const skip = async (who: Person[], text: string) => {
+    const ids = who.map((p) => p.id);
+    await skipToWrite(userId, ids);
+    toast.push({
+      text,
+      action: { label: 'Undo', onClick: () => void unskipToWrite(userId, ids) },
+      ttl: 7000,
+    });
+  };
   return (
     <div
       className="mb-5 bg-canvas border border-line rounded-[var(--radius-card)] p-4 shadow-[var(--shadow-card)]"
@@ -767,11 +788,7 @@ function ToWrite({ people, userId }: { people: Person[]; userId: string }) {
           items={[
             {
               label: 'Hide this card',
-              onSelect: () =>
-                void skipToWrite(
-                  userId,
-                  people.map((p) => p.id),
-                ),
+              onSelect: () => void skip(people, 'Card hidden. These people are still in People.'),
               testId: 'drafts-to-write-hide',
             },
           ]}
@@ -800,7 +817,7 @@ function ToWrite({ people, userId }: { people: Person[]; userId: string }) {
               items={[
                 {
                   label: 'Not now',
-                  onSelect: () => void skipToWrite(userId, [p.id]),
+                  onSelect: () => void skip([p], `Not now for ${p.firstName}. They are still in People.`),
                   testId: 'drafts-to-write-skip',
                 },
               ]}
