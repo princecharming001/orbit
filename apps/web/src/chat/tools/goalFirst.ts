@@ -6,6 +6,7 @@ import { db } from '../../db/schema';
 import { afterText, type ChatRow, clockOf, upcomingChats } from '../../engine/chatsView';
 import { companyFindsForTurn, planPathsWeak } from '../../engine/companyFinds';
 import { connectedNotetaker } from '../../engine/notesCheck';
+import { upsertOrganization } from '../../engine/people';
 import { planFromInput, postingLine, whenText } from '../../engine/targetPlan';
 import { buildWeekReview } from '../../engine/weekReview';
 import { z } from '../../zod';
@@ -15,7 +16,7 @@ export const planForPosting = defineTool({
   name: 'plan_for_posting',
   kind: 'write',
   description:
-    'Call this when the student pastes a job posting link, pastes a posting\'s text, or says which role and company they are applying to ("I\'m applying to Stripe", "SWE intern at Ramp"). Orbit reads the posting, adds the company as a target, and picks up to three people who can get them in (someone who recruits, someone on the team, someone who leads it), each with the way in and the day. Nothing is drafted or sent: the card\'s Draft all three does that.',
+    'Call this when the student pastes a job posting link, pastes a posting\'s text, or says which role and company they are applying to ("I\'m applying to Stripe", "SWE intern at Ramp"). Orbit reads the posting and picks up to three people who can get them in (someone who recruits, someone on the team, someone who leads it), each with the way in and the day. The company is not added to their targets by this: the card has a Make it a target button the student presses if they want it there. Nothing is drafted or sent: the card\'s Draft all three does that.',
   input: z.object({
     url: z.string().optional().describe('The posting link, as pasted.'),
     text: z
@@ -30,7 +31,8 @@ export const planForPosting = defineTool({
   async execute(input, ctx) {
     const what = input.url?.trim() || input.text?.trim();
     if (!what) throw new Error('Paste the job link, or name the role and company.');
-    const r = await planFromInput(ctx.user, what, ctx.now);
+    // mentioning a company is not choosing it as a target: the plan is shown, and the card's button adds the target
+    const r = await planFromInput(ctx.user, what, ctx.now, { addTarget: false });
     if (!r.ok) throw new Error(r.message);
     const p = r.plan;
     const names = new Map(
@@ -48,6 +50,9 @@ export const planForPosting = defineTool({
     const target = await db.targetCompanies.get(p.targetCompanyId);
     // nobody in the network there: Orbit looks on LinkedIn by itself (the card shows the same kept lookup)
     const co = p.posting.company;
+    const notTarget = target
+      ? ''
+      : ` ${co} is not one of your targets: the card has a Make ${co} a target button if you want it there.`;
     // every pick a long shot counts as nobody: the best people there to write to directly lead
     const weak = p.steps.length > 0 && planPathsWeak(p.steps);
     const found =
@@ -58,7 +63,7 @@ export const planForPosting = defineTool({
         : undefined;
     const fresh = found?.people.filter((x) => !x.personId) ?? [];
     const summary =
-      weak && fresh.length
+      (weak && fresh.length
         ? `No strong way in, so here are the best people at ${co} to write to directly: ${fresh
             .slice(0, 3)
             .map((x) => (x.title ? `${x.name} (${x.title})` : x.name))
@@ -67,18 +72,19 @@ export const planForPosting = defineTool({
           ? `Your plan for ${postingLine(p.posting)}: ${steps.map((s) => `${s.name} (${s.role}, ${s.when})`).join('; ')}. Nothing is drafted until you say so.`
           : p.cold
             ? fresh.length
-              ? `${co} is a target now. Nobody you know is there yet, so Orbit looked on LinkedIn: ${fresh
+              ? `Nobody you know is at ${co} yet, so Orbit looked on LinkedIn: ${fresh
                   .slice(0, 3)
                   .map((x) => (x.title ? `${x.name} (${x.title})` : x.name))
                   .join(
                     ', ',
                   )}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''}. None are in your People until you pick one.`
               : found?.lookup.status === 'not_connected'
-                ? `${co} is a target now. Nobody you know is there yet. Connect LinkedIn and Orbit finds people at ${co}.`
+                ? `Nobody you know is at ${co} yet. Connect LinkedIn and Orbit finds people at ${co}.`
                 : found?.lookup.status === 'none'
-                  ? `${co} is a target now. Nobody you know is there yet, and Orbit found nobody at ${co} on LinkedIn. It looks again next week.`
-                  : `${co} is a target now. Nobody you know is there yet.`
-            : `${co} is a target now. Everyone Orbit would pick there is already in your pipeline.`;
+                  ? `Nobody you know is at ${co} yet, and Orbit found nobody at ${co} on LinkedIn. It looks again next week.`
+                  : `Nobody you know is at ${co} yet.`
+            : `Everyone Orbit would pick at ${co} is already in your pipeline.`) + notTarget;
+    const org = target?.organizationId ?? (await upsertOrganization(co))?.id;
     return ok(
       'plan',
       { planId: p.id },
@@ -87,6 +93,7 @@ export const planForPosting = defineTool({
         steps,
         inPipeline: p.inPipeline,
         more: p.more,
+        isTarget: !!target,
         ...(fresh.length
           ? {
               onLinkedIn: fresh
@@ -96,7 +103,7 @@ export const planForPosting = defineTool({
           : {}),
       },
       summary,
-      target?.organizationId ? `/companies/${target.organizationId}` : undefined,
+      org ? `/companies/${org}` : undefined,
     );
   },
   toModel,

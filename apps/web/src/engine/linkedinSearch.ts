@@ -160,11 +160,25 @@ export function rememberFound(f: LinkedInFound): string {
 }
 
 export type AddFoundOutcome =
-  | { ok: true; people: { id: string; displayName: string; chatId?: string }[] }
+  | {
+      ok: true;
+      /**
+       * `created`: they were not in Orbit before this add (what an Undo may take away again). `marked`: this add made
+       * them one of the student's own people (`saved`), so People lists them
+       */
+      people: {
+        id: string;
+        displayName: string;
+        chatId?: string;
+        created: boolean;
+        chatAdded: boolean;
+        marked: boolean;
+      }[];
+    }
   | { ok: false; message: string };
 
 /**
- * Add people a LinkedIn search found: each becomes a person with a chat at "to contact", to write to on LinkedIn.
+ * Add people a LinkedIn search found: each becomes a person, with a chat at "to contact" unless `pipeline` is false.
  * Their edges (colleagues, classmates) are worked out at once, so the Map has routes to them straight away; their
  * member id is kept, so their LinkedIn mutuals can be looked up too.
  */
@@ -178,11 +192,16 @@ export async function addLinkedInFound(
      * routes can be drawn, but nothing goes on the pipeline: adding them there is the student's own, separate choice.
      */
     pipeline?: boolean;
+    /**
+     * The student's own save (Discover, the chat, a pick): People lists them, though no card opens. A look-up from the
+     * Map is not a save, and leaves them off the list.
+     */
+    saved?: boolean;
   } = {},
 ): Promise<AddFoundOutcome> {
   const picked = ids.map((id) => found.get(id)).filter((p): p is LinkedInFound => !!p);
   if (!picked.length) return { ok: false, message: 'Search again, then pick who to add.' };
-  const out: { id: string; displayName: string; chatId?: string }[] = [];
+  const out: Extract<AddFoundOutcome, { ok: true }>['people'] = [];
   for (const f of picked) {
     const { title, org: company } = roleFromHeadline(f.headline);
     // saved to contact, not someone the student knows: the company and reach views say so
@@ -193,17 +212,23 @@ export async function addLinkedInFound(
     );
     if (!r) continue;
     const person = r.person;
+    // a save is the student's own add, like one typed in by hand: People lists someone with 'manual' among their
+    // sources (core's isKnownContact) even with no card on the pipeline
+    const marked = !!opts.saved && !person.sources.includes('manual');
     await db.people.update(person.id, {
       linkedinMemberId: f.memberId,
       photoUrl: freshPhoto(person.photoUrl, f.pictureUrl),
       headline: person.headline ?? f.headline,
+      ...(marked ? { sources: [...person.sources, 'manual' as const] } : {}),
     });
     let chat = await db.chats
       .where('personId')
       .equals(person.id)
       .filter((c) => c.stage !== 'archived')
       .first();
+    let chatAdded = false;
     if (!chat && opts.pipeline !== false) {
+      chatAdded = true;
       const at = now.toISOString();
       chat = {
         id: newId('c'),
@@ -233,7 +258,14 @@ export async function addLinkedInFound(
         decidedAt: at,
       });
     }
-    out.push({ id: person.id, displayName: person.displayName, chatId: chat?.id });
+    out.push({
+      id: person.id,
+      displayName: person.displayName,
+      chatId: chat?.id,
+      created: r.created,
+      chatAdded,
+      marked,
+    });
   }
   if (!out.length) return { ok: false, message: 'None of them could be added.' };
   await updateEdgesFor(

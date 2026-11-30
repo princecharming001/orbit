@@ -54,30 +54,37 @@ function callNotes(
 }
 
 /**
- * Saves sourced candidates as /source/add does: each becomes a person with a chat at "to contact", sent down with the
- * next pull. Someone saved before keeps the person they became.
+ * Saves sourced candidates as /source/add does: each becomes a person, with a chat at "to contact" unless they were
+ * only saved to People (`pipeline` false), sent down with the next pull. Someone saved before keeps the person they
+ * became, and gets their chat the first time one is asked for.
  */
 function saveSourced(
   state: FakeState,
   ids: string[],
   /** now, as ISO text */
   at: string,
+  pipeline = true,
 ): { id: string; displayName: string; chatId: string }[] {
   const uuid = () => crypto.randomUUID();
   const fresh: { id: string; displayName: string; chatId: string; from: SourcedCandidate }[] = [];
+  const chats: { id: string; displayName: string; chatId: string }[] = [];
   const out: { id: string; displayName: string; chatId: string }[] = [];
   for (const id of ids) {
     const c = state.sourced.find((x) => x.id === id);
     if (!c) continue;
     let p = state.savedSourced.get(id);
     if (!p) {
-      p = { id: uuid(), displayName: c.name, chatId: uuid() };
+      p = { id: uuid(), displayName: c.name, chatId: '' };
       state.savedSourced.set(id, p);
       fresh.push({ ...p, from: c });
     }
-    out.push(p);
+    if (pipeline && !p.chatId) {
+      p.chatId = uuid();
+      chats.push(p);
+    }
+    out.push(p.chatId ? p : ({ id: p.id, displayName: p.displayName } as (typeof out)[number]));
   }
-  if (!fresh.length) return out;
+  if (!fresh.length && !chats.length) return out;
   state.pages.push({
     changes: {
       people: fresh.map((p) => ({
@@ -93,7 +100,7 @@ function saveSourced(
         createdAt: at,
         updatedAt: at,
       })),
-      chats: fresh.map((p) => ({
+      chats: chats.map((p) => ({
         id: p.chatId,
         userId: state.user.id,
         personId: p.id,
@@ -1782,7 +1789,7 @@ export function createFakeOrbitApi(
       }
       case '/source/add': {
         const ids = (body.recommendationIds as string[]) ?? [];
-        return json(200, { people: saveSourced(state, ids, iso(clock)) });
+        return json(200, { people: saveSourced(state, ids, iso(clock), body.pipeline !== false) });
       }
       case '/source/connect': {
         // saved first, as /source/add saves them; then one request, once per recommendation

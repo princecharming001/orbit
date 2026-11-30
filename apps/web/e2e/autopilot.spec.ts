@@ -180,41 +180,69 @@ test.describe('autopilot (plan 29 B7, fake orbit-api)', () => {
     expect(api.state.drafts.get(DANIEL_QUESTION_DRAFT)?.status).toBe('draft');
   });
 
-  test('a confirmed slot books the call and puts it on the calendar for its prep card', async ({ page }) => {
-    const api = await signedInOnAutopilot(page);
-    await page.goto('drafts');
-    await expect(
-      page.getByTestId('sent-for-you').getByTestId('sent-item').filter({ hasText: 'Lena Novak' }),
-    ).toContainText('booked');
-    // the call is on the calendar at once; its prep card follows the day before, the way plan 22 raises it
-    // (the next reply check puts it there too, when the first one raced the first sync)
-    await expect(async () => {
-      if (!(await page.getByTestId('coming-up').textContent())?.includes('Lena Novak')) {
-        await page.reload();
-        await expect(page.getByTestId('coming-up')).toContainText('Lena Novak', { timeout: 3000 });
-      }
-    }).toPass({ timeout: 20_000 });
-    expect(api.routes()).toContain('/calendar/book');
-    const book = api.calls.find((c) => c.route === '/calendar/book')!;
-    expect(book.body).toEqual({ draftId: 'draft_lena_slots', slotStart: '2026-10-08T15:00:00Z' });
-    // once: a second look books nothing again
-    await page.reload();
-    await expect(page.getByTestId('sent-for-you')).toContainText('Lena Novak');
-    expect(api.calls.filter((c) => c.route === '/calendar/book')).toHaveLength(1);
-  });
-
-  test('the breaker pauses first messages at the first unsubscribe, without a Paused list on Drafts', async ({
+  test('an unsubscribe pauses nothing by itself: the pause is offered, and Drafts has no Paused list', async ({
     page,
   }) => {
     const api = await signedInOnAutopilot(page);
     await page.goto('drafts');
-    // the pause goes up after the first sync brings the replies in: as long as the greeting may take on a busy runner
+    // the offer is raised after the first sync brings the replies in: as long as the greeting may take on a busy
+    // runner
     await expect
-      .poll(() => api.state.autopilot.pausedGoals[0]?.goalId, { timeout: 20_000 })
-      .toBe('goal_internships');
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            type Card = { kind: string; reasonText: string; payload: { offer?: boolean } };
+            const db = (window as unknown as { __orbitDb: { suggestions: { toArray(): Promise<Card[]> } } })
+              .__orbitDb;
+            return (await db.suggestions.toArray())
+              .filter((s) => s.kind === 'breaker')
+              .map((s) => `${s.reasonText}|${s.payload.offer === true}`);
+          }),
+        { timeout: 20_000 },
+      )
+      .toEqual([expect.stringMatching(/^Chloe Dubois asked to stop\. Pause .+ first messages\?\|true$/)]);
+    // one reading of one reply is not the student's decision: nothing was paused, here or on the server
+    expect(api.state.autopilot.pausedGoals).toEqual([]);
+    expect(api.routes()).not.toContain('/autopilot/pause');
     // the student asked for no Paused section: replies like these are mostly marketers, not people to answer
     await expect(page.getByTestId('autopilot-paused')).toHaveCount(0);
     await expect(page.getByTestId('autopilot-breaker-card')).toHaveCount(0);
+    await expect(page.getByTestId('autopilot-pause-offer')).toHaveCount(0);
+  });
+
+  test('a time someone picked asks first, even on autopilot, and one click books it and sends the invite', async ({
+    page,
+  }) => {
+    const api = await signedInOnAutopilot(page);
+    await page.goto('drafts');
+    const card = page.getByTestId('book-call-card');
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    await expect(card.getByTestId('book-call-text')).toHaveText(
+      /^Lena picked Thu, Oct 8, \d{1,2}:00 [AP]M\. Book it and send the invite\?$/,
+    );
+    await expect(card.getByRole('link', { name: 'Lena Novak' })).toHaveAttribute(
+      'href',
+      /\/people\/p_lena_novak$/,
+    );
+    await expect(card.getByRole('button')).toHaveText(['Book and send invite', 'Not now']);
+    // nothing was booked by the reply check: no call to the server, nothing on the calendar
+    expect(api.routes()).not.toContain('/calendar/book');
+    await expect(page.getByTestId('coming-up').filter({ hasText: 'Lena Novak' })).toHaveCount(0);
+    // the same card is on her page
+    await page.goto('people/p_lena_novak');
+    await expect(page.getByTestId('person-asks').getByTestId('book-call-card')).toBeVisible();
+    expect(api.routes()).not.toContain('/calendar/book');
+    await page.getByTestId('book-call-yes').click();
+    await expect(page.getByTestId('toasts')).toContainText('Booked. The invite is on its way to Lena.');
+    const booked = () => api.calls.filter((c) => c.route === '/calendar/book');
+    expect(booked()).toHaveLength(1);
+    expect(booked()[0]!.body).toEqual({ draftId: 'draft_lena_slots', slotStart: '2026-10-08T15:00:00Z' });
+    await expect(page.getByTestId('book-call-card')).toHaveCount(0);
+    // once: opening the app again asks nothing twice and books nothing twice
+    await page.goto('drafts');
+    await expect(page.getByTestId('coming-up')).toContainText('Lena Novak', { timeout: 20_000 });
+    await expect(page.getByTestId('book-call-card')).toHaveCount(0);
+    expect(booked()).toHaveLength(1);
   });
 
   test('Sent for you lists the replies answered and the calls booked, each with when it went', async ({

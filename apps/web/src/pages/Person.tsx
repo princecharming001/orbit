@@ -24,11 +24,13 @@ import { ChevronDown, History, Linkedin, Mail, NotebookPen, Plus, Trash2, Waypoi
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
+import { PersonAsks } from '../components/autopilot/NeedsYou';
 import { BackLink } from '../components/BackLink';
 import { PersonCompanyLogo } from '../components/CompanyLogo';
 import { Conversation, composesHere } from '../components/Conversation';
 import { DraftEditor, handoffWhere, OutboxStatus } from '../components/DraftEditor';
 import { MutualConnections } from '../components/MutualConnections';
+import { DetectedMark } from '../components/people/DetectedMark';
 import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
@@ -66,7 +68,7 @@ import { moveChat } from '../engine/move';
 import { checkNotesForPerson } from '../engine/notesCheck';
 import { setRelationshipType, unhidePerson } from '../engine/people';
 import { loadPersonHistory } from '../engine/personHistory';
-import { moveChatGuarded } from '../engine/pipeline';
+import { moveChatGuarded, undoStageMove } from '../engine/pipeline';
 import { personSummary, toYou } from '../engine/prep';
 import { SUMMARY_RULES_AT } from '../engine/repair';
 import { lastTouch } from '../engine/search';
@@ -517,6 +519,18 @@ export function PersonPage() {
     });
   };
   const draft = drafts.find((d) => d.id === draftId);
+  /** A stage set on this page is said, with Undo: a slip of the select never strands the chat in the wrong stage. */
+  const saidMoved = (chatId: string, from: CoffeeChat['stage'], to: CoffeeChat['stage']) =>
+    toast.push({
+      text: `Moved ${person.firstName} to ${STAGE_LABELS[to]}.`,
+      action: { label: 'Undo', onClick: () => void undoStageMove(chatId, from) },
+      ttl: 6000,
+    });
+  const markDone = async (c: CoffeeChat) => {
+    const from = c.stage;
+    if ((await moveChat(user, c, 'completed', 'user:select')) === 'applied')
+      saidMoved(c.id, from, 'completed');
+  };
   /** Drop a draft the student started; `quiet` when nothing of theirs is in it, otherwise with an Undo. */
   const discardDraft = async (id: string, quiet = false) => {
     await discardDraftRow(id);
@@ -615,7 +629,10 @@ export function PersonPage() {
                         // a chat still ahead is not done yet: ask before drafting a thank-you for it
                         const r = await moveChatGuarded(user, chat, to, 'user:select');
                         if (r.outcome === 'meeting_ahead') setEarly(r.meetingAt);
-                        else if (r.outcome === 'applied' && r.needsTime) setAsking(true);
+                        else if (r.outcome === 'applied') {
+                          if (r.needsTime) setAsking(true);
+                          saidMoved(chat.id, r.from, to);
+                        }
                       }}
                       className="h-full w-full"
                       aria-label="Chat stage"
@@ -637,6 +654,7 @@ export function PersonPage() {
               </span>
               {user && <InPlanChip userId={user.id} personId={person.id} />}
             </p>
+            {chat && <DetectedMark chat={chat} firstName={person.firstName} />}
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-3">
               {person.location && <span>{person.location}</span>}
               {person.school && <span>{person.school}</span>}
@@ -745,7 +763,8 @@ export function PersonPage() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => moveChat(user, chat, 'completed', 'user:select')}
+                      onClick={() => void markDone(chat)}
+                      data-testid="person-mark-done"
                     >
                       Mark it done
                     </Button>
@@ -912,7 +931,7 @@ export function PersonPage() {
           onClose={() => setEarly(undefined)}
           onConfirm={async () => {
             setEarly(undefined);
-            await moveChat(user, chat, 'completed', 'user:select');
+            await markDone(chat);
           }}
         />
       )}
@@ -972,6 +991,7 @@ export function PersonPage() {
         </div>
       </Modal>
 
+      <PersonAsks personId={person.id} />
       {(() => {
         const cardDrafts = new Set(waiting.map((w) => w.outboundMessageId).filter(Boolean));
         const handedOff = drafts.filter(
@@ -1113,7 +1133,9 @@ export function PersonPage() {
                       // one is dropped
                       if (draft.status === 'draft' && !draft.bodyFinal && !draft.suggestionId)
                         discardDraft(draft.id, true);
-                      compose(k, { confirmed: true });
+                      // not `confirmed`: for someone known only from LinkedIn a first message asks about the warm-up
+                      // first (warm up, or message now). A tab click never starts one on its own
+                      compose(k);
                     }}
                     aria-pressed={composing === k}
                     className={cx(

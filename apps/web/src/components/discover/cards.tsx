@@ -77,7 +77,7 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
             type="button"
             className="shrink-0 -mr-1 -mt-1 w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-canvas-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
             aria-label={`Save ${first}`}
-            title="Save: add them to your people, to write to later"
+            title="Save to People, to write to later. Nothing is added to your pipeline"
             disabled={busy}
             aria-busy={loading('save') || undefined}
             onClick={() => h.onAct(card, 'save')}

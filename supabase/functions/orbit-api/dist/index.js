@@ -8750,6 +8750,8 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
   await s.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, ${opts.actor ?? "user"}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso(start2) }}::jsonb)`;
+  await s.db.sql`
+    update orbit.drafts set outcome = 'booked' where id = ${d.id}::uuid and status = 'sent'`;
   if (d.chat_id) await moveChat(s.db, userId, d.chat_id, "scheduled", "call booked", s.now());
   return meetingUrl ? { eventId, meetingUrl } : { eventId };
 }
@@ -44428,7 +44430,7 @@ function limitsOf(errors) {
   if (errors.some((e) => /^unipile: daily search cap reached/.test(e))) out.push("linkedin");
   return out;
 }
-async function addSourced(s, userId, ids) {
+async function addSourced(s, userId, ids, opts = {}) {
   if (!Array.isArray(ids) || !ids.length || ids.length > 50 || !ids.every((x) => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x)))
     throw new HttpError(400, "bad_request", "recommendationIds must be 1–50 ids");
   const db2 = s.db;
@@ -44481,7 +44483,14 @@ async function addSourced(s, userId, ids) {
       },
       rec.source.split("+")[0] ?? "sourcing"
     );
-    const chatId = await ensureChat(db2, userId, personId, rec.goal_id, now);
+    const chatId = opts.pipeline === false ? (await db2.sql`
+              select id from orbit.chats
+               where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
+               order by created_at limit 1`)[0]?.id : await ensureChat(db2, userId, personId, rec.goal_id, now);
+    if (opts.pipeline === false)
+      await db2.sql`
+        update orbit.people set sources = array_append(sources, 'manual'), updated_at = now()
+         where id = ${personId}::uuid and user_id = ${userId}::uuid and not ('manual' = any(sources))`;
     for (const text5 of (c.evidence ?? []).slice(0, 4))
       await db2.sql`
         insert into orbit.facts (user_id, person_id, type, text, source_table, source_id, confidence)
@@ -44506,7 +44515,11 @@ async function addSourced(s, userId, ids) {
       update orbit.recommendations set status = 'added', person_id = ${personId}::uuid where id = ${rec.id}::uuid`;
     const [p2] = await db2.sql`
       select display_name, first_name from orbit.people where id = ${personId}::uuid`;
-    out.push({ id: personId, displayName: p2?.display_name ?? firstNameOf({ display_name: c.name }), chatId });
+    out.push({
+      id: personId,
+      displayName: p2?.display_name ?? firstNameOf({ display_name: c.name }),
+      ...chatId ? { chatId } : {}
+    });
   }
   return { people: out };
 }
@@ -44676,7 +44689,12 @@ async function connectSourced(s, userId, who) {
   let found = {};
   if (who.recommendationId) {
     const { people } = await addSourced(s, userId, [who.recommendationId]);
-    person2 = people[0];
+    const saved2 = people[0];
+    person2 = {
+      id: saved2.id,
+      displayName: saved2.displayName,
+      chatId: saved2.chatId ?? await ensureChat(db2, userId, saved2.id, null, now)
+    };
     const [rec] = await db2.sql`
       select candidate from orbit.recommendations
        where id = ${who.recommendationId}::uuid and user_id = ${userId}::uuid`;
@@ -44887,7 +44905,14 @@ async function search4(ctx) {
 }
 async function add3(ctx) {
   const b = await body2(ctx);
-  return json(200, await addSourced(ctx.services(), ctx.userId, b.recommendationIds));
+  if (b.pipeline !== void 0 && typeof b.pipeline !== "boolean")
+    throw badRequest("pipeline must be true or false");
+  return json(
+    200,
+    await addSourced(ctx.services(), ctx.userId, b.recommendationIds, {
+      pipeline: b.pipeline
+    })
+  );
 }
 async function connect(ctx) {
   const b = await body2(ctx);

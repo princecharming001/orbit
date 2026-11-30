@@ -34,6 +34,7 @@ import { db } from '../db/schema';
 import { llmEnabled, llmSignal, llmTriage } from '../integrations/anthropic';
 import { evaluateImmediateSuggestions, refreshPendingDrafts, surfaceLlmFailure } from './brief';
 import { processIntroductions } from './introductions';
+import { detectionBlocked } from './notNetworking';
 import { loadPeopleCache, suggestDuplicateMerges, upsertPerson } from './people';
 import { readReply } from './rapport';
 import { evaluateTrigger } from './stages';
@@ -476,6 +477,8 @@ async function processNetworkingThread(
   useLlm: boolean,
   now: Date,
 ): Promise<void> {
+  // the student said this thread is not a networking chat: it opens and moves no card again (engine/notNetworking.ts)
+  if (await detectionBlocked(user.id, { threadId: thread.id })) return;
   const participants = (await db.people.bulkGet(thread.participantPersonIds)).filter((p): p is Person =>
     Boolean(p),
   );
@@ -973,6 +976,8 @@ export async function ingestEvents(
         .first();
     if (!chat) {
       if (confidence < 0.8) continue; // ambiguous calendar-only matches do not create chats on their own
+      // "Not a networking chat" on a card the calendar opened for them: no new one from the calendar
+      if (await detectionBlocked(user.id, { personId: pid })) continue;
       chat = {
         id: newId('c'),
         userId: user.id,

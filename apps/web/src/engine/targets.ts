@@ -26,12 +26,12 @@ export async function addTarget(
   userId: string,
   raw: string,
   extra: Partial<Pick<TargetCompany, 'role' | 'team' | 'postingUrl' | 'postingSeenAt' | 'deadline'>> = {},
+  /** `id`: the id a plan already built for this company uses (`proposedTarget`), so the plan finds its target */
+  opts: { id?: string } = {},
 ): Promise<{ status: 'added' | 'duplicate' | 'empty'; target?: TargetCompany }> {
   const name = raw.trim().replace(/\s+/g, ' ');
   if (!name) return { status: 'empty' };
-  const existing = await db.targetCompanies.where('userId').equals(userId).toArray();
-  const key = normalizeCompany(name) || name.toLowerCase();
-  const had = existing.find((t) => (normalizeCompany(t.nameRaw) || t.nameRaw.trim().toLowerCase()) === key);
+  const had = await findTarget(userId, name);
   const org = await upsertOrganization(name);
   if (org && !org.logoUrl) wantCompanyLogo(org.name);
   if (had) {
@@ -43,7 +43,7 @@ export async function addTarget(
     return { status: 'duplicate', target: { ...had, ...patch } };
   }
   const target: TargetCompany = {
-    id: newId('tc'),
+    id: opts.id ?? newId('tc'),
     userId,
     organizationId: org?.id,
     nameRaw: name,
@@ -53,6 +53,40 @@ export async function addTarget(
   };
   await db.targetCompanies.add(target);
   return { status: 'added', target };
+}
+
+/** The student's target for a company, by its name however it was typed ("McKinsey" is "McKinsey & Company"). */
+export async function findTarget(userId: string, raw: string): Promise<TargetCompany | undefined> {
+  const name = raw.trim().replace(/\s+/g, ' ');
+  if (!name) return undefined;
+  const key = normalizeCompany(name) || name.toLowerCase();
+  const existing = await db.targetCompanies.where('userId').equals(userId).toArray();
+  return existing.find((t) => (normalizeCompany(t.nameRaw) || t.nameRaw.trim().toLowerCase()) === key);
+}
+
+/**
+ * A target as it would be, without making the company one: a plan can be built and shown for a company the student
+ * only mentioned ("I'm applying to Stripe"), and it becomes a target when they press the plan's button. Nothing is
+ * written to the targets. `id` keeps one id per company across looks, so the plan is rebuilt rather than doubled.
+ */
+export async function proposedTarget(
+  userId: string,
+  raw: string,
+  extra: Partial<Pick<TargetCompany, 'role' | 'team' | 'postingUrl' | 'postingSeenAt' | 'deadline'>> = {},
+  id?: string,
+): Promise<TargetCompany | undefined> {
+  const name = raw.trim().replace(/\s+/g, ' ');
+  if (!name) return undefined;
+  const org = await upsertOrganization(name);
+  return {
+    id: id ?? newId('tc'),
+    userId,
+    organizationId: org?.id,
+    nameRaw: name,
+    priority: 2,
+    status: 'researching',
+    ...Object.fromEntries(Object.entries(extra).filter(([, v]) => !!v)),
+  };
 }
 
 /**

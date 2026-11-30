@@ -101,7 +101,7 @@ export const createDraft = defineTool({
   name: 'create_draft',
   kind: 'write',
   description:
-    'Call this when the student asks to write to someone, draft a message, follow up, send a thank-you, ask for a referral or an intro, or start a first message. Leave kind out and Orbit picks it from where the chat stands (and says when a message should wait). A draft already started for that kind is reopened, never duplicated. For a cold LinkedIn-only stranger the answer is a warm-up choice: call again with warmUp start or skip. For an intro request give targetPersonId (the person to be introduced to) and the connector as personId. Pass the lines only the student can supply (connection, update, role, target) when they gave them. When the result says the draft still needs a line, ask the student for it and call redraft_with_inputs. Nothing is sent: that is send_draft.',
+    'Call this when the student asks to write to someone, draft a message, follow up, send a thank-you, ask for a referral or an intro, or start a first message. Leave kind out and Orbit picks it from where the chat stands (and says when a message should wait). A draft already started for that kind is reopened, never duplicated. For a cold LinkedIn-only stranger the answer is a warm-up choice; only its button starts one. To write now, call again with warmUp skip. For an intro request give targetPersonId (the person to be introduced to) and the connector as personId. Pass the lines only the student can supply (connection, update, role, target) when they gave them. When the result says the draft still needs a line, ask the student for it and call redraft_with_inputs. Nothing is sent: that is send_draft.',
   input: z.object({
     personId: z
       .string()
@@ -120,7 +120,7 @@ export const createDraft = defineTool({
       .enum(['start', 'skip'])
       .optional()
       .describe(
-        'For a cold LinkedIn-only contact, after the student chose: start the warm-up first, or skip it and write now.',
+        'Cold LinkedIn-only contact: skip writes the first message now; start only shows the choice again.',
       ),
     ...inputsSchema,
   }),
@@ -179,10 +179,19 @@ export const createDraft = defineTool({
       }
       kind = next.kind;
     }
-    // Orbit can run the warm-up itself (an Orbit account with LinkedIn connected): the student asked to start it (in
-    // words, or with the Start warm-up button), so it starts in one click. The profile view and the like are
+    // Starting a warm-up opens a card on the pipeline (Warming up) and a few days of steps. That is the student's own
+    // choice: the Warm up first button on the choice card, or their exact words read by the router. A model's turn
+    // never starts one: its "start" gets the choice back, with the buttons, and nothing begins
+    const byStudent = !!ctx.tapped || ctx.caller !== 'llm';
+    // Orbit can run the warm-up itself (an Orbit account with LinkedIn connected): the student asked to start it (the
+    // Warm up first button, or their own words), so it starts in one click. The profile view and the like are
     // scheduled; the comment Orbit drafts waits for the student's OK on the plan and is never posted without it.
-    if (kind === 'outreach' && input.warmUp === 'start' && (await orbitRunsWarmUp(ctx.user, person.id))) {
+    if (
+      kind === 'outreach' &&
+      input.warmUp === 'start' &&
+      byStudent &&
+      (await orbitRunsWarmUp(ctx.user, person.id))
+    ) {
       const r = await startWarmUpOneClick(ctx.user, person.id, 'manual', ctx.now);
       if (r.kind === 'refused') {
         const out = { warmUpStarted: false, person: personRef(person) };
@@ -204,9 +213,10 @@ export const createDraft = defineTool({
         `/people/${person.id}`,
       );
     }
+    const asked = input.warmUp === 'start' && !byStudent ? undefined : input.warmUp;
     const r = await composeDraft(ctx.user, person.id, kind, {
-      confirmed: !!input.warmUp,
-      skipWarmUp: input.warmUp === 'skip',
+      confirmed: !!asked,
+      skipWarmUp: asked === 'skip',
     });
     if (r.kind === 'no_person') throw new Error('Orbit has no such person.');
     if (r.kind === 'warmup_choice') {
@@ -215,7 +225,9 @@ export const createDraft = defineTool({
         'text',
         out,
         out,
-        `You only have ${person.firstName} on LinkedIn and have not talked yet. Cold messages get far more replies when your name is already familiar, so Orbit suggests a short warm-up first (a few LinkedIn steps over a few days, then the message). Ask the student: warm up first, or message now? Then call again with warmUp start or skip.`,
+        input.warmUp === 'start'
+          ? `Nothing has started. A warm-up puts ${person.firstName} on the pipeline under Warming up, so the student starts it themselves: the card has two buttons, Warm up first and Write now. Tell them to press one.`
+          : `You only have ${person.firstName} on LinkedIn and have not talked yet. Cold messages get far more replies when your name is already familiar, so Orbit suggests a short warm-up first (a few LinkedIn steps over a few days, then the message). The card has two buttons, Warm up first and Write now: ask the student which, and let them press it. If they say to write now, call again with warmUp skip. You cannot start the warm-up for them.`,
         `/people/${person.id}`,
       );
     }

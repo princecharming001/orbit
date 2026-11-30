@@ -375,6 +375,9 @@ export async function bookSlot(
   await s.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, ${opts.actor ?? 'user'}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso(start) }}::jsonb)`;
+  // the sent message whose time was picked ends in a call: the weekly review counts it (plan 29 §B2.5)
+  await s.db.sql`
+    update orbit.drafts set outcome = 'booked' where id = ${d.id}::uuid and status = 'sent'`;
   if (d.chat_id) await moveChat(s.db, userId, d.chat_id, 'scheduled', 'call booked', s.now());
   return meetingUrl ? { eventId, meetingUrl } : { eventId };
 }

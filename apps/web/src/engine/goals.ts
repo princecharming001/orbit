@@ -11,6 +11,7 @@ import {
   industriesIn,
   locationsIn,
   newId,
+  normalizeCompany,
   ownWordsOf,
 } from '@orbit/core';
 import { db } from '../db/schema';
@@ -193,6 +194,36 @@ export interface RecruitingChange {
     Pick<RecruitingTargets, 'functions' | 'roles' | 'industries' | 'locations' | 'organizations'>
   >;
   cycleChanged: boolean;
+}
+
+/**
+ * What stated targets would add to the goals and the target companies, read without writing anything: the offer the
+ * chat makes ("Want me to add these to your goals?") lists exactly this, and offers nothing when it is all there.
+ */
+export async function newRecruitingTargets(
+  userId: string,
+  t: RecruitingTargets,
+): Promise<RecruitingChange['added'] & { cycleLabel?: string }> {
+  const cur = await db.goals.get(userId);
+  const targets = await db.targetCompanies.where('userId').equals(userId).toArray();
+  const company = (s: string) => normalizeCompany(s) || lower(s);
+  const have = new Set(targets.map((x) => company(x.nameRaw)));
+  const organizations: string[] = [];
+  for (const o of t.organizations ?? []) {
+    const name = o.trim().replace(/\s+/g, ' ');
+    if (!name || have.has(company(name))) continue;
+    have.add(company(name));
+    organizations.push(name);
+  }
+  const cycle = t.cycleLabel?.trim();
+  return {
+    functions: joinLists(cur?.targetFunctions ?? [], t.functions).added,
+    roles: joinLists(cur?.targetRoles ?? [], t.roles).added,
+    industries: joinLists(cur?.targetIndustries ?? [], t.industries, sameIndustry).added,
+    locations: joinLists(cur?.targetLocations ?? [], t.locations, samePlace).added,
+    organizations,
+    ...(cycle && cycle !== cur?.cycleLabel ? { cycleLabel: cycle } : {}),
+  };
 }
 
 /** Add targets to the `goals` row (creating it when missing) and the target companies. Never removes anything. */

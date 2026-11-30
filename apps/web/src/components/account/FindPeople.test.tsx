@@ -704,7 +704,8 @@ describe('Find people: adding and emails', () => {
     expect($('find-add')!.textContent!.trim()).toBe('Save');
     expect($('find-add')!.getAttribute('data-action')).toBe('save');
     await click($('find-add'));
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
+    // a save is only a save: the server is told to put nobody on the pipeline
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: false });
     expect(sourcing.connectSourced).not.toHaveBeenCalled();
     const row = $$('find-result')[1]!;
     expect($('find-add', row)).toBeNull();
@@ -881,7 +882,7 @@ describe('Find people: adding and emails', () => {
     await click($('find-pick-all'));
     await click($('find-act'));
     await click($('find-add-picked'));
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2']);
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2'], { pipeline: false });
     expect(sourcing.connectSourced).not.toHaveBeenCalled();
     expect($$('find-open').map((a) => a.textContent)).toEqual(['Saved, open', 'Saved, open']);
     expect($('toasts')!.textContent).toContain('Saved Maya Chen and Leo Grant to People.');
@@ -903,7 +904,7 @@ describe('Find people: adding and emails', () => {
     // the count where it is not everyone: two of the three picked are new
     expect($('find-add-picked')!.textContent).toBe('Save to People2 of 3');
     await click($('find-add-picked'));
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2']);
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2'], { pipeline: false });
     expect($$('find-open').map((a) => a.getAttribute('href'))).toEqual(['/people/n1', '/people/n2']);
     // the one still picked is in People already: Save is there, greyed, and says so
     await click($('find-act'));
@@ -968,7 +969,8 @@ describe('Find people: adding and emails', () => {
     // Leo is not on LinkedIn: the menu says how many it takes
     expect($('find-write-picked')!.textContent).toBe('Message on LinkedIn2 of 3');
     await click($('find-write-picked'));
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
+    // on the way to writing to them, each keeps the chat the send page works from
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
     expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1', 'n1']);
     expect($('where')!.textContent).toBe('/send?batch=b7&via=linkedin');
     // nothing went anywhere: no connection request, no message
@@ -996,7 +998,7 @@ describe('Find people: adding and emails', () => {
     // nobody has an address yet: two can be looked up, and the menu says so
     expect($('find-email-picked')!.textContent).toBe('Email2 to look up');
     await click($('find-email-picked'));
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
     expect(sourcing.findEmail).toHaveBeenCalledWith({ id: 'u1' }, { personId: 'p1' });
     expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1', 'n1']);
     expect($('where')!.textContent).toBe('/send?batch=b8&via=email');
@@ -1088,7 +1090,7 @@ describe('Find people: adding and emails', () => {
       await until(() => $('find-act-pipeline')!.textContent === 'Add to pipeline2 of 3', 'the count');
       await click($('find-act-pipeline'));
       await until(() => /Added/.test($('toasts')!.textContent ?? ''), 'the toast');
-      expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
+      expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
       const ana = await db.chats.where('personId').equals('p1').toArray();
       expect(ana.map((c) => c.stage)).toEqual(['identified']);
       expect(await db.chats.where('personId').equals('p2').count()).toBe(1);

@@ -3,8 +3,11 @@
  * never holds up or fails the chat: none is awaited by the turn, and any failure is dropped.
  *
  * In this browser (no Orbit account): engine/memoryLearn.ts reads the student's last message (Claude when it is
- * reachable, Orbit's own rules otherwise), keeps what they said about themselves in local memory, adds recruiting
- * targets they stated to their goals, and says so in one short line under the reply.
+ * reachable, Orbit's own rules otherwise), keeps what they said about themselves in local memory, and says so in one
+ * short line under the reply. Recruiting targets they stated (roles, industries, places, companies) and profile
+ * fields are not written from a sentence said in passing: the chat asks first, "Want me to add these to your goals?
+ * Product Manager, Stripe, New York.", with Yes and Not now, the same way account mode offers a goal. A yes adds
+ * them and says what was added; anything else drops the offer.
  *
  * In account mode, on the server:
  *
@@ -24,7 +27,13 @@ import type { ChatTurn, ProposedGoal, User } from '@orbit/core';
 import { extractStatements, mayHoldFacts, newId } from '@orbit/core';
 import { activeGoals, GOAL_KIND_LABELS, inferGoalsFromChat } from '../../engine/goals';
 import { extractFromChat } from '../../engine/memory';
-import { learnedNote, learnFromTurn } from '../../engine/memoryLearn';
+import {
+  applyLearned,
+  learnedNote,
+  learnFromTurn,
+  type PendingLearned,
+  pendingWords,
+} from '../../engine/memoryLearn';
 import { isServerUser } from '../../integrations/orbitApi';
 import type { ChatMessage, TurnEvent } from '../types';
 import { isOrbitNote, isOrbitText } from './orbitNote';
@@ -160,6 +169,66 @@ export function offeredGoalLine(userId: string): string | undefined {
 export function resetGoalOffersForTests(): void {
   offers.clear();
   lastInfer.clear();
+  learnedOffers.clear();
+}
+
+// ---- in this browser: what a turn would add to the goals and the profile, offered first -----------------------------
+
+interface LearnedOffer {
+  conversationId: string;
+  at: number;
+  pending: PendingLearned;
+  /** the Yes choice's message: the student's next turn, when they tap it */
+  yes: string;
+}
+
+const learnedOffers = new Map<string, LearnedOffer>();
+
+/** The question, and the Yes choice, for what a turn would add. */
+export function learnedOfferText(p: PendingLearned): { question: string; yesLabel: string; yes: string } {
+  const w = pendingWords(p);
+  if (p.recruiting) {
+    const also = w.profile ? ` I can fill in your profile's ${w.profile} too.` : '';
+    return {
+      question: w.targets
+        ? `Want me to add these to your goals? ${w.targets}.${also}`
+        : `Want me to add what you said to your goals?${also}`,
+      yesLabel: 'Yes, add them',
+      yes: 'Yes, add those to my goals.',
+    };
+  }
+  return {
+    question: `Want me to fill in your profile's ${w.profile} from what you said?`,
+    yesLabel: 'Yes, fill it in',
+    yes: 'Yes, fill in my profile.',
+  };
+}
+
+/**
+ * The student's next message after an offer: the Yes choice hands back what was held (to be written now); anything
+ * else, in that conversation, drops the offer. An offer nobody answered is dropped after half an hour.
+ */
+export function takeLearnedOffer(
+  userId: string,
+  conversationId: string,
+  text: string,
+  now = Date.now(),
+): PendingLearned | undefined {
+  const o = learnedOffers.get(userId);
+  if (!o) return undefined;
+  if (now - o.at > OFFER_TTL_MS) {
+    learnedOffers.delete(userId);
+    return undefined;
+  }
+  if (o.conversationId !== conversationId) return undefined;
+  learnedOffers.delete(userId);
+  return text.trim() === o.yes ? o.pending : undefined;
+}
+
+/** A yes to the offer: write it, and say what was added in one line. */
+export async function acceptLearnedOffer(user: Pick<User, 'id'>, pending: PendingLearned): Promise<string> {
+  const applied = await applyLearned(user, pending);
+  return learnedNote(applied) ?? 'Those are in your goals already.';
 }
 
 /** The Yes choice: words the no-key router reads as set_goal, with the kind when the title does not say it. */
@@ -220,13 +289,40 @@ async function learnHere(o: AfterTurn): Promise<void> {
   const userSeq = [...messages]
     .sort((a, b) => b.seq - a.seq)
     .find((m) => m.role === 'user' && !m.meta && textOf(m.content).trim())?.seq;
+  // goals and profile fields are held (`hold`): the student is asked before either changes
   const learned = await learnFromTurn(o.user, lastTurns(turns, 2), {
     sourceTurn: userSeq !== undefined ? { conversationId: o.conversationId, seq: userSeq } : undefined,
+    hold: true,
   });
   const note = learnedNote(learned);
   // the student has already said something else: the line belongs to a reply they have moved past
-  if (!note || lastSeq(await o.store.messages(o.conversationId)) !== seq) return;
-  o.onEvent({ type: 'text', delta: `\n\n${note}` });
+  if (lastSeq(await o.store.messages(o.conversationId)) !== seq) return;
+  if (note) o.onEvent({ type: 'text', delta: `\n\n${note}` });
+  if (!learned.pending) return;
+  const offer = learnedOfferText(learned.pending);
+  learnedOffers.set(o.user.id, {
+    conversationId: o.conversationId,
+    at: Date.now(),
+    pending: learned.pending,
+    yes: offer.yes,
+  });
+  const toolUseId = newId('run');
+  o.onEvent({ type: 'text', delta: `\n\n${offer.question}` });
+  o.onEvent({ type: 'tool_start', toolUseId, toolName: 'offer_choices' });
+  o.onEvent({
+    type: 'tool_result',
+    toolUseId,
+    envelope: {
+      kind: 'choices',
+      data: {
+        options: [
+          { label: offer.yesLabel, message: offer.yes },
+          { label: 'Not now', message: 'Not now, thanks.' },
+        ],
+      },
+      summary: 'Asked whether to add what the student said to their goals.',
+    },
+  });
 }
 
 async function offerGoal(o: AfterTurn, turns: ChatTurn[], seq: number): Promise<void> {

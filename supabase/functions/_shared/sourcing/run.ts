@@ -507,8 +507,17 @@ export function limitsOf(errors: string[]): ('web' | 'linkedin')[] {
   return out;
 }
 
-/** POST /source/add: one person, one chat at `identified` with the goal, one queued dossier per recommendation. */
-export async function addSourced(s: Services, userId: string, ids: unknown): Promise<SourceAddResponse> {
+/**
+ * POST /source/add: one person per recommendation, and one chat at `identified` with the goal unless the student only
+ * saved them (`pipeline: false`): saving to People puts nobody on the pipeline. Someone who already has an open chat
+ * keeps it, and its id is returned either way.
+ */
+export async function addSourced(
+  s: Services,
+  userId: string,
+  ids: unknown,
+  opts: { pipeline?: boolean } = {},
+): Promise<SourceAddResponse> {
   if (
     !Array.isArray(ids) ||
     !ids.length ||
@@ -580,7 +589,21 @@ export async function addSourced(s: Services, userId: string, ids: unknown): Pro
         },
         rec.source.split('+')[0] ?? 'sourcing',
       ));
-    const chatId = await ensureChat(db, userId, personId, rec.goal_id, now);
+    const chatId =
+      opts.pipeline === false
+        ? (
+            await db.sql<{ id: string }>`
+              select id from orbit.chats
+               where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
+               order by created_at limit 1`
+          )[0]?.id
+        : await ensureChat(db, userId, personId, rec.goal_id, now);
+    // saved with no card: the student's own add all the same, so their People list shows them ('manual' among the
+    // sources, as for someone added by hand)
+    if (opts.pipeline === false)
+      await db.sql`
+        update orbit.people set sources = array_append(sources, 'manual'), updated_at = now()
+         where id = ${personId}::uuid and user_id = ${userId}::uuid and not ('manual' = any(sources))`;
     // what the page said about them becomes the person's facts (plan 31), the research a first message is written
     // from; the same line is never written twice
     for (const text of (c.evidence ?? []).slice(0, 4))
@@ -618,7 +641,11 @@ export async function addSourced(s: Services, userId: string, ids: unknown): Pro
     // (docs/plan/20, the founder's decision: no automatic or background research)
     const [p] = await db.sql<{ display_name: string; first_name: string | null }>`
       select display_name, first_name from orbit.people where id = ${personId}::uuid`;
-    out.push({ id: personId, displayName: p?.display_name ?? firstNameOf({ display_name: c.name }), chatId });
+    out.push({
+      id: personId,
+      displayName: p?.display_name ?? firstNameOf({ display_name: c.name }),
+      ...(chatId ? { chatId } : {}),
+    });
   }
   return { people: out };
 }

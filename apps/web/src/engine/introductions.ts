@@ -14,6 +14,7 @@ import { newId, possibleIntroduction, readIntroduction } from '@orbit/core';
 import { addTouchpoint, feedback } from '../db/repo';
 import { db } from '../db/schema';
 import { evaluateImmediateSuggestions, upsertSuggestions } from './brief';
+import { detectionBlocked } from './notNetworking';
 import { upsertPerson } from './people';
 import { readSuggestedNames, type SuggestedName } from './suggested-names';
 
@@ -173,6 +174,8 @@ async function applyIntroduction(
       if (!open.threadId) await db.chats.update(open.id, { threadId: thread.id });
       continue;
     }
+    // the student said this thread is not a networking chat: no card comes back for it
+    if (await detectionBlocked(user.id, { threadId: thread.id })) continue;
     const chat: CoffeeChat = {
       id: newId('c'),
       userId: user.id,

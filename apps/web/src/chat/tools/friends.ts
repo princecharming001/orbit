@@ -276,11 +276,40 @@ export const inviteFriendTool = defineTool({
   toModel,
 });
 
+/** The companies as web domains: a bare name ("Ramp") is taken as name.com. */
+const shareDomains = (companies: string[] | undefined) =>
+  (companies ?? []).map((c) => {
+    const t = c.trim().toLowerCase();
+    return t.includes('.') ? t : `${t.replace(/[^a-z0-9]+/g, '')}.com`;
+  });
+const domainNames = (domains: string[]) => domains.map((d) => d.replace(/\.[a-z]+$/, ''));
+const andList = (xs: string[]) =>
+  xs.length <= 2 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+
+/**
+ * What the student is asked to approve before who sees their contacts changes: "Share all 412 people you know with
+ * every friend on Orbit.", "Stop sharing your people with Maya.", "Share only your people at Ramp and Stripe with
+ * every friend on Orbit."
+ */
+export function shareIntent(
+  mode: FriendShareMode,
+  p: { friend?: string; count?: number; companies?: string[] },
+): string {
+  const who = p.friend ? first(p.friend) : 'every friend on Orbit';
+  if (mode === 'none')
+    return `Stop sharing your people with ${who}. The friendship stays, and you still see what ${p.friend ? `${who} shares` : 'they share'}.`;
+  const sees = `${p.friend ? `${who} sees` : 'They see'} each name, role, company and how well you know them, never an address, a note or a message.`;
+  if (mode === 'companies')
+    return `Share only your people at ${andList(p.companies ?? [])} with ${who}. ${sees}`;
+  return `Share ${p.count === undefined ? 'everyone' : `all ${plural(p.count, 'person', 'people')}`} you know with ${who}. ${sees}`;
+}
+
 export const setFriendSharingTool = defineTool({
   name: 'set_friend_sharing',
-  kind: 'write',
+  // who can see the student's contacts is theirs to decide: a sentence in the chat only asks, Approve changes it
+  kind: 'risky',
   description:
-    'Call this when the student wants to change what they share with friends on Orbit: everyone they know (all), only people at some companies (companies, with the company names or domains), or nothing yet (none). Name a friend to change it for that friend only; leave the name out to change it for all friends and new ones. It takes effect at once and does not end the friendship; the student still sees what the friend shares. Says how many people the friend now sees.',
+    'Call this when the student wants to change what they share with friends on Orbit: everyone they know (all), only people at some companies (companies, with the company names or domains), or nothing yet (none). Name a friend to change it for that friend only; leave the name out to change it for all friends and new ones. The student approves the change before it happens: the Approve card says who will see what. Once approved it takes effect at once and does not end the friendship; the student still sees what the friend shares. Says how many people the friend now sees. Needs an Orbit account.',
   input: z.object({
     mode: z.enum(MODES).describe('all, companies or none.'),
     friendName: z.string().optional().describe("The friend's name, to change it for them alone."),
@@ -292,15 +321,44 @@ export const setFriendSharingTool = defineTool({
   }),
   capabilities: ['friend_share'],
   progress: 'Changing what you share',
+  async summarizeIntent(input, ctx) {
+    const mode = input.mode as FriendShareMode;
+    const domains = shareDomains(input.companies);
+    const blocked = accountBlock(ctx);
+    const friend =
+      !blocked && input.friendName
+        ? await friendNamed(ctx, input.friendName).catch(() => undefined)
+        : undefined;
+    // everyone a friend could be shown: the people in Orbit who are not hidden, private or do not contact
+    const count =
+      mode === 'all'
+        ? await db.people
+            .where('userId')
+            .equals(ctx.user.id)
+            .filter((p) => p.isHuman && !p.hiddenAt && !p.private && !p.doNotContact)
+            .count()
+        : undefined;
+    return {
+      text: shareIntent(mode, {
+        friend: friend?.name ?? input.friendName?.trim(),
+        count,
+        companies: domainNames(domains),
+      }),
+      blockedReason:
+        blocked ??
+        (input.friendName && !friend
+          ? `No friend on Orbit named ${input.friendName}.`
+          : mode === 'companies' && !domains.length
+            ? 'Say which companies to share, as names or web domains.'
+            : undefined),
+    };
+  },
   async execute(input, ctx) {
     if (!friendsAvailable(ctx.user)) return needsAccount('Sharing with friends');
     const mode = input.mode as FriendShareMode;
     const friend = input.friendName ? await friendNamed(ctx, input.friendName) : undefined;
     if (input.friendName && !friend) throw new Error(`No friend on Orbit named ${input.friendName}.`);
-    const domains = (input.companies ?? []).map((c) => {
-      const t = c.trim().toLowerCase();
-      return t.includes('.') ? t : `${t.replace(/[^a-z0-9]+/g, '')}.com`;
-    });
+    const domains = shareDomains(input.companies);
     if (mode === 'companies' && !domains.length)
       throw new Error('Say which companies to share, as names or web domains.');
     const r = await setShareMode(ctx.user, mode, {
@@ -312,7 +370,7 @@ export const setFriendSharingTool = defineTool({
     const sees =
       mode === 'none'
         ? `${who} ${friend ? 'sees' : 'see'} nothing of yours now`
-        : `${who} ${friend ? 'sees' : 'see'} ${plural(r.value.shares, 'person', 'people')} of yours${mode === 'companies' ? ` at ${domains.map((d) => d.replace(/\.[a-z]+$/, '')).join(', ')}` : ''}`;
+        : `${who} ${friend ? 'sees' : 'see'} ${plural(r.value.shares, 'person', 'people')} of yours${mode === 'companies' ? ` at ${domainNames(domains).join(', ')}` : ''}`;
     return ok(
       'settings',
       { mode, companyDomains: domains, shares: r.value.shares, friend: friend?.name },

@@ -1417,8 +1417,10 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   }
 
   // the people picked on a card: "Add to People and find warm routes to each of: Dana Lee [rec li:1], Kai Ito"
+  // (saving puts nobody on the pipeline; "add to my pipeline: Dana Lee [rec li:1]" asks for the card too)
   {
-    const m = text.match(
+    const toPipeline = /^add (?:them |these |those )?to (?:my |the )?pipeline\b/i.test(text);
+    const m = (toPipeline ? text.replace(/to (?:my |the )?pipeline\b/i, 'to people') : text).match(
       /^add (?:them |these |those )?to people(?:,? (?:and |then )?(find (?:warm )?routes to each(?: of(?: them)?)?|draft (?:a )?(?:messages?|notes?) to each(?: of(?: them)?)?))?[:,]?\s+(.+)$/i,
     );
     if (m && has('add_sourced')) {
@@ -1432,7 +1434,11 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       if (recs.length)
         return viaTool(
           'add_sourced',
-          { recommendationIds: recs, ...(then ? { next: then } : {}) },
+          {
+            recommendationIds: recs,
+            ...(then ? { next: then } : {}),
+            ...(toPipeline ? { pipeline: true } : {}),
+          },
           undefined,
           'add people from a search',
         );

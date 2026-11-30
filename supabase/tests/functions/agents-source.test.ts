@@ -313,6 +313,41 @@ describe('POST /source/search with a school', () => {
     expect(texts.some((x) => /^Works on tissue engineering/.test(x))).toBe(true);
     expect(texts.some((x) => /^Lab page: https:\/\/doelab/.test(x))).toBe(true);
     expect(texts.some((x) => /^Listed on Faculty/.test(x))).toBe(true);
+    // the plain add opens Jane's chat at To contact, as it always did
+    const chatsOf = (personId: string) =>
+      t.db.sql<{ id: string; stage: string }>`
+        select id, stage from orbit.chats where person_id = ${personId}::uuid and archived_at is null`;
+    expect((await chatsOf(pid)).map((c) => c.stage)).toEqual(['identified']);
+
+    // saved to People only (pipeline false): the person and what the page said, and no chat, so no pipeline card
+    const saved = await call<{ people: { id: string; displayName: string; chatId?: string }[] }>(
+      '/source/add',
+      token,
+      { recommendationIds: [raj.id], pipeline: false },
+    );
+    expect(saved.status).toBe(200);
+    const rajId = saved.body.people[0]!.id;
+    expect(saved.body.people[0]!.chatId).toBeUndefined();
+    expect(await chatsOf(rajId)).toEqual([]);
+    const [rp] = await t.db.sql<{ primary_email: string | null; sources: string[] }>`
+      select primary_email, sources from orbit.people where id = ${rajId}::uuid`;
+    expect(rp!.primary_email).toBe('rpatel@berkeley.edu');
+    // saved is the student's own add: People lists him with no card ('manual', as for someone added by hand)
+    expect(rp!.sources).toContain('manual');
+    const rajFacts = await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.facts where person_id = ${rajId}::uuid`;
+    expect(rajFacts[0]!.n).toBeGreaterThan(0);
+    // adding him to the pipeline later is its own step: the same person, and the chat opens then
+    const carded = await call<{ people: { id: string; chatId?: string }[] }>('/source/add', token, {
+      recommendationIds: [raj.id],
+    });
+    expect(carded.body.people[0]!.id).toBe(rajId);
+    const rajChats = await chatsOf(rajId);
+    expect(rajChats.map((c) => c.stage)).toEqual(['identified']);
+    expect(carded.body.people[0]!.chatId).toBe(rajChats[0]!.id);
+    // anything but true or false is refused
+    const bad = await call('/source/add', token, { recommendationIds: [raj.id], pipeline: 'no' });
+    expect(bad.status).toBe(400);
   });
 
   it("an ask that names no place searches the student's school for advice, and by subject alone last for the rest", async () => {

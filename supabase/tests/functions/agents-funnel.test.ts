@@ -2,15 +2,15 @@ import { messageHash } from '@orbit/core/safety/rules';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { autopilotStatus, holdSend, pauseAutopilot } from '../../functions/_shared/autopilot/autopilot.ts';
 import { runCadence } from '../../functions/_shared/cadence/cadence.ts';
-import { sqlQueue } from '../../functions/_shared/queue.ts';
 import { goalPaused, tripBreaker } from '../../functions/_shared/replies/breaker.ts';
 import { matchOfferedSlot, runReplyFunnel } from '../../functions/_shared/replies/funnel.ts';
 import { answerReply, DRAFT_CLASSES, maybeAutoReply } from '../../functions/_shared/replies/replies.ts';
 import { sendDraft } from '../../functions/_shared/sending/send.ts';
 import { makeServices, RESEND_URL } from '../../functions/_shared/services.ts';
+import { bookSlot } from '../../functions/_shared/slots/slots.ts';
 import { rollOutcomes } from '../../functions/orbit-worker/handlers/funnel.ts';
-import { defaultHandlers, type Job } from '../../functions/orbit-worker/worker.ts';
 import {
+  APP,
   addPerson,
   addThread,
   agentConfig,
@@ -241,27 +241,42 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
     expect(await drafts(other.userId)).toEqual([]);
   });
 
-  it('decline: the chat closes, do not contact, the student is told, no draft; a second decline today trips the breaker', async () => {
+  it('decline: the chat moves to declined and the student is told; a plain no is not do not contact and no draft is touched; a second decline today trips the breaker', async () => {
     const net = fakeNet(google());
     const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
     const first = await replyOf('decline', "I'll pass on this one. Best of luck with the search.", {
       name: 'Jonah Reyes',
     });
+    // a note the student is still writing to them, and a bump approved to go later, both written before the reply
+    const draftTo = (status: string) => t.db.sql<{ id: string }>`
+      insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, body, status, created_at)
+      values (${first.userId}::uuid, ${first.personId}::uuid, ${first.chatId}::uuid, ${first.goalId}::uuid, 'gmail',
+              'bump', 'Circling back on this.', ${status}, '2026-10-13T14:00:00Z'::timestamptz)
+      returning id`;
+    const [mine] = await draftTo('draft');
+    const [queued] = await draftTo('approved');
     const out = await maybeAutoReply(t.db, first.userId, first.messageId, { services: s });
     expect(out).toEqual({ action: 'closed', reason: 'decline' });
     const [p] = await t.db.sql<{ do_not_contact: boolean }>`
       select do_not_contact from orbit.people where id = ${first.personId}::uuid`;
-    expect(p!.do_not_contact).toBe(true);
+    expect(p!.do_not_contact).toBe(false);
+    expect((await audit(first.userId)).map((a) => a.action)).not.toContain('person.do_not_contact');
     const [c] = await t.db.sql<{
       stage: string;
     }>`select stage from orbit.chats where id = ${first.chatId}::uuid`;
     expect(c!.stage).toBe('declined');
+    // nothing was drafted in answer, and the close itself cancelled nothing: a plain no is not a request to stop
     expect(await drafts(first.userId)).toEqual([]);
+    const status = async (id: string) =>
+      (await t.db.sql<{ status: string }>`select status from orbit.drafts where id = ${id}::uuid`)[0]!.status;
+    expect(await status(mine!.id)).toBe('draft');
+    expect(await status(queued!.id)).toBe('approved');
+    // still, what was written before the reply does not go out: the send path holds it back
+    expect(await sendDraft(s, queued!.id)).toEqual({ status: 'cancelled', reason: 'replied' });
+    expect(net.calls.filter((c) => c.url === GMAIL_SEND)).toHaveLength(0);
     const told = await cards(first.userId);
     expect(told.map((x) => x.kind)).toEqual(['needs_you']);
-    expect(told[0]!.reason_text).toBe(
-      'Jonah Reyes declined. Orbit closed the thread and will not write to them again.',
-    );
+    expect(told[0]!.reason_text).toBe('Jonah Reyes said no. Moved to Declined.');
     const [u] = await t.db.sql<{ settings: Record<string, unknown> }>`
       select settings from orbit.users where id = ${first.userId}::uuid`;
     expect(goalPaused(u!.settings, first.goalId, NOW)).toBe(false);
@@ -291,9 +306,23 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
     const net = fakeNet(claude.answer, google());
     const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
     const r = await replyOf('unsubscribe', 'Please stop emailing me.', { name: 'Chloe Dubois' });
+    // a draft the student had not sent yet: an explicit request to stop cancels it
+    const [mine] = await t.db.sql<{ id: string }>`
+      insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, body, status)
+      values (${r.userId}::uuid, ${r.personId}::uuid, ${r.chatId}::uuid, ${r.goalId}::uuid, 'gmail', 'bump',
+              'Circling back on this.', 'draft')
+      returning id`;
     expect(await maybeAutoReply(t.db, r.userId, r.messageId, { services: s })).toEqual({
       action: 'unsubscribed',
     });
+    const [stopped] = await t.db.sql<{ do_not_contact: boolean }>`
+      select do_not_contact from orbit.people where id = ${r.personId}::uuid`;
+    expect(stopped!.do_not_contact).toBe(true);
+    const [gone] = await t.db.sql<{ status: string; cancel_reason: string }>`
+      select status, cancel_reason from orbit.drafts where id = ${mine!.id}::uuid`;
+    expect(gone).toEqual({ status: 'cancelled', cancel_reason: 'unsubscribe' });
+    const told = (await cards(r.userId)).find((x) => x.kind === 'needs_you')!;
+    expect(told.reason_text).toBe('Chloe Dubois asked to stop. Moved to Declined and marked do not contact.');
     const breaker = (await cards(r.userId)).find((x) => x.kind === 'breaker')!;
     expect(breaker.reason_text).toBe('Chloe Dubois asked to stop. Paused Ramp first messages. Read it?');
     expect(breaker.payload).toMatchObject({ goalId: r.goalId, reason: 'unsubscribe', company: 'Ramp' });
@@ -375,21 +404,59 @@ describe('booking from a confirmed slot (plan 29 §B2.3)', () => {
     expect(matchOfferedSlot('Sounds good, send an invite.', [SLOT], ref, 'America/New_York')).toBeUndefined();
   });
 
-  it('a scheduling reply naming an offered slot books the call, confirms on its own at level 2 and records it', async () => {
+  it('a reply naming an offered slot books nothing on its own, at any level or with replies handed over: the student is asked', async () => {
+    const events = (net: { calls: { url: string }[] }) =>
+      net.calls.filter((x) => x.url.includes('/calendar/v3/calendars/primary/events'));
+    for (const [level, autoReplies] of [
+      [0, false],
+      [1, false],
+      [2, false],
+      [0, true],
+    ] as const) {
+      const at = `level ${level}${autoReplies ? ', replies handed over' : ''}`;
+      const claude = anthropic(() => REPLY);
+      const net = fakeNet(claude.answer, google());
+      const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
+      const r = await replyOf('scheduling', 'Thursday at 2pm works for me. Send a calendar invite.', {
+        name: 'Lena Novak',
+        offered: ['2026-10-14T18:00:00.000Z', SLOT, '2026-10-16T18:00:00.000Z'],
+        level,
+      });
+      if (autoReplies)
+        await t.db.sql`
+          update orbit.users set settings = settings || '{"auto_replies": true}'::jsonb where id = ${r.userId}::uuid`;
+      const out = await runReplyFunnel(s, r.userId, r.messageId);
+      expect(out, at).toMatchObject({ action: 'ask_to_book', slotStart: SLOT, draftId: r.sentDraftId });
+      expect(events(net), at).toHaveLength(0);
+      expect(await t.db.sql`select 1 from orbit.calendar_events where user_id = ${r.userId}::uuid`).toEqual(
+        [],
+      );
+      const [chat] = await t.db.sql<{
+        stage: string;
+      }>`select stage from orbit.chats where id = ${r.chatId}::uuid`;
+      expect(chat!.stage, at).not.toBe('scheduled');
+      const actions = (await audit(r.userId)).map((a) => a.action);
+      expect(actions, at).not.toContain('call.booked');
+      expect(actions, at).not.toContain('calendar.book');
+      // asked once more, it still books nothing
+      expect((await runReplyFunnel(s, r.userId, r.messageId)).action, at).toBe('ask_to_book');
+      expect(events(net), at).toHaveLength(0);
+    }
+  });
+
+  it("the student's click books it; the next run drafts the confirmation around that time and books nothing twice", async () => {
     const claude = anthropic(() => REPLY);
     const net = fakeNet(claude.answer, google());
-    const cfg = agentConfig(net);
-    const s = makeServices(cfg, { db: t.db, now: () => NOW });
+    const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
     const r = await replyOf('scheduling', 'Thursday at 2pm works for me. Send a calendar invite.', {
       name: 'Lena Novak',
       offered: ['2026-10-14T18:00:00.000Z', SLOT, '2026-10-16T18:00:00.000Z'],
+      level: 0,
     });
-    const out = await runReplyFunnel(s, r.userId, r.messageId);
-    expect(out).toMatchObject({ action: 'booked', slotStart: SLOT, eventId: expect.stringMatching(/^evt-/) });
-    if (out.action !== 'booked') return;
-    expect(out.confirmation.action).toBe('auto_sent');
-    // plan 35 C1: the confirmation of a booked time is the reply template, never a model call
-    expect(claude.requests).toHaveLength(0);
+    expect((await runReplyFunnel(s, r.userId, r.messageId)).action).toBe('ask_to_book');
+    // "Book and send invite": the route the app calls
+    const booked = await bookSlot(s, r.userId, { draftId: r.sentDraftId, slotStart: SLOT }, APP);
+    expect(booked.eventId).toMatch(/^evt-/);
     const ev = net.calls.find((x) => x.url.includes('/calendar/v3/calendars/primary/events'))!;
     expect(ev.body).toMatchObject({ start: { dateTime: new Date(SLOT).toISOString() } });
     const [event] = await t.db.sql<{ start_at: Date; chat_id: string; attendee_person_ids: string[] }>`
@@ -405,46 +472,22 @@ describe('booking from a confirmed slot (plan 29 §B2.3)', () => {
       outcome: string;
     }>`select outcome from orbit.drafts where id = ${r.sentDraftId}::uuid`;
     expect(sent!.outcome).toBe('booked');
+    expect((await audit(r.userId)).map((a) => `${a.actor}:${a.action}`)).toContain('user:calendar.book');
+    // the next run: the confirmation of the booked time, the reply template, never a model call (plan 35 C1)
+    const out = await runReplyFunnel(s, r.userId, r.messageId);
+    expect(out).toMatchObject({ action: 'booked', slotStart: SLOT, eventId: booked.eventId });
+    if (out.action !== 'booked') return;
+    expect(claude.requests).toHaveLength(0);
     const [confirmation] = await t.db.sql<{
-      status: string;
-      body: string;
       offered_slots: string[];
       ask: { confirms?: unknown };
     }>`
-      select status, body, offered_slots, ask from orbit.drafts where id = ${out.draftId}::uuid`;
-    expect(confirmation!.status).toBe('approved');
+      select offered_slots, ask from orbit.drafts where id = ${out.draftId}::uuid`;
     expect(confirmation!.offered_slots).toEqual([SLOT]);
     expect(confirmation!.ask.confirms).toMatchObject({ start: SLOT });
-    const actions = (await audit(r.userId)).map((a) => `${a.actor}:${a.action}`);
-    expect(actions).toEqual(
-      expect.arrayContaining([
-        'agent:calendar.book',
-        'agent:call.booked',
-        'agent:draft.auto_approve',
-        'agent:reply.auto',
-      ]),
-    );
-    // idempotent: the funnel again books nothing twice
-    const again = await runReplyFunnel(s, r.userId, r.messageId);
-    expect(again).toMatchObject({ action: 'booked', eventId: out.eventId });
+    // idempotent: nothing is booked twice
+    expect((await runReplyFunnel(s, r.userId, r.messageId)).action).toBe('booked');
     expect(net.calls.filter((x) => x.url.includes('/calendar/v3/calendars/primary/events'))).toHaveLength(1);
-    // the status shows the booked confirmation under sent today once the job sends it
-    const handlers = defaultHandlers(cfg);
-    await handlers['send.draft']!(
-      {
-        queue: 'orbit_send',
-        msgId: 0,
-        readCt: 1,
-        kind: 'send.draft',
-        userId: r.userId,
-        payload: { draftId: out.draftId },
-      } satisfies Job,
-      { db: t.db, queue: sqlQueue(t.db), now: () => NOW },
-    );
-    const status = await autopilotStatus(t.db, r.userId, NOW);
-    expect(status.sentToday.map((x) => [x.personName, x.replyClass, x.autoRung])).toEqual([
-      ['Lena Novak', 'scheduling', 'schedule'],
-    ]);
   });
 
   it('a time that matches no offered slot, or a slot the calendar now holds, gets the slots reply instead', async () => {
@@ -461,18 +504,6 @@ describe('booking from a confirmed slot (plan 29 §B2.3)', () => {
     expect(await t.db.sql`select 1 from orbit.calendar_events where user_id = ${none.userId}::uuid`).toEqual(
       [],
     );
-  });
-
-  it('at level 1 the booking still happens and the confirmation waits for a tap', async () => {
-    const claude = anthropic(() => REPLY);
-    const net = fakeNet(claude.answer, google());
-    const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
-    const r = await replyOf('scheduling', 'Thursday at 2pm works.', { offered: [SLOT], level: 1 });
-    const out = await runReplyFunnel(s, r.userId, r.messageId);
-    expect(out).toMatchObject({
-      action: 'booked',
-      confirmation: { action: 'drafted', reasons: ['autonomy level 1'] },
-    });
   });
 });
 

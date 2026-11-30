@@ -2073,7 +2073,7 @@ export const CAPABILITIES: readonly Capability[] = [
     id: 'friend_share',
     area: 'Networking agent',
     title: 'Change what you share with friends (everyone, only some companies, nothing yet)',
-    kind: 'write',
+    kind: 'risky',
     utterances: [
       'stop sharing my people with Ana',
       'share only my Stripe and Ramp people with friends',

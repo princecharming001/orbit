@@ -10,6 +10,11 @@
  *   that drafts and recommendations read and to the recruiting goal record (engine/goals.ts), and only targets that
  *   are in their words;
  * - school, majors, graduation year and city fill profile fields that are empty, never ones the student set.
+ *
+ * Goals, target companies and profile fields steer everything Orbit suggests, so the chat does not change them from
+ * a sentence said in passing: with `hold`, `learnFromTurn` only works out what would be new (`pending`) and the chat
+ * asks first ("Want me to add these to your goals?"); `applyLearned` writes them on a yes. Memories are kept either
+ * way: they are notes, shown under the reply and in Settings, and change nothing by themselves.
  */
 import type { ChatTurn, Goal, MemoryKind, RecruitingHints, StatedMemory, User } from '@orbit/core';
 import {
@@ -26,10 +31,25 @@ import {
 import { db, type LocalMemory } from '../db/schema';
 import { claudeReachable, llmExtractMemories, overDailyCap } from '../integrations/anthropic';
 import { dailyLlmCaps, readPrefs, todaysLlmUsage } from '../integrations/prefs';
-import { applyRecruitingTargets, type RecruitingChange } from './goals';
+import {
+  applyRecruitingTargets,
+  newRecruitingTargets,
+  type RecruitingChange,
+  type RecruitingTargets,
+} from './goals';
 import { MEMORY_KINDS } from './memory';
 import { localForget, localMemories, localRemember } from './memoryLocal';
-import { updateProfile } from './settings';
+import { type ProfilePatch, updateProfile } from './settings';
+
+/** What a turn would add to the goals and the profile, held until the student says yes. */
+export interface PendingLearned {
+  /** the stated targets, with the student's words as evidence */
+  recruiting?: RecruitingTargets & { evidence?: string };
+  /** only what is new among them: the words the offer lists */
+  newTargets: string[];
+  /** empty profile fields the turn can fill */
+  profile?: ProfilePatch;
+}
 
 export interface Learned {
   /** memories added this turn (not ones that were only refreshed) */
@@ -40,6 +60,8 @@ export interface Learned {
   goals?: RecruitingChange & { goal?: Goal };
   /** profile fields filled because they were empty */
   profile: string[];
+  /** with `hold`: what was found for the goals and the profile but not written, when any of it is new */
+  pending?: PendingLearned;
   via: 'claude' | 'rules';
 }
 
@@ -118,7 +140,13 @@ async function claudeRead(turns: ChatTurn[], said: string, known: string[]): Pro
 export async function learnFromTurn(
   user: Pick<User, 'id'>,
   turns: ChatTurn[],
-  opts: { sourceTurn?: LocalMemory['sourceTurn']; now?: Date; claude?: boolean } = {},
+  opts: {
+    sourceTurn?: LocalMemory['sourceTurn'];
+    now?: Date;
+    claude?: boolean;
+    /** find goals and profile fields but do not write them: they come back as `pending`, for the chat to offer */
+    hold?: boolean;
+  } = {},
 ): Promise<Learned> {
   const now = opts.now ?? new Date();
   const userTurns = turns.filter((t) => t.role === 'user');
@@ -185,11 +213,9 @@ export async function learnFromTurn(
     }
   }
 
-  if (found.recruiting) {
-    const h = found.recruiting;
-    out.goals = await applyRecruitingTargets(
-      user,
-      {
+  const h = found.recruiting;
+  const recruiting: PendingLearned['recruiting'] = h
+    ? {
         functions: h.functions,
         roles: h.roles,
         industries: h.industries,
@@ -198,28 +224,85 @@ export async function learnFromTurn(
         cycleLabel: h.cycleLabel,
         phrase: h.phrase,
         stage: h.stage,
-      },
-      { evidence: h.quote, now },
-    );
-  }
-
-  const p = found.profile;
-  if (p) {
-    const me = await db.users.get(user.id);
-    if (me) {
-      const patch: Parameters<typeof updateProfile>[1] = {};
-      if (p.school && !me.school?.trim() && looksLikeSchool(p.school) && !looksLikeCompany(p.school))
-        patch.school = p.school;
-      if (p.majors?.length && !me.majors?.length) patch.majors = p.majors;
-      if (p.graduationYear && !me.graduationYear) patch.graduationYear = p.graduationYear;
-      if (p.currentCity && !me.currentCity?.trim()) patch.currentCity = p.currentCity;
-      if (Object.keys(patch).length) {
-        await updateProfile(user.id, patch);
-        out.profile = Object.keys(patch);
+        evidence: h.quote,
       }
-    }
+    : undefined;
+  const patch = await emptyProfileFields(user.id, found.profile);
+  if (opts.hold) {
+    // nothing is written: only what would be new is handed back, for the chat to ask about
+    const fresh = recruiting ? await newRecruitingTargets(user.id, recruiting) : undefined;
+    const newTargets = fresh
+      ? [
+          ...fresh.roles,
+          ...fresh.industries,
+          ...fresh.locations,
+          ...fresh.organizations,
+          ...(fresh.cycleLabel ? [fresh.cycleLabel] : []),
+        ]
+      : [];
+    // function codes alone ("pm") are not words to show, but they are still a change to offer
+    const targetsNew = newTargets.length > 0 || (fresh?.functions.length ?? 0) > 0;
+    if (targetsNew || patch)
+      out.pending = {
+        ...(targetsNew ? { recruiting } : {}),
+        newTargets,
+        ...(patch ? { profile: patch } : {}),
+      };
+    return out;
+  }
+  const applied = await applyLearned(user, { recruiting, newTargets: [], profile: patch }, now);
+  out.goals = applied.goals;
+  out.profile = applied.profile;
+  return out;
+}
+
+/** The profile fields a turn can fill: only ones that are empty, never one the student set. */
+async function emptyProfileFields(
+  userId: string,
+  p: Pick<ProfilePatch, 'school' | 'majors' | 'graduationYear' | 'currentCity'> | undefined,
+): Promise<ProfilePatch | undefined> {
+  if (!p) return undefined;
+  const me = await db.users.get(userId);
+  if (!me) return undefined;
+  const patch: ProfilePatch = {};
+  if (p.school && !me.school?.trim() && looksLikeSchool(p.school) && !looksLikeCompany(p.school))
+    patch.school = p.school;
+  if (p.majors?.length && !me.majors?.length) patch.majors = p.majors;
+  if (p.graduationYear && !me.graduationYear) patch.graduationYear = p.graduationYear;
+  if (p.currentCity && !me.currentCity?.trim()) patch.currentCity = p.currentCity;
+  return Object.keys(patch).length ? patch : undefined;
+}
+
+/**
+ * Write what a turn found for the goals and the profile: the student said yes to the offer (or the caller did not
+ * hold it). Profile fields are checked again, so one the student set since is never overwritten.
+ */
+export async function applyLearned(
+  user: Pick<User, 'id'>,
+  pending: PendingLearned,
+  now = new Date(),
+): Promise<Pick<Learned, 'goals' | 'profile'>> {
+  const out: Pick<Learned, 'goals' | 'profile'> = { profile: [] };
+  if (pending.recruiting) {
+    const { evidence, ...targets } = pending.recruiting;
+    out.goals = await applyRecruitingTargets(user, targets, { evidence, now });
+  }
+  const patch = await emptyProfileFields(user.id, pending.profile);
+  if (patch) {
+    await updateProfile(user.id, patch);
+    out.profile = Object.keys(patch);
   }
   return out;
+}
+
+/** "PM, fintech, New York and your profile's school": what an offer would add, for its question. */
+export function pendingWords(p: PendingLearned): { targets: string; profile: string } {
+  return {
+    targets: p.newTargets.slice(0, 6).join(', '),
+    profile: Object.keys(p.profile ?? {})
+      .map((f) => FIELD_WORDS[f] ?? f)
+      .join(' and '),
+  };
 }
 
 const FIELD_WORDS: Record<string, string> = {
@@ -230,16 +313,16 @@ const FIELD_WORDS: Record<string, string> = {
 };
 
 /** One or two short lines telling the student what Orbit kept, or undefined when nothing new was kept. */
-export function learnedNote(l: Learned): string | undefined {
+export function learnedNote(l: Pick<Learned, 'goals' | 'profile'> & Partial<Learned>): string | undefined {
   const parts: string[] = [];
-  if (l.memories.length)
+  if (l.memories?.length)
     parts.push(
       `Noted for later: ${l.memories
         .slice(0, 3)
         .map((m) => m.text.replace(/[.\s]+$/, ''))
         .join('; ')}.`,
     );
-  if (l.replaced.length)
+  if (l.replaced?.length)
     parts.push(
       `Forgot the old version: ${l.replaced
         .slice(0, 3)

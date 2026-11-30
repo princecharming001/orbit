@@ -199,7 +199,12 @@ export type SuggestionKind =
   /** the plan step drafted an ask to a friend for one of their contacts (plan 29 §A2.5): sent only on a tap */
   | 'friend_ask_ready'
   /** "Is @jchen_22 on Instagram the Jason Chen you know from Stripe?" (plan 43 §3.4): payload `{ askId }` */
-  | 'confirm_social_match';
+  | 'confirm_social_match'
+  /**
+   * "Dana picked Thu 2:00 pm. Book it and send the invite?": a reply named a time the student offered. Orbit never
+   * books on its own. One button books the call and sends the invite; nothing happens before.
+   */
+  | 'book_call';
 export type SuggestionStatus =
   | 'pending'
   | 'approved'

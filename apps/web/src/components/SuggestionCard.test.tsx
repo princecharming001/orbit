@@ -206,3 +206,147 @@ describe('a card in Drafts', () => {
     ]);
   });
 });
+
+describe('a time someone picked (autopilot off)', () => {
+  async function bookCard(): Promise<{ b: Built; s: Suggestion }> {
+    const b = await build({ name: 'book', seed: seed++, now: TUESDAY, people: 2, kinds: [] });
+    const p = b.people[0]!;
+    await db.people.update(p.id, { displayName: 'Dana Lee', firstName: 'Dana' });
+    const s: Suggestion = {
+      id: 'sug-book',
+      userId: b.user.id,
+      kind: 'book_call',
+      personId: p.id,
+      priorityScore: 0.9,
+      reasonText: 'Dana picked Thu, Oct 8, 2:00 PM. Book it and send the invite?',
+      signals: { startAt: '2026-10-08T18:00:00.000Z' },
+      payload: { slotStart: '2026-10-08T18:00:00.000Z', messageId: 'm_none', personName: 'Dana Lee' },
+      status: 'pending',
+      dedupeKey: 'book:m_none',
+      carriedOver: 0,
+      expiresAt: '2026-10-08T18:00:00.000Z',
+      createdAt: TUESDAY.toISOString(),
+    };
+    await db.suggestions.put(s);
+    return { b, s };
+  }
+  async function mountBook(b: Built, s: Suggestion) {
+    await setCurrentUserId(b.user.id);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <MemoryRouter>
+          <SessionProvider>
+            <ToastProvider>
+              <SuggestionCard s={s} />
+            </ToastProvider>
+          </SessionProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await until(() => !!q('book-call-card'), 'the booking card');
+    return q('book-call-card')!;
+  }
+
+  it('asks in one sentence with one clearly labeled button and a quiet Not now; the name links to the person', async () => {
+    const { b, s } = await bookCard();
+    const card = await mountBook(b, s);
+    expect(q('book-call-text', card)!.textContent).toBe(
+      'Dana picked Thu, Oct 8, 2:00 PM. Book it and send the invite?',
+    );
+    expect([...card.querySelectorAll('button')].map((x) => x.textContent?.trim())).toEqual([
+      'Book and send invite',
+      'Not now',
+    ]);
+    const name = card.querySelector('a')!;
+    expect(name.textContent).toBe('Dana Lee');
+    expect(name.getAttribute('href')).toBe(`/people/${s.personId}`);
+    expect(card.textContent).not.toMatch(/[—–!]/);
+  });
+
+  it('Not now books nothing and puts the card away, with Undo in the toast', async () => {
+    const { b, s } = await bookCard();
+    const card = await mountBook(b, s);
+    await act(async () => q('book-call-no', card)!.click());
+    await until(() => document.body.textContent?.includes('Not booked.') ?? false, 'the toast');
+    expect((await db.suggestions.get(s.id))!.status).toBe('dismissed');
+    expect(await db.events.where('userId').equals(b.user.id).count()).toBe(0);
+    const undo = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'Undo')!;
+    await act(async () => undo.click());
+    await settle();
+    expect((await db.suggestions.get(s.id))!.status).toBe('pending');
+  });
+});
+
+describe('a reply read as a no', () => {
+  it('says what Orbit did in one line, and Undo puts the chat back where it was', async () => {
+    const b = await build({ name: 'closed', seed: seed++, now: TUESDAY, people: 2, kinds: [] });
+    const p = b.people[0]!;
+    await db.people.update(p.id, { displayName: 'Dana Lee', firstName: 'Dana' });
+    await db.chats.put({
+      id: 'c-dana',
+      userId: b.user.id,
+      personId: p.id,
+      stage: 'declined',
+      stageEnteredAt: TUESDAY.toISOString(),
+      source: 'manual',
+      goalTags: [],
+      bumpCount: 0,
+      priority: 2,
+      createdAt: TUESDAY.toISOString(),
+      updatedAt: TUESDAY.toISOString(),
+    });
+    const s: Suggestion = {
+      id: 'sug-closed',
+      userId: b.user.id,
+      kind: 'needs_you',
+      personId: p.id,
+      chatId: 'c-dana',
+      priorityScore: 0.6,
+      reasonText: 'Dana Lee said no. Moved to Declined.',
+      signals: { replyClass: 'decline', closed: true },
+      payload: {
+        replyClass: 'decline',
+        closed: true,
+        personName: 'Dana Lee',
+        messageId: 'm1',
+        undo: { chatId: 'c-dana', fromStage: 'outreach_sent' },
+      },
+      status: 'pending',
+      dedupeKey: 'closed:m1',
+      carriedOver: 0,
+      expiresAt: '2026-10-20T09:30:00.000Z',
+      createdAt: TUESDAY.toISOString(),
+    };
+    await db.suggestions.put(s);
+    await setCurrentUserId(b.user.id);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <MemoryRouter>
+          <SessionProvider>
+            <ToastProvider>
+              <SuggestionCard s={s} />
+            </ToastProvider>
+          </SessionProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await until(() => !!q('closed-card'), 'the card');
+    const card = q('closed-card')!;
+    expect(q('closed-text', card)!.textContent).toBe('Dana Lee said no. Moved to Declined.');
+    expect([...card.querySelectorAll('button')].map((x) => x.textContent?.trim())).toEqual(['Undo', 'OK']);
+    expect(card.querySelector('a')!.getAttribute('href')).toContain(`/people/${p.id}`);
+    await act(async () => q('closed-undo', card)!.click());
+    await until(
+      () => document.body.textContent?.includes('Undone. Dana is back in First message sent.') ?? false,
+      'the toast',
+    );
+    expect((await db.chats.get('c-dana'))!.stage).toBe('outreach_sent');
+    expect((await db.suggestions.get(s.id))!.status).toBe('dismissed');
+  });
+});

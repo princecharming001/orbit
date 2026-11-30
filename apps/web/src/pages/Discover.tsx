@@ -34,6 +34,7 @@ import {
   type NetworkCard,
   restoreFound,
   rotateDiscover,
+  undoFoundSave,
   unrotateDiscover,
 } from '../engine/discoverFeed';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
@@ -378,7 +379,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           ? `Writing to ${first}…`
           : action === 'warm_up'
             ? `Starting the warm-up with ${first}…`
-            : `Adding ${first} to your people…`;
+            : `Saving ${first} to People…`;
       void run(actionKey(card.id, action), label, async () => {
         // a warm-up Orbit can run: the person is saved first, then it starts in one click
         const sheet = action === 'warm_up' && !!(await autoWarmUpMode(user));
@@ -401,12 +402,27 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
             ttl: 8000,
             action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${r.personId}`) },
           });
+        // saved is saved: they are in People and nothing went on the pipeline, and the save can be taken back
         else
           toast.push({
-            text: `Saved ${first}. They are with your people, ready to write to.`,
+            text: `Saved ${first} to People. Not added to your pipeline.`,
             tone: 'good',
-            ttl: 6000,
-            action: { label: 'Open', onClick: () => nav(`/people/${r.personId}`) },
+            ttl: 8000,
+            action: {
+              label: 'Undo',
+              onClick: () => {
+                setGoneHere((cur) => {
+                  const next = new Set(cur);
+                  next.delete(card.entry.memberId);
+                  return next;
+                });
+                void undoFoundSave(user, card.entry.memberId, {
+                  personId: r.personId,
+                  created: r.created,
+                  marked: r.marked,
+                });
+              },
+            },
           });
       });
     },

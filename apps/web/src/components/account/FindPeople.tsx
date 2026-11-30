@@ -227,7 +227,9 @@ export function FindPeople({
     const ids = todo.map((r) => r.recommendationId!);
     if (!ids.length) return { made: {}, people: [] };
     setError(undefined);
-    const r = await addSourced({ id: userId }, ids);
+    // Save is only a save: nobody goes on the pipeline for it. On the way to something else (`quiet`: the pipeline,
+    // writing to them, a warm-up) each keeps the chat the send page works from
+    const r = await addSourced({ id: userId }, ids, { pipeline: quiet });
     if (!r.ok) {
       setError(r.message);
       return undefined;

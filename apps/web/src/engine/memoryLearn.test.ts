@@ -13,7 +13,7 @@ import { setSharedClaudeUrlForTests } from '../integrations/shared-claude';
 import { createLocalUser } from './account';
 import { buildDraftContext, recommendationsRefresh } from './brief';
 import { activeGoals, saveGoal } from './goals';
-import { learnedNote, learnFromTurn } from './memoryLearn';
+import { applyLearned, learnedNote, learnFromTurn, pendingWords } from './memoryLearn';
 import { localMemories } from './memoryLocal';
 import { saveGoals } from './settings';
 
@@ -308,5 +308,59 @@ describe('learning with Claude, through Orbit’s shared access', () => {
     expect(asked).toBe(1);
     expect(l.via).toBe('rules');
     expect((await localMemories(user.id)).map((m) => m.text)).toEqual(['Prefers morning calls']);
+  });
+});
+
+describe('holding goals and profile fields for an offer', () => {
+  it('writes nothing with hold, hands back only what is new, and applyLearned writes it on a yes', async () => {
+    const said = "I'm targeting product manager internships at fintech startups in New York";
+    const hold = (text: string) =>
+      learnFromTurn(user, [{ role: 'user', text }], { now: NOW, claude: false, hold: true });
+    const held = await hold(said);
+    // the memory is a note and is kept; the goals and the goal record are untouched
+    expect(held.memories).toHaveLength(1);
+    expect(held.goals).toBeUndefined();
+    expect(held.profile).toEqual([]);
+    expect((await db.goals.get(user.id))?.targetLocations ?? []).toEqual([]);
+    expect((await db.goals.get(user.id))?.targetRoles ?? []).toEqual([]);
+    expect(await activeGoals(user.id)).toHaveLength(0);
+    expect(learnedNote(held)).toBe(
+      'Noted for later: Targeting product manager internships at fintech startups in New York.',
+    );
+    expect(held.pending!.newTargets).toEqual(['Product Manager', 'Fintech', 'New York City']);
+    expect(pendingWords(held.pending!)).toEqual({
+      targets: 'Product Manager, Fintech, New York City',
+      profile: '',
+    });
+    // the yes: everything goes where it went before, and the note says so
+    const applied = await applyLearned(user, held.pending!, NOW);
+    expect(learnedNote(applied)).toBe('Added to your goals: Product Manager, Fintech, New York City.');
+    expect((await db.goals.get(user.id))?.targetLocations).toEqual(['New York City']);
+    expect(await activeGoals(user.id)).toHaveLength(1);
+    // said again: nothing is new, so nothing is offered
+    expect((await hold(said)).pending).toBeUndefined();
+    // a company named as a target is offered too, and is not a target until the yes
+    const co = await hold("I'm targeting product manager roles at Stripe");
+    expect(co.pending!.newTargets).toEqual(['Stripe']);
+    expect(await db.targetCompanies.where('userId').equals(user.id).count()).toBe(0);
+    await applyLearned(user, co.pending!, NOW);
+    expect(
+      (await db.targetCompanies.where('userId').equals(user.id).toArray()).map((t) => t.nameRaw),
+    ).toEqual(['Stripe']);
+  });
+
+  it('profile fields are offered, not filled, and a field the student set meanwhile is never overwritten', async () => {
+    const held = await learnFromTurn(
+      user,
+      [{ role: 'user', text: "I'm a junior at Cornell studying CS. I graduate in May 2027" }],
+      { now: NOW, claude: false, hold: true },
+    );
+    expect(held.profile).toEqual([]);
+    expect((await db.users.get(user.id))?.school ?? '').toBe('');
+    expect(pendingWords(held.pending!).profile).toBe('school and majors and graduation year');
+    await db.users.update(user.id, { school: 'Georgia Tech' });
+    const applied = await applyLearned(user, held.pending!, NOW);
+    expect(applied.profile.sort()).toEqual(['graduationYear', 'majors']);
+    expect((await db.users.get(user.id))?.school).toBe('Georgia Tech');
   });
 });
