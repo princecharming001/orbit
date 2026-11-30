@@ -1447,9 +1447,14 @@ test.describe('Setup without Google', () => {
     await page.goto('people');
     const empty = page.getByTestId('people-empty-network');
     await expect(empty).toBeVisible();
-    await expect(empty.getByRole('button', { name: /someone at evercore/i })).toBeVisible();
-    await empty.getByRole('button', { name: /someone at evercore/i }).click();
-    await expect(page.getByTestId('add-person-company')).toHaveValue('Evercore');
+    // nobody yet: the page is one calm line and Add a person, with no views, filters or sort to pick from
+    await expect(page.getByTestId('people-filters')).toBeHidden();
+    await expect(page.getByTestId('people-filter')).toBeHidden();
+    await expect(page.getByTestId('stage-legend')).toBeHidden();
+    await expect(page.getByRole('button', { name: /add a person/i })).toHaveCount(1);
+    await empty.getByRole('button', { name: /add a person/i }).click();
+    await page.getByTestId('add-person-by-hand').click();
+    await page.getByTestId('add-person-company').fill('Evercore');
     await page.getByTestId('add-person-name').fill('Priya Shah');
     await expect(page.getByTestId('add-person-save')).toBeDisabled(); // needs a way to reach them
     await page.getByTestId('add-person-email').fill('priya.shah@evercore.com');

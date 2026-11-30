@@ -186,6 +186,8 @@ export function People() {
     [people, chatted],
   );
   const total = known.length;
+  // nobody yet (and nobody hidden): the page is the empty state alone, with no views, filters or sort to pick from
+  const nobody = !loading && total === 0 && hiddenCount === 0;
   // the list: everyone, with or without a chat; "With a chat" leaves out closed chats unless they are shown
   const list = useMemo(() => {
     const withChat = new Set(
@@ -251,26 +253,28 @@ export function People() {
     <div ref={rootRef}>
       <PageHeader
         title="People"
-        subtitle={loading ? <Skeleton className="h-3 w-40 mt-1" /> : subtitle}
+        subtitle={loading ? <Skeleton className="h-3 w-40 mt-1" /> : nobody ? undefined : subtitle}
         actions={
-          <>
-            {view === 'list' && total > 0 && (
-              <Button
-                variant={selecting ? 'subtle' : 'secondary'}
-                onClick={() => {
-                  setSelecting((v) => !v);
-                  setSelected(new Set());
-                }}
-                data-testid="people-select"
-              >
-                {selecting ? 'Done' : 'Select'}
-              </Button>
-            )}
-            <AddPersonButton />
-          </>
+          !nobody && (
+            <>
+              {view === 'list' && total > 0 && (
+                <Button
+                  variant={selecting ? 'subtle' : 'secondary'}
+                  onClick={() => {
+                    setSelecting((v) => !v);
+                    setSelected(new Set());
+                  }}
+                  data-testid="people-select"
+                >
+                  {selecting ? 'Done' : 'Select'}
+                </Button>
+              )}
+              <AddPersonButton />
+            </>
+          )
         }
       />
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-5">
+      <div className={cx('flex flex-wrap items-center gap-x-4 gap-y-2 mb-5', nobody && 'hidden')}>
         <div
           className="inline-flex items-center rounded-full border border-line bg-canvas p-0.5 shadow-[var(--shadow-pill)]"
           role="tablist"
@@ -415,44 +419,16 @@ export function People() {
         )
       ) : total === 0 && filter !== 'hidden' ? (
         <div data-testid="people-empty-network">
+          {/* one calm line and one way on: add someone, or bring everyone in from LinkedIn as the quiet second */}
           <EmptyState
             icon={Users}
             title="No one here yet"
-            body="Add the people you want to talk to, or import your LinkedIn connections to bring everyone in at once."
+            body="Add the people you want to talk to, or import your LinkedIn connections."
             action={
-              <div className="flex flex-col items-center gap-4">
-                <div className="flex flex-wrap justify-center gap-2">
-                  <AddPersonButton variant="primary" />
-                  <LinkedInImportButton />
-                  <Link
-                    to="/settings/integrations"
-                    className="self-center text-[13px] text-accent underline underline-offset-2 hover:text-ink"
-                  >
-                    How to get the LinkedIn file
-                  </Link>
-                </div>
-                {tcs.some((t) => t.status !== 'closed') && (
-                  <div className="pt-4 border-t border-line-2 w-full">
-                    <p className="text-[13px] text-ink-2">
-                      Know someone at a company on your list? Add them and Orbit helps you write the first
-                      message.
-                    </p>
-                    <div className="mt-2 flex flex-wrap justify-center gap-2">
-                      {tcs
-                        .filter((t) => t.status !== 'closed')
-                        .slice(0, 6)
-                        .map((t) => (
-                          <AddPersonButton
-                            key={t.id}
-                            label={`Someone at ${t.nameRaw}`}
-                            company={t.nameRaw}
-                            variant="ghost"
-                          />
-                        ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <>
+                <AddPersonButton variant="primary" />
+                <LinkedInImportButton variant="ghost" label="Import from LinkedIn" />
+              </>
             }
           />
         </div>

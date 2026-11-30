@@ -173,19 +173,17 @@ export function ChatHome() {
           )}
           <div className="mt-6 sm:mt-8 space-y-2.5" data-testid="chips">
             {chipRows(chips).map((row, i) => (
+              // on a phone one chip a line, so each label fits on one line in its pill (two to a line, half a
+              // phone each, wrapped "Who should I message today" inside the pill at 390 and 360)
               <div
                 key={i}
-                className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-center sm:gap-2.5"
+                className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:justify-center sm:gap-2.5"
               >
-                {row.map((c, j) => (
+                {row.map((c) => (
                   <button
                     key={c.id}
                     type="button"
-                    className={cx(
-                      'glass glass-hover type-chip min-h-11 sm:min-h-10 px-3.5 sm:px-4 rounded-full text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 text-center',
-                      // an odd chip out fills its row on a phone
-                      row.length % 2 === 1 && j === row.length - 1 && 'col-span-2 sm:col-auto',
-                    )}
+                    className="glass glass-hover type-chip min-h-11 sm:min-h-10 px-3.5 sm:px-4 rounded-full text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 text-center"
                     onClick={() =>
                       // a chip that needs a file opens the picker; the file then goes in like a "+" attachment
                       c.message

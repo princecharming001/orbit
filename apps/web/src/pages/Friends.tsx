@@ -84,7 +84,11 @@ function Section({
   );
 }
 
-/** Local mode, or an account-capable build before sign-in: the reason in one paragraph, then the sign-in. */
+/**
+ * Local mode, or an account-capable build before sign-in: one calm line and one way on, on the page itself. With an
+ * account to make, the sign-in; with none (this copy keeps everything on the device), the Map, where the student's own
+ * ways in are.
+ */
 function NeedsAccount() {
   return (
     <>
@@ -93,7 +97,6 @@ function NeedsAccount() {
         <StateCard
           tone="locked"
           size="page"
-          framed
           icon={Users}
           title="Friends needs an Orbit account"
           body={FRIENDS_EMPTY}
@@ -108,10 +111,10 @@ function NeedsAccount() {
         <StateCard
           tone="locked"
           size="page"
-          framed
           icon={Users}
-          title="Friends is not available here"
-          body="Friends pool their networks through an Orbit account, and this copy of Orbit has no server to sign in to."
+          title="Friends needs an Orbit account"
+          body="This copy of Orbit keeps everything on your device, so there is no account to share your network from."
+          action={{ label: 'Find an intro on the Map', to: '/map', testId: 'friends-open-map' }}
           bodyTestId="friends-needs-account"
           testId="friends-no-server"
         />

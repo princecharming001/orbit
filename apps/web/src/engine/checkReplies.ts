@@ -17,10 +17,11 @@ import type { User } from '@orbit/core';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { currentGoogleToken } from '../integrations/google';
-import { isServerUser } from '../integrations/orbitApi';
+import { isServerUser, type SyncStatus } from '../integrations/orbitApi';
 import { countActivity, endActivity, startActivity } from './activity';
 import { evaluateImmediateSuggestions } from './brief';
 import { syncLinkedInReplies } from './linkedinInbox';
+import { googleSignedOut, syncStatusNow } from './serverSync';
 import { runTimedStageRules } from './stages';
 import { syncGoogle } from './sync';
 
@@ -65,11 +66,21 @@ export function replyCheckKey(userId: string): string {
   return `${REPLY_CHECK_KV}${userId}`;
 }
 
-export async function replySources(userId: string): Promise<ReplySources> {
+/**
+ * Where replies can reach this student. Google is connected the way Settings says it is: an Orbit account's Google
+ * lives on the server (connected at sign-in, and on until the server says Google signed it out), so the browser's own
+ * Google row, which an account never has, is not asked; without an account, that row is the answer.
+ */
+export async function replySources(
+  userId: string,
+  status: SyncStatus | undefined = syncStatusNow(),
+): Promise<ReplySources> {
   const rows = await db.integrations.where('userId').equals(userId).toArray();
   const li = rows.find((i) => i.provider === 'linkedin_live');
   return {
-    gmail: rows.some((i) => i.provider === 'google' && i.status === 'active'),
+    gmail: isServerUser(userId)
+      ? !googleSignedOut(status)
+      : rows.some((i) => i.provider === 'google' && i.status === 'active'),
     linkedin: !!li && li.status !== 'revoked' && !!li.externalAccountId,
     demo: rows.some((i) => i.provider === 'demo'),
   };

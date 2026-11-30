@@ -11,6 +11,7 @@ import {
   replySources,
   watchReplyCheck,
 } from '../engine/checkReplies';
+import { subscribeSyncStatus, syncStatusNow } from '../engine/serverSync';
 import { useSession } from '../state/session';
 import { cx } from '../ui';
 
@@ -34,7 +35,10 @@ export function RepliesChecked({
   more?: ReactNode;
 }) {
   const { user, userId } = useSession();
-  const sources = useLiveQuery(() => (userId ? replySources(userId) : undefined), [userId]);
+  // an Orbit account's Google is what the server says, as on Settings' Google row: asked again when it changes
+  const [status, setStatus] = useState(() => syncStatusNow());
+  useEffect(() => subscribeSyncStatus(setStatus), []);
+  const sources = useLiveQuery(() => (userId ? replySources(userId, status) : undefined), [userId, status]);
   const state = useLiveQuery(
     async () => (userId ? ((await db.kv.get(replyCheckKey(userId)))?.value as ReplyCheckState) : undefined),
     [userId],

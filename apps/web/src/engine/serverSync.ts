@@ -1176,6 +1176,16 @@ export function googleStatus(s: SyncStatus | undefined = lastStatus) {
   return s?.integrations.find((i) => i.provider === 'google');
 }
 
+/**
+ * An Orbit account's Google is out of reach: Google signed it out, or its last sync did not go through. Settings' Google
+ * row and the reply line on People and Drafts both read this, so the two never disagree. Without a word from the
+ * server yet the account's Google counts as connected, as it was at sign-in.
+ */
+export function googleSignedOut(s: SyncStatus | undefined = lastStatus): boolean {
+  const g = googleStatus(s);
+  return !!g && ['needs_reauth', 'revoked', 'error'].includes(g.status);
+}
+
 /** The LinkedIn integration as the server sees it. */
 export function linkedinStatus(s: SyncStatus | undefined = lastStatus) {
   return s?.integrations.find((i) => i.provider === 'linkedin');

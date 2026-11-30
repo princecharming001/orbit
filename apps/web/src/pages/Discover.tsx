@@ -106,6 +106,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const { busy, run } = useWorking();
   const refreshing = useWorking();
   // the network list is brought up to date each time the page opens, so someone just added shows up without a Refresh
+  // (the update itself starts once the people already listed are on screen: see below)
   const [updating, setUpdating] = useState(true);
   const [params, setParams] = useSearchParams();
   // a company page's "Find people there" opens Discover searching for the company
@@ -143,19 +144,19 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const [connecting, setConnecting] = useState(false);
   // what the network cards say about their people is read in its own live query: it reads tables a LinkedIn sync
   // writes to all the time, and the feed should not wait on them (discoverView reads it itself if this is behind)
-  const recIds =
-    useLiveQuery(
-      () =>
-        userId
-          ? db.recommendations
-              .where('userId')
-              .equals(userId)
-              .filter((r) => r.status === 'new' || r.status === 'saved')
-              .toArray()
-              .then((rs) => [...new Set(rs.map((r) => r.personId))].sort().join())
-          : '',
-      [userId],
-    ) ?? '';
+  const recIdsQ = useLiveQuery(
+    () =>
+      userId
+        ? db.recommendations
+            .where('userId')
+            .equals(userId)
+            .filter((r) => r.status === 'new' || r.status === 'saved')
+            .toArray()
+            .then((rs) => [...new Set(rs.map((r) => r.personId))].sort().join())
+        : '',
+    [userId],
+  );
+  const recIds = recIdsQ ?? '';
   // read once for each list of people, not live: it reads every person, edge and thread, and a LinkedIn sync writes
   // to those all the time, so a live query restarted on every write and, with a big network, never finished; the
   // network cards waited on it and the page showed one person. The last result stays while a new one loads.
@@ -169,12 +170,14 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const started = useRef(0);
   const landed = useRef(0);
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  // set again on each mount: React's strict mode unmounts and mounts once more while developing, and a flag left
+  // false there kept every read from landing
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   useEffect(() => {
     if (!user || !recIds) return;
     // the first read starts at once, so the network cards come with the page; later ones wait for the list to
@@ -218,16 +221,20 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   // people already in a chat are not recommended again; the empty list says so instead of "nobody matches"
   const inPipeline =
     useLiveQuery(() => (userId ? db.chats.where('userId').equals(userId).count() : 0), [userId]) ?? 0;
+  // The update ranks the whole network again, the slowest step this page has (seconds on a big network, ten times
+  // the read of the cards). Started with the page, it held back the people already listed: they waited behind it
+  // under "Checking your network…". It starts once they are on screen (the first read of what they say landed, or
+  // failed), or at once when nobody is listed yet and the update is what is coming.
+  const refreshedFor = useRef<string | undefined>(undefined);
+  const listedShown = recIdsQ === '' || !!ctxFor || ctxFailed;
   useEffect(() => {
-    if (!user) return;
-    let live = true;
+    if (!user || recIdsQ === undefined || !listedShown || refreshedFor.current === user.id) return;
+    refreshedFor.current = user.id;
+    setUpdating(true);
     recommendationsRefresh(user, new Date(), { batchSize: NETWORK_BATCH })
       .catch(() => undefined)
-      .finally(() => live && setUpdating(false));
-    return () => {
-      live = false;
-    };
-  }, [user?.id]);
+      .finally(() => mounted.current && setUpdating(false));
+  }, [user?.id, recIdsQ === undefined, listedShown]);
 
   const loadMore = useCallback(async () => {
     if (!user || loading) return;

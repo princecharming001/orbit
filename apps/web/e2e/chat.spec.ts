@@ -511,7 +511,7 @@ test.describe('Chat home', () => {
     await expect(page.getByTestId('rail')).toHaveAttribute('data-expanded', 'false');
   });
 
-  test('phone layout: bottom tabs, full-width composer, two-column chips, 28px greeting, nothing clipped', async ({
+  test('phone layout: bottom tabs, full-width composer, one chip a line, 28px greeting, nothing clipped', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -535,8 +535,23 @@ test.describe('Chat home', () => {
     const lefts = await chips.evaluateAll(
       (els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().left))).size,
     );
-    expect(lefts).toBe(2);
+    // one chip a line on a phone, so each label stays on one line inside its pill, at 390 and at 360
+    expect(lefts).toBe(1);
+    const wrapped = () =>
+      chips.evaluateAll((els) =>
+        els
+          .filter((e) => {
+            const r = document.createRange();
+            r.selectNodeContents(e);
+            return r.getClientRects().length > 1;
+          })
+          .map((e) => e.textContent),
+      );
+    expect(await wrapped()).toEqual([]);
     for (const el of await chips.all()) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.setViewportSize({ width: 360, height: 780 });
+    expect(await wrapped()).toEqual([]);
+    await page.setViewportSize({ width: 390, height: 844 });
     await noOverflow(page, 'phone home');
     expect(await clipped(page, '#root')).toEqual([]);
     // More opens what does not fit in the bar: Discover, Add note and Settings

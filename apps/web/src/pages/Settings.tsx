@@ -77,6 +77,7 @@ import { setMorningBrief } from '../engine/morning';
 import { saveOwnWords } from '../engine/ownWords';
 import { saveResume } from '../engine/resume';
 import {
+  googleSignedOut,
   googleStatus,
   pullNow,
   refreshSyncStatus,
@@ -1073,7 +1074,8 @@ function GoogleAccountRow() {
     void refreshSyncStatus().catch(() => undefined);
   }, []);
   const g = googleStatus(status);
-  const signedOut = !!g && ['needs_reauth', 'revoked', 'error'].includes(g.status);
+  // the same answer the reply line on People and Drafts gives (engine/checkReplies replySources)
+  const signedOut = googleSignedOut(status);
   return (
     <IntegrationRow
       testId="google-via-account"
@@ -1082,8 +1084,8 @@ function GoogleAccountRow() {
       status={
         signedOut ? (
           <RowStatus tone="bad" testId="google-via-account-status">
-            {g.status === 'error' ? 'The last sync did not go through' : 'Signed out by Google'}
-            {g.lastSyncedAt ? ` · synced ${relDate(g.lastSyncedAt)}` : ''}
+            {g?.status === 'error' ? 'The last sync did not go through' : 'Signed out by Google'}
+            {g?.lastSyncedAt ? ` · synced ${relDate(g.lastSyncedAt)}` : ''}
           </RowStatus>
         ) : (
           <RowStatus tone={g ? 'good' : 'muted'} testId="google-via-account-status">
@@ -1601,6 +1603,12 @@ function MorningBrief() {
   );
 }
 
+/**
+ * The three number fields, one size: the Input's own w-full and h-10 come later in the stylesheet than a w-24 or h-9
+ * passed beside them, so without the `!` each field filled its row's control and the three came out different widths.
+ */
+const LIMIT_FIELD = 'w-24! h-9! text-right tabular-nums';
+
 /** The numbers Orbit works to. They have sensible defaults; most students never change them. */
 function PaceAndLimits() {
   const { user, settings, upd } = useLimitSettings();
@@ -1638,7 +1646,7 @@ function PaceAndLimits() {
             max={LIMIT_RANGES.dailySendCapGmail[1]}
             value={settings.dailySendCapGmail}
             onChange={(e) => upd({ dailySendCapGmail: Number(e.target.value) })}
-            className="w-24 h-9 text-right tabular-nums"
+            className={LIMIT_FIELD}
           />
         }
       />
@@ -1654,7 +1662,7 @@ function PaceAndLimits() {
             max={LIMIT_RANGES.dailySendCapLinkedin[1]}
             value={settings.dailySendCapLinkedin}
             onChange={(e) => upd({ dailySendCapLinkedin: Number(e.target.value) })}
-            className="w-24 h-9 text-right tabular-nums"
+            className={LIMIT_FIELD}
           />
         }
       />
@@ -1674,7 +1682,7 @@ function PaceAndLimits() {
                 maxBumps: Math.max(0, Math.min(2, Number(e.target.value))),
               })
             }
-            className="w-24 h-9 text-right tabular-nums"
+            className={LIMIT_FIELD}
           />
         }
       />

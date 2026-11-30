@@ -892,10 +892,18 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByTestId('google-via-account-status')).toContainText(
         'Connected as maya@cornell.edu',
       );
+      // People's line reads the same connection: Google connected, so replies are checked, never "cannot see"
+      await page.goto('people?view=board');
+      await expect(page.getByTestId('replies-checked')).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByText(/cannot see your inbox/i)).toHaveCount(0);
       api.state.status.google.status = 'needs_reauth';
-      await page.reload();
+      await page.goto('settings/integrations');
       await expect(page.getByTestId('google-via-account-status')).toContainText('Signed out by Google');
       await expect(page.getByTestId('google-via-account-signin')).toBeVisible();
+      // and both say so once Google signed the account out
+      await page.goto('people?view=board');
+      await expect(page.getByText(/cannot see your inbox/i)).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId('replies-checked')).toHaveCount(0);
     });
 
     test('Chat: a goal the student talks about is offered, and tracked on yes', async ({ page }) => {
