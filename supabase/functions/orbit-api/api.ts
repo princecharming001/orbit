@@ -1,8 +1,10 @@
 /**
  * orbit-api: account mode's HTTP surface (§11.2, §12.1, §17 P1). Orbit's own Google sign-in and sessions, the
  * sync endpoints the SPA fills its Dexie cache from, and account export/deletion. All JSON; CORS for Orbit's
- * origins; rate limits per IP and per signed-in user. Every route except /auth/google/*, /auth/session and
- * /auth/refresh needs an Orbit access token. Missing secrets → 503 with `x-orbit-connector: unconfigured`.
+ * origins; rate limits per IP and per signed-in user. Every route except /auth/google/*, /auth/session,
+ * /auth/refresh and /client-error needs an Orbit access token. Missing secrets → 503 with
+ * `x-orbit-connector: unconfigured`. POST /client-error (clientError.ts) takes a browser's crash report without a
+ * session, tightly limited per IP, always answers 204, and becomes one `kind: 'client_error'` log line.
  * Kept free of Deno APIs: main.ts wires the environment.
  */
 import type { OptionalSource } from '@orbit/core/sources';
@@ -32,6 +34,14 @@ import type { XConfig } from '../_shared/social/x/config.ts';
 import type { ZoomEnv } from '../_shared/zoom.ts';
 import { accountDelete, accountExport } from './account.ts';
 import { googleCallback, googleStart, logout, me, refresh, session } from './auth.ts';
+import {
+  CLIENT_ERROR_MAX_BYTES,
+  CLIENT_ERROR_PER_DAY,
+  CLIENT_ERROR_PER_MINUTE,
+  type ClientErrorReport,
+  parseClientError,
+  readCapped,
+} from './clientError.ts';
 import { adminPatternRoute, adminRoutes } from './routes/admin.ts';
 import { autopilotRoutes } from './routes/autopilot.ts';
 import { cadenceRoutes } from './routes/cadence.ts';
@@ -284,6 +294,8 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
     const allowedOrigin = !!origin && origins(origin);
     const h: Headers_ = { ...corsHeaders(origin, allowedOrigin), 'x-request-id': rid };
     let userId: string | undefined;
+    // a browser's crash report this request carried (POST /client-error), for the request's one log line
+    let reported: ClientErrorReport | undefined;
     let res: Response;
     try {
       res = await route();
@@ -319,6 +331,7 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
       status: res.status,
       duration_ms: Date.now() - started,
       userId,
+      ...(reported ? { kind: 'client_error', client: reported } : {}),
     });
     return res;
 
@@ -329,6 +342,11 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
       }
       // browsers send Origin on fetches; other callers (curl, server code) send none and rely on their token
       if (origin && !allowedOrigin) throw new HttpError(403, 'forbidden', 'origin not allowed');
+      // a browser's crash report: no session, no database needed, and never an error back (clientError.ts)
+      if (path === '/client-error') {
+        if (req.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'POST');
+        return clientError();
+      }
       // the fixed table first; the few routes with an id in the path (plan 29: /friends/shares/:id,
       // /friends/asks/:id/respond) are matched by pattern
       const r =
@@ -387,6 +405,29 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
       const headers = new Headers(out.headers);
       for (const [k, v] of Object.entries(h)) if (!headers.has(k)) headers.set(k, v);
       return new Response(out.body, { status: out.status, headers });
+    }
+
+    /**
+     * POST /client-error: counted against the caller's network first (a tight minute and day of its own), then read,
+     * cut and scrubbed. Whatever happens the answer is 204 with nothing in it; only a report that was accepted is
+     * kept, as this request's log line.
+     */
+    async function clientError(): Promise<Response> {
+      const done = new Response(null, { status: 204, headers: h });
+      try {
+        const declared = Number(req.headers.get('content-length') ?? '0');
+        if (declared > CLIENT_ERROR_MAX_BYTES) return done;
+        const visitor = (await sha256Hex(`${salt}:${clientIp(req)}`)).slice(0, 32);
+        const verdict = await take(
+          ipBuckets('clienterr', visitor, now(), CLIENT_ERROR_PER_MINUTE, CLIENT_ERROR_PER_DAY),
+        );
+        if (!verdict.allowed) return done;
+        const raw = await readCapped(req);
+        if (raw !== undefined) reported = parseClientError(raw, req.headers.get('user-agent'));
+      } catch {
+        reported = undefined;
+      }
+      return done;
     }
 
     async function limit(bs: ReturnType<typeof ipBuckets>) {
