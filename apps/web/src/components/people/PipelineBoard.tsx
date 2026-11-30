@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { useSession } from '../../state/session';
+import { readView, writeView } from '../../state/viewState';
 import { openWarmUpPlan } from '../../state/warmUpPlan';
 import { openWarmUpSheet } from '../../state/warmUpSheet';
 import { Avatar, cx, relDate, Select, Skeleton } from '../../ui';
@@ -407,6 +408,9 @@ function BoardCard({
   );
 }
 
+/** Where the board's sideways scroll is kept for this visit (state/viewState). */
+const BOARD_X = 'people:board:x';
+
 /** The board scrolls sideways; a fade and a "More stages" button say so while columns are still hidden. */
 function Board({ children, count }: { children: React.ReactNode; count: number }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -430,6 +434,18 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
+  });
+  // how far along the stages the student was, kept while they are away (a card opened and closed, another page)
+  const placed = useRef(false);
+  const tries = useRef(0);
+  useEffect(() => {
+    const el = ref.current;
+    const x = readView<number>(BOARD_X) ?? 0;
+    if (placed.current || !el || !count) return;
+    // the columns fill in after the first paint: wait for them, but not for ever (a narrower window than before)
+    if (x > 0 && el.scrollWidth - el.clientWidth < x && ++tries.current < 12) return;
+    placed.current = true;
+    if (x > 0) el.scrollLeft = x;
   });
   return (
     <div className="relative">
@@ -460,7 +476,10 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
       </div>
       <div
         ref={ref}
-        onScroll={measure}
+        onScroll={(e) => {
+          measure();
+          if (placed.current) writeView(BOARD_X, e.currentTarget.scrollLeft);
+        }}
         data-testid="pipeline-board"
         className="stagger flex flex-col @3xl:flex-row gap-4 @3xl:gap-3 @3xl:overflow-x-auto pb-4 scroll-thin @3xl:items-start"
         role="region"

@@ -875,7 +875,8 @@ export function PersonPage() {
             const next = new URLSearchParams(params);
             next.delete('prep');
             if (next.get('tab') === 'prep') next.set('tab', 'facts');
-            setParams(next);
+            // closing is not a new page: Back from here leaves the profile, it does not open the deck again
+            setParams(next, { replace: true });
           }}
         />
       )}
@@ -1041,7 +1042,7 @@ export function PersonPage() {
           <button
             type="button"
             className="underline underline-offset-2 hover:text-ink pointer-coarse:min-h-11"
-            onClick={() => setParams({ tab: 'conversation' })}
+            onClick={() => setParams({ tab: 'conversation' }, { replace: true })}
             data-testid="person-reply-open"
           >
             Review it in Messages
@@ -1131,7 +1132,7 @@ export function PersonPage() {
         <div className="min-w-0">
           <Tabs
             value={tab}
-            onChange={(v) => setParams({ tab: v })}
+            onChange={(v) => setParams({ tab: v }, { replace: true })}
             items={[
               { value: 'timeline', label: 'Timeline', count: tabsLoading ? undefined : timeline.length },
               { value: 'conversation', label: 'Messages', count: messageCount || undefined },

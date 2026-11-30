@@ -214,11 +214,22 @@ export function FriendsPage() {
     if (!askFor || !friends.length) return;
     const f = friends.find((x) => x.userId === askFor);
     if (f) setAsking({ friend: f, target: params.get('target') ?? undefined });
-    setParams((p) => {
-      p.delete('ask');
-      p.delete('target');
-      return p;
-    });
+    // the link is used up in place, so Back from here leaves Friends and does not ask again
+    setParams(
+      (p) => {
+        p.delete('ask');
+        p.delete('target');
+        return p;
+      },
+      { replace: true },
+    );
+    // the box sits in the friend's row, further down the page: bring it into view, ready to type in
+    if (f)
+      window.setTimeout(() => {
+        const box = document.querySelector<HTMLElement>('[data-testid="friend-ask-target"]');
+        box?.scrollIntoView({ block: 'center' });
+        box?.focus({ preventScroll: true });
+      }, 60);
   }, [params, friends]);
 
   if (!user) return null;
