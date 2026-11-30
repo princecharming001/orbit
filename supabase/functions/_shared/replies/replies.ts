@@ -507,10 +507,13 @@ export async function approveIfAllowed(
 }
 
 /**
- * A decline or an unsubscribe (plan 29 §B2.3): the person is not written to again, their open drafts are cancelled,
- * their chats move to declined, the student is told through a card, and the breaker looks at it (an unsubscribe trips
- * it at once, a decline when it is the second today for that goal). A reply read from the history still closes, but
- * raises no card and trips nothing: it was dealt with before Orbit.
+ * A decline or an unsubscribe (plan 29 §B2.3): their chats move to declined, anything approved or scheduled to go to
+ * them is cancelled (nothing goes out on its own to someone who said no), the student is told through a card, and
+ * the breaker looks at it (an unsubscribe trips it at once, a decline when it is the second today for that goal).
+ * Only an explicit request to stop (`unsubscribe`) marks the person do not contact and cancels the unsent drafts to
+ * them: "no thanks" or "not now" is one reading of one reply, so the student's own drafts and the flag are left
+ * alone, and the move to Declined is one they can take back. A reply read from the history still closes, but raises
+ * no card and trips nothing: it was dealt with before Orbit.
  */
 export async function closeOnReply(
   s: Services,
@@ -534,16 +537,18 @@ export async function closeOnReply(
       from orbit.people p left join orbit.organizations o on o.id = p.org_id
      where p.id = ${personId}::uuid and p.user_id = ${userId}::uuid`;
   if (!p) return;
-  if (!p.do_not_contact) {
+  if (cls === 'unsubscribe' && !p.do_not_contact) {
     await db.sql`update orbit.people set do_not_contact = true where id = ${personId}::uuid and user_id = ${userId}::uuid`;
     await db.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'agent', 'person.do_not_contact', 'people', ${personId}, ${{ source: 'reply', reply_class: cls }}::jsonb)`;
   }
+  // a plain decline leaves the drafts that wait for the student where they are
+  const open = cls === 'unsubscribe' ? ['draft', 'approved', 'scheduled'] : ['approved', 'scheduled'];
   await db.sql`
     update orbit.drafts set status = 'cancelled', cancel_reason = ${cls}
      where user_id = ${userId}::uuid and person_id = ${personId}::uuid
-       and status in ('draft', 'approved', 'scheduled')`;
+       and status = any(${open}::text[])`;
   const chats = await db.sql<{ id: string; goal_id: string | null }>`
     select id, goal_id from orbit.chats where user_id = ${userId}::uuid and person_id = ${personId}::uuid
        and archived_at is null`;
@@ -556,8 +561,8 @@ export async function closeOnReply(
     dedupeKey: `closed:${messageId}`,
     reasonText:
       cls === 'unsubscribe'
-        ? `${p.display_name} asked to stop. Orbit closed the thread and will not write to them again.`
-        : `${p.display_name} declined. Orbit closed the thread and will not write to them again.`,
+        ? `${p.display_name} asked to stop. Moved to Declined and marked do not contact.`
+        : `${p.display_name} said no. Moved to Declined.`,
     personId,
     chatId: chats[0]?.id ?? null,
     messageId,

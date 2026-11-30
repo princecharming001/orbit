@@ -17,7 +17,7 @@ import {
   setMode,
   syncAutopilotCards,
 } from './autopilotMode';
-import { bookOffered, runAccountFunnel, runLocalFunnel } from './replyFunnel';
+import { acceptPause, bookOffered, runAccountFunnel, runLocalFunnel, undoClose } from './replyFunnel';
 
 // Tuesday Oct 6 2026, 10:00 in New York
 const NOW = new Date('2026-10-06T14:00:00.000Z');
@@ -233,7 +233,7 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
     expect((await db.userGoals.get('g1'))!.autonomyLevel).toBe(0);
   });
 
-  it('the local funnel: a question raises Needs you, the answer drafts the reply, and an unsubscribe trips the breaker', async () => {
+  it('the local funnel: a question raises Needs you, the answer drafts the reply, and an unsubscribe closes and offers the pause', async () => {
     await chatWith('p_dan', 'Happy to. Quick one first: have you applied through the portal yet?', 'g1');
     await chatWith('p_chloe', 'Please stop emailing me.', 'g1');
     const out = await runLocalFunnel(user, NOW);
@@ -253,16 +253,14 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
       messageId: 'm_in_p_dan',
     });
     const closed = cards.find((c) => c.kind === 'needs_you' && c.payload.closed)!;
-    expect(closed.reasonText).toBe(
-      'Chloe Dubois asked to stop. Orbit closed the thread and will not write to them again.',
-    );
+    expect(closed.reasonText).toBe('Chloe Dubois asked to stop. Moved to Declined and marked do not contact.');
     expect((await db.people.get('p_chloe'))!.doNotContact).toBe(true);
     expect((await db.chats.get('c_p_chloe'))!.stage).toBe('declined');
+    // the breaker offers the pause and pauses nothing by itself
     const breaker = cards.find((c) => c.kind === 'breaker')!;
-    expect(breaker.reasonText).toBe('Chloe Dubois asked to stop. Paused Ramp first messages. Read it?');
-    expect((await db.settings.get(user.id))!.autopilotPausedGoals).toMatchObject({
-      g1: { reason: 'unsubscribe', until: null },
-    });
+    expect(breaker.reasonText).toBe('Chloe Dubois asked to stop. Pause Ramp first messages?');
+    expect(breaker.payload).toMatchObject({ offer: true, goalId: 'g1' });
+    expect((await db.settings.get(user.id))!.autopilotPausedGoals ?? {}).toEqual({});
     // the status lists the question, and the brief line counts it
     const status = await localAutopilotStatus(user, NOW);
     expect(status.needsYou.map((n) => [n.personName, n.question])).toEqual([
@@ -287,6 +285,125 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
     });
     expect((await db.suggestions.get(q.id))!.status).toBe('done');
     expect(await answerReply(user, { suggestionId: q.id, answer: '  ' }, NOW)).toMatchObject({ ok: false });
+  });
+
+  /** A reply the check reads as one class, whatever its words. */
+  const readAs = (personId: string, cls: 'decline' | 'unsubscribe') =>
+    db.messages.update(`m_in_${personId}`, { replyClass: cls } as never);
+  const outbound = (id: string, personId: string, over: Record<string, unknown>) =>
+    db.outbound.put({
+      id,
+      userId: user.id,
+      personId,
+      chatId: `c_${personId}`,
+      goalId: 'g1',
+      channel: 'gmail',
+      kind: 'bump',
+      bodyDraft: 'Circling back on this.',
+      status: 'draft',
+      generatedBy: 'template',
+      createdAt: NOW.toISOString(),
+      ...over,
+    } as never);
+
+  it('a plain no moves the chat to Declined and nothing more: no do not contact, the student\'s draft stays, no pause', async () => {
+    await chatWith('p_lena', 'Thanks for reaching out, but I will pass on this one.', 'g1');
+    await readAs('p_lena', 'decline');
+    // a note the student wrote and has not sent, and a bump Orbit had queued to go on its own
+    await outbound('o_mine', 'p_lena', { bodyFinal: 'My own words, not sent yet.' });
+    await outbound('o_auto', 'p_lena', {
+      status: 'queued',
+      autopilot: true,
+      sendAt: '2026-10-07T12:40:00.000Z',
+    });
+    const out = await runLocalFunnel(user, NOW);
+    expect(out).toMatchObject({ handled: 1, closed: 1, breakers: 0 });
+    expect((await db.chats.get('c_p_lena'))!.stage).toBe('declined');
+    expect((await db.people.get('p_lena'))!.doNotContact).toBeFalsy();
+    expect(await db.outbound.get('o_mine')).toMatchObject({ status: 'draft', bodyFinal: 'My own words, not sent yet.' });
+    // nothing goes out on its own to someone who just said no: the queued send waits as a draft
+    expect((await db.outbound.get('o_auto'))!.status).toBe('draft');
+    expect((await db.settings.get(user.id))!.autopilotPausedGoals ?? {}).toEqual({});
+    const cards = await funnelCards();
+    expect(cards.map((c) => c.kind)).toEqual(['needs_you']);
+    expect(cards[0]!.reasonText).toBe('Lena Novak said no. Moved to Declined.');
+    expect(cards[0]!.payload.undo).toEqual({
+      chatId: 'c_p_lena',
+      fromStage: 'outreach_sent',
+      unqueuedIds: ['o_auto'],
+    });
+    // Undo: back to the stage it was in, and the next check does not close it again
+    expect(await undoClose(user, cards[0]!.id, NOW)).toEqual({ ok: true, stage: 'outreach_sent' });
+    expect((await db.chats.get('c_p_lena'))!.stage).toBe('outreach_sent');
+    expect((await db.suggestions.get(cards[0]!.id))!.status).toBe('dismissed');
+    expect(await runLocalFunnel(user, NOW)).toMatchObject({ handled: 0, closed: 0 });
+    expect((await db.chats.get('c_p_lena'))!.stage).toBe('outreach_sent');
+    // a second Undo changes nothing
+    expect(await undoClose(user, cards[0]!.id, NOW)).toEqual({ ok: true });
+  });
+
+  it('an explicit request to stop marks do not contact and cancels the unsent drafts, and Undo puts the stage, the drafts and the flag back', async () => {
+    await chatWith('p_chloe', 'Please stop emailing me.', 'g1');
+    await outbound('o_mine', 'p_chloe', { bodyFinal: 'My own words, not sent yet.' });
+    expect(await runLocalFunnel(user, NOW)).toMatchObject({ handled: 1, closed: 1, breakers: 1 });
+    expect((await db.people.get('p_chloe'))!.doNotContact).toBe(true);
+    expect(await db.outbound.get('o_mine')).toMatchObject({ status: 'cancelled', error: 'unsubscribe' });
+    expect((await db.chats.get('c_p_chloe'))!.stage).toBe('declined');
+    const cards = await funnelCards();
+    const closed = cards.find((c) => c.kind === 'needs_you')!;
+    expect(closed.payload.undo).toEqual({
+      chatId: 'c_p_chloe',
+      fromStage: 'outreach_sent',
+      doNotContact: true,
+      cancelledDraftIds: ['o_mine'],
+    });
+    expect(cards.find((c) => c.kind === 'breaker')!.status).toBe('pending');
+    expect(await undoClose(user, closed.id, NOW)).toEqual({ ok: true, stage: 'outreach_sent' });
+    expect((await db.people.get('p_chloe'))!.doNotContact).toBe(false);
+    expect(await db.outbound.get('o_mine')).toMatchObject({ status: 'draft', bodyFinal: 'My own words, not sent yet.' });
+    expect((await db.outbound.get('o_mine'))!.error).toBeUndefined();
+    expect((await db.chats.get('c_p_chloe'))!.stage).toBe('outreach_sent');
+    // the offer to pause that came with it is put away too
+    expect((await funnelCards()).filter((c) => c.status === 'pending')).toEqual([]);
+  });
+
+  it('someone already marked do not contact stays marked after Undo: only what the close changed goes back', async () => {
+    await db.people.update('p_chloe', { doNotContact: true });
+    await chatWith('p_chloe', 'Please stop emailing me.', 'g1');
+    await runLocalFunnel(user, NOW);
+    const closed = (await funnelCards()).find((c) => c.kind === 'needs_you')!;
+    expect((closed.payload.undo as { doNotContact?: boolean }).doNotContact).toBeUndefined();
+    await undoClose(user, closed.id, NOW);
+    expect((await db.people.get('p_chloe'))!.doNotContact).toBe(true);
+  });
+
+  it('a second no in a day offers to pause the goal, and only the click pauses it', async () => {
+    await chatWith('p_dan', 'I will pass, thanks.', 'g1');
+    await chatWith('p_lena', 'Not for me, sorry.', 'g1');
+    await readAs('p_dan', 'decline');
+    await readAs('p_lena', 'decline');
+    // a first message of the goal Orbit had planned for the morning, to someone else
+    await outbound('o_plan', 'p_chloe', {
+      kind: 'outreach',
+      status: 'queued',
+      autopilot: true,
+      sendAt: '2026-10-07T12:40:00.000Z',
+    });
+    expect(await runLocalFunnel(user, NOW)).toMatchObject({ handled: 2, closed: 2, breakers: 1 });
+    expect((await db.settings.get(user.id))!.autopilotPausedGoals ?? {}).toEqual({});
+    expect((await db.outbound.get('o_plan'))!.status).toBe('queued');
+    const offer = (await funnelCards()).find((c) => c.kind === 'breaker')!;
+    expect(offer.reasonText).toMatch(/ declined, the second today\. Pause .+ first messages\?$/);
+    expect(offer.payload.offer).toBe(true);
+    const r = await acceptPause(user, offer.id, NOW);
+    expect(r).toMatchObject({ ok: true, goalId: 'g1' });
+    expect((await db.settings.get(user.id))!.autopilotPausedGoals).toMatchObject({
+      g1: { reason: 'declines', until: null },
+    });
+    expect((await db.outbound.get('o_plan'))!.status).toBe('draft');
+    expect((await db.suggestions.get(offer.id))!.status).toBe('done');
+    // once: the card is done, so a second click finds nothing to pause
+    expect(await acceptPause(user, offer.id, NOW)).toMatchObject({ ok: false });
   });
 
   /** Lena names a time Ravi offered; the demo connector stands in for Google Calendar. */
@@ -479,7 +596,7 @@ describe('autopilot with an account (plan 29 §B5, fake orbit-api)', () => {
     expect(line).toMatch(/^Autopilot: sent 3, answered 1 reply, booked 0 calls, 1 needs you$/);
   });
 
-  it("the account funnel mirrors the server's replies: Needs you, the closed threads, the breaker, and a booked slot", async () => {
+  it("the account funnel mirrors the server's replies: Needs you, the closed threads, the offer to pause, and a booked slot", async () => {
     const out = await runAccountFunnel(user, NOW);
     expect(out).toMatchObject({ needsYou: 1, closed: 2, booked: 1 });
     expect(api.routes()).toContain('/calendar/book');
@@ -505,9 +622,15 @@ describe('autopilot with an account (plan 29 §B5, fake orbit-api)', () => {
         'prep_brief:Lena Novak',
       ].sort(),
     );
-    expect(cards.find((c) => c.kind === 'breaker')!.reasonText).toBe(
-      'Chloe Dubois asked to stop. Paused Ramp first messages. Read it?',
+    // the server had not paused the goal, so this browser does not either: it offers, and the click pauses
+    const offer = cards.find((c) => c.kind === 'breaker')!;
+    expect(offer.reasonText).toBe('Chloe Dubois asked to stop. Pause Ramp first messages?');
+    expect(api.state.autopilot.pausedGoals).toEqual([]);
+    expect(api.routes()).not.toContain('/autopilot/pause');
+    expect(cards.find((c) => c.payload.closed && c.payload.personName === 'Jonah Reyes')!.reasonText).toBe(
+      'Jonah Reyes said no.',
     );
+    expect(await acceptPause(user, offer.id, NOW)).toMatchObject({ ok: true, text: 'Paused Ramp first messages.' });
     expect(api.state.autopilot.pausedGoals.map((g) => g.goalId)).toEqual(['goal_internships']);
     const prep = cards.find((c) => c.kind === 'prep_brief')!;
     expect(prep.signals.startAt).toBe('2026-10-08T15:00:00.000Z');

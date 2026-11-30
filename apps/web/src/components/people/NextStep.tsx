@@ -225,7 +225,7 @@ export function NextStepPanel() {
           <Check size={15} className="text-good shrink-0" aria-hidden />
           {done}
         </p>
-      ) : s.kind === 'needs_you' ? (
+      ) : s.kind === 'needs_you' && !s.payload.closed ? (
         // a reply's question has its own card (an answer box); the shared card leaves it to that one
         <NeedsYouCard s={s} compact />
       ) : (

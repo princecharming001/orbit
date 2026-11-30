@@ -2,9 +2,11 @@
  * The reply funnel in the browser (plan 29 §B2.3): the class table from core, run on what the reply check found.
  *
  * Local mode reads this browser's own mail: each chat's newest reply is classified and the table says what follows.
- * A question raises a Needs you card with its words and nothing is drafted; a decline or an unsubscribe closes the
- * chat, marks the person do not contact, tells the student and trips the breaker (the goal's auto sends pause in
- * `settings.autopilotPausedGoals`); a scheduling reply that names a time the student offered books the call through
+ * A question raises a Needs you card with its words and nothing is drafted; a decline moves the chat to Declined and
+ * tells the student, and only an explicit request to stop also marks the person do not contact and cancels the
+ * unsent drafts to them. What was changed is kept on the card, so Undo puts the stage, the drafts and the flag back
+ * (`undoClose`). A goal's own sends are never paused from a reply: the card offers it and the student's click pauses
+ * (`acceptPause`, `settings.autopilotPausedGoals`). A scheduling reply that names a time the student offered books the call through
  * the local calendar invite path, raises the prep card and leaves the confirmation as a draft (or, when the student
  * handed scheduling replies to Orbit, sends it in the recipient's morning); the other classes the brief's rules
  * already cover.
@@ -18,7 +20,15 @@
  * cards here, books a named slot the server has not booked yet (the server's `/calendar/book` is idempotent) under the
  * same rule, and trips the breaker when the server has not. Every reply is handled once, by its id, in db.kv.
  */
-import type { CoffeeChat, EmailMessage, ReplyClass, ReplyItem, Suggestion, User } from '@orbit/core';
+import type {
+  ChatStage,
+  CoffeeChat,
+  EmailMessage,
+  ReplyClass,
+  ReplyItem,
+  Suggestion,
+  User,
+} from '@orbit/core';
 import {
   AUTOPILOT_MODE_LEVEL,
   bookingAllowed,
@@ -50,6 +60,7 @@ export interface FunnelSummary {
   booked: number;
   /** named times the student is asked about first ("Book it and send the invite?") */
   offered: number;
+  /** the breaker's cards raised: an offer to pause a goal's first messages, never a pause made here */
   breakers: number;
 }
 
@@ -63,16 +74,23 @@ async function markHandled(userId: string, ids: Record<string, string>) {
   await db.kv.put({ key: `${HANDLED_KV}${userId}`, value: ids });
 }
 
-async function upsertCard(
+type NewCard = Omit<Suggestion, 'id' | 'userId' | 'status' | 'carriedOver' | 'expiresAt' | 'createdAt'> &
+  Partial<Pick<Suggestion, 'expiresAt'>>;
+
+async function upsertCard(userId: string, c: NewCard, now: Date): Promise<Suggestion> {
+  return (await claimCard(userId, c, now)).card;
+}
+
+/** The card for a key, and whether this call made it: the run that made it is the one that acts on the reply. */
+async function claimCard(
   userId: string,
-  c: Omit<Suggestion, 'id' | 'userId' | 'status' | 'carriedOver' | 'expiresAt' | 'createdAt'> &
-    Partial<Pick<Suggestion, 'expiresAt'>>,
+  c: NewCard,
   now: Date,
-): Promise<Suggestion> {
+): Promise<{ card: Suggestion; created: boolean }> {
   // one read-write transaction: two funnel runs at once (the reply check and Drafts opening) must not both add it
   return db.transaction('rw', db.suggestions, async () => {
     const had = await db.suggestions.where('dedupeKey').equals(c.dedupeKey).first();
-    if (had) return had;
+    if (had) return { card: had, created: false };
     const s: Suggestion = {
       id: newId('s'),
       userId,
@@ -83,7 +101,7 @@ async function upsertCard(
       ...c,
     };
     await db.suggestions.add(s);
-    return s;
+    return { card: s, created: true };
   });
 }
 
@@ -143,9 +161,39 @@ async function goalFor(
 }
 
 /**
- * The breaker (plan 29 §B2.7) in this browser: the goal's auto sends pause in the settings row (for an account also
- * on the server, through `pauseAutopilot`), the queued autopilot sends of that goal go back to drafts, and a card
- * tells the student in one sentence.
+ * Pause what Orbit sends on its own for one goal: the settings row (for an account also the server, through
+ * `pauseAutopilot`), and the queued autopilot sends of that goal go back to drafts.
+ */
+async function pauseGoalSends(
+  user: Pick<User, 'id'>,
+  goal: { id: string },
+  pause: { reason: 'unsubscribe' | 'declines' | 'bounce' | 'send_error'; text: string },
+  now: Date,
+): Promise<void> {
+  const settings = await db.settings.get(user.id);
+  const goals = { ...(settings?.autopilotPausedGoals ?? {}) };
+  if (goals[goal.id]) return;
+  const until = isServerUser(user.id) ? new Date(now.getTime() + BREAKER_DAYS * 86_400_000).toISOString() : null;
+  goals[goal.id] = { reason: pause.reason, text: pause.text, until, at: now.toISOString() };
+  await db.settings.update(user.id, { autopilotPausedGoals: goals });
+  const { cancelScheduled } = await import('./autopilot');
+  const queued = await db.outbound
+    .where('userId')
+    .equals(user.id)
+    .filter((o) => o.status === 'queued' && !!o.autopilot && o.goalId === goal.id)
+    .toArray();
+  for (const q of queued) await cancelScheduled(user.id, q.id);
+  if (isServerUser(user.id)) {
+    const { pauseAutopilot } = await import('./autopilotMode');
+    await pauseAutopilot(user, { until, goalId: goal.id }, now).catch(() => undefined);
+  }
+}
+
+/**
+ * The breaker (plan 29 §B2.7) in this browser. A reply never pauses a goal by itself here: one reading of one reply
+ * is not the student's decision. The card says who pushed back and offers the pause ("Chloe Dubois asked to stop.
+ * Pause Ramp first messages?"), and `acceptPause` pauses on their click. When the server already paused the goal
+ * (an account on autopilot), the card says so instead and offers Resume.
  */
 export async function tripBreaker(
   user: Pick<User, 'id'>,
@@ -167,28 +215,17 @@ export async function tripBreaker(
     bounce: 'bounced',
     send_error: 'could not be sent to',
   }[p.reason];
+  const named = !!(p.company?.trim() || p.goal);
   const where = p.company?.trim() || p.goal?.title || 'first messages';
-  const text = `${p.personName} ${what}. Paused ${where}${p.company?.trim() || p.goal ? ' first messages' : ''}.`;
+  const pausedText = `${p.personName} ${what}. Paused ${where}${named ? ' first messages' : ''}.`;
   const settings = await db.settings.get(user.id);
-  const goals = { ...(settings?.autopilotPausedGoals ?? {}) };
-  if (p.goal && !goals[p.goal.id] && !p.serverPaused) {
-    const until = isServerUser(user.id)
-      ? new Date(p.now.getTime() + BREAKER_DAYS * 86_400_000).toISOString()
-      : null;
-    goals[p.goal.id] = { reason: p.reason, text, until, at: p.now.toISOString() };
-    await db.settings.update(user.id, { autopilotPausedGoals: goals });
-    const { cancelScheduled } = await import('./autopilot');
-    const queued = await db.outbound
-      .where('userId')
-      .equals(user.id)
-      .filter((o) => o.status === 'queued' && !!o.autopilot && o.goalId === p.goal!.id)
-      .toArray();
-    for (const q of queued) await cancelScheduled(user.id, q.id);
-    if (isServerUser(user.id)) {
-      const { pauseAutopilot } = await import('./autopilotMode');
-      await pauseAutopilot(user, { until, goalId: p.goal.id }, p.now).catch(() => undefined);
-    }
-  }
+  const already = !!p.serverPaused || (!!p.goal && !!settings?.autopilotPausedGoals?.[p.goal.id]);
+  // nothing to pause and nothing paused: no card to raise
+  if (!p.goal && !already) return false;
+  const offer = !already;
+  const text = offer
+    ? `${p.personName} ${what}. Pause ${named ? `${where} first messages` : 'first messages'}?`
+    : pausedText;
   await upsertCard(
     user.id,
     {
@@ -196,7 +233,7 @@ export async function tripBreaker(
       dedupeKey: `breaker:${p.goal?.id ?? 'account'}:${p.messageId}`,
       personId: p.personId ?? undefined,
       priorityScore: 0.9,
-      reasonText: `${text} Read it?`,
+      reasonText: offer ? text : `${text} Read it?`,
       signals: { reason: p.reason, goalId: p.goal?.id ?? null },
       payload: {
         goalId: p.goal?.id ?? null,
@@ -205,12 +242,35 @@ export async function tripBreaker(
         personName: p.personName,
         company: p.company ?? null,
         text,
+        ...(offer ? { offer: true, pausedText } : {}),
       },
     },
     p.now,
   );
   await notify(user.id, text, undefined, p.personId ? `/people/${p.personId}` : '/inbox', p.now);
   return true;
+}
+
+/**
+ * "Pause first messages" on the breaker's offer: the student's click. The goal's auto sends pause, its queued
+ * autopilot sends go back to drafts, and the card is done. Returns the sentence for the toast, and the goal to resume
+ * on Undo.
+ */
+export async function acceptPause(
+  user: Pick<User, 'id'>,
+  suggestionId: string,
+  now = new Date(),
+): Promise<{ ok: true; text: string; goalId: string } | { ok: false; message: string }> {
+  const s = await db.suggestions.get(suggestionId);
+  const goalId = s?.payload.goalId as string | null | undefined;
+  if (!s || s.userId !== user.id || s.kind !== 'breaker' || s.status !== 'pending' || !s.payload.offer || !goalId)
+    return { ok: false, message: 'There is nothing to pause here.' };
+  const reason = (s.payload.reason as 'unsubscribe' | 'declines' | undefined) ?? 'declines';
+  const where = (s.payload.company as string | null)?.trim() || (s.payload.title as string | undefined);
+  const text = `Paused ${where ? `${where} first messages` : 'first messages'}.`;
+  await pauseGoalSends(user, { id: goalId }, { reason, text: (s.payload.pausedText as string) ?? text }, now);
+  await db.suggestions.update(s.id, { status: 'done', decidedAt: now.toISOString() });
+  return { ok: true, text, goalId };
 }
 
 /** Declines handled today for this goal (the second trips the breaker). */
@@ -230,7 +290,38 @@ async function declinesToday(userId: string, goalId: string | undefined, now: Da
     .count();
 }
 
-/** A decline or an unsubscribe (plan 29 §B2.3): close, do not contact, tell, and the breaker. */
+/** What closing on a reply changed, kept on its card so Undo puts exactly that back. */
+export interface CloseUndo {
+  chatId?: string;
+  /** where the chat stood before it moved to Declined */
+  fromStage?: ChatStage;
+  /** this close set do not contact (it was not set before) */
+  doNotContact?: boolean;
+  /** unsent drafts this close cancelled (an explicit request to stop only) */
+  cancelledDraftIds?: string[];
+  /** sends Orbit had queued on its own, held back: they are drafts again and stay drafts on Undo */
+  unqueuedIds?: string[];
+}
+
+/** The sentence that tells the student: "Dana Lee said no. Moved to Declined." */
+export function closedText(personName: string, cls: 'decline' | 'unsubscribe', moved: boolean): string {
+  if (cls === 'unsubscribe')
+    return moved
+      ? `${personName} asked to stop. Moved to Declined and marked do not contact.`
+      : `${personName} asked to stop. Marked do not contact.`;
+  return moved ? `${personName} said no. Moved to Declined.` : `${personName} said no.`;
+}
+
+/**
+ * A decline or an unsubscribe (plan 29 §B2.3), read from one reply in a background check, so it only does what is
+ * expected and can be taken back:
+ *
+ * - the chat moves to Declined (both classes), and a send Orbit had queued on its own for them is held back as a draft;
+ * - only an explicit request to stop (`unsubscribe`) marks the person do not contact and cancels the unsent drafts to
+ *   them. "No thanks" or "not now" is not do not contact, and the student's own drafts are left alone;
+ * - the card tells the student and carries what changed (`payload.undo`), for `undoClose`;
+ * - the breaker never pauses a goal here: it offers (`tripBreaker`).
+ */
 async function closeOnReply(
   user: Pick<User, 'id'>,
   p: {
@@ -243,31 +334,13 @@ async function closeOnReply(
     now: Date;
     serverPaused?: boolean;
   },
-): Promise<void> {
-  const person = await db.people.get(p.personId);
-  if (person && !person.doNotContact) await db.people.update(person.id, { doNotContact: true });
-  if (p.chat && p.chat.stage !== 'declined' && p.chat.stage !== 'archived')
-    await applyStage(
-      p.chat,
-      'declined',
-      'system',
-      p.cls === 'unsubscribe' ? 'asked not to be contacted' : 'declined',
-      {
-        evidenceTable: 'messages',
-        evidenceId: p.messageId,
-      },
-    ).catch(() => undefined);
-  const { cancelScheduled } = await import('./autopilot');
-  const queued = await db.outbound
-    .where('personId')
-    .equals(p.personId)
-    .filter((o) => o.userId === user.id && (o.status === 'queued' || o.status === 'draft'))
-    .toArray();
-  for (const q of queued)
-    if (q.status === 'queued') await cancelScheduled(user.id, q.id);
-    else await db.outbound.update(q.id, { status: 'cancelled', error: p.cls });
+): Promise<boolean> {
+  const stop = p.cls === 'unsubscribe';
   const goal = await goalFor(user.id, p.chat);
-  await upsertCard(
+  const moved = !!p.chat && p.chat.stage !== 'archived';
+  // the card is made first and only the run that made it acts: a second check, or two at once (the reply check and
+  // Drafts opening), finds it and changes nothing again, so what Undo puts back is exactly what this one run changed
+  const claim = await claimCard(
     user.id,
     {
       kind: 'needs_you',
@@ -275,7 +348,7 @@ async function closeOnReply(
       personId: p.personId,
       chatId: p.chat?.id,
       priorityScore: 0.6,
-      reasonText: `${p.personName} ${p.cls === 'unsubscribe' ? 'asked to stop' : 'declined'}. Orbit closed the thread and will not write to them again.`,
+      reasonText: closedText(p.personName, p.cls, moved),
       signals: { replyClass: p.cls, closed: true },
       payload: {
         replyClass: p.cls,
@@ -284,13 +357,57 @@ async function closeOnReply(
         company: p.company,
         messageId: p.messageId,
         goalId: goal?.id ?? null,
+        undo: {},
       },
     },
     p.now,
   );
-  const trips = p.cls === 'unsubscribe' || (await declinesToday(user.id, goal?.id, p.now)) >= 2;
+  if (!claim.created) return false;
+  const undo: CloseUndo = {};
+  const person = await db.people.get(p.personId);
+  if (stop && person && !person.doNotContact) {
+    await db.people.update(person.id, { doNotContact: true });
+    undo.doNotContact = true;
+  }
+  if (p.chat) {
+    undo.chatId = p.chat.id;
+    if (p.chat.stage !== 'declined' && p.chat.stage !== 'archived') {
+      const from = p.chat.stage;
+      const moved = await applyStage(
+        p.chat,
+        'declined',
+        'system',
+        stop ? 'asked not to be contacted' : 'declined',
+        { evidenceTable: 'messages', evidenceId: p.messageId },
+      ).catch(() => undefined);
+      if (moved === 'applied') undo.fromStage = from;
+    } else if (p.chat.stage === 'declined') {
+      // an account: the server moved it already; where it stood is on the move's own record
+      const move = (await db.stageEvents.where('chatId').equals(p.chat.id).toArray())
+        .filter((e) => e.toStage === 'declined' && e.status === 'applied' && !!e.fromStage)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      if (move?.fromStage) undo.fromStage = move.fromStage;
+    }
+  }
+  const { cancelScheduled } = await import('./autopilot');
+  const unsent = await db.outbound
+    .where('personId')
+    .equals(p.personId)
+    .filter((o) => o.userId === user.id && (o.status === 'queued' || o.status === 'draft'))
+    .toArray();
+  for (const q of unsent) {
+    if (q.status === 'queued') {
+      // nothing goes out on its own to someone who just said no: it waits as a draft
+      if (await cancelScheduled(user.id, q.id)) undo.unqueuedIds = [...(undo.unqueuedIds ?? []), q.id];
+    } else if (stop) {
+      await db.outbound.update(q.id, { status: 'cancelled', error: p.cls });
+      undo.cancelledDraftIds = [...(undo.cancelledDraftIds ?? []), q.id];
+    }
+  }
+  await db.suggestions.update(claim.card.id, { payload: { ...claim.card.payload, undo } });
+  const trips = stop || (await declinesToday(user.id, goal?.id, p.now)) >= 2;
   if (trips)
-    await tripBreaker(user, {
+    return tripBreaker(user, {
       reason: p.cls === 'unsubscribe' ? 'unsubscribe' : 'declines',
       personId: p.personId,
       personName: p.personName,
@@ -300,6 +417,57 @@ async function closeOnReply(
       now: p.now,
       serverPaused: p.serverPaused,
     });
+  return false;
+}
+
+/**
+ * Undo on the card or the toast that said "Dana said no. Moved to Declined.": the chat goes back to the stage it was
+ * in, the drafts this close cancelled are drafts again, the do not contact flag it set is lifted, and the offer to
+ * pause that came with it is put away. Only what this close changed is touched. The reply stays handled, so the next
+ * check does not close it again.
+ */
+export async function undoClose(
+  user: Pick<User, 'id'>,
+  suggestionId: string,
+  now = new Date(),
+): Promise<{ ok: true; stage?: ChatStage } | { ok: false; message: string }> {
+  const card = await db.suggestions.get(suggestionId);
+  if (!card || card.userId !== user.id || card.kind !== 'needs_you' || !card.payload.closed)
+    return { ok: false, message: 'There is nothing to undo here.' };
+  if (card.payload.undone) return { ok: true };
+  const undo = (card.payload.undo ?? {}) as CloseUndo;
+  let stage: ChatStage | undefined;
+  const chat = undo.chatId ? await db.chats.get(undo.chatId) : undefined;
+  // only a chat still where this close left it goes back: one the student moved since is theirs
+  if (chat && undo.fromStage && chat.stage === 'declined') {
+    await applyStage(chat, undo.fromStage, 'user', 'user:undo', { now });
+    stage = (await db.chats.get(chat.id))?.stage;
+  }
+  if (undo.doNotContact && card.personId) await db.people.update(card.personId, { doNotContact: false });
+  for (const id of undo.cancelledDraftIds ?? []) {
+    const d = await db.outbound.get(id);
+    if (d?.status === 'cancelled') await db.outbound.update(id, { status: 'draft', error: undefined });
+  }
+  await db.suggestions.update(card.id, {
+    status: 'dismissed',
+    decidedAt: now.toISOString(),
+    payload: { ...card.payload, undone: true },
+  });
+  // the offer to pause that this reply raised goes with it
+  const messageId = card.payload.messageId as string | undefined;
+  if (messageId)
+    await db.suggestions
+      .where('userId')
+      .equals(user.id)
+      .filter(
+        (s) =>
+          s.kind === 'breaker' &&
+          s.status === 'pending' &&
+          !!s.payload.offer &&
+          s.dedupeKey.endsWith(`:${messageId}`),
+      )
+      .modify({ status: 'dismissed', decidedAt: now.toISOString() });
+  return { ok: true, stage };
 }
 
 /** Needs you (plan 29 §B2.3): the card with the question, and a notification. */
@@ -600,8 +768,7 @@ export async function runLocalFunnel(user: User, now = new Date()): Promise<Funn
     out.handled++;
     const company = person.currentOrganizationRaw ?? null;
     if (cls === 'decline' || cls === 'unsubscribe') {
-      const before = Object.keys((await db.settings.get(user.id))?.autopilotPausedGoals ?? {}).length;
-      await closeOnReply(user, {
+      const raised = await closeOnReply(user, {
         cls,
         personId: person.id,
         personName: person.displayName,
@@ -611,8 +778,7 @@ export async function runLocalFunnel(user: User, now = new Date()): Promise<Funn
         now,
       });
       out.closed++;
-      if (Object.keys((await db.settings.get(user.id))?.autopilotPausedGoals ?? {}).length > before)
-        out.breakers++;
+      if (raised) out.breakers++;
       continue;
     }
     if (step.action === 'needs_you') {

@@ -241,27 +241,39 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
     expect(await drafts(other.userId)).toEqual([]);
   });
 
-  it('decline: the chat closes, do not contact, the student is told, no draft; a second decline today trips the breaker', async () => {
+  it('decline: the chat moves to declined and the student is told; a plain no is not do not contact and their own draft stays; a second decline today trips the breaker', async () => {
     const net = fakeNet(google());
     const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
     const first = await replyOf('decline', "I'll pass on this one. Best of luck with the search.", {
       name: 'Jonah Reyes',
     });
+    // a note the student is still writing to them, and a bump Orbit had approved to go on its own
+    const draftTo = (status: string) => t.db.sql<{ id: string }>`
+      insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, body, status)
+      values (${first.userId}::uuid, ${first.personId}::uuid, ${first.chatId}::uuid, ${first.goalId}::uuid, 'gmail',
+              'bump', 'Circling back on this.', ${status})
+      returning id`;
+    const [mine] = await draftTo('draft');
+    const [queued] = await draftTo('approved');
     const out = await maybeAutoReply(t.db, first.userId, first.messageId, { services: s });
     expect(out).toEqual({ action: 'closed', reason: 'decline' });
     const [p] = await t.db.sql<{ do_not_contact: boolean }>`
       select do_not_contact from orbit.people where id = ${first.personId}::uuid`;
-    expect(p!.do_not_contact).toBe(true);
+    expect(p!.do_not_contact).toBe(false);
+    expect((await audit(first.userId)).map((a) => a.action)).not.toContain('person.do_not_contact');
     const [c] = await t.db.sql<{
       stage: string;
     }>`select stage from orbit.chats where id = ${first.chatId}::uuid`;
     expect(c!.stage).toBe('declined');
+    // nothing was drafted in answer; the student's own draft waits, and what would have gone on its own does not
     expect(await drafts(first.userId)).toEqual([]);
+    const status = async (id: string) =>
+      (await t.db.sql<{ status: string }>`select status from orbit.drafts where id = ${id}::uuid`)[0]!.status;
+    expect(await status(mine!.id)).toBe('draft');
+    expect(await status(queued!.id)).toBe('cancelled');
     const told = await cards(first.userId);
     expect(told.map((x) => x.kind)).toEqual(['needs_you']);
-    expect(told[0]!.reason_text).toBe(
-      'Jonah Reyes declined. Orbit closed the thread and will not write to them again.',
-    );
+    expect(told[0]!.reason_text).toBe('Jonah Reyes said no. Moved to Declined.');
     const [u] = await t.db.sql<{ settings: Record<string, unknown> }>`
       select settings from orbit.users where id = ${first.userId}::uuid`;
     expect(goalPaused(u!.settings, first.goalId, NOW)).toBe(false);
@@ -291,9 +303,23 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
     const net = fakeNet(claude.answer, google());
     const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
     const r = await replyOf('unsubscribe', 'Please stop emailing me.', { name: 'Chloe Dubois' });
+    // a draft the student had not sent yet: an explicit request to stop cancels it
+    const [mine] = await t.db.sql<{ id: string }>`
+      insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, body, status)
+      values (${r.userId}::uuid, ${r.personId}::uuid, ${r.chatId}::uuid, ${r.goalId}::uuid, 'gmail', 'bump',
+              'Circling back on this.', 'draft')
+      returning id`;
     expect(await maybeAutoReply(t.db, r.userId, r.messageId, { services: s })).toEqual({
       action: 'unsubscribed',
     });
+    const [stopped] = await t.db.sql<{ do_not_contact: boolean }>`
+      select do_not_contact from orbit.people where id = ${r.personId}::uuid`;
+    expect(stopped!.do_not_contact).toBe(true);
+    const [gone] = await t.db.sql<{ status: string; cancel_reason: string }>`
+      select status, cancel_reason from orbit.drafts where id = ${mine!.id}::uuid`;
+    expect(gone).toEqual({ status: 'cancelled', cancel_reason: 'unsubscribe' });
+    const told = (await cards(r.userId)).find((x) => x.kind === 'needs_you')!;
+    expect(told.reason_text).toBe('Chloe Dubois asked to stop. Moved to Declined and marked do not contact.');
     const breaker = (await cards(r.userId)).find((x) => x.kind === 'breaker')!;
     expect(breaker.reason_text).toBe('Chloe Dubois asked to stop. Paused Ramp first messages. Read it?');
     expect(breaker.payload).toMatchObject({ goalId: r.goalId, reason: 'unsubscribe', company: 'Ramp' });

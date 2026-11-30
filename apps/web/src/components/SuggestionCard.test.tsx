@@ -279,3 +279,74 @@ describe('a time someone picked (autopilot off)', () => {
     expect((await db.suggestions.get(s.id))!.status).toBe('pending');
   });
 });
+
+describe('a reply read as a no', () => {
+  it('says what Orbit did in one line, and Undo puts the chat back where it was', async () => {
+    const b = await build({ name: 'closed', seed: seed++, now: TUESDAY, people: 2, kinds: [] });
+    const p = b.people[0]!;
+    await db.people.update(p.id, { displayName: 'Dana Lee', firstName: 'Dana' });
+    await db.chats.put({
+      id: 'c-dana',
+      userId: b.user.id,
+      personId: p.id,
+      stage: 'declined',
+      stageEnteredAt: TUESDAY.toISOString(),
+      source: 'manual',
+      goalTags: [],
+      bumpCount: 0,
+      priority: 2,
+      createdAt: TUESDAY.toISOString(),
+      updatedAt: TUESDAY.toISOString(),
+    });
+    const s: Suggestion = {
+      id: 'sug-closed',
+      userId: b.user.id,
+      kind: 'needs_you',
+      personId: p.id,
+      chatId: 'c-dana',
+      priorityScore: 0.6,
+      reasonText: 'Dana Lee said no. Moved to Declined.',
+      signals: { replyClass: 'decline', closed: true },
+      payload: {
+        replyClass: 'decline',
+        closed: true,
+        personName: 'Dana Lee',
+        messageId: 'm1',
+        undo: { chatId: 'c-dana', fromStage: 'outreach_sent' },
+      },
+      status: 'pending',
+      dedupeKey: 'closed:m1',
+      carriedOver: 0,
+      expiresAt: '2026-10-20T09:30:00.000Z',
+      createdAt: TUESDAY.toISOString(),
+    };
+    await db.suggestions.put(s);
+    await setCurrentUserId(b.user.id);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <MemoryRouter>
+          <SessionProvider>
+            <ToastProvider>
+              <SuggestionCard s={s} />
+            </ToastProvider>
+          </SessionProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await until(() => !!q('closed-card'), 'the card');
+    const card = q('closed-card')!;
+    expect(q('closed-text', card)!.textContent).toBe('Dana Lee said no. Moved to Declined.');
+    expect([...card.querySelectorAll('button')].map((x) => x.textContent?.trim())).toEqual(['Undo', 'OK']);
+    expect(card.querySelector('a')!.getAttribute('href')).toContain(`/people/${p.id}`);
+    await act(async () => q('closed-undo', card)!.click());
+    await until(
+      () => document.body.textContent?.includes('Undone. Dana is back in First message sent.') ?? false,
+      'the toast',
+    );
+    expect((await db.chats.get('c-dana'))!.stage).toBe('outreach_sent');
+    expect((await db.suggestions.get(s.id))!.status).toBe('dismissed');
+  });
+});

@@ -31,7 +31,7 @@ import { useSession } from '../state/session';
 import { openWarmUpSheet } from '../state/warmUpSheet';
 import { Avatar, Button, cx, useToast, useWorking } from '../ui';
 import { runApproval } from './approve';
-import { BookCallCard, BreakerCard } from './autopilot/NeedsYou';
+import { BookCallCard, BreakerCard, ClosedCard } from './autopilot/NeedsYou';
 import { CompanyLogo, PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor, OutboxStatus } from './DraftEditor';
 import { WhyThem } from './discover/parts';
@@ -326,7 +326,8 @@ export function SuggestionCard({
   const loadingDraft = !!s.outboundMessageId && draftRow === undefined;
   // plan 29 §B1: a reply that needs the student, and the breaker's card, have their own shapes
   // a reply's question is answered in the chat now (plan 37 follow-up): no card for it on the brief or in Drafts
-  if (s.kind === 'needs_you') return null;
+  // a no that closed the chat says what Orbit did, with Undo
+  if (s.kind === 'needs_you') return s.payload.closed ? <ClosedCard s={s} /> : null;
   if (s.kind === 'breaker') return <BreakerCard s={s} />;
   // a time someone picked: one button books it, and nothing is booked before (engine/replyFunnel.ts)
   if (s.kind === 'book_call') return <BookCallCard s={s} />;

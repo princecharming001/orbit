@@ -5,14 +5,17 @@
  *
  * Also here: the card that asks before a call is booked (`BookCallCard`). A reply that names a time the student
  * offered never sends a calendar invite by itself unless they let Orbit send on its own; the card has one button.
+ * And the card for a reply read as a no (`ClosedCard`): what Orbit did, with Undo, since one reading of one reply can
+ * be wrong.
  */
-import type { Suggestion } from '@orbit/core';
+import type { Suggestion, User } from '@orbit/core';
+import { STAGE_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { answerReply } from '../../engine/autopilotMode';
-import { bookOffered } from '../../engine/replyFunnel';
+import { acceptPause, bookOffered, undoClose } from '../../engine/replyFunnel';
 import { useSession } from '../../state/session';
 import { Button, Chip, Input, useToast } from '../../ui';
 
@@ -169,9 +172,91 @@ export function BookCallCard({ s }: { s: Suggestion }) {
   );
 }
 
+/** Take a close back, and say so: shared by the card's Undo and the toast's. */
+export async function undoCloseWithToast(
+  user: Pick<User, 'id'>,
+  s: Suggestion,
+  toast: ReturnType<typeof useToast>,
+): Promise<void> {
+  const name = ((s.payload.personName as string | undefined) ?? 'They').split(' ')[0];
+  const r = await undoClose(user, s.id);
+  toast.push(
+    r.ok
+      ? {
+          text: r.stage
+            ? `Undone. ${name} is back in ${STAGE_LABELS[r.stage]}.`
+            : `Undone. Nothing is closed for ${name}.`,
+          tone: 'good',
+        }
+      : { text: r.message, tone: 'bad' },
+  );
+}
+
 /**
- * What a reply raised for this one person, on their page: a time to book. Drafts lists the same cards; here they sit
- * where the reply is.
+ * "Dana Lee said no. Moved to Declined." with Undo: the stage, the drafts and the do not contact flag go back to
+ * what they were. OK puts the card away and leaves things as they are.
+ */
+export function ClosedCard({ s }: { s: Suggestion }) {
+  const { user } = useSession();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (!user) return null;
+  const name = (s.payload.personName as string | undefined) ?? 'They';
+  const undo = async () => {
+    setBusy(true);
+    try {
+      await undoCloseWithToast(user, s, toast);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div
+      className="bg-canvas border border-line rounded-[var(--radius-card)] p-4 fade-up"
+      data-testid="closed-card"
+    >
+      <div className="flex items-center gap-2 text-[13.5px] flex-wrap">
+        <Chip>{s.payload.replyClass === 'unsubscribe' ? 'Asked to stop' : 'Said no'}</Chip>
+        {s.personId ? (
+          <Link to={`/people/${s.personId}?tab=conversation`} className="font-medium hover:underline">
+            {name}
+          </Link>
+        ) : (
+          <span className="font-medium">{name}</span>
+        )}
+      </div>
+      <p className="text-[13.5px] text-ink-2 mt-1" data-testid="closed-text">
+        {s.reasonText}
+      </p>
+      <div className="mt-2 flex items-center gap-2">
+        <Button size="sm" disabled={busy} onClick={() => void undo()} data-testid="closed-undo">
+          Undo
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() =>
+            void db.suggestions.update(s.id, { status: 'done', decidedAt: new Date().toISOString() })
+          }
+          data-testid="closed-ok"
+        >
+          OK
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The cards a reply raises that are about one person and ask for a decision or can be taken back. */
+const isPersonAsk = (s: Suggestion) =>
+  s.kind === 'book_call' ||
+  (s.kind === 'needs_you' && !!s.payload.closed) ||
+  (s.kind === 'breaker' && !!s.payload.offer);
+
+/**
+ * What a reply raised for this one person, on their page: a time to book, a no that closed the chat (with Undo), an
+ * offer to pause. They sit where the reply is.
  */
 export function PersonAsks({ personId }: { personId: string }) {
   const cards = useLiveQuery(
@@ -179,16 +264,22 @@ export function PersonAsks({ personId }: { personId: string }) {
       db.suggestions
         .where('personId')
         .equals(personId)
-        .filter((s) => s.status === 'pending' && s.kind === 'book_call')
+        .filter((s) => s.status === 'pending' && isPersonAsk(s))
         .toArray(),
     [personId],
   );
   if (!cards?.length) return null;
   return (
     <div className="mb-5 space-y-3" data-testid="person-asks">
-      {cards.map((s) => (
-        <BookCallCard key={s.id} s={s} />
-      ))}
+      {cards.map((s) =>
+        s.kind === 'book_call' ? (
+          <BookCallCard key={s.id} s={s} />
+        ) : s.kind === 'breaker' ? (
+          <BreakerCard key={s.id} s={s} />
+        ) : (
+          <ClosedCard key={s.id} s={s} />
+        ),
+      )}
     </div>
   );
 }
@@ -208,6 +299,56 @@ export function BreakerCard({ s }: { s: Suggestion }) {
       toast.push({ text: 'Resumed. Orbit sends for this goal on its own again.' });
     } else toast.push({ text: r.message });
   };
+  // nothing is paused yet: the card offers it, and only the click pauses
+  if (s.payload.offer) {
+    const pause = async () => {
+      if (!user) return;
+      const r = await acceptPause(user, s.id);
+      if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
+      toast.push({
+        text: r.text,
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            const { pauseAutopilot } = await import('../../engine/autopilotMode');
+            await pauseAutopilot(user, { until: null, goalId: r.goalId });
+          },
+        },
+        ttl: 8000,
+      });
+    };
+    return (
+      <div
+        className="bg-canvas border border-line rounded-[var(--radius-card)] p-4 fade-up"
+        data-testid="autopilot-pause-offer"
+      >
+        <div className="flex items-center gap-2 text-[13.5px] flex-wrap">
+          <Chip tone="warn">Pushback</Chip>
+          {s.personId && (
+            <Link to={`/people/${s.personId}`} className="font-medium hover:underline">
+              {String(s.payload.personName ?? 'Read it')}
+            </Link>
+          )}
+        </div>
+        <p className="text-[13.5px] text-ink-2 mt-1">{text}</p>
+        <div className="mt-2 flex items-center gap-2">
+          <Button size="sm" onClick={() => void pause()} data-testid="breaker-pause">
+            Pause first messages
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              void db.suggestions.update(s.id, { status: 'dismissed', decidedAt: new Date().toISOString() })
+            }
+            data-testid="breaker-not-now"
+          >
+            Not now
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       className="bg-canvas border border-warn/40 rounded-[var(--radius-card)] p-4 fade-up"
