@@ -5,9 +5,16 @@
  */
 import type { Person, User } from '@orbit/core';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { type FriendRoute, friendRoutes, friendsAvailable, throughFriendsLine } from '../../engine/friends';
-import { Avatar, Button, Chip, cx } from '../../ui';
+import {
+  askFriendForIntro,
+  type FriendRoute,
+  friendRoutes,
+  friendsAvailable,
+  throughFriendsLine,
+} from '../../engine/friends';
+import { useViewState } from '../../state/viewState';
+import { Avatar, Button, Chip, cx, Modal, useToast } from '../../ui';
+import { AskIntroBox } from './AskIntroBox';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -64,9 +71,15 @@ export function ThroughFriends({
   className?: string;
   limit?: number;
 }) {
-  const nav = useNavigate();
+  const toast = useToast();
   const routes = useFriendRoutes(user, target);
   const [all, setAll] = useState(false);
+  // the ask is written here, over the map or the company page: the student never leaves the route they found
+  const [asking, setAsking] = useState<FriendRoute>();
+  const [sending, setSending] = useState(false);
+  // who was asked in this visit, by friend and person, so the row says so
+  const [asked, setAsked] = useViewState<string[]>(`friends:asked:${user?.id ?? ''}`, []);
+  const askKey = (r: FriendRoute) => `${r.friend.userId}:${r.target.nodeId}`;
   if (!routes?.length) return null;
   // one row per person reached, the best friend route for each
   const seen = new Set<string>();
@@ -99,16 +112,10 @@ export function ThroughFriends({
               size="sm"
               variant="secondary"
               className={cx('shrink-0', TAP)}
-              onClick={() =>
-                nav(
-                  `/friends?ask=${encodeURIComponent(r.friend.userId)}&target=${encodeURIComponent(
-                    r.target.sharedPersonId ?? r.target.name,
-                  )}`,
-                )
-              }
+              onClick={() => setAsking(r)}
               data-testid="reach-friend-ask"
             >
-              Ask {r.friend.first}
+              {asked.includes(askKey(r)) ? `Asked ${r.friend.first}` : `Ask ${r.friend.first}`}
             </Button>
           </li>
         ))}
@@ -121,6 +128,39 @@ export function ThroughFriends({
         >
           {all ? 'Show fewer' : `Show all ${rows.length}`}
         </button>
+      )}
+      {asking && user && (
+        <Modal open onClose={() => setAsking(undefined)} title="Intro through a friend" keepOnBackdrop>
+          <div data-testid="friend-ask-sheet">
+            <AskIntroBox
+              user={user}
+              friend={asking.friend}
+              initialTarget={asking.target.sharedPersonId}
+              busy={sending}
+              onClose={() => setAsking(undefined)}
+              onSend={async (t, note) => {
+                setSending(true);
+                try {
+                  const r = await askFriendForIntro(user, asking.friend.userId, t.personId, note);
+                  if (!r.ok) {
+                    toast.push({ text: r.message, tone: 'bad' });
+                    return false;
+                  }
+                  const to = t.displayName.split(' ')[0];
+                  toast.push({
+                    text: `Asked ${asking.friend.first} to introduce you to ${to}. It waits on them. Nothing was sent to ${to}.`,
+                    tone: 'good',
+                    ttl: 7000,
+                  });
+                  setAsked((a) => [...new Set([...a, askKey(asking)])]);
+                  return true;
+                } finally {
+                  setSending(false);
+                }
+              }}
+            />
+          </div>
+        </Modal>
       )}
     </div>
   );

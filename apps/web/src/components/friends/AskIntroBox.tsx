@@ -20,7 +20,8 @@ export function AskIntroBox({
   busy,
 }: {
   user: User;
-  friend: Friend;
+  /** who is asked: a friend's row, or the friend a route on the Map goes through */
+  friend: Pick<Friend, 'userId' | 'name'>;
   /** a shared person already chosen (from the Map or a company page) */
   initialTarget?: string;
   onSend: (target: FriendShare, note: string) => Promise<boolean>;
