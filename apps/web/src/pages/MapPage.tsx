@@ -14,7 +14,7 @@ import {
   tieBand,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { X } from 'lucide-react';
+import { Building2, X } from 'lucide-react';
 import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddTargetCompany, TargetToggle } from '../components/AddTargetCompany';
@@ -68,7 +68,7 @@ import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
 import { useViewState } from '../state/viewState';
-import { Avatar, Button, Card, Chip, cx, LinkedInMark, useToast, useWorking } from '../ui';
+import { Avatar, Button, Card, Chip, cx, LinkedInMark, StateCard, useToast, useWorking } from '../ui';
 
 type Filter = 'all' | 'targets' | 'alumni' | 'chats' | 'recent' | 'intros';
 
@@ -1242,13 +1242,22 @@ export function MapPage() {
                             }
                           : (p) => (p.lastInteractionAt ? shortDay(p.lastInteractionAt) : undefined)
                     }
+                    emptyTitle={
+                      filter === 'alumni'
+                        ? user.school
+                          ? `No one from ${user.school} yet`
+                          : 'Your school is not set'
+                        : filter === 'chats'
+                          ? 'No one in your pipeline yet'
+                          : 'No recent messages'
+                    }
                     empty={
                       filter === 'alumni'
                         ? user.school
-                          ? `No one in your network lists ${user.school} yet. Orbit finds them from LinkedIn headlines, schools and alumni email addresses.`
+                          ? 'Orbit finds them from LinkedIn headlines, schools and alumni email addresses.'
                           : 'Add your school in Settings, and Orbit lights everyone from it.'
                         : filter === 'chats'
-                          ? 'No one is in your pipeline yet. Save someone to contact from People or Discover.'
+                          ? 'Save someone to contact from People or Discover.'
                           : 'No messages with anyone in the last 90 days. Connect Gmail or LinkedIn to bring them in.'
                     }
                     onPick={(p) => setParams({ reach: p.id })}
@@ -1373,9 +1382,6 @@ export function MapPage() {
                       Order changed · refresh
                     </Chip>
                   </button>
-                )}
-                {paths?.length === 0 && (
-                  <p className="text-[13px] text-ink-3">No route found through your network yet.</p>
                 )}
                 {paths?.map((p, i) => {
                   const first = byId.get(p.hops[0]!.toId);
@@ -1616,6 +1622,10 @@ export function MapPage() {
                     target={target}
                     onAsk={(personId, score) => void askIntroVia(personId, target.id, score)}
                     isAsking={(personId) => isAsking(personId, target.id)}
+                    // no route at all: what LinkedIn says about who knows them is then the panel's one answer ("No
+                    // route to Peter yet", why, and what to do), never a loose line above a second one
+                    noRoute={paths?.length === 0 && extraIntros.length === 0}
+                    onDirect={() => nav(`/people/${target.id}?draft=outreach`)}
                   />
                 )}
                 {/* plan 29 §A5: friends on Orbit who know them, each a route the friend forwards */}
@@ -1628,9 +1638,14 @@ export function MapPage() {
               </p>
             )}
             {job?.state === 'error' && (
-              <p className="text-[13px] text-ink-2" data-testid="job-plan-error">
-                {job.message}
-              </p>
+              <StateCard
+                tone="problem"
+                size="inline"
+                framed
+                title="No plan yet"
+                body={job.message}
+                testId="job-plan-error"
+              />
             )}
             {job?.state === 'plan' && jobPlan && <TargetPlanCard plan={jobPlan} />}
             {companyFocus && !company && !job && (
@@ -1675,9 +1690,18 @@ export function MapPage() {
                   target={{ company: company.org?.name ?? company.label, domain: company.org?.domains?.[0] }}
                 />
                 {company.direct.length === 0 && (
-                  <p className="text-[13px] text-ink-3" data-testid="company-none">
-                    No one you know works there yet.
-                  </p>
+                  <StateCard
+                    tone="empty"
+                    size="inline"
+                    icon={Building2}
+                    title="No one you know works there yet"
+                    body={
+                      company.twoHop.length
+                        ? 'The routes below go through people you know.'
+                        : 'Plan your way in, and Orbit finds who to write to.'
+                    }
+                    testId="company-none"
+                  />
                 )}
                 {(
                   [

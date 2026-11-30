@@ -946,7 +946,7 @@ test.describe('Map motion', () => {
     await mapSettled(page);
     await pauseClock(page);
     await search(page, 'Robin Okonkwo');
-    await expect(page.getByText(/no route found/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/no route to robin yet/i)).toBeVisible({ timeout: 15_000 });
     // the target's sideways wobble: how far the dot sits from where its slot puts it, frame by frame
     const slot = (await mapSlot(page, 'e2e-alone'))!;
     const offsets: number[] = [];

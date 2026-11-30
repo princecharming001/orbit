@@ -1,8 +1,9 @@
 import { normalizeCompany, TARGET_STATUS_LABELS, type TargetCompany, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Building2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { askIntroKey, useAskIntro } from '../components/askIntro';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
@@ -24,7 +25,17 @@ import { planForPosting } from '../engine/targetPlan';
 import { opensWarmUpSheet } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
 import { openWarmUpSheet } from '../state/warmUpSheet';
-import { Button, Card, cx, NotFound, PageHeader, Skeleton, SkeletonRows, useToast, useWorking } from '../ui';
+import {
+  Button,
+  cx,
+  NotFound,
+  PageHeader,
+  Skeleton,
+  SkeletonRows,
+  StateCard,
+  useToast,
+  useWorking,
+} from '../ui';
 
 /** Rows drawn at first and each time the list's end scrolls into view: a big company never draws everyone at once. */
 const PAGE = 40;
@@ -185,9 +196,15 @@ export function CompanyPage() {
         }
       />
       {reachFailed && !reach ? (
-        <p className="text-[13px] text-ink-3" data-testid="company-reach-error">
-          Orbit could not work out who you can reach here. Reload the page to try again.
-        </p>
+        <StateCard
+          tone="problem"
+          size="page"
+          title="Could not work out who you can reach here"
+          body="Orbit did not finish reading your routes into this company. Reloading the page tries again."
+          action={{ label: 'Reload', onClick: () => window.location.reload(), look: 'secondary' }}
+          secondary={{ label: 'Back to companies', to: '/people?view=companies' }}
+          testId="company-reach-error"
+        />
       ) : !reach ? (
         <SkeletonRows rows={6} divided testId="company-reach-loading" />
       ) : (
@@ -325,12 +342,16 @@ function CompanyBody({
   );
   if (!people.length && !reach.former.length)
     return (
-      <Card padded data-testid="company-empty">
-        <p className="text-[14px]">Nobody in your network touches {name} yet.</p>
-        <Link to={`/discover?q=${encodeURIComponent(name)}`} className="inline-block mt-3">
-          <Button variant="primary">Find people there</Button>
-        </Link>
-      </Card>
+      <StateCard
+        tone="empty"
+        size="page"
+        framed
+        icon={Building2}
+        title={`Nobody in your network touches ${name} yet`}
+        body="Find people who work there, and Orbit helps you write the first message."
+        action={{ label: 'Find people there', to: `/discover?q=${encodeURIComponent(name)}` }}
+        testId="company-empty"
+      />
     );
   let drawn = 0;
   return (

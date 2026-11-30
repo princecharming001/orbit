@@ -161,7 +161,8 @@ export function PersonNoteCard({
           save(e.target.value);
         }}
         rows={3}
-        placeholder={`What you talked about with ${first}, what they offered, what to do next. Only you see this, and Orbit uses it when it drafts to ${first}.`}
+        placeholder={`What you talked about with ${first}, what they offered, what to do next.`}
+        title={`Only you see this, and Orbit uses it when it drafts to ${first}.`}
         className={cx(
           'w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink placeholder:text-ink-3',
           'focus:outline-none',
@@ -176,13 +177,11 @@ export function PersonNoteCard({
             variant="primary"
             loading={busy === 'learn'}
             onClick={() => void learn()}
+            title="Orbit picks out what to remember and drafts your thank-you."
             data-testid="person-note-done"
           >
             Save and update Orbit
           </Button>
-          <span className="text-[12px] text-ink-3">
-            Orbit picks out what to remember and drafts your thank-you.
-          </span>
         </div>
       )}
     </Card>

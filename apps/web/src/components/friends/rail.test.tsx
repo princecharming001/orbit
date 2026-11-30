@@ -398,7 +398,7 @@ describe('Your friends', () => {
     expect(q('friends-yours')!.querySelector('[aria-busy]')).not.toBeNull();
     await render(<FriendsListSection friends={[]} loading={false} onOpen={() => {}} />);
     expect(q('friends-yours-count')!.textContent).toBe('0');
-    expect(q('friends-empty')!.textContent).toBe('None yet. People who accept show up here.');
+    expect(q('friends-empty')!.textContent).toBe('No friends yetPeople who accept show up here.');
     expect(q('friends-yours-more')).toBeNull();
   });
 

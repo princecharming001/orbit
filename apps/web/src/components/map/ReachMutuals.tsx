@@ -3,12 +3,15 @@
  * are connected to them), closest to the student first, each with how close the student is to them and an "Ask
  * {mutual} for an intro" that drafts the request (the same intro draft flow as the routes). Shown whether or not a
  * route clears the bar, so someone in the student's second degree is never a dead end. Says plainly when LinkedIn is
- * not connected, is still looking, found no one, or failed (with a retry). The sample student's come from the demo.
+ * not connected, is still looking, found no one, or failed (with a retry): each of those is one composed state (the
+ * shared `StateCard`), and when no route was found either it is the panel's whole answer ("No route to Peter yet").
+ * The sample student's come from the demo.
  */
 import type { Person, User } from '@orbit/core';
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Clock, type LucideIcon, UserSearch, Waypoints } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { targetMutuals } from '../../engine/externalRoutes';
@@ -17,7 +20,16 @@ import { subscribeHopEvidence } from '../../engine/hopEvidence';
 import type { MutualsResult, MutualView } from '../../engine/linkedinLive';
 import { subscribePairNotes } from '../../engine/pairNotes';
 import { useShowReasoning } from '../../state/showReasoning';
-import { Avatar, Button, cx, LinkedInMark } from '../../ui';
+import {
+  Avatar,
+  Button,
+  cx,
+  LinkedInMark,
+  type StateAction,
+  StateCard,
+  type StateTone,
+  Working,
+} from '../../ui';
 import { SocialBridgeList } from '../SocialPeople';
 import { PairNoteMenu } from './PairNoteMenu';
 import { useClosenessKey } from './useCloseness';
@@ -25,28 +37,43 @@ import { useClosenessKey } from './useCloseness';
 const SHOWN = 5;
 const TAP = 'pointer-coarse:min-h-11';
 
-/** The target's mutuals: undefined while LinkedIn is asked; `retry` asks again after a failure. */
+/**
+ * The target's mutuals: undefined while LinkedIn is asked; `retry` asks again after a failure. While a retry runs the
+ * failed answer stays (`retrying`), so the state on screen keeps its place and only its button spins.
+ */
 export function useTargetMutuals(
   user: User | undefined,
   target: Person | undefined,
-): { result?: MutualsResult; retry: () => void } {
-  const [state, setState] = useState<{ key: string; result?: MutualsResult }>();
+): { result?: MutualsResult; retry: () => void; retrying: boolean } {
+  const [state, setState] = useState<{ key: string; result?: MutualsResult; retrying?: boolean }>();
   const [attempt, setAttempt] = useState(0);
   const key = user && target ? `${user.id}:${target.id}:${target.linkedinMemberId ?? ''}` : '';
   useEffect(() => {
     if (!key || !user || !target) return;
     let live = true;
-    setState({ key });
+    setState((s) => (attempt > 0 && s?.key === key && s.result ? { ...s, retrying: true } : { key }));
     void targetMutuals(user, target).then((result) => live && setState({ key, result }));
     return () => {
       live = false;
     };
     // the target object changes on every read; who it is (and their member id) is what matters
   }, [key, attempt]);
+  const mine = state?.key === key ? state : undefined;
   return {
-    result: state?.key === key ? state.result : undefined,
+    result: mine?.result,
     retry: () => setAttempt((a) => a + 1),
+    retrying: !!mine?.retrying,
   };
+}
+
+/** A failure's sentence without its "Try again": the button under it says that. */
+export function withoutRetryWords(message: string): string {
+  const said = message
+    .replace(/\s*(Please )?try again( later| in a moment| in a minute)?\.?\s*$/i, '')
+    .replace(/[,;:]\s*$/, '')
+    .trim();
+  if (!said) return 'LinkedIn did not answer.';
+  return /[.?]$/.test(said) ? said : `${said}.`;
 }
 
 interface Row {
@@ -128,6 +155,8 @@ export function ReachMutuals({
   target,
   onAsk,
   isAsking,
+  noRoute,
+  onDirect,
 }: {
   user: User;
   target: Person;
@@ -135,9 +164,13 @@ export function ReachMutuals({
   onAsk: (personId: string, score: number) => void;
   /** the request through this person is being drafted: their button spins */
   isAsking?: (personId: string) => boolean;
+  /** no route was found either: an empty or failed lookup here is then the panel's one answer, and says so */
+  noRoute?: boolean;
+  /** write to the target yourself (the panel's own "Write to them directly"), offered when there is no route */
+  onDirect?: () => void;
 }) {
   const reasons = useShowReasoning();
-  const { result, retry } = useTargetMutuals(user, target);
+  const { result, retry, retrying } = useTargetMutuals(user, target);
   const [all, setAll] = useState(false);
   const ids = useMemo(
     () => (result?.mutuals ?? []).map((m) => m.personId).filter((id): id is string => !!id),
@@ -203,13 +236,36 @@ export function ReachMutuals({
       </SocialBridgeList>
     </div>
   );
-  const note = (text: string, testId: string, extra?: ReactNode) => (
+  // writing to them yourself: the way forward when no one can introduce you. The main action when the state has no
+  // other, the quiet second one next to a retry or a connect.
+  const direct: StateAction | undefined =
+    noRoute && onDirect
+      ? { label: `Write to ${first} directly`, onClick: onDirect, testId: 'reach-mutuals-direct' }
+      : undefined;
+  // One composed state for "nothing to list here" (plan: every fail screen is one title, one line, one action). With
+  // no route either, the title says so and this is the panel's whole answer; under routes it speaks for the list only.
+  const state = (s: {
+    tone: StateTone;
+    icon?: LucideIcon;
+    /** the title when routes are shown above */
+    title: string;
+    body: string;
+    testId: string;
+    action?: StateAction;
+  }) => (
     <div data-testid="reach-mutuals">
-      {heading}
-      <p className="text-[12.5px] text-ink-3" data-testid={testId}>
-        {text}
-        {extra}
-      </p>
+      <StateCard
+        size="inline"
+        framed
+        tone={s.tone}
+        icon={s.icon}
+        title={noRoute ? `No route to ${first} yet` : s.title}
+        body={s.body}
+        action={s.action ?? direct}
+        secondary={s.action ? direct : undefined}
+        busy={retrying}
+        testId={s.testId}
+      />
       {social}
     </div>
   );
@@ -217,8 +273,9 @@ export function ReachMutuals({
   if (!result)
     return (
       <div data-testid="reach-mutuals" aria-busy="true">
-        {heading}
-        <p className="text-[12.5px] text-ink-3" data-testid="reach-mutuals-loading">
+        {!noRoute && heading}
+        <p className="flex items-center gap-2 text-[13px] text-ink-2" data-testid="reach-mutuals-loading">
+          <Working className="text-ink-3" />
           Looking up who you know who knows {first}…
         </p>
       </div>
@@ -227,45 +284,67 @@ export function ReachMutuals({
     // said for an Orbit account too (its server says whether LinkedIn is linked): a link that dropped is told plainly,
     // never an empty panel that reads as "no one knows them"
     if (result.reason === 'not_connected')
-      return note(
-        `Connect LinkedIn to see which of your connections know ${first}. `,
-        'reach-mutuals-connect',
-        <Link to="/settings/integrations" className={cx('text-ink underline underline-offset-4', TAP)}>
-          Connect LinkedIn
-        </Link>,
-      );
+      return state({
+        tone: 'locked',
+        title: 'LinkedIn is not connected',
+        body: `Connect LinkedIn to see which of your connections know ${first}.`,
+        testId: 'reach-mutuals-connect',
+        action: { label: 'Connect LinkedIn', to: '/settings/integrations' },
+      });
     if (result.reason === 'no_member_id')
-      return note(
-        target.linkedinUrl || target.linkedinSlug
-          ? `LinkedIn could not match ${first}'s profile yet, so Orbit cannot list who you both know.`
-          : `Orbit does not have ${first}'s LinkedIn profile, so it cannot look up who you both know.`,
-        'reach-mutuals-no-profile',
-      );
-    if (result.reason === 'unconfigured') return note(result.message, 'reach-mutuals-unconfigured');
+      return state({
+        tone: 'empty',
+        icon: UserSearch,
+        title: `Orbit cannot see who knows ${first}`,
+        body:
+          target.linkedinUrl || target.linkedinSlug
+            ? `LinkedIn could not match ${first}'s profile yet, so Orbit cannot list who you both know.`
+            : `Orbit does not have ${first}'s LinkedIn profile, so it cannot look up who you both know.`,
+        testId: 'reach-mutuals-no-profile',
+      });
+    if (result.reason === 'unconfigured')
+      return state({
+        tone: 'locked',
+        title: 'LinkedIn lookups are not on yet',
+        body: result.message,
+        testId: 'reach-mutuals-unconfigured',
+      });
     // today's reads are used up: when they come back, and no Try again that cannot work
-    if (result.reason === 'limit') return note(result.message, 'reach-mutuals-limit');
+    if (result.reason === 'limit')
+      return state({
+        tone: 'limit',
+        title: 'LinkedIn is done for today',
+        body: result.message,
+        testId: 'reach-mutuals-limit',
+      });
     // not checked yet (other students' accounts looked them up lately): "later", never "no one"
-    if (result.reason === 'busy') return note(result.message, 'reach-mutuals-later');
-    return note(
-      `${result.message} `,
-      'reach-mutuals-error',
-      <button
-        type="button"
-        className={cx('text-ink underline underline-offset-4', TAP)}
-        onClick={retry}
-        data-testid="reach-mutuals-retry"
-      >
-        Try again
-      </button>,
-    );
+    if (result.reason === 'busy')
+      return state({
+        tone: 'empty',
+        icon: Clock,
+        title: `Not checked for ${first} yet`,
+        body: result.message,
+        testId: 'reach-mutuals-later',
+      });
+    return state({
+      tone: 'problem',
+      title: `Could not check who knows ${first}`,
+      body: withoutRetryWords(result.message),
+      testId: 'reach-mutuals-error',
+      action: { label: 'Try again', onClick: retry, loading: retrying, testId: 'reach-mutuals-retry' },
+    });
   }
   if (!rows.length && !blocked.length)
-    return note(
-      result.source === 'demo'
-        ? `No one in the sample LinkedIn network knows ${first}.`
-        : `None of your LinkedIn connections is connected to ${first}.`,
-      'reach-mutuals-none',
-    );
+    return state({
+      tone: 'empty',
+      icon: Waypoints,
+      title: 'No shared connections',
+      body:
+        result.source === 'demo'
+          ? `No one in the sample LinkedIn network knows ${first}.`
+          : `None of your LinkedIn connections is connected to ${first}.`,
+      testId: 'reach-mutuals-none',
+    });
   return (
     <div data-testid="reach-mutuals">
       {heading}

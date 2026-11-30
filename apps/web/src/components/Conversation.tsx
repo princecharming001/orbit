@@ -7,7 +7,7 @@
  */
 import type { Person, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Send, Sparkles } from 'lucide-react';
+import { MessagesSquare, Send, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
@@ -20,7 +20,7 @@ import { dismissSuggestion, restoreSuggestion } from '../engine/send';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
-import { Button, cx, Skeleton, Textarea, useToast } from '../ui';
+import { Button, cx, Skeleton, StateCard, Textarea, useToast } from '../ui';
 import { runApproval } from './approve';
 import { OutboxStatus } from './DraftEditor';
 import { RepliesChecked } from './RepliesChecked';
@@ -269,9 +269,15 @@ export function Conversation({ person }: { person: Person }) {
       </div>
 
       {shown.length === 0 ? (
-        <p className="text-[13px] text-ink-3" data-testid="conversation-empty">
-          No messages with {person.firstName} yet.
-        </p>
+        <StateCard
+          tone="empty"
+          size="inline"
+          icon={MessagesSquare}
+          title={`No messages with ${person.firstName} yet`}
+          body="Emails and LinkedIn messages between you show here."
+          className="py-1"
+          testId="conversation-empty"
+        />
       ) : (
         <ol className="pt-1" aria-label={`Messages with ${person.firstName}`}>
           {shown.map((m, i) => {

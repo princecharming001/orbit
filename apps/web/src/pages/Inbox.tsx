@@ -1,6 +1,7 @@
 import type { CalendarEvent, CoffeeChat, OutboundMessage, Person, Suggestion, User } from '@orbit/core';
 import { draftKindLabel, MESSAGE_KIND_LABELS, warmUpProgress } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { AlarmClock, PenLine, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
@@ -38,6 +39,7 @@ import {
   Skeleton,
   SkeletonCards,
   SkeletonRows,
+  StateCard,
   Tabs,
   useToast,
   useWorking,
@@ -435,7 +437,14 @@ export function InboxPage() {
                 </ul>
               )}
               {forToday.length === 0 && messages.length === 0 && (
-                <p className="text-[13px] text-ink-3">Nothing to send today.</p>
+                <StateCard
+                  tone="empty"
+                  size="inline"
+                  icon={Send}
+                  title="Nothing to send today"
+                  body="The drafts below can wait."
+                  testId="drafts-today-empty"
+                />
               )}
               {forToday.map((s) => (
                 <SuggestionCard key={s.id} s={s} compact highlight={s.id === focused?.id} />
@@ -495,6 +504,7 @@ export function InboxPage() {
           )}
           {shown === 'pending' && nothingToSend && (
             <EmptyState
+              icon={PenLine}
               title="No drafts right now"
               body="When a follow-up or a thank-you is due, Orbit drafts the message and it waits here for you. A message you start on someone's page waits here too until you send it."
             />
@@ -524,7 +534,7 @@ export function InboxPage() {
                 })}
               </ul>
             ) : (
-              <EmptyState title="Nothing snoozed" />
+              <EmptyState icon={AlarmClock} title="Nothing snoozed" />
             ))}
           {shown === 'outbox' &&
             (notSent.length ? (
@@ -534,7 +544,7 @@ export function InboxPage() {
                 ))}
               </div>
             ) : (
-              <EmptyState title="Nothing waiting" />
+              <EmptyState icon={Send} title="Nothing waiting" />
             ))}
           {shown === 'scheduled' && user && <Queue user={user} rows={scheduled} byId={byId} />}
           {shown === 'sent' &&
@@ -562,7 +572,7 @@ export function InboxPage() {
                 })}
               </ul>
             ) : (
-              <EmptyState title="Nothing sent yet" />
+              <EmptyState icon={Send} title="Nothing sent yet" />
             ))}
         </div>
         <div className="rail-flat min-w-0">

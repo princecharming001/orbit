@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { RefreshCw } from 'lucide-react';
+import { Check, Compass, Link2, type LucideIcon, RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -48,7 +48,19 @@ import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { openWarmUpSheet } from '../state/warmUpSheet';
-import { Avatar, Button, EmptyState, Input, PageHeader, Tabs, useToast, useWorking } from '../ui';
+import {
+  Avatar,
+  Button,
+  EmptyState,
+  Input,
+  PageHeader,
+  type StateAction,
+  StateCard,
+  type StateTone,
+  Tabs,
+  useToast,
+  useWorking,
+} from '../ui';
 
 /**
  * Discover: an endless feed of people worth a coffee chat. New people first (found on LinkedIn by searches built from
@@ -540,6 +552,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         </div>
       ) : nothing && !view.connected ? (
         <EmptyState
+          icon={Compass}
           title="No recommendations yet"
           body={emptyHint}
           action={
@@ -616,24 +629,31 @@ function ConnectPrompt({
   onConnect: () => void;
 }) {
   return (
-    <div
-      className="mb-6 border border-line bg-canvas rounded-[var(--radius-card)] p-4 flex flex-col @[40rem]:flex-row @[40rem]:items-center gap-3"
-      data-testid="discover-connect"
-    >
-      <div className="min-w-0 flex-1">
-        <p className="font-medium text-[14.5px]">See people beyond your network</p>
-        <p className="text-[13px] text-ink-3 mt-0.5">
-          {available
-            ? 'Connect your LinkedIn and Orbit finds new people who fit your goals and the people you write to, with mutual connections and alumni first. Nobody is added until you choose them.'
-            : 'Live LinkedIn is not switched on in this copy of Orbit yet. Until then, Discover ranks the people you already have.'}
-        </p>
-      </div>
-      {available && (
-        <Button variant="primary" onClick={onConnect} disabled={busy} data-testid="discover-connect-button">
-          {busy ? 'Connecting…' : 'Connect LinkedIn'}
-        </Button>
-      )}
-    </div>
+    <StateCard
+      tone="locked"
+      size="inline"
+      framed
+      icon={Link2}
+      title="See people beyond your network"
+      body={
+        available
+          ? 'Connect your LinkedIn and Orbit finds new people who fit your goals, with mutual connections and alumni first. Nobody is added until you choose them.'
+          : 'Live LinkedIn is not switched on in this copy of Orbit yet. Until then, Discover ranks the people you already have.'
+      }
+      action={
+        available
+          ? {
+              label: 'Connect LinkedIn',
+              onClick: onConnect,
+              loading: busy,
+              testId: 'discover-connect-button',
+            }
+          : undefined
+      }
+      busy={busy}
+      className="mb-6 !rounded-[var(--radius-card)] !p-4"
+      testId="discover-connect"
+    />
   );
 }
 
@@ -665,32 +685,57 @@ function FeedFooter({
       {action}
     </div>
   );
+  // why the feed stops here: one composed state each (the shared StateCard), under the people already shown
+  const end = (p: {
+    tone: StateTone;
+    icon?: LucideIcon;
+    title: string;
+    body: string;
+    testId: string;
+    action?: StateAction;
+  }) => <StateCard size="page" className="mt-2 !py-8" {...p} />;
   if (loading) return line('Finding more people…', 'discover-loading');
   if (!hasQueries || outcome?.status === 'no_queries')
-    return line(
-      'Tell Orbit the roles and companies you are recruiting for, and it finds people who fit.',
-      'discover-no-goals',
-      <Link to="/settings/goals">
-        <Button size="sm">Set your goals</Button>
-      </Link>,
-    );
+    return end({
+      tone: 'empty',
+      icon: Compass,
+      title: 'Tell Orbit what you are recruiting for',
+      body: 'Add the roles and companies you want, and it finds people who fit.',
+      testId: 'discover-no-goals',
+      action: { label: 'Set your goals', to: '/settings/goals' },
+    });
   if (limitToday || outcome?.status === 'limit')
-    return line('LinkedIn searches are used up for today. More people tomorrow.', 'discover-limit');
+    return end({
+      tone: 'limit',
+      title: 'LinkedIn searches are used up for today',
+      body: 'More people tomorrow.',
+      testId: 'discover-limit',
+    });
   if (searchesLeft <= 0 || outcome?.status === 'budget')
-    return line("That's today's new people. More tomorrow.", 'discover-tomorrow');
+    return end({
+      tone: 'limit',
+      icon: Check,
+      title: "That is today's new people",
+      body: 'More tomorrow.',
+      testId: 'discover-tomorrow',
+    });
   if (exhausted || outcome?.status === 'exhausted')
-    return line(
-      "That's everyone Orbit found for your goals. Add target companies or roles for more.",
-      'discover-exhausted',
-    );
+    return end({
+      tone: 'empty',
+      icon: Check,
+      title: 'That is everyone Orbit found for your goals',
+      body: 'Add target companies or roles for more.',
+      testId: 'discover-exhausted',
+      action: { label: 'Edit your goals', to: '/settings/goals', look: 'secondary' },
+    });
   if (outcome?.status === 'error')
-    return line(
-      `Could not load more people: ${outcome.message}`,
-      'discover-error',
-      <Button size="sm" onClick={onMore}>
-        Try again
-      </Button>,
-    );
+    return end({
+      tone: 'problem',
+      title: 'Could not load more people',
+      body: outcome.message,
+      testId: 'discover-error',
+      action: { label: 'Try again', onClick: onMore, look: 'secondary', testId: 'discover-retry' },
+    });
   return line(
     outcome?.status === 'ok' && outcome.added === 0 ? 'No one new on that page.' : '',
     'discover-more',

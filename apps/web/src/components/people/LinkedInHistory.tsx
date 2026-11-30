@@ -9,6 +9,7 @@
  */
 import type { Person } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { BriefcaseBusiness } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
@@ -16,18 +17,49 @@ import { enrichOnView, type RunResult } from '../../engine/enrichment';
 import { readRecord } from '../../engine/enrichment/store';
 import { byRecency, roleSpan } from '../../engine/roleDates';
 import { useSession } from '../../state/session';
-import { relDate } from '../../ui';
+import { relDate, StateCard, type StateTone } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
 
 /** What the last read of this page came to, when it did not read the profile. */
-function whyNotRead(r: RunResult, first: string): { text: string; retry?: boolean; connect?: boolean } {
-  if (r.noLinkedIn) return { text: `Connect LinkedIn to see ${first}'s full work history.`, connect: true };
+interface Why {
+  text: string;
+  /** the short title when this is the section's whole state (no history to show) */
+  title: string;
+  tone: StateTone;
+  retry?: boolean;
+  connect?: boolean;
+  /** nothing the student can do about it: beside the history it is a tooltip on the heading, never a line */
+  quiet?: string;
+}
+function whyNotRead(r: RunResult, first: string): Why {
+  if (r.noLinkedIn)
+    return {
+      text: `Connect LinkedIn to see ${first}'s full work history.`,
+      title: 'LinkedIn is not connected',
+      tone: 'locked',
+      connect: true,
+    };
+  // a daily limit or a pause needs nothing from the student: said only where there is no history to show, in a line
   if (r.limited)
     return {
-      text: `Orbit has read as many LinkedIn profiles as it can today. It reads ${first}'s tomorrow.`,
+      text: 'Orbit reads it tomorrow.',
+      title: `${first}'s LinkedIn is not read yet`,
+      tone: 'empty',
+      quiet: `Orbit has read as many LinkedIn profiles as it can today. It reads ${first}'s tomorrow.`,
     };
-  if (r.stopped) return { text: r.stopped };
-  return { text: `Couldn't read ${first}'s LinkedIn just now.`, retry: true };
+  if (r.stopped)
+    return {
+      text: /tomorrow/i.test(r.stopped) ? 'Orbit reads it tomorrow.' : r.stopped,
+      title: `${first}'s LinkedIn is not read yet`,
+      tone: 'empty',
+      quiet: r.stopped,
+    };
+  return {
+    text: `Couldn't read ${first}'s LinkedIn just now.`,
+    title: `Could not read ${first}'s LinkedIn`,
+    tone: 'problem',
+    retry: true,
+  };
 }
 
 export function LinkedInHistory({ person }: { person: Person }) {
@@ -37,6 +69,8 @@ export function LinkedInHistory({ person }: { person: Person }) {
   const rec = useLiveQuery(async () => (await readRecord(person.id)) ?? null, [person.id]);
   const [attempt, setAttempt] = useState(0);
   const [run, setRun] = useState<{ personId: string; result?: RunResult }>();
+  // a retry in flight: the failed state stays where it is and its button spins, instead of the section blinking
+  const [retried, setRetried] = useState<{ personId: string; why: Why }>();
   const affs =
     useLiveQuery(() => db.affiliations.where('personId').equals(person.id).toArray(), [person.id]) ?? [];
   // LinkedIn's own history when Orbit has read it; what other sources said otherwise
@@ -52,15 +86,28 @@ export function LinkedInHistory({ person }: { person: Person }) {
     if (!user || !onLinkedIn || rec === undefined) return;
     let live = true;
     setRun({ personId: person.id });
-    void enrichOnView(user, person.id).then((result) => live && setRun({ personId: person.id, result }));
+    void enrichOnView(user, person.id).then((result) => {
+      if (!live) return;
+      setRun({ personId: person.id, result });
+      setRetried(undefined);
+    });
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [person.id, user?.id, onLinkedIn, rec === undefined, attempt]);
   const mine = run?.personId === person.id ? run : undefined;
-  const reading = onLinkedIn && !readAt && (rec === undefined || !mine?.result);
-  const why = onLinkedIn && !readAt && mine?.result ? whyNotRead(mine.result, first) : undefined;
+  const retrying = retried?.personId === person.id && !readAt && !mine?.result;
+  const reading = onLinkedIn && !readAt && (rec === undefined || !mine?.result) && !retrying;
+  const why = retrying
+    ? retried.why
+    : onLinkedIn && !readAt && mine?.result
+      ? whyNotRead(mine.result, first)
+      : undefined;
+  const retry = () => {
+    if (why) setRetried({ personId: person.id, why });
+    setAttempt((n) => n + 1);
+  };
 
   const status = (
     <span className="text-[12px] text-ink-3" data-testid="linkedin-history-status">
@@ -69,16 +116,15 @@ export function LinkedInHistory({ person }: { person: Person }) {
           <span className="h-1.5 w-1.5 rounded-full bg-ink-3 animate-pulse" aria-hidden />
           Reading {first}'s LinkedIn…
         </span>
-      ) : readAt ? (
-        `Read ${relDate(readAt, now)}`
-      ) : why ? (
-        <span data-testid="linkedin-history-why">
-          {why.text}{' '}
+      ) : why && (why.retry || why.connect) ? (
+        // only the action stays beside the history; why is on hover
+        <span data-testid="linkedin-history-why" title={why.text}>
           {why.retry && (
             <button
               type="button"
               className="underline underline-offset-2 hover:text-ink"
-              onClick={() => setAttempt((n) => n + 1)}
+              onClick={retry}
+              disabled={retrying}
               data-testid="linkedin-history-retry"
             >
               Try again
@@ -90,21 +136,41 @@ export function LinkedInHistory({ person }: { person: Person }) {
             </Link>
           )}
         </span>
-      ) : onLinkedIn ? (
-        ''
       ) : (
-        'Not matched to a LinkedIn profile yet'
+        ''
       )}
     </span>
   );
+  // how fresh the history is, or why it is not newer: on hover over the heading
+  const freshness = readAt ? `Read from LinkedIn ${relDate(readAt, now)}` : (why?.quiet ?? why?.text);
   return (
     <section className="space-y-8" data-testid="linkedin-history">
       {/* how fresh the history is, beside the first title (alone when there is no history yet) */}
-      {!work.length && <div className="flex items-baseline justify-between gap-3">{status}</div>}
+      {!work.length && reading && <div className="flex items-baseline justify-between gap-3">{status}</div>}
+      {/* no history because the profile could not be read: one state that says why and what to do about it */}
+      {!work.length && !reading && why && (
+        <StateCard
+          tone={why.tone}
+          size="inline"
+          title={why.title}
+          body={why.retry ? 'LinkedIn did not answer just now.' : why.text}
+          action={
+            why.retry
+              ? { label: 'Try again', onClick: retry, loading: retrying, testId: 'linkedin-history-retry' }
+              : why.connect
+                ? { label: 'Connect LinkedIn', to: '/settings/integrations' }
+                : undefined
+          }
+          busy={retrying}
+          testId="linkedin-history-why"
+        />
+      )}
       {work.length > 0 && (
         <div>
           <div className="mb-4 flex items-baseline justify-between gap-3">
-            <h2 className="section-title">Experience</h2>
+            <h2 className="section-title" title={freshness} data-testid="linkedin-experience-title">
+              Experience
+            </h2>
             {status}
           </div>
           <ol className="relative ml-3 border-l border-line space-y-5" data-testid="linkedin-experience">
@@ -149,12 +215,19 @@ export function LinkedInHistory({ person }: { person: Person }) {
           </ul>
         </div>
       )}
-      {!reading && !work.length && !schools.length && (
-        <p className="text-[12.5px] text-ink-3" data-testid="linkedin-history-empty">
-          {onLinkedIn
-            ? `LinkedIn shows no work history for ${first}.`
-            : `Orbit has not found ${first} on LinkedIn yet. Add their LinkedIn link to see their work history here.`}
-        </p>
+      {!reading && !why && !work.length && !schools.length && (
+        <StateCard
+          tone="empty"
+          size="inline"
+          icon={BriefcaseBusiness}
+          title={onLinkedIn ? 'No work history yet' : `${first} is not matched to LinkedIn yet`}
+          body={
+            onLinkedIn
+              ? `LinkedIn shows no work history for ${first}.`
+              : 'Add their LinkedIn link to see their work history here.'
+          }
+          testId="linkedin-history-empty"
+        />
       )}
     </section>
   );

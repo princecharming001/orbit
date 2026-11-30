@@ -1,6 +1,7 @@
 import type { Person } from '@orbit/core';
+import { Users } from 'lucide-react';
 import { useState } from 'react';
-import { Avatar, cx } from '../../ui';
+import { Avatar, cx, StateCard } from '../../ui';
 import { LogoText } from '../CompanyLogo';
 
 /** How many rows show before "Show all". */
@@ -16,6 +17,7 @@ export function LensList({
   people,
   note,
   empty,
+  emptyTitle,
   onPick,
 }: {
   title: string;
@@ -24,6 +26,8 @@ export function LensList({
   note?: (p: Person) => string | undefined;
   /** what the tab says when it has no one, and what to do about it */
   empty: string;
+  /** the short title over that line ("No alumni yet") */
+  emptyTitle?: string;
   onPick: (p: Person) => void;
 }) {
   const [all, setAll] = useState(false);
@@ -34,9 +38,15 @@ export function LensList({
         {people.length ? ` · ${people.length}` : ''}
       </div>
       {!people.length ? (
-        <p className="text-[13px] text-ink-3" data-testid="map-lens-empty">
-          {empty}
-        </p>
+        <StateCard
+          tone="empty"
+          size="inline"
+          icon={Users}
+          title={emptyTitle ?? 'No one here yet'}
+          body={empty}
+          className="mt-2"
+          testId="map-lens-empty"
+        />
       ) : (
         <>
           <ul className="space-y-0.5">

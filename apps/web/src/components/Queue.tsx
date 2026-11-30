@@ -5,7 +5,7 @@
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { draftKindLabel } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowRight, Send, X } from 'lucide-react';
+import { ArrowRight, CalendarClock, Send, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type BatchRow, db } from '../db/schema';
@@ -51,6 +51,7 @@ export function Queue({
   if (!total)
     return (
       <EmptyState
+        icon={CalendarClock}
         title="Nothing scheduled"
         body="Pick people on People and choose Write to them, and the emails wait here with the time each one goes."
         action={
@@ -87,17 +88,18 @@ export function Queue({
     );
   return (
     <div data-testid="drafts-scheduled">
-      <p className="text-[13.5px] text-ink-2" data-testid="queue-next">
+      <p
+        className="text-[13.5px] text-ink-2"
+        // how the queue behaves is on hover, not a standing second line
+        title="Each one is checked again at its time and held back if they replied. Each goes in its recipient's working hours."
+        data-testid="queue-next"
+      >
         <span className="font-medium text-ink">
           {total} {total === 1 ? 'email' : 'emails'} scheduled.
         </span>{' '}
         Next: {firstWho?.displayName ?? 'someone'},{' '}
         {new Date(first.sendAt!).toLocaleDateString('en-US', { weekday: 'short' })}{' '}
         {clockTime(new Date(first.sendAt!))}.
-      </p>
-      <p className="mt-1 text-[12.5px] text-ink-3 max-w-[70ch]">
-        Each one is checked again at its time and held back if they replied. Times are yours; each goes in its
-        recipient's working hours.
       </p>
       {batches.length > 0 && (
         <ul className="mt-5 divide-y divide-line-2 border-y border-line-2" data-testid="queue-batches">

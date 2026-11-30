@@ -250,7 +250,10 @@ function DeepResearch({ person, stored }: { person: Person; stored: Dossier | nu
     <div data-testid="research-card">
       <div className="flex items-center gap-2">
         <Search size={15} className="text-ink-3" aria-hidden />
-        <h2 className="section-title">Deep research</h2>
+        {/* what research reads and how long it is kept: the heading's tooltip, never a line under the button */}
+        <h2 className="section-title" title={RESEARCH_FOOTER} data-testid="research-title">
+          Deep research
+        </h2>
       </div>
       {busy ? (
         <p
@@ -316,7 +319,6 @@ function DeepResearch({ person, stored }: { person: Person; stored: Dossier | nu
           {error}
         </p>
       )}
-      <p className="mt-3 text-[11.5px] text-ink-3">{RESEARCH_FOOTER}</p>
     </div>
   );
 }
@@ -376,7 +378,10 @@ function Debrief({
       {/* who they are, in a line, with the pages that are theirs */}
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="section-title">Who {first} is</h2>
+          {/* where the brief comes from and how long it is kept: on hover, not a standing line under the brief */}
+          <h2 className="section-title" title={RESEARCH_FOOTER} data-testid="debrief-title">
+            Who {first} is
+          </h2>
           {v.who && <p className="text-[14px] text-ink-2 mt-1 leading-relaxed">{v.who}</p>}
           {v.now && (
             <p className="text-[13px] text-ink-3 mt-1.5 flex items-center gap-1.5">
@@ -670,20 +675,21 @@ function Debrief({
           )}
         </div>
       )}
-      <div className="mt-4 pt-3 border-t border-line-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-3">
-        <span data-testid="research-footer">{RESEARCH_FOOTER}</span>
-        {allowance && <span data-testid="research-allowance">{allowanceLine(allowance)}</span>}
-        {onDelete && (
-          <button
-            type="button"
-            className="ml-auto inline-flex items-center gap-1 hover:text-bad"
-            onClick={onDelete}
-            data-testid="research-delete"
-          >
-            <Trash2 size={12} aria-hidden /> Delete brief
-          </button>
-        )}
-      </div>
+      {(allowance || onDelete) && (
+        <div className="mt-4 pt-3 border-t border-line-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-3">
+          {allowance && <span data-testid="research-allowance">{allowanceLine(allowance)}</span>}
+          {onDelete && (
+            <button
+              type="button"
+              className="ml-auto inline-flex items-center gap-1 hover:text-bad"
+              onClick={onDelete}
+              data-testid="research-delete"
+            >
+              <Trash2 size={12} aria-hidden /> Delete brief
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

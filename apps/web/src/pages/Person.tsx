@@ -20,7 +20,7 @@ import {
   tieBand,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronDown, Linkedin, Mail, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, History, Linkedin, Mail, NotebookPen, Plus, Trash2, Waypoints } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
@@ -89,6 +89,7 @@ import {
   Skeleton,
   SkeletonRows,
   SkeletonText,
+  StateCard,
   Tabs,
   useToast,
   useWorking,
@@ -201,6 +202,21 @@ function ConversationRow({
       )}
     </li>
   );
+}
+
+/** Where a fact came from, for its tooltip. */
+function factSource(table: string | undefined): string {
+  return table === 'notes'
+    ? 'From notes'
+    : table === 'manual'
+      ? 'Added by you'
+      : table === 'outbound'
+        ? 'From a message you wrote'
+        : table === 'messages'
+          ? 'From email'
+          : table === 'dossiers'
+            ? 'From research'
+            : 'From Orbit';
 }
 
 export function PersonPage() {
@@ -1166,7 +1182,18 @@ export function PersonPage() {
                   <SkeletonRows rows={4} avatar={0} testId="timeline-loading" />
                 </li>
               ) : (
-                timeline.length === 0 && <li className="pl-5 text-ink-3 text-[13px]">No interactions yet.</li>
+                timeline.length === 0 && (
+                  <li className="pl-5">
+                    <StateCard
+                      tone="empty"
+                      size="inline"
+                      icon={History}
+                      title="No interactions yet"
+                      body={`Emails, messages, calls and notes with ${person.firstName || 'them'} show here.`}
+                      testId="timeline-empty"
+                    />
+                  </li>
+                )
               )}
               {groupTimeline(timeline, person.firstName || person.displayName)
                 .slice(0, 100)
@@ -1198,9 +1225,14 @@ export function PersonPage() {
                   <h2 className="section-title">What you've learned yourself</h2>
                   {tabsLoading && <SkeletonText lines={4} testId="facts-loading" />}
                   {!tabsLoading && ownFacts.length === 0 && (
-                    <p className="text-ink-3 text-[13px]" data-testid="facts-empty">
-                      Nothing yet. Facts come in from your emails and meeting notes, or add one below.
-                    </p>
+                    <StateCard
+                      tone="empty"
+                      size="inline"
+                      icon={NotebookPen}
+                      title="Nothing learned yet"
+                      body="Facts come in from your emails and meeting notes, or add one below."
+                      testId="facts-empty"
+                    />
                   )}
                   {[...grouped.entries()].map(([type, fs]) => (
                     <div key={type}>
@@ -1213,21 +1245,12 @@ export function PersonPage() {
                             <span className="flex-1">
                               {/* stored as written ("She offered to intro me", "I'm going for PM roles"); shown to the
                               student as "you", the line from a message they wrote too */}
-                              {toYou(f.text)}{' '}
-                              <span className="text-ink-3 text-[12px]">
-                                ·{' '}
-                                {f.sourceTable === 'notes'
-                                  ? 'from notes'
-                                  : f.sourceTable === 'manual'
-                                    ? 'added by you'
-                                    : f.sourceTable === 'outbound'
-                                      ? 'from a message you wrote'
-                                      : f.sourceTable === 'messages'
-                                        ? 'from email'
-                                        : f.sourceTable === 'dossiers'
-                                          ? 'from research'
-                                          : 'from Orbit'}
-                                {realDate(f.occurredAt) ? ` · ${realDate(f.occurredAt)}` : ''}
+                              {/* where a fact came from and when is on hover: the fact is the line */}
+                              <span
+                                title={`${factSource(f.sourceTable)}${realDate(f.occurredAt) ? ` · ${realDate(f.occurredAt)}` : ''}`}
+                                data-testid="fact-text"
+                              >
+                                {toYou(f.text)}
                               </span>
                               {conflicts.has(f.id) && (
                                 <span
@@ -1290,7 +1313,14 @@ export function PersonPage() {
             <div className="space-y-2">
               {tabsLoading && <SkeletonRows rows={4} avatar={28} testId="connections-loading" />}
               {!tabsLoading && neighbours.filter(Boolean).length === 0 && (
-                <p className="text-ink-3 text-[13px]">No inferred connections yet.</p>
+                <StateCard
+                  tone="empty"
+                  size="inline"
+                  icon={Waypoints}
+                  title="No connections found yet"
+                  body={`People Orbit works out ${person.firstName || 'they'} know${person.firstName ? 's' : ''} show here.`}
+                  testId="connections-empty"
+                />
               )}
               {edges.map((e) => {
                 const other = neighbours.find(
@@ -1311,9 +1341,8 @@ export function PersonPage() {
                           {other.currentOrganizationRaw ? `· ${other.currentOrganizationRaw}` : ''}
                         </span>
                       </div>
-                      <div className="text-[12px] text-ink-3">
-                        {e.evidence.text ?? 'Inferred from shared history'}
-                      </div>
+                      {/* why Orbit links them, when it has words for it; never a filler line */}
+                      {e.evidence.text && <div className="text-[12px] text-ink-3">{e.evidence.text}</div>}
                     </div>
                     <StrengthDots v={e.weight} label="Tie strength" />
                   </Link>
@@ -1518,9 +1547,11 @@ function TextsCard({ personId, userId }: { personId: string; userId: string }) {
             {total} on {days.length} {days.length === 1 ? 'day' : 'days'}
           </div>
         </div>
-        <p className="mt-2 text-[12.5px] text-ink-3">
-          Since {fmt(sorted[0]!)}, last {fmt(sorted.at(-1)!)}. Read on another device, so only counts and
-          dates are here.
+        <p
+          className="mt-2 text-[12.5px] text-ink-3"
+          title="Read on another device, so only counts and dates are here."
+        >
+          Since {fmt(sorted[0]!)}, last {fmt(sorted.at(-1)!)}.
         </p>
       </Card>
     );

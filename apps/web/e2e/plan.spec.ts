@@ -136,7 +136,9 @@ test('a company nobody you know is at: Find people looks on LinkedIn from the ca
   await page.reload();
   const plan = page.getByTestId('target-plan');
   await expect(plan).toBeVisible({ timeout: 15_000 });
-  await expect(plan.getByTestId('target-plan-sub')).toContainText('Who can help you get in');
+  // what the card is for is the title's tooltip: no caption or promise under it
+  await expect(plan.getByTestId('target-plan-sub')).toHaveCount(0);
+  await expect(plan.getByTestId('target-plan-title')).toHaveAttribute('title', /Who can help you get in/);
   await expect(plan.getByRole('combobox')).toHaveCount(0);
   await expect(plan.locator('input[type="date"]')).toHaveCount(0);
   await expect(plan.getByTestId('target-plan-empty')).toContainText(

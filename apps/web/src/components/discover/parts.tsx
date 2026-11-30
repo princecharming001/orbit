@@ -88,22 +88,16 @@ export function ScoreBars({
 /** What the feed is sorted by: the overall score, or one of the three meters. */
 export type FeedSort = 'best' | 'match' | 'reach' | 'odds';
 
-const SORTS: { id: FeedSort; label: string; hint: string; title: string }[] = [
-  {
-    id: 'best',
-    label: 'Best first',
-    hint: 'all three together',
-    title: 'Match, Reach and Reply odds together.',
-  },
-  { id: 'match', label: 'Match', hint: 'your goals', title: SCORE_MEANING.match },
-  { id: 'reach', label: 'Reach', hint: 'your way in', title: SCORE_MEANING.reach },
-  { id: 'odds', label: 'Reply odds', hint: 'will they answer', title: SCORE_MEANING.odds },
+const SORTS: { id: FeedSort; label: string; title: string }[] = [
+  { id: 'best', label: 'Best first', title: 'Match, Reach and Reply odds together.' },
+  { id: 'match', label: 'Match', title: SCORE_MEANING.match },
+  { id: 'reach', label: 'Reach', title: SCORE_MEANING.reach },
+  { id: 'odds', label: 'Reply odds', title: SCORE_MEANING.odds },
 ];
 
 /**
- * The sort above the feed: the overall score or one meter, each saying what it means, as a light segmented control
- * (the chosen one a white pill on a soft track). No line under it: each option says what it sorts by, and its
- * tooltip says the rest.
+ * The sort above the feed: the overall score or one meter, as a light segmented control (the chosen one a white pill
+ * on a soft track). Each option is its name alone; what it means is its tooltip, never a grey word beside it.
  */
 export function FeedFilters({ sort, onSort }: { sort: FeedSort; onSort: (s: FeedSort) => void }) {
   return (
@@ -130,7 +124,6 @@ export function FeedFilters({ sort, onSort }: { sort: FeedSort; onSort: (s: Feed
               data-testid={`discover-sort-${s.id}`}
             >
               <span className="font-medium">{s.label}</span>
-              <span className="hidden @[48rem]:inline text-ink-3">{s.hint}</span>
             </button>
           );
         })}

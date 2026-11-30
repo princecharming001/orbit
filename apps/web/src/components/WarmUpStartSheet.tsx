@@ -20,7 +20,7 @@ import { startWarmUpOrOutreach } from '../engine/brief';
 import { type AutoWarmUpMode, previewAutoWarmUp, startAutoWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
 import { closeWarmUpSheet, useWarmUpSheet, type WarmUpSheetRequest } from '../state/warmUpSheet';
-import { Button, Modal, Switch, Textarea, useToast, Working } from '../ui';
+import { Button, Modal, StateCard, Switch, Textarea, useToast, Working } from '../ui';
 
 type View =
   | { step: 'loading' }
@@ -137,26 +137,34 @@ function Sheet({ req }: { req: WarmUpSheetRequest }) {
   if (view.step === 'refused')
     return (
       <Modal open onClose={close} title={title}>
-        <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="warmup-sheet-refused">
-          <p>{view.message}</p>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {view.retry && (
-              <Button variant="primary" onClick={() => void load()} data-testid="warmup-sheet-retry">
-                Try again
-              </Button>
-            )}
-            <Button
-              onClick={() => void manual()}
-              loading={busy === 'manual'}
-              data-testid="warmup-sheet-manual"
-            >
-              Do the steps myself
-            </Button>
-            <Button variant="ghost" onClick={close}>
-              Close
-            </Button>
-          </div>
-        </div>
+        {/* one composed state: why Orbit cannot run it, the retry when one can work, and the steps by hand */}
+        <StateCard
+          tone={view.retry ? 'problem' : 'locked'}
+          size="inline"
+          title={view.retry ? 'Orbit could not set up the warm-up' : 'Orbit cannot run this warm-up for you'}
+          body={view.message}
+          action={
+            view.retry
+              ? { label: 'Try again', onClick: () => void load(), testId: 'warmup-sheet-retry' }
+              : {
+                  label: 'Do the steps myself',
+                  onClick: () => void manual(),
+                  loading: busy === 'manual',
+                  testId: 'warmup-sheet-manual',
+                }
+          }
+          secondary={
+            view.retry
+              ? {
+                  label: 'Do the steps myself',
+                  onClick: () => void manual(),
+                  loading: busy === 'manual',
+                  testId: 'warmup-sheet-manual',
+                }
+              : undefined
+          }
+          testId="warmup-sheet-refused"
+        />
       </Modal>
     );
 

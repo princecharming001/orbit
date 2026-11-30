@@ -1,4 +1,4 @@
-import { Download, Search, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Download, Search, SearchX, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createBatch } from '../../engine/batch';
@@ -533,6 +533,7 @@ export function FindPeople({
       {result && !busy && rows.length === 0 ? (
         <div className="mt-5" data-testid="find-empty">
           <EmptyState
+            icon={SearchX}
             title="No one found yet"
             body={
               result.notes[0] ??
