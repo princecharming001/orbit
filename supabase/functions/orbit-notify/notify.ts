@@ -15,6 +15,7 @@
 import { type ReadinessInput, readiness } from '@orbit/core/sync/readiness';
 import { timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
+import { type RenderedEmail, renderEmail } from '../_shared/email/layout.ts';
 import { corsHeaders, errorResponse, HttpError, json, preflight, readJson } from '../_shared/http.ts';
 import type { QueueName } from '../_shared/queue.ts';
 import { checkSession, type SessionConfig, verifyBearer } from '../_shared/session.ts';
@@ -200,14 +201,15 @@ export interface Sender {
 }
 
 /**
- * "Your Orbit is ready", as a short note a person would type: plain text only (no template, no button, no logo), what
- * was read, the link on its own line, and, when a reply reaches someone, an invitation to reply. With a sender's name
- * it is in their voice ("Anish here"). No em dashes or exclamation marks.
+ * "Your Orbit is ready". The plain part is a short note a person would type: what was read, the link on its own line,
+ * and, when a reply reaches someone, an invitation to reply. With a sender's name it is in their voice ("Anish
+ * here"). The HTML part says the same in Orbit's layout (email/layout.ts): the counts as two numbers, one button to
+ * the app, the same sign-off. No em dashes or exclamation marks in either.
  */
 export function readyEmail(
   o: { firstName: string | null; people: number; messages: number; appUrl: string },
   from: Sender = {},
-) {
+): RenderedEmail {
   const who = from.name?.trim();
   const hi = o.firstName ? `Hey ${o.firstName},` : 'Hey,';
   const what = [
@@ -237,7 +239,30 @@ export function readyEmail(
   ]
     .filter(Boolean)
     .join('\n\n');
-  return { subject, text };
+  const stats = [
+    ...(o.people ? [{ value: o.people.toLocaleString('en-US'), label: 'people' }] : []),
+    ...(o.messages ? [{ value: o.messages.toLocaleString('en-US'), label: 'messages' }] : []),
+  ];
+  // with the counts shown as numbers, the paragraph does not repeat them
+  const done = who
+    ? `${who} here. I'm building Orbit, and yours just finished setting up.`
+    : 'Your Orbit just finished setting up.';
+  return renderEmail({
+    subject,
+    preheader: stats.length ? `${what.join(' and ')} are in. ${next}` : `Your network is mapped. ${next}`,
+    headline: subject,
+    paragraphs: [
+      stats.length
+        ? `${done} Your network is mapped and your first suggestions of who to reach out to are waiting.`
+        : `${lead} ${next}`,
+    ],
+    stats,
+    cta: { label: 'Open Orbit', url: o.appUrl },
+    closing: [reply],
+    signoff: who,
+    footer: 'This is the one note you get about setup.',
+    text,
+  });
 }
 
 export function readySms(o: { firstName: string | null; appUrl: string }, from: Sender = {}): string {
@@ -264,7 +289,7 @@ async function senderOf(deps: NotifyDeps): Promise<Sender & { replyTo?: string }
 async function sendEmail(
   deps: NotifyDeps,
   to: string,
-  m: { subject: string; text: string },
+  m: { subject: string; text: string; html?: string },
   replyTo?: string,
 ) {
   const key = await deps.secret('RESEND_API_KEY');
@@ -273,12 +298,13 @@ async function sendEmail(
   const res = await (deps.fetch ?? fetch)('https://api.resend.com/emails', {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    // text only: a note someone typed has no template; a reply goes to a real inbox when one is set
+    // both parts: the typed note as text, its designed twin as HTML; a reply goes to a real inbox when one is set
     body: JSON.stringify({
       from,
       to: [to],
       subject: m.subject,
       text: m.text,
+      ...(m.html ? { html: m.html } : {}),
       ...(replyTo ? { reply_to: replyTo } : {}),
     }),
   });

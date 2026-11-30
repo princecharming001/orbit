@@ -104,6 +104,8 @@ export interface MailerMessage {
   to: string;
   subject: string;
   text: string;
+  /** the designed twin of `text` (email/layout.ts); sent beside it, never instead of it */
+  html?: string;
 }
 
 export interface Mailer {
@@ -130,6 +132,7 @@ export function makeMailer(env: AgentEnv, doFetch: typeof fetch): Mailer {
           to: [m.to],
           subject: m.subject,
           text: m.text,
+          ...(m.html ? { html: m.html } : {}),
         }),
       });
       if (!res.ok) {

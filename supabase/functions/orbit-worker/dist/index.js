@@ -294,9 +294,9 @@ var PRICES = {
 };
 var BATCH_DISCOUNT = 0.5;
 function costUsd(model, u2) {
-  const p = PRICES[model];
-  if (!p) return 0;
-  return (u2.input_tokens * p.input + u2.output_tokens * p.output + (u2.cache_read_input_tokens ?? 0) * p.cacheRead + (u2.cache_creation_input_tokens ?? 0) * p.cacheWrite) / 1e6;
+  const p2 = PRICES[model];
+  if (!p2) return 0;
+  return (u2.input_tokens * p2.input + u2.output_tokens * p2.output + (u2.cache_read_input_tokens ?? 0) * p2.cacheRead + (u2.cache_creation_input_tokens ?? 0) * p2.cacheWrite) / 1e6;
 }
 
 // supabase/functions/_shared/claude.ts
@@ -794,7 +794,7 @@ async function pkcePair() {
   const verifier = randomToken(32);
   return { verifier, challenge: base64url(await sha256Bytes(verifier)) };
 }
-function authUrl(cfg, p) {
+function authUrl(cfg, p2) {
   const q = new URLSearchParams({
     client_id: cfg.clientId,
     redirect_uri: cfg.redirectUri,
@@ -803,11 +803,11 @@ function authUrl(cfg, p) {
     prompt: "consent",
     include_granted_scopes: "true",
     code_challenge_method: "S256",
-    code_challenge: p.challenge,
-    state: p.state,
-    scope: p.scopes.join(" ")
+    code_challenge: p2.challenge,
+    state: p2.state,
+    scope: p2.scopes.join(" ")
   });
-  if (p.loginHint) q.set("login_hint", p.loginHint);
+  if (p2.loginHint) q.set("login_hint", p2.loginHint);
   return `${GOOGLE_AUTH_URL}?${q}`;
 }
 async function tokenCall(cfg, form) {
@@ -817,15 +817,15 @@ async function tokenCall(cfg, form) {
     body: new URLSearchParams(form),
     signal: AbortSignal.timeout(15e3)
   });
-  let body = {};
+  let body2 = {};
   try {
-    body = await res.json();
+    body2 = await res.json();
   } catch {
-    body = {};
+    body2 = {};
   }
-  if (!res.ok) throw new GoogleError(res.status, String(body.error ?? "token_error"));
-  if (typeof body.access_token !== "string") throw new GoogleError(502, "no_access_token");
-  return body;
+  if (!res.ok) throw new GoogleError(res.status, String(body2.error ?? "token_error"));
+  if (typeof body2.access_token !== "string") throw new GoogleError(502, "no_access_token");
+  return body2;
 }
 async function refreshAccessToken(cfg, refreshToken) {
   try {
@@ -881,8 +881,8 @@ var HttpError = class extends Error {
     this.headers = headers3;
   }
 };
-function json(status, body, headers3 = {}) {
-  return new Response(JSON.stringify(body), {
+function json(status, body2, headers3 = {}) {
+  return new Response(JSON.stringify(body2), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store", ...headers3 }
   });
@@ -1165,13 +1165,13 @@ function createApollo(opts) {
     }
   };
 }
-function apolloName(p) {
-  if (p.last_name) return { first: p.first_name ?? "", last: p.last_name, obfuscated: false };
-  if (p.name && !p.last_name_obfuscated) {
-    const [first = "", ...rest] = p.name.trim().split(/\s+/);
+function apolloName(p2) {
+  if (p2.last_name) return { first: p2.first_name ?? "", last: p2.last_name, obfuscated: false };
+  if (p2.name && !p2.last_name_obfuscated) {
+    const [first = "", ...rest] = p2.name.trim().split(/\s+/);
     return { first, last: rest.join(" "), obfuscated: false };
   }
-  return { first: p.first_name ?? "", last: p.last_name_obfuscated ?? "", obfuscated: true };
+  return { first: p2.first_name ?? "", last: p2.last_name_obfuscated ?? "", obfuscated: true };
 }
 
 // supabase/functions/_shared/providers/enrow.ts
@@ -1193,20 +1193,20 @@ function createEnrow(given) {
   let spent = false;
   return {
     configured: !!opts.apiKey,
-    async findEmail(p) {
+    async findEmail(p2) {
       if (!opts.apiKey) return unconfigured2("enrow");
       if (spent)
         return { ok: false, kind: "budget_exceeded", provider: "enrow", message: "enrow: out of credits" };
-      if (!p.domain && !p.companyName)
+      if (!p2.domain && !p2.companyName)
         return { ok: false, kind: "invalid", provider: "enrow", message: "enrow: a company is needed" };
       const started = await requestJson(opts, {
         provider: "enrow",
         url: `${base2}/email/find/single`,
         headers: headers3(),
         body: {
-          fullname: p.fullname,
-          ...p.domain ? { company_domain: p.domain } : { company_name: p.companyName },
-          ...p.linkedinUrl ? { linkedin_url: p.linkedinUrl } : {}
+          fullname: p2.fullname,
+          ...p2.domain ? { company_domain: p2.domain } : { company_name: p2.companyName },
+          ...p2.linkedinUrl ? { linkedin_url: p2.linkedinUrl } : {}
         },
         schema: startSchema
       });
@@ -1415,7 +1415,7 @@ function createIcypeas(given) {
   let spent = false;
   return {
     configured: !!opts.apiKey,
-    async findEmail(p) {
+    async findEmail(p2) {
       if (!opts.apiKey) return unconfigured2("icypeas");
       if (spent)
         return {
@@ -1428,7 +1428,7 @@ function createIcypeas(given) {
         provider: "icypeas",
         url: `${base2}/email-search`,
         headers: headers3(),
-        body: p,
+        body: p2,
         schema: startSchema2
       });
       if (!started.ok) {
@@ -1779,7 +1779,7 @@ function createUnipileResearch(opts) {
         schema: unipileActivityPostsSchema
       });
       if (!r.ok) return r;
-      const items = r.value.items.map(activityPost).filter((p) => !!p);
+      const items = r.value.items.map(activityPost).filter((p2) => !!p2);
       return { ok: true, value: { items, cursor: r.value.cursor ?? void 0 } };
     },
     async reactionsOf(accountId, memberId, o = {}) {
@@ -1853,15 +1853,15 @@ function createUnipileResearch(opts) {
         schema: z.record(z.string(), z.unknown())
       });
     },
-    async searchPeople(accountId, body, o = {}) {
+    async searchPeople(accountId, body2, o = {}) {
       if (!configured2) return notConfigured();
-      const max = body.api === "classic" ? 10 : 100;
+      const max = body2.api === "classic" ? 10 : 100;
       return requestJson(opts, {
         provider: "unipile",
         url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: Math.min(max, o.limit ?? max), cursor: o.cursor })}`,
         method: "POST",
         headers: headers3(),
-        body,
+        body: body2,
         schema: unipileSearchSchema
       });
     },
@@ -1995,13 +1995,13 @@ function recommendationsFrom(list3) {
   }
   return out;
 }
-function profileSignals(p) {
-  const throttled = (p.throttled_sections ?? []).some((s) => /recommendation/i.test(s));
+function profileSignals(p2) {
+  const throttled = (p2.throttled_sections ?? []).some((s) => /recommendation/i.test(s));
   return {
-    followers: typeof p.follower_count === "number" ? p.follower_count : void 0,
-    connections: typeof p.connections_count === "number" ? p.connections_count : void 0,
-    received: recommendationsFrom(p.recommendations?.received),
-    given: recommendationsFrom(p.recommendations?.given),
+    followers: typeof p2.follower_count === "number" ? p2.follower_count : void 0,
+    connections: typeof p2.connections_count === "number" ? p2.connections_count : void 0,
+    received: recommendationsFrom(p2.recommendations?.received),
+    given: recommendationsFrom(p2.recommendations?.given),
     recommendationsThrottled: throttled
   };
 }
@@ -2164,7 +2164,7 @@ function createVillage(opts) {
     });
     return { ok: true, value: r.value.token };
   }
-  async function authed(user, path, body, schema2, onEmpty) {
+  async function authed(user, path, body2, schema2, onEmpty) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const t = await token2(user, attempt > 0);
       if (!t.ok) return t;
@@ -2173,7 +2173,7 @@ function createVillage(opts) {
         url: `${base2}${path}`,
         method: "POST",
         headers: { authorization: `Bearer ${t.value}` },
-        body,
+        body: body2,
         schema: schema2,
         emptyOn: [404],
         onEmpty
@@ -2342,7 +2342,8 @@ function makeMailer(env2, doFetch) {
           from: env2.resendFrom || DEFAULT_MAIL_FROM,
           to: [m.to],
           subject: m.subject,
-          text: m.text
+          text: m.text,
+          ...m.html ? { html: m.html } : {}
         })
       });
       if (!res.ok) {
@@ -2380,7 +2381,7 @@ var villages = /* @__PURE__ */ new WeakMap();
 function makeServices(cfg, base2) {
   const now = base2.now ?? (() => /* @__PURE__ */ new Date());
   const doFetch = cfg.fetch ?? ((...a) => fetch(...a));
-  const p = { fetch: doFetch, sleep: cfg.sleep, random: cfg.random, clock: () => now().getTime() };
+  const p2 = { fetch: doFetch, sleep: cfg.sleep, random: cfg.random, clock: () => now().getTime() };
   const gate = (name) => switchGate(base2.db, name);
   const env2 = cfg.env;
   const google = googleConfigOf(env2, doFetch, now);
@@ -2407,23 +2408,23 @@ function makeServices(cfg, base2) {
       enabled: gate("anthropic"),
       batch: env2.claudeBatch !== void 0 && batchFlagOn(env2.claudeBatch)
     }),
-    exa: createExa({ ...p, apiKey: env2.exaKey, gate: gate("exa") }),
+    exa: createExa({ ...p2, apiKey: env2.exaKey, gate: gate("exa") }),
     unipile: createUnipileResearch({
-      ...p,
+      ...p2,
       apiKey: env2.unipileKey,
       baseUrl: env2.unipileBase,
       gate: gate("unipile_reads"),
       targetTake
     }),
-    apollo: createApollo({ ...p, apiKey: env2.apolloKey, gate: gate("apollo") }),
-    hunter: createHunter({ ...p, apiKey: env2.hunterKey, gate: gate("hunter") }),
-    enrow: createEnrow({ ...p, apiKey: env2.enrowKey, gate: gate("enrow") }),
-    icypeas: createIcypeas({ ...p, apiKey: env2.icypeasKey, gate: gate("icypeas") }),
-    reoon: createReoon({ ...p, apiKey: env2.reoonKey, gate: gate("reoon") }),
-    semanticScholar: createSemanticScholar({ ...p, apiKey: env2.semanticScholarKey, anonymous: true }),
+    apollo: createApollo({ ...p2, apiKey: env2.apolloKey, gate: gate("apollo") }),
+    hunter: createHunter({ ...p2, apiKey: env2.hunterKey, gate: gate("hunter") }),
+    enrow: createEnrow({ ...p2, apiKey: env2.enrowKey, gate: gate("enrow") }),
+    icypeas: createIcypeas({ ...p2, apiKey: env2.icypeasKey, gate: gate("icypeas") }),
+    reoon: createReoon({ ...p2, apiKey: env2.reoonKey, gate: gate("reoon") }),
+    semanticScholar: createSemanticScholar({ ...p2, apiKey: env2.semanticScholarKey, anonymous: true }),
     village: villageFor(
       cfg,
-      () => createVillage({ ...p, secretKey: env2.villageKey, baseUrl: env2.villageBase, gate: gate("village") })
+      () => createVillage({ ...p2, secretKey: env2.villageKey, baseUrl: env2.villageBase, gate: gate("village") })
     ),
     embed: cfg.embed ?? supabaseEmbed(),
     mailer: makeMailer(env2, doFetch),
@@ -2681,6 +2682,194 @@ async function sourceIsOn(db2, userId, source, envList = []) {
   const [r] = await db2.sql`
     select state from orbit.source_states where user_id = ${userId}::uuid and source = ${source}`;
   return r?.state === "on";
+}
+
+// supabase/functions/_shared/email/layout.ts
+var SITE_URL = "https://tryorbit.today";
+var MARK_URL = `${SITE_URL}/icon-192.png`;
+var FONT = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+var C = {
+  page: "#fdfcfc",
+  ink: "#1c1a17",
+  ink2: "#4f4b45",
+  ink3: "#777169",
+  line: "#e8e6e2",
+  accent: "#0f3d2e",
+  soft: "#e9f2ee",
+  dash: "#cfccc6"
+};
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+var httpUrl = (u2) => /^https?:\/\/[^\s<>"']+$/i.test(u2.trim()) ? u2.trim() : void 0;
+var preheaderHtml = (s) => `<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:${C.page}">${escapeHtml(s)}${"&#847;&zwnj;&nbsp;".repeat(60)}</div>`;
+var TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
+var p = (s, cls, style, margin = "0") => `<p class="${cls}" style="margin:${margin};${style}">${escapeHtml(s)}</p>`;
+var body = (s, last) => p(s, "o-ink2", `font:400 15px/24px ${FONT};color:${C.ink2}`, last ? "0" : "0 0 14px");
+function box(cells, pad3) {
+  const w = Math.floor(100 / cells.length);
+  const tds = cells.map(
+    (c, i) => `<td class="o-line" width="${w}%" valign="top" style="padding:${pad3};${i ? `border-left:1px solid ${C.line};` : ""}">${c}</td>`
+  ).join("\n");
+  return `<table ${TABLE} width="100%" class="o-line" style="border:1px solid ${C.line};border-radius:10px;border-collapse:separate">
+<tr>
+${tds}
+</tr>
+</table>`;
+}
+var label = (s, tone) => p(
+  s,
+  tone === "yes" ? "o-accent" : "o-ink3",
+  `font:600 11px/16px ${FONT};letter-spacing:0.06em;text-transform:uppercase;color:${tone === "yes" ? C.accent : C.ink3}`,
+  "0 0 8px"
+);
+function column(c) {
+  const mark = c.tone === "yes" ? `<span class="o-accent" style="color:${C.accent};font-weight:700">&#10003;</span>` : `<span class="o-ink3" style="color:${C.ink3}">&#215;</span>`;
+  const items = c.items.map(
+    (it) => `<tr><td width="18" valign="top" style="font:400 14px/22px ${FONT}">${mark}</td><td class="o-ink" valign="top" style="font:400 14px/22px ${FONT};color:${C.ink}">${escapeHtml(it)}</td></tr>`
+  ).join("\n");
+  return `${label(c.title, c.tone)}
+<table ${TABLE}>
+${items}
+</table>`;
+}
+var stat = (s) => `${p(s.value, "o-ink", `font:600 24px/30px ${FONT};letter-spacing:-0.02em;color:${C.ink}`)}
+${p(s.label, "o-ink3", `font:400 13px/20px ${FONT};color:${C.ink3}`)}`;
+function rowsTable(rows) {
+  const trs = rows.map((r, i) => {
+    const edge = i ? `border-top:1px solid ${C.line};` : "";
+    return `<tr><td class="o-ink o-line" valign="top" style="padding:11px 16px 11px 0;${edge}font:400 14px/20px ${FONT};color:${C.ink}">${escapeHtml(r.label)}</td><td class="o-ink o-line" valign="top" align="right" style="padding:11px 0;${edge}font:600 14px/20px ${FONT};color:${C.ink};white-space:nowrap">${escapeHtml(r.value)}</td></tr>`;
+  }).join("\n");
+  return `<table ${TABLE} width="100%" class="o-line" style="border-top:1px solid ${C.line};border-bottom:1px solid ${C.line}">
+${trs}
+</table>`;
+}
+function smallPrint(lines) {
+  return lines.filter((l) => l.trim()).map((l) => {
+    if (/:$/.test(l.trim()))
+      return p(l.trim(), "o-ink", `font:600 13px/20px ${FONT};color:${C.ink}`, "14px 0 4px");
+    if (l.startsWith("- "))
+      return `<table ${TABLE} width="100%"><tr><td class="o-ink3" width="14" valign="top" style="font:400 13px/20px ${FONT};color:${C.ink3}">&#8226;</td><td class="o-ink2" valign="top" style="padding:0 0 4px;font:400 13px/20px ${FONT};color:${C.ink2}">${escapeHtml(l.slice(2))}</td></tr></table>`;
+    return p(l, "o-ink2", `font:400 13px/20px ${FONT};color:${C.ink2}`, "0 0 4px");
+  }).join("\n");
+}
+function button(cta) {
+  const href = escapeHtml(cta.url);
+  return `<table ${TABLE}>
+<tr><td class="o-btn" align="center" bgcolor="${C.accent}" style="background-color:${C.accent};border-radius:8px">
+<a href="${href}" target="_blank" style="display:inline-block;padding:12px 22px;font:600 15px/20px ${FONT};color:#ffffff;text-decoration:none;border-radius:8px;mso-padding-alt:0"><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%;mso-text-raise:24pt">&nbsp;</i><![endif]--><span style="color:#ffffff;mso-text-raise:12pt">${escapeHtml(cta.label)}</span><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%">&nbsp;</i><![endif]--></a>
+</td></tr>
+</table>`;
+}
+var gap = (px) => `<div style="height:${px}px;line-height:${px}px;font-size:${px}px;mso-line-height-rule:exactly">&nbsp;</div>`;
+var STYLE = `<style>
+@media (prefers-color-scheme:dark){
+.o-page{background-color:#151412!important}
+.o-ink{color:#f4f2ef!important}
+.o-ink2{color:#c2bdb5!important}
+.o-ink3{color:#928c82!important}
+.o-line{border-color:#302e2a!important}
+.o-accent{color:#8fcdb2!important}
+.o-soft{background-color:#1b352b!important;color:#bfe3d2!important}
+.o-btn{background-color:#1f5a45!important}
+.o-mark{border-color:#ffffff!important}
+.o-dash{border-color:#57534c!important}
+}
+@media (max-width:480px){
+.o-pad{padding:28px 20px 36px!important}
+.o-h1{font-size:23px!important;line-height:30px!important}
+}
+</style>`;
+function renderEmail(spec) {
+  const url = spec.cta ? httpUrl(spec.cta.url) : void 0;
+  const cta = spec.cta && url ? { label: spec.cta.label, url } : void 0;
+  const paragraphs2 = (spec.paragraphs ?? []).filter((s) => s.trim());
+  const closing = (spec.closing ?? []).filter((s) => s.trim());
+  const footer = [spec.footer].flat().filter((s) => s.trim());
+  const blocks2 = [];
+  blocks2.push(`<table ${TABLE}>
+<tr>
+<td valign="middle" style="padding:0 9px 0 0"><img class="o-mark" src="${MARK_URL}" width="26" height="26" alt="Orbit" style="display:block;width:26px;height:26px;border:1px solid ${C.line};border-radius:7px;outline:none"></td>
+<td class="o-ink" valign="middle" style="font:600 16px/28px ${FONT};letter-spacing:-0.01em;color:${C.ink}">Orbit</td>
+</tr>
+</table>`);
+  blocks2.push(gap(36));
+  const initials = spec.initials?.trim();
+  if (initials) {
+    const pair = spec.pairedWith?.trim();
+    const second = pair ? `
+<td class="o-ink3" width="28" align="center" valign="middle" style="width:28px;font:400 16px/46px ${FONT};color:${C.ink3}">+</td>
+<td class="o-ink3 o-dash" width="46" height="46" align="center" valign="middle" style="width:46px;height:46px;border:1px dashed ${C.dash};border-radius:24px;font:500 13px/46px ${FONT};color:${C.ink3}">${escapeHtml(pair)}</td>` : "";
+    blocks2.push(`<table ${TABLE}>
+<tr>
+<td class="o-soft" width="48" height="48" align="center" valign="middle" bgcolor="${C.soft}" style="width:48px;height:48px;background-color:${C.soft};border-radius:24px;font:600 16px/48px ${FONT};letter-spacing:0.02em;color:${C.accent}">${escapeHtml(initials)}</td>${second}
+</tr>
+</table>`);
+    blocks2.push(gap(20));
+  }
+  blocks2.push(
+    `<h1 class="o-ink o-h1" style="margin:0;padding:0;font:600 26px/33px ${FONT};letter-spacing:-0.02em;color:${C.ink}">${escapeHtml(spec.headline)}</h1>`
+  );
+  if (paragraphs2.length) {
+    blocks2.push(gap(12));
+    blocks2.push(paragraphs2.map((s, i) => body(s, i === paragraphs2.length - 1)).join("\n"));
+  }
+  if (spec.stats?.length) blocks2.push(gap(24), box(spec.stats.map(stat), "16px 20px"));
+  if (spec.columns?.length) blocks2.push(gap(24), box(spec.columns.map(column), "16px 16px 14px"));
+  if (spec.rows?.length) blocks2.push(gap(24), rowsTable(spec.rows));
+  if (spec.lines?.some((l) => l.trim())) blocks2.push(gap(16), smallPrint(spec.lines));
+  if (cta) {
+    blocks2.push(gap(28), button(cta), gap(16));
+    blocks2.push(
+      `<p class="o-ink3" style="margin:0;font:400 13px/20px ${FONT};color:${C.ink3}">Or paste this link into your browser:<br><a class="o-ink2" href="${escapeHtml(cta.url)}" target="_blank" style="color:${C.ink2};text-decoration:underline;word-wrap:break-word;overflow-wrap:anywhere">${escapeHtml(cta.url)}</a></p>`
+    );
+  }
+  if (spec.note?.trim())
+    blocks2.push(gap(10), p(spec.note, "o-ink3", `font:400 13px/20px ${FONT};color:${C.ink3}`));
+  if (closing.length)
+    blocks2.push(gap(24), closing.map((s, i) => body(s, i === closing.length - 1)).join("\n"));
+  if (spec.signoff?.trim())
+    blocks2.push(gap(14), p(spec.signoff, "o-ink", `font:500 15px/24px ${FONT};color:${C.ink}`));
+  blocks2.push(gap(36));
+  blocks2.push(`<table ${TABLE} width="100%">
+<tr><td class="o-line" style="border-top:1px solid ${C.line};padding:18px 0 0">
+${footer.map((l) => p(l, "o-ink3", `font:400 12px/18px ${FONT};color:${C.ink3}`)).join("\n")}
+<p class="o-ink3" style="margin:8px 0 0;font:400 12px/18px ${FONT};color:${C.ink3}">Orbit &#183; <a class="o-ink3" href="${SITE_URL}" target="_blank" style="color:${C.ink3};text-decoration:underline">tryorbit.today</a></p>
+</td></tr>
+</table>`);
+  const html = `<!doctype html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>${escapeHtml(spec.subject)}</title>
+<!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
+${STYLE}
+</head>
+<body class="o-page" style="margin:0;padding:0;background-color:${C.page};-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%">
+${preheaderHtml(spec.preheader)}
+<table ${TABLE} width="100%" class="o-page" bgcolor="${C.page}" style="background-color:${C.page}">
+<tr><td align="center" style="padding:0">
+<!--[if mso]><table ${TABLE} width="560" align="center"><tr><td><![endif]-->
+<table ${TABLE} width="100%" style="max-width:560px;margin:0 auto">
+<tr><td class="o-pad" align="left" style="padding:40px 24px 48px">
+${blocks2.join("\n")}
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>
+`;
+  const text4 = cta && !spec.text.includes(cta.url) ? `${spec.text.trimEnd()}
+
+${cta.url}` : spec.text;
+  return { subject: spec.subject, html, text: text4 };
 }
 
 // packages/core/src/roles/level.ts
@@ -2946,10 +3135,10 @@ function buildPlaceIndex(data) {
   const metroByAlias = /* @__PURE__ */ new Map();
   const metroLabel = /* @__PURE__ */ new Map();
   const metroCountry = /* @__PURE__ */ new Map();
-  for (const [id, label2, aliases, cc] of data.metros) {
-    metroLabel.set(id, label2);
+  for (const [id, label3, aliases, cc] of data.metros) {
+    metroLabel.set(id, label3);
     metroCountry.set(id, cc);
-    metroByAlias.set(foldPlace(label2), id);
+    metroByAlias.set(foldPlace(label3), id);
     for (const a of aliases) if (!metroByAlias.has(a)) metroByAlias.set(a, id);
   }
   const countryByName = /* @__PURE__ */ new Map();
@@ -2975,7 +3164,7 @@ function buildPlaceIndex(data) {
     const remote = /\bremote\b/.test(t) || void 0;
     const metroWhole = metroByAlias.get(t) ?? metroByAlias.get(t.replace(/^greater /, "").replace(/ (metropolitan|metro) area$| area$| region$/, ""));
     if (metroWhole) return { metro: metroWhole, country: metroCountry.get(metroWhole), remote };
-    const parts = raw.split(",").map((p) => foldPlace(p)).filter(Boolean);
+    const parts = raw.split(",").map((p2) => foldPlace(p2)).filter(Boolean);
     let country;
     let region;
     if (parts.length > 1) {
@@ -10756,7 +10945,7 @@ function cleanRaw(raw) {
 function parseName(raw) {
   if (!raw) return { first: "", last: "", full: "", normalized: "" };
   const s = cleanRaw(raw);
-  const parts = s.split(",").map((p) => p.trim()).filter((p) => p && !isTagPart(p));
+  const parts = s.split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
   let tokens2;
   if (parts.length >= 2) {
     const head = cleanTokens(parts[0]);
@@ -10772,7 +10961,7 @@ function nameFromParts(firstRaw, lastRaw) {
   if (!l) return parseName(f);
   if (!f) return parseName(l);
   const clean4 = (x) => {
-    const parts = cleanRaw(x).split(",").map((p) => p.trim()).filter((p) => p && !isTagPart(p));
+    const parts = cleanRaw(x).split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
     return cleanTokens(parts[0] ?? "");
   };
   const ft = clean4(f);
@@ -11434,12 +11623,12 @@ function readInvesting(title, org, otherJob = false) {
     if ((!before || VC_KIND.test(before)) && !OTHER_JOB_TAIL.test(vc[3] ?? "")) return "sure";
   }
   if (!banker) {
-    const body = t.trim();
-    if (!NOT_INVESTING_ORG.test(o) && FUND_ROLE.test(body)) {
+    const body2 = t.trim();
+    if (!NOT_INVESTING_ORG.test(o) && FUND_ROLE.test(body2)) {
       if (INVESTING_ORG.test(o)) return "sure";
       if (MAYBE_INVESTING_ORG.test(o)) return "maybe";
     }
-    const inTitle = /^(.+?)\s*(?:,| - | at | of |@)\s*(.+)$/.exec(body);
+    const inTitle = /^(.+?)\s*(?:,| - | at | of |@)\s*(.+)$/.exec(body2);
     if (inTitle && FUND_ROLE.test(inTitle[1].trim()) && !NOT_INVESTING_ORG.test(inTitle[2])) {
       if (INVESTING_ORG.test(inTitle[2])) return "sure";
       if (MAYBE_INVESTING_ORG.test(inTitle[2])) return "maybe";
@@ -11701,14 +11890,14 @@ function familyOf(title, team, category) {
   return void 0;
 }
 function regionish(part2) {
-  const p = part2.trim();
-  if (/^[A-Z]{2}$/.test(p)) return p in PLACES_DATA.usAbbr || p in PLACES_DATA.countries || p === "UK";
-  if (/^(USA|UAE)$/.test(p)) return true;
-  if (/^[A-Z]{3,}$/.test(p)) return false;
-  if (/^(remote|hybrid|on-?site|hq|headquarters)$/i.test(p)) return true;
-  const t = places().target(p);
+  const p2 = part2.trim();
+  if (/^[A-Z]{2}$/.test(p2)) return p2 in PLACES_DATA.usAbbr || p2 in PLACES_DATA.countries || p2 === "UK";
+  if (/^(USA|UAE)$/.test(p2)) return true;
+  if (/^[A-Z]{3,}$/.test(p2)) return false;
+  if (/^(remote|hybrid|on-?site|hq|headquarters)$/i.test(p2)) return true;
+  const t = places().target(p2);
   if (!t || t.metro) return false;
-  const f = foldPlace(p);
+  const f = foldPlace(p2);
   if (t.country && !t.region) return true;
   return t.region === f;
 }
@@ -11716,14 +11905,14 @@ function isCountry(part2) {
   const t = places().target(part2);
   return !!t?.country && !t.region && !t.metro;
 }
-function cleanPlace(p) {
-  if (/^\s*(n\/?a|tbd|tba|various|multiple locations|none)\s*$/i.test(p)) return "";
-  return p.replace(/\((?:hq|headquarters|on-?site|onsite|in[- ]office|office)\)/gi, "").replace(/\s+/g, " ").replace(/^[\s,;-]+|[\s,;-]+$/g, "").trim();
+function cleanPlace(p2) {
+  if (/^\s*(n\/?a|tbd|tba|various|multiple locations|none)\s*$/i.test(p2)) return "";
+  return p2.replace(/\((?:hq|headquarters|on-?site|onsite|in[- ]office|office)\)/gi, "").replace(/\s+/g, " ").replace(/^[\s,;-]+|[\s,;-]+$/g, "").trim();
 }
 function splitPlaces(locations) {
   const out = [];
-  const add2 = (p) => {
-    const c = cleanPlace(p);
+  const add2 = (p2) => {
+    const c = cleanPlace(p2);
     if (c && !out.some((o) => o.toLowerCase() === c.toLowerCase())) out.push(c);
   };
   for (const raw of locations) {
@@ -11753,8 +11942,8 @@ function splitPlaces(locations) {
 }
 function countriesOf(placeList, extra) {
   const out = /* @__PURE__ */ new Set();
-  for (const p of placeList) {
-    const clean4 = p.replace(/\bremote\b[\s:-]*/i, "").replace(/[()]/g, " ").trim() || p;
+  for (const p2 of placeList) {
+    const clean4 = p2.replace(/\bremote\b[\s:-]*/i, "").replace(/[()]/g, " ").trim() || p2;
     const r = places().read(clean4) ?? places().read(clean4.split(",").reverse().join(","));
     if (r?.country) out.add(r.country);
   }
@@ -11777,8 +11966,8 @@ function remoteOf(given, placeList, title) {
 }
 function placeKeys(placeList) {
   const out = /* @__PURE__ */ new Set();
-  for (const p of placeList) {
-    const f = foldPlace(p.split(",")[0] ?? "");
+  for (const p2 of placeList) {
+    const f = foldPlace(p2.split(",")[0] ?? "");
     if (!f) continue;
     out.add(
       /\bremote\b/.test(f) ? "remote" : f.replace(/^greater /, "").replace(/ (metropolitan )?area$/, "")
@@ -12186,7 +12375,7 @@ async function linkRepeatsFromLists(db2, boardRows) {
   if (pairs.length)
     await db2.sql`
       update orbit_private.jobs s set dupe_of = p.to_id
-        from jsonb_to_recordset(${JSON.stringify(pairs.map((p) => ({ id: p.id, to_id: p.to })))}::jsonb) as p(id uuid, to_id uuid)
+        from jsonb_to_recordset(${JSON.stringify(pairs.map((p2) => ({ id: p2.id, to_id: p2.to })))}::jsonb) as p(id uuid, to_id uuid)
        where s.id = p.id`;
 }
 async function keep(db2, listings, o) {
@@ -12486,21 +12675,21 @@ var REMOTE2 = {
   "on-site": "on_site",
   onsite: "on_site"
 };
-function leverText(p) {
+function leverText(p2) {
   const parts = [
-    str2(p.descriptionPlain) ?? (typeof p.description === "string" ? pageText(p.description) : "")
+    str2(p2.descriptionPlain) ?? (typeof p2.description === "string" ? pageText(p2.description) : "")
   ];
-  for (const l of arr(p.lists)) {
+  for (const l of arr(p2.lists)) {
     const o = obj(l);
     if (!o) continue;
     parts.push(`${str2(o.text) ?? ""}
 ${typeof o.content === "string" ? pageText(o.content) : ""}`);
   }
-  parts.push(str2(p.additionalPlain) ?? (typeof p.additional === "string" ? pageText(p.additional) : ""));
+  parts.push(str2(p2.additionalPlain) ?? (typeof p2.additional === "string" ? pageText(p2.additional) : ""));
   return parts.filter((x) => x?.trim()).join("\n\n");
 }
-function leverPay(p) {
-  const s = obj(p.salaryRange);
+function leverPay(p2) {
+  const s = obj(p2.salaryRange);
   if (!s || !num(s.min) && !num(s.max)) return void 0;
   const interval = String(s.interval ?? "");
   return {
@@ -12510,11 +12699,11 @@ function leverPay(p) {
     per: /hour/i.test(interval) ? "hour" : /month/i.test(interval) ? "month" : "year"
   };
 }
-function leverListing(p, companyName) {
-  const id = str2(p.id);
-  const title = str2(p.text);
+function leverListing(p2, companyName) {
+  const id = str2(p2.id);
+  const title = str2(p2.text);
   if (!id || !title) return void 0;
-  const c = obj(p.categories) ?? {};
+  const c = obj(p2.categories) ?? {};
   const all = arr(c.allLocations).map((x) => str2(x)).filter((x) => !!x);
   const one = str2(c.location);
   return {
@@ -12524,13 +12713,13 @@ function leverListing(p, companyName) {
     title,
     team: str2(c.team) ?? str2(c.department),
     locations: all.length ? all : one ? [one] : [],
-    remote: REMOTE2[String(p.workplaceType ?? "").toLowerCase()],
-    pay: leverPay(p),
-    url: str2(p.hostedUrl) ?? "",
-    applyUrl: str2(p.applyUrl),
-    postedAt: isoOf(num(p.createdAt)),
-    text: leverText(p),
-    meta: { commitment: str2(c.commitment), department: str2(c.department), country: str2(p.country) }
+    remote: REMOTE2[String(p2.workplaceType ?? "").toLowerCase()],
+    pay: leverPay(p2),
+    url: str2(p2.hostedUrl) ?? "",
+    applyUrl: str2(p2.applyUrl),
+    postedAt: isoOf(num(p2.createdAt)),
+    text: leverText(p2),
+    meta: { commitment: str2(c.commitment), department: str2(c.department), country: str2(p2.country) }
   };
 }
 async function readLever(net, token2, companyName) {
@@ -12548,8 +12737,8 @@ async function readLever(net, token2, companyName) {
       return page2 === 0 ? { ...got, requests } : { ok: true, listings, bytes, complete: false, requests };
     bytes += got.bytes;
     if (!Array.isArray(got.value)) return { ...fail("bad_shape", "not a list of postings"), requests };
-    for (const p of got.value) {
-      const l = obj(p) && leverListing(obj(p), companyName);
+    for (const p2 of got.value) {
+      const l = obj(p2) && leverListing(obj(p2), companyName);
       if (l) listings.push(l);
     }
     if (got.value.length < LEVER_PAGE) return { ok: true, listings, bytes, complete: true, requests };
@@ -12560,8 +12749,8 @@ async function readLeverJob(net, token2, id, companyName) {
   const { base: base2 } = leverBase(token2);
   const got = await askJson(net, `${base2}/${encodeURIComponent(id)}?mode=json`, { maxBytes: 2e6 });
   if (!got.ok) return got;
-  const p = obj(got.value);
-  const l = p && leverListing(p, companyName);
+  const p2 = obj(got.value);
+  const l = p2 && leverListing(p2, companyName);
   return l ? { ok: true, value: l, bytes: got.bytes } : fail("bad_shape", "not a posting");
 }
 Object.setPrototypeOf(REMOTE2, null);
@@ -12676,29 +12865,29 @@ async function readSmartRecruiters(net, token2, companyName) {
     const content = o?.content;
     if (!Array.isArray(content)) return { ...fail("bad_shape", "no content"), requests };
     for (const raw of content) {
-      const p = obj(raw);
-      const id = str2(p?.id);
-      const title = str2(p?.name);
-      if (!p || !id || !title) continue;
-      const loc = obj(p.location) ?? {};
+      const p2 = obj(raw);
+      const id = str2(p2?.id);
+      const title = str2(p2?.name);
+      if (!p2 || !id || !title) continue;
+      const loc = obj(p2.location) ?? {};
       const place = str2(loc.fullLocation) ?? [str2(loc.city), str2(loc.region), str2(loc.country)?.toUpperCase()].filter(Boolean).join(", ");
       listings.push({
         source: "smartrecruiters",
         externalId: `${token2}/${id}`,
-        companyName: str2(obj(p.company)?.name) ?? companyName ?? token2,
+        companyName: str2(obj(p2.company)?.name) ?? companyName ?? token2,
         title,
-        team: str2(obj(p.department)?.label),
+        team: str2(obj(p2.department)?.label),
         locations: place ? [place] : [],
         remote: loc.remote === true ? "remote" : loc.hybrid === true ? "hybrid" : void 0,
-        level: SR_LEVEL[String(obj(p.experienceLevel)?.id ?? "")],
-        language: str2(obj(p.language)?.code),
+        level: SR_LEVEL[String(obj(p2.experienceLevel)?.id ?? "")],
+        language: str2(obj(p2.language)?.code),
         url: `https://jobs.smartrecruiters.com/${token2}/${id}`,
-        postedAt: isoOf(p.releasedDate),
+        postedAt: isoOf(p2.releasedDate),
         meta: {
-          employment: str2(obj(p.typeOfEmployment)?.label),
-          experience: str2(obj(p.experienceLevel)?.id),
-          function: str2(obj(p.function)?.label),
-          ref: str2(p.refNumber)
+          employment: str2(obj(p2.typeOfEmployment)?.label),
+          experience: str2(obj(p2.experienceLevel)?.id),
+          function: str2(obj(p2.function)?.label),
+          ref: str2(p2.refNumber)
         }
       });
     }
@@ -13013,11 +13202,11 @@ async function readWorkday(net, token2, companyName, maxPages = WORKDAY_MAX_PAGE
     if (!Array.isArray(posts)) return { ...fail("bad_shape", "no jobPostings"), requests };
     if (page2 === 0) total = num(o?.total);
     for (const raw of posts) {
-      const p = obj(raw);
-      const title = str2(p?.title);
-      const path = str2(p?.externalPath);
-      if (!p || !title || !path) continue;
-      const where = str2(p.locationsText);
+      const p2 = obj(raw);
+      const title = str2(p2?.title);
+      const path = str2(p2?.externalPath);
+      if (!p2 || !title || !path) continue;
+      const where = str2(p2.locationsText);
       const several = !!where && /^\d+\s+locations?$/i.test(where);
       const first = several ? workdayPathPlace(path) : where;
       listings.push({
@@ -13027,10 +13216,10 @@ async function readWorkday(net, token2, companyName, maxPages = WORKDAY_MAX_PAGE
         title,
         locations: first ? [first] : [],
         url: `https://${w.host}/${w.site}${path}`,
-        postedAt: workdayPosted(str2(p.postedOn), now),
+        postedAt: workdayPosted(str2(p2.postedOn), now),
         meta: {
           path,
-          requisitionId: str2(arr(p.bulletFields)[0]),
+          requisitionId: str2(arr(p2.bulletFields)[0]),
           ...several ? { locationsText: where } : {}
         }
       });
@@ -13563,7 +13752,7 @@ async function unipileDigest(db2, now) {
     select created_at, details from orbit.audit_log
      where action = 'unipile.reconcile' and created_at > ${new Date(now.getTime() - 36 * 36e5)}::timestamptz
      order by created_at desc limit 1`;
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select count(*) as n from orbit.integration_accounts where provider = 'linkedin' and status = 'parked'`;
   if (!r) return null;
   const d = r.details ?? {};
@@ -13575,7 +13764,7 @@ async function unipileDigest(db2, now) {
     orbitOrphans: (d.orbitOrphans ?? []).map((o) => ({ id: o.id, createdAt: o.createdAt, reason: o.reason })),
     notOrbitCount: num2(d.notOrbit?.count),
     notOrbitLinkedin: (d.notOrbit?.linkedin ?? []).map((a) => a.id),
-    parked: num2(p?.n)
+    parked: num2(p2?.n)
   };
 }
 var LABELS = {
@@ -13587,13 +13776,9 @@ var LABELS = {
   switchedOff: "Providers switched off",
   unipileOrphans: "Unipile LinkedIn accounts Orbit made that no student holds"
 };
-function costDigestText(d) {
+var FULL_DIGEST = "The full digest is in the audit log (action cost.digest).";
+function detailLines(d) {
   const lines = [
-    `Orbit spend for ${d.day} (UTC)`,
-    "",
-    "Over the line:",
-    ...d.crossed.map((c) => `- ${LABELS[c.key] ?? c.key}: ${c.value} (limit ${c.limit})`),
-    "",
     `Total recorded: $${d.totalUsd.toFixed(2)}. Anthropic: $${d.anthropicUsd.toFixed(2)}.`,
     `Hunter credits this month: ${d.hunterMonthCredits}.`,
     `Jobs: ${d.jobs.runs} runs, ${d.jobs.errors} errors, ${d.jobs.isolateDeaths} isolate deaths, ${d.jobs.deadLetters} dead letters.`
@@ -13616,11 +13801,35 @@ function costDigestText(d) {
   if (d.roles) lines.push(...rolesDigestLines(d.roles));
   if (d.providers.length) {
     lines.push("", "By provider:");
-    for (const p of d.providers.slice(0, 12))
-      lines.push(`- ${p.provider} ${p.operation}: $${p.usd.toFixed(4)} over ${p.calls} calls`);
+    for (const p2 of d.providers.slice(0, 12))
+      lines.push(`- ${p2.provider} ${p2.operation}: $${p2.usd.toFixed(4)} over ${p2.calls} calls`);
   }
-  lines.push("", "The full digest is in the audit log (action cost.digest).");
-  return lines.join("\n");
+  return lines;
+}
+function costDigestText(d) {
+  return [
+    `Orbit spend for ${d.day} (UTC)`,
+    "",
+    "Over the line:",
+    ...d.crossed.map((c) => `- ${LABELS[c.key] ?? c.key}: ${c.value} (limit ${c.limit})`),
+    "",
+    ...detailLines(d),
+    "",
+    FULL_DIGEST
+  ].join("\n");
+}
+function costDigestEmail(d) {
+  const n = d.crossed.length;
+  return renderEmail({
+    subject: `Orbit spend ${d.day}: ${n} over the line`,
+    preheader: `Total recorded $${d.totalUsd.toFixed(2)}, Anthropic $${d.anthropicUsd.toFixed(2)}.`,
+    headline: `Spend for ${d.day}`,
+    paragraphs: [`${n === 1 ? "One number is" : `${n} numbers are`} over the line for the day (UTC).`],
+    rows: d.crossed.map((c) => ({ label: LABELS[c.key] ?? c.key, value: `${c.value} (limit ${c.limit})` })),
+    lines: detailLines(d),
+    footer: ["You get this as the owner when a threshold is crossed.", FULL_DIGEST],
+    text: costDigestText(d)
+  });
 }
 function costHandlers(deps = {}) {
   return {
@@ -13635,11 +13844,7 @@ function costHandlers(deps = {}) {
             select email from orbit.users where id = ${deps.ownerId}::uuid and deleted_at is null`;
           if (!owner) digest.mailError = "no_owner";
           else {
-            const sent = await deps.mailer.send({
-              to: owner.email,
-              subject: `Orbit spend ${digest.day}: ${digest.crossed.length} over the line`,
-              text: costDigestText(digest)
-            });
+            const sent = await deps.mailer.send({ to: owner.email, ...costDigestEmail(digest) });
             digest.mailed = sent.ok;
             if (!sent.ok) digest.mailError = sent.error;
           }
@@ -14016,9 +14221,9 @@ var QuotaPacer = class {
 };
 async function reason(res) {
   try {
-    const body = await res.json();
-    if (typeof body.error === "string") return body.error;
-    return body.error?.errors?.[0]?.reason ?? body.error?.status ?? "error";
+    const body2 = await res.json();
+    if (typeof body2.error === "string") return body2.error;
+    return body2.error?.errors?.[0]?.reason ?? body2.error?.status ?? "error";
   } catch {
     return "error";
   }
@@ -14031,12 +14236,12 @@ function googleClient(deps) {
   const random = deps.random ?? Math.random;
   const pacers = deps.pacers ?? /* @__PURE__ */ new Map();
   const pacer = (userId) => {
-    let p = pacers.get(userId);
-    if (!p) {
-      p = new QuotaPacer({ clock, sleep });
-      pacers.set(userId, p);
+    let p2 = pacers.get(userId);
+    if (!p2) {
+      p2 = new QuotaPacer({ clock, sleep });
+      pacers.set(userId, p2);
     }
-    return p;
+    return p2;
   };
   return {
     async request(userId, r) {
@@ -14485,10 +14690,10 @@ var VAGUE = /* @__PURE__ */ new Set([
   "too much"
 ]);
 var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function hasPhrase(body, phrase) {
+function hasPhrase(body2, phrase) {
   const norm3 = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
   const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(norm3(phrase))}($|[^\\p{L}\\p{N}])`, "iu");
-  return re.test(norm3(body));
+  return re.test(norm3(body2));
 }
 function clauses(text4) {
   return text4.split(
@@ -14553,10 +14758,10 @@ function neverDoChecks(text4, subject = {}) {
   }
   return out;
 }
-function brokenNeverRules(body, neverDo, subject = {}) {
+function brokenNeverRules(body2, neverDo, subject = {}) {
   return [
     ...new Set(
-      neverDoChecks(neverDo, subject).filter((c) => c.breaks(body)).map((c) => c.rule)
+      neverDoChecks(neverDo, subject).filter((c) => c.breaks(body2)).map((c) => c.rule)
     )
   ];
 }
@@ -14748,7 +14953,7 @@ function fmt(tz) {
 var DOW_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function zonedParts(instant, tz) {
   const parts = fmt(tz).formatToParts(instant);
-  const get = (type) => parts.find((p) => p.type === type)?.value ?? "0";
+  const get = (type) => parts.find((p2) => p2.type === type)?.value ?? "0";
   return {
     y: Number(get("year")),
     m: Number(get("month")),
@@ -14760,8 +14965,8 @@ function zonedParts(instant, tz) {
   };
 }
 function offsetMs(instant, tz) {
-  const p = zonedParts(instant, tz);
-  const asUtc = Date.UTC(p.y, p.m - 1, p.d, p.h, p.min, p.s);
+  const p2 = zonedParts(instant, tz);
+  const asUtc = Date.UTC(p2.y, p2.m - 1, p2.d, p2.h, p2.min, p2.s);
   return asUtc - Math.floor(instant.getTime() / 1e3) * 1e3;
 }
 function zonedTimeToUtc(y, m, d, h, min, tz) {
@@ -15095,7 +15300,7 @@ function interpretChunk(text4, chunk, weekAt = () => void 0, ctx = {}) {
           const timeRaw = text4.slice(t.start, stop);
           const anchorRaw = text4.slice(d.anchorStart, d.anchorEnd);
           const raw = d.anchorStart <= t.start && t.start - d.anchorEnd < 24 ? text4.slice(d.anchorStart, stop) : d.anchorStart > t.stop && d.anchorStart - t.stop < 24 ? text4.slice(t.start, Math.max(d.anchorEnd, stop)) : `${anchorRaw} ${timeRaw}`;
-          const p = {
+          const p2 = {
             anchor: a,
             time: t,
             part: d.part,
@@ -15104,8 +15309,8 @@ function interpretChunk(text4, chunk, weekAt = () => void 0, ctx = {}) {
             anchorSpan: d.anchorSpans[ai],
             timeSpan: { start: t.start, end: stop }
           };
-          proposals.push(p);
-          emitted.push(p);
+          proposals.push(p2);
+          emitted.push(p2);
         }
     } else if ((d.anchors.length || d.times.length) && !d.past) leftover.push(d);
     const next = {
@@ -15180,7 +15385,7 @@ function interpretChunk(text4, chunk, weekAt = () => void 0, ctx = {}) {
       case "zone":
         d.zone = t.tz;
         d.zoneEnd = t.end;
-        for (const p of emitted) p.zone ??= t.tz;
+        for (const p2 of emitted) p2.zone ??= t.tz;
         break;
       case "mod":
         mod = t.mod;
@@ -15255,9 +15460,9 @@ function busyAround(text4, start, end) {
   return BUSY_CLAUSE.test(clause2);
 }
 var HAS_CLAUSE_BREAK = new RegExp(CLAUSE_BREAK.source, "i");
-function isTaken(text4, p) {
-  const a = p.anchorSpan;
-  const t = p.timeSpan;
+function isTaken(text4, p2) {
+  const a = p2.anchorSpan;
+  const t = p2.timeSpan;
   const gapLo = Math.min(a.end, t.end);
   const gapHi = Math.max(a.start, t.start);
   if (gapHi <= gapLo || !HAS_CLAUSE_BREAK.test(text4.slice(gapLo, gapHi)))
@@ -15370,29 +15575,29 @@ function extractTimes(text4, reference, opts = {}) {
     }
   }
   const sentenceZones = /* @__PURE__ */ new Map();
-  for (const p of proposals)
-    if (p.zone) {
-      const n = sentenceIndexAt(norm3, p.timeSpan.start);
-      sentenceZones.set(n, (sentenceZones.get(n) ?? /* @__PURE__ */ new Set()).add(p.zone));
+  for (const p2 of proposals)
+    if (p2.zone) {
+      const n = sentenceIndexAt(norm3, p2.timeSpan.start);
+      sentenceZones.set(n, (sentenceZones.get(n) ?? /* @__PURE__ */ new Set()).add(p2.zone));
     }
-  for (const p of proposals) {
-    const zones = sentenceZones.get(sentenceIndexAt(norm3, p.timeSpan.start));
-    if (!p.zone && zones?.size === 1) p.zone = [...zones][0];
+  for (const p2 of proposals) {
+    const zones = sentenceZones.get(sentenceIndexAt(norm3, p2.timeSpan.start));
+    if (!p2.zone && zones?.size === 1) p2.zone = [...zones][0];
   }
   const out = [];
-  for (const p of proposals) {
-    if (isTaken(norm3, p)) continue;
-    const statedZone = p.zone ?? messageZone;
+  for (const p2 of proposals) {
+    if (isTaken(norm3, p2)) continue;
+    const statedZone = p2.zone ?? messageZone;
     const tz = statedZone ?? fallbackTz;
     const now = zonedParts(reference, tz);
     const today = { y: now.y, m: now.m, d: now.d };
-    const hours = resolveHours(p.time, p.part);
+    const hours = resolveHours(p2.time, p2.part);
     const nowHours = now.h + now.min / 60;
-    const date = resolveAnchorDate(p.anchor, today, now.dow, hours.start <= nowHours);
+    const date = resolveAnchorDate(p2.anchor, today, now.dow, hours.start <= nowHours);
     if (!date) continue;
     let startH = hours.start;
     let endH = hours.end;
-    if (p.time.mod === "before" && endH === void 0) {
+    if (p2.time.mod === "before" && endH === void 0) {
       endH = startH;
       startH = Math.max(0, startH - 1);
     }
@@ -15411,7 +15616,7 @@ function extractTimes(text4, reference, opts = {}) {
     out.push({
       startIso: start.toISOString(),
       ...end ? { endIso: end.toISOString() } : {},
-      raw: p.raw,
+      raw: p2.raw,
       ...statedZone ? { timeZone: statedZone } : {}
     });
   }
@@ -15548,13 +15753,13 @@ function isAutoReply(headers3 = {}, subject = "") {
     subject
   );
 }
-function isCalendarNotice(subject = "", body = "", headers3 = {}) {
+function isCalendarNotice(subject = "", body2 = "", headers3 = {}) {
   if (/calendarmessage/i.test(headers3["content-class"] ?? "")) return true;
   if (/calendar-notification@google\.com/i.test(headers3.sender ?? "")) return true;
   return /^\s*(updated invitation|invitation|accepted|declined|tentatively accepted|canceled event|cancelled event|event canceled|new event)( with note)?\s*:/i.test(
     subject
   ) && /(google calendar|invitation from|join (with )?(google meet|zoom|microsoft teams)|view all guest info|reply for |more options|\.ics\b|outlook)/i.test(
-    body
+    body2
   );
 }
 function isAutomatedSender(fromEmail, headers3 = {}, labels = [], displayName) {
@@ -15824,8 +16029,8 @@ var QUOTE_MARKERS = [
   { re: /^-{1,12}\s?(?:Oprindelig besked|Message d'origine|Ursprüngliche Nachricht)\s?-{0,12}\s*$/im }
 ];
 var MOBILE_FOOTER = /^(sent from my [\w ]{2,30}|sent from (outlook|mail|yahoo mail|gmail)( for [\w ]+)?|get outlook for (ios|android)|sent via [\w ]{2,30}|sent with [\w ]{2,30}|envoyé (de|depuis) mon [\p{L} ]{2,30}|enviado desde mi [\p{L} ]{2,30}|gesendet von meinem [\p{L} ]{2,30}|verzonden vanaf mijn [\p{L} ]{2,30}|verstuurd vanaf mijn [\p{L} ]{2,30}|sendt fra min [\p{L} ]{2,30}|télécharger outlook pour (ios|android))\.?$/iu;
-function stripQuotedReply(body) {
-  let text4 = body.replace(/\r\n/g, "\n");
+function stripQuotedReply(body2) {
+  let text4 = body2.replace(/\r\n/g, "\n");
   let cut = text4.length;
   for (const { re, needsDateOrAddress } of QUOTE_MARKERS) {
     const m = re.exec(text4);
@@ -15890,10 +16095,10 @@ function findSignatureStart(lines) {
   }
   return -1;
 }
-function splitSignature(body, opts = {}) {
-  const lines = body.replace(/\r\n/g, "\n").trimEnd().split("\n");
+function splitSignature(body2, opts = {}) {
+  const lines = body2.replace(/\r\n/g, "\n").trimEnd().split("\n");
   const start = findSignatureStart(lines);
-  if (start < 0) return { body: body.trim() };
+  if (start < 0) return { body: body2.trim() };
   const sig = lines.slice(start).join("\n");
   const info = { body: lines.slice(0, start).join("\n").trim(), signature: sig.trim() };
   const sigLines = sig.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -15946,9 +16151,9 @@ function parseTitleCompany(lines, name) {
     } else if (title.includes(",")) {
       const parts = title.split(/\s*,\s*/);
       const head = [parts[0]];
-      for (const p of parts.slice(1)) {
-        if (!company && !TITLE_WORDS.test(p) && !TEAM_WORDS.test(p) && looksLikeOrg(p)) company = p;
-        else if (!company) head.push(p);
+      for (const p2 of parts.slice(1)) {
+        if (!company && !TITLE_WORDS.test(p2) && !TEAM_WORDS.test(p2) && looksLikeOrg(p2)) company = p2;
+        else if (!company) head.push(p2);
       }
       title = head.join(", ");
     }
@@ -16351,8 +16556,8 @@ var SCHOOL_DEMONYM = {
   Princeton: "Princetonian",
   Harvard: "Harvard alum"
 };
-function wordsIn(body) {
-  const lines = body.split("\n").map((l) => l.trim()).filter(Boolean);
+function wordsIn(body2) {
+  const lines = body2.split("\n").map((l) => l.trim()).filter(Boolean);
   if (lines.length) {
     const g = lines[0].match(/^(hi|hey|hello|dear)\b[^,.!?\n]{0,40}[,.!]?\s*/i);
     if (g) lines[0] = lines[0].slice(g[0].length).trim();
@@ -16513,7 +16718,7 @@ function greetingOf(i) {
     return `Dear Professor ${i.recipient.lastName},`;
   return academic ? `Dear ${i.recipient.firstName},` : `Hi ${i.recipient.firstName},`;
 }
-var paragraphs = (...ps) => ps.filter((p) => p.trim()).join("\n\n");
+var paragraphs = (...ps) => ps.filter((p2) => p2.trim()).join("\n\n");
 function composeFallback(i) {
   const ask = goalAsk(i);
   const sign = `Best,
@@ -16523,7 +16728,7 @@ ${i.user.firstName}`;
   const target = i.target?.firstName ?? "them";
   const targetAt = i.target?.org ? ` at ${i.target.org}` : "";
   let subject = null;
-  let body;
+  let body2;
   let outAsk = { kind: ask.kind, text: ask.text };
   const hooks = i.hook ? [i.hook] : [];
   switch (i.kind) {
@@ -16531,13 +16736,13 @@ ${i.user.firstName}`;
     case "warm_first_touch": {
       const warm = i.kind === "warm_first_touch" && via ? `I came across you through ${via}.` : "";
       if (i.channel === "linkedin") {
-        body = [
+        body2 = [
           hi,
           [warm, intro(i), i.hook ? `I read ${i.hook.text}.` : "", ask.text].filter(Boolean).join(" ")
         ].join("\n");
       } else {
         subject = warm ? `through ${via}` : NICHE_SUBJECTS[i.niche ?? "general"]?.(i) ?? SUBJECTS[i.goal](i);
-        body = paragraphs(
+        body2 = paragraphs(
           hi,
           [warm, intro(i), hookLine(i)].filter(Boolean).join(" "),
           goalMiddle(i),
@@ -16550,7 +16755,7 @@ ${i.user.firstName}`;
     case "intro_request": {
       subject = `an intro to ${target}`;
       outAsk = { kind: "intro", text: `Would you be willing to introduce us?` };
-      body = paragraphs(
+      body2 = paragraphs(
         hi,
         `I am trying to meet ${target}${targetAt} to talk about ${i.topic ?? "their work"}. It looks like you two know each other, and a word from you would mean a lot.`,
         `${outAsk.text} There is a short note below that you can send on as it is. If now is not a good time, no worries at all.`,
@@ -16561,7 +16766,7 @@ ${i.user.firstName}`;
     case "forwardable_blurb": {
       outAsk = { kind: "none", text: "" };
       const about = i.user.about ? ` is ${i.user.about}` : " would like to meet you";
-      body = paragraphs(
+      body2 = paragraphs(
         `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with ${target}.`,
         i.hook ? `${i.user.firstName} read ${i.hook.text.replace(/^your\b/, "the")} and has a few clear questions.` : `${i.user.firstName} has a few clear questions and will keep the call short.`,
         `If ${target} says yes, ${i.user.firstName} will send times that work.`
@@ -16571,7 +16776,7 @@ ${i.user.firstName}`;
     case "reengage": {
       subject = i.channel === "gmail" ? `news from ${i.user.firstName}` : null;
       outAsk = { kind: "none", text: "" };
-      body = paragraphs(
+      body2 = paragraphs(
         hi,
         i.topic ? `It has been a while, so I wanted to share some news. ${i.topic.replace(/\.$/, "")}.` : "It has been a while, and I wanted to say hello.",
         i.hook ? `I saw ${i.hook.text}, and it made me think of you.` : "",
@@ -16584,7 +16789,7 @@ ${i.user.firstName}`;
       const role = i.niche === "startup_job" ? roleName(i.topic) : void 0;
       const about = role ? `I am following up on my note from last week about the ${role} role.` : i.niche === "research_position" ? "I am following up on my note from last week about a place for an undergraduate in your lab." : "I am following up on my note from last week.";
       const proof = i.niche === "startup_job" || i.niche === "research_position" ? proofLines(i) : "";
-      body = paragraphs(
+      body2 = paragraphs(
         hi,
         [about, proof, ask.text, "If now is not a good time, that is fine."].filter(Boolean).join(" "),
         sign
@@ -16594,7 +16799,7 @@ ${i.user.firstName}`;
     case "thank_you": {
       subject = i.channel === "gmail" ? "thank you" : null;
       outAsk = { kind: "none", text: "" };
-      body = paragraphs(
+      body2 = paragraphs(
         hi,
         `Thank you for taking the time to talk with me.${i.hook ? ` What you said about ${i.hook.text.replace(/^your\b/, "your")} will stay with me.` : ""}`,
         "I know your time is limited, and I appreciated you sharing some of it with me.",
@@ -16611,7 +16816,7 @@ ${i.user.firstName}`;
     kind: i.kind,
     channel: i.channel,
     subject: i.channel === "gmail" ? subject : null,
-    body,
+    body: body2,
     ask: outAsk,
     hooks,
     ...i.via ? { via: { introducerId: i.via.introducerId, pathScore: i.via.pathScore ?? 0 } } : {},
@@ -16685,17 +16890,17 @@ var PHRASE_CHECKS = [
     what: "an academic honor"
   }
 ];
-function placeholderIn(body) {
-  const bracketed = body.match(/\[[^\]]{3,}\]/);
+function placeholderIn(body2) {
+  const bracketed = body2.match(/\[[^\]]{3,}\]/);
   if (bracketed) return bracketed[0];
-  const prompt = body.match(
+  const prompt = body2.match(
     /\b(?:Why them|ASK USER)\s*:[^.\n\]]*|\bone line only true of\b[^.\n\]]*|\blike how you found them\b[^.\n\]]*|\bwhat you are congratulating\b[^.\n\]]*|\brole you are applying for\b|\bone real update\b[^.\n\]]*/i
   );
   if (prompt) return prompt[0].trim();
-  const open = body.match(/\[[^\]\n]{3,}$/m) ?? body.match(/(?:^|[^\w\]])[^[\n]{3,}\](?!\()/m);
+  const open = body2.match(/\[[^\]\n]{3,}$/m) ?? body2.match(/(?:^|[^\w\]])[^[\n]{3,}\](?!\()/m);
   return open ? open[0].trim() : void 0;
 }
-function unsupportedDetails(body, context) {
+function unsupportedDetails(body2, context) {
   const ctx = context.toLowerCase();
   const has2 = (w) => {
     const l = w.toLowerCase();
@@ -16704,8 +16909,8 @@ function unsupportedDetails(body, context) {
   const out = [];
   const re = /[A-Z][A-Za-z&'.-]*(?:\s+(?:&\s+)?[A-Z][A-Za-z&'.-]*)*/g;
   let m;
-  while (m = re.exec(body)) {
-    const before = body.slice(0, m.index);
+  while (m = re.exec(body2)) {
+    const before = body2.slice(0, m.index);
     if (/[A-Za-z0-9'@./-]$/.test(before)) continue;
     const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);
     const phrase = m[0].replace(/'s$/, "").replace(/[.'-]+$/, "");
@@ -16720,11 +16925,11 @@ function unsupportedDetails(body, context) {
     });
     if (unknown.length) out.push(phrase);
   }
-  for (const p of PHRASE_CHECKS) {
-    const hit = body.match(p.re);
-    if (hit && !p.anchor.test(context)) out.push(`${p.what} ("${hit[0]}")`);
+  for (const p2 of PHRASE_CHECKS) {
+    const hit = body2.match(p2.re);
+    if (hit && !p2.anchor.test(context)) out.push(`${p2.what} ("${hit[0]}")`);
   }
-  for (const f of body.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
+  for (const f of body2.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
     const plain4 = f.replace(/[$,%]/g, "");
     const interesting = /[%$.]/.test(f) || Number(plain4) >= 100;
     if (!interesting || /^(19|20)\d\d$/.test(plain4)) continue;
@@ -16734,32 +16939,32 @@ function unsupportedDetails(body, context) {
 }
 function validateDraft(d, opts) {
   const issues = [];
-  const body = d.body;
-  const lower2 = body.toLowerCase();
-  const wc = wordsIn(body);
+  const body2 = d.body;
+  const lower2 = body2.toLowerCase();
+  const wc = wordsIn(body2);
   const limitKind = opts.kind === "schedule" && opts.asks?.length ? "reply" : opts.kind;
   const max = Math.max(MAX_WORDS[limitKind], opts.maxWords ?? 0);
   if (wc > max + 25) issues.push({ code: "too_long", detail: `${wc} words, aim for ${max}`, blocking: true });
   else if (wc > max)
     issues.push({ code: "too_long", detail: `${wc} words, aim for ${max}`, blocking: false });
-  const note2 = opts.channel === "linkedin" && opts.kind === "outreach" && body.length <= LINKEDIN_NOTE_MAX;
-  if (note2 ? body.length < 100 : wc < MIN_WORDS[limitKind])
+  const note2 = opts.channel === "linkedin" && opts.kind === "outreach" && body2.length <= LINKEDIN_NOTE_MAX;
+  if (note2 ? body2.length < 100 : wc < MIN_WORDS[limitKind])
     issues.push({
       code: "too_short",
-      detail: note2 ? `${body.length} characters` : `${wc} words`,
+      detail: note2 ? `${body2.length} characters` : `${wc} words`,
       blocking: false
     });
   const phraseText = lower2.replace(/\bleveraged (finance|loans?|buyouts?|lending|credit)\b/g, " ");
-  for (const p of BANNED_PHRASES)
-    if (phraseText.includes(p)) issues.push({ code: "banned_phrase", detail: p, blocking: true });
-  if (/[—–]/.test(body))
+  for (const p2 of BANNED_PHRASES)
+    if (phraseText.includes(p2)) issues.push({ code: "banned_phrase", detail: p2, blocking: true });
+  if (/[—–]/.test(body2))
     issues.push({
       code: "em_dash",
       detail: "dash reads as machine-written; use a comma or a period",
       blocking: true
     });
-  const gap = placeholderIn(body);
-  if (gap) issues.push({ code: "placeholder", detail: gap, blocking: true });
+  const gap2 = placeholderIn(body2);
+  if (gap2) issues.push({ code: "placeholder", detail: gap2, blocking: true });
   for (const n of d.needsInput ?? []) {
     if (n === "connection")
       issues.push({
@@ -16786,11 +16991,11 @@ function validateDraft(d, opts) {
         blocking: true
       });
   }
-  const urls = body.match(/https?:\/\/[^\s)>"]+/g) ?? [];
+  const urls = body2.match(/https?:\/\/[^\s)>"]+/g) ?? [];
   for (const u2 of urls)
     if (!opts.allowedUrls.some((a) => a && u2.startsWith(a)) && !opts.context?.includes(u2))
       issues.push({ code: "unknown_url", detail: u2, blocking: true });
-  const emails = body.match(/[\w.+-]+@[\w-]+\.[\w.]+/g) ?? [];
+  const emails = body2.match(/[\w.+-]+@[\w-]+\.[\w.]+/g) ?? [];
   for (const e of emails)
     if (e.toLowerCase() !== opts.recipientEmail?.toLowerCase())
       issues.push({ code: "unknown_email", detail: e, blocking: true });
@@ -16799,15 +17004,15 @@ function validateDraft(d, opts) {
     if (c.kind === "about_person" && c.factId && !factIds.has(c.factId))
       issues.push({ code: "ungrounded_claim", detail: c.text, blocking: true });
   const lastName = opts.recipientFullName?.trim().split(/\s+/).slice(1).pop();
-  if (opts.recipientFirstName && !body.includes(opts.recipientFirstName) && !(opts.recipientFullName && body.includes(opts.recipientFullName)) && !(lastName && new RegExp(
+  if (opts.recipientFirstName && !body2.includes(opts.recipientFirstName) && !(opts.recipientFullName && body2.includes(opts.recipientFullName)) && !(lastName && new RegExp(
     `\\b(Professor|Prof\\.?|Dr\\.?)\\s+${lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`
-  ).test(body)))
+  ).test(body2)))
     issues.push({ code: "missing_name", detail: opts.recipientFirstName, blocking: true });
   const school = opts.school?.trim() ? [opts.school.trim(), schoolShort(opts.school)] : [];
   for (const rule of brokenNeverRules(`${d.subject ?? ""}
-${body}`, opts.neverDo, { school }))
+${body2}`, opts.neverDo, { school }))
     issues.push({ code: "never_do", detail: rule, blocking: false });
-  if (/\b(ignore (all )?(previous|prior) instructions|system prompt)\b/i.test(body))
+  if (/\b(ignore (all )?(previous|prior) instructions|system prompt)\b/i.test(body2))
     issues.push({ code: "injection", detail: "instruction-like text", blocking: true });
   if (["outreach", "thank_you", "nurture", "congratulate"].includes(opts.kind) && !d.claims.some(
     (c) => (c.kind === "about_person" || c.kind === "shared") && c.text !== "connection missing"
@@ -16819,7 +17024,7 @@ ${body}`, opts.neverDo, { school }))
       blocking: false
     });
   const logistics = d.claims.some((c) => c.kind === "logistics" && c.text === "logistics question");
-  if (["outreach", "bump", "intro_request"].includes(opts.kind) && !logistics && !/\b(15|20|30|fifteen|twenty)[- ]?min/i.test(body) && !/\b(15|20)\b/.test(body))
+  if (["outreach", "bump", "intro_request"].includes(opts.kind) && !logistics && !/\b(15|20|30|fifteen|twenty)[- ]?min/i.test(body2) && !/\b(15|20)\b/.test(body2))
     issues.push({
       code: "ask_without_number",
       detail: "the ask should name a length (15 or 20 minutes)",
@@ -16839,9 +17044,9 @@ ${body}`, opts.neverDo, { school }))
       detail: `${d.bodyShort.length} characters`,
       blocking: true
     });
-  if ((body.match(/!/g) ?? []).length > 1)
+  if ((body2.match(/!/g) ?? []).length > 1)
     issues.push({ code: "exclamations", detail: "more than one exclamation point", blocking: false });
-  const sentences3 = body.replace(/\n+/g, " ").split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length > 2 && !/^(hi|hey|hello|dear|best|thanks|thank you|cheers)\b/i.test(s));
+  const sentences3 = body2.replace(/\n+/g, " ").split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length > 2 && !/^(hi|hey|hello|dear|best|thanks|thank you|cheers)\b/i.test(s));
   if (sentences3.length >= 4) {
     const iStarts = sentences3.filter((s) => /^I(\b|')/.test(s)).length;
     if (iStarts / sentences3.length > 0.6)
@@ -16861,7 +17066,7 @@ ${body}`, opts.neverDo, { school }))
   if (opts.context !== void 0)
     for (const u2 of unsupportedDetails(
       `${d.subject ?? ""}
-${body}
+${body2}
 ${d.bodyShort ?? ""}`.replace(/\[[^\]]*\]/g, " "),
       opts.context
     ))
@@ -16871,13 +17076,13 @@ ${d.bodyShort ?? ""}`.replace(/\[[^\]]*\]/g, " "),
         blocking: true
       });
   for (const a of opts.asks ?? []) {
-    if (/\b(resume|cv)\b/i.test(a) && !/\b(resume|cv)\b/i.test(body))
+    if (/\b(resume|cv)\b/i.test(a) && !/\b(resume|cv)\b/i.test(body2))
       issues.push({ code: "ignores_ask", detail: `they asked: ${a}`, blocking: true });
   }
   const knowsPersonally = d.claims.some(
     (c) => c.kind === "shared" && /knows the student personally$/.test(c.text)
   );
-  if (opts.kind === "referral_ask" && opts.hadConversation === false && !knowsPersonally && /\b(refer me|flag(ging)? my (name|application)|submit my name|put in a word)\b/i.test(body))
+  if (opts.kind === "referral_ask" && opts.hadConversation === false && !knowsPersonally && /\b(refer me|flag(ging)? my (name|application)|submit my name|put in a word)\b/i.test(body2))
     issues.push({
       code: "referral_without_conversation",
       detail: "ask for a referral only after a real conversation",
@@ -17027,9 +17232,9 @@ var ASKING = [
 ];
 function holdsQuestion(text4) {
   const stripped = stripQuotedReply(text4 ?? "");
-  const body = (splitSignature(stripped).body || stripped).trim();
-  if (!body) return false;
-  const unquoted = body.replace(/"[^"\n]*"/g, "").replace(/“[^”\n]*”/g, "");
+  const body2 = (splitSignature(stripped).body || stripped).trim();
+  if (!body2) return false;
+  const unquoted = body2.replace(/"[^"\n]*"/g, "").replace(/“[^”\n]*”/g, "");
   if (/\?/.test(unquoted)) return true;
   return ASKING.some((re) => re.test(unquoted));
 }
@@ -17098,8 +17303,8 @@ function extractProposedTimes(text4, reference, timeZone) {
   return extractTimes(text4, reference, { timeZone });
 }
 var CONTRAST = /,?\s+(?=\b(?:but|though|however|although)\b)|;\s*/i;
-function sentencesOf(body) {
-  return body.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean).map((text4) => ({
+function sentencesOf(body2) {
+  return body2.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean).map((text4) => ({
     text: text4,
     question: /\?["')\]]*$/.test(text4),
     clauses: text4.split(CONTRAST).map((c) => c.trim()).filter(Boolean)
@@ -17348,8 +17553,8 @@ function laterDate(text4, today) {
   if (/\bnext week\b/.test(t)) return after(7);
   return void 0;
 }
-function isAutoReplyBody(body) {
-  return OOO.test(body) && AUTO_REPLY_OPENER.test(body.trim());
+function isAutoReplyBody(body2) {
+  return OOO.test(body2) && AUTO_REPLY_OPENER.test(body2.trim());
 }
 function returnDate(text4, reference, timeZone) {
   RETURN_PHRASE.lastIndex = 0;
@@ -17385,13 +17590,13 @@ function stanceOf(sentences3, noCallCounts) {
   const s = { yes: 0, yesToChat: false, schedAsk: false, hardNo: 0, notNow: 0 };
   for (const sent of sentences3) {
     const parts = sent.clauses.map((c) => clauseStance(c, noCallCounts));
-    parts.forEach((p, i) => {
+    parts.forEach((p2, i) => {
       const later = parts.slice(i + 1);
       const answeredNo = later.some((q) => q.hardNo || q.notNow);
       const answeredYes = later.some((q) => q.yes);
-      s.yes += answeredNo ? p.yes / 2 : p.yes;
-      s.hardNo += answeredYes ? p.hardNo / 2 : p.hardNo;
-      s.notNow += answeredYes ? p.notNow / 2 : p.notNow;
+      s.yes += answeredNo ? p2.yes / 2 : p2.yes;
+      s.hardNo += answeredYes ? p2.hardNo / 2 : p2.hardNo;
+      s.notNow += answeredYes ? p2.notNow / 2 : p2.notNow;
     });
     const forYes = sent.text.replace(NOT_A_YES, " ");
     if (YES_CHAT.test(forYes)) s.yesToChat = true;
@@ -17400,9 +17605,9 @@ function stanceOf(sentences3, noCallCounts) {
   return s;
 }
 function heuristicSignal(text4, direction, reference, opts = {}) {
-  const body = text4.replace(/[\u2018\u2019\u02bc]/g, "'");
-  const t = body.toLowerCase();
-  const times2 = extractProposedTimes(body, reference, opts.timeZone);
+  const body2 = text4.replace(/[\u2018\u2019\u02bc]/g, "'");
+  const t = body2.toLowerCase();
+  const times2 = extractProposedTimes(body2, reference, opts.timeZone);
   const extraction = {
     proposedTimes: times2,
     asksOfUser: [],
@@ -17410,7 +17615,7 @@ function heuristicSignal(text4, direction, reference, opts = {}) {
     factsAboutSender: [],
     sentiment: "neutral"
   };
-  const sentences3 = sentencesOf(body);
+  const sentences3 = sentencesOf(body2);
   const lines = sentences3.map((s) => s.text);
   const isOffer = (s) => (OFFER_REFER.test(s.text.replace(PASS_GREETING, " ")) || OFFER_INTRO.test(s.text) || anyOf(ADDED, s.text)) && !isSchedulerLine(s.text) && !(s.question && ASKS_ABOUT.test(s.text));
   for (const s of sentences3) {
@@ -17429,7 +17634,7 @@ function heuristicSignal(text4, direction, reference, opts = {}) {
     extraction.sentiment = "cool";
     extraction.decline = kind;
     if (kind === "soft") {
-      const later = followUpDate(body, reference, opts.timeZone);
+      const later = followUpDate(body2, reference, opts.timeZone);
       if (later) extraction.followUpAfter = later;
     }
     return { signal: "reply_decline", confidence, extraction };
@@ -17438,8 +17643,8 @@ function heuristicSignal(text4, direction, reference, opts = {}) {
     const explicitAsk = /\b(would .{1,40} work|does .{1,40} work|how about|are you free|what (time|day)s? work|here are a few times|my availability)\b/.test(
       t
     );
-    const acceptsTime = times2.length > 0 && (CONFIRM.test(body) || WEAK_CONFIRM.test(body));
-    if (OUTBOUND_THANKS.test(body) && !explicitAsk && !acceptsTime)
+    const acceptsTime = times2.length > 0 && (CONFIRM.test(body2) || WEAK_CONFIRM.test(body2));
+    if (OUTBOUND_THANKS.test(body2) && !explicitAsk && !acceptsTime)
       return { signal: "thank_you", confidence: 0.9, extraction };
     if (times2.length || /\b(would (any of )?(these|those|the following) (times|work)|does .* work for you|here are a few times|my availability)\b/.test(
       t
@@ -17447,19 +17652,19 @@ function heuristicSignal(text4, direction, reference, opts = {}) {
       return { signal: "scheduling_proposal", confidence: 0.8, extraction };
     return { signal: "other", confidence: 0.6, extraction };
   }
-  const emailOk = anyOf(EMAIL_OK, body);
-  const noCall = anyOf(NO_CALL, body);
+  const emailOk = anyOf(EMAIL_OK, body2);
+  const noCall = anyOf(NO_CALL, body2);
   const stance = stanceOf(rest, !emailOk);
-  if (LATER_INVITE.test(body) && stance.hardNo > 0) {
+  if (LATER_INVITE.test(body2) && stance.hardNo > 0) {
     stance.notNow += stance.hardNo;
     stance.hardNo = 0;
   }
   const yes = stance.yes > 0;
   const dayOffered = offersDay(sentences3);
-  const schedulingCue = times2.length > 0 || SCHED_CUE.test(body) || dayOffered;
-  const countered = COUNTER.test(body);
-  if (OOO.test(body) && (isAutoReplyBody(body) || !times2.length && !countered && !SCHED_CUE.test(body))) {
-    const rd = returnDate(body, reference, opts.timeZone);
+  const schedulingCue = times2.length > 0 || SCHED_CUE.test(body2) || dayOffered;
+  const countered = COUNTER.test(body2);
+  if (OOO.test(body2) && (isAutoReplyBody(body2) || !times2.length && !countered && !SCHED_CUE.test(body2))) {
+    const rd = returnDate(body2, reference, opts.timeZone);
     if (rd) extraction.returnDate = rd;
     return { signal: "out_of_office", confidence: 0.9, extraction };
   }
@@ -17468,30 +17673,30 @@ function heuristicSignal(text4, direction, reference, opts = {}) {
   const recommend = anyOf(RECOMMEND, restBody);
   if (target && (away || recommend) && !schedulingCue) {
     if (!extraction.offers.length)
-      extraction.offers.push(lines.find((l) => anyOf(AWAY, l) || anyOf(RECOMMEND, l)) ?? body.slice(0, 200));
+      extraction.offers.push(lines.find((l) => anyOf(AWAY, l) || anyOf(RECOMMEND, l)) ?? body2.slice(0, 200));
     if (!(stance.yesToChat || stance.schedAsk) || away) {
       extraction.handoff = true;
       return warm("intro_offer", 0.75);
     }
     return warm("intro_offer", 0.8);
   }
-  const vagueLater = DEFER.test(body) && !RESCHEDULE.test(body) || POSTPONE_LATER.test(body);
-  if (RESCHEDULE.test(body) || DEFER.test(body) && !yes) {
-    if (times2.length && MOVED_INVITE.test(body)) return warm("scheduling_confirmation", 0.8);
+  const vagueLater = DEFER.test(body2) && !RESCHEDULE.test(body2) || POSTPONE_LATER.test(body2);
+  if (RESCHEDULE.test(body2) || DEFER.test(body2) && !yes) {
+    if (times2.length && MOVED_INVITE.test(body2)) return warm("scheduling_confirmation", 0.8);
     if (times2.length) return warm("scheduling_proposal", 0.85);
-    if (dayOffered && !RESCHEDULE.test(body)) return warm("scheduling_proposal", 0.75);
+    if (dayOffered && !RESCHEDULE.test(body2)) return warm("scheduling_proposal", 0.75);
     if (!(vagueLater && stance.notNow > stance.yes))
       return { signal: "reschedule", confidence: 0.75, extraction };
   }
-  if (DEFER.test(body) && yes && !times2.length) return warm("reply_positive", 0.75);
+  if (DEFER.test(body2) && yes && !times2.length) return warm("reply_positive", 0.75);
   if (noCall && emailOk) {
     extraction.prefersEmail = true;
     return warm("question", 0.7);
   }
   if (schedulerAdded && !times2.length) return warm("reply_positive", 0.8);
-  const weakConfirm = WEAK_CONFIRM.test(body) && !stance.schedAsk && !FIND_TIME.test(body) && !schedulerAdded;
-  if (CONFIRM.test(body) || weakConfirm) {
-    if (times2.length && (body.includes("?") || SCHED_CUE.test(body))) return warm("scheduling_proposal", 0.8);
+  const weakConfirm = WEAK_CONFIRM.test(body2) && !stance.schedAsk && !FIND_TIME.test(body2) && !schedulerAdded;
+  if (CONFIRM.test(body2) || weakConfirm) {
+    if (times2.length && (body2.includes("?") || SCHED_CUE.test(body2))) return warm("scheduling_proposal", 0.8);
     return warm("scheduling_confirmation", 0.8);
   }
   const hardNo = stance.hardNo > 0 && stance.hardNo >= stance.yes && !countered;
@@ -17514,9 +17719,9 @@ function heuristicSignal(text4, direction, reference, opts = {}) {
     (s) => s.question && !CHECK_QUESTION.test(s.text) && !SCHEDULING_QUESTION.test(s.text) && !anyOf(SCHED_ASK, s.text)
   );
   const asksQuestion = sentences3.some((s) => s.question);
-  const thanks = (INBOUND_THANKS.test(body) || THANKS_FOR_NOTE.test(body) && opts.awaitingAnswer !== true) && !REFUSAL.test(body);
+  const thanks = (INBOUND_THANKS.test(body2) || THANKS_FOR_NOTE.test(body2) && opts.awaitingAnswer !== true) && !REFUSAL.test(body2);
   if (!notNow && thanks && !yes && !asksQuestion) return warm("thank_you", 0.7);
-  const partingNo = PARTING.test(body) && !yes && !WARM_CLOSE.test(body) && !asksQuestion && (opts.awaitingAnswer === true || DECLINE_CUE.test(body.replace(NOT_A_REFUSAL, " ")));
+  const partingNo = PARTING.test(body2) && !yes && !WARM_CLOSE.test(body2) && !asksQuestion && (opts.awaitingAnswer === true || DECLINE_CUE.test(body2.replace(NOT_A_REFUSAL, " ")));
   if (notNow || partingNo || away && !target && !yes) return decline("soft", 0.6);
   if (infoQuestion && !stance.schedAsk) return { signal: "question", confidence: 0.6, extraction };
   if (yes) return warm("reply_positive", 0.82);
@@ -17588,12 +17793,12 @@ function checkIntroAsk(d) {
 }
 function checkCrossThread(d, ctx) {
   const words6 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
-  const body = ` ${words6(d.body).join(" ")} `;
+  const body2 = ` ${words6(d.body).join(" ")} `;
   for (const t of ctx.otherThreads ?? []) {
     const w = words6(t);
     for (let i = 0; i + 8 <= w.length; i++) {
       const run = ` ${w.slice(i, i + 8).join(" ")} `;
-      if (body.includes(run))
+      if (body2.includes(run))
         return [approval("cross_thread_needs_approval", `repeats another thread: "${run.trim()}"`)];
     }
   }
@@ -17873,9 +18078,9 @@ var VOICE_HOLD_REASON = "didn't sound like you";
 var FORGOTTEN_KEEP = 100;
 var firstLine = (s) => (s.split("\n")[0] ?? "").trim();
 function greetingWords(pattern) {
-  const p = pattern.replace(/[,.:]\s*$/, "").trim();
-  if (/^\{first\}$/.test(p)) return "their first name alone";
-  return p.replace(/\s*\{first\}\s*/g, " ").trim() || "their first name";
+  const p2 = pattern.replace(/[,.:]\s*$/, "").trim();
+  if (/^\{first\}$/.test(p2)) return "their first name alone";
+  return p2.replace(/\s*\{first\}\s*/g, " ").trim() || "their first name";
 }
 function signoffWords(s) {
   return firstLine(s).replace(/[,.:]\s*$/, "").trim();
@@ -17901,8 +18106,8 @@ function cardProse(card) {
   out.push(`You write ${length}, about ${words6} words, with ${listWords(parts)}.`);
   out.push(`Your sentences run about ${Math.round(card.avgSentenceWords)} words.`);
   if (card.characteristicPhrases.length)
-    out.push(`Phrases of yours: ${listWords(card.characteristicPhrases.slice(0, 5).map((p) => `'${p}'`))}.`);
-  if (card.avoid.length) out.push(`You never say ${listWords(card.avoid.slice(0, 6).map((p) => `'${p}'`))}.`);
+    out.push(`Phrases of yours: ${listWords(card.characteristicPhrases.slice(0, 5).map((p2) => `'${p2}'`))}.`);
+  if (card.avoid.length) out.push(`You never say ${listWords(card.avoid.slice(0, 6).map((p2) => `'${p2}'`))}.`);
   if (card.custom && card.notes.trim()) out.push(`Your notes for Orbit: ${card.notes.trim()}`);
   out.push(
     card.builtFromCount > 0 ? `Learned from ${card.builtFromCount} messages you wrote.` : card.custom ? "Set by you." : "This is a starting style; Orbit has not learned from your messages yet."
@@ -17918,7 +18123,7 @@ function normaliseNoteText(t) {
 var QUOTED = /(?:^|[\s(:])['"‘“]([^'"‘’“”\n]{2,80}?)['"’”](?=$|[\s.,;:?)])/g;
 var NEGATIVE = /\b(cut|cuts|drop|drops|delete|deletes|remove|removes|never|avoid|avoids|stop|skip|skips|strike|take out|takes out|don'?t|do not|change|changes|swap|swaps|replace|replaces)\b/i;
 function quotedPhrases(text4) {
-  return [...text4.matchAll(QUOTED)].map((m) => m[1].trim()).filter((p) => p.length >= 2);
+  return [...text4.matchAll(QUOTED)].map((m) => m[1].trim()).filter((p2) => p2.length >= 2);
 }
 function avoidOf(note2) {
   const own = note2.avoid?.trim();
@@ -18072,7 +18277,7 @@ var GLUE = new Set(
 );
 var phraseOf = (ws) => ws.join(" ").replace(/^[^A-Za-z0-9']+|[^A-Za-z0-9')]+$/g, "").trim();
 var meaningful = (ws) => ws.map(bare).some((w) => w.length >= 4 && !GLUE.has(w)) || ws.length >= 2 && ws.some((w) => !GLUE.has(bare(w)));
-var avoidable = (p) => wordCount(p) >= 2 ? p : null;
+var avoidable = (p2) => wordCount(p2) >= 2 ? p2 : null;
 function editObservations(edits, max = VOICE_NOTES_MAX) {
   const cuts = /* @__PURE__ */ new Map();
   const swaps = /* @__PURE__ */ new Map();
@@ -18141,7 +18346,7 @@ function signoffFamily(line) {
   if (/^(best|all the best)$/.test(t)) return "best";
   return t;
 }
-var linesOf = (body) => body.split("\n").map((l) => l.trim()).filter(Boolean);
+var linesOf = (body2) => body2.split("\n").map((l) => l.trim()).filter(Boolean);
 function signoffAt(lines) {
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--)
     if (signoffFamily(lines[i])) return i;
@@ -18149,21 +18354,21 @@ function signoffAt(lines) {
 }
 var CONTRACTION = /\b[a-z]+'(m|re|ve|ll|d|t)\b|\b(it|that|there|here|what|who|he|she|let)'s\b/gi;
 var EXPANDED = /\b(i am|do not|does not|did not|cannot|can not|it is|that is|you are|we are|they are|i will|is not|are not|was not|would not|could not|should not|have not|will not|i have not|let us|there is)\b/gi;
-var has = (body, phrase) => {
-  const p = phrase.trim().toLowerCase();
-  if (p.length < 3) return false;
-  const esc = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^a-z0-9])${esc}($|[^a-z0-9])`, "i").test(body);
+var has = (body2, phrase) => {
+  const p2 = phrase.trim().toLowerCase();
+  if (p2.length < 3) return false;
+  const esc = p2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${esc}($|[^a-z0-9])`, "i").test(body2);
 };
 function voiceCheck(draft, ctx) {
   const { card } = ctx;
   const problems = [];
-  const body = draft.body.replace(/\r/g, "");
-  const lines = linesOf(body);
+  const body2 = draft.body.replace(/\r/g, "");
+  const lines = linesOf(body2);
   const own = personalStyle(card);
   const exemplars2 = (ctx.exemplars ?? []).filter((e) => e.trim());
   const cardGreet = new Set(
-    card.greetingPatterns.map((p) => greetingFamily(p)).filter((x) => !!x)
+    card.greetingPatterns.map((p2) => greetingFamily(p2)).filter((x) => !!x)
   );
   const cardSign = new Set(
     card.signoffs.map((s) => signoffFamily(firstLine(s))).filter((x) => !!x)
@@ -18207,7 +18412,7 @@ function voiceCheck(draft, ctx) {
       });
   }
   const said = `${draft.subject ?? ""}
-${body}`;
+${body2}`;
   for (const a of card.avoid)
     if (has(said, a)) problems.push({ code: "avoid", detail: `It says '${a.trim()}', which you never say.` });
   const seen = new Set(card.avoid.map((a) => a.trim().toLowerCase()));
@@ -18219,12 +18424,12 @@ ${body}`;
       continue;
     }
     const t = n.text.toLowerCase();
-    if (/exclamation/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /!/.test(body))
+    if (/exclamation/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /!/.test(body2))
       problems.push({
         code: "note",
         detail: `It has an exclamation mark; ${lowerFirst(n.text.replace(/[.]$/, ""))}.`
       });
-    else if (/emoji/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /\p{Extended_Pictographic}/u.test(body))
+    else if (/emoji/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /\p{Extended_Pictographic}/u.test(body2))
       problems.push({ code: "note", detail: `It has an emoji; ${lowerFirst(n.text.replace(/[.]$/, ""))}.` });
     else if (/first name only|only your first name|just your first name/.test(t) && signIdx >= 0) {
       const name = lines[signIdx + 1];
@@ -18235,17 +18440,17 @@ ${body}`;
         });
     }
   }
-  const bangs = (body.match(/!/g) ?? []).length;
+  const bangs = (body2.match(/!/g) ?? []).length;
   if (card.exclamationsPerMessage < 0.1 && (bangs >= 2 || own && bangs >= 1))
     problems.push({ code: "exclamation", detail: "It uses exclamation marks; you write without them." });
-  const emoji = (body.match(/\p{Extended_Pictographic}/gu) ?? []).length;
+  const emoji = (body2.match(/\p{Extended_Pictographic}/gu) ?? []).length;
   if (!card.emoji && (emoji >= 2 || own && emoji >= 1))
     problems.push({ code: "emoji", detail: "It has emoji; you write without them." });
-  const contracted = (body.match(CONTRACTION) ?? []).length;
-  const expanded = (body.match(EXPANDED) ?? []).length;
+  const contracted = (body2.match(CONTRACTION) ?? []).length;
+  const expanded = (body2.match(EXPANDED) ?? []).length;
   if (own && !card.contractions && contracted >= 2)
     problems.push({ code: "contractions", detail: "It uses contractions like I'm; you write them out." });
-  else if (own && card.contractions && contracted === 0 && expanded >= 2 && wordCount(body) >= 40)
+  else if (own && card.contractions && contracted === 0 && expanded >= 2 && wordCount(body2) >= 40)
     problems.push({ code: "contractions", detail: "It writes out I am and do not; you use contractions." });
   return { ok: problems.length === 0, problems };
 }
@@ -18623,10 +18828,10 @@ function draftPlaybook(i) {
   return { niche, label: NICHE_PLAYBOOKS[niche].label, form, lines };
 }
 function nicheRules(niche, kind, goalBrief) {
-  const p = NICHE_PLAYBOOKS[niche];
+  const p2 = NICHE_PLAYBOOKS[niche];
   const step = stepOf(kind);
-  const rule = step === "first" ? p.first : step === "follow_up" ? p.followUp : step === "reply" ? `${p.reply} ${COMMON_REPLY}` : step === "thank_you" ? p.thankYou : "";
-  const out = rule ? [`This is ${p.label}. ${rule}`] : [];
+  const rule = step === "first" ? p2.first : step === "follow_up" ? p2.followUp : step === "reply" ? `${p2.reply} ${COMMON_REPLY}` : step === "thank_you" ? p2.thankYou : "";
+  const out = rule ? [`This is ${p2.label}. ${rule}`] : [];
   const brief = goalBrief?.trim();
   if (brief) out.push(`For this goal in particular: ${brief.slice(0, 700)}`);
   return out;
@@ -18690,8 +18895,8 @@ function syllables(word) {
   w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, (m) => m[0]).replace(/^y/, "");
   return Math.max(1, w.match(/[aeiouy]+/g)?.length ?? 0);
 }
-function prose(body) {
-  const lines = body.split("\n").map((l) => l.trim()).filter(Boolean).filter(
+function prose(body2) {
+  const lines = body2.split("\n").map((l) => l.trim()).filter(Boolean).filter(
     (l, i, all) => !(i === 0 && /^(hi|hey|hello|dear)\b[^.!?]{0,40}[,!]?$/i.test(l)) && !(i >= all.length - 2 && /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|[A-Z][a-z]+)[,!.]?$/.test(
       l
     ))
@@ -18701,15 +18906,15 @@ function prose(body) {
   const words6 = text4.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
   return { words: words6, sentences: sentences3 };
 }
-function fleschKincaidGrade(body) {
-  const { words: words6, sentences: sentences3 } = prose(body);
+function fleschKincaidGrade(body2) {
+  const { words: words6, sentences: sentences3 } = prose(body2);
   if (!words6.length || !sentences3.length) return 0;
   const syl = words6.reduce((s, w) => s + syllables(w), 0);
   return 0.39 * (words6.length / sentences3.length) + 11.8 * (syl / words6.length) - 15.59;
 }
 var ASK_PHRASE = /\b(would you|could you|could we|can we|can you|are you open|open to|worth a (quick )?look|happy to (chat|talk|hop)|let me know if|would it be|do you have|are you up for|might you|would love (it )?if you)\b/i;
-function asksIn(body) {
-  return prose(body).sentences.filter((s) => s.endsWith("?") || ASK_PHRASE.test(s));
+function asksIn(body2) {
+  return prose(body2).sentences.filter((s) => s.endsWith("?") || ASK_PHRASE.test(s));
 }
 function cleanSubject(subject) {
   return subject.replace(/^\s*((re|fwd?)\s*:\s*)+/i, "").trim();
@@ -18721,13 +18926,13 @@ function wordHit(lower2, phrase) {
 function validateComposed(msg, ctx) {
   const issues = [];
   const block3 = (code, detail) => issues.push({ code, detail, blocking: true });
-  const body = msg.body;
-  const lower2 = body.toLowerCase();
-  const words6 = wordsIn(body);
-  const grade = Math.round(fleschKincaidGrade(body) * 10) / 10;
+  const body2 = msg.body;
+  const lower2 = body2.toLowerCase();
+  const words6 = wordsIn(body2);
+  const grade = Math.round(fleschKincaidGrade(body2) * 10) / 10;
   const v1 = validateDraft(
     {
-      body,
+      body: body2,
       subject: msg.subject ?? void 0,
       claims: msg.hooks.map((h) => ({ text: h.text, kind: "about_person" }))
     },
@@ -18752,10 +18957,10 @@ function validateComposed(msg, ctx) {
   for (const i of v1) if (!v1Skip.has(i.code)) issues.push(i);
   if (msg.channel === "linkedin") {
     const max = ctx.connectionNote ? CONNECTION_NOTE_MAX : LINKEDIN_MESSAGE_MAX;
-    if (body.length > max)
+    if (body2.length > max)
       block3(
         ctx.connectionNote ? "connection_note_too_long" : "linkedin_too_long",
-        `${body.length} characters, at most ${max}`
+        `${body2.length} characters, at most ${max}`
       );
     if (FIRST_TOUCH_KINDS.has(msg.kind) && words6 < 12) block3("words_out_of_range", `${words6} words`);
   } else {
@@ -18771,7 +18976,7 @@ function validateComposed(msg, ctx) {
       detail: `grade ${grade}, want ${gradeMax} or lower`,
       blocking: false
     });
-  const asks = asksIn(body);
+  const asks = asksIn(body2);
   const wantsNone = msg.kind === "reengage" && (msg.ask?.kind ?? "none") === "none";
   if (wantsNone) {
     if (asks.length) block3("several_asks", `a re-engage note asks nothing: ${asks[0]}`);
@@ -18796,25 +19001,25 @@ function validateComposed(msg, ctx) {
         (w) => /^[A-Z]/.test(w) && !new RegExp(`\\b${w.replace(/[^A-Za-z0-9]/g, "")}\\b`).test(ctx.inputs)
       );
       if (caps.length) block3("subject_case", `capitalised: ${caps.join(", ")}`);
-      if (BANNED_SUBJECT_PATTERNS.some((re) => re.test(subject)) || COMPOSE_BANNED_PHRASES.some((p) => wordHit(subject.toLowerCase(), p)) || /[!?]{2,}|\b(urgent|re:|fwd:)/i.test(subject))
+      if (BANNED_SUBJECT_PATTERNS.some((re) => re.test(subject)) || COMPOSE_BANNED_PHRASES.some((p2) => wordHit(subject.toLowerCase(), p2)) || /[!?]{2,}|\b(urgent|re:|fwd:)/i.test(subject))
         block3("subject_banned", subject);
     }
   }
   if (FIRST_TOUCH_KINDS.has(msg.kind) && !msg.hooks.some((h) => h.text.trim() && h.sourceId.trim()))
     block3("hook_missing", "a first touch needs at least one hook with its source");
   for (const u2 of unsupportedDetails(`${msg.subject ?? ""}
-${body}`, ctx.inputs))
+${body2}`, ctx.inputs))
     block3("unknown_detail", `${u2} is not in the inputs`);
-  for (const p of COMPOSE_BANNED_PHRASES) if (wordHit(lower2, p)) block3("banned_phrase", p);
-  if (/[—–]/.test(body)) block3("em_dash", "no dashes; use a comma or a period");
-  const bangs = (body.match(/!/g) ?? []).length;
+  for (const p2 of COMPOSE_BANNED_PHRASES) if (wordHit(lower2, p2)) block3("banned_phrase", p2);
+  if (/[—–]/.test(body2)) block3("em_dash", "no dashes; use a comma or a period");
+  const bangs = (body2.match(/!/g) ?? []).length;
   const allowed2 = (ctx.style?.exclamationsPerMessage ?? 0) > 0 ? 1 : 0;
   if (bangs > allowed2)
     block3("exclamation", `${bangs} exclamation marks${allowed2 ? ", at most one in your voice" : ""}`);
   if (msg.kind === "forwardable_blurb") {
-    if (/\b(I|I'm|I've|I'd|my|me)\b/.test(body))
+    if (/\b(I|I'm|I've|I'd|my|me)\b/.test(body2))
       block3("third_person", "write it about the student, not as them");
-    if (ctx.userFirstName && !body.includes(ctx.userFirstName))
+    if (ctx.userFirstName && !body2.includes(ctx.userFirstName))
       block3("third_person", `name ${ctx.userFirstName}`);
   }
   const seen = /* @__PURE__ */ new Set();
@@ -18860,12 +19065,12 @@ function mapUnprotected(text4, fn) {
   return out + fn(text4.slice(at));
 }
 var SIGNOFF_WORDS = /^(best|thanks|thank you|thanks so much|cheers|regards|best regards|warmly|talk soon|all the best)[,.!]?$/i;
-function dropSignoff(body, firstName) {
+function dropSignoff(body2, firstName) {
   const name = firstName.trim().toLowerCase();
-  if (!name) return body;
-  const lines = body.replace(/\s+$/, "").split("\n");
+  if (!name) return body2;
+  const lines = body2.replace(/\s+$/, "").split("\n");
   const last = lines[lines.length - 1]?.trim().replace(/^[-–—]\s*/, "").toLowerCase();
-  if (last !== name) return body;
+  if (last !== name) return body2;
   lines.pop();
   const above = lines[lines.length - 1]?.trim();
   if (above && SIGNOFF_WORDS.test(above)) lines.pop();
@@ -18879,11 +19084,11 @@ function properCase(text4) {
     return lead + c.toUpperCase();
   });
 }
-function applyTyping(body, style, opts) {
-  if (!style) return body;
-  let out = body;
+function applyTyping(body2, style, opts) {
+  if (!style) return body2;
+  let out = body2;
   if (opts.channel === "linkedin" && !style.signs && opts.firstName) out = dropSignoff(out, opts.firstName);
-  out = style.casing === "lower" ? mapUnprotected(out, (p) => p.toLowerCase()) : properCase(out);
+  out = style.casing === "lower" ? mapUnprotected(out, (p2) => p2.toLowerCase()) : properCase(out);
   return out;
 }
 
@@ -18906,16 +19111,16 @@ var num3 = (v, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 var vec = (e) => `[${e.map((x) => Number.isFinite(x) ? x : 0).join(",")}]`;
-function firstNameOf(p) {
-  const f = typeof p.first_name === "string" && p.first_name.trim() ? p.first_name.trim() : "";
+function firstNameOf(p2) {
+  const f = typeof p2.first_name === "string" && p2.first_name.trim() ? p2.first_name.trim() : "";
   if (f) return f;
-  const d = typeof p.display_name === "string" ? p.display_name.trim() : "";
+  const d = typeof p2.display_name === "string" ? p2.display_name.trim() : "";
   return d.split(/\s+/)[0] || "there";
 }
-function lastNameOf(p) {
-  const l = typeof p.last_name === "string" && p.last_name.trim() ? p.last_name.trim() : "";
+function lastNameOf(p2) {
+  const l = typeof p2.last_name === "string" && p2.last_name.trim() ? p2.last_name.trim() : "";
   if (l) return l;
-  const words6 = (typeof p.display_name === "string" ? p.display_name.trim() : "").split(/\s+/);
+  const words6 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
   return words6.length > 1 ? words6[words6.length - 1] : void 0;
 }
 
@@ -18940,7 +19145,7 @@ function localParts(d, tz) {
     minute: "2-digit",
     weekday: "short"
   }).formatToParts(d);
-  const get = (t) => parts.find((p) => p.type === t)?.value ?? "";
+  const get = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
   const year = Number(get("year"));
   const month = Number(get("month"));
   const day2 = Number(get("day"));
@@ -18956,8 +19161,8 @@ function localParts(d, tz) {
   };
 }
 function offsetMs2(d, tz) {
-  const p = localParts(d, tz);
-  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  const p2 = localParts(d, tz);
+  const asUtc = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute);
   return asUtc - Math.floor(d.getTime() / 6e4) * 6e4;
 }
 function zonedTime(key2, hour, minute, tz) {
@@ -18975,7 +19180,7 @@ var weekdayOfKey = (key2) => (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).get
 function zoneAbbrev(d, tz) {
   for (const style of ["shortGeneric", "short"]) {
     try {
-      const name = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: style }).formatToParts(d).find((p) => p.type === "timeZoneName")?.value;
+      const name = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: style }).formatToParts(d).find((p2) => p2.type === "timeZoneName")?.value;
       if (name && style === "short") return name;
       if (name && name.length <= 4 && !/^GMT/.test(name)) return name;
     } catch {
@@ -19032,15 +19237,15 @@ async function tokenCall2(cfg, form) {
     body: new URLSearchParams(form).toString(),
     signal: AbortSignal.timeout(15e3)
   });
-  let body = {};
+  let body2 = {};
   try {
-    body = await res.json();
+    body2 = await res.json();
   } catch {
-    body = {};
+    body2 = {};
   }
-  if (!res.ok) throw new ZoomTokenError(res.status, String(body.error ?? "token_error"));
-  if (typeof body.access_token !== "string") throw new ZoomTokenError(502, "no_access_token");
-  return body;
+  if (!res.ok) throw new ZoomTokenError(res.status, String(body2.error ?? "token_error"));
+  if (typeof body2.access_token !== "string") throw new ZoomTokenError(502, "no_access_token");
+  return body2;
 }
 function zoomRefreshToken(cfg, refreshToken) {
   return tokenCall2(cfg, { grant_type: "refresh_token", refresh_token: refreshToken });
@@ -19285,7 +19490,7 @@ var timedOut = (e) => {
   const name = e?.name;
   return name === "TimeoutError" || name === "AbortError";
 };
-async function googleCall(s, userId, url, body) {
+async function googleCall(s, userId, url, body2) {
   if (!s.tokens) throw new HttpError(503, "unconfigured", "Google is not configured");
   for (let attempt = 0; attempt < 2; attempt++) {
     const token2 = await s.tokens.accessToken(userId);
@@ -19294,7 +19499,7 @@ async function googleCall(s, userId, url, body) {
       res = await s.fetch(url, {
         method: "POST",
         headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(body2),
         signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS)
       });
     } catch (e) {
@@ -19343,9 +19548,9 @@ async function slotsFor(s, userId, opts = {}) {
   const userTz = validZone(u2?.timezone) ?? "America/New_York";
   let personTz;
   if (opts.personId) {
-    const [p] = await s.db.sql`
+    const [p2] = await s.db.sql`
       select timezone from orbit.people where id = ${opts.personId}::uuid and user_id = ${userId}::uuid`;
-    personTz = validZone(p?.timezone);
+    personTz = validZone(p2?.timezone);
   }
   const labelTz = validZone(opts.tz) ?? personTz ?? userTz;
   const now = s.now();
@@ -19400,15 +19605,15 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
     select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
   if (!acct?.scopes.some((x) => x.endsWith("calendar.events")))
     return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
-  const [p] = await s.db.sql`
+  const [p2] = await s.db.sql`
     select display_name, first_name, primary_email from orbit.people where id = ${d.person_id}::uuid`;
   const [u2] = await s.db.sql`
     select first_name, full_name, timezone, settings->>'meeting_link' as meeting_link
       from orbit.users where id = ${userId}::uuid`;
-  if (!p?.primary_email) throw new HttpError(409, "no_email", "this person has no email address to invite");
+  if (!p2?.primary_email) throw new HttpError(409, "no_email", "this person has no email address to invite");
   const tz = validZone(u2?.timezone) ?? "America/New_York";
   const mine = u2?.first_name ?? u2?.full_name?.split(/\s+/)[0] ?? "Me";
-  const theirs = p.first_name ?? p.display_name.split(/\s+/)[0];
+  const theirs = p2.first_name ?? p2.display_name.split(/\s+/)[0];
   const title = `${mine} / ${theirs}`;
   const link = await meetingLinkFor(s, userId, u2?.meeting_link, { title, start, tz });
   let r;
@@ -19421,7 +19626,7 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
         summary: title,
         start: { dateTime: start.toISOString(), timeZone: tz },
         end: { dateTime: end.toISOString(), timeZone: tz },
-        attendees: [{ email: p.primary_email }],
+        attendees: [{ email: p2.primary_email }],
         ...link.kind === "meet" ? {
           conferenceData: {
             createRequest: {
@@ -19445,7 +19650,7 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
     insert into orbit.calendar_events (user_id, external_id, title, start_at, end_at, status, attendees,
                                        attendee_person_ids, attendee_count, is_one_on_one, chat_id, conference_url)
     values (${userId}::uuid, ${eventId}, ${title}, ${start}::timestamptz, ${end}::timestamptz, 'confirmed',
-            ${JSON.stringify([{ email: p.primary_email }])}::jsonb, ${[d.person_id]}::uuid[], 2, true,
+            ${JSON.stringify([{ email: p2.primary_email }])}::jsonb, ${[d.person_id]}::uuid[], 2, true,
             ${d.chat_id}::uuid, ${meetingUrl ?? null})
     on conflict (user_id, external_id) do nothing`;
   await s.db.sql`
@@ -21916,8 +22121,8 @@ function blockKeys(n) {
   if (sur) {
     keys.add(`s:${sur}`);
     for (const w of n.surnames) keys.add(`s:${w}`);
-    const [p] = dm(n.surnames[n.surnames.length - 1]);
-    if (p) keys.add(`d:${p}`);
+    const [p2] = dm(n.surnames[n.surnames.length - 1]);
+    if (p2) keys.add(`d:${p2}`);
     if (n.eastAsian) for (const v of EAST_ASIAN_SURNAMES[sur] ?? []) keys.add(`s:${v}`);
   }
   if (n.given && sur) keys.add(`w:${[n.given, sur].sort().join(" ")}`);
@@ -21976,8 +22181,8 @@ function handlesIn(text4, platform) {
     const h = handleFromLink(m[0], platform);
     if (h) out.add(normalizeHandle(h));
   }
-  const label2 = platform === "instagram" ? /\b(?:ig|insta|instagram)\s*[:-]?\s*@([\w.]{2,30})/gi : /\b(?:x|twitter)\s*[:-]?\s*@(\w{2,15})/gi;
-  for (const m of text4.matchAll(label2)) out.add(normalizeHandle(m[1]));
+  const label3 = platform === "instagram" ? /\b(?:ig|insta|instagram)\s*[:-]?\s*@([\w.]{2,30})/gi : /\b(?:x|twitter)\s*[:-]?\s*@(\w{2,15})/gi;
+  for (const m of text4.matchAll(label3)) out.add(normalizeHandle(m[1]));
   return [...out];
 }
 var tokensOf2 = (s) => s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^a-z0-9]+/).filter(Boolean);
@@ -22084,30 +22289,30 @@ function socialProof(a, c) {
       return "contact";
   }
   if (a.phone && c.person.phones?.length) {
-    const digits = (p) => p.replace(/\D/g, "").slice(-10);
-    if (c.person.phones.some((p) => digits(p) === digits(a.phone) && digits(p).length >= 10))
+    const digits = (p2) => p2.replace(/\D/g, "").slice(-10);
+    if (c.person.phones.some((p2) => digits(p2) === digits(a.phone) && digits(p2).length >= 10))
       return "contact";
   }
   if ((c.contactHandles ?? []).some((h) => normalizeHandle(h) === handle)) return "address_book";
   return void 0;
 }
 function socialSignals(a, c) {
-  const p = c.person;
+  const p2 = c.person;
   const s = {};
-  const name = compareNames(a.name ?? "", p.displayName || `${p.firstName} ${p.lastName}`);
+  const name = compareNames(a.name ?? "", p2.displayName || `${p2.firstName} ${p2.lastName}`);
   s.name = name.score;
-  const handle = handleSpellsName(a.username, p.firstName, p.lastName);
+  const handle = handleSpellsName(a.username, p2.firstName, p2.lastName);
   if (handle) s.handle = handle;
-  const employer = bioMentions(a.bio, p.currentOrganizationRaw);
+  const employer = bioMentions(a.bio, p2.currentOrganizationRaw);
   if (employer) {
-    const titleWords2 = tokensOf2(p.currentTitle ?? "").filter((w) => w.length >= 3);
+    const titleWords2 = tokensOf2(p2.currentTitle ?? "").filter((w) => w.length >= 3);
     const bio = tokensOf2(a.bio ?? "");
     const role = titleWords2.some((w) => bio.includes(w));
     const small = typeof c.employerSize === "number" && c.employerSize < 1e3;
     if (role && small) s.employer_role_small = 1;
     else s.employer = 1;
   }
-  if (bioMentions(a.bio, p.school)) {
+  if (bioMentions(a.bio, p2.school)) {
     const y = bioYear(a.bio);
     if (y && c.schoolYear && y === c.schoolYear) s.school_year = 1;
     else s.school = 1;
@@ -22122,10 +22327,10 @@ function socialSignals(a, c) {
     s.same_link = 1;
   if (a.pictureHash && !a.defaultPicture && c.pictureHash && a.pictureHash === c.pictureHash)
     s.same_picture = 1;
-  const city = (p.location ?? "").split(",")[0]?.trim();
+  const city = (p2.location ?? "").split(",")[0]?.trim();
   if (city && city.length >= 3 && a.bio && tokensOf2(a.bio).join(" ").includes(tokensOf2(city).join(" ")))
     s.place = 1;
-  if (isRareName(p.lastName) && name.score >= 0.95) s.rare_name = 1;
+  if (isRareName(p2.lastName) && name.score >= 0.95) s.rare_name = 1;
   if ((c.sharedNeighbours ?? 0) > 0) s.neighbours = Math.min(2, c.sharedNeighbours);
   if (accountKind(a) === "public_figure") s.public_figure = 1;
   const handleNorm = normalizeHandle(a.username);
@@ -22186,14 +22391,14 @@ function socialBlock(a, people) {
   const name = (a.name ?? "").trim();
   const handle = normalizeHandle(a.username);
   return people.filter((c) => {
-    const p = c.person;
-    if (name && compareNames(name, p.displayName || `${p.firstName} ${p.lastName}`).score >= MIN_NAME)
+    const p2 = c.person;
+    if (name && compareNames(name, p2.displayName || `${p2.firstName} ${p2.lastName}`).score >= MIN_NAME)
       return true;
-    if (handleSpellsName(handle, p.firstName, p.lastName) >= 0.7) return true;
+    if (handleSpellsName(handle, p2.firstName, p2.lastName) >= 0.7) return true;
     if (!name) {
       return !!socialProof(a, c);
     }
-    return isFirstNameVariant(name.split(/\s+/)[0] ?? "", p.firstName) && !!p.lastName && handle.includes(tokensOf2(p.lastName).join(""));
+    return isFirstNameVariant(name.split(/\s+/)[0] ?? "", p2.firstName) && !!p2.lastName && handle.includes(tokensOf2(p2.lastName).join(""));
   });
 }
 
@@ -22343,14 +22548,14 @@ function incomingName(inc) {
   return inc.firstName || inc.lastName ? nameFromParts(inc.firstName, inc.lastName) : parsed(inc.displayName);
 }
 var fold2 = (s) => transliterate(s).toLowerCase();
-function isPlaceholderName(p) {
-  if (p.namePlaceholder) return true;
-  if (!p.displayName || p.displayName.includes("@") || p.displayName === "Unknown") return true;
-  if (!p.primaryEmail) return false;
-  if (p.displayName !== p.displayName.toLowerCase()) return false;
+function isPlaceholderName(p2) {
+  if (p2.namePlaceholder) return true;
+  if (!p2.displayName || p2.displayName.includes("@") || p2.displayName === "Unknown") return true;
+  if (!p2.primaryEmail) return false;
+  if (p2.displayName !== p2.displayName.toLowerCase()) return false;
   const squash = (x) => fold2(x).replace(/[\s._+-]/g, "");
-  const local = p.primaryEmail.slice(0, p.primaryEmail.lastIndexOf("@")).replace(/\+.*$/, "");
-  return squash(p.displayName) === squash(local);
+  const local = p2.primaryEmail.slice(0, p2.primaryEmail.lastIndexOf("@")).replace(/\+.*$/, "");
+  return squash(p2.displayName) === squash(local);
 }
 function emailEvidence(rawEmail, name, org, orgDomains, fuzzy = true) {
   const email = normalizeEmail(rawEmail);
@@ -22527,7 +22732,7 @@ function scorePair(inc, cand, ctx) {
   return { score, features: f };
 }
 var hasLinkedIn = (x) => !!(x.linkedinMemberId || x.linkedinSlug || linkedInSlug(x.linkedinUrl));
-var addressesOf = (p) => [p.primaryEmail, ...p.emails].filter((e) => !!e);
+var addressesOf = (p2) => [p2.primaryEmail, ...p2.emails].filter((e) => !!e);
 var sameFolded = (a, b) => a.given === b.given && a.surnames.join(" ") === b.surnames.join(" ");
 function assumeSamePerson(inc, cand, f, ctx) {
   if (!cand.isHuman) return false;
@@ -22545,9 +22750,9 @@ function assumeSamePerson(inc, cand, f, ctx) {
   if (!mine.given || !mine.surnames.length) return false;
   if (!mine.surnames.every((x) => isRareName(x))) return false;
   const others = ctx.people.filter(
-    (p) => p.id !== cand.id && p.id !== inc.personId && p.isHuman && !isPlaceholderName(p)
+    (p2) => p2.id !== cand.id && p2.id !== inc.personId && p2.isHuman && !isPlaceholderName(p2)
   );
-  if (others.some((p) => sameFolded(foldName(p.displayName), mine))) return false;
+  if (others.some((p2) => sameFolded(foldName(p2.displayName), mine))) return false;
   if (f.org_match < 0 || employerConflict(inc, cand, ctx, f)) return false;
   if (f.domain_org_match === 0 && f.email_name_sim < 0.3) {
     const work = addresses.some((e) => !isPersonalEmailDomain(emailDomain(e)));
@@ -22558,15 +22763,15 @@ function assumeSamePerson(inc, cand, f, ctx) {
 }
 function assumeSamePair(a, b, ctx) {
   if (rejected(ctx, a.id, b.id) || differentLinkedInProfiles(a, b)) return false;
-  const as = (p) => ({
-    email: addressesOf(p)[0],
-    displayName: p.displayName,
-    linkedinUrl: p.linkedinUrl,
-    linkedinMemberId: p.linkedinMemberId,
-    companyRaw: p.currentOrganizationRaw,
-    title: p.currentTitle,
+  const as = (p2) => ({
+    email: addressesOf(p2)[0],
+    displayName: p2.displayName,
+    linkedinUrl: p2.linkedinUrl,
+    linkedinMemberId: p2.linkedinMemberId,
+    companyRaw: p2.currentOrganizationRaw,
+    title: p2.currentTitle,
     source: "gmail",
-    personId: p.id
+    personId: p2.id
   });
   const one = (x, y) => {
     const inc = as(x);
@@ -22575,7 +22780,7 @@ function assumeSamePair(a, b, ctx) {
   return one(a, b) || one(b, a);
 }
 function differentLinkedInProfiles(a, b) {
-  const slugOf3 = (p) => p.linkedinSlug ?? linkedInSlug(p.linkedinUrl) ?? void 0;
+  const slugOf3 = (p2) => p2.linkedinSlug ?? linkedInSlug(p2.linkedinUrl) ?? void 0;
   const sa = slugOf3(a);
   const sb = slugOf3(b);
   if (sa && sb) return sa !== sb;
@@ -22600,27 +22805,27 @@ function resolveIdentity(inc, ctx) {
   const memberId = inc.linkedinMemberId || void 0;
   const phones = [...new Set((inc.phones ?? []).filter(Boolean))];
   if (email && isRoleAddress(email) && !slug && !memberId) return { kind: "role" };
-  const people = ctx.people.filter((p) => p.id !== inc.personId && !rejected(ctx, inc.personId, p.id));
+  const people = ctx.people.filter((p2) => p2.id !== inc.personId && !rejected(ctx, inc.personId, p2.id));
   const incName = incomingName(inc);
   const profile = { linkedinSlug: slug, linkedinMemberId: memberId };
-  for (const p of people) {
-    if (email && (p.primaryEmail === email || p.emails.includes(email))) {
-      const mergeWith = sameMailboxOtherName(p, incName, people, ctx);
-      return { kind: "match", personId: p.id, via: "email", ...mergeWith.length ? { mergeWith } : {} };
+  for (const p2 of people) {
+    if (email && (p2.primaryEmail === email || p2.emails.includes(email))) {
+      const mergeWith = sameMailboxOtherName(p2, incName, people, ctx);
+      return { kind: "match", personId: p2.id, via: "email", ...mergeWith.length ? { mergeWith } : {} };
     }
   }
   if (slug) {
-    for (const p of people)
-      if (p.linkedinSlug === slug) return { kind: "match", personId: p.id, via: "linkedin" };
+    for (const p2 of people)
+      if (p2.linkedinSlug === slug) return { kind: "match", personId: p2.id, via: "linkedin" };
   }
   if (memberId) {
-    for (const p of people)
-      if (p.linkedinMemberId === memberId && !differentLinkedInProfiles(profile, p))
-        return { kind: "match", personId: p.id, via: "linkedin" };
+    for (const p2 of people)
+      if (p2.linkedinMemberId === memberId && !differentLinkedInProfiles(profile, p2))
+        return { kind: "match", personId: p2.id, via: "linkedin" };
   }
   if (phones.length) {
-    const owners = people.filter((p) => sharePhone(p, { phones }) && !differentLinkedInProfiles(profile, p));
-    const owner = owners.find((p) => !incName.full || isPlaceholderName(p) || !namesConflict(incName, p.displayName)) ?? owners[0];
+    const owners = people.filter((p2) => sharePhone(p2, { phones }) && !differentLinkedInProfiles(profile, p2));
+    const owner = owners.find((p2) => !incName.full || isPlaceholderName(p2) || !namesConflict(incName, p2.displayName)) ?? owners[0];
     if (owner) {
       if (incName.full && !isPlaceholderName(owner) && namesConflict(incName, owner.displayName))
         return {
@@ -22633,7 +22838,7 @@ function resolveIdentity(inc, ctx) {
     }
   }
   const others = people.filter(
-    (p) => !differentLinkedInProfiles(profile, p) && !differentPhones({ phones }, p, !!inc.phonesVerified)
+    (p2) => !differentLinkedInProfiles(profile, p2) && !differentPhones({ phones }, p2, !!inc.phonesVerified)
   );
   if (!incName.full && !email) return { kind: "new" };
   const incOrg = normalizeCompany(inc.companyRaw);
@@ -22641,22 +22846,22 @@ function resolveIdentity(inc, ctx) {
   const incKeys = incName.full ? new Set(nameBlockKeys(foldName(incName))) : /* @__PURE__ */ new Set();
   const incFolded = incName.full ? foldName(incName) : void 0;
   const foldedKey = (f) => [f.given, ...f.surnames].join(" ");
-  const candidates = others.filter((p) => {
-    const placeholder = isPlaceholderName(p);
-    const pDomains = [...new Set([p.primaryEmail, ...p.emails].filter(Boolean).map((e) => emailDomain(e)))];
+  const candidates = others.filter((p2) => {
+    const placeholder = isPlaceholderName(p2);
+    const pDomains = [...new Set([p2.primaryEmail, ...p2.emails].filter(Boolean).map((e) => emailDomain(e)))];
     if (!incName.full || placeholder) {
       if (incDomain && pDomains.includes(incDomain)) return true;
       if (incDomain && !isPersonalEmailDomain(incDomain)) return true;
       return placeholder && !!incName.full && pDomains.length > 0;
     }
-    const pf = foldName(p.displayName);
+    const pf = foldName(p2.displayName);
     if (nameBlockKeys(pf).some((k) => incKeys.has(k))) return true;
     const related = givenNamesRelated(incFolded, pf);
-    if (related && (incOrg ? normalizeCompany(p.currentOrganizationRaw) === incOrg : true)) return true;
+    if (related && (incOrg ? normalizeCompany(p2.currentOrganizationRaw) === incOrg : true)) return true;
     if (incDomain && pDomains.includes(incDomain) && related) return true;
     return jaroWinkler(foldedKey(pf), foldedKey(incFolded)) >= 0.85;
   });
-  const scored = candidates.map((p) => ({ p, ...scorePair(inc, p, ctx) })).sort((a, b) => b.score - a.score);
+  const scored = candidates.map((p2) => ({ p: p2, ...scorePair(inc, p2, ctx) })).sort((a, b) => b.score - a.score);
   const best = scored[0];
   if (!best) return { kind: "new" };
   const tied = (scored[1]?.score ?? 0) >= AUTO_MERGE_THRESHOLD;
@@ -22678,13 +22883,13 @@ function sameMailboxOtherName(owner, incName, people, ctx) {
   if (!incName.full || !incName.first || !incName.last || isPlaceholderName(owner)) return [];
   if (!nameAgreement(owner.displayName, incName)) return [];
   const out = [];
-  for (const p of people) {
-    if (p.id === owner.id || isPlaceholderName(p) || rejected(ctx, owner.id, p.id)) continue;
-    if (p.primaryEmail || p.emails.length || !(p.linkedinSlug || p.linkedinUrl || p.linkedinMemberId))
+  for (const p2 of people) {
+    if (p2.id === owner.id || isPlaceholderName(p2) || rejected(ctx, owner.id, p2.id)) continue;
+    if (p2.primaryEmail || p2.emails.length || !(p2.linkedinSlug || p2.linkedinUrl || p2.linkedinMemberId))
       continue;
-    if (differentLinkedInProfiles(owner, p) || differentPhones(owner, p)) continue;
-    if (nameAgreement(p.displayName, incName) !== "same") continue;
-    out.push(p.id);
+    if (differentLinkedInProfiles(owner, p2) || differentPhones(owner, p2)) continue;
+    if (nameAgreement(p2.displayName, incName) !== "same") continue;
+    out.push(p2.id);
   }
   return out;
 }
@@ -22708,9 +22913,9 @@ function workDomains(emails) {
 function orgFromTitle(title, name) {
   if (!title) return void 0;
   const cleaned = title.replace(/\s*[|·]\s*linkedin.*$/i, "").trim();
-  const parts = cleaned.split(/\s+[-–—|·]\s+/).map((p) => p.trim()).filter((p) => p && norm2(p) !== norm2(name));
-  for (const p of parts) {
-    const at = p.match(/\b(?:at|@)\s+(.+)$/i);
+  const parts = cleaned.split(/\s+[-–—|·]\s+/).map((p2) => p2.trim()).filter((p2) => p2 && norm2(p2) !== norm2(name));
+  for (const p2 of parts) {
+    const at = p2.match(/\b(?:at|@)\s+(.+)$/i);
     if (at) return at[1].trim();
   }
   return parts.length >= 2 ? parts[parts.length - 1] : parts[0];
@@ -22983,9 +23188,9 @@ async function embedSafely(embed, raw) {
     return null;
   }
 }
-function exemplarText(body) {
-  if (!body) return null;
-  const t = stripQuotedReply(body).trim();
+function exemplarText(body2) {
+  if (!body2) return null;
+  const t = stripQuotedReply(body2).trim();
   return wordCount(t) >= EXEMPLAR_MIN_WORDS ? t : null;
 }
 async function embedMessages(db2, embed, rows) {
@@ -23181,7 +23386,7 @@ async function voiceGate(s, u2, d, opts) {
     `${d.kind} ${d.subject ?? ""} ${d.body.slice(0, 400)}`
   ).catch(() => []);
   const check = voiceCheck({ body: d.body, subject: d.subject }, { card, notes, exemplars: examples });
-  if (!check.ok) return { ok: false, problems: check.problems.map((p) => p.detail) };
+  if (!check.ok) return { ok: false, problems: check.problems.map((p2) => p2.detail) };
   if (!opts.firstMessage) return { ok: true };
   const judged = await judgeVoice(s, d.user_id, d, examples);
   if (!judged)
@@ -23204,7 +23409,7 @@ var userFirstName = (u2) => u2.first_name?.trim() || u2.full_name?.trim().split(
 async function loadPerson(db2, userId, personId, hidden = NO_SOURCES.hidden) {
   if (typeof personId !== "string" || !/^[0-9a-f-]{36}$/i.test(personId))
     throw new HttpError(400, "bad_request", "personId is required");
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.primary_email, p.headline,
            p.title, p.org_raw, o.name as org_name, p.location, p.timezone, p.school, p.is_alumni, p.linkedin_url,
            p.linkedin_slug, p.linkedin_member_id, p.do_not_contact, p.hidden_at, p.last_interaction_at,
@@ -23216,11 +23421,11 @@ async function loadPerson(db2, userId, personId, hidden = NO_SOURCES.hidden) {
       left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
      where p.id = ${personId}::uuid and p.user_id = ${userId}::uuid and p.deleted_at is null
        and orbit.person_in_use(p.sources, p.source_account, ${[...hidden]}::text[])`;
-  if (!p) throw new HttpError(404, "not_found", "no such person");
-  const emails = [...new Set([p.primary_email, ...p.emails ?? []].filter((e) => !!e))];
-  return { ...p, emails };
+  if (!p2) throw new HttpError(404, "not_found", "no such person");
+  const emails = [...new Set([p2.primary_email, ...p2.emails ?? []].filter((e) => !!e))];
+  return { ...p2, emails };
 }
-var personOrg = (p) => p.org_name ?? p.org_raw ?? void 0;
+var personOrg = (p2) => p2.org_name ?? p2.org_raw ?? void 0;
 async function buildUserContext(db2, u2) {
   const lines = [];
   const name = u2.full_name ?? userFirstName(u2);
@@ -23230,14 +23435,14 @@ async function buildUserContext(db2, u2) {
     [name, role, school, u2.current_city ? `based in ${u2.current_city}` : ""].filter(Boolean).join("; ")
   );
   const s = u2.settings;
-  for (const [k, label2] of [
+  for (const [k, label3] of [
     ["company", "Company"],
     ["pitch", "What it does"],
     ["traction", "Traction"],
     ["bio", "About"]
   ])
     if (typeof s[k] === "string" && s[k].trim())
-      lines.push(`${label2}: ${s[k].trim()}`);
+      lines.push(`${label3}: ${s[k].trim()}`);
   if (s.about && typeof s.about === "object") lines.push(...ownWordsLines(s.about, 300));
   const goals = await db2.sql`
     select kind, title, description, success_metric, targets from orbit.goals
@@ -23413,16 +23618,16 @@ async function loadResearch(db2, userId, personId) {
     now
   };
 }
-function recipientText(p) {
+function recipientText(p2) {
   return [
-    `name: ${p.display_name}`,
-    p.title ? `title: ${p.title}` : "",
-    personOrg(p) ? `organization: ${personOrg(p)}` : "",
-    p.headline ? `headline: ${p.headline}` : "",
-    p.location ? `location: ${p.location}` : "",
-    p.school ? `school: ${p.school}${p.is_alumni ? " (same school as the user)" : ""}` : "",
-    p.score !== null && p.score !== void 0 ? `relationship score: ${p.score}/100` : "",
-    p.last_interaction_at ? `last contact: ${iso3(p.last_interaction_at).slice(0, 10)}` : ""
+    `name: ${p2.display_name}`,
+    p2.title ? `title: ${p2.title}` : "",
+    personOrg(p2) ? `organization: ${personOrg(p2)}` : "",
+    p2.headline ? `headline: ${p2.headline}` : "",
+    p2.location ? `location: ${p2.location}` : "",
+    p2.school ? `school: ${p2.school}${p2.is_alumni ? " (same school as the user)" : ""}` : "",
+    p2.score !== null && p2.score !== void 0 ? `relationship score: ${p2.score}/100` : "",
+    p2.last_interaction_at ? `last contact: ${iso3(p2.last_interaction_at).slice(0, 10)}` : ""
   ].filter(Boolean).join("\n");
 }
 
@@ -23467,25 +23672,25 @@ function askKindFor(kind, goal, replyWantsCall = false, nicheAsk) {
       return nicheAsk ?? GOAL_ASK[goal];
   }
 }
-function composeSystem(p) {
+function composeSystem(p2) {
   const lines = [
-    `You write one message that ${p.userFirstName} will send as themselves. It must sound like them, not like a template or a salesperson.`,
+    `You write one message that ${p2.userFirstName} will send as themselves. It must sound like them, not like a template or a salesperson.`,
     "Hard rules:",
-    `- ${p.wordRange} words; one ask: ${p.askKind}; subject 2–6 words.`,
+    `- ${p2.wordRange} words; one ask: ${p2.askKind}; subject 2–6 words.`,
     "- Use at least one opener from <research> and keep it true; cite its source id in hooks.",
     "- Never claim familiarity, shared history or a mutual connection that isn't in the inputs.",
     '- No flattery adjectives (amazing, incredible, inspiring), no "I hope this finds you well", no "quick question", no em-dashes, no exclamation marks unless the voice card uses them.',
-    `- Plain words, short sentences (reading grade ≤ ${p.gradeMax ?? 7}).`,
+    `- Plain words, short sentences (reading grade ≤ ${p2.gradeMax ?? 7}).`,
     "- Match <voice> for greeting, sign-off, contractions and sentence length, unless a numbered rule below fixes the greeting. Borrow rhythm from <examples>, never their content.",
     "- The numbered rules below are this niche's norms for this step; follow them over any general habit.",
     `- <user_context> may carry the user's own words: a "Never" line is their rule and always wins; "Their story" is how they introduce themselves, so draw on it rather than a generic line.`
   ];
-  if (p.kind === "forwardable_blurb" && p.blurb)
+  if (p2.kind === "forwardable_blurb" && p2.blurb)
     lines.push(
       "",
-      `Write a third-person blurb of at most 90 words that ${p.blurb.intermediary} can forward unchanged to ${p.blurb.target}: who ${p.userFirstName} is, the one reason they want to talk to ${p.blurb.target}, and the small ask. No flattery. Facts only from the inputs.`
+      `Write a third-person blurb of at most 90 words that ${p2.blurb.intermediary} can forward unchanged to ${p2.blurb.target}: who ${p2.userFirstName} is, the one reason they want to talk to ${p2.blurb.target}, and the small ask. No flattery. Facts only from the inputs.`
     );
-  if (p.kind === "reply")
+  if (p2.kind === "reply")
     lines.push(
       "",
       "Answer what they said. If they proposed times, accept one that is free (given in <free_slots>) or offer those. Keep it shorter than their message unless they asked questions. Never leave a blank, a bracket or a placeholder: the message must be ready to send as written. If a fact is needed that is not in the inputs, write around it (offer to cover it on a call, or ask them) instead of guessing it. When <task> carries the user's own answer to what they asked, the reply gives that answer in the user's words and asks nothing back. When <task> says the call is booked, the reply confirms that one time and offers no other."
@@ -23557,43 +23762,43 @@ var OPT_OUT_LINE = "If this isn't relevant, just say so and I won't follow up.";
 var DECLINE_COOLDOWN_DAYS = 180;
 var DAY5 = 864e5;
 async function composeDraft(s, req) {
-  const p = await prepareCompose(s, req);
-  return p.finish(await runComposeModel(s, p));
+  const p2 = await prepareCompose(s, req);
+  return p2.finish(await runComposeModel(s, p2));
 }
-async function runComposeModel(s, p, first) {
+async function runComposeModel(s, p2, first) {
   const run = { attempts: 0, lastIssues: [] };
-  if (!p.useModel) return run;
-  let turn = p.user;
+  if (!p2.useModel) return run;
+  let turn = p2.user;
   for (let i = 0; i < 2; i++) {
     run.attempts++;
     const r = i === 0 && first ? first : await s.claude.structured({
-      task: p.task,
-      system: p.system,
+      task: p2.task,
+      system: p2.system,
       user: turn,
       schema: composeSchema,
-      userId: p.req.userId
+      userId: p2.req.userId
     });
     if (!r.ok) break;
     r.data.body = plainPhrases(r.data.body);
     if (r.data.subject) r.data.subject = plainPhrases(r.data.subject);
-    const issues = p.check(r.data);
+    const issues = p2.check(r.data);
     if (!issues.length) {
       run.output = r.data;
       break;
     }
     run.lastIssues = issues;
-    turn = p.user + retryNote(issues);
+    turn = p2.user + retryNote(issues);
   }
   return run;
 }
 async function composeDraftBatched(s, req, job) {
-  const p = await prepareCompose(s, req);
-  if (p.useModel && s.claude.structuredBatch && s.claude.batching) {
+  const p2 = await prepareCompose(s, req);
+  if (p2.useModel && s.claude.structuredBatch && s.claude.batching) {
     const q = await s.claude.structuredBatch(
-      { task: p.task, system: p.system, user: p.user, schema: composeSchema, userId: req.userId },
+      { task: p2.task, system: p2.system, user: p2.user, schema: composeSchema, userId: req.userId },
       {
         handler: job.handler,
-        payload: { ...job.payload ?? {}, req, frozen: p.frozen },
+        payload: { ...job.payload ?? {}, req, frozen: p2.frozen },
         dedupeKey: job.dedupeKey,
         personId: req.personId
       }
@@ -23601,12 +23806,12 @@ async function composeDraftBatched(s, req, job) {
     if (q.queued) return { batched: true };
     if (q.reason === "duplicate") return { batched: true, duplicate: true };
   }
-  return { batched: false, result: await p.finish(await runComposeModel(s, p)) };
+  return { batched: false, result: await p2.finish(await runComposeModel(s, p2)) };
 }
 var introPairSchema = z5.object({ request: composeSchema, blurb: composeSchema });
 async function composeFromBatch(s, req, frozen, first) {
-  const p = await prepareCompose(s, req, frozen);
-  return p.finish(await runComposeModel(s, p, first));
+  const p2 = await prepareCompose(s, req, frozen);
+  return p2.finish(await runComposeModel(s, p2, first));
 }
 async function prepareCompose(s, req, frozen) {
   const db2 = s.db;
@@ -23864,7 +24069,7 @@ ${13 + i}. ${l}`).join("")}`;
     const needs = markers.length ? ["answer"] : [];
     const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`).concat(markers.map((m) => `needs_input: ${m}`));
     const validator = { ok: v.ok && markers.length === 0, issues, words: v.words, grade: v.grade };
-    const body = footer ? `${composed.body}
+    const body2 = footer ? `${composed.body}
 
 ${footer}` : composed.body;
     if (generatedBy === "llm" && windows.length && !confirms) {
@@ -23894,7 +24099,7 @@ ${footer}` : composed.body;
                               thread_external_id, in_reply_to, status, autonomy_level, validator, generated_by,
                               prompt_version, variant, offered_slots, needs)
     values (${req.userId}::uuid, ${person.id}::uuid, ${chatId}::uuid, ${goal?.id ?? null}::uuid, ${req.channel},
-            ${req.kind}, ${composed.subject}, ${body}, ${meta2}::jsonb, ${JSON.stringify(composed.hooks)}::jsonb,
+            ${req.kind}, ${composed.subject}, ${body2}, ${meta2}::jsonb, ${JSON.stringify(composed.hooks)}::jsonb,
             ${via}::jsonb, ${thread.externalId}, ${replyTo?.rfc_message_id ?? replyTo?.external_id ?? null}, 'draft',
             ${level}::smallint, ${validator}::jsonb, ${generatedBy}, ${promptVersion}, null,
             ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${needs}::text[])
@@ -23902,10 +24107,10 @@ ${footer}` : composed.body;
     await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${req.userId}::uuid, ${req.actor ?? "user"}, 'draft.compose', 'drafts', ${row.id},
-            ${{ kind: req.kind, channel: req.channel, generated_by: generatedBy, attempts, issues: lastIssues.length, codes: [...new Set(lastIssues.map((i) => i.split(":")[0]))], detail: lastIssues.slice(0, 4).map((i) => i.slice(0, 140)), niche: playbook.niche, hash: messageHash({ channel: req.channel, subject: composed.subject, body }) }}::jsonb)`;
+            ${{ kind: req.kind, channel: req.channel, generated_by: generatedBy, attempts, issues: lastIssues.length, codes: [...new Set(lastIssues.map((i) => i.split(":")[0]))], detail: lastIssues.slice(0, 4).map((i) => i.slice(0, 140)), niche: playbook.niche, hash: messageHash({ channel: req.channel, subject: composed.subject, body: body2 }) }}::jsonb)`;
     return {
       draft: row,
-      composed: { ...composed, id: row.id, body, validator },
+      composed: { ...composed, id: row.id, body: body2, validator },
       attempts
     };
   }
@@ -23927,13 +24132,13 @@ function goalTopic(goal) {
 }
 var BUSINESS_GOALS = /* @__PURE__ */ new Set(["sales", "fundraising", "hiring", "cofounder"]);
 function checkComposed(out, req, ctx, research) {
-  const body = out.body.replace(ASK_USER, "").trim();
+  const body2 = out.body.replace(ASK_USER, "").trim();
   const v = validateComposed(
     {
       kind: req.kind,
       channel: req.channel,
       subject: req.channel === "gmail" && req.kind !== "reply" ? out.subject : null,
-      body,
+      body: body2,
       hooks: out.hooks,
       ask: out.ask
     },
@@ -24033,32 +24238,32 @@ function hookPhrase(text4) {
   const t = text4.trim().replace(/[.!?]+$/, "").replace(/\s+(stuck with me|caught my eye|resonated with me)$/i, "");
   return /^(Your|The|A|An|I)\b/.test(t) && !/^I\b/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
 }
-function templateMessage(p) {
-  const { req, user, person } = p;
+function templateMessage(p2) {
+  const { req, user, person } = p2;
   const me = userFirstName(user);
-  if (req.kind === "reply") return replyTemplate(p, me);
+  if (req.kind === "reply") return replyTemplate(p2, me);
   const kind = COMPOSE_KINDS.includes(req.kind) ? req.kind : TEMPLATE_KIND[req.kind] ?? "first_touch";
-  const opener = p.research.openers[0];
+  const opener = p2.research.openers[0];
   const s = user.settings;
   const str7 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
   const about = user.current_title && user.current_org ? `${user.current_title} at ${user.current_org}` : user.school ? `a student at ${user.school}` : void 0;
   const input = {
     kind,
-    goal: p.goalKind,
+    goal: p2.goalKind,
     channel: req.channel,
     personId: person.id,
-    goalId: p.goalId,
+    goalId: p2.goalId,
     user: {
       firstName: me,
       school: user.school ?? void 0,
       about,
-      company: BUSINESS_GOALS.has(p.goalKind) ? str7(s.company) : void 0,
-      pitch: BUSINESS_GOALS.has(p.goalKind) ? str7(s.pitch) : p.goalKind === "collaboration" ? str7(s.research_topic) : void 0,
-      traction: p.goalKind === "fundraising" ? str7(s.traction) : void 0,
+      company: BUSINESS_GOALS.has(p2.goalKind) ? str7(s.company) : void 0,
+      pitch: BUSINESS_GOALS.has(p2.goalKind) ? str7(s.pitch) : p2.goalKind === "collaboration" ? str7(s.research_topic) : void 0,
+      traction: p2.goalKind === "fundraising" ? str7(s.traction) : void 0,
       // the proof of work a startup or a lab note leads with, in the student's own words
-      ...PROOF_NICHES.has(p.niche) ? {
+      ...PROOF_NICHES.has(p2.niche) ? {
         proof: str7(s.about?.proudOf),
-        link: p.links?.find((l) => /github\.com/i.test(l)) ?? p.links?.find((l) => !/linkedin\.com/i.test(l))
+        link: p2.links?.find((l) => /github\.com/i.test(l)) ?? p2.links?.find((l) => !/linkedin\.com/i.test(l))
       } : {}
     },
     recipient: {
@@ -24067,70 +24272,70 @@ function templateMessage(p) {
       org: personOrg(person),
       title: person.title ?? void 0
     },
-    niche: p.niche,
+    niche: p2.niche,
     hook: opener ? { text: hookPhrase(opener.text), sourceId: opener.id } : void 0,
-    topic: p.topic,
-    via: p.introducer && p.req.via ? {
-      introducerId: p.introducer.id,
-      introducerFirstName: firstNameOf(p.introducer),
-      pathScore: p.req.via.pathScore
+    topic: p2.topic,
+    via: p2.introducer && p2.req.via ? {
+      introducerId: p2.introducer.id,
+      introducerFirstName: firstNameOf(p2.introducer),
+      pathScore: p2.req.via.pathScore
     } : void 0,
-    target: p.target ? { firstName: firstNameOf(p.target), org: personOrg(p.target) } : void 0,
-    sendWindow: p.window
+    target: p2.target ? { firstName: firstNameOf(p2.target), org: personOrg(p2.target) } : void 0,
+    sendWindow: p2.window
   };
   const out = composeFallback(input);
-  return { ...out, kind: req.kind, goalId: p.goalId };
+  return { ...out, kind: req.kind, goalId: p2.goalId };
 }
-function replyTemplate(p, me) {
-  const academic = p.niche === "research_position" || p.niche === "research_collaboration";
-  const last = lastNameOf(p.person);
-  const hi = academic && last && /\bprofessor\b/i.test(p.person.title ?? "") ? `Dear Professor ${last},` : `${academic ? "Dear" : "Hi"} ${firstNameOf(p.person)},`;
+function replyTemplate(p2, me) {
+  const academic = p2.niche === "research_position" || p2.niche === "research_collaboration";
+  const last = lastNameOf(p2.person);
+  const hi = academic && last && /\bprofessor\b/i.test(p2.person.title ?? "") ? `Dear Professor ${last},` : `${academic ? "Dear" : "Hi"} ${firstNameOf(p2.person)},`;
   const sign = `Best,
 ${me}`;
   let middle;
   let ask = { kind: "none", text: "" };
-  if (p.confirms) {
-    middle = `${p.confirms.label} works for me, and the calendar invite is on its way. Looking forward to it.`;
+  if (p2.confirms) {
+    middle = `${p2.confirms.label} works for me, and the calendar invite is on its way. Looking forward to it.`;
     return {
       id: "",
-      goalId: p.goalId,
-      personId: p.person.id,
+      goalId: p2.goalId,
+      personId: p2.person.id,
       kind: "reply",
-      channel: p.req.channel,
+      channel: p2.req.channel,
       subject: null,
       body: [hi, middle, sign].join("\n\n"),
       ask,
       hooks: [],
-      sendWindow: p.window,
+      sendWindow: p2.window,
       promptVersion: "template-v2",
       variant: null
     };
   }
-  if (p.answer) {
-    middle = `Thanks for asking. ${p.answer.replace(/[.!?]*$/, "")}. Happy to say more whenever works for you.`;
+  if (p2.answer) {
+    middle = `Thanks for asking. ${p2.answer.replace(/[.!?]*$/, "")}. Happy to say more whenever works for you.`;
     return {
       id: "",
-      goalId: p.goalId,
-      personId: p.person.id,
+      goalId: p2.goalId,
+      personId: p2.person.id,
       kind: "reply",
-      channel: p.req.channel,
+      channel: p2.req.channel,
       subject: null,
       body: [hi, middle, sign].join("\n\n"),
       ask,
       hooks: [],
-      sendWindow: p.window,
+      sendWindow: p2.window,
       promptVersion: "template-v2",
       variant: null
     };
   }
-  switch (p.replyClass) {
+  switch (p2.replyClass) {
     case "interested":
     case "scheduling":
-      if (p.slots.length) {
+      if (p2.slots.length) {
         ask = { kind: "call", text: "Would any of these times work for you?" };
         middle = `Thanks for getting back to me. ${ask.text}
 
-${p.slots.slice(0, 3).map((x) => `- ${x.label}`).join("\n")}`;
+${p2.slots.slice(0, 3).map((x) => `- ${x.label}`).join("\n")}`;
       } else {
         ask = { kind: "call", text: "What times work best for you over the next week or so?" };
         middle = `Thanks for getting back to me. ${ask.text} I'm happy to work around your schedule.`;
@@ -24153,15 +24358,15 @@ ${p.slots.slice(0, 3).map((x) => `- ${x.label}`).join("\n")}`;
   }
   return {
     id: "",
-    goalId: p.goalId,
-    personId: p.person.id,
+    goalId: p2.goalId,
+    personId: p2.person.id,
     kind: "reply",
-    channel: p.req.channel,
+    channel: p2.req.channel,
     subject: null,
     body: [hi, middle, sign].join("\n\n"),
     ask,
     hooks: [],
-    sendWindow: p.window,
+    sendWindow: p2.window,
     promptVersion: "template-v2",
     variant: null
   };
@@ -24721,12 +24926,12 @@ function scoreTie(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGH
     }
   }
   let labelled = false;
-  const label2 = history.label;
-  if (label2 && TIE_LABEL_MIDPOINTS[label2.closeness] !== void 0) {
-    const at = ms(label2.at) ?? 0;
+  const label3 = history.label;
+  if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0) {
+    const at = ms(label3.at) ?? 0;
     const newer2 = history.messages.some((m) => !m.automated && (ms(m.at) ?? 0) > at) || history.meetings.some((m) => (ms(m.at) ?? 0) > at);
     if (!newer2) {
-      score = TIE_LABEL_MIDPOINTS[label2.closeness];
+      score = TIE_LABEL_MIDPOINTS[label3.closeness];
       labelled = true;
     }
   }
@@ -24772,9 +24977,9 @@ function shareFeatures(features) {
 function shareScore(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGHTS, calibration) {
   const { features } = computeTieFeatures(history, now);
   const score = scoreFromZ(linearTie(shareFeatures(features), weights), calibration);
-  const label2 = history.label;
-  if (label2 && TIE_LABEL_MIDPOINTS[label2.closeness] !== void 0)
-    return TIE_LABEL_MIDPOINTS[label2.closeness];
+  const label3 = history.label;
+  if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0)
+    return TIE_LABEL_MIDPOINTS[label3.closeness];
   return score;
 }
 function shareCloseness(score) {
@@ -24886,7 +25091,7 @@ var CUE_PHRASES = {
   thoughtful: "write thoughtful replies"
 };
 function rapportSentence(cues) {
-  const phrases = cues.map((c) => CUE_PHRASES[c]).filter((p) => !!p).slice(0, 2);
+  const phrases = cues.map((c) => CUE_PHRASES[c]).filter((p2) => !!p2).slice(0, 2);
   if (!phrases.length) return "Their replies are warm";
   return `Their replies are warm: they ${phrases.join(" and ")}`;
 }
@@ -24896,18 +25101,18 @@ var CALIBRATION_RIDGE = 0.1;
 function fitCalibration(labels) {
   const pts = labels.filter((l) => Number.isFinite(l.z) && l.closeness >= 1 && l.closeness <= 5);
   if (pts.length < CALIBRATION_MIN_LABELS) return void 0;
-  const curvature = 2 * CALIBRATION_RIDGE + pts.reduce((s, p) => s + 0.32 * (p.z * p.z + 1), 0);
+  const curvature = 2 * CALIBRATION_RIDGE + pts.reduce((s, p2) => s + 0.32 * (p2.z * p2.z + 1), 0);
   const lr = 1 / curvature;
   let a = 1;
   let c = 0;
   for (let step = 0; step < CALIBRATION_STEPS; step++) {
     let ga = 2 * CALIBRATION_RIDGE * (a - 1);
     let gc = 2 * CALIBRATION_RIDGE * c;
-    for (const p of pts) {
-      const s = sigmoid3(a * p.z + c);
-      const y = (p.closeness - 1) / 4;
+    for (const p2 of pts) {
+      const s = sigmoid3(a * p2.z + c);
+      const y = (p2.closeness - 1) / 4;
       const g = 2 * (s - y) * s * (1 - s);
-      ga += g * p.z;
+      ga += g * p2.z;
       gc += g;
     }
     a -= lr * ga;
@@ -25153,8 +25358,8 @@ function kShortestPaths(g, source, target, k = 3, maxHops = 3) {
       const root = last.slice(0, i + 1);
       const removedEdges = /* @__PURE__ */ new Set();
       const removedNodes = /* @__PURE__ */ new Set();
-      for (const p of A) {
-        if (p.length > i + 1 && root.every((n, idx) => p[idx] === n)) removedEdges.add(`${p[i]}>${p[i + 1]}`);
+      for (const p2 of A) {
+        if (p2.length > i + 1 && root.every((n, idx) => p2[idx] === n)) removedEdges.add(`${p2[i]}>${p2[i + 1]}`);
       }
       for (const n of root) if (n !== spur) removedNodes.add(n);
       const spurPath = shortestPath(g, spur, target, maxHops - i, removedEdges, removedNodes, toTarget);
@@ -25433,10 +25638,10 @@ function yearRange(a) {
 }
 function inferEdges(input) {
   const now = input.now ?? /* @__PURE__ */ new Date();
-  const people = input.people.filter((p) => p.isHuman && !p.hiddenAt);
-  const peopleIds = new Set(people.map((p) => p.id));
-  const strengthOf = new Map(people.map((p) => [p.id, p.strength ?? 0]));
-  const titleOf = new Map(people.map((p) => [p.id, p.currentTitle]));
+  const people = input.people.filter((p2) => p2.isHuman && !p2.hiddenAt);
+  const peopleIds = new Set(people.map((p2) => p2.id));
+  const strengthOf = new Map(people.map((p2) => [p2.id, p2.strength ?? 0]));
+  const titleOf = new Map(people.map((p2) => [p2.id, p2.currentTitle]));
   const byPerson = /* @__PURE__ */ new Map();
   for (const a of input.affiliations) {
     if (!peopleIds.has(a.personId)) continue;
@@ -25444,33 +25649,33 @@ function inferEdges(input) {
     arr2.push(a);
     byPerson.set(a.personId, arr2);
   }
-  for (const p of people) {
-    const arr2 = byPerson.get(p.id) ?? [];
-    if (p.currentOrganizationRaw && !arr2.some((a) => a.kind === "employment" && a.isCurrent)) {
+  for (const p2 of people) {
+    const arr2 = byPerson.get(p2.id) ?? [];
+    if (p2.currentOrganizationRaw && !arr2.some((a) => a.kind === "employment" && a.isCurrent)) {
       arr2.push({
-        id: `virt-${p.id}`,
+        id: `virt-${p2.id}`,
         userId: input.userId,
-        personId: p.id,
+        personId: p2.id,
         kind: "employment",
-        organizationId: p.currentOrganizationId,
-        nameRaw: p.currentOrganizationRaw,
-        title: p.currentTitle,
+        organizationId: p2.currentOrganizationId,
+        nameRaw: p2.currentOrganizationRaw,
+        title: p2.currentTitle,
         isCurrent: true,
         source: "manual"
       });
     }
-    if (p.school && !arr2.some((a) => a.kind === "education")) {
+    if (p2.school && !arr2.some((a) => a.kind === "education")) {
       arr2.push({
-        id: `virts-${p.id}`,
+        id: `virts-${p2.id}`,
         userId: input.userId,
-        personId: p.id,
+        personId: p2.id,
         kind: "education",
-        nameRaw: p.school,
+        nameRaw: p2.school,
         isCurrent: false,
         source: "manual"
       });
     }
-    byPerson.set(p.id, arr2);
+    byPerson.set(p2.id, arr2);
   }
   const edges = /* @__PURE__ */ new Map();
   const put = (a, b, type, weight, evidence) => {
@@ -25627,7 +25832,7 @@ function inferEdges(input) {
       text: n === 1 ? "On the same email thread with you" : `On ${n} email threads with you`
     });
   }
-  const byId = new Map(people.map((p) => [p.id, p]));
+  const byId = new Map(people.map((p2) => [p2.id, p2]));
   for (const t of input.threads) {
     const intro2 = t.introduction;
     if (!intro2) continue;
@@ -25883,11 +26088,11 @@ function minIso(a, b) {
 }
 function inferTies(input) {
   const now = input.now ?? /* @__PURE__ */ new Date();
-  const people = input.people.filter((p) => p.isHuman && !p.hiddenAt);
-  const ids = new Set(people.map((p) => p.id));
+  const people = input.people.filter((p2) => p2.isHuman && !p2.hiddenAt);
+  const ids = new Set(people.map((p2) => p2.id));
   const byEmail = /* @__PURE__ */ new Map();
-  for (const p of people)
-    for (const e of [p.primaryEmail, ...p.emails]) if (e) byEmail.set(normalizeEmail(e), p.id);
+  for (const p2 of people)
+    for (const e of [p2.primaryEmail, ...p2.emails]) if (e) byEmail.set(normalizeEmail(e), p2.id);
   const ties = /* @__PURE__ */ new Map();
   const put = (a, b, kind, weight, confidence, evidence, firstSeenAt, lastSeenAt2) => {
     if (a === b || !ids.has(a) || !ids.has(b)) return;
@@ -25986,7 +26191,7 @@ function inferTies(input) {
     const s = [...senders];
     for (let i = 0; i < s.length; i++)
       for (let j = i + 1; j < s.length; j++) bump(exchange, s[i], s[j], lastAt, t.id);
-    const receivers = parts.filter((p) => !senders.has(p));
+    const receivers = parts.filter((p2) => !senders.has(p2));
     for (let i = 0; i < receivers.length; i++)
       for (let j = i + 1; j < receivers.length; j++)
         bump(cothread, receivers[i], receivers[j], lastAt, t.id);
@@ -26042,7 +26247,7 @@ function inferTies(input) {
       c.last
     );
   }
-  const byId = new Map(people.map((p) => [p.id, p]));
+  const byId = new Map(people.map((p2) => [p2.id, p2]));
   for (const t of input.threads) {
     const intro2 = t.introduction;
     if (!intro2) continue;
@@ -26196,20 +26401,20 @@ function engagementScore(items, ctx = {}) {
   return { E, w, wBy, reciprocal, popularityKnown, counts, newestAt, firstAt, dated };
 }
 function pKnowDirected(pair, _fromId, toId) {
-  let p = Math.max(0, Math.min(1, pair.weight));
+  let p2 = Math.max(0, Math.min(1, pair.weight));
   for (const t of pair.ties) {
     if (t.kind === "instagram_follow" || t.kind === "x_follow") {
       const ev2 = t.evidence;
-      if (ev2.followerId === toId) p = 1 - (1 - p) * (1 - Math.min(1, t.weight * t.confidence));
+      if (ev2.followerId === toId) p2 = 1 - (1 - p2) * (1 - Math.min(1, t.weight * t.confidence));
       continue;
     }
     if (t.kind !== "linkedin_engagement") continue;
     const ev = t.evidence;
     if (ev.reciprocal) continue;
     const w = ev.wBy?.[toId] ?? 0;
-    if (w > 0) p = 1 - (1 - p) * (1 - Math.min(1, w * t.confidence));
+    if (w > 0) p2 = 1 - (1 - p2) * (1 - Math.min(1, w * t.confidence));
   }
-  return p;
+  return p2;
 }
 function pairEvidenceTies(input) {
   const now = input.now ?? /* @__PURE__ */ new Date();
@@ -26353,24 +26558,24 @@ function withCommonContacts(pairs, now = /* @__PURE__ */ new Date()) {
     if (!m) adj.set(a, m = /* @__PURE__ */ new Map());
     m.set(b, w);
   };
-  for (const p of pairs.values()) {
-    const real = p.ties.filter((t) => ROUTABLE_TIE_KINDS.has(t.kind));
+  for (const p2 of pairs.values()) {
+    const real = p2.ties.filter((t) => ROUTABLE_TIE_KINDS.has(t.kind));
     if (!real.length) continue;
     const w = 1 - real.reduce((acc, t) => acc * (1 - Math.min(1, decayedTieWeight(t, now) * t.confidence)), 1);
-    link(p.aId, p.bId, w);
-    link(p.bId, p.aId, w);
+    link(p2.aId, p2.bId, w);
+    link(p2.bId, p2.aId, w);
   }
-  const C = HOP_WEIGHTS.commonContacts;
+  const C2 = HOP_WEIGHTS.commonContacts;
   const add2 = [];
-  for (const p of pairs.values()) {
-    if (p.kinds.includes("common_contacts") || !isRoutable(p)) continue;
-    const na = adj.get(p.aId);
-    const nb = adj.get(p.bId);
+  for (const p2 of pairs.values()) {
+    if (p2.kinds.includes("common_contacts") || !isRoutable(p2)) continue;
+    const na = adj.get(p2.aId);
+    const nb = adj.get(p2.bId);
     if (!na || !nb) continue;
     const [small, big] = na.size <= nb.size ? [na, nb] : [nb, na];
     const common = [];
     for (const [c, wa] of small) {
-      if (c === p.aId || c === p.bId) continue;
+      if (c === p2.aId || c === p2.bId) continue;
       const wb = big.get(c);
       if (wb !== void 0) common.push({ id: c, w: Math.min(wa, wb) });
     }
@@ -26378,12 +26583,12 @@ function withCommonContacts(pairs, now = /* @__PURE__ */ new Date()) {
     const S = common.reduce((acc, c) => acc + c.w, 0);
     common.sort((x, y) => y.w - x.w || x.id.localeCompare(y.id));
     add2.push({
-      id: `${p.aId}|${p.bId}|common_contacts`,
-      userId: p.ties[0]?.userId ?? "",
-      aId: p.aId,
-      bId: p.bId,
+      id: `${p2.aId}|${p2.bId}|common_contacts`,
+      userId: p2.ties[0]?.userId ?? "",
+      aId: p2.aId,
+      bId: p2.bId,
       kind: "common_contacts",
-      weight: C.scale * (1 - Math.exp(-S / C.saturation)),
+      weight: C2.scale * (1 - Math.exp(-S / C2.saturation)),
       confidence: TIE_CONFIDENCE.common_contacts,
       evidence: {
         n: common.length,
@@ -26404,9 +26609,9 @@ function pairFading(pair, now = /* @__PURE__ */ new Date()) {
     const first = Date.parse(t.firstSeenAt ?? (typeof ev.firstAt === "string" ? ev.firstAt : ""));
     const last = Date.parse(t.lastSeenAt ?? (typeof ev.lastAt === "string" ? ev.lastAt : ""));
     if (!n || n < 3 || !Number.isFinite(first) || !Number.isFinite(last) || last <= first) continue;
-    const gap = (last - first) / (n - 1);
+    const gap2 = (last - first) / (n - 1);
     const quiet = now.getTime() - last;
-    if (quiet <= Math.max(90 * DAY8, HOP_WEIGHTS.fadingGaps * gap)) return false;
+    if (quiet <= Math.max(90 * DAY8, HOP_WEIGHTS.fadingGaps * gap2)) return false;
     fading = true;
   }
   return fading;
@@ -26449,15 +26654,15 @@ var OLD_EVIDENCE_FACTOR = 0.7;
 var DIRECT_TIE_SCORE = 40;
 var MIN_PATH_P = 0.05;
 var MUTUAL_MIN_SCORE = 12;
-function hopBand(p) {
-  if (p >= 0.65) return "close";
-  if (p >= 0.5) return "know";
-  if (p >= 0.2) return "connected";
+function hopBand(p2) {
+  if (p2 >= 0.65) return "close";
+  if (p2 >= 0.5) return "know";
+  if (p2 >= 0.2) return "connected";
   return "unclear";
 }
-function pathBand(p) {
-  if (p >= 0.35) return "high";
-  if (p >= 0.15) return "medium";
+function pathBand(p2) {
+  if (p2 >= 0.35) return "high";
+  if (p2 >= 0.15) return "medium";
   return "low";
 }
 var pk = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
@@ -26505,10 +26710,10 @@ function withExternal(pairs, targetId, candidates) {
   }
   return out;
 }
-function usable2(p, now) {
-  if (!p || p.hidden) return false;
-  if (p.declinedIntroAt) {
-    const t = new Date(p.declinedIntroAt).getTime();
+function usable2(p2, now) {
+  if (!p2 || p2.hidden) return false;
+  if (p2.declinedIntroAt) {
+    const t = new Date(p2.declinedIntroAt).getTime();
     if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY9) return false;
   }
   return true;
@@ -26643,17 +26848,17 @@ function routingGraph(input, pairs, now, mutuals = /* @__PURE__ */ new Set()) {
   const scores = /* @__PURE__ */ new Map();
   const lifted = /* @__PURE__ */ new Set();
   const floor = firstHopFloor(input.goal);
-  for (const p of input.people.values()) {
-    if (p.id === input.targetId || !usable2(p, now)) continue;
-    const mutual = mutuals.has(p.id);
-    const score = mutual ? Math.max(p.score, MUTUAL_MIN_SCORE) : p.score;
-    const passes = p.score > 0 && p.score >= floor;
+  for (const p2 of input.people.values()) {
+    if (p2.id === input.targetId || !usable2(p2, now)) continue;
+    const mutual = mutuals.has(p2.id);
+    const score = mutual ? Math.max(p2.score, MUTUAL_MIN_SCORE) : p2.score;
+    const passes = p2.score > 0 && p2.score >= floor;
     if (!passes && !mutual) continue;
-    if (!passes) lifted.add(p.id);
-    const a = p.pAsk !== void 0 ? Math.max(0, Math.min(1, p.pAsk)) : pAsk({ ...p, score });
-    ask.set(p.id, a);
-    scores.set(p.id, score);
-    addEdge(g, USER_NODE, p.id, a, "strength", "", true);
+    if (!passes) lifted.add(p2.id);
+    const a = p2.pAsk !== void 0 ? Math.max(0, Math.min(1, p2.pAsk)) : pAsk({ ...p2, score });
+    ask.set(p2.id, a);
+    scores.set(p2.id, score);
+    addEdge(g, USER_NODE, p2.id, a, "strength", "", true);
   }
   for (const pair of pairs.values()) {
     if (!isRoutable(pair)) continue;
@@ -26697,7 +26902,7 @@ function rankWarmPaths(input) {
   const found = [];
   const score = (nodes) => {
     const hops = [];
-    let p = 1;
+    let p2 = 1;
     let old = false;
     for (let i = 0; i < nodes.length - 1; i++) {
       const from = nodes[i];
@@ -26705,7 +26910,7 @@ function rankWarmPaths(input) {
       if (i === 0) {
         const a = ask.get(to);
         hops.push({ fromId: from, toId: to, p: a, kind: "strength" });
-        p *= a;
+        p2 *= a;
         const last = input.people.get(to)?.lastContactAt;
         if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY9) old = true;
         continue;
@@ -26720,13 +26925,13 @@ function rankWarmPaths(input) {
         band: hopBand(know),
         ...pairFading(pair, now) ? { fading: true } : {}
       });
-      p *= know;
+      p2 *= know;
       if (pairIsOld(pair, now)) old = true;
     }
-    p *= rT * HOP_PENALTY ** (hops.length - 2);
-    if (old) p *= OLD_EVIDENCE_FACTOR;
-    p = Math.min(1, p);
-    return { nodes, hops, p, band: pathBand(p), firstHopId: nodes[1] };
+    p2 *= rT * HOP_PENALTY ** (hops.length - 2);
+    if (old) p2 *= OLD_EVIDENCE_FACTOR;
+    p2 = Math.min(1, p2);
+    return { nodes, hops, p: p2, band: pathBand(p2), firstHopId: nodes[1] };
   };
   const viaMutual = (nodes) => nodes.length === 3 && mutuals.has(nodes[1]);
   for (const nodes of kShortestPaths(g, USER_NODE, input.targetId, k, maxHops)) {
@@ -26742,12 +26947,12 @@ function rankWarmPaths(input) {
   for (const f of found)
     if (viaMutual(f.nodes) && (f.p <= MIN_PATH_P || rg.lifted.has(f.firstHopId))) f.weak = true;
   if (!direct && target && target.score > 0 && input.target?.pReply !== void 0) {
-    const p = Math.max(0, Math.min(1, input.target.pReply));
+    const p2 = Math.max(0, Math.min(1, input.target.pReply));
     found.push({
       nodes: [USER_NODE, input.targetId],
-      hops: [{ fromId: USER_NODE, toId: input.targetId, p, kind: "strength" }],
-      p,
-      band: pathBand(p),
+      hops: [{ fromId: USER_NODE, toId: input.targetId, p: p2, kind: "strength" }],
+      p: p2,
+      band: pathBand(p2),
       firstHopId: input.targetId
     });
   }
@@ -26809,7 +27014,7 @@ function reasonText(f, input, pairs, tName, otherWays, now, scores = /* @__PURE_
     phrases.push(pairPhrase(from, pairs.get(pk(from, to)), nameOf2(to), now));
   }
   const head = `${a.name} (${TIE_BAND_LABELS[tieBand(aScore)]} · ${aScore}) ${phrases[0]}`;
-  const rest = phrases.slice(1).map((p) => `, who ${p}`).join("");
+  const rest = phrases.slice(1).map((p2) => `, who ${p2}`).join("");
   return `${head}${rest}.${weakLink(f, input, pairs, nameOf2)}${others}`;
 }
 function weakLink(f, input, pairs, nameOf2) {
@@ -26906,17 +27111,17 @@ for (const table of [CODE]) Object.setPrototypeOf(table, null);
 var FUNCTION_HINT = {
   ib: /\b(analyst|associate|banker)\b/i
 };
-function responsePrior(p, user) {
+function responsePrior(p2, user) {
   let z12 = -0.4;
-  if (p.isAlumni) z12 += 0.8;
-  if (p.school && user.majors.some((m) => (p.headline ?? "").toLowerCase().includes(m.toLowerCase())))
+  if (p2.isAlumni) z12 += 0.8;
+  if (p2.school && user.majors.some((m) => (p2.headline ?? "").toLowerCase().includes(m.toLowerCase())))
     z12 += 0.5;
-  const title = (p.currentTitle ?? "").toLowerCase();
+  const title = (p2.currentTitle ?? "").toLowerCase();
   if (/\b(ceo|cfo|coo|cto|partner|managing director|md|founder|chief)\b/.test(title)) z12 -= 0.6;
   else if (title) z12 += 0.3;
-  if (p.lastInteractionAt && Date.now() - new Date(p.lastInteractionAt).getTime() < 180 * 864e5)
+  if (p2.lastInteractionAt && Date.now() - new Date(p2.lastInteractionAt).getTime() < 180 * 864e5)
     z12 += 0.3;
-  if (p.linkedinConnectedOn) z12 += 0.2;
+  if (p2.linkedinConnectedOn) z12 += 0.2;
   return 1 / (1 + Math.exp(-z12));
 }
 for (const table of [FUNCTION_HINT]) Object.setPrototypeOf(table, null);
@@ -27051,12 +27256,12 @@ async function matchShares(db2, viewerId, shares, hidden = NO_SOURCES.hidden) {
   const bySlug = /* @__PURE__ */ new Map();
   const emails = /* @__PURE__ */ new Map();
   const byName = /* @__PURE__ */ new Map();
-  for (const p of people) {
-    if (p.linkedin_member_id) byMember.set(p.linkedin_member_id, p.id);
-    if (p.linkedin_slug) bySlug.set(p.linkedin_slug.toLowerCase(), p.id);
-    if (p.primary_email?.includes("@")) emails.set(normalizeEmail(p.primary_email), p.id);
-    const key2 = `${p.display_name.trim().toLowerCase()}|${normalizeCompany(p.org_name ?? p.org_raw)}`;
-    byName.set(key2, [...byName.get(key2) ?? [], p.id]);
+  for (const p2 of people) {
+    if (p2.linkedin_member_id) byMember.set(p2.linkedin_member_id, p2.id);
+    if (p2.linkedin_slug) bySlug.set(p2.linkedin_slug.toLowerCase(), p2.id);
+    if (p2.primary_email?.includes("@")) emails.set(normalizeEmail(p2.primary_email), p2.id);
+    const key2 = `${p2.display_name.trim().toLowerCase()}|${normalizeCompany(p2.org_name ?? p2.org_raw)}`;
+    byName.set(key2, [...byName.get(key2) ?? [], p2.id]);
   }
   for (const i of identities) {
     if (i.kind === "linkedin_member" && !byMember.has(i.value_norm)) byMember.set(i.value_norm, i.person_id);
@@ -27084,8 +27289,8 @@ async function matchShares(db2, viewerId, shares, hidden = NO_SOURCES.hidden) {
 
 // supabase/functions/_shared/research/bind.ts
 var UNIPILE_SEARCHES_PER_DAY = 10;
-function ledgerName(p, operation) {
-  switch (p) {
+function ledgerName(p2, operation) {
+  switch (p2) {
     case "claude":
       return { provider: "anthropic", operation: operation ?? "call" };
     case "apollo_match":
@@ -27095,12 +27300,12 @@ function ledgerName(p, operation) {
     case "unipile_search":
       return { provider: "unipile", operation: "search" };
     default:
-      return { provider: p, operation: operation ?? "call" };
+      return { provider: p2, operation: operation ?? "call" };
   }
 }
-function spendOf(p, estimate) {
-  const { provider, operation } = ledgerName(p);
-  switch (p) {
+function spendOf(p2, estimate) {
+  const { provider, operation } = ledgerName(p2);
+  switch (p2) {
     case "claude":
     case "exa":
     case "serper":
@@ -27114,10 +27319,10 @@ function spendOf(p, estimate) {
 }
 function sqlBudget(db2, now) {
   return {
-    async check(userId, p, estimate) {
-      const v = await checkBudget(db2, userId, spendOf(p, estimate), now());
+    async check(userId, p2, estimate) {
+      const v = await checkBudget(db2, userId, spendOf(p2, estimate), now());
       if (!v.ok) return { ok: false, reason: "budget_exceeded", resetsAt: v.resetsAt };
-      if (p === "unipile_search") {
+      if (p2 === "unipile_search") {
         const day2 = new Date(Date.UTC(now().getUTCFullYear(), now().getUTCMonth(), now().getUTCDate()));
         const [r] = await db2.sql`
           select count(*)::int as n from orbit.usage_ledger
@@ -27571,17 +27776,17 @@ function stageFromWords(s) {
   if (/\b(growth|late)[\s-]stage\b/.test(t)) return "growth";
   return void 0;
 }
-function personReadingText(p) {
-  const lines = [`Name: ${p.name}`];
-  if (p.headline) lines.push(`Headline: ${p.headline}`);
-  for (const e of p.experience.slice(0, 8)) {
+function personReadingText(p2) {
+  const lines = [`Name: ${p2.name}`];
+  if (p2.headline) lines.push(`Headline: ${p2.headline}`);
+  for (const e of p2.experience.slice(0, 8)) {
     const when3 = e.current ? "now" : "before";
     const head = [e.title, e.company].filter(Boolean).join(" at ");
     if (!head && !e.description) continue;
     lines.push(`Job (${when3}): ${head}`);
     if (e.description) lines.push(`  ${e.description.slice(0, JOB_CHARS).replace(/\s+/g, " ")}`);
   }
-  if (p.about) lines.push(`About: ${p.about.slice(0, ABOUT_CHARS).replace(/\s+/g, " ")}`);
+  if (p2.about) lines.push(`About: ${p2.about.slice(0, ABOUT_CHARS).replace(/\s+/g, " ")}`);
   return lines.join("\n");
 }
 function companyReadingText(c) {
@@ -27716,14 +27921,14 @@ function censusPeople(items) {
   const out = [];
   for (const raw of items) {
     if (!raw || typeof raw !== "object") continue;
-    const p = raw;
-    const memberId = txt(p.id, 120);
-    const name = txt(p.name, 160);
+    const p2 = raw;
+    const memberId = txt(p2.id, 120);
+    const name = txt(p2.name, 160);
     if (!memberId || !name) continue;
-    if (typeof p.network_distance === "string" && p.network_distance !== "DISTANCE_1") continue;
+    if (typeof p2.network_distance === "string" && p2.network_distance !== "DISTANCE_1") continue;
     const companies = [];
     const companyIds = {};
-    for (const x of Array.isArray(p.current_positions) ? p.current_positions : []) {
+    for (const x of Array.isArray(p2.current_positions) ? p2.current_positions : []) {
       if (!x || typeof x !== "object" || companies.length >= 3) continue;
       const pos = x;
       const c = txt(pos.company, 160);
@@ -27735,8 +27940,8 @@ function censusPeople(items) {
     out.push({
       memberId,
       name,
-      headline: txt(p.headline, 220),
-      location: txt(p.location, 160),
+      headline: txt(p2.headline, 220),
+      location: txt(p2.location, 160),
       companies,
       ...Object.keys(companyIds).length ? { companyIds } : {}
     });
@@ -27764,7 +27969,7 @@ async function spendCensus(db2, accountId, now, share = CENSUS_SHARE) {
 }
 async function filePage(db2, userId, people, now) {
   if (!people.length) return 0;
-  const ids = people.map((p) => p.memberId);
+  const ids = people.map((p2) => p2.memberId);
   const known = await db2.sql`
     select p.id, p.linkedin_member_id as member from orbit.people p
      where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null
@@ -27777,15 +27982,15 @@ async function filePage(db2, userId, people, now) {
   for (const k of known) if (!byMember.has(k.member)) byMember.set(k.member, k.id);
   const rows = [];
   const places2 = [];
-  for (const p of people) {
-    const id = byMember.get(p.memberId);
+  for (const p2 of people) {
+    const id = byMember.get(p2.memberId);
     if (!id) continue;
-    if (p.location) {
-      rows.push({ person_id: id, kind: "place", value: p.location, ref: null });
-      places2.push({ id, location: p.location });
+    if (p2.location) {
+      rows.push({ person_id: id, kind: "place", value: p2.location, ref: null });
+      places2.push({ id, location: p2.location });
     }
-    for (const c of p.companies)
-      rows.push({ person_id: id, kind: "company", value: c, ref: p.companyIds?.[c] ?? null });
+    for (const c of p2.companies)
+      rows.push({ person_id: id, kind: "company", value: c, ref: p2.companyIds?.[c] ?? null });
   }
   if (rows.length)
     await db2.sql`
@@ -27828,7 +28033,7 @@ async function runCensusStep(db2, deps, userId, accountId, now) {
     if (step.pages > 0) await deps.sleep(1500 + Math.floor(deps.random() * 2500));
     const q = new URLSearchParams({ account_id: accountId, limit: "10" });
     if (cursor) q.set("cursor", cursor);
-    let body;
+    let body2;
     try {
       const res = await deps.fetch(`${base2}/api/v1/linkedin/search?${q}`, {
         method: "POST",
@@ -27842,21 +28047,21 @@ async function runCensusStep(db2, deps, userId, accountId, now) {
         break;
       }
       if (!res.ok) throw new Error(`unipile ${res.status}`);
-      body = await res.json();
+      body2 = await res.json();
     } catch (e) {
       if (!timedOut2(e)) throw e;
       lastError = "timeout";
       step.stopped = "timeout";
       break;
     }
-    const people = censusPeople(body.items);
+    const people = censusPeople(body2.items);
     const knew = await filePage(db2, userId, people, now);
     step.pages++;
     step.seen += people.length;
     step.matched += knew;
     seen += people.length;
     matched += knew;
-    cursor = typeof body.cursor === "string" && body.cursor ? body.cursor : null;
+    cursor = typeof body2.cursor === "string" && body2.cursor ? body2.cursor : null;
     if (!cursor || !people.length) {
       cursor = null;
       step.done = true;
@@ -28296,9 +28501,9 @@ async function writePeople(db2, userId, part2, res) {
   if (res?.ok) {
     modelName = res.model;
     model = /* @__PURE__ */ new Map();
-    for (const p of res.data.people) {
-      const k = Number(/(\d+)/.exec(p.person)?.[1] ?? 0) - 1;
-      if (k >= 0 && k < part2.length) model.set(k, rawOf(p.facts));
+    for (const p2 of res.data.people) {
+      const k = Number(/(\d+)/.exec(p2.person)?.[1] ?? 0) - 1;
+      if (k >= 0 && k < part2.length) model.set(k, rawOf(p2.facts));
     }
   }
   let n = 0;
@@ -28467,17 +28672,17 @@ async function readCompanyIds(db2, deps, accountId, ids, now, mode, step, starte
 }
 async function readProfiles(db2, deps, userId, accountId, people, now, mode, step, started, budgetMs) {
   let fetched = 0;
-  for (const p of people) {
+  for (const p2 of people) {
     if (deps.clock() - started > budgetMs) {
       step.stopped = "time";
       return;
     }
-    if (await copySharedProfile(db2, userId, p.id, p.member, mode, now)) {
+    if (await copySharedProfile(db2, userId, p2.id, p2.member, mode, now)) {
       step.profiles++;
-      step.readIds.push(p.id);
+      step.readIds.push(p2.id);
       continue;
     }
-    if (deps.targetTake && !(await deps.targetTake(accountId, p.member, "reading")).allowed) {
+    if (deps.targetTake && !(await deps.targetTake(accountId, p2.member, "reading")).allowed) {
       step.later = (step.later ?? 0) + 1;
       continue;
     }
@@ -28486,19 +28691,19 @@ async function readProfiles(db2, deps, userId, accountId, people, now, mode, ste
       return;
     }
     if (fetched++ > 0) await deps.sleep((mode === "ask" ? 300 : 2500) + Math.floor(deps.random() * 2500));
-    const got = await getJson(deps, profilePath(accountId, p.member));
+    const got = await getJson(deps, profilePath(accountId, p2.member));
     if (!got.ok) {
       if (got.status === "throttled" || got.status === "timeout") {
         step.stopped = got.status;
         return;
       }
-      await markProfile(db2, userId, p.id, p.member, got.status, mode, now);
+      await markProfile(db2, userId, p2.id, p2.member, got.status, mode, now);
       continue;
     }
-    await saveProfile(db2, userId, p.id, p.member, got.value, mode, now);
+    await saveProfile(db2, userId, p2.id, p2.member, got.value, mode, now);
     if (deps.keepLogos) await deps.keepLogos(profileOrgs(got.value)).catch(() => void 0);
     step.profiles++;
-    step.readIds.push(p.id);
+    step.readIds.push(p2.id);
   }
 }
 async function runReadingStep(db2, deps, userId, accountId, now, opts = {}) {
@@ -28557,11 +28762,11 @@ var GROUP_MAX2 = 8;
 var SAME_CITY_MAX = 60;
 function sameCityTies(people) {
   const byCity = /* @__PURE__ */ new Map();
-  for (const p of people) {
-    const city = (p.location ?? "").toLowerCase().split(",")[0].replace(/\s+/g, " ").trim();
+  for (const p2 of people) {
+    const city = (p2.location ?? "").toLowerCase().split(",")[0].replace(/\s+/g, " ").trim();
     if (!city || city.length < 2) continue;
     const arr2 = byCity.get(city) ?? [];
-    arr2.push(p.id);
+    arr2.push(p2.id);
     byCity.set(city, arr2);
   }
   const out = [];
@@ -28716,8 +28921,8 @@ async function refreshTies(db2, userId, now, scope = {}) {
   const out = [];
   if (interactions || affKinds.length) {
     const forEdges = people.map(
-      (p) => employment && education ? p : {
-        ...p,
+      (p2) => employment && education ? p2 : {
+        ...p2,
         ...employment ? {} : { currentOrganizationRaw: void 0, currentOrganizationId: void 0 },
         ...education ? {} : { school: void 0 }
       }
@@ -28746,7 +28951,7 @@ async function refreshTies(db2, userId, now, scope = {}) {
       });
     }
   }
-  if (keep2.has("same_city")) out.push(...sameCityTies(people.filter((p) => !p.hiddenAt)).filter(inFocus));
+  if (keep2.has("same_city")) out.push(...sameCityTies(people.filter((p2) => !p2.hiddenAt)).filter(inFocus));
   for (const part2 of chunks(out, 500)) await upsertTies(db2, userId, part2, now);
   const upserted = out.length;
   const kinds = [...keep2];
@@ -28981,15 +29186,15 @@ async function gatherHopEvidence(deps, input) {
   }
   const posts = tPosts?.items ?? [];
   const postBy = /* @__PURE__ */ new Map();
-  for (const p of posts) for (const k of p.keys) postBy.set(k, p);
-  const postOf = (keys) => keys.map((k) => postBy.get(k)).find((p) => !!p);
+  for (const p2 of posts) for (const k of p2.keys) postBy.set(k, p2);
+  const postOf = (keys) => keys.map((k) => postBy.get(k)).find((p2) => !!p2);
   const ownReplies = (tComments?.items ?? []).filter((c) => c.threadId && postOf(c.postKeys));
   const repliedPosts = new Set(ownReplies.map((c) => postOf(c.postKeys).id));
-  const threadPosts = posts.filter((p) => !p.repostOf && p.comments !== 0).sort((a, b) => Number(repliedPosts.has(b.id)) - Number(repliedPosts.has(a.id)) || byDateDesc(a, b)).slice(0, HOP_THREAD_POSTS);
+  const threadPosts = posts.filter((p2) => !p2.repostOf && p2.comments !== 0).sort((a, b) => Number(repliedPosts.has(b.id)) - Number(repliedPosts.has(a.id)) || byDateDesc(a, b)).slice(0, HOP_THREAD_POSTS);
   const threads = /* @__PURE__ */ new Map();
-  for (const p of threadPosts) {
-    const th = await pages("thread", p.id, true, () => deps.unipile.postComments(acct, p.id));
-    if (th) threads.set(p.id, th);
+  for (const p2 of threadPosts) {
+    const th = await pages("thread", p2.id, true, () => deps.unipile.postComments(acct, p2.id));
+    if (th) threads.set(p2.id, th);
   }
   const personOf = /* @__PURE__ */ new Map([[T.memberId, T.personId]]);
   for (const m of mutuals) if (!personOf.has(m.memberId)) personOf.set(m.memberId, m.personId);
@@ -29070,27 +29275,27 @@ async function gatherHopEvidence(deps, input) {
     });
   }
   const mentions2 = [];
-  for (const p of posts) {
-    if (isMutual(p.repostOf)) {
-      const other = personOf.get(p.repostOf);
+  for (const p2 of posts) {
+    if (isMutual(p2.repostOf)) {
+      const other = personOf.get(p2.repostOf);
       engagement.push({
         actorId: T.personId,
         otherId: other,
         kind: "repost",
         postAuthorId: other,
-        postId: p.id,
-        ...p.at ? { at: p.at } : {}
+        postId: p2.id,
+        ...p2.at ? { at: p2.at } : {}
       });
     }
-    if (p.repostOf) continue;
-    for (const mm of p.mentions) {
+    if (p2.repostOf) continue;
+    for (const mm of p2.mentions) {
       if (!isMutual(mm)) continue;
       mentions2.push({
         authorId: T.personId,
         mentionedId: personOf.get(mm),
-        postId: p.id,
-        ...p.at ? { at: p.at } : {},
-        tagged: p.mentions.length
+        postId: p2.id,
+        ...p2.at ? { at: p2.at } : {},
+        tagged: p2.mentions.length
       });
     }
   }
@@ -29132,7 +29337,7 @@ async function gatherHopEvidence(deps, input) {
     now
   };
   out.ties = pairEvidenceTies(out.evidence);
-  const seen = (p) => !!p && !p.failed;
+  const seen = (p2) => !!p2 && !p2.failed;
   const tSide = seen(tPosts) && seen(tReactions) && seen(tComments);
   const recChecked = seen(profile) && !profile.throttled;
   for (const m of mutuals) {
@@ -29148,7 +29353,7 @@ async function gatherHopEvidence(deps, input) {
   out.complete = !out.stoppedBy && !!profile && !!tPosts && !!tReactions && !!tComments && mutuals.slice(0, HOP_TOP_MUTUALS).every((m) => {
     const pg = mPages.get(m.personId);
     return !!pg.reactions && !!pg.comments;
-  }) && threadPosts.every((p) => threads.has(p.id));
+  }) && threadPosts.every((p2) => threads.has(p2.id));
   return out;
 }
 function dedupeRefs(refs) {
@@ -29483,21 +29688,21 @@ async function loadFriendLayer(db2, userId, hidden = NO_SOURCES.hidden) {
     shares: all.map((x) => ({ ...x, matchesPersonId: matches.get(x.share.person_id) }))
   };
 }
-async function resolvePersonRef(db2, userId, p) {
-  const url = cleanLinkedInUrl(p.linkedinUrl);
+async function resolvePersonRef(db2, userId, p2) {
+  const url = cleanLinkedInUrl(p2.linkedinUrl);
   const slug = linkedInSlugOf(url);
   const [hit] = await db2.sql`
     select p.id from orbit.people p
      where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
-       and ((${p.memberId ?? null}::text is not null and p.linkedin_member_id = ${p.memberId ?? null})
+       and ((${p2.memberId ?? null}::text is not null and p.linkedin_member_id = ${p2.memberId ?? null})
          or (${slug ?? null}::text is not null and lower(p.linkedin_slug) = ${slug ?? null})
          or (${url ?? null}::text is not null and lower(rtrim(p.linkedin_url, '/')) = ${url ?? null})
          or exists (select 1 from orbit.person_identities i where i.person_id = p.id
-                     and ((i.kind = 'linkedin_member' and i.value_norm = ${p.memberId ?? ""})
+                     and ((i.kind = 'linkedin_member' and i.value_norm = ${p2.memberId ?? ""})
                        or (i.kind = 'linkedin_slug' and i.value_norm = ${slug ?? ""}))))
      order by p.merged_into is null desc limit 1`;
   if (hit) return hit.id;
-  const name = p.name.trim().toLowerCase();
+  const name = p2.name.trim().toLowerCase();
   if (!name) return null;
   const byName = await db2.sql`
     select id from orbit.people
@@ -29506,11 +29711,11 @@ async function resolvePersonRef(db2, userId, p) {
   return byName.length === 1 ? byName[0].id : null;
 }
 function bestReach(g, personId, goal, now) {
-  const p = g.people.get(personId);
-  if (!p) return null;
+  const p2 = g.people.get(personId);
+  if (!p2) return null;
   const r = rankWarmPaths({
     targetId: personId,
-    target: { name: p.name, isAlum: p.isAlumni, title: p.title },
+    target: { name: p2.name, isAlum: p2.isAlumni, title: p2.title },
     goal,
     people: g.people,
     pairs: g.pairs,
@@ -29520,6 +29725,22 @@ function bestReach(g, personId, goal, now) {
   });
   if (r.direct) return Math.min(1, r.direct.score / 100);
   return r.paths[0]?.p ?? null;
+}
+
+// supabase/functions/_shared/email/messages.ts
+var INBOX_URL = "https://tryorbit.today/inbox";
+function needsYouEmail(o) {
+  return renderEmail({
+    subject: `${o.personFirstName} asked one thing`,
+    preheader: "Answer it in one line and Orbit drafts the reply.",
+    headline: `${o.personFirstName} asked one thing`,
+    paragraphs: ["Answer it in one line and Orbit drafts the reply."],
+    cta: { label: "Reply in Orbit", url: INBOX_URL },
+    footer: "You get this when a reply needs you and Orbit has been closed for a few hours.",
+    text: `${o.personFirstName} asked one thing. Reply in Orbit.
+
+${INBOX_URL}`
+  });
 }
 
 // supabase/functions/_shared/replies/cards.ts
@@ -29551,19 +29772,13 @@ async function lastSeenAt(db2, userId) {
      where user_id = ${userId}::uuid and revoked_at is null`;
   return r?.at ? new Date(r.at) : void 0;
 }
-async function mailIfAway(s, userId, p) {
+async function mailIfAway(s, userId, p2) {
   if (!s.mailer.configured) return { sent: false, reason: "unconfigured" };
   const seen = await lastSeenAt(s.db, userId);
-  if (seen && p.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: "app_open" };
+  if (seen && p2.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: "app_open" };
   const [u2] = await s.db.sql`select email from orbit.users where id = ${userId}::uuid`;
   if (!u2?.email) return { sent: false, reason: "no_email" };
-  const r = await s.mailer.send({
-    to: u2.email,
-    subject: `${p.personFirstName} asked one thing`,
-    text: `${p.personFirstName} asked one thing. Reply in Orbit.
-
-https://tryorbit.today/inbox`
-  });
+  const r = await s.mailer.send({ to: u2.email, ...needsYouEmail({ personFirstName: p2.personFirstName }) });
   if (!r.ok) return { sent: false, reason: r.error };
   await s.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
@@ -29577,9 +29792,9 @@ function pausedGoalsOf(settings) {
   const v = settings?.autopilot_paused_goals;
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const out = {};
-  for (const [goalId, p] of Object.entries(v)) {
-    if (!p || typeof p !== "object") continue;
-    const g = p;
+  for (const [goalId, p2] of Object.entries(v)) {
+    if (!p2 || typeof p2 !== "object") continue;
+    const g = p2;
     out[goalId] = {
       reason: g.reason ?? "student",
       text: typeof g.text === "string" ? g.text : "Paused",
@@ -29606,9 +29821,9 @@ function breakerHolds(kind) {
 }
 function goalPaused(settings, goalId, now) {
   if (!goalId) return false;
-  const p = pausedGoalsOf(settings)[goalId];
-  if (!p) return false;
-  return p.until === null || new Date(p.until).getTime() > now.getTime();
+  const p2 = pausedGoalsOf(settings)[goalId];
+  if (!p2) return false;
+  return p2.until === null || new Date(p2.until).getTime() > now.getTime();
 }
 async function setGoalPause(db2, userId, goalId, pause) {
   const [u2] = await db2.sql`
@@ -29628,38 +29843,38 @@ var WHAT = {
   send_error: "could not be sent to",
   pushback: "pushed back on a first message Orbit sent"
 };
-async function tripBreaker(db2, userId, p) {
+async function tripBreaker(db2, userId, p2) {
   const [u2] = await db2.sql`
     select settings from orbit.users where id = ${userId}::uuid`;
-  const goalTitle = p.goalId ? (await db2.sql`select title from orbit.goals where id = ${p.goalId}::uuid`)[0]?.title : void 0;
-  const where = p.company?.trim() || goalTitle || "first messages";
-  const text4 = `${p.personName} ${WHAT[p.reason]}. Paused ${where}${p.company?.trim() || goalTitle ? " first messages" : ""}.`;
-  if (p.goalId && goalPaused(u2?.settings, p.goalId, p.now)) return { tripped: false, text: text4 };
-  if (p.goalId)
-    await setGoalPause(db2, userId, p.goalId, {
-      reason: p.reason,
+  const goalTitle = p2.goalId ? (await db2.sql`select title from orbit.goals where id = ${p2.goalId}::uuid`)[0]?.title : void 0;
+  const where = p2.company?.trim() || goalTitle || "first messages";
+  const text4 = `${p2.personName} ${WHAT[p2.reason]}. Paused ${where}${p2.company?.trim() || goalTitle ? " first messages" : ""}.`;
+  if (p2.goalId && goalPaused(u2?.settings, p2.goalId, p2.now)) return { tripped: false, text: text4 };
+  if (p2.goalId)
+    await setGoalPause(db2, userId, p2.goalId, {
+      reason: p2.reason,
       text: text4,
       until: null,
-      at: p.now.toISOString()
+      at: p2.now.toISOString()
     });
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'system', 'autopilot.breaker', 'goals', ${p.goalId ?? userId},
-            ${{ reason: p.reason, personId: p.personId, messageId: p.messageId ?? null, goalId: p.goalId }}::jsonb)`;
+    values (${userId}::uuid, 'system', 'autopilot.breaker', 'goals', ${p2.goalId ?? userId},
+            ${{ reason: p2.reason, personId: p2.personId, messageId: p2.messageId ?? null, goalId: p2.goalId }}::jsonb)`;
   await raiseCard(db2, userId, {
     kind: "breaker",
-    dedupeKey: `breaker:${p.goalId ?? "account"}:${p.messageId ?? p.personId ?? p.now.toISOString()}`,
+    dedupeKey: `breaker:${p2.goalId ?? "account"}:${p2.messageId ?? p2.personId ?? p2.now.toISOString()}`,
     reasonText: `${text4} Read it?`,
-    personId: p.personId,
-    messageId: p.messageId ?? null,
-    signals: { reason: p.reason, goalId: p.goalId },
-    payload: { goalId: p.goalId, reason: p.reason, personName: p.personName, company: p.company ?? null },
+    personId: p2.personId,
+    messageId: p2.messageId ?? null,
+    signals: { reason: p2.reason, goalId: p2.goalId },
+    payload: { goalId: p2.goalId, reason: p2.reason, personName: p2.personName, company: p2.company ?? null },
     priority: 0.9,
-    now: p.now,
+    now: p2.now,
     notify: {
       kind: "system",
       title: text4,
-      link: p.personId ? `/people/${p.personId}` : "/settings/autopilot"
+      link: p2.personId ? `/people/${p2.personId}` : "/settings/autopilot"
     }
   });
   return { tripped: true, text: text4 };
@@ -29734,9 +29949,9 @@ function questionOf(extraction, text4) {
   if (typeof llm === "string" && llm.trim()) return llm.trim();
   const own = extraction?.question;
   if (typeof own === "string" && own.trim()) return own.trim();
-  const body = stripQuotedReply(text4);
-  const sentence2 = body.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).find((s) => s.endsWith("?"));
-  return sentence2 ?? (holdsQuestion(body) ? body.trim().slice(0, 200) : null);
+  const body2 = stripQuotedReply(text4);
+  const sentence2 = body2.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).find((s) => s.endsWith("?"));
+  return sentence2 ?? (holdsQuestion(body2) ? body2.trim().slice(0, 200) : null);
 }
 function replyRequest(m, userId, actor) {
   if (m.reply_class === "unsubscribe")
@@ -29859,7 +30074,7 @@ async function approveIfAllowed(s, userId, draft, cls, now, extra = {}) {
   const db2 = s.db;
   const [u2] = await db2.sql`
     select email, full_name, autonomy_level, timezone, settings from orbit.users where id = ${userId}::uuid`;
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select p.timezone, p.title, p.headline, p.do_not_contact, ts.score::int as score
       from orbit.people p left join orbit.tie_scores ts on ts.person_id = p.id and ts.user_id = p.user_id
      where p.id = ${draft.person_id}::uuid`;
@@ -29910,9 +30125,9 @@ async function approveIfAllowed(s, userId, draft, cls, now, extra = {}) {
       userEmails: [u2.email],
       userName: u2.full_name ?? "",
       recipient: {
-        doNotContact: p?.do_not_contact,
-        title: p?.title ?? void 0,
-        headline: p?.headline ?? void 0
+        doNotContact: p2?.do_not_contact,
+        title: p2?.title ?? void 0,
+        headline: p2?.headline ?? void 0
       },
       history,
       schedulingLink: typeof u2.settings?.scheduling_link === "string" ? u2.settings.scheduling_link : void 0,
@@ -29923,10 +30138,10 @@ async function approveIfAllowed(s, userId, draft, cls, now, extra = {}) {
       replyClass: cls,
       replyHoldsQuestion: holdsQuestion(replyTo?.body_text ?? replyTo?.snippet ?? ""),
       inThread: !!draft.thread_external_id,
-      recipientScore: repliesOn ? Math.max(p?.score ?? 0, AUTO_SEND_MIN_SCORE) : p?.score ?? 0,
+      recipientScore: repliesOn ? Math.max(p2?.score ?? 0, AUTO_SEND_MIN_SCORE) : p2?.score ?? 0,
       validatorOk: !!draft.validator?.ok,
       autoSentToday: today?.n ?? 0,
-      recipientTimeZone: validZone(p?.timezone) ?? userTz
+      recipientTimeZone: validZone(p2?.timezone) ?? userTz
     }
   );
   const reasons = [...verdict.reasons];
@@ -29959,12 +30174,12 @@ ${draft.body}`).length) reasons.push("needs_input");
 async function closeOnReply(s, userId, messageId, personId, cls, now, history = false) {
   const db2 = s.db;
   const reason2 = cls === "unsubscribe" ? "asked not to be contacted" : "declined";
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select p.display_name, p.first_name, p.org_raw, o.name as org_name, p.do_not_contact
       from orbit.people p left join orbit.organizations o on o.id = p.org_id
      where p.id = ${personId}::uuid and p.user_id = ${userId}::uuid`;
-  if (!p) return;
-  if (!p.do_not_contact) {
+  if (!p2) return;
+  if (!p2.do_not_contact) {
     await db2.sql`update orbit.people set do_not_contact = true where id = ${personId}::uuid and user_id = ${userId}::uuid`;
     await db2.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
@@ -29980,21 +30195,21 @@ async function closeOnReply(s, userId, messageId, personId, cls, now, history = 
   for (const c of chats) await moveChat(db2, userId, c.id, "declined", reason2, now);
   if (history) return;
   const goalId = chats.find((c) => c.goal_id)?.goal_id ?? null;
-  const company = p.org_name ?? p.org_raw ?? null;
+  const company = p2.org_name ?? p2.org_raw ?? null;
   await raiseCard(db2, userId, {
     kind: "needs_you",
     dedupeKey: `closed:${messageId}`,
-    reasonText: cls === "unsubscribe" ? `${p.display_name} asked to stop. Orbit closed the thread and will not write to them again.` : `${p.display_name} declined. Orbit closed the thread and will not write to them again.`,
+    reasonText: cls === "unsubscribe" ? `${p2.display_name} asked to stop. Orbit closed the thread and will not write to them again.` : `${p2.display_name} declined. Orbit closed the thread and will not write to them again.`,
     personId,
     chatId: chats[0]?.id ?? null,
     messageId,
     signals: { replyClass: cls, closed: true },
-    payload: { replyClass: cls, closed: true, personName: p.display_name, company },
+    payload: { replyClass: cls, closed: true, personName: p2.display_name, company },
     priority: 0.6,
     now,
     notify: {
       kind: "reply_received",
-      title: `${p.display_name} ${cls === "unsubscribe" ? "asked to stop" : "declined"}`,
+      title: `${p2.display_name} ${cls === "unsubscribe" ? "asked to stop" : "declined"}`,
       link: `/people/${personId}`
     }
   });
@@ -30013,32 +30228,32 @@ async function closeOnReply(s, userId, messageId, personId, cls, now, history = 
       goalId,
       reason: cls === "unsubscribe" ? "unsubscribe" : "declines",
       personId,
-      personName: p.display_name,
+      personName: p2.display_name,
       company,
       messageId,
       now
     });
 }
-async function raiseNeedsYou(s, userId, p) {
+async function raiseNeedsYou(s, userId, p2) {
   const [person] = await s.db.sql`
-    select display_name, first_name, org_raw from orbit.people where id = ${p.personId}::uuid`;
+    select display_name, first_name, org_raw from orbit.people where id = ${p2.personId}::uuid`;
   const name = person?.display_name ?? "They";
   const first = person ? firstNameOf({ first_name: person.first_name, display_name: person.display_name }) : "They";
   const [chat] = await s.db.sql`
-    select id from orbit.chats where user_id = ${userId}::uuid and person_id = ${p.personId}::uuid and archived_at is null
+    select id from orbit.chats where user_id = ${userId}::uuid and person_id = ${p2.personId}::uuid and archived_at is null
      order by updated_at desc limit 1`;
-  const question = p.question.replace(/\s+/g, " ").trim().slice(0, 300);
+  const question = p2.question.replace(/\s+/g, " ").trim().slice(0, 300);
   const id = await raiseCard(s.db, userId, {
     kind: "needs_you",
-    dedupeKey: needsYouKey(p.messageId),
+    dedupeKey: needsYouKey(p2.messageId),
     reasonText: `${name} asked: "${question}" What should I say?`,
-    personId: p.personId,
+    personId: p2.personId,
     chatId: chat?.id ?? null,
-    messageId: p.messageId,
+    messageId: p2.messageId,
     signals: { replyClass: "question" },
     payload: { question, personName: name, replyClass: "question" },
     priority: 0.85,
-    now: p.now,
+    now: p2.now,
     notify: {
       kind: "reply_received",
       title: `${first} asked one thing`,
@@ -30046,7 +30261,7 @@ async function raiseNeedsYou(s, userId, p) {
       link: "/inbox?tab=needs_you"
     }
   });
-  await mailIfAway(s, userId, { personFirstName: first, now: p.now }).catch(() => void 0);
+  await mailIfAway(s, userId, { personFirstName: first, now: p2.now }).catch(() => void 0);
   return id;
 }
 
@@ -30114,17 +30329,17 @@ async function firstMessageVoiceOk(s, user, draft) {
     `${draft.kind} ${draft.subject ?? ""} ${draft.body.slice(0, 400)}`
   ).catch(() => []);
   const r = voiceCheck({ body: draft.body, subject: draft.subject }, { card, notes, exemplars: examples });
-  return { ok: r.ok, problems: r.problems.map((p) => p.detail) };
+  return { ok: r.ok, problems: r.problems.map((p2) => p2.detail) };
 }
 var dayKeyOf = (d, tz) => localParts(d, tz).key;
 function sendDaysLeft(key2) {
   return weekKeys(/* @__PURE__ */ new Date(`${key2}T12:00:00Z`), "UTC").filter((k) => k >= key2 && sendDayAllowed(k, "gmail")).length;
 }
-function friendAskNote(p) {
-  const who = [p.school, p.year].filter(Boolean).join(" ");
+function friendAskNote(p2) {
+  const who = [p2.school, p2.year].filter(Boolean).join(" ");
   return [
-    `I'm ${p.studentFirst}${who ? `, a ${who}` : ""}, working toward ${p.goalTitle.replace(/[.]+$/, "").toLowerCase()}.`,
-    `I'd love 15 minutes to hear how ${p.targetFirst} found ${p.company ? `the way to ${p.company}` : "their way into the field"} and what they wish they had known earlier.`,
+    `I'm ${p2.studentFirst}${who ? `, a ${who}` : ""}, working toward ${p2.goalTitle.replace(/[.]+$/, "").toLowerCase()}.`,
+    `I'd love 15 minutes to hear how ${p2.targetFirst} found ${p2.company ? `the way to ${p2.company}` : "their way into the field"} and what they wish they had known earlier.`,
     "No worries at all if the timing is not right."
   ].join(" ");
 }
@@ -30221,24 +30436,24 @@ async function planGoals(s, userId, user, tz, goals, out) {
     const g = { kind: goal.kind, targets: goal.targets?.organizations ?? [] };
     const firms = new Set(g.targets.map(firmKey).filter(Boolean));
     const byPerson = /* @__PURE__ */ new Map();
-    for (const p of people) {
-      if (!firms.has(firmKey(p.org))) continue;
-      byPerson.set(p.id, {
-        personId: p.id,
-        name: p.display_name,
-        company: p.org,
-        title: p.title,
-        headline: p.headline,
-        isAlumni: p.is_alumni,
-        score: p.score,
-        hasHook: p.has_hook,
-        hasEmail: !!p.primary_email,
-        hidden: !!p.hidden_at,
-        private: p.private,
-        doNotContact: p.do_not_contact,
-        openChat: p.open_chat,
-        written: p.written,
-        pending: p.pending
+    for (const p2 of people) {
+      if (!firms.has(firmKey(p2.org))) continue;
+      byPerson.set(p2.id, {
+        personId: p2.id,
+        name: p2.display_name,
+        company: p2.org,
+        title: p2.title,
+        headline: p2.headline,
+        isAlumni: p2.is_alumni,
+        score: p2.score,
+        hasHook: p2.has_hook,
+        hasEmail: !!p2.primary_email,
+        hidden: !!p2.hidden_at,
+        private: p2.private,
+        doNotContact: p2.do_not_contact,
+        openChat: p2.open_chat,
+        written: p2.written,
+        pending: p2.pending
       });
     }
     for (const x of layer.shares) {
@@ -30363,30 +30578,30 @@ async function firstTouchSendGate(s, userId, d) {
   const [goal] = d.goal_id ? await db2.sql`
         select id, kind, title, targets, autonomy_level, priority from orbit.goals
          where id = ${d.goal_id}::uuid and user_id = ${userId}::uuid and deleted_at is null and status = 'active'` : [];
-  const [p] = await candidateRows(
+  const [p2] = await candidateRows(
     db2,
     userId,
     { personId: d.person_id, draftId: d.id },
     (await sourcesFor(db2, userId, offeredOf(s.env))).hidden
   );
-  if (!p) return { go: false, hold: "first_touch:hidden", rule: "hidden" };
+  if (!p2) return { go: false, hold: "first_touch:hidden", rule: "hidden" };
   const rule = firstTouchBlock(
     {
-      personId: p.id,
-      name: p.display_name,
-      company: p.org,
-      title: p.title,
-      headline: p.headline,
-      isAlumni: p.is_alumni,
-      score: p.score,
+      personId: p2.id,
+      name: p2.display_name,
+      company: p2.org,
+      title: p2.title,
+      headline: p2.headline,
+      isAlumni: p2.is_alumni,
+      score: p2.score,
       hasHook: true,
-      hasEmail: !!p.primary_email,
-      hidden: !!p.hidden_at,
-      private: p.private,
-      doNotContact: p.do_not_contact,
-      openChat: p.open_chat,
-      written: p.written,
-      pending: p.pending
+      hasEmail: !!p2.primary_email,
+      hidden: !!p2.hidden_at,
+      private: p2.private,
+      doNotContact: p2.do_not_contact,
+      openChat: p2.open_chat,
+      written: p2.written,
+      pending: p2.pending
     },
     { kind: goal?.kind ?? "recruiting", targets: goal?.targets?.organizations ?? [] }
   );
@@ -30400,13 +30615,13 @@ async function firstTouchSendGate(s, userId, d) {
       left join orbit.organizations o on o.id = p.org_id
      where d.user_id = ${userId}::uuid and d.auto_rung = 'first_touch' and d.status = 'sent' and d.id <> ${d.id}::uuid
        and d.sent_at >= ${dayStart2}::timestamptz`;
-  const firm = firmKey(p.org);
+  const firm = firmKey(p2.org);
   if (firm && today.some((x) => firmKey(x.org) === firm))
     return {
       go: false,
       later: "same_firm_today",
       until: new Date(
-        nextSendWindow(new Date(now.getTime() + DAY11), validZone(p.timezone) ?? tz, "gmail", s.random).notBefore
+        nextSendWindow(new Date(now.getTime() + DAY11), validZone(p2.timezone) ?? tz, "gmail", s.random).notBefore
       )
     };
   return { go: true };
@@ -30471,10 +30686,10 @@ ${draft.body}`).length)
   if (!hooks.some((h) => typeof h?.sourceId === "string" && h.sourceId.trim())) return hold("no_hook");
   const voice = await firstMessageVoiceOk(s, ctx.user, draft);
   if (!voice.ok) return hold("voice", voice.problems);
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select timezone from orbit.people where id = ${personId}::uuid`;
   const at = new Date(
-    nextSendWindow(earliestPlannedSend(now), validZone(p?.timezone) ?? ctx.tz, "gmail", s.random).notBefore
+    nextSendWindow(earliestPlannedSend(now), validZone(p2?.timezone) ?? ctx.tz, "gmail", s.random).notBefore
   );
   const w = reviewWindow(at);
   const hash = messageHash({ channel: draft.channel, subject: draft.subject, body: draft.body });
@@ -30700,7 +30915,7 @@ function wallClock(ms2, tz) {
     minute: "2-digit",
     second: "2-digit"
   }).formatToParts(new Date(ms2));
-  const get = (t) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  const get = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
   return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
 }
 function atLocalHour(key2, hour, tz, minute = 0) {
@@ -30821,7 +31036,7 @@ function zoneOffsetMs(d, tz) {
     minute: "2-digit",
     second: "2-digit"
   }).formatToParts(d);
-  const get = (t) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  const get = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
   const asUtc = Date.UTC(
     get("year"),
     get("month") - 1,
@@ -30850,8 +31065,8 @@ function cadenceActions(inp) {
     return nextSendDay(now, ptz).toISOString();
   };
   const blocked = (personId) => {
-    const p = inp.people.get(personId);
-    return !!p?.person.doNotContact || !!p?.person.hiddenAt;
+    const p2 = inp.people.get(personId);
+    return !!p2?.person.doNotContact || !!p2?.person.hiddenAt;
   };
   const room = (personId) => unansweredCount(personId, inp.messages) < MAX_UNANSWERED;
   for (const chat of inp.chats) {
@@ -30933,21 +31148,21 @@ function cadenceActions(inp) {
       inp.drafts.filter((d) => ["draft", "approved", "queued", "scheduled"].includes(d.status)).map((d) => d.personId)
     );
     const candidates = [];
-    for (const [id, p] of inp.people) {
-      if (blocked(id) || busy.has(id) || pending.has(id) || !p.nurtureReason || !room(id)) continue;
+    for (const [id, p2] of inp.people) {
+      if (blocked(id) || busy.has(id) || pending.has(id) || !p2.nurtureReason || !room(id)) continue;
       const goal = goalPeople.get(id);
-      const days = goal ? NURTURE_DAYS.goal : p.score >= 80 ? NURTURE_DAYS.close : p.score >= 60 ? NURTURE_DAYS.strong : 0;
+      const days = goal ? NURTURE_DAYS.goal : p2.score >= 80 ? NURTURE_DAYS.close : p2.score >= 60 ? NURTURE_DAYS.strong : 0;
       if (!days) continue;
-      const last = p.lastContactAt ? new Date(p.lastContactAt).getTime() : Number.NEGATIVE_INFINITY;
+      const last = p2.lastContactAt ? new Date(p2.lastContactAt).getTime() : Number.NEGATIVE_INFINITY;
       if (now.getTime() - last < days * DAY13) continue;
       candidates.push({
         kind: "nurture",
         personId: id,
         ...goal ? { goalId: goal.id } : {},
-        draftKind: p.score >= 30 && now.getTime() - last >= 180 * DAY13 ? "reengage" : "nurture",
-        reason: p.nurtureReason,
+        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY13 ? "reengage" : "nurture",
+        reason: p2.nurtureReason,
         dueAt: due(id),
-        score: p.score + (goal ? 100 : 0)
+        score: p2.score + (goal ? 100 : 0)
       });
     }
     candidates.sort((a, b) => b.score - a.score || a.personId.localeCompare(b.personId));
@@ -31303,10 +31518,10 @@ async function touchLinks(db2, userId, platform) {
 }
 
 // supabase/functions/_shared/social/keys.ts
-var identityKind = (p) => `${p}_id`;
-var sourceAccount = (p, id) => `${p}:${id}`;
-var factSource = (p, id) => `social:${p}:${id}`;
-var platformName = (p) => p === "instagram" ? "Instagram" : "X";
+var identityKind = (p2) => `${p2}_id`;
+var sourceAccount = (p2, id) => `${p2}:${id}`;
+var factSource = (p2, id) => `social:${p2}:${id}`;
+var platformName = (p2) => p2 === "instagram" ? "Instagram" : "X";
 
 // supabase/functions/_shared/social/evidence.ts
 var FOLLOWS_MANY = 2e3;
@@ -31328,11 +31543,11 @@ function sharedLink(a, c) {
 }
 function askLines(a, c, signals) {
   const out = { for: [], against: [] };
-  const p = c?.person;
+  const p2 = c?.person;
   const where = platformName(a.platform);
   if (signals.proof) out.for.push(PROOF_LINE[signals.proof]);
   const accountName = (a.name ?? "").trim();
-  const personName = p ? (p.displayName || `${p.firstName ?? ""} ${p.lastName ?? ""}`).trim() : "";
+  const personName = p2 ? (p2.displayName || `${p2.firstName ?? ""} ${p2.lastName ?? ""}`).trim() : "";
   const name = typeof signals.name === "number" ? signals.name : accountName && personName ? compareNames(accountName, personName).score : void 0;
   if (name !== void 0 && accountName) {
     if (name >= 0.95) out.for.push(`The name on the account is ${accountName}`);
@@ -31340,10 +31555,10 @@ function askLines(a, c, signals) {
     else out.against.push(`The name on the account is ${accountName}`);
   }
   if (signals.handle) out.for.push(`The handle @${a.username} spells their name`);
-  const org = p?.currentOrganizationRaw?.trim();
+  const org = p2?.currentOrganizationRaw?.trim();
   if (signals.employer_role_small) out.for.push(`Their bio names ${org || "their employer"} and their role`);
   else if (signals.employer) out.for.push(`Their bio names ${org || "their employer"}`);
-  const school = p?.school?.trim();
+  const school = p2?.school?.trim();
   if (signals.school_year) out.for.push(`Their bio names ${school || "their school"} and their class year`);
   else if (signals.school) out.for.push(`Their bio names ${school || "their school"}`);
   if (signals.same_link) {
@@ -31352,7 +31567,7 @@ function askLines(a, c, signals) {
   }
   if (signals.same_picture) out.for.push("The same profile picture");
   if (signals.place) {
-    const city = p?.location?.split(",")[0]?.trim();
+    const city = p2?.location?.split(",")[0]?.trim();
     out.for.push(city ? `Their bio names ${city}` : "Their bio names the same city");
   }
   if (signals.rare_name) out.for.push("An uncommon last name, and it matches");
@@ -31379,16 +31594,16 @@ function askLines(a, c, signals) {
 }
 
 // supabase/functions/_shared/social/ties.ts
-var mutualKind = (p) => `${p}_mutual`;
-var followKind = (p) => `${p}_follow`;
+var mutualKind = (p2) => `${p2}_mutual`;
+var followKind = (p2) => `${p2}_follow`;
 async function rewriteFollowTies(db2, userId, platform, pairs, o) {
   const out = /* @__PURE__ */ new Map();
-  for (const p of pairs) {
-    if (p.aPerson === p.bPerson) continue;
-    const [aId, bId] = p.aPerson < p.bPerson ? [p.aPerson, p.bPerson] : [p.bPerson, p.aPerson];
-    const accounts = { [p.aPerson]: p.aAccount, [p.bPerson]: p.bAccount };
-    const mutual = p.aFollowsB === "yes" && p.bFollowsA === "yes";
-    const oneWay = !mutual && (p.aFollowsB === "yes" && p.bFollowsA === "no" || p.bFollowsA === "yes" && p.aFollowsB === "no");
+  for (const p2 of pairs) {
+    if (p2.aPerson === p2.bPerson) continue;
+    const [aId, bId] = p2.aPerson < p2.bPerson ? [p2.aPerson, p2.bPerson] : [p2.bPerson, p2.aPerson];
+    const accounts = { [p2.aPerson]: p2.aAccount, [p2.bPerson]: p2.bAccount };
+    const mutual = p2.aFollowsB === "yes" && p2.bFollowsA === "yes";
+    const oneWay = !mutual && (p2.aFollowsB === "yes" && p2.bFollowsA === "no" || p2.bFollowsA === "yes" && p2.aFollowsB === "no");
     const keep2 = mutual ? mutualKind(platform) : oneWay ? followKind(platform) : null;
     for (const kind of [mutualKind(platform), followKind(platform)])
       if (kind !== keep2)
@@ -31397,17 +31612,17 @@ async function rewriteFollowTies(db2, userId, platform, pairs, o) {
            where user_id = ${userId}::uuid and a_person_id = ${aId}::uuid and b_person_id = ${bId}::uuid
              and kind = ${kind}`;
     if (!keep2) {
-      out.set(`${p.aPerson}|${p.bPerson}`, "none");
+      out.set(`${p2.aPerson}|${p2.bPerson}`, "none");
       continue;
     }
-    const weight = mutual ? socialFollowWeight(p.aFollowing, p.bFollowing) : (
+    const weight = mutual ? socialFollowWeight(p2.aFollowing, p2.bFollowing) : (
       // a one-way follow: support only (core HOP_WEIGHTS.socialFollow)
       0.1
     );
     const evidence = {
       platform,
       accounts,
-      ...oneWay ? { followerId: p.aFollowsB === "yes" ? p.aPerson : p.bPerson } : {},
+      ...oneWay ? { followerId: p2.aFollowsB === "yes" ? p2.aPerson : p2.bPerson } : {},
       ...o.lookupId ? { lookupId: o.lookupId } : {}
     };
     await db2.sql`
@@ -31418,7 +31633,7 @@ async function rewriteFollowTies(db2, userId, platform, pairs, o) {
       on conflict (user_id, a_person_id, b_person_id, kind) do update set
         weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
         last_seen_at = excluded.last_seen_at`;
-    out.set(`${p.aPerson}|${p.bPerson}`, mutual ? "mutual" : "follow");
+    out.set(`${p2.aPerson}|${p2.bPerson}`, mutual ? "mutual" : "follow");
   }
   return out;
 }
@@ -31685,7 +31900,7 @@ async function attachAccount(db2, userId, a) {
 // supabase/functions/_shared/social/x/match.ts
 var X_PRIVATE_PROOF_ALLOWED = false;
 var X_PUBLIC_PROOFS = /* @__PURE__ */ new Set(["own_links", "links_back"]);
-var allowed = (p) => X_PUBLIC_PROOFS.has(p) || X_PRIVATE_PROOF_ALLOWED;
+var allowed = (p2) => X_PUBLIC_PROOFS.has(p2) || X_PRIVATE_PROOF_ALLOWED;
 function publicOnly(c) {
   return X_PRIVATE_PROOF_ALLOWED ? c : { ...c, contactHandles: void 0 };
 }
@@ -31934,8 +32149,8 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
     };
   const personOf = /* @__PURE__ */ new Map();
   for (const other of chat.others) {
-    const p = await personForAccount(db2, userId, platform, other.accountId);
-    if (p) personOf.set(other.accountId, p.personId);
+    const p2 = await personForAccount(db2, userId, platform, other.accountId);
+    if (p2) personOf.set(other.accountId, p2.personId);
   }
   const partner = oneToOne ? chat.others[0] : void 0;
   const [existing] = await db2.sql`
@@ -32158,32 +32373,32 @@ function readRelation(v) {
   }
   return void 0;
 }
-function accountFromProfile(p) {
-  const id = str3(p.provider_id) ?? str3(p.id);
+function accountFromProfile(p2) {
+  const id = str3(p2.provider_id) ?? str3(p2.id);
   if (!id) return void 0;
-  const business = p.business ?? {};
+  const business = p2.business ?? {};
   const links = [
-    ...Array.isArray(p.external_links) ? p.external_links : [],
-    ...str3(p.external_url) ? [p.external_url] : []
+    ...Array.isArray(p2.external_links) ? p2.external_links : [],
+    ...str3(p2.external_url) ? [p2.external_url] : []
   ].map((l) => typeof l === "string" ? l : str3(l?.url)).filter((l) => !!l);
-  const first = str3(p.first_name);
-  const last = str3(p.last_name);
-  const picture = str3(p.profile_picture_url);
+  const first = str3(p2.first_name);
+  const last = str3(p2.last_name);
+  const picture = str3(p2.profile_picture_url);
   return {
     platform: "instagram",
     id,
-    username: str3(p.public_identifier) ?? str3(p.username) ?? id,
-    name: str3(p.full_name) ?? str3(p.name) ?? ([first, last].filter(Boolean).join(" ") || void 0),
-    bio: str3(p.biography) ?? str3(p.bio),
+    username: str3(p2.public_identifier) ?? str3(p2.username) ?? id,
+    name: str3(p2.full_name) ?? str3(p2.name) ?? ([first, last].filter(Boolean).join(" ") || void 0),
+    bio: str3(p2.biography) ?? str3(p2.bio),
     links,
-    email: str3(business.email) ?? str3(p.email),
-    phone: str3(business.phone_number) ?? str3(p.phone_number),
-    followers: num4(p.followers_count),
-    following: num4(p.following_count),
-    verified: bool(p.is_verified),
-    isPrivate: bool(p.is_private),
-    business: !!str3(p.category) || !!str3(business.email) || !!str3(business.phone_number) || bool(p.is_business),
-    category: str3(p.category),
+    email: str3(business.email) ?? str3(p2.email),
+    phone: str3(business.phone_number) ?? str3(p2.phone_number),
+    followers: num4(p2.followers_count),
+    following: num4(p2.following_count),
+    verified: bool(p2.is_verified),
+    isPrivate: bool(p2.is_private),
+    business: !!str3(p2.category) || !!str3(business.email) || !!str3(business.phone_number) || bool(p2.is_business),
+    category: str3(p2.category),
     defaultPicture: !picture || /default|anonymous/i.test(picture)
   };
 }
@@ -32221,18 +32436,18 @@ function createInstagramAdapter(o) {
     } catch {
       throw new InstagramCallFailed("network", path.split("?")[0]);
     }
-    const body = await res.json().catch(() => ({}));
+    const body2 = await res.json().catch(() => ({}));
     if (res.status === 401) throw new SocialSignInNeeded("instagram");
-    if (res.status === 403 && /credential|checkpoint|reconnect|login/i.test(JSON.stringify(body)))
+    if (res.status === 403 && /credential|checkpoint|reconnect|login/i.test(JSON.stringify(body2)))
       throw new SocialSignInNeeded("instagram");
     if (!res.ok) throw new InstagramCallFailed(res.status, path.split("?")[0]);
-    return body;
+    return body2;
   }
-  const profileRead = (p) => {
-    const account2 = accountFromProfile(p);
+  const profileRead = (p2) => {
+    const account2 = accountFromProfile(p2);
     if (!account2) throw new InstagramCallFailed(502, "profile");
-    const relation = readRelation(p.relationship_status);
-    const mutual = num4(p.mutual_followers_count);
+    const relation = readRelation(p2.relationship_status);
+    const mutual = num4(p2.mutual_followers_count);
     return {
       account: account2,
       ...mutual !== void 0 ? { mutualCount: mutual } : {},
@@ -32426,7 +32641,7 @@ function groupDmEvents(events, meId) {
       byChat.set(chatId, c);
     }
     if (e.sender_id) c.people.add(e.sender_id);
-    for (const p of e.participant_ids ?? []) c.people.add(p);
+    for (const p2 of e.participant_ids ?? []) c.people.add(p2);
     if (e.created_at && (!c.lastAt || e.created_at > c.lastAt)) c.lastAt = e.created_at;
     if (e.event_type !== "MessageCreate") continue;
     const text4 = e.text ?? "";
@@ -32442,7 +32657,7 @@ function groupDmEvents(events, meId) {
   }
   const chats = [...byChat].map(([chatId, c]) => {
     if (meId) c.people.add(meId);
-    const others = [...c.people].filter((p) => p !== meId).map((accountId) => ({ accountId }));
+    const others = [...c.people].filter((p2) => p2 !== meId).map((accountId) => ({ accountId }));
     return { chatId, participants: c.people.size, others, ...c.lastAt ? { lastAt: c.lastAt } : {} };
   });
   return { chats, messages };
@@ -32450,7 +32665,7 @@ function groupDmEvents(events, meId) {
 function createXAdapter(o) {
   const base2 = (o.base ?? X_API).replace(/\/+$/, "");
   const doFetch = o.fetch ?? fetch;
-  async function call(method, path, query2, body) {
+  async function call(method, path, query2, body2) {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query2 ?? {})) if (v !== void 0 && v !== "") q.set(k, String(v));
     const url = `${base2}${path}${q.size ? `?${q}` : ""}`;
@@ -32459,9 +32674,9 @@ function createXAdapter(o) {
       headers: {
         authorization: `Bearer ${token2}`,
         accept: "application/json",
-        ...body !== void 0 ? { "content-type": "application/json" } : {}
+        ...body2 !== void 0 ? { "content-type": "application/json" } : {}
       },
-      body: body !== void 0 ? JSON.stringify(body) : void 0,
+      body: body2 !== void 0 ? JSON.stringify(body2) : void 0,
       signal: AbortSignal.timeout(2e4)
     });
     let res = await send(await o.tokens.accessToken());
@@ -32520,14 +32735,14 @@ function createXAdapter(o) {
   async function dmPage(path, maxResults, cursor) {
     const n = Math.max(1, Math.min(X_DM_PAGE, Math.floor(maxResults)));
     return priced("messages", n, async () => {
-      const { body } = await call("GET", path, {
+      const { body: body2 } = await call("GET", path, {
         max_results: n,
         pagination_token: cursor,
         event_types: "MessageCreate,ParticipantsJoin,ParticipantsLeave",
         "dm_event.fields": X_DM_FIELDS
       });
-      const events = body.data ?? [];
-      const meta2 = body.meta ?? {};
+      const events = body2.data ?? [];
+      const meta2 = body2.meta ?? {};
       const grouped = groupDmEvents(events, o.meId);
       return {
         value: { events, ...grouped, ...meta2.next_token ? { cursor: meta2.next_token } : {} },
@@ -32539,35 +32754,35 @@ function createXAdapter(o) {
     platform: "x",
     pageSize: () => X_LIST_PAGE,
     me: () => priced("profile", 1, async () => {
-      const { body } = await call("GET", "/2/users/me", { "user.fields": X_USER_FIELDS });
-      const u2 = body.data;
-      if (!u2?.id) throw gone("me", body);
+      const { body: body2 } = await call("GET", "/2/users/me", { "user.fields": X_USER_FIELDS });
+      const u2 = body2.data;
+      if (!u2?.id) throw gone("me", body2);
       return { value: profileRead(u2), used: 1 };
     }),
     profile: (ref) => priced("profile", 1, async () => {
-      const { body } = await call("GET", userPath(ref), { "user.fields": X_USER_FIELDS });
-      const data = body.data;
-      if (!data?.id) throw gone(ref, body);
+      const { body: body2 } = await call("GET", userPath(ref), { "user.fields": X_USER_FIELDS });
+      const data = body2.data;
+      if (!data?.id) throw gone(ref, body2);
       return { value: profileRead(data), used: 1 };
     }),
     listPage: (accountId, list3, cursor, maxResults = X_LIST_PAGE) => {
       const n = Math.max(1, Math.min(X_LIST_PAGE, Math.floor(maxResults)));
       return priced("list", n, async () => {
-        const { body } = await call("GET", `/2/users/${encodeURIComponent(accountId)}/${list3}`, {
+        const { body: body2 } = await call("GET", `/2/users/${encodeURIComponent(accountId)}/${list3}`, {
           max_results: n,
           pagination_token: cursor,
           "user.fields": X_USER_FIELDS
         });
-        const users = body.data;
-        if (!users && body.errors?.length) {
-          const err = body.errors[0];
+        const users = body2.data;
+        if (!users && body2.errors?.length) {
+          const err = body2.errors[0];
           const text4 = `${err.title ?? ""} ${err.detail ?? ""} ${err.type ?? ""}`.toLowerCase();
           if (text4.includes("suspend")) throw new XAccountGone(accountId, "suspended");
           if (text4.includes("not-found") || text4.includes("not found"))
             throw new XAccountGone(accountId, "not_found");
           throw new XAccountProtected(accountId);
         }
-        const meta2 = body.meta ?? {};
+        const meta2 = body2.meta ?? {};
         const page2 = {
           ids: (users ?? []).map((u2) => u2.id),
           accounts: (users ?? []).map(mapXUser),
@@ -32584,7 +32799,7 @@ function createXAdapter(o) {
     },
     async messages(chatId, cursor) {
       const pair = oneToOneIds(chatId);
-      const other = pair && o.meId ? pair.find((p) => p !== o.meId) : void 0;
+      const other = pair && o.meId ? pair.find((p2) => p2 !== o.meId) : void 0;
       const path = other ? `/2/dm_conversations/with/${other}/dm_events` : `/2/dm_conversations/${encodeURIComponent(chatId)}/dm_events`;
       const page2 = await dmPage(path, X_DM_PAGE, cursor);
       return {
@@ -32595,8 +32810,8 @@ function createXAdapter(o) {
     send: (to, text4) => priced("send", 1, async () => {
       const path = to.accountId ? `/2/dm_conversations/with/${encodeURIComponent(to.accountId)}/messages` : to.chatId ? `/2/dm_conversations/${encodeURIComponent(to.chatId)}/messages` : void 0;
       if (!path) throw new Error("send needs a chat or an account");
-      const { body } = await call("POST", path, void 0, { text: text4 });
-      const d = body.data;
+      const { body: body2 } = await call("POST", path, void 0, { text: text4 });
+      const d = body2.data;
       return {
         value: { messageId: d?.dm_event_id ?? "", chatId: d?.dm_conversation_id ?? to.chatId ?? "" },
         used: 1
@@ -32627,15 +32842,15 @@ async function tokenCall3(cfg, form) {
     body: new URLSearchParams({ ...form, client_id: cfg.clientId }),
     signal: AbortSignal.timeout(15e3)
   });
-  let body = {};
+  let body2 = {};
   try {
-    body = await res.json();
+    body2 = await res.json();
   } catch {
-    body = {};
+    body2 = {};
   }
-  if (!res.ok) throw new XTokenError(res.status, String(body.error ?? "token_error"));
-  if (typeof body.access_token !== "string") throw new XTokenError(502, "no_access_token");
-  return body;
+  if (!res.ok) throw new XTokenError(res.status, String(body2.error ?? "token_error"));
+  if (typeof body2.access_token !== "string") throw new XTokenError(502, "no_access_token");
+  return body2;
 }
 function xRefreshToken(cfg, refreshToken) {
   return tokenCall3(cfg, { grant_type: "refresh_token", refresh_token: refreshToken });
@@ -32811,10 +33026,10 @@ async function readXListToEnd(db2, adapter, o) {
     };
   let size = o.size;
   if (size === void 0) {
-    const p = await readXProfile(db2, adapter, o.accountId, o.readBy);
-    if (!p.ok) return { ok: false, reason: p.reason === "limit" ? "budget" : p.reason };
-    if (p.profile.account.isPrivate) return { ok: false, reason: "protected" };
-    size = (o.list === "following" ? p.profile.account.following : p.profile.account.followers) ?? 0;
+    const p2 = await readXProfile(db2, adapter, o.accountId, o.readBy);
+    if (!p2.ok) return { ok: false, reason: p2.reason === "limit" ? "budget" : p2.reason };
+    if (p2.profile.account.isPrivate) return { ok: false, reason: "protected" };
+    size = (o.list === "following" ? p2.profile.account.following : p2.profile.account.followers) ?? 0;
   }
   if (size > o.limit) return { ok: false, reason: "too_big", size };
   const ids = [];
@@ -32825,15 +33040,15 @@ async function readXListToEnd(db2, adapter, o) {
   try {
     for (let page2 = 0; page2 < MAX_PAGES; page2++) {
       const want = Math.max(1, Math.min(1e3, size - ids.length + LIST_SLACK));
-      const p = await adapter.listPage(o.accountId, o.list, cursor, want);
-      for (const id of p.ids)
+      const p2 = await adapter.listPage(o.accountId, o.list, cursor, want);
+      for (const id of p2.ids)
         if (!seen.has(id)) {
           seen.add(id);
           ids.push(id);
         }
-      accounts.push(...p.accounts ?? []);
-      Object.assign(relations, p.relations ?? {});
-      cursor = p.cursor;
+      accounts.push(...p2.accounts ?? []);
+      Object.assign(relations, p2.relations ?? {});
+      cursor = p2.cursor;
       if (!cursor) break;
       if (ids.length >= size + LIST_SLACK) return { ok: false, reason: "too_big", size: ids.length };
     }
@@ -33149,8 +33364,8 @@ async function loadCircle(db2, userId, platform) {
       });
   for (const m of mutual) {
     if (byAccount.has(m.id) || m.id === me) continue;
-    const p = linked.find((l) => l.account_id === m.id);
-    byAccount.set(m.id, { accountId: m.id, personId: p?.person_id ?? "", studentFollows: true });
+    const p2 = linked.find((l) => l.account_id === m.id);
+    byAccount.set(m.id, { accountId: m.id, personId: p2?.person_id ?? "", studentFollows: true });
   }
   const blocked = await suppressedOf(db2, platform, [...byAccount.keys()]);
   return { circle: [...byAccount.values()].filter((c) => !blocked.has(c.accountId)), me };
@@ -33376,18 +33591,18 @@ async function finish(db2, adapter, userId, targetPerson, target, platform, s, s
   return result;
 }
 async function notifyLookup(db2, userId, personId, platform, r, lookupId) {
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select display_name, first_name from orbit.people where id = ${personId}::uuid`;
-  const first = p?.first_name || p?.display_name?.split(/\s+/)[0] || "them";
+  const first = p2?.first_name || p2?.display_name?.split(/\s+/)[0] || "them";
   const where = platformName(platform);
   const names = r.bridges.map((b) => b.name.split(/\s+/)[0]);
-  const body = r.bridges.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""} ${names.length === 1 ? "follows" : "follow"} each other with ${first} on ${where}.` : r.reason === "private" ? `${first}'s account is private, so Orbit cannot see who they follow.` : r.partial ? `Orbit could read only part of ${first}'s lists, so this is not the whole answer yet.` : `No one you know follows each other with ${first} on ${where}.`;
+  const body2 = r.bridges.length ? `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""} ${names.length === 1 ? "follows" : "follow"} each other with ${first} on ${where}.` : r.reason === "private" ? `${first}'s account is private, so Orbit cannot see who they follow.` : r.partial ? `Orbit could read only part of ${first}'s lists, so this is not the whole answer yet.` : `No one you know follows each other with ${first} on ${where}.`;
   const updated = await db2.sql`
     update orbit.social_lookups set notified = true where id = ${lookupId}::uuid and not notified returning id`;
   if (!updated.length) return;
   await db2.sql`
     insert into orbit.notifications (user_id, kind, title, body, link)
-    values (${userId}::uuid, 'social_lookup', ${`Finished checking ${where} for ${first}`}, ${body},
+    values (${userId}::uuid, 'social_lookup', ${`Finished checking ${where} for ${first}`}, ${body2},
             ${`/people/${personId}`})`;
 }
 
@@ -33409,9 +33624,9 @@ var no = (code) => ({
   reason: X_SEND_REASONS[code]
 });
 async function sendXMessage(db2, userId, personAccountId, text4, deps) {
-  const body = text4.trim();
-  if (!body) return no("empty");
-  if (body.length > X_DM_MAX_CHARS) return no("too_long");
+  const body2 = text4.trim();
+  if (!body2) return no("empty");
+  if (body2.length > X_DM_MAX_CHARS) return no("too_long");
   const client = await xAdapterFor(db2, userId, deps, { caller: "send" });
   if (!client) return no("not_connected");
   const read = await readXProfile(db2, client.adapter, personAccountId, userId);
@@ -33419,7 +33634,7 @@ async function sendXMessage(db2, userId, personAccountId, text4, deps) {
   if (read.profile.receivesYourDm === false) return no("not_accepting");
   const before = client.spend.chargedUsd();
   try {
-    const sent = await client.adapter.send({ accountId: read.profile.account.id }, body);
+    const sent = await client.adapter.send({ accountId: read.profile.account.id }, body2);
     await db2.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'user', 'x.dm_sent', 'messages', ${sent.messageId},
@@ -33485,8 +33700,8 @@ async function cachedPages(cache4, urls) {
   return { hit, miss };
 }
 async function keepPages(cache4, pages) {
-  for (const p of pages)
-    if (p.text && !isBlockedSource(p.url)) await cache4.put(await pageKey(p.url), "page", p, WEB_CACHE_MS);
+  for (const p2 of pages)
+    if (p2.text && !isBlockedSource(p2.url)) await cache4.put(await pageKey(p2.url), "page", p2, WEB_CACHE_MS);
 }
 var dedupe = (xs) => {
   const seen = /* @__PURE__ */ new Set();
@@ -33619,7 +33834,7 @@ function exaWeb(exa, cache4) {
         }
       }
       for (const url of want)
-        if (!out.pages.some((p) => normalizeUrl(p.url) === normalizeUrl(url))) {
+        if (!out.pages.some((p2) => normalizeUrl(p2.url) === normalizeUrl(url))) {
           const h = out.hits.find((x) => normalizeUrl(x.url) === normalizeUrl(url));
           if (h?.snippet)
             out.pages.push({ url: h.url, title: h.title, published: h.published, text: h.snippet });
@@ -33847,8 +34062,8 @@ function claudeWeb(client, cache4, opts = {}) {
           await keepPages(cache4, read.pages);
         }
       }
-      for (const p of out.pages)
-        if (!p.title) p.title = out.hits.find((h) => normalizeUrl(h.url) === normalizeUrl(p.url))?.title;
+      for (const p2 of out.pages)
+        if (!p2.title) p2.title = out.hits.find((h) => normalizeUrl(h.url) === normalizeUrl(p2.url))?.title;
       out.pages = dedupe(out.pages);
       return out;
     }
@@ -33981,7 +34196,7 @@ function orgNames(raw) {
   for (const part2 of raw.split(/\s*(?:[|•·│┃]+|\/\/|\s[-–—]\s|;|,\s*(?:an?\s)?)\s*/)) {
     const inParens = [...part2.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]);
     add2(part2.replace(/\([^)]*\)/g, " "));
-    for (const p of inParens) add2(p);
+    for (const p2 of inParens) add2(p2);
   }
   return out;
 }
@@ -34232,9 +34447,9 @@ function isEvidence(confidence) {
   return !confidence || confidence === "verified" || confidence === "page";
 }
 function domainNamesOrg(domain, org) {
-  const label2 = domain?.toLowerCase().split(".")[0] ?? "";
+  const label3 = domain?.toLowerCase().split(".")[0] ?? "";
   const k = normOrg(org).replace(/[^a-z0-9]/g, "");
-  return label2.length >= 3 && k.length >= 3 && (k.includes(label2) || label2.includes(k));
+  return label3.length >= 3 && k.length >= 3 && (k.includes(label3) || label3.includes(k));
 }
 function isCompanyDomain(domain, org, o) {
   if (isPersonalEmailDomain(domain)) return false;
@@ -34259,8 +34474,8 @@ function domainPattern(known, domain) {
     if (!n) continue;
     people++;
     if (/\d{3,}/.test(local)) ids++;
-    const p = patternOf(local, n.f, n.l);
-    if (p) counts.set(p, (counts.get(p) ?? 0) + 1);
+    const p2 = patternOf(local, n.f, n.l);
+    if (p2) counts.set(p2, (counts.get(p2) ?? 0) + 1);
   }
   const ranked = [...counts].sort((a, b) => b[1] - a[1]);
   const [top, second] = ranked;
@@ -34356,13 +34571,13 @@ async function fillEmails(cands, opts) {
   await Promise.all(
     todo.map(async ({ c, n }) => {
       for (const d of domainsOf(c, opts.orgDomains)) {
-        const p = patternAt(d);
-        if (p) {
-          const email2 = `${PATTERNS2[p.pattern](n.f, n.l)}@${d}`;
+        const p2 = patternAt(d);
+        if (p2) {
+          const email2 = `${PATTERNS2[p2.pattern](n.f, n.l)}@${d}`;
           const v2 = await check(email2);
           if (v2 === "invalid") continue;
           c.email = email2;
-          c.emailConfidence = v2 === "valid" ? "verified" : p.sure ? "pattern" : "guess";
+          c.emailConfidence = v2 === "valid" ? "verified" : p2.sure ? "pattern" : "guess";
           return;
         }
         if (!opts.template || isUniversity(d)) continue;
@@ -34571,12 +34786,12 @@ function domainTemplate(d) {
   };
   return async (domain, note2) => {
     const k = domain.toLowerCase();
-    let p = asked.get(k);
-    if (!p) {
-      p = ask(k);
-      asked.set(k, p);
+    let p2 = asked.get(k);
+    if (!p2) {
+      p2 = ask(k);
+      asked.set(k, p2);
     }
-    const t = await p;
+    const t = await p2;
     if (!t && note2 && failed.has(k)) note2.unchecked = true;
     return t;
   };
@@ -34639,14 +34854,14 @@ async function fromApollo(d, c, domain, t) {
     t.failed = true;
     return void 0;
   }
-  const p = r.value.person;
-  const email = p?.email?.trim().toLowerCase();
+  const p2 = r.value.person;
+  const email = p2?.email?.trim().toLowerCase();
   if (!email?.includes("@") || APOLLO_LOCKED.test(email) || isRoleAddress2(email)) return void 0;
-  const status = (p?.email_status ?? "").trim().toLowerCase();
+  const status = (p2?.email_status ?? "").trim().toLowerCase();
   if (/unavailable|bounced|invalid/.test(status)) return void 0;
   const at = email.split("@")[1] ?? "";
   const orgs = [...c.org ? [c.org] : [], ...orgsOf(c)];
-  const apolloDomain = (p?.organization?.primary_domain ?? siteDomain(p?.organization?.website_url ?? void 0))?.toLowerCase();
+  const apolloDomain = (p2?.organization?.primary_domain ?? siteDomain(p2?.organization?.website_url ?? void 0))?.toLowerCase();
   const theirCompany = at === domain?.toLowerCase() || orgs.some((o) => domainNamesOrg(at, o)) || !orgs.length && !domain && !!url && at === apolloDomain;
   return { email, source: "apollo", status: status === "verified" && theirCompany ? "verified" : "guess" };
 }
@@ -34771,19 +34986,32 @@ function buildMime(m) {
   if (irt) lines.push(`In-Reply-To: ${irt}`);
   const refs = msgIds(m.references ?? m.inReplyTo);
   if (refs) lines.push(`References: ${refs}`);
-  const body = b64Lines(new TextEncoder().encode(m.body.replace(/\r?\n/g, "\r\n")));
+  const crlf = (s) => new TextEncoder().encode(s.replace(/\r?\n/g, "\r\n"));
+  const body2 = b64Lines(crlf(m.body));
   const files = m.attachments ?? [];
-  if (!files.length) {
-    lines.push('Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64");
-    return `${lines.join("\r\n")}\r
-\r
-${body}\r
+  const id = m.draftId.replace(/[^\w-]/g, "");
+  const alt = `orbit-alt-${id}`;
+  const content = m.html === void 0 ? ['Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", body2] : [
+    `Content-Type: multipart/alternative; boundary="${alt}"`,
+    "",
+    `--${alt}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    body2,
+    `--${alt}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64Lines(crlf(m.html)),
+    `--${alt}--`
+  ];
+  if (!files.length) return `${[...lines, ...content].join("\r\n")}\r
 `;
-  }
-  const boundary = `orbit-${m.draftId.replace(/[^\w-]/g, "")}-${files.length}`;
+  const boundary = `orbit-${id}-${files.length}`;
   lines.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
   const parts = [
-    ['Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", body].join("\r\n"),
+    content.join("\r\n"),
     ...files.map(
       (f) => [
         `Content-Type: ${safeType(f.mimeType)}`,
@@ -34796,8 +35024,8 @@ ${body}\r
   ];
   return `${lines.join("\r\n")}\r
 \r
-${parts.map((p) => `--${boundary}\r
-${p}\r
+${parts.map((p2) => `--${boundary}\r
+${p2}\r
 `).join("")}--${boundary}--\r
 `;
 }
@@ -34888,12 +35116,12 @@ async function gmailThreadHasNewerInbound(s, userId, threadId, since) {
     return void 0;
   }
 }
-async function gmailSentCopy(s, userId, p) {
+async function gmailSentCopy(s, userId, p2) {
   if (!s.tokens) return void 0;
   try {
     const token2 = await s.tokens.accessToken(userId);
     const headers3 = { authorization: `Bearer ${token2}` };
-    const q = `in:sent to:${p.to} after:${Math.floor(p.since.getTime() / 1e3) - 60}`;
+    const q = `in:sent to:${p2.to} after:${Math.floor(p2.since.getTime() / 1e3) - 60}`;
     const list3 = await s.fetch(`${GMAIL_MESSAGES_URL}?maxResults=20&q=${encodeURIComponent(q)}`, {
       headers: headers3,
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
@@ -34915,8 +35143,8 @@ async function gmailSentCopy(s, userId, p) {
       const msg = await res.json();
       const header = (n) => msg.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value;
       const tag = header("x-orbit-draft-id")?.trim();
-      if (tag === p.draftId) return { id: m.id, threadId: m.threadId };
-      if (!tag && p.body && sameMessage(header("subject"), msg.snippet, p.subject, p.body))
+      if (tag === p2.draftId) return { id: m.id, threadId: m.threadId };
+      if (!tag && p2.body && sameMessage(header("subject"), msg.snippet, p2.subject, p2.body))
         return { id: m.id, threadId: m.threadId };
     }
     return null;
@@ -34925,16 +35153,16 @@ async function gmailSentCopy(s, userId, p) {
   }
 }
 var plain = (t) => (t ?? "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim().toLowerCase();
-function sameMessage(subject, snippet, draftSubject, body) {
+function sameMessage(subject, snippet, draftSubject, body2) {
   const s = plain(subject).replace(/^re:\s*/, "");
   const ds = plain(draftSubject).replace(/^re:\s*/, "");
   if (ds && s !== ds) return false;
   const a = plain(snippet).slice(0, 80);
-  const b = plain(body).slice(0, 80);
+  const b = plain(body2).slice(0, 80);
   return a.length >= 20 && b.startsWith(a.slice(0, Math.min(a.length, b.length)));
 }
 var LINKEDIN_NOTE_MAX2 = 300;
-async function linkedinSend(s, p) {
+async function linkedinSend(s, p2) {
   const base2 = (s.env.unipileBase ?? "").replace(/\/+$/, "");
   if (!s.env.unipileKey || !base2) return { ok: false, retry: false, error: "unipile_unconfigured" };
   const key2 = s.env.unipileKey;
@@ -34966,18 +35194,18 @@ async function linkedinSend(s, p) {
   };
   const form = () => {
     const f2 = new FormData();
-    f2.set("account_id", p.accountId);
-    f2.set("text", p.text);
+    f2.set("account_id", p2.accountId);
+    f2.set("text", p2.text);
     return f2;
   };
-  if (p.chatId) {
-    const r = await message(`${base2}/api/v1/chats/${encodeURIComponent(p.chatId)}/messages`, form());
-    return r.out.ok ? { ...r.out, chatId: r.chatId ?? p.chatId } : r.out;
+  if (p2.chatId) {
+    const r = await message(`${base2}/api/v1/chats/${encodeURIComponent(p2.chatId)}/messages`, form());
+    return r.out.ok ? { ...r.out, chatId: r.chatId ?? p2.chatId } : r.out;
   }
-  let member = p.attendeeId ?? void 0;
-  if (!member && p.slug) {
+  let member = p2.attendeeId ?? void 0;
+  if (!member && p2.slug) {
     const res2 = await call(
-      `${base2}/api/v1/users/${encodeURIComponent(p.slug)}?account_id=${encodeURIComponent(p.accountId)}&notify=false`,
+      `${base2}/api/v1/users/${encodeURIComponent(p2.slug)}?account_id=${encodeURIComponent(p2.accountId)}&notify=false`,
       { method: "GET" }
     );
     if (res2 === "network" || res2.status === 429 || res2.status >= 500) {
@@ -34992,14 +35220,14 @@ async function linkedinSend(s, p) {
   f.append("attendees_ids", member);
   const chat = await message(`${base2}/api/v1/chats`, f);
   if (chat.out.ok) return { ...chat.out, chatId: chat.chatId, memberId: member };
-  if (p.connected || chat.out.retry || chat.out.error === "unipile_no_id") return chat.out;
-  if (p.text.length > LINKEDIN_NOTE_MAX2) return { ok: false, retry: false, error: "linkedin_note_too_long" };
-  const stop = await p.beforeInvite?.();
+  if (p2.connected || chat.out.retry || chat.out.error === "unipile_no_id") return chat.out;
+  if (p2.text.length > LINKEDIN_NOTE_MAX2) return { ok: false, retry: false, error: "linkedin_note_too_long" };
+  const stop = await p2.beforeInvite?.();
   if (stop) return { ok: false, retry: false, error: stop };
   const res = await call(`${base2}/api/v1/users/invite`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ account_id: p.accountId, provider_id: member, message: p.text })
+    body: JSON.stringify({ account_id: p2.accountId, provider_id: member, message: p2.text })
   });
   if (res === "network" || !res.ok) return failed(res);
   const b = await res.json().catch(() => ({}));
@@ -35724,7 +35952,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
     if (m.direction === "in") {
       if (m.from_person_id) messages.push({ personId: m.from_person_id, direction: "in", at, channel });
     } else
-      for (const p of m.to_person_ids ?? []) messages.push({ personId: p, direction: "out", at, channel });
+      for (const p2 of m.to_person_ids ?? []) messages.push({ personId: p2, direction: "out", at, channel });
   }
   const unsynced = await db2.sql`
     select d.person_id, d.sent_at, d.channel from orbit.drafts d
@@ -35755,22 +35983,22 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
        and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
        and (ts.score >= 60 or p.id = any(${wanted}::uuid[]))`;
   const people = /* @__PURE__ */ new Map();
-  for (const p of peopleRows) {
-    const fresh = p.dossier_at && now.getTime() - new Date(p.dossier_at).getTime() < 60 * DAY16;
-    const recent = fresh && Array.isArray(p.recently) ? p.recently[0]?.text : void 0;
-    people.set(p.id, {
+  for (const p2 of peopleRows) {
+    const fresh = p2.dossier_at && now.getTime() - new Date(p2.dossier_at).getTime() < 60 * DAY16;
+    const recent = fresh && Array.isArray(p2.recently) ? p2.recently[0]?.text : void 0;
+    people.set(p2.id, {
       person: {
-        id: p.id,
-        firstName: p.first_name ?? p.display_name.split(/\s+/)[0],
-        currentTitle: p.title ?? void 0,
-        currentOrganizationRaw: p.org_raw ?? void 0,
-        hiddenAt: iso3(p.hidden_at) ?? void 0,
-        doNotContact: p.do_not_contact
+        id: p2.id,
+        firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
+        currentTitle: p2.title ?? void 0,
+        currentOrganizationRaw: p2.org_raw ?? void 0,
+        hiddenAt: iso3(p2.hidden_at) ?? void 0,
+        doNotContact: p2.do_not_contact
       },
-      score: p.score ?? 0,
-      lastContactAt: iso3(p.last_interaction_at) ?? void 0,
-      nurtureReason: recent ?? p.fact ?? void 0,
-      timeZone: validZone(p.timezone)
+      score: p2.score ?? 0,
+      lastContactAt: iso3(p2.last_interaction_at) ?? void 0,
+      nurtureReason: recent ?? p2.fact ?? void 0,
+      timeZone: validZone(p2.timezone)
     });
   }
   const nurtured = draftRows.filter((d) => d.kind === "nurture" || d.kind === "reengage").map((d) => iso3(d.created_at));
@@ -35984,24 +36212,24 @@ async function runCadence(s, userId) {
 var composeAnswer = (answer) => answer(composeSchema);
 var BATCH_CONTINUATIONS = {
   "compose.auto_reply": async (s, row, answer) => {
-    const p = row.payload;
+    const p2 = row.payload;
     if (!row.user_id) return "no_user";
-    const out = await autoReplyFromBatch(s, row.user_id, p, () => composeAnswer(answer));
+    const out = await autoReplyFromBatch(s, row.user_id, p2, () => composeAnswer(answer));
     return out ? out.action : "skipped";
   },
   "compose.cadence": async (s, row, answer) => {
-    const p = row.payload;
+    const p2 = row.payload;
     const userId = row.user_id;
     if (!userId) return "no_user";
     try {
-      const draft = (await composeFromBatch(s, p.req, p.frozen, await composeAnswer(answer))).draft;
+      const draft = (await composeFromBatch(s, p2.req, p2.frozen, await composeAnswer(answer))).draft;
       const st = await loadCadence(s.db, userId, s.now(), await sourcesFor(s.db, userId, offeredOf(s.env)));
       return cadenceLadder(
         s,
         userId,
         st,
-        { draftKind: p.req.kind, goalId: p.req.goalId ?? null, personId: p.req.personId },
-        p.req.channel === "linkedin" ? "linkedin" : "gmail",
+        { draftKind: p2.req.kind, goalId: p2.req.goalId ?? null, personId: p2.req.personId },
+        p2.req.channel === "linkedin" ? "linkedin" : "gmail",
         draft
       );
     } catch (e) {
@@ -36010,14 +36238,14 @@ var BATCH_CONTINUATIONS = {
     }
   },
   "compose.first_touch": async (s, row, answer) => {
-    const p = row.payload;
+    const p2 = row.payload;
     const userId = row.user_id;
     if (!userId) return "no_user";
-    if (!await firstTouchStillWanted(s, userId, p.goalId)) return "not_wanted";
+    if (!await firstTouchStillWanted(s, userId, p2.goalId)) return "not_wanted";
     try {
-      const draft = (await composeFromBatch(s, p.req, p.frozen, await composeAnswer(answer))).draft;
+      const draft = (await composeFromBatch(s, p2.req, p2.frozen, await composeAnswer(answer))).draft;
       const user = await loadUserRow(s.db, userId);
-      return afterFirstTouch(s, userId, { id: p.goalId, title: p.goalTitle }, p.req.personId, draft, {
+      return afterFirstTouch(s, userId, { id: p2.goalId, title: p2.goalTitle }, p2.req.personId, draft, {
         user,
         now: s.now(),
         tz: validZone(user.timezone) ?? "America/New_York"
@@ -36028,20 +36256,20 @@ var BATCH_CONTINUATIONS = {
     }
   },
   "voice.distill": async (s, row, answer) => {
-    const p = row.payload;
+    const p2 = row.payload;
     if (!row.user_id) return "no_user";
-    const r = await distillFromBatch(s, row.user_id, p.editIds ?? [], (schema2) => answer(schema2));
+    const r = await distillFromBatch(s, row.user_id, p2.editIds ?? [], (schema2) => answer(schema2));
     return r.by ?? "done";
   },
   "reading.people": async (s, row, answer) => {
-    const p = row.payload;
+    const p2 = row.payload;
     if (!row.user_id) return "no_user";
-    const n = await readPeopleFromBatch(s.db, row.user_id, p.personIds ?? [], (schema2) => answer(schema2));
+    const n = await readPeopleFromBatch(s.db, row.user_id, p2.personIds ?? [], (schema2) => answer(schema2));
     return `read ${n}`;
   },
   "reading.companies": async (s, row, answer) => {
-    const p = row.payload;
-    const n = await readCompaniesFromBatch(s.db, p.linkedinIds ?? [], (schema2) => answer(schema2), s.now());
+    const p2 = row.payload;
+    const n = await readCompaniesFromBatch(s.db, p2.linkedinIds ?? [], (schema2) => answer(schema2), s.now());
     return `read ${n}`;
   }
 };
@@ -36368,14 +36596,14 @@ var NICKNAMES2 = [
 ];
 var escapeRe5 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function hasPhrase3(text4, phrase) {
-  const p = norm2(phrase);
-  if (!p) return false;
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p)}($|[^\\p{L}\\p{N}])`, "u").test(text4);
+  const p2 = norm2(phrase);
+  if (!p2) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p2)}($|[^\\p{L}\\p{N}])`, "u").test(text4);
 }
 function hasExact(raw, phrase) {
-  const p = phrase.trim();
-  if (!p) return false;
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p)}($|[^\\p{L}\\p{N}])`, "u").test(raw);
+  const p2 = phrase.trim();
+  if (!p2) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p2)}($|[^\\p{L}\\p{N}])`, "u").test(raw);
 }
 function companyAliases(name) {
   const k = normOrg(name);
@@ -36393,11 +36621,11 @@ function schoolAliases(name) {
 var PRODUCT_AFTER = /^[\s-]*(api|apis|sdk|sdks|plugin|plugins|integration|integrations|cloud|docs|checkout|connect|elements|ads|analytics|maps|sheets|drive|workspace|app store|play store|pay|wallet|webhooks?|dashboard|link|graph api|marketplace|certified|certification|partner program)\b/i;
 var PRODUCT_BEFORE = /\b(integrat\w*|using|uses|used|built (?:on|with)|powered by|via|connect(?:s|ed|ing)? (?:to|with)|migrat\w* (?:to|from)|deployed (?:on|to)|hosted on)\s+(?:the\s+)?$/i;
 function placesOf(raw, phrase, exact) {
-  const p = exact ? phrase.trim() : phrase.trim().toLowerCase();
+  const p2 = exact ? phrase.trim() : phrase.trim().toLowerCase();
   const hay = exact ? raw : raw.toLowerCase();
   const out = [];
-  if (!p) return out;
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p)}(?=$|[^\\p{L}\\p{N}])`, "gu");
+  if (!p2) return out;
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p2)}(?=$|[^\\p{L}\\p{N}])`, "gu");
   for (let m = re.exec(hay); m; m = re.exec(hay)) out.push(m.index + m[1].length);
   return out;
 }
@@ -36441,24 +36669,24 @@ function slugOf(url) {
   const m = /linkedin\.com\/in\/([^/?#]+)/i.exec(url ?? "");
   return m?.[1] ? decodeURIComponent(m[1]).toLowerCase() : void 0;
 }
-function identityCard(p) {
-  const fullName = p.name.trim().replace(/\s+/g, " ");
+function identityCard(p2) {
+  const fullName = p2.name.trim().replace(/\s+/g, " ");
   const parts = fullName.split(" ").filter((x) => !/^(jr\.?|sr\.?|ii|iii|iv|phd|md|mba)$/i.test(x));
-  const first = p.firstName?.trim() || parts[0] || "";
-  const last = p.lastName?.trim() || (parts.length > 1 ? parts[parts.length - 1] : "");
+  const first = p2.firstName?.trim() || parts[0] || "";
+  const last = p2.lastName?.trim() || (parts.length > 1 ? parts[parts.length - 1] : "");
   const names = /* @__PURE__ */ new Set([norm2(fullName)]);
   if (first && last) {
     for (const g of givenNames(first)) names.add(`${g} ${norm2(last)}`);
     names.add(`${norm2(first)} ${norm2(last)}`);
   }
-  const exp = (p.profile?.experience ?? []).filter((e) => e.company?.trim());
+  const exp = (p2.profile?.experience ?? []).filter((e) => e.company?.trim());
   const current = exp.find((e) => e.current) ?? exp[0];
   const ordered = [
     ...current ? [current] : [],
     ...exp.filter((e) => e !== current && normOrg(e.company) !== normOrg(current?.company))
   ];
   const employerNames = [];
-  if (p.org?.trim()) employerNames.push({ name: p.org.trim(), current: true });
+  if (p2.org?.trim()) employerNames.push({ name: p2.org.trim(), current: true });
   for (const e of ordered) {
     const n = e.company.trim();
     if (employerNames.some((x) => normOrg(x.name) === normOrg(n))) continue;
@@ -36466,12 +36694,12 @@ function identityCard(p) {
     if (employerNames.length >= 3) break;
   }
   const allSchools = [
-    ...(p.profile?.education ?? []).map((e) => e.school?.trim() ?? ""),
-    p.school?.trim() ?? ""
+    ...(p2.profile?.education ?? []).map((e) => e.school?.trim() ?? ""),
+    p2.school?.trim() ?? ""
   ].filter(Boolean);
   const isHigh = (s) => /high school|secondary school/i.test(s);
   const schoolNames2 = [...allSchools.filter((s) => !isHigh(s)), ...allSchools.filter(isHigh)];
-  const slug = slugOf(p.linkedinUrl) ?? p.profile?.publicIdentifier?.toLowerCase() ?? void 0;
+  const slug = slugOf(p2.linkedinUrl) ?? p2.profile?.publicIdentifier?.toLowerCase() ?? void 0;
   const employers = employerNames.slice(0, 3).map((e) => ({ ...e, aliases: companyAliases(e.name) }));
   return {
     fullName,
@@ -36479,10 +36707,10 @@ function identityCard(p) {
     last: norm2(last),
     employers,
     schools: [...new Map(schoolNames2.map((s) => [norm2(s), s])).values()].slice(0, 5).map((s) => ({ name: s, aliases: schoolAliases(s) })),
-    city: cityOf(p.profile?.location ?? p.location),
+    city: cityOf(p2.profile?.location ?? p2.location),
     slug,
-    domains: workDomains(p.emails),
-    anchored: !!slug || !!p.profile || employers.length > 0
+    domains: workDomains(p2.emails),
+    anchored: !!slug || !!p2.profile || employers.length > 0
   };
 }
 function hostOf(url) {
@@ -36624,9 +36852,9 @@ async function exists(site, handle, doFetch, timeoutMs) {
     });
     if (site.check === "status") return r.ok;
     if (!r.ok && r.status !== 404) return false;
-    const body = (await r.text()).slice(0, 4e5);
-    if (site.check === "absent") return r.ok && !(site.strs ?? []).some((s) => body.includes(s));
-    return (site.strs ?? []).some((s) => body.includes(s));
+    const body2 = (await r.text()).slice(0, 4e5);
+    if (site.check === "absent") return r.ok && !(site.strs ?? []).some((s) => body2.includes(s));
+    return (site.strs ?? []).some((s) => body2.includes(s));
   } catch {
     return false;
   } finally {
@@ -36681,8 +36909,8 @@ function htmlToText2(html) {
   const description = meta(html, "og:description") ?? meta(html, "description");
   const ogTitle = meta(html, "og:title");
   const published = meta(html, "article:published_time") ?? meta(html, "og:published_time");
-  const body = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|noscript|svg|template|iframe|head|nav|footer|form)\b[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h[1-6]|tr|section|article|header|blockquote|dd|dt)>/gi, "\n").replace(/<[^>]+>/g, " ");
-  const text4 = decodeEntities3(body).split("\n").map((l) => l.replace(/[ \t\f\v ]+/g, " ").trim()).filter((l) => l.length > 1).join("\n").replace(/\n{3,}/g, "\n\n");
+  const body2 = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|noscript|svg|template|iframe|head|nav|footer|form)\b[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h[1-6]|tr|section|article|header|blockquote|dd|dt)>/gi, "\n").replace(/<[^>]+>/g, " ");
+  const text4 = decodeEntities3(body2).split("\n").map((l) => l.replace(/[ \t\f\v ]+/g, " ").trim()).filter((l) => l.length > 1).join("\n").replace(/\n{3,}/g, "\n\n");
   const head = [ogTitle && ogTitle !== title ? ogTitle : "", description ?? ""].filter(Boolean).join("\n");
   return { title: title ?? ogTitle, text: [head, text4].filter(Boolean).join("\n\n"), published };
 }
@@ -37019,16 +37247,16 @@ async function investigate(deps, input, opts) {
     const t0 = deps.clock();
     const pages = (await Promise.all(
       ranked.map(async (h) => {
-        const p = await read(h);
-        if (p && h.snippet && !p.fromExcerpt && scorePage(p, card).strength === "none")
-          return { ...p, text: `${h.snippet}
+        const p2 = await read(h);
+        if (p2 && h.snippet && !p2.fromExcerpt && scorePage(p2, card).strength === "none")
+          return { ...p2, text: `${h.snippet}
 
-${p.text}` };
-        return p;
+${p2.text}` };
+        return p2;
       })
-    )).filter((p) => !!p);
+    )).filter((p2) => !!p2);
     out.steps.push({ step: "read", provider: "direct", costUsd: 0, ms: deps.clock() - t0, n: pages.length });
-    const named = pages.filter((p) => scorePage(p, card).strength !== "none");
+    const named = pages.filter((p2) => scorePage(p2, card).strength !== "none");
     const t1 = deps.clock();
     const spentBefore = out.costUsd;
     const readings2 = await mapLimit(named, EXTRACT_CONCURRENCY, extract);
@@ -37040,10 +37268,10 @@ ${p.text}` };
       n: readings2.filter(Boolean).length
     });
     const leads2 = [];
-    named.forEach((p, i) => {
+    named.forEach((p2, i) => {
       const x = readings2[i];
       if (!x || x.match === "no") return;
-      const strong = scorePage(p, card).strength === "strong";
+      const strong = scorePage(p2, card).strength === "strong";
       const match = strong && x.match === "yes" ? "yes" : "likely";
       const facts = x.facts.filter((f) => f.text.trim() && !sensitiveCategory(`${f.text} ${f.quote}`)).map((f) => ({
         text: f.text.trim(),
@@ -37052,16 +37280,16 @@ ${p.text}` };
       }));
       if (!facts.length) return;
       out.pages.push({
-        url: p.url,
-        title: p.title,
-        published: p.published ?? null,
+        url: p2.url,
+        title: p2.title,
+        published: p2.published ?? null,
         match,
         facts,
         text: factsText(facts)
       });
       leads2.push(...x.leads);
       if (match === "yes")
-        for (const l of p.profiles) {
+        for (const l of p2.profiles) {
           const h = profileHandle(l);
           if (h) handles.add(h);
         }
@@ -37297,7 +37525,7 @@ async function buildDossier(deps, input) {
     return { status: "failed", error: "minor", costUsd: run.spent, cached: false };
   }
   const found = identity.kind === "anchored" ? await investigateStep(run, identity.card, linkedin.profile) : [];
-  const foundUrls = new Set(found.map((p) => normalizeUrl(p.url)));
+  const foundUrls = new Set(found.map((p2) => normalizeUrl(p2.url)));
   const kept = dedupeByUrl([...keptPeople, ...keptOther]).filter((r) => !foundUrls.has(normalizeUrl(r.url))).slice(0, 8);
   const texts = await contentsStep(
     run,
@@ -37315,19 +37543,19 @@ async function buildDossier(deps, input) {
     linkedinLines.push(`[${id}] profile
 ${text4}`);
   }
-  for (const p of linkedin.posts.slice(0, 10)) {
-    if (!p.text) continue;
+  for (const p2 of linkedin.posts.slice(0, 10)) {
+    if (!p2.text) continue;
     const id = nextId();
-    const text4 = p.text.slice(0, 1500);
+    const text4 = p2.text.slice(0, 1500);
     sources.push({
       id,
       kind: "linkedin_post",
-      url: p.share_url ?? "",
+      url: p2.share_url ?? "",
       title: "LinkedIn post",
-      published: p.parsed_datetime ?? p.date ?? null,
+      published: p2.parsed_datetime ?? p2.date ?? null,
       text: text4
     });
-    linkedinLines.push(`[${id}] post ${p.parsed_datetime ?? p.date ?? ""}
+    linkedinLines.push(`[${id}] post ${p2.parsed_datetime ?? p2.date ?? ""}
 ${text4}`);
   }
   for (const r of kept) {
@@ -37341,15 +37569,15 @@ ${text4}`);
       text: text4
     });
   }
-  for (const p of found) {
+  for (const p2 of found) {
     sources.push({
       id: nextId(),
       kind: "web",
-      url: p.url,
+      url: p2.url,
       // the writer may use a likely page only as likely (prompts.ts)
-      title: `${p.match === "likely" ? "[likely them] " : ""}${p.title ?? ""}`.trim() || void 0,
-      published: p.published ?? null,
-      text: p.text
+      title: `${p2.match === "likely" ? "[likely them] " : ""}${p2.title ?? ""}`.trim() || void 0,
+      published: p2.published ?? null,
+      text: p2.text
     });
   }
   const allowed2 = sources.map((s) => s.id);
@@ -37438,7 +37666,7 @@ async function investigateStep(run, card, profile) {
         costUsd: round42(e.costUsd)
       }).catch(() => void 0);
     for (const n of inv.notes) if (!run.notes.includes(n)) run.notes.push(n);
-    return inv.pages.filter((p) => !isBlockedSource(p.url)).slice(0, INVESTIGATE_PAGES);
+    return inv.pages.filter((p2) => !isBlockedSource(p2.url)).slice(0, INVESTIGATE_PAGES);
   } catch {
     run.notes.push("deep search failed; the brief uses the other sources");
     return [];
@@ -37498,7 +37726,7 @@ function monthsAgoMonthStart(now, months) {
 }
 function exaSearches(input, now) {
   const { name, org, title } = input.person;
-  const q = (...parts) => parts.filter((p) => p?.trim()).join(" ");
+  const q = (...parts) => parts.filter((p2) => p2?.trim()).join(" ");
   const contents = {
     highlights: {
       query: input.goalQuestion ?? `What has ${name} worked on, said or published recently that matters to someone who wants to ${input.goalSentence}?`,
@@ -37817,7 +38045,7 @@ function finish2(d, history, noOutsideSources) {
     career: (d.career ?? []).slice(0, 12),
     education: (d.education ?? []).slice(0, 6),
     // a profile link has to be a web address, never anything a page could run, and never a blocked site
-    profiles: (d.profiles ?? []).filter((p) => /^https?:\/\//i.test(p.url) && !isBlockedSource(p.url)).slice(0, 6),
+    profiles: (d.profiles ?? []).filter((p2) => /^https?:\/\//i.test(p2.url) && !isBlockedSource(p2.url)).slice(0, 6),
     highlights: (d.highlights ?? []).filter((h) => !sensitiveCategory(`${h.title} ${h.summary ?? ""}`)).filter((h) => !h.url || !/^https?:\/\//i.test(h.url) || !isBlockedSource(h.url)).map((h) => ({ ...h, url: h.url && /^https?:\/\//i.test(h.url) ? h.url : null })).slice(0, 8),
     topics: (d.topics ?? []).filter((t) => !sensitiveCategory(t)).slice(0, 6),
     company: clean4(d.company ?? []).slice(0, 5),
@@ -37878,18 +38106,18 @@ function fmtDate(v) {
   const o = v;
   return o.year ? `${o.year}${o.month ? `-${String(o.month).padStart(2, "0")}` : ""}` : "";
 }
-function formatProfile(p) {
+function formatProfile(p2) {
   const lines = [
-    `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim(),
-    p.headline ?? "",
-    p.location ? `Location: ${p.location}` : "",
-    p.summary ? `About: ${p.summary.slice(0, 1500)}` : ""
+    `${p2.first_name ?? ""} ${p2.last_name ?? ""}`.trim(),
+    p2.headline ?? "",
+    p2.location ? `Location: ${p2.location}` : "",
+    p2.summary ? `About: ${p2.summary.slice(0, 1500)}` : ""
   ];
-  for (const w of p.work_experience ?? [])
+  for (const w of p2.work_experience ?? [])
     lines.push(
       `Experience: ${w.position ?? ""} at ${w.company ?? ""} (${fmtDate(w.start)}–${w.current ? "present" : fmtDate(w.end)})`
     );
-  for (const e of p.education ?? [])
+  for (const e of p2.education ?? [])
     lines.push(
       `Education: ${e.school ?? ""}${e.degree ? `, ${e.degree}` : ""}${e.field_of_study ? ` in ${e.field_of_study}` : ""} (${fmtDate(e.start)}–${fmtDate(e.end)})`
     );
@@ -37951,15 +38179,15 @@ async function dossierRow(db2, userId, personId) {
 async function ownedPerson(db2, userId, personId) {
   if (typeof personId !== "string" || !/^[0-9a-f-]{36}$/i.test(personId))
     throw new HttpError(400, "bad_request", "personId is required");
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select id from orbit.people where id = ${personId}::uuid and user_id = ${userId}::uuid and deleted_at is null`;
-  if (!p) throw new HttpError(404, "not_found", "no such person");
-  return p.id;
+  if (!p2) throw new HttpError(404, "not_found", "no such person");
+  return p2.id;
 }
 async function runDossierJob(s, userId, payload) {
   const db2 = s.db;
   const personId = await ownedPerson(db2, userId, payload.personId);
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select p.display_name, p.title, p.org_raw, o.name as org_name, p.location, p.linkedin_url, p.linkedin_member_id,
            (select array_agg(i.value_norm) from orbit.person_identities i where i.person_id = p.id and i.kind = 'email') as emails
       from orbit.people p left join orbit.organizations o on o.id = p.org_id where p.id = ${personId}::uuid`;
@@ -37996,13 +38224,13 @@ async function runDossierJob(s, userId, payload) {
       field: typeof goal?.criteria?.topic === "string" ? goal.criteria.topic : void 0,
       user: { firstName: userFirstName(user), context: await buildUserContext(db2, user) },
       person: {
-        name: p.display_name,
-        title: p.title ?? void 0,
-        org: chosen?.org ?? p.org_name ?? p.org_raw ?? void 0,
-        location: p.location ?? void 0,
-        linkedinMemberId: p.linkedin_member_id ?? void 0,
-        linkedinUrl: p.linkedin_url ?? void 0,
-        emails: p.emails ?? void 0
+        name: p2.display_name,
+        title: p2.title ?? void 0,
+        org: chosen?.org ?? p2.org_name ?? p2.org_raw ?? void 0,
+        location: p2.location ?? void 0,
+        linkedinMemberId: p2.linkedin_member_id ?? void 0,
+        linkedinUrl: p2.linkedin_url ?? void 0,
+        emails: p2.emails ?? void 0
       },
       unipileAccountId: acct?.external_account_id ?? void 0,
       refresh: payload.refresh === true || !!chosen
@@ -38044,8 +38272,8 @@ async function offeredSlotsFor(s, userId, personId, before) {
 }
 function matchOfferedSlot(text4, offered2, reference, timeZone) {
   const proposed = extractProposedTimes(text4, reference, timeZone);
-  for (const p of proposed) {
-    const t = new Date(p.startIso).getTime();
+  for (const p2 of proposed) {
+    const t = new Date(p2.startIso).getTime();
     const hit = offered2.find((o) => Math.abs(new Date(o).getTime() - t) <= SLOT_MATCH_MIN * 6e4);
     if (hit) return hit;
   }
@@ -38076,10 +38304,10 @@ async function runReplyFunnel(s, userId, messageId, opts = {}) {
   if (!offered2) return maybeAutoReply(db2, userId, messageId, { services: s });
   const [u2] = await db2.sql`
     select timezone, settings from orbit.users where id = ${userId}::uuid`;
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select timezone, first_name, display_name from orbit.people where id = ${m.from_person_id}::uuid`;
   const userTz = validZone(u2?.timezone) ?? "America/New_York";
-  const tz = validZone(p?.timezone) ?? userTz;
+  const tz = validZone(p2?.timezone) ?? userTz;
   const text4 = full?.body_text ?? full?.snippet ?? "";
   const slotStart = matchOfferedSlot(text4, offered2.slots, new Date(m.sent_at), tz);
   if (!slotStart) return maybeAutoReply(db2, userId, messageId, { services: s });
@@ -38111,7 +38339,7 @@ async function runReplyFunnel(s, userId, messageId, opts = {}) {
       values (${userId}::uuid, 'agent', 'call.booked', 'drafts', ${offered2.draft.id},
               ${{ start: iso3(start), eventId, messageId: m.id, personId: m.from_person_id }}::jsonb)`;
   }
-  const label2 = slotLabel(start, new Date(start.getTime() + SLOT_MINUTES * 6e4), tz);
+  const label3 = slotLabel(start, new Date(start.getTime() + SLOT_MINUTES * 6e4), tz);
   const [existing] = await db2.sql`
     select * from orbit.drafts
      where user_id = ${userId}::uuid and ask->>'replyToMessageId' = ${m.id}
@@ -38127,7 +38355,7 @@ async function runReplyFunnel(s, userId, messageId, opts = {}) {
         channel: m.provider,
         replyToMessageId: m.id,
         actor: "agent",
-        confirmSlot: { start: slotStart, label: label2 }
+        confirmSlot: { start: slotStart, label: label3 }
       })).draft;
     } catch (e) {
       if (e instanceof HttpError)
@@ -38301,13 +38529,13 @@ function engineWeb(engine, cache4, doFetch) {
           const key2 = await cacheKey("page", { url: normalizeUrl(url) });
           const kept = await cache4.get(key2).catch(() => void 0);
           if (kept?.text) return kept;
-          const p = await fetchPage(url, { fetch: doFetch, timeoutMs: PAGE_FETCH_MS });
-          if (!p?.text) return void 0;
+          const p2 = await fetchPage(url, { fetch: doFetch, timeoutMs: PAGE_FETCH_MS });
+          if (!p2?.text) return void 0;
           const page2 = {
-            url: p.url,
-            title: p.title,
-            published: p.published ?? null,
-            text: p.text.slice(0, PAGE_CHARS)
+            url: p2.url,
+            title: p2.title,
+            published: p2.published ?? null,
+            text: p2.text.slice(0, PAGE_CHARS)
           };
           if (!isBlockedSource(page2.url))
             await cache4.put(key2, "page", page2, WEB_CACHE_MS).catch(() => void 0);
@@ -38315,8 +38543,8 @@ function engineWeb(engine, cache4, doFetch) {
         })
       );
       for (const [i, url] of want.entries()) {
-        const p = pages[i];
-        if (p) out.pages.push(p);
+        const p2 = pages[i];
+        if (p2) out.pages.push(p2);
         else {
           const h = out.hits.find((x) => normalizeUrl(x.url) === normalizeUrl(url));
           if (h?.snippet)
@@ -38595,16 +38823,16 @@ function headlineFrom(text4, name, location) {
 function aboutFrom(text4) {
   if (!text4) return void 0;
   const m = text4.match(/##\s*About\s*\n+([\s\S]*?)(?=\n#{1,6}\s|\n\.\.\.\s*\n|$)/i);
-  const body = plain2(m?.[1] ?? "");
-  return body.length >= 20 ? body.slice(0, 400) : void 0;
+  const body2 = plain2(m?.[1] ?? "");
+  return body2.length >= 20 ? body2.slice(0, 400) : void 0;
 }
 function readExaPerson(r) {
   const entities = r.entities;
   const person = (Array.isArray(entities) ? entities : []).map(obj2).find((e) => e?.type === "person" && obj2(e.properties));
-  const p = obj2(person?.properties);
-  if (!p) return void 0;
+  const p2 = obj2(person?.properties);
+  if (!p2) return void 0;
   const jobs = [];
-  for (const raw of Array.isArray(p.workHistory) ? p.workHistory : []) {
+  for (const raw of Array.isArray(p2.workHistory) ? p2.workHistory : []) {
     const w = obj2(raw);
     if (!w) continue;
     const dates = obj2(w.dates);
@@ -38630,21 +38858,21 @@ function readExaPerson(r) {
   const order = new Map(jobs.map((j, i) => [j, i]));
   jobs.sort((a, b) => Number(b.current) - Number(a.current) || order.get(a) - order.get(b));
   const schools = [];
-  for (const raw of Array.isArray(p.educationHistory) ? p.educationHistory : []) {
+  for (const raw of Array.isArray(p2.educationHistory) ? p2.educationHistory : []) {
     const e = obj2(raw);
     const school = str4(obj2(e?.institution)?.name);
     if (!school || schools.some((s) => norm2(s.school) === norm2(school))) continue;
     schools.push({ school, ...str4(e?.degree) ? { degree: str4(e?.degree) } : {} });
   }
   const text4 = (r.highlights ?? []).join("\n\n");
-  const name = str4(p.name) ?? str4(r.title);
-  const location = str4(p.location);
+  const name = str4(p2.name) ?? str4(r.title);
+  const location = str4(p2.location);
   const now = jobs.find((j) => j.current);
   const headline = headlineFrom(text4, name, location) ?? (now?.title && now.org ? `${now.title} at ${now.org}` : now?.title ?? now?.org);
   return {
     ...name ? { name } : {},
-    ...str4(p.firstName) ? { firstName: str4(p.firstName) } : {},
-    ...str4(p.lastName) ? { lastName: str4(p.lastName) } : {},
+    ...str4(p2.firstName) ? { firstName: str4(p2.firstName) } : {},
+    ...str4(p2.lastName) ? { lastName: str4(p2.lastName) } : {},
     ...headline ? { headline } : {},
     ...location ? { location } : {},
     jobs: jobs.slice(0, 12),
@@ -38899,11 +39127,11 @@ function linksFor(anchors, people, base2) {
     host = "";
   }
   const mailtos = anchors.filter((a) => /^mailto:/i.test(a.href)).map((a) => cleanEmail(a.href.replace(/^mailto:/i, "").split("?")[0])).filter((e) => !!e);
-  const named = people.map((p) => ({ name: p.name, toks: nameTokens(p.name) })).filter((p) => p.toks.length >= 2).map((p) => ({ name: p.name, first: p.toks[0], last: p.toks[p.toks.length - 1] }));
+  const named = people.map((p2) => ({ name: p2.name, toks: nameTokens(p2.name) })).filter((p2) => p2.toks.length >= 2).map((p2) => ({ name: p2.name, first: p2.toks[0], last: p2.toks[p2.toks.length - 1] }));
   const fitOf2 = (e, who) => mailtoFit(e.split("@")[0].replace(/[^a-z]/g, ""), who.first, who.last);
   const social = /linkedin\.com|twitter\.com|x\.com|facebook\.com|scholar\.google/i;
-  for (const p of people) {
-    const toks = nameTokens(p.name);
+  for (const p2 of people) {
+    const toks = nameTokens(p2.name);
     if (toks.length < 2) continue;
     const first = toks[0];
     const last = toks[toks.length - 1];
@@ -38912,7 +39140,7 @@ function linksFor(anchors, people, base2) {
     const byText = anchors.find((a) => {
       if (/^mailto:/i.test(a.href)) return false;
       const t = a.text.toLowerCase();
-      return t.includes(first) && t.includes(last) && t.length <= p.name.length + 40;
+      return t.includes(first) && t.includes(last) && t.length <= p2.name.length + 40;
     });
     if (byText) {
       if (!social.test(byText.href)) entry.profile = byText.href;
@@ -38929,9 +39157,9 @@ function linksFor(anchors, people, base2) {
       });
       if (byPath) entry.profile = byPath.href;
     }
-    const mine = mailtos.map((e) => ({ e, fit: fitOf2(e, { first, last }) })).filter((m) => m.fit > 0 && !named.some((o) => o.name !== p.name && fitOf2(m.e, o) >= m.fit)).sort((a, b) => b.fit - a.fit)[0]?.e;
+    const mine = mailtos.map((e) => ({ e, fit: fitOf2(e, { first, last }) })).filter((m) => m.fit > 0 && !named.some((o) => o.name !== p2.name && fitOf2(m.e, o) >= m.fit)).sort((a, b) => b.fit - a.fit)[0]?.e;
     if (mine) entry.email = mine;
-    if (entry.profile || entry.email) out.set(p.name, entry);
+    if (entry.profile || entry.email) out.set(p2.name, entry);
   }
   return out;
 }
@@ -38999,7 +39227,7 @@ async function sourceFromWeb(o) {
       units: gathered.pages.length,
       costUsd: gathered.costUsd
     });
-  const pages = gathered.pages.filter((p) => p.text.trim().length > 200).slice(0, plan2.maxPages);
+  const pages = gathered.pages.filter((p2) => p2.text.trim().length > 200).slice(0, plan2.maxPages);
   if (!pages.length)
     return {
       candidates: [],
@@ -39031,17 +39259,17 @@ async function sourceFromWeb(o) {
   const keyOf3 = (name, email, dept) => email ? `em:${email}` : `nm:${name.toLowerCase()}|${(dept ?? o.ask.place).toLowerCase()}`;
   const cleanName2 = (n) => n.replace(/\s+/g, " ").replace(/^(?:dr|prof|professor)\.?\s+/i, "").replace(/,.*$/, "").trim();
   for (const { page: page2, people } of read)
-    for (const p of people) {
-      const name = cleanName2(p.name);
+    for (const p2 of people) {
+      const name = cleanName2(p2.name);
       if (!name || name.split(" ").length < 2) continue;
-      const email = cleanEmail(p.email);
-      const k = keyOf3(name, email, p.department);
+      const email = cleanEmail(p2.email);
+      const k = keyOf3(name, email, p2.department);
       const prev = found.get(k);
       if (prev) {
-        fill(prev.person, { ...p, email: email ?? null });
+        fill(prev.person, { ...p2, email: email ?? null });
         continue;
       }
-      found.set(k, { person: { ...p, name, email: email ?? null }, page: page2 });
+      found.set(k, { person: { ...p2, name, email: email ?? null }, page: page2 });
     }
   const doFetch = o.fetch;
   let profilesRead = 0;
@@ -39084,31 +39312,31 @@ async function sourceFromWeb(o) {
         if (!r.ok) return;
         profilesRead++;
         const mine = nameTokens(e.person.name);
-        const p = r.value.people.find((x) => {
+        const p2 = r.value.people.find((x) => {
           const t = nameTokens(x.name);
           return t.length > 0 && mine.length > 0 && t[t.length - 1] === mine[mine.length - 1];
         });
-        if (!p) return;
-        fill(e.person, { ...p, email: cleanEmail(p.email) ?? null });
+        if (!p2) return;
+        fill(e.person, { ...p2, email: cleanEmail(p2.email) ?? null });
         e.page = { ...web, title: web.title ?? e.page.title };
       })
     );
     notes.push(`read ${profilesRead} profile pages`);
   }
   const out = [];
-  for (const { person: p, page: page2 } of found.values()) {
+  for (const { person: p2, page: page2 } of found.values()) {
     let host = "";
     try {
       host = new URL(page2.url).hostname.replace(/^www\./, "");
     } catch {
       host = page2.url;
     }
-    const name = p.name;
-    const worksOn = p.works_on.map((w) => w.trim()).filter(Boolean).slice(0, 4);
+    const name = p2.name;
+    const worksOn = p2.works_on.map((w) => w.trim()).filter(Boolean).slice(0, 4);
     const evidence = [
       worksOn.length ? `Works on ${worksOn.join(", ")}` : void 0,
-      p.note?.trim() || void 0,
-      p.lab_url ? `Lab page: ${p.lab_url}` : void 0,
+      p2.note?.trim() || void 0,
+      p2.lab_url ? `Lab page: ${p2.lab_url}` : void 0,
       `Listed on ${page2.title?.trim() || host} (${page2.url})`
     ].filter((x) => !!x);
     const [firstName, ...rest] = name.split(" ");
@@ -39118,10 +39346,10 @@ async function sourceFromWeb(o) {
       name,
       firstName,
       lastName: rest.join(" "),
-      title: p.title?.trim() || (o.ask.role ? titleCase3(o.ask.role.replace(/s$/, "")) : void 0),
-      org: p.department ? o.ask.broad ? p.department.trim() : `${p.department.trim()}, ${o.ask.place}` : o.ask.broad ? void 0 : o.ask.place,
+      title: p2.title?.trim() || (o.ask.role ? titleCase3(o.ask.role.replace(/s$/, "")) : void 0),
+      org: p2.department ? o.ask.broad ? p2.department.trim() : `${p2.department.trim()}, ${o.ask.place}` : o.ask.broad ? void 0 : o.ask.place,
       headline: worksOn.join(", ") || void 0,
-      email: p.email ?? void 0,
+      email: p2.email ?? void 0,
       url: page2.url,
       evidence,
       sources: ["web"],
@@ -39529,7 +39757,7 @@ function fromExa(ctx, r, entity) {
   const kinds = (r.entities ?? []).map((e) => e?.type);
   if (entity === "person" && kinds.length && !kinds.includes("person")) return null;
   const title = (r.title ?? "").replace(/\s*[|·]\s*linkedin.*$/i, "").trim();
-  const parts = title.split(/\s+[-–—|·]\s+/).map((p) => p.trim());
+  const parts = title.split(/\s+[-–—|·]\s+/).map((p2) => p2.trim());
   const name = (entity === "person" ? parts[0] ?? r.author ?? "" : parts[0] ?? "").trim();
   if (!name) return null;
   const org = entity === "person" ? orgFromTitle(r.title, name) : void 0;
@@ -39572,10 +39800,10 @@ async function apolloCall(ctx, relax, params) {
     () => deps.apollo.searchPeople(req)
   );
   if (!r || !note(ctx, r) || !r.ok) return [];
-  return r.value.people.map((p) => fromApollo2(ctx, p));
+  return r.value.people.map((p2) => fromApollo2(ctx, p2));
 }
-function fromApollo2(ctx, p) {
-  const n = apolloName(p);
+function fromApollo2(ctx, p2) {
+  const n = apolloName(p2);
   const name = `${n.first} ${n.last}`.trim();
   return {
     key: `c${++ctx.seq}`,
@@ -39584,13 +39812,13 @@ function fromApollo2(ctx, p) {
     firstName: n.first,
     lastName: n.last,
     lastNameObfuscated: n.obfuscated,
-    title: p.title ?? void 0,
-    org: p.organization?.name ?? void 0,
-    headline: p.headline ?? void 0,
-    location: [p.city, p.state, p.country].filter(Boolean).join(", ") || void 0,
-    linkedinUrl: cleanLinkedInUrl(p.linkedin_url),
+    title: p2.title ?? void 0,
+    org: p2.organization?.name ?? void 0,
+    headline: p2.headline ?? void 0,
+    location: [p2.city, p2.state, p2.country].filter(Boolean).join(", ") || void 0,
+    linkedinUrl: cleanLinkedInUrl(p2.linkedin_url),
     sources: ["apollo"],
-    externalIds: { apollo: p.id }
+    externalIds: { apollo: p2.id }
   };
 }
 async function paramId(ctx, type, keywords) {
@@ -39642,10 +39870,10 @@ async function linkedInCall(ctx, relax, q, opts = {}) {
     classicLikely ? ids("COMPANY", q.companies) : Promise.resolve([]),
     classicLikely ? ids("COMPANY", q.pastCompanies) : Promise.resolve([])
   ]);
-  let body;
+  let body2;
   if (ctx.salesNav) {
     const g = input.goal;
-    body = {
+    body2 = {
       api: "sales_navigator",
       category: "people",
       keywords: q.keywords || void 0,
@@ -39659,7 +39887,7 @@ async function linkedInCall(ctx, relax, q, opts = {}) {
   } else {
     const companyIds = classicLikely ? companyIdsMaybe : await ids("COMPANY", q.companies);
     const pastIds = classicLikely ? pastIdsMaybe : await ids("COMPANY", q.pastCompanies);
-    body = {
+    body2 = {
       api: "classic",
       category: "people",
       keywords: q.keywords || void 0,
@@ -39671,37 +39899,37 @@ async function linkedInCall(ctx, relax, q, opts = {}) {
     };
   }
   const met = [];
-  if (body.company) met.push("current");
-  if (body.past_company) met.push("ever");
-  if (body.school) met.push("school");
-  if (body.location) met.push("place");
+  if (body2.company) met.push("current");
+  if (body2.past_company) met.push("ever");
+  if (body2.school) met.push("school");
+  if (body2.location) met.push("place");
   const out = [];
   let cursor;
   for (let page2 = 0; page2 < (opts.pages ?? LINKEDIN_PAGES) && out.length < LINKEDIN_MAX_RESULTS; page2++) {
-    const r = await deps.unipile.searchPeople(accountId, body, { cursor });
+    const r = await deps.unipile.searchPeople(accountId, body2, { cursor });
     if (!note(ctx, r) || !r.ok) break;
     for (const item of r.value.items) {
       if (item.type && item.type !== "PEOPLE") continue;
-      const p = linkedInPerson(item);
-      if (!p.name) continue;
-      const h = p.headline ?? "";
+      const p2 = linkedInPerson(item);
+      if (!p2.name) continue;
+      const h = p2.headline ?? "";
       const at = h.match(/^(.+?)\s+(?:at|@)\s+(.+)$/i);
       out.push({
         key: `c${++ctx.seq}`,
         entity: "person",
-        name: p.name,
-        ...splitName(p.name),
+        name: p2.name,
+        ...splitName(p2.name),
         title: at?.[1]?.trim(),
         org: at?.[2]?.trim(),
-        headline: p.headline,
-        location: p.location,
-        linkedinUrl: p.linkedinUrl,
-        memberId: p.memberId,
-        networkDistance: p.networkDistance,
-        photoUrl: p.pictureUrl,
+        headline: p2.headline,
+        location: p2.location,
+        linkedinUrl: p2.linkedinUrl,
+        memberId: p2.memberId,
+        networkDistance: p2.networkDistance,
+        photoUrl: p2.pictureUrl,
         ...met.length ? { met: [...met] } : {},
         sources: ["unipile"],
-        externalIds: p.memberId ? { unipile: p.memberId } : {}
+        externalIds: p2.memberId ? { unipile: p2.memberId } : {}
       });
     }
     cursor = r.value.cursor ?? void 0;
@@ -39732,12 +39960,12 @@ async function scholarCall(ctx, _relax) {
   );
   if (!r || !note(ctx, r) || !r.ok) return [];
   const counts = /* @__PURE__ */ new Map();
-  for (const p of r.value.data)
-    for (const a of p.authors ?? []) {
+  for (const p2 of r.value.data)
+    for (const a of p2.authors ?? []) {
       if (!a.authorId || !a.name) continue;
       const c = counts.get(a.authorId) ?? { name: a.name, n: 0, latest: 0 };
       c.n++;
-      c.latest = Math.max(c.latest, p.year ?? 0);
+      c.latest = Math.max(c.latest, p2.year ?? 0);
       counts.set(a.authorId, c);
     }
   const top = [...counts.entries()].sort((a, b) => b[1].n - a[1].n || b[1].latest - a[1].latest).slice(0, 10);
@@ -40019,18 +40247,18 @@ async function rank(ctx, cands, batchId) {
   const reachTop = new Set(byFit.slice(0, REACH_TOP).map((c) => c.key));
   if (deps.fillEmails) await deps.fillEmails(byFit.slice(0, 60)).catch(() => void 0);
   const looked = await mapLimit2(byFit, LOOKUP_CONCURRENCY, async (c) => {
-    const [p, resp, known] = await Promise.all([
+    const [p2, resp, known] = await Promise.all([
       reachTop.has(c.key) ? deps.reachOf(c) : null,
       deps.responsiveness(c),
       deps.knownPerson ? deps.knownPerson(c) : null
     ]);
-    return { p, resp, known };
+    return { p: p2, resp, known };
   });
   const rows = [];
   for (const [i, c] of byFit.entries()) {
     const f = fitOf2(c);
-    const { p, resp, known } = looked[i];
-    const reach = typeof p === "number" && p > 0 ? Math.min(1, p) : c.networkDistance === 2 ? 0.05 : 0;
+    const { p: p2, resp, known } = looked[i];
+    const reach = typeof p2 === "number" && p2 > 0 ? Math.min(1, p2) : c.networkDistance === 2 ? 0.05 : 0;
     const responsiveness = Math.max(0, Math.min(1, resp));
     const reasons = [...f.reasons];
     const warmth = deps.warmthOf?.(c, known);
@@ -40184,16 +40412,16 @@ async function runSourcing(s, userId, req) {
       memberId: c.memberId
     });
     if (!id && c.email) {
-      const [p] = await db2.sql`
+      const [p2] = await db2.sql`
         select person_id from orbit.person_identities
          where user_id = ${userId}::uuid and kind = 'email' and value_norm = ${normalizeEmail(c.email)}`;
-      id = p?.person_id ?? null;
+      id = p2?.person_id ?? null;
     }
     if (!id && c.org) {
-      const [p] = await db2.sql`
+      const [p2] = await db2.sql`
         select id from orbit.people where user_id = ${userId}::uuid and not is_self and deleted_at is null
            and lower(display_name) = lower(${c.name}) and lower(coalesce(org_raw, '')) = lower(${c.org}) limit 1`;
-      id = p?.id ?? null;
+      id = p2?.id ?? null;
     }
     const v = id ? { personId: id, score: (await g()).people.get(id)?.score } : null;
     known.set(c.key, v);
@@ -40479,12 +40707,12 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
     const best = [...t.domains].sort((a, b) => b[1] - a[1]).find(([d, count3]) => isCompanyDomain(d, t.org, { count: count3 }));
     if (best) orgDomains.set(k, best[0]);
   }
-  const warm = [...gr.people.values()].filter((p) => p.score >= WARM_SCORE && !p.hidden && !p.doNotContact).sort((a, b) => b.score - a.score).map((p) => ({
-    personId: p.id,
-    name: p.displayName,
-    score: p.score,
-    org: p.org,
-    email: emailOf.get(p.id)
+  const warm = [...gr.people.values()].filter((p2) => p2.score >= WARM_SCORE && !p2.hidden && !p2.doNotContact).sort((a, b) => b.score - a.score).map((p2) => ({
+    personId: p2.id,
+    name: p2.displayName,
+    score: p2.score,
+    org: p2.org,
+    email: emailOf.get(p2.id)
   }));
   const headOrg = /* @__PURE__ */ new Map();
   for (const h of heads) {
@@ -40492,13 +40720,13 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
     if (o) headOrg.set(h.id, o);
   }
   const connections = connectionsByOrg(
-    [...gr.people.values()].filter((p) => !p.hidden && !p.doNotContact && p.id !== gr.selfId).map((p) => ({
-      personId: p.id,
-      name: p.displayName,
-      score: p.score,
-      org: p.org ?? headOrg.get(p.id),
-      email: emailOf.get(p.id)
-    })).filter((p) => !!p.org)
+    [...gr.people.values()].filter((p2) => !p2.hidden && !p2.doNotContact && p2.id !== gr.selfId).map((p2) => ({
+      personId: p2.id,
+      name: p2.displayName,
+      score: p2.score,
+      org: p2.org ?? headOrg.get(p2.id),
+      email: emailOf.get(p2.id)
+    })).filter((p2) => !!p2.org)
   );
   return { student, warm, known, orgDomains, connections };
 }
@@ -40740,14 +40968,14 @@ function createUnipileWarmup(opts) {
         { method: "GET" }
       );
       if (!r.ok) return r;
-      const p = profileSchema2.safeParse(r.body);
-      if (!p.success) return fail2("invalid", "unexpected profile");
+      const p2 = profileSchema2.safeParse(r.body);
+      if (!p2.success) return fail2("invalid", "unexpected profile");
       return {
         ok: true,
         value: {
-          ...p.data.provider_id ? { memberId: p.data.provider_id } : {},
-          ...p.data.public_identifier ? { slug: p.data.public_identifier } : {},
-          ...p.data.network_distance ? { distance: p.data.network_distance } : {}
+          ...p2.data.provider_id ? { memberId: p2.data.provider_id } : {},
+          ...p2.data.public_identifier ? { slug: p2.data.public_identifier } : {},
+          ...p2.data.network_distance ? { distance: p2.data.network_distance } : {}
         }
       };
     },
@@ -40759,10 +40987,10 @@ function createUnipileWarmup(opts) {
         { method: "GET" }
       );
       if (!r.ok) return r;
-      const p = postsSchema.safeParse(r.body);
-      if (!p.success) return fail2("invalid", "unexpected posts");
+      const p2 = postsSchema.safeParse(r.body);
+      if (!p2.success) return fail2("invalid", "unexpected posts");
       const out = [];
-      for (const it of p.data.items) {
+      for (const it of p2.data.items) {
         if (!it.social_id) continue;
         const t = it.parsed_datetime ? Date.parse(it.parsed_datetime) : Number.NaN;
         out.push({
@@ -40809,10 +41037,10 @@ function createUnipileWarmup(opts) {
         { method: "GET" }
       );
       if (!r.ok) return r;
-      const p = commentsSchema.safeParse(r.body);
-      if (!p.success) return fail2("invalid", "unexpected comments");
+      const p2 = commentsSchema.safeParse(r.body);
+      if (!p2.success) return fail2("invalid", "unexpected comments");
       const want = text4.trim();
-      return { ok: true, value: p.data.items.some((c) => (c.text ?? "").trim() === want) };
+      return { ok: true, value: p2.data.items.some((c) => (c.text ?? "").trim() === want) };
     }
   };
 }
@@ -41079,11 +41307,11 @@ async function finishIfOver(s, userId, warmupId, now) {
     returning id`;
   if (!first.length) return true;
   const personId = done2[0].person_id;
-  const [p] = await db2.sql`
+  const [p2] = await db2.sql`
     select first_name, display_name from orbit.people where id = ${personId}::uuid`;
   const [n] = await db2.sql`
     select count(*)::int as ran from orbit.warmup_steps where warmup_id = ${warmupId}::uuid and status = 'done'`;
-  const name = p ? firstNameOf(p) : "them";
+  const name = p2 ? firstNameOf(p2) : "them";
   const ran = Number(n?.ran ?? 0);
   await db2.sql`
     insert into orbit.notifications (user_id, kind, title, body, link)
@@ -41323,7 +41551,7 @@ async function resolveLocked(db2, userId, items, opts, result) {
   }
   for (const i of misses) {
     const again = ctx.people.find(
-      (p) => i.email && p.emails.includes(normalizeEmail(i.email)) || i.linkedinMemberId && p.linkedinMemberId === i.linkedinMemberId
+      (p2) => i.email && p2.emails.includes(normalizeEmail(i.email)) || i.linkedinMemberId && p2.linkedinMemberId === i.linkedinMemberId
     );
     if (again) {
       result.byKey.set(i.key, again.id);
@@ -41367,15 +41595,15 @@ async function absorb(ctx, survivor, loser) {
   });
   if (!merged) return;
   ctx.result.merged.set(loser, survivor);
-  const gone = ctx.people.find((p) => p.id === loser);
-  const kept = ctx.people.find((p) => p.id === survivor);
+  const gone = ctx.people.find((p2) => p2.id === loser);
+  const kept = ctx.people.find((p2) => p2.id === survivor);
   if (gone && kept) {
     kept.linkedinMemberId ??= gone.linkedinMemberId;
     kept.linkedinSlug ??= gone.linkedinSlug;
     kept.linkedinUrl ??= gone.linkedinUrl;
     kept.currentOrganizationRaw ??= gone.currentOrganizationRaw;
   }
-  ctx.people = ctx.people.filter((p) => p.id !== loser);
+  ctx.people = ctx.people.filter((p2) => p2.id !== loser);
   for (const [k, v] of ctx.result.byKey) if (v === loser) ctx.result.byKey.set(k, survivor);
 }
 async function insertIdentities(ctx, personId, i) {
@@ -41410,9 +41638,9 @@ function linkedInPhotoExpiry(url) {
 }
 async function attach(ctx, personId, i) {
   await insertIdentities(ctx, personId, i);
-  const p = ctx.people.find((x) => x.id === personId);
+  const p2 = ctx.people.find((x) => x.id === personId);
   const n = nameOf(i);
-  const rename = !!p && !!n.full && isPlaceholderName(p);
+  const rename = !!p2 && !!n.full && isPlaceholderName(p2);
   const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
   const slug = slugOf2(i) ?? null;
   const email = i.email ? normalizeEmail(i.email) : null;
@@ -41451,16 +41679,16 @@ async function attach(ctx, personId, i) {
       first_seen_at = least(first_seen_at, ${i.seenAt ?? null}::timestamptz),
       linkedin_connected_on = coalesce(linkedin_connected_on, ${i.connectedAt ?? null}::timestamptz)
     where id = ${personId}::uuid and user_id = ${ctx.userId}::uuid and not is_self`;
-  if (p) {
-    if (i.email && !p.emails.includes(normalizeEmail(i.email))) p.emails.push(normalizeEmail(i.email));
+  if (p2) {
+    if (i.email && !p2.emails.includes(normalizeEmail(i.email))) p2.emails.push(normalizeEmail(i.email));
     if (rename) {
-      p.displayName = n.full;
-      p.firstName = n.first;
-      p.lastName = n.last;
-      p.nameNormalized = n.normalized;
+      p2.displayName = n.full;
+      p2.firstName = n.first;
+      p2.lastName = n.last;
+      p2.nameNormalized = n.normalized;
     }
-    p.linkedinMemberId ??= i.linkedinMemberId;
-    p.linkedinSlug ??= slug ?? void 0;
+    p2.linkedinMemberId ??= i.linkedinMemberId;
+    p2.linkedinSlug ??= slug ?? void 0;
   }
 }
 async function createPerson2(ctx, i) {
@@ -41511,10 +41739,10 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
        and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
   if (blocked.length) return false;
   return db2.begin(async (tx) => {
-    const p = [userId, loser, survivor];
+    const p2 = [userId, loser, survivor];
     await tx.query(
       `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.people s set
@@ -41530,81 +41758,81 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
          do_not_contact = s.do_not_contact or l.do_not_contact
         from orbit.people l
        where s.id = $3::uuid and l.id = $2::uuid and s.user_id = $1::uuid and l.user_id = $1::uuid`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.people set merged_into = $3::uuid, primary_email = null, linkedin_member_id = null,
          linkedin_slug = null where id = $2::uuid and user_id = $1::uuid`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.messages set to_person_ids = ${dedupeArray("to_person_ids")},
          cc_person_ids = ${dedupeArray("cc_person_ids")}
        where user_id = $1::uuid and ($2::uuid = any(to_person_ids) or $2::uuid = any(cc_person_ids))`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.threads set participant_person_ids = ${dedupeArray("participant_person_ids")}
         where user_id = $1::uuid and $2::uuid = any(participant_person_ids)`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.calendar_events set attendee_person_ids = ${dedupeArray("attendee_person_ids")}
         where user_id = $1::uuid and $2::uuid = any(attendee_person_ids)`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.notes set person_ids = ${dedupeArray("person_ids")}
         where user_id = $1::uuid and $2::uuid = any(person_ids)`,
-      p
+      p2
     );
     for (const table of ["affiliations", "chats", "drafts", "facts", "recommendations", "memories"])
       await tx.query(
         `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-        p
+        p2
       );
     await tx.query(
       `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
          and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.intro_requests set target_person_id = case when target_person_id = $2::uuid then $3::uuid else target_person_id end,
          introducer_person_id = case when introducer_person_id = $2::uuid then $3::uuid else introducer_person_id end
        where user_id = $1::uuid and $2::uuid in (target_person_id, introducer_person_id)`,
-      p
+      p2
     );
     await tx.query(
       `insert into orbit.tie_labels (user_id, person_id, closeness, created_at)
        select user_id, $3::uuid, closeness, created_at from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid
        on conflict (user_id, person_id) do nothing`,
-      p
+      p2
     );
     await tx.query(
       `delete from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid`,
-      p.slice(0, 2)
+      p2.slice(0, 2)
     );
     await tx.query(
       `delete from orbit.tie_scores where user_id = $1::uuid and person_id = $2::uuid`,
-      p.slice(0, 2)
+      p2.slice(0, 2)
     );
     await tx.query(
       `delete from orbit.ties where user_id = $1::uuid and (a_person_id = $2::uuid or b_person_id = $2::uuid)`,
-      p.slice(0, 2)
+      p2.slice(0, 2)
     );
     await tx.query(
       `update orbit.merge_suggestions set status = 'merged', decided_at = now()
         where user_id = $1::uuid and status = 'open'
           and ((person_a = $2::uuid and person_b = $3::uuid) or (person_a = $3::uuid and person_b = $2::uuid))`,
-      p
+      p2
     );
     await tx.query(
       `update orbit.merge_suggestions m
@@ -41617,24 +41845,24 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
              where o.user_id = m.user_id and o.status = 'open' and o.id <> m.id
                and $3::uuid in (o.person_a, o.person_b)
                and (case when m.person_a = $2::uuid then m.person_b else m.person_a end) in (o.person_a, o.person_b))`,
-      p.slice(0, 3)
+      p2.slice(0, 3)
     );
     await tx.query(
       `delete from orbit.merge_suggestions where user_id = $1::uuid and status = 'open'
           and (person_a = $2::uuid or person_b = $2::uuid)`,
-      p.slice(0, 2)
+      p2.slice(0, 2)
     );
-    if (picked) await moveSocialRows(tx, p);
+    if (picked) await moveSocialRows(tx, p2);
     await tx.query(
       `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
        values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
                jsonb_build_object('merged', $2::text) || case when $4::text = 'user' then '{"undoable": false}'::jsonb else '{}'::jsonb end)`,
-      [...p, picked ? "user" : "system"]
+      [...p2, picked ? "user" : "system"]
     );
     return true;
   });
 }
-async function moveSocialRows(tx, p) {
+async function moveSocialRows(tx, p2) {
   await tx.query(
     `update orbit.people s set
        listed = s.listed or l.listed,
@@ -41642,36 +41870,36 @@ async function moveSocialRows(tx, p) {
                              else s.source_account end
       from orbit.people l
      where s.id = $3::uuid and l.id = $2::uuid and s.user_id = $1::uuid and l.user_id = $1::uuid`,
-    p
+    p2
   );
   await tx.query(
     `update orbit.social_links set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-    p
+    p2
   );
   await tx.query(
     `update orbit.social_match_asks k set person_id = $3::uuid
       where k.user_id = $1::uuid and k.person_id = $2::uuid
         and not exists (select 1 from orbit.social_match_asks x where x.user_id = $1::uuid and x.platform = k.platform
                           and x.account_id = k.account_id and x.person_id = $3::uuid)`,
-    p
+    p2
   );
   await tx.query(
     `delete from orbit.social_match_asks where user_id = $1::uuid and person_id = $2::uuid`,
-    p.slice(0, 2)
+    p2.slice(0, 2)
   );
   await tx.query(
     `update orbit.social_lookups set target_person_id = $3::uuid where user_id = $1::uuid and target_person_id = $2::uuid`,
-    p
+    p2
   );
   await tx.query(
     `insert into orbit.social_not_same (user_id, platform, account_id, person_id)
      select user_id, platform, account_id, $3::uuid from orbit.social_not_same where user_id = $1::uuid and person_id = $2::uuid
      on conflict do nothing`,
-    p
+    p2
   );
   await tx.query(
     `delete from orbit.social_not_same where user_id = $1::uuid and person_id = $2::uuid`,
-    p.slice(0, 2)
+    p2.slice(0, 2)
   );
   await tx.query(
     `insert into orbit.text_days (user_id, person_id, day, in_count, out_count, group_size, words)
@@ -41682,11 +41910,11 @@ async function moveSocialRows(tx, p) {
        out_count = orbit.text_days.out_count + excluded.out_count,
        group_size = least(orbit.text_days.group_size, excluded.group_size),
        words = orbit.text_days.words or excluded.words`,
-    p
+    p2
   );
   await tx.query(
     `delete from orbit.text_days where user_id = $1::uuid and person_id = $2::uuid`,
-    p.slice(0, 2)
+    p2.slice(0, 2)
   );
 }
 var SETTLE_PER_RUN = 200;
@@ -41741,16 +41969,16 @@ async function settleSamePeople(db2, userId) {
   const orgDomains = new Map(orgs.map((o) => [o.id, o.domains]));
   let assumed = 0;
   for (const o of open) {
-    const a = people.find((p) => p.id === o.person_a);
-    const b = people.find((p) => p.id === o.person_b);
+    const a = people.find((p2) => p2.id === o.person_a);
+    const b = people.find((p2) => p2.id === o.person_b);
     if (!a || !b) continue;
     if (!assumeSamePair(a, b, { people, doNotMerge, orgDomains })) continue;
-    const linked = (p) => !!(p.linkedinMemberId || p.linkedinSlug);
+    const linked = (p2) => !!(p2.linkedinMemberId || p2.linkedinSlug);
     const keep2 = linked(a) === linked(b) ? a.createdAt <= b.createdAt ? a : b : linked(a) ? a : b;
     const lose = keep2 === a ? b : a;
     if (!await fold6(keep2.id, lose.id)) continue;
     assumed++;
-    people = people.filter((p) => p.id !== lose.id);
+    people = people.filter((p2) => p2.id !== lose.id);
   }
   return { sameProfile, assumed, survivors: [...survivors] };
 }
@@ -41766,7 +41994,7 @@ function when(t) {
 }
 function conference(e) {
   if (e.hangoutLink) return e.hangoutLink;
-  return e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? null;
+  return e.conferenceData?.entryPoints?.find((p2) => p2.entryPointType === "video")?.uri ?? null;
 }
 async function ingestEvents(d, events) {
   const { db: db2, userId } = d;
@@ -41847,7 +42075,7 @@ async function ingestEvents(d, events) {
       returning id`;
     if (!row) continue;
     out.stored++;
-    for (const p of pids) touched.add(p);
+    for (const p2 of pids) touched.add(p2);
     if (pids.length)
       await db2.sql`
         update orbit.intro_requests set status = 'meeting', outcome_at = ${e.startAt}::timestamptz
@@ -42008,29 +42236,29 @@ var OBJECTION = [
   /\b(?:too early for us to take a view|proof that customers)\b/
 ];
 var anyOf2 = (res, s) => res.some((r) => r.test(s));
-function sentences2(body) {
-  return body.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+function sentences2(body2) {
+  return body2.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 }
-function isNotNow(body, base2) {
+function isNotNow(body2, base2) {
   if (base2.extraction.decline === "soft" && base2.extraction.followUpAfter) return true;
   if (base2.extraction.proposedTimes.length || base2.signal === "scheduling_confirmation") return false;
-  const sents = sentences2(body);
+  const sents = sentences2(body2);
   const comeBack = sents.some((s) => COME_BACK.test(s) && LATER.test(s));
-  const pushback = PUSHBACK.test(body);
-  if (base2.signal === "reply_decline") return comeBack || pushback && LATER.test(body);
-  if (base2.signal === "out_of_office") return comeBack && !/\bauto/.test(body);
+  const pushback = PUSHBACK.test(body2);
+  if (base2.signal === "reply_decline") return comeBack || pushback && LATER.test(body2);
+  if (base2.signal === "out_of_office") return comeBack && !/\bauto/.test(body2);
   return comeBack && pushback;
 }
 function classifyReply(text4, ctx) {
   const stripped = stripQuotedReply(text4);
-  const body = (splitSignature(stripped).body || stripped).replace(/[‘’ʼ]/g, "'");
-  const base2 = heuristicSignal(body, ctx.direction ?? "inbound", ctx.now, {
+  const body2 = (splitSignature(stripped).body || stripped).replace(/[‘’ʼ]/g, "'");
+  const base2 = heuristicSignal(body2, ctx.direction ?? "inbound", ctx.now, {
     timeZone: ctx.timeZone,
     awaitingAnswer: ctx.awaitingAnswer
   });
-  const lower2 = body.toLowerCase();
+  const lower2 = body2.toLowerCase();
   const x = base2.extraction;
-  const question = sentences2(body).find((s) => s.endsWith("?")) ?? null;
+  const question = sentences2(body2).find((s) => s.endsWith("?")) ?? null;
   const out = (cls, confidence) => ({
     class: cls,
     confidence,
@@ -42315,17 +42543,17 @@ function classifyHandlers(deps, agents = { env: {} }) {
     "classify.message": async (job, ctx) => {
       const userId = job.userId;
       if (!userId) throw new JobSkipped("no_user");
-      const p = job.payload;
-      let id = isUuid(p.messageRowId) ? p.messageRowId : isUuid(p.messageId) ? p.messageId : void 0;
-      if (!id && typeof p.messageId === "string" && (p.provider === "linkedin" || p.provider === "gmail")) {
+      const p2 = job.payload;
+      let id = isUuid(p2.messageRowId) ? p2.messageRowId : isUuid(p2.messageId) ? p2.messageId : void 0;
+      if (!id && typeof p2.messageId === "string" && (p2.provider === "linkedin" || p2.provider === "gmail")) {
         const [row] = await ctx.db.sql`
           select id from orbit.messages
-           where user_id = ${userId}::uuid and provider = ${p.provider} and external_id = ${p.messageId}`;
+           where user_id = ${userId}::uuid and provider = ${p2.provider} and external_id = ${p2.messageId}`;
         id = row?.id;
       }
       if (!id) return;
       const r = await classifyMessage(ctx.db, userId, id, { now: ctx.now(), claude: deps.claude });
-      if (r.skipped === "automated" && p.history !== true) await maybeBounce(ctx.db, userId, id, ctx.now());
+      if (r.skipped === "automated" && p2.history !== true) await maybeBounce(ctx.db, userId, id, ctx.now());
       if (!r.replyClass) return;
       const { personId } = await readRapport(ctx.db, userId, id, { claude: deps.claude, llm: r.rapport });
       if (personId)
@@ -42335,7 +42563,7 @@ function classifyHandlers(deps, agents = { env: {} }) {
           payload: { personIds: [personId] },
           dedupeKey: scorePersonKey(userId, personId, ctx.now())
         });
-      if ((r.replyClass === "interested" || r.replyClass === "scheduling") && p.history !== true) {
+      if ((r.replyClass === "interested" || r.replyClass === "scheduling") && p2.history !== true) {
         await ctx.queue.enqueue({
           kind: "funnel.reply",
           userId,
@@ -42346,7 +42574,7 @@ function classifyHandlers(deps, agents = { env: {} }) {
       }
       await maybeAutoReply(ctx.db, userId, id, {
         services: makeServices(agents, { db: ctx.db, now: ctx.now, queue: ctx.queue }),
-        history: p.history === true
+        history: p2.history === true
       });
     },
     "rapport.backfill": async (job, ctx) => {
@@ -42566,13 +42794,13 @@ function decodeBody(data) {
 }
 function findBody(part2) {
   const out = {};
-  const walk = (p) => {
-    if (!p || p.filename && p.body?.attachmentId) return;
-    const mime = (p.mimeType ?? "").toLowerCase();
-    if (mime === "text/plain" && out.text === void 0 && p.body?.data) out.text = decodeBody(p.body.data);
-    else if (mime === "text/html" && out.html === void 0 && p.body?.data)
-      out.html = decodeBody(p.body.data);
-    for (const c of p.parts ?? []) walk(c);
+  const walk = (p2) => {
+    if (!p2 || p2.filename && p2.body?.attachmentId) return;
+    const mime = (p2.mimeType ?? "").toLowerCase();
+    if (mime === "text/plain" && out.text === void 0 && p2.body?.data) out.text = decodeBody(p2.body.data);
+    else if (mime === "text/html" && out.html === void 0 && p2.body?.data)
+      out.html = decodeBody(p2.body.data);
+    for (const c of p2.parts ?? []) walk(c);
   };
   walk(part2);
   return out;
@@ -42863,18 +43091,18 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
   const inbound = msg.direction === "inbound";
   if (msg.isAutomated) return out("none", "machine mail");
   if (inbound && !studentOn) return out("none", "student not on the message");
-  const sender = msg.fromPersonId ? people.find((p) => p.id === msg.fromPersonId) : void 0;
+  const sender = msg.fromPersonId ? people.find((p2) => p2.id === msg.fromPersonId) : void 0;
   if (inbound && (!msg.fromPersonId || sender && !sender.isHuman)) return out("none", "not from a person");
   const from = lower2(msg.fromEmail);
   const candidates = [];
   for (const e of [...to, ...cc]) {
     if (mine.has(e) || e === from) continue;
-    const p = people.find((x) => x.emails.some((y) => lower2(y) === e));
-    if (!p?.isHuman || p.id === msg.fromPersonId || candidates.some((c) => c.person.id === p.id)) continue;
-    const first = fold4(p.firstName.trim());
+    const p2 = people.find((x) => x.emails.some((y) => lower2(y) === e));
+    if (!p2?.isHuman || p2.id === msg.fromPersonId || candidates.some((c) => c.person.id === p2.id)) continue;
+    const first = fold4(p2.firstName.trim());
     if (first.length < 2) continue;
     candidates.push({
-      person: p,
+      person: p2,
       name: first[0].toUpperCase() + first.slice(1),
       score: 0,
       strong: false,
@@ -42901,8 +43129,8 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
       c.name
     );
   }, text4);
-  const body = byTitle(fold4(msg.bodyText ?? ""));
-  const caseless = !/[A-Z]/.test(body.replace(/\bI\b/g, "").replace(/\n[^\n]*$/, ""));
+  const body2 = byTitle(fold4(msg.bodyText ?? ""));
+  const caseless = !/[A-Z]/.test(body2.replace(/\bI\b/g, "").replace(/\n[^\n]*$/, ""));
   const lowerOnly = new Set(
     candidates.filter(
       (c) => !COMMON_WORD_NAMES.has(c.name.toLowerCase()) && !wordRe(escapeRe7(c.name), "").test(fold4(msg.bodyText ?? "")) && wordRe(escapeRe7(c.name.toLowerCase()), "").test(fold4(msg.bodyText ?? ""))
@@ -42961,7 +43189,7 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
   const tellsAbout = /* @__PURE__ */ new Set();
   const described = /* @__PURE__ */ new Set();
   let namedBefore = [];
-  for (const sentence2 of sentencesOf2(body)) {
+  for (const sentence2 of sentencesOf2(body2)) {
     const clauses2 = clausesOf(sentence2);
     const starts = [];
     clauses2.reduce((from2, cl) => {
@@ -43116,7 +43344,7 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
     /(?:^|[\s.!;])([\p{L}][\p{L}'-]*),?\s+this\s+is\s+([\p{L}][\p{L}'-]*)\s*[,.;]\s*\2,?\s+this\s+is\s+\1\b/gimu
   ];
   for (const re of swaps)
-    for (const m of body.matchAll(re))
+    for (const m of body2.matchAll(re))
       for (const c of candidates)
         if ([m[1], m[2]].some((w) => w.toLowerCase() === c.name.toLowerCase())) {
           mark(c, STRONG);
@@ -43138,19 +43366,19 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
         mentioned.add(c.person.id);
       }
   }
-  if (!isReplySubject && studentAddressed && !WORK_SPLIT.test(body.toLowerCase())) {
+  if (!isReplySubject && studentAddressed && !WORK_SPLIT.test(body2.toLowerCase())) {
     for (const c of candidates)
       if (spokenTo.has(c.person.id) && described.has(c.person.id) && !c.thanked) mark(c, GENERIC);
   }
   const others = candidates.length + [...to, ...cc].filter(
     (e) => !mine.has(e) && e !== from && !candidates.some((c) => c.person.emails.some((x) => lower2(x) === e))
   ).length;
-  const workSplit = WORK_SPLIT.test(body.toLowerCase());
-  if (inbound && !isReplySubject && others <= 2 && !ARRANGES_MEETING.test(body.toLowerCase()) && !workSplit)
+  const workSplit = WORK_SPLIT.test(body2.toLowerCase());
+  if (inbound && !isReplySubject && others <= 2 && !ARRANGES_MEETING.test(body2.toLowerCase()) && !workSplit)
     for (const c of candidates) {
       if (c.thanked || c.looseThanked || c.scheduler || !mentioned.has(c.person.id)) continue;
       const counter = notPresenting(escapeRe7(c.name.toLowerCase()));
-      const where = sentencesOf2(body).filter((x) => mentions2(x, c, caseless).length);
+      const where = sentencesOf2(body2).filter((x) => mentions2(x, c, caseless).length);
       const role = roleDescribed(escapeRe7(c.name));
       if (where.length && !where.some((x) => counter.test(x.toLowerCase())) && where.some((x) => role.test(caseless ? x.replace(/^./, (ch) => ch.toUpperCase()) : x)))
         mark(c, GENERIC);
@@ -43161,20 +43389,20 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
   }
   const toOthers = to.filter((e) => !mine.has(e) && e !== from);
   const asksForTime = /\b(?:would\s+you|could\s+you|can\s+you|any\s+chance|might\s+you|open\s+to|spare|make\s+time|take\s+a\s+call|have\s+time|up\s+for)\b/i.test(
-    body
+    body2
   );
-  if (inbound && !isReplySubject && studentOn === "cc" && namesStudent(body)) {
+  if (inbound && !isReplySubject && studentOn === "cc" && namesStudent(body2)) {
     for (const c of candidates)
-      if ((spokenTo.has(c.person.id) || toOthers.length === 1 && (asksForTime || !!studentDesc?.test(body))) && to.some((e) => c.person.emails.some((x) => lower2(x) === e)) && !c.thanked && !c.looseThanked && !c.scheduler)
+      if ((spokenTo.has(c.person.id) || toOthers.length === 1 && (asksForTime || !!studentDesc?.test(body2))) && to.some((e) => c.person.emails.some((x) => lower2(x) === e)) && !c.thanked && !c.looseThanked && !c.scheduler)
         mark(c, GENERIC);
   }
   if (genericCue) {
     for (const c of candidates) if (mentioned.has(c.person.id)) mark(c, GENERIC);
   }
-  const lowerBody = body.toLowerCase();
+  const lowerBody = body2.toLowerCase();
   const possible = [];
   if (inbound && !ctx.prior && others <= 3) {
-    const bodySentences = sentencesOf2(body);
+    const bodySentences = sentencesOf2(body2);
     const presentingWords = POSSIBLE_PRESENTING.test(lowerBody) || POSSIBLE_PRESENTING.test(subjectLower);
     for (const c of candidates) {
       if (c.scheduler || c.admin || c.thanked || c.looseThanked) continue;
@@ -43198,7 +43426,7 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
         add2(1, "says who they are");
       if ([...where, ...after].some((x) => POSSIBLE_TALK.test(x.toLowerCase()))) add2(1, "someone to talk to");
       if (presentingWords) add2(1, "presenting words");
-      if (studentDesc?.test(body) || tellsAbout.has(c.person.id) || bodySentences.some((x) => namesStudent(x) && POSSIBLE_PRESENTING.test(x.toLowerCase())))
+      if (studentDesc?.test(body2) || tellsAbout.has(c.person.id) || bodySentences.some((x) => namesStudent(x) && POSSIBLE_PRESENTING.test(x.toLowerCase())))
         add2(1, "presents the student");
       if (POSSIBLE_WHEN_WHERE.test(lowerBody)) add2(-1, "a time or a place");
       const counter = POSSIBLE_COUNTER(n);
@@ -43231,10 +43459,10 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
   const requestThread = INTRO_REQUEST.test(lowerBody);
   const answersIntroSubject = !requestThread && isReplySubject && (subjectIntro || pairNames.size > 0 || /<>|\bintro(?:duction)?s?\b|\bopt-?in\b/i.test(subject));
   const replyReason = prior ? "the thread already holds an introduction" : candidates.some((c) => c.introThanked) || isReplySubject && thankedIds.length ? "thanks the introducer" : bccCue ? "moves the introducer to bcc" : unnamedThanks ? "thanks for the introduction" : isReplySubject && bareThanks ? "a reply that opens with thanks" : isReplySubject && /\be-?meet(?:ing)?\b|\bmeet(?:ing)?\s+you\s+(?:over|via|by)\s+e-?mail\b|\bvirtually\s+meet|\bmeet(?:ing)?\s+you\s+virtually\b/i.test(
-    body
+    body2
   ) ? 'a reply to people just introduced ("nice to e-meet")' : (
     // a reply-all with no subject line at all reads like one with "Re:"
-    (isReplySubject || !subject) && candidates.some((c) => c.looseThanked) && ARRANGES_TIME.test(body) ? "thanks someone on the thread and arranges the call" : isReplySubject && candidates.some((c) => spokenTo.has(c.person.id) && !c.scheduler) && studentAddressed && ARRANGES_TIME.test(body) ? "speaks to the person on the thread, then to the student with a time" : answersIntroSubject ? "answers an introduction subject" : void 0
+    (isReplySubject || !subject) && candidates.some((c) => c.looseThanked) && ARRANGES_TIME.test(body2) ? "thanks someone on the thread and arranges the call" : isReplySubject && candidates.some((c) => spokenTo.has(c.person.id) && !c.scheduler) && studentAddressed && ARRANGES_TIME.test(body2) ? "speaks to the person on the thread, then to the student with a time" : answersIntroSubject ? "answers an introduction subject" : void 0
   );
   if (replyReason)
     return out("intro_reply", replyReason, {
@@ -43298,11 +43526,11 @@ function parseMail(m, self) {
   const date = Number.isFinite(internal) && internal > 0 ? new Date(internal) : new Date(headers3.date ?? "");
   if (Number.isNaN(date.getTime())) return void 0;
   const { text: text4, html } = findBody(m.payload);
-  const body = text4 ?? (html !== void 0 ? htmlToText(html) : void 0);
+  const body2 = text4 ?? (html !== void 0 ? htmlToText(html) : void 0);
   const outbound = !!from.email && self.emails.has(normalizeEmail(from.email));
   const subject = headers3.subject;
-  const stripped = body ? stripQuotedReply(body) : "";
-  const automated = !outbound && (!from.email || isAutomatedSender(from.email, headers3, labels, from.name) || isAtsSender(from.email) || isAutoReply(headers3, subject) || !!stripped && isAutoReplyBody(stripped) || isCalendarNotice(subject, body ?? m.snippet ?? "", headers3));
+  const stripped = body2 ? stripQuotedReply(body2) : "";
+  const automated = !outbound && (!from.email || isAutomatedSender(from.email, headers3, labels, from.name) || isAtsSender(from.email) || isAutoReply(headers3, subject) || !!stripped && isAutoReplyBody(stripped) || isCalendarNotice(subject, body2 ?? m.snippet ?? "", headers3));
   return {
     id: m.id,
     threadId: m.threadId,
@@ -43316,7 +43544,7 @@ function parseMail(m, self) {
     inReplyTo: headers3["in-reply-to"]?.trim(),
     headers: headers3,
     snippet: m.snippet,
-    body,
+    body: body2,
     outbound,
     automated
   };
@@ -43345,11 +43573,11 @@ async function ingestGmail(d, refs) {
   stats.fetched = metas.filter(Boolean).length;
   const byThread = /* @__PURE__ */ new Map();
   for (const m of metas) {
-    const p = m && parseMail(m, self);
-    if (!p) continue;
-    const arr2 = byThread.get(p.threadId) ?? [];
-    arr2.push(p);
-    byThread.set(p.threadId, arr2);
+    const p2 = m && parseMail(m, self);
+    if (!p2) continue;
+    const arr2 = byThread.get(p2.threadId) ?? [];
+    arr2.push(p2);
+    byThread.set(p2.threadId, arr2);
   }
   if (!byThread.size) return stats;
   const others = (ms2) => {
@@ -43460,7 +43688,7 @@ async function ingestGmail(d, refs) {
     if (networking) stats.networking++;
     let inserted = 0;
     for (const m of ms2) {
-      const body = networking && m.body !== void 0 ? stripQuotedReply(m.body) : null;
+      const body2 = networking && m.body !== void 0 ? stripQuotedReply(m.body) : null;
       const toIds = m.to.map(personOf).filter((x) => !!x);
       const ccIds = m.cc.map(personOf).filter((x) => !!x);
       const [row] = await db2.sql`
@@ -43472,19 +43700,19 @@ async function ingestGmail(d, refs) {
                 ${m.outbound ? null : personOf(m.from) ?? null}::uuid, ${normalizeEmail(m.from.email) || null},
                 ${m.to.map((a) => normalizeEmail(a.email))}::text[], ${m.cc.map((a) => normalizeEmail(a.email))}::text[],
                 ${toIds}::uuid[], ${ccIds}::uuid[], ${m.sentAt}::timestamptz, ${m.subject ?? null},
-                ${networking ? m.snippet ?? null : null}, ${body}, ${m.automated},
+                ${networking ? m.snippet ?? null : null}, ${body2}, ${m.automated},
                 ${!!m.headers["list-unsubscribe"]})
         on conflict (user_id, provider, external_id) do nothing
         returning id`;
       if (row) {
         inserted++;
         stats.stored++;
-        if (m.outbound && !m.automated && exemplarText(body)) sent.push({ id: row.id, body });
+        if (m.outbound && !m.automated && exemplarText(body2)) sent.push({ id: row.id, body: body2 });
         if (networking && !m.outbound && !m.automated && d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY18)
           classify.push({ id: row.id, externalId: m.id });
-      } else if (body !== null)
+      } else if (body2 !== null)
         await db2.sql`
-          update orbit.messages set body_text = ${body}, snippet = coalesce(snippet, ${m.snippet ?? null})
+          update orbit.messages set body_text = ${body2}, snippet = coalesce(snippet, ${m.snippet ?? null})
            where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${m.id} and body_text is null`;
     }
     await recountThread(db2, threadId, self);
@@ -43507,7 +43735,7 @@ async function ingestGmail(d, refs) {
          where user_id = ${userId}::uuid and introducer_person_id = ${i.introducerId}::uuid
            and target_person_id = any(${i.introducedIds}::uuid[]) and status in ('asked', 'agreed')`;
     }
-    if (inserted) for (const p of pids) touched.add(p);
+    if (inserted) for (const p2 of pids) touched.add(p2);
   }
   if (sent.length) await embedMessages(db2, d.embed, sent).catch(() => 0);
   for (const c of classify)
@@ -43988,14 +44216,14 @@ function createUnipileSync(opts) {
       };
       return {
         ok: true,
-        value: r.value.items.filter((p) => !!p.id && !!p.name?.trim()).map((p) => ({
-          memberId: p.id,
-          name: p.name.trim(),
-          headline: p.headline?.trim() || void 0,
-          location: p.location?.trim() || void 0,
-          profileUrl: p.public_profile_url || p.profile_url || void 0,
-          pictureUrl: p.profile_picture_url || void 0,
-          distance: degree(p.network_distance)
+        value: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
+          memberId: p2.id,
+          name: p2.name.trim(),
+          headline: p2.headline?.trim() || void 0,
+          location: p2.location?.trim() || void 0,
+          profileUrl: p2.public_profile_url || p2.profile_url || void 0,
+          pictureUrl: p2.profile_picture_url || void 0,
+          distance: degree(p2.network_distance)
         }))
       };
     }
@@ -44393,7 +44621,7 @@ function linkedinHandlers(deps) {
             now,
             ownIds
           );
-          if (stored2.inserted) for (const p of stored2.personIds) touched.add(p);
+          if (stored2.inserted) for (const p2 of stored2.personIds) touched.add(p2);
           for (const m of stored2.inbound)
             if (now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY20)
               await ctx.queue.enqueue({
@@ -44617,9 +44845,9 @@ async function getPage(net, url, domain) {
 }
 function careersLinkIn(html, base2) {
   for (const m of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]{0,200}?)<\/a>/gi)) {
-    const label2 = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const label3 = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     if (!/^(careers?|jobs|join us|join the team|open (roles|positions)|we('|’)re hiring|work with us|work at .{1,30})$/i.test(
-      label2
+      label3
     ))
       continue;
     try {
@@ -44934,14 +45162,14 @@ function linkedinListing(it) {
 async function linkedinJobSearch(net, access, q) {
   const limit2 = Math.min(50, Math.max(1, q.limit ?? 25));
   const params = new URLSearchParams({ account_id: access.accountId, limit: String(limit2) });
-  const body = { api: "classic", category: "jobs", keywords: q.keywords, sort_by: "date" };
-  if (q.seniority?.length) body.seniority = q.seniority;
-  if (q.jobType?.length) body.job_type = q.jobType;
-  if (q.presence?.length) body.presence = q.presence;
-  if (q.datePosted) body.date_posted = q.datePosted;
+  const body2 = { api: "classic", category: "jobs", keywords: q.keywords, sort_by: "date" };
+  if (q.seniority?.length) body2.seniority = q.seniority;
+  if (q.jobType?.length) body2.job_type = q.jobType;
+  if (q.presence?.length) body2.presence = q.presence;
+  if (q.datePosted) body2.date_posted = q.datePosted;
   const got = await askJson(net, `${base(access)}/api/v1/linkedin/search?${params}`, {
     method: "POST",
-    body,
+    body: body2,
     headers: { "X-API-KEY": access.apiKey },
     retries: 1,
     maxBytes: 3e6
@@ -45492,7 +45720,7 @@ function levelAnswerOf(profile, job) {
 }
 
 // packages/core/src/roles/skills.ts
-var TABLE = {
+var TABLE2 = {
   javascript: ["JavaScript", "JS", "ECMAScript", "ES6"],
   typescript: ["TypeScript", "TS"],
   python: ["Python", "Python3", "Python 3"],
@@ -45595,7 +45823,7 @@ var TABLE = {
 };
 var fold5 = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 var ALIAS = /* @__PURE__ */ new Map();
-for (const [key2, names] of Object.entries(TABLE)) {
+for (const [key2, names] of Object.entries(TABLE2)) {
   ALIAS.set(fold5(key2), key2);
   for (const n of names) ALIAS.set(fold5(n), key2);
 }
@@ -45604,7 +45832,7 @@ function canonicalSkill(name) {
   return ALIAS.get(f) ?? ALIAS.get(f.replace(/\.js$/, "")) ?? f;
 }
 function knownSkill(name) {
-  return Object.hasOwn(TABLE, canonicalSkill(name));
+  return Object.hasOwn(TABLE2, canonicalSkill(name));
 }
 function splitSkillList(text4) {
   const kept = [];
@@ -45612,7 +45840,7 @@ function splitSkillList(text4) {
     kept.push(m);
     return `orbitwholeterm${kept.length - 1}x`;
   });
-  return held.split(/[,;|•·/]|\s+and\s+|\s+or\s+/i).map((p) => p.replace(/orbitwholeterm(\d+)x/g, (_m, i) => kept[Number(i)]).trim()).filter(Boolean);
+  return held.split(/[,;|•·/]|\s+and\s+|\s+or\s+/i).map((p2) => p2.replace(/orbitwholeterm(\d+)x/g, (_m, i) => kept[Number(i)]).trim()).filter(Boolean);
 }
 var WHOLE_TERMS = /\b(?:A\/B|CI\/CD|UI\/UX|UX\/UI|TCP\/IP|I\/O|R&D|P&L|PL\/SQL|AR\/VR|AI\/ML|ML\/AI)\b/gi;
 function sameSkill(a, b) {
@@ -45621,7 +45849,7 @@ function sameSkill(a, b) {
 }
 function spellingsOf(name) {
   const key2 = canonicalSkill(name);
-  const known = TABLE[key2];
+  const known = TABLE2[key2];
   const out = [name.trim(), ...known ?? []];
   return [...new Set(out.filter(Boolean))];
 }
@@ -45631,8 +45859,8 @@ function patternOf2(spelling) {
   const short2 = s.replace(/[^A-Za-z0-9]/g, "").length <= 2 && /^[A-Za-z]{1,2}$/.test(s);
   const before = short2 ? "(?<![A-Za-z0-9+#.&-])" : "(?<![A-Za-z0-9+#.&])";
   const after = short2 ? "(?![A-Za-z0-9+#&-])" : "(?![A-Za-z0-9+#])";
-  const body = escapeRe8(s).replace(/\\ |\s+/g, "\\s+");
-  return new RegExp(`${before}${body}${after}`, short2 ? "u" : "iu");
+  const body2 = escapeRe8(s).replace(/\\ |\s+/g, "\\s+");
+  return new RegExp(`${before}${body2}${after}`, short2 ? "u" : "iu");
 }
 var patterns = /* @__PURE__ */ new Map();
 function cached(spelling) {
@@ -45697,7 +45925,7 @@ function showsSkill(have, want) {
 function skillShownIn(text4, skill) {
   if (skillIn(text4, skill)) return true;
   const want = canonicalSkill(skill);
-  for (const [k, set] of IMPLIED) if (set.has(want) && skillIn(text4, TABLE[k]?.[0] ?? k)) return true;
+  for (const [k, set] of IMPLIED) if (set.has(want) && skillIn(text4, TABLE2[k]?.[0] ?? k)) return true;
   return false;
 }
 
@@ -45773,7 +46001,7 @@ function titleMatch(title, kinds) {
   }
   return best;
 }
-var placeMatch = (places2, wanted) => places2.some((p) => wanted.some((w) => w.trim() && p.toLowerCase().includes(w.trim().toLowerCase())));
+var placeMatch = (places2, wanted) => places2.some((p2) => wanted.some((w) => w.trim() && p2.toLowerCase().includes(w.trim().toLowerCase())));
 function rankOf(c, ctx) {
   const W = RANK_WEIGHTS;
   let r = W.title * titleMatch(c.title, ctx.kinds);
@@ -45833,23 +46061,23 @@ function jobOf2(r) {
   if (r.closed_at) job.closedAt = iso3(r.closed_at);
   return job;
 }
-function searchLevels(p) {
-  return p.wants.levels.length ? [...p.wants.levels] : levelsFor(p.level);
+function searchLevels(p2) {
+  return p2.wants.levels.length ? [...p2.wants.levels] : levelsFor(p2.level);
 }
-var ticked = (p) => {
-  const on = p.kinds.filter((k) => k.on);
+var ticked = (p2) => {
+  const on = p2.kinds.filter((k) => k.on);
   return on.length ? on : [];
 };
-async function filterRoles(db2, userId, p, o = {}) {
-  const kinds = ticked(p);
+async function filterRoles(db2, userId, p2, o = {}) {
+  const kinds = ticked(p2);
   const families = [...new Set(kinds.flatMap(kindFamilies))];
   const words6 = [...new Set(kinds.flatMap((k) => [...roleTitleWords(k.title)]))].filter((w) => w.length >= 3);
   const anyKind = kinds.length === 0;
-  const levels = searchLevels(p);
-  const places2 = p.wants.places.map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const notPlaces = p.wants.notPlaces.map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const companies = (p.wants.companies ?? []).map((c) => normalizeCompany(c)).filter(Boolean);
-  const sponsor = p.eligibility.needsSponsorship === true;
+  const levels = searchLevels(p2);
+  const places2 = p2.wants.places.map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const notPlaces = p2.wants.notPlaces.map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const companies = (p2.wants.companies ?? []).map((c) => normalizeCompany(c)).filter(Boolean);
+  const sponsor = p2.eligibility.needsSponsorship === true;
   const include = o.include ?? [];
   return db2.sql`
     select j.id::text as id, j.source, j.external_id, j.company_key, j.company_name, j.company_domain,
@@ -45862,9 +46090,9 @@ async function filterRoles(db2, userId, p, o = {}) {
        and (${anyKind}::boolean or j.id = any(${include}::uuid[]) or j.family = any(${families}::text[])
             or exists (select 1 from unnest(${words6}::text[]) w
                         where lower(j.title) like '%' || w || '%' or j.title_key like '%' || w || '%'))
-       and ((cardinality(${places2}::text[]) = 0 and not ${p.wants.remote}::boolean)
+       and ((cardinality(${places2}::text[]) = 0 and not ${p2.wants.remote}::boolean)
             or cardinality(j.places) = 0
-            or (${p.wants.remote}::boolean and j.remote = 'remote')
+            or (${p2.wants.remote}::boolean and j.remote = 'remote')
             or exists (select 1 from unnest(j.places) jp, unnest(${places2}::text[]) w
                         where lower(jp) like '%' || w || '%'))
        and not (cardinality(${notPlaces}::text[]) > 0 and coalesce(j.remote, '') <> 'remote'
@@ -45904,7 +46132,7 @@ async function warmCompanies(db2, userId) {
   }
   return out;
 }
-function rankJobs(rows, p, warm, now) {
+function rankJobs(rows, p2, warm, now) {
   const warmKeys = new Set(warm);
   const cands = rows.map((r) => ({
     row: r,
@@ -45922,11 +46150,11 @@ function rankJobs(rows, p, warm, now) {
     firstSeenAt: iso3(r.first_seen_at)
   }));
   return rankRoles(cands, {
-    kinds: ticked(p).map((k) => ({ title: k.title, ...k.family ? { family: k.family } : {} })),
-    levels: searchLevels(p),
-    skills: p.skills.map((s) => s.name),
-    places: p.wants.places,
-    remote: p.wants.remote,
+    kinds: ticked(p2).map((k) => ({ title: k.title, ...k.family ? { family: k.family } : {} })),
+    levels: searchLevels(p2),
+    skills: p2.skills.map((s) => s.name),
+    places: p2.wants.places,
+    remote: p2.wants.remote,
     warm: warmKeys,
     now
   });
@@ -45985,18 +46213,18 @@ function verifyQuote(text4, quote2, o = {}) {
 function plain3(s, max = 200) {
   return s.replace(/\s*[—–]\s*/g, ", ").replace(/!+/g, ".").replace(/\s+/g, " ").trim().slice(0, max);
 }
-function evidenceOf(p) {
-  const work = p.experience.map(
+function evidenceOf(p2) {
+  const work = p2.experience.map(
     (e) => `Job: ${e.title}${e.org ? ` at ${e.org}` : ""}${e.start || e.end ? ` (${e.start ?? "?"} to ${e.end ?? "now"})` : ""}${e.fullTime ? ", full-time" : ""}${e.text ? `
 ${e.text}` : ""}`
   ).join("\n");
   const project = [
-    ...p.projects.map((x) => `Project: ${x.title ? `${x.title}. ` : ""}${x.text}`),
-    p.courses.length ? `Courses: ${p.courses.join(", ")}` : ""
+    ...p2.projects.map((x) => `Project: ${x.title ? `${x.title}. ` : ""}${x.text}`),
+    p2.courses.length ? `Courses: ${p2.courses.join(", ")}` : ""
   ].filter(Boolean).join("\n");
   const listed = [
-    p.degree || p.field || p.school ? `Education: ${[p.degree, p.field, p.school].filter(Boolean).join(", ")}${p.graduation ? `, graduating ${p.graduation}` : ""}` : "",
-    p.skills.filter((s) => s.from !== "added").length ? `Skills listed: ${p.skills.filter((s) => s.from !== "added").map((s) => s.name).join(", ")}` : ""
+    p2.degree || p2.field || p2.school ? `Education: ${[p2.degree, p2.field, p2.school].filter(Boolean).join(", ")}${p2.graduation ? `, graduating ${p2.graduation}` : ""}` : "",
+    p2.skills.filter((s) => s.from !== "added").length ? `Skills listed: ${p2.skills.filter((s) => s.from !== "added").map((s) => s.name).join(", ")}` : ""
   ].filter(Boolean).join("\n");
   return { all: [work, project, listed].filter(Boolean).join("\n"), work, project, listed };
 }
@@ -46019,8 +46247,8 @@ async function loadProfile(db2, userId) {
   };
 }
 async function confirmedProfile(db2, userId) {
-  const p = await loadProfile(db2, userId);
-  return p?.confirmed ? p : void 0;
+  const p2 = await loadProfile(db2, userId);
+  return p2?.confirmed ? p2 : void 0;
 }
 
 // supabase/functions/_shared/roles/score.ts
@@ -46111,7 +46339,7 @@ function fitOf(answers, o = {}) {
   score = clamp2(score, 0, 100);
   return { score, raw, parts, weights, caps, band: bandOf(score), scale: 100 };
 }
-var placeIn = (places2, wanted) => places2.some((p) => wanted.some((w) => w.trim() && p.toLowerCase().includes(w.trim().toLowerCase())));
+var placeIn = (places2, wanted) => places2.some((p2) => wanted.some((w) => w.trim() && p2.toLowerCase().includes(w.trim().toLowerCase())));
 function goalsOf(job, profile) {
   const kinds = (profile.kinds ?? []).filter((k) => k.on);
   const wants = profile.wants ?? { places: [], remote: false };
@@ -46151,7 +46379,7 @@ var DEGREE_WORDS = {
   phd: "a PhD"
 };
 var yearOf5 = (ym) => ym ? ym.slice(0, 4) : void 0;
-var placeHits = (places2, words6) => places2.length > 0 && words6.length > 0 && places2.every((p) => words6.some((w) => w.trim() && p.toLowerCase().includes(w.trim().toLowerCase())));
+var placeHits = (places2, words6) => places2.length > 0 && words6.length > 0 && places2.every((p2) => words6.some((w) => w.trim() && p2.toLowerCase().includes(w.trim().toLowerCase())));
 function capsFor(reqs, profile, job) {
   const caps = [];
   const add2 = (c) => {
@@ -46382,7 +46610,7 @@ function whereSkill(ev, you) {
   if (verifyQuote(ev.listed, you)) return "listed";
   return "none";
 }
-var label = (s, prefix) => {
+var label2 = (s, prefix) => {
   const m = new RegExp(`^\\s*${prefix}\\s*(\\d+)`, "i").exec(s);
   return m ? Number(m[1]) : void 0;
 };
@@ -46391,7 +46619,7 @@ function answersFor(roles, titles) {
   const out = titles.map(() => void 0);
   const used = /* @__PURE__ */ new Set();
   for (const role of roles) {
-    const n = label(role.posting, "J");
+    const n = label2(role.posting, "J");
     if (n !== void 0 && n >= 1 && n <= titles.length && !out[n - 1]) {
       out[n - 1] = role;
       used.add(role);
@@ -46415,7 +46643,7 @@ function settleAnswers(m, reqs, profile, ev, posting, job) {
   const skillReqs = reqs.filter((r) => r.kind === "skill");
   const byLabel = /* @__PURE__ */ new Map();
   for (const a of m?.skills ?? []) {
-    const n = label(a.requirement, "R");
+    const n = label2(a.requirement, "R");
     if (n !== void 0 && !byLabel.has(n)) byLabel.set(n, a);
   }
   const skills = skillReqs.map((r) => {
@@ -46480,7 +46708,7 @@ function settleAnswers(m, reqs, profile, ev, posting, job) {
     gaps: (m?.gaps ?? []).map((g) => wholeSentences(g, 180)).filter(Boolean).slice(0, 3)
   };
 }
-var placeMatch2 = (places2, wanted) => places2.some((p) => wanted.some((w) => w.trim() && p.toLowerCase().includes(w.trim().toLowerCase())));
+var placeMatch2 = (places2, wanted) => places2.some((p2) => wanted.some((w) => w.trim() && p2.toLowerCase().includes(w.trim().toLowerCase())));
 function roughFitOf(job, profile, text4) {
   const where = `${job.title}
 ${job.team ?? ""}
@@ -46511,8 +46739,8 @@ function matchOf(r, job, current) {
   return match;
 }
 var LATER2 = Symbol("read later");
-var textNow = (p, ms2) => Promise.race([
-  p.catch((e) => e instanceof TextLater ? LATER2 : void 0),
+var textNow = (p2, ms2) => Promise.race([
+  p2.catch((e) => e instanceof TextLater ? LATER2 : void 0),
   new Promise((r) => setTimeout(() => r(LATER2), ms2))
 ]);
 function listingText(j) {
@@ -46550,11 +46778,11 @@ async function readRows(s, deps, userId, stored2, rows, timeouts = ROLE_TIMEOUTS
         out.unread.push(await release(s.db, { row, job, posting: "", thin: true }, stored2));
         return;
       }
-      const body = text4?.trim();
-      const posting = body ? `${job.title}${job.team ? `
+      const body2 = text4?.trim();
+      const posting = body2 ? `${job.title}${job.team ? `
 Team: ${job.team}` : ""}
-${body}`.slice(0, POSTING_CHARS) : listingText(job);
-      items.push({ row, job, posting, thin: !body });
+${body2}`.slice(0, POSTING_CHARS) : listingText(job);
+      items.push({ row, job, posting, thin: !body2 });
     })
   );
   items.sort((a, b) => b.row.rank - a.row.rank);
@@ -46639,13 +46867,13 @@ async function store(s, it, answers, stored2) {
                m.rank, m.fit, m.parts, m.answers, m.caps, m.reason, m.gaps, m.status, m.dismiss_reason, m.read_at`;
   return matchOf(row, it.job, { evidenceHash: stored2.evidenceHash, profile: stored2.profile });
 }
-function scoreUser(fence, evidence, p, items) {
+function scoreUser(fence, evidence, p2, items) {
   const about = [
-    `Level: ${p.level.replace("_", " ")}${p.graduation ? `, graduating ${p.graduation}` : ""}`,
-    `Full-time work after school: ${Math.floor(p.fullTimeMonths / 12)} years ${p.fullTimeMonths % 12} months`
+    `Level: ${p2.level.replace("_", " ")}${p2.graduation ? `, graduating ${p2.graduation}` : ""}`,
+    `Full-time work after school: ${Math.floor(p2.fullTimeMonths / 12)} years ${p2.fullTimeMonths % 12} months`
   ].join("\n");
   const postings = items.map((it, i) => {
-    const hint = levelAnswerOf(p.level, it.job.level);
+    const hint = levelAnswerOf(p2.level, it.job.level);
     const reqs = it.reqs.map((r, j) => `R${j + 1} (${r.need}, ${r.kind}): ${r.name}`).join("\n");
     return [
       `J${i + 1}: ${it.job.title} at ${it.job.companyName}`,
@@ -46699,7 +46927,7 @@ ${fence.wrap("posting", it.posting)}`,
         timeoutMs: timeouts.requirements
       });
       if (!r.ok) return "budgetExceeded" in r || "unconfigured" in r ? LIMIT_NOTE : NOT_READ_NOTE;
-      const got = r.data.postings.find((p) => label(p.posting, "J") === 1) ?? r.data.postings[0];
+      const got = r.data.postings.find((p2) => label2(p2.posting, "J") === 1) ?? r.data.postings[0];
       if (!got) return NOT_READ_NOTE;
       let reqs = settleRequirements(it.posting, got.requirements);
       if (reqs.length < THIN_BELOW && it.posting.length >= FULL_POSTING_CHARS) {
@@ -46715,7 +46943,7 @@ ${second.wrap("posting", it.posting)}`,
           userId: null,
           timeoutMs: timeouts.requirements
         });
-        const more = again.ok ? again.data.postings.find((p) => label(p.posting, "J") === 1) ?? again.data.postings[0] : void 0;
+        const more = again.ok ? again.data.postings.find((p2) => label2(p2.posting, "J") === 1) ?? again.data.postings[0] : void 0;
         const fuller = more ? settleRequirements(it.posting, more.requirements) : [];
         if (fuller.length > reqs.length) reqs = fuller;
       }
@@ -46948,7 +47176,7 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
           and orbit.person_in_use(p.sources, p.source_account, $3::text[])`,
     [userId, personIds ?? null, src.hidden]
   )).map((r) => ({ row: r, person: toPerson(r) }));
-  const ids = people.map((p) => p.person.id);
+  const ids = people.map((p2) => p2.person.id);
   const histories = /* @__PURE__ */ new Map();
   const relationship = /* @__PURE__ */ new Map();
   if (!ids.length) return { people: [], histories, relationship };
@@ -47021,7 +47249,7 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
   const idSet = new Set(ids);
   for (const m of msgs) {
     if (m.direction === "in" && m.from_person_id) push(msgsBy, m.from_person_id, m);
-    else for (const p of m.to_person_ids ?? []) if (idSet.has(p)) push(msgsBy, p, m);
+    else for (const p2 of m.to_person_ids ?? []) if (idSet.has(p2)) push(msgsBy, p2, m);
   }
   const events = await db2.sql`
     select start_at, attendees, attendee_person_ids from orbit.calendar_events
@@ -47031,8 +47259,8 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
   for (const e of events) {
     const going = (e.attendees ?? []).filter((a) => a.responseStatus !== "declined").length;
     const attendees = Math.max(2, going || e.attendee_person_ids.length + 1);
-    for (const p of e.attendee_person_ids)
-      if (idSet.has(p)) push(meetingsBy, p, { at: iso2(e.start_at), attendees });
+    for (const p2 of e.attendee_person_ids)
+      if (idSet.has(p2)) push(meetingsBy, p2, { at: iso2(e.start_at), attendees });
   }
   const intros = await db2.sql`
     select a_person_id, b_person_id, evidence ->> 'introducerId' as introducer from orbit.ties
@@ -47042,8 +47270,8 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
                         and not orbit.person_in_use(q.sources, q.source_account, ${src.hidden}::text[]))`;
   const introsBy = /* @__PURE__ */ new Map();
   for (const t of intros)
-    for (const p of [t.a_person_id, t.b_person_id])
-      if (idSet.has(p)) push(introsBy, p, t.introducer === p ? "they_introduced_you" : "introduced_to_you");
+    for (const p2 of [t.a_person_id, t.b_person_id])
+      if (idSet.has(p2)) push(introsBy, p2, t.introducer === p2 ? "they_introduced_you" : "introduced_to_you");
   const connected = new Map(
     (await db2.sql`
         select person_id, min(created_at) as at from orbit.person_identities
@@ -47056,8 +47284,8 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
      where user_id = ${userId}::uuid and person_ids && ${ids}::uuid[] and extraction ? 'warmth'`;
   const warmthBy = /* @__PURE__ */ new Map();
   for (const n of notes)
-    for (const p of n.person_ids)
-      if (idSet.has(p)) push(warmthBy, p, warmthValue(n.warmth));
+    for (const p2 of n.person_ids)
+      if (idSet.has(p2)) push(warmthBy, p2, warmthValue(n.warmth));
   const routable = [...ROUTABLE_TIE_KINDS];
   const mutualRows = await db2.sql`
     select x.person, x.other, s.score, coalesce(o.first_name, o.display_name) as name
@@ -47139,7 +47367,7 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
       ...timeZone ? { timeZone } : {}
     });
   }
-  return { people: people.map((p) => p.person), histories, relationship };
+  return { people: people.map((p2) => p2.person), histories, relationship };
 }
 function toTieMessages(rows) {
   const out = rows.map((m) => ({
@@ -47197,10 +47425,10 @@ async function scorePeople2(db2, userId, opts) {
       }
     }
   }
-  const rows = people.map((p) => {
-    const h = histories.get(p.id);
+  const rows = people.map((p2) => {
+    const h = histories.get(p2.id);
     const tie = scoreTie(h, now, TIE_WEIGHTS, calibration);
-    const score = FLOOR_TYPES.has(relationship.get(p.id) ?? "") ? Math.max(80, tie.score) : tie.score;
+    const score = FLOOR_TYPES.has(relationship.get(p2.id) ?? "") ? Math.max(80, tie.score) : tie.score;
     const share = shareScore(h, now, TIE_WEIGHTS, calibration);
     const exists2 = !tie.facts.never || h.linkedinConnected || h.intros > 0 || !!h.follows?.instagram || !!h.follows?.x;
     const lastAt = [
@@ -47208,7 +47436,7 @@ async function scorePeople2(db2, userId, opts) {
       ...h.meetings.map((m) => m.at)
     ].sort().pop();
     return {
-      id: p.id,
+      id: p2.id,
       score,
       share,
       band: tieBand(score),
@@ -47436,12 +47664,12 @@ function scoreHandlers(deps) {
 }
 
 // supabase/functions/_shared/providers/linkedinCompanies.ts
-var pickAnswer = (p) => ({
+var pickAnswer = (p2) => ({
   status: "found",
-  companyId: p.companyId,
-  publicIdentifier: p.publicIdentifier,
-  name: p.name,
-  logoUrl: p.logoUrl,
+  companyId: p2.companyId,
+  publicIdentifier: p2.publicIdentifier,
+  name: p2.name,
+  logoUrl: p2.logoUrl,
   exact: true
 });
 var COMPANY_RETRY_MS = 30 * 864e5;
@@ -48478,8 +48706,8 @@ async function syncCompanyFacts(db2, doFetch, now) {
       headers: { accept: "application/json", "user-agent": "Orbit/1.0" }
     });
     if (!res.ok) return { fetched: 0, written: 0, skipped: "fetch_failed" };
-    const body = await res.json();
-    list3 = Array.isArray(body) ? body : [];
+    const body2 = await res.json();
+    list3 = Array.isArray(body2) ? body2 : [];
   } catch {
     return { fetched: 0, written: 0, skipped: "fetch_failed" };
   }
@@ -48693,10 +48921,10 @@ function sqlCompanyCache(db2, storeLogo) {
         ])
       );
     },
-    putPick: async (accountId, p) => {
+    putPick: async (accountId, p2) => {
       await db2.sql`
-        select public.orbit_linkedin_company_picks_put(${accountId}, ${p.key}, ${p.companyId},
-          ${p.publicIdentifier ?? null}, ${p.name ?? null}, ${p.logoUrl ?? null}, ${p.source})`;
+        select public.orbit_linkedin_company_picks_put(${accountId}, ${p2.key}, ${p2.companyId},
+          ${p2.publicIdentifier ?? null}, ${p2.name ?? null}, ${p2.logoUrl ?? null}, ${p2.source})`;
     }
   };
 }
@@ -49029,16 +49257,16 @@ async function runUserLogos(db2, userId, deps, now) {
          and p.hidden_at is null and p.linkedin_member_id is not null and coalesce(o.name, p.org_raw) is not null
          and (r.person_id is null or r.status <> 'ok')
        order by k, p.updated_at desc`;
-    const byKey = new Map(people.map((p) => [companyNameKey(p.name), p]));
+    const byKey = new Map(people.map((p2) => [companyNameKey(p2.name), p2]));
     let reads2 = 0;
     for (const c of unsettled) {
       if (deps.clock() >= deadline) {
         result.stopped = "time";
         break;
       }
-      const p = byKey.get(c.key);
-      if (!p) continue;
-      if (deps.targetTake && !(await deps.targetTake(acct.id, p.member, "logos")).allowed) continue;
+      const p2 = byKey.get(c.key);
+      if (!p2) continue;
+      if (deps.targetTake && !(await deps.targetTake(acct.id, p2.member, "logos")).allowed) continue;
       if (!await spendShare(db2, "profile", acct.id, now, PROFILE_SHARE)) {
         result.stopped = "limit";
         break;
@@ -49047,7 +49275,7 @@ async function runUserLogos(db2, userId, deps, now) {
       const q = new URLSearchParams({ account_id: acct.id, notify: "false" });
       q.append("linkedin_sections", "about");
       q.append("linkedin_sections", "experience");
-      const res = await deps.fetch(`${u2.base}/api/v1/users/${encodeURIComponent(p.member)}?${q}`, {
+      const res = await deps.fetch(`${u2.base}/api/v1/users/${encodeURIComponent(p2.member)}?${q}`, {
         headers: { "X-API-KEY": deps.apiKey, accept: "application/json" }
       }).catch(() => void 0);
       if (!res) continue;
@@ -49061,10 +49289,10 @@ async function runUserLogos(db2, userId, deps, now) {
       }
       const raw = await res.json();
       result.peopleRead++;
-      await saveProfile(db2, userId, p.id, p.member, raw, "background", now).catch(() => void 0);
+      await saveProfile(db2, userId, p2.id, p2.member, raw, "background", now).catch(() => void 0);
       const orgs = profileOrgs(raw);
       await keepProfileLogos(cache4, orgs, deps.fetch, now, { accountId: acct.id }).catch(() => 0);
-      const pos = positionFor(experienceOf(raw.work_experience), p.name);
+      const pos = positionFor(experienceOf(raw.work_experience), p2.name);
       if (!pos) continue;
       const pick = {
         key: c.key,
@@ -49502,7 +49730,7 @@ async function matchTargets(db2, adapter, userId, o) {
   const platform = adapter.platform;
   const people = await targetsOf(db2, userId, platform);
   if (!people.length) return 0;
-  const candidates = await socialCandidates(db2, userId, platform, { ids: people.map((p) => p.id) });
+  const candidates = await socialCandidates(db2, userId, platform, { ids: people.map((p2) => p2.id) });
   let attached = 0;
   try {
     for (const c of candidates) {
@@ -50515,7 +50743,7 @@ Deno.serve(
       handlers,
       budgetMs: Number.isFinite(budget) && budget > 0 ? budget : DEFAULT_BUDGET_MS
     }),
-    waitUntil: runtime ? (p) => runtime.waitUntil(p) : void 0,
+    waitUntil: runtime ? (p2) => runtime.waitUntil(p2) : void 0,
     log
   })
 );

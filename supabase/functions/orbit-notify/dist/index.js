@@ -140,8 +140,8 @@ function preflight(req, h, methods = "GET, POST, OPTIONS") {
     }
   });
 }
-function json(status, body, headers = {}) {
-  return new Response(JSON.stringify(body), {
+function json(status, body2, headers = {}) {
+  return new Response(JSON.stringify(body2), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store", ...headers }
   });
@@ -160,15 +160,15 @@ async function readJson(req, { optional = false, maxBytes = 1e6 } = {}) {
     if (optional) return {};
     throw badRequest("a JSON body is required");
   }
-  let body;
+  let body2;
   try {
-    body = JSON.parse(raw);
+    body2 = JSON.parse(raw);
   } catch {
     throw badRequest("the body is not valid JSON");
   }
-  if (!body || typeof body !== "object" || Array.isArray(body))
+  if (!body2 || typeof body2 !== "object" || Array.isArray(body2))
     throw badRequest("the body must be a JSON object");
-  return body;
+  return body2;
 }
 
 // supabase/functions/_shared/secrets.ts
@@ -287,6 +287,194 @@ function readiness(i) {
       optional: true
     });
   return { state, steps, progress: state === "ready" ? 1 : progress, headline };
+}
+
+// supabase/functions/_shared/email/layout.ts
+var SITE_URL = "https://tryorbit.today";
+var MARK_URL = `${SITE_URL}/icon-192.png`;
+var FONT = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+var C = {
+  page: "#fdfcfc",
+  ink: "#1c1a17",
+  ink2: "#4f4b45",
+  ink3: "#777169",
+  line: "#e8e6e2",
+  accent: "#0f3d2e",
+  soft: "#e9f2ee",
+  dash: "#cfccc6"
+};
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+var httpUrl = (u) => /^https?:\/\/[^\s<>"']+$/i.test(u.trim()) ? u.trim() : void 0;
+var preheaderHtml = (s) => `<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:${C.page}">${escapeHtml(s)}${"&#847;&zwnj;&nbsp;".repeat(60)}</div>`;
+var TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
+var p = (s, cls, style, margin = "0") => `<p class="${cls}" style="margin:${margin};${style}">${escapeHtml(s)}</p>`;
+var body = (s, last) => p(s, "o-ink2", `font:400 15px/24px ${FONT};color:${C.ink2}`, last ? "0" : "0 0 14px");
+function box(cells, pad) {
+  const w = Math.floor(100 / cells.length);
+  const tds = cells.map(
+    (c, i) => `<td class="o-line" width="${w}%" valign="top" style="padding:${pad};${i ? `border-left:1px solid ${C.line};` : ""}">${c}</td>`
+  ).join("\n");
+  return `<table ${TABLE} width="100%" class="o-line" style="border:1px solid ${C.line};border-radius:10px;border-collapse:separate">
+<tr>
+${tds}
+</tr>
+</table>`;
+}
+var label = (s, tone) => p(
+  s,
+  tone === "yes" ? "o-accent" : "o-ink3",
+  `font:600 11px/16px ${FONT};letter-spacing:0.06em;text-transform:uppercase;color:${tone === "yes" ? C.accent : C.ink3}`,
+  "0 0 8px"
+);
+function column(c) {
+  const mark = c.tone === "yes" ? `<span class="o-accent" style="color:${C.accent};font-weight:700">&#10003;</span>` : `<span class="o-ink3" style="color:${C.ink3}">&#215;</span>`;
+  const items = c.items.map(
+    (it) => `<tr><td width="18" valign="top" style="font:400 14px/22px ${FONT}">${mark}</td><td class="o-ink" valign="top" style="font:400 14px/22px ${FONT};color:${C.ink}">${escapeHtml(it)}</td></tr>`
+  ).join("\n");
+  return `${label(c.title, c.tone)}
+<table ${TABLE}>
+${items}
+</table>`;
+}
+var stat = (s) => `${p(s.value, "o-ink", `font:600 24px/30px ${FONT};letter-spacing:-0.02em;color:${C.ink}`)}
+${p(s.label, "o-ink3", `font:400 13px/20px ${FONT};color:${C.ink3}`)}`;
+function rowsTable(rows) {
+  const trs = rows.map((r, i) => {
+    const edge = i ? `border-top:1px solid ${C.line};` : "";
+    return `<tr><td class="o-ink o-line" valign="top" style="padding:11px 16px 11px 0;${edge}font:400 14px/20px ${FONT};color:${C.ink}">${escapeHtml(r.label)}</td><td class="o-ink o-line" valign="top" align="right" style="padding:11px 0;${edge}font:600 14px/20px ${FONT};color:${C.ink};white-space:nowrap">${escapeHtml(r.value)}</td></tr>`;
+  }).join("\n");
+  return `<table ${TABLE} width="100%" class="o-line" style="border-top:1px solid ${C.line};border-bottom:1px solid ${C.line}">
+${trs}
+</table>`;
+}
+function smallPrint(lines) {
+  return lines.filter((l) => l.trim()).map((l) => {
+    if (/:$/.test(l.trim()))
+      return p(l.trim(), "o-ink", `font:600 13px/20px ${FONT};color:${C.ink}`, "14px 0 4px");
+    if (l.startsWith("- "))
+      return `<table ${TABLE} width="100%"><tr><td class="o-ink3" width="14" valign="top" style="font:400 13px/20px ${FONT};color:${C.ink3}">&#8226;</td><td class="o-ink2" valign="top" style="padding:0 0 4px;font:400 13px/20px ${FONT};color:${C.ink2}">${escapeHtml(l.slice(2))}</td></tr></table>`;
+    return p(l, "o-ink2", `font:400 13px/20px ${FONT};color:${C.ink2}`, "0 0 4px");
+  }).join("\n");
+}
+function button(cta) {
+  const href = escapeHtml(cta.url);
+  return `<table ${TABLE}>
+<tr><td class="o-btn" align="center" bgcolor="${C.accent}" style="background-color:${C.accent};border-radius:8px">
+<a href="${href}" target="_blank" style="display:inline-block;padding:12px 22px;font:600 15px/20px ${FONT};color:#ffffff;text-decoration:none;border-radius:8px;mso-padding-alt:0"><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%;mso-text-raise:24pt">&nbsp;</i><![endif]--><span style="color:#ffffff;mso-text-raise:12pt">${escapeHtml(cta.label)}</span><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%">&nbsp;</i><![endif]--></a>
+</td></tr>
+</table>`;
+}
+var gap = (px) => `<div style="height:${px}px;line-height:${px}px;font-size:${px}px;mso-line-height-rule:exactly">&nbsp;</div>`;
+var STYLE = `<style>
+@media (prefers-color-scheme:dark){
+.o-page{background-color:#151412!important}
+.o-ink{color:#f4f2ef!important}
+.o-ink2{color:#c2bdb5!important}
+.o-ink3{color:#928c82!important}
+.o-line{border-color:#302e2a!important}
+.o-accent{color:#8fcdb2!important}
+.o-soft{background-color:#1b352b!important;color:#bfe3d2!important}
+.o-btn{background-color:#1f5a45!important}
+.o-mark{border-color:#ffffff!important}
+.o-dash{border-color:#57534c!important}
+}
+@media (max-width:480px){
+.o-pad{padding:28px 20px 36px!important}
+.o-h1{font-size:23px!important;line-height:30px!important}
+}
+</style>`;
+function renderEmail(spec) {
+  const url = spec.cta ? httpUrl(spec.cta.url) : void 0;
+  const cta = spec.cta && url ? { label: spec.cta.label, url } : void 0;
+  const paragraphs = (spec.paragraphs ?? []).filter((s) => s.trim());
+  const closing = (spec.closing ?? []).filter((s) => s.trim());
+  const footer = [spec.footer].flat().filter((s) => s.trim());
+  const blocks = [];
+  blocks.push(`<table ${TABLE}>
+<tr>
+<td valign="middle" style="padding:0 9px 0 0"><img class="o-mark" src="${MARK_URL}" width="26" height="26" alt="Orbit" style="display:block;width:26px;height:26px;border:1px solid ${C.line};border-radius:7px;outline:none"></td>
+<td class="o-ink" valign="middle" style="font:600 16px/28px ${FONT};letter-spacing:-0.01em;color:${C.ink}">Orbit</td>
+</tr>
+</table>`);
+  blocks.push(gap(36));
+  const initials = spec.initials?.trim();
+  if (initials) {
+    const pair = spec.pairedWith?.trim();
+    const second = pair ? `
+<td class="o-ink3" width="28" align="center" valign="middle" style="width:28px;font:400 16px/46px ${FONT};color:${C.ink3}">+</td>
+<td class="o-ink3 o-dash" width="46" height="46" align="center" valign="middle" style="width:46px;height:46px;border:1px dashed ${C.dash};border-radius:24px;font:500 13px/46px ${FONT};color:${C.ink3}">${escapeHtml(pair)}</td>` : "";
+    blocks.push(`<table ${TABLE}>
+<tr>
+<td class="o-soft" width="48" height="48" align="center" valign="middle" bgcolor="${C.soft}" style="width:48px;height:48px;background-color:${C.soft};border-radius:24px;font:600 16px/48px ${FONT};letter-spacing:0.02em;color:${C.accent}">${escapeHtml(initials)}</td>${second}
+</tr>
+</table>`);
+    blocks.push(gap(20));
+  }
+  blocks.push(
+    `<h1 class="o-ink o-h1" style="margin:0;padding:0;font:600 26px/33px ${FONT};letter-spacing:-0.02em;color:${C.ink}">${escapeHtml(spec.headline)}</h1>`
+  );
+  if (paragraphs.length) {
+    blocks.push(gap(12));
+    blocks.push(paragraphs.map((s, i) => body(s, i === paragraphs.length - 1)).join("\n"));
+  }
+  if (spec.stats?.length) blocks.push(gap(24), box(spec.stats.map(stat), "16px 20px"));
+  if (spec.columns?.length) blocks.push(gap(24), box(spec.columns.map(column), "16px 16px 14px"));
+  if (spec.rows?.length) blocks.push(gap(24), rowsTable(spec.rows));
+  if (spec.lines?.some((l) => l.trim())) blocks.push(gap(16), smallPrint(spec.lines));
+  if (cta) {
+    blocks.push(gap(28), button(cta), gap(16));
+    blocks.push(
+      `<p class="o-ink3" style="margin:0;font:400 13px/20px ${FONT};color:${C.ink3}">Or paste this link into your browser:<br><a class="o-ink2" href="${escapeHtml(cta.url)}" target="_blank" style="color:${C.ink2};text-decoration:underline;word-wrap:break-word;overflow-wrap:anywhere">${escapeHtml(cta.url)}</a></p>`
+    );
+  }
+  if (spec.note?.trim())
+    blocks.push(gap(10), p(spec.note, "o-ink3", `font:400 13px/20px ${FONT};color:${C.ink3}`));
+  if (closing.length)
+    blocks.push(gap(24), closing.map((s, i) => body(s, i === closing.length - 1)).join("\n"));
+  if (spec.signoff?.trim())
+    blocks.push(gap(14), p(spec.signoff, "o-ink", `font:500 15px/24px ${FONT};color:${C.ink}`));
+  blocks.push(gap(36));
+  blocks.push(`<table ${TABLE} width="100%">
+<tr><td class="o-line" style="border-top:1px solid ${C.line};padding:18px 0 0">
+${footer.map((l) => p(l, "o-ink3", `font:400 12px/18px ${FONT};color:${C.ink3}`)).join("\n")}
+<p class="o-ink3" style="margin:8px 0 0;font:400 12px/18px ${FONT};color:${C.ink3}">Orbit &#183; <a class="o-ink3" href="${SITE_URL}" target="_blank" style="color:${C.ink3};text-decoration:underline">tryorbit.today</a></p>
+</td></tr>
+</table>`);
+  const html = `<!doctype html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>${escapeHtml(spec.subject)}</title>
+<!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
+${STYLE}
+</head>
+<body class="o-page" style="margin:0;padding:0;background-color:${C.page};-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%">
+${preheaderHtml(spec.preheader)}
+<table ${TABLE} width="100%" class="o-page" bgcolor="${C.page}" style="background-color:${C.page}">
+<tr><td align="center" style="padding:0">
+<!--[if mso]><table ${TABLE} width="560" align="center"><tr><td><![endif]-->
+<table ${TABLE} width="100%" style="max-width:560px;margin:0 auto">
+<tr><td class="o-pad" align="left" style="padding:40px 24px 48px">
+${blocks.join("\n")}
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>
+`;
+  const text = cta && !spec.text.includes(cta.url) ? `${spec.text.trimEnd()}
+
+${cta.url}` : spec.text;
+  return { subject: spec.subject, html, text };
 }
 
 // supabase/functions/_shared/session.ts
@@ -509,10 +697,10 @@ async function saveContact(db2, userId, b, now) {
   let phone = cur?.phone_e164 ?? null;
   let country = cur?.phone_country ?? null;
   if ("phone" in b) {
-    const p = checkPhone(b.phone, b.country);
-    if (!p.ok) throw new HttpError(400, "bad_phone", p.message);
-    phone = p.e164;
-    country = p.country;
+    const p2 = checkPhone(b.phone, b.country);
+    if (!p2.ok) throw new HttpError(400, "bad_phone", p2.message);
+    phone = p2.e164;
+    country = p2.country;
   }
   const bool = (v, d) => typeof v === "boolean" ? v : d;
   const emailOn = bool(b.emailOn, cur?.email_on ?? true);
@@ -543,7 +731,25 @@ function readyEmail(o, from = {}) {
     who ?? "Orbit",
     "P.S. This is the one note you get about setup."
   ].filter(Boolean).join("\n\n");
-  return { subject, text };
+  const stats = [
+    ...o.people ? [{ value: o.people.toLocaleString("en-US"), label: "people" }] : [],
+    ...o.messages ? [{ value: o.messages.toLocaleString("en-US"), label: "messages" }] : []
+  ];
+  const done = who ? `${who} here. I'm building Orbit, and yours just finished setting up.` : "Your Orbit just finished setting up.";
+  return renderEmail({
+    subject,
+    preheader: stats.length ? `${what.join(" and ")} are in. ${next}` : `Your network is mapped. ${next}`,
+    headline: subject,
+    paragraphs: [
+      stats.length ? `${done} Your network is mapped and your first suggestions of who to reach out to are waiting.` : `${lead} ${next}`
+    ],
+    stats,
+    cta: { label: "Open Orbit", url: o.appUrl },
+    closing: [reply],
+    signoff: who,
+    footer: "This is the one note you get about setup.",
+    text
+  });
 }
 function readySms(o, from = {}) {
   const who = from.name?.trim();
@@ -570,26 +776,27 @@ async function sendEmail(deps, to, m, replyTo) {
   const res = await (deps.fetch ?? fetch)("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    // text only: a note someone typed has no template; a reply goes to a real inbox when one is set
+    // both parts: the typed note as text, its designed twin as HTML; a reply goes to a real inbox when one is set
     body: JSON.stringify({
       from,
       to: [to],
       subject: m.subject,
       text: m.text,
+      ...m.html ? { html: m.html } : {},
       ...replyTo ? { reply_to: replyTo } : {}
     })
   });
   await res.body?.cancel().catch(() => void 0);
   return res.ok ? { ok: true } : { ok: false, error: `resend ${res.status}` };
 }
-async function sendSms(deps, to, body) {
+async function sendSms(deps, to, body2) {
   const [sid, token, from] = await Promise.all([
     deps.secret("TWILIO_ACCOUNT_SID"),
     deps.secret("TWILIO_AUTH_TOKEN"),
     deps.secret("TWILIO_FROM")
   ]);
   if (!sid || !token || !from) return { ok: false, error: "unconfigured" };
-  const form = new URLSearchParams({ To: to, Body: body });
+  const form = new URLSearchParams({ To: to, Body: body2 });
   form.set(from.startsWith("MG") ? "MessagingServiceSid" : "From", from);
   const res = await (deps.fetch ?? fetch)(
     `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,

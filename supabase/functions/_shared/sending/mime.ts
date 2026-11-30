@@ -1,7 +1,7 @@
 /**
  * The RFC 5322 message Gmail's users.messages.send takes as `raw` (base64url): plain text in UTF-8 (base64 body),
  * RFC 2047 encoded headers when they are not ASCII, threading headers for replies, and X-Orbit-Draft-Id so a sent
- * message can be traced back to its draft (§16.3).
+ * message can be traced back to its draft (§16.3). With `html` the body is multipart/alternative (text, then HTML).
  */
 import { base64url } from '../crypto.ts';
 
@@ -15,6 +15,11 @@ export interface MimeInput {
   ccName?: string;
   subject: string;
   body: string;
+  /**
+   * an HTML twin of `body`, for the emails Orbit sends as the product (the friend invite): the message becomes
+   * multipart/alternative, the text first. The student's own outreach never sets it and stays plain text
+   */
+  html?: string;
   inReplyTo?: string | null;
   references?: string | null;
   draftId: string;
@@ -96,16 +101,36 @@ export function buildMime(m: MimeInput): string {
   if (irt) lines.push(`In-Reply-To: ${irt}`);
   const refs = msgIds(m.references ?? m.inReplyTo);
   if (refs) lines.push(`References: ${refs}`);
-  const body = b64Lines(new TextEncoder().encode(m.body.replace(/\r?\n/g, '\r\n')));
+  const crlf = (s: string) => new TextEncoder().encode(s.replace(/\r?\n/g, '\r\n'));
+  const body = b64Lines(crlf(m.body));
   const files = m.attachments ?? [];
-  if (!files.length) {
-    lines.push('Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64');
-    return `${lines.join('\r\n')}\r\n\r\n${body}\r\n`;
-  }
-  const boundary = `orbit-${m.draftId.replace(/[^\w-]/g, '')}-${files.length}`;
+  const id = m.draftId.replace(/[^\w-]/g, '');
+  // what the reader sees: the text alone, or the text and its HTML twin as alternatives (the richer one last). The
+  // bodies are base64, which has no hyphen, so no boundary can occur inside a part
+  const alt = `orbit-alt-${id}`;
+  const content: string[] =
+    m.html === undefined
+      ? ['Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', body]
+      : [
+          `Content-Type: multipart/alternative; boundary="${alt}"`,
+          '',
+          `--${alt}`,
+          'Content-Type: text/plain; charset="UTF-8"',
+          'Content-Transfer-Encoding: base64',
+          '',
+          body,
+          `--${alt}`,
+          'Content-Type: text/html; charset="UTF-8"',
+          'Content-Transfer-Encoding: base64',
+          '',
+          b64Lines(crlf(m.html)),
+          `--${alt}--`,
+        ];
+  if (!files.length) return `${[...lines, ...content].join('\r\n')}\r\n`;
+  const boundary = `orbit-${id}-${files.length}`;
   lines.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
   const parts = [
-    ['Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', body].join('\r\n'),
+    content.join('\r\n'),
     ...files.map((f) =>
       [
         `Content-Type: ${safeType(f.mimeType)}`,
