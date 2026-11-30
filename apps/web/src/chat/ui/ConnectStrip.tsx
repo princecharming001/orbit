@@ -105,7 +105,10 @@ export function ConnectStrip({
       aria-label="Connect your apps"
       data-testid="connect-strip"
     >
-      <span className="text-[13px] text-ink-3 whitespace-nowrap">Connect your apps</span>
+      {/* a phone keeps the line and its close button on one row with the shorter label */}
+      <span className="text-[13px] text-ink-3 whitespace-nowrap">
+        Connect<span className="max-sm:hidden"> your apps</span>
+      </span>
       <ul className="contents">
         {rows.map((r) => (
           <li key={r.what} className="contents" data-testid={`connect-row-${r.what}`}>
