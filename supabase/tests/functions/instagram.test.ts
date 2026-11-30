@@ -603,7 +603,7 @@ describe('sending', () => {
     });
     const [d] = await t.db.sql<{ id: string; body: string }>`
       insert into orbit.drafts (user_id, person_id, channel, kind, body, status, send_at)
-      values (${s.userId}::uuid, ${p!.id}::uuid, 'instagram', 'bump', 'Just checking in', 'approved', now()) returning id, body`;
+      values (${s.userId}::uuid, ${p!.id}::uuid, 'instagram', 'bump', 'Just checking in', 'approved', ${now()}) returning id, body`;
     const { messageHash } = await import('@orbit/core/safety/rules');
     await t.db.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
