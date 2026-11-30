@@ -45,9 +45,23 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     // no dash and no exclamation mark in what the page says
     const text = await page.getByTestId('send-many').innerText();
     expect(text.split('\n').filter((l) => /[—–]|!(?!=)/.test(l))).toEqual([]);
-    const n = Number((await page.getByTestId('send-many-schedule').innerText()).match(/\d+/)?.[0]);
-    expect(n).toBeGreaterThan(0);
-    await page.getByTestId('send-many-schedule').click();
+    // the plan grows while the demo still finds addresses: read the count once it has settled, so the number read is
+    // the number scheduled (a read a moment before the last address was found said 1 and 6 went)
+    const schedule = page.getByTestId('send-many-schedule');
+    const count = async () => Number((await schedule.innerText()).match(/\d+/)?.[0] ?? 0);
+    let n = 0;
+    await expect
+      .poll(
+        async () => {
+          const before = await count();
+          await page.waitForTimeout(1500);
+          n = await count();
+          return before === n && n > 0;
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(true);
+    await schedule.click();
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('send-many-done-first')).toContainText('The first goes to');
     await page.getByTestId('send-many-see-queue').click();
