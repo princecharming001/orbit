@@ -383,7 +383,7 @@ export function SuggestedRow({
       <h2 id="discover-suggested" className="text-[15px] font-medium tracking-[-0.01em] mb-2.5">
         Suggested for you
       </h2>
-      <ul className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 scroll-thin @3xl:mx-0 @3xl:px-0 @3xl:grid @3xl:grid-cols-2 @6xl:grid-cols-4 @3xl:overflow-visible">
+      <ul className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 pb-2 -mx-4 px-4 scroll-thin @3xl:mx-0 @3xl:px-0 @3xl:scroll-px-0 @3xl:grid @3xl:grid-cols-2 @6xl:grid-cols-4 @3xl:overflow-visible">
         {cards.map((c) => (
           <SuggestionCard key={c.id} card={c} found={found} network={network} />
         ))}

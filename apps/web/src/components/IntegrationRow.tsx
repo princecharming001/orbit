@@ -79,11 +79,12 @@ export function IntegrationRow({
   children?: ReactNode;
   testId?: string;
 }) {
-  // `{cond && <x/>}` children are false when nothing shows: only what renders counts, so a bare row stays centred
+  // `{cond && <x/>}` children are false when nothing shows: only what renders counts, so a bare row stays centred.
+  // A row with a line under its name keeps its mark and switch by the name, however long the line runs.
   const extra = Children.toArray(children).length > 0;
   return (
     <div className="py-4" data-testid={testId}>
-      <div className={cx('flex gap-3.5', extra ? 'items-start' : 'items-center')}>
+      <div className={cx('flex gap-3.5', extra || line ? 'items-start' : 'items-center')}>
         {mark}
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-medium leading-5 text-ink">{name}</div>

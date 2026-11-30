@@ -1137,7 +1137,8 @@ export function MapPage() {
               adding={!!working.busy?.startsWith('linkedin:')}
               onSubmit={(q) => void runSearch(q)}
               compact={!!(target || companyFocus || choices)}
-              placeholder={webMode ? 'Search your introductions' : 'Paste a job link, or a person or company'}
+              // short enough for the side column's search box, which cuts a longer one off
+              placeholder={webMode ? 'Search your introductions' : 'Person, company or job link'}
               hint={reachMode ? undefined : null}
               linkedIn={!webMode}
               autoFocus={reachMode}

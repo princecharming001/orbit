@@ -140,7 +140,8 @@ export function ChatsPage() {
 
 function Group({ title, testId, children }: { title: string; testId: string; children: React.ReactNode }) {
   return (
-    <section className="mb-6 max-w-[760px]" data-testid={testId}>
+    // as wide as the calendar above, so the page keeps one right edge
+    <section className="mb-6" data-testid={testId}>
       <h2 className="label-mono mb-1">{title}</h2>
       <ul className="divide-y divide-line-2">{children}</ul>
     </section>
