@@ -111,6 +111,8 @@ export interface Job {
   postedAt?: string;
   firstSeenAt: string;
   closedAt?: string;
+  /** the day applications close (YYYY-MM-DD), when the source says; today only Greenhouse boards give one */
+  deadline?: string;
 }
 
 /** One requirement read from a posting (plan 44 §6.2). */
@@ -254,6 +256,11 @@ export interface FitAnswers {
   reason: string;
   /** things the student could do, never invented ("Kubernetes is asked for and not on your resume") */
   gaps: string[];
+  /**
+   * what the person in the role does day to day, two or three plain lines from the posting's own text; absent when
+   * the posting does not describe the work, and on rows read before this was asked
+   */
+  dayToDay?: string[];
 }
 
 export type FitCapKind =

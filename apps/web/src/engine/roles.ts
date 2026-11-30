@@ -19,6 +19,7 @@
  */
 import {
   type DismissReason,
+  type FitCapFact,
   fitOnHundred,
   type Job,
   type JobLevel,
@@ -786,6 +787,15 @@ export async function actOnMatch(
     keptAt: new Date().toISOString(),
     searchId: before?.searchId,
   } as KeptMatchRow);
+  // the day they said they applied, kept here for "Applied Nov 21"; taken back with the status
+  const applied = await appliedOf(user.id, match.id);
+  if (status === 'applied' && !applied?.at)
+    await db.kv.put({
+      key: appliedKey(user.id, match.id),
+      value: { ...applied, at: new Date().toISOString() },
+    });
+  else if (status !== 'applied' && status !== 'interviewing' && applied?.at)
+    await db.kv.put({ key: appliedKey(user.id, match.id), value: { ...applied, at: undefined } });
   const meta = { company: match.job.companyName, title: match.job.title, score: match.fit?.score };
   void audit(
     user.id,
@@ -1153,6 +1163,78 @@ export function postedWords(job: Job, now = new Date()): string {
   if (days < 14) return `${days} days ago`;
   if (days < 60) return `${Math.round(days / 7)} weeks ago`;
   return `${Math.round(days / 30)} months ago`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "Dec 5" from a day (YYYY-MM-DD) or a time; the year only when it is not this one. */
+export function dayWords(iso: string | undefined, now = new Date()): string {
+  const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
+  if (!d) return '';
+  const words = `${MONTHS[Number(d[2]) - 1] ?? ''} ${Number(d[3])}`;
+  return Number(d[1]) === now.getFullYear() ? words : `${words}, ${d[1]}`;
+}
+
+/**
+ * The one time signal a role shows: "Closes Dec 5" when the posting gives a deadline that has not passed (`soon`
+ * within a week), otherwise "Posted 3 days ago". A deadline matters more than when it went up.
+ */
+export function timeSignal(
+  job: Job,
+  now = new Date(),
+): { text: string; kind: 'closes' | 'posted'; soon?: boolean } | undefined {
+  const today = now.toISOString().slice(0, 10);
+  if (job.deadline && job.deadline >= today) {
+    const days = Math.round((Date.parse(job.deadline) - Date.parse(today)) / 86_400_000);
+    return {
+      text: days === 0 ? 'Closes today' : `Closes ${dayWords(job.deadline, now)}`,
+      kind: 'closes',
+      soon: days <= 7,
+    };
+  }
+  const posted = postedWords(job, now);
+  return posted ? { text: `Posted ${posted.toLowerCase()}`, kind: 'posted' } : undefined;
+}
+
+/** The posting's must-have skills, each met or missing: what "Why this score" lists. Nice-to-haves are left out. */
+export function mustHaves(m: RoleMatch): { name: string; met: boolean; listedOnly: boolean }[] {
+  return (m.answers?.skills ?? [])
+    .filter((s) => s.need === 'must')
+    .map((s) => ({ name: s.name, met: s.answer !== 'none', listedOnly: s.answer === 'listed' }))
+    .sort((a, b) => Number(b.met) - Number(a.met));
+}
+
+/**
+ * The dealbreakers for this student: the caps on the score, which are already facts about them set against the
+ * posting (no sponsorship only when they said they need it, a degree they do not have, a graduation year outside the
+ * window, on site in a place they ruled out). A posting that says little is not one.
+ */
+export function dealbreakersOf(m: RoleMatch): FitCapFact[] {
+  return (m.fit?.caps ?? []).filter((c) => c.kind !== 'thin');
+}
+
+// ---- after applying: when, and a note (kept in this browser) -----------------------------------------------------
+
+/** When the student said they applied, and their one-line note. The server keeps neither, so this browser does. */
+export interface AppliedNote {
+  at?: string;
+  note?: string;
+}
+export const appliedKey = (userId: string, matchId: string) => `roles:applied:${userId}:${matchId}`;
+
+export async function appliedOf(userId: string, matchId: string): Promise<AppliedNote | undefined> {
+  return (await db.kv.get(appliedKey(userId, matchId)))?.value as AppliedNote | undefined;
+}
+
+export async function saveAppliedNote(userId: string, matchId: string, note: string): Promise<void> {
+  const had = await appliedOf(userId, matchId);
+  await db.kv.put({ key: appliedKey(userId, matchId), value: { ...had, note: note.trim() || undefined } });
+}
+
+/** "Applied Nov 21", or "Applied" when this browser did not see it happen. */
+export function appliedWords(status: MatchStatus, a: AppliedNote | undefined, now = new Date()): string {
+  const word = status === 'interviewing' ? 'Interviewing' : 'Applied';
+  const day = status === 'applied' ? dayWords(a?.at, now) : '';
+  return day ? `${word} ${day}` : word;
 }
 
 const PART_NAMES = {

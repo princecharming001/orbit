@@ -164,6 +164,7 @@ describe('where to apply, and the card facts', () => {
     const m = match('a', 'Stripe', 7, {
       job: job('a', 'Stripe', { remote: 'hybrid', level: 'intern', pay: { min: 45, per: 'hour' } }),
     });
-    expect(factsOf(m)).toEqual(['San Francisco', 'Hybrid', 'Internship', '$45/hr']);
+    // the place (how remote, said with it) and the pay; the level is not a fact the card shows
+    expect(factsOf(m)).toEqual(['San Francisco, hybrid', '$45/hr']);
   });
 });

@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { JobRequirement, RoleProfile } from '../../../packages/core/src/roles/types.ts';
+import { deadlineDay, jobOf } from '../../functions/_shared/roles/candidates.ts';
 import { evidenceOf } from '../../functions/_shared/roles/profile.ts';
 import {
   answersFor,
@@ -62,6 +63,103 @@ describe('gaps and reasons stay whole', () => {
       'SQL is required and is not on your resume. Learn it and add a project that uses it, for example a class project with a real dataset and queries you wrote yourself.';
     expect(wholeSentences(long, 120)).toBe('SQL is required and is not on your resume.');
     expect(wholeSentences(`${'word '.repeat(60)}end`, 100)).toBe('');
+  });
+});
+
+describe('what the job is day to day', () => {
+  const profile: RoleProfile = {
+    level: 'student',
+    courses: [],
+    experience: [],
+    projects: [],
+    skills: [],
+    kinds: [],
+    wants: { levels: [], places: [], notPlaces: [], remote: false },
+    eligibility: {},
+    sources: ['resume'],
+    fullTimeMonths: 0,
+  };
+  const settle = (work?: string[]) =>
+    settleAnswers(
+      {
+        posting: 'J1',
+        skills: [],
+        experience: { answer: 'none', you: '', posting: '' },
+        education: { answer: 'unsaid', you: '', posting: '' },
+        level: { answer: 'at', you: '', posting: '' },
+        reason: '',
+        gaps: [],
+        ...(work ? { work } : {}),
+      },
+      [],
+      profile,
+      evidenceOf(profile),
+      'Build tools the finance team uses.',
+      { places: [] },
+    );
+
+  it('keeps two or three plain lines, in plain punctuation', () => {
+    const a = settle([
+      'Build tools the finance team uses to close the books.',
+      'Ship a project to production \u2014 with a mentor!',
+      'Review code with four engineers.',
+      'A fourth line is one too many.',
+    ]);
+    expect(a.dayToDay).toEqual([
+      'Build tools the finance team uses to close the books.',
+      'Ship a project to production, with a mentor.',
+      'Review code with four engineers.',
+    ]);
+  });
+
+  it('is left out when the model gave none, an empty list, or lines too long to keep whole', () => {
+    expect('dayToDay' in settle()).toBe(false);
+    expect('dayToDay' in settle([])).toBe(false);
+    expect('dayToDay' in settle([`${'word '.repeat(60)}end`, '  '])).toBe(false);
+  });
+});
+
+describe('the day applications close', () => {
+  it('is a day when the source wrote a date, and nothing otherwise', () => {
+    expect(deadlineDay('2026-12-05')).toBe('2026-12-05');
+    expect(deadlineDay('2026-12-05T23:59:59-08:00')).toBe('2026-12-05');
+    expect(deadlineDay('December 5, 2026')).toBe('2026-12-05');
+    expect(deadlineDay('rolling')).toBeUndefined();
+    expect(deadlineDay('')).toBeUndefined();
+    expect(deadlineDay(null)).toBeUndefined();
+  });
+
+  it('rides on the role only when the stored row has one', () => {
+    const row = {
+      id: 'j1',
+      source: 'greenhouse' as const,
+      external_id: '1',
+      company_key: 'acme',
+      company_name: 'Acme',
+      company_domain: null,
+      company_logo_url: null,
+      title: 'Engineer',
+      title_key: 'engineer',
+      team: null,
+      family: null,
+      level: null,
+      employment: null,
+      places: [],
+      countries: [],
+      remote: null,
+      term: null,
+      pay: null,
+      sponsorship: null,
+      degrees: [],
+      url: 'https://boards.greenhouse.io/acme/jobs/1',
+      apply_url: null,
+      posted_at: null,
+      first_seen_at: '2026-11-20T00:00:00.000Z',
+      closed_at: null,
+    };
+    expect('deadline' in jobOf(row)).toBe(false);
+    expect('deadline' in jobOf({ ...row, deadline: 'soon' })).toBe(false);
+    expect(jobOf({ ...row, deadline: '2026-12-05' }).deadline).toBe('2026-12-05');
   });
 });
 

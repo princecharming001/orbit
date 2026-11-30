@@ -17,14 +17,14 @@ import {
   type User,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { RefreshCw, UserRound } from 'lucide-react';
+import { Bookmark, Check, RefreshCw, SlidersHorizontal, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CompaniesView, companyGroups } from '../components/roles/CompaniesView';
 import { openProfileReview, ProfileSetup } from '../components/roles/ProfileSetup';
-import { RoleCards, RoleCardsSkeleton } from '../components/roles/RoleCards';
+import { RoleCards, RoleCardsSkeleton, RolesEmpty } from '../components/roles/RoleCards';
 import { RoleFiltersBar } from '../components/roles/RoleFilters';
-import { RolePanel } from '../components/roles/RolePanel';
+import { RolePanel, RolePanelSkeleton } from '../components/roles/RolePanel';
 import { RolesCoverage } from '../components/roles/RolesCoverage';
 import { db } from '../db/schema';
 import { useFeature } from '../engine/features';
@@ -372,12 +372,12 @@ function RolesBody({ user }: { user: User }) {
   const total = search?.listed ?? 0;
   const read = search?.read ?? 0;
   const noneRead = running && table.length === 0;
-  const panel = (m: RoleMatch, heading: boolean) => (
+  const panel = (m: RoleMatch, sheet: boolean) => (
     <RolePanel
       key={m.id}
       match={m}
       user={user}
-      heading={heading}
+      sheet={sheet}
       path={pathOf(paths, m.job.companyName)}
       paths={paths}
       intros={intros.get(normalizeCompany(m.job.companyName))}
@@ -387,34 +387,44 @@ function RolesBody({ user }: { user: User }) {
       onDismiss={(r) => dismiss(m, r)}
     />
   );
+  const forYou = <Button onClick={() => set({ view: 'roles' })}>See roles for you</Button>;
   const empty =
     place.view === 'saved' ? (
-      <div data-testid="roles-saved-empty">
-        <EmptyState title="Nothing saved yet" body="Save a role and it waits here." />
-      </div>
+      <RolesEmpty
+        icon={<Bookmark size={18} aria-hidden />}
+        title="Nothing saved yet"
+        body="Save a role and it waits here."
+        action={table.length ? forYou : undefined}
+        testId="roles-saved-empty"
+      />
     ) : place.view === 'applied' ? (
-      <div data-testid="roles-applied-empty">
-        <EmptyState title="Nothing applied to yet" body="Press Apply on a role, then say you applied." />
-      </div>
+      <RolesEmpty
+        icon={<Check size={18} aria-hidden />}
+        title="Nothing applied to yet"
+        body="Press Apply on a role, then say you applied."
+        action={table.length ? forYou : undefined}
+        testId="roles-applied-empty"
+      />
     ) : table.length ? (
-      <div data-testid="roles-filtered-empty">
-        <EmptyState
-          title="No roles match"
-          action={
-            <Button onClick={() => set({ filters: { ...DEFAULT_FILTERS, sort: place.filters.sort } })}>
-              Clear the filters
-            </Button>
-          }
-        />
-      </div>
+      <RolesEmpty
+        icon={<SlidersHorizontal size={18} aria-hidden />}
+        title="No roles match"
+        body="Nothing fits every filter at once."
+        action={
+          <Button onClick={() => set({ filters: { ...DEFAULT_FILTERS, sort: place.filters.sort } })}>
+            Clear the filters
+          </Button>
+        }
+        testId="roles-filtered-empty"
+      />
     ) : !running && search?.done ? (
-      <div data-testid="roles-empty">
-        <EmptyState
-          title="No open roles for this profile yet"
-          body="Tick more kinds of role or add a place. Orbit reads new roles every night."
-          action={<Button onClick={() => set({ editing: true })}>Edit your profile</Button>}
-        />
-      </div>
+      <RolesEmpty
+        icon={<UserRound size={18} aria-hidden />}
+        title="No open roles for this profile yet"
+        body="Tick more kinds of role or add a place. Orbit reads new roles every night."
+        action={<Button onClick={() => set({ editing: true })}>Edit your profile</Button>}
+        testId="roles-empty"
+      />
     ) : null;
   const cards = noneRead ? (
     <RoleCardsSkeleton />
@@ -572,17 +582,18 @@ function RolesBody({ user }: { user: User }) {
                 </button>
               </p>
             )}
-          {wide && listed.length > 0 ? (
+          {wide && (listed.length > 0 || noneRead) ? (
+            // while the first roles are read the same two panes stand in grey: nothing moves when they arrive
             <div
               className="grid h-[calc(100dvh-260px)] min-h-[560px] grid-cols-[minmax(340px,420px)_minmax(0,1fr)] overflow-hidden rounded-[14px] border border-line bg-canvas"
-              data-testid="roles-split"
+              data-testid={noneRead ? 'roles-split-loading' : 'roles-split'}
             >
               <div className="min-h-0 overflow-y-auto border-r border-line-2">{cards}</div>
-              <div className="min-h-0 overflow-y-auto px-7 py-6" data-testid="roles-open">
-                {opened && panel(opened, true)}
+              <div className="min-h-0 overflow-y-auto" data-testid="roles-open">
+                {opened && !noneRead ? panel(opened, false) : <RolePanelSkeleton />}
               </div>
             </div>
-          ) : listed.length > 0 ? (
+          ) : listed.length > 0 || noneRead ? (
             <div className="overflow-hidden rounded-[14px] border border-line bg-canvas">{cards}</div>
           ) : (
             cards
@@ -606,9 +617,11 @@ function RolesBody({ user }: { user: User }) {
           onClose={close}
           title={opened ? `${opened.job.title}` : ''}
           width={560}
+          back="Roles"
+          flush
           testId="role-drawer"
         >
-          {opened && panel(opened, false)}
+          {opened && panel(opened, true)}
         </Drawer>
       )}
     </div>

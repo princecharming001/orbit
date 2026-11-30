@@ -1,6 +1,6 @@
 import { FUNCTION_LABELS, initials } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, CircleAlert, Info, Instagram, MessageCircle, Twitter, X } from 'lucide-react';
+import { Check, ChevronLeft, CircleAlert, Info, Instagram, MessageCircle, Twitter, X } from 'lucide-react';
 import {
   type ButtonHTMLAttributes,
   type CSSProperties,
@@ -820,6 +820,8 @@ export function Drawer({
   children,
   width = 520,
   footer,
+  back,
+  flush,
   testId,
 }: {
   open: boolean;
@@ -829,6 +831,13 @@ export function Drawer({
   width?: number;
   /** a quiet line pinned to the foot of the panel (a link to the full page) */
   footer?: ReactNode;
+  /**
+   * where closing goes back to ("Roles"): the header is then a Back button with that word, the way a full-height
+   * sheet on a phone reads, and the title is kept for screen readers only
+   */
+  back?: string;
+  /** the content brings its own padding (a pinned header or a bar at the foot runs edge to edge) */
+  flush?: boolean;
   /** names the panel for tests: `x`, and its parts `x-title`, `x-close`, `x-backdrop` */
   testId?: string;
 }) {
@@ -854,29 +863,54 @@ export function Drawer({
         aria-labelledby={title ? titleId : undefined}
         data-testid={testId}
       >
-        <div className="shrink-0 border-b border-line pl-5 pr-3 h-14 flex items-center justify-between gap-3">
-          {/* focus lands on the title, so a screen reader says what opened; Tab then walks the panel */}
-          <h2
-            id={titleId}
-            tabIndex={-1}
-            data-autofocus
-            className="min-w-0 truncate text-[15px] font-medium focus:outline-none"
-            data-testid={testId && `${testId}-title`}
-          >
-            {title}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 p-2 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-            aria-label="Close"
-            data-testid={testId && `${testId}-close`}
-          >
-            <X size={16} />
-          </button>
-        </div>
+        {back ? (
+          <div className="shrink-0 border-b border-line-2 px-2 h-12 flex items-center">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-9 items-center gap-0.5 rounded-md pl-1.5 pr-3 text-[14px] font-medium text-ink hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              data-testid={testId && `${testId}-close`}
+            >
+              <ChevronLeft size={18} aria-hidden />
+              {back}
+            </button>
+            <h2
+              id={titleId}
+              tabIndex={-1}
+              data-autofocus
+              className="sr-only"
+              data-testid={testId && `${testId}-title`}
+            >
+              {title}
+            </h2>
+          </div>
+        ) : (
+          <div className="shrink-0 border-b border-line pl-5 pr-3 h-14 flex items-center justify-between gap-3">
+            {/* focus lands on the title, so a screen reader says what opened; Tab then walks the panel */}
+            <h2
+              id={titleId}
+              tabIndex={-1}
+              data-autofocus
+              className="min-w-0 truncate text-[15px] font-medium focus:outline-none"
+              data-testid={testId && `${testId}-title`}
+            >
+              {title}
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              className="shrink-0 p-2 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              aria-label="Close"
+              data-testid={testId && `${testId}-close`}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
         {/* its own container, so what is inside lays itself out for the panel's width, not the window's */}
-        <div className="@container flex-1 min-h-0 overflow-y-auto scroll-thin p-5">{children}</div>
+        <div className={cx('@container flex-1 min-h-0 overflow-y-auto scroll-thin', !flush && 'p-5')}>
+          {children}
+        </div>
         {footer && (
           <div className="shrink-0 border-t border-line px-5 h-12 flex items-center text-[12.5px]">
             {footer}

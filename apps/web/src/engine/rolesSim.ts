@@ -45,7 +45,7 @@ import {
   yearMonth,
 } from '@orbit/core';
 import type { TitleFamily } from '@orbit/core/search';
-import { SAMPLE_COVERAGE, SAMPLE_JOBS, type SampleJob, SKILL_WORDS } from './rolesSample';
+import { SAMPLE_COVERAGE, SAMPLE_JOBS, type SampleJob, SKILL_WORDS, workOf } from './rolesSample';
 
 /** What the server says when it could not read roles closely (supabase/functions/_shared/roles/score.ts). */
 export const NOT_READ_NOTE =
@@ -324,7 +324,17 @@ function answersFor(p: RoleProfile, s: SampleJob): FitAnswers {
         (x) => `${x.name} is listed but not shown in your work: a line about where you used it would count`,
       ),
   ];
-  return { skills, experience, education, level, caps, reason, gaps };
+  const dayToDay = workOf(s);
+  return {
+    skills,
+    experience,
+    education,
+    level,
+    caps,
+    reason,
+    gaps,
+    ...(dayToDay.length ? { dayToDay } : {}),
+  };
 }
 
 /** A sample posting's facts as the requirements the server reads from a posting (plan 44 §6.2). */
@@ -469,6 +479,9 @@ export function createRolesSim(
       url: s.url,
       postedAt: posted,
       firstSeenAt: posted,
+      ...(s.closesInDays !== undefined
+        ? { deadline: new Date(now().getTime() + s.closesInDays * 86_400_000).toISOString().slice(0, 10) }
+        : {}),
       ...(st.closed.includes(s.id) ? { closedAt: now().toISOString() } : {}),
     };
   };

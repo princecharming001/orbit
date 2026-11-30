@@ -1,26 +1,32 @@
 /**
- * Plan 45 §4.3: one role, open beside the list (or in a drawer on a narrow screen). The header has Apply, where it
- * goes, Save and a menu. The way in comes first, since it is what Orbit is for: the people the student knows there,
- * alumni, and intros through friends, each with one button that writes the message right here (a referral ask, a
- * first message, an intro request), shown under the person. Find people looks on LinkedIn without leaving the pane:
- * the people it finds are rows here too, added to Orbit only when the student acts on one. Then the fit as a ring
- * with its four parts, the requirements as a checklist, and what would raise it.
+ * One role, open beside the list (or as a full-height sheet on a phone), in the order a student decides in. The
+ * header (title, company, place, pay, and Apply with where it goes) stays in place while the rest scrolls. Then the
+ * way in, since it is what Orbit is for: the people the student knows there, alumni, and intros through friends,
+ * each with one button that writes the message right here; Find people looks on LinkedIn without leaving. Then why
+ * the score is what it is (the posting's must-haves, met or missing; the parts of the score behind one click), what
+ * the job is day to day, and the dealbreakers that apply to this student. After Apply the same row asks whether they
+ * applied, then holds when they did and a one-line note.
  */
 import type { DismissReason, MatchStatus, RoleMatch, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Bookmark, BookmarkCheck, Check, ExternalLink } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Check, ChevronDown, ExternalLink, TriangleAlert, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import type { FindStop } from '../../engine/companyFinds';
 import {
+  type AppliedNote,
+  appliedKey,
+  appliedWords,
   applyWhere,
   BAND_WORDS,
   DISMISS_REASONS,
+  dealbreakersOf,
+  mustHaves,
   partWords,
-  postedWords,
   type RoleIntro,
   type RolePath,
+  saveAppliedNote,
 } from '../../engine/roles';
 import {
   askIntroForRole,
@@ -37,13 +43,11 @@ import {
   writeFirst,
   writeToFind,
 } from '../../engine/rolesWayIn';
-import { Avatar, Button, cx, Select, Spinner, useToast } from '../../ui';
+import { Avatar, Button, cx, Skeleton, useToast } from '../../ui';
 import { RowMenu } from '../../ui/RowMenu';
-import { Bars } from '../../ui/table';
 import { CompanyLogo } from '../CompanyLogo';
 import { MessagePane } from '../DraftMessage';
-import { STATUS_WORDS } from './parts';
-import { FitRing, factsOf } from './RoleCards';
+import { FactsLine, FitRing } from './RoleCards';
 import { companyHref } from './RolesTable';
 
 const CLOSE_WORDS = ['', 'Light tie', 'Warm tie', 'Strong tie', 'Close tie'];
@@ -55,7 +59,7 @@ export function RolePanel({
   paths,
   intros: given,
   sources,
-  heading,
+  sheet,
   onSave,
   onStatus,
   onDismiss,
@@ -68,14 +72,13 @@ export function RolePanel({
   intros?: RoleIntro[];
   /** what the profile was read from: the gaps say "resume" or "profile" */
   sources?: ('resume' | 'linkedin')[];
-  /** show the title here (the pane); a drawer has it in its own header */
-  heading?: boolean;
+  /** a phone's full-height sheet: the header scrolls with the rest, and Apply is a bar at the foot */
+  sheet?: boolean;
   onSave: () => void;
   onStatus: (s: MatchStatus) => void;
   onDismiss: (reason: DismissReason) => void;
 }) {
   const j = match.job;
-  const f = match.fit;
   const [intros, setIntros] = useState<RoleIntro[] | undefined>(given);
   useEffect(() => {
     if (given) {
@@ -90,282 +93,421 @@ export function RolePanel({
     };
   }, [user.id, j.companyName, given]);
   const saved = match.status !== 'new' && match.status !== 'dismissed';
+  const acted = match.status === 'applied' || match.status === 'interviewing';
   const closed = !!j.closedAt || match.state === 'gone';
-  const apply = applyWhere(j);
-  const [askApplied, setAskApplied] = useState(false);
-  useEffect(() => setAskApplied(false), [match.id]);
-  const known = path.known[0];
-  const posted = postedWords(j);
+  const work = match.answers?.dayToDay ?? [];
+  const breakers = dealbreakersOf(match);
+  const pad = sheet ? 'px-5' : 'px-7';
+  const step = <ApplyStep match={match} user={user} closed={closed} wide={sheet} onStatus={onStatus} />;
   return (
-    <div className="text-[13.5px]" data-testid="role-panel">
-      <header>
-        <div className="flex items-center gap-3">
-          <CompanyLogo name={j.companyName} domain={j.companyDomain} size={40} decorative />
-          <div className="min-w-0">
-            <Link
-              to={companyHref(j.companyName, paths)}
-              className="block truncate text-[14px] font-medium hover:underline"
-              data-testid="role-panel-company"
+    <div
+      className={cx('role-in text-[13.5px] leading-[20px]', sheet && 'flex min-h-full flex-col')}
+      data-testid="role-panel"
+    >
+      <header
+        className={cx(
+          pad,
+          'border-b border-line-2 bg-canvas pb-4',
+          sheet ? 'pt-4' : 'sticky top-0 z-10 pt-6',
+        )}
+      >
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[8px] bg-canvas-2">
+            <CompanyLogo name={j.companyName} domain={j.companyDomain} size={36} decorative />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2
+              className="text-[16px] font-medium leading-[22px] tracking-[-0.01em]"
+              data-testid="role-panel-title"
             >
-              {j.companyName}
-            </Link>
-            {posted && <p className="text-[12.5px] text-ink-3">Posted {posted.toLowerCase()}</p>}
+              {j.title}
+            </h2>
+            <FactsLine
+              match={match}
+              testId="role-panel-facts"
+              className="mt-0.5 text-[13px] text-ink-3"
+              company={
+                <Link
+                  to={companyHref(j.companyName, paths)}
+                  className="text-ink-2 hover:text-ink hover:underline"
+                  data-testid="role-panel-company"
+                >
+                  {j.companyName}
+                </Link>
+              }
+            />
+          </div>
+          <div className="-mr-1.5 -mt-0.5 flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={onSave}
+              aria-pressed={saved}
+              aria-label={saved ? 'Saved' : 'Save'}
+              title={saved ? 'Saved' : 'Save'}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
+              data-testid="role-panel-save"
+            >
+              {saved ? <BookmarkCheck size={17} className="text-ink" /> : <Bookmark size={17} />}
+            </button>
+            <RowMenu
+              label="More for this role"
+              items={[
+                ...(match.status === 'applied'
+                  ? [
+                      {
+                        label: 'Now interviewing',
+                        onSelect: () => onStatus('interviewing'),
+                        testId: 'role-status-interviewing',
+                      },
+                    ]
+                  : []),
+                ...(acted
+                  ? [
+                      {
+                        label: 'Not applied after all',
+                        onSelect: () => onStatus('saved'),
+                        testId: 'role-status-saved',
+                      },
+                    ]
+                  : []),
+                ...DISMISS_REASONS.map((r) => ({
+                  label: r.label,
+                  onSelect: () => onDismiss(r.value),
+                  testId: `role-dismiss-${r.value}`,
+                })),
+                ...(j.url
+                  ? [
+                      {
+                        label: 'Open posting',
+                        icon: <ExternalLink size={13} className="text-ink-3" aria-hidden />,
+                        onSelect: () => window.open(j.url, '_blank', 'noopener,noreferrer'),
+                      },
+                    ]
+                  : []),
+              ]}
+              testId="role-panel-dismiss"
+            />
           </div>
         </div>
-        {heading && (
-          <h2
-            className="mt-3 text-[21px] font-medium leading-tight tracking-[-0.015em]"
-            data-testid="role-panel-title"
-          >
-            {j.title}
-          </h2>
-        )}
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {[...factsOf(match), j.team, j.term].filter(Boolean).map((x) => (
-            <span
-              key={x}
-              className="inline-flex h-6 items-center rounded-full bg-canvas-2 px-2.5 text-[12px] text-ink-2"
-            >
-              {x}
-            </span>
-          ))}
-        </div>
-        {closed && (
-          <p className="mt-3 text-[13px] text-bad" data-testid="role-panel-closed">
-            No longer listed. The company took the posting down.
-          </p>
-        )}
-        {!closed && known && (
-          <p className="mt-4 text-[13px] font-medium text-accent" data-testid="role-panel-tip">
-            Ask {known.name.split(' ')[0]} for a referral before you apply.
-          </p>
-        )}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {!closed && apply.href && (
-            <a
-              href={apply.href}
-              target="_blank"
-              rel="noreferrer noopener"
-              onClick={() => setAskApplied(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-ink px-4 text-[14px] font-medium text-white hover:bg-[#262626]"
-              data-testid="role-panel-open-posting"
-            >
-              Apply <ExternalLink size={13} aria-hidden />
-            </a>
-          )}
-          <Button onClick={onSave} aria-pressed={saved} data-testid="role-panel-save">
-            {saved ? <BookmarkCheck size={15} className="text-accent" /> : <Bookmark size={15} />}
-            {saved ? STATUS_WORDS[match.status] : 'Save'}
-          </Button>
-          {saved && (
-            <Select
-              value={match.status}
-              onChange={(e) => onStatus(e.target.value as MatchStatus)}
-              aria-label="Where it stands"
-              className="h-9 text-[13px]"
-              data-testid="role-panel-status"
-            >
-              {(['saved', 'applied', 'interviewing'] as const).map((s) => (
-                <option key={s} value={s}>
-                  {STATUS_WORDS[s]}
-                </option>
-              ))}
-            </Select>
-          )}
-          <RowMenu
-            label="More for this role"
-            align="left"
-            items={DISMISS_REASONS.map((r) => ({
-              label: r.label,
-              onSelect: () => onDismiss(r.value),
-              testId: `role-dismiss-${r.value}`,
-            }))}
-            testId="role-panel-dismiss"
-          />
-        </div>
-        {!closed && apply.href && (
-          <p className="mt-2 text-[12px] text-ink-3" data-testid="role-apply-where">
-            Applies on {apply.words}
-          </p>
-        )}
-        {askApplied && match.status !== 'applied' && match.status !== 'interviewing' && (
-          <div
-            className="mt-3 flex flex-wrap items-center gap-2 rounded-[10px] bg-canvas-2 px-3 py-2"
-            data-testid="role-applied-ask"
-          >
-            <span className="mr-auto text-[13px]">Did you apply?</span>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => {
-                setAskApplied(false);
-                onStatus('applied');
-              }}
-              data-testid="role-applied-yes"
-            >
-              Yes, I applied
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setAskApplied(false)}>
-              Not yet
-            </Button>
-          </div>
-        )}
+        {!sheet && <div className="mt-4">{step}</div>}
       </header>
 
-      <Section title="Your way in" testId="role-panel-way-in">
-        <WayIn match={match} user={user} path={path} intros={intros} />
-      </Section>
-
-      <Section title="How you fit" testId="role-panel-fit">
-        {f ? (
-          <FitBlock match={match} sources={sources} />
-        ) : (
-          <p className="text-[13px] text-ink-2" data-testid="role-panel-rough">
-            Not read closely yet.{' '}
-            {match.roughFit
-              ? `${Math.round(match.roughFit.skills * 100)}% of the skills it names are on your profile${
-                  match.roughFit.level ? ', at your level' : ''
-                }.`
-              : ''}
-          </p>
-        )}
-      </Section>
-
-      <Requirements match={match} />
-
-      {(match.gaps ?? match.answers?.gaps ?? []).length > 0 && (
-        <Section title="What would raise it" testId="role-panel-gaps">
-          <ul className="space-y-1.5">
-            {(match.gaps ?? match.answers?.gaps ?? []).map((g) => (
-              <li key={g} className="flex gap-2 text-[13px] leading-relaxed text-ink-2">
-                <span className="mt-[9px] h-1 w-1 shrink-0 rounded-full bg-ink-3" aria-hidden />
-                {g}
-              </li>
-            ))}
-          </ul>
+      <div className={cx(pad, 'pb-8', sheet && 'flex-1')}>
+        <Section title="Your way in" testId="role-panel-way-in" first>
+          <WayIn match={match} user={user} path={path} intros={intros} />
         </Section>
+
+        <Section title="Why this score" testId="role-panel-fit">
+          {match.fit ? (
+            <WhyScore match={match} sources={sources} />
+          ) : (
+            <p className="text-ink-2" data-testid="role-panel-rough">
+              Not read closely yet.{' '}
+              {match.roughFit
+                ? `${Math.round(match.roughFit.skills * 100)}% of the skills it names are on your profile${
+                    match.roughFit.level ? ', at your level' : ''
+                  }.`
+                : ''}
+            </p>
+          )}
+        </Section>
+
+        {work.length > 0 && (
+          <Section title="What you'd do" testId="role-panel-work">
+            <ul className="space-y-1.5">
+              {work.map((w) => (
+                <li key={w} className="flex gap-2.5">
+                  <span className="mt-[9px] h-[3px] w-[3px] shrink-0 rounded-full bg-ink-3" aria-hidden />
+                  {w}
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {breakers.length > 0 && (
+          <Section title="Dealbreakers" testId="role-panel-dealbreakers">
+            <ul className="space-y-1.5">
+              {breakers.map((c) => (
+                <li
+                  key={c.kind}
+                  className="flex items-start gap-2.5"
+                  title={c.quote ? `The posting says: "${c.quote}"` : undefined}
+                  data-testid="role-panel-dealbreaker"
+                  data-kind={c.kind}
+                >
+                  <TriangleAlert size={14} className="mt-[3px] shrink-0 text-warn" aria-hidden />
+                  {c.label}
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+      </div>
+
+      {sheet && (
+        <div className="sticky bottom-0 z-10 border-t border-line-2 bg-canvas px-5 pb-[max(12px,env(safe-area-inset-bottom))] pt-3">
+          {step}
+        </div>
       )}
     </div>
   );
 }
 
-function Section({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
+/** The open role before there is one to show: the pane's own shape, so nothing jumps when it arrives. */
+export function RolePanelSkeleton() {
   return (
-    <section className="mt-6 border-t border-line-2 pt-5" aria-label={title} data-testid={testId}>
-      <h3 className="mb-3 text-[14px] font-medium">{title}</h3>
+    <div className="loading-in" data-testid="role-panel-skeleton" aria-hidden>
+      <div className="border-b border-line-2 px-7 pb-4 pt-6">
+        <div className="flex items-start gap-3">
+          <Skeleton className="h-9 w-9 !rounded-[8px]" />
+          <span className="flex-1 space-y-2 py-0.5">
+            <Skeleton className="h-4 w-56" />
+            <Skeleton className="h-3 w-40" />
+          </span>
+        </div>
+        <Skeleton className="mt-4 h-9 w-24" />
+      </div>
+      <div className="px-7">
+        {[3, 3, 2].map((rows, s) => (
+          <div key={s} className={cx('py-6', s > 0 && 'border-t border-line-2')}>
+            <Skeleton className="mb-4 h-3.5 w-28" />
+            <div className="space-y-3">
+              {Array.from({ length: rows }, (_, i) => (
+                <Skeleton key={i} className="h-3" style={{ width: `${70 - i * 14}%` }} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Section({
+  title,
+  children,
+  testId,
+  first,
+}: {
+  title: string;
+  children: ReactNode;
+  testId?: string;
+  first?: boolean;
+}) {
+  return (
+    <section
+      className={cx('py-6', !first && 'border-t border-line-2')}
+      aria-label={title}
+      data-testid={testId}
+    >
+      <h3 className="mb-3 text-[13.5px] font-medium">{title}</h3>
       {children}
     </section>
   );
 }
 
-/** The ring, the band and the four parts as short bars; each part's words on hover. */
-function FitBlock({ match, sources }: { match: RoleMatch; sources?: ('resume' | 'linkedin')[] }) {
-  const f = match.fit!;
-  const parts = partWords(match, sources);
-  return (
-    <div>
-      <div className="flex items-center gap-3">
-        <FitRing match={match} size={52} />
-        <div className="min-w-0">
-          <p className="text-[14px] font-medium">{BAND_WORDS[f.band]}</p>
-          {(match.reason ?? match.answers?.reason) && (
-            <p className="text-[13px] text-ink-2" data-testid="role-panel-reason">
-              {match.reason ?? match.answers?.reason}
-            </p>
+/**
+ * Apply, and what follows it, in one place: the button with where it goes; once pressed, "Did you apply?" in the
+ * same row; once answered, when they applied and a one-line note. `wide` (the sheet's bar) gives Apply the full width.
+ */
+function ApplyStep({
+  match,
+  user,
+  closed,
+  wide,
+  onStatus,
+}: {
+  match: RoleMatch;
+  user: User;
+  closed: boolean;
+  wide?: boolean;
+  onStatus: (s: MatchStatus) => void;
+}) {
+  const j = match.job;
+  const apply = applyWhere(j);
+  const acted = match.status === 'applied' || match.status === 'interviewing';
+  const [asking, setAsking] = useState(false);
+  const kept = useLiveQuery(
+    async () => ((await db.kv.get(appliedKey(user.id, match.id)))?.value ?? null) as AppliedNote | null,
+    [user.id, match.id],
+  );
+  const [note, setNote] = useState<string>();
+  const shown = note ?? kept?.note ?? '';
+  const keep = () => {
+    if (note !== undefined && note.trim() !== (kept?.note ?? ''))
+      void saveAppliedNote(user.id, match.id, note);
+  };
+  if (acted)
+    return (
+      <div
+        className={cx('flex min-h-9 gap-x-3 gap-y-2', wide ? 'flex-col' : 'flex-wrap items-center')}
+        data-testid="role-applied"
+      >
+        <span
+          className="inline-flex shrink-0 items-center gap-1.5 font-medium"
+          data-testid="role-applied-when"
+        >
+          <Check size={15} strokeWidth={2.5} className="text-accent" aria-hidden />
+          {appliedWords(match.status, kept ?? undefined)}
+        </span>
+        <input
+          value={shown}
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={keep}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          }}
+          maxLength={200}
+          placeholder="Add a note, like who you spoke to"
+          aria-label="A note on this application"
+          className={cx(
+            'h-9 min-w-0 rounded-[6px] border border-transparent bg-canvas-2 px-3 text-[13.5px] placeholder:text-ink-3 focus:border-line focus:bg-canvas focus:outline-none',
+            wide ? 'w-full shrink-0' : 'flex-1',
           )}
-        </div>
+          data-testid="role-applied-note"
+        />
       </div>
-      {f.caps.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1.5" data-testid="role-panel-caps">
-          {f.caps.map((c) => (
-            <span
-              key={c.kind}
-              className="inline-flex h-6 items-center rounded-full bg-warn-soft px-2.5 text-[12px] text-warn"
-              title={c.quote ? `"${c.quote}"` : undefined}
-            >
-              {c.label}
-            </span>
-          ))}
-        </div>
-      )}
-      <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3">
-        {parts.map((p) => (
-          <li key={p.part} title={p.words} data-testid="role-panel-part" data-part={p.part}>
-            <div className="flex items-baseline justify-between text-[12.5px]">
-              <span className="font-medium">{p.name}</span>
-              <span className="tabular-nums text-ink-3">
-                {p.value === undefined ? 'Not asked' : `${Math.round(p.value * 100)}%`}
-              </span>
-            </div>
-            <span className="mt-1.5 block h-[5px] overflow-hidden rounded-full bg-line-2" aria-hidden>
-              {p.value !== undefined && (
-                <span
-                  className="block h-full rounded-full bg-accent"
-                  style={{ width: `${Math.round(p.value * 100)}%` }}
-                />
-              )}
-            </span>
-            <span className="sr-only">{p.words}</span>
-          </li>
-        ))}
-      </ul>
+    );
+  if (closed)
+    return (
+      <p className="flex min-h-9 items-center text-ink-2" data-testid="role-panel-closed">
+        No longer listed. The company took the posting down.
+      </p>
+    );
+  if (asking)
+    return (
+      <div className="flex min-h-9 flex-wrap items-center gap-2" data-testid="role-applied-ask">
+        <span className="mr-auto font-medium">Did you apply?</span>
+        <Button
+          size="md"
+          variant="dark"
+          onClick={() => {
+            setAsking(false);
+            onStatus('applied');
+          }}
+          data-testid="role-applied-yes"
+        >
+          Yes, I applied
+        </Button>
+        <Button size="md" variant="ghost" onClick={() => setAsking(false)}>
+          Not yet
+        </Button>
+      </div>
+    );
+  if (!apply.href) return null;
+  return (
+    <div className={cx('flex min-h-9 gap-x-3 gap-y-1.5', wide ? 'flex-col' : 'flex-wrap items-center')}>
+      <a
+        href={apply.href}
+        target="_blank"
+        rel="noreferrer noopener"
+        onClick={() => setAsking(true)}
+        className={cx(
+          'inline-flex items-center justify-center gap-1.5 rounded-[6px] bg-ink px-4 font-medium text-white hover:bg-[#262626]',
+          wide ? 'h-11 text-[15px]' : 'h-9 text-[14px]',
+        )}
+        data-testid="role-panel-open-posting"
+      >
+        Apply <ExternalLink size={13} aria-hidden />
+      </a>
+      <span className={cx('text-[12px] text-ink-3', wide && 'text-center')} data-testid="role-apply-where">
+        Applies on {apply.words}
+      </span>
     </div>
   );
 }
 
-const SKILL_MARK = {
-  work: { tone: 'have', words: 'From your work' },
-  project: { tone: 'have', words: 'From a project' },
-  listed: { tone: 'listed', words: 'Listed only' },
-  none: { tone: 'missing', words: 'Not on your profile' },
-} as const;
-
-/** The skills the posting names, each met, listed only, or missing; a nice-to-have says so. */
-function Requirements({ match }: { match: RoleMatch }) {
-  const skills = match.answers?.skills ?? [];
-  if (!skills.length) return null;
-  const order = { work: 0, project: 0, listed: 1, none: 2 } as const;
-  const sorted = [...skills].sort(
-    (a, b) =>
-      (order[a.answer as keyof typeof order] ?? 2) - (order[b.answer as keyof typeof order] ?? 2) ||
-      (a.need === 'must' ? 0 : 1) - (b.need === 'must' ? 0 : 1),
-  );
+/**
+ * Why the score is what it is: the ring with its band and the strongest reason, then the posting's must-haves, each
+ * met or missing. The parts of the score are one click away, closed until asked for.
+ */
+function WhyScore({ match, sources }: { match: RoleMatch; sources?: ('resume' | 'linkedin')[] }) {
+  const f = match.fit!;
+  const [open, setOpen] = useState(false);
+  const musts = mustHaves(match);
+  const reason = match.reason ?? match.answers?.reason;
+  const thin = f.caps.find((c) => c.kind === 'thin');
+  const parts = partWords(match, sources);
   return (
-    <Section title="Requirements" testId="role-panel-reqs">
-      <ul className="space-y-2">
-        {sorted.map((s) => {
-          const mark = SKILL_MARK[s.answer as keyof typeof SKILL_MARK] ?? SKILL_MARK.none;
-          return (
+    <div>
+      <div className="flex items-center gap-3">
+        <FitRing match={match} size={44} />
+        <div className="min-w-0">
+          <p className="font-medium">{BAND_WORDS[f.band]}</p>
+          {reason && (
+            <p className="text-[13px] text-ink-2" data-testid="role-panel-reason">
+              {reason}
+            </p>
+          )}
+        </div>
+      </div>
+      {musts.length > 0 ? (
+        <ul className="mt-4 space-y-2" data-testid="role-panel-reqs">
+          {musts.map((s) => (
             <li
               key={s.name}
-              className="flex items-start gap-2.5"
-              title={[s.posting && `Posting: "${s.posting}"`, s.you && `You: "${s.you}"`]
-                .filter(Boolean)
-                .join('\n')}
+              className="flex items-center gap-2.5"
               data-testid="role-panel-req"
-              data-have={mark.tone}
+              data-have={s.met ? 'have' : 'missing'}
             >
-              <span
-                className={cx(
-                  'mt-[1px] inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full',
-                  mark.tone === 'have' && 'bg-accent text-white',
-                  mark.tone === 'listed' && 'border-[1.5px] border-dashed border-warn',
-                  mark.tone === 'missing' && 'border-[1.5px] border-line',
-                )}
-                aria-hidden
-              >
-                {mark.tone === 'have' && <Check size={11} strokeWidth={3} />}
+              {s.met ? (
+                <Check size={15} strokeWidth={2.5} className="shrink-0 text-accent" aria-hidden />
+              ) : (
+                <X size={15} strokeWidth={2.25} className="shrink-0 text-ink-3" aria-hidden />
+              )}
+              <span className="min-w-0 flex-1 truncate">{s.name}</span>
+              <span className={cx('shrink-0 text-[12px] text-ink-3', !s.listedOnly && s.met && 'sr-only')}>
+                {!s.met ? 'Missing' : s.listedOnly ? 'Listed only' : 'Met'}
               </span>
-              <span className="min-w-0 flex-1">
-                <span className={cx('text-[13.5px]', mark.tone === 'missing' && 'text-ink-2')}>{s.name}</span>
-                {s.need === 'nice' && <span className="ml-1.5 text-[12px] text-ink-3">Nice to have</span>}
-              </span>
-              <span className="shrink-0 text-[12px] text-ink-3">{mark.words}</span>
             </li>
-          );
-        })}
-      </ul>
-    </Section>
+          ))}
+        </ul>
+      ) : (
+        thin && (
+          <p className="mt-3 text-ink-2" data-testid="role-panel-thin">
+            {thin.label}, so there is little to check you against.
+          </p>
+        )
+      )}
+      {parts.length > 0 && (
+        <>
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="-ml-1.5 mt-3 inline-flex h-7 items-center gap-1 rounded-[6px] px-1.5 text-[13px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
+            data-testid="role-breakdown-toggle"
+          >
+            {open ? 'Hide the breakdown' : 'See the breakdown'}
+            <ChevronDown size={14} className={cx('transition-transform', open && 'rotate-180')} aria-hidden />
+          </button>
+          {open && (
+            <ul className="role-in mt-3 grid grid-cols-2 gap-x-8 gap-y-4" data-testid="role-panel-parts">
+              {parts.map((p) => (
+                <li key={p.part} title={p.words} data-testid="role-panel-part" data-part={p.part}>
+                  <div className="flex items-baseline justify-between text-[12.5px]">
+                    <span>{p.name}</span>
+                    <span className="tabular-nums text-ink-3">
+                      {p.value === undefined ? 'Not asked' : `${Math.round(p.value * 100)}%`}
+                    </span>
+                  </div>
+                  <span className="mt-1.5 block h-[4px] overflow-hidden rounded-full bg-line-2" aria-hidden>
+                    {p.value !== undefined && (
+                      <span
+                        className="block h-full rounded-full bg-accent"
+                        style={{ width: `${Math.round(p.value * 100)}%` }}
+                      />
+                    )}
+                  </span>
+                  <span className="sr-only">{p.words}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -433,18 +575,17 @@ function WayIn({
     action: string;
     testId: string;
     buttonId: string;
-    level?: number;
     run: () => Promise<WayInResult>;
   };
   const rows: Row[] = [
     ...path.known.slice(0, 3).map((p) => ({
       key: `k:${p.id}`,
       person: p,
-      line: [p.title, CLOSE_WORDS[p.level]].filter(Boolean).join(' · '),
+      // how close they are first: it is why this person, and the part that must not be cut off
+      line: [CLOSE_WORDS[p.level], p.title].filter(Boolean).join(' · '),
       action: 'Ask for a referral',
       testId: 'role-panel-known',
       buttonId: 'role-ask-referral',
-      level: p.level,
       run: () => askReferral(user, match, p.id),
     })),
     ...path.alumni.slice(0, 2).map((p) => ({
@@ -474,7 +615,7 @@ function WayIn({
     })),
   ]
     .filter((r) => !actedIds.has(r.person.id))
-    .slice(0, 5);
+    .slice(0, 3);
   const shown = new Set(rows.map((r) => r.person.id));
   // people LinkedIn found there: through someone the student knows when there is one, a first message otherwise
   const finds: Row[] = found
@@ -514,25 +655,40 @@ function WayIn({
   return (
     <div>
       {rows.length === 0 && intros === undefined && looked.phase === 'idle' && (
-        <p className="flex items-center gap-2 text-[13px] text-ink-3" data-testid="role-panel-way-reading">
-          <Spinner /> Looking for a way in
-        </p>
+        // who could introduce them is still being read: two rows in the shape the people will take
+        <div
+          className="loading-in space-y-3 py-1"
+          role="status"
+          aria-label="Looking for a way in"
+          data-testid="role-panel-way-reading"
+        >
+          {[0, 1].map((i) => (
+            <div key={i} className="flex items-center gap-3">
+              <Skeleton className="h-8 w-8 !rounded-full" />
+              <span className="flex-1 space-y-1.5">
+                <Skeleton className="h-3" style={{ width: i ? 120 : 150 }} />
+                <Skeleton className="h-2.5" style={{ width: i ? 180 : 210 }} />
+              </span>
+              <Skeleton className="h-8 w-28" />
+            </div>
+          ))}
+        </div>
       )}
       {rows.length === 0 && intros !== undefined && !(looked.phase === 'done' && !finds.length) && (
-        <p className="text-[13px] text-ink-2" data-testid="role-panel-way-none">
+        <p className="text-ink-2" data-testid="role-panel-way-none">
           No one you know is at {company} yet.
         </p>
       )}
       <ul className={cx('space-y-1', rows.length === 0 && finds.length > 0 && 'mt-2')}>
-        {[...rows, ...finds].map(({ key, ...r }) => (
-          <WayRow key={key} {...r} />
+        {[...rows, ...finds].map(({ key, ...r }, i) => (
+          <WayRow key={key} {...r} lead={i === 0} />
         ))}
       </ul>
       {(looked.phase === 'idle' || looked.phase === 'looking') && (
         <Button
           variant={rows.length ? 'ghost' : 'secondary'}
           size="sm"
-          className={rows.length ? 'mt-2 -ml-2' : 'mt-3'}
+          className={rows.length ? 'mt-1.5 -ml-3' : 'mt-3'}
           onClick={() => void find()}
           loading={looked.phase === 'looking'}
           data-testid="role-way-in"
@@ -595,7 +751,7 @@ function WayRow({
   action,
   testId,
   buttonId,
-  level,
+  lead,
   run,
 }: {
   person: Person;
@@ -607,7 +763,8 @@ function WayRow({
   action: string;
   testId: string;
   buttonId: string;
-  level?: number;
+  /** the first person in the list: their button is the one drawn as the step to take */
+  lead?: boolean;
   run: () => Promise<WayInResult>;
 }) {
   const toast = useToast();
@@ -632,8 +789,8 @@ function WayRow({
   };
   return (
     <li data-testid={testId}>
-      <div className="flex items-center gap-3 rounded-[10px] py-1.5">
-        <Avatar name={p.name} src={p.photoUrl} id={p.id} size={34} />
+      <div className="flex items-center gap-3 py-1.5">
+        <Avatar name={p.name} src={p.photoUrl} id={p.id} size={32} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             {href ? (
@@ -653,17 +810,23 @@ function WayRow({
             ) : (
               <span className="truncate font-medium">{p.name}</span>
             )}
-            {level !== undefined && <Bars level={level} label="How close you are" />}
           </div>
-          <p className="truncate text-[12.5px] text-ink-3">{line}</p>
+          <p className="truncate text-[12.5px] leading-[18px] text-ink-3">{line}</p>
         </div>
         {!doneId && (
-          <Button size="sm" onClick={() => void go()} loading={busy} data-testid={buttonId}>
+          <Button
+            size="sm"
+            variant={lead ? 'secondary' : 'ghost'}
+            className={lead ? undefined : '-mr-3'}
+            onClick={() => void go()}
+            loading={busy}
+            data-testid={buttonId}
+          >
             {action}
           </Button>
         )}
       </div>
-      {note && <p className="mb-2 ml-[46px] text-[12.5px] text-ink-2">{note}</p>}
+      {note && <p className="mb-2 ml-[44px] text-[12.5px] text-ink-2">{note}</p>}
       {done && done.status !== 'cancelled' && (
         <div className="mb-3 mt-1" data-testid="role-way-draft">
           <MessagePane o={done} person={draftPerson} />

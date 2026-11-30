@@ -451,6 +451,7 @@ const JOB_KEYS = [
   'postedAt',
   'firstSeenAt',
   'closedAt',
+  'deadline',
 ];
 
 function checkJob(j: Job, what: string) {
@@ -464,6 +465,8 @@ function checkJob(j: Job, what: string) {
   expect(j.firstSeenAt, what).toMatch(ISO);
   if (j.postedAt !== undefined) expect(j.postedAt, what).toMatch(ISO);
   if (j.closedAt !== undefined) expect(j.closedAt, what).toMatch(ISO);
+  // the day applications close, when the source gave one: a day, never a time
+  if (j.deadline !== undefined) expect(j.deadline, what).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   if (j.level !== undefined) expect(JOB_LEVELS, what).toContain(j.level);
   if (j.remote !== undefined) expect(['remote', 'hybrid', 'on_site'], what).toContain(j.remote);
   // the words the table and the panel build from a role
@@ -503,7 +506,11 @@ function checkFit(f: Fit, a: FitAnswers, what: string) {
 }
 
 function checkAnswers(a: FitAnswers, what: string) {
-  only(a, ['skills', 'experience', 'education', 'level', 'caps', 'reason', 'gaps'], `${what} answers`);
+  only(
+    a,
+    ['skills', 'experience', 'education', 'level', 'caps', 'reason', 'gaps', 'dayToDay'],
+    `${what} answers`,
+  );
   for (const s of a.skills) {
     only(s, ['name', 'need', 'answer', 'you', 'posting'], `${what} skill`);
     text(s.name, `${what} skill.name`);
@@ -523,6 +530,14 @@ function checkAnswers(a: FitAnswers, what: string) {
   expect(typeof a.reason, what).toBe('string');
   expect(Array.isArray(a.gaps) && Array.isArray(a.caps), what).toBe(true);
   for (const line of [a.reason, ...a.gaps]) expect(line, what).not.toMatch(/[—!]/);
+  // the day-to-day work: two or three short lines when the posting describes it, left out when it does not
+  if (a.dayToDay !== undefined) {
+    expect(a.dayToDay.length >= 1 && a.dayToDay.length <= 3, `${what} dayToDay`).toBe(true);
+    for (const line of a.dayToDay) {
+      text(line, `${what} dayToDay line`);
+      expect(line, what).not.toMatch(/[—!]/);
+    }
+  }
 }
 
 const MATCH_KEYS = [

@@ -393,7 +393,7 @@ describe('the roles, as cards', () => {
     expect(document.body.textContent).not.toContain('No one yet');
     // newest first
     await choose($('roles-sort'), 'newest');
-    expect($('role-posted', $$('role-row')[0]!)!.textContent).toMatch(/Today|1d/);
+    expect($('role-time', $$('role-row')[0]!)!.textContent).toMatch(/^Posted (today|yesterday)$/);
     // remote only
     await click($('roles-remote'));
     expect($$('role-row').length).toBeGreaterThan(0);
@@ -420,7 +420,8 @@ describe('the roles, as cards', () => {
     expect(stripe.length).toBeGreaterThan(0);
     const line = $('role-path', stripe[0]!)!;
     expect(line.dataset.way).toBe('close');
-    expect(line.textContent).toContain('You know Dana Whitfield');
+    // (the face before the words is their initials until a photo loads)
+    expect(line.lastElementChild!.textContent).toBe('You know Dana there');
     // best match is the fit plus the way in: never out of order
     const best = $$('role-row').map((r) => {
       const fit = Number($('role-fit', r)?.dataset.score ?? 0);
@@ -435,6 +436,53 @@ describe('the roles, as cards', () => {
     expect($$('role-row').every((r) => $('role-company', r)!.textContent === 'Stripe')).toBe(true);
     await choose($('roles-way-in-filter'), 'none');
     expect($$('role-row').some((r) => $('role-company', r)!.textContent === 'Stripe')).toBe(false);
+  });
+
+  it('a card is a glance: title, company with place and pay, the fit as a number, one time signal, and no more', async () => {
+    await buildAndSearch();
+    await choose($('roles-min-fit'), '1');
+    const rows = $$('role-row');
+    const stripe = rows.find((r) => $('role-company', r)!.textContent === 'Stripe')!;
+    // the title, then the company with the place and the pay on one line
+    expect($('role-title', stripe)!.textContent).toMatch(/Software Engineer/);
+    expect($('role-facts', stripe)!.textContent).toBe('·New York +1·$52 to $58/hr');
+    // pay only when the posting gives it
+    const noPay = rows.find((r) => !/\$/.test($('role-facts', r)?.textContent ?? ''))!;
+    expect($('role-facts', noPay)!.textContent).toMatch(/^·[^·]+$/);
+    // the fit is the ring's number alone; the words are its hover
+    const ring = $('role-fit', stripe)!;
+    expect(ring.textContent).toBe(ring.dataset.score);
+    expect(ring.title).toMatch(/out of 100, (strong|good) fit/);
+    // one time signal: the deadline where the posting gives one, otherwise when it was posted
+    expect($('role-time', stripe)!.textContent).toBe('Posted 3 days ago');
+    const datadog = rows.find((r) => $('role-company', r)!.textContent === 'Datadog')!;
+    expect($('role-time', datadog)!.textContent).toMatch(/^Closes [A-Z][a-z]{2} \d{1,2}(, \d{4})?$/);
+    expect($('role-time', datadog)!.dataset.kind).toBe('closes');
+    expect(datadog.textContent).not.toContain('Posted');
+    for (const r of rows) expect($$('role-time', r)).toHaveLength(1);
+    // nothing acted on yet: no status, and no way in means no line for it (never a "No way in")
+    expect($$('role-status')).toHaveLength(0);
+    expect($$('role-path')).toHaveLength(0);
+    // what a card no longer carries: the reason sentence, the cap line, level and kind of job, sponsorship
+    expect($$('role-why')).toHaveLength(0);
+    const list = $('roles-list')!.textContent!;
+    for (const gone of [
+      'Internship',
+      'Entry level',
+      'Full time',
+      'from your',
+      'The posting says little',
+      'Asks for',
+      'sponsor',
+      'Summer 2027',
+      'Payments infrastructure',
+    ])
+      expect(list).not.toContain(gone);
+    expect(list).not.toMatch(/[—–!]/);
+    // Saved is a status once the student saves it
+    await click($('role-save', stripe));
+    await until(() => $('role-status', stripe));
+    expect($('role-status', stripe)!.textContent).toBe('Saved');
   });
 
   it('works from the keyboard: arrows move, Enter opens, S saves, X says not for me', async () => {
@@ -473,12 +521,38 @@ describe('the roles, as cards', () => {
 });
 
 describe('one role, opened', () => {
-  it('shows where to apply, the fit and its parts, the requirements and the gaps; the way in says no one is there yet', async () => {
+  it('opens in the order a student decides in: the header with Apply, the way in, why the score, what the job is', async () => {
     await buildAndSearch();
     const stripe = $$('role-row').find((r) => r.textContent?.includes('Stripe'))!;
     await click($('role-title', stripe));
     await until(() => $('role-panel'));
+    // the header: title, company, place and pay, and Apply with where it goes
+    expect($('role-panel-title')!.textContent).toBe('Software Engineer Intern');
+    expect($('role-panel-company')!.textContent).toBe('Stripe');
+    expect($('role-panel-facts')!.textContent).toBe('·New York +1·$52 to $58/hr');
+    expect($('role-panel-open-posting')!.textContent).toBe('Apply ');
     expect($('role-apply-where')!.textContent).toBe('Applies on Stripe careers, on Greenhouse');
+    // then the way in, why this score, and what the job is, in that order
+    expect(
+      [...$('role-panel')!.querySelectorAll('section')].map((x) => x.getAttribute('aria-label')),
+    ).toEqual(['Your way in', 'Why this score', "What you'd do"]);
+    // no one there: the way in says so, and offers to find people
+    await until(() => $('role-panel-way-none'));
+    expect($('role-panel-way-none')!.textContent).toBe('No one you know is at Stripe yet.');
+    expect($('role-way-in')!.textContent).toBe('Find people at Stripe');
+    // why this score: the must-haves only, each met or missing
+    const reqs = $$('role-panel-req');
+    expect(reqs.map((r) => [r.textContent, r.dataset.have])).toEqual([
+      ['GoMet', 'have'],
+      ['SQLMet', 'have'],
+    ]);
+    // the nice-to-haves the posting names are not in the list
+    expect($('role-panel-reqs')!.textContent).not.toMatch(/Distributed systems|Payments/);
+    expect($('role-fit', $('role-panel-fit')!)!.title).toContain('not a chance of an offer');
+    // the parts of the score are one click away, closed until asked for
+    expect($$('role-panel-part')).toHaveLength(0);
+    expect($('role-breakdown-toggle')!.getAttribute('aria-expanded')).toBe('false');
+    await click($('role-breakdown-toggle'));
     expect($$('role-panel-part').map((p) => p.dataset.part)).toEqual([
       'skills',
       'experience',
@@ -486,17 +560,55 @@ describe('one role, opened', () => {
       'level',
     ]);
     expect($$('role-panel-part')[0]!.textContent).toContain('the posting asks for');
-    const reqs = $$('role-panel-req');
-    expect(reqs.length).toBeGreaterThan(0);
-    expect(reqs.some((r) => r.dataset.have === 'have')).toBe(true);
-    expect($('role-panel-gaps')!.textContent).toMatch(
-      /Payments is asked for and not on your resume|Distributed systems/,
+    await click($('role-breakdown-toggle'));
+    expect($$('role-panel-part')).toHaveLength(0);
+    // what you would do, in the posting's own two or three lines
+    expect([...$('role-panel-work')!.querySelectorAll('li')].map((l) => l.textContent)).toEqual([
+      'Build the services that move money between banks and Stripe.',
+      'Write and review Go and SQL with a team of six engineers.',
+      'Ship one project to production by the end of the summer.',
+    ]);
+    // no dealbreaker applies to this student here: no such section
+    expect($('role-panel-dealbreakers')).toBeNull();
+    // what the pane leaves out: the gaps, quotes, chips for level, team and term, sponsorship
+    expect($('role-panel-gaps')).toBeNull();
+    const pane = $('role-panel')!.textContent!;
+    for (const gone of [
+      'Internship',
+      'Summer 2027',
+      'Payments infrastructure',
+      'is asked for and not on your',
+      'Nice to have',
+      'sponsor',
+      'Posted',
+    ])
+      expect(pane).not.toContain(gone);
+    expect(pane).not.toMatch(/[—–!]/);
+  });
+
+  it('a dealbreaker shows when it applies to this student, and a posting that says little has no work to describe', async () => {
+    await buildAndSearch();
+    await choose($('roles-min-fit'), '1');
+    // citizenship is asked, and this student has not said whether they hold it
+    const palantir = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Palantir')!;
+    await click($('role-title', palantir));
+    await until(() => $('role-panel-dealbreakers'));
+    expect($$('role-panel-dealbreaker').map((d) => [d.dataset.kind, d.textContent])).toEqual([
+      ['citizenship_ask', 'Asks for US citizenship. Do you hold it?'],
+    ]);
+    expect(
+      [...$('role-panel')!.querySelectorAll('section')].map((x) => x.getAttribute('aria-label')).at(-1),
+    ).toBe('Dealbreakers');
+    await click($('role-drawer-close'));
+    // a posting that says little: no must-haves to check, no lines about the work, and that is not a dealbreaker
+    const airtable = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Airtable')!;
+    await click($('role-title', airtable));
+    await until(() => $('role-panel-thin'));
+    expect($('role-panel-thin')!.textContent).toBe(
+      'The posting says little, so there is little to check you against.',
     );
-    expect($('role-fit', $('role-panel-fit')!)!.title).toContain('not a chance of an offer');
-    // no one there: the way in says so, and offers to find people
-    await until(() => $('role-panel-way-none'));
-    expect($('role-panel-way-none')!.textContent).toBe('No one you know is at Stripe yet.');
-    expect($('role-way-in')!.textContent).toBe('Find people at Stripe');
+    expect($('role-panel-work')).toBeNull();
+    expect($('role-panel-dealbreakers')).toBeNull();
   });
 
   it('Find a way in, from the companies: the company becomes a target and its plan opens, with the role filled', async () => {
@@ -678,8 +790,23 @@ describe('one role, opened', () => {
     expect(apply.target).toBe('_blank');
     await click(apply);
     await until(() => $('role-applied-ask'));
+    // the same row asked; answering turns it into when they applied, with a place for a note
+    expect($('role-panel-open-posting')).toBeNull();
     await click($('role-applied-yes'));
     await until(() => api.state.roles.state().matches[id]?.status === 'applied');
+    await until(() => $('role-applied-when'));
+    expect($('role-applied-when')!.textContent).toMatch(/^Applied [A-Z][a-z]{2} \d{1,2}$/);
+    expect($('role-applied-ask')).toBeNull();
+    const note = $('role-applied-note') as HTMLInputElement;
+    expect(note.placeholder).toBe('Add a note, like who you spoke to');
+    await type(note, 'Dana passed my resume on');
+    await act(async () => {
+      note.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    await until(async () => true);
+    expect((await db.kv.get(`roles:applied:${user.id}:${id}`))?.value).toMatchObject({
+      note: 'Dana passed my resume on',
+    });
     await click($('role-drawer-close'));
     await click(document.querySelectorAll('[role="tab"]')[2]!);
     await until(() => $$('role-row').some((r) => r.dataset.id === id));
@@ -692,8 +819,11 @@ describe('one role, opened', () => {
     const stripe = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Stripe')!;
     const title = $('role-title', stripe)!.textContent!;
     await click($('role-title', stripe));
-    await until(() => $('role-panel-known') && $('role-panel-tip'));
-    expect($('role-panel-tip')!.textContent).toBe('Ask Dana for a referral before you apply.');
+    await until(() => $('role-panel-known'));
+    // how close they are comes first on their line, and their button is the step to take
+    expect($('role-panel-known')!.textContent).toContain(
+      'Dana WhitfieldClose tie · EngineerAsk for a referral',
+    );
     await click($('role-ask-referral'));
     await until(() => $('role-way-draft'), 8000);
     const drafts = await db.outbound.where('personId').equals('p_dana').toArray();
@@ -704,7 +834,7 @@ describe('one role, opened', () => {
     expect(where.startsWith('/roles')).toBe(true);
   }, 12_000);
 
-  it('no one there, but a friend knows someone: the card says Intro via, and the ask is written in place', async () => {
+  it('no one there, but a friend knows someone: the card says Intro through, and the ask is written in place', async () => {
     await knows(user.id, 'p_kenji', 'Kenji Mori', 'Acme');
     await knows(user.id, 'p_priya', 'Priya Shah', 'Ramp', {
       tieScore: 0,
@@ -742,7 +872,7 @@ describe('one role, opened', () => {
     await until(() => $$('role-path').some((p) => p.dataset.way === 'intro'));
     const ramp = $$('role-row').find((r) => $('role-path', r)?.dataset.way === 'intro')!;
     expect($('role-company', ramp)!.textContent).toBe('Ramp');
-    expect($('role-path', ramp)!.textContent).toContain('Intro via Kenji');
+    expect($('role-path', ramp)!.lastElementChild!.textContent).toBe('Intro through Kenji');
     await click($('role-title', ramp));
     await until(() => $('role-panel-intro'));
     expect($('role-panel-intro')!.textContent).toContain('Priya Shah');
@@ -827,7 +957,12 @@ describe('every state in plan 44 §2.5', () => {
     expect($('roles-no-strong')!.textContent).toContain('No strong fits yet');
     expect($$('role-row')).toHaveLength(5);
     expect($$('role-fit').every((f) => f.title.includes('a stretch'))).toBe(true);
-    expect($$('role-why')[0]!.textContent).toBe('Asks for 5 years');
+    // what holds the score down is not on the card: it is the open role's dealbreaker
+    expect($$('role-why')).toHaveLength(0);
+    expect($('roles-list')!.textContent).not.toContain('Asks for 5 years');
+    await click($('role-title', $$('role-row')[0]!));
+    await until(() => $('role-panel-dealbreaker'));
+    expect($$('role-panel-dealbreaker').map((d) => d.textContent)).toEqual(['Asks for 5 years']);
   });
 
   it('a posting taken down leaves the table; in Saved it stays, no longer listed', async () => {

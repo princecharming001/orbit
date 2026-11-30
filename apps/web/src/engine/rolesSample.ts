@@ -40,6 +40,52 @@ export interface SampleJob {
   /** facts that hold a score down whatever else fits (citizenship, a PhD) */
   caps?: (FitCapFact & { needs?: 'citizen' | 'phd' })[];
   pay?: Job['pay'];
+  /** applications close this many days from now (the posting gives a deadline) */
+  closesInDays?: number;
+  /** the day-to-day work as the posting describes it, two or three lines; `workOf` writes them when left out */
+  work?: string[];
+}
+
+const WORK_BY_FAMILY: Partial<Record<TitleFamily, (s: SampleJob) => string[]>> = {
+  engineering: (s) => [
+    `Build and ship features${s.team ? ` on the ${s.team} team` : ''} alongside other engineers.`,
+    s.skills.length
+      ? `Write and review code in ${s.skills
+          .slice(0, 2)
+          .map((x) => x.name)
+          .join(' and ')}.`
+      : 'Write, test and review code every day.',
+    s.level === 'intern'
+      ? 'Own one project from design to launch over the term.'
+      : 'Take features from design through to production.',
+  ],
+  product: () => [
+    'Decide what gets built next with engineering and design.',
+    'Talk to users and turn what they say into a plan.',
+    'Write short specs and follow a launch through.',
+  ],
+  data_ml: (s) => [
+    `Answer product questions with data${s.team ? ` for the ${s.team} team` : ''}.`,
+    'Build the queries, dashboards and models people decide from.',
+  ],
+  research: () => [
+    'Run experiments and write up what they show.',
+    'Read the literature and turn ideas into working prototypes.',
+  ],
+  finance: () => [
+    'Build financial models and analyses for live deals.',
+    'Prepare the materials partners take to client meetings.',
+  ],
+};
+
+/**
+ * What the person in a sample role does day to day, as the server reads it from a posting. A posting that says
+ * little (its score is capped as thin) says nothing of the work either, so it has no lines.
+ */
+export function workOf(s: SampleJob): string[] {
+  if (s.work) return s.work;
+  if (s.caps?.some((c) => c.kind === 'thin')) return [];
+  return WORK_BY_FAMILY[s.family]?.(s) ?? [];
 }
 
 const gh = (board: string, id: number) => `https://boards.greenhouse.io/${board}/jobs/${id}`;
@@ -78,6 +124,11 @@ export const SAMPLE_JOBS: SampleJob[] = [
     },
     experienceQuote: 'You have built and shipped software in a team before, in an internship or a project',
     pay: { min: 52, max: 58, currency: 'USD', per: 'hour' },
+    work: [
+      'Build the services that move money between banks and Stripe.',
+      'Write and review Go and SQL with a team of six engineers.',
+      'Ship one project to production by the end of the summer.',
+    ],
   },
   {
     id: 'j_ramp_swe_intern',
@@ -179,6 +230,7 @@ export const SAMPLE_JOBS: SampleJob[] = [
     url: gh('datadog', 7012345),
     source: 'greenhouse',
     postedDaysAgo: 9,
+    closesInDays: 12,
     sponsorship: 'offers',
     skills: [
       { name: 'Go', need: 'must', quote: 'Go, Python or Java' },
@@ -247,6 +299,7 @@ export const SAMPLE_JOBS: SampleJob[] = [
     url: gh('janestreet', 3300112),
     source: 'greenhouse',
     postedDaysAgo: 20,
+    closesInDays: 5,
     skills: [{ name: 'OCaml', need: 'nice', quote: 'No OCaml needed, though functional programming helps' }],
     experienceQuote: 'Curiosity about how markets work',
   },

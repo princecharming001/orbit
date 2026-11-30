@@ -534,6 +534,26 @@ describe('/roles/search and /roles/more', () => {
     expect(titles(l.body.matches)).toEqual(['Software Engineer', 'Software Engineer Intern']);
   });
 
+  it('a deadline the source gave rides on the role as a day; a role without one has none', async () => {
+    const h = harness();
+    const u = await student(h);
+    const closing = await addJob({ title: 'Software Engineer Intern' });
+    await addJob({ title: 'Software Engineer', level: null });
+    // as the Greenhouse reader keeps it: in the listing's meta, the way the board wrote it
+    await t.db
+      .sql`update orbit_private.jobs set meta = coalesce(meta, '{}'::jsonb) || '{"deadline":"2026-12-05T23:59:00-08:00"}'::jsonb
+                    where id = ${closing}::uuid`;
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    const m = await h.call<RolesSearchResponse>('/roles/more', u.token, { searchId: r.body.searchId });
+    const l = await h.call<{ matches: RoleMatch[] }>('/roles/list', u.token, {});
+    for (const matches of [m.body.matches, l.body.matches]) {
+      expect(matches.find((x) => x.job.title === 'Software Engineer Intern')!.job.deadline).toBe(
+        '2026-12-05',
+      );
+      expect('deadline' in matches.find((x) => x.job.title === 'Software Engineer')!.job).toBe(false);
+    }
+  });
+
   it('a student with five years of work sees mid and senior roles, not internships', async () => {
     const h = harness();
     const u = await student(

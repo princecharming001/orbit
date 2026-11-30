@@ -55,11 +55,26 @@ export type JobRow = {
   posted_at: Date | string | null;
   first_seen_at: Date | string;
   closed_at: Date | string | null;
+  /** the day applications close as the source wrote it (kept in `meta`); only where the query asks for it */
+  deadline?: string | null;
 };
 
 export const JOB_COLUMNS = `j.id::text as id, j.source, j.external_id, j.company_key, j.company_name, j.company_domain,
   j.company_logo_url, j.title, j.title_key, j.team, j.family, j.level, j.employment, j.places, j.countries, j.remote,
-  j.term, j.pay, j.sponsorship, j.degrees, j.url, j.apply_url, j.posted_at, j.first_seen_at, j.closed_at`;
+  j.term, j.pay, j.sponsorship, j.degrees, j.url, j.apply_url, j.posted_at, j.first_seen_at, j.closed_at,
+  j.meta->>'deadline' as deadline`;
+
+/** A source's deadline as a day (YYYY-MM-DD); nothing when it is not a date. */
+export function deadlineDay(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const day = /^(\d{4}-\d{2}-\d{2})/.exec(raw.trim())?.[1];
+  if (day && !Number.isNaN(Date.parse(day))) return day;
+  // a date in words ("December 5, 2026"): the day as written, whatever the clock's zone
+  const at = new Date(raw);
+  if (Number.isNaN(at.getTime())) return undefined;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+}
 
 /** A stored role in the shape every part shares. */
 export function jobOf(r: JobRow): Job {
@@ -89,6 +104,8 @@ export function jobOf(r: JobRow): Job {
   if (r.apply_url) job.applyUrl = r.apply_url;
   if (r.posted_at) job.postedAt = iso(r.posted_at)!;
   if (r.closed_at) job.closedAt = iso(r.closed_at)!;
+  const deadline = deadlineDay(r.deadline);
+  if (deadline) job.deadline = deadline;
   return job;
 }
 

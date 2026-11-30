@@ -264,11 +264,11 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     // the first role is open beside the list at once
     await expect(page.getByTestId('roles-open').getByTestId('role-panel')).toBeVisible();
     const stripe = page.getByTestId('role-row').filter({ hasText: 'Stripe' }).first();
-    await expect(stripe.getByTestId('role-path')).toHaveText(/You know Dana Whitfield/);
+    await expect(stripe.getByTestId('role-path')).toContainText('You know Dana there');
     await stripe.click();
     const pane = page.getByTestId('roles-open');
     await expect(pane.getByTestId('role-panel-title')).toHaveText(/Stripe|Intern|Engineer/);
-    await expect(pane.getByTestId('role-panel-tip')).toHaveText('Ask Dana for a referral before you apply.');
+    await expect(pane.getByTestId('role-panel-known')).toContainText('Dana Whitfield');
     await expect(pane.getByTestId('role-apply-where')).toHaveText('Applies on Stripe careers, on Greenhouse');
     await pane.getByTestId('role-ask-referral').click();
     await expect(pane.getByTestId('role-way-draft')).toBeVisible({ timeout: 20_000 });
@@ -351,6 +351,35 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     await expect(page.getByTestId('role-row')).toHaveAttribute('data-id', id!);
   });
 
+  test('while the first roles are read the list is its own shape in grey, never a spinner alone', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await signedIn(page, { step: 3 });
+    await seedResume(page);
+    // the first read takes a moment, as it does on the server
+    await page.route('**/__fake-orbit-api/roles/more', async (route) => {
+      await new Promise((r) => setTimeout(r, 2500));
+      await route.fallback();
+    });
+    await page.goto('roles');
+    await page.getByTestId('profile-read').click();
+    await page.getByTestId('profile-find').click();
+    const skeleton = page.getByTestId('roles-skeleton');
+    await expect(skeleton).toBeVisible({ timeout: 15_000 });
+    await expect(skeleton.locator('li')).toHaveCount(6);
+    // beside it the open role stands in grey too, in the pane it will fill
+    await expect(page.getByTestId('role-panel-skeleton')).toBeVisible();
+    await expect(page.getByTestId('roles-reading')).toContainText(/Reading \d+ roles|Finding roles/);
+    // each placeholder is a card's shape: the logo, two lines, the ring, and the last line under them
+    expect(await skeleton.locator('li').first().locator('.skeleton').count()).toBe(6);
+    await expect(page.getByTestId('roles-page').locator('[aria-label="Loading"]')).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: 'test-results/roles-after-loading-1280.png' });
+    await expect(page.getByTestId('role-row').first()).toBeVisible({ timeout: 30_000 });
+    await expect(skeleton).toHaveCount(0);
+  });
+
   test('Find people stays on the role; Find a way in, from Companies, lands on the target plan with the role filled', async ({
     page,
   }) => {
@@ -363,6 +392,9 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     await stripe.getByTestId('role-title').click();
     const panel = page.getByTestId('role-panel');
     await expect(panel).toBeVisible();
+    // the parts of the score are behind one click
+    await expect(panel.getByTestId('role-panel-part')).toHaveCount(0);
+    await panel.getByTestId('role-breakdown-toggle').click();
     await expect(panel.getByTestId('role-panel-part')).toHaveCount(4);
     await expect(panel.getByTestId('role-panel-req').first()).toBeVisible();
     // Find people looks where the role is open: this account has no LinkedIn connected, and the pane says so
