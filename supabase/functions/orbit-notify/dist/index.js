@@ -99,9 +99,22 @@ var PUBLISHED = /* @__PURE__ */ new Set([
   "https://www.tryorbit.today",
   "https://princecharming001.github.io"
 ]);
+var ALLOW_LOCALHOST_ENV = "ORBIT_ALLOW_LOCALHOST";
+function localhostAllowed() {
+  const g = globalThis;
+  try {
+    const value = g.Deno?.env?.get?.(ALLOW_LOCALHOST_ENV) ?? g.process?.env?.[ALLOW_LOCALHOST_ENV];
+    return value === "1";
+  } catch {
+    return false;
+  }
+}
+function isLocalOrigin(origin) {
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
 function defaultOrigins(origin) {
   if (PUBLISHED.has(origin)) return true;
-  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  return isLocalOrigin(origin) && localhostAllowed();
 }
 
 // supabase/functions/_shared/http.ts

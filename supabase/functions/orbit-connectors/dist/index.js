@@ -12,6 +12,96 @@ function costUsd(model, u) {
   return (u.input_tokens * p.input + u.output_tokens * p.output + (u.cache_read_input_tokens ?? 0) * p.cacheRead + (u.cache_creation_input_tokens ?? 0) * p.cacheWrite) / 1e6;
 }
 
+// supabase/functions/_shared/safeFetch.ts
+var PRIVATE_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".intranet",
+  ".lan",
+  ".home",
+  ".corp",
+  ".home.arpa",
+  ".in-addr.arpa",
+  ".ip6.arpa"
+];
+var ADDRESS_ECHO_DOMAINS = [
+  "nip.io",
+  "sslip.io",
+  "xip.io",
+  "localtest.me",
+  "lvh.me",
+  "vcap.me",
+  "lacolhost.com"
+];
+function hostIsPrivate(hostname) {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) return true;
+  if (host.includes(":") || host.startsWith("[")) return true;
+  if (/^\d+(\.\d+){3}$/.test(host)) return true;
+  if (/^[\d.]+$/.test(host)) return true;
+  if (host === "localhost" || !host.includes(".")) return true;
+  if (PRIVATE_SUFFIXES.some((s) => host.endsWith(s))) return true;
+  if (ADDRESS_ECHO_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) return true;
+  return false;
+}
+function publicUrlProblem(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "not_a_link";
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return "not_web";
+  if (hostIsPrivate(u.hostname)) return "private_host";
+  if (u.username || u.password) return "credentials";
+  return void 0;
+}
+var LOOKUP_TIMEOUT_MS = 1500;
+var LOOKUP_GIVE_UP_AFTER = 3;
+var LOOKUP_KEEP_MS = 5 * 6e4;
+var LOOKUP_KEEP_MAX = 500;
+function guardedResolver(lookup, clock = Date.now) {
+  const kept = /* @__PURE__ */ new Map();
+  let failures = 0;
+  return async (hostname) => {
+    if (failures >= LOOKUP_GIVE_UP_AFTER) return [];
+    const hit = kept.get(hostname);
+    if (hit && clock() - hit.at < LOOKUP_KEEP_MS) return hit.answers;
+    let timer;
+    try {
+      const answers = await Promise.race([
+        lookup(hostname),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("lookup timed out")), LOOKUP_TIMEOUT_MS);
+        })
+      ]);
+      failures = 0;
+      if (kept.size >= LOOKUP_KEEP_MAX) kept.clear();
+      kept.set(hostname, { at: clock(), answers });
+      return answers;
+    } catch {
+      failures++;
+      return [];
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+}
+var runtimeResolver = (() => {
+  const deno = globalThis.Deno;
+  const resolve = deno?.resolveDns;
+  if (typeof resolve !== "function") return void 0;
+  return guardedResolver(async (hostname) => {
+    const [a, aaaa] = await Promise.allSettled([
+      resolve.call(deno, hostname, "A"),
+      resolve.call(deno, hostname, "AAAA")
+    ]);
+    if (a.status === "rejected" && aaaa.status === "rejected") throw new Error("no answer");
+    return [...a.status === "fulfilled" ? a.value : [], ...aaaa.status === "fulfilled" ? aaaa.value : []];
+  });
+})();
+
 // supabase/functions/_shared/postings.ts
 var POSTING_USER_AGENT = "Mozilla/5.0 (compatible; OrbitResearch/1.0; +https://tryorbit.today/remove-me)";
 var POSTING_TIMEOUT_MS = 8e3;
@@ -19,18 +109,11 @@ var MAX_BYTES = 15e5;
 var MAX_TEXT = 14e3;
 var POSTING_MODEL = "claude-haiku-5-5";
 function postingUrlProblem(raw) {
-  let u;
-  try {
-    u = new URL(raw);
-  } catch {
-    return "That is not a link.";
-  }
-  if (u.protocol !== "https:" && u.protocol !== "http:") return "Only web links can be read.";
-  const host = u.hostname.toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal") || host.endsWith(".local") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":") || !host.includes("."))
-    return "That link cannot be read.";
-  if (u.username || u.password) return "That link cannot be read.";
-  return void 0;
+  const problem = publicUrlProblem(raw);
+  if (!problem) return void 0;
+  if (problem === "not_a_link") return "That is not a link.";
+  if (problem === "not_web") return "Only web links can be read.";
+  return "That link cannot be read.";
 }
 async function postingKey(raw) {
   const u = new URL(raw);
@@ -629,9 +712,22 @@ var PUBLISHED = /* @__PURE__ */ new Set([
   "https://www.tryorbit.today",
   "https://princecharming001.github.io"
 ]);
+var ALLOW_LOCALHOST_ENV = "ORBIT_ALLOW_LOCALHOST";
+function localhostAllowed() {
+  const g = globalThis;
+  try {
+    const value = g.Deno?.env?.get?.(ALLOW_LOCALHOST_ENV) ?? g.process?.env?.[ALLOW_LOCALHOST_ENV];
+    return value === "1";
+  } catch {
+    return false;
+  }
+}
+function isLocalOrigin(origin) {
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
 function defaultOrigins(origin) {
   if (PUBLISHED.has(origin)) return true;
-  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  return isLocalOrigin(origin) && localhostAllowed();
 }
 function clientIp(req) {
   const set = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-real-ip");
