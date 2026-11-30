@@ -6,6 +6,7 @@ import { companyPeople, reachGraphFrom } from './graph';
 import {
   buildTargetPlan,
   draftPlan,
+  makePlanTarget,
   planFromInput,
   planPicks,
   postingLine,
@@ -197,6 +198,71 @@ describe('the plan, kept and drafted', () => {
     expect(t).toMatchObject({ nameRaw: 'Stripe', role: 'Software Engineer Intern', status: 'researching' });
     expect(t.organizationId).toBeTruthy();
     expect(r.plan.steps.length).toBe(3);
+  });
+
+  it('a plan can be shown without making the company a target; the card\'s button adds it', async () => {
+    const r = await planFromInput(user, 'Software Engineer Intern at Stripe', NOW, { addTarget: false });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // the same three people, and nothing on the targets
+    expect(r.plan.steps.length).toBe(3);
+    expect(await db.targetCompanies.count()).toBe(0);
+    // looking again rebuilds the one plan, it does not stack another
+    const again = await planFromInput(user, 'Software Engineer Intern at Stripe', NOW, { addTarget: false });
+    expect(again.ok && again.plan.id).toBe(r.plan.id);
+    expect(await db.targetPlans.count()).toBe(1);
+    expect(await db.targetCompanies.count()).toBe(0);
+    // Make Stripe a target: the target the plan was built for, with what the posting said
+    const made = await makePlanTarget(user, r.plan.id, NOW);
+    expect(made).toMatchObject({
+      id: r.plan.targetCompanyId,
+      nameRaw: 'Stripe',
+      role: 'Software Engineer Intern',
+      status: 'researching',
+    });
+    expect((await db.targetCompanies.toArray()).map((t) => t.nameRaw)).toEqual(['Stripe']);
+    // pressed twice, or the company already a target: still one
+    await makePlanTarget(user, r.plan.id, NOW);
+    expect(await db.targetCompanies.count()).toBe(1);
+    // a company that is a target already is used as it is
+    const known = await planFromInput(user, 'Stripe', NOW, { addTarget: false });
+    expect(known.ok && known.plan.targetCompanyId).toBe(r.plan.targetCompanyId);
+  });
+
+  it('a held warm-up step released by the reply check raises a card and starts nothing', async () => {
+    const { target } = await addTarget(user.id, 'Stripe', { role: POSTING.role });
+    const plan = await buildTargetPlan(user, target!, POSTING, { now: NOW });
+    // the student drafted the first step; a later step is a warm-up that waits for its day
+    const [first, second] = plan.steps;
+    first!.status = 'drafted';
+    Object.assign(second!, {
+      status: 'held',
+      draft: 'warm_up',
+      when: { ...second!.when, at: new Date(NOW.getTime() - 3_600_000).toISOString(), afterPersonId: undefined },
+    });
+    await db.people.update(second!.personId, {
+      primaryEmail: undefined,
+      emails: [],
+      linkedinSlug: 'cold-person',
+      linkedinUrl: 'https://www.linkedin.com/in/cold-person',
+      strength: 0.05,
+    });
+    await db.targetPlans.put(plan);
+    const chatsBefore = await db.chats.count();
+    expect(await releaseHeldSteps(user, NOW)).toBe(1);
+    // no warm-up began in the background: no card on the pipeline, no steps under way
+    expect(await db.chats.count()).toBe(chatsBefore);
+    expect(await db.chats.where('personId').equals(second!.personId).count()).toBe(0);
+    // the card that offers the next step waits in Drafts, with nothing written or sent for it
+    const card = (await db.suggestions.toArray()).find((s) => s.personId === second!.personId)!;
+    expect(card).toMatchObject({ kind: 'new_outreach', status: 'pending' });
+    expect(card.outboundMessageId).toBeUndefined();
+    expect(await db.outbound.where('personId').equals(second!.personId).count()).toBe(0);
+    const kept = (await db.targetPlans.get(plan.id))!;
+    expect(kept.steps.find((s) => s.personId === second!.personId)).toMatchObject({
+      status: 'drafted',
+      suggestionId: card.id,
+    });
   });
 
   it('drafting writes cards and holds the step that waits on a reply, which the reply check releases', async () => {

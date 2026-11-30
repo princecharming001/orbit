@@ -5,6 +5,7 @@
 import { db } from '../../db/schema';
 import { afterText, type ChatRow, clockOf, upcomingChats } from '../../engine/chatsView';
 import { connectedNotetaker } from '../../engine/notesCheck';
+import { upsertOrganization } from '../../engine/people';
 import { planFromInput, postingLine, whenText } from '../../engine/targetPlan';
 import { buildWeekReview } from '../../engine/weekReview';
 import { z } from '../../zod';
@@ -14,7 +15,7 @@ export const planForPosting = defineTool({
   name: 'plan_for_posting',
   kind: 'write',
   description:
-    'Call this when the student pastes a job posting link, pastes a posting\'s text, or says which role and company they are applying to ("I\'m applying to Stripe", "SWE intern at Ramp"). Orbit reads the posting, adds the company as a target, and picks up to three people who can get them in (someone who recruits, someone on the team, someone who leads it), each with the way in and the day. Nothing is drafted or sent: the card\'s Draft all three does that.',
+    'Call this when the student pastes a job posting link, pastes a posting\'s text, or says which role and company they are applying to ("I\'m applying to Stripe", "SWE intern at Ramp"). Orbit reads the posting and picks up to three people who can get them in (someone who recruits, someone on the team, someone who leads it), each with the way in and the day. The company is not added to their targets by this: the card has a Make it a target button the student presses if they want it there. Nothing is drafted or sent: the card\'s Draft all three does that.',
   input: z.object({
     url: z.string().optional().describe('The posting link, as pasted.'),
     text: z
@@ -29,7 +30,8 @@ export const planForPosting = defineTool({
   async execute(input, ctx) {
     const what = input.url?.trim() || input.text?.trim();
     if (!what) throw new Error('Paste the job link, or name the role and company.');
-    const r = await planFromInput(ctx.user, what, ctx.now);
+    // mentioning a company is not choosing it as a target: the plan is shown, and the card's button adds the target
+    const r = await planFromInput(ctx.user, what, ctx.now, { addTarget: false });
     if (!r.ok) throw new Error(r.message);
     const p = r.plan;
     const names = new Map(
@@ -45,17 +47,23 @@ export const planForPosting = defineTool({
       when: whenText(s, first, ctx.now, ctx.user.timezone),
     }));
     const target = await db.targetCompanies.get(p.targetCompanyId);
-    const summary = p.steps.length
-      ? `Your plan for ${postingLine(p.posting)}: ${steps.map((s) => `${s.name} (${s.role}, ${s.when})`).join('; ')}. Nothing is drafted until you say so.`
-      : p.cold
-        ? `${p.posting.company} is a target now. Nobody in your network touches it yet: connect LinkedIn and Orbit finds who can get you in.`
-        : `${p.posting.company} is a target now. Everyone Orbit would pick there is already in your pipeline.`;
+    const company = p.posting.company;
+    const notTarget = target
+      ? ''
+      : ` ${company} is not one of your targets: the card has a Make ${company} a target button if you want it there.`;
+    const summary =
+      (p.steps.length
+        ? `Your plan for ${postingLine(p.posting)}: ${steps.map((s) => `${s.name} (${s.role}, ${s.when})`).join('; ')}. Nothing is drafted until you say so.`
+        : p.cold
+          ? `Nobody in your network touches ${company} yet: connect LinkedIn and Orbit finds who can get you in.`
+          : `Everyone Orbit would pick at ${company} is already in your pipeline.`) + notTarget;
+    const org = target?.organizationId ?? (await upsertOrganization(company))?.id;
     return ok(
       'plan',
       { planId: p.id },
-      { posting: p.posting, steps, inPipeline: p.inPipeline, more: p.more },
+      { posting: p.posting, steps, inPipeline: p.inPipeline, more: p.more, isTarget: !!target },
       summary,
-      target?.organizationId ? `/companies/${target.organizationId}` : undefined,
+      org ? `/companies/${org}` : undefined,
     );
   },
   toModel,

@@ -11,7 +11,7 @@ import { createLocalUser } from '../../engine/account';
 import { setOrbitApiBaseForTests } from '../../integrations/orbitApi';
 import { routeUtterance } from '../agent/router';
 import { routerContextFor } from '../agent/routerContext';
-import { execute, registry } from '../registry';
+import { execute, modelResult, registry } from '../registry';
 import { makeCtx, nextToolUseId } from './helpers';
 
 const at = '2026-10-06T12:00:00.000Z';
@@ -167,5 +167,33 @@ describe('adding people, local mode', () => {
     );
     expect(other.kind).toBe('error');
     expect(await othersThan('p_priya')).toHaveLength(0);
+  });
+});
+
+describe('saying which company you are applying to', () => {
+  let user: User;
+  beforeEach(async () => {
+    await wipeDatabase();
+    setOrbitApiBaseForTests(null);
+    user = await createLocalUser({ fullName: 'Alex Rivera', firstName: 'Alex', school: 'Cornell University' });
+  });
+  afterEach(() => setOrbitApiBaseForTests(undefined));
+
+  it('plan_for_posting shows the plan and adds no target: the card\'s button does that', async () => {
+    const env = await execute(
+      'plan_for_posting',
+      { text: 'Software Engineer Intern at Stripe' },
+      makeCtx(user, { caller: 'llm', toolUseId: nextToolUseId() }),
+    );
+    expect(env.kind, env.summary).toBe('plan');
+    expect(await db.targetCompanies.where('userId').equals(user.id).count()).toBe(0);
+    expect(env.summary).toMatch(/Stripe is not one of your targets: the card has a Make Stripe a target button/);
+    expect(env.summary).not.toMatch(/is a target now/);
+    expect(env.summary).not.toMatch(/[—–!]/);
+    expect((modelResult('plan_for_posting', env).data as { isTarget: boolean }).isTarget).toBe(false);
+    expect(registry.get('plan_for_posting')!.description).toMatch(/not added to their targets/);
+    // the plan is there for the card to draw
+    const planId = (env.data as { ui: { planId: string } }).ui.planId;
+    expect((await db.targetPlans.get(planId))?.posting.company).toBe('Stripe');
   });
 });

@@ -11,7 +11,14 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
 import { keptMatches } from '../engine/roles';
-import { draftPlan, findPlanPeopleOnLinkedIn, postingLine, whenText } from '../engine/targetPlan';
+import { removeTargetCompany } from '../engine/settings';
+import {
+  draftPlan,
+  findPlanPeopleOnLinkedIn,
+  makePlanTarget,
+  postingLine,
+  whenText,
+} from '../engine/targetPlan';
 import { useSession } from '../state/session';
 import { Avatar, Button, Card, cx, useToast, useWorking } from '../ui';
 import { CompanyLogo } from './CompanyLogo';
@@ -43,7 +50,13 @@ export function TargetPlanCard({
   const [findNote, setFindNote] = useState<'linkedin' | 'down'>();
   // Claude writes each draft, which takes a few seconds: the button spins and a working toast says so meanwhile
   const { busy, run } = useWorking();
-  const target = useLiveQuery(() => db.targetCompanies.get(plan.targetCompanyId), [plan.targetCompanyId]);
+  // null: read, and the company is not one of the student's targets (a plan from "I'm applying to Stripe" in the
+  // chat shows who can help without adding the target; the button below adds it)
+  const targetRow = useLiveQuery(
+    async () => (await db.targetCompanies.get(plan.targetCompanyId)) ?? null,
+    [plan.targetCompanyId],
+  );
+  const target = targetRow ?? undefined;
   const people =
     useLiveQuery(
       async () =>
@@ -112,6 +125,17 @@ export function TargetPlanCard({
       );
       if (!r.ok) setFindNote(r.reason === 'gone' ? 'down' : r.reason);
     });
+  const makeTarget = () =>
+    run('target', `Adding ${p.company} to your targets…`, async () => {
+      const made = await makePlanTarget(user, plan.id);
+      if (!made) return;
+      toast.push({
+        text: `${p.company} is a target now.`,
+        tone: 'good',
+        ttl: 7000,
+        action: { label: 'Undo', onClick: () => void removeTargetCompany(made.id) },
+      });
+    });
   const looked = !!plan.linkedInSearchedAt;
   const due = target?.deadline
     ? new Date(`${target.deadline}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -151,6 +175,24 @@ export function TargetPlanCard({
           </div>
         </div>
       </div>
+      {targetRow === null && (
+        // looking at a plan is not choosing the company: it joins the targets only on this click
+        <div
+          className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-ink-2"
+          data-testid="target-plan-not-target"
+        >
+          <span>{p.company} is not one of your targets.</span>
+          <Button
+            size="sm"
+            disabled={!!busy}
+            loading={busy === 'target'}
+            onClick={() => void makeTarget()}
+            data-testid="target-plan-make-target"
+          >
+            Make {p.company} a target
+          </Button>
+        </div>
+      )}
       {plan.steps.length === 0 && (
         <div className="mt-3" data-testid="target-plan-empty">
           <p className="text-[13px] text-ink-2">

@@ -36,7 +36,7 @@ import {
   lookUpLinkedInPeople,
   rememberFound,
 } from './linkedinSearch';
-import { addTarget } from './targets';
+import { addTarget, findTarget, proposedTarget } from './targets';
 
 const DAY = 86_400_000;
 /** Stages that mean the student is already talking with them: shown as "already in your pipeline", never redrafted. */
@@ -481,7 +481,14 @@ export function whyLine(
 }
 
 /** The suggestion card for a plan's first message to someone the student knows: the posting named in its reason. */
-async function outreachCard(user: User, plan: TargetPlan, step: TargetPlanStep, now: Date) {
+async function outreachCard(
+  user: User,
+  plan: TargetPlan,
+  step: TargetPlanStep,
+  now: Date,
+  /** `draft: false`: only the card, for someone a first message starts with a warm-up choice */
+  opts: { draft?: boolean } = {},
+) {
   const person = await db.people.get(step.personId);
   if (!person) return undefined;
   const dedupeKey = `plan:${plan.id}:${person.id}`;
@@ -507,7 +514,7 @@ async function outreachCard(user: User, plan: TargetPlan, step: TargetPlanStep, 
   );
   const s = await db.suggestions.where('dedupeKey').equals(dedupeKey).first();
   if (!s) return undefined;
-  if (!s.outboundMessageId) {
+  if (!s.outboundMessageId && opts.draft !== false) {
     const { draftForSuggestion } = await import('./brief');
     await draftForSuggestion(user, s, now);
   }
@@ -553,11 +560,14 @@ async function draftStep(
   plan: TargetPlan,
   step: TargetPlanStep,
   now: Date,
+  /** released by the reply check, not by a click: it may draft, and never starts a warm-up on its own */
+  opts: { released?: boolean } = {},
 ): Promise<string | undefined> {
   if (step.found) {
-    // a LinkedIn find joins Orbit only now, when the student picked them (after a reload, from what was kept)
+    // a LinkedIn find joins Orbit only now, when the student picked them (after a reload, from what was kept). They
+    // are a person with no pipeline card: a first draft opens none, and a warm-up opens its own when it starts
     if (step.found.raw) rememberFound(step.found.raw as Parameters<typeof rememberFound>[0]);
-    const added = await addLinkedInFound(user, [step.found.id], now);
+    const added = await addLinkedInFound(user, [step.found.id], now, { pipeline: false });
     if (!added.ok) return undefined;
     step.personId = added.people[0]!.id;
   }
@@ -573,6 +583,9 @@ async function draftStep(
     return r?.suggestion.id;
   }
   if (step.draft === 'warm_up') {
+    // a held step whose day came while nobody clicked: a warm-up (a Warming up card and days of LinkedIn steps) is
+    // the student's to start, so this raises the card that offers it ("Start warm-up" or "Write now") instead
+    if (opts.released) return (await outreachCard(user, plan, step, now, { draft: false }))?.id;
     await startWarmUpOrOutreach(user, step.personId, 'linkedin', 'reach');
     return undefined;
   }
@@ -603,9 +616,10 @@ export async function releaseHeldSteps(user: User, now = new Date()): Promise<nu
       // only a plan the student already started drafting goes on by itself
       if (!plan.steps.some((s) => s.status === 'drafted' || s.status === 'done')) continue;
       step.status = 'proposed';
-      const sId = await draftStep(user, plan, step, now);
+      const sId = await draftStep(user, plan, step, now, { released: true });
       step.suggestionId = sId;
-      step.status = step.draft === 'warm_up' ? 'done' : 'drafted';
+      // a warm-up step is not started here: its card waits in Drafts like any other
+      step.status = 'drafted';
       if (sId) plan.suggestionIds = [...new Set([...plan.suggestionIds, sId])];
       released++;
       changed = true;
@@ -622,21 +636,60 @@ export async function plansFor(userId: string, personId: string): Promise<Target
   );
 }
 
-/** A target from a posting (or a company alone), its organization tied, then the plan. */
+const targetFields = (posting: PostingInfo, now: Date) => ({
+  role: posting.role,
+  team: posting.team,
+  postingUrl: posting.url,
+  postingSeenAt: posting.url ? now.toISOString() : undefined,
+  deadline: posting.deadline,
+});
+
+/**
+ * A target from a posting (or a company alone), its organization tied, then the plan. With `addTarget: false` the
+ * company is not made a target: the plan is built for it as it would be (`proposedTarget`) and the plan's card
+ * offers "Make Stripe a target" (`makePlanTarget`). A company that is a target already is used as it is.
+ */
 export async function planForPosting(
   user: User,
   posting: PostingInfo,
   now = new Date(),
+  opts: { addTarget?: boolean } = {},
 ): Promise<TargetPlan> {
-  const { target } = await addTarget(user.id, posting.company, {
-    role: posting.role,
-    team: posting.team,
-    postingUrl: posting.url,
-    postingSeenAt: posting.url ? now.toISOString() : undefined,
-    deadline: posting.deadline,
-  });
+  if (opts.addTarget === false) {
+    const key = normalizeCompany(posting.company);
+    // the plan built for this company on an earlier look keeps its id, so a second look rebuilds it
+    const earlier = (await db.targetPlans.where('userId').equals(user.id).toArray()).find(
+      (p) => !!key && normalizeCompany(p.posting.company) === key,
+    );
+    const target =
+      (await findTarget(user.id, posting.company)) ??
+      (await proposedTarget(user.id, posting.company, targetFields(posting, now), earlier?.targetCompanyId));
+    if (!target) throw new Error('No company');
+    return buildTargetPlan(user, target, posting, { now });
+  }
+  const { target } = await addTarget(user.id, posting.company, targetFields(posting, now));
   if (!target) throw new Error('No company');
   return buildTargetPlan(user, target, posting, { now });
+}
+
+/**
+ * "Make Stripe a target" on a plan built for a company that is not one yet: the company goes on the targets with what
+ * the posting said (the role, the link, a deadline), under the id the plan already uses.
+ */
+export async function makePlanTarget(
+  user: Pick<User, 'id'>,
+  planId: string,
+  now = new Date(),
+): Promise<TargetCompany | undefined> {
+  const plan = await db.targetPlans.get(planId);
+  if (!plan || plan.userId !== user.id) return undefined;
+  const { target } = await addTarget(user.id, plan.posting.company, targetFields(plan.posting, now), {
+    id: plan.targetCompanyId,
+  });
+  // a target made elsewhere meanwhile is the plan's target now
+  if (target && target.id !== plan.targetCompanyId)
+    await db.targetPlans.update(plan.id, { targetCompanyId: target.id });
+  return target;
 }
 
 /**
@@ -647,6 +700,8 @@ export async function planFromInput(
   user: User,
   input: string,
   now = new Date(),
+  /** `addTarget: false`: show the plan without making the company a target (the plan's card offers that) */
+  opts: { addTarget?: boolean } = {},
 ): Promise<{ ok: true; plan: TargetPlan } | { ok: false; message: string }> {
   const link = linkIn(input);
   // a company name or "Role at Company" needs no server; a pasted posting's text does
@@ -659,6 +714,6 @@ export async function planFromInput(
   if (!read.ok) return { ok: false, message: read.message };
   if (!read.posting.company)
     return { ok: false, message: "That page doesn't look like a job posting. Try the company name." };
-  const plan = await planForPosting(user, { ...read.posting, url: read.posting.url ?? link }, now);
+  const plan = await planForPosting(user, { ...read.posting, url: read.posting.url ?? link }, now, opts);
   return { ok: true, plan };
 }
