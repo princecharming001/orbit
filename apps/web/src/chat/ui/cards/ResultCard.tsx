@@ -31,7 +31,12 @@ import { Fragment as Frag, type ReactNode, useContext, useMemo, useState } from 
 import { Link } from 'react-router-dom';
 import { copyText } from '../../../components/approve';
 import { CompanyLogo, LogoText } from '../../../components/CompanyLogo';
-import { DraftEditor, OutboxStatus } from '../../../components/DraftEditor';
+import {
+  DraftEditor,
+  OFFLINE_SEND,
+  OutboxStatus,
+  useSendWaitsOffline,
+} from '../../../components/DraftEditor';
 import { PlatformMark, SocialCheckButton, SocialCheckResult } from '../../../components/SocialPeople';
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
@@ -1997,6 +2002,8 @@ function SendSummary({
   const { user } = useSession();
   const person = useLiveQuery(() => db.people.get(draft.personId), [draft.personId]);
   const [open, setOpen] = useState(false);
+  // no connection: Send waits and says why (the editor below says it itself once it is open)
+  const offline = useSendWaitsOffline();
   const email = draft.channel === 'gmail';
   const name = person?.displayName ?? 'them';
   const rows: [string, ReactNode][] = [
@@ -2048,7 +2055,8 @@ function SendSummary({
             variant="primary"
             size="sm"
             loading={busy}
-            disabled={!!blocked}
+            disabled={!!blocked || offline}
+            title={offline ? OFFLINE_SEND : undefined}
             onClick={() => void onSend()}
             data-testid="confirm-approve"
           >
@@ -2065,6 +2073,11 @@ function SendSummary({
             Read the exact text <ChevronDown size={13} aria-hidden />
           </button>
         </div>
+      )}
+      {offline && !open && (
+        <p className="mt-2 text-[12.5px] text-ink-2" role="status" data-testid="confirm-offline">
+          {OFFLINE_SEND}
+        </p>
       )}
       {error && <p className="mt-2 text-[12.5px] text-bad">{error}</p>}
     </GlassCard>

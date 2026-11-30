@@ -2,18 +2,26 @@ import type { CoffeeChat, MeetingNote, Person, Resume, ResumeFacet, User } from 
 import { newId } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
+import { setOrbitApiFetchForTests } from '../integrations/orbitApi';
+import { resetOnlineForTests } from '../state/useOnline';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import {
+  describeChange,
+  discardStuckChanges,
   flushQueue,
   installOutboxHooks,
   pullNow,
   pushOutbox,
   refreshSyncStatus,
   repairStoredCompanies,
+  retryStuckChanges,
   STATUS_EVERY_MS,
+  STUCK_RETRY_MS,
   serverIdOf,
   startServerSync,
+  stuckChanges,
+  stuckRetryDelay,
   syncStatusNow,
   writeFromServer,
 } from './serverSync';
@@ -203,6 +211,38 @@ describe('the loop (plan 35 B3)', () => {
     api.state.status.counts.people = 5;
     vi.advanceTimersByTime(STATUS_EVERY_MS);
     await vi.waitFor(() => expect(count('/sync/pull')).toBe(2));
+  });
+
+  it('when the connection comes back, what waited goes up and the server is read at once, with no timer tick', async () => {
+    const browser = (online: boolean) => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+      window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+    };
+    try {
+      api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
+      stop = startServerSync({ user: { id: user.id }, onboarding: false });
+      await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+      browser(false);
+      // an edit made while offline: queued in this browser, nothing sent
+      await writeFromServer('people', [personRow(P1, 'Priya Shah')], user.id);
+      await db.people.update(P1, { tags: ['typed offline'] });
+      await flushQueue();
+      expect(await db.outbox.count()).toBe(1);
+      const pushes = count('/sync/push');
+      const statuses = count('/sync/status');
+      browser(true);
+      await vi.waitFor(() => expect(count('/sync/push')).toBeGreaterThan(pushes));
+      await vi.waitFor(() => expect(count('/sync/status')).toBeGreaterThan(statuses));
+      await vi.waitFor(async () => expect(await db.outbox.count()).toBe(0));
+      expect(api.state.pushed.at(-1)).toMatchObject({
+        table: 'people',
+        id: P1,
+        row: { tags: ['typed offline'] },
+      });
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+      resetOnlineForTests();
+    }
   });
 });
 
@@ -491,17 +531,28 @@ describe('push', () => {
     });
   });
 
-  it('drops a change the server refuses for good, and keeps one that failed for now', async () => {
+  it('keeps a change the server refuses for good, flagged, and keeps one that failed for now', async () => {
     await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
     api.state.rejectPush.set(P1, 'not_found');
     const refused = await pushOutbox();
-    expect(refused).toMatchObject({ dropped: 1, sent: 0 });
-    expect(await db.outbox.count()).toBe(0);
+    expect(refused).toMatchObject({ ok: false, rejected: 1, dropped: 0, sent: 0 });
+    // nothing is dropped without a word: it waits, flagged, for the student to retry or discard
+    expect(await db.outbox.toArray()).toMatchObject([
+      { table: 'tie_labels', id: P1, stuck: 'rejected', code: 'not_found' },
+    ]);
+    // and is not sent again on every tick while it waits
+    const pushes = () => api.routes().filter((r) => r === '/sync/push').length;
+    const before = pushes();
+    await pushOutbox();
+    expect(pushes()).toBe(before);
+    // a new edit to the same row starts it afresh
     await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 5, updatedAt: at });
     api.state.rejectPush.set(P1, 'failed');
     const later = await pushOutbox();
     expect(later).toMatchObject({ failed: 1 });
-    expect((await db.outbox.toArray())[0]).toMatchObject({ table: 'tie_labels', attempts: 1 });
+    const queued = (await db.outbox.toArray())[0]!;
+    expect(queued).toMatchObject({ table: 'tie_labels', attempts: 1 });
+    expect(queued.stuck).toBeUndefined();
     api.state.rejectPush.clear();
     expect(await pushOutbox()).toMatchObject({ sent: 1 });
     expect(api.state.pushed.at(-1)).toEqual({
@@ -510,6 +561,115 @@ describe('push', () => {
       id: P1,
       row: { closeness: 5 },
     });
+  });
+
+  it('never deletes a queued edit after five failed pushes: it is kept, flagged, and tried at long intervals', async () => {
+    await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
+    api.state.rejectPush.set(P1, 'failed');
+    for (let i = 0; i < 5; i++) expect(await pushOutbox()).toMatchObject({ failed: 1 });
+    const [stuck] = await db.outbox.toArray();
+    expect(stuck).toMatchObject({
+      table: 'tie_labels',
+      id: P1,
+      attempts: 5,
+      stuck: 'failing',
+      code: 'failed',
+    });
+    // the next try is minutes away, not on the next ten-second tick
+    const wait = Date.parse(stuck!.nextAttemptAt!) - Date.now();
+    expect(wait).toBeGreaterThan(STUCK_RETRY_MS - 5_000);
+    expect(wait).toBeLessThanOrEqual(STUCK_RETRY_MS);
+    const pushes = () => api.routes().filter((r) => r === '/sync/push').length;
+    const before = pushes();
+    expect(await pushOutbox()).toMatchObject({ ok: true, sent: 0, failed: 0 });
+    expect(pushes()).toBe(before);
+    expect(await db.outbox.count()).toBe(1);
+    // it is one of the changes the app says were not saved, in plain words
+    const listed = await stuckChanges();
+    expect(listed.map((e) => e.key)).toEqual([`tie_labels:${P1}`]);
+    expect(await describeChange(listed[0]!)).toBe('how close you are to Priya Shah');
+    // when its time comes it goes again, and each further failure waits twice as long, up to six hours
+    await db.outbox.update(stuck!.key, { nextAttemptAt: new Date(Date.now() - 1000).toISOString() });
+    expect(await pushOutbox()).toMatchObject({ failed: 1 });
+    const again = (await db.outbox.get(stuck!.key))!;
+    expect(again.attempts).toBe(6);
+    expect(Date.parse(again.nextAttemptAt!) - Date.now()).toBeGreaterThan(2 * STUCK_RETRY_MS - 5_000);
+    expect(stuckRetryDelay(5)).toBe(STUCK_RETRY_MS);
+    expect(stuckRetryDelay(6)).toBe(2 * STUCK_RETRY_MS);
+    expect(stuckRetryDelay(40)).toBe(6 * 3_600_000);
+    // the server takes it at last: gone from the queue, nothing left to say
+    api.state.rejectPush.clear();
+    await db.outbox.update(stuck!.key, { nextAttemptAt: new Date(Date.now() - 1000).toISOString() });
+    expect(await pushOutbox()).toMatchObject({ ok: true, sent: 1 });
+    expect(await stuckChanges()).toEqual([]);
+  });
+
+  it('a stuck change does not hold the others back', async () => {
+    await writeFromServer('people', [personRow(P2, 'Dan Ortiz')], user.id);
+    await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
+    api.state.rejectPush.set(P1, 'invalid');
+    await pushOutbox();
+    await db.people.update(P2, { tags: ['later'] });
+    expect(await pushOutbox()).toMatchObject({ ok: true, sent: 1 });
+    expect(api.state.pushed.at(-1)).toMatchObject({ table: 'people', id: P2 });
+    expect((await db.outbox.toArray()).map((e) => e.key)).toEqual([`tie_labels:${P1}`]);
+  });
+
+  it('Try again clears the flag and sends it; Discard lets it go and pulls from the beginning', async () => {
+    await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
+    api.state.rejectPush.set(P1, 'conflict');
+    await pushOutbox();
+    // refused again: still there, still flagged
+    expect(await retryStuckChanges()).toMatchObject({ rejected: 1 });
+    expect(await stuckChanges()).toHaveLength(1);
+    // the server takes it this time
+    api.state.rejectPush.clear();
+    expect(await retryStuckChanges()).toMatchObject({ ok: true, sent: 1 });
+    expect(await db.outbox.count()).toBe(0);
+
+    await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 2, updatedAt: at });
+    api.state.rejectPush.set(P1, 'invalid');
+    await pushOutbox();
+    await pullNow(user.id);
+    expect((await db.kv.get('serverSync.cursor'))?.value).toBeTruthy();
+    expect(await discardStuckChanges()).toBe(1);
+    expect(await db.outbox.count()).toBe(0);
+    // the cursor is forgotten, so the next pull brings the account's own copy of everything back
+    expect(await db.kv.get('serverSync.cursor')).toBeUndefined();
+  });
+
+  it('a delete the server no longer has is dropped: nothing of the student is lost', async () => {
+    await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
+    await pushOutbox();
+    await db.tieLabels.delete(P1);
+    api.state.rejectPush.set(P1, 'not_found');
+    expect(await pushOutbox()).toMatchObject({ ok: true, dropped: 1, rejected: 0 });
+    expect(await db.outbox.count()).toBe(0);
+  });
+
+  it('when the server refuses a whole push, the next sends fewer, and the change at fault is the one flagged', async () => {
+    await writeFromServer('people', [personRow(P2, 'Dan Ortiz')], user.id);
+    await db.people.update(P1, { tags: ['a'] });
+    await db.people.update(P2, { tags: ['b'] });
+    const real = api.fetch;
+    // a server that refuses any push holding Priya (too big, say), whatever else rides along
+    setOrbitApiFetchForTests(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/sync/push') && typeof init?.body === 'string' && init.body.includes(P1))
+        return new Response(JSON.stringify({ error: { code: 'bad_request', message: 'too large' } }), {
+          status: 413,
+          headers: { 'content-type': 'application/json' },
+        });
+      return real(input, init);
+    });
+    expect(await pushOutbox()).toMatchObject({ ok: false, failed: 2 });
+    // half as many: Priya alone, refused, and flagged
+    expect(await pushOutbox()).toMatchObject({ ok: false, rejected: 1 });
+    expect(await db.outbox.get(`people:${P1}`)).toMatchObject({ stuck: 'rejected' });
+    // the other change goes up
+    expect(await pushOutbox()).toMatchObject({ ok: true, sent: 1 });
+    expect(api.state.pushed.at(-1)).toMatchObject({ table: 'people', id: P2 });
+    setOrbitApiFetchForTests(api.fetch);
   });
 
   it('pushes a local edit before pulling, and never writes the server copy over one still queued', async () => {
