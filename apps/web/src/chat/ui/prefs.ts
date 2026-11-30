@@ -25,12 +25,9 @@ export function setChatMode(mode: ChatMode) {
 }
 
 export const MODE_LABEL: Record<ChatMode, { label: string; hint: string }> = {
-  auto: {
-    label: 'Gravity',
-    hint: 'Orbit pulls each message to the right one. Comet for lookups and small edits, Nova for drafts and judgement calls.',
-  },
-  smart: { label: 'Nova', hint: 'Claude thinks it through. Best for drafts and judgement calls.' },
-  quick: { label: 'Comet', hint: 'Claude at low effort. Fast, for lookups and small edits.' },
+  auto: { label: 'Gravity', hint: 'Auto. Picks Nova or Comet for each message.' },
+  smart: { label: 'Nova', hint: 'Deep. Best for drafts and advice.' },
+  quick: { label: 'Comet', hint: 'Fast. For lookups and quick edits.' },
 };
 
 /** What Auto picked for the last reply, for the mode menu: 'smart' or 'quick', or nothing yet. */
