@@ -186,6 +186,69 @@ test.describe('the wifi goes out', () => {
   });
 });
 
+test.describe('a page whose code is not in the tab yet', () => {
+  test('offline, its place says so calmly; back online it opens by itself, with no reload', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    await loadDemo(page);
+    // Send to many is not among the pages downloaded in the background: its code is not in this tab
+    const isChunk = (url: string) => /\/assets\/SendMany-[^/]+\.js$/.test(url);
+    const downloaded = () =>
+      page.evaluate(() =>
+        performance.getEntriesByType('resource').some((e) => /\/assets\/SendMany-/.test(e.name)),
+      );
+    expect(await downloaded()).toBe(false);
+    const asked: string[] = [];
+    page.on('request', (r) => {
+      if (isChunk(r.url())) asked.push(r.url());
+    });
+    // the same document all along: a reload would forget this
+    await page.evaluate(() => {
+      (window as unknown as { __sameTab?: boolean }).__sameTab = true;
+    });
+
+    await context.setOffline(true);
+    await expect(page.getByTestId('offline-banner')).toBeVisible();
+    // moving to the page the way a link in the app does (a full load would be the browser's own offline page)
+    await page.evaluate(
+      (path) => {
+        window.history.pushState({}, '', path);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      },
+      `${new URL(baseURL!).pathname}send`,
+    );
+    const state = page.getByTestId('page-offline');
+    await expect(state).toHaveText("You're offline. This page opens when you're back online.", {
+      useInnerText: true,
+    });
+    await expect(state).toHaveAttribute('role', 'status');
+    await expect(page.getByTestId('send-many')).toHaveCount(0);
+    await expect(page.getByTestId('error-boundary')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Reload' })).toHaveCount(0);
+    // nothing was asked of the network while there was none: a download that failed would be remembered as failed
+    expect(asked).toEqual([]);
+    await shot(page, 'page-offline-1280');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(state).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await shot(page, 'page-offline-390');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // the connection comes back: the page opens in place, in the same tab
+    await context.setOffline(false);
+    await expect(page.getByRole('heading', { name: 'Send to many', level: 1 })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(state).toHaveCount(0);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(await page.evaluate(() => (window as unknown as { __sameTab?: boolean }).__sameTab)).toBe(true);
+    await expect(page).toHaveURL(/\/send$/);
+  });
+});
+
 test.describe('a change the server will not take', () => {
   test('is kept and said in one line, with Try again and Discard, never dropped quietly', async ({
     page,

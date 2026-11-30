@@ -101,6 +101,47 @@ export function isOnline(): boolean {
   return browserOnline && !unreachable;
 }
 
+/**
+ * No connection right now, read at this moment rather than from the last event: the browser says it is offline, or
+ * Orbit's own site stopped answering. For decisions made once (load a page's code now, reload now); the screen reads
+ * `useOnline`.
+ */
+export function isOffline(): boolean {
+  return !browserSays() || unreachable;
+}
+
+/** Calls `fn` once there is a connection again, at once when there is one now. Returns a cancel. */
+export function onceOnline(fn: () => void): () => void {
+  if (typeof window === 'undefined' || !isOffline()) {
+    fn();
+    return () => undefined;
+  }
+  let done = false;
+  const check = () => {
+    if (done || isOffline()) return;
+    cancel();
+    fn();
+  };
+  const off = subscribeOnline(check);
+  window.addEventListener('online', check);
+  const cancel = () => {
+    done = true;
+    off();
+    window.removeEventListener('online', check);
+  };
+  return cancel;
+}
+
+/**
+ * A download that needs the network, such as a page's code the first time the page is opened. With no connection it
+ * is not started: it waits for the connection and starts then. The browser remembers a failed download of a page's
+ * code for as long as the tab is open, so one tried offline could not succeed later without a reload; waiting is what
+ * lets the page open by itself when the student is back online.
+ */
+export function whenOnline<T>(load: () => Promise<T>): () => Promise<T> {
+  return () => (isOffline() ? new Promise<void>((resolve) => onceOnline(resolve)).then(load) : load());
+}
+
 /** Called on every change between online and offline. Returns an unsubscribe. */
 export function subscribeOnline(listener: () => void): () => void {
   watchOnline();

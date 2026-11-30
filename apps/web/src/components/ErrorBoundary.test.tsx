@@ -1,12 +1,14 @@
 /**
  * The page boundary: a page that throws is reported (so somebody sees it), and a chunk that cannot load because the
- * wifi is gone never makes the app reload itself into the browser's "no internet" page.
+ * wifi is gone never makes the app reload itself into the browser's "no internet" page: the page's place says so, and
+ * the page is drawn again when the connection is back.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetErrorReportingForTests } from '../errorReport';
 import { setOrbitApiBaseForTests } from '../integrations/orbitApi';
+import { resetOnlineForTests } from '../state/useOnline';
 import { ErrorBoundary, isStaleChunk, reloadOnce } from './ErrorBoundary';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,8 +39,14 @@ afterEach(() => {
   setOrbitApiBaseForTests(undefined);
   resetErrorReportingForTests();
   Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  resetOnlineForTests();
   vi.restoreAllMocks();
 });
+
+function browser(online: boolean) {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+  window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+}
 
 describe('the page boundary', () => {
   it('a page that throws shows the calm fallback and is reported, once', async () => {
@@ -69,22 +77,51 @@ describe('the page boundary', () => {
   });
 
   it('offline, a part of the app that cannot be fetched never reloads the page', async () => {
-    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    browser(false);
     // nothing is reloaded, and nothing is remembered as a reload (so the real one still happens when it should)
     expect(reloadOnce()).toBe(false);
     expect(sessionStorage.length).toBe(0);
     const missing = new TypeError('Failed to fetch dynamically imported module: /assets/People-abc.js');
     expect(isStaleChunk(missing)).toBe(true);
+    let fetched = false;
+    function Page() {
+      if (!fetched) throw missing;
+      return <p data-testid="the-page">People</p>;
+    }
     await act(async () =>
       root.render(
         <ErrorBoundary>
-          <Broken error={missing} />
+          <Page />
         </ErrorBoundary>,
       ),
     );
-    // the page says so and stays up, with the rest of the app around it
-    expect(host.querySelector('[data-testid="error-boundary"]')).not.toBeNull();
+    // the page's place says so calmly, with the rest of the app around it: no crash, no Reload
+    const offline = host.querySelector('[data-testid="page-offline"]')!;
+    expect(offline.textContent).toBe("You're offline.This page opens when you're back online.");
+    expect(offline.getAttribute('role')).toBe('status');
+    expect(host.querySelector('[data-testid="error-boundary"]')).toBeNull();
+    expect(host.querySelector('button')).toBeNull();
     // and a missing file while offline is not a crash to report
     expect(reports).toHaveLength(0);
+    expect(sessionStorage.length).toBe(0);
+    // the connection comes back: the page is drawn again by itself
+    fetched = true;
+    await act(async () => browser(true));
+    expect(host.querySelector('[data-testid="the-page"]')?.textContent).toBe('People');
+    expect(host.querySelector('[data-testid="page-offline"]')).toBeNull();
+  });
+
+  it('a page that crashes while offline is still a crash', async () => {
+    browser(false);
+    const error = new TypeError("Cannot read properties of undefined (reading 'displayName')");
+    await act(async () =>
+      root.render(
+        <ErrorBoundary>
+          <Broken error={error} />
+        </ErrorBoundary>,
+      ),
+    );
+    expect(host.querySelector('[data-testid="page-offline"]')).toBeNull();
+    expect(host.querySelector('[data-testid="error-boundary"]')).not.toBeNull();
   });
 });

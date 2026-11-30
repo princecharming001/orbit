@@ -1,27 +1,30 @@
 import { lazy } from 'react';
+import { PageOffline } from '../components/ErrorBoundary';
+import { useOnline, whenOnline } from '../state/useOnline';
 import { Skeleton, SkeletonCards, SkeletonRows } from '../ui';
 
 /**
  * The app's pages, each loaded the first time it is shown, so opening Orbit downloads only the shell and the chat.
- * The app's routes and the chat's side panel share these.
+ * The app's routes and the chat's side panel share these. With no connection a page's code is not asked for: it
+ * waits for the connection (PageLoading says so meanwhile) and the page opens by itself when it is back.
  */
 const load = {
-  Landing: () => import('./Landing').then((m) => ({ default: m.Landing })),
-  LogInPage: () => import('./LogIn').then((m) => ({ default: m.LogInPage })),
-  RemoveMePage: () => import('./RemoveMe').then((m) => ({ default: m.RemoveMePage })),
-  Onboarding: () => import('./Onboarding').then((m) => ({ default: m.Onboarding })),
-  MapPage: () => import('./MapPage').then((m) => ({ default: m.MapPage })),
-  SettingsPage: () => import('./Settings').then((m) => ({ default: m.SettingsPage })),
-  PersonPage: () => import('./Person').then((m) => ({ default: m.PersonPage })),
-  People: () => import('./People').then((m) => ({ default: m.People })),
-  InboxPage: () => import('./Inbox').then((m) => ({ default: m.InboxPage })),
-  ChatsPage: () => import('./Chats').then((m) => ({ default: m.ChatsPage })),
-  Discover: () => import('./Discover').then((m) => ({ default: m.Discover })),
-  CompanyPage: () => import('./Company').then((m) => ({ default: m.CompanyPage })),
-  FriendsPage: () => import('./Friends').then((m) => ({ default: m.FriendsPage })),
-  NotesNew: () => import('./NotesNew').then((m) => ({ default: m.NotesNew })),
-  SendManyPage: () => import('./SendMany').then((m) => ({ default: m.SendManyPage })),
-  RolesPage: () => import('./Roles').then((m) => ({ default: m.RolesPage })),
+  Landing: whenOnline(() => import('./Landing').then((m) => ({ default: m.Landing }))),
+  LogInPage: whenOnline(() => import('./LogIn').then((m) => ({ default: m.LogInPage }))),
+  RemoveMePage: whenOnline(() => import('./RemoveMe').then((m) => ({ default: m.RemoveMePage }))),
+  Onboarding: whenOnline(() => import('./Onboarding').then((m) => ({ default: m.Onboarding }))),
+  MapPage: whenOnline(() => import('./MapPage').then((m) => ({ default: m.MapPage }))),
+  SettingsPage: whenOnline(() => import('./Settings').then((m) => ({ default: m.SettingsPage }))),
+  PersonPage: whenOnline(() => import('./Person').then((m) => ({ default: m.PersonPage }))),
+  People: whenOnline(() => import('./People').then((m) => ({ default: m.People }))),
+  InboxPage: whenOnline(() => import('./Inbox').then((m) => ({ default: m.InboxPage }))),
+  ChatsPage: whenOnline(() => import('./Chats').then((m) => ({ default: m.ChatsPage }))),
+  Discover: whenOnline(() => import('./Discover').then((m) => ({ default: m.Discover }))),
+  CompanyPage: whenOnline(() => import('./Company').then((m) => ({ default: m.CompanyPage }))),
+  FriendsPage: whenOnline(() => import('./Friends').then((m) => ({ default: m.FriendsPage }))),
+  NotesNew: whenOnline(() => import('./NotesNew').then((m) => ({ default: m.NotesNew }))),
+  SendManyPage: whenOnline(() => import('./SendMany').then((m) => ({ default: m.SendManyPage }))),
+  RolesPage: whenOnline(() => import('./Roles').then((m) => ({ default: m.RolesPage }))),
 };
 export const Landing = lazy(load.Landing);
 export const LogInPage = lazy(load.LogInPage);
@@ -43,7 +46,7 @@ export const RolesPage = lazy(load.RolesPage);
 let preloaded = false;
 /**
  * Once the app is open and idle, the in-app pages download in the background (as Linear and Notion do), so moving
- * between pages never waits on the network. A failed download is simply tried again when the page is opened.
+ * between pages never waits on the network. With no connection the next one waits for it.
  */
 export function preloadPages(): void {
   if (preloaded) return;
@@ -83,6 +86,13 @@ function idle(fn: () => void) {
  * without it, a generic one.
  */
 export function PageLoading({ path = '' }: { path?: string }) {
+  const online = useOnline();
+  if (!online)
+    return (
+      <div className="loading-in">
+        <PageOffline />
+      </div>
+    );
   const kind =
     /^\/people\/[^/]+/.test(path) || /^\/companies\//.test(path)
       ? 'profile'

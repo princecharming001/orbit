@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  isOffline,
   isOnline,
   noteNetworkFailure,
   noteNetworkSuccess,
+  onceOnline,
   resetOnlineForTests,
   subscribeOnline,
   watchOnline,
+  whenOnline,
 } from './useOnline';
 
 function browser(online: boolean) {
@@ -84,5 +87,59 @@ describe('online state', () => {
     for (let i = 0; i < 5; i++) noteNetworkFailure();
     expect(probe).not.toHaveBeenCalled();
     expect(isOnline()).toBe(true);
+  });
+});
+
+describe('a download that needs the connection', () => {
+  it('starts at once with a connection', async () => {
+    const load = vi.fn(async () => 'the page');
+    await expect(whenOnline(load)()).resolves.toBe('the page');
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not asked for while offline, and starts by itself when the connection is back', async () => {
+    browser(false);
+    expect(isOffline()).toBe(true);
+    const load = vi.fn(async () => 'the page');
+    const page = whenOnline(load)();
+    await new Promise((r) => setTimeout(r, 10));
+    // a download tried offline is remembered as failed by the browser: it must not be tried at all
+    expect(load).not.toHaveBeenCalled();
+    browser(true);
+    await expect(page).resolves.toBe('the page');
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a site that stopped answering as offline, and waits for it to answer again', async () => {
+    const probe = vi.fn(async () => false);
+    resetOnlineForTests({ probe });
+    watchOnline();
+    noteNetworkFailure();
+    noteNetworkFailure();
+    await vi.waitFor(() => expect(isOffline()).toBe(true));
+    const load = vi.fn(async () => 'the page');
+    const page = whenOnline(load)();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(load).not.toHaveBeenCalled();
+    noteNetworkSuccess();
+    await expect(page).resolves.toBe('the page');
+  });
+
+  it('once online is called once, and a cancelled wait never is', () => {
+    browser(false);
+    const kept = vi.fn();
+    const dropped = vi.fn();
+    onceOnline(kept);
+    const cancel = onceOnline(dropped);
+    cancel();
+    browser(true);
+    browser(false);
+    browser(true);
+    expect(kept).toHaveBeenCalledTimes(1);
+    expect(dropped).not.toHaveBeenCalled();
+    // with a connection it is called at once
+    const now = vi.fn();
+    onceOnline(now);
+    expect(now).toHaveBeenCalledTimes(1);
   });
 });
