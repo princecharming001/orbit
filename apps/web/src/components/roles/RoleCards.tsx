@@ -146,7 +146,8 @@ export function placeWords(j: RoleMatch['job']): string {
 /** Faces, overlapping a little. */
 function Faces({ people }: { people: { id: string; name: string; photoUrl?: string }[] }) {
   return (
-    <span className="flex shrink-0 -space-x-1.5">
+    // on the narrowest phones the words keep the room and the faces step aside
+    <span className="hidden shrink-0 -space-x-1.5 @[22rem]:flex">
       {people.slice(0, 3).map((p) => (
         <span key={p.id} className="rounded-full ring-2 ring-[var(--row,var(--color-canvas))]">
           <Avatar name={p.name} src={p.photoUrl} id={p.id} size={18} />
@@ -220,7 +221,8 @@ export function WayInLine({
       data-way={way}
     >
       <Faces people={w.faces} />
-      <span className="truncate">{w.words}</span>
+      {/* one line where it fits; on a very narrow card it wraps rather than being cut */}
+      <span className="line-clamp-2 min-w-0">{w.words}</span>
     </span>
   );
 }

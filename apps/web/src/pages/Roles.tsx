@@ -405,7 +405,10 @@ function RolesBody({ user }: { user: User }) {
   };
   // a company with a role open: the role opens, and its way in is in the pane; Roles is not left, nothing is added
   const companyWayIn = (company: string, m?: RoleMatch) => {
-    if (m) return open(m);
+    if (m) {
+      set({ view: 'roles' });
+      return open(m);
+    }
     void working.run(`co:${normalizeCompany(company)}`, `Planning your way into ${company}…`, async () => {
       const plan = await planForPosting(user, { company, role: '' });
       const t = await db.targetCompanies.get(plan.targetCompanyId);
