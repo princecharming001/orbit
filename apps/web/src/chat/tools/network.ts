@@ -1,7 +1,6 @@
 /**
  * The networking agent's tools (plan 16): goals, the tie score and the student's own rating of it, research
- * dossiers, finding new people, asking for an introduction, replies and booking, autonomy, memory, a pause and what
- * is due. Goals, explain_score, rate_closeness and memory work in local mode too (memory is then kept in this
+ * dossiers, finding new people, asking for an introduction, replies and booking, memory, a pause and what is due. Goals, explain_score, rate_closeness and memory work in local mode too (memory is then kept in this
  * browser); the rest need an Orbit account and say so in plain words (never an error) when there is none.
  */
 import type { Goal, GoalKind, MemoryKind, ReplyClass, SourcedCandidate } from '@orbit/core';
@@ -30,7 +29,7 @@ import {
   searchLinkedInLive,
 } from '../../engine/linkedinSearch';
 import { forget, listMemories, MEMORY_KINDS, remember, searchMemories } from '../../engine/memory';
-import { AUTONOMY_TEXT, type AutonomyLevel, pauseOutreach, setAutonomy } from '../../engine/outreach';
+import { pauseOutreach } from '../../engine/outreach';
 import { askForIntro, cachedPath } from '../../engine/paths';
 import {
   formIsEmpty,
@@ -140,7 +139,6 @@ function goalRef(g: Goal) {
     roles: g.targets.roles.slice(0, 8),
     geographies: g.targets.geographies.slice(0, 5),
     dueAt: g.dueAt,
-    autonomyLevel: g.autonomyLevel,
     successMetric: g.successMetric,
   };
 }
@@ -1347,57 +1345,13 @@ export const bookCallTool = defineTool({
   toModel,
 });
 
-// ---------- autonomy, pause, due ----------
-
-export const setAutonomyTool = defineTool({
-  name: 'set_autonomy',
-  kind: 'risky',
-  description:
-    'Call this when the student asks to change how much Orbit may do on its own: 0 draft only (the default), 1 send after they approve each message, 2 also send simple replies for them inside two-way email threads (confirming a time, thanks). Optionally for one goal only (goalId from list_goals). LinkedIn and first messages always wait for the student. Needs their approval and an Orbit account.',
-  input: z.object({
-    level: z
-      .number()
-      .int()
-      .min(0)
-      .max(2)
-      .describe('0 draft only, 1 send after approval, 2 send simple replies within the rules.'),
-    goalId: z.string().optional().describe('Only for this goal (from list_goals).'),
-  }),
-  capabilities: ['autonomy_set'],
-  progress: 'Changing what Orbit may do',
-  async summarizeIntent(input, ctx) {
-    const l = input.level as AutonomyLevel;
-    const goal = input.goalId ? await db.userGoals.get(input.goalId) : undefined;
-    return {
-      text: `${goal ? `For "${goal.title}": ` : ''}${AUTONOMY_TEXT[l].title}. ${AUTONOMY_TEXT[l].body}`,
-      blockedReason: accountBlock(ctx),
-    };
-  },
-  async execute(input, ctx) {
-    if (!accountReady(ctx)) return needsAccount('Changing what Orbit may send');
-    const l = input.level as AutonomyLevel;
-    const r = await setAutonomy(ctx.user, l, input.goalId);
-    if (!r.ok) throw new Error(r.message);
-    return ok(
-      'settings',
-      {
-        changes: [
-          { label: r.goal ? `Autonomy for ${r.goal.title}` : 'Autonomy', to: AUTONOMY_TEXT[l].title },
-        ],
-      },
-      { level: l, goalId: input.goalId },
-      `${r.goal ? `For "${r.goal.title}", ` : ''}Orbit is now on "${AUTONOMY_TEXT[l].title}". ${AUTONOMY_TEXT[l].body}`,
-      '/settings/outreach',
-    );
-  },
-  toModel,
-});
+// ---------- pause, due ----------
 
 export const pauseOutreachTool = defineTool({
   name: 'pause_outreach',
   kind: 'write',
   description:
-    'Call this when the student asks to pause outreach, go quiet for a while (exams, vacation), or to resume. Until the date nothing is drafted or sent for them. With no date they gave ("until I say", "for now"), set untilResumed instead of picking one. Leave both out to resume now. Needs an Orbit account.',
+    'Call this when the student asks to pause outreach, go quiet for a while (exams, vacation), or to resume. Until the date Orbit drafts nothing for them. With no date they gave ("until I say", "for now"), set untilResumed instead of picking one. Leave both out to resume now. Needs an Orbit account.',
   input: z.object({
     until: z
       .string()
@@ -1423,9 +1377,9 @@ export const pauseOutreachTool = defineTool({
       { changes: [{ label: 'Outreach paused until', to: shown ?? 'resumed' }] },
       { quietUntil: open ? 'until the student says resume' : r.until },
       r.until
-        ? `Outreach is paused until ${shown}. Nothing is drafted or sent until then.`
+        ? `Outreach is paused until ${shown}. Orbit drafts nothing until then.`
         : 'Outreach is back on.',
-      '/settings/outreach',
+      '/inbox',
     );
   },
   toModel,
@@ -1633,7 +1587,6 @@ export const networkTools: AnyTool[] = [
   listRepliesTool,
   draftReplyTool,
   bookCallTool,
-  setAutonomyTool,
   pauseOutreachTool,
   listDueTool,
   rememberTool,

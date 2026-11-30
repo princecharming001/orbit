@@ -303,18 +303,16 @@ export const MODEL_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'disconnect_google',
   'disconnect_linkedin',
   'process_outbox',
-  'set_autonomy',
   'update_goal',
   'search_network_spec',
 ]);
 
 /**
  * The tools loaded up front when tool search is on: what most turns use (the day, people, the network, drafts,
- * autopilot, memory, the playbook) and the two that close a turn. Everything else is one search away.
+ * memory, the playbook) and the two that close a turn. Everything else is one search away.
  */
 export const CORE_TOOLS: ReadonlySet<string> = new Set([
   'add_person',
-  'autopilot_status',
   'create_draft',
   'find_people',
   'find_routes',
@@ -342,14 +340,7 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
  */
 export const STRICT_LIMITS = { tools: 20, optional: 24, unions: 16 } as const;
 /** Risky tools that are strict before any other: the input the student approves is exactly what runs. */
-export const STRICT_FIRST = [
-  'send_draft',
-  'schedule_sends',
-  'undo_send',
-  'update_limits',
-  'approve_batch',
-  'set_autopilot_mode',
-];
+export const STRICT_FIRST = ['send_draft', 'schedule_sends', 'undo_send', 'update_limits'];
 /** Kept for callers that read the old name. */
 export const MAX_STRICT_TOOLS = STRICT_LIMITS.tools;
 

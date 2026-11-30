@@ -17,7 +17,7 @@ export async function laterTime(
   const [{ db }, { nextBatchOpen, seeded }, { personZone }] = await Promise.all([
     import('../db/schema'),
     import('../engine/batchTime'),
-    import('../engine/trust'),
+    import('../engine/timezone'),
   ]);
   const person = await db.people.get(draft.personId);
   const zone = (person && personZone(person)) || user.timezone || 'America/New_York';

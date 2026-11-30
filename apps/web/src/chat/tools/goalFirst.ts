@@ -1,6 +1,6 @@
 /**
  * Plan 23's tools: the plan from a job posting, and the week's chats. The weekly review's numbers come from
- * week_review (engine/weekReview.ts), and what Orbit may send on its own from update_limits' autoKinds.
+ * week_review (engine/weekReview.ts).
  */
 import { db } from '../../db/schema';
 import { afterText, type ChatRow, clockOf, upcomingChats } from '../../engine/chatsView';

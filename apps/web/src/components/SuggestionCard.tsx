@@ -5,7 +5,6 @@ import { Check, ChevronUp, Copy, ExternalLink, Sparkles } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
-import { answerPlanAsk } from '../engine/autopilotMode';
 import {
   ensureDrafts,
   isMessageSuggestion,
@@ -24,14 +23,12 @@ import { whyForRecommendation } from '../engine/personPoints';
 import { currentResumeFacets, sharesOrgNow } from '../engine/resume';
 import { dismissSuggestion, restoreSuggestion } from '../engine/send';
 import { applyStage, decideProposedStage } from '../engine/stages';
-import { SUGGESTION_KIND_LABELS } from '../engine/today';
-import { answerTrustOffer, LADDER_WORDS, type LadderKind } from '../engine/trust';
+import { RETIRED_CARD_KINDS, SUGGESTION_KIND_LABELS } from '../engine/today';
 import { opensWarmUpSheet } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
 import { openWarmUpSheet } from '../state/warmUpSheet';
 import { Avatar, Button, cx, useToast, useWorking } from '../ui';
 import { runApproval } from './approve';
-import { BreakerCard } from './autopilot/NeedsYou';
 import { CompanyLogo, PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor, OutboxStatus } from './DraftEditor';
 import { WhyThem } from './discover/parts';
@@ -324,10 +321,9 @@ export function SuggestionCard({
   // soft placeholders where the face, the name and the draft will be, never a card with them simply missing
   const loadingPerson = !!s.personId && personRow === undefined;
   const loadingDraft = !!s.outboundMessageId && draftRow === undefined;
-  // plan 29 §B1: a reply that needs the student, and the breaker's card, have their own shapes
-  // a reply's question is answered in the chat now (plan 37 follow-up): no card for it on the brief or in Drafts
-  if (s.kind === 'needs_you') return null;
-  if (s.kind === 'breaker') return <BreakerCard s={s} />;
+  // a reply's question is answered in the chat now (plan 37 follow-up): no card for it on the brief or in Drafts;
+  // the cards autopilot raised are never shown
+  if (s.kind === 'needs_you' || RETIRED_CARD_KINDS.has(s.kind)) return null;
   // what the card offers, in one row: the kind's own actions, then Dismiss as quiet text beside them (never a row of
   // its own); a card that asks a question (did the stage change, the same person, an introduction) has no Dismiss
   const canDismiss =
@@ -522,79 +518,7 @@ export function SuggestionCard({
         Pick the person
       </Button>
     );
-  else if (s.kind === 'batch_ready') {
-    // plan 29 §B1: tonight's batch is ready for the evening review
-    actionsId = 'batch-ready-card';
-    actions = (
-      <Button variant="primary" size={sm} onClick={() => nav('/inbox')}>
-        See tomorrow's batch
-      </Button>
-    );
-  } else if (s.kind === 'friend_ask_ready' && user) {
-    // plan 29 §A2.5: the plan drafted an ask to a friend; it goes to the friend, never to the person
-    actionsId = 'friend-ask-ready';
-    const ask = {
-      id: String(s.payload.cardId ?? s.payload.id ?? ''),
-      friendUserId: String(s.payload.friendUserId ?? ''),
-      targetPersonId: String(s.payload.targetPersonId ?? ''),
-      note: String(s.payload.note ?? ''),
-    };
-    actions = (
-      <>
-        <Button
-          variant="primary"
-          size={sm}
-          disabled={busy}
-          onClick={() => void answerPlanAsk(user, ask, true)}
-        >
-          Ask {String(s.payload.friendName ?? 'your friend').split(' ')[0]}
-        </Button>
-        <Button size={sm} disabled={busy} onClick={() => void answerPlanAsk(user, ask, false)}>
-          Not now
-        </Button>
-      </>
-    );
-  } else if (s.kind === 'trust_offer' && user && s.payload.rung) {
-    // plan 29 §B2.2: the first-message rung is earned, not handed over; the card only says so
-    actionsId = 'trust-rung';
-    actions = (
-      <Button
-        variant="primary"
-        size={sm}
-        disabled={busy}
-        onClick={() => void answerTrustOffer(user, s, true)}
-        data-testid="trust-rung-ok"
-      >
-        Got it
-      </Button>
-    );
-  } else if (s.kind === 'trust_offer' && user) {
-    // plan 23 §4.9: earned by ten untouched approvals; the answer is per kind
-    actionsId = 'trust-offer';
-    actions = (
-      <>
-        <Button
-          variant="primary"
-          size={sm}
-          disabled={busy}
-          onClick={() => void answerTrustOffer(user, s, true)}
-          data-testid="trust-offer-yes"
-        >
-          {s.payload.recheck
-            ? 'Keep'
-            : `Yes, send ${LADDER_WORDS[s.payload.messageKind as LadderKind]?.many ?? 'them'}`}
-        </Button>
-        <Button
-          size={sm}
-          disabled={busy}
-          onClick={() => void answerTrustOffer(user, s, false)}
-          data-testid="trust-offer-no"
-        >
-          {s.payload.recheck ? 'Ask me again' : 'Keep asking me'}
-        </Button>
-      </>
-    );
-  } else if (s.kind === 'new_outreach' && !draft && person)
+  else if (s.kind === 'new_outreach' && !draft && person)
     actions = (
       <Button variant="primary" size={sm} onClick={() => nav(`/people/${person.id}?draft=outreach`)}>
         Write to {person.firstName}

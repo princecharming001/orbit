@@ -1,7 +1,29 @@
 import type { Brief, CalendarEvent, CoffeeChat, OutboundMessage, Person, Suggestion } from '@orbit/core';
+import { db } from '../db/schema';
 import { briefSummaryText, isMessageSuggestion } from './brief';
 
 const DAY = 86_400_000;
+
+/**
+ * The kinds of card autopilot raised (an offer to send a kind on its own, the breaker, tomorrow's batch, the plan's
+ * ask to a friend). Autopilot is gone: none is raised any more, one an older build stored is never shown, and the
+ * daily upkeep puts the ones still open away.
+ */
+export const RETIRED_CARD_KINDS: ReadonlySet<Suggestion['kind']> = new Set<Suggestion['kind']>([
+  'trust_offer',
+  'breaker',
+  'batch_ready',
+  'friend_ask_ready',
+]);
+
+/** Put away the retired cards still open in this browser. */
+export async function retireOldCards(userId: string, now = new Date()): Promise<number> {
+  return db.suggestions
+    .where('kind')
+    .anyOf([...RETIRED_CARD_KINDS])
+    .filter((s) => s.userId === userId && (s.status === 'pending' || s.status === 'snoozed'))
+    .modify({ status: 'dismissed', decidedAt: now.toISOString() });
+}
 
 /** The chip label and tone for each kind of card, as Today, Drafts and the Pipeline show them. */
 export const SUGGESTION_KIND_LABELS: Record<
@@ -26,11 +48,12 @@ export const SUGGESTION_KIND_LABELS: Record<
   confirm_merge: { label: 'Possible duplicate', tone: 'neutral' },
   confirm_note_match: { label: 'Match note', tone: 'neutral' },
   confirm_intro: { label: 'Introduction?', tone: 'neutral' },
-  trust_offer: { label: 'Send on its own?', tone: 'accent' },
   needs_you: { label: 'Needs you', tone: 'accent' },
-  breaker: { label: 'Paused', tone: 'warn' },
-  batch_ready: { label: "Tomorrow's batch", tone: 'accent' },
-  friend_ask_ready: { label: 'Ask a friend', tone: 'accent' },
+  // retired (RETIRED_CARD_KINDS): never shown
+  trust_offer: { label: 'Card', tone: 'neutral' },
+  breaker: { label: 'Card', tone: 'neutral' },
+  batch_ready: { label: 'Card', tone: 'neutral' },
+  friend_ask_ready: { label: 'Card', tone: 'neutral' },
   confirm_social_match: { label: 'Same person?', tone: 'neutral' },
 };
 
@@ -72,6 +95,7 @@ export function nextStepTitle(kind: Suggestion['kind'], firstName?: string): str
  * even before the engine retires it.
  */
 export function stillTrue(s: Suggestion, now: Date): boolean {
+  if (RETIRED_CARD_KINDS.has(s.kind)) return false;
   if (s.kind === 'schedule_confirm') {
     const start = (s.payload.time as { startIso?: string } | undefined)?.startIso;
     if (start && new Date(start) <= now) return false;

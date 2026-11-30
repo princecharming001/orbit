@@ -32,7 +32,6 @@ describe('the map of settings', () => {
       ['connect my LinkedIn', 'linkedin'],
       ['update my linkedin url', 'profile-linkedin'],
       ['connect gmail', 'google'],
-      ['turn on autopilot', 'autopilot'],
       ['change my weekly target', 'weekly-target'],
       ['change how many follow-ups you send', 'follow-ups'],
       ['change my sending days', 'send-days'],

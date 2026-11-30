@@ -1,28 +1,23 @@
 /**
- * Plan 38 §E, §G in the browser: the "Answer simple replies for me" switch and each group's funnel. Both are kept in
- * this browser's settings and sent to the server (users.settings.auto_replies, reply_funnels, with the server's person
- * ids), which answers replies for an account. Here, the switch also hands over the ladder's reply kinds (scheduling
- * replies and thank-yous), and a group's words replace an interested reply or a follow-up when Orbit drafts one.
+ * Plan 38 §G in the browser: each Send to many group's funnel, kept in this browser's settings and sent to the server
+ * (users.settings.reply_funnels, with the server's person ids). A group's words replace an interested reply or a
+ * follow-up when Orbit drafts one; every such draft waits for the student to send it.
  */
 import type { CoffeeChat, MessageKind, Person, ReplyFunnel, User } from '@orbit/core';
 import { classifyReply, fillFunnelText, funnelFor, funnelReply } from '@orbit/core';
 import { db } from '../db/schema';
 import { pushProfileSettings } from './settings';
 
-const REPLY_KINDS: MessageKind[] = ['schedule', 'thank_you'];
-
-export async function autoRepliesOn(userId: string): Promise<boolean> {
-  return (await db.settings.get(userId))?.autoReplies === true;
+/**
+ * The "answer simple replies for me" switch is gone: Orbit never sends on its own, so it always reads off and turning
+ * it on stores nothing. Kept only because Send to many still shows the switch (its owner removes it there).
+ */
+export async function autoRepliesOn(_userId: string): Promise<boolean> {
+  return false;
 }
 
-export async function setAutoReplies(userId: string, on: boolean): Promise<void> {
-  const settings = await db.settings.get(userId);
-  const kinds = new Set(settings?.autoKinds ?? []);
-  for (const k of REPLY_KINDS) on ? kinds.add(k) : kinds.delete(k);
-  const autoKinds = [...kinds];
-  await db.settings.update(userId, { autoReplies: on, autoKinds });
-  await pushProfileSettings(userId, { autoReplies: on, autoKinds: autoKinds as never });
-}
+/** Does nothing: see `autoRepliesOn`. */
+export async function setAutoReplies(_userId: string, _on: boolean): Promise<void> {}
 
 /** The funnels with the server's ids for the people, for an account. */
 async function forServer(funnels: ReplyFunnel[]): Promise<ReplyFunnel[]> {

@@ -18,7 +18,7 @@ import {
 import { studentDay } from './batchTime';
 import { callsList, callsMonth, callsWeek, monthStart, outreachFunnel, weekStart } from './callsWeek';
 import { loadDemo } from './demo';
-import { funnelWords, saveFunnel, setAutoReplies } from './funnels';
+import { autoRepliesOn, funnelWords, saveFunnel, setAutoReplies } from './funnels';
 import { cancelSend, isScheduled, moveToNextDay, queueDays, sendNow } from './queue';
 import { approveAndSend, checkSendAllowed, sendDueQueued } from './send';
 
@@ -172,7 +172,7 @@ describe('the plan and the send (plan 38 §B3, §B5)', () => {
     expect((await db.outbound.get(d.id))!.status).toBe('draft');
   });
 
-  it('a planned batch keeps its own spacing when it sends: no re-timing into autopilot’s gap', async () => {
+  it('a planned batch keeps its own spacing when it sends: both due ones go, neither pushed back', async () => {
     const people = (await emailed(30)).slice(25, 27);
     const drafts: OutboundMessage[] = [];
     for (const p of people) drafts.push(await freshDraft(p));
@@ -182,7 +182,7 @@ describe('the plan and the send (plan 38 §B3, §B5)', () => {
       const r = await approveAndSend(user, d.id, d.bodyDraft, d.subject, now, { scheduleAt: at });
       expect(r.ok).toBe(true);
     }
-    // both are due; neither is autopilot's own (autoSent), so both go now rather than one being pushed back
+    // both are due and both are the student's own approvals, so both go now rather than one being pushed back
     const sent = await sendDueQueued(user, new Date(now.getTime() + 1000));
     expect(sent.filter((s) => drafts.some((d) => d.id === s.id) && s.ok)).toHaveLength(2);
   });
@@ -230,7 +230,7 @@ describe('a limit is a later time (plan 38 §D)', () => {
   });
 });
 
-describe('a group’s funnel and the reply switch (plan 38 §E, §G)', () => {
+describe('a group’s funnel (plan 38 §G)', () => {
   it('a follow-up and an interested reply to someone in the group get the group’s words', async () => {
     const [p] = await emailed(1);
     await db.settings.update(user.id, { schedulingLink: 'https://cal.com/alex/15' });
@@ -249,15 +249,11 @@ describe('a group’s funnel and the reply switch (plan 38 §E, §G)', () => {
     expect(reply).toContain('https://cal.com/alex/15');
     expect(await funnelWords(user, p!, 'reply', 'question')).toBeUndefined();
   });
-  it('the switch hands over scheduling replies and thank-yous here, and takes them back', async () => {
+  it('the old "send these replies for me" switch hands nothing over: Orbit never answers on its own', async () => {
+    const before = await db.settings.get(user.id);
     await setAutoReplies(user.id, true);
-    let s = await db.settings.get(user.id);
-    expect(s!.autoReplies).toBe(true);
-    expect(s!.autoKinds).toEqual(expect.arrayContaining(['schedule', 'thank_you']));
-    await setAutoReplies(user.id, false);
-    s = await db.settings.get(user.id);
-    expect(s!.autoReplies).toBe(false);
-    expect(s!.autoKinds ?? []).not.toContain('schedule');
+    expect(await autoRepliesOn(user.id)).toBe(false);
+    expect(await db.settings.get(user.id)).toEqual(before);
   });
 });
 

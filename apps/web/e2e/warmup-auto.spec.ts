@@ -240,7 +240,8 @@ test.describe('Orbit runs the LinkedIn warm-up', () => {
   test('"Run warm-ups for me" off brings back the reminders', async ({ page }) => {
     test.setTimeout(120_000);
     const api = await signedIn(page);
-    await page.goto('settings/limits');
+    // the switch sits with LinkedIn, in Integrations
+    await page.goto('settings/integrations');
     const toggle = page.getByTestId('settings-warmup-auto');
     await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 30_000 });
     await toggle.click();

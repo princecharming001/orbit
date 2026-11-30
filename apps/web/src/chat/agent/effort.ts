@@ -62,8 +62,6 @@ const MECHANICAL = new Set([
   'update_settings',
   'update_limits',
   'set_llm_feature',
-  'hold_send',
-  'pause_autopilot',
   'pause_outreach',
   'discard_draft',
   'undo_send',

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STABLE_SYSTEM_VERSION, stableSystemText, systemBlocks, VOICE_EXAMPLES } from '../agent/system';
 import { BANNED_PHRASES, voiceProblems } from '../agent/voice';
-import { AUTOPILOT_HOW_TO_ANSWER } from '../tools/autopilot';
 import { FRIENDS_HOW_TO_ANSWER } from '../tools/friends';
 import { REPLIES_HOW_TO_ANSWER } from '../tools/inbox';
 
@@ -22,8 +21,8 @@ const VOICE_FIXTURE = [
 ];
 
 describe('stable system block', () => {
-  it('is version 31 and byte-identical for every conversation; the tag rule follows in its own small block', () => {
-    expect(STABLE_SYSTEM_VERSION).toBe(31);
+  it('is version 32 and byte-identical for every conversation; the tag rule follows in its own small block', () => {
+    expect(STABLE_SYSTEM_VERSION).toBe(32);
     // plan 35 A2 kept the fixed block under 24k characters; plan 39's three lines on reading with context, the one on settings and plan 40's on setup take it to 25.6k
     expect(text.length).toBeLessThan(25_600);
     expect(stableSystemText()).toBe(text);
@@ -61,21 +60,13 @@ describe('stable system block', () => {
     expect(text).toMatch(/Tools not listed are one tool search away/);
   });
 
-  it('v26: how to word an autopilot, replies or friends answer travels with those results', () => {
+  it('v26: how to word a replies or friends answer travels with those results', () => {
     expect(text).toMatch(/worded as its howToAnswer says/);
     expect(text).not.toMatch(/Replies this week/);
-    expect(AUTOPILOT_HOW_TO_ANSWER).toMatch(
-      /the "Replies this week" line groups every person by what happened/,
-    );
-    expect(AUTOPILOT_HOW_TO_ANSWER).toMatch(/under 60 words in all/);
-    expect(AUTOPILOT_HOW_TO_ANSWER).toMatch(/never that it is paused and never that you lifted it/);
-    expect(AUTOPILOT_HOW_TO_ANSWER).toMatch(/8:40 AM their time, 5:40 AM yours/);
-    expect(AUTOPILOT_HOW_TO_ANSWER).toMatch(/name the one rule that held or skipped them/);
     expect(REPLIES_HOW_TO_ANSWER).toMatch(/never suggest writing to them/);
     expect(FRIENDS_HOW_TO_ANSWER).toMatch(/youKnowThemToo/);
     expect(FRIENDS_HOW_TO_ANSWER).toMatch(/never the first alum a list shows/);
-    for (const t of [AUTOPILOT_HOW_TO_ANSWER, REPLIES_HOW_TO_ANSWER, FRIENDS_HOW_TO_ANSWER])
-      expect(t).not.toMatch(/[—–!]/);
+    for (const t of [REPLIES_HOW_TO_ANSWER, FRIENDS_HOW_TO_ANSWER]) expect(t).not.toMatch(/[—–!]/);
   });
 
   it("v25: adding someone to People is always the student's choice, never a side effect", () => {
@@ -88,11 +79,15 @@ describe('stable system block', () => {
     expect(text).toMatch(/Finding people never adds them/);
   });
 
-  it('v17: first messages on autopilot, the first-message rung and the evening review', () => {
-    expect(text).toMatch(/until twenty first messages have gone out unchanged \(the first-message rung\)/);
-    expect(text).toMatch(/That is the evening review/);
-    expect(text).toMatch(/at most 3 a morning and 12 a week/);
-    expect(text).toMatch(/never a recruiter, anyone under 18, or faculty outside a research goal/);
+  it('v32: Orbit never sends on its own, and an ask for it gets one honest line', () => {
+    expect(text).toMatch(
+      /Orbit never sends on its own\. It drafts, and the student reads and sends each message/,
+    );
+    expect(text).toMatch(/say in one line that Orbit does not send on its own: it drafts and they send/);
+    expect(text).toMatch(/Never offer it, never promise it later/);
+    // nothing of autopilot is left to offer: no modes, rungs, batches, holds or its tools
+    expect(text).not.toMatch(/auto-?pilot|first-message rung|evening review|Tomorrow's batch|Sent for you/i);
+    expect(text).not.toMatch(/set_autopilot_mode|autopilot_status|hold_send|approve_batch|pause_autopilot/);
     expect(text).not.toMatch(/[–—]/);
   });
 
@@ -115,11 +110,9 @@ describe('stable system block', () => {
     expect(text).toMatch(/find_people/);
     expect(text).toMatch(/ask_for_intro drafts the request and a note to forward; it never sends/);
     expect(text).toMatch(/Never imply a message was sent unless the tool says it was sent/);
-    // plan 29 §B5: the autonomy rules are written around the three modes, the rungs and Needs you
-    expect(text).toMatch(/Three modes, the student's choice/);
-    expect(text).toMatch(/set_autopilot_mode/);
-    expect(text).toMatch(/email only, never LinkedIn and never invites/);
-    expect(text).toMatch(/a question waits under Needs you/);
+    // the sending rules: nothing on Orbit's own, and Needs you for a reply's question
+    expect(text).toMatch(/Sending:/);
+    expect(text).toMatch(/waits under Needs you for the student's one line/);
     expect(text).toMatch(/answer_reply drafts the reply around it, never sends it/);
     expect(text).toMatch(
       /You never send, schedule or promise anything on the student's behalf unless a tool confirms the student approved that exact message/,
@@ -130,13 +123,10 @@ describe('stable system block', () => {
     expect(text).toMatch(/Orbit accounts:/);
   });
 
-  it('v18: status from the replies and calls, the existing goal, and never around a friend', () => {
-    expect(text).toMatch(/from its repliesThisWeek and upcomingCalls/);
-    expect(text).toMatch(
-      /Never decide from a chat's stage, an old note or a card that a call already happened/,
-    );
+  it('v18: status from the replies, and never around a friend', () => {
+    expect(text).toMatch(/is answered from list_replies/);
+    expect(text).toMatch(/never from a chat's stage, an old note or a card/);
     expect(text).toMatch(/never suggest writing to them/);
-    expect(text).toMatch(/never create a new goal or add companies to make it run/);
     expect(text).toMatch(
       /Never draft to the friend's contact, never show or ask for their address, even when the student asks to skip the friend/,
     );

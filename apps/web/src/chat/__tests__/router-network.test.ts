@@ -110,10 +110,6 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
   ['who emailed me in the last 3 days', 'list_inbox', { channel: 'email', days: 3 }],
   ['do i have unread mail', 'list_inbox', { channel: 'email', unreadOnly: true }],
   ['my latest messages', 'list_inbox', {}],
-  // autonomy
-  ['draft only', 'set_autonomy', { level: 0 }],
-  ['send after I approve', 'set_autonomy', { level: 1 }],
-  ['set autonomy to 2', 'set_autonomy', { level: 2 }],
   // pause and due
   ['pause outreach until 2026-12-20', 'pause_outreach', { until: '2026-12-20' }],
   ['resume my outreach', 'pause_outreach', {}],
@@ -130,6 +126,45 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
   ['what do you remember about Priya', 'recall', { query: 'Priya Patel', personId: 'p1' }],
   ['forget everything about Daniel', 'forget', { personId: 'p2' }],
 ];
+
+describe('router: an ask for Orbit to send on its own', () => {
+  it('gets one honest line and runs no tool: Orbit drafts and the student sends', () => {
+    for (const ask of [
+      'turn on autopilot',
+      'put my recruiting on autopilot',
+      'autopilot on',
+      'switch to assist',
+      'set autonomy to 2',
+      'draft only',
+      'send after I approve',
+      'send simple replies for me',
+      'answer my replies for me',
+      'send my bumps on your own',
+      'can you send these without asking me',
+      "why didn't you send to Priya",
+      'pause autopilot',
+      'what can orbit send on its own',
+    ]) {
+      const r = routeUtterance(ask, ctx());
+      expect(r, ask).toEqual({
+        kind: 'text',
+        text: 'Orbit does not send on its own. It drafts, and you send.',
+      });
+    }
+  });
+
+  it('still schedules what the student asks to spread out, and still pauses outreach', () => {
+    expect(routeUtterance('spread my emails over the week', ctx())).toMatchObject({
+      kind: 'tool',
+      tool: 'schedule_sends',
+    });
+    expect(routeUtterance('pause everything until further notice', ctx())).toMatchObject({
+      kind: 'tool',
+      tool: 'pause_outreach',
+      input: { untilResumed: true },
+    });
+  });
+});
 
 describe('router: the networking agent', () => {
   it.each(HANDLED)('%s -> %s %j', (utterance, tool, input) => {
@@ -154,7 +189,6 @@ describe('router: the networking agent', () => {
       'find_people',
       'ask_for_intro',
       'list_replies',
-      'set_autonomy',
       'remember',
       'recall',
       'forget',

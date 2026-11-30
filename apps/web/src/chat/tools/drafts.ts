@@ -3,8 +3,6 @@ import type { MessageKind, OutboundMessage } from '@orbit/core';
 import { CHANNEL_LABELS, MESSAGE_KIND_LABELS, relTime, WHY_THEM_GAP } from '@orbit/core';
 import { runApproval } from '../../components/approve';
 import { db } from '../../db/schema';
-import { autopilotCanSend, LINKEDIN_WAITS, planSchedule, scheduleSends } from '../../engine/autopilot';
-import { autopilotStatus, holdSend } from '../../engine/autopilotMode';
 import { type DraftInputs, regenerateDraft } from '../../engine/brief';
 import {
   composeDraft,
@@ -16,6 +14,8 @@ import {
   setDraftText,
 } from '../../engine/drafts';
 import { linkedInSendWay } from '../../engine/linkedinLive';
+import { cancelSend, isScheduled } from '../../engine/queue';
+import { canPlanSend, LINKEDIN_WAITS, planSchedule, scheduleSends } from '../../engine/scheduledSends';
 import {
   approveAndSend,
   checkSendAllowed,
@@ -334,12 +334,6 @@ export const createDrafts = defineTool({
   toModel,
 });
 
-/** Whether a draft is one of autopilot's queued messages (an account's batch lives on the server). */
-async function inBatch(ctx: ToolContext, id: string): Promise<boolean> {
-  const r = await autopilotStatus(ctx.user, ctx.now).catch(() => undefined);
-  return !!r?.ok && r.status.queued.some((q) => q.draftId === id);
-}
-
 export const updateDraftBody = defineTool({
   name: 'update_draft_body',
   kind: 'write',
@@ -354,15 +348,10 @@ export const updateDraftBody = defineTool({
   progress: 'Saving your edits',
   async execute(input, ctx) {
     let draft = await requireDraft(ctx, input.draftId);
-    // a first message waiting in tomorrow's batch is held to change it, its planned morning kept for the tap
+    // a send the student scheduled comes off the schedule to change it, and goes once they approve it again
     let heldFromBatch = false;
-    if (
-      !draft.sentAt &&
-      ['approved', 'scheduled', 'queued'].includes(draft.status) &&
-      (draft.autopilot || !!draft.autoRung || (await inBatch(ctx, draft.id)))
-    ) {
-      const h = await holdSend(ctx.user, draft.id);
-      if (!h.ok) throw new Error(h.message);
+    if (!draft.sentAt && isScheduled(draft, ctx.now.getTime())) {
+      if (!(await cancelSend(ctx.user, draft))) throw new Error('It could not be taken off the schedule.');
       draft = await requireDraft(ctx, draft.id);
       heldFromBatch = draft.status === 'draft';
     }
@@ -383,7 +372,7 @@ export const updateDraftBody = defineTool({
       'draft',
       out,
       out,
-      `Saved your edits.${heldFromBatch ? ' It is out of the batch until you approve it again; approved, it goes at its planned time.' : ''}${blocking.length ? ` Before sending, fix: ${blocking.map((i) => i.text).join(' ')}` : ''}`,
+      `Saved your edits.${heldFromBatch ? ' It is off the schedule until you approve it again.' : ''}${blocking.length ? ` Before sending, fix: ${blocking.map((i) => i.text).join(' ')}` : ''}`,
       `/inbox?draft=${fresh.id}`,
     );
   },
@@ -801,7 +790,7 @@ export const confirmHandoffTool = defineTool({
   toModel,
 });
 
-/** The drafts autopilot would take when the student names none: today's messages to send and the ones they started. */
+/** The drafts to schedule when the student names none: today's messages to send and the ones they started. */
 async function readyDrafts(ctx: ToolContext): Promise<OutboundMessage[]> {
   const [suggestions, outbound, briefs] = await Promise.all([
     db.suggestions.where('userId').equals(ctx.user.id).toArray(),
@@ -852,14 +841,14 @@ const scheduleInput = z.object({
     .describe('Exact times the student asked for, one per draft ("send Daniel\'s at 9 tomorrow").'),
 });
 
-async function autopilotPlan(input: z.infer<typeof scheduleInput>, ctx: ToolContext) {
+async function sendPlan(input: z.infer<typeof scheduleInput>, ctx: ToolContext) {
   const picked = input.draftIds?.length
     ? await Promise.all(input.draftIds.map((id) => requireDraft(ctx, id)))
     : await readyDrafts(ctx);
   const drafts = picked.filter((d) => ['draft', 'failed', 'cancelled'].includes(d.status));
   const able: OutboundMessage[] = [];
   const unable: OutboundMessage[] = [];
-  for (const d of drafts) ((await autopilotCanSend(ctx.user, d)) ? able : unable).push(d);
+  for (const d of drafts) ((await canPlanSend(ctx.user, d)) ? able : unable).push(d);
   const at: Record<string, Date> = {};
   for (const t of input.times ?? []) {
     const when = new Date(t.at);
@@ -881,12 +870,12 @@ export const scheduleSendsTool = defineTool({
   name: 'schedule_sends',
   kind: 'risky',
   description:
-    'Call this when the student wants Orbit to send email drafts for them over time instead of one by one ("send these on autopilot", "spread my emails over the week so they do not look like spam", "send Daniel\'s at 9 tomorrow"). Orbit plans a time for each: the recipient\'s Tuesday to Thursday morning (8:00 to 10:30 their time, never a holiday), a different 25 to 70 minute gap between sends, at most a few a day under their limits. Each one is checked again when its time comes and held back if they replied. Email only: LinkedIn messages always wait for the student\'s own tap. Needs Gmail with send permission and the student\'s approval of the plan.',
+    'Call this when the student wants to schedule their email drafts over time instead of sending them one by one ("spread my emails over the week so they do not look like spam", "send Daniel\'s at 9 tomorrow"). Orbit plans a time for each: the recipient\'s Tuesday to Thursday morning (8:00 to 10:30 their time, never a holiday), a different 25 to 70 minute gap between sends, at most a few a day under their limits. Each one is checked again when its time comes and held back if they replied. Email only: LinkedIn messages always wait for the student\'s own tap. Needs Gmail with send permission and the student\'s approval of the plan.',
   input: scheduleInput,
-  capabilities: ['draft_schedule_autopilot'],
+  capabilities: ['draft_schedule'],
   progress: 'Planning the sends',
   async summarizeIntent(input, ctx) {
-    const { plan, unable, names } = await autopilotPlan(input, ctx);
+    const { plan, unable, names } = await sendPlan(input, ctx);
     const lines = plan
       .slice(0, 8)
       .map((p) => `${names.get(p.personId)}: ${fmtWhen(p.at.toISOString(), ctx)}`)
@@ -898,23 +887,23 @@ export const scheduleSendsTool = defineTool({
       linkedin
         ? ` ${linkedin} LinkedIn ${linkedin === 1 ? 'message stays' : 'messages stay'} for your own tap.`
         : '',
-      noGmail ? ` ${noGmail} cannot go on autopilot until Gmail can send.` : '',
+      noGmail ? ` ${noGmail} cannot be scheduled until Gmail can send.` : '',
     ].join('');
     return {
       text: plan.length
-        ? `Send ${plan.length} message${plan.length === 1 ? '' : 's'} on autopilot, each in the recipient's morning window, spaced out so they read like you wrote them one at a time: ${lines}${more}. Each is checked again before it goes, and held back if they replied.${skipped}`
-        : `Nothing to put on autopilot.${skipped}`,
+        ? `Schedule ${plan.length} message${plan.length === 1 ? '' : 's'}, each in the recipient's morning window, spaced out so they read like you wrote them one at a time: ${lines}${more}. Each is checked again before it goes, and held back if they replied.${skipped}`
+        : `Nothing to schedule.${skipped}`,
       blockedReason: plan.length
         ? undefined
         : unable.length
           ? noGmail
-            ? 'Autopilot sends email through Gmail. Connect Google with permission to send, in Settings, Integrations.'
+            ? 'Scheduled emails go out through Gmail. Connect Google with permission to send, in Settings, Integrations.'
             : LINKEDIN_WAITS
           : 'There are no drafts ready to send.',
     };
   },
   async execute(input, ctx) {
-    const { plan, unable, names } = await autopilotPlan(input, ctx);
+    const { plan, unable, names } = await sendPlan(input, ctx);
     const results = await scheduleSends(ctx.user, plan, ctx.now);
     const okOnes = results.filter((r) => r.ok);
     const failed = results.filter((r): r is Extract<typeof r, { ok: false }> => !r.ok);
@@ -932,9 +921,9 @@ export const scheduleSendsTool = defineTool({
       cannotSendYet: unable.map((d) => d.id),
     };
     const summary = okOnes.length
-      ? `Autopilot has ${okOnes.length} message${okOnes.length === 1 ? '' : 's'}: the first goes ${fmtWhen((okOnes[0] as { at: string }).at, ctx)}. They wait under Scheduled in Drafts, where you can cancel any of them. Orbit sends them while it is open in a tab; one it misses goes at the next free slot.${failed.length ? ` ${failed.length} could not be scheduled: ${failed[0]!.error}` : ''}`
+      ? `Scheduled ${okOnes.length} message${okOnes.length === 1 ? '' : 's'}: the first goes ${fmtWhen((okOnes[0] as { at: string }).at, ctx)}. They wait under Scheduled in Drafts, where you can cancel any of them. Orbit sends them while it is open in a tab; one it misses goes at the next free slot.${failed.length ? ` ${failed.length} could not be scheduled: ${failed[0]!.error}` : ''}`
       : `Nothing was scheduled.${failed.length ? ` ${failed[0]!.error}` : ''}`;
-    return ok('list', { title: 'Autopilot', items }, model, summary, '/inbox?tab=scheduled');
+    return ok('list', { title: 'Scheduled', items }, model, summary, '/inbox?tab=scheduled');
   },
   toModel,
 });

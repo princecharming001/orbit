@@ -9,12 +9,12 @@ import { z } from '../zod';
 import { bindingKey, CONFIRM_FAILURE_TEXT, checkConfirmation, createConfirmation } from './confirm';
 import { type AnyTool, err, plain, reasonOf, toModel } from './tools/_shared';
 import { accountTools } from './tools/account';
-import { autopilotTools } from './tools/autopilot';
 import { connectorTools } from './tools/connectors';
 import { draftTools } from './tools/drafts';
 import { friendTools } from './tools/friends';
 import { goalFirstTools } from './tools/goalFirst';
 import { inboxTools } from './tools/inbox';
+import { needsYouTools } from './tools/needsYou';
 import { networkTools } from './tools/network';
 import { noteTools } from './tools/notes';
 import { peopleTools } from './tools/people';
@@ -43,7 +43,7 @@ const all: AnyTool[] = [
   ...inboxTools,
   ...goalFirstTools,
   ...friendTools,
-  ...autopilotTools,
+  ...needsYouTools,
   ...voiceTools,
   ...searchTools,
   ...roleTools,

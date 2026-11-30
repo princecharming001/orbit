@@ -199,7 +199,8 @@ test.describe('Send to many, on an account (plan 38)', () => {
     for (const t of times) expect(t).toBeGreaterThan(Date.parse('2026-10-06T10:00:00'));
     // one recruiter a company a day: three companies, so the day holds all three, spaced apart
     const settings = api.calls.filter((c) => c.route === '/settings/profile').map((c) => c.body);
-    expect(settings.some((b) => b.autoReplies === true)).toBe(true);
+    // the old "send these replies for me" switch hands nothing to Orbit: it never answers on its own
+    expect(settings.some((b) => 'autoReplies' in b || 'autoKinds' in b)).toBe(false);
     const funnels = settings.flatMap((b) => (b.replyFunnels as { personIds: string[] }[] | undefined) ?? []);
     expect(funnels.at(-1)?.personIds.sort()).toEqual([...ids].sort());
     // the queue shows the server's held emails

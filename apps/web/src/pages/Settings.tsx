@@ -12,19 +12,16 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AudioLines,
   Blocks,
-  Bot,
   Brain,
   Check,
   ChevronDown,
   CircleUserRound,
   Download,
   FileText,
-  Gauge,
   type LucideIcon,
   PenLine,
   Plus,
   Rocket,
-  Send,
   ShieldCheck,
   Target,
   Telescope,
@@ -73,7 +70,6 @@ import { db } from '../db/schema';
 import { deleteAllData, exportAllData, exportFilename } from '../engine/account';
 import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
 import { demoResetPrompt, loadDemo } from '../engine/demo';
-import { useFlag } from '../engine/flags';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
 import { checkIntroNote, introNoteBase, saveIntroNote } from '../engine/introNote';
 import { liveLinkedInAvailable } from '../engine/linkedinLive';
@@ -92,7 +88,6 @@ import {
   removeTargetCompany,
   restoreTargetCompany,
   saveGoals,
-  setBriefTime,
   setHideMarketers,
   setReadReplyTone,
   setSchedulingLink,
@@ -105,7 +100,6 @@ import {
 } from '../engine/settings';
 import { useSocialOffered } from '../engine/social';
 import { addTargetCompanies } from '../engine/targets';
-import { approvalStreaks, LADDER_KINDS, LADDER_WORDS, OFFER_AT, setAutoKind } from '../engine/trust';
 import { tickDemoWarmUps } from '../engine/warmupAuto';
 import { fmtFailureTime } from '../integrations/anthropic';
 import { usesMockConnectors } from '../integrations/connectorsMock';
@@ -140,7 +134,6 @@ import {
 } from '../ui';
 import { ChipsField } from '../ui/ChipsField';
 import { Suggest } from '../ui/Suggest';
-import { AutopilotSection } from './settings/Autopilot';
 import { CostsSection } from './settings/Costs';
 import { LaunchSection, useIsOwner } from './settings/Launch';
 import { VoiceSection } from './settings/Voice';
@@ -149,18 +142,17 @@ import { VoiceSection } from './settings/Voice';
 const INTEGRATIONS_LABEL = 'Integrations';
 
 /**
- * Seven sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
- * going for, what is connected, how they write, how much Orbit does on its own, their data); everything else is a
- * default. Writing holds the coach and what Orbit learned of their voice; Autopilot holds everything Orbit does on
- * its own (sending, replies, warm-ups, the morning brief, the pause) with the rarely changed numbers under More
- * controls; the account sits with its data.
+ * Six sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
+ * going for and at what pace, what is connected, how they write, their data); everything else is a default. Goals
+ * holds the pace (first messages a week, the daily limits, follow-ups) and the morning brief; Integrations holds the
+ * LinkedIn warm-ups with LinkedIn; Writing holds the coach and what Orbit learned of their voice; the account sits
+ * with its data. Orbit never sends on its own, so there is nothing to set about it.
  */
 const BASE_SECTIONS = [
   ['profile', 'Profile'],
   ['goals', 'Goals'],
   ['integrations', INTEGRATIONS_LABEL],
   ['style', 'Writing style'],
-  ['autopilot', 'Autopilot'],
   ['privacy', 'Data & privacy'],
   ['memory', 'Memory'],
 ] as const;
@@ -171,11 +163,8 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   integrations: Blocks,
   style: PenLine,
   voice: AudioLines,
-  autopilot: Bot,
-  limits: Gauge,
   privacy: ShieldCheck,
   account: CircleUserRound,
-  outreach: Send,
   memory: Brain,
   launch: Rocket,
 };
@@ -199,16 +188,24 @@ const SECTION_ALIASES: Record<string, string> = {
   // sections folded into others keep their old addresses
   voice: 'style',
   'voice-notes': 'style',
-  limits: 'autopilot',
-  outreach: 'autopilot',
+  // the pace, the daily limits and the morning brief live with the goals; autopilot itself is gone
+  autopilot: 'goals',
+  limits: 'goals',
+  outreach: 'goals',
+  autonomy: 'goals',
+  sending: 'goals',
+  schedule: 'goals',
+  pace: 'goals',
   account: 'privacy',
-  autonomy: 'autopilot',
-  sending: 'autopilot',
-  schedule: 'autopilot',
   data: 'privacy',
+  'warm-ups': 'integrations',
+  warmups: 'integrations',
   linkedin: 'integrations',
   google: 'integrations',
 };
+
+/** Old addresses of what now sits in Goals' Pace and limits card: they land on that card, not the top of Goals. */
+const PACE_ALIASES = new Set(['autopilot', 'limits', 'outreach', 'autonomy', 'sending', 'schedule', 'pace']);
 
 /**
  * A link from the chat lands on one setting (`/settings/profile#resume`): once that spot is on the page it is
@@ -275,7 +272,12 @@ export function SettingsPage() {
   const hidden = section === 'costs' && isAccountMode();
   if (!hidden && !SECTIONS.some(([k]) => k === section))
     // the words a student might guess ("writing", "tone") go to the section that has them
-    return <Navigate to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash}`} replace />;
+    return (
+      <Navigate
+        to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash || (PACE_ALIASES.has(section) ? '#sending-limits' : '')}`}
+        replace
+      />
+    );
   return (
     <div>
       <PageHeader title="Settings" />
@@ -336,7 +338,6 @@ export function SettingsPage() {
             {section === 'goals' && <Goals />}
             {section === 'integrations' && <Integrations />}
             {section === 'style' && <StyleCoach />}
-            {section === 'autopilot' && <AutopilotPage />}
             {section === 'privacy' && <Privacy />}
             {section === 'memory' && <MemorySection />}
             {section === 'launch' && <LaunchSection />}
@@ -747,7 +748,16 @@ function Goals() {
   const tcs =
     useLiveQuery(() => db.targetCompanies.where('userId').equals(user.id).toArray(), [user.id]) ?? [];
   if (goals === undefined) return <FormLoading fields={5} />;
-  if (!goals) return null;
+  if (!goals)
+    return (
+      <>
+        <SettingsHeader title="Goals" description="Your pace, and the brief that starts your day." />
+        <SettingsStack>
+          <PaceAndLimits />
+          <MorningBrief />
+        </SettingsStack>
+      </>
+    );
   return <GoalsForm goals={goals} tcs={tcs} />;
 }
 
@@ -974,6 +984,8 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
             </div>
           ))}
         </SettingsCard>
+        <PaceAndLimits />
+        <MorningBrief />
       </SettingsStack>
     </>
   );
@@ -1271,6 +1283,7 @@ function Integrations() {
           />
         )}
       </RowGroup>
+      <LinkedInWarmUps />
       <RowGroup title="Meeting notes">
         <FathomRow user={user} />
         <MeetingAppRow user={user} app="granola" />
@@ -1517,18 +1530,15 @@ function useLimitSettings() {
   return { user, settings, upd };
 }
 
-/** Autopilot with what else Orbit does on its own: warm-ups and the morning brief; the numbers under More controls. */
-function AutopilotPage() {
-  return <AutopilotSection everyday={<Everyday />} more={<PaceAndLimits />} />;
-}
-
-/** The two things Orbit does every day besides sending: LinkedIn warm-ups and the morning brief. */
-function Everyday() {
+/**
+ * LinkedIn warm-ups, with LinkedIn in Integrations: whether a stranger is warmed up before the message, and whether
+ * Orbit runs the steps the student approved (the warm-up they start with one tap).
+ */
+function LinkedInWarmUps() {
   const { user, settings, upd } = useLimitSettings();
   if (!settings) return null;
-  const setSavedAt = (_: number) => undefined;
   return (
-    <>
+    <section className="mt-10">
       <SettingsCard title="LinkedIn warm-ups" data-testid="settings-warmups">
         <SettingsRow
           label="Warm up before messaging strangers on LinkedIn"
@@ -1556,29 +1566,38 @@ function Everyday() {
           />
         )}
       </SettingsCard>
-      <SettingsCard title="Morning brief" data-testid="settings-morning">
-        <SettingsRow
-          label="Show it once a day"
-          description="What to decide today, when you first open Orbit."
-          control={
-            <Switch
-              checked={settings.morningBrief !== false}
-              onChange={(on) => void setMorningBrief(user.id, on).then(() => setSavedAt(Date.now()))}
-              label="Show the morning brief once a day"
-              data-testid="settings-morning-on"
-            />
-          }
-        />
-        <SettingsRow
-          label="Today's brief"
-          control={
-            <Button size="sm" onClick={openMorningBrief} data-testid="settings-morning-show">
-              Show it now
-            </Button>
-          }
-        />
-      </SettingsCard>
-    </>
+    </section>
+  );
+}
+
+/** The morning brief: what to decide today, once a day when the student first opens Orbit. A summary, never an action. */
+function MorningBrief() {
+  const { user, settings } = useLimitSettings();
+  if (!settings) return null;
+  const setSavedAt = (_: number) => undefined;
+  return (
+    <SettingsCard title="Morning brief" data-testid="settings-morning">
+      <SettingsRow
+        label="Show it once a day"
+        description="What to decide today, when you first open Orbit."
+        control={
+          <Switch
+            checked={settings.morningBrief !== false}
+            onChange={(on) => void setMorningBrief(user.id, on).then(() => setSavedAt(Date.now()))}
+            label="Show the morning brief once a day"
+            data-testid="settings-morning-on"
+          />
+        }
+      />
+      <SettingsRow
+        label="Today's brief"
+        control={
+          <Button size="sm" onClick={openMorningBrief} data-testid="settings-morning-show">
+            Show it now
+          </Button>
+        }
+      />
+    </SettingsCard>
   );
 }
 
@@ -1589,8 +1608,9 @@ function PaceAndLimits() {
   if (!settings) return null;
   return (
     <SettingsCard
+      id="pace"
       title="Pace and limits"
-      description="How many people Orbit drafts for and how much it sends in a day. The defaults keep your accounts in good standing."
+      description="How many people Orbit drafts for, and how many messages you can send in a day. The defaults keep your accounts in good standing."
       data-testid="limits-advanced"
     >
       <SettingsRow

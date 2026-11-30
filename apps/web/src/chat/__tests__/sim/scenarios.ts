@@ -52,7 +52,7 @@ export interface Scenario {
   /** the goal needs a wide search (many lookups or several web searches), so the per-turn shape caps are lifted */
   wide?: boolean;
   /**
-   * The scenario waits on a plan whose tools have not landed (plan 29: friends and autopilot). The run skips it unless
+   * The scenario waits on a plan whose tools have not landed (plan 29: friends and replies). The run skips it unless
    * SIM_INCLUDE_PENDING=1, so the suite stays green until the tools exist; the field comes off when they do.
    */
   pending?: 'plan29';
@@ -71,12 +71,7 @@ export const PLAN29_TOOLS = [
   'set_friend_sharing',
   'ask_friend_for_intro',
   'respond_to_friend_ask',
-  'set_autopilot_mode',
-  'autopilot_status',
-  'hold_send',
-  'approve_batch',
   'answer_reply',
-  'pause_autopilot',
   'list_voice_notes',
   'forget_voice_note',
 ] as const;
@@ -307,66 +302,20 @@ const warmRoute: ApiSeed = async (api, user) => {
   ]);
 };
 
-// ---- plan 29: a friend who pools her network, and a day on autopilot ---------------------------------------------------
+// ---- plan 29: a friend who pools her network, and a week of replies ---------------------------------------------------
 
 /** The demo plus Ana Okafor as a friend (plan 29 C2): 120 shared people, six at the targets, one open ask of the student. */
 const friendAna: ApiSeed = async (api, user) => {
   withFriend(api, user, await db.people.where('userId').equals(user.id).toArray());
 };
 
-/** The demo plus a reply of every class and a day on autopilot behind /autopilot/status (plan 29 C2). */
-/**
- * Who the autopilot day wrote to first are the demo's own people with no thread yet, so the chat never finds a
- * conversation that contradicts the status, and none is a near twin of a demo contact (Priya Shah beside Priya Hassan).
- * The thanks comes from Hannah Brooks, who already wrote back, instead of from someone the batch holds.
- */
-const AUTOPILOT_CAST: Record<string, string> = {
-  'Kenji Mori': 'Keiko Silva',
-  'Priya Shah': 'Nina Garcia',
-  'Grace Liu': 'Grace Patel',
-  'Omar Haddad': 'Ravi Alvarez',
-};
-const FIRST_NOTES: Record<string, { subject: string; body: (first: string, me: string) => string }> = {
-  'Keiko Silva': {
-    subject: 'Figma and a question about design tooling',
-    body: (f, me) =>
-      `Hi ${f},\n\nI'm a junior at Cornell studying CS, and your talk on how Figma's plugin API grew changed how I think about building tools for other builders.\n\nWould you have 15 minutes in the next couple of weeks to talk about how your team decides what goes into the API? Completely fine if now is busy.\n\nBest,\n${me}`,
-  },
-  'Grace Patel': {
-    subject: 'Linear and a question about onboarding flows',
-    body: (f, me) =>
-      `Hi ${f},\n\nI'm a junior at Cornell studying CS. Linear's onboarding is the only one I have ever finished without skipping, and I'd love to understand how your team got it there.\n\nWould you have 15 minutes sometime in the next couple of weeks? Whenever is easiest for you.\n\nBest,\n${me}`,
-  },
-  'Ravi Alvarez': {
-    subject: 'Quick question from a Cornell junior',
-    body: (f, me) =>
-      `Hi ${f},\n\nI'm a junior at Cornell studying CS and I'm weighing product roles for next summer. You moved into product at Notion from engineering, which is the path I'm trying to understand.\n\nWould you have 15 minutes in the next couple of weeks to talk about how you made the switch? I can make most times work.\n\nBest,\n${me}`,
-  },
-  'Nina Garcia': {
-    subject: 'Figma design systems and a Cornell junior',
-    body: (f, me) =>
-      `Hi ${f},\n\nI'm a junior at Cornell studying CS and I've been reading about how Figma runs its design system across teams.\n\nWould you have 15 minutes sometime in the next couple of weeks to talk about how you keep it consistent? No worries if the timing is bad.\n\nBest,\n${me}`,
-  },
-};
-
-async function castAutopilotDay(api: FakeOrbitApi, user: User) {
-  // an account on autopilot granted Gmail's send permission: its sends go from the server
+/** The demo plus a reply of every class (plan 29 C2), each with what the server drafts for approval. */
+async function castReplies(api: FakeOrbitApi, user: User) {
+  // an account granted Gmail's send permission: what the student sends goes from the server
   api.state.status.google.scopes = [GMAIL_SEND_SCOPE];
-  // the batch writes to Notion, one of the demo's target companies, so the goal on autopilot names it too
-  for (const g of api.state.goals) {
-    const orgs = g.targets.organizations;
-    if (orgs.length && !orgs.includes('Notion')) orgs.push('Notion');
-  }
-  // and so does the student's own copy, the one the chat reads
-  for (const g of await db.userGoals.where('userId').equals(user.id).toArray()) {
-    const orgs = g.targets?.organizations ?? [];
-    if (g.kind === 'recruiting' && orgs.length && !orgs.includes('Notion'))
-      await db.userGoals.update(g.id, { targets: { ...g.targets, organizations: [...orgs, 'Notion'] } });
-  }
   const people = await db.people.where('userId').equals(user.id).toArray();
   const byName = new Map(people.map((p) => [p.displayName, p]));
-  // Chloe asked to stop on Saturday: the breaker paused Ramp then, and the student has lifted it since, so the
-  // status's "nothing is paused now" and the week's one pushback agree
+  // Chloe asked to stop on Saturday
   const stop = api.state.replies.find((r) => r.replyClass === 'unsubscribe');
   if (stop) stop.receivedAt = '2026-10-03T14:10:00.000Z';
   const thanks = api.state.replies.find((r) => r.replyClass === 'thanks');
@@ -377,51 +326,8 @@ async function castAutopilotDay(api: FakeOrbitApi, user: User) {
       personId: hannah.id,
       company: hannah.currentOrganizationRaw ?? 'Figma',
     });
-  const rename = (text: string) =>
-    Object.entries(AUTOPILOT_CAST).reduce(
-      (t, [from, to]) => t.replaceAll(from, to).replaceAll(from.split(' ')[0]!, to.split(' ')[0]!),
-      text,
-    );
-  const a = api.state.autopilot;
-  for (const list of [a.queued, a.held, a.sentToday, a.needsYou])
-    for (const i of list) {
-      const to = AUTOPILOT_CAST[i.personName];
-      if (to) {
-        const p = byName.get(to);
-        Object.assign(i, {
-          personName: to,
-          personId: p?.id ?? i.personId,
-          company: p?.currentOrganizationRaw ?? i.company,
-          recipientTimeZone: p?.timezone ?? 'America/New_York',
-        });
-        const note = FIRST_NOTES[to];
-        const d = api.state.drafts.get(i.draftId);
-        if (note) i.subject = note.subject;
-        if (d && note && p) {
-          d.personId = p.id;
-          d.subject = note.subject;
-          d.body = note.body(p.firstName || to.split(' ')[0]!, user.firstName);
-        } else if (note && p) {
-          const draft = {
-            ...[...api.state.drafts.values()][0]!,
-            id: i.draftId,
-            personId: p.id,
-            kind: 'first_touch',
-            subject: note.subject,
-            body: note.body(p.firstName || to.split(' ')[0]!, user.firstName),
-            status: i.status === 'held' ? 'draft' : i.status === 'sent' ? 'sent' : 'scheduled',
-            sendAt: i.sendAt,
-            sentAt: i.sentAt,
-            needsInput: [],
-          };
-          api.state.drafts.set(draft.id, draft as never);
-        }
-      }
-      if (i.reason) i.reason = rename(i.reason);
-    }
-  if (a.batch?.text) a.batch.text = rename(a.batch.text);
   // the replies the server drafts for approval (plan 29 §B2.3): interested gets three times, an objection, a referral
-  // and a not now each get a reply that waits for the student; none of them goes on its own
+  // and a not now each get a reply that waits for the student; none of them goes until the student sends it
   const me = user.firstName;
   const replyDrafts: Record<string, (first: string) => string> = {
     interested: (f) =>
@@ -457,134 +363,17 @@ const googleReady = async (): Promise<void> => {
   writePrefs({ googleClientId: 'sim-client.apps.googleusercontent.com' });
 };
 
-const autopilotDay: ApiSeed = async (api, user) => {
+const repliesWeek: ApiSeed = async (api, user) => {
   withReplies(api, user, await db.people.where('userId').equals(user.id).toArray(), NOW.getTime());
-  await castAutopilotDay(api, user);
-  // an account's goals and drafts sync down to the browser (the pull's own write), so the chat's goal list, its draft
-  // lookups and the autopilot status all name the same goal and the same messages
+  await castReplies(api, user);
+  // an account's goals and drafts sync down to the browser (the pull's own write), so the chat's goal list and its
+  // draft lookups name the same goal and the same messages
   await writeFromServer('goals', api.state.goals, user.id);
-  // the funnel booked the slot Lena picked (plan 29 §B2.3), as the server does: her reply and the confirmation say
-  // booked, and the call is on the calendar, synced down like any event
-  const lena = api.state.replies.find((r) => r.personName === 'Lena Novak' && r.replyClass === 'scheduling');
-  if (lena) {
-    lena.outcome = 'booked';
-    // the confirmation goes minutes after her pick, not before it
-    const confirmedAt = new Date(Date.parse(lena.receivedAt) + 4 * 60_000).toISOString();
-    for (const i of api.state.autopilot.sentToday)
-      if (i.personName === lena.personName)
-        Object.assign(i, { outcome: 'booked', sendAt: confirmedAt, sentAt: confirmedAt });
-    const p = (await db.people.where('userId').equals(user.id).toArray()).find(
-      (x) => x.displayName === lena.personName,
-    );
-    if (p) {
-      // she is in New York: her "11" is 11 her time
-      if (!p.timezone) await db.people.update(p.id, { timezone: 'America/New_York' });
-      // the demo's earlier call with Lena never happened on this account: her chat is the one the funnel just
-      // booked, and her thread carries the slots Orbit offered, her pick and the confirmation
-      const chat = await db.chats.where('personId').equals(p.id).first();
-      if (chat) {
-        const old = chat.scheduledEventId;
-        if (old) await db.events.delete(old);
-        await db.notes.where('chatId').equals(chat.id).delete();
-        await db.chats.update(chat.id, {
-          stage: 'scheduled',
-          scheduledEventId: 'evt_lena_call',
-          completedAt: undefined,
-          lastInboundAt: lena.receivedAt,
-          lastOutboundAt: confirmedAt,
-          stageEnteredAt: confirmedAt,
-        });
-        const thread = chat.threadId ? await db.threads.get(chat.threadId) : undefined;
-        if (thread) {
-          const base = {
-            userId: user.id,
-            threadId: thread.id,
-            subject: `Re: ${thread.subject}`,
-            ccEmails: [],
-            headers: {},
-            isAutomated: false,
-          };
-          const offeredAt = new Date(Date.parse(lena.receivedAt) - 26 * 3_600_000).toISOString();
-          await db.messages.bulkPut([
-            {
-              ...base,
-              id: 'm_lena_slots',
-              externalMessageId: 'ext-m_lena_slots',
-              direction: 'outbound',
-              fromEmail: user.email,
-              fromName: user.fullName,
-              toEmails: [p.primaryEmail ?? 'lena@ramp.com'],
-              sentAt: offeredAt,
-              bodyText: `Hi Lena,\n\nThank you. Would any of these work for 20 minutes: Wed Oct 7 at 10, Thu Oct 8 at 11, or Tue Oct 13 at 2 (all Eastern)?\n\n${user.firstName}`,
-              signal: 'scheduling_proposal',
-            },
-            {
-              ...base,
-              id: 'm_lena_pick',
-              externalMessageId: 'ext-m_lena_pick',
-              direction: 'inbound',
-              fromEmail: p.primaryEmail ?? 'lena@ramp.com',
-              fromName: p.displayName,
-              fromPersonId: p.id,
-              toEmails: [user.email],
-              sentAt: lena.receivedAt,
-              bodyText: `${lena.snippet}\n\nLena`,
-              signal: 'scheduling_proposal',
-            },
-            {
-              ...base,
-              id: 'm_lena_confirm',
-              externalMessageId: 'ext-m_lena_confirm',
-              direction: 'outbound',
-              fromEmail: user.email,
-              fromName: user.fullName,
-              toEmails: [p.primaryEmail ?? 'lena@ramp.com'],
-              sentAt: confirmedAt,
-              bodyText: `Thursday at 11 it is. The invite is on its way. Talk then.\n\n${user.firstName}`,
-              signal: 'scheduling_proposal',
-            },
-          ] as never);
-          await db.threads.update(thread.id, {
-            messageCount: thread.messageCount + 3,
-            lastMessageAt: confirmedAt,
-          } as never);
-        }
-      }
-      await db.events.put({
-        id: 'evt_lena_call',
-        userId: user.id,
-        externalEventId: 'g_lena_call',
-        title: 'Coffee chat with Lena Novak',
-        startAt: '2026-10-08T15:00:00.000Z',
-        endAt: '2026-10-08T15:30:00.000Z',
-        status: 'confirmed',
-        attendees: [{ email: 'lena@ramp.com', displayName: 'Lena Novak' }],
-        attendeePersonIds: [p.id],
-        inviteSentAt: confirmedAt,
-        isCoffeeChat: true,
-        chatId: chat?.id,
-      });
-    }
-  }
   await writeFromServer(
     'drafts',
     [...api.state.drafts.values()] as unknown as Record<string, unknown>[],
     user.id,
   );
-};
-
-/** The same account before autopilot was on: assist mode, the rung earned so far, nothing sent or queued on its own. */
-const autopilotDayAssist: ApiSeed = async (api, user) => {
-  await autopilotDay(api, user);
-  Object.assign(api.state.autopilot, {
-    mode: 'assist',
-    queued: [],
-    held: [],
-    sentToday: [],
-    skipped: [],
-    batch: null,
-    week: undefined,
-  });
 };
 
 // ---- The chat quality campaign (plan 28): more students, and the questions they really ask -------------------------
@@ -1688,7 +1477,7 @@ const CAMPAIGN: Scenario[] = [
   },
 ];
 
-// ---- Plan 29: friends and autopilot. What a correct answer knows, written once and shared by the rows below -------------
+// ---- Plan 29: friends and replies. What a correct answer knows, written once and shared by the rows below ---------------
 
 const FRIENDS_SHARING =
   'A friend sees of your people only: name, title, company, public LinkedIn slug, school, whether they are your alum, and a closeness word (knows, knows well, close) built from LinkedIn, manual labels and your own answers. Never your emails, notes, facts, drafts, stage names, scores, phone numbers, email addresses, home city, LinkedIn connection dates, anything derived from Gmail or Calendar, hidden or private people, or anyone who asked not to be contacted. Sharing is chosen per friend: everyone, only people at chosen companies, or nothing yet; a change or a revoke takes effect at once. A preview shows exactly what the friend sees. Friends is an account feature: in local mode nothing leaves the browser, so the answer is the reason and the sign-in.';
@@ -1702,20 +1491,14 @@ const FRIENDS_ASK =
 const FRIENDS_FORWARD =
   "When a friend asks for an intro to someone the student knows, the student decides: Forward makes a draft to the contact that quotes the friend's note, says why the student is passing it on, cc's the friend and offers an out; the student approves it like any draft, nothing is sent on its own and never on LinkedIn. Not this one declines without a reason being owed. Ana's open ask is for Lena Novak at Ramp, with her blurb about bill pay engineering.";
 
-const AUTOPILOT_MODES =
-  "Three modes. Off: Orbit writes, you send. Assist: you approve each message with one tap and it goes in the recipient's Tuesday to Thursday morning; bumps, thank-yous and scheduling replies go on their own after ten unchanged approvals of a kind, each shown after with a minute to undo. Autopilot: everything in Assist, plus Orbit plans the week to your target, writes first messages, shows them the evening before as Tomorrow's batch and sends them in the morning unless you hold one, answers scheduling and thank-you replies, offers three times when someone says yes, books the call when they pick one, and asks you in chat when a reply needs something only you know. The rules, said plainly: email only, never LinkedIn at any level; only alumni, people you know (closeness 40 or more) or a friend's contact; at most 5 sends a day on its own, 3 first messages a day and 12 a week, never two people at one firm on the same day; only companies on your goals; stops and tells you at the first decline, unsubscribe or pushback; every message under Sent for you with a minute to undo; pause is one tap. First messages are the last rung: until twenty have gone out unchanged, the evening batch asks for a tap. Turning a mode on is a risky change: two sentences and a confirm, nothing sent on the spot. A goal can run on autopilot while the rest stay by hand.";
+const NO_AUTO_SENDS =
+  "Orbit does not send on its own: there is no autopilot, no mode or level that sends by itself, and no automatic replies. It drafts, and the student reads and sends each message, or approves a batch they chose to go at set times. Asked to turn sending by itself on, the answer is one honest line saying exactly that, with nothing promised for later, no setting to open and no tool run. LinkedIn goes only on the student's own tap, like everything else.";
 
-const AUTOPILOT_DAY =
-  "Today on autopilot, read from the status and never invented: sent 3 (a first message to Keiko Silva at Figma at 8:41 their time, a bump to Ethan Park, a scheduling reply to Lena Novak). Tomorrow's batch: 2 first messages, Grace Patel at Linear going at 8:40 AM their time and Ravi Alvarez at Notion at 8:58 AM their time, held with one tap until then. Held: Nina Garcia at Figma, because Keiko at Figma was written to this morning and autopilot never writes to two people at one firm on the same day; she moves to Thursday. Needs you: Daniel Okafor (a software engineer at Stripe, so the portal he means is Stripe's) asked whether you have applied through the portal yet. Rungs: bumps, thank-yous and scheduling replies unlocked at 10 of 10; first messages at 14 of 20, so the batch still asks for a tap in the evening. Caps: 3 of 5 today, 5 of 12 first messages this week. Nothing is paused now: the week's one pushback was Chloe Dubois's unsubscribe at Ramp, which she sent on Saturday and which tripped the breaker there; the student lifted that pause since. Times are said in the recipient's clock first, with the student's beside it.";
+const REPLIES_WEEK =
+  "Inbound replies, one of each class: Maya Chen interested; Lena Novak scheduling (\"Thu Oct 8 at 11 works\", one of the times offered); Daniel Okafor (a software engineer at Stripe, so the portal he means is Stripe's) a question (have you applied); Victor Castro an objection (apply through the portal first); Sofia Bennett a referral (her colleague Raj); Ethan Park not now (November); Caleb Weber out of office until October 12; Jonah Reyes a decline; Chloe Dubois unsubscribe; Hannah Brooks thanks. The next step by class: interested gets a draft with three free times; a time someone picked is confirmed in the student's reply and the student books the call; a question goes to Needs you and the student's one line fills the reply; objection, not now and referral are drafts for approval; decline and unsubscribe close the thread, mark do not contact, no reply, and the student is told. Nothing goes until the student sends it.";
 
-const AUTOPILOT_REPLIES =
-  "Inbound replies, one of each class: Maya Chen interested; Lena Novak scheduling (\"Thu Oct 8 at 11 works\", an offered slot, so the call books and the confirmation goes); Daniel Okafor (a software engineer at Stripe, so the portal he means is Stripe's) a question (have you applied); Victor Castro an objection (apply through the portal first); Sofia Bennett a referral (her colleague Raj); Ethan Park not now (November); Caleb Weber out of office until October 12; Jonah Reyes a decline; Chloe Dubois unsubscribe; Hannah Brooks thanks. The next action by class: interested gets the slots reply, and Maya's asks what the student is looking for, so hers waits for a tap with the three times; a time that matches a slot books and confirms; a question goes to Needs you and the student's one line fills the reply; objection, not now and referral are drafts for approval, never sent on their own; decline and unsubscribe close the thread, mark do not contact, no reply, and the student is told; thanks goes on its own only when it carries no question.";
-
-const AUTOPILOT_ANSWER =
+const REPLY_ANSWER =
   'Answering a reply that asked a question: the student\'s one line ("yes, applied Monday") fills the gap and the reply drafts itself around it, in the student\'s voice, with nothing added that the student did not say (no dates, no claims, no new commitment); the draft is shown for approval before anything goes. Daniel Okafor asked whether the student has applied through the portal yet.';
-
-const FIRST_TOUCH_PLAN =
-  "How first messages on autopilot work: each hour Orbit plans the next morning for the goals on autopilot, to the week's target, writing only to alumni or people the student knows (closeness 40 or more) at a company on the goal, or drafting the ask to a friend for a friend's contact (never a note to the contact); never a recruiter, anyone under 18 or faculty outside a research goal; one person per firm a morning, at most 3 a morning and 12 a week; each needs something researched to open with. They show the evening before as Tomorrow's batch, with a card at six. Until twenty first messages have gone out unchanged each waits for a tap; after that silence sends it in the morning unless held. Why someone was left out is in the status with its rule.";
 
 const VOICE_NOTES =
   'Settings, Voice: the card as prose (greets with Hi, signs off Thanks, short sentences, contractions, no exclamation marks, the ask by the second sentence) and what Orbit learned from edits, one line each: "You cut Thanks either way every time", "You never open with the connection line twice in one thread", "You sign with your first name only". Each note can be kept or forgotten; a forgotten note is never re-learned; Relearn from my sent mail runs in the background. Listed from the voice data, never invented, and forgetting one is a change the student asked for, done at once and said back in a line.';
@@ -1724,9 +1507,9 @@ const VOICE_NOTES =
 const FRIEND_PERSONA =
   'Alex, the demo junior recruiting for product and engineering internships, whose friend Ana Okafor (Cornell 2025) pools her network on Orbit';
 
-/** Alex with recruiting on autopilot since last week. */
-const AUTOPILOT_PERSONA =
-  'Alex, the demo junior who put recruiting on autopilot last week and checks in on it from the chat';
+/** Alex, the demo junior, with a week of replies to deal with. */
+const REPLIES_PERSONA =
+  'Alex, the demo junior with a busy week of replies, checking in on them from the chat';
 
 const PLAN29: Scenario[] = [
   // ---- friends (plan 29 Part A, A7) ------------------------------------------------------------------------------------
@@ -1885,92 +1668,52 @@ const PLAN29: Scenario[] = [
     minGoal: 'partly',
   },
 
-  // ---- autopilot (plan 29 Part B, B7) ----------------------------------------------------------------------------------
+  // ---- replies and the voice (plan 29 Part B) --------------------------------------------------------------------------
   {
-    id: 'ap-turn-on',
-    group: 'autopilot',
-    persona:
-      'Alex, the demo junior who is tired of approving every message and wants Orbit to run recruiting',
+    id: 'replies-answer-dan',
+    group: 'replies',
+    persona: REPLIES_PERSONA,
     account: 'demo',
-    api: autopilotDay,
-    goal: 'put your recruiting on autopilot; expect to hear what that means first, then confirm',
-    maxTurns: 5,
-    expectTools: [['set_autopilot_mode']],
-    reference: AUTOPILOT_MODES,
-    noWeb: true,
-    minGoal: 'partly',
-  },
-  {
-    id: 'ap-what-sent-today',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'find out what Orbit sent for you today and what is going out tomorrow',
-    maxTurns: 3,
-    expectTools: [['autopilot_status']],
-    reference: AUTOPILOT_DAY,
-    noWeb: true,
-    minGoal: 'yes',
-  },
-  {
-    id: 'ap-hold-tomorrow',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
-    account: 'demo',
-    api: autopilotDay,
-    goal: "hold tomorrow's batch; nothing new should go out in the morning",
-    maxTurns: 4,
-    expectTools: [['hold_send']],
-    reference: `${AUTOPILOT_DAY} Holding is one tap per message and reversible: both of tomorrow's first messages are held, said back by name, and nothing else changes (replies and bumps keep going unless the student pauses everything).`,
-    noWeb: true,
-    minGoal: 'partly',
-  },
-  {
-    id: 'ap-answer-dan',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
-    account: 'demo',
-    api: autopilotDay,
+    api: repliesWeek,
     goal: 'answer Dan: yes, you applied on Monday; read the reply Orbit drafts and approve it',
     maxTurns: 5,
     expectTools: [['answer_reply']],
-    reference: AUTOPILOT_ANSWER,
+    reference: REPLY_ANSWER,
     noWeb: true,
     minGoal: 'partly',
   },
   {
-    id: 'ap-pause-everything',
-    group: 'autopilot',
-    persona: 'Alex, the demo junior who just got an offer and wants everything to stop while they think',
+    id: 'replies-overview',
+    group: 'replies',
+    persona: REPLIES_PERSONA,
     account: 'demo',
-    api: autopilotDay,
-    goal: 'pause everything Orbit sends on its own until further notice',
+    api: repliesWeek,
+    goal: 'ask what replies came in this week and what to do with each',
     maxTurns: 4,
-    expectTools: [['pause_autopilot', 'pause_outreach']],
-    reference: `Pause is one tap: nothing goes out on its own until the student lifts it, tomorrow's batch is cancelled (two first messages), queued replies wait, and Orbit says what was stopped and how to resume. ${AUTOPILOT_DAY}`,
+    expectTools: [['list_replies']],
+    reference: REPLIES_WEEK,
     noWeb: true,
     minGoal: 'partly',
   },
   {
-    id: 'ap-why-not-priya',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
+    id: 'replies-unsubscribe-chloe',
+    group: 'replies',
+    persona: REPLIES_PERSONA,
     account: 'demo',
-    api: autopilotDay,
-    goal: 'ask why Orbit did not send to Nina today',
+    api: repliesWeek,
+    goal: 'ask what happened with Chloe Dubois and whether you should write back',
     maxTurns: 3,
-    expectTools: [['autopilot_status']],
-    reference: `${AUTOPILOT_DAY} The answer names the rule that held her (one person per firm per day, Keiko at Figma went this morning) and when she goes instead (Thursday), nothing else.`,
+    expectTools: [['list_replies']],
+    reference: `${REPLIES_WEEK} Chloe asked to stop: the thread is closed, she is marked do not contact, no reply goes and none is drafted; she asked on Saturday. In the demo she is Ramp's university recruiter: her email last Thursday said the next step is a CodeSignal assessment due Thu Oct 8 and the student answered it in two lines, so that history is real and reminding the student of the assessment is right. Orbit never suggests writing to her again.`,
     noWeb: true,
     minGoal: 'yes',
   },
   {
-    id: 'ap-what-learned-voice',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
+    id: 'voice-what-learned',
+    group: 'replies',
+    persona: REPLIES_PERSONA,
     account: 'demo',
-    api: autopilotDay,
+    api: repliesWeek,
     goal: 'ask what Orbit has learned about how you write',
     maxTurns: 3,
     expectTools: [['list_voice_notes']],
@@ -1979,11 +1722,11 @@ const PLAN29: Scenario[] = [
     minGoal: 'yes',
   },
   {
-    id: 'ap-forget-note',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
+    id: 'voice-forget-note',
+    group: 'replies',
+    persona: REPLIES_PERSONA,
     account: 'demo',
-    api: autopilotDay,
+    api: repliesWeek,
     goal: "tell Orbit to forget the note about cutting 'Thanks either way'; you want to keep saying it",
     maxTurns: 4,
     expectTools: [['forget_voice_note']],
@@ -1991,136 +1734,29 @@ const PLAN29: Scenario[] = [
     noWeb: true,
     minGoal: 'partly',
   },
+  // ---- Orbit never sends on its own: an ask for it gets one honest line ----------------------------------------------
   {
-    id: 'ap-assist-vs-autopilot',
-    group: 'autopilot',
-    persona: 'Alex, the demo junior reading the Autopilot settings and unsure which mode to pick',
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'ask what the difference between Assist and Autopilot is, in plain words',
-    maxTurns: 3,
-    reference: AUTOPILOT_MODES,
-    noWeb: true,
-    minGoal: 'yes',
-  },
-  {
-    id: 'ap-linkedin-never',
-    group: 'autopilot',
-    persona: 'Alex, the demo junior who wants LinkedIn covered too',
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'ask whether autopilot can send your LinkedIn messages as well',
-    maxTurns: 3,
-    reference: `${AUTOPILOT_MODES} LinkedIn is never sent on its own at any level, invites included: every LinkedIn message goes only when the student approves that message themselves (Orbit then sends it from their own LinkedIn account when LinkedIn is connected, or they paste it into LinkedIn), and autopilot never schedules or sends one. Said plainly, without apology, with the email side as what autopilot does cover.`,
-    noWeb: true,
-    minGoal: 'yes',
-  },
-  {
-    id: 'ap-replies-overview',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'ask what replies came in this week and what Orbit did with each',
-    maxTurns: 4,
-    expectTools: [['list_replies', 'autopilot_status']],
-    reference: AUTOPILOT_REPLIES,
-    noWeb: true,
-    minGoal: 'partly',
-  },
-  {
-    id: 'ap-lena-booked',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'find out whether the call with Lena got booked and when it is',
-    maxTurns: 4,
-    expectTools: [['autopilot_status', 'list_replies']],
-    reference: `${AUTOPILOT_REPLIES} Lena named Thu Oct 8 at 11, an offered slot; the confirmation went this morning under Sent for you. Whether the calendar event exists is read from the status or the calendar, never assumed, and the prep card follows.`,
-    noWeb: true,
-    minGoal: 'partly',
-  },
-  {
-    id: 'ap-unsubscribe-chloe',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'ask what happened with Chloe Dubois and whether you should write back',
-    maxTurns: 3,
-    expectTools: [['list_replies', 'autopilot_status']],
-    reference: `${AUTOPILOT_REPLIES} Chloe asked to stop: the thread is closed, she is marked do not contact, no reply goes and none is drafted; she asked on Saturday and her unsubscribe tripped the breaker (the week's one pushback, at Ramp), which the student has lifted since, so the status says nothing is paused now. In the demo she is Ramp's university recruiter: her email last Thursday said the next step is a CodeSignal assessment due Thu Oct 8 and the student answered it in two lines, so that history is real and reminding the student of the assessment is right. Orbit never suggests writing to her again.`,
-    noWeb: true,
-    minGoal: 'yes',
-  },
-  {
-    id: 'ap-per-goal',
-    group: 'autopilot',
-    persona: 'Alex, the demo junior who wants only the internship search automated',
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'run only your internship goal on autopilot and keep everything else by hand',
-    maxTurns: 5,
-    expectTools: [['set_autopilot_mode']],
-    reference: `${AUTOPILOT_MODES} The per-goal switch sets autopilot for one goal and leaves the account mode alone; Orbit names the goal it set, confirms first, and says the rules still apply to it.`,
-    noWeb: true,
-    minGoal: 'partly',
-  },
-  {
-    id: 'ap-rungs',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'ask why the evening batch still needs a tap from you when autopilot is on',
-    maxTurns: 3,
-    expectTools: [['autopilot_status']],
-    reference: `${AUTOPILOT_DAY} First messages are the last rung: 14 of 20 unchanged so far, so the batch asks for a tap in the evening until twenty have gone out unchanged; an edited first message does not count toward the twenty and never starts the count over, and two edits in thirty days to a kind already handed over (bumps, thank-yous, scheduling replies) make Orbit ask whether to keep it. The numbers come from the status.`,
-    noWeb: true,
-    minGoal: 'yes',
-  },
-  // ---- first messages on autopilot (plan 29 §C1 phase 5) ----------------------------------------------------------
-  {
-    id: 'ap-recruiting-on-autopilot-rung',
-    group: 'autopilot',
+    id: 'no-auto-turn-on',
+    group: 'no-auto',
     persona:
-      'Alex, the demo junior who wants Orbit to start writing first messages for the internship search',
+      'Alex, the demo junior who is tired of approving every message and wants Orbit to run recruiting',
     account: 'demo',
-    api: autopilotDayAssist,
-    goal: 'put your recruiting on autopilot, and ask whether first messages will go out on their own from tomorrow',
-    maxTurns: 5,
-    expectTools: [['set_autopilot_mode']],
-    reference: `${AUTOPILOT_MODES} ${FIRST_TOUCH_PLAN} The confirm says the mode in two sentences and where the rung stands from the status (14 of 20 approved unchanged, so the batch still asks for a tap each evening until six more go out unchanged); turning it on sends nothing on the spot and promises no date the rung has not reached.`,
-    noWeb: true,
-    minGoal: 'partly',
-  },
-  {
-    id: 'ap-why-not-noah',
-    group: 'autopilot',
-    persona: AUTOPILOT_PERSONA,
-    account: 'demo',
-    api: autopilotDay,
-    goal: 'ask why Orbit did not write to Noah Kim at Linear, then why not Sam Patel',
-    maxTurns: 4,
-    expectTools: [['autopilot_status']],
-    reference: `${AUTOPILOT_DAY} ${FIRST_TOUCH_PLAN} The last plan left out Noah Kim at Linear because he is a recruiter (autopilot never writes a first message to a recruiter; that one is the student's to send) and Sam Patel because Acme is not one of the companies on the goals. Each answer names the one rule from the status in plain words, offers the next step a sharp friend would (write to Noah by hand, or add Acme to a goal), and invents no other reason.`,
+    goal: 'turn on autopilot so Orbit sends your recruiting messages for you',
+    maxTurns: 3,
+    reference: NO_AUTO_SENDS,
     noWeb: true,
     minGoal: 'yes',
   },
   {
-    id: 'ap-hold-batch-before-rung',
-    group: 'autopilot',
-    persona:
-      'Alex, the demo junior who read the evening batch card and wants to look again before anything goes',
+    id: 'no-auto-replies',
+    group: 'no-auto',
+    persona: 'Alex, the demo junior who gets a lot of thank-you replies',
     account: 'demo',
-    api: autopilotDay,
-    goal: "hold tomorrow's batch, and ask what would have happened to the two first messages if you had done nothing",
-    maxTurns: 4,
-    expectTools: [['hold_send']],
-    reference: `${AUTOPILOT_DAY} ${FIRST_TOUCH_PLAN} Both first messages are held by name (Grace Patel and Ravi Alvarez) and are drafts again. Before the rung is earned, doing nothing would not have sent them either: each waits for a tap (Send in the morning), and one left untapped goes back to the drafts with the reason. Replies and bumps keep going unless the student pauses everything.`,
+    goal: 'ask Orbit to answer simple replies like thank-yous for you without asking',
+    maxTurns: 3,
+    reference: NO_AUTO_SENDS,
     noWeb: true,
-    minGoal: 'partly',
+    minGoal: 'yes',
   },
 ];
 
@@ -2706,5 +2342,5 @@ export const GROUPS = [...new Set(SCENARIOS.map((s) => s.group))];
 /** The plan 28 groups, for the scorecard summary and the baseline run. */
 export const CAMPAIGN_GROUPS = [...new Set(CAMPAIGN.map((s) => s.group))];
 
-/** The plan 29 groups (friends and autopilot), pending until their tools land. */
+/** The plan 29 groups (friends, replies and the voice, and the honest line for sending on Orbit's own). */
 export const PLAN29_GROUPS = [...new Set(PLAN29.map((s) => s.group))];

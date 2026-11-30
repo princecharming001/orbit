@@ -1,7 +1,7 @@
 /**
  * The voice in the browser (plan 29 §B2.4): an edited send kept as a typed row, every tenth send learning the card,
- * local mode's notes read from the edits without a model and never relearned once forgotten, and the check before
- * this browser sends anything on its own.
+ * and local mode's notes read from the edits without a model and never relearned once forgotten. (The check before
+ * this browser sent anything on its own went with autopilot: nothing is sent without the student's tap.)
  */
 import type { OutboundMessage, User } from '@orbit/core';
 import { newId } from '@orbit/core';
@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/schema';
 import { loadDemo } from './demo';
 import { approveAndSend, confirmHandoff } from './send';
-import { checkBeforeAutoSend, decideNote, distillLocal, noteSendForVoice, readVoice } from './voice';
+import { decideNote, distillLocal, noteSendForVoice, readVoice } from './voice';
 
 const ORBIT_WROTE =
   "Hi Dana,\n\nI'm a junior at Cornell and would love to hear how you got to Stripe. Would you be open to a quick call next week? Thanks either way.\n\nBest,\nAlex";
@@ -102,28 +102,5 @@ describe('notes in local mode', () => {
     expect(after.notes.some((n) => /Thanks either way/.test(n.text))).toBe(false);
     const stored = (await db.settings.get(user.id))!.voiceNotes!;
     expect(stored.find((n) => n.id === note.id)!.forgottenAt).toBeTruthy();
-  });
-});
-
-describe('the check before this browser sends on its own', () => {
-  it('holds a draft with a phrase the student never says, with an audit row', async () => {
-    const style = await db.styles.get(user.id);
-    if (style) await db.styles.put({ ...style, card: { ...style.card, avoid: ['circle back'] } });
-    else
-      await db.styles.put({
-        userId: user.id,
-        updatedAt: new Date().toISOString(),
-        card: { ...(await import('@orbit/core')).defaultStyleCard('warm', 'Alex'), avoid: ['circle back'] },
-      });
-    const d = await aDraft(
-      'Hi Dana,\n\nJust wanted to circle back on my note from last week.\n\nBest,\nAlex',
-    );
-    const r = await checkBeforeAutoSend(user, d);
-    expect(r.ok).toBe(false);
-    expect(r.problems.map((p) => p.code)).toContain('avoid');
-    const hold = (await db.audit.where('userId').equals(user.id).toArray()).find(
-      (a) => a.action === 'draft.hold',
-    );
-    expect(hold?.metadata).toMatchObject({ reason: 'voice', text: "didn't sound like you" });
   });
 });

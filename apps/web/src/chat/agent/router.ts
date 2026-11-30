@@ -7,7 +7,7 @@ import type { ChoiceOption, ToolSpec } from '../types';
 import { type MatchablePerson, resolvePerson } from './people-match';
 import { followUp, resolveReferences } from './routerFollowUp';
 import { mentioned, routeEarly, routeMore } from './routerMore';
-import { routeNetwork } from './routerNetwork';
+import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
 import { compileSearch } from './searchCompile';
 import { peopleWaiting } from './setup';
@@ -463,15 +463,15 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         );
       }
     }
-    // plan 23 §4.9: what Orbit sends on its own lives in Settings, Limits
+    // Orbit never sends on its own: an ask for it, or for what it sends by itself, gets one honest line
     if (
+      asksToSendOnItsOwn(lower) ||
       (/\b(bumps?|thank-?yous?|scheduling repl(?:y|ies))\b/i.test(lower) &&
-        /\b(on (your|its) own|by (yourself|itself)|for me)\b/i.test(lower) &&
+        /\b(on (your|its) own|by (yourself|itself))\b/i.test(lower) &&
         /\bsend/i.test(lower)) ||
       /\bwhat (can|does|will) orbit send (by|on) (itself|its own)\b/i.test(lower)
     )
-      if (has('get_settings'))
-        return viaTool('get_settings', { section: 'limits' }, undefined, 'read your settings');
+      return { kind: 'text', text: NO_AUTO_SEND };
     // plan 23 §4.4: the week's chats
     if (
       /\b(upcoming|next|this week'?s?|today'?s?)\s+(coffee\s+)?chats\b|\bmy coffee chats\b|\bwho am i (meeting|talking to)\b|\bchats? (coming up|this week|today)\b|\b(did|have) the notes from my (chat|call|meeting)\b/i.test(
@@ -748,7 +748,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       );
   }
 
-  // the networking agent: goals, scores, research, finding people, intros, replies, autonomy, memory, cadence
+  // the networking agent: goals, scores, research, finding people, intros, replies, memory, cadence
   {
     const r = routeNetwork(text, lower, {
       viaTool,
@@ -1215,9 +1215,9 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     }
   }
 
-  // autopilot: "send these on autopilot", "spread my emails over the week", "schedule my drafts, 4 a day"
+  // scheduling the student's own drafts: "spread my emails over the week", "schedule my drafts, 4 a day"
   if (
-    /\bauto ?pilot\b|\bspread (?:them|these|it all|my (?:drafts|emails|messages))(?: out)?\b|\b(?:schedule|space out) (?:my |the |these |all |all my )?(?:drafts|emails|messages)\b|\bsend (?:them|these|my drafts|my emails|all of them) (?:over|across|throughout) /i.test(
+    /\bspread (?:them|these|it all|my (?:drafts|emails|messages))(?: out)?\b|\b(?:schedule|space out) (?:my |the |these |all |all my )?(?:drafts|emails|messages)\b|\bsend (?:them|these|my drafts|my emails|all of them) (?:over|across|throughout) /i.test(
       text,
     )
   ) {
@@ -1226,7 +1226,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       'schedule_sends',
       perDay ? { perDay: Math.min(30, Math.max(1, Number(perDay[1]))) } : {},
       undefined,
-      'send on autopilot',
+      'schedule your drafts',
     );
   }
 

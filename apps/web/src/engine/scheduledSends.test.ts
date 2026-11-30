@@ -2,6 +2,7 @@ import type { OutboundMessage, User } from '@orbit/core';
 import { newId, nextSendWindow, SEND_CAPS, WINDOW_END, WINDOW_START } from '@orbit/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
+import { loadDemo } from './demo';
 import {
   cancelScheduled,
   LINKEDIN_WAITS,
@@ -9,10 +10,9 @@ import {
   planSpread,
   scheduledSends,
   scheduleSends,
-} from './autopilot';
-import { nextSlotAfter } from './autopilotTime';
-import { loadDemo } from './demo';
+} from './scheduledSends';
 import { sendDueQueued } from './send';
+import { nextSlotAfter } from './sendSpread';
 import { draftLists } from './today';
 
 let user: User;
@@ -38,7 +38,7 @@ function inZone(d: Date, tz: string): { weekday: string; minutes: number } {
 const windowStart = WINDOW_START.hour * 60 + WINDOW_START.minute;
 const windowEnd = WINDOW_END.hour * 60 + WINDOW_END.minute;
 
-describe('autopilot timing (plan 29 §B2.1: one window)', () => {
+describe('scheduled send timing (plan 29 §B2.1: one window)', () => {
   it('spreads sends over the recipient’s Tuesday to Thursday mornings, a day at a time, never closer than 25 minutes', () => {
     // a Friday afternoon in New York: everything waits for Tuesday
     const start = new Date('2026-10-09T19:30:00Z');
@@ -95,7 +95,7 @@ describe('autopilot timing (plan 29 §B2.1: one window)', () => {
   });
 });
 
-describe('autopilot in the demo', () => {
+describe('scheduled sends in the demo', () => {
   it('schedules the day’s email drafts in their windows, sends one at a time with a gap, spreads out what it missed, and can be cancelled', async () => {
     const [suggestions, outbound, briefs] = await Promise.all([
       db.suggestions.where('userId').equals(user.id).toArray(),
@@ -165,15 +165,7 @@ describe('autopilot in the demo', () => {
     expect((await db.outbound.get(li.id))!.status).toBe('draft');
   });
 
-  it('the review window and the pause hold a queued send where it is; afterwards it goes, on the record', async () => {
-    // nothing else Orbit sent on its own in the way: the gap rule reads the last autopilot send
-    const sentAuto = await db.outbound
-      .where('status')
-      .equals('sent')
-      .filter((o) => o.userId === user.id && !!o.autopilot && !!o.sentAt)
-      .toArray();
-    const lastAuto = Math.max(0, ...sentAuto.map((o) => Date.parse(o.sentAt!)));
-    const now = new Date(Math.max(Date.now(), lastAuto + 60 * MIN));
+  it("a send Orbit approved itself (an older build's trust ladder or autopilot) never goes: at its time it is a draft again", async () => {
     const recent = new Set(
       (
         await db.outbound
@@ -189,47 +181,27 @@ describe('autopilot in the demo', () => {
       .filter((o) => o.channel === 'gmail' && o.status === 'draft' && !!o.toEmail && !recent.has(o.personId))
       .first();
     expect(draft).toBeTruthy();
-    const [r] = await scheduleSends(
-      user,
-      [{ id: draft!.id, personId: draft!.personId, at: new Date(now.getTime() + 60 * MIN) }],
-      now,
-    );
+    const now = new Date();
+    const at = new Date(now.getTime() + 60 * MIN);
+    const [r] = await scheduleSends(user, [{ id: draft!.id, personId: draft!.personId, at }], now);
     expect(r!.ok).toBe(true);
-    // its time came a minute ago, but the evening review is not over
-    const due = new Date(now.getTime() + 61 * MIN);
-    const review = new Date(now.getTime() + 8 * 60 * MIN).toISOString();
-    await db.outbound.update(draft!.id, { reviewUntil: review, autoSent: true, autoRung: draft!.kind });
-    await sendDueQueued(user, due);
-    let row = (await db.outbound.get(draft!.id))!;
-    expect(row.status).toBe('queued');
-    expect(row.sendAt).toBe(new Date(now.getTime() + 60 * MIN).toISOString());
-    // the review is over, but autopilot is paused
-    await db.outbound.update(draft!.id, { reviewUntil: new Date(now.getTime() + 60 * MIN).toISOString() });
-    await db.settings.update(user.id, {
-      autopilotPausedUntil: new Date(now.getTime() + 24 * 60 * MIN).toISOString(),
-    });
-    await sendDueQueued(user, due);
-    row = (await db.outbound.get(draft!.id))!;
-    expect(row.status).toBe('queued');
-    // the pause is lifted: it goes, and the record says Orbit sent it
-    await db.settings.update(user.id, { autopilotPausedUntil: undefined });
-    const out = await sendDueQueued(user, due);
-    expect(out.find((x) => x.id === draft!.id)?.ok).toBe(true);
-    row = (await db.outbound.get(draft!.id))!;
-    expect(row.status).toBe('sent');
+    // what an older build left behind: the same planned send, approved by Orbit itself
+    await db.outbound.update(draft!.id, { autoSent: true });
+    const out = await sendDueQueued(user, new Date(at.getTime() + MIN));
+    expect(out.find((x) => x.id === draft!.id)).toBeUndefined();
+    const row = (await db.outbound.get(draft!.id))!;
+    expect(row.status).toBe('draft');
+    expect(row.sentAt).toBeUndefined();
+    expect(row.autopilot).toBeUndefined();
+    expect(row.autoSent).toBeUndefined();
+    expect(row.sendAt).toBeUndefined();
+    // nothing on the record says Orbit sent anything
     const audit = await db.audit
       .where('userId')
       .equals(user.id)
-      .filter((a) => a.action === 'message.auto_sent' && a.objectId === draft!.id)
+      .filter((a) => a.objectId === draft!.id && /sent/.test(a.action))
       .toArray();
-    expect(audit).toHaveLength(1);
-    expect(audit[0]!.metadata).toMatchObject({ rung: draft!.kind });
-    const note = await db.notifications
-      .where('userId')
-      .equals(user.id)
-      .filter((n) => n.title === 'Sent for you')
-      .last();
-    expect(note?.body).toMatch(/Orbit sent .* It is under Sent for you/);
+    expect(audit).toEqual([]);
   });
 
   it('the planner’s day is the student’s own email limit, never above the cap table', async () => {

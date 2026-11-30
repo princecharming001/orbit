@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { db } from '../../../db/schema';
 import { loadDemo } from '../../../engine/demo';
 import {
   createFakeOrbitApi,
@@ -165,15 +164,27 @@ describe('sim scenarios', () => {
       ).toBe(true);
   });
 
-  it('cover plan 29: twelve friends and eighteen autopilot scenarios (three for first messages), pending only while a tool is missing, with a reference and no web', () => {
-    expect(PLAN29_GROUPS).toEqual(['friends', 'autopilot']);
+  it('cover plan 29: twelve friends, five replies and voice, and two asks for sending on its own, none pending, with a reference and no web', () => {
+    expect(PLAN29_GROUPS).toEqual(['friends', 'replies', 'no-auto']);
     const friends = SCENARIOS.filter((s) => s.group === 'friends');
-    const autopilot = SCENARIOS.filter((s) => s.group === 'autopilot');
+    const replies = SCENARIOS.filter((s) => s.group === 'replies');
+    const noAuto = SCENARIOS.filter((s) => s.group === 'no-auto');
     expect(friends).toHaveLength(12);
-    expect(autopilot).toHaveLength(18);
-    // phase 4 landed the voice tools: no autopilot scenario waits any more
-    expect(autopilot.filter((s) => s.pending).map((s) => s.id)).toEqual([]);
-    for (const s of [...friends, ...autopilot]) {
+    expect(replies).toHaveLength(5);
+    expect(noAuto).toHaveLength(2);
+    // the autopilot group is gone, and no scenario expects a tool it had
+    expect(SCENARIOS.some((s) => s.group === 'autopilot')).toBe(false);
+    for (const s of SCENARIOS)
+      for (const anyOf of s.expectTools ?? [])
+        for (const t of anyOf)
+          expect(
+            ['set_autopilot_mode', 'autopilot_status', 'hold_send', 'approve_batch', 'pause_autopilot'],
+            s.id,
+          ).not.toContain(t);
+    // an ask to send on its own runs no tool: the answer is one honest line
+    for (const s of noAuto) expect(s.expectTools, s.id).toBeUndefined();
+    expect([...replies, ...noAuto].filter((s) => s.pending).map((s) => s.id)).toEqual([]);
+    for (const s of [...friends, ...replies, ...noAuto]) {
       expect(s.reference?.length ?? 0, s.id).toBeGreaterThan(80);
       expect(s.noWeb, s.id).toBe(true);
       expect(s.reference, s.id).not.toMatch(/[—–!]/);
@@ -186,14 +197,10 @@ describe('sim scenarios', () => {
       'friends-invite-email',
       'friends-stop-sharing-ana',
       'friends-ask-arrives-forward',
-      'ap-turn-on',
-      'ap-what-sent-today',
-      'ap-hold-tomorrow',
-      'ap-answer-dan',
-      'ap-pause-everything',
-      'ap-why-not-priya',
-      'ap-what-learned-voice',
-      'ap-forget-note',
+      'replies-answer-dan',
+      'voice-what-learned',
+      'voice-forget-note',
+      'no-auto-turn-on',
     ])
       expect(SCENARIOS.map((s) => s.id)).toContain(id);
   });
@@ -228,7 +235,7 @@ describe('sim scenarios', () => {
         // a projection never carries an address or a score (plan 29 C2)
         for (const row of api.state.ownShares) expect(Object.keys(row), s.id).not.toContain('primaryEmail');
       }
-      if (s.group === 'autopilot') {
+      if (s.group === 'replies') {
         const classes = api.state.replies.map((r) => r.replyClass);
         for (const c of [
           'interested',
@@ -243,36 +250,21 @@ describe('sim scenarios', () => {
           'thanks',
         ])
           expect(classes, s.id).toContain(c);
-        // the one student who has yet to turn it on starts in assist, with nothing sent or queued on its own
-        const before = s.id === 'ap-recruiting-on-autopilot-rung';
-        expect(api.state.autopilot.mode, s.id).toBe(before ? 'assist' : 'autopilot');
-        expect(api.state.autopilot.sentToday, s.id).toHaveLength(before ? 0 : 3);
-        expect(api.state.autopilot.queued, s.id).toHaveLength(before ? 0 : 2);
-        if (!before) expect(api.state.autopilot.held[0]?.personName, s.id).toBe('Nina Garcia');
-        // every first message on the day goes to a demo contact the student has no thread with yet
-        const firsts = [
-          ...api.state.autopilot.queued,
-          ...api.state.autopilot.held,
-          ...api.state.autopilot.sentToday,
-        ].filter((i) => i.kind === 'first_touch');
-        for (const i of firsts) {
-          const p = await db.people.get(i.personId ?? '');
-          expect(p?.displayName, `${s.id} ${i.personName}`).toBe(i.personName);
-          expect(
-            await db.threads.filter((t) => t.participantPersonIds.includes(p!.id)).count(),
-            i.personName,
-          ).toBe(0);
-        }
         expect(api.state.replies.find((r) => r.replyClass === 'thanks')?.personName, s.id).toBe(
           'Hannah Brooks',
         );
-        expect(api.state.autopilot.needsYou[0]?.question, s.id).toMatch(/applied/);
+        // nothing on its own: the seed sends nothing and queues nothing, every reply it drafts waits as a draft
+        const drafts = [...api.state.drafts.values()];
+        expect(
+          drafts.filter((d) => d.status === 'sent' || d.status === 'scheduled'),
+          s.id,
+        ).toEqual([]);
         expect(api.state.voice.notes, s.id).toHaveLength(3);
       }
     }
   }, 90_000);
 
-  it('answer the plan 29 routes the way the bench expects: a friend path, an ask, a hold, an answer, a forgotten note', async () => {
+  it('answer the plan 29 routes the way the bench expects: a friend path, an ask, an answer, a forgotten note', async () => {
     // the seeds alone, over a few named people, so this needs no demo load and stays fast under a full run
     const user = { id: '7d0c4a52-6c38-4a8e-9a55-1f2e3d4c5b6a', firstName: 'Alex' };
     const api = createFakeOrbitApi({ user: fakeAccountUser({ id: user.id, firstName: user.firstName }) });
@@ -350,10 +342,7 @@ describe('sim scenarios', () => {
     // sharing nothing hides the student's people from the preview at once
     await call('/friends/settings', { mode: 'none' });
     expect(((await call('/friends/preview', undefined, 'GET')).body.shares as unknown[]).length).toBe(0);
-    // autopilot: a hold moves the message, an answer fills the gap, a pause cancels the batch
-    const held = await call('/autopilot/hold', { draftId: 'draft_ap_grace' });
-    expect((held.body.item as { status: string }).status).toBe('held');
-    expect(api.state.autopilot.queued).toHaveLength(1);
+    // Needs you: an answer fills the gap in the reply, which waits as a draft
     const answered = await call('/replies/answer', {
       draftId: DANIEL_QUESTION_DRAFT,
       answer: 'Yes, I applied on Monday.',
@@ -361,16 +350,14 @@ describe('sim scenarios', () => {
     expect((answered.body.draft as { body: string; needsInput: string[] }).body).toContain(
       'Yes, I applied on Monday.',
     );
-    expect((answered.body.draft as { needsInput: string[] }).needsInput).toEqual([]);
-    expect(api.state.autopilot.needsYou).toHaveLength(0);
-    const paused = await call('/autopilot/pause', { until: '2026-10-20T00:00:00.000Z' });
-    expect(paused.body.cancelled).toBe(1);
-    expect(api.state.autopilot.queued).toHaveLength(0);
+    expect((answered.body.draft as { needsInput: string[]; status: string }).needsInput).toEqual([]);
+    expect((answered.body.draft as { status: string }).status).toBe('draft');
     // voice: a forgotten note leaves the list
     await call('/voice/notes', { id: 'vn_thanks_either_way', action: 'forget' });
     expect(((await call('/voice', undefined, 'GET')).body.notes as unknown[]).length).toBe(2);
     expect((await call('/voice/relearn')).body.queued).toBe(true);
-    expect((await call('/autopilot/mode', { mode: 'assist' })).body.mode).toBe('assist');
-    expect(api.state.autopilot.mode).toBe('assist');
+    // the autopilot routes are gone, as on the server
+    expect((await call('/autopilot/mode', { mode: 'assist' })).status).toBe(404);
+    expect((await call('/autopilot/status', undefined, 'GET')).status).toBe(404);
   }, 30_000);
 });

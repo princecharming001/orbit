@@ -69,7 +69,7 @@ afterEach(async () => {
 });
 
 describe('an account approves email on the server (plan 29 §B2.1)', () => {
-  it('an autopilot schedule goes to the server with its planned time, not the undo window', async () => {
+  it('a send the student scheduled goes to the server with its planned time, not the undo window', async () => {
     api.state.status.google.scopes = [GMAIL_SEND_SCOPE];
     await refreshSyncStatus();
     const local = (await db.outbound.get(DRAFT_ID))!;

@@ -2,7 +2,7 @@ import type { Capability } from './types';
 
 /**
  * Every capability a student has in Orbit today, one per id in the capability inventory (181), plus the networking
- * agent's 22 (plan 16: goals, scores, research, sourcing, replies, autonomy, memory and cadence; plan 20 added the
+ * agent's (plan 16: goals, scores, research, sourcing, replies, memory and cadence; plan 20 added the
  * research brief before a call and the month's research count) and small talk with Orbi (plan 19). The registry's coverage test checks that every id here is claimed by at least one tool, and that
  * every tool claims at least one. `kind` is how the chat treats it: read, a plain write, or a write that needs an
  * explicit Approve.
@@ -666,14 +666,14 @@ export const CAPABILITIES: readonly Capability[] = [
     utterances: ["undo, don't send that", 'stop the email to Omar', 'cancel the send'],
   },
   {
-    id: 'draft_schedule_autopilot',
+    id: 'draft_schedule',
     area: 'Drafts and sending',
-    title: 'Send drafts on autopilot, spaced out over days',
+    title: 'Schedule your email drafts to go out over the coming days',
     kind: 'risky',
     utterances: [
-      'send these on autopilot',
       'spread my emails over the week so they do not look like spam',
       "send Daniel's at 9 tomorrow",
+      'schedule my drafts, 4 a day',
     ],
   },
   {
@@ -1157,17 +1157,6 @@ export const CAPABILITIES: readonly Capability[] = [
     title: 'Find open roles that fit you, with a score out of 100 and who you know at each company',
     kind: 'read',
     utterances: ['What roles fit me?', 'internships I should apply to', 'roles at Stripe'],
-  },
-  {
-    id: 'trust_ladder',
-    area: 'Settings',
-    title: 'Let Orbit send bumps, thank-yous or scheduling replies on its own',
-    kind: 'risky',
-    utterances: [
-      'send my bumps on your own',
-      'stop sending thank-yous for me',
-      'what can Orbit send by itself',
-    ],
   },
   {
     id: 'week_review',
@@ -1913,13 +1902,6 @@ export const CAPABILITIES: readonly Capability[] = [
     ],
   },
   {
-    id: 'autonomy_set',
-    area: 'Networking agent',
-    title: 'Change how much Orbit may send on its own',
-    kind: 'risky',
-    utterances: ['send after I approve', 'let Orbit confirm meeting times for me', 'go back to draft only'],
-  },
-  {
     id: 'outreach_pause',
     area: 'Networking agent',
     title: 'Pause outreach until a date',
@@ -1973,48 +1955,13 @@ export const CAPABILITIES: readonly Capability[] = [
     kind: 'risky',
     utterances: ['forget that', 'forget everything about Dan', 'delete what you remember about my schedule'],
   },
-  // plan 29 Part B: autopilot (phase 3: the class table, Needs you, the pause; phase 4: the voice, its notes and forgetting one)
-  {
-    id: 'autopilot_mode',
-    area: 'Networking agent',
-    title: 'Put outreach on autopilot, assist or off (for the account or one goal)',
-    kind: 'risky',
-    utterances: ['put my recruiting on autopilot', 'switch to assist', 'turn autopilot off'],
-  },
-  {
-    id: 'autopilot_status',
-    area: 'Networking agent',
-    title: 'See what autopilot sent today, what goes tomorrow, what is held and why, what needs you',
-    kind: 'read',
-    utterances: ['what did you send today', "what's going out tomorrow", "why didn't you send to Priya"],
-  },
-  {
-    id: 'autopilot_hold',
-    area: 'Networking agent',
-    title: "Hold tomorrow's batch, or one queued message",
-    kind: 'write',
-    utterances: ["hold tomorrow's batch", "don't send the one to Priya", 'hold everything queued'],
-  },
-  {
-    id: 'autopilot_tap',
-    area: 'Networking agent',
-    title: "Approve tomorrow's batch, or one first message in it, to go in the recipient's morning",
-    kind: 'risky',
-    utterances: ['approve both as is', 'these look good, send them in the morning', "approve Grace's"],
-  },
+  // plan 29 Part B: Needs you, and the voice (its notes and forgetting one)
   {
     id: 'reply_answer',
     area: 'Networking agent',
     title: 'Answer a question a reply asked, in one line, and Orbit drafts the reply around it',
     kind: 'write',
     utterances: ['answer Dan: yes, applied Monday', 'tell Priya I am a junior', 'answer Dan: not yet'],
-  },
-  {
-    id: 'autopilot_pause',
-    area: 'Networking agent',
-    title: 'Pause everything Orbit sends on its own, or one goal, and resume',
-    kind: 'write',
-    utterances: ['pause autopilot', 'pause everything until further notice', 'resume autopilot'],
   },
   {
     id: 'voice_notes',

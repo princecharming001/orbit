@@ -90,7 +90,7 @@ export function VoiceSection({ embedded }: { embedded?: boolean } = {}) {
         <SettingsStack>
           <SettingsCard
             title="Your style"
-            description="Every draft follows this, and nothing goes out on its own unless it sounds like it."
+            description="Every draft Orbit writes for you follows this."
             aside={
               <Link to="/settings/style" className="text-[12.5px] text-ink-2 underline underline-offset-2">
                 Change it

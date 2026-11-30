@@ -1239,8 +1239,8 @@ export function pullKey(s: SyncStatus): string {
   return s.marks ? `m:${s.marks.changed ?? ''}` : `c:${JSON.stringify(s.counts ?? {})}`;
 }
 
-/** The status's mark for LinkedIn's or autopilot's answer: undefined from a server from before the marks. */
-export function statusMark(kind: 'linkedin' | 'autopilot', s: SyncStatus | undefined = lastStatus) {
+/** The status's mark for LinkedIn's answer: undefined from a server from before the marks. */
+export function statusMark(kind: 'linkedin', s: SyncStatus | undefined = lastStatus) {
   return s?.marks ? (s.marks[kind] ?? '') : undefined;
 }
 

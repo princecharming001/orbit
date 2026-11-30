@@ -18,7 +18,7 @@ import { fillTemplate } from './batchText';
 import { type BatchItem, type BatchPace, companyKey, planBatch, type TakenSend } from './batchTime';
 import { composeDraft, nextMessageKind, setDraftText } from './drafts';
 import { approveAndSend, googleSendActive } from './send';
-import { personZone } from './trust';
+import { personZone } from './timezone';
 
 export type { BatchRow };
 

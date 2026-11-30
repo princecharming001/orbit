@@ -234,16 +234,6 @@ function WeekCard({ r }: { r: WeekReview }) {
         />
         <Count label="went quiet" people={r.quiet} testId="week-review-quiet" />
       </ul>
-      {r.autopilot && (
-        <p className="mt-3 text-[13px] text-ink-2" data-testid="week-review-autopilot">
-          {r.autopilot}.
-        </p>
-      )}
-      {r.sentForYou > 0 && (
-        <p className="mt-3 text-[13px] text-ink-2" data-testid="week-review-sent-for-you">
-          Orbit sent {r.sentForYou} for you, the kinds you handed over.
-        </p>
-      )}
       <p className="mt-3 text-[13px] text-ink-3" data-testid="week-review-target">
         Your target is {r.target} first {r.target === 1 ? 'message' : 'messages'} a week, and you sent{' '}
         {r.reached.length}.
