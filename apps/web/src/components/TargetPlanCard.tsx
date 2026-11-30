@@ -10,11 +10,13 @@ import { ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
+import { planPathsWeak } from '../engine/companyFinds';
 import { keptMatches } from '../engine/roles';
-import { draftPlan, findPlanPeopleOnLinkedIn, postingLine, whenText } from '../engine/targetPlan';
+import { draftPlan, postingLine, whenText } from '../engine/targetPlan';
 import { useSession } from '../state/session';
 import { Avatar, Button, Card, cx, useToast, useWorking } from '../ui';
 import { CompanyLogo } from './CompanyLogo';
+import { CompanyPeopleFound } from './CompanyPeopleFound';
 import { RouteBadge } from './map/RouteBadge';
 
 const STEP_STATUS: Record<TargetPlanStep['status'], string | undefined> = {
@@ -28,19 +30,23 @@ export function TargetPlanCard({
   plan,
   className,
   hideTarget,
+  hidePeopleFound,
+  searchPeople = true,
 }: {
   plan: TargetPlan;
   className?: string;
   /** the page already shows where the application stands and its deadline (the company page) */
   hideTarget?: boolean;
+  /** the page already lists the people Orbit found at the company on LinkedIn (the company page) */
+  hidePeopleFound?: boolean;
+  /** false: show only who Orbit already found there, never search by itself (a chat answer looked already) */
+  searchPeople?: boolean;
 }) {
   const { user } = useSession();
   const nav = useNavigate();
   const toast = useToast();
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  // why Find people could not look: LinkedIn is not connected, or it could not be searched just now
-  const [findNote, setFindNote] = useState<'linkedin' | 'down'>();
   // Claude writes each draft, which takes a few seconds: the button spins and a working toast says so meanwhile
   const { busy, run } = useWorking();
   const target = useLiveQuery(() => db.targetCompanies.get(plan.targetCompanyId), [plan.targetCompanyId]);
@@ -104,15 +110,6 @@ export function TargetPlanCard({
       },
     );
   };
-  const findPeople = () =>
-    run('find', `Looking for people at ${p.company} on LinkedIn…`, async () => {
-      setFindNote(undefined);
-      const r = await findPlanPeopleOnLinkedIn(user, plan.id).catch(
-        () => ({ ok: false, reason: 'down' }) as const,
-      );
-      if (!r.ok) setFindNote(r.reason === 'gone' ? 'down' : r.reason);
-    });
-  const looked = !!plan.linkedInSearchedAt;
   const due = target?.deadline
     ? new Date(`${target.deadline}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     : undefined;
@@ -156,50 +153,40 @@ export function TargetPlanCard({
           <p className="text-[13px] text-ink-2">
             {!plan.cold && plan.inPipeline.length
               ? `Everyone Orbit would pick at ${p.company} is already in your pipeline.`
-              : looked
-                ? `Orbit looked on LinkedIn and found nobody at ${p.company} yet.`
-                : `Nobody you know is at ${p.company} yet. Orbit can find a recruiter, someone on the team${user.school ? ` and someone from ${user.school}` : ''} on LinkedIn.`}
+              : `Nobody you know is at ${p.company} yet.`}
           </p>
-          {findNote && (
-            <p className="mt-1.5 text-[13px] text-ink-2" data-testid="target-plan-find-note">
-              {findNote === 'linkedin' ? (
-                <>
-                  Orbit looks on LinkedIn from your account.{' '}
-                  <Link to="/settings/integrations" className="underline underline-offset-2 hover:text-ink">
-                    Connect LinkedIn
-                  </Link>{' '}
-                  first.
-                </>
-              ) : (
-                'LinkedIn could not be searched just now. Try again in a moment.'
-              )}
-            </p>
+          {/* no warm path: Orbit looks on LinkedIn by itself; Search again is the only button left */}
+          {(plan.cold || !plan.inPipeline.length) && !hidePeopleFound && (
+            <CompanyPeopleFound
+              company={p.company}
+              search={searchPeople}
+              againTestId="target-plan-find"
+              className="mt-2.5"
+            />
           )}
-          {(plan.cold || !plan.inPipeline.length) && (
+          {(plan.cold || !plan.inPipeline.length) && org && (
             <div className="mt-2.5 flex flex-wrap gap-2">
-              {!looked && (
-                <Button
-                  variant="primary"
-                  loading={busy === 'find'}
-                  onClick={() => void findPeople()}
-                  data-testid="target-plan-find"
-                >
-                  Find people at {p.company}
-                </Button>
-              )}
-              {org && (
-                <Button
-                  variant={looked ? 'primary' : 'secondary'}
-                  disabled={!!busy}
-                  onClick={() => nav(`/companies/${org.id}`)}
-                  data-testid="target-plan-company"
-                >
-                  Open {p.company}
-                </Button>
-              )}
+              <Button
+                variant="secondary"
+                disabled={!!busy}
+                onClick={() => nav(`/companies/${org.id}`)}
+                data-testid="target-plan-company"
+              >
+                Open {p.company}
+              </Button>
             </div>
           )}
         </div>
+      )}
+      {/* every pick is a long shot: the best people to write to directly lead, the picks stay under them */}
+      {plan.steps.length > 0 && planPathsWeak(plan.steps) && !hidePeopleFound && (
+        <CompanyPeopleFound
+          company={p.company}
+          search={searchPeople}
+          weak
+          againTestId="target-plan-find"
+          className="mt-3"
+        />
       )}
       <ul className="mt-3 divide-y divide-line-2">
         {plan.steps.map((s) => {

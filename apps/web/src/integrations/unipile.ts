@@ -452,6 +452,8 @@ export interface LinkedInFound {
   pictureUrl?: string;
   /** how many connections the student shares with them, when LinkedIn says */
   mutualCount?: number;
+  /** the names of connections the student shares with them, when LinkedIn names any ("Maya Chen") */
+  mutualNames?: string[];
 }
 
 export interface LinkedInSearchQuery {

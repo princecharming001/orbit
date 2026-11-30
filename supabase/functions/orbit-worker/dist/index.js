@@ -44275,7 +44275,8 @@ var unipileSearchItemSchema2 = z.looseObject({
   public_profile_url: z.string().nullish(),
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
-  network_distance: z.union([z.string(), z.number()]).nullish()
+  network_distance: z.union([z.string(), z.number()]).nullish(),
+  shared_connections_count: z.number().nullish()
 });
 var RELATIONS_LIMIT = 50;
 var CHATS_LIMIT = 250;
@@ -44342,14 +44343,21 @@ function createUnipileSync(opts) {
         schema: z.looseObject({ url: z.string() })
       });
     },
-    async searchPeople(accountId, keywords, limit2 = 8) {
+    async searchPeople(accountId, keywords, limit2 = 8, o = {}) {
       if (!configured2) return no2();
+      const company = o.company?.trim();
       const r = await requestJson(opts, {
         provider: "unipile",
         url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: limit2 })}`,
         method: "POST",
         headers: headers3(),
-        body: { api: "classic", category: "people", keywords, network_distance: [1, 2, 3] },
+        body: {
+          api: "classic",
+          category: "people",
+          ...keywords.trim() ? { keywords } : {},
+          ...company ? { advanced_keywords: { company } } : {},
+          network_distance: [1, 2, 3]
+        },
         schema: page(unipileSearchItemSchema2)
       });
       if (!r.ok) return r;
@@ -44366,7 +44374,8 @@ function createUnipileSync(opts) {
           location: p2.location?.trim() || void 0,
           profileUrl: p2.public_profile_url || p2.profile_url || void 0,
           pictureUrl: p2.profile_picture_url || void 0,
-          distance: degree(p2.network_distance)
+          distance: degree(p2.network_distance),
+          mutualCount: typeof p2.shared_connections_count === "number" && p2.shared_connections_count >= 0 ? p2.shared_connections_count : void 0
         }))
       };
     }

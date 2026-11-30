@@ -385,7 +385,8 @@ export interface ApiRoutes {
   '/linkedin/connect/start': [Record<string, never>, LinkedinConnectStartResponse];
   '/linkedin/status': [Record<string, never>, LinkedinStatusResponse];
   '/linkedin/search': [
-    { q: string },
+    /** `company`: only people who work there now (a server before it took this searches `q` as words) */
+    { q: string; company?: string },
     (
       | { ok: true; people: import('./unipile').LinkedInFound[] }
       | { ok: false; reason: 'not_connected' | 'unconfigured' | 'limit' | 'error' }

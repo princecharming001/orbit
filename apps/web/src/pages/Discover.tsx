@@ -1,3 +1,4 @@
+import { normalizeCompany } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -6,6 +7,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { FindPeople } from '../components/account/FindPeople';
 import { LogoText } from '../components/CompanyLogo';
+import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import {
   actionKey,
   FoundCardView,
@@ -263,6 +265,27 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       )
       .slice(0, 12);
   }, [q, people]);
+  // a search for a company (a company page's old link, or a company Orbit knows typed here) where nobody in the
+  // network works: the people Orbit finds there on LinkedIn go on top, without being asked
+  const companyQ =
+    useLiveQuery(async () => {
+      const term = q.trim();
+      const norm = normalizeCompany(term);
+      if (!norm || term.length < 2 || linkIn(term) || !userId) return '';
+      const org = await db.organizations.where('nameNormalized').equals(norm).first();
+      const tc = await db.targetCompanies
+        .where('userId')
+        .equals(userId)
+        .filter((t) => normalizeCompany(t.nameRaw) === norm)
+        .first();
+      return org?.name ?? tc?.nameRaw ?? (term === linkedQ.trim() ? term : '');
+    }, [q, linkedQ, userId]) ?? '';
+  const nobodyThere =
+    !!companyQ &&
+    !people.some(
+      (p) =>
+        p.isHuman && !p.hiddenAt && normalizeCompany(p.currentOrganizationRaw) === normalizeCompany(companyQ),
+    );
   if (!user) return null;
 
   const start = (personId: string, opts: { skipWarmUp?: boolean } = {}) => {
@@ -494,6 +517,9 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       )}
       {job?.state === 'error' && <p className="mb-4 text-[13px] text-ink-2">{job.message}</p>}
       {jobPlan && <TargetPlanCard plan={jobPlan} className="mb-6" />}
+      {nobodyThere && (
+        <CompanyPeopleFound company={companyQ} className="mb-6" testId="discover-company-people" />
+      )}
       {searchHits.length > 0 && (
         <div className="mb-6 border border-line rounded-[var(--radius-card)] divide-y divide-line">
           {searchHits.map((p) => (

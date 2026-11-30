@@ -2,9 +2,10 @@ import { normalizeCompany, TARGET_STATUS_LABELS, type TargetCompany, type User }
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { askIntroKey, useAskIntro } from '../components/askIntro';
 import { CompanyLogo } from '../components/CompanyLogo';
+import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { RouteBadge } from '../components/map/RouteBadge';
 import { PersonRow } from '../components/PersonRow';
@@ -12,6 +13,7 @@ import { TargetPlanCard } from '../components/TargetPlanCard';
 import { db } from '../db/schema';
 import { createBatch } from '../engine/batch';
 import { startWarmUpOrOutreach } from '../engine/brief';
+import { hasWarmPath, longShots } from '../engine/companyFinds';
 import {
   COMPANY_TEAM_LABELS,
   type CompanyPerson,
@@ -24,7 +26,7 @@ import { planForPosting } from '../engine/targetPlan';
 import { opensWarmUpSheet } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
 import { openWarmUpSheet } from '../state/warmUpSheet';
-import { Button, Card, cx, NotFound, PageHeader, Skeleton, SkeletonRows, useToast, useWorking } from '../ui';
+import { Button, cx, NotFound, PageHeader, Skeleton, SkeletonRows, useToast, useWorking } from '../ui';
 
 /** Rows drawn at first and each time the list's end scrolls into view: a big company never draws everyone at once. */
 const PAGE = 40;
@@ -226,7 +228,7 @@ export function CompanyPage() {
       {plan && (plan.steps.length > 0 || plan.id === askedPlan) && (
         <section ref={planRef} className="mt-8 scroll-mt-6" data-testid="company-plan-card">
           <h2 className="text-[16px] font-semibold mb-3">Who to write first</h2>
-          <TargetPlanCard plan={plan} hideTarget />
+          <TargetPlanCard plan={plan} hideTarget hidePeopleFound={!!reach && !hasWarmPath(reach)} />
         </section>
       )}
     </div>
@@ -323,15 +325,8 @@ function CompanyBody({
     (b, c) => (c.route.path && (!b || c.route.score > b.route.score) ? c : b),
     undefined,
   );
-  if (!people.length && !reach.former.length)
-    return (
-      <Card padded data-testid="company-empty">
-        <p className="text-[14px]">Nobody in your network touches {name} yet.</p>
-        <Link to={`/discover?q=${encodeURIComponent(name)}`} className="inline-block mt-3">
-          <Button variant="primary">Find people there</Button>
-        </Link>
-      </Card>
-    );
+  // no warm path: the people Orbit finds there on LinkedIn are the page, without being asked
+  if (!people.length && !reach.former.length) return <CompanyPeopleFound company={name} />;
   let drawn = 0;
   return (
     <div className="space-y-5">
@@ -355,6 +350,7 @@ function CompanyBody({
       </dl>
       {/* plan 29 §A1: "Through friends: 3 people", with names and how well the friend knows each */}
       <ThroughFriends user={user} target={{ company: name, domain: reach.org?.domains?.[0] }} />
+      {!hasWarmPath(reach) && <CompanyPeopleFound company={name} longShots={longShots(reach)} />}
       {people.length > 0 && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Team" data-testid="company-teams">
           <TeamChip on={filter === 'all'} onClick={() => setFilter('all')} label="All teams" />

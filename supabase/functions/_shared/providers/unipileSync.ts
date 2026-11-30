@@ -106,8 +106,16 @@ export interface UnipileSync {
     /** which network the student signs in to (plan 43 §3.10): LinkedIn unless said */
     provider?: 'LINKEDIN' | 'INSTAGRAM';
   }): Promise<ProviderResult<{ url: string }>>;
-  /** LinkedIn's people search from the account, any degree: the people a typed name or role finds, best first */
-  searchPeople(accountId: string, keywords: string, limit?: number): Promise<ProviderResult<UnipileFound[]>>;
+  /**
+   * LinkedIn's people search from the account, any degree: the people a typed name or role finds, best first.
+   * `company`: only people whose current company LinkedIn matches (its Company keyword field), with or without words.
+   */
+  searchPeople(
+    accountId: string,
+    keywords: string,
+    limit?: number,
+    opts?: { company?: string },
+  ): Promise<ProviderResult<UnipileFound[]>>;
 }
 
 /** One person a LinkedIn search found, as the app shows them: photo, name, headline. */
@@ -120,6 +128,8 @@ export interface UnipileFound {
   pictureUrl?: string;
   /** 1, 2 or 3: how far out on LinkedIn they are */
   distance?: number;
+  /** how many connections the student shares with them, when LinkedIn says */
+  mutualCount?: number;
 }
 
 const unipileSearchItemSchema = z.looseObject({
@@ -131,6 +141,7 @@ const unipileSearchItemSchema = z.looseObject({
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
   network_distance: z.union([z.string(), z.number()]).nullish(),
+  shared_connections_count: z.number().nullish(),
 });
 
 /**
@@ -206,14 +217,21 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
         schema: z.looseObject({ url: z.string() }),
       });
     },
-    async searchPeople(accountId, keywords, limit = 8) {
+    async searchPeople(accountId, keywords, limit = 8, o = {}) {
       if (!configured) return no();
+      const company = o.company?.trim();
       const r = await requestJson(opts, {
         provider: 'unipile',
         url: `${base}/api/v1/linkedin/search${query({ account_id: accountId, limit })}`,
         method: 'POST',
         headers: headers(),
-        body: { api: 'classic', category: 'people', keywords, network_distance: [1, 2, 3] },
+        body: {
+          api: 'classic',
+          category: 'people',
+          ...(keywords.trim() ? { keywords } : {}),
+          ...(company ? { advanced_keywords: { company } } : {}),
+          network_distance: [1, 2, 3],
+        },
         schema: page(unipileSearchItemSchema),
       });
       if (!r.ok) return r;
@@ -233,6 +251,10 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
             profileUrl: p.public_profile_url || p.profile_url || undefined,
             pictureUrl: p.profile_picture_url || undefined,
             distance: degree(p.network_distance),
+            mutualCount:
+              typeof p.shared_connections_count === 'number' && p.shared_connections_count >= 0
+                ? p.shared_connections_count
+                : undefined,
           })),
       };
     },
