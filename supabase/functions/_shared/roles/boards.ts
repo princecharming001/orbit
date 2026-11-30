@@ -345,15 +345,16 @@ export async function readDueBoards(db: Db, net: ReaderNet, now: Date, run: DueR
                            else ${FAILURES_TO_STOP - 1}::int end,
            rate_limited_days = least(rate_limited_days, ${RATE_LIMIT_DAYS_TO_STOP - 1}::int)
      where status = 'refused' and next_read_at <= ${now}::timestamptz`;
-  // a share for each service, oldest first, so no service's backlog holds up another's; Workday sites last, in what
-  // is left of the tick (they take longest, and a tick reads WORKDAY_PER_TICK of them at most)
+  // a share for each service, oldest first (boards due at the same moment in the order they were found), so no
+  // service's backlog holds up another's; Workday sites last, in what is left of the tick (they take longest, and a
+  // tick reads WORKDAY_PER_TICK of them at most)
   const due = await db.query<BoardRow>(
     `select ${BOARD_COLUMNS} from (
-       select b.*, row_number() over (partition by b.service order by b.next_read_at, b.id) as nth
+       select b.*, row_number() over (partition by b.service order by b.next_read_at, b.created_at, b.id) as nth
          from orbit_private.job_boards b
         where b.status in ('active', 'empty') and b.next_read_at <= $1::timestamptz) d
       where d.nth <= case when d.service = 'workday' then $3::int else $2::int end
-      order by (d.service = 'workday'), d.next_read_at, d.id`,
+      order by (d.service = 'workday'), d.next_read_at, d.created_at, d.id`,
     [now, run.maxBoards ?? 50, WORKDAY_PER_TICK * 2],
   );
   let workday = 0;
