@@ -508,19 +508,19 @@ export function FindPeople({
     const saved = await add(rows, true);
     if (!saved) return;
     const chatIds = saved.people.map((p) => p.chatId).filter((x): x is string => !!x);
-    // who got a card now: someone new with the save, anyone else here
-    const names = saved.people.map((p) => p.displayName);
+    // who got a card now: someone new (saved with one, or given one here when the save brought none), anyone else
+    // without one; someone with a card already keeps it
+    const names: string[] = [];
     let already = 0;
     for (const r of rows) {
-      if (saved.made[r.key]) continue;
-      const id = personOf(r);
+      const fresh = saved.made[r.key];
+      const id = fresh ?? personOf(r);
       if (!id) continue;
       const got = await addToPipeline(user, id);
-      if (!got) continue;
-      if (got.added) {
-        chatIds.push(got.chat.id);
-        names.push(r.name);
-      } else already++;
+      if (got?.added) chatIds.push(got.chat.id);
+      if (fresh) names.push(saved.people.find((p) => p.id === fresh)?.displayName ?? r.name);
+      else if (got?.added) names.push(r.name);
+      else if (got) already++;
     }
     if (!names.length) {
       toast.push({ text: 'Everyone picked is on your pipeline already.' });

@@ -61,7 +61,7 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     expect(n).toBeGreaterThan(0);
     await page.getByTestId('send-many-schedule').click();
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('send-many-done-first')).toContainText('The first goes to');
+    await expect(page.getByTestId('send-many-done-first')).toContainText('The first email goes to');
     await page.getByTestId('send-many-see-queue').click();
     // the queue: by day, each with its count against the limit, the batch with its progress
     await expect(page.getByTestId('drafts-scheduled')).toBeVisible();

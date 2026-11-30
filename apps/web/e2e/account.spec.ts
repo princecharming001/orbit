@@ -820,25 +820,29 @@ test.describe('account mode (mocked orbit-api)', () => {
         'Save to People2 of 4',
         'Export CSV',
       ]);
-      // Add to pipeline: the new ones are saved with their card, the two the student has get one, and Undo takes it back
-      await page.getByTestId('find-act-pipeline').click();
+      // Save to People says what it did, with Undo, and Undo puts the rows back as they were
+      await page.getByTestId('find-add-picked').click();
       const toasts = page.getByTestId('toasts');
+      await expect(toasts).toContainText('Saved Rhea Kapoor and Jonas Weber to People.', { timeout: 30_000 });
+      const rhea = rows.filter({ hasText: 'Rhea Kapoor' });
+      await expect(rhea.getByRole('link', { name: 'Saved, open' })).toBeVisible();
+      await toasts.getByRole('button', { name: 'Undo' }).click();
+      await expect(toasts).toContainText('Not saved. 2 people are out of People.');
+      await expect(rhea.getByTestId('find-add')).toHaveText('Connect');
+      // Add to pipeline: everyone at To contact, the new ones saved first, and it says so with Undo
+      await page.getByTestId('find-pick-all').click();
+      await page.getByTestId('find-act').click();
+      await page.getByTestId('find-act-pipeline').click();
       await expect(toasts).toContainText('Added 4 people to your pipeline, under To contact.', {
         timeout: 30_000,
       });
-      await toasts.getByRole('button', { name: 'Undo' }).click();
-      await expect(toasts).toContainText('Taken off your pipeline.');
-      await expect(rows.filter({ hasText: 'Rhea Kapoor' }).getByTestId('find-add')).toHaveText('Save');
-      // Save to People says what it did, with Undo
+      await expect(toasts.getByRole('button', { name: 'Undo' })).toBeVisible();
+      // a second time, everyone is on it already: the line is greyed and says so
       await page.getByTestId('find-act').click();
-      await page.getByTestId('find-add-picked').click();
-      await expect(toasts).toContainText('Saved Rhea Kapoor and Jonas Weber to People.', { timeout: 30_000 });
-      await expect(
-        rows.filter({ hasText: 'Rhea Kapoor' }).getByRole('link', { name: 'Saved, open' }),
-      ).toBeVisible();
-      // Message on LinkedIn: Send to many, with the three on LinkedIn, each message to read before anything goes
-      await page.getByTestId('find-pick-all').click();
-      await page.getByTestId('find-act').click();
+      await expect(page.getByTestId('find-act-pipeline')).toHaveText('Add to pipelineOn it');
+      await expect(page.getByTestId('find-act-pipeline')).toBeDisabled();
+      // Message on LinkedIn (the menu is still open): Send to many, with the three on LinkedIn, each message to read
+      // before anything goes
       await page.getByTestId('find-write-picked').click();
       await expect(page).toHaveURL(/\/send\?batch=.+&via=linkedin$/, { timeout: 30_000 });
       const msgs = page.getByTestId('send-many-row');
