@@ -105,13 +105,21 @@ export function PanelProvider({ children }: { children: ReactNode }) {
   latest.current = { href, depth, fromChat, tabs, navigate, auto };
 
   const open = useCallback((target: string, opts?: { focus?: boolean; auto?: boolean }) => {
-    const { href: cur, depth: d, fromChat: fc, navigate: nav } = latest.current;
+    const { href: cur, depth: d, fromChat: fc, navigate: nav, auto: curAuto } = latest.current;
     if (!panelizable(target)) return;
     const focus = opts?.focus ?? false;
-    const mark = opts?.auto ? { auto: true } : {};
+    const same = !!cur && panelKey(cur) === panelKey(target);
+    // the assistant showing again a page the student opened leaves it theirs: it does not close by itself later
+    const mark = opts?.auto && (!same || curAuto) ? { auto: true } : {};
     if (!cur)
       nav(chatUrlWithPanel(target), { state: { orbitPanel: { depth: 0, fromChat: true, focus, ...mark } } });
-    else if (panelKey(cur) === panelKey(target))
+    else if (same)
+      nav(chatUrlWithPanel(target), {
+        replace: true,
+        state: { orbitPanel: { depth: d, fromChat: fc, focus, ...mark } },
+      });
+    // the assistant's pages do not pile up: a new one takes the place of the last one it opened
+    else if (opts?.auto && curAuto)
       nav(chatUrlWithPanel(target), {
         replace: true,
         state: { orbitPanel: { depth: d, fromChat: fc, focus, ...mark } },
@@ -180,11 +188,14 @@ export function PanelProvider({ children }: { children: ReactNode }) {
   // drew cards, none of them about that page, closes it. A page the student opened (or moved to) stays.
   useEffect(
     () =>
-      subscribeTurnDone(({ hrefs, cards }) => {
-        const { href: cur, auto: byAssistant } = latest.current;
-        if (!cur || !byAssistant || !cards) return;
+      subscribeTurnDone(({ hrefs, cards, opened }) => {
+        const { href: cur, auto: byAssistant, depth: d, navigate: nav } = latest.current;
+        // an answer that opened its own page has already put it on screen
+        if (!cur || !byAssistant || !cards || opened) return;
         if (hrefs.some((h) => panelizable(h) && panelKey(h) === panelKey(cur))) return;
-        close();
+        // over a page the student opened, it steps back to that page; on its own, the panel closes
+        if (d > 0) nav(-1);
+        else close();
       }),
     [close],
   );

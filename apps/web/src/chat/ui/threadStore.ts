@@ -138,10 +138,18 @@ export function subscribeAutoOpen(l: (href: string) => void): () => void {
   return () => autoOpenListeners.delete(l);
 }
 
-/** what a finished answer was about: the pages its cards point at, and whether it drew any card at all */
+/** A result that opens its page beside the chat by itself. Never a draft: its card in the thread is where it is
+ * read, edited and sent, so nothing opens beside it. */
+function opensPanel(env: ResultEnvelope): boolean {
+  return !!env.autoOpen && !!env.href && env.kind !== 'draft';
+}
+
+/** what a finished answer was about: the pages its cards point at, whether it drew any card at all, and whether it
+ * opened a page beside the chat itself */
 export interface TurnTopic {
   hrefs: string[];
   cards: number;
+  opened: boolean;
 }
 const turnDoneListeners = new Set<(topic: TurnTopic) => void>();
 /** Called when an answer in the chat on screen finishes (the side panel drops a page the assistant opened that the
@@ -157,7 +165,11 @@ function turnTopic(turnId: string): TurnTopic | undefined {
   const t = turns.find((x) => x.id === turnId && x.role === 'assistant') as AssistantTurn | undefined;
   if (!t) return undefined;
   const envs = t.blocks.flatMap((b) => (b.type === 'tool' && b.envelope ? [b.envelope] : []));
-  return { hrefs: envs.flatMap((e) => (e.href ? [e.href] : [])), cards: envs.length };
+  return {
+    hrefs: envs.flatMap((e) => (e.href ? [e.href] : [])),
+    cards: envs.length,
+    opened: envs.some(opensPanel),
+  };
 }
 
 function updateTurn(turnId: string, fn: (t: AssistantTurn) => AssistantTurn) {
@@ -203,13 +215,7 @@ export function applyEvent(turnId: string, e: TurnEvent) {
     case 'tool_result': {
       // a side panel opens only for the chat on screen, never for one running in the background
       const home = turnHome.get(turnId);
-      // nor for a draft: its card in the thread is where it is read, edited and sent, so nothing opens beside it
-      if (
-        e.envelope.autoOpen &&
-        e.envelope.kind !== 'draft' &&
-        e.envelope.href &&
-        (!home || state.conversation?.id === home)
-      )
+      if (opensPanel(e.envelope) && e.envelope.href && (!home || state.conversation?.id === home))
         for (const l of autoOpenListeners) l(e.envelope.href);
       updateTurn(turnId, (t) => ({
         ...t,

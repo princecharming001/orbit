@@ -267,9 +267,16 @@ describe('PanelProvider', () => {
     expect(api.href).toBeUndefined();
 
     // a page the student opened stays through answers about other things
-    setTurnsForTests([turn('b1')]);
+    setTurnsForTests([turn('b1'), turn('b2'), turn('b3'), turn('b4')]);
     await run(() => api.open('/people/p5', { focus: true }));
     await answer('b1', '/settings/integrations');
+    expect(api.href).toBe('/people/p5');
+    // the assistant's own pages over it take each other's place, and a stale one steps back to the student's page
+    await answer('b2', '/people/p7', true);
+    await answer('b3', '/people/p8', true);
+    expect(api.href).toBe('/people/p8');
+    expect(api.canGoBack).toBe(true);
+    await answer('b4', '/settings/integrations');
     expect(api.href).toBe('/people/p5');
   });
 });
