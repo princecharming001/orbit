@@ -70,10 +70,8 @@ describe('friends tools in local mode', () => {
     expect(list.kind).toBe('text');
     expect(list.summary).toMatch(/Friends needs an Orbit account/);
     plainSummary(list);
-    const share = await execute('set_friend_sharing', { mode: 'none' }, ctx());
-    expect(share.kind).toBe('text');
-    expect(share.summary).toMatch(/needs an Orbit account/);
     for (const [name, input] of [
+      ['set_friend_sharing', { mode: 'none' }],
       ['invite_friend', { email: 'noah@cornell.edu' }],
       ['ask_friend_for_intro', { friendName: 'Ana', targetName: 'Dan Lee', note: 'Junior at Cornell.' }],
       ['respond_to_friend_ask', { action: 'decline' }],
@@ -174,26 +172,57 @@ describe('friends tools against the fake orbit-api', () => {
     expect(m.data.acceptedYet).toBe(false);
   });
 
-  it('set_friend_sharing: none for Ana at once, companies for all; the friendship stays', async () => {
-    const none = await execute('set_friend_sharing', { mode: 'none', friendName: 'Ana' }, ctx());
+  it('set_friend_sharing asks first: a sentence in the chat changes nothing until the student approves', async () => {
+    const before = { mode: api.state.friendShareMode, ana: api.state.friends[0]!.myMode };
+    const stop = await execute('set_friend_sharing', { mode: 'none', friendName: 'Ana' }, ctx());
+    expect(stop.kind).toBe('needs_confirmation');
+    expect(stop.confirmationId).toMatch(/^conf_/);
+    plainSummary(stop);
+    expect((stop.data as { summary: string }).summary).toBe(
+      'Stop sharing your people with Ana. The friendship stays, and you still see what Ana shares.',
+    );
+    // everyone the student could share, counted: the two people in Orbit
+    const all = await execute('set_friend_sharing', { mode: 'all' }, ctx());
+    expect(all.kind).toBe('needs_confirmation');
+    expect((all.data as { summary: string }).summary).toBe(
+      'Share all 2 people you know with every friend on Orbit. They see each name, role, company and how well you know them, never an address, a note or a message.',
+    );
+    const some = await execute(
+      'set_friend_sharing',
+      { mode: 'companies', companies: ['Ramp', 'stripe.com'], friendName: 'Ana' },
+      ctx(),
+    );
+    expect((some.data as { summary: string }).summary).toMatch(
+      /^Share only your people at ramp and stripe with Ana\. Ana sees each name, role, company/,
+    );
+    // nothing was changed by asking, and nothing was sent to the server to change it
+    expect(api.state.friendShareMode).toBe(before.mode);
+    expect(api.state.friends[0]!.myMode).toBe(before.ana);
+    expect(api.routes()).not.toContain('/friends/settings');
+    // what cannot be done says so on the card instead of failing after Approve
+    const bad = await execute('set_friend_sharing', { mode: 'companies' }, ctx());
+    expect(bad.kind).toBe('needs_confirmation');
+    expect((bad.data as { blockedReason?: string }).blockedReason).toMatch(/Say which companies to share/);
+    const nobody = await execute('set_friend_sharing', { mode: 'all', friendName: 'Zed' }, ctx());
+    expect((nobody.data as { blockedReason?: string }).blockedReason).toMatch(/No friend on Orbit named Zed/);
+  });
+
+  it('set_friend_sharing, approved: none for Ana at once, companies for all; the friendship stays', async () => {
+    const none = await run('set_friend_sharing', { mode: 'none', friendName: 'Ana' }, ctx());
     expect(none.kind).toBe('settings');
     plainSummary(none);
     expect(none.summary).toMatch(
       /Ana sees nothing of yours now\. It took effect at once; you still see what Ana shares\./,
     );
     expect(api.state.friends[0]!.myMode).toBe('none');
-    const some = await execute(
-      'set_friend_sharing',
-      { mode: 'companies', companies: ['Ramp', 'stripe.com'] },
-      ctx(),
-    );
+    const some = await run('set_friend_sharing', { mode: 'companies', companies: ['Ramp', 'stripe.com'] }, ctx());
     expect(some.kind).toBe('settings');
     expect(api.state.friendShareMode).toBe('companies');
     expect(api.state.friendCompanyDomains).toEqual(['ramp.com', 'stripe.com']);
     expect(some.summary).toMatch(/Your friends see \d+ (person|people) of yours at ramp, stripe/);
-    const bad = await execute('set_friend_sharing', { mode: 'companies' }, ctx());
+    const bad = await run('set_friend_sharing', { mode: 'companies' }, ctx());
     expect(bad.kind).toBe('error');
-    const nobody = await execute('set_friend_sharing', { mode: 'all', friendName: 'Zed' }, ctx());
+    const nobody = await run('set_friend_sharing', { mode: 'all', friendName: 'Zed' }, ctx());
     expect(nobody.kind).toBe('error');
     expect(nobody.summary).toMatch(/No friend on Orbit named Zed/);
   });
