@@ -41,6 +41,7 @@ import type {
 import { normalizeCompany } from '@orbit/core';
 import Dexie, { type EntityTable } from 'dexie';
 import type { ChatAction, ChatConversation, ChatMessage } from '../chat/types';
+import { noteChangedElsewhere, noteStorageError } from './storageHealth';
 
 export interface IntegrationAccount {
   id: string;
@@ -243,6 +244,16 @@ export interface OutboxRow {
   createdAt: string;
   updatedAt: string;
   lastError?: string;
+  /**
+   * The change did not go up and is kept, never dropped: `rejected` when the server refused it for good (it waits for
+   * the student to retry or discard it), `failing` when it failed five times and is now tried at long intervals. A
+   * new edit to the same row starts it afresh.
+   */
+  stuck?: 'rejected' | 'failing';
+  /** the server's code for the refusal (invalid, not_allowed, not_found, conflict, failed) */
+  code?: string;
+  /** a `failing` change is not tried again before this time */
+  nextAttemptAt?: string;
 }
 
 /**
@@ -535,14 +546,31 @@ export class OrbitDB extends Dexie {
             ...t,
             mutate: (req) => {
               noteWrite(tableName);
-              return t.mutate(req).then((r) => {
-                noteWrite(tableName);
-                return r;
-              });
+              return t.mutate(req).then(
+                (r) => {
+                  noteWrite(tableName);
+                  return r;
+                },
+                (e) => {
+                  // the browser is out of space: said once, in plain words (db/storageHealth.ts); the write still
+                  // fails for whoever asked for it
+                  noteStorageError(e);
+                  throw e;
+                },
+              );
             },
           };
         },
       }),
+    });
+    // Another tab holds a newer Orbit and is upgrading this database, or deleted it (a reset, a sign-out). Let go at
+    // once, so the upgrade is not blocked and this tab's older code never writes into the newer shape, and ask for a
+    // reload (components/StorageNotice.tsx). Dexie's own handler closes too, but lets the next query open the
+    // database again; returning false here stops it from running (the newest handler runs first).
+    this.on('versionchange', (ev) => {
+      this.close();
+      noteChangedElsewhere(ev.newVersion ? 'updated' : 'cleared');
+      return false;
     });
     this.version(1).stores({
       users: 'id, email',

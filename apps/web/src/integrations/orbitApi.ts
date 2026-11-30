@@ -144,6 +144,7 @@ import type {
   ZoomMeetingResponse,
   ZoomStatusResponse,
 } from '@orbit/core';
+import { noteNetworkFailure, noteNetworkSuccess } from '../state/useOnline';
 import { readLocalRow, writeLocalRow } from './prefs';
 
 // ---- the account the server knows ----------------------------------------------------------------------------------
@@ -593,6 +594,8 @@ export interface ApiFailure {
   missing?: string[];
   /** a 409's whole answer, for callers that offer a choice (plan 43's pick_person lists both people) */
   body?: Record<string, unknown>;
+  /** the start of the server's request id, when the failure is one to report (also said at the end of `message`) */
+  reference?: string;
 }
 export type ApiResult<T> = { ok: true; value: T } | ApiFailure;
 
@@ -718,17 +721,27 @@ async function rawCall(
       ? AbortSignal.any([opts.signal, timeout])
       : (opts.signal ?? timeout);
   try {
-    return await doFetch(`${base}${route}`, {
+    const res = await doFetch(`${base}${route}`, {
       method,
       headers,
       body: sends ? JSON.stringify(body ?? {}) : undefined,
       signal,
     });
+    // an answer of any kind: there is a connection (state/useOnline.ts)
+    noteNetworkSuccess();
+    return res;
   } catch (e) {
     if (opts.signal?.aborted) return failure('network', 'Stopped.');
     void e;
+    noteNetworkFailure();
     return failure('network', "Orbit's server could not be reached. Check your connection and try again.");
   }
+}
+
+/** The server's id for a request, short enough to read out: what a student can quote when something failed. */
+function referenceOf(res: Response): string | undefined {
+  const id = res.headers.get('x-request-id')?.trim();
+  return id && /^[A-Za-z0-9._:-]{6,80}$/.test(id) ? id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) : undefined;
 }
 
 async function readBody(res: Response): Promise<unknown> {
@@ -772,14 +785,18 @@ async function interpret<T>(res: Response): Promise<ApiResult<T>> {
       { status: 429, code },
     );
   const said = plainServerMessage(body?.error?.message);
-  return failure(
-    'error',
+  // a failure that is the server's own fault (or one Orbit has no words for) carries the request's reference, so
+  // whoever the student writes to can find it in the logs
+  const reference = !said || res.status >= 500 ? referenceOf(res) : undefined;
+  const words =
     said ??
-      (res.status >= 500
-        ? "Orbit's server had a problem. Try again in a moment."
-        : 'Orbit could not do that.'),
-    { status: res.status, code, ...(res.status === 409 ? { body: body as Record<string, unknown> } : {}) },
-  );
+    (res.status >= 500 ? "Orbit's server had a problem. Try again in a moment." : 'Orbit could not do that.');
+  return failure('error', reference ? `${words} Reference ${reference}.` : words, {
+    status: res.status,
+    code,
+    ...(reference ? { reference } : {}),
+    ...(res.status === 409 ? { body: body as Record<string, unknown> } : {}),
+  });
 }
 
 // ---- the session ---------------------------------------------------------------------------------------------------
@@ -981,6 +998,13 @@ export async function callApi<R extends ClientRoute>(
   if (res.status === 401) {
     await res.body?.cancel().catch(() => undefined);
     const ok = await refreshSession({ force: true });
+    // the refresh itself did not get through (wifi dropped, the server was busy): the session is still held, so
+    // this is a failed request, never "your session ended". Only a refresh the server refuses ends the session,
+    // and refreshSession has cleared it by then.
+    if (!ok && isSignedIn())
+      return failure('network', "Orbit's server could not be reached. Try again in a moment.", {
+        status: 401,
+      });
     if (!ok)
       return failure('signed_out', 'Your Orbit session ended. Sign in with Google again.', { status: 401 });
     res = await rawCall(route, body, { token: tokens.accessToken, method, signal: opts.signal });

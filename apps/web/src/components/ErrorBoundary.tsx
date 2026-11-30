@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { reportError } from '../errorReport';
 import { Button } from '../ui';
 
 const RELOAD_KEY = 'orbit.chunkReloadAt';
@@ -14,6 +15,9 @@ export function isStaleChunk(error: unknown): boolean {
 
 /** Reloads once for a stale chunk; a second stale chunk within a minute shows the message instead of looping. */
 export function reloadOnce(): boolean {
+  // No connection: the file is missing because nothing can be fetched, not because of a deploy. A reload now would
+  // replace a working app with the browser's "no internet" page and lose whatever is typed, so it never happens.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   try {
     const last = Number(sessionStorage.getItem(RELOAD_KEY) ?? 0);
     if (Date.now() - last < 60_000) return false;
@@ -52,6 +56,8 @@ export class ErrorBoundary extends Component<Props, { error: unknown; reloading:
       return;
     }
     console.error('[orbit] page error', error, info.componentStack);
+    // somebody should see it: name, message, top frames, the page's path and the build, nothing a student typed
+    reportError(error);
   }
 
   render() {
