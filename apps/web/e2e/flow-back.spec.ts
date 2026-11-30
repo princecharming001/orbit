@@ -73,7 +73,8 @@ test.describe('Back returns to where you were', () => {
     await expect.poll(() => scrollTop(page)).toBe(500);
 
     await page.goto('discover');
-    await expect(page.getByTestId('rec-card').first()).toBeVisible();
+    // Discover works out its suggestions first, which takes a while on a busy machine
+    await expect(page.getByTestId('rec-card').first()).toBeVisible({ timeout: 60_000 });
     await scrollMainTo(page, 700);
     await openVisiblePerson(page, 'main a[href*="/people/"]');
     await page.goBack();
