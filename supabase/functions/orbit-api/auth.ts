@@ -27,6 +27,7 @@ import {
   verifyIdToken,
 } from '../_shared/google.ts';
 import { badRequest, json, readJson, redirect, unauthorized } from '../_shared/http.ts';
+import { localhostAllowed } from '../_shared/origins.ts';
 import { sqlQueue } from '../_shared/queue.ts';
 import {
   createLoginCode,
@@ -35,16 +36,17 @@ import {
   refreshSession,
   revokeSession,
 } from '../_shared/session.ts';
-import { googleRefreshName, sqlVault } from '../_shared/vault.ts';
 import { actionOn, SIGNUPS_CLOSED_TEXT } from '../_shared/switches.ts';
+import { googleRefreshName, sqlVault } from '../_shared/vault.ts';
 import type { Ctx } from './api.ts';
 import { isOwner } from './routes/admin.ts';
 
 const STATE_TTL_MS = 10 * 60_000;
 
 /**
- * Where a sign-in may return to: the configured app's origin, or a local dev server. Returns the base URL (origin +
- * path, no query or hash, no trailing slash), or undefined when it is not allowed.
+ * Where a sign-in may return to: the configured app's origin, or a local dev server while ORBIT_ALLOW_LOCALHOST=1
+ * (origins.ts; never in production, where a login code must not be handed to a page on someone's own machine).
+ * Returns the base URL (origin + path, no query or hash, no trailing slash), or undefined when it is not allowed.
  */
 export function safeRedirect(raw: string | null, appUrl: string): string | undefined {
   if (!raw) return appUrl;
@@ -55,7 +57,10 @@ export function safeRedirect(raw: string | null, appUrl: string): string | undef
     return undefined;
   }
   const app = new URL(appUrl);
-  const local = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+  const local =
+    u.protocol === 'http:' &&
+    (u.hostname === 'localhost' || u.hostname === '127.0.0.1') &&
+    localhostAllowed();
   if (u.origin !== app.origin && !local) return undefined;
   if (u.username || u.password) return undefined;
   return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
@@ -93,16 +98,16 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
   const code = q.get('code');
   if (!code) return done(back, { error: 'no_code' });
 
+  // what Google just granted, so a sign-up that is refused can hand it straight back
+  let granted: string | undefined;
   try {
     const tokens = await exchangeCode(ctx.google!, code, st.code_verifier);
+    granted = tokens.refresh_token ?? tokens.access_token;
     if (!tokens.id_token) return done(back, { error: 'no_id_token' });
     const claims = await verifyIdToken(ctx.google!, tokens.id_token);
     if (!claims.emailVerified) return done(back, { error: 'email_unverified' });
-  // what Google just granted, so a sign-up that is refused can hand it straight back
-  let granted: string | undefined;
     const scopes = (tokens.scope ?? '').split(/\s+/).filter(Boolean);
     const userId = await ctx.db.begin((tx) =>
-    granted = tokens.refresh_token ?? tokens.access_token;
       upsertGoogleUser(tx, { ...claims, scopes, refreshToken: tokens.refresh_token }),
     );
     if (!userId) return done(back, { error: 'account_deleted' });
@@ -125,11 +130,6 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
   }
 }
 
-export interface GoogleSignIn {
-  sub: string;
-  email: string;
-  name?: string;
-  givenName?: string;
 /** Thrown for someone with no account while the owner's `signups` switch is off. Nothing was stored for them. */
 export class SignupsClosed extends Error {
   constructor() {
@@ -138,6 +138,11 @@ export class SignupsClosed extends Error {
   }
 }
 
+export interface GoogleSignIn {
+  sub: string;
+  email: string;
+  name?: string;
+  givenName?: string;
   familyName?: string;
   picture?: string;
   scopes: string[];
@@ -151,15 +156,15 @@ export class SignupsClosed extends Error {
  * that already has an Orbit account signs in as always.
  */
 export async function upsertGoogleUser(db: Db, g: GoogleSignIn): Promise<string | null> {
+  if (!(await actionOn(db, 'signups'))) {
+    const [known] = await db.sql<{ id: string }>`select id from orbit.users where google_sub = ${g.sub}`;
+    if (!known) throw new SignupsClosed();
+  }
   const name = parseName(g.name ?? [g.givenName, g.familyName].filter(Boolean).join(' '));
   const first = g.givenName ?? (name.first || null);
   const last = g.familyName ?? (name.last || null);
   const full = g.name ?? (name.full || null);
   const [user] = await db.sql<{ id: string; deleted_at: Date | null }>`
-  if (!(await actionOn(db, 'signups'))) {
-    const [known] = await db.sql<{ id: string }>`select id from orbit.users where google_sub = ${g.sub}`;
-    if (!known) throw new SignupsClosed();
-  }
     insert into orbit.users (google_sub, email, full_name, first_name, last_name, avatar_url, last_seen_at)
     values (${g.sub}, ${g.email}, ${full}, ${first}, ${last}, ${g.picture ?? null}, now())
     on conflict (google_sub) do update set
