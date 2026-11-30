@@ -3,10 +3,13 @@
  * but a back-and-forth on one channel reads as one conversation: LinkedIn messages, texts, Instagram and X DMs that
  * follow each other with no long silence fold into one row ("LinkedIn conversation with Shubh, 16 messages"), opened
  * to see each. A gap of CONVERSATION_GAP_DAYS or more starts a new conversation, and an entry on another channel in
- * between (an email, a meeting, a note) ends the one before it.
+ * between (a meeting, a note) ends the one before it. Emails fold by thread: replies on one subject ("Re: Coffee
+ * chat") are one row ("Email thread with Eric: Coffee chat, 6 messages"), with up to EMAIL_THREAD_GAP_DAYS between
+ * them.
  */
 
 export const CONVERSATION_GAP_DAYS = 3;
+export const EMAIL_THREAD_GAP_DAYS = 30;
 
 /** One entry as the page builds it from touchpoints and sent drafts. */
 export interface TimelineEntry {
@@ -37,7 +40,7 @@ export type TimelineRow =
       entries: TimelineEntry[];
     };
 
-type Channel = 'linkedin' | 'text' | 'instagram' | 'x';
+type Channel = 'linkedin' | 'text' | 'instagram' | 'x' | 'email';
 
 const CHANNEL_OF: Record<string, { channel: Channel; side: 'in' | 'out' }> = {
   linkedin_in: { channel: 'linkedin', side: 'in' },
@@ -48,6 +51,8 @@ const CHANNEL_OF: Record<string, { channel: Channel; side: 'in' | 'out' }> = {
   instagram_out: { channel: 'instagram', side: 'out' },
   x_in: { channel: 'x', side: 'in' },
   x_out: { channel: 'x', side: 'out' },
+  email_in: { channel: 'email', side: 'in' },
+  email_out: { channel: 'email', side: 'out' },
 };
 
 const CHANNEL_WORDS: Record<Channel, string> = {
@@ -55,7 +60,16 @@ const CHANNEL_WORDS: Record<Channel, string> = {
   text: 'Texts',
   instagram: 'Instagram conversation',
   x: 'X conversation',
+  email: 'Email thread',
 };
+
+/** "Email to Eric: Re: Coffee chat" -> the subject, "Coffee chat"; undefined when the line names none */
+export function emailSubject(text: string): string | undefined {
+  const m = /^Email (?:to|from) [^:]*:\s*(.+)$/i.exec(text.trim());
+  if (!m) return undefined;
+  const subject = m[1]!.replace(/^\s*((re|fwd?|fw|aw)\s*:\s*)+/i, '').trim();
+  return subject || undefined;
+}
 
 const DAY = 86_400_000;
 
@@ -72,19 +86,21 @@ export function groupTimeline(
   const rows: TimelineRow[] = [];
   let run: TimelineEntry[] = [];
   let runChannel: Channel | undefined;
+  let runKey: string | undefined;
   const flush = () => {
     if (!run.length) return;
     if (run.length === 1 || !runChannel) rows.push({ ...run[0]!, type: 'entry' });
     else {
       const sides = run.map((e) => CHANNEL_OF[e.kind]!.side);
+      const subject = runChannel === 'email' ? emailSubject(run[run.length - 1]!.text) : undefined;
       rows.push({
         type: 'conversation',
         channel: runChannel,
         at: run[0]!.at,
         from: run[run.length - 1]!.at,
-        icon: run[0]!.icon,
+        icon: runChannel === 'email' ? '✉' : run[0]!.icon,
         kind: `${runChannel}_conversation`,
-        text: `${CHANNEL_WORDS[runChannel]} with ${firstName}`,
+        text: `${CHANNEL_WORDS[runChannel]} with ${firstName}${subject ? `: ${subject}` : ''}`,
         theirs: sides.filter((s) => s === 'in').length,
         yours: sides.filter((s) => s === 'out').length,
         entries: run,
@@ -92,19 +108,24 @@ export function groupTimeline(
     }
     run = [];
     runChannel = undefined;
+    runKey = undefined;
   };
   for (const e of sorted) {
     const ch = CHANNEL_OF[e.kind]?.channel;
-    if (!ch) {
+    // an email with no subject to go by stays its own row
+    const key = ch === 'email' ? (emailSubject(e.text) ?? '').toLowerCase() || undefined : ch;
+    if (!ch || !key) {
       flush();
       rows.push({ ...e, type: 'entry' });
       continue;
     }
     const last = run[run.length - 1];
     const gap = last ? Date.parse(last.at) - Date.parse(e.at) : 0;
-    if (run.length && (ch !== runChannel || gap >= gapDays * DAY)) flush();
+    const limit = ch === 'email' ? EMAIL_THREAD_GAP_DAYS : gapDays;
+    if (run.length && (key !== runKey || gap >= limit * DAY)) flush();
     run.push(e);
     runChannel = ch;
+    runKey = key;
   }
   flush();
   return rows;
