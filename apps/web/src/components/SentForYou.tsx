@@ -8,7 +8,6 @@ import type { AutopilotItem, OutboundMessage } from '@orbit/core';
 import { MESSAGE_KIND_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { undoQueued } from '../engine/send';
 import { personZone } from '../engine/trust';
@@ -107,14 +106,12 @@ export function SentForYou({ view }: { view?: AutopilotView }) {
   };
   return (
     <Card data-testid="sent-for-you">
-      <div className="font-medium mb-1">Sent for you</div>
-      <p className="text-[12.5px] text-ink-3 mb-3">
-        What Orbit sends on its own, the kinds you handed over in{' '}
-        <Link to="/settings/limits" className="underline underline-offset-2 hover:text-ink">
-          Settings
-        </Link>
-        , and the replies and bookings it finished.
-      </p>
+      <div
+        className="font-medium mb-3"
+        title="What Orbit sends on its own, the kinds you handed over in Settings, and the replies and bookings it finished."
+      >
+        Sent for you
+      </div>
       <ul className="space-y-2.5">
         {(rows ?? []).map(({ o, p }) => {
           const tz = p ? personZone(p) : undefined;

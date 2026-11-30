@@ -15,7 +15,7 @@ import type {
   InviteSuggestion,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { SearchX } from 'lucide-react';
+import { SearchX, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AskIntroBox } from '../components/friends/AskIntroBox';
@@ -43,7 +43,7 @@ import {
   askFriendForIntro,
   declineFriend,
   endFriendship,
-  FRIENDS_NEEDS_ACCOUNT,
+  FRIENDS_EMPTY,
   FRIENDS_SUBTITLE,
   friendsAvailable,
   inviteFriend,
@@ -89,27 +89,33 @@ function NeedsAccount() {
   return (
     <>
       <PageHeader title="Friends" />
-      <Card>
-        <p className="text-[14px] text-ink-2 max-w-[62ch]" data-testid="friends-needs-account">
-          {FRIENDS_NEEDS_ACCOUNT}
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          {isAccountMode() ? (
-            <Button
-              variant="dark"
-              className={TAP}
-              onClick={() => startGoogleSignIn()}
-              data-testid="ob-google-signin"
-            >
-              Continue with Google
-            </Button>
-          ) : (
-            <p className="text-[13px] text-ink-3" data-testid="friends-no-server">
-              This copy of Orbit has no server to sign in to, so Friends is not available here.
-            </p>
-          )}
-        </div>
-      </Card>
+      {isAccountMode() ? (
+        <StateCard
+          tone="locked"
+          size="page"
+          framed
+          icon={Users}
+          title="Friends needs an Orbit account"
+          body={FRIENDS_EMPTY}
+          action={{
+            label: 'Continue with Google',
+            onClick: () => startGoogleSignIn(),
+            testId: 'ob-google-signin',
+          }}
+          bodyTestId="friends-needs-account"
+        />
+      ) : (
+        <StateCard
+          tone="locked"
+          size="page"
+          framed
+          icon={Users}
+          title="Friends is not available here"
+          body="Friends pool their networks through an Orbit account, and this copy of Orbit has no server to sign in to."
+          bodyTestId="friends-needs-account"
+          testId="friends-no-server"
+        />
+      )}
     </>
   );
 }

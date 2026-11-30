@@ -28,6 +28,8 @@ interface Why {
   tone: StateTone;
   retry?: boolean;
   connect?: boolean;
+  /** nothing the student can do about it: beside the history it is a tooltip on the heading, never a line */
+  quiet?: string;
 }
 function whyNotRead(r: RunResult, first: string): Why {
   if (r.noLinkedIn)
@@ -37,13 +39,21 @@ function whyNotRead(r: RunResult, first: string): Why {
       tone: 'locked',
       connect: true,
     };
+  // a daily limit or a pause needs nothing from the student: said only where there is no history to show, in a line
   if (r.limited)
     return {
-      text: `Orbit has read as many LinkedIn profiles as it can today. It reads ${first}'s tomorrow.`,
-      title: 'LinkedIn is done for today',
-      tone: 'limit',
+      text: 'Orbit reads it tomorrow.',
+      title: `${first}'s LinkedIn is not read yet`,
+      tone: 'empty',
+      quiet: `Orbit has read as many LinkedIn profiles as it can today. It reads ${first}'s tomorrow.`,
     };
-  if (r.stopped) return { text: r.stopped, title: `${first}'s LinkedIn is not read yet`, tone: 'empty' };
+  if (r.stopped)
+    return {
+      text: /tomorrow/i.test(r.stopped) ? 'Orbit reads it tomorrow.' : r.stopped,
+      title: `${first}'s LinkedIn is not read yet`,
+      tone: 'empty',
+      quiet: r.stopped,
+    };
   return {
     text: `Couldn't read ${first}'s LinkedIn just now.`,
     title: `Could not read ${first}'s LinkedIn`,
@@ -106,11 +116,9 @@ export function LinkedInHistory({ person }: { person: Person }) {
           <span className="h-1.5 w-1.5 rounded-full bg-ink-3 animate-pulse" aria-hidden />
           Reading {first}'s LinkedIn…
         </span>
-      ) : readAt ? (
-        `Read ${relDate(readAt, now)}`
-      ) : why ? (
-        <span data-testid="linkedin-history-why">
-          {why.text}{' '}
+      ) : why && (why.retry || why.connect) ? (
+        // only the action stays beside the history; why is on hover
+        <span data-testid="linkedin-history-why" title={why.text}>
           {why.retry && (
             <button
               type="button"
@@ -128,19 +136,17 @@ export function LinkedInHistory({ person }: { person: Person }) {
             </Link>
           )}
         </span>
-      ) : onLinkedIn ? (
-        ''
       ) : (
-        'Not matched to a LinkedIn profile yet'
+        ''
       )}
     </span>
   );
+  // how fresh the history is, or why it is not newer: on hover over the heading
+  const freshness = readAt ? `Read from LinkedIn ${relDate(readAt, now)}` : (why?.quiet ?? why?.text);
   return (
     <section className="space-y-8" data-testid="linkedin-history">
       {/* how fresh the history is, beside the first title (alone when there is no history yet) */}
-      {!work.length && (reading || readAt) && (
-        <div className="flex items-baseline justify-between gap-3">{status}</div>
-      )}
+      {!work.length && reading && <div className="flex items-baseline justify-between gap-3">{status}</div>}
       {/* no history because the profile could not be read: one state that says why and what to do about it */}
       {!work.length && !reading && why && (
         <StateCard
@@ -162,7 +168,9 @@ export function LinkedInHistory({ person }: { person: Person }) {
       {work.length > 0 && (
         <div>
           <div className="mb-4 flex items-baseline justify-between gap-3">
-            <h2 className="section-title">Experience</h2>
+            <h2 className="section-title" title={freshness} data-testid="linkedin-experience-title">
+              Experience
+            </h2>
             {status}
           </div>
           <ol className="relative ml-3 border-l border-line space-y-5" data-testid="linkedin-experience">

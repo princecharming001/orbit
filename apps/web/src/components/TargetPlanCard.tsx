@@ -121,11 +121,12 @@ export function TargetPlanCard({
       <div className="flex items-start gap-3">
         <CompanyLogo name={p.company} orgId={target?.organizationId} size={32} decorative />
         <div className="min-w-0 flex-1">
-          <div className="font-medium text-[14.5px] leading-snug" data-testid="target-plan-title">
+          <div
+            className="font-medium text-[14.5px] leading-snug"
+            title="Who can help you get in, and what to send each. Nothing goes out until you approve it."
+            data-testid="target-plan-title"
+          >
             {postingLine(p) || p.company}
-          </div>
-          <div className="mt-0.5 text-[12.5px] text-ink-3" data-testid="target-plan-sub">
-            Who can help you get in, and what to send each. Nothing goes out until you approve it.
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-2">
             {p.url && (

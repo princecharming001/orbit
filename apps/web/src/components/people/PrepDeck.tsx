@@ -270,11 +270,6 @@ export function PrepDeck({
                 Go to Deep research
               </Link>
             )}
-            {(card.kind === 'lately' || card.kind === 'openers') && dossier && (
-              <p className="mt-4 text-[11.5px] text-ink-3">
-                Public professional sources only, every line cited, kept 90 days.
-              </p>
-            )}
             {card.kind === 'after' && <After person={person} chat={chat} userId={userId} />}
           </div>
         )}

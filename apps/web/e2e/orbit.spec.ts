@@ -230,7 +230,9 @@ test.describe('Orbit demo flow', () => {
     await expect(page).toHaveURL(/\/people\//);
     await expect(page.getByText(/summary/i).first()).toBeVisible();
     await page.getByRole('tab', { name: /^about/i }).click();
-    await expect(page.getByText(/from notes/i).first()).toBeVisible();
+    // a fact learned from the student's notes is listed; where it came from is its tooltip, not a grey tail
+    await expect(page.locator('[data-testid="fact-text"][title^="From notes"]').first()).toBeVisible();
+    await expect(page.getByText(/· from notes/i)).toHaveCount(0);
     // their work history straight from LinkedIn, current role first, above Deep research
     const history = page.getByTestId('linkedin-history');
     await expect(history).toBeVisible();

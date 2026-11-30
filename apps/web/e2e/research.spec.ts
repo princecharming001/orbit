@@ -72,7 +72,12 @@ test.describe('Research', () => {
     // opening the page researched nothing
     expect(await briefs(page)).toEqual([]);
     await expect(card.getByTestId('research-allowance')).toHaveText('Research · 15 left this month');
-    await expect(card).toContainText('Public professional sources only, every line cited, kept 90 days.');
+    // what research reads and keeps is the heading's tooltip: no policy line under the button
+    await expect(card).not.toContainText('Public professional sources only');
+    await expect(card.getByTestId('research-title')).toHaveAttribute(
+      'title',
+      'Public professional sources only, every line cited, kept 90 days.',
+    );
 
     await card.getByTestId('research-start').click();
     const debrief = page.getByTestId('research-debrief');
@@ -86,7 +91,11 @@ test.describe('Research', () => {
     await expect(page.getByTestId('linkedin-history')).toContainText('Ramp');
     await expect(debrief.getByTestId('debrief-career')).toHaveCount(0);
     await expect(debrief.getByTestId('debrief-education')).toHaveCount(0);
-    await expect(debrief.getByTestId('research-footer')).toHaveText(
+    // where the brief comes from and how long it is kept is the heading's tooltip, not a line under the brief
+    await expect(debrief.getByTestId('research-footer')).toHaveCount(0);
+    await expect(debrief).not.toContainText('Public professional sources only');
+    await expect(debrief.getByTestId('debrief-title')).toHaveAttribute(
+      'title',
       'Public professional sources only, every line cited, kept 90 days.',
     );
     await expect(debrief.getByTestId('research-allowance')).toHaveText('Research · 14 left this month');
@@ -107,7 +116,8 @@ test.describe('Research', () => {
     await expect(lately).toContainText('new-grad program');
     const openers = await prepDeckTo(page, 'openers');
     await expect(openers).toContainText('new grads should ship in week one');
-    await expect(openers).toContainText('Public professional sources only');
+    // the research policy line is not repeated under the prep cards
+    await expect(openers).not.toContainText('Public professional sources only');
     await page.getByTestId('prep-close').click();
 
     // Settings has the dollars; the About tab only the count

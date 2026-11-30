@@ -146,14 +146,14 @@ export function DossierCard({ person, userId }: { person: Person; userId: string
           <Spinner /> Researching {person.firstName || 'them'}. This takes about a minute.
         </p>
       ) : !v ? (
-        <div className="mt-1 flex items-center justify-between gap-3">
-          <p className="text-[13px] text-ink-3">Their work, posts and what to bring up.</p>
+        <div className="mt-2">
           <Button
             size="sm"
             variant="secondary"
             className="shrink-0"
             onClick={() => research(false)}
             disabled={busy}
+            title="Their work, posts and what to bring up."
             data-testid="dossier-research"
           >
             {busy ? <Spinner /> : null} Research
