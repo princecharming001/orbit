@@ -111,7 +111,7 @@ describe('place and pay, the two facts beside the company', () => {
   });
 });
 
-describe('the way in, in a few words', () => {
+describe('the way in, in one line', () => {
   const none: RolePath = { known: [], alumni: [], level: 0 };
   const intro: RoleIntro = {
     via: { id: 'p3', name: 'Sam Lee' },
@@ -120,8 +120,9 @@ describe('the way in, in a few words', () => {
   };
   it('who they know, alumni, or who could introduce them', () => {
     expect(
-      wayInWords({ known: [{ id: 'p1', name: 'Priya Shah', level: 3 }], alumni: [], level: 3 })?.words,
-    ).toBe('You know Priya there');
+      wayInWords({ known: [{ id: 'p1', name: 'Priya Shah', level: 3 }], alumni: [], level: 3 }, [], 'Stripe')
+        ?.words,
+    ).toBe('Priya at Stripe can refer you');
     expect(
       wayInWords({
         known: [
@@ -132,7 +133,7 @@ describe('the way in, in a few words', () => {
         alumni: [],
         level: 3,
       })?.words,
-    ).toBe('You know Priya +2');
+    ).toBe('Priya and 2 more can refer you');
     expect(
       wayInWords({
         known: [],
@@ -142,11 +143,11 @@ describe('the way in, in a few words', () => {
         ],
         level: 1,
       })?.words,
-    ).toBe('2 alumni');
+    ).toBe('2 alumni there');
     expect(wayInWords({ known: [], alumni: [{ id: 'a1', name: 'Ava Patel' }], level: 1 })?.words).toBe(
-      'Ava Patel, an alum',
+      '1 alum there',
     );
-    expect(wayInWords(none, [intro])?.words).toBe('Intro through Sam');
+    expect(wayInWords(none, [intro])?.words).toBe('Sam can introduce you');
   });
 
   it('is nothing at all when there is no way in', () => {

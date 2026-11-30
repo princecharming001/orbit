@@ -293,6 +293,7 @@ function RolesBody({ user }: { user: User }) {
     (wide && place.view !== 'companies'
       ? (listed.find((m) => m.id === place.active) ?? listed[0])
       : undefined);
+  const pane = useRef<HTMLDivElement>(null);
   const open = (m: RoleMatch) => {
     roleOpened(userId, m);
     set({ active: m.id });
@@ -322,6 +323,10 @@ function RolesBody({ user }: { user: User }) {
   // a role open for a moment that only has an estimate: the close read is asked for, so its number firms up. Not
   // while a search is reading everything anyway, and never for a role only passed over with the arrow keys.
   const openedId = opened?.id;
+  // another role opened beside the list starts at its top, not where the last one was scrolled to
+  useEffect(() => {
+    if (openedId) pane.current?.scrollTo?.({ top: 0 });
+  }, [openedId]);
   const openedEstimate = !!opened && onlyEstimated(opened);
   useEffect(() => {
     if (!opened || !openedEstimate || run.phase === 'running' || !online) return;
@@ -508,7 +513,7 @@ function RolesBody({ user }: { user: User }) {
             <button
               type="button"
               onClick={() => showMoreAt(h)}
-              className="block w-full truncate px-4 py-2.5 text-left text-[12.5px] text-ink-3 hover:bg-canvas-2/60 hover:text-ink"
+              className="block w-full truncate px-5 py-3 text-left text-[13px] text-ink-3 hover:bg-canvas-2/60 hover:text-ink"
               data-testid="roles-more-at-row"
               data-company={h.company}
             >
@@ -688,7 +693,7 @@ function RolesBody({ user }: { user: User }) {
                 {cards}
                 {moreRows}
               </div>
-              <div className="@container min-h-0 overflow-y-auto" data-testid="roles-open">
+              <div ref={pane} className="@container min-h-0 overflow-y-auto" data-testid="roles-open">
                 {opened && !noneRead ? panel(opened, false) : <RolePanelSkeleton />}
               </div>
             </div>

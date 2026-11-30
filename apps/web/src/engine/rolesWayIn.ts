@@ -8,9 +8,10 @@
 import { normalizeCompany, type OutboundMessage, type RoleMatch, schoolShort, type User } from '@orbit/core';
 import { db } from '../db/schema';
 import type { LinkedInFound } from '../integrations/unipile';
-import { type FindRole, type FindStop, linkedInPeopleAt } from './companyFinds';
+import { type FindRole, type FindStop, linkedInEmployeesAt, linkedInPeopleAt } from './companyFinds';
 import { composeDraft, requestIntro } from './drafts';
 import { reachCompany } from './graph';
+import type { FoundView } from './linkedinSearch';
 import { addLinkedInFound, linkedInLookupReady, rememberFound } from './linkedinSearch';
 import type { RoleIntro } from './roles';
 import { addTarget } from './targets';
@@ -122,38 +123,49 @@ export type WayInResult =
   | { kind: 'warmup'; text: string }
   | { kind: 'failed'; text: string };
 
-/** The role becomes the company's target role, so the message names it (the referral ask reads it from there). */
-async function holdRole(user: User, m: RoleMatch): Promise<void> {
+/**
+ * The role and its posting as a referral ask names them ("Software Engineer Intern at Stripe" and the link): passed
+ * to the message itself, so nothing has to become a target first.
+ */
+const roleInputs = (m: RoleMatch) => ({
+  role: `${m.job.title} at ${m.job.companyName}`,
+  ...(m.job.url ? { posting: m.job.url } : {}),
+});
+
+/**
+ * Make the role's company a target, holding this role: its own named button in the pane, never a side effect of
+ * writing to someone. `added` is false when it was a target already, so Undo knows whether to take it off.
+ */
+export async function addRoleTarget(user: User, m: RoleMatch): Promise<{ added: boolean; id?: string }> {
   const j = m.job;
-  await addTarget(user.id, j.companyName, {
+  const r = await addTarget(user.id, j.companyName, {
     role: j.title,
     team: j.team,
     postingUrl: j.url || undefined,
     postingSeenAt: j.url ? new Date().toISOString() : undefined,
   });
+  return { added: r.status === 'added', id: r.target?.id };
 }
 
-/** Someone the student knows there: ask them for a referral for this role. */
+/** Someone the student knows there: ask them for a referral for this role. The message names the role. */
 export async function askReferral(user: User, m: RoleMatch, personId: string): Promise<WayInResult> {
-  await holdRole(user, m);
-  const r = await composeDraft(user, personId, 'referral_ask');
+  const r = await composeDraft(user, personId, 'referral_ask', { inputs: roleInputs(m) });
   if (r.kind === 'draft') return { kind: 'draft', draft: r.draft };
   return { kind: 'failed', text: 'Orbit could not write that message. Try again from their page.' };
 }
 
-/** An alum there, or anyone the student would write to first: a first message. */
-export async function writeFirst(user: User, m: RoleMatch, personId: string): Promise<WayInResult> {
-  await holdRole(user, m);
-  const r = await composeDraft(user, personId, 'outreach', { confirmed: true });
+/**
+ * An alum there, or anyone the student would write to first: the first message, written now and shown in the pane.
+ * The student asked to write, so no warm-up is started, and no company becomes a target.
+ */
+export async function writeFirst(user: User, _m: RoleMatch, personId: string): Promise<WayInResult> {
+  const r = await composeDraft(user, personId, 'outreach', { confirmed: true, skipWarmUp: true });
   if (r.kind === 'draft') return { kind: 'draft', draft: r.draft };
-  if (r.kind === 'warmup_started')
-    return { kind: 'warmup', text: 'Warm-up started. Orbit sends the first message when it is ready.' };
   return { kind: 'failed', text: 'Orbit could not write that message. Try again from their page.' };
 }
 
 /** No one there, but a friend knows someone: ask the friend for an intro, naming the role. */
 export async function askIntroForRole(user: User, m: RoleMatch, intro: RoleIntro): Promise<WayInResult> {
-  await holdRole(user, m);
   const r = await requestIntro(user, intro.via.id, intro.to.id, {
     path: { score: intro.score, hops: intro.hops },
     posting: { role: m.job.title, team: m.job.team },
@@ -163,7 +175,7 @@ export async function askIntroForRole(user: User, m: RoleMatch, intro: RoleIntro
   return { kind: 'failed', text: 'Orbit could not find one of them to write the intro request.' };
 }
 
-// ---- Find people at X, in the pane ----------------------------------------------------------------------------
+// ---- People at X, found in the pane ----------------------------------------------------------------------------
 
 /**
  * Someone at the company LinkedIn found for the open role. They are a search result only: nobody joins Orbit and
@@ -178,8 +190,8 @@ export interface RoleFind {
   /** their LinkedIn profile */
   profileUrl?: string;
   /**
-   * which search picked them, checked against the headline: a recruiter's headline says so, and a result of the
-   * recruiter search whose headline does not is only someone who works `there`
+   * who they are to the role, from the search that found them checked against the headline: a recruiter's headline
+   * says so, someone in the role's line of work is `team`, an alum came from the school search, anyone else `there`
    */
   picked: FindRole | 'there';
   /** connections the student shares with them, when LinkedIn says */
@@ -190,15 +202,18 @@ export interface RoleFind {
 
 export type RoleFinds = { ok: true; people: RoleFind[] } | { ok: false; reason: FindStop };
 
-/** The most people a look brings back, and the most from one of its three searches. */
+/** The most people a look brings back, and the most from one of Search again's three searches. */
 export const FINDS_MAX = 5;
 const FINDS_PER_SEARCH = 2;
-/** Found people are kept this long in this browser: opening the role again shows them without a search. */
-const FINDS_KEPT_MS = 7 * 86_400_000;
+/**
+ * A company is looked up on LinkedIn by itself at most once in this long for a student: what was found (nobody
+ * included) is kept in this browser, and opening any role there again shows it without a search.
+ */
+export const FINDS_KEPT_MS = 7 * 86_400_000;
 const RECRUITS = /recruit|talent|sourcer|sourcing|hiring/i;
-const findsKey = (userId: string, company: string) => `roles:finds:${keyOf(userId, company)}`;
+export const findsKey = (userId: string, company: string) => `roles:finds:${keyOf(userId, company)}`;
 
-/** This visit's looks, by company: a second click (or the role opened again) asks LinkedIn nothing. */
+/** This visit's looks, by company: the role opened again asks LinkedIn nothing. */
 const finds = new Map<string, Promise<RoleFinds>>();
 
 /** The warmest first: an alum, then the most shared connections, then a recruiter, then the team. */
@@ -213,6 +228,14 @@ export function findReason(f: RoleFind, user: Pick<User, 'school'>): string {
   if (f.mutualCount) return `${f.mutualCount} mutual connection${f.mutualCount === 1 ? '' : 's'}`;
   if (f.picked === 'alum' && user.school) return `Also went to ${schoolShort(user.school)}`;
   return f.picked === 'recruiter' ? 'Recruits there' : f.picked === 'team' ? 'On the team' : '';
+}
+
+/**
+ * The one step on a found person's row: a first message when there is something to open with (a shared school or
+ * shared connections), a warm-up otherwise, so a stranger sees the student's name before the message.
+ */
+export function findStep(f: RoleFind): 'write' | 'warm' {
+  return f.picked === 'alum' || (f.mutualCount ?? 0) > 0 ? 'write' : 'warm';
 }
 
 /** What an earlier look found (this visit, or kept in this browser), without searching; undefined when none was made. */
@@ -235,62 +258,114 @@ async function keptPeople(userId: string, company: string, now: Date): Promise<R
   const kept = (await db.kv.get(findsKey(userId, company)))?.value as
     | { at: string; people: RoleFind[] }
     | undefined;
-  return kept?.people?.length && now.getTime() - Date.parse(kept.at) <= FINDS_KEPT_MS
+  return kept && Array.isArray(kept.people) && now.getTime() - Date.parse(kept.at) <= FINDS_KEPT_MS
     ? kept.people
     : undefined;
 }
 
 /**
- * Find people at X, done where the role is open: a recruiter there, people in the role and alumni of the student's
- * school, from LinkedIn (three searches, FINDS_MAX people at most). What it finds is kept for the visit and in this
- * browser; a look that failed is not kept, so Try again looks again.
+ * People at the role's company, looked up on LinkedIn where the role is open. The pane calls this by itself when
+ * the student has no way in there, so it is careful with searches:
+ *
+ * - the first look is one search for the company (counted against the day's searches), and what it finds, nobody
+ *   included, is kept in this browser for FINDS_KEPT_MS: any role there opened again in that time shows it and asks
+ *   LinkedIn nothing;
+ * - `again` (Search again, the pane's only button for this) is the student asking: three searches, one kind of
+ *   person each (a recruiter, the role, the student's school), whatever was kept, the new people added to the old.
+ *
+ * A look that failed (not connected, the day's searches spent, LinkedIn not answering) is not kept. Nobody found
+ * joins Orbit; only the action on their row adds them.
  */
-export function findPeopleAt(user: User, m: RoleMatch, now = new Date()): Promise<RoleFinds> {
+export function findPeopleAt(
+  user: User,
+  m: RoleMatch,
+  now = new Date(),
+  opts: { again?: boolean } = {},
+): Promise<RoleFinds> {
   const k = keyOf(user.id, m.job.companyName);
   const had = finds.get(k);
-  if (had) return had;
-  const p = lookForPeople(user, m, now).catch((): RoleFinds => ({ ok: false, reason: 'unavailable' }));
+  if (had && !opts.again) return had;
+  const p = (opts.again ? lookAgain(user, m, now, had) : lookOnce(user, m, now)).catch(
+    (): RoleFinds => ({ ok: false, reason: 'unavailable' }),
+  );
   finds.set(k, p);
   void p.then((r) => {
-    if (!r.ok && finds.get(k) === p) finds.delete(k);
+    if (!r.ok && finds.get(k) === p) {
+      if (had) finds.set(k, had);
+      else finds.delete(k);
+    }
   });
   return p;
 }
 
-async function lookForPeople(user: User, m: RoleMatch, now: Date): Promise<RoleFinds> {
-  const company = m.job.companyName;
-  const kept = await keptPeople(user.id, company, now);
-  if (kept) return { ok: true, people: kept };
-  if (!(await linkedInLookupReady(user))) return { ok: false, reason: 'not_connected' };
-  const r = await linkedInPeopleAt(user, company, {
-    role: m.job.title,
-    max: FINDS_MAX,
-    perSearch: FINDS_PER_SEARCH,
-    known: true,
-    now,
-  });
-  if (!r.finds.length && r.stopped) return { ok: false, reason: r.stopped };
-  const people = r.finds
-    .map(({ role, found: f }): RoleFind => {
-      const { id, knownPersonId: _known, ...raw } = f;
-      return {
-        id,
-        name: f.name,
-        headline: f.headline,
-        photoUrl: f.pictureUrl,
-        profileUrl: f.profileUrl,
-        picked: role === 'recruiter' && !RECRUITS.test(f.headline ?? '') ? 'there' : role,
-        mutualCount: f.mutualCount || undefined,
-        raw,
-      };
-    })
+const asFind = (role: FindRole | 'there', f: FoundView): RoleFind => {
+  const { id, knownPersonId: _known, ...raw } = f;
+  return {
+    id,
+    name: f.name,
+    headline: f.headline,
+    photoUrl: f.pictureUrl,
+    // a result without its link still has its member id, which LinkedIn opens as their profile
+    profileUrl: f.profileUrl ?? `https://www.linkedin.com/in/${encodeURIComponent(f.memberId)}`,
+    picked: role === 'recruiter' && !RECRUITS.test(f.headline ?? '') ? 'there' : role,
+    mutualCount: f.mutualCount || undefined,
+    raw,
+  };
+};
+
+/** Who works there from one search for the company's name: a recruiter's headline says so, the role's words mark the team. */
+function pickedFrom(f: FoundView, m: RoleMatch): FindRole | 'there' {
+  if (RECRUITS.test(f.headline ?? '')) return 'recruiter';
+  const words = m.job.title
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((w) => w.length > 3 && !['intern', 'internship', 'senior', 'junior', 'summer'].includes(w));
+  const head = (f.headline ?? '').toLowerCase();
+  return words.some((w) => head.includes(w)) ? 'team' : 'there';
+}
+
+const ranked = (people: RoleFind[]) =>
+  people
     .map((f, i) => ({ f, i }))
     .sort(
       (a, b) => findRank(a.f) - findRank(b.f) || (b.f.mutualCount ?? 0) - (a.f.mutualCount ?? 0) || a.i - b.i,
     )
     .map(({ f }) => f);
-  if (people.length)
-    await db.kv.put({ key: findsKey(user.id, company), value: { at: now.toISOString(), people } });
+
+async function keep(user: User, company: string, people: RoleFind[], now: Date): Promise<void> {
+  await db.kv.put({ key: findsKey(user.id, company), value: { at: now.toISOString(), people } });
+}
+
+async function lookOnce(user: User, m: RoleMatch, now: Date): Promise<RoleFinds> {
+  const company = m.job.companyName;
+  const kept = await keptPeople(user.id, company, now);
+  if (kept) return { ok: true, people: kept };
+  if (!(await linkedInLookupReady(user))) return { ok: false, reason: 'not_connected' };
+  const r = await linkedInEmployeesAt(user, company, { max: FINDS_MAX * 2, now });
+  if (r.stopped) return { ok: false, reason: r.stopped };
+  const people = ranked(r.found.map((f) => asFind(pickedFrom(f, m), f))).slice(0, FINDS_MAX);
+  await keep(user, company, people, now);
+  return { ok: true, people };
+}
+
+async function lookAgain(user: User, m: RoleMatch, now: Date, had?: Promise<RoleFinds>): Promise<RoleFinds> {
+  const company = m.job.companyName;
+  if (!(await linkedInLookupReady(user))) return { ok: false, reason: 'not_connected' };
+  // who was found before (this visit's look, else the copy kept in this browser): kept, and not picked twice
+  const before = await had?.catch(() => undefined);
+  const old = (before?.ok ? before.people : await keptPeople(user.id, company, now)) ?? [];
+  const r = await linkedInPeopleAt(user, company, {
+    role: m.job.title,
+    max: FINDS_MAX,
+    perSearch: FINDS_PER_SEARCH,
+    known: true,
+    seen: old.map((f) => f.id),
+    now,
+  });
+  if (!r.finds.length && r.stopped) return { ok: false, reason: r.stopped };
+  const fresh = ranked(r.finds.map(({ role, found }) => asFind(role, found)));
+  const people = [...old, ...fresh];
+  await keep(user, company, people, now);
   return { ok: true, people };
 }
 
@@ -314,16 +389,30 @@ const notAdded = (f: RoleFind): WayInResult => ({
 });
 
 /**
- * Write first to someone LinkedIn found: they are added to Orbit and the first message is written at once (the
- * student asked to write, so no warm-up is started), shown under their row. Nothing is sent.
+ * Write first message to someone LinkedIn found: they are added to Orbit and the first message is written at once
+ * (the student asked to write, so no warm-up is started), shown under their row. Nothing is sent, and the company
+ * does not become a target.
  */
-export async function writeToFind(user: User, m: RoleMatch, f: RoleFind): Promise<WayInResult> {
+export async function writeToFind(user: User, _m: RoleMatch, f: RoleFind): Promise<WayInResult> {
   const personId = await joinFind(user, f);
   if (!personId) return notAdded(f);
-  await holdRole(user, m);
   const r = await composeDraft(user, personId, 'outreach', { confirmed: true, skipWarmUp: true });
   if (r.kind === 'draft') return { kind: 'draft', draft: r.draft };
   return { kind: 'failed', text: 'Orbit could not write that message. Try again from their page.' };
+}
+
+/**
+ * Warm up someone LinkedIn found: they are added to Orbit and a warm-up starts (Orbit sends the first message when
+ * it is ready); with warm-ups turned off in Settings the first message is written instead.
+ */
+export async function warmUpFind(user: User, _m: RoleMatch, f: RoleFind): Promise<WayInResult> {
+  const personId = await joinFind(user, f);
+  if (!personId) return notAdded(f);
+  const r = await composeDraft(user, personId, 'outreach', { confirmed: true });
+  if (r.kind === 'draft') return { kind: 'draft', draft: r.draft };
+  if (r.kind === 'warmup_started')
+    return { kind: 'warmup', text: `Warming up ${f.name.split(' ')[0]}. Orbit writes when it is time.` };
+  return { kind: 'failed', text: 'Orbit could not start that. Try again from their page.' };
 }
 
 /** Someone LinkedIn found, reached through a person the student knows: they are added, and the friend is asked. */

@@ -9,7 +9,14 @@ import type {
 } from '@orbit/core';
 import { composeKindFor, newId } from '@orbit/core';
 import { db } from '../db/schema';
-import { draftForSuggestion, draftMessage, needsWarmUp, startWarmUpOrOutreach, unsentDraftOf } from './brief';
+import {
+  type DraftInputs,
+  draftForSuggestion,
+  draftMessage,
+  needsWarmUp,
+  startWarmUpOrOutreach,
+  unsentDraftOf,
+} from './brief';
 import { latestReply, newer } from './conversation';
 import { type AskPosting, introNoteBase, noteForAsk, withNoteInline, withoutNotePointer } from './introNote';
 import { currentResumeFacets, sharesOrgNow } from './resume';
@@ -173,7 +180,13 @@ export async function composeDraft(
   user: User,
   personId: string,
   kind: MessageKind,
-  opts: { skipWarmUp?: boolean; confirmed?: boolean; chat?: CoffeeChat | null } = {},
+  opts: {
+    skipWarmUp?: boolean;
+    confirmed?: boolean;
+    chat?: CoffeeChat | null;
+    /** what the student would otherwise type in (a referral ask's role and posting) */
+    inputs?: DraftInputs;
+  } = {},
 ): Promise<ComposeOutcome> {
   const person = await db.people.get(personId);
   if (!person) return { kind: 'no_person' };
@@ -201,7 +214,7 @@ export async function composeDraft(
     if (!r.draft) return { kind: 'warmup_started', chat: r.chat! };
     return { kind: 'draft', draft: r.draft, reopened: false };
   }
-  const draft = await draftMessage(user, personId, kind, channel, chat?.id);
+  const draft = await draftMessage(user, personId, kind, channel, chat?.id, opts.inputs);
   return { kind: 'draft', draft, reopened: false };
 }
 

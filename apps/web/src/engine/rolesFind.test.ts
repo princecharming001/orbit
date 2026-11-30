@@ -1,7 +1,8 @@
 /**
- * Find people at X, in the open role: the three LinkedIn searches (a recruiter, the role, the student's school), who
- * is picked and why, what is kept so the role opened again does not search, each way a look can fail, and the two
- * actions (a first message, an intro through someone the student knows) adding the person only then.
+ * People at X, found in the open role: the look the pane makes by itself (one LinkedIn search for the company, at most
+ * once a week, kept in this browser), Search again (three searches: a recruiter, the role, the student's school), who
+ * is picked and why, each way a look can fail, and the row actions (Write first message, Warm up, an intro through
+ * someone the student knows) adding the person only then.
  */
 import type { Job, Person, RoleMatch, User } from '@orbit/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,8 +36,18 @@ vi.mock('./linkedinSearch', async (orig) => {
   };
 });
 
-const { askIntroToFind, findPeopleAt, findReason, forgetIntros, formerAt, keptFindsAt, writeToFind } =
-  await import('./rolesWayIn');
+const {
+  askIntroToFind,
+  findPeopleAt,
+  findReason,
+  findStep,
+  findsKey,
+  forgetIntros,
+  formerAt,
+  keptFindsAt,
+  warmUpFind,
+  writeToFind,
+} = await import('./rolesWayIn');
 
 const NOW = new Date('2026-11-24T15:00:00Z');
 
@@ -119,24 +130,56 @@ describe('Find people at X, where the role is open', () => {
     });
   });
 
-  it('looks for a recruiter, the role and alumni; picks only people there, the warmest first, each with why', async () => {
+  it('looks by itself with one search for the company; picks only people there, the warmest first, each with why', async () => {
+    linkedin.answer = (q) => ({
+      ok: true,
+      people:
+        q === 'Bask Health'
+          ? [
+              person('T1', 'Tom Bay', 'Software Engineer, Bask Health'),
+              person('X1', 'Max Ode', 'Recruiter at Google'),
+              person('R1', 'Rae Lin', 'Technical Recruiter at Bask Health'),
+              person('T2', 'Uma Rao', 'Operations at Bask Health', { mutualCount: 2 }),
+            ]
+          : [],
+    });
     const r = await findPeopleAt(user, match, NOW);
+    expect(linkedin.lookups).toEqual(['Bask Health']);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.people.map((f) => [f.name, f.picked, findReason(f, user), findStep(f)])).toEqual([
+      ['Uma Rao', 'there', '2 mutual connections', 'write'],
+      ['Rae Lin', 'recruiter', 'Recruits there', 'warm'],
+      ['Tom Bay', 'team', 'On the team', 'warm'],
+    ]);
+    // the one at another company is never picked, and looking adds nobody to People or the pipeline
+    expect(r.people.some((f) => f.name === 'Max Ode')).toBe(false);
+    expect(await db.people.where('userId').equals(user.id).count()).toBe(0);
+    expect(await db.chats.count()).toBe(0);
+    expect(await db.outbound.count()).toBe(0);
+    expect(await db.targetCompanies.count()).toBe(0);
+  });
+
+  it('Search again looks for a recruiter, the role and alumni, and adds who it finds to who was there', async () => {
+    await findPeopleAt(user, match, NOW);
+    expect(linkedin.lookups).toEqual(['Bask Health']);
+    const r = await findPeopleAt(user, match, NOW, { again: true });
     expect(linkedin.lookups).toEqual([
+      'Bask Health',
       'Bask Health recruiter',
       'Bask Health Software Engineer Intern',
       'Bask Health University of Michigan',
     ]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.people.map((f) => [f.name, f.picked, findReason(f, user)])).toEqual([
-      ['Ana Ruiz', 'alum', 'Also went to Michigan'],
+      // the first look's people stay where they were
       ['Uma Rao', 'team', '2 mutual connections'],
-      ['Rae Lin', 'recruiter', 'Recruits there'],
       ['Tom Bay', 'team', 'On the team'],
+      ['Vic Ito', 'team', 'On the team'],
+      // then the new ones, the warmest first
+      ['Ana Ruiz', 'alum', 'Also went to Michigan'],
+      ['Rae Lin', 'recruiter', 'Recruits there'],
     ]);
-    // the one at another company is never picked, and nobody joins Orbit by being found
-    expect(r.people.some((f) => f.name === 'Max Ode')).toBe(false);
     expect(await db.people.where('userId').equals(user.id).count()).toBe(0);
-    expect(await db.outbound.count()).toBe(0);
   });
 
   it('a result the recruiter search turned up whose headline does not say recruiter is not called one', async () => {
@@ -144,7 +187,7 @@ describe('Find people at X, where the role is open', () => {
       ok: true,
       people: q.includes('recruiter') ? [person('E1', 'Eli Fox', 'Designer at Bask Health')] : [],
     });
-    const r = await findPeopleAt(user, match, NOW);
+    const r = await findPeopleAt(user, match, NOW, { again: true });
     if (!r.ok) throw new Error(r.reason);
     expect(r.people.map((f) => [f.name, f.picked, findReason(f, user)])).toEqual([
       // no label of their own: the row shows the headline alone
@@ -152,64 +195,77 @@ describe('Find people at X, where the role is open', () => {
     ]);
   });
 
-  it('is kept: the role opened again, or the page reloaded, asks LinkedIn nothing', async () => {
+  it('is kept a week: the role opened again, or the page reloaded, asks LinkedIn nothing', async () => {
     expect(await keptFindsAt(user.id, 'Bask Health', NOW)).toBeUndefined();
     const first = await findPeopleAt(user, match, NOW);
-    expect(linkedin.lookups).toHaveLength(3);
+    expect(linkedin.lookups).toHaveLength(1);
     // again in the same visit
     expect(await findPeopleAt(user, match, NOW)).toEqual(first);
     expect(await keptFindsAt(user.id, 'bask health', NOW)).toEqual(first);
-    // after a reload (what this visit read is gone; the browser's copy is not)
+    // after a reload (what this visit read is gone; the browser's copy is not), six days on
     forgetIntros();
-    expect(await keptFindsAt(user.id, 'Bask Health', NOW)).toEqual(first);
-    expect(await findPeopleAt(user, match, NOW)).toEqual(first);
-    expect(linkedin.lookups).toHaveLength(3);
-    // a week on, the copy is too old to show
+    const later = new Date('2026-11-30T15:00:00Z');
+    expect(await keptFindsAt(user.id, 'Bask Health', later)).toEqual(first);
+    expect(await findPeopleAt(user, match, later)).toEqual(first);
+    expect(linkedin.lookups).toHaveLength(1);
+    // a week on, the copy is too old to show, and the next look searches once more
     forgetIntros();
-    expect(await keptFindsAt(user.id, 'Bask Health', new Date('2026-12-05T15:00:00Z'))).toBeUndefined();
+    const week = new Date('2026-12-02T15:00:00Z');
+    expect(await keptFindsAt(user.id, 'Bask Health', week)).toBeUndefined();
+    await findPeopleAt(user, match, week);
+    expect(linkedin.lookups).toHaveLength(2);
   });
 
-  it('nobody there: says so, and does not look again this visit', async () => {
+  it('nobody there: says so, and does not look again for a week, even after a reload', async () => {
     linkedin.answer = () => ({ ok: true, people: [person('X1', 'Max Ode', 'Engineer at Google')] });
     expect(await findPeopleAt(user, match, NOW)).toEqual({ ok: true, people: [] });
     expect(await findPeopleAt(user, match, NOW)).toEqual({ ok: true, people: [] });
-    expect(linkedin.lookups).toHaveLength(3);
+    forgetIntros();
+    expect(await findPeopleAt(user, match, NOW)).toEqual({ ok: true, people: [] });
+    expect(linkedin.lookups).toHaveLength(1);
   });
 
   it('LinkedIn not connected: says so without searching', async () => {
     linkedin.ready = false;
     expect(await findPeopleAt(user, match, NOW)).toEqual({ ok: false, reason: 'not_connected' });
+    expect(await findPeopleAt(user, match, NOW, { again: true })).toEqual({
+      ok: false,
+      reason: 'not_connected',
+    });
     expect(linkedin.lookups).toHaveLength(0);
   });
 
-  it('the daily limit, or LinkedIn not answering: the reason, and the next click looks again', async () => {
+  it('the daily limit, or LinkedIn not answering: the reason, nothing kept, and the next look searches', async () => {
     linkedin.answer = () => ({ ok: false, reason: 'limit' });
     expect(await findPeopleAt(user, match, NOW)).toEqual({ ok: false, reason: 'limit' });
     linkedin.answer = () => {
       throw new Error('offline');
     };
     expect(await findPeopleAt(user, match, NOW)).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await keptFindsAt(user.id, 'Bask Health', NOW)).toBeUndefined();
     linkedin.answer = BASK;
     const r = await findPeopleAt(user, match, NOW);
-    expect(r.ok && r.people.length).toBe(4);
+    expect(r.ok && r.people.length).toBe(3);
   });
 
-  it('this browser’s own LinkedIn spends a search each, and stops at the daily limit', async () => {
+  it('this browser’s own LinkedIn spends one of the day’s searches, and stops at the daily limit', async () => {
     const { DAILY, readBudget, writeBudget } = await import('./enrichment/store');
     const day = (await readBudget(user.id, NOW)).day;
     await writeBudget(user.id, { day, used: { search: DAILY.search - 1 } });
     const r = await findPeopleAt(user, match, NOW);
-    // one search was left: the recruiter is found, and the look stops there
-    expect(linkedin.lookups).toEqual(['Bask Health recruiter']);
-    expect(r.ok && r.people.map((f) => f.name)).toEqual(['Rae Lin']);
+    // one search was left: the look makes it, and the day's searches are now spent
+    expect(linkedin.lookups).toEqual(['Bask Health']);
+    expect(r.ok && r.people.length).toBe(3);
+    expect((await readBudget(user.id, NOW)).used.search).toBe(DAILY.search);
+    // what it found is forgotten (the day's count is not): the next look has no search left
     forgetIntros();
-    await db.kv.clear();
-    await writeBudget(user.id, { day, used: { search: DAILY.search } });
+    await db.kv.delete(findsKey(user.id, 'Bask Health'));
     expect(await findPeopleAt(user, match, NOW)).toEqual({ ok: false, reason: 'limit' });
+    expect(linkedin.lookups).toHaveLength(1);
   });
 
-  it('Write first adds the person and writes the first message; nothing is sent', async () => {
-    const r = await findPeopleAt(user, match, NOW);
+  it('Write first message adds the person and writes it; nothing is sent, and no target is made', async () => {
+    const r = await findPeopleAt(user, match, NOW, { again: true });
     if (!r.ok) throw new Error(r.reason);
     const rae = r.people.find((f) => f.name === 'Rae Lin')!;
     const out = await writeToFind(user, match, rae);
@@ -222,15 +278,24 @@ describe('Find people at X, where the role is open', () => {
     expect(drafts.map((d) => [d.kind, d.status])).toEqual([['outreach', 'draft']]);
     // no warm-up was started in its place: the student asked to write
     expect((await db.chats.where('personId').equals(people[0]!.id).first())?.stage).not.toBe('warming');
-    // the role is what the company's target names, so the message can
-    expect(await db.targetCompanies.where('userId').equals(user.id).first()).toMatchObject({
-      nameRaw: 'Bask Health',
-      role: 'Software Engineer Intern',
-    });
+    // writing to someone does not quietly make the company a target
+    expect(await db.targetCompanies.where('userId').equals(user.id).count()).toBe(0);
     // a second click reopens the same message
     const again = await writeToFind(user, match, rae);
     expect(again.kind === 'draft' && out.kind === 'draft' && again.draft.id === out.draft.id).toBe(true);
     expect(await db.people.where('userId').equals(user.id).count()).toBe(1);
+  });
+
+  it('Warm up adds the person, and only that person; the others found stay search results', async () => {
+    const r = await findPeopleAt(user, match, NOW);
+    if (!r.ok) throw new Error(r.reason);
+    const tom = r.people.find((f) => f.name === 'Tom Bay')!;
+    expect(findStep(tom)).toBe('warm');
+    const out = await warmUpFind(user, match, tom);
+    expect(['warmup', 'draft']).toContain(out.kind);
+    const people = await db.people.where('userId').equals(user.id).toArray();
+    expect(people.map((p) => [p.displayName, p.linkedinMemberId])).toEqual([['Tom Bay', 'T1']]);
+    expect(await db.targetCompanies.count()).toBe(0);
   });
 
   it('through someone the student knows: the person is added and the friend is asked for the intro', async () => {

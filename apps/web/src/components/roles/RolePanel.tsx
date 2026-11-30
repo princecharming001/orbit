@@ -1,19 +1,30 @@
 /**
- * One role, open beside the list (or as a full-height sheet on a phone), in the order a student decides in. The
- * header (title, company, place, pay, and Apply with where it goes) stays in place while the rest scrolls. Then the
- * way in, since it is what Orbit is for: the people the student knows there, alumni, and intros through friends,
- * each with one button that writes the message right here; Find people looks on LinkedIn without leaving. Then why
- * the score is what it is (the posting's must-haves, met or missing; the parts of the score behind one click), what
- * the job is day to day, and the dealbreakers that apply to this student. After Apply the same row asks whether they
- * applied, then holds when they did and a one-line note.
+ * One role, open beside the list (or as a full-height sheet on a phone), with only what a student needs to decide and
+ * act, in the order they do it:
+ *
+ *   1. the header: the title, the company, and Apply (on a phone Apply is a bar at the foot instead)
+ *   2. Your way in: the people, each with one action that writes the message right here. With no way in, Orbit looks
+ *      on LinkedIn by itself as the pane opens and lists who it found (useRolePeople); Search again is the one button
+ *   3. Why this score: the posting's must-haves, met or not, and the parts of the score behind See the breakdown
+ *   4. What you'd do: two or three lines on the work, from the same read that scored it
+ *   5. Dealbreakers, only when one applies to this student
+ *   6. After applying: the status and a one-line note, once they said they applied
+ *
+ * Writing to someone never makes the company a target or starts a warm-up by itself: Add to targets is its own
+ * button, with Undo.
  */
-import type { DismissReason, MatchStatus, RoleMatch, User } from '@orbit/core';
+import {
+  type DismissReason,
+  type MatchStatus,
+  normalizeCompany,
+  type RoleMatch,
+  type User,
+} from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Bookmark, BookmarkCheck, Check, ChevronDown, ExternalLink, TriangleAlert, X } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Check, ChevronDown, ExternalLink, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
-import type { FindStop } from '../../engine/companyFinds';
 import {
   type AppliedNote,
   appliedKey,
@@ -22,6 +33,7 @@ import {
   BAND_WORDS,
   DISMISS_REASONS,
   dealbreakersOf,
+  ESTIMATED_WORDS,
   mustHaves,
   partWords,
   type RoleIntro,
@@ -29,28 +41,31 @@ import {
   saveAppliedNote,
 } from '../../engine/roles';
 import {
+  addRoleTarget,
   askIntroForRole,
-  askIntroToFind,
   askReferral,
-  findPeopleAt,
   findReason,
-  formerAt,
-  type Introducer,
+  findStep,
   introsAt,
-  keptFindsAt,
   type RoleFind,
   type WayInResult,
+  warmUpFind,
   writeFirst,
   writeToFind,
 } from '../../engine/rolesWayIn';
+import { removeTargetCompany } from '../../engine/settings';
 import { Avatar, Button, cx, Skeleton, useToast } from '../../ui';
 import { RowMenu } from '../../ui/RowMenu';
 import { CompanyLogo } from '../CompanyLogo';
 import { MessagePane } from '../DraftMessage';
-import { FactsLine, FitRing } from './RoleCards';
+import { FitRing } from './RoleCards';
 import { companyHref } from './RolesTable';
+import { useRolePeople } from './useRolePeople';
 
 const CLOSE_WORDS = ['', 'Light tie', 'Warm tie', 'Strong tie', 'Close tie'];
+const PINNED =
+  'sticky top-0 z-10 pt-7 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-5 after:bg-gradient-to-b after:from-canvas after:to-transparent';
+const firstName = (name: string) => name.split(' ')[0] ?? name;
 
 export function RolePanel({
   match,
@@ -97,47 +112,41 @@ export function RolePanel({
   const closed = !!j.closedAt || match.state === 'gone';
   const work = match.answers?.dayToDay ?? [];
   const breakers = dealbreakersOf(match);
-  const pad = sheet ? 'px-5' : 'px-7';
-  const step = <ApplyStep match={match} user={user} closed={closed} wide={sheet} onStatus={onStatus} />;
+  const pad = sheet ? 'px-5' : 'px-8';
+  const step = <ApplyStep match={match} closed={closed} wide={sheet} onStatus={onStatus} />;
   return (
     <div
-      className={cx('role-in text-[13.5px] leading-[20px]', sheet && 'flex min-h-full flex-col')}
+      className={cx('role-in text-[14px] leading-[21px]', sheet && 'flex min-h-full flex-col')}
       data-testid="role-panel"
     >
-      <header
-        className={cx(
-          pad,
-          'border-b border-line-2 bg-canvas pb-4',
-          sheet ? 'pt-4' : 'sticky top-0 z-10 pt-6',
-        )}
-      >
-        <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[8px] bg-canvas-2">
-            <CompanyLogo name={j.companyName} domain={j.companyDomain} size={36} decorative />
+      {/* beside the list the header is pinned while the rest scrolls: what passes under it fades, never cut by a line */}
+      <header className={cx(pad, 'bg-canvas pb-5', sheet ? 'pt-5' : PINNED)}>
+        <div className="flex items-start gap-3.5">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center">
+            <CompanyLogo
+              name={j.companyName}
+              domain={j.companyDomain}
+              size={40}
+              decorative
+              className="!rounded-[10px]"
+            />
           </span>
           <div className="min-w-0 flex-1">
             <h2
-              className="text-[16px] font-medium leading-[22px] tracking-[-0.01em]"
+              className="text-[18px] font-semibold leading-[24px] tracking-[-0.015em]"
               data-testid="role-panel-title"
             >
               {j.title}
             </h2>
-            <FactsLine
-              match={match}
-              testId="role-panel-facts"
-              className="mt-0.5 text-[13px] text-ink-3"
-              company={
-                <Link
-                  to={companyHref(j.companyName, paths)}
-                  className="text-ink-2 hover:text-ink hover:underline"
-                  data-testid="role-panel-company"
-                >
-                  {j.companyName}
-                </Link>
-              }
-            />
+            <Link
+              to={companyHref(j.companyName, paths)}
+              className="mt-0.5 inline-block text-[14px] text-ink-2 hover:text-ink hover:underline"
+              data-testid="role-panel-company"
+            >
+              {j.companyName}
+            </Link>
           </div>
-          <div className="-mr-1.5 -mt-0.5 flex shrink-0 items-center">
+          <div className="-mr-2 -mt-1 flex shrink-0 items-center">
             <button
               type="button"
               onClick={onSave}
@@ -189,35 +198,24 @@ export function RolePanel({
             />
           </div>
         </div>
-        {!sheet && <div className="mt-4">{step}</div>}
+        {!sheet && <div className="mt-5">{step}</div>}
       </header>
 
-      <div className={cx(pad, 'pb-8', sheet && 'flex-1')}>
-        <Section title="Your way in" testId="role-panel-way-in" first>
+      <div className={cx(pad, 'space-y-9 pb-10 pt-3', sheet && 'flex-1')}>
+        <Section title="Your way in" testId="role-panel-way-in">
           <WayIn match={match} user={user} path={path} intros={intros} />
         </Section>
 
         <Section title="Why this score" testId="role-panel-fit">
-          {match.fit ? (
-            <WhyScore match={match} sources={sources} />
-          ) : (
-            <p className="text-ink-2" data-testid="role-panel-rough">
-              Not read closely yet.{' '}
-              {match.roughFit
-                ? `${Math.round(match.roughFit.skills * 100)}% of the skills it names are on your profile${
-                    match.roughFit.level ? ', at your level' : ''
-                  }.`
-                : ''}
-            </p>
-          )}
+          <WhyScore match={match} sources={sources} />
         </Section>
 
         {work.length > 0 && (
           <Section title="What you'd do" testId="role-panel-work">
-            <ul className="space-y-1.5">
+            <ul className="space-y-2 text-ink-2">
               {work.map((w) => (
-                <li key={w} className="flex gap-2.5">
-                  <span className="mt-[9px] h-[3px] w-[3px] shrink-0 rounded-full bg-ink-3" aria-hidden />
+                <li key={w} className="flex gap-3">
+                  <span className="mt-[10px] h-[4px] w-[4px] shrink-0 rounded-full bg-line" aria-hidden />
                   {w}
                 </li>
               ))}
@@ -227,20 +225,25 @@ export function RolePanel({
 
         {breakers.length > 0 && (
           <Section title="Dealbreakers" testId="role-panel-dealbreakers">
-            <ul className="space-y-1.5">
+            <ul className="space-y-2">
               {breakers.map((c) => (
                 <li
                   key={c.kind}
-                  className="flex items-start gap-2.5"
-                  title={c.quote ? `The posting says: "${c.quote}"` : undefined}
+                  className="flex items-start gap-3"
                   data-testid="role-panel-dealbreaker"
                   data-kind={c.kind}
                 >
-                  <TriangleAlert size={14} className="mt-[3px] shrink-0 text-warn" aria-hidden />
+                  <TriangleAlert size={15} className="mt-[3px] shrink-0 text-warn" aria-hidden />
                   {c.label}
                 </li>
               ))}
             </ul>
+          </Section>
+        )}
+
+        {acted && (
+          <Section title="After applying" testId="role-panel-after">
+            <AfterApplying match={match} user={user} onStatus={onStatus} />
           </Section>
         )}
       </div>
@@ -258,19 +261,19 @@ export function RolePanel({
 export function RolePanelSkeleton() {
   return (
     <div className="loading-in" data-testid="role-panel-skeleton" aria-hidden>
-      <div className="border-b border-line-2 px-7 pb-4 pt-6">
-        <div className="flex items-start gap-3">
-          <Skeleton className="h-9 w-9 !rounded-[8px]" />
+      <div className="px-8 pb-5 pt-7">
+        <div className="flex items-start gap-3.5">
+          <Skeleton className="h-10 w-10 !rounded-[10px]" />
           <span className="flex-1 space-y-2 py-0.5">
             <Skeleton className="h-4 w-56" />
-            <Skeleton className="h-3 w-40" />
+            <Skeleton className="h-3 w-24" />
           </span>
         </div>
-        <Skeleton className="mt-4 h-9 w-24" />
+        <Skeleton className="mt-5 h-9 w-24" />
       </div>
-      <div className="px-7">
+      <div className="space-y-9 px-8 pt-3">
         {[3, 3, 2].map((rows, s) => (
-          <div key={s} className={cx('py-6', s > 0 && 'border-t border-line-2')}>
+          <div key={s}>
             <Skeleton className="mb-4 h-3.5 w-28" />
             <div className="space-y-3">
               {Array.from({ length: rows }, (_, i) => (
@@ -284,42 +287,28 @@ export function RolePanelSkeleton() {
   );
 }
 
-function Section({
-  title,
-  children,
-  testId,
-  first,
-}: {
-  title: string;
-  children: ReactNode;
-  testId?: string;
-  first?: boolean;
-}) {
+function Section({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
   return (
-    <section
-      className={cx('py-6', !first && 'border-t border-line-2')}
-      aria-label={title}
-      data-testid={testId}
-    >
-      <h3 className="mb-3 text-[13.5px] font-medium">{title}</h3>
+    // scrolled to (a field focused, a link to it), a section stops clear of the pinned header or the sheet's Apply bar
+    <section aria-label={title} className="scroll-mb-32 scroll-mt-40" data-testid={testId}>
+      <h3 className="mb-3 text-[12px] font-medium uppercase tracking-[0.06em] text-ink-3">{title}</h3>
       {children}
     </section>
   );
 }
 
 /**
- * Apply, and what follows it, in one place: the button with where it goes; once pressed, "Did you apply?" in the
- * same row; once answered, when they applied and a one-line note. `wide` (the sheet's bar) gives Apply the full width.
+ * Apply, in the header (or the sheet's foot): the button with where it goes; once pressed, "Did you apply?" in the
+ * same place; once they did, a quiet line saying so, with the posting one click away. `wide` (the sheet's bar) gives
+ * Apply the full width.
  */
 function ApplyStep({
   match,
-  user,
   closed,
   wide,
   onStatus,
 }: {
   match: RoleMatch;
-  user: User;
   closed: boolean;
   wide?: boolean;
   onStatus: (s: MatchStatus) => void;
@@ -328,46 +317,27 @@ function ApplyStep({
   const apply = applyWhere(j);
   const acted = match.status === 'applied' || match.status === 'interviewing';
   const [asking, setAsking] = useState(false);
-  const kept = useLiveQuery(
-    async () => ((await db.kv.get(appliedKey(user.id, match.id)))?.value ?? null) as AppliedNote | null,
-    [user.id, match.id],
-  );
-  const [note, setNote] = useState<string>();
-  const shown = note ?? kept?.note ?? '';
-  const keep = () => {
-    if (note !== undefined && note.trim() !== (kept?.note ?? ''))
-      void saveAppliedNote(user.id, match.id, note);
-  };
   if (acted)
     return (
-      <div
-        className={cx('flex min-h-9 gap-x-3 gap-y-2', wide ? 'flex-col' : 'flex-wrap items-center')}
-        data-testid="role-applied"
+      <p
+        className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 text-ink-2"
+        data-testid="role-applied-head"
       >
-        <span
-          className="inline-flex shrink-0 items-center gap-1.5 font-medium"
-          data-testid="role-applied-when"
-        >
+        <span className="inline-flex items-center gap-1.5 font-medium text-ink">
           <Check size={15} strokeWidth={2.5} className="text-accent" aria-hidden />
-          {appliedWords(match.status, kept ?? undefined)}
+          {match.status === 'interviewing' ? 'Interviewing' : 'Applied'}
         </span>
-        <input
-          value={shown}
-          onChange={(e) => setNote(e.target.value)}
-          onBlur={keep}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-          }}
-          maxLength={200}
-          placeholder="Add a note, like who you spoke to"
-          aria-label="A note on this application"
-          className={cx(
-            'h-9 min-w-0 rounded-[6px] border border-transparent bg-canvas-2 px-3 text-[13.5px] placeholder:text-ink-3 focus:border-line focus:bg-canvas focus:outline-none',
-            wide ? 'w-full shrink-0' : 'flex-1',
-          )}
-          data-testid="role-applied-note"
-        />
-      </div>
+        {apply.href && (
+          <a
+            href={apply.href}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="inline-flex items-center gap-1 text-[13px] text-ink-3 hover:text-ink hover:underline"
+          >
+            Open posting <ExternalLink size={12} aria-hidden />
+          </a>
+        )}
+      </p>
     );
   if (closed)
     return (
@@ -404,61 +374,126 @@ function ApplyStep({
         rel="noreferrer noopener"
         onClick={() => setAsking(true)}
         className={cx(
-          'inline-flex items-center justify-center gap-1.5 rounded-[6px] bg-ink px-4 font-medium text-white hover:bg-[#262626]',
+          'inline-flex items-center justify-center gap-1.5 rounded-[8px] bg-ink px-5 font-medium text-white hover:bg-[#262626]',
           wide ? 'h-11 text-[15px]' : 'h-9 text-[14px]',
         )}
         data-testid="role-panel-open-posting"
       >
         Apply <ExternalLink size={13} aria-hidden />
       </a>
-      <span className={cx('text-[12px] text-ink-3', wide && 'text-center')} data-testid="role-apply-where">
+      <span className={cx('text-[12.5px] text-ink-3', wide && 'text-center')} data-testid="role-apply-where">
         Applies on {apply.words}
       </span>
     </div>
   );
 }
 
+/** After applying: when (or that they are interviewing) and a one-line note, kept in this browser. */
+function AfterApplying({
+  match,
+  user,
+  onStatus,
+}: {
+  match: RoleMatch;
+  user: User;
+  onStatus: (s: MatchStatus) => void;
+}) {
+  const kept = useLiveQuery(
+    async () => ((await db.kv.get(appliedKey(user.id, match.id)))?.value ?? null) as AppliedNote | null,
+    [user.id, match.id],
+  );
+  const [note, setNote] = useState<string>();
+  const shown = note ?? kept?.note ?? '';
+  const keep = () => {
+    if (note !== undefined && note.trim() !== (kept?.note ?? ''))
+      void saveAppliedNote(user.id, match.id, note);
+  };
+  return (
+    <div data-testid="role-applied">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="inline-flex items-center gap-1.5 font-medium" data-testid="role-applied-when">
+          {appliedWords(match.status, kept ?? undefined)}
+        </span>
+        {match.status === 'applied' && (
+          <button
+            type="button"
+            onClick={() => onStatus('interviewing')}
+            className="text-[13px] text-ink-3 underline-offset-2 hover:text-ink hover:underline"
+            data-testid="role-applied-interviewing"
+          >
+            Now interviewing
+          </button>
+        )}
+      </div>
+      <input
+        value={shown}
+        onChange={(e) => setNote(e.target.value)}
+        onBlur={keep}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+        maxLength={200}
+        placeholder="Add a note, like who you spoke to"
+        aria-label="A note on this application"
+        className="mt-2 h-9 w-full border-0 border-b border-line-2 bg-transparent px-0 text-[14px] placeholder:text-ink-3 focus:border-ink-3 focus:outline-none"
+        data-testid="role-applied-note"
+      />
+    </div>
+  );
+}
+
 /**
- * Why the score is what it is: the ring with its band and the strongest reason, then the posting's must-haves, each
- * met or missing. The parts of the score are one click away, closed until asked for.
+ * Why the score is what it is: the ring with its band, then the posting's must-haves, each met or not in plain
+ * words. The parts of the score are one click away, closed until asked for.
  */
 function WhyScore({ match, sources }: { match: RoleMatch; sources?: ('resume' | 'linkedin')[] }) {
-  const f = match.fit!;
+  const f = match.fit;
   const [open, setOpen] = useState(false);
   const musts = mustHaves(match);
-  const reason = match.reason ?? match.answers?.reason;
-  const thin = f.caps.find((c) => c.kind === 'thin');
+  const thin = f?.caps.find((c) => c.kind === 'thin');
   const parts = partWords(match, sources);
+  const doc = (sources ?? ['resume']).includes('resume') ? 'resume' : 'profile';
   return (
     <div>
       <div className="flex items-center gap-3">
         <FitRing match={match} size={44} />
         <div className="min-w-0">
-          <p className="font-medium">{BAND_WORDS[f.band]}</p>
-          {reason && (
-            <p className="text-[13px] text-ink-2" data-testid="role-panel-reason">
-              {reason}
+          <p className="font-medium">{f ? BAND_WORDS[f.band] : 'Not scored yet'}</p>
+          {f?.estimated && (
+            <p className="text-[13px] text-ink-3" data-testid="role-panel-estimated">
+              {ESTIMATED_WORDS}
             </p>
           )}
         </div>
       </div>
       {musts.length > 0 ? (
-        <ul className="mt-4 space-y-2" data-testid="role-panel-reqs">
+        <ul className="mt-4 space-y-2.5" data-testid="role-panel-reqs">
           {musts.map((s) => (
             <li
               key={s.name}
-              className="flex items-center gap-2.5"
+              className="flex items-start gap-3"
               data-testid="role-panel-req"
               data-have={s.met ? 'have' : 'missing'}
             >
-              {s.met ? (
-                <Check size={15} strokeWidth={2.5} className="shrink-0 text-accent" aria-hidden />
-              ) : (
-                <X size={15} strokeWidth={2.25} className="shrink-0 text-ink-3" aria-hidden />
-              )}
-              <span className="min-w-0 flex-1 truncate">{s.name}</span>
-              <span className={cx('shrink-0 text-[12px] text-ink-3', !s.listedOnly && s.met && 'sr-only')}>
-                {!s.met ? 'Missing' : s.listedOnly ? 'Listed only' : 'Met'}
+              <span
+                className={cx(
+                  'mt-[2px] flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full',
+                  !s.met
+                    ? 'border border-line'
+                    : s.listedOnly
+                      ? 'border border-accent text-accent'
+                      : 'bg-accent text-white',
+                )}
+                aria-hidden
+              >
+                {s.met && <Check size={11} strokeWidth={3} />}
+              </span>
+              <span className={cx('min-w-0', !s.met && 'text-ink-2')}>
+                {!s.met
+                  ? `${s.name} is not on your ${doc}`
+                  : s.listedOnly
+                    ? `${s.name} is listed, not shown in your work`
+                    : `You have ${s.name}`}
               </span>
             </li>
           ))}
@@ -476,23 +511,23 @@ function WhyScore({ match, sources }: { match: RoleMatch; sources?: ('resume' | 
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
-            className="-ml-1.5 mt-3 inline-flex h-7 items-center gap-1 rounded-[6px] px-1.5 text-[13px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
+            className="-ml-1.5 mt-3 inline-flex h-7 items-center gap-1 rounded-[6px] px-1.5 text-[13px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
             data-testid="role-breakdown-toggle"
           >
             {open ? 'Hide the breakdown' : 'See the breakdown'}
             <ChevronDown size={14} className={cx('transition-transform', open && 'rotate-180')} aria-hidden />
           </button>
           {open && (
-            <ul className="role-in mt-3 grid grid-cols-2 gap-x-8 gap-y-4" data-testid="role-panel-parts">
+            <ul className="role-in mt-3 space-y-3" data-testid="role-panel-parts">
               {parts.map((p) => (
-                <li key={p.part} title={p.words} data-testid="role-panel-part" data-part={p.part}>
-                  <div className="flex items-baseline justify-between text-[12.5px]">
-                    <span>{p.name}</span>
+                <li key={p.part} data-testid="role-panel-part" data-part={p.part}>
+                  <div className="flex items-baseline justify-between gap-3 text-[13px]">
+                    <span className="font-medium">{p.name}</span>
                     <span className="tabular-nums text-ink-3">
                       {p.value === undefined ? 'Not asked' : `${Math.round(p.value * 100)}%`}
                     </span>
                   </div>
-                  <span className="mt-1.5 block h-[4px] overflow-hidden rounded-full bg-line-2" aria-hidden>
+                  <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-line-2" aria-hidden>
                     {p.value !== undefined && (
                       <span
                         className="block h-full rounded-full bg-accent"
@@ -500,7 +535,7 @@ function WhyScore({ match, sources }: { match: RoleMatch; sources?: ('resume' | 
                       />
                     )}
                   </span>
-                  <span className="sr-only">{p.words}</span>
+                  <p className="mt-1.5 text-[12.5px] leading-[18px] text-ink-3">{p.words}</p>
                 </li>
               ))}
             </ul>
@@ -515,7 +550,8 @@ type Person = { id: string; name: string; photoUrl?: string; title?: string };
 
 /**
  * The people in, best first: the ones the student knows (a referral ask), alumni (a first message), then intros
- * through a friend (an intro request). One button each, the message written and shown under them.
+ * through a friend (an intro request). With none of these, the people LinkedIn shows at the company, found as the
+ * pane opens. One action each, the message written and shown under them.
  */
 function WayIn({
   match,
@@ -529,28 +565,12 @@ function WayIn({
   intros?: RoleIntro[];
 }) {
   const company = match.job.companyName;
-  const [looked, setLooked] = useState<Looked>({ phase: 'idle' });
-  const [former, setFormer] = useState<Introducer>();
-  // the people found here whom the student acted on: their row stays where it is, with its message under it
-  const [acted, setActed] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    // a look made earlier (this visit, or kept in this browser) shows at once: opening the role never searches
-    void keptFindsAt(user.id, company).then(
-      (r) => live && r?.ok && setLooked({ phase: 'done', people: r.people }),
-    );
-    void formerAt(user.id, company).then((f) => live && setFormer(f));
-    return () => {
-      live = false;
-    };
-  }, [user.id, company]);
-  const find = async () => {
-    setLooked({ phase: 'looking' });
-    const r = await findPeopleAt(user, match);
-    setLooked(r.ok ? { phase: 'done', people: r.people } : { phase: 'failed', reason: r.reason });
-  };
-  const found = looked.phase === 'done' ? looked.people : NO_FINDS;
-  // the found people Orbit has (they were added from here, or were there already), by their LinkedIn member id
+  const toast = useToast();
+  const warm = path.known.length + path.alumni.length + (intros?.length ?? 0) > 0;
+  // no way in: Orbit looks on LinkedIn by itself; with one, only when asked (More people at X)
+  const { look, find, again } = useRolePeople(user, match, intros === undefined ? undefined : !warm);
+  // who LinkedIn found there (one empty list for none, so the query below is not asked again on each render)
+  const found = look.phase === 'done' ? look.people : NO_FINDS;
   const joined = useLiveQuery(async () => {
     const ids = new Set(found.map((f) => f.raw.memberId));
     if (!ids.size) return new Map<string, string>();
@@ -561,11 +581,26 @@ function WayIn({
       .toArray();
     return new Map(mine.map((p) => [p.linkedinMemberId!, p.id]));
   }, [user.id, found]);
-  const actedIds = new Set(acted.map((m) => joined?.get(m)).filter(Boolean));
-  // who could introduce the student to a stranger there: the closest person they know there, or one who left
-  const via: Introducer | undefined = path.known[0]
-    ? { id: path.known[0].id, name: path.known[0].name }
-    : former;
+  const target = useLiveQuery(
+    () =>
+      db.targetCompanies
+        .where('userId')
+        .equals(user.id)
+        .filter((t) => normalizeCompany(t.nameRaw) === normalizeCompany(company))
+        .first()
+        .then((t) => t ?? null),
+    [user.id, company],
+  );
+  const addTarget = async () => {
+    const r = await addRoleTarget(user, match);
+    toast.push({
+      text: r.added ? `${company} is a target now.` : `${company} was a target already.`,
+      tone: 'good',
+      ...(r.added && r.id
+        ? { action: { label: 'Undo', onClick: () => void removeTargetCompany(r.id!) } }
+        : {}),
+    });
+  };
   type Row = {
     key: string;
     person: Person;
@@ -583,7 +618,7 @@ function WayIn({
       person: p,
       // how close they are first: it is why this person, and the part that must not be cut off
       line: [CLOSE_WORDS[p.level], p.title].filter(Boolean).join(' · '),
-      action: 'Ask for a referral',
+      action: `Ask ${firstName(p.name)} to refer you`,
       testId: 'role-panel-known',
       buttonId: 'role-ask-referral',
       run: () => askReferral(user, match, p.id),
@@ -592,7 +627,7 @@ function WayIn({
       key: `a:${p.id}`,
       person: p,
       line: ['Alum', p.title].filter(Boolean).join(' · '),
-      action: `Write to ${p.name.split(' ')[0]}`,
+      action: `Write to ${firstName(p.name)}`,
       testId: 'role-panel-alum',
       buttonId: 'role-write',
       run: () => writeFirst(user, match, p.id),
@@ -602,146 +637,122 @@ function WayIn({
       person: { id: i.to.id, name: i.to.name, photoUrl: i.to.photoUrl, title: i.to.title },
       line: (
         <>
-          {i.to.title ? `${i.to.title} · ` : ''}via{' '}
-          <Link to={`/people/${i.via.id}`} className="hover:underline">
+          {i.to.title ? `${i.to.title} · ` : ''}through{' '}
+          <Link to={`/people/${i.via.id}`} className="hover:text-ink hover:underline">
             {i.via.name}
           </Link>
         </>
       ),
-      action: `Ask ${i.via.name.split(' ')[0]} for an intro`,
+      action: `Ask ${firstName(i.via.name)} to introduce you`,
       testId: 'role-panel-intro',
       buttonId: 'role-ask-intro',
       run: () => askIntroForRole(user, match, i),
     })),
-  ]
-    .filter((r) => !actedIds.has(r.person.id))
-    .slice(0, 3);
+  ].slice(0, 3);
   const shown = new Set(rows.map((r) => r.person.id));
-  // people LinkedIn found there: through someone the student knows when there is one, a first message otherwise
+  // people LinkedIn found there: a first message when there is something to open with, a warm-up otherwise
   const finds: Row[] = found
     .map((f) => ({ f, personId: joined?.get(f.raw.memberId) }))
     .filter(({ personId }) => !personId || !shown.has(personId))
     .map(({ f, personId }) => {
-      const act = <T,>(run: () => Promise<T>) => {
-        setActed((a) => (a.includes(f.raw.memberId) ? a : [...a, f.raw.memberId]));
-        return run();
-      };
+      const write = findStep(f) === 'write';
       return {
         key: `f:${f.id}`,
         person: { id: personId ?? f.id, name: f.name, photoUrl: f.photoUrl },
         // their LinkedIn profile until they are in Orbit, their page here after
         href: personId ? undefined : f.profileUrl,
         linked: !!personId,
-        line: via ? (
-          <>
-            via{' '}
-            <Link to={`/people/${via.id}`} className="hover:underline">
-              {via.name}
-            </Link>
-            {via.former ? ', who worked there' : ''}
-            {f.headline ? ` · ${f.headline}` : ''}
-          </>
-        ) : (
-          [findReason(f, user), f.headline].filter(Boolean).join(' · ')
-        ),
-        action: via ? `Ask ${via.name.split(' ')[0]} for an intro` : 'Write first',
+        line: [findReason(f, user), f.headline].filter(Boolean).join(' · '),
+        action: write ? 'Write first message' : 'Warm up',
         testId: 'role-panel-found',
-        buttonId: via ? 'role-find-intro' : 'role-find-write',
-        run: () => act(() => (via ? askIntroToFind(user, match, f, via) : writeToFind(user, match, f))),
+        buttonId: write ? 'role-find-write' : 'role-find-warm',
+        run: () => (write ? writeToFind(user, match, f) : warmUpFind(user, match, f)),
       };
     });
-  const any = rows.length + finds.length > 0;
+  const reading = intros === undefined && !warm;
+  const looking = look.phase === 'looking' || (!warm && !reading && look.phase === 'idle');
   const mapHref = `/map?reach=1&company=${encodeURIComponent(company)}`;
+  // what the look on LinkedIn came to, in one sentence (with no way in, it follows "No one you know is at X yet.")
+  const status =
+    look.phase === 'done' && finds.length === 0 ? (
+      <span data-testid="role-find-none">
+        LinkedIn shows nobody {warm ? 'else ' : ''}there Orbit can reach yet.{' '}
+        <Link to={mapHref} className={QUIET_LINK} data-testid="role-find-map">
+          Open the Map
+        </Link>
+      </span>
+    ) : look.phase === 'failed' && look.reason === 'not_connected' ? (
+      <span data-testid="role-find-connect">
+        <Link to="/settings/integrations" className="font-medium text-ink underline underline-offset-2">
+          Connect LinkedIn
+        </Link>{' '}
+        and Orbit finds people at {company}.
+      </span>
+    ) : look.phase === 'failed' && look.reason === 'limit' ? (
+      <span data-testid="role-find-limit">
+        Orbit has used today's LinkedIn searches. It looks again tomorrow.
+      </span>
+    ) : look.phase === 'failed' ? (
+      <span data-testid="role-find-error">Orbit could not reach LinkedIn just now.</span>
+    ) : undefined;
   return (
     <div>
-      {rows.length === 0 && intros === undefined && looked.phase === 'idle' && (
-        // who could introduce them is still being read: two rows in the shape the people will take
+      {!warm && !reading && (
+        <p className="mb-3 text-ink-2" data-testid="role-panel-way-none">
+          No one you know is at {company} yet.{' '}
+          {looking ? 'Orbit is looking on LinkedIn.' : finds.length ? 'These people work there.' : status}
+        </p>
+      )}
+      {rows.length + finds.length > 0 && (
+        <ul className="-my-1">
+          {[...rows, ...finds].map(({ key, ...r }) => (
+            <WayRow key={key} {...r} />
+          ))}
+        </ul>
+      )}
+      {(reading || looking) && (
+        // still reading who could introduce them, or looking on LinkedIn: rows in the shape the people will take
         <div
-          className="loading-in space-y-3 py-1"
+          className={cx('loading-in space-y-4', rows.length > 0 && 'mt-3')}
           role="status"
-          aria-label="Looking for a way in"
-          data-testid="role-panel-way-reading"
+          aria-label={reading ? 'Looking for a way in' : `Looking for people at ${company}`}
+          data-testid={reading ? 'role-panel-way-reading' : 'role-find-looking'}
         >
-          {[0, 1].map((i) => (
+          {[0, 1, 2].slice(0, reading ? 2 : 3).map((i) => (
             <div key={i} className="flex items-center gap-3">
-              <Skeleton className="h-8 w-8 !rounded-full" />
+              <Skeleton className="h-9 w-9 !rounded-full" />
               <span className="flex-1 space-y-1.5">
-                <Skeleton className="h-3" style={{ width: i ? 120 : 150 }} />
-                <Skeleton className="h-2.5" style={{ width: i ? 180 : 210 }} />
+                <Skeleton className="h-3" style={{ width: [140, 110, 125][i] }} />
+                <Skeleton className="h-2.5" style={{ width: [200, 170, 185][i] }} />
               </span>
-              <Skeleton className="h-8 w-28" />
             </div>
           ))}
         </div>
       )}
-      {rows.length === 0 && intros !== undefined && !(looked.phase === 'done' && !finds.length) && (
-        <p className="text-ink-2" data-testid="role-panel-way-none">
-          No one you know is at {company} yet.
-        </p>
-      )}
-      <ul className={cx('space-y-1', rows.length === 0 && finds.length > 0 && 'mt-2')}>
-        {[...rows, ...finds].map(({ key, ...r }, i) => (
-          <WayRow key={key} {...r} lead={i === 0} />
-        ))}
-      </ul>
-      {(looked.phase === 'idle' || looked.phase === 'looking') && (
-        <Button
-          variant={rows.length ? 'ghost' : 'secondary'}
-          size="sm"
-          className={rows.length ? 'mt-1.5 -ml-3' : 'mt-3'}
-          onClick={() => void find()}
-          loading={looked.phase === 'looking'}
-          data-testid="role-way-in"
-        >
-          {looked.phase === 'looking'
-            ? 'Looking on LinkedIn…'
-            : rows.length
-              ? `More people at ${company}`
-              : `Find people at ${company}`}
-        </Button>
-      )}
-      {looked.phase === 'done' && finds.length === 0 && (
-        <p className={cx('text-[13px] text-ink-2', any && 'mt-2')} data-testid="role-find-none">
-          LinkedIn shows nobody {rows.length ? 'else ' : ''}at {company} Orbit can reach yet.{' '}
-          <Link to={mapHref} className={QUIET_LINK} data-testid="role-find-map">
-            Open the Map
-          </Link>
-        </p>
-      )}
-      {looked.phase === 'failed' && looked.reason === 'not_connected' && (
-        <p className={cx('text-[13px] text-ink-2', any ? 'mt-2' : 'mt-1')} data-testid="role-find-connect">
-          <Link to="/settings/integrations" className="text-ink underline underline-offset-2">
-            Connect LinkedIn
-          </Link>{' '}
-          to find people at {company}.
-        </p>
-      )}
-      {looked.phase === 'failed' && looked.reason === 'limit' && (
-        <p className={cx('text-[13px] text-ink-2', any ? 'mt-2' : 'mt-1')} data-testid="role-find-limit">
-          Orbit has used today's LinkedIn searches. Look again tomorrow.
-        </p>
-      )}
-      {looked.phase === 'failed' && looked.reason === 'unavailable' && (
-        <p
-          className={cx('flex flex-wrap items-center gap-2 text-[13px] text-ink-2', any ? 'mt-2' : 'mt-1')}
-          data-testid="role-find-error"
-        >
-          Orbit could not reach LinkedIn just now.
-          <Button size="sm" onClick={() => void find()} data-testid="role-find-retry">
-            Try again
+      {warm && status && <p className="mt-2 text-ink-2">{status}</p>}
+      <div className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-1 [&>*:first-child]:-ml-3">
+        {warm && look.phase === 'idle' && (
+          <Button variant="ghost" size="sm" onClick={find} data-testid="role-way-in">
+            More people at {company}
           </Button>
-        </p>
-      )}
+        )}
+        {(look.phase === 'done' || (look.phase === 'failed' && look.reason === 'unavailable')) && (
+          <Button variant="ghost" size="sm" onClick={again} data-testid="role-find-again">
+            Search again
+          </Button>
+        )}
+        {target === null && (
+          <Button variant="ghost" size="sm" onClick={() => void addTarget()} data-testid="role-add-target">
+            Add {company} to targets
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
 
-type Looked =
-  | { phase: 'idle' | 'looking' }
-  | { phase: 'done'; people: RoleFind[] }
-  | { phase: 'failed'; reason: FindStop };
-const NO_FINDS: RoleFind[] = [];
 const QUIET_LINK = 'text-ink-3 underline underline-offset-2 hover:text-ink';
+const NO_FINDS: RoleFind[] = [];
 
 function WayRow({
   person: p,
@@ -751,7 +762,6 @@ function WayRow({
   action,
   testId,
   buttonId,
-  lead,
   run,
 }: {
   person: Person;
@@ -763,8 +773,6 @@ function WayRow({
   action: string;
   testId: string;
   buttonId: string;
-  /** the first person in the list: their button is the one drawn as the step to take */
-  lead?: boolean;
   run: () => Promise<WayInResult>;
 }) {
   const toast = useToast();
@@ -787,37 +795,40 @@ function WayRow({
       setBusy(false);
     }
   };
+  const name = href ? (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="font-medium hover:underline"
+      data-testid="role-find-profile"
+    >
+      {p.name}
+    </a>
+  ) : linked ? (
+    <Link to={`/people/${p.id}`} className="font-medium hover:underline" data-testid="role-person-link">
+      {p.name}
+    </Link>
+  ) : (
+    <span className="font-medium">{p.name}</span>
+  );
   return (
-    <li data-testid={testId}>
-      <div className="flex items-center gap-3 py-1.5">
-        <Avatar name={p.name} src={p.photoUrl} id={p.id} size={32} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            {href ? (
-              <a
-                href={href}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="truncate font-medium hover:underline"
-                data-testid="role-find-profile"
-              >
-                {p.name}
-              </a>
-            ) : linked ? (
-              <Link to={`/people/${p.id}`} className="truncate font-medium hover:underline">
-                {p.name}
-              </Link>
-            ) : (
-              <span className="truncate font-medium">{p.name}</span>
-            )}
+    <li data-testid={testId} className="py-2">
+      {/* the action sits beside the person where there is room for both, and under them where there is not */}
+      <div className="flex flex-col gap-2 @[30rem]:flex-row @[30rem]:items-center @[30rem]:gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <Avatar name={p.name} src={p.photoUrl} id={p.id} size={36} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate leading-[20px]">{name}</p>
+            <p className="truncate text-[13px] leading-[18px] text-ink-3">{line}</p>
           </div>
-          <p className="truncate text-[12.5px] leading-[18px] text-ink-3">{line}</p>
         </div>
-        {!doneId && (
+        {!doneId && !note && (
           <Button
             size="sm"
-            variant={lead ? 'secondary' : 'ghost'}
-            className={lead ? undefined : '-mr-3'}
+            variant="secondary"
+            // under the person on a narrow pane, lined up with their name; beside them where there is room
+            className="ml-12 shrink-0 self-start @[30rem]:ml-0 @[30rem]:self-auto"
             onClick={() => void go()}
             loading={busy}
             data-testid={buttonId}
@@ -826,9 +837,13 @@ function WayRow({
           </Button>
         )}
       </div>
-      {note && <p className="mb-2 ml-[44px] text-[12.5px] text-ink-2">{note}</p>}
+      {note && (
+        <p className="ml-12 mt-1 text-[13px] text-ink-2" data-testid="role-way-note">
+          {note}
+        </p>
+      )}
       {done && done.status !== 'cancelled' && (
-        <div className="mb-3 mt-1" data-testid="role-way-draft">
+        <div className="mt-3" data-testid="role-way-draft">
           <MessagePane o={done} person={draftPerson} />
         </div>
       )}

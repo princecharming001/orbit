@@ -1,12 +1,11 @@
 /**
- * The roles as a list of cards, each read at a glance: the title, the company with its place and pay on one quiet
- * line, the fit as a ring (the number only; the words are its hover), the way in as the one other line in ink (who
- * the student knows there, alumni, or who could introduce them; nothing when there is none), and one time signal
- * (the deadline when the posting gives one, otherwise when it was posted). A status shows once the student has
- * acted. Save and a three-dot menu come up on hover; the arrows (or j and k) move through the list, Enter opens, S
- * saves, X says not for me.
+ * The roles as a list of cards, each with only what a student needs to decide, in this order: the title with the
+ * company and its logo; the fit as a ring with the number only; the way in, in one line ("Maya at Stripe can refer
+ * you", "2 alumni there"); the place and the pay on one line; one time signal ("Closes Dec 5" when the posting gives a
+ * deadline, otherwise "Posted 3 days ago"); and Saved or Applied once the student has acted. Save and a three-dot
+ * menu come up on hover; the arrows (or j and k) move through the list, Enter opens, S saves, X says not for me.
  */
-import type { DismissReason, JobPay, RoleMatch } from '@orbit/core';
+import { bandOf, type DismissReason, type JobPay, type RoleMatch } from '@orbit/core';
 import { Bookmark, BookmarkCheck, Check, ExternalLink } from 'lucide-react';
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
 import {
@@ -27,43 +26,24 @@ import { RowMenu } from '../../ui/RowMenu';
 import { CompanyLogo } from '../CompanyLogo';
 import { STATUS_WORDS } from './parts';
 
-/** The fit out of 100 as a ring, in its band's tone; a dashed ring with no number when not read closely. */
+/**
+ * The fit out of 100 as a ring, in its band's tone, the number only (the words are its hover). Every role has one:
+ * a close read, or the estimate from the listing. An older answer with neither still gets its number, from the
+ * rough fit, never a question mark.
+ */
 export function FitRing({
   match,
   size = 40,
   stretch,
 }: {
-  match: Pick<RoleMatch, 'fit'>;
+  match: Pick<RoleMatch, 'fit' | 'roughFit'>;
   size?: number;
   stretch?: boolean;
 }) {
-  const f = match.fit;
+  const f = match.fit ?? roughRing(match.roughFit);
   const r = size / 2 - 2.5;
   const c = 2 * Math.PI * r;
-  if (!f)
-    return (
-      <span
-        className="relative inline-flex shrink-0 items-center justify-center text-[11px] text-ink-3"
-        style={{ width: size, height: size }}
-        title="Not read closely yet. Ranked by the level, the place and the skills it names."
-        role="img"
-        aria-label="Not read closely yet"
-        data-testid="role-fit-rough"
-      >
-        <svg width={size} height={size} className="absolute inset-0" aria-hidden>
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={r}
-            fill="none"
-            stroke="var(--color-line)"
-            strokeWidth={2}
-            strokeDasharray="3 3"
-          />
-        </svg>
-        <span aria-hidden>?</span>
-      </span>
-    );
+  if (!f) return null;
   const tone =
     f.score >= 65 ? 'var(--color-accent)' : f.score >= 50 ? 'var(--color-warn)' : 'var(--color-ink-3)';
   const arc = (c * f.score) / 100;
@@ -112,6 +92,15 @@ export function FitRing({
   );
 }
 
+/** A number for an answer that has only the rough fit (the skills it names, the level, the place). */
+function roughRing(rough: RoleMatch['roughFit']): RoleMatch['fit'] | undefined {
+  if (!rough) return undefined;
+  const score = Math.round(
+    100 * (0.6 * rough.skills + 0.2 * Number(rough.level) + 0.2 * Number(rough.place)),
+  );
+  return { score, band: bandOf(score), parts: {}, caps: [], estimated: true } as unknown as RoleMatch['fit'];
+}
+
 /** "$45/hr", "$120k to $150k". */
 export function payWords(pay?: JobPay): string {
   if (!pay || (pay.min === undefined && pay.max === undefined)) return '';
@@ -154,56 +143,6 @@ export function placeWords(j: RoleMatch['job']): string {
   return j.remote === 'hybrid' && place && place !== 'Hybrid' ? `${place}, hybrid` : place;
 }
 
-/**
- * The company with the place and the pay, on one quiet line. Where there is no room for all three (a narrow phone)
- * the line wraps between facts instead of cutting one off.
- */
-export function FactsLine({
-  match: m,
-  company,
-  className,
-  testId = 'role-facts',
-}: {
-  match: RoleMatch;
-  /** the company as the line shows it: its name, or a link to its page */
-  company: ReactNode;
-  className?: string;
-  testId?: string;
-}) {
-  const place = placeWords(m.job);
-  const pay = payWords(m.job.pay);
-  // each fact after the company carries its dot in its own left padding: when a fact wraps to the next line the
-  // dot falls outside the line's clipped edge, so a line never starts with one
-  const dot = (
-    <span className="absolute left-[5px]" aria-hidden>
-      ·
-    </span>
-  );
-  return (
-    <span className={cx('block overflow-hidden', className)}>
-      <span className="-ml-3.5 flex flex-wrap items-baseline">
-        <span className="max-w-full truncate pl-3.5">{company}</span>
-        {(place || pay) && (
-          <span className="contents" data-testid={testId}>
-            {place && (
-              <span className="relative max-w-full truncate pl-3.5">
-                {dot}
-                {place}
-              </span>
-            )}
-            {pay && (
-              <span className="relative max-w-full truncate pl-3.5">
-                {dot}
-                {pay}
-              </span>
-            )}
-          </span>
-        )}
-      </span>
-    </span>
-  );
-}
-
 /** Faces, overlapping a little. */
 function Faces({ people }: { people: { id: string; name: string; photoUrl?: string }[] }) {
   return (
@@ -219,10 +158,14 @@ function Faces({ people }: { people: { id: string; name: string; photoUrl?: stri
 
 const first = (name: string) => name.split(' ')[0] ?? name;
 
-/** The way in, in a few words: who they know there, alumni, or who could introduce them. Nothing when there is none. */
+/**
+ * The way in, in one line: who the student knows there ("Maya at Stripe can refer you"), alumni ("2 alumni there"),
+ * or who could introduce them ("Dana can introduce you"). Nothing when there is none.
+ */
 export function wayInWords(
   path: RolePath,
   intros?: RoleIntro[],
+  company?: string,
 ):
   | {
       words: string;
@@ -232,33 +175,42 @@ export function wayInWords(
   | undefined {
   if (path.known.length) {
     const more = path.known.length - 1;
+    // one person: "Maya at Stripe can refer you"; more than one, the count says it in fewer words
     return {
       words: more
-        ? `You know ${first(path.known[0]!.name)} +${more}`
-        : `You know ${first(path.known[0]!.name)} there`,
+        ? `${first(path.known[0]!.name)} and ${more} more can refer you`
+        : `${first(path.known[0]!.name)}${company ? ` at ${company}` : ''} can refer you`,
       kind: 'known',
       faces: path.known,
     };
   }
   if (path.alumni.length)
     return {
-      words: path.alumni.length === 1 ? `${path.alumni[0]!.name}, an alum` : `${path.alumni.length} alumni`,
+      words: path.alumni.length === 1 ? '1 alum there' : `${path.alumni.length} alumni there`,
       kind: 'alumni',
       faces: path.alumni,
     };
   const best = intros?.[0];
   if (!best) return undefined;
   return {
-    words: `Intro through ${first(best.via.name)}`,
+    words: `${first(best.via.name)} can introduce you`,
     kind: 'intro',
     faces: [...new Map(intros!.map((i) => [i.via.id, i.via])).values()],
   };
 }
 
-/** The way in on a card: faces and a few words in ink, the line after the title that says how to get in. */
-export function WayInLine({ path, intros }: { path: RolePath; intros?: RoleIntro[] }) {
+/** The way in on a card: faces and one line in ink, under the company. */
+export function WayInLine({
+  path,
+  intros,
+  company,
+}: {
+  path: RolePath;
+  intros?: RoleIntro[];
+  company?: string;
+}) {
   const way: WayIn = wayInOf(path, intros);
-  const w = wayInWords(path, intros);
+  const w = wayInWords(path, intros, company);
   if (way === 'none' || !w) return null;
   return (
     <span
@@ -296,15 +248,15 @@ export function RoleCard({
 }) {
   const j = m.job;
   const saved = m.status !== 'new' && m.status !== 'dismissed';
-  // only once the student has acted on it
+  // Saved or Applied, only once the student has acted on it
   const status = saved ? STATUS_WORDS[m.status] : undefined;
-  const way = wayInOf(path, intros) !== 'none';
   const closed = !!j.closedAt || m.state === 'gone';
   const time = closed ? undefined : timeSignal(j);
+  const where = factsOf(m).join(' · ');
   return (
     <li
       className={cx(
-        'group relative grid cursor-pointer grid-cols-[36px_minmax(0,1fr)_auto] gap-x-3 px-4 py-3.5 transition-colors',
+        'group relative grid cursor-pointer grid-cols-[40px_minmax(0,1fr)_auto] gap-x-3.5 px-5 py-4 transition-colors',
         // the open card: a soft fill and a short ink bar on its edge
         active
           ? 'bg-canvas-2 [--row:var(--color-canvas-2)] before:absolute before:inset-y-0 before:left-0 before:w-[2px] before:bg-ink'
@@ -316,8 +268,14 @@ export function RoleCard({
       data-active={active ? 'true' : undefined}
       aria-current={active ? 'true' : undefined}
     >
-      <span className="row-span-2 mt-0.5 flex h-9 w-9 items-center self-start justify-center overflow-hidden rounded-[8px] bg-canvas-2">
-        <CompanyLogo name={j.companyName} domain={j.companyDomain} size={36} decorative />
+      <span className="mt-0.5 flex h-10 w-10 items-center self-start justify-center">
+        <CompanyLogo
+          name={j.companyName}
+          domain={j.companyDomain}
+          size={40}
+          decorative
+          className="!rounded-[10px]"
+        />
       </span>
       <span className="min-w-0">
         <button
@@ -326,56 +284,65 @@ export function RoleCard({
             e.stopPropagation();
             onOpen();
           }}
-          className="line-clamp-2 max-w-full text-left text-[15px] font-medium leading-[20px] text-ink focus-visible:underline focus-visible:outline-none"
+          className="line-clamp-2 max-w-full text-left text-[15px] font-medium leading-[20px] tracking-[-0.005em] text-ink focus-visible:underline focus-visible:outline-none"
           title={j.title}
           data-testid="role-title"
         >
           {j.title}
         </button>
-        <FactsLine
-          match={m}
-          company={<span data-testid="role-company">{j.companyName}</span>}
-          className="mt-0.5 text-[13px] leading-[18px] text-ink-3"
-        />
+        <span
+          className="mt-0.5 block truncate text-[13px] leading-[18px] text-ink-2"
+          data-testid="role-company"
+        >
+          {j.companyName}
+        </span>
       </span>
-      <span className="row-span-1 flex items-start">
+      <span className="flex items-start">
         <FitRing match={m} stretch={stretch} />
       </span>
-      {/* the last line runs under the ring: the way in on the left, the time (and what they did) on the right */}
-      {(way || status || closed || time) && (
-        <span className="col-span-2 col-start-2 mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @[44rem]:flex-nowrap">
-          <WayInLine path={path} intros={intros} />
-          <span className="ml-auto flex shrink-0 basis-full items-center justify-end gap-2 text-[12px] leading-[18px] text-ink-3 @[44rem]:basis-auto">
+      {/* under the title, the full width but the logo: the way in, where and what it pays, when */}
+      <span className="col-span-2 col-start-2 mt-2 flex min-w-0 flex-col gap-1 text-[13px] leading-[18px]">
+        <WayInLine path={path} intros={intros} company={j.companyName} />
+        {where && (
+          <span className="truncate text-ink-3" data-testid="role-facts">
+            {where}
+          </span>
+        )}
+        {(closed || time || status) && (
+          <span className="flex min-w-0 items-center justify-between gap-3 text-[12.5px] text-ink-3">
+            {closed ? (
+              <span data-testid="role-closed">No longer listed</span>
+            ) : time ? (
+              <span
+                className={cx('truncate', time.soon && 'font-medium text-ink')}
+                data-testid="role-time"
+                data-kind={time.kind}
+              >
+                {time.text}
+              </span>
+            ) : (
+              <span />
+            )}
             {status && (
-              <span className="inline-flex items-center gap-1 font-medium text-ink" data-testid="role-status">
+              <span
+                className="inline-flex shrink-0 items-center gap-1 font-medium text-ink"
+                data-testid="role-status"
+              >
                 {m.status === 'saved' ? (
-                  <BookmarkCheck size={12} aria-hidden />
+                  <BookmarkCheck size={13} aria-hidden />
                 ) : (
-                  <Check size={12} strokeWidth={2.5} aria-hidden />
+                  <Check size={13} strokeWidth={2.5} className="text-accent" aria-hidden />
                 )}
                 {status}
               </span>
             )}
-            {closed ? (
-              <span data-testid="role-closed">No longer listed</span>
-            ) : (
-              time && (
-                <span
-                  className={cx(time.soon && 'font-medium text-ink')}
-                  data-testid="role-time"
-                  data-kind={time.kind}
-                >
-                  {time.text}
-                </span>
-              )
-            )}
           </span>
-        </span>
-      )}
+        )}
+      </span>
       {/* Save and the menu come up over the card's corner on hover or focus; a phone has them in the open role */}
       <span
         className={cx(
-          'absolute right-[60px] top-2.5 hidden items-center bg-[var(--row,var(--color-canvas))] pl-1 transition-opacity @[44rem]:flex',
+          'absolute right-[66px] top-3 hidden items-center bg-[var(--row,var(--color-canvas))] pl-1 transition-opacity @[44rem]:flex',
           // a soft edge on the left, so a long title under them reads as covered and not cut
           'before:pointer-events-none before:absolute before:inset-y-0 before:-left-6 before:w-6 before:bg-[linear-gradient(to_right,transparent,var(--row,var(--color-canvas)))]',
           'opacity-0 group-hover:opacity-100 focus-within:opacity-100',
@@ -505,21 +472,21 @@ export function RoleCards({
   );
 }
 
-/** The list while the first roles are read: the card's own shape (logo, two lines, a ring, the last line). */
+/** The list while the first roles are read: the card's own shape (logo, title and company, a ring, three lines). */
 export function RoleCardsSkeleton({ rows = 6 }: { rows?: number }) {
   return (
     <ul className="loading-in divide-y divide-line-2" data-testid="roles-skeleton" aria-hidden>
       {Array.from({ length: rows }, (_, i) => (
-        <li key={i} className="grid grid-cols-[36px_minmax(0,1fr)_auto] gap-x-3 px-4 py-3.5">
-          <Skeleton className="row-span-2 mt-0.5 h-9 w-9 !rounded-[8px]" />
+        <li key={i} className="grid grid-cols-[40px_minmax(0,1fr)_auto] gap-x-3.5 px-5 py-4">
+          <Skeleton className="mt-0.5 h-10 w-10 !rounded-[10px]" />
           <span className="space-y-2 py-0.5">
             <Skeleton className="h-3.5" style={{ width: `${58 + ((i * 17) % 30)}%` }} />
-            <Skeleton className="h-3" style={{ width: `${40 + ((i * 11) % 25)}%` }} />
+            <Skeleton className="h-3" style={{ width: `${30 + ((i * 11) % 20)}%` }} />
           </span>
           <Skeleton className="h-10 w-10 !rounded-full" />
-          <span className="col-span-2 col-start-2 mt-2.5 flex justify-between">
-            <Skeleton className="h-3 w-32" />
-            <Skeleton className="h-3 w-20" />
+          <span className="col-span-2 col-start-2 mt-3 space-y-2">
+            <Skeleton className="h-3 w-40" />
+            <Skeleton className="h-3 w-28" />
           </span>
         </li>
       ))}
@@ -549,9 +516,7 @@ export function RolesEmpty({
       className="flex flex-col items-center rounded-[14px] border border-line bg-canvas px-6 py-16 text-center"
       data-testid={testId}
     >
-      <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-[10px] bg-canvas-2 text-ink-2">
-        {icon}
-      </span>
+      <span className="mb-3 text-ink-3">{icon}</span>
       <p className="text-[15px] font-medium">{title}</p>
       {body && <p className="mt-1 max-w-[38ch] text-[13px] text-ink-3">{body}</p>}
       {action && <div className="mt-5">{action}</div>}
