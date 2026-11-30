@@ -59,7 +59,7 @@ describe('memory tools without an account', () => {
 });
 
 describe('after a turn, in this browser', () => {
-  it('keeps a statement from the chat, adds its targets to the goals and says so under the reply', async () => {
+  it('keeps a statement from the chat, and asks before its targets go to the goals: a yes adds them, anything else does not', async () => {
     const engine = createChatEngine({ registry, execute, user: () => user, store: new ChatStore() });
     const c = await engine.startConversation({ temporary: false });
     const events: TurnEvent[] = [];
@@ -83,12 +83,55 @@ describe('after a turn, in this browser', () => {
           .join(''),
       ).toContain('Noted for later: Targeting product manager internships at fintech startups in New York.'),
     );
+    const said = (from: TurnEvent[]) =>
+      from
+        .filter((e): e is Extract<TurnEvent, { type: 'text' }> => e.type === 'text')
+        .map((e) => e.delta)
+        .join('');
+    const choices = (from: TurnEvent[]) =>
+      from.flatMap((e) =>
+        e.type === 'tool_result' && e.envelope.kind === 'choices'
+          ? (e.envelope.data as { options: { label: string; message: string }[] }).options
+          : [],
+      );
+    // the goals are not touched by a sentence said in passing: Orbit asks, with Yes and Not now
+    await vi.waitFor(() => expect(choices(events).map((o) => o.label)).toEqual(['Yes, add them', 'Not now']));
+    expect(said(events)).toMatch(/Want me to add these to your goals\? .*New York/);
+    expect(said(events)).not.toMatch(/Added to your goals/);
+    expect(await db.goals.get(user.id)).toBeUndefined();
+    expect(await db.userGoals.where('userId').equals(user.id).count()).toBe(0);
+    // Yes: now they are in the goals, and the reply says what was added
+    const yes = choices(events).find((o) => o.label === 'Yes, add them')!.message;
+    const after: TurnEvent[] = [];
+    await engine.send(c.id, yes, (e) => after.push(e));
+    expect(said(after)).toMatch(/^Added to your goals: .*New York/);
+    expect(after.some((e) => e.type === 'done')).toBe(true);
     expect((await db.goals.get(user.id))?.targetFunctions).toContain('pm');
+    expect((await db.goals.get(user.id))?.targetLocations).toContain('New York City');
+    // said again, there is nothing new to offer
+    const again: TurnEvent[] = [];
+    await engine.send(c.id, "I'm targeting product manager internships at fintech startups in New York", (e) =>
+      again.push(e),
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    expect(choices(again)).toEqual([]);
+
+    // Not now (or any other message) drops the offer and nothing is added
+    const other = await engine.startConversation({ temporary: false });
+    const asked: TurnEvent[] = [];
+    await engine.send(other.id, "I'm also recruiting for data analyst roles in Chicago", (e) => asked.push(e));
+    await vi.waitFor(() => expect(choices(asked).map((o) => o.label)).toEqual(['Yes, add them', 'Not now']));
+    await engine.send(other.id, 'Not now, thanks.', () => {});
+    expect((await db.goals.get(user.id))?.targetLocations).not.toContain('Chicago');
+    // a yes typed later, with no offer open, is only a message
+    await engine.send(other.id, choices(asked)[0]!.message, () => {});
+    expect((await db.goals.get(user.id))?.targetLocations).not.toContain('Chicago');
     // a temporary chat keeps nothing
+    const kept = (await localMemories(user.id)).length;
     const temp = await engine.startConversation({ temporary: true });
     await engine.send(temp.id, 'I prefer morning calls', () => {});
     await new Promise((r) => setTimeout(r, 50));
-    expect(await localMemories(user.id)).toHaveLength(1);
+    expect(await localMemories(user.id)).toHaveLength(kept);
   });
 });
 

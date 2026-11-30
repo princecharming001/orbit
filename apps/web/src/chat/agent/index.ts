@@ -20,7 +20,7 @@ import type {
 } from '../types';
 import { tapActionId } from '../types';
 import { recordToolAction } from './actions';
-import { learnAfterTurn } from './afterTurn';
+import { acceptLearnedOffer, learnAfterTurn, takeLearnedOffer } from './afterTurn';
 import { chipsFor, resolveChip, setupChipsFor } from './chips';
 // the client and the loop carry the Anthropic SDK: loaded on the first turn that talks to Claude, not with the page
 import type { ChatClient } from './client';
@@ -376,6 +376,18 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
       if (pick) {
         const org = pick.about === 'company' ? await db.organizations.get(pick.id) : undefined;
         await rememberResolution(conversation.id, resolutionOf(pick, org?.id));
+      }
+      // a tap on "Yes, add them" under an offer to add stated targets to the goals (afterTurn.ts, this browser): the
+      // held targets are written now and said in one line. It is the answer to Orbit's own question, so no model
+      // call and no router guess is needed; any other message simply drops the offer and is handled as usual
+      const held = takeLearnedOffer(getUser().id, conversation.id, trimmed);
+      if (held) {
+        await store.append(
+          conversation.id,
+          { role: 'user', content: [{ type: 'text', text: trimmed }] },
+          clock(),
+        );
+        return sayText(conversation, { kind: 'text', text: await acceptLearnedOffer(getUser(), held) }, onEvent);
       }
       // another tab may have removed the key, turned the chat off or used up today's budget
       await refreshPrefs();
