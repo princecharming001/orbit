@@ -1609,7 +1609,8 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
             className="inline-flex items-center h-8 px-3 rounded-[6px] bg-accent text-[#fdfcfc] text-[13px] font-medium hover:bg-accent-2"
             data-testid="company-see-all"
           >
-            See all {rows.length} {rows.length === 1 ? 'person' : 'people'}
+            {/* says where it goes: the Map opens beside the chat */}
+            See all {rows.length} on the map
           </Link>
         )}
       </div>

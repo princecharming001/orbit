@@ -13,7 +13,7 @@ import {
   pathOf,
   staticTitle,
 } from '../panel/routes';
-import { applyEvent, resetThread, subscribeAutoOpen } from '../ui/threadStore';
+import { applyEvent, resetThread, setTurnsForTests, subscribeAutoOpen } from '../ui/threadStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,6 +33,8 @@ describe('panel routes', () => {
       '/notes/new',
       '/settings',
       '/settings/integrations',
+      '/chats',
+      '/friends',
     ])
       expect(panelizable(ok), ok).toBe(true);
     // Today and the Pipeline are gone: their old links are sent on, never opened as pages of their own
@@ -41,6 +43,7 @@ describe('panel routes', () => {
       '/welcome',
       '/onboarding/profile',
       '/people/p4/extra',
+      '/send',
       '/nope',
       '',
       '/today',
@@ -209,6 +212,12 @@ describe('PanelProvider', () => {
       applyEvent('t1', {
         type: 'tool_result',
         toolUseId: 'u1',
+        envelope: { kind: 'text', data: {}, summary: 'x', href: '/people?view=board', autoOpen: true },
+      });
+      // a draft's card in the thread is where it is read and sent: nothing opens beside it, even when asked
+      applyEvent('t1', {
+        type: 'tool_result',
+        toolUseId: 'u0',
         envelope: { kind: 'draft', data: {}, summary: 'x', href: '/inbox?draft=out_1', autoOpen: true },
       });
       applyEvent('t1', {
@@ -223,6 +232,44 @@ describe('PanelProvider', () => {
       });
     });
     off();
-    expect(seen).toEqual(['/inbox?draft=out_1']);
+    expect(seen).toEqual(['/people?view=board']);
+  });
+
+  it('closes a page the assistant opened when the next answer is about something else, and keeps one the student opened', async () => {
+    await mount();
+    const turn = (id: string) => ({
+      id,
+      role: 'assistant' as const,
+      blocks: [],
+      status: 'streaming' as const,
+      at: '',
+    });
+    /** one answer: a card pointing at `href` (opened beside the chat when `auto`), then the end of the turn */
+    const answer = (id: string, href: string, auto = false) =>
+      run(() => {
+        applyEvent(id, { type: 'tool_start', toolUseId: `u_${id}`, toolName: 'x' });
+        applyEvent(id, {
+          type: 'tool_result',
+          toolUseId: `u_${id}`,
+          envelope: { kind: 'person', data: {}, summary: 'x', href, ...(auto ? { autoOpen: true } : {}) },
+        });
+        applyEvent(id, { type: 'done', stopReason: 'end_turn', messageId: `m_${id}` });
+      });
+    setTurnsForTests([turn('a1'), turn('a2'), turn('a3')]);
+    // the assistant shows Lena's profile beside its answer
+    await answer('a1', '/people/p5', true);
+    expect(api.href).toBe('/people/p5');
+    // an answer with a card about Lena again keeps her page
+    await answer('a2', '/people/p5?tab=facts');
+    expect(api.href).toBe('/people/p5');
+    // the next answer is about Gmail: her page is stale, so it closes
+    await answer('a3', '/settings/integrations');
+    expect(api.href).toBeUndefined();
+
+    // a page the student opened stays through answers about other things
+    setTurnsForTests([turn('b1')]);
+    await run(() => api.open('/people/p5', { focus: true }));
+    await answer('b1', '/settings/integrations');
+    expect(api.href).toBe('/people/p5');
   });
 });

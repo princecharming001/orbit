@@ -11,6 +11,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronDown, ChevronRight, Clock, Mail, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { usePlaceBefore } from '../components/BackLink';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { SchedulingLinkField } from '../components/SchedulingLinkField';
 import { ChoiceTiles } from '../components/settings/kit';
@@ -100,6 +101,8 @@ export function SendManyPage() {
   const toast = useToast();
   const nav = useNavigate();
   const [params] = useSearchParams();
+  // where the student came from (the People list, the chat, a company's page): the end screen offers the way back
+  const before = usePlaceBefore();
   const [batch, setBatch] = useState<BatchRow>();
   const [rows, setRows] = useState<Row[]>();
   const [mode, setMode] = useState<'orbit' | 'own'>('orbit');
@@ -306,7 +309,7 @@ export function SendManyPage() {
     }
   };
 
-  if (done) return <Done user={user} batch={batch!} out={done} rows={rows ?? []} />;
+  if (done) return <Done user={user} batch={batch!} out={done} rows={rows ?? []} before={before} />;
 
   const perDay = perDayFor(pace, cap);
   const last = days[days.length - 1];
@@ -903,7 +906,10 @@ function Done({
   batch,
   out,
   rows,
+  before,
 }: {
+  /** the page this was opened from, when there is one */
+  before?: { label: string; go: () => void };
   user: { timezone?: string };
   batch: BatchRow;
   out: BatchOutcome[];
@@ -958,9 +964,17 @@ function Done({
             See the queue
           </Button>
         </Link>
-        <Link to="/people?view=list">
-          <Button variant="secondary">Back to People</Button>
-        </Link>
+        {before ? (
+          <Button variant="secondary" onClick={before.go} data-testid="send-many-back">
+            {before.label}
+          </Button>
+        ) : (
+          <Link to="/people?view=list">
+            <Button variant="secondary" data-testid="send-many-back">
+              Back to People
+            </Button>
+          </Link>
+        )}
       </div>
     </div>
   );
