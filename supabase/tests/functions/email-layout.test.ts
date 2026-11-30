@@ -224,7 +224,7 @@ describe('the layout: one column, inline styles, the link in both parts', () => 
     expect(m.html).not.toMatch(/@import|@font-face|url\(/);
   });
 
-  it('declares both colour schemes and loads one image: the hosted icon, as a PNG with alt text', () => {
+  it('declares both colour schemes and loads one image: the hosted icon, as a PNG, decorative beside the wordmark', () => {
     const m = renderEmail(spec());
     expect(m.html).toContain('<meta name="color-scheme" content="light dark">');
     expect(m.html).toContain('<meta name="supported-color-schemes" content="light dark">');
@@ -234,7 +234,7 @@ describe('the layout: one column, inline styles, the link in both parts', () => 
     expect(imgs).toHaveLength(1);
     expect(imgs[0]).toContain(`src="${MARK_URL}"`);
     expect(MARK_URL).toBe('https://tryorbit.today/icon-192.png');
-    expect(imgs[0]).toContain('alt="Orbit"');
+    expect(imgs[0]).toContain('alt=""');
     expect(imgs[0]).toMatch(/width="\d+" height="\d+"/);
     expect(m.html).not.toMatch(/data:image|\.svg/);
     // every address in it is the icon, the site, or the button's own link
