@@ -45,6 +45,7 @@ import { historyRoutes } from './routes/history.ts';
 import { inboxRoutes } from './routes/inbox.ts';
 import { INTEGRATION_ROUTES } from './routes/integrations.ts';
 import { memoryRoutes } from './routes/memory.ts';
+import { messageRoutes } from './routes/messages.ts';
 import { pathRoutes } from './routes/paths.ts';
 import { replyRoutes } from './routes/replies.ts';
 import { researchRoutes } from './routes/research.ts';
@@ -152,6 +153,10 @@ export interface Ctx {
   /** set once the caller is authenticated */
   userId?: string;
   sessionId?: string;
+  /** the signed-in user's hashed id, as the rate limit counters key it (set with userId) */
+  who?: string;
+  /** the rate limit counters, for a route that counts more than the request itself (POST /messages/fill) */
+  take: Take;
   /** the agent services (Claude, providers, Google tokens, embeddings, queue), built on first use */
   services: () => Services;
   /** the optional sources the owner offers (ORBIT_EXTRA_SOURCES, plan 43 §3.1); empty by default */
@@ -187,6 +192,7 @@ const ROUTES: Record<string, Route> = {
   ...goalRoutes,
   ...scoreRoutes,
   ...historyRoutes,
+  ...messageRoutes,
   ...researchRoutes,
   ...sourceRoutes,
   ...pathRoutes,
@@ -360,6 +366,7 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         requestId: rid,
         pullLagMs: deps.pullLagMs ?? 2000,
         services: () => (services ??= makeServices(agent, { db, now })),
+        take,
         offered,
         ...(deps.roleSources ? { roleSources: deps.roleSources } : {}),
         ...(deps.waitUntil ? { waitUntil: deps.waitUntil } : {}),
@@ -373,6 +380,7 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         ctx.userId = userId = claims.userId;
         ctx.sessionId = claims.sessionId;
         const who = (await sha256Hex(`${salt}:${claims.userId}`)).slice(0, 32);
+        ctx.who = who;
         // then the session check and one write for every rate limit go out together: one round trip, not three
         await Promise.all([
           checkSession(db, ctx.session, claims),

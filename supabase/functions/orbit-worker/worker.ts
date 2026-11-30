@@ -152,6 +152,8 @@ export const HEAVY_AFTER_JOBS = 6;
 export const RESERVE_MS: Readonly<Record<string, number>> = {
   'sync.linkedin': 65_000,
   'sync.gmail.backfill': 58_000,
+  // up to 20 full thread reads at the pacer's 90 units a second (about 9 s), with room for Google's retries
+  'sync.gmail.fill_bodies': 30_000,
   'score.user': 20_000,
   'score.page': 20_000,
   'score.ties': 20_000,

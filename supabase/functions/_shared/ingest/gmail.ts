@@ -10,7 +10,9 @@
  *      with threads.get format=full and triaged on their text (core heuristicTriage);
  *   5. people from From/To/Cc of human mail (never the user, never automated senders), resolved in one batch;
  *   6. threads are stored when someone in the graph is on them; bodies (quotes stripped) and snippets only for
- *      networking threads; thread aggregates are recounted from the stored messages;
+ *      networking threads; thread aggregates are recounted from the stored messages. A thread that is (or turns)
+ *      networking keeps the text of its earlier messages from the full read; one that was not read in full here
+ *      (its read failed) gets a sync.gmail.fill_bodies job, which reads it again (ingest/fillBodies.ts);
  *   7. introductions in networking threads become introduced_by ties (and move an intro request to intro_made);
  *   8. classify.message for new inbound human mail in networking threads (last 180 days), and one score.person job
  *      for everyone on the touched threads;
@@ -22,7 +24,6 @@
 import { heuristicTriage, isAutoReplyBody } from '@orbit/core/email/triage';
 import { detectIntroduction } from '@orbit/core/pipeline/introductions';
 import {
-  htmlToText,
   isAtsSender,
   isAutomatedSender,
   isAutoReply,
@@ -34,11 +35,12 @@ import {
 } from '@orbit/core/text/email';
 import { normalizeEmail } from '@orbit/core/text/normalize';
 import type { Db } from '../db.ts';
-import { findBody, type GmailApi, type GmailMessage, headerMap } from '../gmail.ts';
+import { type GmailApi, type GmailMessage, headerMap } from '../gmail.ts';
 import { GoogleApiError } from '../googleApi.ts';
 import type { Queue } from '../queue.ts';
 import type { Embed } from '../services.ts';
 import { embedMessages, exemplarText } from '../voice/voice.ts';
+import { FILL_JOB, FILL_THREADS_MAX, mailText } from './fillBodies.ts';
 import { type Incoming, resolvePeople } from './people.ts';
 import { upsertIntroTie } from './ties.ts';
 import { loadSelf, type SelfInfo } from './util.ts';
@@ -108,8 +110,7 @@ export function parseMail(m: GmailMessage, self: Pick<SelfInfo, 'emails'>): Pars
   const internal = Number(m.internalDate);
   const date = Number.isFinite(internal) && internal > 0 ? new Date(internal) : new Date(headers.date ?? '');
   if (Number.isNaN(date.getTime())) return undefined;
-  const { text, html } = findBody(m.payload);
-  const body = text ?? (html !== undefined ? htmlToText(html) : undefined);
+  const body = mailText(m);
   // only an address the user owns makes a message outbound (a delegate sending "on behalf of" does not, §12.7)
   const outbound = !!from.email && self.emails.has(normalizeEmail(from.email));
   const subject = headers.subject;
@@ -246,6 +247,8 @@ export async function ingestGmail(
     if (!candidate) continue;
     candidates.add(tid);
   }
+  // threads whose messages were read in full here (a 404 leaves a candidate with its metadata only)
+  const readFull = new Set<string>();
   await pool([...candidates], IN_FLIGHT, async (tid) => {
     let full: { messages?: GmailMessage[] };
     try {
@@ -255,7 +258,10 @@ export async function ingestGmail(
       throw e;
     }
     const parsed = (full.messages ?? []).map((m) => parseMail(m, self)).filter((m): m is ParsedMail => !!m);
-    if (parsed.length) byThread.set(tid, parsed);
+    if (parsed.length) {
+      byThread.set(tid, parsed);
+      readFull.add(tid);
+    }
   });
 
   // people, in one batch
@@ -290,6 +296,8 @@ export async function ingestGmail(
   };
 
   const touched = new Set<string>();
+  // networking threads stored without a full read: their text is read later (sync.gmail.fill_bodies)
+  const unread: string[] = [];
   const classify: { id: string; externalId: string }[] = [];
   const sent: { id: string; body: string | null }[] = [];
   for (const [tid, raw] of byThread) {
@@ -370,6 +378,7 @@ export async function ingestGmail(
            where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${m.id} and body_text is null`;
     }
     await recountThread(db, threadId, self);
+    if (networking && !readFull.has(tid)) unread.push(threadId);
     for (const i of intros) {
       for (const introduced of i.introducedIds)
         await upsertIntroTie(
@@ -400,6 +409,13 @@ export async function ingestGmail(
       userId,
       payload: { messageId: c.id, ...(d.history ? { history: true } : {}) },
       dedupeKey: `classify:gmail:${userId}:${c.externalId}`,
+    });
+  for (let i = 0; i < unread.length; i += FILL_THREADS_MAX)
+    await d.queue.enqueue({
+      kind: FILL_JOB,
+      userId,
+      payload: { threadIds: unread.slice(i, i + FILL_THREADS_MAX) },
+      dedupeKey: `gmail-fill:${userId}:${d.jobKey}:${i}`,
     });
   if (touched.size)
     await d.queue.enqueue({

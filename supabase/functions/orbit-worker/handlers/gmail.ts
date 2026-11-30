@@ -13,13 +13,31 @@
  * sync.gmail.incremental {historyId?, reason?, renewWatch?}
  *   history.list from the stored historyId (messageAdded), then the backfill's per-message path; more than 250 new
  *   messages are taken 250 per job. A 404 (history too old) runs a 30-day `recent` backfill and resets historyId from
- *   users.getProfile. `renewWatch` renews the watch first (skipped quietly without a topic).
+ *   users.getProfile. `renewWatch` renews the watch first (skipped quietly without a topic). Once the backfill is
+ *   complete it also starts the one-time body fill below for a user who has not had it (or whose pass stopped).
+ *
+ * sync.gmail.fill_bodies {threadIds?}
+ *   The text of messages stored without it, in networking threads only (_shared/ingest/fillBodies.ts). With
+ *   `threadIds` (at most 10; queued by ingest for a networking thread it could not read in full): those threads.
+ *   Without: one step of the user's one-time pass, newest first over the networking threads of the last 180 days,
+ *   20 threads a job, chained 5 s apart, its place kept in sync_state.gmail.bodyFill {phase, cursor, filled, at}.
+ *   A pass whose state has not moved in an hour (its chain died) is started again from its cursor by the next poll.
  */
 
 import { normalizeEmail } from '@orbit/core/text/normalize';
+import { isUuid } from '../../_shared/crypto.ts';
 import { type GmailApi, gmailApi } from '../../_shared/gmail.ts';
 import { NeedsReauth } from '../../_shared/google.ts';
 import { GoogleApiError } from '../../_shared/googleApi.ts';
+import {
+  FILL_BATCH,
+  FILL_JOB,
+  FILL_THREADS_MAX,
+  type FillCursor,
+  fillThreadBodies,
+  nextThreadsToFill,
+  threadsToFill,
+} from '../../_shared/ingest/fillBodies.ts';
 import { ingestGmail } from '../../_shared/ingest/gmail.ts';
 import { type Account, loadAccount, loadSelf, patchSyncState } from '../../_shared/ingest/util.ts';
 import { supabaseEmbed } from '../../_shared/services.ts';
@@ -44,6 +62,26 @@ export interface BackfillState {
   /** an unfinished backfill to resume after a recovery pass */
   then?: BackfillState;
   capped?: boolean;
+}
+
+/** The one-time body fill's place (sync_state.gmail.bodyFill). */
+export interface BodyFillState {
+  phase: 'running' | 'complete';
+  cursor?: FillCursor;
+  filled: number;
+  /** when the pass last moved (ISO) */
+  at: string;
+}
+
+/** A pass that has not moved in this long is taken to have stopped, and the next poll starts it again. */
+export const FILL_STALE_MS = 60 * 60_000;
+
+/** Whether the poll should start (or restart) the user's one-time body fill. */
+export function bodyFillDue(state: BodyFillState | undefined, now: Date): boolean {
+  if (!state) return true;
+  if (state.phase === 'complete') return false;
+  const at = Date.parse(state.at);
+  return !Number.isFinite(at) || now.getTime() - at > FILL_STALE_MS;
 }
 
 const GMAIL_SCOPE = /gmail\.readonly$/;
@@ -237,6 +275,24 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     const now = ctx.now();
     if (job.payload.renewWatch) await renewWatch(api, userId, ctx);
     const gm = acct.syncState.gmail ?? {};
+    // the one-time pass that fills the text of networking mail stored without it, once the backfill is done
+    const fill = gm.bodyFill as BodyFillState | undefined;
+    if ((gm.backfill as BackfillState | undefined)?.phase === 'complete' && bodyFillDue(fill, now)) {
+      await patchSyncState(ctx.db, userId, 'google', 'gmail', {
+        bodyFill: {
+          ...fill,
+          phase: 'running',
+          filled: fill?.filled ?? 0,
+          at: now.toISOString(),
+        } satisfies BodyFillState,
+      });
+      await ctx.queue.enqueue({
+        kind: FILL_JOB,
+        userId,
+        payload: {},
+        dedupeKey: `gmail-fill:${userId}:start:${now.toISOString().slice(0, 13)}`,
+      });
+    }
     const start = typeof gm.historyId === 'string' ? gm.historyId : undefined;
     if (!start) {
       // never backfilled: the backfill sets the starting point
@@ -307,8 +363,40 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       );
   }
 
+  async function fillBodies(job: Job, ctx: JobContext) {
+    const { userId, acct } = await account(job, ctx);
+    const api = gmailApi(google(ctx.db), userId);
+    await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
+    // the threads ingest could not read in full
+    if (Array.isArray(job.payload.threadIds)) {
+      const ids = job.payload.threadIds.filter(isUuid).slice(0, FILL_THREADS_MAX);
+      await fillThreadBodies(ctx.db, api, userId, await threadsToFill(ctx.db, userId, ids));
+      return;
+    }
+    // one step of the one-time pass
+    const now = ctx.now();
+    const prev = acct.syncState.gmail?.bodyFill as BodyFillState | undefined;
+    if (prev?.phase === 'complete') return;
+    const batch = await nextThreadsToFill(ctx.db, userId, now, prev?.cursor);
+    const r = batch.length ? await fillThreadBodies(ctx.db, api, userId, batch) : { filled: 0 };
+    const filled = (prev?.filled ?? 0) + r.filled;
+    const last = batch.at(-1);
+    // a short batch was the last one
+    const next: BodyFillState =
+      last && batch.length >= FILL_BATCH
+        ? { phase: 'running', cursor: { at: last.at, id: last.id }, filled, at: now.toISOString() }
+        : { phase: 'complete', filled, at: now.toISOString() };
+    await patchSyncState(ctx.db, userId, 'google', 'gmail', { bodyFill: next });
+    if (next.phase === 'running')
+      await ctx.queue.enqueue(
+        { kind: FILL_JOB, userId, payload: {}, dedupeKey: `gmail-fill:${userId}:${job.msgId}` },
+        { delaySec: CHAIN_DELAY_SEC },
+      );
+  }
+
   return {
     'sync.gmail.backfill': (job, ctx) => reauth(() => backfill(job, ctx)),
     'sync.gmail.incremental': (job, ctx) => reauth(() => incremental(job, ctx)),
+    [FILL_JOB]: (job, ctx) => reauth(() => fillBodies(job, ctx)),
   };
 }

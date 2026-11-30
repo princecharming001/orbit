@@ -540,6 +540,22 @@ export interface InboxItem {
   /** where to read it: the Gmail thread, or the person in Orbit */
   href: string;
 }
+/**
+ * POST /messages/fill: the text of Gmail messages Orbit stored without it, read again from Gmail for the given threads
+ * (at most 10). Only the student's own networking threads are read, and only messages with no text are written.
+ */
+export interface MessagesFillRequest {
+  threadIds: string[];
+}
+export interface MessagesFillResponse {
+  /** messages that got their text */
+  filled: number;
+  /** those messages, shaped as /sync/pull shapes them, to store at once */
+  messages: Record<string, unknown>[];
+}
+/** Why POST /messages/fill could not read Gmail (a 409's error code): Google is not connected, or wants a new sign-in. */
+export type MessagesFillRefusal = 'not_connected' | 'needs_reauth';
+
 /** POST /inbox/list: the whole inbox, newest first; email read live from Gmail, LinkedIn from what Orbit synced */
 export interface InboxListRequest {
   channel?: 'all' | 'email' | 'linkedin';

@@ -2212,6 +2212,8 @@ var KIND_QUEUE = {
   "rapport.backfill": "orbit_classify",
   "sync.gmail.backfill": "orbit_sync",
   "sync.gmail.incremental": "orbit_sync",
+  // the text of Gmail messages in networking threads stored without it (ingest/fillBodies.ts)
+  "sync.gmail.fill_bodies": "orbit_sync",
   "sync.calendar": "orbit_sync",
   "sync.contacts": "orbit_sync",
   "sync.linkedin": "orbit_sync",
@@ -42578,6 +42580,86 @@ function findBody(part2) {
   return out;
 }
 
+// supabase/functions/_shared/ingest/fillBodies.ts
+var FILL_JOB = "sync.gmail.fill_bodies";
+var FILL_THREADS_MAX = 10;
+var IN_FLIGHT = 3;
+function mailText(m) {
+  const { text: text4, html } = findBody(m.payload);
+  return text4 ?? (html !== void 0 ? htmlToText(html) : void 0);
+}
+function storedBody(m) {
+  const body = mailText(m);
+  return body !== void 0 ? stripQuotedReply(body) : null;
+}
+async function threadsToFill(db2, userId, threadIds) {
+  if (!threadIds.length) return [];
+  const rows = await db2.sql`
+    select t.id, t.external_id from orbit.threads t
+     where t.user_id = ${userId}::uuid and t.id = any(${threadIds}::uuid[]) and t.provider = 'gmail' and t.is_networking
+       and exists (select 1 from orbit.messages m
+                    where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)`;
+  return rows.map((r) => ({ id: r.id, externalId: r.external_id }));
+}
+async function fillThreadBodies(db2, api, userId, threads) {
+  const out = { filled: 0, read: 0, messageIds: [] };
+  let next = 0;
+  let failed;
+  const worker = async () => {
+    while (!failed && next < threads.length) {
+      const t = threads[next++];
+      try {
+        await fillOne(t);
+      } catch (e) {
+        failed ??= { e };
+      }
+    }
+  };
+  async function fillOne(t) {
+    let full;
+    try {
+      full = await api.thread(t.externalId);
+    } catch (e) {
+      if (e instanceof GoogleApiError && e.status === 404) return;
+      throw e;
+    }
+    out.read++;
+    for (const m of full.messages ?? []) {
+      const body = storedBody(m);
+      if (body === null) continue;
+      const [row] = await db2.sql`
+        update orbit.messages m set body_text = ${body}, snippet = coalesce(m.snippet, ${m.snippet ?? null}),
+               updated_at = now()
+         where m.user_id = ${userId}::uuid and m.thread_id = ${t.id}::uuid and m.provider = 'gmail'
+           and m.external_id = ${m.id} and m.body_text is null
+           and exists (select 1 from orbit.threads th where th.id = m.thread_id and th.is_networking)
+        returning m.id`;
+      if (!row) continue;
+      out.filled++;
+      out.messageIds.push(row.id);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, threads.length) }, worker));
+  if (failed) throw failed.e;
+  return out;
+}
+var FILL_WINDOW_DAYS = 180;
+var FILL_BATCH = 20;
+async function nextThreadsToFill(db2, userId, now, after, limit2 = FILL_BATCH) {
+  const since = new Date(now.getTime() - FILL_WINDOW_DAYS * 864e5).toISOString();
+  const rows = await db2.sql`
+    select t.id, t.external_id, coalesce(t.last_at, t.created_at)::text as at from orbit.threads t
+     where t.user_id = ${userId}::uuid and t.provider = 'gmail' and t.is_networking
+       and coalesce(t.last_at, t.created_at) > ${since}::timestamptz
+       and (${after?.at ?? null}::timestamptz is null
+            or (coalesce(t.last_at, t.created_at), t.id) < (${after?.at ?? null}::timestamptz, ${after?.id ?? null}::uuid))
+       and exists (select 1 from orbit.messages m
+                    where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)
+     order by coalesce(t.last_at, t.created_at) desc, t.id desc
+     limit ${limit2}`;
+  return rows.map((r) => ({ id: r.id, externalId: r.external_id, at: r.at }));
+}
+
 // packages/core/src/pipeline/introductions.ts
 var STRONG = 3;
 var GENERIC = 2;
@@ -43265,7 +43347,7 @@ function detectIntroduction(msg, people, userEmails, ctx = {}) {
 
 // supabase/functions/_shared/ingest/gmail.ts
 var SKIP_LABELS = /* @__PURE__ */ new Set(["DRAFT", "SPAM", "TRASH", "CHAT"]);
-var IN_FLIGHT = 5;
+var IN_FLIGHT2 = 5;
 async function pool(items, n, fn) {
   const out = new Array(items.length);
   let next = 0;
@@ -43297,8 +43379,7 @@ function parseMail(m, self) {
   const internal = Number(m.internalDate);
   const date = Number.isFinite(internal) && internal > 0 ? new Date(internal) : new Date(headers3.date ?? "");
   if (Number.isNaN(date.getTime())) return void 0;
-  const { text: text4, html } = findBody(m.payload);
-  const body = text4 ?? (html !== void 0 ? htmlToText(html) : void 0);
+  const body = mailText(m);
   const outbound = !!from.email && self.emails.has(normalizeEmail(from.email));
   const subject = headers3.subject;
   const stripped = body ? stripQuotedReply(body) : "";
@@ -43336,7 +43417,7 @@ async function ingestGmail(d, refs) {
   if (!todo.length) return stats;
   const metas = await pool(
     todo,
-    IN_FLIGHT,
+    IN_FLIGHT2,
     (id) => d.api.metadata(id).catch((e) => {
       if (e instanceof GoogleApiError && e.status === 404) return void 0;
       throw e;
@@ -43382,7 +43463,8 @@ async function ingestGmail(d, refs) {
     if (!candidate) continue;
     candidates.add(tid);
   }
-  await pool([...candidates], IN_FLIGHT, async (tid) => {
+  const readFull = /* @__PURE__ */ new Set();
+  await pool([...candidates], IN_FLIGHT2, async (tid) => {
     let full;
     try {
       full = await d.api.thread(tid);
@@ -43391,7 +43473,10 @@ async function ingestGmail(d, refs) {
       throw e;
     }
     const parsed2 = (full.messages ?? []).map((m) => parseMail(m, self)).filter((m) => !!m);
-    if (parsed2.length) byThread.set(tid, parsed2);
+    if (parsed2.length) {
+      byThread.set(tid, parsed2);
+      readFull.add(tid);
+    }
   });
   const items = [];
   for (const ms2 of byThread.values())
@@ -43421,6 +43506,7 @@ async function ingestGmail(d, refs) {
     return self.emails.has(e) ? void 0 : resolved.byKey.get(e);
   };
   const touched = /* @__PURE__ */ new Set();
+  const unread = [];
   const classify = [];
   const sent = [];
   for (const [tid, raw] of byThread) {
@@ -43488,6 +43574,7 @@ async function ingestGmail(d, refs) {
            where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${m.id} and body_text is null`;
     }
     await recountThread(db2, threadId, self);
+    if (networking && !readFull.has(tid)) unread.push(threadId);
     for (const i of intros) {
       for (const introduced of i.introducedIds)
         await upsertIntroTie(
@@ -43516,6 +43603,13 @@ async function ingestGmail(d, refs) {
       userId,
       payload: { messageId: c.id, ...d.history ? { history: true } : {} },
       dedupeKey: `classify:gmail:${userId}:${c.externalId}`
+    });
+  for (let i = 0; i < unread.length; i += FILL_THREADS_MAX)
+    await d.queue.enqueue({
+      kind: FILL_JOB,
+      userId,
+      payload: { threadIds: unread.slice(i, i + FILL_THREADS_MAX) },
+      dedupeKey: `gmail-fill:${userId}:${d.jobKey}:${i}`
     });
   if (touched.size)
     await d.queue.enqueue({
@@ -43601,6 +43695,13 @@ var CHAIN_DELAY_SEC = 5;
 var RECOVERY_DAYS = 30;
 var HISTORY_PAGES_MAX = 20;
 var DAY19 = 864e5;
+var FILL_STALE_MS = 60 * 6e4;
+function bodyFillDue(state, now) {
+  if (!state) return true;
+  if (state.phase === "complete") return false;
+  const at = Date.parse(state.at);
+  return !Number.isFinite(at) || now.getTime() - at > FILL_STALE_MS;
+}
 var GMAIL_SCOPE = /gmail\.readonly$/;
 async function account(job, ctx) {
   const userId = job.userId;
@@ -43776,6 +43877,23 @@ function gmailHandlers(deps) {
     const now = ctx.now();
     if (job.payload.renewWatch) await renewWatch(api, userId, ctx);
     const gm = acct.syncState.gmail ?? {};
+    const fill2 = gm.bodyFill;
+    if (gm.backfill?.phase === "complete" && bodyFillDue(fill2, now)) {
+      await patchSyncState(ctx.db, userId, "google", "gmail", {
+        bodyFill: {
+          ...fill2,
+          phase: "running",
+          filled: fill2?.filled ?? 0,
+          at: now.toISOString()
+        }
+      });
+      await ctx.queue.enqueue({
+        kind: FILL_JOB,
+        userId,
+        payload: {},
+        dedupeKey: `gmail-fill:${userId}:start:${now.toISOString().slice(0, 13)}`
+      });
+    }
     const start = typeof gm.historyId === "string" ? gm.historyId : void 0;
     if (!start) {
       if (!gm.backfill)
@@ -43841,9 +43959,34 @@ function gmailHandlers(deps) {
         { delaySec: CHAIN_DELAY_SEC }
       );
   }
+  async function fillBodies(job, ctx) {
+    const { userId, acct } = await account(job, ctx);
+    const api = gmailApi(google(ctx.db), userId);
+    await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
+    if (Array.isArray(job.payload.threadIds)) {
+      const ids = job.payload.threadIds.filter(isUuid).slice(0, FILL_THREADS_MAX);
+      await fillThreadBodies(ctx.db, api, userId, await threadsToFill(ctx.db, userId, ids));
+      return;
+    }
+    const now = ctx.now();
+    const prev = acct.syncState.gmail?.bodyFill;
+    if (prev?.phase === "complete") return;
+    const batch = await nextThreadsToFill(ctx.db, userId, now, prev?.cursor);
+    const r = batch.length ? await fillThreadBodies(ctx.db, api, userId, batch) : { filled: 0 };
+    const filled = (prev?.filled ?? 0) + r.filled;
+    const last = batch.at(-1);
+    const next = last && batch.length >= FILL_BATCH ? { phase: "running", cursor: { at: last.at, id: last.id }, filled, at: now.toISOString() } : { phase: "complete", filled, at: now.toISOString() };
+    await patchSyncState(ctx.db, userId, "google", "gmail", { bodyFill: next });
+    if (next.phase === "running")
+      await ctx.queue.enqueue(
+        { kind: FILL_JOB, userId, payload: {}, dedupeKey: `gmail-fill:${userId}:${job.msgId}` },
+        { delaySec: CHAIN_DELAY_SEC }
+      );
+  }
   return {
     "sync.gmail.backfill": (job, ctx) => reauth(() => backfill(job, ctx)),
-    "sync.gmail.incremental": (job, ctx) => reauth(() => incremental(job, ctx))
+    "sync.gmail.incremental": (job, ctx) => reauth(() => incremental(job, ctx)),
+    [FILL_JOB]: (job, ctx) => reauth(() => fillBodies(job, ctx))
   };
 }
 
@@ -50177,6 +50320,8 @@ var HEAVY_AFTER_JOBS = 6;
 var RESERVE_MS = {
   "sync.linkedin": 65e3,
   "sync.gmail.backfill": 58e3,
+  // up to 20 full thread reads at the pacer's 90 units a second (about 9 s), with room for Google's retries
+  "sync.gmail.fill_bodies": 3e4,
   "score.user": 2e4,
   "score.page": 2e4,
   "score.ties": 2e4,
