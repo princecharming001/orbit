@@ -7,6 +7,7 @@
  * distinctive word (ten letters or more, no numbers): a common or generated one would find strangers. An account found
  * here is never cited on its own: its page goes through the same identity check as any other page.
  */
+import { fetchPublic } from '../safeFetch';
 
 export interface HandleSite {
   name: string;
@@ -123,24 +124,20 @@ export interface FoundAccount {
 async function exists(site: HandleSite, handle: string, doFetch: typeof fetch, timeoutMs: number) {
   if (site.pattern && !site.pattern.test(handle)) return false;
   const target = (site.probe ?? site.url).replaceAll('{u}', encodeURIComponent(handle));
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const r = await doFetch(target, {
-      redirect: 'follow',
-      signal: ctrl.signal,
-      headers: { 'user-agent': 'Mozilla/5.0 (Orbit research)', ...(site.headers ?? {}) },
-    });
-    if (site.check === 'status') return r.ok;
-    if (!r.ok && r.status !== 404) return false;
-    const body = (await r.text()).slice(0, 400_000);
-    if (site.check === 'absent') return r.ok && !(site.strs ?? []).some((s) => body.includes(s));
-    return (site.strs ?? []).some((s) => body.includes(s));
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
+  // through fetchPublic (safeFetch.ts): a site's redirect is followed only to another public web address, and no
+  // more than 400 KB of the answer is read
+  const r = await fetchPublic(target, {
+    fetch: doFetch,
+    timeoutMs,
+    maxBytes: 400_000,
+    headers: { 'user-agent': 'Mozilla/5.0 (Orbit research)', ...(site.headers ?? {}) },
+  });
+  if (!r) return false;
+  if (site.check === 'status') return r.ok;
+  if (!r.ok && r.status !== 404) return false;
+  const body = r.text;
+  if (site.check === 'absent') return r.ok && !(site.strs ?? []).some((s) => body.includes(s));
+  return (site.strs ?? []).some((s) => body.includes(s));
 }
 
 /** Every site where the usernames have an account, all checked at once. */

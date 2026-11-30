@@ -26,6 +26,7 @@ import {
   type WebQuery,
   type WebSource,
 } from '../research/web';
+import { fetchPublic } from '../safeFetch';
 import { isRoleAddress } from './email';
 import type { Candidate, SourcingGoal } from './search';
 import { isSchoolOrg } from './warmth';
@@ -426,25 +427,20 @@ export function linksFor(
   return out;
 }
 
+/**
+ * One page's HTML, through `fetchPublic` (safeFetch.ts): only a public web address, every redirect checked the same
+ * way and against the blocked sites, at most 2 MB read, one time limit for all of it.
+ */
 async function fetchHtml(url: string, doFetch: typeof fetch, timeoutMs: number): Promise<string | undefined> {
   if (isBlockedSource(url) || !/^https?:\/\//i.test(url)) return undefined;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const r = await doFetch(url, {
-      redirect: 'follow',
-      signal: ctrl.signal,
-      headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml', 'accept-language': 'en-US,en' },
-    });
-    if (!r.ok) return undefined;
-    const type = r.headers.get('content-type') ?? '';
-    if (type && !/html|xml/i.test(type)) return undefined;
-    return (await r.text()).slice(0, 1_500_000);
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-  }
+  const r = await fetchPublic(url, {
+    fetch: doFetch,
+    timeoutMs,
+    types: /html|xml/i,
+    refuse: isBlockedSource,
+    headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml', 'accept-language': 'en-US,en' },
+  });
+  return r?.ok && !r.skipped ? r.text : undefined;
 }
 
 export function webProfileUser(ask: WebAsk, person: { name: string }, page: WebPage): string {
