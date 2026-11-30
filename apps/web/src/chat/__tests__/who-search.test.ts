@@ -31,26 +31,23 @@ describe('find_people in the network: the tool says who someone is goes to crite
 
   it('criteria take gender and heritage, read from the name; unsupported is only what cannot be checked', () => {
     expect(shape.criteria!.description).toContain(WHO_RULE);
+    // short: the tool is loaded on every turn (the context budget), and the system prompt carries the rest
     for (const said of [
-      '"Is a woman" (girls, women, female)',
-      '"Is a man" (guys, men, male)',
-      '"Has a South Asian name" (brown, Desi, South Asian: brown means South Asian here)',
-      '"Has a Korean name"',
-      '"Has a Chinese name"',
-      '"Has an East Asian name"',
-      '"Has a Hispanic or Latino name" (Hispanic, Latina, Latino',
-      '"Is Black"',
-      '"Has an Arab or Middle Eastern name"',
-      '"Has a Persian name"',
-      'Never a place, never unsupported.',
+      "'Is a woman' (girls)",
+      "'Is a man' (guys)",
+      "'Has a South Asian name' (brown, Desi)",
+      "'Has a Korean name' and so on",
+      "'Is Black'",
+      'Never unsupported.',
     ])
       expect(WHO_RULE).toContain(said);
     expect(shape.unsupported!.description).toBe(UNSUPPORTED_RULE);
-    expect(UNSUPPORTED_RULE).toMatch(/age, salary, religion, sexuality, health, politics/);
+    expect(UNSUPPORTED_RULE).toBe(
+      'Only age, salary, religion, sexuality, health, politics: said back, never guessed.',
+    );
     // the old rule sent ethnicity there, "never guessed": that is what made the chat refuse
     expect(UNSUPPORTED_RULE).not.toMatch(/ethnicity/);
-    expect(tool.description).toMatch(/who they are as their name suggests/);
-    expect(tool.description).toMatch(/brown girls who go to Berkeley/);
+    expect(tool.description).toMatch(/who they are \(brown girls, Latinas\)/);
     for (const t of [WHO_RULE, UNSUPPORTED_RULE, tool.description]) expect(t).not.toMatch(/[—–!]/);
     // the router's full spec says the same
     const spec = registry.get('search_network_spec')!.input as unknown as {
@@ -107,6 +104,13 @@ describe('the reply line', () => {
         3,
       ),
     ).toBe('3 founders you know whose names read Latina. These are guesses from names.');
+    // however the model words the criterion
+    expect(
+      nameReadLine(
+        { ask: 'x', criteria: [{ text: 'Is a woman' }, { text: 'Has a Latina/Hispanic name' }] },
+        2,
+      ),
+    ).toBe('2 people you know whose names read Latina. These are guesses from names.');
     expect(
       nameReadLine(
         {

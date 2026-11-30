@@ -32,10 +32,10 @@ import { searchPeople } from './read';
  * people: answered likely at most, shown as "A guess from their name", never refused and never put in unsupported.
  */
 export const WHO_RULE =
-  'Who someone is goes here too, one criterion each, read from their name: "Is a woman" (girls, women, female), "Is a man" (guys, men, male), "Has a South Asian name" (brown, Desi, South Asian: brown means South Asian here), "Has an Indian name", "Has a Korean name", "Has a Chinese name", "Has an East Asian name", "Has a Hispanic or Latino name" (Hispanic, Latina, Latino; Latina is also "Is a woman"), "Is Black", "Has an Arab or Middle Eastern name", "Has a Persian name". Never a place, never unsupported.';
+  "Who someone is too, read from names: 'Is a woman' (girls), 'Is a man' (guys), 'Has a South Asian name' (brown, Desi), 'Has a Korean name' and so on, 'Is Black'. Never unsupported.";
 
 export const UNSUPPORTED_RULE =
-  'Only what Orbit cannot check at all: age, salary, religion, sexuality, health, politics. Said back, never guessed. Who someone is (gender, heritage) is a criterion, never this.';
+  'Only age, salary, religion, sexuality, health, politics: said back, never guessed.';
 
 const need = z
   .enum(['must', 'nice'])
@@ -450,7 +450,7 @@ export function nameReadLine(spec: QuerySpec, shown: number, passedFilters = sho
   const gender: string[] = read.filter((w) => w === 'female' || w === 'male');
   let order = [...read.filter((w) => !gender.includes(w)), ...gender];
   // the student's own word for it: Latina, Latino
-  const latin = order.indexOf('Hispanic or Latino');
+  const latin = order.findIndex((w) => /hispanic|latin/i.test(w));
   if (latin >= 0 && gender.length === 1) {
     order = order.filter((w) => w !== gender[0]);
     order[latin] = gender[0] === 'female' ? 'Latina' : 'Latino';
@@ -790,7 +790,7 @@ export const searchNetwork = defineTool({
   name: 'search_network',
   kind: 'read',
   description:
-    'Call this when the student asks who in their network fits a description: a role, company, kind of company (YC, big tech, a VC firm), school, place, industry, topic, who they are as their name suggests (women, Indian, Latina), or how they know them ("YC founders I know", "Berkeley alums at Stripe in SF", "brown girls who go to Berkeley", "PMs I have not talked to in a year"). Put each part of the sentence in its field; criteria only for what no field can say. Rows come with their evidence: strong rows are sure, likely rows rest on weaker evidence, people with nothing on file are counted, never guessed. Use search_people to find one person by name.',
+    'Call this when the student asks who in their network fits a description: a role, company, kind of company (YC, big tech, a VC firm), school, place, industry, topic, who they are (brown girls, Latinas), or how they know them ("YC founders I know", "Berkeley alums at Stripe in SF", "PMs I have not talked to in a year"). Put each part of the sentence in its field; criteria only for what no field can say. Rows come with their evidence: strong rows are sure, likely rows rest on weaker evidence, people with nothing on file are counted, never guessed. Use search_people to find one person by name.',
   input: flat,
   capabilities: ['network_search'],
   progress: 'Checking your network',
