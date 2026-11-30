@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, MessagesSquare } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type ConversationItem, conversationWith } from '../engine/conversation';
+import { type ConversationItem, conversationWith, textInstead } from '../engine/conversation';
 import { cx, relDate } from '../ui';
 import { bubbleClass } from './Conversation';
 
@@ -63,7 +63,8 @@ export function ThreadContext({
         extra,
       )}
     >
-      {preview(m.text)}
+      {/* never an empty bubble: an email Orbit has no words of shows its subject */}
+      {preview(m.text) || textInstead(m)}
     </span>
   );
   return (
@@ -231,7 +232,7 @@ export function HistoryPeek({
                     'max-w-[88%] whitespace-pre-line text-[13px] !py-1.5',
                   )}
                 >
-                  {preview(m.text)}
+                  {preview(m.text) || textInstead(m)}
                 </span>
               </li>
             ))}

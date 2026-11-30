@@ -8,13 +8,14 @@
 import type { Person, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Send, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { draftTypedMessage, ensureDrafts, isMessageSuggestion } from '../engine/brief';
-import { type ConversationItem, conversationWith } from '../engine/conversation';
+import { type ConversationItem, conversationWith, gmailThreadUrl, textInstead } from '../engine/conversation';
 import { linkedInSendWay } from '../engine/linkedinLive';
 import type { LinkedInFix } from '../engine/linkedinSendWords';
+import { canFill, fillStateOf, fillVersion, requestFill, subscribeFill } from '../engine/messageFill';
 import { dismissSuggestion, restoreSuggestion } from '../engine/send';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
@@ -87,6 +88,16 @@ export function Conversation({ person }: { person: Person }) {
   const [filter, setFilter] = useState<Filter>('all');
   const channels = useMemo(() => [...new Set((items ?? []).map((i) => i.channel))], [items]);
   const shown = (items ?? []).filter((i) => filter === 'all' || i.channel === filter);
+  // an email Orbit kept without its text: its thread is read again from Gmail (once a session), and the bubble says so
+  useEffect(() => {
+    if (!user || !items) return;
+    const want = items.filter((i) => i.channel === 'gmail' && !i.text.trim() && canFill(user.id, i));
+    if (want.length)
+      requestFill(
+        user,
+        want.map((i) => i.threadId),
+      );
+  }, [user, items]);
   // where Orbit can answer: LinkedIn when they are on it, email when Orbit has their address
   const canSend = useMemo(() => {
     const out: ('linkedin' | 'gmail')[] = [];
@@ -313,7 +324,7 @@ export function Conversation({ person }: { person: Person }) {
                   )}
                   title={when(m.at)}
                 >
-                  {m.text}
+                  <BubbleText m={m} userId={user.id} />
                 </div>
                 {/* the time once at the end of a run, as a messaging app does */}
                 {endsRun && (
@@ -449,6 +460,56 @@ export function Conversation({ person }: { person: Person }) {
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * What a bubble says. Its words when Orbit has them. An email without them: "Loading this email…" while its thread is
+ * read again, else its subject (or Gmail's preview) with a link to the thread in Gmail. Anything else without words:
+ * that the message is not available. Never an empty bubble.
+ */
+export function BubbleText({ m, userId }: { m: ConversationItem; userId: string }) {
+  useSyncExternalStore(subscribeFill, fillVersion);
+  if (m.text.trim()) return <>{m.text}</>;
+  if (m.channel !== 'gmail')
+    return (
+      <span className="italic opacity-75" data-testid="conversation-unavailable">
+        Message not available
+      </span>
+    );
+  const fill = canFill(userId, m) ? (fillStateOf(userId, m.threadId) ?? { status: 'loading' }) : undefined;
+  if (fill?.status === 'loading')
+    return (
+      <span className="italic opacity-75" role="status" data-testid="conversation-email-loading">
+        Loading this email…
+      </span>
+    );
+  const why =
+    fill?.code === 'needs_reauth'
+      ? 'Sign in with Google again to see this email in Orbit.'
+      : fill?.code === 'not_connected'
+        ? 'Connect Google to see this email in Orbit.'
+        : undefined;
+  return (
+    <span data-testid="conversation-email-instead">
+      {textInstead(m)}
+      {why && (
+        <span className="mt-1 block text-[12.5px] opacity-80" data-testid="conversation-email-why">
+          {why}
+        </span>
+      )}
+      {m.externalThreadId && (
+        <a
+          href={gmailThreadUrl(m.externalThreadId)}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-1 block text-[12.5px] underline underline-offset-2 opacity-90 hover:opacity-100"
+          data-testid="conversation-open-gmail"
+        >
+          Open in Gmail
+        </a>
+      )}
+    </span>
   );
 }
 

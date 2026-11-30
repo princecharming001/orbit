@@ -2387,6 +2387,8 @@ var KIND_QUEUE = {
   "rapport.backfill": "orbit_classify",
   "sync.gmail.backfill": "orbit_sync",
   "sync.gmail.incremental": "orbit_sync",
+  // the text of Gmail messages in networking threads stored without it (ingest/fillBodies.ts)
+  "sync.gmail.fill_bodies": "orbit_sync",
   "sync.calendar": "orbit_sync",
   "sync.contacts": "orbit_sync",
   "sync.linkedin": "orbit_sync",
@@ -5279,6 +5281,46 @@ var MARKS = {
   cedil: "̧",
   caron: "̌"
 };
+function namedEntity(name) {
+  const hit = ENTITIES[name.toLowerCase()] ?? MORE_ENTITIES[name] ?? MORE_ENTITIES[name.toLowerCase()];
+  if (hit !== void 0) return hit;
+  const m = /^([A-Za-z])(acute|grave|circ|uml|tilde|ring|cedil|caron)$/.exec(name);
+  if (m) return `${m[1]}${MARKS[m[2]]}`.normalize("NFC");
+  return void 0;
+}
+function decodeEntities(s) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (all, code) => {
+    if (code[0] === "#") {
+      const hex = code[1] === "x" || code[1] === "X";
+      const n = hex ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
+      if (n === 160) return " ";
+      return Number.isFinite(n) && n > 0 && n < 1114112 ? String.fromCodePoint(n) : all;
+    }
+    return namedEntity(code) ?? all;
+  });
+}
+function htmlToText(html) {
+  let h = html.replace(/\r\n/g, "\n");
+  h = h.replace(/<(head|style|script|title)\b[\s\S]*?<\/\1>/gi, "");
+  h = h.replace(/<!--[\s\S]*?-->/g, "");
+  const quoteStart = h.search(
+    /<div[^>]*class="[^"]*\b(gmail_quote|yahoo_quoted)\b[^"]*"|<div[^>]*id="(appendonsend|divRplyFwdMsg|mail-editor-reference-message-container)"|<blockquote[^>]*type="cite"/i
+  );
+  if (quoteStart >= 0) h = h.slice(0, quoteStart);
+  h = h.replace(
+    /<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+    (_all, href, inner) => {
+      const text5 = decodeEntities(inner.replace(/<[^>]+>/g, "")).trim();
+      const url = decodeEntities(href.trim());
+      if (!/^https?:\/\//i.test(url)) return text5 || url.replace(/^mailto:/i, "");
+      const bare2 = (u2) => u2.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+      if (!text5 || bare2(text5) === bare2(url)) return url;
+      return `${text5} (${url})`;
+    }
+  );
+  h = h.replace(/<br\s*\/?>/gi, "\n").replace(/<li\b[^>]*>/gi, "\n- ").replace(/<\/(p|div|li|tr|h[1-6]|blockquote|table|ul|ol|section|article|header|footer)>/gi, "\n").replace(/<(p|div|tr|h[1-6]|table|ul|ol)\b[^>]*>/gi, "\n").replace(/<\/t[dh]>/gi, " ").replace(/<[^>]+>/g, "");
+  return decodeEntities(h).replace(/ /g, " ").replace(/[ \t]+/g, " ").split("\n").map((l) => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
 var QUOTE_MARKERS = [
   { re: /^On\s[^\n]{5,200}(?:\n[^\n]{0,200}){0,2}?\s*wrote:\s*$/m, needsDateOrAddress: true },
   { re: /^-{2,}\s*Original Message\s*-{2,}/im },
@@ -25148,6 +25190,28 @@ function headerMap(part2) {
   }
   return out;
 }
+function decodeBody(data) {
+  if (!data) return "";
+  try {
+    const bin = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
+    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch {
+    return "";
+  }
+}
+function findBody(part2) {
+  const out = {};
+  const walk = (p2) => {
+    if (!p2 || p2.filename && p2.body?.attachmentId) return;
+    const mime = (p2.mimeType ?? "").toLowerCase();
+    if (mime === "text/plain" && out.text === void 0 && p2.body?.data) out.text = decodeBody(p2.body.data);
+    else if (mime === "text/html" && out.html === void 0 && p2.body?.data)
+      out.html = decodeBody(p2.body.data);
+    for (const c of p2.parts ?? []) walk(c);
+  };
+  walk(part2);
+  return out;
+}
 
 // supabase/functions/_shared/inbox/inbox.ts
 var INBOX_DEFAULT_DAYS = 7;
@@ -25276,7 +25340,7 @@ async function readEmail(deps2, userId, o, self) {
       photoUrl: p2?.photoUrl ?? null,
       linkedinUrl: p2?.linkedinUrl ?? null,
       subject: t.row.subject,
-      snippet: decodeEntities(t.row.m.snippet ?? "").slice(0, 220),
+      snippet: decodeEntities2(t.row.m.snippet ?? "").slice(0, 220),
       receivedAt: t.row.at.toISOString(),
       count: t.n,
       unread: t.unread,
@@ -25286,7 +25350,7 @@ async function readEmail(deps2, userId, o, self) {
   });
   return { items, status: "ok" };
 }
-function decodeEntities(s) {
+function decodeEntities2(s) {
   return s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 }
 async function readLinkedIn(deps2, userId, o) {
@@ -25466,6 +25530,142 @@ var memoryRoutes = {
   "/memory/list": { method: "POST", auth: true, run: list5 },
   "/memory/forget": { method: "POST", auth: true, run: forget },
   "/memory/extract": { method: "POST", auth: true, run: extract }
+};
+
+// supabase/functions/_shared/ingest/fillBodies.ts
+var FILL_THREADS_MAX = 10;
+var IN_FLIGHT = 3;
+function mailText(m) {
+  const { text: text5, html } = findBody(m.payload);
+  return text5 ?? (html !== void 0 ? htmlToText(html) : void 0);
+}
+function storedBody(m) {
+  const body3 = mailText(m);
+  return body3 !== void 0 ? stripQuotedReply(body3) : null;
+}
+async function threadsToFill(db2, userId, threadIds) {
+  if (!threadIds.length) return [];
+  const rows = await db2.sql`
+    select t.id, t.external_id from orbit.threads t
+     where t.user_id = ${userId}::uuid and t.id = any(${threadIds}::uuid[]) and t.provider = 'gmail' and t.is_networking
+       and exists (select 1 from orbit.messages m
+                    where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)`;
+  return rows.map((r) => ({ id: r.id, externalId: r.external_id }));
+}
+async function fillThreadBodies(db2, api, userId, threads) {
+  const out = { filled: 0, read: 0, messageIds: [] };
+  let next = 0;
+  let failed;
+  const worker = async () => {
+    while (!failed && next < threads.length) {
+      const t = threads[next++];
+      try {
+        await fillOne(t);
+      } catch (e) {
+        failed ??= { e };
+      }
+    }
+  };
+  async function fillOne(t) {
+    let full;
+    try {
+      full = await api.thread(t.externalId);
+    } catch (e) {
+      if (e instanceof GoogleApiError && e.status === 404) return;
+      throw e;
+    }
+    out.read++;
+    for (const m of full.messages ?? []) {
+      const body3 = storedBody(m);
+      if (body3 === null) continue;
+      const [row] = await db2.sql`
+        update orbit.messages m set body_text = ${body3}, snippet = coalesce(m.snippet, ${m.snippet ?? null}),
+               updated_at = now()
+         where m.user_id = ${userId}::uuid and m.thread_id = ${t.id}::uuid and m.provider = 'gmail'
+           and m.external_id = ${m.id} and m.body_text is null
+           and exists (select 1 from orbit.threads th where th.id = m.thread_id and th.is_networking)
+        returning m.id`;
+      if (!row) continue;
+      out.filled++;
+      out.messageIds.push(row.id);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, threads.length) }, worker));
+  if (failed) throw failed.e;
+  return out;
+}
+
+// supabase/functions/orbit-api/routes/messages.ts
+var FILL_THREADS_PER_MINUTE = 30;
+var FILL_THREADS_PER_DAY = 600;
+var refuse = (code, message) => new HttpError(409, code, message);
+function threadIdsOf(b) {
+  const v = b.threadIds;
+  if (!Array.isArray(v) || !v.length) throw badRequest("threadIds is required");
+  if (v.length > FILL_THREADS_MAX) throw badRequest(`at most ${FILL_THREADS_MAX} threads`);
+  if (!v.every((x) => typeof x === "string" && UUID.test(x))) throw badRequest("threadIds must be ids");
+  return [...new Set(v.map((x) => x.toLowerCase()))];
+}
+async function fill(ctx) {
+  const threadIds = threadIdsOf(await body(ctx));
+  const userId = ctx.userId;
+  const [g] = await ctx.db.sql`
+    select status, scopes from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+  if (!g || g.status === "revoked" || !(g.scopes ?? []).some((s2) => s2.endsWith("gmail.readonly")))
+    throw refuse("not_connected", "connect Google to read this email");
+  if (g.status === "needs_reauth")
+    throw refuse("needs_reauth", "sign in with Google again to read this email");
+  if (g.status !== "active") throw refuse("not_connected", "connect Google to read this email");
+  const threads = await threadsToFill(ctx.db, userId, threadIds);
+  if (!threads.length) return json(200, { filled: 0, messages: [] });
+  const s = ctx.services();
+  if (!s.tokens)
+    throw new HttpError(503, "unconfigured", "Google is not set up on this server", {
+      "x-orbit-connector": "unconfigured"
+    });
+  const now = ctx.now();
+  const per = userBuckets("fill", ctx.who ?? userId, now, {
+    perMinute: FILL_THREADS_PER_MINUTE,
+    perDay: FILL_THREADS_PER_DAY
+  });
+  let verdict;
+  try {
+    verdict = await ctx.take(threads.flatMap(() => per));
+  } catch {
+    throw new HttpError(503, "unavailable", "unavailable right now");
+  }
+  if (!verdict.allowed) {
+    const minute = verdict.over?.includes(":min:") ?? false;
+    throw new HttpError(
+      429,
+      "rate_limited",
+      minute ? "too many emails read at once, try again shortly" : "today's limit for reading email reached",
+      { "x-orbit-limit": minute ? "minute" : "day", ...minute ? { "retry-after": "30" } : {} }
+    );
+  }
+  const api = gmailApi(googleClient({ tokens: s.tokens, db: ctx.db, fetch: s.fetch }), userId);
+  let filled;
+  try {
+    filled = await fillThreadBodies(ctx.db, api, userId, threads);
+  } catch (e) {
+    if (e instanceof NeedsReauth)
+      throw refuse("needs_reauth", "sign in with Google again to read this email");
+    if (e instanceof GoogleApiError) throw new HttpError(502, "gmail_unavailable", "Gmail did not answer");
+    throw e;
+  }
+  const rows = filled.messageIds.length ? await ctx.db.query(
+    `select to_jsonb(m) - 'embedding' as row from orbit.messages m
+          where m.user_id = $1::uuid and m.id = any($2::uuid[])`,
+    [userId, filled.messageIds]
+  ) : [];
+  const table = PULL_BY_NAME.get("messages");
+  return json(200, {
+    filled: filled.filled,
+    messages: rows.map((r) => shapeRow(table, r.row))
+  });
+}
+var messageRoutes = {
+  "/messages/fill": { method: "POST", auth: true, run: fill }
 };
 
 // supabase/functions/_shared/paths/outcomes.ts
@@ -25790,7 +25990,7 @@ var ENTITIES2 = {
   ndash: "–",
   hellip: "…"
 };
-function decodeEntities2(s) {
+function decodeEntities3(s) {
   return s.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(Number.parseInt(n, 16))).replace(/&([a-z]+);/gi, (m, n) => ENTITIES2[n.toLowerCase()] ?? m);
 }
 function meta(html, key2) {
@@ -25800,15 +26000,15 @@ function meta(html, key2) {
   );
   const m = re.exec(html);
   const v = m?.[1] ?? m?.[2];
-  return v ? decodeEntities2(v).trim() : void 0;
+  return v ? decodeEntities3(v).trim() : void 0;
 }
-function htmlToText(html) {
-  const title = decodeEntities2(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").trim() || void 0;
+function htmlToText2(html) {
+  const title = decodeEntities3(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").trim() || void 0;
   const description = meta(html, "og:description") ?? meta(html, "description");
   const ogTitle = meta(html, "og:title");
   const published = meta(html, "article:published_time") ?? meta(html, "og:published_time");
   const body3 = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|noscript|svg|template|iframe|head|nav|footer|form)\b[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h[1-6]|tr|section|article|header|blockquote|dd|dt)>/gi, "\n").replace(/<[^>]+>/g, " ");
-  const text5 = decodeEntities2(body3).split("\n").map((l) => l.replace(/[ \t\f\v ]+/g, " ").trim()).filter((l) => l.length > 1).join("\n").replace(/\n{3,}/g, "\n\n");
+  const text5 = decodeEntities3(body3).split("\n").map((l) => l.replace(/[ \t\f\v ]+/g, " ").trim()).filter((l) => l.length > 1).join("\n").replace(/\n{3,}/g, "\n\n");
   const head = [ogTitle && ogTitle !== title ? ogTitle : "", description ?? ""].filter(Boolean).join("\n");
   return { title: title ?? ogTitle, text: [head, text5].filter(Boolean).join("\n\n"), published };
 }
@@ -25861,7 +26061,7 @@ function profileLinks(html, base2) {
   for (const m of html.matchAll(/href=["']([^"'#]+)["']/gi)) {
     let u2;
     try {
-      u2 = new URL(decodeEntities2(m[1]), base2).toString();
+      u2 = new URL(decodeEntities3(m[1]), base2).toString();
     } catch {
       continue;
     }
@@ -25886,7 +26086,7 @@ async function fetchPage(url, opts = {}) {
     const finalUrl = r.url || url;
     if (/text\/plain/i.test(type))
       return { url: finalUrl, text: raw.slice(0, PAGE_TEXT_CHARS), profiles: [], published: null };
-    const read2 = htmlToText(raw);
+    const read2 = htmlToText2(raw);
     if (!read2.text.trim()) return void 0;
     return {
       url: finalUrl,
@@ -28563,11 +28763,11 @@ function postingUrlProblem(raw) {
   return void 0;
 }
 var ENTITIES3 = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-function decodeEntities3(s) {
+function decodeEntities4(s) {
   return s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(Number.parseInt(n, 16))).replace(/&([a-z]+);/gi, (m, n) => ENTITIES3[n.toLowerCase()] ?? m);
 }
 function pageText(html) {
-  return decodeEntities3(
+  return decodeEntities4(
     html.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ").replace(/<(br|\/p|\/div|\/li|\/h\d|\/tr|\/section|\/article)\b[^>]*>/gi, "\n").replace(/<[^>]+>/g, " ")
   ).replace(/[ \t\f\v\r]+/g, " ").replace(/\n\s*/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -28601,7 +28801,7 @@ function boardJobOf(raw) {
 function embeddedJobLink(html) {
   const found = /* @__PURE__ */ new Set();
   const re = /https?:\/\/(?:(?:job-)?boards(?:\.eu)?\.greenhouse\.io\/(?:embed\/job_app\?[^"'\s<>]*token=\d+[^"'\s<>]*|[a-z0-9_.-]+\/jobs\/\d+)|jobs\.(?:eu\.)?lever\.co\/[a-z0-9_.-]+\/[0-9a-f-]{36}|jobs\.ashbyhq\.com\/[a-z0-9_.-]+\/[0-9a-f-]{36}|[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com\/[^"'\s<>]*\/job\/[^"'\s<>]+)/gi;
-  for (const m of decodeEntities3(html).matchAll(re)) found.add(m[0].replace(/[).,;]+$/, ""));
+  for (const m of decodeEntities4(html).matchAll(re)) found.add(m[0].replace(/[).,;]+$/, ""));
   return found.size === 1 ? [...found][0] : void 0;
 }
 for (const table of [ENTITIES3]) Object.setPrototypeOf(table, null);
@@ -36996,7 +37196,7 @@ async function readGreenhouseJob(net, token2, id) {
     ok: true,
     bytes: got.bytes,
     value: {
-      text: pageText(decodeEntities3(typeof j.content === "string" ? j.content : "")),
+      text: pageText(decodeEntities4(typeof j.content === "string" ? j.content : "")),
       team: str4(obj2(arr(j.departments)[0])?.name),
       pay,
       title: str4(j.title),
@@ -37219,7 +37419,7 @@ function workdayRoleKey(tenant, site, path) {
 function boardOfUrl(raw) {
   let u2;
   try {
-    u2 = new URL(decodeEntities3(raw.trim()));
+    u2 = new URL(decodeEntities4(raw.trim()));
   } catch {
     return void 0;
   }
@@ -37535,9 +37735,9 @@ function jobLdOf(html) {
         per: /hour/i.test(unit) ? "hour" : /month/i.test(unit) ? "month" : "year"
       } : void 0;
       return {
-        title: decodeEntities3(title),
-        company: decodeEntities3(company),
-        description: typeof o.description === "string" ? pageText(decodeEntities3(o.description)) : void 0,
+        title: decodeEntities4(title),
+        company: decodeEntities4(company),
+        description: typeof o.description === "string" ? pageText(decodeEntities4(o.description)) : void 0,
         datePosted: isoOf2(o.datePosted),
         employmentType: Array.isArray(o.employmentType) ? str4(o.employmentType[0]) : str4(o.employmentType),
         places: places2,
@@ -40811,8 +41011,8 @@ function pageAnchors(html, base2) {
   for (let n = 0; n < 3e3; n++) {
     const m = re.exec(html);
     if (!m) break;
-    const text5 = decodeEntities2(m[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-    let href = decodeEntities2(m[1].trim());
+    const text5 = decodeEntities3(m[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    let href = decodeEntities3(m[1].trim());
     if (/^javascript:/i.test(href)) continue;
     if (!/^mailto:/i.test(href)) {
       try {
@@ -40989,7 +41189,7 @@ async function sourceFromWeb(o) {
       const k = keyOf2(name, email2, p2.department);
       const prev = found.get(k);
       if (prev) {
-        fill(prev.person, { ...p2, email: email2 ?? null });
+        fill2(prev.person, { ...p2, email: email2 ?? null });
         continue;
       }
       found.set(k, { person: { ...p2, name, email: email2 ?? null }, page: page2 });
@@ -41040,7 +41240,7 @@ async function sourceFromWeb(o) {
           return t.length > 0 && mine.length > 0 && t[t.length - 1] === mine[mine.length - 1];
         });
         if (!p2) return;
-        fill(e.person, { ...p2, email: cleanEmail(p2.email) ?? null });
+        fill2(e.person, { ...p2, email: cleanEmail(p2.email) ?? null });
         e.page = { ...web, title: web.title ?? e.page.title };
       })
     );
@@ -41081,7 +41281,7 @@ async function sourceFromWeb(o) {
   }
   return { candidates: out, costUsd: gathered.costUsd, pagesRead: pages.length, profilesRead, notes: notes2 };
 }
-function fill(into, from) {
+function fill2(into, from) {
   if (!into.email && from.email) into.email = from.email;
   if (!into.works_on.length && from.works_on.length) into.works_on = from.works_on;
   if (!into.title && from.title) into.title = from.title;
@@ -44998,6 +45198,7 @@ var ROUTES = {
   ...goalRoutes,
   ...scoreRoutes,
   ...historyRoutes,
+  ...messageRoutes,
   ...researchRoutes,
   ...sourceRoutes,
   ...pathRoutes,
@@ -45143,6 +45344,7 @@ function makeApiHandler(deps2) {
         requestId: rid,
         pullLagMs: deps2.pullLagMs ?? 2e3,
         services: () => services ??= makeServices(agent, { db: db2, now }),
+        take: take2,
         offered: offered2,
         ...deps2.roleSources ? { roleSources: deps2.roleSources } : {},
         ...deps2.waitUntil ? { waitUntil: deps2.waitUntil } : {}
@@ -45155,6 +45357,7 @@ function makeApiHandler(deps2) {
         ctx.userId = userId = claims.userId;
         ctx.sessionId = claims.sessionId;
         const who = (await sha256Hex(`${salt2}:${claims.userId}`)).slice(0, 32);
+        ctx.who = who;
         await Promise.all([
           checkSession(db2, ctx.session, claims),
           limit([

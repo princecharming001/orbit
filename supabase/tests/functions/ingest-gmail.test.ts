@@ -395,7 +395,10 @@ describe('incremental sync', () => {
       .sql`select orbit.enqueue('orbit_sync', ${{ kind: 'sync.gmail.incremental', userId: u, payload: { renewWatch: true } }}::jsonb, 0)`;
     await drain(t, env.handlers, env.time.now);
     expect(env.google.calls.some((c) => c.url.endsWith('/watch'))).toBe(false);
-    expect((await jobRuns(t.db, u)).map((r) => r.status)).toEqual(['ok']);
+    // (the poll after a finished backfill also starts the one-time body fill: messages-fill.test.ts)
+    expect(
+      (await jobRuns(t.db, u)).filter((r) => r.kind === 'sync.gmail.incremental').map((r) => r.status),
+    ).toEqual(['ok']);
   });
 });
 

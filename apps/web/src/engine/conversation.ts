@@ -19,7 +19,7 @@ import type {
   Suggestion,
   User,
 } from '@orbit/core';
-import { heuristicSignal, newId } from '@orbit/core';
+import { decodeEntities, heuristicSignal, newId } from '@orbit/core';
 import { db } from '../db/schema';
 import { readReply } from './rapport';
 import { inUseNow } from './sources';
@@ -191,6 +191,12 @@ export interface ConversationItem {
   /** for Gmail: the thread it is on, and whether others were on it */
   threadId?: string;
   group?: boolean;
+  /** for Gmail: Gmail's own id of the thread, to open it in Gmail */
+  externalThreadId?: string;
+  /** for Gmail: the thread is a networking thread, the only kind whose text Orbit keeps (and can read again) */
+  networking?: boolean;
+  /** for Gmail: Gmail's short preview of the message, when Orbit has it */
+  snippet?: string;
   /** sent from Orbit, still in its undo window or going out */
   pending?: boolean;
 }
@@ -229,13 +235,28 @@ export async function conversationWith(userId: string, personId: string): Promis
         const fromThem = m.direction === 'inbound' && m.fromPersonId === personId;
         if (!toThem && !fromThem) continue;
       }
+      // a row from the server carries Gmail's preview beside the text (absent when Orbit kept no text)
+      const snippet = (m as { snippet?: unknown }).snippet;
       items.push({
         id: m.id,
         channel: linkedIn ? 'linkedin' : 'gmail',
         out: m.direction === 'outbound',
         at: m.sentAt,
-        text: m.bodyText,
-        ...(linkedIn ? {} : { subject: m.subject ?? t.subject, threadId: t.id }),
+        text: m.bodyText ?? '',
+        ...(linkedIn
+          ? {}
+          : {
+              subject: m.subject ?? t.subject,
+              threadId: t.id,
+              networking: !!t.isNetworking,
+              ...(t.externalThreadId && !t.externalThreadId.startsWith(LINKEDIN_THREAD_PREFIX)
+                ? { externalThreadId: t.externalThreadId }
+                : {}),
+              // Gmail's previews come HTML-escaped
+              ...(typeof snippet === 'string' && snippet.trim()
+                ? { snippet: decodeEntities(snippet).trim() }
+                : {}),
+            }),
         ...(!linkedIn && t.participantPersonIds.length > 1 ? { group: true } : {}),
       });
     }
@@ -265,6 +286,19 @@ export async function conversationWith(userId: string, personId: string): Promis
     for (const [i, r] of tt.recent.entries())
       items.push({ id: `text:${tt.id}:${i}`, channel: 'text', out: r.fromMe, at: r.at, text: r.text });
   return items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+}
+
+/** Gmail's page for a thread, for a message whose text Orbit does not have. */
+export const gmailThreadUrl = (externalThreadId: string) =>
+  `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(externalThreadId)}`;
+
+/**
+ * What a message with no text says instead, so no bubble is ever empty: an email Gmail's preview of it when Orbit has
+ * one, else its subject (the bubble links to Gmail beside it); anything else that its words are not here.
+ */
+export function textInstead(m: Pick<ConversationItem, 'channel' | 'subject' | 'snippet'>): string {
+  if (m.channel === 'gmail') return m.snippet ?? (m.subject?.trim() || 'Email with no subject');
+  return 'Message not available';
 }
 
 /** The message a card is about, quoted on it: the reply it answers, the email behind a stage or intro question. */

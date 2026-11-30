@@ -22,6 +22,8 @@ export const KIND_QUEUE: Record<string, QueueName> = {
   'rapport.backfill': 'orbit_classify',
   'sync.gmail.backfill': 'orbit_sync',
   'sync.gmail.incremental': 'orbit_sync',
+  // the text of Gmail messages in networking threads stored without it (ingest/fillBodies.ts)
+  'sync.gmail.fill_bodies': 'orbit_sync',
   'sync.calendar': 'orbit_sync',
   'sync.contacts': 'orbit_sync',
   'sync.linkedin': 'orbit_sync',

@@ -79,6 +79,8 @@ import type {
   MemoryListResponse,
   MemorySearchRequest,
   MemorySearchResponse,
+  MessagesFillRequest,
+  MessagesFillResponse,
   OptionalSource,
   PairCorrectionRequest,
   PairCorrectionResponse,
@@ -402,6 +404,8 @@ export interface ApiRoutes {
       events: Record<string, unknown>[];
     },
   ];
+  // the text of emails Orbit stored without it, read again from Gmail for the threads a page shows
+  '/messages/fill': [MessagesFillRequest, MessagesFillResponse];
   '/goals/list': [Record<string, never>, GoalsListResponse];
   '/goals/upsert': [GoalUpsertRequest, GoalUpsertResponse];
   '/goals/archive': [IdRequest, unknown];
