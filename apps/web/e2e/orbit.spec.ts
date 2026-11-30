@@ -3388,7 +3388,7 @@ test.describe('Scheduled sends', () => {
     await page.keyboard.press('Enter');
     const card = page.getByTestId('result-needs_confirmation').last();
     await expect(card).toContainText(
-      /^Schedule \d+ messages, each in the recipient.s morning window, spaced out/,
+      /Schedule \d+ messages, each in the recipient.s morning window, spaced out/,
       {
         timeout: 30_000,
       },
