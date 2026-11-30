@@ -30,6 +30,7 @@ import { PersonCompanyLogo } from '../components/CompanyLogo';
 import { Conversation, composesHere } from '../components/Conversation';
 import { DraftEditor, handoffWhere, OutboxStatus } from '../components/DraftEditor';
 import { MutualConnections } from '../components/MutualConnections';
+import { DetectedMark } from '../components/people/DetectedMark';
 import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
@@ -636,6 +637,7 @@ export function PersonPage() {
               </span>
               {user && <InPlanChip userId={user.id} personId={person.id} />}
             </p>
+            {chat && <DetectedMark chat={chat} firstName={person.firstName} />}
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-3">
               {person.location && <span>{person.location}</span>}
               {person.school && <span>{person.school}</span>}

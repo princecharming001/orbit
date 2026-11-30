@@ -6,6 +6,7 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } f
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
+import { detectedLabel } from '../../engine/notNetworking';
 import { useSession } from '../../state/session';
 import { openWarmUpPlan } from '../../state/warmUpPlan';
 import { openWarmUpSheet } from '../../state/warmUpSheet';
@@ -339,6 +340,8 @@ function BoardCard({
         'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] focus-within:ring-2 focus-within:ring-accent/40 transition-[box-shadow,opacity]',
         lifted && 'opacity-40',
       )}
+      // a card Orbit opened from what it read says so on hover; the person's page has "Not a networking chat"
+      title={detectedLabel(chat)}
       data-testid={`chat-card-${stage}`}
     >
       <div className="flex items-center gap-2">

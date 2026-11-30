@@ -22,6 +22,7 @@ import {
   surfaceLlmFailure,
   upsertSuggestions,
 } from './brief';
+import { detectionBlocked } from './notNetworking';
 import { upsertPerson } from './people';
 import { evaluateTrigger, retireSuggestions } from './stages';
 
@@ -818,7 +819,7 @@ export async function processNote(
       if (firstMessage.length) await retireSuggestions(firstMessage, 'superseded:met', now);
     } else if (open) {
       note.chatId = open.id;
-    } else {
+    } else if (!(await detectionBlocked(user.id, { personId: primary.id }))) {
       const at = now.toISOString();
       const met = {
         id: newId('c'),
