@@ -31,6 +31,7 @@ import { Fragment as Frag, type ReactNode, useContext, useMemo, useState } from 
 import { Link } from 'react-router-dom';
 import { copyText } from '../../../components/approve';
 import { CompanyLogo, LogoText } from '../../../components/CompanyLogo';
+import { CompanyPeopleFound } from '../../../components/CompanyPeopleFound';
 import { DraftEditor, OutboxStatus } from '../../../components/DraftEditor';
 import { PlatformMark, SocialCheckButton, SocialCheckResult } from '../../../components/SocialPeople';
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
@@ -278,7 +279,8 @@ function PlanResult({ env }: { env: ResultEnvelope }) {
   return (
     <div>
       <PlanFit url={plan.posting.url} />
-      <TargetPlanCard plan={plan} />
+      {/* the tool already looked on LinkedIn for a plan with nobody in the network: the card shows that, no second search */}
+      <TargetPlanCard plan={plan} searchPeople={false} />
     </div>
   );
 }
@@ -1461,7 +1463,12 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
   const { name, industry, people, former, saved, target: wasTarget, via } = readCompany(env.data);
   const warm = readWarmIntros(env.data);
   // the targets as they are now: "Add to targets" tapped on this card turns the chip to Target at once (plan 37 §4)
-  const organizationId = (unpack(env.data) as { organizationId?: string } | undefined)?.organizationId;
+  const {
+    organizationId,
+    waysIn: pathStrength,
+    longShots,
+  } = (unpack(env.data) as { organizationId?: string; waysIn?: string; longShots?: string[] } | undefined) ??
+  {};
   const liveTarget = useLiveQuery(async () => {
     if (!name) return false;
     const key = normalizeCompany(name);
@@ -1538,6 +1545,17 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
           </div>
         ))}
       </dl>
+      {/* every way in is faint: the best people there to write to directly lead (from the lookup the answer ran) */}
+      {pathStrength === 'weak' && (
+        <CompanyPeopleFound
+          company={name}
+          search={false}
+          longShots={longShots}
+          weak
+          className="mt-4"
+          testId="chat-company-people"
+        />
+      )}
       {rows.length > 0 ? (
         <>
           <ul
@@ -1585,7 +1603,13 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
           {fold.more}
         </>
       ) : (
-        <p className="mt-3 text-ink-2">{env.summary}</p>
+        <>
+          <p className="mt-3 text-ink-2">{env.summary}</p>
+          {/* no warm path: who Orbit found there on LinkedIn, from the lookup the answer already ran (never a second) */}
+          {!warm.length && pathStrength !== 'weak' && (
+            <CompanyPeopleFound company={name} search={false} className="mt-3" testId="chat-company-people" />
+          )}
+        </>
       )}
       <WarmIntros
         intros={warm}

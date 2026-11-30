@@ -1,0 +1,480 @@
+/**
+ * People at a company the student has no warm path into, found on LinkedIn by Orbit itself (the default action, not a
+ * button): one search filtered on the company, ranked for the student's goals (their target roles and functions
+ * first, then alumni of their school, then 2nd-degree before 3rd), and kept in this browser.
+ *
+ * Looking is not adding: nothing here puts anyone in People or on the pipeline. The student's action on a row does
+ * (addCompanyFind, startFromCompanyFind).
+ *
+ * Cost: LinkedIn searches are rationed. An automatic lookup runs at most once per company per student every
+ * COMPANY_FINDS_FOR (seven days): the answer, people or nobody, is kept in `kv` under the student and the company's
+ * normalized name with the time it was read. Each search takes one of Discover's searches for the day
+ * (takeDiscoverSearch, DISCOVER_SEARCHES_PER_DAY), and one company view never runs more than one: the same company
+ * asked twice at once shares the one search, and a failed search is not tried again by itself in the same session.
+ */
+import {
+  cleanRole,
+  DIRECT_TIE_SCORE,
+  functionOf,
+  junkProfile,
+  normalizeCompany,
+  peopleNamed,
+  type ReachPath,
+  roleFromHeadline,
+  schoolShort,
+  stripDiacritics,
+  titleSimilarity,
+  titleStatus,
+  type User,
+} from '@orbit/core';
+import { db } from '../db/schema';
+import { callApi, isServerUser } from '../integrations/orbitApi';
+import type { LinkedInFound } from '../integrations/unipile';
+import { startWarmUpOrOutreach } from './brief';
+import { discoverSearchesLeft, noteDiscoverLimit, takeDiscoverSearch } from './discoverFeed';
+import type { CompanyReach } from './graph';
+import { addLinkedInFound, linkedInLookupReady, rememberFound, searchLinkedInLive } from './linkedinSearch';
+import { opensWarmUpSheet } from './warmupAuto';
+
+/** A way in this weak or weaker is a long shot (the badge's "Long shot", a faint first tie): the find runs anyway. */
+export const FAINT_ROUTE_SCORE = 0.15;
+/** The student's own tie at or above this is someone they know there (DIRECT_TIE_SCORE out of 100). */
+export const KNOWN_TIE_SCORE = DIRECT_TIE_SCORE / 100;
+
+type RouteLike = { kind: 'direct' | 'warm' | 'cold'; score: number; band?: ReachPath['band'] };
+type ReachLike = Pick<CompanyReach, 'people' | 'twoHop'> & Partial<Pick<CompanyReach, 'alumni'>>;
+
+/** One way in, strong enough to lead with: someone the student knows, or a route that is not a long shot. */
+export function strongRoute(r: RouteLike): boolean {
+  if (r.kind === 'direct') return r.score >= KNOWN_TIE_SCORE;
+  if (r.kind === 'warm') return r.band !== 'long_shot' && r.score >= FAINT_ROUTE_SCORE;
+  return false;
+}
+
+/**
+ * How good the student's ways into a company are: `strong` with someone they know there, an alum of their school
+ * they know there, or a route through someone that is not a long shot; `weak` when every way in is faint (a long
+ * shot through someone, a tie of their own too faint to write on); `none` with nobody at all. Weak counts as no warm
+ * path: Orbit finds the best people there to write to directly, and the faint way stays as a long shot under them.
+ */
+export function warmPathStrength(reach: ReachLike): 'strong' | 'weak' | 'none' {
+  if (reach.alumni?.length) return 'strong';
+  if (reach.people.some((c) => strongRoute(c.route))) return 'strong';
+  if (reach.twoHop.some((t) => t.path.band !== 'long_shot' && t.path.score >= FAINT_ROUTE_SCORE))
+    return 'strong';
+  return reach.twoHop.length || reach.people.some((c) => c.route.kind !== 'cold') ? 'weak' : 'none';
+}
+
+/** A strong way in (warmPathStrength): without one, the people Orbit finds on LinkedIn are the default. */
+export function hasWarmPath(reach: ReachLike): boolean {
+  return warmPathStrength(reach) === 'strong';
+}
+
+/** The same for a plan's picks: no step is a strong way in. */
+export function planPathsWeak(steps: { route: RouteLike }[]): boolean {
+  return !steps.some((s) => strongRoute(s.route));
+}
+
+/**
+ * The faint ways in, in a few words each, for under the list: "Anika knows Blaise a little", "you know Sam only
+ * slightly". At most `n`, best first.
+ */
+export function longShots(reach: Pick<CompanyReach, 'people'>, n = 2): string[] {
+  return reach.people
+    .filter((c) => c.route.kind !== 'cold' && !strongRoute(c.route))
+    .sort((a, b) => b.route.score - a.route.score)
+    .slice(0, n)
+    .map((c) => {
+      const them = c.person.firstName || c.person.displayName;
+      return c.route.kind === 'warm' && c.route.via
+        ? `${c.route.via.name} knows ${them} a little`
+        : `you know ${them} only slightly`;
+    });
+}
+
+/** How long a company's lookup stands before Orbit looks again by itself. */
+export const COMPANY_FINDS_FOR = 7 * 86_400_000;
+
+const KEY = 'companyFinds:';
+export const companyFindsKey = (userId: string, company: string) =>
+  `${KEY}${userId}:${normalizeCompany(company)}`;
+
+/** One lookup as it is kept: who LinkedIn said works there, as it said it, and when. */
+export interface CompanyFindsRecord {
+  v: 1;
+  company: string;
+  at: string;
+  people: LinkedInFound[];
+}
+
+/** A person at the company, as the list shows them. */
+export interface CompanyFind {
+  /** the id addLinkedInFound takes ("li:" + member id) */
+  id: string;
+  memberId: string;
+  name: string;
+  /** their role, read from the headline */
+  title?: string;
+  headline?: string;
+  profileUrl?: string;
+  pictureUrl?: string;
+  /** 1, 2 or 3 on LinkedIn */
+  distance?: number;
+  mutualCount?: number;
+  /** went to the student's school, as their headline says */
+  alum: boolean;
+  /** how they fit the student's goals: a target role, or a target function */
+  fit?: 'role' | 'function';
+  /** a connection they share with the student, when LinkedIn names one, and who that is in Orbit */
+  through?: { name: string; firstName: string; personId?: string };
+  /** already in Orbit (saved or started from this list, or known before) */
+  personId?: string;
+}
+
+export type CompanyLookup =
+  | { status: 'found' | 'none'; record: CompanyFindsRecord; cached: boolean }
+  /** LinkedIn is not connected (or not ready) for searching */
+  | { status: 'not_connected' }
+  /** today's searches are used: Discover's share, or LinkedIn's own limit. A kept older answer comes along. */
+  | { status: 'budget' | 'limit'; record?: CompanyFindsRecord }
+  | { status: 'error'; record?: CompanyFindsRecord }
+  /** `cacheOnly` and nothing fresh is kept: nothing was searched */
+  | { status: 'not_looked'; record?: CompanyFindsRecord };
+
+/** The kept lookup for a company, fresh or not. */
+export async function readCompanyFinds(
+  userId: string,
+  company: string,
+): Promise<CompanyFindsRecord | undefined> {
+  if (!normalizeCompany(company)) return undefined;
+  const v = (await db.kv.get(companyFindsKey(userId, company)))?.value as CompanyFindsRecord | undefined;
+  return v && v.v === 1 && Array.isArray(v.people) ? v : undefined;
+}
+
+const fresh = (r: CompanyFindsRecord | undefined, now: Date): r is CompanyFindsRecord =>
+  !!r && now.getTime() - Date.parse(r.at) < COMPANY_FINDS_FOR;
+
+/** One search at a time per student and company: a second caller (the card under a chat answer) shares it. */
+const running = new Map<string, Promise<CompanyLookup>>();
+/** Lookups that failed in this session: not tried again by themselves until a reload or Search again. */
+const failed = new Set<string>();
+
+/** tests only */
+export function resetCompanyFindsForTests(): void {
+  running.clear();
+  failed.clear();
+  turns.clear();
+}
+
+/**
+ * The people at a company on LinkedIn: the kept answer while it is under a week old, else one search (counted against
+ * today's Discover searches). `force` is Search again: it looks now even with a fresh answer kept, still within the
+ * day's budget. `cacheOnly` never searches (a card under a chat answer whose turn already spent its search). Nobody is
+ * added to Orbit.
+ */
+export function findCompanyPeople(
+  user: Pick<User, 'id' | 'school' | 'fullName'>,
+  company: string,
+  opts: { now?: Date; force?: boolean; cacheOnly?: boolean } = {},
+): Promise<CompanyLookup> {
+  const key = companyFindsKey(user.id, company);
+  // a read of the kept answer never stands in for a search, or the other way round
+  const slot = opts.cacheOnly ? `${key}|kept` : key;
+  const busy = running.get(slot);
+  if (busy) return busy;
+  const p = lookUp(user, company, key, opts).finally(() => running.delete(slot));
+  running.set(slot, p);
+  return p;
+}
+
+/** Chat turns that spent their one search (by conversation and the student's message). */
+const turns = new Set<string>();
+
+/**
+ * The people at a company for a chat answer: automatic, through the same kept lookup the card under the answer reads,
+ * and never more than one search in one chat turn (a second company in the same turn reads only what is kept).
+ */
+export async function companyFindsForTurn(
+  user: Pick<User, 'id' | 'school' | 'fullName'>,
+  company: string,
+  turn: string,
+  now = new Date(),
+): Promise<{ lookup: CompanyLookup; people: CompanyFind[] }> {
+  const spent = turns.has(turn);
+  const lookup = await findCompanyPeople(user, company, { now, cacheOnly: spent });
+  const searched = !(
+    ('cached' in lookup && lookup.cached) ||
+    lookup.status === 'not_connected' ||
+    lookup.status === 'budget' ||
+    lookup.status === 'not_looked'
+  );
+  if (!spent && searched) {
+    if (turns.size > 200) turns.clear();
+    turns.add(turn);
+  }
+  const record = 'record' in lookup ? lookup.record : undefined;
+  return { lookup, people: record ? await companyFindsView(user, record) : [] };
+}
+
+async function lookUp(
+  user: Pick<User, 'id' | 'school' | 'fullName'>,
+  company: string,
+  key: string,
+  opts: { now?: Date; force?: boolean; cacheOnly?: boolean },
+): Promise<CompanyLookup> {
+  const now = opts.now ?? new Date();
+  const name = company.trim();
+  if (!normalizeCompany(name)) return { status: 'error' };
+  const kept = await readCompanyFinds(user.id, name);
+  if (!opts.force && fresh(kept, now))
+    return { status: kept.people.length ? 'found' : 'none', record: kept, cached: true };
+  if (!opts.force && failed.has(key)) return { status: 'error', record: kept };
+  if (!(await linkedInLookupReady(user))) return { status: 'not_connected' };
+  if (opts.cacheOnly && !opts.force) return { status: 'not_looked', record: kept };
+  if (!(await takeDiscoverSearch(user.id, now))) return { status: 'budget', record: kept };
+  const r = await searchCompany(user, name).catch(() => ({ ok: false as const, limit: false }));
+  if (!r.ok) {
+    if (r.limit) {
+      await noteDiscoverLimit(user.id, now);
+      return { status: 'limit', record: kept };
+    }
+    failed.add(key);
+    return { status: 'error', record: kept };
+  }
+  failed.delete(key);
+  const record: CompanyFindsRecord = {
+    v: 1,
+    company: name,
+    at: now.toISOString(),
+    people: worksThere(r.people, name, user),
+  };
+  await db.kv.put({ key, value: record });
+  return { status: record.people.length ? 'found' : 'none', record, cached: false };
+}
+
+/** One LinkedIn search for the people at a company: Orbit's server with an account, this browser's LinkedIn without. */
+async function searchCompany(
+  user: Pick<User, 'id'>,
+  company: string,
+): Promise<{ ok: true; people: LinkedInFound[] } | { ok: false; limit: boolean }> {
+  if (isServerUser(user.id)) {
+    // a server from before the company filter searches `q` as words: the company name still finds them
+    const r = await callApi('/linkedin/search', { q: company, company });
+    if (!r.ok) return { ok: false, limit: false };
+    if (!r.value.ok) return { ok: false, limit: r.value.reason === 'limit' };
+    return { ok: true, people: r.value.people };
+  }
+  const r = await searchLinkedInLive(user, undefined, { filters: { company } });
+  if (!r.ok) return { ok: false, limit: !!r.limit };
+  return { ok: true, people: r.people.map(({ id: _id, knownPersonId: _k, ...f }) => f) };
+}
+
+const loose = (s: string | undefined) =>
+  stripDiacritics(s ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * The people a search found who work at the company now, as far as their headline says: not someone whose headline
+ * names another employer, a past or hoped-for role, a student, a profile with nothing real on it, or the student.
+ */
+export function worksThere(
+  people: LinkedInFound[],
+  company: string,
+  user: Pick<User, 'fullName'>,
+): LinkedInFound[] {
+  const co = normalizeCompany(company);
+  const me = loose(user.fullName);
+  const seen = new Set<string>();
+  return people.filter((f) => {
+    if (seen.has(f.memberId)) return false;
+    seen.add(f.memberId);
+    if (me && loose(f.name) === me) return false;
+    const { title, org, notCurrent } = roleFromHeadline(f.headline);
+    if (notCurrent) return false;
+    const status = titleStatus(f.headline);
+    if (status === 'student' || status === 'aspiring') return false;
+    const at = normalizeCompany(org);
+    if (at && co && at !== co && !at.includes(co) && !co.includes(at)) return false;
+    return !junkProfile({
+      name: f.name,
+      title: cleanRole(title),
+      company: org ?? company,
+      headline: f.headline,
+    });
+  });
+}
+
+/** The student's target functions as the function names of a title (engineering, product, finance...). */
+const FUNCTION_OF_KEY: Record<string, string> = {
+  swe: 'engineering',
+  pm: 'product',
+  design: 'design',
+  data: 'data',
+  research: 'research',
+  marketing: 'marketing',
+  sales: 'sales',
+  ib: 'finance',
+  vc: 'finance',
+  quant: 'finance',
+  ops: 'operations',
+  consulting: 'consulting',
+};
+Object.setPrototypeOf(FUNCTION_OF_KEY, null);
+
+export interface RankGoals {
+  targetRoles?: string[];
+  targetFunctions?: string[];
+  school?: string;
+}
+
+/** Their headline names the student's school ("Michigan alum", "University of Michigan"). */
+export function alumOf(headline: string | undefined, school: string | undefined): boolean {
+  const h = ` ${loose(headline)} `;
+  if (!h.trim() || !school?.trim()) return false;
+  const names = [loose(school), loose(schoolShort(school))].filter((n) => n.length >= 3);
+  return names.some((n) => h.includes(` ${n} `));
+}
+
+/** How a role fits the student's goals: one of their target roles, or a target function. */
+export function fitOf(title: string | undefined, goals: RankGoals): CompanyFind['fit'] {
+  if (!title) return undefined;
+  const roles = (goals.targetRoles ?? []).filter((r) => r.trim());
+  if (roles.some((r) => titleSimilarity(title, r) >= 0.6)) return 'role';
+  const fn = functionOf(title);
+  if (!fn) return undefined;
+  const wanted = new Set([
+    ...(goals.targetFunctions ?? []).map((k) => FUNCTION_OF_KEY[k.toLowerCase()] ?? k.toLowerCase()),
+    ...roles.map((r) => functionOf(r)).filter((f): f is string => !!f),
+  ]);
+  return wanted.has(fn) ? 'function' : undefined;
+}
+
+const FIT_RANK = { role: 2, function: 1 } as const;
+
+/**
+ * Rank people at a company for the student: their target roles and functions first, then alumni of their school,
+ * then 2nd-degree before 3rd (a 1st-degree connection before both), then more connections in common. Pure.
+ */
+export function rankCompanyFinds(people: LinkedInFound[], goals: RankGoals): CompanyFind[] {
+  return people
+    .map((f, i) => {
+      const title = cleanRole(roleFromHeadline(f.headline).title);
+      return {
+        i,
+        find: {
+          id: `li:${f.memberId}`,
+          memberId: f.memberId,
+          name: f.name,
+          title,
+          headline: f.headline,
+          profileUrl: f.profileUrl,
+          pictureUrl: f.pictureUrl,
+          distance: f.distance,
+          mutualCount: f.mutualCount,
+          alum: alumOf(f.headline, goals.school),
+          fit: fitOf(title, goals),
+        } satisfies CompanyFind,
+      };
+    })
+    .sort(
+      (a, b) =>
+        (b.find.fit ? FIT_RANK[b.find.fit] : 0) - (a.find.fit ? FIT_RANK[a.find.fit] : 0) ||
+        Number(b.find.alum) - Number(a.find.alum) ||
+        (a.find.distance ?? 3) - (b.find.distance ?? 3) ||
+        (b.find.mutualCount ?? 0) - (a.find.mutualCount ?? 0) ||
+        a.i - b.i,
+    )
+    .map(({ find }) => find);
+}
+
+/**
+ * The kept lookup as the list shows it, read now (so inside a live query it follows the student's goals and People):
+ * ranked, with who is already in Orbit and who a shared connection is in Orbit.
+ */
+export async function companyFindsView(
+  user: Pick<User, 'id' | 'school'>,
+  record: CompanyFindsRecord,
+): Promise<CompanyFind[]> {
+  const [goals, people] = await Promise.all([
+    db.goals.get(user.id),
+    db.people.where('userId').equals(user.id).toArray(),
+  ]);
+  const byMember = new Map(people.filter((p) => p.linkedinMemberId).map((p) => [p.linkedinMemberId!, p.id]));
+  const ranked = rankCompanyFinds(record.people, {
+    targetRoles: goals?.targetRoles,
+    targetFunctions: goals?.targetFunctions,
+    school: user.school,
+  });
+  const raw = new Map(record.people.map((f) => [f.memberId, f]));
+  const live = people.filter((p) => !p.hiddenAt);
+  return ranked.map((f) => {
+    const mutual = raw.get(f.memberId)?.mutualNames?.find((n) => n.trim());
+    const known = mutual ? peopleNamed(live, mutual) : [];
+    const through = mutual
+      ? {
+          name: mutual,
+          firstName: mutual.trim().split(/\s+/)[0]!,
+          personId: known.length === 1 ? known[0]!.id : undefined,
+        }
+      : undefined;
+    return { ...f, personId: byMember.get(f.memberId), ...(through ? { through } : {}) };
+  });
+}
+
+/** A manual search (Search again) can run now: LinkedIn is ready and today's searches are not used up. */
+export async function canSearchCompanyAgain(user: Pick<User, 'id'>, now = new Date()): Promise<boolean> {
+  if ((await discoverSearchesLeft(user.id, now)) <= 0) return false;
+  return linkedInLookupReady(user);
+}
+
+/** Make a person from the list a person in Orbit: with a "to contact" chat (`pipeline`), or saved to People only. */
+export async function addCompanyFind(
+  user: Pick<User, 'id' | 'school'>,
+  find: CompanyFind,
+  opts: { pipeline: boolean; now?: Date },
+): Promise<{ ok: true; personId: string; chatId?: string } | { ok: false; message: string }> {
+  if (find.personId) return { ok: true, personId: find.personId };
+  const id = rememberFound({
+    memberId: find.memberId,
+    name: find.name,
+    headline: find.headline,
+    profileUrl: find.profileUrl,
+    pictureUrl: find.pictureUrl,
+    distance: find.distance,
+    mutualCount: find.mutualCount,
+  });
+  const r = await addLinkedInFound(user, [id], opts.now ?? new Date(), { pipeline: opts.pipeline });
+  if (!r.ok) return r;
+  return { ok: true, personId: r.people[0]!.id, chatId: r.people[0]!.chatId };
+}
+
+export type StartOutcome =
+  | { ok: true; personId: string; sheet: true }
+  | { ok: true; personId: string; sheet?: false; draftId?: string; warming: boolean }
+  | { ok: false; message: string };
+
+/**
+ * The one step a row starts: "Warm up" (Orbit's automated warm-up, its start sheet first, when that is available;
+ * otherwise a warm-up or first message as Orbit would start it) or "Write first message" (a draft, no warm-up). The
+ * person joins People and the pipeline here, not before. Every list starts its step through this one function, so a
+ * one-click warm-up start can replace it in one place.
+ */
+export async function startFromCompanyFind(
+  user: User,
+  find: CompanyFind,
+  step: 'warm_up' | 'write',
+  now = new Date(),
+): Promise<StartOutcome> {
+  const added = await addCompanyFind(user, find, { pipeline: true, now });
+  if (!added.ok) return added;
+  const { personId } = added;
+  if (step === 'warm_up' && (await opensWarmUpSheet(user, personId)))
+    return { ok: true, personId, sheet: true };
+  const r = await startWarmUpOrOutreach(user, personId, 'linkedin', 'reach', {
+    skipWarmUp: step === 'write',
+  });
+  return { ok: true, personId, draftId: r.draft?.id, warming: !r.draft && !!r.chat?.warmUp };
+}

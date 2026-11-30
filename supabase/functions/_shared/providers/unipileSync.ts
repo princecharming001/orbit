@@ -108,12 +108,13 @@ export interface UnipileSync {
   }): Promise<ProviderResult<{ url: string }>>;
   /**
    * LinkedIn's people search from the account, any degree: the people a typed name or role finds, best first, a page
-   * at a time (`cursor` is the one the page before returned; none comes back after the last page)
+   * at a time (`cursor` is the one the page before returned; none comes back after the last page).
+   * `company`: only people whose current company LinkedIn matches (its Company keyword field), with or without words.
    */
   searchPeople(
     accountId: string,
     keywords: string,
-    o?: { limit?: number; cursor?: string },
+    o?: { limit?: number; cursor?: string; company?: string },
   ): Promise<ProviderResult<{ people: UnipileFound[]; cursor?: string }>>;
 }
 
@@ -127,6 +128,8 @@ export interface UnipileFound {
   pictureUrl?: string;
   /** 1, 2 or 3: how far out on LinkedIn they are */
   distance?: number;
+  /** how many connections the student shares with them, when LinkedIn says */
+  mutualCount?: number;
 }
 
 const unipileSearchItemSchema = z.looseObject({
@@ -138,6 +141,7 @@ const unipileSearchItemSchema = z.looseObject({
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
   network_distance: z.union([z.string(), z.number()]).nullish(),
+  shared_connections_count: z.number().nullish(),
 });
 
 /**
@@ -215,12 +219,19 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
     },
     async searchPeople(accountId, keywords, o = {}) {
       if (!configured) return no();
+      const company = o.company?.trim();
       const r = await requestJson(opts, {
         provider: 'unipile',
         url: `${base}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
         method: 'POST',
         headers: headers(),
-        body: { api: 'classic', category: 'people', keywords, network_distance: [1, 2, 3] },
+        body: {
+          api: 'classic',
+          category: 'people',
+          ...(keywords.trim() ? { keywords } : {}),
+          ...(company ? { advanced_keywords: { company } } : {}),
+          network_distance: [1, 2, 3],
+        },
         schema: page(unipileSearchItemSchema),
       });
       if (!r.ok) return r;
@@ -241,6 +252,10 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
               profileUrl: p.public_profile_url || p.profile_url || undefined,
               pictureUrl: p.profile_picture_url || undefined,
               distance: degree(p.network_distance),
+              mutualCount:
+                typeof p.shared_connections_count === 'number' && p.shared_connections_count >= 0
+                  ? p.shared_connections_count
+                  : undefined,
             })),
           cursor: r.value.cursor || undefined,
         },
