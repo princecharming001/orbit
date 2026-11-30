@@ -13,6 +13,9 @@ import './styles/index.css';
 // A part of the app this tab loads later was replaced by a deploy since the tab opened: load the new version once
 // (a second miss within a minute is left to the page's own message, so it never loops)
 window.addEventListener('vite:preloadError', (e) => {
+  // offline, a file that did not load is the network, not a deploy: a reload then would swap the whole app for the
+  // browser's own offline page (the idle preload of the other pages hits this the moment the wifi drops)
+  if (!navigator.onLine) return;
   if (reloadOnce()) e.preventDefault();
 });
 
