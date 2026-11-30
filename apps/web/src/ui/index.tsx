@@ -141,7 +141,7 @@ export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputEleme
   return (
     <input
       className={cx(
-        'h-10 w-full rounded-[6px] border border-line bg-canvas px-3 text-[14px] placeholder:text-[#a59f97] focus:outline-none focus:ring-4 focus:ring-ink/[0.06] focus:border-[#bdbab5] transition-shadow',
+        'h-10 w-full rounded-[6px] border border-line bg-canvas px-3 text-[14px] placeholder:text-[#a59f97] focus:outline-none focus:ring-4 focus:ring-ink/[0.06] focus:border-[#8f8a83] transition-shadow',
         className,
       )}
       {...rest}
@@ -155,7 +155,7 @@ export function Textarea({
   return (
     <textarea
       className={cx(
-        'w-full rounded-[6px] border border-line bg-canvas px-3 py-2 text-[14px] leading-relaxed placeholder:text-[#a59f97] focus:outline-none focus:ring-4 focus:ring-ink/[0.06] focus:border-[#bdbab5] transition-shadow',
+        'w-full rounded-[6px] border border-line bg-canvas px-3 py-2 text-[14px] leading-relaxed placeholder:text-[#a59f97] focus:outline-none focus:ring-4 focus:ring-ink/[0.06] focus:border-[#8f8a83] transition-shadow',
         className,
       )}
       {...rest}
@@ -465,13 +465,21 @@ export function PageHeader({
   subtitle?: ReactNode;
   actions?: ReactNode;
 }) {
+  // the actions share the title's line; on a phone the subtitle then takes the full width under both, instead of
+  // wrapping word by word in the narrow space the buttons leave
   return (
-    <div className="flex items-start justify-between gap-4 mb-6">
-      <div className="min-w-0">
-        <h1 className="text-[26px] sm:text-[30px] font-normal tracking-[-0.025em] leading-[1.1]">{title}</h1>
-        {subtitle && <p className="text-ink-3 mt-1.5 text-[14px] max-w-[62ch]">{subtitle}</p>}
-      </div>
-      {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 mb-6">
+      <h1 className="min-w-0 text-[26px] sm:text-[30px] font-normal tracking-[-0.025em] leading-[1.1]">
+        {title}
+      </h1>
+      {actions && (
+        <div className="col-start-2 row-start-1 sm:row-span-2 flex items-center gap-2 shrink-0">
+          {actions}
+        </div>
+      )}
+      {subtitle && (
+        <p className="col-span-2 sm:col-span-1 text-ink-3 mt-1.5 text-[14px] max-w-[62ch]">{subtitle}</p>
+      )}
     </div>
   );
 }
@@ -727,8 +735,9 @@ export function Tabs<T extends string>({
     );
   return (
     <div
-      // tabs wrap on a narrow screen instead of hiding the last one off the edge
-      className="flex flex-wrap items-center gap-1 sm:gap-1.5 mb-4"
+      // tabs wrap on a narrow screen instead of hiding the last one off the edge; only the open one is filled, the
+      // others are words, like the People page's view switch, so a row of tabs is not a row of boxes
+      className="flex flex-wrap items-center gap-0.5 sm:gap-1 mb-4"
       role="tablist"
     >
       {items.map((it) => (
@@ -738,10 +747,10 @@ export function Tabs<T extends string>({
           aria-selected={value === it.value}
           onClick={() => onChange(it.value)}
           className={cx(
-            'px-2.5 sm:px-3 h-8 rounded-[6px] border text-[12.5px] sm:text-[13px] transition-colors shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25',
+            'px-2 sm:px-3 h-8 rounded-full text-[12.5px] sm:text-[13px] transition-colors shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25',
             value === it.value
-              ? 'bg-ink border-ink text-white font-medium'
-              : 'bg-canvas border-line text-ink-2 hover:text-ink hover:bg-canvas-2',
+              ? 'bg-ink text-white font-medium'
+              : 'text-ink-2 hover:text-ink hover:bg-canvas-2',
           )}
         >
           {it.label}
@@ -1276,7 +1285,8 @@ export function Switch({
       className={cx(
         'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full border transition-colors duration-200',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed',
-        checked ? 'bg-accent border-accent' : 'bg-line-2 border-line',
+        // off is a mid grey, not the page's own hairline colour, so an off switch still reads as a control
+        checked ? 'bg-accent border-accent' : 'bg-[#d9d6d0] border-[#d9d6d0]',
         disabled && !busy && 'opacity-50',
         className,
       )}
