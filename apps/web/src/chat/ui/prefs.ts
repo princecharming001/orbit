@@ -25,7 +25,7 @@ export function setChatMode(mode: ChatMode) {
 }
 
 export const MODE_LABEL: Record<ChatMode, { label: string; hint: string }> = {
-  auto: { label: 'Gravity', hint: 'Auto. Picks Nova or Comet for each message.' },
+  auto: { label: 'Gravity', hint: 'Auto. Picks the right one for you.' },
   smart: { label: 'Nova', hint: 'Deep. Best for drafts and advice.' },
   quick: { label: 'Comet', hint: 'Fast. For lookups and quick edits.' },
 };

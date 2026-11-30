@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { Link } from 'react-router-dom';
 import { cx } from '../../ui';
+import { ModeIcon } from './modeIcons';
 import {
   type ChatMode,
   getChatMode,
@@ -218,6 +219,7 @@ export function Composer({
           onClick={() => setMenu((m) => (m === 'mode' ? undefined : 'mode'))}
           data-testid="composer-mode"
         >
+          {mode === 'llm' && <ModeIcon mode={chatMode} size={16} className="shrink-0" />}
           {mode === 'llm' ? MODE_LABEL[chatMode].label : 'Templates'} <ChevronDown size={14} aria-hidden />
         </button>
         {menu === 'attach' && (
@@ -262,8 +264,11 @@ export function Composer({
                     setMenu(undefined);
                   }}
                 >
-                  <div className="text-[14px] font-medium">{MODE_LABEL[m].label}</div>
-                  <div className="text-[12.5px] text-ink-3">{MODE_LABEL[m].hint}</div>
+                  <div className="flex items-center gap-2 text-[14px] font-medium">
+                    <ModeIcon mode={m} size={16} className="shrink-0 text-ink-2" />
+                    {MODE_LABEL[m].label}
+                  </div>
+                  <div className="pl-6 text-[12.5px] text-ink-3">{MODE_LABEL[m].hint}</div>
                   {m === 'auto' && chatMode === 'auto' && lastAuto && (
                     <div className="mt-1 text-[12px] text-ink-3" data-testid="mode-last-auto">
                       Last reply: {MODE_LABEL[lastAuto].label}
