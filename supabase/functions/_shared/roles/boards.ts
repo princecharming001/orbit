@@ -15,6 +15,10 @@
  *   read after it. One over the limit is marked with its size and tried weekly.
  * - A read that stopped at its page cap (a very large Workday site) is incomplete: its unseen roles are closed only
  *   when not seen for a week.
+ * - No service holds up another (plan 47). The boards due are taken a share from each service, oldest first, and
+ *   Workday sites are read last, in what is left of the tick, as many pages as that time holds. Before this the
+ *   fifty boards due longest were asked for first; when those were all Workday sites, which need longer than a tick's
+ *   share to read whole, none of them started and nothing behind them was ever reached: 1,900 boards waited unread.
  */
 import type { BoardService } from '../../../../packages/core/src/roles/types.ts';
 import type { Db } from '../db.ts';
@@ -26,7 +30,7 @@ import { readLever } from './readers/lever.ts';
 import { readRecruitee } from './readers/recruitee.ts';
 import { readSmartRecruiters } from './readers/smartrecruiters.ts';
 import { readWorkable } from './readers/workable.ts';
-import { readWorkday } from './readers/workday.ts';
+import { readWorkday, WORKDAY_MAX_PAGES } from './readers/workday.ts';
 import { count, counted, setMark } from './usage.ts';
 
 export type BoardRow = {
@@ -82,12 +86,18 @@ export const BOARD_BYTES_PER_TICK = ASHBY_MAX_BYTES;
 export const UNSEEN_CLOSE_MS = 7 * DAY;
 /** Workday sites read in one tick at most. */
 export const WORKDAY_PER_TICK = 2;
-/** Roughly how long a read of each service takes, so a tick never starts one it cannot finish. */
+/** One page of a Workday site: the request and the wait before the next. */
+export const WORKDAY_PAGE_MS = 1_300;
+/**
+ * Roughly how long a read of each service takes, so a tick never starts one it cannot finish. A Workday site is read
+ * a page at a time: this is the least worth starting (six pages, its 120 newest roles), and it reads as many pages as
+ * the time left holds (`workdayPagesIn`).
+ */
 export const READ_MS: Record<BoardService, number> = {
   greenhouse: 4_000,
   lever: 15_000,
   ashby: 4_000,
-  workday: 30_000,
+  workday: 8_000,
   smartrecruiters: 8_000,
   workable: 6_000,
   recruitee: 4_000,
@@ -96,6 +106,11 @@ export const READ_MS: Record<BoardService, number> = {
 /** How long a read of this board takes, roughly: a second more for each megabyte its last answer had. */
 export function readMsOf(b: Pick<BoardRow, 'service' | 'last_size_bytes'>): number {
   return READ_MS[b.service] + Math.floor(Number(b.last_size_bytes ?? 0) / 1_000_000) * 1_000;
+}
+
+/** How many pages of a Workday site fit in the time left, at most the reader's own cap. */
+export function workdayPagesIn(leftMs: number): number {
+  return Math.max(1, Math.min(WORKDAY_MAX_PAGES, Math.floor((leftMs - 2_000) / WORKDAY_PAGE_MS)));
 }
 
 /** A board's own minute of the day, from its id, so a thousand boards are not all read at midnight. */
@@ -122,8 +137,12 @@ export function nameFromToken(token: string): string {
     .trim();
 }
 
-/** One board's roles from its service. */
-export function readBoardListings(net: ReaderNet, b: BoardRow): Promise<BoardRead> {
+/** One board's roles from its service. `workdayPages`: how many pages of a Workday site this read may take. */
+export function readBoardListings(
+  net: ReaderNet,
+  b: BoardRow,
+  o: { workdayPages?: number } = {},
+): Promise<BoardRead> {
   const name = b.company_name ?? nameFromToken(b.token);
   switch (b.service) {
     case 'greenhouse':
@@ -133,7 +152,7 @@ export function readBoardListings(net: ReaderNet, b: BoardRow): Promise<BoardRea
     case 'ashby':
       return readAshby(net, b.token, name);
     case 'workday':
-      return readWorkday(net, b.token, name);
+      return readWorkday(net, b.token, name, o.workdayPages);
     case 'smartrecruiters':
       return readSmartRecruiters(net, b.token, b.company_name ?? undefined);
     case 'workable':
@@ -187,7 +206,13 @@ async function closeUnseen(db: Db, boardId: string, now: Date, complete: boolean
 }
 
 /** Read one board (already claimed) and keep what it lists. Never throws for the board's own failures. */
-export async function readBoard(db: Db, net: ReaderNet, b: BoardRow, now: Date): Promise<BoardOutcome> {
+export async function readBoard(
+  db: Db,
+  net: ReaderNet,
+  b: BoardRow,
+  now: Date,
+  o: { workdayPages?: number } = {},
+): Promise<BoardOutcome> {
   const out: BoardOutcome = {
     boardId: b.id,
     service: b.service,
@@ -200,7 +225,7 @@ export async function readBoard(db: Db, net: ReaderNet, b: BoardRow, now: Date):
     bytes: 0,
     requests: 0,
   };
-  const read = await readBoardListings(net, b);
+  const read = await readBoardListings(net, b, o);
   out.requests = read.requests ?? 0;
   if (!read.ok) {
     out.error = read.reason;
@@ -320,12 +345,16 @@ export async function readDueBoards(db: Db, net: ReaderNet, now: Date, run: DueR
                            else ${FAILURES_TO_STOP - 1}::int end,
            rate_limited_days = least(rate_limited_days, ${RATE_LIMIT_DAYS_TO_STOP - 1}::int)
      where status = 'refused' and next_read_at <= ${now}::timestamptz`;
+  // a share for each service, oldest first, so no service's backlog holds up another's; Workday sites last, in what
+  // is left of the tick (they take longest, and a tick reads WORKDAY_PER_TICK of them at most)
   const due = await db.query<BoardRow>(
-    `select ${BOARD_COLUMNS} from orbit_private.job_boards
-      where status in ('active', 'empty') and next_read_at <= $1::timestamptz
-      order by next_read_at
-      limit $2::int`,
-    [now, run.maxBoards ?? 50],
+    `select ${BOARD_COLUMNS} from (
+       select b.*, row_number() over (partition by b.service order by b.next_read_at, b.id) as nth
+         from orbit_private.job_boards b
+        where b.status in ('active', 'empty') and b.next_read_at <= $1::timestamptz) d
+      where d.nth <= case when d.service = 'workday' then $3::int else $2::int end
+      order by (d.service = 'workday'), d.next_read_at, d.id`,
+    [now, run.maxBoards ?? 50, WORKDAY_PER_TICK * 2],
   );
   let workday = 0;
   // Workday answers 429 to a reader that asks several sites in a row (50 of 60 on 2026-11-24): a few a tick, none
@@ -353,7 +382,13 @@ export async function readDueBoards(db: Db, net: ReaderNet, now: Date, run: DueR
     if (b.service === 'workday' && (workday >= WORKDAY_PER_TICK || workdaySlow)) continue;
     if (!(await claimBoard(db, b.id, now))) continue;
     if (b.service === 'workday') workday++;
-    const o = await readBoard(db, net, b, now);
+    const o = await readBoard(
+      db,
+      net,
+      b,
+      now,
+      b.service === 'workday' ? { workdayPages: workdayPagesIn(run.deadline - run.clock()) } : {},
+    );
     if (b.service === 'workday' && o.error === 'rate_limited') workdaySlow = true;
     s.outcomes.push(o);
     s.bytes += o.bytes;
@@ -369,7 +404,8 @@ export async function readDueBoards(db: Db, net: ReaderNet, now: Date, run: DueR
       break;
     }
   }
-  if (!s.stoppedBy && due.length >= (run.maxBoards ?? 50)) s.stoppedBy = 'boards';
+  if (!s.stoppedBy && due.filter((b) => b.service !== 'workday').length >= (run.maxBoards ?? 50))
+    s.stoppedBy = 'boards';
   return s;
 }
 
