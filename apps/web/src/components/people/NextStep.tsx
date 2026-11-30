@@ -27,6 +27,19 @@ const TOAST_BEAT_MS = 250;
 const DONE_LINE_MS = 1400;
 
 /**
+ * Open a step in the panel over the page the student is on (the page renders NextStepPanel, or StepDrawers, once):
+ * an intro request just drafted on the Map, a thank-you from Chats. Back closes it.
+ */
+export function useOpenNextStep(): (suggestionId: string) => void {
+  const [params, setParams] = useSearchParams();
+  return (suggestionId) => {
+    const next = new URLSearchParams(params);
+    next.set(NEXT_PARAM, suggestionId);
+    setParams(next, { state: OPENED_HERE });
+  };
+}
+
+/**
  * The next step for a chat, on a board card or a list row. It looks like a chip and is a button: it opens that step
  * right here, in a panel over the page (NextStepPanel, which the page renders once), with the same card Drafts shows.
  */

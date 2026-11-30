@@ -19,6 +19,7 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExtern
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddTargetCompany, TargetToggle } from '../components/AddTargetCompany';
 import { useAskIntro } from '../components/askIntro';
+import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { UnsettledCompany } from '../components/CompanyChooser';
 import { CompanyLogo, LogoText } from '../components/CompanyLogo';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
@@ -888,6 +889,9 @@ export function MapPage() {
   };
   // the same intro request for a warm intro path from Village, which names who introduces and to whom
   const { ask: askIntroVia, isAsking } = useAskIntro(user, working);
+  // where each intro request stands, so the button that made it says so, and "Write to" opens the draft here
+  const asks = useIntroAsks(user?.id);
+  const { write: writeHere } = useWriteHere(user, working);
   const hovered = hover ? byId.get(hover) : undefined;
   const current = paths?.[pathIdx];
   // Village's warm intros to the target: shown on the route through the same person, or as a route of their own
@@ -1005,6 +1009,8 @@ export function MapPage() {
   const litSentence = stories.some((s) => s.text === chainSentence) ? '' : chainSentence;
   return (
     <div className="flex flex-col lg:flex-1 lg:min-h-0" data-testid="map-page">
+      {/* an intro request or a message started here opens over the map, and closes when it is sent */}
+      <StepDrawers />
       <div className="px-4 md:px-8 pt-5 pb-3 flex flex-wrap items-center gap-2 border-b border-line bg-canvas">
         <div className="min-w-0">
           <h1 className="text-[24px] font-normal tracking-[-0.02em]">
@@ -1497,14 +1503,15 @@ export function MapPage() {
                             loading={isAsking(p.hops[0]!.toId, target.id)}
                             data-testid="reach-path-action"
                           >
-                            Ask {first?.firstName ?? 'them'} for an intro
+                            {askLabel(asks.get(`${p.hops[0]!.toId}:${target.id}`), first?.firstName ?? 'them')}
                           </Button>
                         ) : (
                           <Button
                             size="sm"
                             variant={selected ? 'primary' : 'secondary'}
                             className={TAP}
-                            onClick={() => nav(`/people/${target.id}?draft=outreach`)}
+                            onClick={() => void writeHere(target.id)}
+                            loading={working.busy === writeKey(target.id)}
                             data-testid="reach-path-action"
                           >
                             Write to {target.firstName} directly
@@ -1582,7 +1589,10 @@ export function MapPage() {
                               loading={isAsking(w.introducer.personId, w.targetPersonId)}
                               data-testid="map-warm-intro-ask"
                             >
-                              Ask {w.introducer.name.split(' ')[0]} for an intro
+                              {askLabel(
+                                asks.get(`${w.introducer.personId}:${w.targetPersonId}`),
+                                w.introducer.name.split(' ')[0] ?? 'them',
+                              )}
                             </Button>
                           ) : (
                             <p
