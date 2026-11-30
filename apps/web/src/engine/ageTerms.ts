@@ -32,7 +32,20 @@ function hop(now: Date): string | undefined {
   }
 }
 
-/** When this student confirmed, or undefined if they have not. */
+/**
+ * When this student confirmed, or undefined if they have not, counting a confirmation carried through Google sign-in.
+ * It only reads, so a live query can call it (a write inside one throws); `adultConfirmedAt` keeps what was carried.
+ */
+export async function adultConfirmation(userId: string, now = new Date()): Promise<string | undefined> {
+  const settings = (await db.settings.get(userId)) as WithAge | undefined;
+  if (settings?.adultConfirmedAt) return settings.adultConfirmedAt;
+  return settings ? hop(now) : undefined;
+}
+
+/**
+ * When this student confirmed, or undefined if they have not. A confirmation carried through Google sign-in is
+ * written to this profile's settings here, and the carry ends. It writes, so never call it inside a live query.
+ */
 export async function adultConfirmedAt(userId: string, now = new Date()): Promise<string | undefined> {
   const settings = (await db.settings.get(userId)) as WithAge | undefined;
   if (settings?.adultConfirmedAt) return settings.adultConfirmedAt;

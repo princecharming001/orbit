@@ -69,7 +69,7 @@ import { suggestCompanies } from '../data/companies';
 import { suggestSchools } from '../data/schools';
 import { db } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
-import { adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
+import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import { LINKEDIN_RISK_SENTENCE } from '../engine/consent';
 import { DEMO_USER_ID } from '../engine/demo';
 import { archiveGoal, GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
@@ -308,7 +308,12 @@ function CheckRow({ children }: { children: ReactNode }) {
  */
 function useAgeTerms(userId: string) {
   // null: read, and not confirmed yet; undefined: still reading
-  const stored = useLiveQuery(async () => (await adultConfirmedAt(userId)) ?? null, [userId]);
+  const stored = useLiveQuery(async () => (await adultConfirmation(userId)) ?? null, [userId]);
+  // a tick carried through Google sign-in is kept on this profile once it is read, outside the live query: a live
+  // query only reads (a write inside one throws, and the page would crash)
+  useEffect(() => {
+    if (stored) void adultConfirmedAt(userId).catch(() => undefined);
+  }, [userId, stored]);
   const [ticked, setTicked] = useState(false);
   // never the made-up demo student: nobody is signing up there
   const asking = stored === null && userId !== DEMO_USER_ID;

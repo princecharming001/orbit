@@ -470,6 +470,27 @@ describe('18 or older, and the terms (launch audit item 15)', () => {
     expect(await adultConfirmedAt(next.id)).toBeUndefined();
   });
 
+  it('back from Google sign-in, the step opens with the tick they gave, keeps it, and never asks again', async () => {
+    const before = await createLocalUser({ fullName: 'Sam Okafor' });
+    const at = await confirmAdult(before.id, { carry: true });
+    // signing in made them another profile in this browser; the step reads the tick in a live query, which only reads
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { q, done } = await renderSetup('/onboarding/1', 2);
+    expect(q('ob-name')).not.toBeNull();
+    expect(q('ob-age-terms')).toBeNull();
+    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/ReadOnlyError|liveQuery/);
+    // and it is kept on this profile, and the carry is over
+    const account = (await db.users.toArray()).find((u) => u.id !== before.id)!;
+    await vi.waitFor(async () =>
+      expect(((await db.settings.get(account.id)) as { adultConfirmedAt?: string }).adultConfirmedAt).toBe(
+        at,
+      ),
+    );
+    expect(localStorage.getItem('orbit:adult-confirmed')).toBeNull();
+    errors.mockRestore();
+    done();
+  });
+
   it('the words have no em dash and no exclamation mark', () => {
     expect(AGE_TERMS_TEXT).toBe('I am 18 or older and agree to the Terms and Privacy Policy');
     expect(AGE_TERMS_TEXT).not.toMatch(/[—–!]/);
