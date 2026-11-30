@@ -87,6 +87,23 @@ const PHONE_MORE = [
 
 const SIDEBAR_KEY = 'orbit:sidebar';
 
+/** Narrower than a small laptop (a tablet, or a window pulled narrow), live as the window changes. */
+function useNarrowScreen(): boolean {
+  const query = '(max-width: 1023.98px)';
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && !!window.matchMedia?.(query).matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return;
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return narrow;
+}
+
 export function AppShell() {
   const { user, userId } = useSession();
   const nav = useNavigate();
@@ -96,13 +113,18 @@ export function AppShell() {
   const phoneMore = roles ? PHONE_MORE : PHONE_MORE.filter((n) => n !== NAV_ROLES);
   const [more, setMore] = useState(false);
   // labelled by default, as Tsenta's sidebar is; a student who collapses it keeps the icon rail
-  const [expanded, setExpanded] = useState(() => {
+  const [wideExpanded, setWideExpanded] = useState(() => {
     try {
       return localStorage.getItem(SIDEBAR_KEY) !== '0';
     } catch {
       return true;
     }
   });
+  // on a tablet the labelled sidebar would take a third of the screen: below 1024px it starts as the icon rail, and
+  // opening it there lasts until the window widens again (the stored choice is the laptop's)
+  const narrow = useNarrowScreen();
+  const [narrowExpanded, setNarrowExpanded] = useState(false);
+  const expanded = narrow ? narrowExpanded : wideExpanded;
   const { pathname, key: placeKey } = useLocation();
   const arrivedBy = useNavigationType();
   useTrackPlace();
@@ -234,7 +256,11 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKey);
   }, [more]);
   const toggleSidebar = () => {
-    setExpanded((v) => {
+    if (narrow) {
+      setNarrowExpanded((v) => !v);
+      return;
+    }
+    setWideExpanded((v) => {
       try {
         localStorage.setItem(SIDEBAR_KEY, v ? '0' : '1');
       } catch {
@@ -316,6 +342,22 @@ export function AppShell() {
   );
   return (
     <div className="h-full flex">
+      {/* the first stop for the keyboard: straight to the page, past the dozen links of the sidebar */}
+      <button
+        type="button"
+        onClick={() => {
+          // the page takes focus for this one jump only, so a click on its blank space never does
+          const main = mainRef.current;
+          if (!main) return;
+          main.tabIndex = -1;
+          main.focus();
+          main.addEventListener('blur', () => main.removeAttribute('tabindex'), { once: true });
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-[6px] focus:bg-ink focus:px-3 focus:py-2 focus:text-[13px] focus:font-medium focus:text-white"
+        data-testid="skip-to-content"
+      >
+        Skip to content
+      </button>
       <OutboxScheduler />
       <ReplyWatch />
       <WarmUpWatch />
@@ -422,7 +464,10 @@ export function AppShell() {
         <DemoBanner />
         <main
           ref={mainRef}
-          className={cx('flex-1 min-h-0 bg-page', isChat ? 'overflow-hidden' : 'overflow-y-auto scroll-thin')}
+          className={cx(
+            'flex-1 min-h-0 bg-page outline-none',
+            isChat ? 'overflow-hidden' : 'overflow-y-auto scroll-thin',
+          )}
         >
           {isChat ? (
             <ErrorBoundary resetKey={pathname}>
