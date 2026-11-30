@@ -1071,14 +1071,19 @@ function due(e: OutboxRow, now: number): boolean {
   return !e.nextAttemptAt || Date.parse(e.nextAttemptAt) <= now;
 }
 
-/** Send what the outbox holds through /sync/push. One push at a time. */
-export function pushOutbox(): Promise<PushOutcome> {
+/**
+ * Send what the outbox holds through /sync/push. One push at a time. With `stuck`, the changes the server refused or
+ * that kept failing go too, now, with their flags left on until the server answers: the student's Try again
+ * (retryStuckChanges). A push already under way is waited for first, so Try again is never swallowed by it.
+ */
+export function pushOutbox(opts: { stuck?: boolean } = {}): Promise<PushOutcome> {
+  if (opts.stuck && pushing) return pushing.catch(() => undefined).then(() => pushOutbox(opts));
   pushing ??= (async (): Promise<PushOutcome> => {
     await flushQueue();
     const clock = Date.now();
     const entries = await db.outbox
       .orderBy('createdAt')
-      .filter((e) => due(e, clock))
+      .filter((e) => (opts.stuck && !!e.stuck) || due(e, clock))
       .limit(batchLimit)
       .toArray();
     if (!entries.length) return { ok: true, sent: 0, failed: 0, dropped: 0 };
@@ -1157,7 +1162,8 @@ export function pushOutbox(): Promise<PushOutcome> {
         failed++;
         if (!same) continue;
         const attempts = now.attempts + 1;
-        // five failures: kept, and tried again at long intervals instead of every few seconds
+        // five failures: kept, and tried again at long intervals instead of every few seconds. One the server had
+        // refused that now fails for another reason stays listed, and the push timer takes it up again.
         await db.outbox.update(
           entry.key,
           attempts >= MAX_ATTEMPTS
@@ -1168,7 +1174,9 @@ export function pushOutbox(): Promise<PushOutcome> {
                 stuck: 'failing',
                 nextAttemptAt: new Date(Date.now() + stuckRetryDelay(attempts)).toISOString(),
               }
-            : { attempts, lastError: res?.error?.message },
+            : now.stuck === 'rejected'
+              ? { attempts, lastError: res?.error?.message, code: res?.error?.code, stuck: 'failing' }
+              : { attempts, lastError: res?.error?.message },
         );
       }
     }
@@ -1228,16 +1236,12 @@ export async function describeChange(e: Pick<OutboxRow, 'table' | 'id' | 'op'>):
   }
 }
 
-/** Try the stuck changes again now: their flags are cleared and the outbox is pushed. */
+/**
+ * Try the stuck changes again now. Their flags stay on while the push is out, so the line that lists them does not
+ * go away and come back: a change leaves it only when the server took it (the outbox row is deleted then).
+ */
 export async function retryStuckChanges(): Promise<PushOutcome> {
-  const stuck = await stuckChanges();
-  await db.outbox.bulkUpdate(
-    stuck.map((e) => ({
-      key: e.key,
-      changes: { stuck: undefined, code: undefined, nextAttemptAt: undefined, attempts: 0 },
-    })),
-  );
-  return pushOutbox();
+  return pushOutbox({ stuck: true });
 }
 
 /**

@@ -186,6 +186,60 @@ test.describe('the wifi goes out', () => {
   });
 });
 
+test.describe('a change the server will not take', () => {
+  test('is kept and said in one line, with Try again and Discard, never dropped quietly', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const api = await signedIn(page);
+    // the server refuses this one change for good
+    api.state.rejectPush.set(KELLY, 'invalid');
+    await page.evaluate(
+      (id) => window.__orbitDb.people.update(id, { tags: ['met at the career fair'] }),
+      KELLY,
+    );
+    const notice = page.getByTestId('unsaved-notice');
+    // the push timer takes it up within ten seconds; the refusal is said, and the edit stays in this browser
+    await expect(notice).toContainText(
+      'One change was not saved to your account: your edit to Kelly Gieryn. It is still in this browser.',
+      { timeout: 30_000 },
+    );
+    expect(await page.evaluate(() => window.__orbitDb.outbox.count())).toBe(1);
+    await expect(page.getByTestId('unsaved-retry')).toHaveText('Try again');
+    await expect(page.getByTestId('unsaved-discard')).toHaveText('Discard');
+    await shot(page, 'unsaved-notice-1280');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(notice).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await shot(page, 'unsaved-notice-390');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // refused again: the line stays, and never blinks away while Try again is out
+    const pushes = () => api.routes().filter((r) => r === '/sync/push').length;
+    const before = pushes();
+    await page.evaluate(() => {
+      const w = window as unknown as { __noticeGone?: boolean };
+      w.__noticeGone = false;
+      new MutationObserver(() => {
+        if (!document.querySelector('[data-testid="unsaved-notice"]')) w.__noticeGone = true;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await page.getByTestId('unsaved-retry').click();
+    await expect.poll(pushes, { timeout: 15_000 }).toBeGreaterThan(before);
+    await expect(notice).toContainText('your edit to Kelly Gieryn');
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as unknown as { __noticeGone?: boolean }).__noticeGone)).toBe(
+      false,
+    );
+    await expect(page.getByTestId('unsaved-retry')).toBeEnabled();
+    // the server takes it now: Try again saves it and the line goes
+    api.state.rejectPush.clear();
+    await page.getByTestId('unsaved-retry').click();
+    await expect(notice).toHaveCount(0, { timeout: 15_000 });
+    expect(api.state.pushed.at(-1)).toMatchObject({ table: 'people', id: KELLY });
+    expect(await page.evaluate(() => window.__orbitDb.outbox.count())).toBe(0);
+  });
+});
+
 test.describe('the wifi goes out in the middle of an answer', () => {
   const ANSWER =
     'Daniel has not replied yet. You wrote to him nine days ago. A short, friendly nudge is fair now, and I can draft one.';

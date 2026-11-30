@@ -615,7 +615,26 @@ describe('push', () => {
     expect((await db.outbox.toArray()).map((e) => e.key)).toEqual([`tie_labels:${P1}`]);
   });
 
-  it('Try again clears the flag and sends it; Discard lets it go and pulls from the beginning', async () => {
+  it('Try again keeps the change listed until the server takes it; a refused one that then fails is tried again', async () => {
+    await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
+    api.state.rejectPush.set(P1, 'invalid');
+    await pushOutbox();
+    expect(await stuckChanges()).toHaveLength(1);
+    // the flag stays on while Try again is out, so the line listing it never blinks away
+    const retry = retryStuckChanges();
+    expect(await stuckChanges()).toHaveLength(1);
+    expect(await retry).toMatchObject({ rejected: 1 });
+    // the server cannot take it right now (not a refusal): still listed, and due for the push timer
+    api.state.rejectPush.set(P1, 'unavailable');
+    expect(await retryStuckChanges()).toMatchObject({ failed: 1 });
+    expect(await db.outbox.get(`tie_labels:${P1}`)).toMatchObject({ stuck: 'failing' });
+    expect(await stuckChanges()).toHaveLength(1);
+    api.state.rejectPush.clear();
+    expect(await pushOutbox()).toMatchObject({ ok: true, sent: 1 });
+    expect(await stuckChanges()).toEqual([]);
+  });
+
+  it('Try again sends it; Discard lets it go and pulls from the beginning', async () => {
     await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
     api.state.rejectPush.set(P1, 'conflict');
     await pushOutbox();
