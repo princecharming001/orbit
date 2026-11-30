@@ -17,11 +17,14 @@ import {
   nextReadAt,
   RATE_LIMIT_DAYS_TO_STOP,
   RATE_LIMIT_RETRY_MS,
+  READ_MS,
   readBoard,
   readDueBoards,
   readMsOf,
   upsertBoard,
+  WORKDAY_PAGE_MS,
   WORKDAY_PAUSE_MIN,
+  workdayPagesIn,
   workdayPaused,
 } from '../../functions/_shared/roles/boards.ts';
 import { TextLater } from '../../functions/_shared/roles/contracts.ts';
@@ -315,6 +318,70 @@ describe('the daily read of a board', () => {
     const rows = await t.db.sql<{ failures: number; rate_limited_days: number }>`
       select failures, rate_limited_days from orbit_private.job_boards where rate_limited_at is not null`;
     expect(rows).toEqual([{ failures: 0, rate_limited_days: 0 }]);
+  });
+
+  it('a backlog of Workday sites never holds up the other boards, and a dead board never fails the run (plan 47)', async () => {
+    // what the live table held on 2026-11-30: hundreds of Workday sites due longest, never read, ahead of everything
+    for (let i = 0; i < 60; i++) await board('workday', `w${i}.wd1.myworkdayjobs.com/w${i}/Site`, `W${i}`);
+    await t.db.sql`
+      update orbit_private.job_boards set next_read_at = ${new Date(DAY1.getTime() - 5 * 86_400_000)}::timestamptz`;
+    const dead = await board('greenhouse', 'gone-company', 'Gone Company');
+    const alive = await board('greenhouse', 'nimbuspay', 'Nimbus Pay');
+    const lever = await board('lever', 'also-gone', 'Also Gone');
+    const page = fixture('workday-page.json');
+    const asked: string[] = [];
+    const f = fakeBoards(
+      [
+        (u) => {
+          asked.push(u.hostname);
+          return undefined;
+        },
+        greenhouseRoute(ghList),
+        (u) => (u.hostname.endsWith('myworkdayjobs.com') ? json(page) : undefined),
+      ],
+      { cost: 1_000 },
+    );
+    // a real tick's share for boards: thirty seconds
+    const s = await readDueBoards(t.db, net(f, DAY1), DAY1, {
+      clock: f.clock,
+      deadline: f.clock() + 30_000,
+      maxBytes: 10_000_000,
+    });
+    // the three boards behind the Workday backlog were all asked: one read, two answered 404 and are tried tomorrow
+    const by = (id: string) => s.outcomes.find((o) => o.boardId === id)!;
+    expect(by(alive.id)).toMatchObject({ ok: true, added: 9 });
+    expect(by(dead.id)).toMatchObject({ ok: false, error: 'not_found' });
+    expect(by(lever.id)).toMatchObject({ ok: false, error: 'not_found' });
+    expect(s.failed).toBe(2);
+    const rows = await t.db.sql<{ token: string; status: string; failures: number; next_read_at: Date }>`
+      select token, status, failures, next_read_at from orbit_private.job_boards
+       where service <> 'workday' order by token`;
+    expect(rows.map((r) => [r.token, r.status, r.failures])).toEqual([
+      ['also-gone', 'active', 1],
+      ['gone-company', 'active', 1],
+      ['nimbuspay', 'active', 0],
+    ]);
+    expect(rows.every((r) => new Date(r.next_read_at).getTime() > DAY1.getTime())).toBe(true);
+    // they came first; Workday sites got what was left of the share, two at most, each as many pages as fit
+    const firstWorkday = asked.findIndex((h) => h.endsWith('myworkdayjobs.com'));
+    expect(asked.slice(0, firstWorkday).some((h) => h === 'boards-api.greenhouse.io')).toBe(true);
+    expect(asked.slice(0, firstWorkday).some((h) => h === 'api.lever.co')).toBe(true);
+    expect(s.outcomes.filter((o) => o.service === 'workday').length).toBeLessThanOrEqual(2);
+    expect(s.outcomes.filter((o) => o.service === 'workday').length).toBeGreaterThanOrEqual(1);
+    expect(f.clock() - 1_000_000).toBeLessThanOrEqual(30_000 + READ_MS.workday);
+    // the rest of the Workday sites wait their turn; none of them stopped anything
+    const [left] = await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit_private.job_boards where service = 'workday' and last_read_at is null`;
+    expect(left!.n).toBeGreaterThanOrEqual(58);
+  });
+
+  it('a Workday site is read as many pages as the time left holds', () => {
+    expect(workdayPagesIn(600_000)).toBe(25);
+    expect(workdayPagesIn(2_000 + 6 * WORKDAY_PAGE_MS)).toBe(6);
+    expect(workdayPagesIn(500)).toBe(1);
+    // the least worth starting is a handful of pages, well inside a tick's share for boards
+    expect(READ_MS.workday).toBeLessThan(30_000 * 0.5);
+    expect(workdayPagesIn(READ_MS.workday)).toBeGreaterThanOrEqual(4);
   });
 
   it('three 404s in three days make a board gone', async () => {

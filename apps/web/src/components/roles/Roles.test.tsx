@@ -35,7 +35,7 @@ import { db, wipeDatabase } from '../../db/schema';
 import { setFeatureForTests } from '../../engine/features';
 import { reachCompany } from '../../engine/graph';
 import { keptMatches, keptProfile, keptSearch, resetRolesForTests, tableMatches } from '../../engine/roles';
-import { SAMPLE_JOBS } from '../../engine/rolesSample';
+import { SAMPLE_JOBS, SAMPLE_MORE } from '../../engine/rolesSample';
 import { createRolesSim, NOT_READ_NOTE } from '../../engine/rolesSim';
 import { forgetIntros } from '../../engine/rolesWayIn';
 import { refreshAccount, setOrbitApiFetchForTests } from '../../integrations/orbitApi';
@@ -932,15 +932,22 @@ describe('every state in plan 44 §2.5', () => {
     await click($('profile-find'));
     await until(() => $('roles-skeleton'));
     await until(() => /^Reading \d+ roles against your profile/.test($('roles-reading')?.textContent ?? ''));
-    // one step answers: its rows show while the rest are read
+    // listed at once, before anything is read: every card has a number, the estimate from its listing
+    await until(() => $$('role-row').length > 0);
+    expect($$('role-fit-rough')).toHaveLength(0);
+    expect($$('role-fit').length).toBe($$('role-row').length);
+    expect($$('role-fit').every((f) => f.dataset.estimated === 'true')).toBe(true);
+    expect($('roles-reading')!.textContent).toMatch(/0 of \d+ read/);
+    // one step answers: its rows firm up while the rest are read
     const first = release;
     gate = new Promise<void>((r) => {
       release = r;
     });
     first();
-    await until(() => $$('role-row').length > 0);
+    await until(() => /4 of \d+ read/.test($('roles-reading')?.textContent ?? ''));
     expect($('roles-reading')).toBeTruthy();
-    expect($('roles-reading')!.textContent).toMatch(/4 of \d+ read/);
+    expect($$('role-fit').filter((f) => f.dataset.estimated !== 'true').length).toBeGreaterThan(0);
+    expect($$('role-fit').some((f) => f.dataset.estimated === 'true')).toBe(true);
     setOrbitApiFetchForTests(api.fetch);
     release();
     await until(() => !$('roles-reading'));
@@ -983,13 +990,26 @@ describe('every state in plan 44 §2.5', () => {
     expect($('role-closed', card)!.textContent).toBe('No longer listed');
   });
 
-  it('the model unavailable: "Not read closely yet", never a number, and a line that says why', async () => {
+  it('the model unavailable: every card still has a number, an estimate that says so, and a line that says why', async () => {
     await api.state.roles.setModelOff(true);
     await buildAndSearch();
-    expect($$('role-fit')).toHaveLength(0);
-    expect($$('role-fit-rough').length).toBe($$('role-row').length);
+    // no "?" anywhere: each ring shows the estimate from the listing, told apart quietly
+    expect($$('role-fit-rough')).toHaveLength(0);
+    expect($$('role-row').length).toBeGreaterThan(0);
+    expect($$('role-fit').length).toBe($$('role-row').length);
+    for (const ring of $$('role-fit')) {
+      expect(ring.dataset.estimated).toBe('true');
+      expect(Number(ring.dataset.score)).toBeGreaterThanOrEqual(50);
+      expect(ring.title).toContain(
+        'Estimated from the listing. Orbit reads the posting closely when you open it.',
+      );
+      expect(ring.getAttribute('aria-label')).toMatch(
+        /^Fit about \d+ out of 100, estimated from the listing$/,
+      );
+      expect(ring.textContent).toBe(ring.dataset.score);
+    }
     expect($('roles-note-model')!.textContent).toBe(
-      `${NOT_READ_NOTE} Rows marked "Not read closely yet" have no score.`,
+      `${NOT_READ_NOTE} Until it has, each shows an estimate from its listing.`,
     );
   });
 
@@ -1139,5 +1159,120 @@ describe('in the chat', () => {
     await until(() => $('plan-fit', host));
     expect($('plan-fit-score', host)!.textContent).toMatch(/^\d{1,3}$/);
     expect($('plan-fit-reason', host)!.textContent?.length).toBeGreaterThan(3);
+  });
+});
+
+describe('plan 47: a number on every card, two a company, and a long list for a filter', () => {
+  beforeEach(() => {
+    // the wider sample too (what a filter and "2 more at Stripe" reach), every listed role read in one step
+    api.state.roles = createRolesSim({ step: 60, more: SAMPLE_MORE });
+  });
+
+  const companies = () => $$('role-company').map((c) => c.textContent ?? '');
+  const most = () => {
+    const n = new Map<string, number>();
+    for (const c of companies()) n.set(c, (n.get(c) ?? 0) + 1);
+    return Math.max(...n.values());
+  };
+  const calls = (route: string) => api.state.roleCalls.filter((c) => c.route === route);
+
+  it('For you lists at most two roles a company, with "N more at X" under the list; opening it shows the rest', async () => {
+    await buildAndSearch();
+    expect($$('role-row').length).toBeGreaterThan(5);
+    expect(most()).toBeLessThanOrEqual(2);
+    // every card has a number: nothing shows "?"
+    expect($$('role-fit-rough')).toHaveLength(0);
+    expect($$('role-fit').length).toBe($$('role-row').length);
+    // under the list, quietly: the companies with more roles than the two shown
+    const row = $$('roles-more-at-row').find((r) => r.dataset.company === 'Stripe')!;
+    expect(row.textContent).toMatch(/^\d+ more at Stripe$/);
+    const more = Number(/^\d+/.exec(row.textContent!)![0]);
+    const before = companies().filter((c) => c === 'Stripe').length;
+    await click(row);
+    await until(() => companies().filter((c) => c === 'Stripe').length === before + more);
+    // its line is gone, the others keep to two, and the ones revealed carry an estimate that says so
+    expect($$('roles-more-at-row').some((r) => r.dataset.company === 'Stripe')).toBe(false);
+    expect(
+      companies()
+        .filter((c) => c !== 'Stripe')
+        .every((c, _i, all) => all.filter((x) => x === c).length <= 2),
+    ).toBe(true);
+    const stripe = $$('role-row').filter((r) => $('role-company', r)!.textContent === 'Stripe');
+    expect(stripe.some((r) => $('role-fit', r)!.dataset.estimated === 'true')).toBe(true);
+    expect($$('role-fit-rough')).toHaveLength(0);
+    // asked for by name, with no close read made for it
+    expect(calls('/roles/list').at(-1)!.body).toEqual({
+      view: 'matches',
+      filter: { minFit: 50, company: 'Stripe' },
+    });
+    expect(calls('/roles/score')).toHaveLength(0);
+  });
+
+  it('searching for a company by name shows all of its roles; Saved is never cut to two', async () => {
+    await buildAndSearch();
+    const row = $$('roles-more-at-row').find((r) => r.dataset.company === 'Stripe')!;
+    const more = Number(/^\d+/.exec(row.textContent!)![0]);
+    const before = companies().filter((c) => c === 'Stripe').length;
+    await type($('roles-search') as HTMLInputElement, 'stripe');
+    await until(() => companies().length === before + more, 8000);
+    expect(companies().every((c) => c === 'Stripe')).toBe(true);
+    expect(companies().length).toBeGreaterThan(2);
+    expect($('roles-more-at')).toBeNull();
+    // save three of them: Saved lists all three
+    for (const r of $$('role-row').slice(0, 3)) await click($('role-save', r));
+    await click(document.querySelectorAll('[role="tab"]')[1]!);
+    await until(() => $$('role-row').length === 3);
+    expect(companies()).toEqual(['Stripe', 'Stripe', 'Stripe']);
+    expect($('roles-more-at')).toBeNull();
+  });
+
+  it('a place leaves a long list: more roles in that metro are brought in, each with a number', async () => {
+    await buildAndSearch();
+    // one label a metro among the places to pick
+    const options = [...($('roles-place') as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).toContain('SF Bay Area');
+    expect(options).not.toContain('San Francisco');
+    expect(options).not.toContain('SF');
+    await choose($('roles-place'), 'SF Bay Area');
+    await until(() => $$('role-row').length >= 20, 8000);
+    expect(most()).toBeLessThanOrEqual(2);
+    // every card is in the Bay Area, under one label however its board wrote it (a role in two places names the
+    // first and says there are more), and has a number
+    expect($$('role-facts').every((f) => /SF Bay Area| and \d+ more/.test(f.textContent!))).toBe(true);
+    expect(
+      $$('role-facts').filter((f) => f.textContent!.includes('SF Bay Area')).length,
+    ).toBeGreaterThanOrEqual(15);
+    expect(
+      $$('role-facts').some((f) => /San Francisco|San Jose|Palo Alto|\bSF\b(?! Bay)/.test(f.textContent!)),
+    ).toBe(false);
+    expect($$('role-fit-rough')).toHaveLength(0);
+    expect($$('role-fit').length).toBe($$('role-row').length);
+    expect($$('role-fit').every((f) => Number(f.dataset.score) >= 50)).toBe(true);
+    expect($$('role-fit').some((f) => f.dataset.estimated === 'true')).toBe(true);
+    // free: the list was asked for once, and nothing was read closely for it
+    expect(
+      calls('/roles/list')
+        .filter((c) => c.body.filter)
+        .map((c) => c.body.filter),
+    ).toEqual([{ minFit: 50, place: 'SF Bay Area' }]);
+    expect(calls('/roles/score')).toHaveLength(0);
+  });
+
+  it('opening a role that only has an estimate firms it up: the close read is asked for that one role', async () => {
+    await buildAndSearch();
+    await choose($('roles-place'), 'SF Bay Area');
+    await until(() => $$('role-fit').some((f) => f.dataset.estimated === 'true'), 8000);
+    const card = $$('role-row').find((r) => $('role-fit', r)!.dataset.estimated === 'true')!;
+    const id = card.dataset.id!;
+    await click($('role-title', card));
+    await until(() => calls('/roles/score').length === 1, 8000);
+    expect(calls('/roles/score')[0]!.body).toEqual({ matchId: id });
+    await until(() => {
+      const now = $$('role-row').find((r) => r.dataset.id === id);
+      return now && $('role-fit', now)!.dataset.estimated !== 'true';
+    }, 8000);
+    const ring = $('role-fit', $$('role-row').find((r) => r.dataset.id === id)!)!;
+    expect(ring.title).toContain('Fit on paper');
+    expect(ring.getAttribute('aria-label')).toMatch(/^Fit \d+ out of 100, /);
   });
 });

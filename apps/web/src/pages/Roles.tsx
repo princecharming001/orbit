@@ -8,6 +8,11 @@
  * by the fit plus who the student knows there. The page keeps its view, filters and place while the student is away
  * (state/viewState), and the matches themselves in the browser's database, so a reload or an offline visit shows the
  * last ones.
+ *
+ * Plan 47: every card has a number (a role not read closely shows the fit estimated from its listing, and opening it
+ * asks for the close read). "For you" lists at most two roles a company, the best two, with "2 more at Stripe" under
+ * the list; searching for the company, or opening that line, shows the rest. Saved, Applied and Companies are never
+ * cut. When the filters leave few roles, more that pass them are asked for, so a place leaves a long list.
  */
 import {
   type DismissReason,
@@ -28,24 +33,33 @@ import { RolePanel, RolePanelSkeleton } from '../components/roles/RolePanel';
 import { RolesCoverage } from '../components/roles/RolesCoverage';
 import { db } from '../db/schema';
 import { useFeature } from '../engine/features';
+import { useRolePlaces } from '../engine/rolePlaces';
 import {
   actOnMatch,
   bestStretches,
+  capPerCompany,
   DEFAULT_FILTERS,
+  FEW_ROLES,
   filterMatches,
-  findWayIn,
   fitFloor,
   keptMatches,
   keptProfile,
   keptSearch,
+  liftedCompanies,
+  moreAtCompanies,
+  moreForFilters,
+  narrows,
+  onlyEstimated,
   PROFILE_LEVEL_WORDS,
   pathOf,
   pathsFor,
+  placeOptions,
   proposedProfile,
   type RoleFilters,
   type RoleIntro,
   type RolesRun,
   RUN_KEY,
+  readClosely,
   readWhen,
   refreshMatches,
   roleOpened,
@@ -74,6 +88,8 @@ interface RolesPlace {
   filters: RoleFilters;
   active?: string;
   editing: boolean;
+  /** companies opened with "2 more at ...": the two-a-company cap is lifted for them (company keys) */
+  expanded?: string[];
 }
 const PLACE: RolesPlace = { view: 'roles', filters: DEFAULT_FILTERS, editing: false };
 
@@ -125,6 +141,8 @@ function RolesBody({ user }: { user: User }) {
   const toast = useToast();
   const working = useWorking();
   const wide = useWide();
+  // places by metro: the page reads them again once the index is there
+  const placesReady = useRolePlaces();
   const [params, setParams] = useSearchParams();
   const [place, setPlace] = useViewState<RolesPlace>(`roles:place:${userId}`, PLACE);
   const set = (part: Partial<RolesPlace>) => setPlace((p) => ({ ...p, ...part }));
@@ -213,7 +231,23 @@ function RolesBody({ user }: { user: User }) {
   const ways = useMemo(() => ({ paths, intros }), [paths, intros]);
   const filtered = useMemo(
     () => sortMatches(filterMatches(table, place.filters, kinds, ways), place.filters.sort, paths, intros),
-    [table, place.filters, kinds, ways, paths, intros],
+    // placesReady: the place filter reads the index, so the list is worked out again once it is there
+    [table, place.filters, kinds, ways, paths, intros, placesReady],
+  );
+  // "For you": at most two roles a company, the best two; lifted for a company searched for, named or opened
+  const lifted = useMemo(
+    () =>
+      liftedCompanies(filtered, {
+        query: place.filters.query,
+        named: kept?.profile.wants.companies,
+        expanded: place.expanded,
+      }),
+    [filtered, place.filters.query, kept?.profile.wants.companies, place.expanded],
+  );
+  const capped = useMemo(() => capPerCompany(filtered, 2, lifted), [filtered, lifted]);
+  const moreAt = useMemo(
+    () => moreAtCompanies(capped.rows, capped.held, search?.held, lifted),
+    [capped, search?.held, lifted],
   );
   const running = run.phase === 'running';
   const scoredStrong = table.some((m) => (m.fit?.score ?? 0) >= 50);
@@ -227,17 +261,12 @@ function RolesBody({ user }: { user: User }) {
     [table],
   );
   const places = useMemo(() => {
-    const n = new Map<string, number>();
-    for (const m of table)
-      for (const p of m.job.places) {
-        const city = p.replace(/,\s*[A-Z]{2}$/, '').trim();
-        if (city && !/^remote/i.test(city)) n.set(city, (n.get(city) ?? 0) + 1);
-      }
-    return [...n.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([c]) => c)
-      .slice(0, 12);
-  }, [table]);
+    const options = placeOptions(table);
+    // the place filtered by stays an option, however few of its roles are listed
+    const at = place.filters.place.trim();
+    return at && !options.includes(at) ? [at, ...options] : options;
+    // placesReady: the labels read the index
+  }, [table, place.filters.place, placesReady]);
   const groups = useMemo(
     () => companyGroups(table, paths, targets, watchList, fitFloor(place.filters.minFit)),
     [table, paths, targets, watchList, place.filters.minFit],
@@ -250,7 +279,7 @@ function RolesBody({ user }: { user: User }) {
       : place.view === 'applied'
         ? sortMatches(applied, 'newest')
         : filtered.length
-          ? filtered
+          ? capped.rows
           : stretches.length && fitFloor(place.filters.minFit) >= 50
             ? stretches
             : [];
@@ -290,6 +319,57 @@ function RolesBody({ user }: { user: User }) {
     if (v === 'saved' || v === 'companies' || v === 'roles' || v === 'applied') set({ view: v });
   }, [params.get('view')]);
 
+  // a role open for a moment that only has an estimate: the close read is asked for, so its number firms up. Not
+  // while a search is reading everything anyway, and never for a role only passed over with the arrow keys.
+  const openedId = opened?.id;
+  const openedEstimate = !!opened && onlyEstimated(opened);
+  useEffect(() => {
+    if (!opened || !openedEstimate || run.phase === 'running' || !online) return;
+    const timer = setTimeout(() => void readClosely(user, opened), 1200);
+    return () => clearTimeout(timer);
+    // by the role's id and whether it is read, not each render's object
+  }, [openedId, openedEstimate, run.phase, online, user]);
+
+  // the filters leave few roles: more that pass them are asked for (free, each with its estimate)
+  const few =
+    place.view === 'roles' &&
+    !!search?.done &&
+    run.phase !== 'running' &&
+    online &&
+    table.length > 0 &&
+    narrows(place.filters) &&
+    capped.rows.length < FEW_ROLES;
+  const filtersKey = JSON.stringify(place.filters);
+  // the companies the search box names: all of each one's roles are asked for, not two
+  const namedKey = useMemo(() => {
+    const byQuery = liftedCompanies(filtered, { query: place.filters.query });
+    return [
+      ...new Set(
+        filtered
+          .filter((m) => byQuery.has(normalizeCompany(m.job.companyName)))
+          .map((m) => m.job.companyName),
+      ),
+    ]
+      .slice(0, 3)
+      .join('|');
+  }, [filtered, place.filters.query]);
+  useEffect(() => {
+    if (!few) return;
+    const timer = setTimeout(() => {
+      const named = namedKey ? namedKey.split('|') : [];
+      if (named.length) for (const company of named) void moreForFilters(user, place.filters, { company });
+      else void moreForFilters(user, place.filters);
+    }, 400);
+    return () => clearTimeout(timer);
+    // by what the filters say, not each render's object
+  }, [few, filtersKey, namedKey, user]);
+
+  /** "2 more at Stripe": show the rest of the company's roles, asking the server for the ones it held back. */
+  const showMoreAt = (h: { key: string; company: string; fetch: boolean }) => {
+    setPlace((pl) => ({ ...pl, expanded: [...new Set([...(pl.expanded ?? []), h.key])] }));
+    if (h.fetch) void moreForFilters(user, place.filters, { company: h.company });
+  };
+
   const act = async (m: RoleMatch, status: MatchStatus, reason?: DismissReason) => {
     setBusy(m.id);
     try {
@@ -318,20 +398,9 @@ function RolesBody({ user }: { user: User }) {
     if (openId === m.id) close();
     void act(m, 'dismissed', reason);
   };
-  const wayIn = (m: RoleMatch) =>
-    working.run(`way:${m.id}`, `Planning your way into ${m.job.companyName}…`, async () => {
-      const r = await findWayIn(user, m);
-      toast.push({
-        text: r.added
-          ? `${m.job.companyName} is a target now, with your plan for ${m.job.title}.`
-          : `Your plan for ${m.job.title} at ${m.job.companyName}.`,
-        tone: 'good',
-        sticky: true,
-      });
-      if (r.orgId) nav(`/companies/${r.orgId}?plan=${encodeURIComponent(r.plan.id)}`);
-    });
+  // a company with a role open: the role opens, and its way in is in the pane; Roles is not left, nothing is added
   const companyWayIn = (company: string, m?: RoleMatch) => {
-    if (m) return void wayIn(m);
+    if (m) return open(m);
     void working.run(`co:${normalizeCompany(company)}`, `Planning your way into ${company}…`, async () => {
       const plan = await planForPosting(user, { company, role: '' });
       const t = await db.targetCompanies.get(plan.targetCompanyId);
@@ -426,6 +495,29 @@ function RolesBody({ user }: { user: User }) {
         testId="roles-empty"
       />
     ) : null;
+  // under the list, quietly: the companies with more roles than the two shown
+  const moreRows =
+    place.view === 'roles' && moreAt.length > 0 && filtered.length > 0 ? (
+      <ul
+        className="divide-y divide-line-2 border-t border-line-2"
+        aria-label="More roles at these companies"
+        data-testid="roles-more-at"
+      >
+        {moreAt.map((h) => (
+          <li key={h.key}>
+            <button
+              type="button"
+              onClick={() => showMoreAt(h)}
+              className="block w-full truncate px-4 py-2.5 text-left text-[12.5px] text-ink-3 hover:bg-canvas-2/60 hover:text-ink"
+              data-testid="roles-more-at-row"
+              data-company={h.company}
+            >
+              {h.more} more at {h.company}
+            </button>
+          </li>
+        ))}
+      </ul>
+    ) : null;
   const cards = noneRead ? (
     <RoleCardsSkeleton />
   ) : listed.length ? (
@@ -499,7 +591,11 @@ function RolesBody({ user }: { user: User }) {
           {search?.note && (
             <p className="text-ink-2" data-testid="roles-note-model">
               {search.note}
-              {table.some((m) => !m.fit) ? ' Rows marked "Not read closely yet" have no score.' : ''}
+              {table.some((m) => !m.fit)
+                ? ' Rows marked "Not read closely yet" have no score.'
+                : table.some((m) => m.fit?.estimated)
+                  ? ' Until it has, each shows an estimate from its listing.'
+                  : ''}
             </p>
           )}
           {!online && search?.at && (
@@ -588,13 +684,19 @@ function RolesBody({ user }: { user: User }) {
               className="grid h-[calc(100dvh-260px)] min-h-[560px] grid-cols-[minmax(340px,420px)_minmax(0,1fr)] overflow-hidden rounded-[14px] border border-line bg-canvas"
               data-testid={noneRead ? 'roles-split-loading' : 'roles-split'}
             >
-              <div className="min-h-0 overflow-y-auto border-r border-line-2">{cards}</div>
-              <div className="min-h-0 overflow-y-auto" data-testid="roles-open">
+              <div className="min-h-0 overflow-y-auto border-r border-line-2">
+                {cards}
+                {moreRows}
+              </div>
+              <div className="@container min-h-0 overflow-y-auto" data-testid="roles-open">
                 {opened && !noneRead ? panel(opened, false) : <RolePanelSkeleton />}
               </div>
             </div>
           ) : listed.length > 0 || noneRead ? (
-            <div className="overflow-hidden rounded-[14px] border border-line bg-canvas">{cards}</div>
+            <div className="overflow-hidden rounded-[14px] border border-line bg-canvas">
+              {cards}
+              {moreRows}
+            </div>
           ) : (
             cards
           )}

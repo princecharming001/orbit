@@ -9,13 +9,19 @@
  *     refused, a posting with instructions in it changes nothing, more() reads 10 and finishes
  *   - the nightly top-up reads at most 20; account export and delete cover the new tables; the LinkedIn job search runs
  *     once a day per query and only through the student's own active account
+ *   - plan 47: every listed role has a number (an estimate from the listing for a role not read closely, with no model
+ *     call), at most two roles a company with the rest held, places matched by metro, more roles for a filter, and
+ *     one role read closely when it is opened
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ESTIMATE_WEIGHTS, estimateFit } from '../../../packages/core/src/roles/estimate.ts';
 import type {
   JobListing,
   RoleMatch,
   RoleProfile,
+  RolesListResponse,
   RolesProfileResponse,
+  RolesScoreResponse,
   RolesSearchResponse,
 } from '../../../packages/core/src/roles/types.ts';
 import { normalizeCompany } from '../../../packages/core/src/text/normalize.ts';
@@ -28,8 +34,14 @@ import {
   type RoleSources,
   TextLater,
 } from '../../functions/_shared/roles/contracts.ts';
+import {
+  fillFeatures,
+  loadIdf,
+  refreshIdf,
+  resetIdfForTests,
+} from '../../functions/_shared/roles/features.ts';
 import { LINKEDIN_ONLY_NOTE } from '../../functions/_shared/roles/profile.ts';
-import { LIMIT_NOTE, NOT_READ_NOTE } from '../../functions/_shared/roles/score.ts';
+import { LIMIT_NOTE, NOT_READ_NOTE, READS_PER_DAY } from '../../functions/_shared/roles/score.ts';
 import { SEARCH_REPLACED, SEARCHES_USED_NOTE } from '../../functions/_shared/roles/search.ts';
 import type { AgentEnv } from '../../functions/_shared/services.ts';
 import { createLoginCode, createSession } from '../../functions/_shared/session.ts';
@@ -66,6 +78,8 @@ beforeEach(async () => {
   await t.db.sql`delete from orbit_private.jobs`;
   await t.db.sql`delete from orbit_private.roles_usage`;
   await t.db.sql`delete from orbit_private.feature_launch`;
+  await t.db.sql`delete from orbit_private.role_stats`;
+  resetIdfForTests();
   forgetFeatures(t.db);
 });
 
@@ -517,7 +531,13 @@ describe('/roles/search and /roles/more', () => {
     expect(r.status).toBe(200);
     expect(r.body.listed).toBe(2);
     expect(await listedTitles(r.body.searchId)).toEqual(['Software Engineer', 'Software Engineer Intern']);
-    expect(r.body.matches).toEqual([]);
+    // nothing is read yet: both come with the fit estimated from the listing (plan 47), and no model call was made
+    expect(titles(r.body.matches)).toEqual(['Software Engineer', 'Software Engineer Intern']);
+    expect(
+      r.body.matches.every(
+        (x) => x.state === 'to_read' && x.fit?.estimated === true && x.fit.scale === 100 && !x.answers,
+      ),
+    ).toBe(true);
     expect(r.body.done).toBe(false);
     expect(h.claude.requests).toHaveLength(0);
     const m = await h.call<RolesSearchResponse>('/roles/more', u.token, { searchId: r.body.searchId });
@@ -526,6 +546,8 @@ describe('/roles/search and /roles/more', () => {
     const intern = m.body.matches.find((x) => x.job.title === 'Software Engineer Intern')!;
     // Python and SQL shown in work, Git not shown, React nice and listed by the project; related internship; at level
     expect(intern.fit!.score).toBeGreaterThanOrEqual(55);
+    // the close read's own score now, not the estimate
+    expect(intern.fit!.estimated).toBeUndefined();
     expect(intern.answers!.skills.find((s) => s.name === 'Git')!.answer).toBe('none');
     expect(intern.answers!.skills.find((s) => s.name === 'Python')!.answer).toBe('work');
     expect(intern.reason).toBe('Python and SQL from your Ramp internship');
@@ -626,9 +648,13 @@ describe('/roles/search and /roles/more', () => {
     expect(m3.body.done).toBe(true);
     expect(m3.body.note).toBe(NOT_READ_NOTE);
     expect(pending2).toHaveLength(1);
-    // and the rows it could not read come with their rough parts, never a number
+    // and the rows it could not read come with their estimate and rough parts, never the close read's score
     expect(m3.body.matches.length).toBe(m3.body.listed);
-    expect(m3.body.matches.every((x) => !x.fit && x.roughFit && x.state === 'to_read')).toBe(true);
+    expect(
+      m3.body.matches.every(
+        (x) => x.fit?.estimated === true && !x.answers && x.roughFit && x.state === 'to_read',
+      ),
+    ).toBe(true);
   });
 
   it('a dismissed role never returns, and status survives a profile change', async () => {
@@ -671,10 +697,11 @@ describe('/roles/search and /roles/more', () => {
     const other = await student(h);
     const theirs = await h.call<Err>('/roles/more', other.token, { searchId: r2.body.searchId });
     expect([theirs.status, theirs.body.error.code]).toEqual([404, 'not_found']);
-    // Saved keeps the role; its score was for the old profile, so it shows none until it is read again
+    // Saved keeps the role; its score was for the old profile, so it shows an estimate until it is read again
     const saved = await h.call<{ matches: RoleMatch[] }>('/roles/list', u.token, { view: 'saved' });
     expect(saved.body.matches.map((m) => m.status)).toEqual(['saved']);
-    expect(saved.body.matches[0]!.fit).toBeUndefined();
+    expect(saved.body.matches[0]!.fit?.estimated).toBe(true);
+    expect(saved.body.matches[0]!.answers).toBeUndefined();
     expect(saved.body.matches[0]!.roughFit).toBeDefined();
     // the search that replaced the old one reads on
     const next = await h.call<RolesSearchResponse>('/roles/more', u.token, { searchId: r2.body.searchId });
@@ -740,7 +767,7 @@ describe('/roles/search and /roles/more', () => {
     expect(SEARCHES_USED_NOTE).not.toMatch(/[—–!]/);
   });
 
-  it('without the model, rows come back ranked with their rough parts and "Not read closely yet"', async () => {
+  it('without the model, rows come back ranked with their estimate, their rough parts and "Not read closely yet"', async () => {
     const h = harness({ env: { ...ALL_KEYS, anthropicKey: undefined } });
     const u = await student(h);
     await addJob({
@@ -751,20 +778,22 @@ describe('/roles/search and /roles/more', () => {
     expect(r.body.note).toBe(NOT_READ_NOTE);
     expect(r.body.done).toBe(true);
     expect(r.body.matches).toHaveLength(1);
-    expect(r.body.matches[0]!.fit).toBeUndefined();
+    // no close read without the model: the number is the estimate from the listing, and it says so
+    expect(r.body.matches[0]!.fit).toMatchObject({ estimated: true, scale: 100 });
+    expect(r.body.matches[0]!.answers).toBeUndefined();
     // skills by word, from the posting's text Orbit keeps: both of the student's skills are named in it
     expect(r.body.matches[0]!.roughFit).toEqual({ skills: 1, level: true, place: true });
     expect(r.body.matches[0]!.state).toBe('to_read');
     const m = await h.call<RolesSearchResponse>('/roles/more', u.token, { searchId: r.body.searchId });
     expect(m.body.note).toBe(NOT_READ_NOTE);
-    expect(m.body.matches[0]!.fit).toBeUndefined();
+    expect(m.body.matches[0]!.fit?.estimated).toBe(true);
     expect(m.body.matches[0]!.roughFit).toEqual({ skills: 1, level: true, place: true });
     // the list keeps them out unless asked for the rest, and Saved keeps one that is saved
     const listed = await h.call<{ matches: RoleMatch[] }>('/roles/list', u.token, {});
     expect(listed.body.matches).toEqual([]);
     const rest = await h.call<{ matches: RoleMatch[] }>('/roles/list', u.token, { rest: true });
-    expect(rest.body.matches.map((x) => [x.state, !!x.fit, x.roughFit?.skills])).toEqual([
-      ['to_read', false, 1],
+    expect(rest.body.matches.map((x) => [x.state, x.fit?.estimated, x.roughFit?.skills])).toEqual([
+      ['to_read', true, 1],
     ]);
     const kept = await h.call<{ match: RoleMatch }>('/roles/act', u.token, {
       matchId: rest.body.matches[0]!.id,
@@ -772,13 +801,14 @@ describe('/roles/search and /roles/more', () => {
     });
     expect(kept.body.match).toMatchObject({ status: 'saved', state: 'to_read' });
     expect(kept.body.match.roughFit).toBeDefined();
+    expect(kept.body.match.fit?.estimated).toBe(true);
   });
 });
 
 // ---- reading closely ----------------------------------------------------------------------------------------------------------------
 
 describe('a role whose text cannot be read just now', () => {
-  it('is left to be read later with its rough parts, never scored on its title; a role with no text at all is thin', async () => {
+  it('is left to be read later with its estimate, never read as if it had no text; a role with no text at all is thin', async () => {
     const h = harness();
     const u = await student(h);
     const busy = await addJob({ title: 'Software Engineer Intern', company: 'Busy Co', source: 'workday' });
@@ -788,9 +818,10 @@ describe('a role whose text cannot be read just now', () => {
     const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
     const m = await h.call<RolesSearchResponse>('/roles/more', u.token, { searchId: r.body.searchId });
     const by = (id: string) => m.body.matches.find((x) => x.job.id === id)!;
-    // the source that was busy: not read, no number, still to be read, and the answer says so
+    // the source that was busy: not read (its number is the estimate), still to be read, and the answer says so
     expect(by(busy)).toMatchObject({ state: 'to_read', status: 'new' });
-    expect(by(busy).fit).toBeUndefined();
+    expect(by(busy).fit?.estimated).toBe(true);
+    expect(by(busy).answers).toBeUndefined();
     expect(by(busy).roughFit).toMatchObject({ level: true });
     expect(m.body.note).toBe(NOT_READ_NOTE);
     expect(m.body).toMatchObject({ listed: 3, read: 2, done: true });
@@ -875,7 +906,7 @@ describe('reading closely', () => {
     expect(h.count('requirements')).toBe(0);
     expect(m.body.note).toBe(LIMIT_NOTE);
     expect(m.body.done).toBe(true);
-    expect(m.body.matches[0]!.fit).toBeUndefined();
+    expect(m.body.matches[0]!.fit?.estimated).toBe(true);
     expect(m.body.matches[0]!.roughFit).toBeDefined();
     const [row] = await t.db.sql<{
       state: string;
@@ -1227,5 +1258,460 @@ describe('LinkedIn job search', () => {
                    values (${u.userId}::uuid, 'linkedin', 'acc-gone', 'revoked')`;
     await h.call('/roles/search', u.token, {});
     expect(h.src.linkedinCalls).toHaveLength(0);
+  });
+});
+
+// ---- plan 47: a number for every role, two a company, places by metro, more for a filter ------------------------------
+
+/** What the worker does every ten minutes: the features and place keys of roles that have none yet. */
+const fill = () => fillFeatures(t.db, { clock: Date.now, deadline: Date.now() + 60_000, max: 2000 });
+
+const readsOf = async (userId: string) =>
+  (
+    await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.role_matches where user_id = ${userId}::uuid and state = 'read'`
+  )[0]!.n;
+
+describe('plan 47: every listed role has a number', () => {
+  it('a role not read closely carries the fit estimated from its listing: no model call, nothing stored as a score', async () => {
+    const h = harness();
+    const u = await student(h);
+    const fits = await addJob({
+      title: 'Software Engineer Intern',
+      company: 'Fits',
+      text: 'Software Engineer Intern\nRequirements\n- Experience with Python\n- Comfortable writing SQL',
+    });
+    const far = await addJob({
+      title: 'Software Engineer Intern',
+      company: 'Far',
+      text: 'Software Engineer Intern\nRequirements\n- Experience with Rust\n- Experience with Kubernetes\n- Experience with Go',
+    });
+    await fill();
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    expect(h.claude.requests).toHaveLength(0);
+    const by = (id: string) => r.body.matches.find((m) => m.job.id === id)!;
+    for (const m of r.body.matches) {
+      expect(m.state).toBe('to_read');
+      expect(m.fit).toMatchObject({ estimated: true, scale: 100 });
+      expect(m.fit!.score).toBeLessThanOrEqual(ESTIMATE_WEIGHTS.ceiling.top);
+      expect(m.answers).toBeUndefined();
+      expect(m.reason).toBeUndefined();
+      // older browsers still get the rough parts
+      expect(m.roughFit).toBeDefined();
+    }
+    // the same function the browser's demo runs, on the features the worker kept: Python and SQL in a job line
+    expect(by(fits).fit!.parts.skills).toBe(1);
+    expect(by(far).fit!.parts.skills).toBe(0);
+    expect(by(fits).fit!.score).toBeGreaterThan(by(far).fit!.score);
+    expect(by(fits).fit).toEqual(
+      estimateFit(
+        by(fits).job,
+        'Software Engineer Intern\nRequirements\n- Experience with Python\n- Comfortable writing SQL',
+        profile(),
+      ),
+    );
+    // the best estimate is the first to be read closely
+    const order = await t.db.sql<{ job_id: string; fit: number | null }>`
+      select job_id::text as job_id, fit from orbit.role_matches where search_id = ${r.body.searchId}::uuid
+       order by rank desc`;
+    expect(order.map((x) => x.job_id)).toEqual([fits, far]);
+    // an estimate is worked out when asked for, never stored as the close read's score
+    expect(order.every((x) => x.fit === null)).toBe(true);
+    // asked again: the same numbers
+    const again = await h.call<RolesListResponse>('/roles/list', u.token, { rest: true });
+    expect(again.body.matches.map((m) => [m.job.id, m.fit!.score]).sort()).toEqual(
+      r.body.matches.map((m) => [m.job.id, m.fit!.score]).sort(),
+    );
+    // the close read then replaces the estimate
+    const m = await h.call<RolesSearchResponse>('/roles/more', u.token, { searchId: r.body.searchId });
+    expect(m.body.matches.every((x) => x.state === 'read' && x.fit && !x.fit.estimated && x.answers)).toBe(
+      true,
+    );
+  });
+
+  it('a role the worker has not read the features of yet is estimated from its kept text all the same', async () => {
+    const h = harness({ env: { ...ALL_KEYS, anthropicKey: undefined } });
+    const u = await student(h);
+    await addJob({
+      title: 'Software Engineer Intern',
+      text: 'Software Engineer Intern\nRequirements\n- Experience with Python\n- Comfortable writing SQL',
+    });
+    // no fill(): features is null
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    expect(r.body.matches[0]!.fit).toMatchObject({ estimated: true });
+    expect(r.body.matches[0]!.fit!.parts.skills).toBe(1);
+  });
+
+  it('opening a role that only has an estimate reads that one closely, while the day allows', async () => {
+    const h = harness();
+    const u = await student(h);
+    for (let i = 0; i < 3; i++) await addJob({ title: `Software Engineer Intern ${i}`, company: `Co${i}` });
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    const [first, second] = r.body.matches;
+    const one = await h.call<RolesScoreResponse>('/roles/score', u.token, { matchId: first!.id });
+    expect(one.status).toBe(200);
+    expect(one.body.match).toMatchObject({ id: first!.id, state: 'read' });
+    expect(one.body.match!.fit!.estimated).toBeUndefined();
+    expect(one.body.match!.answers).toBeDefined();
+    expect(await readsOf(u.userId)).toBe(1);
+    const calls = h.count('score');
+    expect(calls).toBe(1);
+    // asked again: the reading it has, no second read
+    const twice = await h.call<RolesScoreResponse>('/roles/score', u.token, { matchId: first!.id });
+    expect(twice.body.match!.fit).toEqual(one.body.match!.fit);
+    expect(h.count('score')).toBe(calls);
+    // the search carries on with the others: the one read on its own is not read again
+    const m = await h.call<RolesSearchResponse>('/roles/more', u.token, { searchId: r.body.searchId });
+    expect(m.body).toMatchObject({ read: 3, done: true });
+    expect(await readsOf(u.userId)).toBe(3);
+    expect(second).toBeDefined();
+    // someone else's role is not theirs to read
+    const other = await student(h);
+    const theirs = await h.call('/roles/score', other.token, { matchId: first!.id });
+    expect(theirs.status).toBe(404);
+    const bad = await h.call('/roles/score', u.token, { matchId: 'not-an-id' });
+    expect(bad.status).toBe(400);
+  });
+
+  it('with the close reads of the day used, or the model off, the estimate stays', async () => {
+    const h = harness();
+    const u = await student(h);
+    const id = await addJob({ title: 'Software Engineer Intern' });
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    // the reads of the day are used: that many rows read today for this student
+    await t.db.sql`
+      insert into orbit_private.jobs (source, external_id, company_key, company_name, title, title_key, url)
+      select 'posting', 'bulk-' || g, 'bulk', 'Bulk', 'Bulk ' || g, 'bulk ' || g, 'https://x.example/' || g
+        from generate_series(1, ${READS_PER_DAY}::int) g`;
+    await t.db.sql`
+      insert into orbit.role_matches (user_id, job_id, evidence_hash, state, read_at)
+      select ${u.userId}::uuid, j.id, 'x', 'read', ${now()}::timestamptz from orbit_private.jobs j
+       where j.company_key = 'bulk'`;
+    const before = h.claude.requests.length;
+    const one = await h.call<RolesScoreResponse>('/roles/score', u.token, { matchId: r.body.matches[0]!.id });
+    expect(one.body.match).toMatchObject({ state: 'to_read', job: { id } });
+    expect(one.body.match!.fit!.estimated).toBe(true);
+    expect(h.claude.requests.length).toBe(before);
+    // and with no model at all
+    const off = harness({ env: { ...ALL_KEYS, anthropicKey: undefined } });
+    const u2 = await student(off);
+    const r2 = await off.call<RolesSearchResponse>('/roles/search', u2.token, {});
+    const still = await off.call<RolesScoreResponse>('/roles/score', u2.token, {
+      matchId: r2.body.matches.find((m) => m.job.id === id)!.id,
+    });
+    expect(still.body.match!.fit!.estimated).toBe(true);
+  });
+});
+
+describe('plan 47: at most two roles a company', () => {
+  const TEXT = (skills: string[]) =>
+    `Software Engineer Intern\nRequirements\n${skills.map((x) => `- Experience with ${x}`).join('\n')}`;
+
+  it('a search lists the best two of each company and says which companies have more', async () => {
+    const h = harness({ env: { ...ALL_KEYS, anthropicKey: undefined } });
+    const u = await student(h);
+    // four roles at one company (as in the owner's screenshot), the two that name the student's skills among them
+    const best = await addJob({
+      title: 'Data Platform Engineer Intern',
+      company: 'Bask Health',
+      text: TEXT(['Python', 'SQL']),
+    });
+    const good = await addJob({
+      title: 'Backend Engineer Intern',
+      company: 'Bask Health',
+      text: TEXT(['Python', 'SQL', 'Kafka']),
+    });
+    await addJob({
+      title: 'Frontend Engineer Intern',
+      company: 'Bask Health',
+      text: TEXT(['Python', 'SQL', 'Elixir', 'Kafka']),
+    });
+    await addJob({
+      title: 'Infrastructure Engineer Intern',
+      company: 'Bask Health',
+      text: TEXT(['Rust', 'Kubernetes', 'Kafka']),
+    });
+    await addJob({ title: 'Software Engineer Intern', company: 'Other One' });
+    await addJob({ title: 'Software Engineer Intern', company: 'Other Two' });
+    await fill();
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    expect(r.body.listed).toBe(4);
+    const bask = r.body.matches.filter((m) => m.job.companyName === 'Bask Health');
+    expect(bask.map((m) => m.job.id).sort()).toEqual([best, good].sort());
+    expect(new Set(r.body.matches.map((m) => m.job.companyName)).size).toBe(3);
+    // the two held back: the one that still fits counts as "more at Bask Health", the one far below 50 does not
+    expect(r.body.held).toEqual([{ company: 'Bask Health', more: 1 }]);
+    // the free list says the same
+    const l = await h.call<RolesListResponse>('/roles/list', u.token, { rest: true });
+    expect(l.body.held).toEqual(r.body.held);
+    expect(l.body.matches).toHaveLength(4);
+
+    // "2 more at Bask Health": the rest of that company's roles, each with its estimate, and no model call
+    const more = await h.call<RolesListResponse>('/roles/list', u.token, {
+      filter: { company: 'Bask Health', minFit: 0 },
+    });
+    expect(more.status).toBe(200);
+    const listed = more.body.matches.filter((m) => more.body.more!.includes(m.id));
+    expect(listed.filter((m) => m.job.companyName === 'Bask Health')).toHaveLength(4);
+    expect(listed.every((m) => m.job.companyName === 'Bask Health' && m.fit?.estimated)).toBe(true);
+    expect(h.claude.requests).toHaveLength(0);
+    // they are the student's rows now (one can be saved), in no search: the search still lists four
+    const [c] = await t.db.sql<{ n: number; loose: number }>`
+      select count(*)::int as n, count(*) filter (where search_id is null)::int as loose
+        from orbit.role_matches where user_id = ${u.userId}::uuid`;
+    expect(c).toEqual({ n: 6, loose: 2 });
+    const saved = await h.call<{ match: RoleMatch }>('/roles/act', u.token, {
+      matchId: listed.find((m) => m.job.title === 'Frontend Engineer Intern')!.id,
+      status: 'saved',
+    });
+    expect(saved.body.match).toMatchObject({ status: 'saved', state: 'to_read' });
+    expect(saved.body.match.fit?.estimated).toBe(true);
+  });
+
+  it('a student who asked for the company by name gets all of its roles', async () => {
+    const h = harness({ env: { ...ALL_KEYS, anthropicKey: undefined } });
+    const u = await student(
+      h,
+      profile({
+        wants: { levels: [], places: [], notPlaces: [], remote: false, companies: ['Bask Health'] },
+      }),
+    );
+    for (let i = 0; i < 4; i++)
+      await addJob({ title: `Software Engineer Intern ${i}`, company: 'Bask Health' });
+    await addJob({ title: 'Software Engineer Intern', company: 'Other One' });
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    expect(r.body.listed).toBe(4);
+    expect(r.body.matches.every((m) => m.job.companyName === 'Bask Health')).toBe(true);
+    expect(r.body.held).toBeUndefined();
+  });
+
+  it('the nightly top-up keeps to two a company too', async () => {
+    const h = harness();
+    const u = await student(h);
+    for (let i = 0; i < 6; i++) await addJob({ title: `Software Engineer Intern ${i}`, company: 'One Co' });
+    for (let i = 0; i < 3; i++) await addJob({ title: 'Software Engineer Intern', company: `Co${i}` });
+    const handlers = rolesTopupHandlers(h.agent, { sources: h.src.sources });
+    const job: WorkerJob = {
+      queue: 'orbit_score',
+      msgId: 1,
+      readCt: 1,
+      kind: 'roles.topup',
+      userId: u.userId,
+      payload: {},
+    };
+    const ctx = { db: t.db, queue: { setVt: async () => {} }, now } as unknown as JobContext;
+    await handlers['roles.topup']!(job, ctx);
+    const rows = await t.db.sql<{ company_name: string }>`
+      select j.company_name from orbit.role_matches m join orbit_private.jobs j on j.id = m.job_id
+       where m.user_id = ${u.userId}::uuid`;
+    expect(rows.filter((x) => x.company_name === 'One Co')).toHaveLength(2);
+    expect(rows).toHaveLength(5);
+  });
+});
+
+describe('plan 47: places by metro', () => {
+  it('a student who wants San Francisco gets roles written "SF", "San Jose, CA" and "Palo Alto", not Seattle', async () => {
+    const h = harness({ env: { ...ALL_KEYS, anthropicKey: undefined } });
+    const u = await student(
+      h,
+      profile({ wants: { levels: [], places: ['San Francisco'], notPlaces: [], remote: false } }),
+    );
+    await addJob({ title: 'Software Engineer Intern', company: 'A', places: ['SF'] });
+    await addJob({ title: 'Software Engineer Intern', company: 'B', places: ['San Jose, CA'] });
+    await addJob({ title: 'Software Engineer Intern', company: 'C', places: ['Palo Alto, CA'] });
+    await addJob({ title: 'Software Engineer Intern', company: 'D', places: ['San Francisco, CA'] });
+    await addJob({ title: 'Software Engineer Intern', company: 'E', places: ['Seattle, WA'] });
+    await addJob({ title: 'Software Engineer Intern', company: 'F', places: ['New York, NY', 'SF'] });
+    await addJob({ title: 'Software Engineer Intern', company: 'G', places: [] });
+    expect(await fill()).toBe(7);
+    const keys = await t.db.sql<{ company_name: string; place_keys: string[] }>`
+      select company_name, place_keys from orbit_private.jobs order by company_name`;
+    expect(keys.find((k) => k.company_name === 'A')!.place_keys).toContain('m:sf_bay');
+    expect(keys.find((k) => k.company_name === 'B')!.place_keys).toEqual(
+      expect.arrayContaining(['m:sf_bay', 'r:california', 'c:US']),
+    );
+    expect(keys.find((k) => k.company_name === 'E')!.place_keys).toContain('m:seattle');
+    expect(keys.find((k) => k.company_name === 'G')!.place_keys).toEqual([]);
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    // every way the Bay Area is written, and the role that names no place; not the one in Seattle
+    expect(r.body.matches.map((m) => m.job.companyName).sort()).toEqual(['A', 'B', 'C', 'D', 'F', 'G']);
+    // the goals part and the rough parts read the place the same way: "SF" is where they want to be
+    const a = r.body.matches.find((m) => m.job.companyName === 'A')!;
+    expect(a.roughFit!.place).toBe(true);
+    expect(a.fit!.parts.goals).toBe(1);
+    // nothing to fill a second time; a role whose places change is filled again
+    expect(await fill()).toBe(0);
+    await t.db.sql`update orbit_private.jobs set places = '{"Seattle, WA"}' where company_name = 'A'`;
+    expect(await fill()).toBe(1);
+    const [moved] = await t.db.sql<{ place_keys: string[] }>`
+      select place_keys from orbit_private.jobs where company_name = 'A'`;
+    expect(moved!.place_keys).toContain('m:seattle');
+  });
+
+  it('"not these places" rules out a role only in that metro, however it is written', async () => {
+    const h = harness({ env: { ...ALL_KEYS, anthropicKey: undefined } });
+    const u = await student(
+      h,
+      profile({ wants: { levels: [], places: [], notPlaces: ['San Francisco'], remote: false } }),
+    );
+    await addJob({ title: 'Software Engineer Intern', company: 'A', places: ['SF'] });
+    await addJob({ title: 'Software Engineer Intern', company: 'B', places: ['SF', 'New York, NY'] });
+    await addJob({ title: 'Software Engineer Intern', company: 'C', places: ['Austin, TX'] });
+    await fill();
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    expect(r.body.matches.map((m) => m.job.companyName).sort()).toEqual(['B', 'C']);
+  });
+});
+
+describe('plan 47: more roles for a filter', () => {
+  it('a place filter lists the roles there beyond the sixty the search listed, with estimates and no close read', async () => {
+    const h = harness();
+    const u = await student(h);
+    const BAY = ['SF', 'San Francisco, CA', 'San Jose, CA', 'Palo Alto, CA', 'Mountain View, CA'];
+    // 100 roles at 100 companies: 40 in the Bay Area written five ways, 60 elsewhere and a little better on paper
+    for (let i = 0; i < 40; i++)
+      await addJob({
+        title: 'Software Engineer Intern',
+        company: `Bay ${i}`,
+        places: [BAY[i % BAY.length]!],
+        text: 'Software Engineer Intern\nRequirements\n- Experience with Python',
+      });
+    for (let i = 0; i < 60; i++)
+      await addJob({
+        title: 'Software Engineer Intern',
+        company: `East ${i}`,
+        places: ['New York, NY'],
+        text: 'Software Engineer Intern\nRequirements\n- Experience with Python\n- Comfortable writing SQL',
+      });
+    await fill();
+    const r = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    expect(r.body.listed).toBe(60);
+    // the sixty listed are the better ones: few of them, if any, are in the Bay Area
+    const bayListed = r.body.matches.filter((m) => m.job.companyName.startsWith('Bay')).length;
+    expect(bayListed).toBeLessThan(5);
+    const before = h.claude.requests.length;
+    const more = await h.call<RolesListResponse>('/roles/list', u.token, {
+      filter: { place: 'San Francisco', minFit: 50 },
+    });
+    expect(more.status).toBe(200);
+    const listed = more.body.matches.filter((m) => more.body.more!.includes(m.id));
+    // a long list, not one role: every Bay Area role, however its place is written, and nothing from New York
+    expect(listed).toHaveLength(40);
+    expect(listed.every((m) => m.job.companyName.startsWith('Bay'))).toBe(true);
+    expect(new Set(listed.flatMap((m) => m.job.places))).toEqual(new Set(BAY));
+    expect(listed.every((m) => m.fit && m.fit.score >= 50)).toBe(true);
+    expect(listed.filter((m) => m.fit!.estimated).length).toBeGreaterThanOrEqual(40 - bayListed);
+    // free: no model call, no close read, and the search itself is as it was
+    expect(h.claude.requests.length).toBe(before);
+    expect(await readsOf(u.userId)).toBe(0);
+    const again = await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    expect(again.body).toMatchObject({ searchId: r.body.searchId, listed: 60, read: 0 });
+    // a metro's own label, as the filter's list of places gives it, means the same place
+    const label = await h.call<RolesListResponse>('/roles/list', u.token, {
+      filter: { place: 'SF Bay Area', minFit: 50 },
+    });
+    expect(label.body.more!.length).toBe(40);
+    // the least fit asked for is kept to, and a filter that is not a filter is ignored
+    const strict = await h.call<RolesListResponse>('/roles/list', u.token, {
+      filter: { place: 'San Francisco', minFit: 95 },
+    });
+    expect(strict.body.more).toEqual([]);
+    const junk = await h.call<RolesListResponse>('/roles/list', u.token, { filter: 'everything' });
+    expect(junk.status).toBe(200);
+    expect(junk.body.more).toBeUndefined();
+    // opening one of them reads it closely: only that counts against the day
+    const one = await h.call<RolesScoreResponse>('/roles/score', u.token, {
+      matchId: listed.find((m) => m.fit!.estimated)!.id,
+    });
+    expect(one.body.match!.state).toBe('read');
+    expect(one.body.match!.fit!.estimated).toBeUndefined();
+    expect(await readsOf(u.userId)).toBe(1);
+  });
+
+  it('a level, remote only and words narrow what is listed; two a company still holds', async () => {
+    const h = harness({ env: { ...ALL_KEYS, anthropicKey: undefined } });
+    const u = await student(
+      h,
+      profile({ wants: { levels: ['intern', 'entry'], places: [], notPlaces: [], remote: false } }),
+    );
+    for (let i = 0; i < 4; i++)
+      await addJob({
+        title: `Platform Engineer Intern ${i}`,
+        company: 'Many Co',
+        remote: 'remote',
+        places: ['Remote - US'],
+      });
+    await addJob({ title: 'Software Engineer, New Grad', company: 'Grad Co', level: 'entry' });
+    await addJob({ title: 'Software Engineer Intern', company: 'Site Co', remote: 'on_site' });
+    await fill();
+    await h.call<RolesSearchResponse>('/roles/search', u.token, {});
+    const of = async (filter: Record<string, unknown>) => {
+      const r = await h.call<RolesListResponse>('/roles/list', u.token, { filter: { minFit: 0, ...filter } });
+      return r.body.matches.filter((m) => r.body.more!.includes(m.id));
+    };
+    expect((await of({ level: 'entry' })).map((m) => m.job.companyName)).toEqual(['Grad Co']);
+    const remote = await of({ remote: true });
+    expect(remote.map((m) => m.job.companyName)).toEqual(['Many Co', 'Many Co']);
+    expect((await of({ query: 'new grad' })).map((m) => m.job.title)).toEqual([
+      'Software Engineer, New Grad',
+    ]);
+    // named: the cap is lifted for that company
+    expect(await of({ company: 'Many Co' })).toHaveLength(4);
+  });
+});
+
+describe('plan 47: what the worker keeps for the estimate', () => {
+  it('features for each open role, filled once and again when its text changes, and the table of common words', async () => {
+    const id = await addJob({
+      title: 'Software Engineer Intern',
+      text: 'Software Engineer Intern\nRequirements\n- Experience with Python\n- Comfortable writing SQL',
+    });
+    await addJob({ title: 'Data Engineer Intern', company: 'Beta', family: 'data_ml' });
+    await addJob({ title: 'Closed role', closed: true });
+    expect(await fill()).toBe(2);
+    const [f] = await t.db.sql<{
+      features: { v: number; skills: [string, number][]; tokens: unknown[] };
+      features_hash: string;
+    }>`
+      select features, features_hash from orbit_private.jobs where id = ${id}::uuid`;
+    expect(f!.features.v).toBe(1);
+    expect(f!.features.skills).toEqual([
+      ['python', 2],
+      ['sql', 2],
+    ]);
+    expect(f!.features.tokens.length).toBeGreaterThan(3);
+    expect(JSON.stringify(f!.features).length).toBeLessThan(2000);
+    expect(await fill()).toBe(0);
+    // the text is read (or changes): the features follow
+    await t.db.sql`
+      update orbit_private.jobs set text = 'Software Engineer Intern\nRequirements\n- Experience with Go',
+             text_hash = 'changed' where id = ${id}::uuid`;
+    expect(await fill()).toBe(1);
+    const [g] = await t.db.sql<{ features: { skills: [string, number][] } }>`
+      select features from orbit_private.jobs where id = ${id}::uuid`;
+    expect(g!.features.skills.map(([k]) => k)).toEqual(['go']);
+    // a tick's share is kept to
+    await t.db.sql`update orbit_private.jobs set features_hash = null`;
+    expect(await fillFeatures(t.db, { clock: Date.now, deadline: Date.now() + 60_000, max: 1 })).toBe(1);
+    expect(await fillFeatures(t.db, { clock: Date.now, deadline: Date.now() - 1, max: 10 })).toBe(0);
+    await fill();
+
+    // once a day: how many open roles name each word
+    const day = new Date('2026-11-30T12:00:00Z');
+    const words = await refreshIdf(t.db, day);
+    expect(words).toBeGreaterThan(0);
+    const [stat] = await t.db.sql<{ value: { n: number; df: Record<string, number> } }>`
+      select value from orbit_private.role_stats where key = 'idf'`;
+    expect(stat!.value.n).toBe(2);
+    expect(stat!.value.df.engineer).toBe(2);
+    expect(await refreshIdf(t.db, day)).toBeNull();
+    // too few roles behind it to trust: the estimate uses its own default until there are enough
+    resetIdfForTests();
+    expect(await loadIdf(t.db)).toBeUndefined();
+    await t.db.sql`
+      update orbit_private.role_stats set value = jsonb_set(value, '{n}', '5000') where key = 'idf'`;
+    resetIdfForTests();
+    expect((await loadIdf(t.db))!.n).toBe(5000);
+    resetIdfForTests();
   });
 });
