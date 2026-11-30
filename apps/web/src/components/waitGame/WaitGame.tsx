@@ -1,0 +1,55 @@
+/**
+ * A small pixel game that keeps a student company while Orbit works: mounted under a working line (a chat reply, a
+ * Find people search), it shows once the wait passes about three seconds and goes the moment the parent unmounts it,
+ * that is, when the result arrives. If the student played, a toast then says "Done. Score 42."
+ *
+ * Its slot (90 pixels tall, 320 wide, the full width on a phone) is held from the start, so nothing moves when the
+ * game appears. The game's code is its own chunk (SpaceGame.tsx), fetched when a wait begins, never on the first page
+ * load; if that chunk cannot load, the slot just stays empty. Nothing in it calls the network or sends anything.
+ */
+import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useToast } from '../../ui';
+import type { SpaceGameProps } from './SpaceGame';
+
+const Nothing: ComponentType<SpaceGameProps> = () => null;
+const load = (): Promise<{ default: ComponentType<SpaceGameProps> }> =>
+  import('./SpaceGame').catch(() => ({ default: Nothing }));
+const SpaceGame = lazy(load);
+
+/** How long a wait runs before the game shows. */
+export const WAIT_GAME_DELAY_MS = 3000;
+
+export function WaitGame({ delayMs = WAIT_GAME_DELAY_MS }: { delayMs?: number }) {
+  const [shown, setShown] = useState(delayMs <= 0);
+  const scoreRef = useRef<number | undefined>(undefined);
+  const { push } = useToast();
+  const pushRef = useRef(push);
+  pushRef.current = push;
+
+  useEffect(() => {
+    // fetch the game's chunk now, so it is ready when the box shows
+    void load();
+    if (delayMs <= 0) return;
+    const t = window.setTimeout(() => setShown(true), delayMs);
+    return () => window.clearTimeout(t);
+  }, [delayMs]);
+
+  // the result arrived (the parent unmounted us): if the student played, one quiet line with the score
+  useEffect(
+    () => () => {
+      const score = scoreRef.current;
+      if (score !== undefined) pushRef.current({ text: `Done. Score ${score}.` });
+    },
+    [],
+  );
+
+  return (
+    <div className="h-[90px] w-full sm:w-[320px]" data-testid="wait-game-slot">
+      {shown ? (
+        <Suspense fallback={null}>
+          <SpaceGame scoreRef={scoreRef} />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}

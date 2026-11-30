@@ -1,0 +1,204 @@
+/**
+ * The space game itself: one canvas, a ship that hops over asteroids, satellites and comets, and one quiet line of
+ * words over it. Loaded on its own (see WaitGame.tsx), so it never weighs on the first page load.
+ *
+ * The frame loop follows 404game's Engine (src/core/Engine.ts of https://github.com/x1n-Q/404game, v0.1.0, commit
+ * a23d0e6c36e1b4301c8d7e16828eb9b9adcc2422, MIT, see ./LICENSE): requestAnimationFrame with the step capped at 50 ms
+ * and a canvas sized for the screen's pixel ratio. Orbit's changes: it takes keys only while it has focus (Space and
+ * the Up arrow; a click or a tap focuses it), never from the window, so the chat's composer keeps its Space; it waits
+ * for the first press; it pauses when it loses focus or the tab is hidden; it draws one still frame under reduced
+ * motion until the student starts; and it cleans up everything it started when it unmounts.
+ */
+import {
+  type KeyboardEvent,
+  type MutableRefObject,
+  type PointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { draw } from './draw';
+import { createGame, drift, HEIGHT, loadBest, type Phase, pause, press, resize, step } from './game';
+
+const matches = (q: string) => typeof window !== 'undefined' && !!window.matchMedia?.(q).matches;
+
+export const GAME_LABEL = 'Space game while Orbit works. Press Space to play.';
+
+export interface SpaceGameProps {
+  /** The last run's score once the student has played (undefined until then), for the line shown when Orbit is done. */
+  scoreRef?: MutableRefObject<number | undefined>;
+  /** The obstacles' random source (the tests pass a seeded one). */
+  random?: () => number;
+}
+
+export default function SpaceGame({ scoreRef, random }: SpaceGameProps) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const controls = useRef<{ press: () => void; pause: () => void } | undefined>(undefined);
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [result, setResult] = useState<{ score: number; best: number }>();
+  const [reduced] = useState(() => matches('(prefers-reduced-motion: reduce)'));
+  const [touch] = useState(() => matches('(pointer: coarse)'));
+
+  useEffect(() => {
+    const box = boxRef.current;
+    const canvas = canvasRef.current;
+    if (!box || !canvas) return;
+    const g = createGame(box.clientWidth || 320, { best: loadBest(), random });
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      ctx = null;
+    }
+    let raf = 0;
+    let last = 0;
+    let shown: Phase = 'idle';
+    let alive = true;
+
+    const size = () => {
+      resize(g, Math.max(160, Math.round(box.clientWidth || 320)));
+      // a whole number of device pixels per CSS pixel keeps every square the same size
+      const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1));
+      canvas.width = g.width * dpr;
+      canvas.height = HEIGHT * dpr;
+      canvas.style.width = `${g.width}px`;
+      canvas.style.height = `${HEIGHT}px`;
+      if (ctx) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+      }
+    };
+    const render = (now: number) => {
+      if (ctx) draw(ctx, g, getComputedStyle(box).color || '#0a0a0a', now);
+      box.dataset.score = String(g.score);
+    };
+    const sync = () => {
+      if (!alive) return;
+      if (g.phase !== 'idle' && scoreRef) scoreRef.current = g.score;
+      if (g.phase === shown) return;
+      shown = g.phase;
+      setPhase(g.phase);
+      if (g.phase === 'crashed') setResult({ score: g.score, best: g.best });
+    };
+    const wantsFrames = () => !document.hidden && (g.phase === 'running' || (g.phase === 'idle' && !reduced));
+    const tick = (now: number) => {
+      raf = 0;
+      if (!alive) return;
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      if (g.phase === 'running') step(g, dt, now);
+      else if (g.phase === 'idle') drift(g, dt);
+      render(now);
+      sync();
+      if (wantsFrames()) raf = requestAnimationFrame(tick);
+    };
+    const kick = () => {
+      if (raf || !wantsFrames()) return;
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    };
+    const stop = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+    };
+    controls.current = {
+      press: () => {
+        if (!press(g, performance.now())) return;
+        render(performance.now());
+        sync();
+        kick();
+      },
+      pause: () => {
+        pause(g);
+        render(performance.now());
+        sync();
+      },
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        pause(g);
+        stop();
+        sync();
+      } else kick();
+    };
+
+    size();
+    render(performance.now());
+    kick();
+    const ro =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(() => {
+            size();
+            render(performance.now());
+          });
+    ro?.observe(box);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      alive = false;
+      stop();
+      ro?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+      controls.current = undefined;
+    };
+  }, [random, reduced, scoreRef]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== ' ' && e.key !== 'ArrowUp' && e.code !== 'Space') return;
+    // only while the game has focus: the key is the game's, so the page does not scroll
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) controls.current?.press();
+  };
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    boxRef.current?.focus({ preventScroll: true });
+    controls.current?.press();
+  };
+
+  const caption =
+    phase === 'idle'
+      ? reduced
+        ? touch
+          ? 'Tap to play'
+          : 'Press Space to play'
+        : touch
+          ? 'Tap to play while Orbit works'
+          : 'Press Space or tap to play while Orbit works'
+      : phase === 'paused'
+        ? touch
+          ? 'Paused. Tap to go on.'
+          : 'Paused. Press Space or tap to go on.'
+        : phase === 'crashed' && result
+          ? `Score ${result.score} · Best ${result.best} · tap to go again`
+          : '';
+
+  return (
+    <div
+      ref={boxRef}
+      role="application"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: the game is a focus stop of its own; it takes keys only while focused
+      tabIndex={0}
+      aria-label={GAME_LABEL}
+      data-testid="wait-game"
+      data-phase={phase}
+      onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
+      onBlur={() => controls.current?.pause()}
+      className="relative h-[90px] w-full cursor-pointer touch-manipulation select-none overflow-hidden rounded-[6px] border border-line bg-canvas text-ink outline-none focus:border-ink-3 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-safe:transition-opacity motion-safe:duration-300 starting:opacity-0"
+    >
+      <canvas ref={canvasRef} aria-hidden className="block [image-rendering:pixelated]" />
+      {caption ? (
+        <p
+          className="pointer-events-none absolute inset-x-2 top-[26px] text-center text-[12.5px] leading-tight text-ink-3"
+          aria-live="polite"
+          data-testid="wait-game-caption"
+        >
+          {caption}
+        </p>
+      ) : null}
+    </div>
+  );
+}
