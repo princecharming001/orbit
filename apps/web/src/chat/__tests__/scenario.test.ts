@@ -325,4 +325,44 @@ Devin,Park,https://www.linkedin.com/in/devin-park-chat,devin@example.com,Ramp,So
     expect(now.kind, now.summary).toBe('draft');
     expect((model(now) as { channel: string }).channel).toBe('linkedin');
   }, 60_000);
+
+  it('a warm-up is never started by the model: its "start" shows the choice again, and the button starts it', async () => {
+    const people = await db.people.where('userId').equals(user.id).toArray();
+    const chats = await db.chats.where('userId').equals(user.id).toArray();
+    const drafted = new Set((await db.outbound.where('userId').equals(user.id).toArray()).map((o) => o.personId));
+    const cold = people.find(
+      (p) =>
+        p.isHuman &&
+        !p.hiddenAt &&
+        !p.primaryEmail &&
+        !!p.linkedinSlug &&
+        p.strength < 0.2 &&
+        !drafted.has(p.id) &&
+        !chats.some((c) => c.personId === p.id),
+    );
+    if (!cold) return;
+    const cards = () => db.chats.where('personId').equals(cold.id).count();
+    // a model turn asks to start: nothing starts, the card with the two buttons comes back
+    const asked = await run(
+      'create_draft',
+      { personId: cold.id, kind: 'outreach', warmUp: 'start' },
+      { caller: 'llm' },
+    );
+    expect(asked.kind).toBe('text');
+    expect((asked.data as { ui: { choice?: string } }).ui.choice).toBe('warmup');
+    expect(asked.summary).toMatch(/^Nothing has started\./);
+    expect(asked.summary).toMatch(/Warm up first and Write now/);
+    expect(asked.summary).not.toMatch(/[—–!]/);
+    expect(await cards()).toBe(0);
+    expect(await db.outbound.where('personId').equals(cold.id).count()).toBe(0);
+    // the student presses Warm up first on that card: now there is a card under Warming up
+    const started = await run(
+      'create_draft',
+      { personId: cold.id, warmUp: 'start' },
+      { caller: 'ui', tapped: true },
+    );
+    expect(started.summary).toMatch(/^Warm-up started for /);
+    const mine = await db.chats.where('personId').equals(cold.id).toArray();
+    expect(mine.map((c) => c.stage)).toEqual(['warming']);
+  }, 60_000);
 });
