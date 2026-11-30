@@ -2,8 +2,9 @@
  * Plan 45 §4.3: one role, open beside the list (or in a drawer on a narrow screen). The header has Apply, where it
  * goes, Save and a menu. The way in comes first, since it is what Orbit is for: the people the student knows there,
  * alumni, and intros through friends, each with one button that writes the message right here (a referral ask, a
- * first message, an intro request), shown under the person. Then the fit as a ring with its four parts, the
- * requirements as a checklist, and what would raise it.
+ * first message, an intro request), shown under the person. Find people looks on LinkedIn without leaving the pane:
+ * the people it finds are rows here too, added to Orbit only when the student acts on one. Then the fit as a ring
+ * with its four parts, the requirements as a checklist, and what would raise it.
  */
 import type { DismissReason, MatchStatus, RoleMatch, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -11,6 +12,7 @@ import { Bookmark, BookmarkCheck, Check, ExternalLink } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
+import type { FindStop } from '../../engine/companyFinds';
 import {
   applyWhere,
   BAND_WORDS,
@@ -22,10 +24,18 @@ import {
 } from '../../engine/roles';
 import {
   askIntroForRole,
+  askIntroToFind,
   askReferral,
+  findPeopleAt,
+  findReason,
+  formerAt,
+  type Introducer,
   introsAt,
+  keptFindsAt,
+  type RoleFind,
   type WayInResult,
   writeFirst,
+  writeToFind,
 } from '../../engine/rolesWayIn';
 import { Avatar, Button, cx, Select, Spinner, useToast } from '../../ui';
 import { RowMenu } from '../../ui/RowMenu';
@@ -49,8 +59,6 @@ export function RolePanel({
   onSave,
   onStatus,
   onDismiss,
-  onWayIn,
-  wayInBusy,
 }: {
   match: RoleMatch;
   user: User;
@@ -65,8 +73,6 @@ export function RolePanel({
   onSave: () => void;
   onStatus: (s: MatchStatus) => void;
   onDismiss: (reason: DismissReason) => void;
-  onWayIn: () => void;
-  wayInBusy?: boolean;
 }) {
   const j = match.job;
   const f = match.fit;
@@ -207,14 +213,7 @@ export function RolePanel({
       </header>
 
       <Section title="Your way in" testId="role-panel-way-in">
-        <WayIn
-          match={match}
-          user={user}
-          path={path}
-          intros={intros}
-          onWayIn={onWayIn}
-          wayInBusy={wayInBusy}
-        />
+        <WayIn match={match} user={user} path={path} intros={intros} />
       </Section>
 
       <Section title="How you fit" testId="role-panel-fit">
@@ -381,27 +380,63 @@ function WayIn({
   user,
   path,
   intros,
-  onWayIn,
-  wayInBusy,
 }: {
   match: RoleMatch;
   user: User;
   path: RolePath;
   intros?: RoleIntro[];
-  onWayIn: () => void;
-  wayInBusy?: boolean;
 }) {
   const company = match.job.companyName;
-  const rows: {
+  const [looked, setLooked] = useState<Looked>({ phase: 'idle' });
+  const [former, setFormer] = useState<Introducer>();
+  // the people found here whom the student acted on: their row stays where it is, with its message under it
+  const [acted, setActed] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    // a look made earlier (this visit, or kept in this browser) shows at once: opening the role never searches
+    void keptFindsAt(user.id, company).then(
+      (r) => live && r?.ok && setLooked({ phase: 'done', people: r.people }),
+    );
+    void formerAt(user.id, company).then((f) => live && setFormer(f));
+    return () => {
+      live = false;
+    };
+  }, [user.id, company]);
+  const find = async () => {
+    setLooked({ phase: 'looking' });
+    const r = await findPeopleAt(user, match);
+    setLooked(r.ok ? { phase: 'done', people: r.people } : { phase: 'failed', reason: r.reason });
+  };
+  const found = looked.phase === 'done' ? looked.people : NO_FINDS;
+  // the found people Orbit has (they were added from here, or were there already), by their LinkedIn member id
+  const joined = useLiveQuery(async () => {
+    const ids = new Set(found.map((f) => f.raw.memberId));
+    if (!ids.size) return new Map<string, string>();
+    const mine = await db.people
+      .where('userId')
+      .equals(user.id)
+      .filter((p) => !!p.linkedinMemberId && ids.has(p.linkedinMemberId))
+      .toArray();
+    return new Map(mine.map((p) => [p.linkedinMemberId!, p.id]));
+  }, [user.id, found]);
+  const actedIds = new Set(acted.map((m) => joined?.get(m)).filter(Boolean));
+  // who could introduce the student to a stranger there: the closest person they know there, or one who left
+  const via: Introducer | undefined = path.known[0]
+    ? { id: path.known[0].id, name: path.known[0].name }
+    : former;
+  type Row = {
     key: string;
     person: Person;
+    href?: string;
+    linked?: boolean;
     line: ReactNode;
     action: string;
     testId: string;
     buttonId: string;
     level?: number;
     run: () => Promise<WayInResult>;
-  }[] = [
+  };
+  const rows: Row[] = [
     ...path.known.slice(0, 3).map((p) => ({
       key: `k:${p.id}`,
       person: p,
@@ -437,40 +472,125 @@ function WayIn({
       buttonId: 'role-ask-intro',
       run: () => askIntroForRole(user, match, i),
     })),
-  ].slice(0, 5);
+  ]
+    .filter((r) => !actedIds.has(r.person.id))
+    .slice(0, 5);
+  const shown = new Set(rows.map((r) => r.person.id));
+  // people LinkedIn found there: through someone the student knows when there is one, a first message otherwise
+  const finds: Row[] = found
+    .map((f) => ({ f, personId: joined?.get(f.raw.memberId) }))
+    .filter(({ personId }) => !personId || !shown.has(personId))
+    .map(({ f, personId }) => {
+      const act = <T,>(run: () => Promise<T>) => {
+        setActed((a) => (a.includes(f.raw.memberId) ? a : [...a, f.raw.memberId]));
+        return run();
+      };
+      return {
+        key: `f:${f.id}`,
+        person: { id: personId ?? f.id, name: f.name, photoUrl: f.photoUrl },
+        // their LinkedIn profile until they are in Orbit, their page here after
+        href: personId ? undefined : f.profileUrl,
+        linked: !!personId,
+        line: via ? (
+          <>
+            via{' '}
+            <Link to={`/people/${via.id}`} className="hover:underline">
+              {via.name}
+            </Link>
+            {via.former ? ', who worked there' : ''}
+            {f.headline ? ` · ${f.headline}` : ''}
+          </>
+        ) : (
+          [findReason(f, user), f.headline].filter(Boolean).join(' · ')
+        ),
+        action: via ? `Ask ${via.name.split(' ')[0]} for an intro` : 'Write first',
+        testId: 'role-panel-found',
+        buttonId: via ? 'role-find-intro' : 'role-find-write',
+        run: () => act(() => (via ? askIntroToFind(user, match, f, via) : writeToFind(user, match, f))),
+      };
+    });
+  const any = rows.length + finds.length > 0;
+  const mapHref = `/map?reach=1&company=${encodeURIComponent(company)}`;
   return (
     <div>
-      {rows.length === 0 && intros === undefined && (
+      {rows.length === 0 && intros === undefined && looked.phase === 'idle' && (
         <p className="flex items-center gap-2 text-[13px] text-ink-3" data-testid="role-panel-way-reading">
           <Spinner /> Looking for a way in
         </p>
       )}
-      {rows.length === 0 && intros !== undefined && (
+      {rows.length === 0 && intros !== undefined && !(looked.phase === 'done' && !finds.length) && (
         <p className="text-[13px] text-ink-2" data-testid="role-panel-way-none">
           No one you know is at {company} yet.
         </p>
       )}
-      <ul className="space-y-1">
-        {rows.map(({ key, ...r }) => (
+      <ul className={cx('space-y-1', rows.length === 0 && finds.length > 0 && 'mt-2')}>
+        {[...rows, ...finds].map(({ key, ...r }) => (
           <WayRow key={key} {...r} />
         ))}
       </ul>
-      <Button
-        variant={rows.length ? 'ghost' : 'secondary'}
-        size="sm"
-        className={rows.length ? 'mt-2 -ml-2' : 'mt-3'}
-        onClick={onWayIn}
-        loading={wayInBusy}
-        data-testid="role-way-in"
-      >
-        {rows.length ? `More people at ${company}` : `Find people at ${company}`}
-      </Button>
+      {(looked.phase === 'idle' || looked.phase === 'looking') && (
+        <Button
+          variant={rows.length ? 'ghost' : 'secondary'}
+          size="sm"
+          className={rows.length ? 'mt-2 -ml-2' : 'mt-3'}
+          onClick={() => void find()}
+          loading={looked.phase === 'looking'}
+          data-testid="role-way-in"
+        >
+          {looked.phase === 'looking'
+            ? 'Looking on LinkedIn…'
+            : rows.length
+              ? `More people at ${company}`
+              : `Find people at ${company}`}
+        </Button>
+      )}
+      {looked.phase === 'done' && finds.length === 0 && (
+        <p className={cx('text-[13px] text-ink-2', any && 'mt-2')} data-testid="role-find-none">
+          LinkedIn shows nobody {rows.length ? 'else ' : ''}at {company} Orbit can reach yet.{' '}
+          <Link to={mapHref} className={QUIET_LINK} data-testid="role-find-map">
+            Open the Map
+          </Link>
+        </p>
+      )}
+      {looked.phase === 'failed' && looked.reason === 'not_connected' && (
+        <p className={cx('text-[13px] text-ink-2', any ? 'mt-2' : 'mt-1')} data-testid="role-find-connect">
+          <Link to="/settings/integrations" className="text-ink underline underline-offset-2">
+            Connect LinkedIn
+          </Link>{' '}
+          to find people at {company}.
+        </p>
+      )}
+      {looked.phase === 'failed' && looked.reason === 'limit' && (
+        <p className={cx('text-[13px] text-ink-2', any ? 'mt-2' : 'mt-1')} data-testid="role-find-limit">
+          Orbit has used today's LinkedIn searches. Look again tomorrow.
+        </p>
+      )}
+      {looked.phase === 'failed' && looked.reason === 'unavailable' && (
+        <p
+          className={cx('flex flex-wrap items-center gap-2 text-[13px] text-ink-2', any ? 'mt-2' : 'mt-1')}
+          data-testid="role-find-error"
+        >
+          Orbit could not reach LinkedIn just now.
+          <Button size="sm" onClick={() => void find()} data-testid="role-find-retry">
+            Try again
+          </Button>
+        </p>
+      )}
     </div>
   );
 }
 
+type Looked =
+  | { phase: 'idle' | 'looking' }
+  | { phase: 'done'; people: RoleFind[] }
+  | { phase: 'failed'; reason: FindStop };
+const NO_FINDS: RoleFind[] = [];
+const QUIET_LINK = 'text-ink-3 underline underline-offset-2 hover:text-ink';
+
 function WayRow({
   person: p,
+  href,
+  linked = true,
   line,
   action,
   testId,
@@ -479,6 +599,10 @@ function WayRow({
   run,
 }: {
   person: Person;
+  /** their LinkedIn profile, for someone not in Orbit yet: the name opens it */
+  href?: string;
+  /** false for someone not in Orbit: the name is not a link to a page here */
+  linked?: boolean;
   line: ReactNode;
   action: string;
   testId: string;
@@ -512,9 +636,23 @@ function WayRow({
         <Avatar name={p.name} src={p.photoUrl} id={p.id} size={34} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <Link to={`/people/${p.id}`} className="truncate font-medium hover:underline">
-              {p.name}
-            </Link>
+            {href ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="truncate font-medium hover:underline"
+                data-testid="role-find-profile"
+              >
+                {p.name}
+              </a>
+            ) : linked ? (
+              <Link to={`/people/${p.id}`} className="truncate font-medium hover:underline">
+                {p.name}
+              </Link>
+            ) : (
+              <span className="truncate font-medium">{p.name}</span>
+            )}
             {level !== undefined && <Bars level={level} label="How close you are" />}
           </div>
           <p className="truncate text-[12.5px] text-ink-3">{line}</p>

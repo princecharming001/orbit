@@ -385,8 +385,6 @@ function RolesBody({ user }: { user: User }) {
       onSave={() => toggleSave(m)}
       onStatus={(s) => void act(m, s)}
       onDismiss={(r) => dismiss(m, r)}
-      onWayIn={() => void wayIn(m)}
-      wayInBusy={working.busy === `way:${m.id}`}
     />
   );
   const empty =

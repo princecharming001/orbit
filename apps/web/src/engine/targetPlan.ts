@@ -22,20 +22,12 @@ import {
   type User,
 } from '@orbit/core';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
-import { isServerUser } from '../integrations/orbitApi';
 import { linkIn, postingFromText, readPosting } from '../integrations/postings';
 import { startWarmUpOrOutreach, upsertSuggestions } from './brief';
+import { linkedInPeopleAt } from './companyFinds';
 import { requestIntro } from './drafts';
-import { budgetLeft, readBudget, spend } from './enrichment/store';
 import { type CompanyPerson, type CompanyTeam, reachCompany, teamOf } from './graph';
-import {
-  addLinkedInFound,
-  type FoundView,
-  linkedInLookupReady,
-  lookUpLinkedInPeople,
-  rememberFound,
-} from './linkedinSearch';
+import { addLinkedInFound, type FoundView, linkedInLookupReady, rememberFound } from './linkedinSearch';
 import { addTarget } from './targets';
 
 const DAY = 86_400_000;
@@ -377,38 +369,16 @@ export async function linkedInFinds(
   plan: TargetPlan,
   opts: { now?: Date } = {},
 ): Promise<{ role: TargetPlanStep['role']; found: FoundView }[]> {
-  const now = opts.now ?? new Date();
   if (plan.steps.length >= 3 || !(await linkedInLookupReady(user))) return [];
-  const company = plan.posting.company;
-  const queries: [TargetPlanStep['role'], string][] = [
-    ['recruiter', `${company} recruiter`],
-    ['team', plan.posting.role ? `${company} ${plan.posting.role}` : company],
-    ...(user.school ? ([['alum', `${company} ${user.school}`]] as [TargetPlanStep['role'], string][]) : []),
-  ];
-  const have = new Set(plan.steps.map((s) => s.role));
-  const out: { role: TargetPlanStep['role']; found: FoundView }[] = [];
-  const seen = new Set(plan.steps.map((s) => s.personId));
-  for (const [role, keywords] of queries) {
-    if (have.has(role) || out.length + plan.steps.length >= 3) continue;
-    // with an account the server counts LinkedIn searches; this browser's own LinkedIn counts them here
-    if (!isServerUser(user.id) && !usesMockConnectors(user.id)) {
-      if (budgetLeft(await readBudget(user.id, now), 'search') <= 0) break;
-      await spend(user.id, 'search', now);
-    }
-    const r = await lookUpLinkedInPeople(user, keywords);
-    if (!r.ok) break;
-    const f = r.people.find(
-      (p) =>
-        !p.knownPersonId &&
-        !seen.has(p.id) &&
-        (normalizeCompany(p.headline ?? '').includes(normalizeCompany(company)) || !p.headline),
-    );
-    if (f) {
-      seen.add(f.id);
-      out.push({ role, found: f });
-    }
-  }
-  return out;
+  // one person a search, for the kinds of people the plan does not have yet (engine/companyFinds.ts)
+  const { finds } = await linkedInPeopleAt(user, plan.posting.company, {
+    role: plan.posting.role,
+    max: 3 - plan.steps.length,
+    skip: new Set(plan.steps.map((s) => s.role)),
+    seen: plan.steps.map((s) => s.personId),
+    now: opts.now,
+  });
+  return finds;
 }
 
 const FIND_ROLE_TEXT: Record<TargetPlanStep['role'], (company: string, school?: string) => string> = {

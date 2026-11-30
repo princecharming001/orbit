@@ -213,7 +213,14 @@ export interface FakeState {
     relations: number;
     sendError?: string;
     /** who /linkedin/search finds (matched on the typed words), and a reason it answers with instead */
-    found?: { memberId: string; name: string; headline?: string; distance?: number }[];
+    found?: {
+      memberId: string;
+      name: string;
+      headline?: string;
+      distance?: number;
+      profileUrl?: string;
+      mutualCount?: number;
+    }[];
     searchReason?: 'limit' | 'error';
     searches?: string[];
     /**
@@ -1552,7 +1559,15 @@ export function createFakeOrbitApi(
         state.linkedin.searches = [...(state.linkedin.searches ?? []), q];
         return json(200, {
           ok: true,
-          people: (state.linkedin.found ?? []).filter((p) => p.name.toLowerCase().includes(q)),
+          // a typed name, or words that are all in the name and headline ("stripe recruiter")
+          people: (state.linkedin.found ?? []).filter(
+            (p) =>
+              p.name.toLowerCase().includes(q) ||
+              q
+                .split(/\s+/)
+                .filter(Boolean)
+                .every((w) => `${p.name} ${p.headline ?? ''}`.toLowerCase().includes(w)),
+          ),
         });
       }
       // everything with one person, for their page
