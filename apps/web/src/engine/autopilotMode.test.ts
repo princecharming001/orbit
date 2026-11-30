@@ -253,7 +253,9 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
       messageId: 'm_in_p_dan',
     });
     const closed = cards.find((c) => c.kind === 'needs_you' && c.payload.closed)!;
-    expect(closed.reasonText).toBe('Chloe Dubois asked to stop. Moved to Declined and marked do not contact.');
+    expect(closed.reasonText).toBe(
+      'Chloe Dubois asked to stop. Moved to Declined and marked do not contact.',
+    );
     expect((await db.people.get('p_chloe'))!.doNotContact).toBe(true);
     expect((await db.chats.get('c_p_chloe'))!.stage).toBe('declined');
     // the breaker offers the pause and pauses nothing by itself
@@ -306,7 +308,7 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
       ...over,
     } as never);
 
-  it('a plain no moves the chat to Declined and nothing more: no do not contact, the student\'s draft stays, no pause', async () => {
+  it("a plain no moves the chat to Declined and nothing more: no do not contact, the student's draft stays, no pause", async () => {
     await chatWith('p_lena', 'Thanks for reaching out, but I will pass on this one.', 'g1');
     await readAs('p_lena', 'decline');
     // a note the student wrote and has not sent, and a bump Orbit had queued to go on its own
@@ -320,7 +322,10 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
     expect(out).toMatchObject({ handled: 1, closed: 1, breakers: 0 });
     expect((await db.chats.get('c_p_lena'))!.stage).toBe('declined');
     expect((await db.people.get('p_lena'))!.doNotContact).toBeFalsy();
-    expect(await db.outbound.get('o_mine')).toMatchObject({ status: 'draft', bodyFinal: 'My own words, not sent yet.' });
+    expect(await db.outbound.get('o_mine')).toMatchObject({
+      status: 'draft',
+      bodyFinal: 'My own words, not sent yet.',
+    });
     // nothing goes out on its own to someone who just said no: the queued send waits as a draft
     expect((await db.outbound.get('o_auto'))!.status).toBe('draft');
     expect((await db.settings.get(user.id))!.autopilotPausedGoals ?? {}).toEqual({});
@@ -360,7 +365,10 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
     expect(cards.find((c) => c.kind === 'breaker')!.status).toBe('pending');
     expect(await undoClose(user, closed.id, NOW)).toEqual({ ok: true, stage: 'outreach_sent' });
     expect((await db.people.get('p_chloe'))!.doNotContact).toBe(false);
-    expect(await db.outbound.get('o_mine')).toMatchObject({ status: 'draft', bodyFinal: 'My own words, not sent yet.' });
+    expect(await db.outbound.get('o_mine')).toMatchObject({
+      status: 'draft',
+      bodyFinal: 'My own words, not sent yet.',
+    });
     expect((await db.outbound.get('o_mine'))!.error).toBeUndefined();
     expect((await db.chats.get('c_p_chloe'))!.stage).toBe('outreach_sent');
     // the offer to pause that came with it is put away too
@@ -431,16 +439,22 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
       .filter((c) => c.kind !== 'batch_ready')
       .toArray();
 
-  it('autopilot off or assist: a named slot raises a card and no invite goes out until the student books it', async () => {
-    for (const mode of ['off', 'assist'] as const) {
+  it('in every mode a named slot raises a card and no invite goes out until the student books it', async () => {
+    for (const [mode, autoReplies] of [
+      ['off', false],
+      ['assist', false],
+      ['autopilot', false],
+      ['off', true],
+    ] as const) {
       await db.events.clear();
       await db.suggestions.clear();
       await db.outbound.clear();
       await db.kv.clear();
       await setMode(user, mode);
+      await db.settings.update(user.id, { autoReplies });
       await lenaPicksATime();
       const out = await runLocalFunnel(user, NOW);
-      expect(out, mode).toMatchObject({ booked: 0, offered: 1 });
+      expect(out, mode).toMatchObject({ offered: 1 });
       // nothing on the calendar, nothing drafted, nothing sent
       expect(await db.events.where('userId').equals(user.id).count(), mode).toBe(0);
       expect(await db.outbound.where('userId').equals(user.id).count(), mode).toBe(0);
@@ -449,7 +463,7 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
       expect(cards[0]!.reasonText).toBe('Lena picked Thu, Oct 8, 11:00 AM. Book it and send the invite?');
       expect(cards[0]!).toMatchObject({ personId: 'p_lena', chatId: 'c_p_lena', status: 'pending' });
       // a second check asks nothing twice and still books nothing
-      expect(await runLocalFunnel(user, NOW)).toMatchObject({ handled: 0, booked: 0, offered: 0 });
+      expect(await runLocalFunnel(user, NOW)).toMatchObject({ handled: 0, offered: 0 });
       expect((await funnelCards()).map((c) => c.kind)).toEqual(['book_call']);
       expect(await db.events.where('userId').equals(user.id).count()).toBe(0);
     }
@@ -463,6 +477,11 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
     expect((await db.suggestions.get(ask!.id))!.status).toBe('done');
     const after = (await funnelCards()).filter((c) => c.status === 'pending');
     expect(after.map((c) => c.kind).sort()).toEqual(['prep_brief', 'schedule_confirm']);
+    // the confirmation waits for the student, even with replies handed to Orbit
+    const confirm = after.find((c) => c.kind === 'schedule_confirm')!;
+    const draft = await db.outbound.get(confirm.outboundMessageId!);
+    expect(draft).toMatchObject({ kind: 'schedule', status: 'draft', personId: 'p_lena' });
+    expect(draft!.bodyDraft).toContain('works for me, and the calendar invite is on its way');
     // a second click (or another tab) never sends a second invite
     expect(await bookOffered(user, ask!.id, NOW)).toMatchObject({ ok: false });
     expect(await db.events.where('userId').equals(user.id).count()).toBe(1);
@@ -475,43 +494,6 @@ describe('autopilot in local mode (plan 29 §B5)', () => {
     const both = await Promise.all([bookOffered(user, ask!.id, NOW), bookOffered(user, ask!.id, NOW)]);
     expect(both.filter((r) => r.ok)).toHaveLength(1);
     expect(await db.events.where('userId').equals(user.id).count()).toBe(1);
-  });
-
-  it('on autopilot the local funnel books a named slot once, with the prep card and the confirmation', async () => {
-    await setMode(user, 'autopilot');
-    await lenaPicksATime();
-    const out = await runLocalFunnel(user, NOW);
-    expect(out).toMatchObject({ booked: 1, offered: 0 });
-    const events = await db.events.where('userId').equals(user.id).toArray();
-    expect(events).toHaveLength(1);
-    expect(events[0]!.startAt).toBe('2026-10-08T15:00:00.000Z');
-    expect(events[0]!.inviteSentAt).toBeTruthy();
-    const cards = await funnelCards();
-    expect(cards.map((c) => c.kind).sort()).toEqual(['prep_brief', 'schedule_confirm']);
-    const confirm = cards.find((c) => c.kind === 'schedule_confirm')!;
-    const draft = await db.outbound.get(confirm.outboundMessageId!);
-    expect(draft).toMatchObject({ kind: 'schedule', status: 'draft', personId: 'p_lena' });
-    expect(draft!.bodyDraft).toContain('works for me, and the calendar invite is on its way');
-    // idempotent: a second check books nothing again
-    expect(await runLocalFunnel(user, NOW)).toMatchObject({ handled: 0, booked: 0 });
-    expect(await db.events.where('userId').equals(user.id).count()).toBe(1);
-  });
-
-  it('"Answer simple replies for me" books on its own too; a goal turned off asks first even on autopilot', async () => {
-    await db.settings.update(user.id, { autoReplies: true });
-    await lenaPicksATime();
-    expect(await runLocalFunnel(user, NOW)).toMatchObject({ booked: 1, offered: 0 });
-    // the goal's own level wins over the account's
-    await db.events.clear();
-    await db.suggestions.clear();
-    await db.outbound.clear();
-    await db.kv.clear();
-    await db.settings.update(user.id, { autoReplies: false });
-    await setMode(user, 'autopilot');
-    await setMode(user, 'off', 'g1');
-    await lenaPicksATime();
-    expect(await runLocalFunnel(user, NOW)).toMatchObject({ booked: 0, offered: 1 });
-    expect(await db.events.where('userId').equals(user.id).count()).toBe(0);
   });
 
   it('autopilotLine counts sends, answered replies, bookings and open questions', () => {
@@ -596,14 +578,11 @@ describe('autopilot with an account (plan 29 §B5, fake orbit-api)', () => {
     expect(line).toMatch(/^Autopilot: sent 3, answered 1 reply, booked 0 calls, 1 needs you$/);
   });
 
-  it("the account funnel mirrors the server's replies: Needs you, the closed threads, the offer to pause, and a booked slot", async () => {
+  it("the account funnel mirrors the server's replies: Needs you, the closed threads, the offer to pause, and a time to book", async () => {
     const out = await runAccountFunnel(user, NOW);
-    expect(out).toMatchObject({ needsYou: 1, closed: 2, booked: 1 });
-    expect(api.routes()).toContain('/calendar/book');
-    const book = api.calls.find((c) => c.route === '/calendar/book')!;
-    expect(book.body).toEqual({ draftId: 'draft_lena_slots', slotStart: '2026-10-08T15:00:00Z' });
-    expect(api.state.replies.find((r) => r.personName === 'Lena Novak')!.outcome).toBe('booked');
-    expect(api.state.autopilot.sentToday.find((i) => i.personName === 'Lena Novak')!.outcome).toBe('booked');
+    expect(out).toMatchObject({ needsYou: 1, closed: 2, offered: 1 });
+    // a named time is asked about, even on autopilot: nothing is booked
+    expect(api.routes()).not.toContain('/calendar/book');
     const cards = await db.suggestions
       .where('userId')
       .equals(user.id)
@@ -619,7 +598,7 @@ describe('autopilot with an account (plan 29 §B5, fake orbit-api)', () => {
         'needs_you:Chloe Dubois:closed',
         'needs_you:Daniel Okafor',
         'needs_you:Jonah Reyes:closed',
-        'prep_brief:Lena Novak',
+        'book_call:Lena Novak',
       ].sort(),
     );
     // the server had not paused the goal, so this browser does not either: it offers, and the click pauses
@@ -630,20 +609,19 @@ describe('autopilot with an account (plan 29 §B5, fake orbit-api)', () => {
     expect(cards.find((c) => c.payload.closed && c.payload.personName === 'Jonah Reyes')!.reasonText).toBe(
       'Jonah Reyes said no.',
     );
-    expect(await acceptPause(user, offer.id, NOW)).toMatchObject({ ok: true, text: 'Paused Ramp first messages.' });
+    expect(await acceptPause(user, offer.id, NOW)).toMatchObject({
+      ok: true,
+      text: 'Paused Ramp first messages.',
+    });
     expect(api.state.autopilot.pausedGoals.map((g) => g.goalId)).toEqual(['goal_internships']);
-    const prep = cards.find((c) => c.kind === 'prep_brief')!;
-    expect(prep.signals.startAt).toBe('2026-10-08T15:00:00.000Z');
-    expect(prep.chatId).toBeUndefined();
     // once is enough: the second pass books nothing and raises nothing
-    expect(await runAccountFunnel(user, NOW)).toMatchObject({ handled: 0, booked: 0 });
-    expect(api.calls.filter((c) => c.route === '/calendar/book')).toHaveLength(1);
+    expect(await runAccountFunnel(user, NOW)).toMatchObject({ handled: 0, offered: 0 });
+    expect(api.routes()).not.toContain('/calendar/book');
   });
 
-  it('with autopilot off the account funnel asks before booking, and the click books through the server once', async () => {
-    api.state.autopilot.mode = 'off';
+  it('the account funnel asks before booking in any mode, and the click books through the server once', async () => {
     const out = await runAccountFunnel(user, NOW);
-    expect(out).toMatchObject({ booked: 0, offered: 1 });
+    expect(out).toMatchObject({ offered: 1 });
     expect(api.routes()).not.toContain('/calendar/book');
     expect(await db.events.where('userId').equals(user.id).count()).toBe(0);
     const ask = (await db.suggestions.where('userId').equals(user.id).toArray()).find(
@@ -652,7 +630,7 @@ describe('autopilot with an account (plan 29 §B5, fake orbit-api)', () => {
     expect(ask.reasonText).toBe('Lena picked Thu, Oct 8, 11:00 AM. Book it and send the invite?');
     expect(ask.payload).toMatchObject({ draftId: 'draft_lena_slots', slotStart: '2026-10-08T15:00:00Z' });
     // asked once: another check raises nothing and books nothing
-    expect(await runAccountFunnel(user, NOW)).toMatchObject({ handled: 0, booked: 0, offered: 0 });
+    expect(await runAccountFunnel(user, NOW)).toMatchObject({ handled: 0, offered: 0 });
     expect(api.routes()).not.toContain('/calendar/book');
     expect(await bookOffered(user, ask.id, NOW)).toEqual({ ok: true });
     const book = api.calls.filter((c) => c.route === '/calendar/book');

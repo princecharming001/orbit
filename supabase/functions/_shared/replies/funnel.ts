@@ -1,69 +1,31 @@
 /**
  * funnel.reply (plan 29 §B2.3, §B4): the two classes that can end in a call. For `interested`, the reply with three
- * free slots (the scheduling link too when the student has one), on its own at autopilot when the reply asked
- * nothing. For `scheduling`, the times the person named are matched against the slots Orbit offered (kept on the
- * draft they answered, `drafts.offered_slots`); when one matches, the calendar is still free and the student lets
- * Orbit send by itself (`bookingAllowed`: autopilot, or "Answer simple replies for me"), the call is booked
- * (`bookSlot`: the event with the invite, the chat moved to scheduled), the confirmation is drafted and sent through
- * the normal send path (on its own only when `autonomyAllows`), the sent draft's outcome becomes `booked`, and an
- * audit row says `call.booked`. The prep card follows from the event the way plan 22 raises it, on the browser's
- * next brief. A time that matches nothing gets the slots reply instead.
+ * free slots (the scheduling link too when the student has one). For `scheduling`, the times the person named are
+ * matched against the slots Orbit offered (kept on the draft they answered, `drafts.offered_slots`).
  *
- * At off or assist nothing is booked and no invite goes out: an invite to another person is the student's own choice.
- * The app asks them ("Dana picked Thu 2:00 pm. Book it and send the invite?") and books through /calendar/book on
- * their click; here the reply only gets what any reply gets at that level (a draft that waits, or nothing).
+ * A matching time is never booked here. A calendar invite goes to another person, so it is the student's own choice:
+ * the app asks them ("Dana picked Thu 2:00 pm. Book it and send the invite?") and books through /calendar/book on
+ * their click; here the reply only gets what any reply gets. Once the call is booked, a later run drafts the
+ * confirmation around that time. A time that matches nothing, or a slot the calendar now holds, gets the slots reply.
  */
 import { extractProposedTimes } from '@orbit/core/email/triage';
-import { bookingAllowed } from '@orbit/core/safety/rules';
 import { composeDraft, loadReplyMessage } from '../compose/compose.ts';
 import type { DraftMeta, DraftRow } from '../compose/drafts.ts';
 import { NeedsReauth } from '../google.ts';
 import { HttpError } from '../http.ts';
-import { iso } from '../rows.ts';
 import type { Services } from '../services.ts';
-import {
-  BUFFER_MIN,
-  type Busy,
-  bookSlot,
-  freeBusy,
-  SLOT_MINUTES,
-  slotLabel,
-  storedBusy,
-} from '../slots/slots.ts';
+import { BUFFER_MIN, type Busy, freeBusy, SLOT_MINUTES, slotLabel, storedBusy } from '../slots/slots.ts';
 import { validZone } from '../zones.ts';
 import { type AutoReplyOutcome, approveIfAllowed, maybeAutoReply } from './replies.ts';
 
 /** A named time within this many minutes of an offered slot is that slot. */
 export const SLOT_MATCH_MIN = 15;
-/** Where the student's app lives, for the consent link when the calendar scope is still missing. */
-export const APP_URL = 'https://tryorbit.today';
 
 export type FunnelOutcome =
   | AutoReplyOutcome
   | { action: 'booked'; eventId: string; slotStart: string; draftId: string; confirmation: AutoReplyOutcome }
-  | { action: 'needs_consent'; url: string; slotStart: string }
-  /** a time was named but Orbit may not book on its own: the student is asked in the app; `reply` is what the reply got */
+  /** a time was named: the student is asked in the app before anything is booked; `reply` is what the reply got */
   | { action: 'ask_to_book'; slotStart: string; draftId: string; reply: AutoReplyOutcome };
-
-/** The level that lets Orbit send by itself, for a booking: the student's, and the goal's when the draft has one. */
-export async function booksOnItsOwn(
-  s: Services,
-  userId: string,
-  goalId: string | null | undefined,
-): Promise<boolean> {
-  const [u] = await s.db.sql<{ autonomy_level: number | null; settings: Record<string, unknown> | null }>`
-    select autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
-  const [g] = goalId
-    ? await s.db.sql<{ autonomy_level: number | null }>`
-        select autonomy_level from orbit.goals where id = ${goalId}::uuid and user_id = ${userId}::uuid`
-    : [];
-  const level = (n: number | null | undefined) => (n === 0 || n === 1 || n === 2 ? n : undefined);
-  return bookingAllowed({
-    userAutonomy: level(u?.autonomy_level) ?? 0,
-    goalAutonomy: level(g?.autonomy_level),
-    autoReplies: u?.settings?.auto_replies === true,
-  });
-}
 
 /** The slots the student offered this person, newest draft first: the sent reply or first touch that carried them. */
 export async function offeredSlotsFor(
@@ -119,16 +81,11 @@ export async function slotStillFree(s: Services, userId: string, start: Date, tz
 }
 
 /**
- * The funnel for one classified reply. `interested` and any `scheduling` reply without a matching time go to
- * `maybeAutoReply` (the slots reply). A matching time books the call when the calendar is free and the goal is not
- * paused, then drafts the confirmation and lets `approveIfAllowed` decide whether it goes on its own.
+ * The funnel for one classified reply. `interested` and any `scheduling` reply without a matching free time go to
+ * `maybeAutoReply` (the slots reply). A matching time asks the student (`ask_to_book`); a time already booked gets
+ * its confirmation drafted, and `approveIfAllowed` decides whether it goes on its own.
  */
-export async function runReplyFunnel(
-  s: Services,
-  userId: string,
-  messageId: string,
-  opts: { appUrl?: string } = {},
-): Promise<FunnelOutcome> {
+export async function runReplyFunnel(s: Services, userId: string, messageId: string): Promise<FunnelOutcome> {
   const db = s.db;
   const now = s.now();
   const m = await loadReplyMessage(db, userId, messageId);
@@ -155,40 +112,20 @@ export async function runReplyFunnel(
     select external_id from orbit.calendar_events
      where user_id = ${userId}::uuid and start_at = ${start}::timestamptz
        and ${m.from_person_id}::uuid = any(attendee_person_ids) and coalesce(status, 'confirmed') <> 'cancelled'`;
-  let eventId = done?.external_id;
-  // booking sends an invite to another person: on its own only at the level that lets Orbit send by itself. Otherwise
-  // the app asks the student, and this reply is handled like any other at their level
-  if (!eventId && !(await booksOnItsOwn(s, userId, offered.draft.goal_id)))
+  const eventId = done?.external_id;
+  // the calendar must still be free (plan 29 §B6): a slot taken since it was offered gets the slots reply instead
+  if (!eventId && !(await slotStillFree(s, userId, start, userTz)))
+    return maybeAutoReply(db, userId, messageId, { services: s });
+  // booking sends an invite to another person, so it is always the student's choice: the app asks them ("Dana
+  // picked Thu 2:00 pm. Book it and send the invite?") and books through /calendar/book on their click. Here the
+  // reply only gets what any reply gets
+  if (!eventId)
     return {
       action: 'ask_to_book',
       slotStart,
       draftId: offered.draft.id,
       reply: await maybeAutoReply(db, userId, messageId, { services: s }),
     };
-  // the calendar must still be free (plan 29 §B6): a slot taken since it was offered gets the slots reply instead
-  if (!eventId && !(await slotStillFree(s, userId, start, userTz)))
-    return maybeAutoReply(db, userId, messageId, { services: s });
-  if (!eventId) {
-    const booked = await bookSlot(
-      s,
-      userId,
-      { draftId: offered.draft.id, slotStart },
-      opts.appUrl ?? APP_URL,
-      { actor: 'agent' },
-    );
-    if (booked.needsConsent) {
-      // nothing can be booked until the student grants the calendar scope: the slots reply says the time works
-      await maybeAutoReply(db, userId, messageId, { services: s });
-      return { action: 'needs_consent', url: booked.needsConsent.url, slotStart };
-    }
-    eventId = booked.eventId!;
-    await db.sql`update orbit.drafts set outcome = 'booked' where id = ${offered.draft.id}::uuid`;
-    await db.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'agent', 'call.booked', 'drafts', ${offered.draft.id},
-              ${{ start: iso(start), eventId, messageId: m.id, personId: m.from_person_id }}::jsonb)`;
-  }
-
   // the confirmation, in the thread, around the booked time and nothing else
   const label = slotLabel(start, new Date(start.getTime() + SLOT_MINUTES * 60_000), tz);
   const [existing] = await db.sql<DraftRow>`

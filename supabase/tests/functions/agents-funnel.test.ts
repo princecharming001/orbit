@@ -2,15 +2,15 @@ import { messageHash } from '@orbit/core/safety/rules';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { autopilotStatus, holdSend, pauseAutopilot } from '../../functions/_shared/autopilot/autopilot.ts';
 import { runCadence } from '../../functions/_shared/cadence/cadence.ts';
-import { sqlQueue } from '../../functions/_shared/queue.ts';
 import { goalPaused, tripBreaker } from '../../functions/_shared/replies/breaker.ts';
 import { matchOfferedSlot, runReplyFunnel } from '../../functions/_shared/replies/funnel.ts';
 import { answerReply, DRAFT_CLASSES, maybeAutoReply } from '../../functions/_shared/replies/replies.ts';
 import { sendDraft } from '../../functions/_shared/sending/send.ts';
 import { makeServices, RESEND_URL } from '../../functions/_shared/services.ts';
+import { bookSlot } from '../../functions/_shared/slots/slots.ts';
 import { rollOutcomes } from '../../functions/orbit-worker/handlers/funnel.ts';
-import { defaultHandlers, type Job } from '../../functions/orbit-worker/worker.ts';
 import {
+  APP,
   addPerson,
   addThread,
   agentConfig,
@@ -401,21 +401,59 @@ describe('booking from a confirmed slot (plan 29 §B2.3)', () => {
     expect(matchOfferedSlot('Sounds good, send an invite.', [SLOT], ref, 'America/New_York')).toBeUndefined();
   });
 
-  it('a scheduling reply naming an offered slot books the call, confirms on its own at level 2 and records it', async () => {
+  it('a reply naming an offered slot books nothing on its own, at any level or with replies handed over: the student is asked', async () => {
+    const events = (net: { calls: { url: string }[] }) =>
+      net.calls.filter((x) => x.url.includes('/calendar/v3/calendars/primary/events'));
+    for (const [level, autoReplies] of [
+      [0, false],
+      [1, false],
+      [2, false],
+      [0, true],
+    ] as const) {
+      const at = `level ${level}${autoReplies ? ', replies handed over' : ''}`;
+      const claude = anthropic(() => REPLY);
+      const net = fakeNet(claude.answer, google());
+      const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
+      const r = await replyOf('scheduling', 'Thursday at 2pm works for me. Send a calendar invite.', {
+        name: 'Lena Novak',
+        offered: ['2026-10-14T18:00:00.000Z', SLOT, '2026-10-16T18:00:00.000Z'],
+        level,
+      });
+      if (autoReplies)
+        await t.db.sql`
+          update orbit.users set settings = settings || '{"auto_replies": true}'::jsonb where id = ${r.userId}::uuid`;
+      const out = await runReplyFunnel(s, r.userId, r.messageId);
+      expect(out, at).toMatchObject({ action: 'ask_to_book', slotStart: SLOT, draftId: r.sentDraftId });
+      expect(events(net), at).toHaveLength(0);
+      expect(await t.db.sql`select 1 from orbit.calendar_events where user_id = ${r.userId}::uuid`).toEqual(
+        [],
+      );
+      const [chat] = await t.db.sql<{
+        stage: string;
+      }>`select stage from orbit.chats where id = ${r.chatId}::uuid`;
+      expect(chat!.stage, at).not.toBe('scheduled');
+      const actions = (await audit(r.userId)).map((a) => a.action);
+      expect(actions, at).not.toContain('call.booked');
+      expect(actions, at).not.toContain('calendar.book');
+      // asked once more, it still books nothing
+      expect((await runReplyFunnel(s, r.userId, r.messageId)).action, at).toBe('ask_to_book');
+      expect(events(net), at).toHaveLength(0);
+    }
+  });
+
+  it("the student's click books it; the next run drafts the confirmation around that time and books nothing twice", async () => {
     const claude = anthropic(() => REPLY);
     const net = fakeNet(claude.answer, google());
-    const cfg = agentConfig(net);
-    const s = makeServices(cfg, { db: t.db, now: () => NOW });
+    const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
     const r = await replyOf('scheduling', 'Thursday at 2pm works for me. Send a calendar invite.', {
       name: 'Lena Novak',
       offered: ['2026-10-14T18:00:00.000Z', SLOT, '2026-10-16T18:00:00.000Z'],
+      level: 0,
     });
-    const out = await runReplyFunnel(s, r.userId, r.messageId);
-    expect(out).toMatchObject({ action: 'booked', slotStart: SLOT, eventId: expect.stringMatching(/^evt-/) });
-    if (out.action !== 'booked') return;
-    expect(out.confirmation.action).toBe('auto_sent');
-    // plan 35 C1: the confirmation of a booked time is the reply template, never a model call
-    expect(claude.requests).toHaveLength(0);
+    expect((await runReplyFunnel(s, r.userId, r.messageId)).action).toBe('ask_to_book');
+    // "Book and send invite": the route the app calls
+    const booked = await bookSlot(s, r.userId, { draftId: r.sentDraftId, slotStart: SLOT }, APP);
+    expect(booked.eventId).toMatch(/^evt-/);
     const ev = net.calls.find((x) => x.url.includes('/calendar/v3/calendars/primary/events'))!;
     expect(ev.body).toMatchObject({ start: { dateTime: new Date(SLOT).toISOString() } });
     const [event] = await t.db.sql<{ start_at: Date; chat_id: string; attendee_person_ids: string[] }>`
@@ -431,46 +469,22 @@ describe('booking from a confirmed slot (plan 29 §B2.3)', () => {
       outcome: string;
     }>`select outcome from orbit.drafts where id = ${r.sentDraftId}::uuid`;
     expect(sent!.outcome).toBe('booked');
+    expect((await audit(r.userId)).map((a) => `${a.actor}:${a.action}`)).toContain('user:calendar.book');
+    // the next run: the confirmation of the booked time, the reply template, never a model call (plan 35 C1)
+    const out = await runReplyFunnel(s, r.userId, r.messageId);
+    expect(out).toMatchObject({ action: 'booked', slotStart: SLOT, eventId: booked.eventId });
+    if (out.action !== 'booked') return;
+    expect(claude.requests).toHaveLength(0);
     const [confirmation] = await t.db.sql<{
-      status: string;
-      body: string;
       offered_slots: string[];
       ask: { confirms?: unknown };
     }>`
-      select status, body, offered_slots, ask from orbit.drafts where id = ${out.draftId}::uuid`;
-    expect(confirmation!.status).toBe('approved');
+      select offered_slots, ask from orbit.drafts where id = ${out.draftId}::uuid`;
     expect(confirmation!.offered_slots).toEqual([SLOT]);
     expect(confirmation!.ask.confirms).toMatchObject({ start: SLOT });
-    const actions = (await audit(r.userId)).map((a) => `${a.actor}:${a.action}`);
-    expect(actions).toEqual(
-      expect.arrayContaining([
-        'agent:calendar.book',
-        'agent:call.booked',
-        'agent:draft.auto_approve',
-        'agent:reply.auto',
-      ]),
-    );
-    // idempotent: the funnel again books nothing twice
-    const again = await runReplyFunnel(s, r.userId, r.messageId);
-    expect(again).toMatchObject({ action: 'booked', eventId: out.eventId });
+    // idempotent: nothing is booked twice
+    expect((await runReplyFunnel(s, r.userId, r.messageId)).action).toBe('booked');
     expect(net.calls.filter((x) => x.url.includes('/calendar/v3/calendars/primary/events'))).toHaveLength(1);
-    // the status shows the booked confirmation under sent today once the job sends it
-    const handlers = defaultHandlers(cfg);
-    await handlers['send.draft']!(
-      {
-        queue: 'orbit_send',
-        msgId: 0,
-        readCt: 1,
-        kind: 'send.draft',
-        userId: r.userId,
-        payload: { draftId: out.draftId },
-      } satisfies Job,
-      { db: t.db, queue: sqlQueue(t.db), now: () => NOW },
-    );
-    const status = await autopilotStatus(t.db, r.userId, NOW);
-    expect(status.sentToday.map((x) => [x.personName, x.replyClass, x.autoRung])).toEqual([
-      ['Lena Novak', 'scheduling', 'schedule'],
-    ]);
   });
 
   it('a time that matches no offered slot, or a slot the calendar now holds, gets the slots reply instead', async () => {
@@ -487,57 +501,6 @@ describe('booking from a confirmed slot (plan 29 §B2.3)', () => {
     expect(await t.db.sql`select 1 from orbit.calendar_events where user_id = ${none.userId}::uuid`).toEqual(
       [],
     );
-  });
-
-  it('at off or assist nothing is booked and no invite goes out: the student is asked in the app', async () => {
-    const events = (net: { calls: { url: string }[] }) =>
-      net.calls.filter((x) => x.url.includes('/calendar/v3/calendars/primary/events'));
-    for (const level of [0, 1]) {
-      const claude = anthropic(() => REPLY);
-      const net = fakeNet(claude.answer, google());
-      const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
-      const r = await replyOf('scheduling', 'Thursday at 2pm works.', { offered: [SLOT], level });
-      const out = await runReplyFunnel(s, r.userId, r.messageId);
-      expect(out, `level ${level}`).toMatchObject({
-        action: 'ask_to_book',
-        slotStart: SLOT,
-        draftId: r.sentDraftId,
-      });
-      expect(events(net), `level ${level}`).toHaveLength(0);
-      expect(await t.db.sql`select 1 from orbit.calendar_events where user_id = ${r.userId}::uuid`).toEqual([]);
-      const [chat] = await t.db.sql<{ stage: string }>`select stage from orbit.chats where id = ${r.chatId}::uuid`;
-      expect(chat!.stage, `level ${level}`).not.toBe('scheduled');
-      expect((await audit(r.userId)).map((a) => a.action)).not.toContain('call.booked');
-      // nothing went out on its own either: a reply drafted at assist waits for the student
-      expect((await drafts(r.userId)).every((d) => d.status === 'draft')).toBe(true);
-      // the student's click books it through the route, once
-      const again = await runReplyFunnel(s, r.userId, r.messageId);
-      expect(again.action).toBe('ask_to_book');
-      expect(events(net)).toHaveLength(0);
-    }
-  });
-
-  it('"Answer simple replies for me" lets the booking go on its own without Autopilot mode', async () => {
-    const claude = anthropic(() => REPLY);
-    const net = fakeNet(claude.answer, google());
-    const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
-    const r = await replyOf('scheduling', 'Thursday at 2pm works.', { offered: [SLOT], level: 0 });
-    await t.db.sql`
-      update orbit.users set settings = settings || '{"auto_replies": true}'::jsonb where id = ${r.userId}::uuid`;
-    const out = await runReplyFunnel(s, r.userId, r.messageId);
-    expect(out).toMatchObject({ action: 'booked', slotStart: SLOT });
-    expect(net.calls.filter((x) => x.url.includes('/calendar/v3/calendars/primary/events'))).toHaveLength(1);
-  });
-
-  it('a goal turned off holds the booking even when the account is on autopilot', async () => {
-    const claude = anthropic(() => REPLY);
-    const net = fakeNet(claude.answer, google());
-    const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
-    const r = await replyOf('scheduling', 'Thursday at 2pm works.', { offered: [SLOT], level: 2 });
-    await t.db.sql`update orbit.goals set autonomy_level = 0 where id = ${r.goalId}::uuid`;
-    const out = await runReplyFunnel(s, r.userId, r.messageId);
-    expect(out.action).toBe('ask_to_book');
-    expect(net.calls.filter((x) => x.url.includes('/calendar/v3/calendars/primary/events'))).toHaveLength(0);
   });
 });
 

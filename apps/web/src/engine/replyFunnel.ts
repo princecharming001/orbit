@@ -6,19 +6,17 @@
  * tells the student, and only an explicit request to stop also marks the person do not contact and cancels the
  * unsent drafts to them. What was changed is kept on the card, so Undo puts the stage, the drafts and the flag back
  * (`undoClose`). A goal's own sends are never paused from a reply: the card offers it and the student's click pauses
- * (`acceptPause`, `settings.autopilotPausedGoals`). A scheduling reply that names a time the student offered books the call through
- * the local calendar invite path, raises the prep card and leaves the confirmation as a draft (or, when the student
- * handed scheduling replies to Orbit, sends it in the recipient's morning); the other classes the brief's rules
+ * (`acceptPause`, `settings.autopilotPausedGoals`). A scheduling reply that names a time the student offered raises
+ * a card that asks before anything is booked; on the student's click the call is booked through the local calendar
+ * invite path, the prep card is raised and the confirmation is left as a draft. The other classes the brief's rules
  * already cover.
  *
- * Booking sends a calendar invite to another person, so it happens on its own only when the student lets Orbit send
- * by itself (core's `bookingAllowed`: autopilot, or "Answer simple replies for me"). In every other mode the reply
- * check only raises a card, "Dana picked Thu 2:00 pm. Book it and send the invite?", and `bookOffered` books on the
- * student's click.
+ * Booking sends a calendar invite to another person, so it never happens on its own: the reply check only raises a
+ * card, "Dana picked Thu 2:00 pm. Book it and send the invite?", and `bookOffered` books on the student's click.
  *
  * Account mode reads the server's replies and status: the server's funnel did the work, so this side raises the same
- * cards here, books a named slot the server has not booked yet (the server's `/calendar/book` is idempotent) under the
- * same rule, and trips the breaker when the server has not. Every reply is handled once, by its id, in db.kv.
+ * cards here, asks about a named slot the server has not booked (the server never books one on its own), and trips
+ * the breaker when the server has not. Every reply is handled once, by its id, in db.kv.
  */
 import type {
   ChatStage,
@@ -29,14 +27,7 @@ import type {
   Suggestion,
   User,
 } from '@orbit/core';
-import {
-  AUTOPILOT_MODE_LEVEL,
-  bookingAllowed,
-  classifyReply,
-  extractProposedTimes,
-  newId,
-  REPLY_NEXT_ACTION,
-} from '@orbit/core';
+import { classifyReply, extractProposedTimes, newId, REPLY_NEXT_ACTION } from '@orbit/core';
 import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { autopilotStatus } from './autopilotMode';
@@ -57,14 +48,13 @@ export interface FunnelSummary {
   handled: number;
   needsYou: number;
   closed: number;
-  booked: number;
   /** named times the student is asked about first ("Book it and send the invite?") */
   offered: number;
   /** the breaker's cards raised: an offer to pause a goal's first messages, never a pause made here */
   breakers: number;
 }
 
-const NONE: FunnelSummary = { handled: 0, needsYou: 0, closed: 0, booked: 0, offered: 0, breakers: 0 };
+const NONE: FunnelSummary = { handled: 0, needsYou: 0, closed: 0, offered: 0, breakers: 0 };
 
 async function handled(userId: string): Promise<Record<string, string>> {
   return ((await db.kv.get(`${HANDLED_KV}${userId}`))?.value as Record<string, string> | undefined) ?? {};
@@ -173,7 +163,9 @@ async function pauseGoalSends(
   const settings = await db.settings.get(user.id);
   const goals = { ...(settings?.autopilotPausedGoals ?? {}) };
   if (goals[goal.id]) return;
-  const until = isServerUser(user.id) ? new Date(now.getTime() + BREAKER_DAYS * 86_400_000).toISOString() : null;
+  const until = isServerUser(user.id)
+    ? new Date(now.getTime() + BREAKER_DAYS * 86_400_000).toISOString()
+    : null;
   goals[goal.id] = { reason: pause.reason, text: pause.text, until, at: now.toISOString() };
   await db.settings.update(user.id, { autopilotPausedGoals: goals });
   const { cancelScheduled } = await import('./autopilot');
@@ -263,7 +255,14 @@ export async function acceptPause(
 ): Promise<{ ok: true; text: string; goalId: string } | { ok: false; message: string }> {
   const s = await db.suggestions.get(suggestionId);
   const goalId = s?.payload.goalId as string | null | undefined;
-  if (!s || s.userId !== user.id || s.kind !== 'breaker' || s.status !== 'pending' || !s.payload.offer || !goalId)
+  if (
+    !s ||
+    s.userId !== user.id ||
+    s.kind !== 'breaker' ||
+    s.status !== 'pending' ||
+    !s.payload.offer ||
+    !goalId
+  )
     return { ok: false, message: 'There is nothing to pause here.' };
   const reason = (s.payload.reason as 'unsubscribe' | 'declines' | undefined) ?? 'declines';
   const where = (s.payload.company as string | null)?.trim() || (s.payload.title as string | undefined);
@@ -552,25 +551,6 @@ async function offeredSlotsLocal(chat: CoffeeChat, user: User): Promise<string[]
   );
 }
 
-/**
- * Whether a named slot is booked without asking (core's `bookingAllowed`): the student's mode, the goal's own level
- * when the chat has a goal with one, and "Answer simple replies for me". `mode` is the server's when it was just read.
- */
-export async function booksOnItsOwn(
-  userId: string,
-  chat: Pick<CoffeeChat, 'goalId'> | undefined,
-  mode?: keyof typeof AUTOPILOT_MODE_LEVEL,
-): Promise<boolean> {
-  const settings = await db.settings.get(userId);
-  const goal = chat?.goalId ? await db.userGoals.get(chat.goalId) : undefined;
-  const level = goal?.autonomyLevel;
-  return bookingAllowed({
-    userAutonomy: AUTOPILOT_MODE_LEVEL[mode ?? settings?.autopilotMode ?? 'off'],
-    goalAutonomy: level === 0 || level === 1 || level === 2 ? level : undefined,
-    autoReplies: settings?.autoReplies === true,
-  });
-}
-
 /** "Thu, Oct 8, 2:00 PM" in the student's own time zone, for the card that asks them. */
 function slotLabel(slotStart: string, tz: string | undefined): string {
   return new Date(slotStart).toLocaleString('en-US', {
@@ -662,7 +642,9 @@ export async function bookOffered(user: User, suggestionId: string, now = new Da
       const b = await bookCall(user, draftId, slot);
       if (!b.ok) return back(b.message);
       if (!b.eventId)
-        return back('Google Calendar access is needed to send the invite. Allow it in Settings, then book again.');
+        return back(
+          'Google Calendar access is needed to send the invite. Allow it in Settings, then book again.',
+        );
       const who = { personId: card.personId ?? null, personName, messageId };
       const evId = await ensureBookedEvent(user, who, chat, slot, b.eventId, now);
       await raisePrepFor(user, who, chat, evId, slot, now);
@@ -673,13 +655,15 @@ export async function bookOffered(user: User, suggestionId: string, now = new Da
       if (!r.ok) return back(r.message);
     }
   } catch (e) {
-    return back(e instanceof Error && e.message.length < 160 ? e.message : 'The invite did not go out. Try again.');
+    return back(
+      e instanceof Error && e.message.length < 160 ? e.message : 'The invite did not go out. Try again.',
+    );
   }
   await db.suggestions.update(card.id, { status: 'done', decidedAt: now.toISOString() });
   return { ok: true };
 }
 
-/** Local mode: book the call a reply named (the invite goes out), raise the prep card and leave the confirmation. */
+/** Local mode, on the student's click: book the call a reply named (the invite goes out), raise the prep card and leave the confirmation as a draft. */
 async function bookLocal(
   user: User,
   chat: CoffeeChat,
@@ -738,10 +722,8 @@ async function bookLocal(
     },
     now,
   );
+  // the confirmation waits as a draft: the student sends it
   await db.outbound.update(draft.id, { suggestionId: card.id });
-  // the ladder (plan 23 §4.9): a scheduling reply the student handed over goes on its own in their morning
-  const { maybeAutoSend } = await import('./trust');
-  await maybeAutoSend(user, card, now, draft.id).catch(() => undefined);
   return { ok: true };
 }
 
@@ -805,10 +787,8 @@ export async function runLocalFunnel(user: User, now = new Date()): Promise<Funn
           )
         : undefined;
       if (!slot || Date.parse(slot) <= now.getTime()) continue;
-      if (await booksOnItsOwn(user.id, chat)) {
-        if ((await bookLocal(user, chat, reply, slot, now)).ok) out.booked++;
-      } else if (calendarInvitesAvailable(user)) {
-        // not on its own: the student is asked, and nothing is booked or sent until they press the button
+      if (calendarInvitesAvailable(user)) {
+        // never on its own: the student is asked, and nothing is booked or sent until they press the button
         await raiseBookOffer(user, {
           personId: person.id,
           personName: person.displayName,
@@ -959,26 +939,17 @@ export async function runAccountFunnel(user: User, now = new Date()): Promise<Fu
         user.timezone || undefined,
       );
       if (slot && Date.parse(slot) > now.getTime()) {
-        if (!(await booksOnItsOwn(user.id, chat, status.ok ? status.status.mode : undefined))) {
-          // the server did not book it either (the same rule): the student is asked first
-          await raiseBookOffer(user, {
-            personId: r.personId,
-            personName: r.personName,
-            chat,
-            messageId: r.messageId,
-            slotStart: slot,
-            draftId: r.offered.draftId,
-            now,
-          });
-          out.offered++;
-          continue;
-        }
-        const b = await bookCall(user, r.offered.draftId, slot);
-        if (b.ok && b.eventId) {
-          out.booked++;
-          const evId = await ensureBookedEvent(user, r, chat, slot, b.eventId, now);
-          await raisePrepFor(user, r, chat, evId, slot, now);
-        }
+        // the server never books one on its own: the student is asked first
+        await raiseBookOffer(user, {
+          personId: r.personId,
+          personName: r.personName,
+          chat,
+          messageId: r.messageId,
+          slotStart: slot,
+          draftId: r.offered.draftId,
+          now,
+        });
+        out.offered++;
       }
     }
   }

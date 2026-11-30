@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   type AutonomyContext,
   autonomyAllows,
-  bookingAllowed,
   checkAttachments,
   checkCalendar,
   checkCrossThread,
@@ -251,20 +250,5 @@ describe('autonomy level 2 (§8.4)', () => {
       'time_commitment_needs_approval',
     ]);
     expect(reason(confirm, auto({ inThread: false }))).toEqual(['not a reply in a two-way thread']);
-  });
-});
-
-describe('booking a call on its own', () => {
-  it('needs the level that lets Orbit send by itself: autopilot, the goal\'s level first, or answered replies', () => {
-    expect(bookingAllowed({ userAutonomy: 0 })).toBe(false);
-    expect(bookingAllowed({ userAutonomy: 1 })).toBe(false);
-    expect(bookingAllowed({ userAutonomy: 2 })).toBe(true);
-    // a goal with its own level decides for its chats, either way
-    expect(bookingAllowed({ userAutonomy: 2, goalAutonomy: 0 })).toBe(false);
-    expect(bookingAllowed({ userAutonomy: 2, goalAutonomy: 1 })).toBe(false);
-    expect(bookingAllowed({ userAutonomy: 0, goalAutonomy: 2 })).toBe(true);
-    // "Answer simple replies for me" hands over the scheduling replies in any mode
-    expect(bookingAllowed({ userAutonomy: 0, autoReplies: true })).toBe(true);
-    expect(bookingAllowed({ userAutonomy: 1, autoReplies: false })).toBe(false);
   });
 });
