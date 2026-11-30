@@ -100,10 +100,12 @@ describe('an Orbit account with LinkedIn connected', () => {
     // someone the student already knows is written to, not warmed up to
     await db.people.put({ ...person('p_warm', { strength: 0.6 }), userId: user.id });
     expect(await orbitRunsWarmUp(user, 'p_warm')).toBe(false);
-    // the setting off: back to the manual reminders
+    // the setting off: Orbit runs nothing, and the one click starts the manual reminders instead, with a way to turn
+    // the setting on (engine/warmupOneClick.ts)
     await updateLimits(user.id, { warmUpAuto: false });
     expect(await autoWarmUpMode(user)).toBeUndefined();
-    expect(await orbitRunsWarmUp(user, P)).toBe(false);
+    expect(await orbitRunsWarmUp(user, P)).toBe(true);
+    expect(await goAutoWarmUp(user, P)).toMatchObject({ ok: false, reason: 'off' });
     expect(api.calls.find((c) => c.route === '/settings/profile')?.body).toMatchObject({ warmUpAuto: false });
     await updateLimits(user.id, { warmUpAuto: true });
     expect(await autoWarmUpMode(user)).toBe('server');

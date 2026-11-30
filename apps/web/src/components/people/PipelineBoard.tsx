@@ -593,8 +593,9 @@ function WarmUpLine({
   const status = warmUp.auto?.status;
   const running = status === 'running';
   const over = status === 'done' || (!next && total > 0);
+  // later today reads "today", as the toast that said it started does
   const nextDay = next
-    ? new Date(next.dueAt) <= new Date()
+    ? new Date(next.dueAt) <= new Date() || new Date(next.dueAt).toDateString() === new Date().toDateString()
       ? 'today'
       : new Date(next.dueAt).toLocaleDateString('en-US', { weekday: 'short' })
     : undefined;

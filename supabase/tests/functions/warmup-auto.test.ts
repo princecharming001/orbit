@@ -1620,6 +1620,37 @@ describe('a second preview never breaks the first', () => {
     expect(s.body.run!.comment).toBe(COMMENT);
   });
 
+  it('a preview that finishes after a second one keeps the second one’s row, and Start with it works', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    // the first preview's read of LinkedIn is slow: a second one (another tab, the sheet opened again) starts and
+    // finishes meanwhile. The first used to delete the row the second had returned, and Start with it was a 404.
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => {
+      release = ok;
+    });
+    let reads = 0;
+    k.world.on.posts = (() => {
+      reads++;
+      return reads === 1
+        ? gate.then(() => jsonRes(200, { object: 'PostList', items: k.world.posts }))
+        : undefined;
+    }) as unknown as World['on']['posts'];
+    const slow = k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    while (reads < 1) await new Promise((r) => setTimeout(r, 5));
+    const second = await k.call<Preview>('/warmups/preview', u.token, { personId: p });
+    release();
+    const first = await slow;
+    // both callers hold the same plan, and it is there
+    expect(first.body.preview!.id).toBe(second.body.preview!.id);
+    const held = second.body.preview!.id;
+    expect(await t.db.sql`select 1 from orbit.warmups where id = ${held}::uuid`).toHaveLength(1);
+    const s = await k.call<Started>('/warmups/start', u.token, { warmupId: held, comment: COMMENT });
+    expect(s.status).toBe(200);
+    expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
+  });
+
   it('two previews at the same moment leave both ids startable, and one run', async () => {
     const k = setup();
     const u = await student();

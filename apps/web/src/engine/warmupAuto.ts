@@ -59,6 +59,11 @@ async function demoLinkedInConnected(userId: string): Promise<boolean> {
 export async function autoWarmUpMode(user: Pick<User, 'id'>): Promise<AutoWarmUpMode | undefined> {
   const settings = await db.settings.get(user.id);
   if (settings?.warmUpAuto === false) return undefined;
+  return linkedinReach(user);
+}
+
+/** Whether the student's LinkedIn can be acted through at all, whatever "Run warm-ups for me" says. */
+async function linkedinReach(user: Pick<User, 'id'>): Promise<AutoWarmUpMode | undefined> {
   if (usesMockConnectors(user.id)) return (await demoLinkedInConnected(user.id)) ? 'demo' : undefined;
   if (!isAccountMode() || !isSignedIn() || !isServerUser(user.id)) return undefined;
   const { status } = await freshLinkedinStatus();
@@ -66,13 +71,14 @@ export async function autoWarmUpMode(user: Pick<User, 'id'>): Promise<AutoWarmUp
 }
 
 /**
- * Whether starting on this person is Orbit's one-click warm-up (engine/warmupOneClick.ts): Orbit can run warm-ups for
- * the student, and a first message to this person starts with one. False: the caller starts as it always did (a
- * manual warm-up, or a draft).
+ * Whether starting on this person is Orbit's one-click warm-up (engine/warmupOneClick.ts): the student's LinkedIn is
+ * connected, and a first message to this person starts with one. With "Run warm-ups for me" off it is still the one
+ * click: the hand-run warm-up starts and the toast says so, with a way to turn the setting on. False: the caller
+ * starts as it always did (a manual warm-up, or a draft).
  */
 export async function orbitRunsWarmUp(user: Pick<User, 'id'>, personId: string): Promise<boolean> {
   if (!(await startsWithWarmUp(user, personId, 'linkedin'))) return false;
-  return !!(await autoWarmUpMode(user));
+  return !!(await linkedinReach(user));
 }
 
 /**
@@ -420,8 +426,7 @@ export async function approveAutoComment(
     const kept = await db.warmups.get(auto.runId);
     const step = kept?.steps.find((s) => s.kind === 'comment_post');
     if (
-      !kept ||
-      kept.status !== 'running' ||
+      kept?.status !== 'running' ||
       !step ||
       step.status !== 'pending' ||
       Date.parse(step.dueAt) <= now.getTime()

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { pullNow, refreshSyncStatus } from '../engine/serverSync';
+import { updateLimits } from '../engine/settings';
 import { GO_RETRY } from '../engine/warmupAuto';
 import { SessionProvider } from '../state/session';
 import { closeWarmUpPlan } from '../state/warmUpPlan';
@@ -292,6 +293,19 @@ describe('a refusal is one plain sentence with its next step', () => {
     await until(() => toasts().includes('Warm-up started.'), 'the toast');
     expect(toasts()).toContain('Automated warm-ups are off');
     expect(toastButton('Turn on')).not.toBeNull();
+    const chat = (await db.chats.where('personId').equals(P).first())!;
+    expect(chat.stage).toBe('warming');
+    expect(chat.warmUp?.auto).toBeUndefined();
+  });
+
+  it('"Run warm-ups for me" off here: the hand-run warm-up starts at once, with Turn on, and Orbit runs nothing', async () => {
+    await updateLimits(user.id, { warmUpAuto: false });
+    await mount();
+    await click(q('start'));
+    await until(() => toasts().includes('Warm-up started.'), 'the toast');
+    expect(toasts()).toContain('Automated warm-ups are off, so the steps are yours, one a day in Drafts.');
+    expect(toastButton('Turn on')).not.toBeNull();
+    expect(calls('/warmups/go')).toEqual([]);
     const chat = (await db.chats.where('personId').equals(P).first())!;
     expect(chat.stage).toBe('warming');
     expect(chat.warmUp?.auto).toBeUndefined();
