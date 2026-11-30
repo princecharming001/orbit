@@ -1,13 +1,23 @@
 /**
  * The user's data rights (§10.3, §14):
- *   POST /account/export                → every row Orbit holds for the user, as JSON (secrets and hashes left out)
+ *   POST /account/export                → every row Orbit holds for the user, as JSON (secrets and hashes left out):
+ *                                           every table with a user_id column, and the friend tables, which name the
+ *                                           student by other columns (`FRIEND_TABLES`)
  *   POST /account/delete {confirm:'DELETE'} → best-effort provider cleanup (Gmail watch stop, Google token revoke,
- *                                           Unipile account delete), then orbit.delete_user
+ *                                           the student's own LinkedIn and Instagram accounts released at Unipile,
+ *                                           Zoom and X tokens revoked), then orbit.delete_user
+ *
+ * Unipile is shared with another product. The cleanup never lists accounts: it only ever names the account ids
+ * recorded on THIS student's own rows in orbit.integration_accounts, and an Instagram account is released only after
+ * Unipile confirms it is an Instagram account Orbit named for this student, as the student's own Disconnect does.
  */
 import type { Db, Row } from '../_shared/db.ts';
 import { type GoogleConfig, refreshAccessToken, revokeToken } from '../_shared/google.ts';
 import { badRequest, json, readJson } from '../_shared/http.ts';
+import { deleteUnipileAccount, getUnipileAccount } from '../_shared/providers/unipileAccounts.ts';
+import { xRevoke } from '../_shared/social/x/oauth.ts';
 import { sqlVault } from '../_shared/vault.ts';
+import { zoomKeys, zoomRevoke } from '../_shared/zoom.ts';
 import type { Ctx } from './api.ts';
 
 /** Never exported: auth plumbing whose only content is hashes or verifiers. */
@@ -17,6 +27,20 @@ const SKIP_COLUMNS: Record<string, string[]> = {
   '*': ['embedding'],
   sessions: ['refresh_hash'],
   integration_accounts: ['token_secret_id'],
+  // the code in an invite link lets whoever holds it accept the invite
+  friend_invites: ['code'],
+};
+/**
+ * The friend tables (20261101_orbit_friends.sql) name the student by other columns than user_id: each is exported
+ * where any of these columns is the student. A friendship and an introduction ask have two sides, and both are the
+ * student's to see.
+ */
+export const FRIEND_TABLES: Record<string, string[]> = {
+  friend_invites: ['from_user_id'],
+  friendships: ['a', 'b'],
+  friend_share_settings: ['owner_user_id'],
+  friend_shares: ['owner_user_id'],
+  friend_intro_asks: ['asker_user_id', 'friend_user_id'],
 };
 
 export async function exportUser(db: Db, userId: string) {
@@ -37,6 +61,23 @@ export async function exportUser(db: Db, userId: string) {
       .join('');
     const rows = await db.query<{ row: Row }>(
       `select to_jsonb(t)${drop} as row from orbit.${table_name} t where t.user_id = $1::uuid`,
+      [userId],
+    );
+    data[table_name] = rows.map((r) => r.row);
+  }
+  // the friend tables, by their own columns (only those that exist in this database)
+  const present = await db.sql<{ table_name: string }>`
+    select table_name from information_schema.tables
+     where table_schema = 'orbit' and table_type = 'BASE TABLE' and table_name = any(${Object.keys(FRIEND_TABLES)}::text[])`;
+  for (const { table_name } of present) {
+    const cols = FRIEND_TABLES[table_name];
+    if (!cols || !/^[a-z_]+$/.test(table_name)) continue;
+    const drop = [...SKIP_COLUMNS['*']!, ...(SKIP_COLUMNS[table_name] ?? [])]
+      .map((c) => ` - '${c}'`)
+      .join('');
+    const where = cols.map((c) => `t.${c} = $1::uuid`).join(' or ');
+    const rows = await db.query<{ row: Row }>(
+      `select to_jsonb(t)${drop} as row from orbit.${table_name} t where ${where}`,
       [userId],
     );
     data[table_name] = rows.map((r) => r.row);
@@ -64,23 +105,58 @@ export interface CleanupDeps {
   fetch: typeof fetch;
   unipileKey?: string;
   unipileBase?: string;
+  /** Zoom's app keys, when Zoom is set up: the student's Zoom token is revoked with them */
+  zoom?: { clientId: string; clientSecret: string };
+  /** X's app keys, when X is set up: the student's X token is revoked with them */
+  x?: { clientId?: string; clientSecret?: string };
+}
+
+export interface CleanupResult {
+  gmailStop: Cleanup;
+  googleRevoke: Cleanup;
+  /** the student's own LinkedIn account at Unipile */
+  unipile: Cleanup;
+  /** the student's own Instagram account at Unipile */
+  instagram: Cleanup;
+  zoom: Cleanup;
+  x: Cleanup;
+}
+
+/** A token kept in Vault, or null when it is gone or cannot be read. */
+async function secret(db: Db, id: string | null | undefined): Promise<string | null> {
+  if (!id) return null;
+  try {
+    return await sqlVault(db).get(id);
+  } catch {
+    return null;
+  }
 }
 
 /** Provider-side cleanup before the rows go. Every step is best-effort and reported, never fatal. */
-export async function providerCleanup(deps: CleanupDeps, userId: string) {
-  const out: { gmailStop: Cleanup; googleRevoke: Cleanup; unipile: Cleanup } = {
+export async function providerCleanup(deps: CleanupDeps, userId: string): Promise<CleanupResult> {
+  const out: CleanupResult = {
     gmailStop: 'skipped',
     googleRevoke: 'skipped',
     unipile: 'skipped',
+    instagram: 'skipped',
+    zoom: 'skipped',
+    x: 'skipped',
   };
+  // only this student's own rows: every account id and token named below comes from here
   const accounts = await deps.db.sql<{
     provider: string;
     token_secret_id: string | null;
     external_account_id: string | null;
+    access_secret_id: string | null;
   }>`
-    select provider, token_secret_id, external_account_id from orbit.integration_accounts where user_id = ${userId}::uuid`;
+    select provider, token_secret_id, external_account_id,
+           sync_state->provider->>'accessSecretId' as access_secret_id
+      from orbit.integration_accounts where user_id = ${userId}::uuid`;
   const google = accounts.find((a) => a.provider === 'google');
   const linkedin = accounts.find((a) => a.provider === 'linkedin');
+  const instagram = accounts.find((a) => a.provider === 'instagram');
+  const zoom = accounts.find((a) => a.provider === 'zoom');
+  const x = accounts.find((a) => a.provider === 'x');
 
   if (google?.token_secret_id) {
     let refresh: string | null = null;
@@ -123,6 +199,58 @@ export async function providerCleanup(deps: CleanupDeps, userId: string) {
       out.unipile = 'failed';
     }
   }
+
+  // the student's own Instagram at Unipile: looked up by the one id on their row, and released only when Unipile
+  // says it is an Instagram account Orbit named for this student (the check their own Disconnect makes)
+  if (instagram?.external_account_id && deps.unipileKey && deps.unipileBase) {
+    const opts = { fetch: deps.fetch, apiKey: deps.unipileKey, baseUrl: deps.unipileBase };
+    const id = instagram.external_account_id;
+    try {
+      const one = await getUnipileAccount(opts, id);
+      if (!one.ok) out.instagram = 'failed';
+      else if (!one.value)
+        out.instagram = 'done'; // already gone at Unipile
+      else if (
+        (one.value.type ?? '').toUpperCase() === 'INSTAGRAM' &&
+        (one.value.name ?? '').toLowerCase() === userId.toLowerCase()
+      )
+        out.instagram = (await deleteUnipileAccount(opts, id)).ok ? 'done' : 'failed';
+      // an id that is not this student's Instagram at Unipile is left alone, and reported as not done
+      else out.instagram = 'failed';
+    } catch {
+      out.instagram = 'failed';
+    }
+  }
+
+  // Zoom and X: the refresh token is revoked (which ends the access token too); failing that, the access token
+  if (zoom && deps.zoom) {
+    const cfg = { ...deps.zoom, redirectUri: '', fetch: deps.fetch };
+    const tokens = [
+      await secret(deps.db, zoom.token_secret_id),
+      await secret(deps.db, zoom.access_secret_id),
+    ];
+    if (tokens.some(Boolean)) {
+      let revoked = false;
+      for (const token of tokens) if (token && !revoked) revoked = await zoomRevoke(cfg, token);
+      out.zoom = revoked ? 'done' : 'failed';
+    }
+  }
+  if (x && deps.x?.clientId && deps.x.clientSecret) {
+    const cfg = {
+      clientId: deps.x.clientId,
+      clientSecret: deps.x.clientSecret,
+      redirectUri: '',
+      fetch: deps.fetch,
+    };
+    const refresh = await secret(deps.db, x.token_secret_id);
+    const access = await secret(deps.db, x.access_secret_id);
+    if (refresh || access) {
+      let revoked = false;
+      if (refresh) revoked = await xRevoke(cfg, refresh, 'refresh_token');
+      if (!revoked && access) revoked = await xRevoke(cfg, access, 'access_token');
+      out.x = revoked ? 'done' : 'failed';
+    }
+  }
   return out;
 }
 
@@ -136,6 +264,8 @@ export async function accountDelete(ctx: Ctx): Promise<Response> {
       fetch: ctx.fetch,
       unipileKey: ctx.env.unipileKey,
       unipileBase: ctx.env.unipileBase,
+      zoom: await zoomKeys(ctx.env.zoom, ctx.db).catch(() => undefined),
+      x: ctx.env.x,
     },
     ctx.userId!,
   );

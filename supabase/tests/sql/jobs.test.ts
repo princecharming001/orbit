@@ -325,6 +325,41 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.warmup_actions (user_id, person_id, kind, account) values ('${u}', '${p2}', 'view_profile', 'acc-li');
       insert into orbit.linkedin_connects (user_id, target, person_id, status) values ('${u}', 'in:ann', '${p2}', 'sent');
     `);
+    // what is kept outside the tables with a user_id column (launch audit item 11): the chat's spend and usage under
+    // `user:<uuid>`, the sign-in link of the student's own Unipile account, the friend tables, the launch switches,
+    // and another student's audit row that names them
+    const [lo, hi] = [u, other].sort();
+    await t.pg.exec(`
+      insert into public.orbit_proxy_spend (subject, usd, requests) values
+        ('user:${u}', 1.5, 9), ('user:${u}:2026-11-29', 0.5, 3), ('user:${u}:m:2026-11', 1.5, 9),
+        ('user:${other}', 2, 4), ('user:${other}:2026-11-29', 2, 4), ('global:2026-11-29', 2.5, 7);
+      insert into orbit_private.claude_usage (subject, call, model, usd) values
+        ('user:${u}:2026-11-29', 'chat', 'claude-opus-5-5', 0.5), ('user:${other}:2026-11-29', 'chat', 'claude-opus-5-5', 2);
+      insert into orbit.integration_accounts (user_id, provider, external_account_id, status) values
+        ('${u}', 'linkedin', 'unipile-li-mine', 'active'), ('${u}', 'instagram', 'unipile-ig-mine', 'active'),
+        ('${other}', 'linkedin', 'unipile-li-theirs', 'active');
+      insert into public.orbit_unipile_links (ref, account_id) values
+        ('orbit_ref_mine', 'unipile-li-mine'), ('orbit_ref_mine_ig', 'unipile-ig-mine'),
+        ('orbit_ref_theirs', 'unipile-li-theirs');
+      insert into orbit.friend_invites (from_user_id, code, expires_at) values ('${u}', 'code-${u}', now() + interval '1 day');
+      insert into orbit.friendships (id, a, b, status, requested_by, ended_by)
+        values ('00000000-0000-4000-8000-0000000000c1', '${lo}', '${hi}', 'active', '${u}', '${u}');
+      insert into orbit.friend_share_settings (friendship_id, owner_user_id) values
+        ('00000000-0000-4000-8000-0000000000c1', '${u}'), ('00000000-0000-4000-8000-0000000000c1', '${other}');
+      insert into orbit_private.source_launch (source, offered, changed_by, changed_at) values ('instagram', false, '${u}', now())
+        on conflict (source) do update set changed_by = excluded.changed_by;
+      insert into orbit_private.feature_launch (feature, offered, changed_by, changed_at) values ('roles', false, '${u}', now())
+        on conflict (feature) do update set changed_by = excluded.changed_by;
+      insert into orbit.audit_log (user_id, actor, action, target_id, details)
+        values ('${other}', 'user', 'friend.accept', '${u}', '{"friend":"${u}"}');
+      insert into orbit.people (id, user_id, display_name, name_norm) values ('00000000-0000-4000-8000-0000000000c2', '${other}', 'Cy', 'cy');
+      insert into orbit.drafts (user_id, person_id, channel, kind, body, via) values
+        ('${other}', '00000000-0000-4000-8000-0000000000c2', 'gmail', 'forward_intro', 'hi',
+         '{"friendAskId":"ask-1","askerUserId":"${u}"}');
+      insert into orbit.suggestions (user_id, kind, reason_text, dedupe_key, payload, expires_at) values
+        ('${other}', 'friend_ask', 'ask them', 'friend_ask:${u}:p1', '{"friendUserId":"${u}"}', now()),
+        ('${other}', 'needs_you', 'q', 'k-other', '{}', now());
+    `);
     await db.sql`select orbit.enqueue('orbit_sync', ${{ kind: 'noop', userId: u, payload: {} }}::jsonb)`;
     await db.sql`select orbit.enqueue('orbit_sync', ${{ kind: 'noop', userId: other, payload: {} }}::jsonb)`;
     await db.sql`insert into orbit.job_runs (queue, user_id, kind, status) values ('orbit_sync', ${other}::uuid, 'noop', 'ok')`;
@@ -353,6 +388,57 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
     expect(jobs.map((j) => j.uid)).toContain(other);
     expect(await db.sql`select 1 from orbit.job_runs where user_id = ${other}::uuid`).toHaveLength(1);
     expect(await db.sql`select 1 from orbit.users where id = ${other}::uuid`).toHaveLength(1);
+
+    // the sweep (launch audit item 11): no row of any table in Orbit's schemas, the queues or the vault still names
+    // the user, in any column of any type, whatever the column is called
+    const everyTable = await db.sql<{ table_schema: string; table_name: string }>`
+      select table_schema, table_name from information_schema.tables
+       where table_schema in ('orbit', 'orbit_private', 'public', 'pgmq', 'vault') and table_type = 'BASE TABLE'
+       order by 1, 2`;
+    expect(everyTable.length).toBeGreaterThan(100);
+    const mentions = async (id: string) => {
+      const found: string[] = [];
+      for (const { table_schema, table_name } of everyTable) {
+        const [r] = await db.query<{ n: number }>(
+          `select count(*)::int as n from "${table_schema}"."${table_name}" t where to_jsonb(t)::text like $1`,
+          [`%${id}%`],
+        );
+        if (r!.n > 0) found.push(`${table_schema}.${table_name}`);
+      }
+      return found;
+    };
+    expect(await mentions(u)).toEqual([]);
+    // the sweep does see: the other student is still named where they should be
+    const kept = await mentions(other);
+    for (const name of [
+      'orbit.users',
+      'orbit.job_runs',
+      'orbit.integration_accounts',
+      'orbit_private.claude_usage',
+      'public.orbit_proxy_spend',
+      'pgmq.q_orbit_sync',
+    ])
+      expect(kept).toContain(name);
+    // what was the other student's alone is untouched: their spend, their usage, their Unipile sign-in link
+    expect(
+      await db.sql`select subject from public.orbit_proxy_spend where subject not like ${`user:${other}%`} order by 1`,
+    ).toEqual([{ subject: 'global:2026-11-29' }]);
+    expect(
+      await db.sql`select subject from public.orbit_proxy_spend where subject like ${`user:${other}%`}`,
+    ).toHaveLength(2);
+    expect(await db.sql`select ref from public.orbit_unipile_links order by 1`).toEqual([
+      { ref: 'orbit_ref_theirs' },
+    ]);
+    // the other student's own audit row stays, without the deleted student's id
+    expect(
+      await db.sql`select target_id, details from orbit.audit_log where user_id = ${other}::uuid and action = 'friend.accept'`,
+    ).toEqual([{ target_id: null, details: { friend: 'deleted-user' } }]);
+    expect(await db.sql`select via from orbit.drafts where user_id = ${other}::uuid`).toEqual([
+      { via: { friendAskId: 'ask-1', askerUserId: 'deleted-user' } },
+    ]);
+    expect(await db.sql`select kind from orbit.suggestions where user_id = ${other}::uuid`).toEqual([
+      { kind: 'needs_you' },
+    ]);
   });
 
   it("plan 43: takes the student's own Instagram account out of the shared graph and keeps it out", async () => {
