@@ -34,7 +34,8 @@ export function PrepButton({
   const open = () => {
     const next = new URLSearchParams(params);
     next.set('prep', '1');
-    setParams(next);
+    // marked as opened here, so closing the deck goes back instead of leaving a second copy of the page in history
+    setParams(next, { state: { prepHere: true } });
   };
   if (variant === 'round') {
     const label = due && event ? `Prep for the call, ${chatTimeLabel(event.startAt)}` : 'Prep for the call';

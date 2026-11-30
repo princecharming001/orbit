@@ -9,6 +9,7 @@ import { useAutopilotStatus } from '../components/autopilot/useAutopilotStatus';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
 import { MessageRow, useOpenRows } from '../components/DraftMessage';
 import { DraftsSplit } from '../components/DraftsSplit';
+import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
 import { RepliesChecked } from '../components/RepliesChecked';
 import { SentForYou } from '../components/SentForYou';
@@ -661,9 +662,15 @@ function ComingUp({
               <li key={e.id} className="flex items-center gap-2.5">
                 {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />}
                 <div className="min-w-0 flex-1">
-                  <Link to="/chats" className="block text-[13.5px] font-medium truncate hover:underline">
+                  {/* the call that is coming up: its prep opens here, over Drafts */}
+                  <PrepLink
+                    personId={p?.id}
+                    className="block text-[13.5px] font-medium truncate hover:underline"
+                    title={p ? `Prep for your chat with ${p.firstName}` : undefined}
+                    data-testid="coming-up-prep"
+                  >
                     {p?.displayName ?? e.title}
-                  </Link>
+                  </PrepLink>
                   <div className="text-[12px] text-ink-3 truncate">
                     {new Date(e.startAt).toLocaleString('en-US', {
                       weekday: 'short',

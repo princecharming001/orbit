@@ -872,6 +872,9 @@ export function PersonPage() {
           items={items}
           resumeFacets={resumeFacets}
           onClose={() => {
+            // opened by the button on this page: closing is going back to the page as it was
+            if ((window.history.state as { usr?: { prepHere?: boolean } } | null)?.usr?.prepHere)
+              return nav(-1);
             const next = new URLSearchParams(params);
             next.delete('prep');
             if (next.get('tab') === 'prep') next.set('tab', 'facts');

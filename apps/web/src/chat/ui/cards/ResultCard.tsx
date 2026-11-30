@@ -32,11 +32,13 @@ import { Link } from 'react-router-dom';
 import { copyText } from '../../../components/approve';
 import { CompanyLogo, LogoText } from '../../../components/CompanyLogo';
 import { DraftEditor, OutboxStatus } from '../../../components/DraftEditor';
+import { useOpenPrep } from '../../../components/people/PrepHost';
 import { PlatformMark, SocialCheckButton, SocialCheckResult } from '../../../components/SocialPeople';
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
 import { conversationWith } from '../../../engine/conversation';
+import { markPrepOpened } from '../../../engine/drafts';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate } from '../../../ui';
@@ -1167,6 +1169,9 @@ function openLabel(s: Suggestion): string {
 function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggle: () => void }) {
   const person = useLiveQuery(() => (s.personId ? db.people.get(s.personId) : undefined), [s.personId]);
   const meta = KIND_LABEL[s.kind];
+  const openPrep = useOpenPrep();
+  // a card with one thing to do does it from the row: Prep opens the deck over the conversation
+  const prep = s.kind === 'prep_brief' && person ? person : undefined;
   return (
     <li data-testid={`suggestion-${s.kind}`} className="min-w-0">
       <div className="flex items-center gap-2.5 py-1.5 min-w-0">
@@ -1194,8 +1199,15 @@ function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggl
           size="sm"
           variant={open ? 'ghost' : 'secondary'}
           className="!h-7 !px-2.5 !text-[12.5px]"
-          aria-expanded={open}
-          onClick={onToggle}
+          aria-expanded={prep ? undefined : open}
+          onClick={
+            prep
+              ? async () => {
+                  await markPrepOpened(s.id);
+                  openPrep(prep.id);
+                }
+              : onToggle
+          }
           data-testid="brief-open"
         >
           {open ? 'Close' : openLabel(s)}

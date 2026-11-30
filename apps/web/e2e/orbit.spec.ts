@@ -3135,14 +3135,16 @@ test.describe('Morning brief', () => {
     await page.getByTestId('morning-resume').click();
     await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
     await expect(brief.getByTestId('morning-decision')).toHaveAttribute('data-kind', second!);
-    // prep needs its own page: the button says so, opens it, and the pill brings the student back to the next step
+    // prep is its own deck: it opens over the page underneath, and the pill brings the student back to the next step
     await page.keyboard.press('ArrowLeft');
     if ((await stepToDecision(page, (k) => k === 'prep_brief')) === 'prep_brief') {
       const at = (await brief.getByTestId('morning-count').textContent())!;
       const n = Number(/Decision (\d+)/.exec(at)![1]);
+      const before = page.url();
       await brief.getByTestId('morning-action-prep_open').click();
-      await expect(page).toHaveURL(/\/people\/[^?]+\?tab=facts&prep=1/);
       await expect(page.getByTestId('prep-deck')).toBeVisible();
+      // the page underneath is the one the student was on
+      expect(page.url()).toBe(before);
       await expect(page.getByTestId('morning-pill')).toContainText('Back to your morning brief');
       // done with prep: the deck closes and the pill brings the student back to the brief
       await page.getByTestId('prep-close').click();

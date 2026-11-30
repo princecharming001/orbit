@@ -622,7 +622,7 @@ export function decisionActions(
           label: 'Open prep',
           effect: 'page',
           primary: true,
-          hint: `Opens ${first}'s prep page. This brief waits at the bottom of the screen`,
+          hint: `Opens ${first}'s prep. This brief waits at the bottom of the screen`,
         },
         { id: 'prep_done', label: 'Already prepped', effect: 'resolve', hint: 'Marks the prep done' },
       ];

@@ -47,6 +47,7 @@ import { MeetingNotesAutoSync } from './MeetingNotesAutoSync';
 import { MorningBrief } from './MorningBrief';
 import { NotesWatch } from './NotesWatch';
 import { OutboxScheduler } from './OutboxScheduler';
+import { PrepHost } from './people/PrepHost';
 import { ReplyWatch } from './ReplyWatch';
 import { ReadinessChip, ReadinessWatch } from './sync/ReadinessChip';
 import { useLogOut } from './useLogOut';
@@ -352,6 +353,7 @@ export function AppShell() {
       <WarmUpWatch />
       <WarmUpStartSheet />
       <WarmUpPlanSheet />
+      <PrepHost />
       <NotesWatch />
       <WeekReviewLauncher />
       <LinkedInAutoSync />

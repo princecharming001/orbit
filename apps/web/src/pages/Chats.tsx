@@ -9,8 +9,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { WeekCalendar } from '../components/chats/WeekCalendar';
 import { StepDrawers, useWriteHere, writeKey } from '../components/DraftDrawer';
-import { useOpenNextStep } from '../components/people/NextStep';
 import { PersonRow } from '../components/PersonRow';
+import { useOpenNextStep } from '../components/people/NextStep';
+import { PrepLink } from '../components/people/PrepHost';
 import { db } from '../db/schema';
 import { connectedCallApps } from '../engine/callNotes';
 import { callsBetween } from '../engine/callsWeek';
@@ -229,11 +230,12 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
         </a>
       )}
       {row.startAt ? (
-        <Link to={`/people/${p.id}?tab=facts&prep=1`} data-testid="chats-prep">
+        // the deck opens over Chats, and closing it leaves the student here
+        <PrepLink personId={p.id} data-testid="chats-prep">
           <Button size="sm" variant="primary" className={button}>
             Prep
           </Button>
-        </Link>
+        </PrepLink>
       ) : (
         <Button
           size="sm"

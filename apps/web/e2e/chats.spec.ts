@@ -81,9 +81,13 @@ test.describe('Chats', () => {
         await expect(page.getByTestId('more-sheet').getByRole('link', { name: 'Chats' })).toBeVisible();
         await page.keyboard.press('Escape');
       }
-      // Prep opens the person's prep
+      // Prep opens the person's prep over Chats: closing it leaves the student on Chats
       await row.getByTestId('chats-prep').click();
-      await expect(page).toHaveURL(new RegExp(`/people/${ev.personId}\\?tab=facts&prep=1`));
+      await expect(page.getByTestId('prep-deck')).toBeVisible();
+      await expect(page).toHaveURL(/\/chats$/);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('prep-deck')).toHaveCount(0);
+      await expect(page.getByTestId('chats-page')).toBeVisible();
       // after the chat: a note filed for it flips the row to what came back
       await page.evaluate(async (id) => {
         const db = (window as unknown as Db).__orbitDb;
