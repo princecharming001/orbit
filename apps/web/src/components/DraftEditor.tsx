@@ -13,6 +13,7 @@ import {
   wordsIn,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Copy } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
@@ -55,6 +56,7 @@ import { isServerUser } from '../integrations/orbitApi';
 import { useSyncStatus } from '../state/account';
 import { useSession } from '../state/session';
 import { Avatar, Button, ButtonLink, cx, Input, relDate, Textarea, useToast } from '../ui';
+import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { copyText, handoffToast, openHandoff, runApproval } from './approve';
 import { DraftFiles } from './DraftFiles';
 import { ForwardNote } from './ForwardNote';
@@ -111,6 +113,16 @@ const INPUT_PROMPT: Record<PromptNeed, { label: string; hint: string; placeholde
     placeholder: 'e.g. to lead every interview answer with one project story',
   },
 };
+
+/** A way to send a draft besides its main button: the first is a button of its own, the rest wait under More. */
+interface OtherWay {
+  key: string;
+  label: string;
+  title?: string;
+  disabled: boolean;
+  testId: string;
+  run: () => void | Promise<void>;
+}
 
 /** The chat's compact editor: a short label beside the field. */
 const COMPACT_LABEL: Record<PromptNeed, string> = {
@@ -517,35 +529,33 @@ export function DraftEditor({
       ttl: 8000,
     });
   };
-  const copyButton = !isLinkedIn && draft.channel !== 'imessage' && !direct && !approveLabel && (
-    <Button
-      size="sm"
-      onClick={copyAll}
-      disabled={busy || copying || !body.trim() || copyBlocked}
-      title={
-        missingLine
-          ? (notAllowed ?? issues.find((i) => i.blocking)?.text ?? 'Add the missing line first')
-          : copyBlocked
-            ? 'Confirm you will attach the file first'
-            : 'Copy the message to paste into Gmail in your browser'
-      }
-      data-testid="draft-copy"
-    >
-      Copy text
-    </Button>
-  );
+  // the other ways to send it, besides the main button: the first is a button of its own, the rest wait under More,
+  // so a draft never shows a row of five buttons (an email to someone with a phone, Instagram and X had)
+  const ways: OtherWay[] = [];
+  if (!isLinkedIn && draft.channel !== 'imessage' && !direct && !approveLabel)
+    ways.push({
+      key: 'copy',
+      label: 'Copy text',
+      run: copyAll,
+      disabled: busy || copying || !body.trim() || copyBlocked,
+      title: missingLine
+        ? (notAllowed ?? issues.find((i) => i.blocking)?.text ?? 'Add the missing line first')
+        : copyBlocked
+          ? 'Confirm you will attach the file first'
+          : 'Copy the message to paste into Gmail in your browser',
+      testId: 'draft-copy',
+    });
   // plan 43 §6: someone with a phone number can be texted instead. Messages opens with the draft written, and the
   // message waits for "I sent it" like any hand-off
-  const handoffButton = canText && !approveLabel && (
-    <Button
-      size="sm"
-      disabled={busy || texting || !body.trim() || missingLine}
-      title={
-        missingLine
-          ? (notAllowed ?? issues.find((i) => i.blocking)?.text ?? 'Add the missing line first')
-          : `Open Messages with this written to ${first}`
-      }
-      onClick={async () => {
+  if (canText && !approveLabel)
+    ways.push({
+      key: 'messages',
+      label: 'Open in Messages',
+      disabled: busy || texting || !body.trim() || missingLine,
+      title: missingLine
+        ? (notAllowed ?? issues.find((i) => i.blocking)?.text ?? 'Add the missing line first')
+        : `Open Messages with this written to ${first}`,
+      run: async () => {
         if (!user) return;
         setError(undefined);
         setTexting(true);
@@ -557,75 +567,66 @@ export function DraftEditor({
         } finally {
           setTexting(false);
         }
-      }}
-      data-testid="draft-messages"
-    >
-      Open in Messages
-    </Button>
-  );
+      },
+      testId: 'draft-messages',
+    });
   // each send on Instagram or X is its own tap, never automatic: from Orbit while it is connected, else the app's chat
   // opens with the draft copied and the message waits for "I sent it"
-  const socialButtons =
-    !approveLabel &&
-    socialWays.map((l) => {
+  if (!approveLabel)
+    for (const l of socialWays) {
       const fromOrbit = !!socialHere?.has(l.platform);
       const where = PLATFORM_NAME[l.platform];
-      return (
-        <Button
-          key={l.platform}
-          size="sm"
-          disabled={busy || !!sendingOn || !body.trim() || missingLine}
-          title={
-            l.platform === 'instagram' && l.followsYou === false
-              ? 'They do not follow you on Instagram, so it lands in their message requests.'
-              : fromOrbit
-                ? `Send to ${first} on ${where}, after a few seconds to undo`
-                : `Open ${where} with this copied`
-          }
-          onClick={async () => {
-            if (!user) return;
-            setError(undefined);
-            setSendingOn(l.platform);
-            // the copy starts inside the tap: browsers drop clipboard access after a long wait
-            const copying = fromOrbit ? Promise.resolve(false) : copyText(body);
-            try {
-              const r = await sendOnSocial(user, draft.id, l.platform, body);
-              const copied = await copying;
-              if (!r.ok) setError(r.error);
-              else if (r.status === 'handed_off') {
-                if (openHandoff(r.handoffUrl))
-                  toast.push({ text: handoffToast(r.via, copied, false), tone: 'good', ttl: 8000 });
-                else
-                  toast.push({
-                    text: `Your browser blocked ${where}, so open it here.`,
-                    ttl: 15_000,
-                    action: { label: `Open ${where}`, onClick: () => openHandoff(r.handoffUrl) },
-                  });
-              } else if (r.status === 'queued')
+      ways.push({
+        key: l.platform,
+        label: fromOrbit ? `Send on ${where}` : `Open in ${where}`,
+        disabled: busy || !!sendingOn || !body.trim() || missingLine,
+        title:
+          l.platform === 'instagram' && l.followsYou === false
+            ? 'They do not follow you on Instagram, so it lands in their message requests.'
+            : fromOrbit
+              ? `Send to ${first} on ${where}, after a few seconds to undo`
+              : `Open ${where} with this copied`,
+        run: async () => {
+          if (!user) return;
+          setError(undefined);
+          setSendingOn(l.platform);
+          // the copy starts inside the tap: browsers drop clipboard access after a long wait
+          const copying = fromOrbit ? Promise.resolve(false) : copyText(body);
+          try {
+            const r = await sendOnSocial(user, draft.id, l.platform, body);
+            const copied = await copying;
+            if (!r.ok) setError(r.error);
+            else if (r.status === 'handed_off') {
+              if (openHandoff(r.handoffUrl))
+                toast.push({ text: handoffToast(r.via, copied, false), tone: 'good', ttl: 8000 });
+              else
                 toast.push({
-                  text: `Sending to ${first} on ${where} in a few seconds.`,
-                  ttl: 6000,
-                  action: {
-                    label: 'Undo',
-                    onClick: () =>
-                      void undoQueued(user, draft.id).then((u) =>
-                        toast.push({
-                          text: u ? 'Not sent. The draft is back.' : 'Too late, it already went out.',
-                        }),
-                      ),
-                  },
+                  text: `Your browser blocked ${where}, so open it here.`,
+                  ttl: 15_000,
+                  action: { label: `Open ${where}`, onClick: () => openHandoff(r.handoffUrl) },
                 });
-              else toast.push({ text: `Sent to ${first} on ${where}.`, tone: 'good' });
-            } finally {
-              setSendingOn(undefined);
-            }
-          }}
-          data-testid={`draft-${l.platform}`}
-        >
-          {fromOrbit ? `Send on ${where}` : `Open in ${where}`}
-        </Button>
-      );
-    });
+            } else if (r.status === 'queued')
+              toast.push({
+                text: `Sending to ${first} on ${where} in a few seconds.`,
+                ttl: 6000,
+                action: {
+                  label: 'Undo',
+                  onClick: () =>
+                    void undoQueued(user, draft.id).then((u) =>
+                      toast.push({
+                        text: u ? 'Not sent. The draft is back.' : 'Too late, it already went out.',
+                      }),
+                    ),
+                },
+              });
+            else toast.push({ text: `Sent to ${first} on ${where}.`, tone: 'good' });
+          } finally {
+            setSendingOn(undefined);
+          }
+        },
+        testId: `draft-${l.platform}`,
+      });
+    }
   const requestsNote =
     socialWays.some((l) => l.platform === 'instagram' && l.followsYou === false) ||
     (draft.channel === 'instagram' &&
@@ -635,17 +636,17 @@ export function DraftEditor({
   const linkedInFix = linkedInBlock?.fix;
   // the chat's "Approve & send" card answers a question the chat asked: its own button stays the only way through
   const chatConfirm = !!compact && !!approveLabel;
-  // pasting it into LinkedIn: offered beside the fix when Orbit cannot send it, and after a send from Orbit failed
-  const pasteButton = accountLinkedIn && !chatConfirm && (!!linkedInBlock || !!shownError) && (
-    <Button
-      size="sm"
-      disabled={busy || pasting || !body.trim() || missingLine}
-      title={
-        missingLine
-          ? (notAllowed ?? issues.find((i) => i.blocking)?.text ?? 'Add the missing line first')
-          : `Copy this and open LinkedIn to send it to ${first} yourself`
-      }
-      onClick={async () => {
+  // pasting it into LinkedIn: offered beside the fix when Orbit cannot send it, and after a send from Orbit failed.
+  // It is the first of the other ways when it is offered: the reason on screen points at it.
+  if (accountLinkedIn && !chatConfirm && (!!linkedInBlock || !!shownError))
+    ways.unshift({
+      key: 'paste',
+      label: connectionNote ? 'Copy note & open LinkedIn' : 'Copy & open LinkedIn',
+      disabled: busy || pasting || !body.trim() || missingLine,
+      title: missingLine
+        ? (notAllowed ?? issues.find((i) => i.blocking)?.text ?? 'Add the missing line first')
+        : `Copy this and open LinkedIn to send it to ${first} yourself`,
+      run: async () => {
         if (!user) return;
         setError(undefined);
         setPasting(true);
@@ -655,11 +656,34 @@ export function DraftEditor({
         } finally {
           setPasting(false);
         }
-      }}
-      data-testid="draft-linkedin-paste"
+      },
+      testId: 'draft-linkedin-paste',
+    });
+  const [secondWay, ...moreWays] = ways;
+  const secondButton = secondWay && (
+    <Button
+      size="sm"
+      disabled={secondWay.disabled}
+      title={secondWay.title}
+      onClick={() => void secondWay.run()}
+      data-testid={secondWay.testId}
     >
-      {connectionNote ? 'Copy note & open LinkedIn' : 'Copy & open LinkedIn'}
+      {secondWay.label}
     </Button>
+  );
+  const moreMenu = moreWays.length > 0 && (
+    <RowMenu
+      label="More ways to send it"
+      testId="draft-more"
+      align={compact ? 'left' : 'right'}
+      items={moreWays.map((w) => ({
+        label: w.label,
+        title: w.title,
+        disabled: w.disabled,
+        testId: w.testId,
+        onSelect: () => void w.run(),
+      }))}
+    />
   );
   const linkedInNotice = linkedInBlock && (
     <>
@@ -990,10 +1014,8 @@ export function DraftEditor({
           </span>
           <span className="ml-auto flex flex-wrap justify-end gap-1.5">
             {extraActions}
-            {copyButton}
-            {handoffButton}
-            {socialButtons}
-            {pasteButton}
+            {moreMenu}
+            {secondButton}
             {primaryButton}
           </span>
         </div>
@@ -1175,10 +1197,8 @@ export function DraftEditor({
         {/* Send first, as in Gmail, with the paperclip beside it */}
         <span className="flex items-center gap-2">
           {primaryButton}
-          {pasteButton}
-          {handoffButton}
-          {socialButtons}
-          {copyButton}
+          {secondButton}
+          {moreMenu}
         </span>
         {requestsNote && (
           <span className="basis-full" data-testid="draft-requests-note">
@@ -1347,7 +1367,48 @@ export function handoffWhere(o: Pick<OutboundMessage, 'channel' | 'handoffVia'>)
   return o.channel === 'linkedin' ? 'opened in LinkedIn' : 'opened in your mail app';
 }
 
-/** A message that left the editor: queued behind the undo window, handed off, sending or sent. */
+/** "9 days ago", "just now", "on Nov 2": when something happened, ready to follow a verb. */
+function since(iso: string | undefined): string {
+  const words = relDate(iso);
+  return /^[A-Z]/.test(words) ? `on ${words}` : words;
+}
+
+/**
+ * The one quiet line under a message that waits for "I sent it": where it went and when, and what is left to do. A
+ * connection note says how to add it, since LinkedIn hides that step; the rest only ask to mark it sent once it is.
+ */
+export function handoffLine(
+  draft: Pick<OutboundMessage, 'channel' | 'handoffVia' | 'externalThreadId' | 'approvedAt' | 'createdAt'>,
+  o: { name: string; email?: string; connect?: boolean; coarse?: boolean },
+): string {
+  const ago = since(draft.approvedAt ?? draft.createdAt);
+  if (draft.handoffVia === 'copy')
+    return draft.externalThreadId
+      ? `Copied ${ago}. Reply in your Gmail thread with ${o.name}, then mark it sent.`
+      : `Copied ${ago}. Paste it into a new email to ${o.email ?? o.name}, then mark it sent.`;
+  if (o.connect)
+    return `Opened ${o.name}'s LinkedIn profile ${ago}. ${o.coarse ? 'Tap' : 'Click'} Connect, add a note and paste it, then mark it sent.`;
+  const where =
+    draft.channel === 'imessage' || draft.handoffVia === 'sms'
+      ? 'in Messages'
+      : draft.channel === 'instagram' || draft.handoffVia === 'instagram_dm'
+        ? 'in Instagram'
+        : draft.channel === 'x' || draft.handoffVia === 'x_dm'
+          ? 'in X'
+          : draft.channel === 'linkedin'
+            ? 'on LinkedIn'
+            : 'in your mail app';
+  return `Opened ${where} ${ago}. Mark it sent once it is.`;
+}
+
+/**
+ * A message that left the editor: queued behind the undo window, handed off, sending or sent.
+ *
+ * Handed off (opened in LinkedIn or the mail app, or copied), it leads with one action: Send, when Orbit can send it
+ * itself after all, else I sent it. I sent it is the only other button; opening it again and taking it back to edit
+ * wait under More, and Copy is a small mark on the message itself. One quiet line says where it went, and none when
+ * Send is the way.
+ */
 export function OutboxStatus({
   draft,
   onClose,
@@ -1355,7 +1416,7 @@ export function OutboxStatus({
 }: {
   draft: OutboundMessage;
   onClose?: () => void;
-  /** the chat's card: two lines of the message and one "again" button (it opens and copies) instead of two */
+  /** the chat's card: two lines of the message instead of three, and tighter spacing */
   compact?: boolean;
 }) {
   const { user } = useSession();
@@ -1394,7 +1455,8 @@ export function OutboxStatus({
     }
   };
   const text = draft.bodyFinal ?? draft.bodyDraft;
-  let line: string;
+  const handedOff = draft.status === 'handed_off';
+  let line: string | undefined;
   let actions: ReactNode = null;
   if (draft.status === 'queued') {
     const secs = Math.max(0, Math.ceil((new Date(draft.sendAt ?? now).getTime() - now) / 1000));
@@ -1415,21 +1477,41 @@ export function OutboxStatus({
     );
   } else if (draft.status === 'sending') {
     line = `Sending to ${name}.`;
-  } else if (draft.status === 'handed_off') {
+  } else if (handedOff) {
     // on a phone the words say tap, not click
     const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
-    line =
-      draft.handoffVia === 'copy'
-        ? draft.externalThreadId
-          ? `Copied. Reply in your Gmail thread with ${name}, then press I sent it.`
-          : `Copied. Paste it into a new email to ${person?.primaryEmail ?? name}, then press I sent it.`
-        : draft.channel === 'gmail'
-          ? 'Opened in your mail app. Send it there, then press I sent it.'
-          : draft.channel === 'imessage'
-            ? `Opened in Messages. Send it to ${name} there, then press I sent it. Orbit looks for the answer the next time you update texts.`
-            : link?.via === 'linkedin_connect'
-              ? `On ${name}'s profile, ${coarse ? 'tap' : 'click'} Connect, then Add a note, and paste it. Then press I sent it.`
-              : `Paste it into LinkedIn and send it, then press I sent it.`;
+    // nothing to say when Send is the way: the button says it
+    line = sendable
+      ? undefined
+      : handoffLine(draft, {
+          name,
+          email: person?.primaryEmail,
+          connect: link?.via === 'linkedin_connect',
+          coarse,
+        });
+    const more: RowMenuItem[] = [];
+    if (link)
+      more.push({
+        label:
+          link.via === 'mailto' ? 'Open mail app' : link.via === 'sms' ? 'Open Messages' : 'Open LinkedIn',
+        testId: 'handoff-open',
+        disabled: working,
+        onSelect: () => {
+          // LinkedIn needs the words pasted, so opening it copies them again too
+          if (draft.channel === 'linkedin') void copyText(text);
+          if (!openHandoff(link.url))
+            toast.push({
+              text: 'Your browser blocked the new tab. Allow pop-ups for Orbit and try again.',
+            });
+        },
+      });
+    more.push({
+      label: 'Edit',
+      title: 'Not sent yet: make it a draft again',
+      testId: 'handoff-edit',
+      disabled: working,
+      onSelect: () => void act(() => revertHandoff(user, draft.id)),
+    });
     actions = (
       <>
         {sendable && (
@@ -1437,6 +1519,7 @@ export function OutboxStatus({
             size="sm"
             variant="primary"
             disabled={working}
+            title={`Send it to ${name} from Orbit`}
             onClick={() =>
               act(async () => {
                 const r = await sendHandedOffFromOrbit(user, draft.id);
@@ -1453,13 +1536,16 @@ export function OutboxStatus({
             }
             data-testid="handoff-send"
           >
-            Send from Orbit
+            Send
           </Button>
         )}
         <Button
           size="sm"
           variant={sendable ? 'secondary' : 'primary'}
           disabled={working}
+          // the name stays in what a screen reader hears, so two of these on one page are told apart
+          aria-label={`I sent it to ${name}`}
+          title="It went out: mark it sent"
           onClick={() =>
             act(async () => {
               // a tap before the message really went out can be taken back: everything it changed is put back
@@ -1487,57 +1573,11 @@ export function OutboxStatus({
               );
             })
           }
+          data-testid="handoff-sent"
         >
-          I sent it to {name}
+          I sent it
         </Button>
-        {link && (
-          <Button
-            size="sm"
-            disabled={working}
-            onClick={() => {
-              // in the chat this one button also copies the text again, which is what LinkedIn needs pasted
-              if (compact && draft.channel === 'linkedin') void copyText(text);
-              if (!openHandoff(link.url))
-                toast.push({
-                  text: 'Your browser blocked the new tab. Allow pop-ups for Orbit and try again.',
-                });
-            }}
-          >
-            {compact
-              ? 'Open again'
-              : link.via === 'mailto'
-                ? 'Open mail app again'
-                : link.via === 'sms'
-                  ? 'Open Messages again'
-                  : 'Open LinkedIn again'}
-          </Button>
-        )}
-        {!(compact && link && draft.channel === 'linkedin') && (
-          <Button
-            size="sm"
-            disabled={working}
-            onClick={async () =>
-              toast.push({
-                text: (await copyText(text))
-                  ? draft.channel === 'gmail'
-                    ? `Copied the message. Paste it into the email to ${person?.primaryEmail ?? name}.`
-                    : 'Copied.'
-                  : 'Select the text and copy it.',
-              })
-            }
-            data-testid="handoff-copy"
-          >
-            {draft.channel === 'linkedin' ? 'Copy again' : 'Copy text'}
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={working}
-          onClick={() => act(() => revertHandoff(user, draft.id))}
-        >
-          {compact ? 'Edit' : 'Not sent, edit it'}
-        </Button>
+        <RowMenu items={more} label={`More for the message to ${name}`} testId="handoff-more" />
       </>
     );
   } else {
@@ -1553,15 +1593,38 @@ export function OutboxStatus({
       className={cx('rounded-lg border border-line bg-canvas-2', compact ? 'px-3 py-2' : 'p-3')}
       data-testid={`outbox-${draft.status}`}
     >
-      <p
-        className={cx(
-          'text-ink-2 whitespace-pre-line',
-          compact ? 'text-[12.5px] line-clamp-2' : 'text-[13px] line-clamp-3',
+      <div className="flex items-start gap-2">
+        <p
+          className={cx(
+            'min-w-0 flex-1 text-ink-2 whitespace-pre-line',
+            compact ? 'text-[12.5px] line-clamp-2' : 'text-[13px] line-clamp-3',
+          )}
+        >
+          {text}
+        </p>
+        {handedOff && (
+          // the words to paste, one click away, on the words themselves
+          <button
+            type="button"
+            className="-mr-1 -mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
+            aria-label="Copy the message"
+            title="Copy the message"
+            onClick={async () =>
+              toast.push({
+                text: (await copyText(text))
+                  ? draft.channel === 'gmail'
+                    ? `Copied the message. Paste it into the email to ${person?.primaryEmail ?? name}.`
+                    : 'Copied.'
+                  : 'Select the text and copy it.',
+              })
+            }
+            data-testid="handoff-copy"
+          >
+            <Copy size={14} aria-hidden />
+          </button>
         )}
-      >
-        {text}
-      </p>
-      {draft.status === 'handed_off' &&
+      </div>
+      {handedOff &&
         draft.channel === 'gmail' &&
         draft.subject &&
         !(draft.handoffVia === 'copy' && draft.externalThreadId) && (
@@ -1585,17 +1648,34 @@ export function OutboxStatus({
             </button>
           </div>
         )}
-      <div
-        className={cx(
-          'flex items-center flex-wrap',
-          compact ? 'mt-1.5 gap-1.5 text-[12.5px]' : 'mt-2 gap-2 text-[13px]',
-        )}
-      >
-        <span className="font-medium mr-auto" aria-live="polite">
-          {line}
-        </span>
-        {actions}
-      </div>
+      {handedOff ? (
+        <>
+          {line && (
+            <p
+              className={cx('text-ink-3', compact ? 'mt-1.5 text-[12px]' : 'mt-2 text-[12.5px]')}
+              aria-live="polite"
+              data-testid="handoff-line"
+            >
+              {line}
+            </p>
+          )}
+          <div className={cx('flex items-center flex-wrap gap-2', compact ? 'mt-1.5' : 'mt-2.5')}>
+            {actions}
+          </div>
+        </>
+      ) : (
+        <div
+          className={cx(
+            'flex items-center flex-wrap',
+            compact ? 'mt-1.5 gap-1.5 text-[12.5px]' : 'mt-2 gap-2 text-[13px]',
+          )}
+        >
+          <span className="font-medium mr-auto" aria-live="polite">
+            {line}
+          </span>
+          {actions}
+        </div>
+      )}
       {draft.kind === 'intro_request' && draft.channel === 'linkedin' && (
         <NoteToSend ask={draft} name={name} />
       )}

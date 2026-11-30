@@ -1680,7 +1680,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     // the copied message stays in To send, waiting for I sent it
     const waiting = handedOff(page).getByTestId('outbox-handed_off');
     await expect(waiting).toBeVisible();
-    await expect(waiting).toContainText(/press I sent it/i);
+    await expect(waiting).toContainText(/then mark it sent/i);
     // only the message is copied: a "Subject:" line pasted into the body would go out as its first line
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied).not.toMatch(/^Subject:/);

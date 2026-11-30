@@ -131,7 +131,57 @@ test.describe('LinkedIn messages on an Orbit account are sent in the app', () =>
     await expect(page.getByRole('button', { name: 'I sent it to Kelly' })).toHaveCount(1, {
       timeout: 30_000,
     });
-    await expect(page.getByText('Paste it into LinkedIn and send it, then press I sent it.')).toBeVisible();
+    // one quiet line says where it went and what is left, in a sentence that reads
+    await expect(page.getByTestId('handoff-line')).toHaveText(
+      'Opened on LinkedIn just now. Mark it sent once it is.',
+    );
+    expect(api.calls.filter((c) => c.route === '/drafts/approve')).toHaveLength(0);
+  });
+
+  test('a message waiting for "I sent it" in Drafts: one main button, one other, and the rest under More', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const api = await signedInWithKelly(page, 'not_connected');
+    const conv = await openMessages(page);
+    await conv.getByTestId('conversation-input').fill(TEXT);
+    await conv.getByTestId('conversation-send').click();
+    await conv.getByTestId('conversation-linkedin-paste').click();
+    await expect(conv.getByTestId('conversation-input')).toHaveValue('', { timeout: 20_000 });
+    await page.goto('inbox');
+    const card = page.getByTestId('outbox-handed_off');
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    // LinkedIn cannot send it: "I sent it" is the one main button, beside More and nothing else
+    const buttons = card.locator(':scope > div:last-child > *');
+    await expect(card.getByTestId('handoff-sent')).toHaveText('I sent it');
+    await expect(card.getByTestId('handoff-sent')).toHaveClass(/bg-accent/);
+    await expect(card.getByTestId('handoff-send')).toHaveCount(0);
+    await expect(buttons).toHaveCount(2);
+    await expect(card.getByTestId('handoff-line')).toHaveText(
+      'Opened on LinkedIn just now. Mark it sent once it is.',
+    );
+    await expect(card).not.toContainText(/It waits for|press I sent it|again/);
+    // Copy is a mark on the message; opening LinkedIn and editing wait under More
+    await expect(card.getByTestId('handoff-copy')).toBeVisible();
+    await expect(card.getByTestId('handoff-open')).toHaveCount(0);
+    await card.getByTestId('handoff-more').click();
+    await expect(card.getByRole('menuitem')).toHaveText(['Open LinkedIn', 'Edit']);
+    await page.keyboard.press('Escape');
+    await expect(card.getByRole('menuitem')).toHaveCount(0);
+
+    // LinkedIn connected since: Send is the one main button, I sent it the other, and no line is needed
+    api.state.linkedin.status = 'active';
+    await page.reload();
+    await expect(card.getByTestId('handoff-send')).toHaveText('Send', { timeout: 30_000 });
+    await expect(card.getByTestId('handoff-send')).toHaveClass(/bg-accent/);
+    await expect(card.getByTestId('handoff-sent')).not.toHaveClass(/bg-accent/);
+    await expect(card.getByTestId('handoff-line')).toHaveCount(0);
+    await expect(buttons).toHaveCount(3);
+
+    // Edit, under More, makes it a draft again
+    await card.getByTestId('handoff-more').click();
+    await card.getByTestId('handoff-edit').click();
+    await expect(page.getByTestId('outbox-handed_off')).toHaveCount(0, { timeout: 20_000 });
     expect(api.calls.filter((c) => c.route === '/drafts/approve')).toHaveLength(0);
   });
 });
