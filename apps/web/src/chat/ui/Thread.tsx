@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../components/approve';
 import { isStaleChunk } from '../../components/ErrorBoundary';
+import { WaitGame } from '../../components/waitGame/WaitGame';
 import { useShowReasoning } from '../../state/showReasoning';
 import { cx, StateCard, type StateTone, useToast } from '../../ui';
 import { ChoicesContext } from './cards/Choices';
@@ -358,6 +359,7 @@ function Assistant({
       <TurnPersonCardsContext.Provider value={personCards}>
         <div aria-live="polite" aria-busy={streaming} className="space-y-4">
           {!revealed && <TurnStatus step={activity} />}
+          {!revealed && <WaitGame />}
           <ChoicesContext.Provider value={{ running, laterUserText, askText, firstClarify }}>
             {(revealed ? turnLayout(questionLast(turn.blocks), streaming) : []).map((piece) =>
               piece.type === 'work' ? (

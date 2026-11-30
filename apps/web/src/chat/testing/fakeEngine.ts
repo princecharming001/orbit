@@ -21,6 +21,7 @@
  *   "fail stale"   a part of the chat a deploy replaced since the tab opened
  *   "search the web"   Claude searches the web, then answers with what it found
  *   "small business owners"   a search across the network: six lookups with a line between, then the answer
+ *   "slow tool"             one long lookup that holds the reply until `release()` (or 20 seconds), for the wait game
  *   "slow"                  a long turn with progress lines, for Stop
  *   anything else           a short text answer
  */
@@ -58,6 +59,8 @@ export interface FakeChatEngine extends ChatEngine {
   calls: FakeCall[];
   /** every conversation, temporary ones included (the tests check what is and is not saved) */
   all(): ChatConversation[];
+  /** lets a held "slow tool" reply finish */
+  release(): void;
 }
 
 export const FAKE_MODE_NOTE =
@@ -276,6 +279,7 @@ export function createFakeChatEngine(opts: { mode?: 'llm' | 'router'; delay?: nu
   const engine: FakeChatEngine = {
     calls,
     all: () => [...conversations.values()],
+    release: () => releaseHeld?.(),
     mode: () => mode,
     modeNote: () =>
       mode === 'router' ? { text: FAKE_MODE_NOTE, href: '/settings/integrations' } : undefined,
@@ -664,6 +668,7 @@ function pick(text: string): Script {
     };
   const fail = t.match(/fail (no key|cap|refusal|network|other)/);
   if (fail) return failing(fail[1]!.replace(' ', '_') as 'no_key' | 'cap' | 'refusal' | 'network' | 'other');
+  if (t.includes('slow tool')) return slowTool;
   if (t.includes('slow')) return slow;
   if (t.includes('send it'))
     return single(
@@ -859,6 +864,35 @@ function withSetup(what: SetupWhat): Script {
 const plain: Script = async function* () {
   yield* say(
     'I can look at your pipeline, draft a message, find a route to a company, save a note, or prep you for a chat. Try one of the chips, or ask in your own words.',
+  );
+  yield { type: 'done', stopReason: 'end_turn', messageId: '' };
+};
+
+/** The held "slow tool" reply's release, while one waits. */
+let releaseHeld: (() => void) | undefined;
+
+/** One lookup that runs until the test releases it (or 20 seconds pass), then a short answer: a long wait. */
+const slowTool: Script = async function* (ctx) {
+  const id = `tu_${ctx.nextId()}`;
+  yield { type: 'tool_start', toolUseId: id, toolName: 'search_people', progress: 'Searching your network' };
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(t);
+      releaseHeld = undefined;
+      resolve();
+    };
+    const t = setTimeout(done, 20_000);
+    releaseHeld = done;
+    ctx.signal?.addEventListener('abort', done);
+  });
+  if (ctx.signal?.aborted) return;
+  yield {
+    type: 'tool_result',
+    toolUseId: id,
+    envelope: { ...envelopes(ctx).people!(), summary: 'People who fit' },
+  };
+  yield* say(
+    'These are the people who fit what you asked for. Start with the one you spoke to last; a short note is enough.',
   );
   yield { type: 'done', stopReason: 'end_turn', messageId: '' };
 };

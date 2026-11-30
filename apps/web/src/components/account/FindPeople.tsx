@@ -35,6 +35,7 @@ import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
 import { CriteriaDialog } from '../search/CriteriaDialog';
 import { FiltersDialog } from '../search/FiltersDialog';
 import { ResultsTable, type RowAction } from '../search/ResultsTable';
+import { WaitGame } from '../waitGame/WaitGame';
 
 /**
  * One search in Find people: what was asked, what Orbit read it as, where the work stands and what came back. It is
@@ -775,6 +776,11 @@ export function FindPeople({
               ? 'Searching your network and beyond…'
               : 'Searching your network…'}
         </p>
+      )}
+      {busy && rows.length === 0 && (
+        <div className="mt-3">
+          <WaitGame />
+        </div>
       )}
       {error ? (
         <p className="mt-3 text-[13px] text-bad" role="alert">
