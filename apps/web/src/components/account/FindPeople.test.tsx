@@ -25,8 +25,14 @@ const sourcing = vi.hoisted(() => ({
   requestsWaiting: vi.fn(),
 }));
 const hints = vi.hoisted(() => ({ suggestFilter: vi.fn() }));
-const batch = vi.hoisted(() => ({ createBatch: vi.fn() }));
+const batch = vi.hoisted(() => ({ createBatch: vi.fn(), linkedInBatchReady: vi.fn() }));
 vi.mock('../../engine/batch', () => batch);
+const warm = vi.hoisted(() => ({
+  autoWarmUpMode: vi.fn(),
+  previewAutoWarmUp: vi.fn(),
+  startAutoWarmUp: vi.fn(),
+}));
+vi.mock('../../engine/warmupAuto', () => warm);
 vi.mock('../search/filterSuggest', () => hints);
 vi.mock('../../engine/peopleSearch', async (orig) => ({
   ...(await orig<typeof import('../../engine/peopleSearch')>()),
@@ -44,9 +50,17 @@ vi.mock('../../integrations/orbitApi', async (orig) => ({
 // a logo is a lookup of its own; the table only needs the name beside it
 vi.mock('../CompanyLogo', () => ({ CompanyLogo: () => null }));
 
+import { useLocation } from 'react-router-dom';
 import { readPeopleTable } from '../../chat/ui/cards/shapes';
+import { db } from '../../db/schema';
 import { ToastProvider } from '../../ui';
 import { carryFindPeople, FindPeople } from './FindPeople';
+
+/** Where the page went: Send to many opens on a navigation, never a send. */
+function Where() {
+  const at = useLocation();
+  return <span data-testid="where">{`${at.pathname}${at.search}`}</span>;
+}
 
 const crit = newCriterion('Works at a venture capital firm', 'must');
 const FORM: SearchForm = {
@@ -106,6 +120,9 @@ beforeEach(() => {
   // LinkedIn cannot send unless a test says it can: the button on someone new is Save
   sourcing.canConnectOnLinkedIn.mockResolvedValue(false);
   sourcing.requestsWaiting.mockResolvedValue(new Set());
+  batch.linkedInBatchReady.mockResolvedValue(false);
+  // Orbit runs no warm-ups unless a test says it does
+  warm.autoWarmUpMode.mockResolvedValue(undefined);
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -120,6 +137,14 @@ const $$ = (id: string, within: ParentNode = document.body) => [
   ...within.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`),
 ];
 const click = (el: Element | null) => act(async () => (el as HTMLElement).click());
+/** Waits for what a click started in the browser's database (a card, a hidden person) to land. */
+async function until(ok: () => boolean | Promise<boolean>, what: string) {
+  for (let i = 0; i < 300; i++) {
+    if (await ok()) return;
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
 async function type(input: HTMLInputElement, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
@@ -133,6 +158,7 @@ async function searchFor(rows: ResultRow[], over: Partial<PeopleSearchResult> = 
       <MemoryRouter>
         <ToastProvider>
           <FindPeople userId="u1" />
+          <Where />
         </ToastProvider>
       </MemoryRouter>,
     );
@@ -295,7 +321,9 @@ describe('Find people: the search is still there after the page was away', () =>
     expect($('find-count')?.textContent).toBe('3 matches');
     expect($('find-tools')).not.toBeNull();
     expect($('find-open', $$('find-result')[1]!)?.getAttribute('href')).toBe('/people/p77');
-    expect($('find-add-picked')?.textContent).toContain('Save 1');
+    expect($('find-picked')?.textContent).toContain('1 picked');
+    await click($('find-act'));
+    expect($('find-add-picked')?.textContent).toBe('Save to People');
   });
 
   it('a search still running when the student left goes on, and its rows are there on return', async () => {
@@ -797,7 +825,7 @@ describe('Find people: adding and emails', () => {
     expect($('find-add', rows[1]!)).toBeNull();
   });
 
-  it('Save 2 and Write to the picked only ever save, even when Connect is on the rows', async () => {
+  it('Save to People and Message on LinkedIn from the menu only ever save, even when Connect is on the rows', async () => {
     sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
     sourcing.addSourced.mockResolvedValue({
       ok: true,
@@ -809,6 +837,7 @@ describe('Find people: adding and emails', () => {
     await searchFor([li(fresh, 'maya-chen'), li(other, 'leo-grant')]);
     expect($$('find-add').map((b) => b.textContent!.trim())).toEqual(['Connect', 'Connect']);
     await click($('find-pick-all'));
+    await click($('find-act'));
     await click($('find-add-picked'));
     expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2']);
     expect(sourcing.connectSourced).not.toHaveBeenCalled();
@@ -825,13 +854,19 @@ describe('Find people: adding and emails', () => {
       ],
     });
     await searchFor([own, fresh, other]);
-    expect($('find-add-picked')).toBeNull();
+    // nothing picked: no menu at all
+    expect($('find-act')).toBeNull();
     await click($('find-pick-all'));
-    expect($('find-add-picked')!.textContent).toContain('Save 2');
+    await click($('find-act'));
+    // the count where it is not everyone: two of the three picked are new
+    expect($('find-add-picked')!.textContent).toBe('Save to People2 of 3');
     await click($('find-add-picked'));
     expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2']);
     expect($$('find-open').map((a) => a.getAttribute('href'))).toEqual(['/people/n1', '/people/n2']);
-    expect($('find-add-picked')).toBeNull();
+    // the one still picked is in People already: Save is there, greyed, and says so
+    await click($('find-act'));
+    expect(($('find-add-picked') as HTMLButtonElement).disabled).toBe(true);
+    expect($('find-add-picked')!.textContent).toBe('Save to PeopleIn People');
   });
 
   it('nobody starts picked, whoever they are; any row can be picked and the count says how many', async () => {
@@ -846,7 +881,8 @@ describe('Find people: adding and emails', () => {
     expect($$('find-pick').map((b) => (b as HTMLInputElement).checked)).toEqual([true, false, false]);
     expect($('find-picked')!.textContent).toContain('1 picked');
     // someone already in Orbit is never offered Save, picked or not
-    expect($('find-add-picked')).toBeNull();
+    await click($('find-act'));
+    expect(($('find-add-picked') as HTMLButtonElement).disabled).toBe(true);
     await click($('find-pick-clear'));
     expect($$('find-pick').map((b) => (b as HTMLInputElement).checked)).toEqual([false, false, false]);
   });
@@ -879,25 +915,248 @@ describe('Find people: adding and emails', () => {
     expect(picks()).toEqual([false, false, false, false, false]);
   });
 
-  it('Write to the picked: new people are saved first, and everyone goes to Send to many in the order shown', async () => {
+  it('Message on LinkedIn: those on LinkedIn are saved first and go to Send to many for review; nothing is sent', async () => {
+    batch.linkedInBatchReady.mockResolvedValue(true);
     sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'n1', displayName: 'Maya Chen' }] });
     batch.createBatch.mockResolvedValue({ id: 'b7' });
-    await searchFor([own, fresh, other]);
-    await click($$('find-pick')[0]!);
-    await click($$('find-pick')[1]!);
-    expect($('find-write-picked')!.textContent).toContain('Write to 2');
+    await searchFor([own, li(fresh, 'maya-chen'), other]);
+    await click($('find-pick-all'));
+    expect($('find-act')!.textContent).toBe('Act on 3');
+    await click($('find-act'));
+    // Leo is not on LinkedIn: the menu says how many it takes
+    expect($('find-write-picked')!.textContent).toBe('Message on LinkedIn2 of 3');
     await click($('find-write-picked'));
     expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
     expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1', 'n1']);
+    expect($('where')!.textContent).toBe('/send?batch=b7&via=linkedin');
+    // nothing went anywhere: no connection request, no message
+    expect(sourcing.connectSourced).not.toHaveBeenCalled();
+  });
+
+  it('Message on LinkedIn is greyed with the reason while LinkedIn cannot send', async () => {
+    await searchFor([own]);
+    await click($$('find-pick')[0]!);
+    await click($('find-act'));
+    const item = $('find-write-picked') as HTMLButtonElement;
+    expect(item.disabled).toBe(true);
+    expect(item.textContent).toBe('Message on LinkedInNot connected');
+    expect(item.title).toBe('Connect LinkedIn in Settings to send from Orbit');
+  });
+
+  it('Email: says how many can be emailed, looks up a missing address, and opens Send to many by email', async () => {
+    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'n1', displayName: 'Maya Chen' }] });
+    sourcing.findEmail.mockResolvedValue({ ok: true, value: { email: 'ana@accel.com' } });
+    batch.createBatch.mockResolvedValue({ id: 'b8' });
+    // Ana has no address yet but one can be looked up; Maya's is looked up as she is saved; Leo's was not found
+    await searchFor([own, fresh, { ...other, emailStatus: 'not found' }]);
+    await click($('find-pick-all'));
+    await click($('find-act'));
+    // nobody has an address yet: two can be looked up, and the menu says so
+    expect($('find-email-picked')!.textContent).toBe('Email2 to look up');
+    await click($('find-email-picked'));
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
+    expect(sourcing.findEmail).toHaveBeenCalledWith({ id: 'u1' }, { personId: 'p1' });
+    expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1', 'n1']);
+    expect($('where')!.textContent).toBe('/send?batch=b8&via=email');
   });
 
   it('Write to the picked stops when a new person could not be added, and says why', async () => {
+    batch.linkedInBatchReady.mockResolvedValue(true);
     sourcing.addSourced.mockResolvedValue({ ok: false, message: 'Orbit could not add them just now.' });
-    await searchFor([fresh]);
+    await searchFor([li(fresh, 'maya-chen')]);
     await click($$('find-pick')[0]!);
+    await click($('find-act'));
     await click($('find-write-picked'));
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('Orbit could not add them just now.');
     expect(batch.createBatch).not.toHaveBeenCalled();
+  });
+
+  describe('the pick menu', () => {
+    const person = (id: string, name: string) => ({
+      id,
+      userId: 'u1',
+      displayName: name,
+      firstName: name.split(' ')[0],
+      nameNormalized: name.toLowerCase(),
+      emails: [],
+      tieScore: 40,
+      relationshipType: 'unknown' as const,
+      strength: 0.4,
+      interactionCount: 0,
+      sources: ['manual'],
+      isHuman: true,
+      tags: [],
+      createdAt: '2026-11-20T12:00:00.000Z',
+      updatedAt: '2026-11-20T12:00:00.000Z',
+    });
+    beforeEach(async () => {
+      await Promise.all([db.people.clear(), db.chats.clear(), db.stageEvents.clear()]);
+    });
+    afterEach(async () => {
+      await Promise.all([db.people.clear(), db.chats.clear(), db.stageEvents.clear()]);
+    });
+
+    it('lists every action, with counts only where they differ, and one calm button in the bar', async () => {
+      batch.linkedInBatchReady.mockResolvedValue(true);
+      await searchFor([li(own, 'ana'), li(fresh, 'maya-chen'), other]);
+      await click($('find-pick-all'));
+      expect($('find-picked')!.textContent).toBe('3 pickedClear');
+      // one button in the bar, nothing else to press beside it
+      expect($('find-write-picked')).toBeNull();
+      expect($('find-add-picked')).toBeNull();
+      expect($('find-download')).toBeNull();
+      await click($('find-act'));
+      const items = [...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent);
+      expect(items).toEqual([
+        'Add to pipeline',
+        'Message on LinkedIn2 of 3',
+        'Email3 to look up',
+        'Save to People2 of 3',
+        'Export CSV',
+      ]);
+      // no warm-ups here: Orbit does not run them for this student
+      expect($('find-act-warmup')).toBeNull();
+      for (const t of items) expect(t).not.toMatch(/[—–!]/);
+    });
+
+    it('Add to pipeline: someone new is saved with a card, the rest get one, those on it already are skipped and said, and Undo takes it back', async () => {
+      await db.people.bulkPut([person('p1', 'Ana Own'), person('p2', 'Bo Own')] as never);
+      await db.chats.put({
+        id: 'c_p2',
+        userId: 'u1',
+        personId: 'p2',
+        stage: 'identified',
+        stageEnteredAt: '2026-11-20T12:00:00.000Z',
+        source: 'manual',
+        goalTags: [],
+        outreachChannel: 'gmail',
+        bumpCount: 0,
+        priority: 2,
+        createdAt: '2026-11-20T12:00:00.000Z',
+        updatedAt: '2026-11-20T12:00:00.000Z',
+      } as never);
+      sourcing.addSourced.mockResolvedValue({
+        ok: true,
+        people: [{ id: 'n1', displayName: 'Maya Chen', chatId: 'c_n1' }],
+      });
+      await searchFor([own, { ...own, key: 'p:p2', personId: 'p2', name: 'Bo Own' }, fresh]);
+      await click($('find-pick-all'));
+      await click($('find-act'));
+      // Bo is on the pipeline already
+      await until(() => $('find-act-pipeline')!.textContent === 'Add to pipeline2 of 3', 'the count');
+      await click($('find-act-pipeline'));
+      await until(() => /Added/.test($('toasts')!.textContent ?? ''), 'the toast');
+      expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
+      const ana = await db.chats.where('personId').equals('p1').toArray();
+      expect(ana.map((c) => c.stage)).toEqual(['identified']);
+      expect(await db.chats.where('personId').equals('p2').count()).toBe(1);
+      const toast = $('toasts')!;
+      expect(toast.textContent).toContain(
+        'Added 2 people to your pipeline, under To contact. 1 was on it already.',
+      );
+      await click([...toast.querySelectorAll('button')].find((b) => b.textContent === 'Undo')!);
+      await until(() => /Taken off/.test($('toasts')!.textContent ?? ''), 'the undo');
+      expect(await db.chats.where('personId').equals('p1').count()).toBe(0);
+      // the card Bo had is left as it was
+      expect(await db.chats.where('personId').equals('p2').count()).toBe(1);
+      expect($('toasts')!.textContent).toContain('Taken off your pipeline.');
+      expect(sourcing.connectSourced).not.toHaveBeenCalled();
+    });
+
+    it('Add to pipeline with everyone on it already says so and changes nothing', async () => {
+      await db.people.put(person('p1', 'Ana Own') as never);
+      await db.chats.put({
+        id: 'c_p1',
+        userId: 'u1',
+        personId: 'p1',
+        stage: 'reached_out',
+        createdAt: '2026-11-20T12:00:00.000Z',
+        updatedAt: '2026-11-20T12:00:00.000Z',
+      } as never);
+      await searchFor([own]);
+      await click($$('find-pick')[0]!);
+      await click($('find-act'));
+      await until(() => ($('find-act-pipeline') as HTMLButtonElement).disabled, 'the card read');
+      expect($('find-act-pipeline')!.textContent).toBe('Add to pipelineOn it');
+    });
+
+    it('Save to People says what it did, and Undo takes the save back', async () => {
+      await db.people.put(person('n1', 'Maya Chen') as never);
+      sourcing.addSourced.mockResolvedValue({
+        ok: true,
+        people: [{ id: 'n1', displayName: 'Maya Chen', chatId: 'c_n1' }],
+      });
+      await searchFor([own, fresh]);
+      await click($('find-pick-all'));
+      await click($('find-act'));
+      await click($('find-add-picked'));
+      expect($('find-open', $$('find-result')[1]!)!.textContent).toBe('Saved, open');
+      const toast = $('toasts')!;
+      expect(toast.textContent).toContain('Saved Maya Chen to People.');
+      await click([...toast.querySelectorAll('button')].find((b) => b.textContent === 'Undo')!);
+      await until(() => /Not saved/.test($('toasts')!.textContent ?? ''), 'the undo');
+      // the row reads as before, and Maya is out of People again
+      expect($('find-add', $$('find-result')[1]!)).not.toBeNull();
+      expect((await db.people.get('n1'))?.hiddenAt).toBeTruthy();
+      expect($('toasts')!.textContent).toContain('Not saved. Maya Chen is out of People.');
+    });
+
+    it('Export CSV downloads only the picked, and sends nothing', async () => {
+      const made: Blob[] = [];
+      const create = vi.fn((b: Blob) => {
+        made.push(b);
+        return 'blob:find';
+      });
+      Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() });
+      const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      await searchFor([own, fresh, other]);
+      await click($$('find-pick')[1]!);
+      await click($('find-act'));
+      await click($('find-download'));
+      expect(create).toHaveBeenCalledTimes(1);
+      const csv = await new Promise<string>((done) => {
+        const read = new FileReader();
+        read.onload = () => done(String(read.result));
+        read.readAsText(made[0]!);
+      });
+      expect(csv).toContain('Maya Chen');
+      expect(csv).not.toContain('Ana Own');
+      expect(csv).not.toContain('Leo Grant');
+      expect(clicked).toHaveBeenCalled();
+      expect(sourcing.addSourced).not.toHaveBeenCalled();
+      clicked.mockRestore();
+    });
+
+    it('Warm up shows only when Orbit runs warm-ups, and starts one per person on LinkedIn with no comment', async () => {
+      warm.autoWarmUpMode.mockResolvedValue('server');
+      warm.previewAutoWarmUp.mockImplementation(async (_u: unknown, personId: string) => ({
+        ok: true,
+        preview: {
+          id: `w-${personId}`,
+          personId,
+          post: null,
+          comment: 'Nice post',
+          steps: [],
+          timezone: 'UTC',
+        },
+        mode: 'server',
+      }));
+      warm.startAutoWarmUp.mockResolvedValue({ ok: true, run: {}, chat: {} });
+      await searchFor([li(own, 'ana'), fresh]);
+      await click($('find-pick-all'));
+      await click($('find-act'));
+      expect($('find-act-warmup')!.textContent).toBe('Warm up1 of 2');
+      await click($('find-act-warmup'));
+      await until(() => /Warming up/.test($('toasts')!.textContent ?? ''), 'the warm-up');
+      expect(warm.startAutoWarmUp).toHaveBeenCalledTimes(1);
+      // the comment Orbit drafted is left out: nothing is written to them from here
+      expect(warm.startAutoWarmUp.mock.calls[0]![1]).toMatchObject({ id: 'w-p1' });
+      expect(warm.startAutoWarmUp.mock.calls[0]![2]).toBeNull();
+      expect($('toasts')!.textContent).toContain('Warming up Ana Own.');
+      expect($('toasts')!.textContent).toContain('No comment is posted.');
+      // Maya is not on LinkedIn here, so she is not saved for it
+      expect(sourcing.addSourced).not.toHaveBeenCalled();
+    });
   });
 
   it('a failed add says why and leaves the row as it was', async () => {

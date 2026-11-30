@@ -728,6 +728,127 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByTestId('person-header')).toContainText('Rhea Kapoor');
     });
 
+    test('Discover, Find people: one button acts on the picked; adding and saving say so with Undo, and writing opens Send to many', async ({
+      page,
+    }) => {
+      test.setTimeout(180_000);
+      const api = await withFakeApi(page);
+      seedNetwork(api);
+      api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
+      api.state.linkedin.status = 'active';
+      api.state.status.google.scopes = ['https://www.googleapis.com/auth/gmail.send'];
+      const u = api.state.user.id;
+      const at = '2026-10-05T12:00:00.000Z';
+      api.state.pages.push({
+        changes: {
+          people: [
+            {
+              id: P4,
+              userId: u,
+              displayName: 'Nadia Okoro',
+              currentTitle: 'Partner',
+              currentOrganizationRaw: 'Gradient Ventures',
+              linkedinUrl: 'https://www.linkedin.com/in/nadia-okoro',
+              linkedinSlug: 'nadia-okoro',
+              sources: ['linkedin'],
+              tieScore: 62,
+              tieBand: 'strong',
+              createdAt: at,
+              updatedAt: at,
+            },
+            {
+              id: P5,
+              userId: u,
+              displayName: 'Theo Marsh',
+              currentTitle: 'Investor',
+              currentOrganizationRaw: 'Cove Fund',
+              sources: ['linkedin'],
+              tieScore: 18,
+              tieBand: 'light',
+              createdAt: at,
+              updatedAt: at,
+            },
+          ],
+        },
+      });
+      const base = { rank: 0.8, fit: 0.9, reach: 0.4, responsiveness: 0.5, reasons: ['Seed investor'] };
+      api.state.sourced = [
+        {
+          id: 'rec_a',
+          name: 'Rhea Kapoor',
+          title: 'Partner',
+          org: 'Seedling Fund',
+          email: 'rhea@seedling.fund',
+          linkedinUrl: 'https://www.linkedin.com/in/rhea-kapoor',
+          source: 'web',
+          ...base,
+        },
+        {
+          id: 'rec_c',
+          name: 'Jonas Weber',
+          title: 'Principal',
+          org: 'Cherry Ventures',
+          linkedinUrl: 'https://www.linkedin.com/in/jonas-weber',
+          source: 'unipile',
+          ...base,
+          emailStatus: 'not found',
+        },
+      ];
+      await page.goto('');
+      await page.getByTestId('landing-login').click();
+      await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
+      await page.goto('discover?tab=find');
+      await page.getByTestId('find-query').fill('investors');
+      await page.getByTestId('find-search').click();
+      const rows = page.getByTestId('find-result');
+      await expect(rows).toHaveCount(4, { timeout: 30_000 });
+      // nothing picked: no button for the picked at all
+      await expect(page.getByTestId('find-act')).toHaveCount(0);
+      await page.getByTestId('find-pick-all').click();
+      // the bar stays calm: the count, Clear, and one button
+      await expect(page.getByTestId('find-picked')).toHaveText('4 pickedClear');
+      await expect(page.getByTestId('find-act')).toHaveText('Act on 4');
+      await expect(page.getByTestId('find-write-picked')).toHaveCount(0);
+      await expect(page.getByTestId('find-download')).toHaveCount(0);
+      await page.getByTestId('find-act').click();
+      // what can be done with them, and how many each takes where that is not everyone
+      await expect(page.getByRole('menuitem')).toHaveText([
+        'Add to pipeline',
+        'Message on LinkedIn3 of 4',
+        'Email1 of 4, 2 to look up',
+        'Warm up3 of 4',
+        'Save to People2 of 4',
+        'Export CSV',
+      ]);
+      // Add to pipeline: the new ones are saved with their card, the two the student has get one, and Undo takes it back
+      await page.getByTestId('find-act-pipeline').click();
+      const toasts = page.getByTestId('toasts');
+      await expect(toasts).toContainText('Added 4 people to your pipeline, under To contact.', {
+        timeout: 30_000,
+      });
+      await toasts.getByRole('button', { name: 'Undo' }).click();
+      await expect(toasts).toContainText('Taken off your pipeline.');
+      await expect(rows.filter({ hasText: 'Rhea Kapoor' }).getByTestId('find-add')).toHaveText('Save');
+      // Save to People says what it did, with Undo
+      await page.getByTestId('find-act').click();
+      await page.getByTestId('find-add-picked').click();
+      await expect(toasts).toContainText('Saved Rhea Kapoor and Jonas Weber to People.', { timeout: 30_000 });
+      await expect(
+        rows.filter({ hasText: 'Rhea Kapoor' }).getByRole('link', { name: 'Saved, open' }),
+      ).toBeVisible();
+      // Message on LinkedIn: Send to many, with the three on LinkedIn, each message to read before anything goes
+      await page.getByTestId('find-pick-all').click();
+      await page.getByTestId('find-act').click();
+      await page.getByTestId('find-write-picked').click();
+      await expect(page).toHaveURL(/\/send\?batch=.+&via=linkedin$/, { timeout: 30_000 });
+      const msgs = page.getByTestId('send-many-row');
+      await expect(msgs).toHaveCount(3, { timeout: 30_000 });
+      for (const r of await msgs.all()) await expect(r).toHaveAttribute('data-channel', 'linkedin');
+      // nothing went anywhere from the menu: no message approved, no connection request
+      expect(api.calls.filter((c) => c.route === '/drafts/approve')).toHaveLength(0);
+      expect(api.calls.some((c) => c.route === '/source/connect')).toBe(false);
+    });
+
     test('Discover, Find people: criteria and filters are read, shown, changed, and the search runs again', async ({
       page,
     }) => {
