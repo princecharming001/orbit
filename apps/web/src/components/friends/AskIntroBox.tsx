@@ -15,6 +15,7 @@ export function AskIntroBox({
   user,
   friend,
   initialTarget,
+  initialNote,
   onSend,
   onClose,
   busy,
@@ -24,6 +25,8 @@ export function AskIntroBox({
   friend: Pick<Friend, 'userId' | 'name'>;
   /** a shared person already chosen (from the Map or a company page) */
   initialTarget?: string;
+  /** the note already written for this ask, put in the box once it arrives (the student's own words win) */
+  initialNote?: string;
   onSend: (target: FriendShare, note: string) => Promise<boolean>;
   onClose: () => void;
   busy?: boolean;
@@ -32,6 +35,9 @@ export function AskIntroBox({
   const [query, setQuery] = useState('');
   const [note, setNote] = useState('');
   const [pickedId, setPickedId] = useState<string | undefined>(initialTarget);
+  useEffect(() => {
+    if (initialNote) setNote((n) => n || initialNote.slice(0, ASK_NOTE_MAX));
+  }, [initialNote]);
   useEffect(() => {
     let live = true;
     void friendShares(user, friend.userId).then((r) => {

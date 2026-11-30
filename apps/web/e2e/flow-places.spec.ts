@@ -4,7 +4,7 @@ import { withFakeApi } from './fakeApi';
 import { loadDemo } from './helpers';
 
 /**
- * The student stays where they are: a friend is asked from the Map in a sheet over it, a plan on the Map keeps the
+ * The student stays where they are: a friend is asked from the Map in a panel over it, a plan on the Map keeps the
  * way back to its company, an intro is asked from Discover and from a profile without a trip to the Map, the chat
  * keeps the conversation on screen, and Settings and Send to many lead back to the page they were opened from.
  */
@@ -13,7 +13,7 @@ const panel = (page: Page) => page.getByTestId('panel');
 
 test.describe('Stay where you are', () => {
   test.setTimeout(150_000);
-  test('a friend is asked from the Map in a sheet: sent there, the row says Asked, the Map is still the Map', async ({
+  test('a friend is asked from the Map in a panel: ready to send, sent there, the row says Asked, the Map is still the Map', async ({
     page,
   }) => {
     const api = await withFakeApi(page);
@@ -45,6 +45,8 @@ test.describe('Stay where you are', () => {
     await expect(sheet.getByTestId('friend-ask-target')).toBeInViewport();
     await expect(sheet.getByTestId('friend-ask-picked')).toContainText('Dan Lee');
     await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
+    // it opens ready to send: the note is already written, and the student can change it
+    await expect(sheet.getByTestId('friend-ask-note')).toHaveValue(/would love 15 minutes with Dan/);
     await sheet
       .getByTestId('friend-ask-note')
       .fill('Junior at Cornell on payments infra, would love 15 minutes.');
