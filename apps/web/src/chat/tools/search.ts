@@ -18,6 +18,7 @@ import {
   runNetworkSearch,
   type SearchOutcome,
 } from '../../engine/networkSearch';
+import { isNameRead } from '../../engine/networkSearch/judge';
 import { climbLadder, type Ladder } from '../../engine/networkSearch/ladder';
 import { tableOfSet } from '../../engine/peopleSearch';
 import { z } from '../../zod';
@@ -25,6 +26,16 @@ import { clarifyResult } from '../clarify';
 import type { ResultEnvelope, ToolContext } from '../types';
 import { defineTool, err, ok } from './_shared';
 import { searchPeople } from './read';
+
+/**
+ * Who someone is (gender, where their name is from) is a criterion read from each person's name, like Discover's Find
+ * people: answered likely at most, shown as "A guess from their name", never refused and never put in unsupported.
+ */
+export const WHO_RULE =
+  'Who someone is goes here too, one criterion each, read from their name: "Is a woman" (girls, women, female), "Is a man" (guys, men, male), "Has a South Asian name" (brown, Desi, South Asian: brown means South Asian here), "Has an Indian name", "Has a Korean name", "Has a Chinese name", "Has an East Asian name", "Has a Hispanic or Latino name" (Hispanic, Latina, Latino; Latina is also "Is a woman"), "Is Black", "Has an Arab or Middle Eastern name", "Has a Persian name". Never a place, never unsupported.';
+
+export const UNSUPPORTED_RULE =
+  'Only what Orbit cannot check at all: age, salary, religion, sexuality, health, politics. Said back, never guessed. Who someone is (gender, heritage) is a criterion, never this.';
 
 const need = z
   .enum(['must', 'nice'])
@@ -253,14 +264,9 @@ const spec = z
       )
       .optional()
       .describe(
-        'At most 3 things no field above can say. Each is checked by reading each person, with a quote.',
+        `At most 3 things no field above can say. Each is checked by reading each person, with a quote. ${WHO_RULE}`,
       ),
-    unsupported: z
-      .array(z.string())
-      .optional()
-      .describe(
-        'Parts of the ask Orbit cannot check at all (age, ethnicity, salary). Said back to the student, never guessed.',
-      ),
+    unsupported: z.array(z.string()).optional().describe(UNSUPPORTED_RULE),
     sort: z
       .enum(['match', 'warmth', 'recent', 'name'])
       .optional()
@@ -389,8 +395,85 @@ async function tableData(o: Outcome, ladder?: Ladder) {
     /** someone in a related field or who used to work there: close to a match, not only someone to ask */
     nearFit: ladder?.nearFit,
     fallback: await fallbackSections(ladder),
+    /** the reply line of an ask about who someone is, read from names ("10 people at Berkeley you know whose ...") */
+    nameRead: undefined as string | undefined,
   };
 }
+
+/** What a criterion read from a name says, as the reply line words it: "Has a South Asian name" is South Asian. */
+function nameWord(criterion: string): string {
+  const t = criterion.trim().replace(/\.+$/, '');
+  if (/^is (?:an? (?:woman|girl)|female)$/i.test(t)) return 'female';
+  if (/^is (?:an? (?:man|guy)|male)$/i.test(t)) return 'male';
+  const m = /^has an? (.+) name$/i.exec(t);
+  return m ? m[1]! : t.replace(/^is (?:an? )?/i, '');
+}
+
+const ROLE_NOUN: Partial<Record<string, string>> = {
+  product: 'PMs',
+  engineering: 'engineers',
+  investing: 'investors',
+  design: 'designers',
+  banking: 'bankers',
+  consulting: 'consultants',
+  data_ml: 'people in data and ML',
+  people_recruiting: 'recruiters',
+};
+
+/** Who the ask was for, said back: the kind of person and where ("founders", " at Berkeley"). */
+function askedFor(spec: QuerySpec): { noun: string; where: string } {
+  const pos = (spec.positions ?? []).filter((p) => !p.negate);
+  const role = pos.find((p) => p.role)?.role;
+  const family = role?.families?.find((f) => ROLE_NOUN[f]);
+  const noun = role?.founder ? 'founders' : family ? ROLE_NOUN[family]! : 'people';
+  const companies = pos.flatMap((p) => p.company?.names ?? []);
+  const industries = pos.flatMap((p) => p.company?.industries ?? []);
+  const schools = (spec.schools ?? []).filter((s) => !s.negate).flatMap((s) => s.names);
+  const places = (spec.places ?? []).filter((p) => !p.negate).flatMap((p) => p.names);
+  const parts: string[] = [];
+  if (companies.length) parts.push(`at ${companies.join(' or ')}`);
+  if (schools.length) parts.push(`${companies.length ? 'from' : 'at'} ${schools.join(' or ')}`);
+  if (industries.length) parts.push(`in ${industries.join(' or ')}`);
+  else if (spec.keywords?.terms.length) parts.push(`in ${spec.keywords.terms[0]}`);
+  if (places.length) parts.push(`in ${places.join(' or ')}`);
+  return { noun, where: parts.length ? ` ${parts.join(' ')}` : '' };
+}
+
+/**
+ * The reply line for an ask about who someone is (gender, where a name is from): how many, who and where, what their
+ * names read as, and that it is a guess. "10 people at Berkeley you know whose names read South Asian and female.
+ * These are guesses from names." Undefined when no criterion is read from a name.
+ */
+export function nameReadLine(spec: QuerySpec, shown: number, passedFilters = shown): string | undefined {
+  const read = (spec.criteria ?? []).filter((c) => isNameRead(c.text)).map((c) => nameWord(c.text));
+  if (!read.length) return undefined;
+  const gender: string[] = read.filter((w) => w === 'female' || w === 'male');
+  let order = [...read.filter((w) => !gender.includes(w)), ...gender];
+  // the student's own word for it: Latina, Latino
+  const latin = order.indexOf('Hispanic or Latino');
+  if (latin >= 0 && gender.length === 1) {
+    order = order.filter((w) => w !== gender[0]);
+    order[latin] = gender[0] === 'female' ? 'Latina' : 'Latino';
+  }
+  const traits = order.length > 1 ? `${order.slice(0, -1).join(', ')} and ${order.at(-1)}` : order[0]!;
+  const { noun, where } = askedFor(spec);
+  const black = read.some((w) => /^black$/i.test(w))
+    ? ' A name rarely shows whether someone is Black, so most could not be read either way.'
+    : '';
+  if (!shown) {
+    if (!passedFilters) return `Nobody${where} you know has a name that reads ${traits}.${black}`;
+    const of = passedFilters === 1 ? `the 1 ${one(noun)}` : `the ${passedFilters} ${noun}`;
+    return `From their names alone, none of ${of}${where} you know ${passedFilters === 1 ? 'reads' : 'read'} as ${traits}.${black}`;
+  }
+  const who = shown === 1 ? one(noun) : noun;
+  const guess = `${shown === 1 ? 'This is a guess' : 'These are guesses'} from names.${black}`;
+  // fewer than the student asked for ("give me 10"): said, so the list is not read as a sample
+  if (spec.limit && shown < spec.limit)
+    return `Only ${shown} ${who}${where} you know ${shown === 1 ? 'has a name that reads' : 'have names that read'} ${traits}. ${guess}`;
+  return `${shown} ${who}${where} you know ${shown === 1 ? 'whose name reads' : 'whose names read'} ${traits}. ${guess}`;
+}
+
+const one = (noun: string) => (noun === 'people' ? 'person' : noun.replace(/s$/, ''));
 
 type TableData = Awaited<ReturnType<typeof tableData>>;
 
@@ -415,7 +498,18 @@ function fallbackLine(d: TableData): string {
     .join(', ');
 }
 
+/** The search ran without a reader (the no-key router), so what it was to read was left out: said, never refused. */
+const NO_READER = 'judgment checks need the AI, which is off right now';
+
 function summaryOf(d: TableData): string {
+  if (d.nameRead) return d.nameRead;
+  const s = countsLine(d);
+  return d.notes.includes(NO_READER)
+    ? `${s} Reading who someone is from their name needs the AI, which is off right now, so this lists everyone who fits the rest.`
+    : s;
+}
+
+function countsLine(d: TableData): string {
   const c = d.counts;
   const sure = c.strong;
   const likely = c.likely;
@@ -444,14 +538,16 @@ export function forModel(d: TableData) {
     setId: d.setId,
     // who could not be checked is only for explaining an empty answer
     counts: found ? { strong: d.counts.strong, likely: d.counts.likely } : d.counts,
-    replyStyle: found
-      ? 'The card already lists everyone. Answer in one or two short sentences: how many match, then name the two or three the student is closest to or talked with most recently, with their company. Write names exactly as given. Do not mention people who could not be checked.'
-      : NO_MATCH_STYLE,
+    replyStyle: d.nameRead
+      ? `${NAME_READ_STYLE}${found ? '' : NAME_READ_NONE} Reply line: "${d.nameRead}"`
+      : found
+        ? 'The card already lists everyone. Answer in one or two short sentences: how many match, then name the two or three the student is closest to or talked with most recently, with their company. Write names exactly as given. Do not mention people who could not be checked.'
+        : NO_MATCH_STYLE,
     notes: d.notes,
     relaxed: d.relaxed,
     unsupported: d.unsupported,
     notOnFile: found ? undefined : d.unknownBy,
-    nextStep: found ? undefined : nextRung(d),
+    nextStep: found || d.nameRead ? undefined : nextRung(d),
     nextTier: found
       ? undefined
       : d.fallback?.map((s) => ({
@@ -484,6 +580,14 @@ export function forModel(d: TableData) {
     shownToStudent: d.rows.length,
   };
 }
+
+/** How to word an answer about who someone is, read from names: the reply line, and nothing around it. */
+const NAME_READ_STYLE =
+  'The card lists everyone, each such column marked as a guess from their name. Answer with the reply line below, as written or in the same words, and nothing else: no names, no caveat beyond it, no lecture, never "I can\'t".';
+
+/** When no name read that way: the line, then one way on. */
+const NAME_READ_NONE =
+  ' Then one short offer: to list everyone who fits the rest of the ask, so the student can pick for themselves.';
 
 /** How to word an answer whose exact search found nobody (plan 36): the tier in one clause, then people. */
 const NO_MATCH_STYLE =
@@ -540,9 +644,9 @@ const flat = z
         "With alumOfMySchool: 'my high school' is high_school, 'my college' or 'my university' is college.",
       ),
     criteria: strings(
-      'At most 3 things no field can say ("works on AI agents"), checked by reading each person.',
+      `At most 3 things no field can say ("works on AI agents"), checked by reading each person. ${WHO_RULE}`,
     ),
-    unsupported: strings('Parts Orbit cannot check (age, salary): said back, never guessed.'),
+    unsupported: strings(UNSUPPORTED_RULE),
     refine: z
       .string()
       .optional()
@@ -647,24 +751,38 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
   const resolved = await resolveCompanyNames(input, ctx);
   if ('clarify' in resolved) return resolved.clarify;
   input = resolved.spec;
+  // who someone is, read from names: a first pass reads everyone who passes the filters in a line each (a hundred or
+  // so names to one call), and the close read goes to the ones it picks. No call per person.
+  const byName = (input.criteria ?? []).some((c) => (c.need ?? 'must') === 'must' && isNameRead(c.text));
   const out = await runNetworkSearch(ctx.user, input, {
     caller: ctx.caller,
     signal: ctx.signal,
     shown: input.limit,
+    ...(byName ? { screen: true } : {}),
   });
   if (!out.ok) return err(out.message);
-  // plan 36: nobody who fits, so the free rungs run now (related field, past jobs, intro paths, people to ask)
   const found = out.set.result.counts.strong + out.set.result.counts.likely;
-  const ladder = found
-    ? undefined
-    : await climbLadder(ctx.user, out.set, { now: ctx.now, signal: ctx.signal }).catch(() => undefined);
+  // the people who pass every filter (the job, the school), whatever their names read as
+  const passed = out.set.result.rows.filter((r) =>
+    r.checks
+      .filter((c) => c.need === 'must' && !c.key.startsWith('criterion:'))
+      .every((c) => c.answer === 'yes' || c.answer === 'likely'),
+  ).length;
+  // plan 36: nobody who fits, so the free rungs run now (related field, past jobs, intro paths, people to ask). An ask
+  // about who someone is that people passed the filters for has its answer already: none of their names read that way
+  const ladder =
+    found || (byName && passed)
+      ? undefined
+      : await climbLadder(ctx.user, out.set, { now: ctx.now, signal: ctx.signal }).catch(() => undefined);
   const d = await tableData(out, ladder);
   // people who fit: also as the table Discover's Find people draws, which the card shows (the same rows, the path to
   // each, the match, a column a criterion). The rungs of a search that found nobody keep their own card.
   const table = found && !ladder ? tableOfSet(out.set) : undefined;
-  const ui = table?.rows.length
-    ? { ...d, table: { query: out.set.ask, result: { ...table, rows: table.rows.slice(0, 40) } } }
-    : d;
+  const rows = table?.rows.slice(0, input.limit ?? 40) ?? [];
+  // with nobody to read names (no AI reachable), nothing was read: the counts line says what the filters found
+  if (!out.set.judgeUnavailable)
+    d.nameRead = nameReadLine(out.set.spec, table ? rows.length : Math.min(found, input.limit ?? 25), passed);
+  const ui = table?.rows.length ? { ...d, table: { query: out.set.ask, result: { ...table, rows } } } : d;
   return ok('people_table', ui, forModel(d), summaryOf(d));
 }
 
@@ -672,7 +790,7 @@ export const searchNetwork = defineTool({
   name: 'search_network',
   kind: 'read',
   description:
-    'Call this when the student asks who in their network fits a description: a role, company, kind of company (YC, big tech, a VC firm), school, place, industry, topic, or how they know them ("YC founders I know", "Berkeley alums at Stripe in SF", "PMs I have not talked to in a year"). Put each part of the sentence in its field; criteria only for what no field can say. Rows come with their evidence: strong rows are sure, likely rows rest on weaker evidence, people with nothing on file are counted, never guessed. Use search_people to find one person by name.',
+    'Call this when the student asks who in their network fits a description: a role, company, kind of company (YC, big tech, a VC firm), school, place, industry, topic, who they are as their name suggests (women, Indian, Latina), or how they know them ("YC founders I know", "Berkeley alums at Stripe in SF", "brown girls who go to Berkeley", "PMs I have not talked to in a year"). Put each part of the sentence in its field; criteria only for what no field can say. Rows come with their evidence: strong rows are sure, likely rows rest on weaker evidence, people with nothing on file are counted, never guessed. Use search_people to find one person by name.',
   input: flat,
   capabilities: ['network_search'],
   progress: 'Checking your network',

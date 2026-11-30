@@ -46,6 +46,47 @@ describe('compileSearch', () => {
     ]);
   });
 
+  it('reads who someone is as criteria read from names, beside the school, company, job or field', () => {
+    expect(compileSearch('give me 10 brown girls who go to berkeley that im connected with')).toEqual({
+      ask: 'give me 10 brown girls who go to berkeley that im connected with',
+      schools: [{ names: ['berkeley'] }],
+      criteria: [{ text: 'Has a South Asian name' }, { text: 'Is a woman' }],
+      limit: 10,
+    });
+    expect(compileSearch('indian guys at google i know')).toMatchObject({
+      positions: [{ company: { names: ['google'] } }],
+      criteria: [{ text: 'Has an Indian name' }, { text: 'Is a man' }],
+    });
+    expect(compileSearch('latina founders in my network')).toMatchObject({
+      positions: [{ role: { founder: true } }],
+      criteria: [{ text: 'Has a Hispanic or Latino name' }, { text: 'Is a woman' }],
+    });
+    expect(compileSearch('black women in finance i know')).toMatchObject({
+      keywords: { terms: ['finance'] },
+      criteria: [{ text: 'Is Black' }, { text: 'Is a woman' }],
+    });
+    // no "I know", but a kind of person beside a job or a company is a search for people
+    expect(compileSearch('find me korean engineers')).toMatchObject({
+      positions: [{ role: { families: ['engineering'] } }],
+      criteria: [{ text: 'Has a Korean name' }],
+    });
+    expect(compileSearch('women PMs at stripe')).toMatchObject({
+      positions: [{ role: { families: ['product'] }, company: { names: ['stripe'] } }],
+      criteria: [{ text: 'Is a woman' }],
+    });
+    // a school by that name is the school, not who someone is
+    const brownU = compileSearch('Brown alums I know');
+    expect(brownU?.schools).toEqual([{ names: ['Brown'] }]);
+    expect(brownU?.criteria).toBeUndefined();
+    expect(compileSearch('engineers I know who went to Brown')?.criteria).toBeUndefined();
+    expect(compileSearch('Indian Institute of Technology alums I know')?.criteria).toBeUndefined();
+    // "brown" and "Indian" said together are one criterion
+    expect(compileSearch('brown indian girls I know')?.criteria).toEqual([
+      { text: 'Has an Indian name' },
+      { text: 'Is a woman' },
+    ]);
+  });
+
   it('leaves other questions alone', () => {
     for (const t of [
       'who do I know at Stripe',
