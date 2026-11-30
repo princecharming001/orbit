@@ -220,15 +220,20 @@ export async function linkedinReader(ctx: Ctx): Promise<Response> {
 
 /** LinkedIn's people searches a day per student: a name typed into Add a person searches as it settles. */
 export const LINKEDIN_SEARCHES_PER_DAY = 80;
+/** People on one page of that search: LinkedIn's own page, so a name's first look is one search. */
+export const LINKEDIN_SEARCH_PAGE = 10;
 
 /**
- * POST /linkedin/search {q} → {ok, people} | {ok: false, reason}: people on LinkedIn a typed name or role finds, from
- * the student's own connected account (any degree), each with photo and headline, for Add a person. The same query
- * within the day answers from the audit log's count, never past LINKEDIN_SEARCHES_PER_DAY.
+ * POST /linkedin/search {q, cursor?} → {ok, people, cursor?} | {ok: false, reason}: people on LinkedIn a typed name or
+ * role finds, from the student's own connected account (any degree), each with photo and headline, for Add a person
+ * and the Map's search. A page of LINKEDIN_SEARCH_PAGE at a time: `cursor` (from the page before) asks for the next,
+ * and is one more search. Every page counts against LINKEDIN_SEARCHES_PER_DAY (the audit log's count).
  */
 export async function linkedinSearch(ctx: Ctx): Promise<Response> {
-  const body = (await readJson(ctx.req, { optional: true })) as { q?: unknown };
+  const body = (await readJson(ctx.req, { optional: true })) as { q?: unknown; cursor?: unknown };
   const q = typeof body.q === 'string' ? body.q.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  const cursor =
+    typeof body.cursor === 'string' && body.cursor.trim() ? body.cursor.trim().slice(0, 2000) : undefined;
   if (q.length < 2) throw badRequest('q must be at least 2 characters');
   const userId = ctx.userId!;
   const [a] = await ctx.db.sql<{ status: string; external_account_id: string | null }>`
@@ -245,7 +250,11 @@ export async function linkedinSearch(ctx: Ctx): Promise<Response> {
   if ((n?.n ?? 0) >= LINKEDIN_SEARCHES_PER_DAY) return json(200, { ok: false, reason: 'limit' });
   await ctx.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table) values (${userId}::uuid, 'user', 'linkedin.search', 'people')`;
-  const r = await unipile.searchPeople(a.external_account_id, q);
+  const r = await unipile.searchPeople(a.external_account_id, q, { limit: LINKEDIN_SEARCH_PAGE, cursor });
   if (!r.ok) return json(200, { ok: false, reason: 'error' });
-  return json(200, { ok: true, people: r.value });
+  return json(200, {
+    ok: true,
+    people: r.value.people,
+    ...(r.value.cursor ? { cursor: r.value.cursor } : {}),
+  });
 }

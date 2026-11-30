@@ -1577,9 +1577,16 @@ export function createFakeOrbitApi(
         if (state.linkedin.searchReason) return json(200, { ok: false, reason: state.linkedin.searchReason });
         const q = String(body.q ?? '').toLowerCase();
         state.linkedin.searches = [...(state.linkedin.searches ?? []), q];
+        // any typed word in the name, in the order given (LinkedIn's own guesses at a spelling come with the
+        // name), pages of ten: the cursor is where the next page starts
+        const all = (state.linkedin.found ?? []).filter((p) =>
+          q.split(' ').some((w) => p.name.toLowerCase().includes(w)),
+        );
+        const from = Number(/^fake:(\d+)$/.exec(String(body.cursor ?? ''))?.[1] ?? 0);
         return json(200, {
           ok: true,
-          people: (state.linkedin.found ?? []).filter((p) => p.name.toLowerCase().includes(q)),
+          people: all.slice(from, from + 10),
+          ...(from + 10 < all.length ? { cursor: `fake:${from + 10}` } : {}),
         });
       }
       // everything with one person, for their page

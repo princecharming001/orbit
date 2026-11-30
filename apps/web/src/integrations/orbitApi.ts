@@ -388,9 +388,9 @@ export interface ApiRoutes {
   '/linkedin/connect/start': [Record<string, never>, LinkedinConnectStartResponse];
   '/linkedin/status': [Record<string, never>, LinkedinStatusResponse];
   '/linkedin/search': [
-    { q: string },
+    { q: string; cursor?: string },
     (
-      | { ok: true; people: import('./unipile').LinkedInFound[] }
+      | { ok: true; people: import('./unipile').LinkedInFound[]; cursor?: string }
       | { ok: false; reason: 'not_connected' | 'unconfigured' | 'limit' | 'error' }
     ),
   ];

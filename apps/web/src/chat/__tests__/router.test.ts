@@ -753,3 +753,22 @@ describe('router: small talk when the conversation tools are not in the registry
     expect(r.text).toMatch(/^Try: /);
   });
 });
+
+describe('router: a pasted link', () => {
+  it('a job posting is the plan for it; a LinkedIn profile is a person, never a posting', () => {
+    const posting = 'https://boards.greenhouse.io/stripe/jobs/6120000';
+    expect(routeUtterance(`Here is the role I want ${posting}`, ctx())).toMatchObject({
+      kind: 'tool',
+      tool: 'plan_for_posting',
+      input: { url: posting },
+    });
+    for (const profile of [
+      'https://www.linkedin.com/in/reddysanya/',
+      'https://m.linkedin.com/in/reddysanya?utm_source=share',
+      'https://www.linkedin.com/in/ACoAABcdEfGhIjKlMnOpQrStUvWxYz012345',
+    ])
+      expect(routeUtterance(`Who can get me to her for a role? ${profile}`, ctx())).not.toMatchObject({
+        tool: 'plan_for_posting',
+      });
+  });
+});

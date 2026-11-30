@@ -245,8 +245,10 @@ interface PoolPerson {
   location: string;
   /** schools in their education (LinkedIn's school filter matches these) */
   schools: string[];
-  distance: 2 | 3;
+  distance: 1 | 2 | 3;
   mutuals?: number;
+  /** their public profile name, when it is not "first-last" (two people may share a name) */
+  slug?: string;
 }
 
 /** The six people search always had first (chat and Map tests name them), then a large generated pool. */
@@ -502,6 +504,53 @@ const SEARCH_POOL: PoolPerson[] = (() => {
   return out;
 })();
 
+/**
+ * People who share a surname, found only when a typed word is one of their names: LinkedIn's spelling guesses first
+ * (Sasya and Satya for "sanya reddy"), as LinkedIn lists them, and more than a page of them, so the Map's search shows
+ * its exact names first and pages with See more. Two are called Sanya Reddy.
+ */
+const NAMESAKES: PoolPerson[] = (
+  [
+    ['Sasya', 'Data Analyst at Deloitte', 2],
+    ['Sanya', 'Accounting Co-op at BXP', 2, 'sanya-reddy-bxp'],
+    ['Satya', 'Software Engineer at Microsoft', 3],
+    ['Saniya', 'Student at Purdue University', 3],
+    ['Sonia', 'Product Marketing Manager at Adobe', 2],
+    ['Sanjana', 'Business Analyst at Accenture', 3],
+    ['Surya', 'Software Engineer at Stripe', 1],
+    ['Sania', 'Research Assistant at Georgia Tech', 3],
+    ['Shreya', 'Product Designer at Figma', 2],
+    ['Sandhya', 'Data Scientist at Capital One', 3],
+    ['Sahana', 'Consultant at Deloitte', 3],
+    ['Sanya', 'exploring + building', 2, 'reddysanya'],
+    ['Sathvik', 'Investment Banking Analyst at Evercore', 3],
+    ['Sneha', 'Software Engineer at Google', 2],
+  ] as [string, string, 1 | 2 | 3, string?][]
+).map(([first, headline, distance, slug]) => {
+  const at = / at (.+)$/.exec(headline);
+  return {
+    first,
+    last: 'Reddy',
+    headline,
+    title: at ? headline.slice(0, at.index) : '',
+    company: at?.[1] ?? '',
+    location: 'San Francisco Bay Area',
+    schools: [],
+    distance,
+    ...(slug ? { slug } : {}),
+  };
+});
+
+/** Someone in the mock search pools by their public profile name or member id, as a pasted profile link names them. */
+export function mockLinkedInFoundAt(identifier: string): LinkedInFound | undefined {
+  const id = identifier.toLowerCase();
+  const p = [...SEARCH_POOL, ...NAMESAKES].find((x) => {
+    const slug = poolSlug(x);
+    return slug === id || `demo-search-${slug}` === id;
+  });
+  return p ? toFound(p) : undefined;
+}
+
 const HUES = [12, 28, 160, 200, 220, 260, 290, 330];
 const SKIN = ['#f2d3b8', '#e0b48f', '#c68c5d', '#9a6440', '#6e4428'];
 const HAIR = ['#2b1d16', '#4a3121', '#7a4b2a', '#b98a4e', '#1c1c1c', '#5c5c5c'];
@@ -518,8 +567,10 @@ function mockPhoto(seedText: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+const poolSlug = (p: PoolPerson) => p.slug ?? `${p.first}-${p.last}`.toLowerCase();
+
 function toFound(p: PoolPerson): LinkedInFound {
-  const slug = `${p.first}-${p.last}`.toLowerCase();
+  const slug = poolSlug(p);
   return {
     memberId: `demo-search-${slug}`,
     name: `${p.first} ${p.last}`,
@@ -554,7 +605,12 @@ export function mockLinkedInSearchPage(
     .split(/\W+/)
     .filter((w) => w.length > 2);
   const company = normalizeCompany(q.company);
-  const matches = SEARCH_POOL.filter(
+  // a name that is one of the namesakes' is a search for people by that name: only they come up, as on LinkedIn;
+  // anything else searches the whole pool, the keywords only ranking it
+  const named = (p: PoolPerson) => words.some((w) => w === lower(p.first) || w === lower(p.last));
+  const byName = NAMESAKES.filter(named);
+  const pool = byName.length ? [...byName, ...SEARCH_POOL.filter(named)] : SEARCH_POOL;
+  const matches = pool.filter(
     (p) =>
       (!q.title || titleSimilarity(p.title, q.title) >= 0.5) &&
       (!company || normalizeCompany(p.company) === company) &&

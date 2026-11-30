@@ -16,6 +16,7 @@ import {
 } from '../components/discover/cards';
 import { CardSkeleton, FeedFilters, type FeedSort } from '../components/discover/parts';
 import { LinkedInImportButton } from '../components/LinkedInImport';
+import { ProfileLinkCard } from '../components/ProfileLink';
 import { StrengthDots } from '../components/people/shared';
 import { TargetPlanCard } from '../components/TargetPlanCard';
 import { db } from '../db/schema';
@@ -483,7 +484,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            // plan 23 §4.1: a job link pasted here becomes the plan
+            // plan 23 §4.1: a job link pasted here becomes the plan (a LinkedIn profile is a person, shown below)
             if (e.key === 'Enter' && linkIn(q) && isJobLink(q)) void openJob(q);
           }}
           placeholder="Search your network, or paste a job link"
@@ -509,6 +510,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       )}
       {job?.state === 'error' && <p className="mb-4 text-[13px] text-ink-2">{job.message}</p>}
       {jobPlan && <TargetPlanCard plan={jobPlan} className="mb-6" />}
+      <ProfileLinkCard user={user} text={q} className="mb-4" />
       {searchHits.length > 0 && (
         <div className="mb-6 border border-line rounded-[var(--radius-card)] divide-y divide-line">
           {searchHits.map((p) => (

@@ -5,6 +5,7 @@
  * a company name alone, or a line like "Software Engineer Intern at Stripe".
  */
 import type { PostingInfo } from '@orbit/core';
+import { normalizeLinkedInUrl } from '@orbit/core';
 import { usesMockConnectors } from './connectorsMock';
 import { unipileProxyCall } from './unipile';
 
@@ -28,8 +29,21 @@ export type PostingRead =
       message: string;
     };
 
-/** A job link: an address on the web, pasted as it is. */
+/**
+ * A LinkedIn profile pasted as it is, in any form ("linkedin.com/in/jane-doe", "https://m.linkedin.com/in/jane-doe/?
+ * utm_source=share", a member id link "/in/ACoAA..."): the profile's link in the one form Orbit keeps, else undefined.
+ * A profile is a person, never a job.
+ */
+export function linkedInProfileLink(text: string): string | undefined {
+  const t = text.trim();
+  if (!t || /\s/.test(t)) return undefined;
+  if (!/^(https?:\/\/)?([\w-]+\.)*linkedin\.com\/(mwlite\/)?in\/[^/?#\s]+/i.test(t)) return undefined;
+  return normalizeLinkedInUrl(t);
+}
+
+/** A job link: an address on the web, pasted as it is. A LinkedIn profile is a person, not a job. */
 export function isJobLink(text: string): boolean {
+  if (linkedInProfileLink(text)) return false;
   return (
     /^\s*(https?:\/\/|www\.)\S+\s*$/i.test(text) ||
     /^\s*[\w-]+(\.[\w-]+)+\/\S*(job|career|posting|position|opening|requisition|gh_jid)\S*\s*$/i.test(text)

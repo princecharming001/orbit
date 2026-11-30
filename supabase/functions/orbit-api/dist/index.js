@@ -22976,11 +22976,11 @@ function createUnipileSync(opts) {
         schema: z.looseObject({ url: z.string() })
       });
     },
-    async searchPeople(accountId, keywords, limit = 8) {
+    async searchPeople(accountId, keywords, o = {}) {
       if (!configured2) return no2();
       const r = await requestJson(opts, {
         provider: "unipile",
-        url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit })}`,
+        url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
         method: "POST",
         headers: headers2(),
         body: { api: "classic", category: "people", keywords, network_distance: [1, 2, 3] },
@@ -22993,15 +22993,18 @@ function createUnipileSync(opts) {
       };
       return {
         ok: true,
-        value: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
-          memberId: p2.id,
-          name: p2.name.trim(),
-          headline: p2.headline?.trim() || void 0,
-          location: p2.location?.trim() || void 0,
-          profileUrl: p2.public_profile_url || p2.profile_url || void 0,
-          pictureUrl: p2.profile_picture_url || void 0,
-          distance: degree(p2.network_distance)
-        }))
+        value: {
+          people: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
+            memberId: p2.id,
+            name: p2.name.trim(),
+            headline: p2.headline?.trim() || void 0,
+            location: p2.location?.trim() || void 0,
+            profileUrl: p2.public_profile_url || p2.profile_url || void 0,
+            pictureUrl: p2.profile_picture_url || void 0,
+            distance: degree(p2.network_distance)
+          })),
+          cursor: r.value.cursor || void 0
+        }
       };
     }
   };
@@ -23159,9 +23162,11 @@ async function linkedinReader(ctx) {
   });
 }
 var LINKEDIN_SEARCHES_PER_DAY = 80;
+var LINKEDIN_SEARCH_PAGE = 10;
 async function linkedinSearch(ctx) {
   const body3 = await readJson(ctx.req, { optional: true });
   const q = typeof body3.q === "string" ? body3.q.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  const cursor = typeof body3.cursor === "string" && body3.cursor.trim() ? body3.cursor.trim().slice(0, 2e3) : void 0;
   if (q.length < 2) throw badRequest("q must be at least 2 characters");
   const userId = ctx.userId;
   const [a] = await ctx.db.sql`
@@ -23178,9 +23183,13 @@ async function linkedinSearch(ctx) {
   if ((n?.n ?? 0) >= LINKEDIN_SEARCHES_PER_DAY) return json(200, { ok: false, reason: "limit" });
   await ctx.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table) values (${userId}::uuid, 'user', 'linkedin.search', 'people')`;
-  const r = await unipile.searchPeople(a.external_account_id, q);
+  const r = await unipile.searchPeople(a.external_account_id, q, { limit: LINKEDIN_SEARCH_PAGE, cursor });
   if (!r.ok) return json(200, { ok: false, reason: "error" });
-  return json(200, { ok: true, people: r.value });
+  return json(200, {
+    ok: true,
+    people: r.value.people,
+    ...r.value.cursor ? { cursor: r.value.cursor } : {}
+  });
 }
 
 // supabase/functions/orbit-api/routes/calls.ts

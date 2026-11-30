@@ -248,16 +248,19 @@ describe('/linkedin/search', () => {
               },
               { id: 'ACo2', name: '' },
             ],
+            // a next page, until the page asked for is the next one
+            cursor: String(u).includes('cursor=') ? null : 'c2',
           }),
           { status: 200 },
         );
       }) as typeof fetch,
     });
-    const search = async (q: string) =>
-      (await (await handler(post('/linkedin/search', token, { q }))).json()) as {
+    const search = async (q: string, cursor?: string) =>
+      (await (await handler(post('/linkedin/search', token, { q, cursor }))).json()) as {
         ok: boolean;
         reason?: string;
         people?: unknown[];
+        cursor?: string;
       };
     expect(await search('Priya')).toEqual({ ok: false, reason: 'not_connected' });
     await t.db.sql`
@@ -275,9 +278,21 @@ describe('/linkedin/search', () => {
           distance: 2,
         },
       ],
+      cursor: 'c2',
     });
-    expect(calls[0]!.url).toContain('/api/v1/linkedin/search?account_id=acc-9');
-    expect(calls[0]!.body).toMatchObject({ api: 'classic', category: 'people', keywords: 'Priya Shah' });
+    // LinkedIn's page of ten, any degree
+    expect(calls[0]!.url).toContain('/api/v1/linkedin/search?account_id=acc-9&limit=10');
+    expect(calls[0]!.url).not.toContain('cursor=');
+    expect(calls[0]!.body).toMatchObject({
+      api: 'classic',
+      category: 'people',
+      keywords: 'Priya Shah',
+      network_distance: [1, 2, 3],
+    });
+    // See more: the next page with the cursor, one more search; the last page has no cursor
+    expect((await search('Priya Shah', 'c2')).cursor).toBeUndefined();
+    expect(calls[1]!.url).toContain('cursor=c2');
+    expect(calls).toHaveLength(2);
     // a day's searches are capped: a typed name settles into one, never one per key
     await t.db.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table)
