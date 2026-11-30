@@ -26,9 +26,8 @@ import { dismissSuggestion, restoreSuggestion } from '../engine/send';
 import { applyStage, decideProposedStage } from '../engine/stages';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { answerTrustOffer, LADDER_WORDS, type LadderKind } from '../engine/trust';
-import { opensWarmUpSheet } from '../engine/warmupAuto';
+import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import { Avatar, Button, cx, useToast, useWorking } from '../ui';
 import { runApproval } from './approve';
 import { BreakerCard } from './autopilot/NeedsYou';
@@ -37,6 +36,7 @@ import { DraftEditor, OutboxStatus } from './DraftEditor';
 import { WhyThem } from './discover/parts';
 import { MergePair } from './MergePair';
 import { SocialAskCard } from './SocialPeople';
+import { useStartWarmUp } from './StartWarmUp';
 import { useAutoWarmUp } from './WarmUpCard';
 
 /** Kept here for older imports; the labels live in the engine so the chat and the cards share them. */
@@ -79,6 +79,7 @@ export function SuggestionCard({
   const toast = useToast();
   const [open, setOpen] = useState(!!defaultOpen);
   const [busy, setBusy] = useState(false);
+  const oneClick = useStartWarmUp();
   // only a warm-up step card asks whether Orbit could run the rest (one small read, not one per card on the page)
   const canAutoWarmUp = useAutoWarmUp(s.kind === 'warm_up_engage' ? (user ?? undefined) : undefined);
   const working = useWorking();
@@ -296,9 +297,9 @@ export function SuggestionCard({
     if (!person) return;
     setBusy(true);
     try {
-      // Orbit can run it: the start sheet shows the plan and the comment, and Start is pressed there
-      if (await opensWarmUpSheet(user, person.id)) {
-        openWarmUpSheet({ personId: person.id, source: 'recommendation' });
+      // Orbit can run it: it starts in one click (the comment waits for the student's OK on the plan)
+      if (await orbitRunsWarmUp(user, person.id)) {
+        await oneClick.start(person.id, 'recommendation');
         return;
       }
       await startWarmUpOrOutreach(user, person.id, 'linkedin', 'recommendation');
@@ -419,10 +420,11 @@ export function SuggestionCard({
           <Button
             size={sm}
             variant="ghost"
-            onClick={() => openWarmUpSheet({ personId: person.id, source: chat.source })}
+            loading={oneClick.busy === person.id}
+            onClick={() => void oneClick.start(person.id, chat.source)}
             data-testid="warmup-hand-over"
           >
-            Let Orbit run it
+            Start warm-up
           </Button>
         )}
       </>

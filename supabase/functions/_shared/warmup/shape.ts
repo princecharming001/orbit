@@ -1,6 +1,7 @@
 /**
- * An automated warm-up as the browser receives it (core's `WarmUpRun`): the run with its steps, and nothing of how it
- * is carried out (the Unipile account, the person's LinkedIn ids, the post's id, the draft the comment started as).
+ * An automated warm-up as the browser receives it (core's `WarmUpRun`): the run with its steps, the comment Orbit
+ * drafted and whether the student has decided on it, and nothing of how it is carried out (the Unipile account, the
+ * person's LinkedIn ids, the post's id).
  * /sync/pull and the warm-up routes shape a row the same way, through here.
  */
 import type { WarmUpRun, WarmUpRunStep } from '@orbit/core/warmup/auto';
@@ -13,8 +14,6 @@ export const WARMUP_PRIVATE_COLUMNS = [
   'target_slug',
   'connected_at_start',
   'post_id',
-  'comment_draft',
-  'comment_approved_at',
   'timezone',
   'warm_up_days',
   'notified_at',
@@ -70,6 +69,9 @@ export function warmupRunFrom(r: Record<string, unknown>): WarmUpRun {
         }
       : {}),
     comment: typeof r.comment === 'string' ? r.comment : null,
+    // the draft only while it waits for the OK: once decided, the approved words are the comment
+    ...(text(r.commentDraft) && !isoOf(r.commentApprovedAt) ? { commentDraft: text(r.commentDraft) } : {}),
+    ...(isoOf(r.commentApprovedAt) ? { commentApprovedAt: isoOf(r.commentApprovedAt) } : {}),
     steps,
     startedAt: started,
     readyAt: isoOf(r.readyAt) ?? started,

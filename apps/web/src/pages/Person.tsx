@@ -40,6 +40,7 @@ import { STAGE_COLOR, StrengthDots } from '../components/people/shared';
 import { TieScoreCard } from '../components/people/TieScoreCard';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
 import { PersonSocialCard, SocialHandles } from '../components/SocialPeople';
+import { StartWarmUpOffer, useStartWarmUp } from '../components/StartWarmUp';
 import { SuggestionCard } from '../components/SuggestionCard';
 import { useAutoWarmUp, WarmUpCard } from '../components/WarmUpCard';
 import { db } from '../db/schema';
@@ -75,7 +76,6 @@ import { conversationCounts, groupTimeline, type TimelineRow } from '../engine/t
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import {
   Avatar,
   Button,
@@ -343,6 +343,7 @@ export function PersonPage() {
   const summarizing = useWorking();
   const [warmUpChoice, setWarmUpChoice] = useState(false);
   const canAutoWarmUp = useAutoWarmUp(user ?? undefined);
+  const oneClick = useStartWarmUp();
   const [asking, setAsking] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [early, setEarly] = useState<string>();
@@ -776,6 +777,7 @@ export function PersonPage() {
             >
               Write to {person.firstName}
             </Button>
+            <StartWarmUpOffer personId={person.id} chat={chat} />
             {/* on a phone the tabs fill their row, so Prep sits up here beside Write */}
             <PrepButton
               event={nextEvent ?? pastEvent}
@@ -923,13 +925,13 @@ export function PersonPage() {
             {/* the choice stays open while Claude writes, so the click shows; it closes once there is something */}
             <Button
               variant="primary"
-              disabled={busy}
-              loading={drafting.busy === 'warmup'}
+              disabled={busy || !!oneClick.busy}
+              loading={drafting.busy === 'warmup' || oneClick.busy === person.id}
               onClick={async () => {
-                // Orbit can run it: the plan and the comment are shown first, and Start is pressed there
+                // Orbit can run it: it starts here in one click; the comment waits for the student's OK on the plan
                 if (canAutoWarmUp) {
-                  setWarmUpChoice(false);
-                  openWarmUpSheet({ personId: person.id, source: 'manual' });
+                  const r = await oneClick.start(person.id, 'manual');
+                  if (r && r.kind !== 'refused') setWarmUpChoice(false);
                   return;
                 }
                 await compose('outreach', { confirmed: true }, 'warmup');

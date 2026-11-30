@@ -32,9 +32,9 @@ import {
   undoQueued,
 } from '../../engine/send';
 import { draftLists, startedDrafts } from '../../engine/today';
-import { opensWarmUpSheet } from '../../engine/warmupAuto';
+import { orbitRunsWarmUp } from '../../engine/warmupAuto';
+import { startWarmUpOneClick } from '../../engine/warmupOneClick';
 import { isServerUser } from '../../integrations/orbitApi';
-import { openWarmUpSheet } from '../../state/warmUpSheet';
 import { z } from '../../zod';
 import type { ToolContext } from '../types';
 import {
@@ -179,16 +179,28 @@ export const createDraft = defineTool({
       }
       kind = next.kind;
     }
-    // Orbit can run the warm-up itself (an Orbit account with LinkedIn connected): the plan and the comment go on
-    // screen for the student to approve, and nothing starts until they press Start there
-    if (kind === 'outreach' && input.warmUp === 'start' && (await opensWarmUpSheet(ctx.user, person.id))) {
-      openWarmUpSheet({ personId: person.id, source: 'manual' });
-      const out = { warmUpSheet: true, person: personRef(person) };
+    // Orbit can run the warm-up itself (an Orbit account with LinkedIn connected): the student asked to start it (in
+    // words, or with the Start warm-up button), so it starts in one click. The profile view and the like are
+    // scheduled; the comment Orbit drafts waits for the student's OK on the plan and is never posted without it.
+    if (kind === 'outreach' && input.warmUp === 'start' && (await orbitRunsWarmUp(ctx.user, person.id))) {
+      const r = await startWarmUpOneClick(ctx.user, person.id, 'manual', ctx.now);
+      if (r.kind === 'refused') {
+        const out = { warmUpStarted: false, person: personRef(person) };
+        return ok('text', out, out, `${r.notice.text} Nothing has started.`, `/people/${person.id}`);
+      }
+      const out = {
+        warmUpStarted: true,
+        ...(r.chat ? { chatId: r.chat.id } : {}),
+        person: personRef(person),
+        byOrbit: r.kind === 'started',
+      };
       return ok(
         'text',
         out,
         out,
-        `The warm-up plan for ${person.firstName} is open on the screen: the days, the post Orbit picked and the comment it drafted. Nothing has started. Tell the student to read the comment, change it or leave it out, and press Start there. After that Orbit does the steps from their LinkedIn and says when it is done.`,
+        r.kind === 'started'
+          ? `${r.notice.text} The comment Orbit drafted waits for the student's OK on the plan (Post this comment, Edit or Skip); it is never posted without it. Orbit says when the warm-up is done and offers the first message.`
+          : r.notice.text,
         `/people/${person.id}`,
       );
     }

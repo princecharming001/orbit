@@ -1,0 +1,175 @@
+/**
+ * A warm-up's progress as a thin segmented bar: one segment per step, with a small node where each step falls. Done
+ * steps are filled, the next step has a ring, later steps are light. Hovering or focusing a node names the step with
+ * its day and where it stands ("Viewed Sean's profile · Mon", "Comment on that post · waiting for your OK"); a click
+ * or a tap on it opens the plan (`onOpen`), as a tap anywhere on the bar does where the bar sits on a card.
+ *
+ * Used wherever a warm-up's progress shows: the pipeline card, the person page's warm-up card and the plan's header.
+ */
+import {
+  type CoffeeChat,
+  WARMUP_STEP_NOTE_WORDS,
+  type WarmUpAction,
+  type WarmUpStepNote,
+  warmUpCommentState,
+} from '@orbit/core';
+import { Fragment } from 'react';
+import { cx } from '../ui';
+import { Tooltip } from '../ui/Tooltip';
+
+export type ProgressState = 'done' | 'next' | 'later' | 'skipped';
+
+export interface ProgressStep {
+  key: string;
+  state: ProgressState;
+  /** the words of its tooltip and its name */
+  text: string;
+}
+
+/** Why a step was skipped, in a few words after "Skipped: ". */
+const SKIP_WORDS: Record<WarmUpStepNote, string> = {
+  post_gone: 'the post is gone',
+  failed: 'LinkedIn did not take it',
+  unconfirmed: 'LinkedIn did not confirm it',
+  already_reacted: 'you had already reacted',
+  stopped: 'the warm-up stopped',
+  no_profile: 'no LinkedIn profile found',
+  not_approved: 'the comment had no OK',
+  left_out: 'you left the comment out',
+};
+
+const noteOf = (words: string | undefined): WarmUpStepNote | undefined =>
+  (Object.entries(WARMUP_STEP_NOTE_WORDS) as [WarmUpStepNote, string][]).find(([, w]) => w === words)?.[0];
+
+/** "Mon", or "today" for a step still to come today, in the student's time zone. */
+function dayWord(iso: string, now: Date, tz?: string, upcoming = false): string {
+  const key = (d: Date) => {
+    try {
+      return d.toLocaleDateString('en-CA', { timeZone: tz || undefined });
+    } catch {
+      return d.toLocaleDateString('en-CA');
+    }
+  };
+  const d = new Date(iso);
+  if (upcoming && key(d) <= key(now)) return 'today';
+  try {
+    return d.toLocaleDateString('en-US', { weekday: 'short', timeZone: tz || undefined });
+  } catch {
+    return d.toLocaleDateString('en-US', { weekday: 'short' });
+  }
+}
+
+function stepText(a: WarmUpAction, whose: string, waiting: boolean, day: string): string {
+  if (a.skippedAt && !a.doneAt) {
+    const note = noteOf(a.autoNote);
+    return `Skipped: ${note ? SKIP_WORDS[note] : 'you skipped it'}`;
+  }
+  const done = !!a.doneAt;
+  switch (a.kind) {
+    case 'view_profile':
+      return `${done ? 'Viewed' : 'View'} ${whose} profile · ${day}`;
+    case 'react_post':
+      return `${done ? 'Liked' : 'Like'} their post · ${day}`;
+    case 'comment_post':
+      return done
+        ? `Commented on that post · ${day}`
+        : `Comment on that post · ${waiting ? 'waiting for your OK' : day}`;
+    default:
+      return `${done ? 'Followed' : 'Follow'} them · ${day}`;
+  }
+}
+
+/** The bar's steps for a chat's warm-up, in order, with the words each node says. */
+export function warmUpProgressSteps(o: {
+  plan: NonNullable<CoffeeChat['warmUp']>;
+  firstName: string;
+  now?: Date;
+  tz?: string;
+}): ProgressStep[] {
+  const now = o.now ?? new Date();
+  const first = o.firstName.trim() || 'their';
+  const whose = first === 'their' ? 'their' : /s$/i.test(first) ? `${first}'` : `${first}'s`;
+  const waiting = warmUpCommentState(o.plan).state === 'waiting';
+  let nextSeen = false;
+  const out: ProgressStep[] = o.plan.actions.map((a) => {
+    const open = !a.doneAt && !a.skippedAt;
+    const state: ProgressState = a.doneAt ? 'done' : a.skippedAt ? 'skipped' : nextSeen ? 'later' : 'next';
+    if (open) nextSeen = true;
+    const day = dayWord(a.doneAt ?? a.dueAt, now, o.tz, open);
+    return { key: a.id, state, text: stepText(a, whose, waiting && a.kind === 'comment_post', day) };
+  });
+  // Orbit's plan for someone who posted nothing lately is the view alone: the bar says why it is short
+  if (o.plan.auto && !o.plan.actions.some((a) => a.kind === 'react_post' || a.kind === 'comment_post'))
+    out.push({ key: 'no_post', state: 'skipped', text: 'Skipped: no recent post' });
+  return out;
+}
+
+export function WarmUpProgress({
+  steps,
+  auto,
+  onOpen,
+  className,
+}: {
+  steps: ProgressStep[];
+  /** Orbit runs it: done steps in the accent colour (by hand: in grey) */
+  auto: boolean;
+  /** a click or tap on a node: the plan */
+  onOpen?: () => void;
+  className?: string;
+}) {
+  if (!steps.length) return null;
+  const done = steps.filter((s) => s.state === 'done').length;
+  return (
+    <div
+      className={cx('relative z-20 flex items-center h-[7px]', className)}
+      role="group"
+      aria-label={`Warm-up steps, ${done} of ${steps.length} done`}
+      data-testid="warmup-bar"
+    >
+      {steps.map((s) => (
+        <Fragment key={s.key}>
+          <span
+            className={cx(
+              'h-[3px] min-w-[6px] flex-1 rounded-full mr-[3px]',
+              s.state === 'done' ? (auto ? 'bg-accent' : 'bg-ink-3') : 'bg-line-2',
+            )}
+            aria-hidden
+            data-testid="warmup-bar-segment"
+            data-state={s.state}
+          />
+          <Tooltip text={s.text} className="inline-flex shrink-0 -my-[8.5px] -ml-[8.5px] -mr-[5.5px]">
+            <button
+              type="button"
+              // the dot is 7px; the target around it is 24px, for a pointer, a finger and a focus ring
+              className="group/node grid size-6 place-items-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              aria-label={s.text}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpen?.();
+              }}
+              data-testid="warmup-bar-node"
+              data-state={s.state}
+            >
+              <span
+                className={cx(
+                  'block size-[7px] rounded-full transition-transform group-hover/node:scale-125 group-focus-visible/node:scale-125',
+                  s.state === 'done'
+                    ? auto
+                      ? 'bg-accent'
+                      : 'bg-ink-3'
+                    : s.state === 'next'
+                      ? 'bg-canvas border-[1.5px] border-accent'
+                      : s.state === 'skipped'
+                        ? 'bg-line'
+                        : 'bg-canvas border border-line',
+                )}
+                aria-hidden
+              />
+            </button>
+          </Tooltip>
+        </Fragment>
+      ))}
+    </div>
+  );
+}

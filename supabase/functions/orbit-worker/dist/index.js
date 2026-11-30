@@ -41092,7 +41092,7 @@ async function runWarmupStep(s, userId, stepId) {
   const [st] = await db2.sql`
     select s.id, s.seq, s.kind, s.due_at, s.status, s.attempts, s.result, s.warmup_id,
            w.person_id, w.status as run_status, w.linkedin_account, w.target_member_id, w.target_slug, w.post_id,
-           w.comment, w.timezone
+           w.comment, w.comment_approved_at, w.timezone
       from orbit.warmup_steps s join orbit.warmups w on w.id = s.warmup_id
      where s.id = ${stepId}::uuid and s.user_id = ${userId}::uuid and w.user_id = ${userId}::uuid`;
   if (!st) return { kind: "nothing", why: "no such step" };
@@ -41113,6 +41113,8 @@ async function runWarmupStep(s, userId, stepId) {
     await stopRun(db2, userId, st.warmup_id, stop.reason, now);
     return { kind: "stopped", reason: stop.reason };
   }
+  if (st.kind === "comment_post" && st.comment === null)
+    return skip(st.comment_approved_at ? "left_out" : "not_approved");
   const acct = await ownLinkedin(db2, userId);
   if (acct?.status !== "active" || !acct.accountId || acct.accountId !== st.linkedin_account)
     return defer("account", tomorrow());
@@ -41125,7 +41127,6 @@ async function runWarmupStep(s, userId, stepId) {
     return skip(ambiguousComment ? "unconfirmed" : "failed");
   }
   if (st.kind !== "view_profile" && !st.post_id) return skip("post_gone");
-  if (st.kind === "comment_post" && st.comment === null) return skip("stopped");
   const target = st.target_member_id ?? st.target_slug;
   if (st.kind === "view_profile" && !target) return skip("no_profile");
   if (st.kind === "view_profile") {

@@ -8,11 +8,12 @@ import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { useSession } from '../../state/session';
 import { openWarmUpPlan } from '../../state/warmUpPlan';
-import { openWarmUpSheet } from '../../state/warmUpSheet';
-import { Avatar, cx, relDate, Select, Skeleton } from '../../ui';
+import { Avatar, Button, cx, relDate, Select, Skeleton } from '../../ui';
 import { LogoText } from '../CompanyLogo';
 import { chatTimeLabel } from '../ScheduleChat';
+import { useStartWarmUp } from '../StartWarmUp';
 import { useAutoWarmUp } from '../WarmUpCard';
+import { WarmUpProgress, warmUpProgressSteps } from '../WarmUpProgress';
 import { NextStepPill } from './NextStep';
 import { daysLabel, STAGE_COLOR, wentQuiet } from './shared';
 
@@ -568,9 +569,10 @@ function CardWhen({
 }
 
 /**
- * A warm-up on its pipeline card. Orbit running it: what it has done and the next step's day, nothing to do. Done by
- * hand (or handed back): the steps done, and "Let Orbit run it" when Orbit can run warm-ups for the student. A click
- * on the line opens the whole plan, step by step (WarmUpPlanView).
+ * A warm-up on its pipeline card, on one calm line with its segmented bar (WarmUpProgress: hover or focus a node for
+ * the step and its day). Not started by Orbit (the steps are by hand): "Warm-up · 3 steps" and a small Start button
+ * when Orbit can run it, which starts it in one click. Orbit running it: "Warm-up · 1 of 3 · next Thu". Done: "Warmed
+ * up" and what comes next. A click on the line opens the whole plan, step by step (WarmUpPlanView).
  */
 function WarmUpLine({
   chat,
@@ -583,61 +585,72 @@ function WarmUpLine({
   person: Person;
   canAuto: boolean;
 }) {
+  const { user } = useSession();
+  const { start, busy } = useStartWarmUp();
   const total = warmUp.actions.length;
   const done = warmUp.actions.filter((a) => a.doneAt || a.skippedAt).length;
   const next = warmUp.actions.find((a) => !a.doneAt && !a.skippedAt);
   const status = warmUp.auto?.status;
   const running = status === 'running';
+  const over = status === 'done' || (!next && total > 0);
   const nextDay = next
     ? new Date(next.dueAt) <= new Date()
       ? 'today'
       : new Date(next.dueAt).toLocaleDateString('en-US', { weekday: 'short' })
     : undefined;
   // one short line: what it is and how far along; the plan (a click away) has the rest
-  const words =
-    status === 'done' || (!next && total > 0)
-      ? 'Warmed up'
-      : running
-        ? `Orbit is running it${nextDay ? ` · next ${nextDay}` : ''}`
+  // done: the card's next step (the first message) shows as its pill above
+  const words = over
+    ? 'Warmed up'
+    : running
+      ? `Warm-up · ${done} of ${total}${nextDay ? ` · next ${nextDay}` : ''}`
+      : done === 0
+        ? `Warm-up · ${total} ${total === 1 ? 'step' : 'steps'}`
         : `Warm-up · ${done} of ${total}`;
+  const canStart = !running && !over && !!next && canAuto;
+  const steps = warmUpProgressSteps({ plan: warmUp, firstName: person.firstName, tz: user?.timezone });
+  const open = () => openWarmUpPlan({ chatId: chat.id });
   return (
-    <div className="group/warm relative mt-2" data-testid="card-warmup" data-auto={status ?? 'manual'}>
-      {/* the whole line opens the plan, step by step: it sits over the card's link, and under "Let Orbit run it" */}
+    <div className="relative mt-2" data-testid="card-warmup" data-auto={status ?? 'manual'}>
+      {/* the whole line opens the plan, step by step: it sits over the card's link, and under Start and the nodes */}
       <button
         type="button"
-        className="absolute -inset-1 z-10 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+        className="peer/open absolute -inset-1 z-10 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
         onClick={(e) => {
           e.preventDefault();
-          openWarmUpPlan({ chatId: chat.id });
+          open();
         }}
         aria-label={`See the warm-up plan for ${person.displayName}`}
         title="See the plan"
         data-testid="card-warmup-open"
       />
-      <div className="flex items-center justify-between gap-2 whitespace-nowrap text-[12px] text-ink-2">
-        <span className="min-w-0 truncate underline-offset-2 group-hover/warm:text-ink group-hover/warm:underline">
-          {words}
-        </span>
-        {!running && status !== 'done' && next && canAuto && (
-          <button
-            type="button"
-            className="relative z-20 shrink-0 font-medium text-ink hover:underline underline-offset-2"
+      {/* the words underline when the line itself is hovered, not the Start button or a step's node */}
+      <div className="flex min-h-5 items-center justify-between gap-2 whitespace-nowrap text-[12px] text-ink-2 peer-hover/open:[&>span:first-child]:text-ink peer-hover/open:[&>span:first-child]:underline">
+        <span className="min-w-0 truncate underline-offset-2">{words}</span>
+        {canStart && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="relative z-20 shrink-0 -my-1.5"
+            loading={busy === person.id}
             onClick={(e) => {
               e.preventDefault();
-              openWarmUpSheet({ personId: person.id, source: chat.source });
+              e.stopPropagation();
+              void start(person.id, chat.source);
             }}
+            aria-label={`Start the warm-up for ${person.displayName}`}
             data-testid="card-warmup-hand-over"
           >
-            Let Orbit run it
-          </button>
+            Start
+          </Button>
         )}
       </div>
-      <div className="mt-1.5 h-[3px] rounded bg-line-2" aria-hidden>
-        <div
-          className={cx('h-[3px] rounded', running || status === 'done' ? 'bg-accent' : 'bg-ink-3')}
-          style={{ width: `${total ? (done / total) * 100 : 0}%` }}
-        />
-      </div>
+      <WarmUpProgress
+        steps={steps}
+        auto={!!warmUp.auto && status !== 'stopped'}
+        onOpen={open}
+        className="mt-2"
+      />
     </div>
   );
 }
