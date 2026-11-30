@@ -28,6 +28,8 @@ Deno.serve(
     spend: postgrestSpend(url, serviceKey),
     capUsd: num('ORBIT_USER_CAP_USD', 3),
     anonIpDailyUsd: num('ORBIT_ANON_IP_DAILY_USD', 1),
+    // everyone without a signed-in session shares $3 a day, so they cannot use up the day's total for students
+    anonDailyUsd: num('ORBIT_ANON_DAILY_USD', 3),
     globalDailyUsd: num('ORBIT_GLOBAL_DAILY_USD', 25),
     // $10 of Claude a calendar month per signed-in student, chat and server work together; set ORBIT_USER_MONTHLY_USD
     monthlyUsd: num('ORBIT_USER_MONTHLY_USD', 10),
@@ -42,6 +44,8 @@ Deno.serve(
       perMinute: num('ORBIT_LIMIT_PER_MINUTE', 120),
       perDay: num('ORBIT_LIMIT_PER_DAY', 5000),
       globalPerDay: num('ORBIT_LIMIT_GLOBAL_PER_DAY', 100_000),
+      // requests a day across everyone without a signed-in session
+      anonGlobalPerDay: num('ORBIT_LIMIT_ANON_GLOBAL_PER_DAY', 20_000),
       // memory, resume, reply-tone and search-judge reads: their own daily counts per visitor
       perDayCall: {
         memory: num('ORBIT_LIMIT_MEMORY_PER_DAY', 3000),
