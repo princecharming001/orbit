@@ -264,9 +264,9 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     for (let i = 1; i < answers.length; i++)
       expect(answers[i]!.read).toBeGreaterThanOrEqual(answers[i - 1]!.read);
     expect(answers.at(-1)!.ids.length).toBe(answers.at(-1)!.read);
-    expect(
-      answers.some((a, i) => i > 0 && a.ids.length > 5 && a.ids.length < answers.at(-1)!.ids.length),
-    ).toBe(true);
+    // every answer holds every role listed (the ones not read yet with their estimate): what grows is what is read
+    expect(answers.every((a) => a.ids.length === answers.at(-1)!.ids.length)).toBe(true);
+    expect(answers.some((a, i) => i > 0 && a.read > 5 && a.read < answers.at(-1)!.read)).toBe(true);
     // and no row is kept twice: the table has each role once
     const s = await keptSearch(user.id);
     expect(s).toMatchObject({ done: true, read: s!.listed });
@@ -309,17 +309,19 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     const s = await keptSearch(user.id);
     expect(s).toMatchObject({ done: false, read: 5, note: STALLED_NOTE });
     expect(STALLED_NOTE).not.toMatch(/[—!]/);
-    // what was read keeps its score; the rest are listed too, with no number
+    // what was read keeps its score; the rest are listed too, each with the estimate from its listing
     const rows = tableMatches(await keptMatches(user.id), s);
     expect(rows).toHaveLength(s!.listed);
-    expect(rows.filter((m) => m.fit)).toHaveLength(5);
-    const rest = rows.filter((m) => !m.fit);
+    expect(rows.filter((m) => m.fit && !m.fit.estimated)).toHaveLength(5);
+    const rest = rows.filter((m) => m.fit?.estimated);
     expect(rest.length).toBe(s!.listed - 5);
-    expect(rest.every((m) => m.roughFit && m.state === 'to_read')).toBe(true);
+    expect(rest.every((m) => m.roughFit && m.state === 'to_read' && !m.answers)).toBe(true);
     expect(routes().filter((c) => c === '/roles/list').length).toBeGreaterThan(0);
     expect(api.state.roleCalls.find((c) => c.route === '/roles/list' && c.body.rest === true)).toBeTruthy();
-    // the least fit shown never hides a role that has no number
-    expect(filterMatches(rows, DEFAULT_FILTERS).filter((m) => !m.fit)).toHaveLength(rest.length);
+    // the least fit shown treats an estimate as a score: it shows the ones at 50 or more, and only those
+    const shown = filterMatches(rows, DEFAULT_FILTERS);
+    expect(shown.filter((m) => m.fit?.estimated).length).toBe(rest.filter((m) => m.fit!.score >= 50).length);
+    expect(shown.every((m) => m.fit!.score >= 50)).toBe(true);
     // the next visit carries on from there, with no new search, and the line that said it stopped goes
     const before = routes().filter((c) => c === '/roles/search').length;
     setOrbitApiFetchForTests(api.fetch);
@@ -447,14 +449,20 @@ describe('Roles in the browser, against the fake orbit-api', () => {
       return api.fetch(input, init);
     });
     const running = runSearch(user);
-    await new Promise((r) => setTimeout(r, 30));
+    // until the loop is waiting on its first /roles/more (the search's own answer is kept by then)
+    for (let i = 0; i < 400 && !routes().includes('/roles/more'); i++)
+      await new Promise((r) => setTimeout(r, 5));
     cancelSearch(user.id);
     release();
     expect((await running).ok).toBe(false);
     expect(routes().filter((c) => c === '/roles/more')).toHaveLength(1);
-    // the one answer that came back after the cancel was not kept
+    // the one answer that came back after the cancel was not kept: what is listed is what /roles/search answered,
+    // each role with its estimate and none read closely
     const s = await keptSearch(user.id);
-    expect(tableMatches(await keptMatches(user.id), s)).toHaveLength(0);
+    const kept = tableMatches(await keptMatches(user.id), s);
+    expect(kept).toHaveLength(s!.listed);
+    expect(kept.every((m) => m.state === 'to_read' && m.fit?.estimated === true)).toBe(true);
+    expect(s).toMatchObject({ read: 0, done: false });
   });
 
   it('a profile changed mid-search drops the old rows: nothing scored for the old profile appears', async () => {
@@ -475,7 +483,10 @@ describe('Roles in the browser, against the fake orbit-api', () => {
       return api.fetch(input, init);
     });
     const slow = runSearch(user, { fresh: true });
-    await new Promise((r) => setTimeout(r, 30));
+    // until the slow search is waiting on its first /roles/more
+    const mores = routes().filter((c) => c === '/roles/more').length;
+    for (let i = 0; i < 400 && routes().filter((c) => c === '/roles/more').length === mores; i++)
+      await new Promise((r) => setTimeout(r, 5));
     gated = false;
     const changed: RoleProfile = {
       ...p,
@@ -549,7 +560,7 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     expect(saved?.job.closedAt).toBeTruthy();
   });
 
-  it('the model unavailable: rows ranked by what can be read without it, no number, and a note', async () => {
+  it('the model unavailable: rows ranked by what can be read without it, each with an estimate, and a note', async () => {
     await api.state.roles.setModelOff(true);
     await saveProfile(user, await built(), { search: false });
     await runSearch(user);
@@ -557,9 +568,17 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     expect(s?.note).toBe(NOT_READ_NOTE);
     const rows = tableMatches(await keptMatches(user.id), s);
     expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every((m) => !m.fit && m.roughFit)).toBe(true);
-    // the least fit shown never hides a role that has no number
-    expect(filterMatches(rows, DEFAULT_FILTERS)).toHaveLength(rows.length);
+    // no close read: every role has the estimate from its listing, and says so
+    expect(
+      rows.every((m) => m.fit?.estimated === true && m.fit.scale === 100 && !m.answers && m.roughFit),
+    ).toBe(true);
+    // an estimate is a score for the least fit shown and for the order
+    const shown = filterMatches(rows, DEFAULT_FILTERS);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).toHaveLength(rows.filter((m) => m.fit!.score >= 50).length);
+    const sorted = sortMatches(rows, 'fit');
+    for (let i = 1; i < sorted.length; i++)
+      expect(sorted[i - 1]!.fit!.score).toBeGreaterThanOrEqual(sorted[i]!.fit!.score);
   });
 
   it('a pasted posting is scored now; a site Orbit cannot read asks for the text', async () => {

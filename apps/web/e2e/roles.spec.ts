@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { SAMPLE_MORE } from '../src/engine/rolesSample';
 import { createRolesSim } from '../src/engine/rolesSim';
 import type { FakeOrbitApi } from '../src/test/fakeOrbitApi';
 import { withFakeApi } from './fakeApi';
@@ -9,6 +10,9 @@ import { loadDemo } from './helpers';
  * from the sample roles): the first visit with LinkedIn only, a resume only or both; a search filling in as it is
  * read; a reload showing the same matches; Save; "Find a way in" landing on the target's plan with the role filled;
  * a job link in the chat showing the plan with its score; the switch off hiding the tab, the tool and the card.
+ *
+ * Plan 47: every card has a number (a role not read closely shows the fit estimated from its listing); "For you" lists
+ * at most two roles a company with "N more at X" under the list; a place filter leaves a long list.
  */
 
 const LINK = 'https://boards.greenhouse.io/stripe/jobs/6120000';
@@ -21,12 +25,24 @@ const LINK = 'https://boards.greenhouse.io/stripe/jobs/6120000';
 const GRAD = new Date().getFullYear() + 2;
 
 /** Signed in to an account that finished setup elsewhere, with Roles on (or off) for it. */
-async function signedIn(page: Page, opts: { roles?: boolean; step?: number } = {}): Promise<FakeOrbitApi> {
+async function signedIn(
+  page: Page,
+  opts: {
+    roles?: boolean;
+    step?: number;
+    /** the wider sample too: the roles beyond the ones a search lists, which a filter and "N more at X" reach */
+    more?: boolean;
+  } = {},
+): Promise<FakeOrbitApi> {
   const api = await withFakeApi(page);
   api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
   api.state.features = opts.roles === false ? [] : ['roles'];
-  if (opts.step)
-    api.state.roles = createRolesSim({ step: opts.step, now: () => new Date('2026-10-06T10:00:00') });
+  if (opts.step || opts.more)
+    api.state.roles = createRolesSim({
+      ...(opts.step ? { step: opts.step } : {}),
+      ...(opts.more ? { more: SAMPLE_MORE } : {}),
+      now: () => new Date('2026-10-06T10:00:00'),
+    });
   await page.goto('');
   await page.getByTestId('landing-login').click();
   await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
@@ -328,10 +344,16 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     await page.getByTestId('profile-find').click();
     const reading = page.getByTestId('roles-reading');
     await expect(reading).toContainText(/Reading \d+ roles against your profile/, { timeout: 15_000 });
-    // rows appear while the rest are still read
+    // every role is listed at once with the fit estimated from its listing, and firms up as it is read
     await expect(page.getByTestId('role-row').first()).toBeVisible({ timeout: 15_000 });
     await expect(reading).toBeVisible();
+    await expect(page.getByTestId('role-fit-rough')).toHaveCount(0);
+    await expect(page.locator('[data-testid="role-fit"][data-estimated="true"]').first()).toBeVisible();
     await expect(reading).toHaveCount(0, { timeout: 90_000 });
+    // read to the end: none is an estimate any more
+    await expect(
+      page.locator('[data-testid="roles-list"] [data-testid="role-fit"][data-estimated="true"]'),
+    ).toHaveCount(0);
     const more = api.state.roleCalls.filter((c) => c.route === '/roles/more').length;
     expect(more).toBeGreaterThan(2);
     const titles = await page.getByTestId('role-title').allInnerTexts();
@@ -388,6 +410,95 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
   });
 });
 
+test.describe('Roles: a number on every card, two a company, a long list for a place (plan 47)', () => {
+  test.use({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+
+  /** How many cards of the list each company has, the most of them. */
+  const mostOfOneCompany = async (page: Page) => {
+    const names = await page.getByTestId('roles-list').getByTestId('role-company').allTextContents();
+    const n = new Map<string, number>();
+    for (const c of names) n.set(c, (n.get(c) ?? 0) + 1);
+    return Math.max(0, ...n.values());
+  };
+
+  test('at most two a company with "N more" under the list; every card has a number; a place leaves a long list', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const api = await signedIn(page, { more: true });
+    await seedResume(page);
+    await page.goto('roles');
+    await findRoles(page);
+    const list = page.getByTestId('roles-list');
+    const rows = list.getByTestId('role-row');
+    expect(await rows.count()).toBeGreaterThan(5);
+
+    // every card has a number: no "?" ring anywhere
+    await expect(page.getByTestId('role-fit-rough')).toHaveCount(0);
+    await expect(list.getByTestId('role-fit')).toHaveCount(await rows.count());
+    for (const score of await list.getByTestId('role-fit').allTextContents())
+      expect(score).toMatch(/^\d{1,3}$/);
+
+    // at most two roles a company, and under the list the companies that have more
+    expect(await mostOfOneCompany(page)).toBeLessThanOrEqual(2);
+    const stripeMore = page.getByTestId('roles-more-at-row').filter({ hasText: 'Stripe' });
+    await expect(stripeMore).toHaveText(/^\d+ more at Stripe$/);
+    const held = Number(/^\d+/.exec((await stripeMore.textContent()) ?? '')![0]);
+    const stripeBefore = await rows.filter({ hasText: 'Stripe' }).count();
+    await stripeMore.scrollIntoViewIfNeeded();
+    await stripeMore.click();
+    await expect(rows.filter({ hasText: 'Stripe' })).toHaveCount(stripeBefore + held, { timeout: 20_000 });
+    await expect(page.getByTestId('roles-more-at-row').filter({ hasText: 'Stripe' })).toHaveCount(0);
+    // the ones revealed came with an estimate, told apart quietly on the ring
+    const estimated = list.locator('[data-testid="role-fit"][data-estimated="true"]');
+    await expect(estimated.first()).toBeVisible();
+    await expect(estimated.first()).toHaveAttribute(
+      'title',
+      /Estimated from the listing\. Orbit reads the posting closely when you open it\.$/,
+    );
+    await expect(page.getByTestId('role-fit-rough')).toHaveCount(0);
+
+    // a place: one label a metro to pick, and a long list, not one role
+    const place = page.getByTestId('roles-place');
+    await expect(place.locator('option', { hasText: /^SF Bay Area$/ })).toHaveCount(1);
+    await expect(place.locator('option', { hasText: /^San Francisco$/ })).toHaveCount(0);
+    await place.selectOption('SF Bay Area');
+    await expect.poll(() => rows.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(20);
+    await expect(page.getByTestId('role-fit-rough')).toHaveCount(0);
+    await expect(list.getByTestId('role-fit')).toHaveCount(await rows.count());
+    for (const facts of await list.getByTestId('role-facts').allTextContents())
+      expect(facts).toMatch(/SF Bay Area| and \d+ more/);
+    for (const facts of await list.getByTestId('role-facts').allTextContents())
+      expect(facts).not.toMatch(/San Francisco|San Jose|Palo Alto/);
+    // listing them was free: asked for once, and no close read was made for the list
+    expect(
+      api.state.roleCalls.filter((c) => c.route === '/roles/list' && (c.body as { filter?: unknown }).filter)
+        .length,
+    ).toBe(2);
+    expect(await page.getByTestId('roles-page').innerText()).not.toMatch(/[—–!]/);
+    await page.screenshot({ path: 'test-results/roles-estimates.png' });
+
+    // opening one that only has an estimate reads that one closely: its number firms up
+    const card = rows
+      .filter({ has: page.locator('[data-testid="role-fit"][data-estimated="true"]') })
+      .first();
+    const id = await card.getAttribute('data-id');
+    await card.getByTestId('role-title').click();
+    await expect
+      .poll(
+        () =>
+          api.state.roleCalls.filter(
+            (c) => c.route === '/roles/score' && (c.body as { matchId?: string }).matchId === id,
+          ).length,
+        { timeout: 20_000 },
+      )
+      .toBe(1);
+    await expect(
+      list.locator(`[data-testid="role-row"][data-id="${id}"] [data-testid="role-fit"]`),
+    ).not.toHaveAttribute('data-estimated', 'true', { timeout: 20_000 });
+  });
+});
+
 test.describe('Roles in the demo and the chat (plan 44 §2.6)', () => {
   test('the demo student: sample roles with no account; the chat finds roles and a job link shows the plan with its score', async ({
     page,
@@ -399,6 +510,9 @@ test.describe('Roles in the demo and the chat (plan 44 §2.6)', () => {
     await expect(page.getByTestId('profile-use-resume')).toBeChecked();
     await findRoles(page);
     expect(await page.getByTestId('role-row').count()).toBeGreaterThan(3);
+    // every card has a number, and the demo holds roles back two a company as the server does
+    await expect(page.getByTestId('role-fit-rough')).toHaveCount(0);
+    await expect(page.getByTestId('roles-more-at-row').first()).toHaveText(/^\d+ more at /);
     // the chat: the same table in a card
     await page.goto('');
     await expect(page.getByTestId('greeting')).toBeVisible();

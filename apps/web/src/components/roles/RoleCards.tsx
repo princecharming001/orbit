@@ -10,6 +10,7 @@ import { type KeyboardEvent, useEffect, useRef } from 'react';
 import {
   BAND_WORDS,
   DISMISS_REASONS,
+  ESTIMATED_WORDS,
   introsOf,
   LEVEL_WORDS,
   pathOf,
@@ -66,11 +67,20 @@ export function FitRing({
     <span
       className="relative inline-flex shrink-0 items-center justify-center"
       style={{ width: size, height: size }}
-      title={`${f.score} out of 100, ${(BAND_WORDS[f.band] ?? '').toLowerCase()}${stretch ? ', a stretch' : ''}. Fit on paper: how well what you wrote matches what the posting asks, not a chance of an offer.`}
+      title={
+        f.estimated
+          ? `About ${f.score} out of 100. ${ESTIMATED_WORDS}`
+          : `${f.score} out of 100, ${(BAND_WORDS[f.band] ?? '').toLowerCase()}${stretch ? ', a stretch' : ''}. Fit on paper: how well what you wrote matches what the posting asks, not a chance of an offer.`
+      }
       role="img"
-      aria-label={`Fit ${f.score} out of 100, ${BAND_WORDS[f.band]}`}
+      aria-label={
+        f.estimated
+          ? `Fit about ${f.score} out of 100, estimated from the listing`
+          : `Fit ${f.score} out of 100, ${BAND_WORDS[f.band]}`
+      }
       data-testid="role-fit"
       data-score={f.score}
+      data-estimated={f.estimated ? 'true' : undefined}
     >
       <svg width={size} height={size} className="absolute inset-0 -rotate-90" aria-hidden>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--color-line-2)" strokeWidth={3} />

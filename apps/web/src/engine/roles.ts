@@ -12,8 +12,13 @@
  *   In production the server answers /roles/more at once and reads behind the answer, so each answer holds every row
  *   read so far and `done: false` until none is left: the loop waits between asks, keeps rows by id (never twice),
  *   stops on `done`, shows `note`, follows the search that replaced its own (404 `search_replaced`), and when nothing
- *   more is read for a long while it stops asking and shows the rest as "Not read closely yet".
+ *   more is read for a long while it stops asking and shows the rest with their estimates.
  * - Every match is kept in `roleMatches`, so a reload, an offline visit and a chat card show the last matches.
+ * - Plan 47: every listed role has a number. A role not read closely comes with the fit estimated from its listing
+ *   (`fit.estimated`), which the filters and the order treat as a score; opening one asks the server to read it
+ *   closely (`readClosely`). The "For you" list shows at most two roles a company, the best two (`capPerCompany`),
+ *   with the rest behind "2 more at Stripe". Places are matched by metro (`rolePlaces.ts`). When the filters leave
+ *   few roles, the server is asked for more that pass them (`moreForFilters`), which costs no close read.
  * - The demo student runs on sample roles in the browser (`rolesSim.ts`); a local copy with no Orbit account has no
  *   Roles at all.
  */
@@ -28,10 +33,15 @@ import {
   type PostingInfo,
   type ProfileLevel,
   type ProfileLines,
+  placeIn,
+  placeLabel,
+  placeLabels,
   type ReachPath,
   type RoleMatch,
   type RoleProfile,
   type RolesCoverage,
+  type RolesHeld,
+  type RolesListFilter,
   type RolesProfileResponse,
   type TargetPlan,
   type User,
@@ -49,6 +59,8 @@ import { readView, writeView } from '../state/viewState';
 import { featureOn } from './features';
 import { barsOfScore } from './peopleSearch';
 import { currentResumeFacets } from './resume';
+import { ensureRolePlaces } from './rolePlaces';
+import { SAMPLE_MORE } from './rolesSample';
 import { createRolesSim, profileKey, type RolesSim, type RolesSimState } from './rolesSim';
 import { ownProfile, readOwnProfile } from './selfProfile';
 import { buildTargetPlan } from './targetPlan';
@@ -80,6 +92,8 @@ function demoSim(userId: string): RolesSim {
     sim = createRolesSim({
       // a few at a time, so the table is seen filling in as the server's would
       step: 6,
+      // the wider sample: what a filter or "2 more at Stripe" reaches beyond the roles a search lists
+      more: SAMPLE_MORE,
       load: async () => (await db.kv.get(SIM_KEY(userId)))?.value as RolesSimState | undefined,
       save: async (s) => {
         await db.kv.put({ key: SIM_KEY(userId), value: s });
@@ -96,6 +110,9 @@ export function resetRolesForTests(): void {
   proposals.clear();
   for (const r of running.values()) r.abort.abort();
   running.clear();
+  asked.clear();
+  reading.clear();
+  tried.clear();
 }
 
 const OFF: ApiFailure = {
@@ -113,6 +130,8 @@ export async function rolesCall<R extends RolesRoute>(
   const mode = rolesMode(userId);
   if (mode === 'off') return OFF;
   if (mode === 'server') return callApi(route, body);
+  // the sample server matches places by metro, as the real one does
+  await ensureRolePlaces();
   const r = await demoSim(userId).handle(route, body as Record<string, unknown>);
   return r.ok
     ? { ok: true, value: r.value as ApiRoutes[R][1] }
@@ -378,6 +397,8 @@ export interface KeptSearch {
   at: string;
   /** the profile the search is for */
   profileKey?: string;
+  /** companies the search holds roles back for: it lists two a company, the best two (plan 47) */
+  held?: RolesHeld[];
 }
 
 export async function keptSearch(userId: string): Promise<KeptSearch | undefined> {
@@ -389,26 +410,42 @@ const rowId = (userId: string, matchId: string) => `${userId}:${matchId}`;
 /** A row as kept, with the search it came from (a match read for an older profile is not shown in the table). */
 export type KeptMatchRow = RoleMatchRow;
 
-/** Keep what the server answered: new rows are added, known ones replaced, the search they came from kept. */
-export async function keepMatches(userId: string, matches: RoleMatch[], searchId?: string): Promise<void> {
+/**
+ * Keep what the server answered: new rows are added, known ones replaced, the search they came from kept. With
+ * `known: 'stay'` a row already kept stays under the search it is kept under (a role listed for a filter, or read
+ * closely on its own, that the search also lists).
+ */
+export async function keepMatches(
+  userId: string,
+  matches: RoleMatch[],
+  searchId?: string,
+  opts: { known?: 'stay' } = {},
+): Promise<void> {
   if (!matches.length) return;
   const ids = matches.map((m) => rowId(userId, m.id));
   const had = await db.roleMatches.bulkGet(ids);
   const at = new Date().toISOString();
   await db.roleMatches.bulkPut(
-    matches.map((m, i) => ({
-      id: ids[i]!,
-      userId,
-      match: m,
-      keptAt: at,
-      // a posting the student scored themselves stays marked as theirs, whatever search lists it later
-      searchId:
-        (had[i] as KeptMatchRow | undefined)?.searchId === PASTED
-          ? PASTED
-          : (searchId ?? (had[i] as KeptMatchRow | undefined)?.searchId),
-    })) as KeptMatchRow[],
+    matches.map((m, i) => {
+      const was = (had[i] as KeptMatchRow | undefined)?.searchId;
+      return {
+        id: ids[i]!,
+        userId,
+        match: m,
+        keptAt: at,
+        // a posting the student scored themselves stays marked as theirs, whatever search lists it later; a role the
+        // search lists is the search's, however else it was also listed
+        searchId: was === PASTED ? PASTED : opts.known === 'stay' && was ? was : (searchId ?? was),
+      };
+    }) as KeptMatchRow[],
   );
 }
+
+/**
+ * The search the roles listed for a filter are kept under: the search's own id with a mark, so the table lists them
+ * with the search's roles and the search's bookkeeping (what it listed, what has been taken down) leaves them alone.
+ */
+export const moreOf = (searchId: string) => `${searchId}+more`;
 
 /** The search a posting the student pasted or linked is kept under (the server lists it with every search). */
 export const PASTED = 'pasted';
@@ -445,7 +482,13 @@ export async function keptMatch(userId: string, matchId: string): Promise<RoleMa
  */
 export function tableMatches(rows: KeptMatchRow[], search: KeptSearch | undefined): RoleMatch[] {
   return rows
-    .filter((r) => !search || r.searchId === search.searchId || r.searchId === PASTED)
+    .filter(
+      (r) =>
+        !search ||
+        r.searchId === search.searchId ||
+        r.searchId === PASTED ||
+        r.searchId === moreOf(search.searchId),
+    )
     .map((r) => r.match)
     .filter(
       (m) =>
@@ -472,6 +515,22 @@ async function dropSearch(userId: string): Promise<void> {
     .map((r) => r.id);
   await db.roleMatches.bulkDelete(gone);
   await db.kv.delete(SEARCH_KEY(userId));
+}
+
+/**
+ * A search's answer was being kept when the search was cancelled (a new profile, a newer search): what it just kept
+ * goes, so nothing listed for the old one appears. Saved and applied roles stay; the newer search keeps its own.
+ */
+async function unkeep(userId: string, searchId: string, matches: RoleMatch[]): Promise<void> {
+  const ids = matches.map((m) => rowId(userId, m.id));
+  const rows = (await db.roleMatches.bulkGet(ids)) as (KeptMatchRow | undefined)[];
+  await db.roleMatches.bulkDelete(
+    rows
+      .filter((r): r is KeptMatchRow => !!r && r.searchId === searchId && r.match.status === 'new')
+      .map((r) => r.id),
+  );
+  const kept = await keptSearch(userId);
+  if (kept?.searchId === searchId && !running.has(userId)) await db.kv.delete(SEARCH_KEY(userId));
 }
 
 /** Bring the kept copy up to date from the server's stored matches (free): the matches and Saved. */
@@ -516,10 +575,11 @@ export async function refreshMatches(
       value: {
         searchId,
         listed: list.value.matches.length,
-        read: list.value.matches.length,
+        read: list.value.matches.filter((m) => m.fit && !m.fit.estimated).length,
         done: true,
         coverage: list.value.coverage,
         at: new Date().toISOString(),
+        ...(list.value.held?.length ? { held: list.value.held } : {}),
       } satisfies KeptSearch,
     });
   return { ok: true };
@@ -599,9 +659,15 @@ export async function runSearch(
         note: r.value.note,
         at: new Date().toISOString(),
         profileKey: key,
+        ...(r.value.held?.length ? { held: r.value.held } : {}),
       };
       await keepMatches(userId, r.value.matches, search.searchId);
       await db.kv.put({ key: SEARCH_KEY(userId), value: search });
+      // cancelled while its answer was being kept (the profile changed): the answer is dropped after all
+      if (!live()) {
+        await unkeep(userId, search.searchId, r.value.matches);
+        return { ok: false };
+      }
       void audit(userId, 'roles.search_run', {
         metadata: { listed: search.listed, fresh: !!opts.fresh },
       });
@@ -642,9 +708,14 @@ export async function runSearch(
             note: s.value.note,
             at: new Date().toISOString(),
             profileKey: key,
+            ...(s.value.held?.length ? { held: s.value.held } : {}),
           };
           await keepMatches(userId, s.value.matches, search.searchId);
           await db.kv.put({ key: SEARCH_KEY(userId), value: search });
+          if (!live()) {
+            await unkeep(userId, search.searchId, s.value.matches);
+            return { ok: false };
+          }
           progressAt = now();
           lastRead = search.read;
           first = true;
@@ -661,6 +732,7 @@ export async function runSearch(
         coverage: r.value.coverage ?? search.coverage,
         note: r.value.note ?? search.note,
         at: new Date().toISOString(),
+        ...(r.value.held?.length ? { held: r.value.held } : {}),
       };
       await keepMatches(userId, r.value.matches, search.searchId);
       await db.kv.put({ key: SEARCH_KEY(userId), value: search });
@@ -693,7 +765,7 @@ export async function runSearch(
  */
 export const STALL_MS = 90_000;
 export const STALLED_NOTE =
-  'Orbit is taking longer than usual to read the rest. They are listed without a score for now, and the reading carries on the next time you open Roles.';
+  'Orbit is taking longer than usual to read the rest. They are listed with an estimate for now, and the reading carries on the next time you open Roles.';
 let stallOverride: number | undefined;
 const stallMs = () => stallOverride ?? STALL_MS;
 let now: () => number = () => Date.now();
@@ -843,6 +915,105 @@ export async function scorePosting(
     metadata: { company: r.value.match.job.companyName, score: r.value.match.fit?.score },
   });
   return { ok: true, match: r.value.match };
+}
+
+// ---- plan 47: a close read when a role is opened, and more roles for a filter ---------------------------------------
+
+const reading = new Map<string, Promise<RoleMatch | undefined>>();
+/** roles asked to be read closely this visit that came back with their estimate (a limit, the model off): not asked again */
+const tried = new Set<string>();
+
+/** Whether a role only has the estimate from its listing, so opening it is worth a close read. */
+export function onlyEstimated(m: RoleMatch): boolean {
+  return m.state !== 'read' && m.state !== 'gone' && !m.job.closedAt && (!m.fit || !!m.fit.estimated);
+}
+
+/**
+ * The student opened a role that only has an estimate: ask the server to read that one closely now (`/roles/score`
+ * with its id), and keep what comes back, so the number firms up while they look. The server decides whether today's
+ * close reads allow it; when they do not the estimate stays, and the role is not asked about again this visit.
+ * Answers the match as kept after the call, or undefined when nothing was asked.
+ */
+export function readClosely(user: Pick<User, 'id'>, match: RoleMatch): Promise<RoleMatch | undefined> {
+  const key = rowId(user.id, match.id);
+  if (!onlyEstimated(match) || tried.has(key)) return Promise.resolve(undefined);
+  const going = reading.get(key);
+  if (going) return going;
+  const p = (async () => {
+    const r = await rolesCall(user.id, '/roles/score', { matchId: match.id });
+    if (!r.ok || !r.value.match) {
+      // the role is not the server's any more (a new profile, a search replaced): nothing to keep
+      tried.add(key);
+      return undefined;
+    }
+    const got = r.value.match;
+    if (onlyEstimated(got)) tried.add(key);
+    await keepMatches(user.id, [got], undefined, { known: 'stay' });
+    if (!onlyEstimated(got))
+      void audit(user.id, 'roles.read_closely', {
+        objectTable: 'roleMatches',
+        objectId: got.id,
+        metadata: { company: got.job.companyName, title: got.job.title, score: got.fit?.score },
+      });
+    return got;
+  })().finally(() => reading.delete(key));
+  reading.set(key, p);
+  return p;
+}
+
+/** When the filters leave fewer roles than this, the server is asked for more that pass them. */
+export const FEW_ROLES = 20;
+
+/** Whether the filters narrow the list (a place, a level, kinds, remote, words): the least fit alone does not. */
+export function narrows(f: RoleFilters): boolean {
+  return !!f.place.trim() || f.level !== 'any' || f.kinds.length > 0 || f.remote || !!f.query.trim();
+}
+
+/** The filters as the server reads them, to list more roles that pass them. */
+export function listFilterOf(f: RoleFilters, company?: string): RolesListFilter {
+  const out: RolesListFilter = { minFit: fitFloor(f.minFit) };
+  if (company) return { ...out, company };
+  if (f.place.trim()) out.place = f.place.trim();
+  if (f.level !== 'any') out.level = f.level;
+  if (f.kinds.length) out.kinds = f.kinds;
+  if (f.remote) out.remote = true;
+  if (f.query.trim()) out.query = f.query.trim();
+  return out;
+}
+
+/** filters already asked about this visit, by search: the same question is not asked twice */
+const asked = new Set<string>();
+
+/**
+ * More roles that pass what the student is filtering by, from the server's whole table and not only the ones the
+ * search listed (plan 47), each with its estimated fit; or, with `company`, the rest of one company's roles ("2 more
+ * at Stripe"). Free: no close read is made. Kept under the search, so the table lists them. Answers how many came.
+ */
+export async function moreForFilters(
+  user: Pick<User, 'id'>,
+  f: RoleFilters,
+  opts: { company?: string } = {},
+): Promise<{ ok: boolean; added: number }> {
+  const search = await keptSearch(user.id);
+  if (!search) return { ok: false, added: 0 };
+  const filter = listFilterOf(f, opts.company);
+  const key = `${user.id}|${search.searchId}|${JSON.stringify(filter)}`;
+  if (asked.has(key)) return { ok: true, added: 0 };
+  asked.add(key);
+  const r = await rolesCall(user.id, '/roles/list', { view: 'matches', filter });
+  if (!r.ok) {
+    // asked again on the next change, or the next visit
+    asked.delete(key);
+    return { ok: false, added: 0 };
+  }
+  const more = new Set(r.value.more ?? []);
+  const rows = r.value.matches.filter((m) => more.has(m.id));
+  await keepMatches(user.id, rows, moreOf(r.value.searchId ?? search.searchId), { known: 'stay' });
+  if (rows.length)
+    void audit(user.id, 'roles.more_listed', {
+      metadata: { added: rows.length, ...(opts.company ? { company: opts.company } : { filter }) },
+    });
+  return { ok: true, added: rows.length };
 }
 
 /**
@@ -1007,6 +1178,117 @@ export function roleOfKind(job: Job, kind: { title: string; family?: string }): 
   return job.title.toLowerCase().includes(kind.title.toLowerCase());
 }
 
+/** Plan 47, the "For you" list: roles of one company it shows at most. */
+export const PER_COMPANY = 2;
+
+const companyKeyOf = (m: RoleMatch) => normalizeCompany(m.job.companyName) || m.job.companyName.toLowerCase();
+
+/**
+ * The companies the two-a-company cap does not hold back: the ones the student searches for by name (every word
+ * typed is in the company's name), the ones their profile names ("roles at Stripe"), and the ones they opened with
+ * "2 more at ...". Company keys.
+ */
+export function liftedCompanies(
+  rows: RoleMatch[],
+  o: { query?: string; named?: string[]; expanded?: string[] } = {},
+): Set<string> {
+  const out = new Set<string>([
+    ...(o.named ?? []).map((c) => normalizeCompany(c)).filter(Boolean),
+    ...(o.expanded ?? []),
+  ]);
+  const words = (o.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length)
+    for (const m of rows) {
+      const name = m.job.companyName.toLowerCase();
+      if (words.every((w) => name.includes(w))) out.add(companyKeyOf(m));
+    }
+  return out;
+}
+
+/**
+ * At most `per` roles a company, the best ones by fit (then by the server's own order), in the order given. Four
+ * roles at one company are one company, not four choices: the rest wait behind "2 more at Stripe". `held` says how
+ * many of each company's roles were left out. Companies in `lifted` are not capped.
+ */
+export function capPerCompany(
+  rows: RoleMatch[],
+  per = PER_COMPANY,
+  lifted: ReadonlySet<string> = new Set(),
+): { rows: RoleMatch[]; held: { key: string; company: string; more: number }[] } {
+  const by = new Map<string, RoleMatch[]>();
+  for (const m of rows) {
+    const k = companyKeyOf(m);
+    const list = by.get(k);
+    if (list) list.push(m);
+    else by.set(k, [m]);
+  }
+  const keep = new Set<string>();
+  const held: { key: string; company: string; more: number }[] = [];
+  for (const [k, list] of by) {
+    if (list.length <= per || lifted.has(k)) {
+      for (const m of list) keep.add(m.id);
+      continue;
+    }
+    // the best by score, a close read before an estimate of the same score, then the server's order
+    const best = [...list].sort(
+      (a, b) =>
+        (b.fit?.score ?? -1) - (a.fit?.score ?? -1) ||
+        Number(!!a.fit?.estimated) - Number(!!b.fit?.estimated) ||
+        b.rank - a.rank,
+    );
+    for (const m of best.slice(0, per)) keep.add(m.id);
+    held.push({ key: k, company: list[0]!.job.companyName, more: list.length - per });
+  }
+  return { rows: rows.filter((m) => keep.has(m.id)), held };
+}
+
+/**
+ * The "N more at X" rows under the list: what the browser holds back for each company shown, plus what the server
+ * says it holds back for it, best known first. A company whose cap is lifted has none.
+ */
+export function moreAtCompanies(
+  shown: RoleMatch[],
+  local: { key: string; company: string; more: number }[],
+  server: RolesHeld[] | undefined,
+  lifted: ReadonlySet<string>,
+): { key: string; company: string; more: number; fetch: boolean }[] {
+  const listed = new Set(shown.map(companyKeyOf));
+  const out = new Map<string, { key: string; company: string; more: number; fetch: boolean }>();
+  for (const h of local) if (listed.has(h.key) && !lifted.has(h.key)) out.set(h.key, { ...h, fetch: false });
+  for (const h of server ?? []) {
+    const key = normalizeCompany(h.company) || h.company.toLowerCase();
+    if (!listed.has(key) || lifted.has(key)) continue;
+    const had = out.get(key);
+    // the server's count is of roles it has not sent; the browser's of roles it has and hides
+    out.set(key, { key, company: had?.company ?? h.company, more: (had?.more ?? 0) + h.more, fetch: true });
+  }
+  return [...out.values()].sort((a, b) => b.more - a.more || a.company.localeCompare(b.company));
+}
+
+/** The places among the roles, one a metro ("SF" and "San Jose, CA" are both "SF Bay Area"), most common first. */
+export function placeOptions(rows: RoleMatch[], max = 12): string[] {
+  const n = new Map<string, number>();
+  for (const m of rows)
+    for (const label of placeLabels(m.job.places)) {
+      if (!label || /^remote\b/i.test(label)) continue;
+      n.set(label, (n.get(label) ?? 0) + 1);
+    }
+  return [...n.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([c]) => c)
+    .slice(0, max);
+}
+
+/** Whether a role is in the place filtered by: the same metro, however either is written. */
+export function inPlace(job: Job, place: string): boolean {
+  const want = place.trim();
+  if (!want) return true;
+  if (placeIn(job.places, [want])) return true;
+  // the filter's own label for a metro ("Raleigh-Durham")
+  if (job.places.some((p) => placeLabel(p).toLowerCase() === want.toLowerCase())) return true;
+  return job.remote === 'remote' && /remote/i.test(want);
+}
+
 const fitOfMatch = (m: RoleMatch) => m.fit?.score;
 const roughOf = (m: RoleMatch) =>
   m.roughFit ? m.roughFit.skills + (m.roughFit.level ? 0.5 : 0) + (m.roughFit.place ? 0.3 : 0) : 0;
@@ -1017,7 +1299,14 @@ export function matchesQuery(m: RoleMatch, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
   const j = m.job;
-  const hay = [j.title, j.companyName, j.team, ...j.places, ...(m.answers?.skills.map((s) => s.name) ?? [])]
+  const hay = [
+    j.title,
+    j.companyName,
+    j.team,
+    ...j.places,
+    ...placeLabels(j.places),
+    ...(m.answers?.skills.map((s) => s.name) ?? []),
+  ]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
@@ -1031,18 +1320,12 @@ export function filterMatches(
   ways?: { paths?: Map<string, RolePath>; intros?: Map<string, RoleIntro[]> },
 ): RoleMatch[] {
   const picked = kinds.filter((k) => f.kinds.includes(k.title));
-  const place = f.place.trim().toLowerCase();
   return rows.filter((m) => {
     const j = m.job;
     if (f.query && !matchesQuery(m, f.query)) return false;
     if (picked.length && !picked.some((k) => roleOfKind(j, k))) return false;
     if (f.level !== 'any' && j.level && j.level !== f.level) return false;
-    if (
-      place &&
-      !j.places.some((p) => p.toLowerCase().includes(place)) &&
-      !(j.remote === 'remote' && /remote/.test(place))
-    )
-      return false;
+    if (!inPlace(j, f.place)) return false;
     if (f.remote && j.remote !== 'remote') return false;
     if (f.noSponsorship && m.fit?.caps.some((c) => c.kind === 'sponsorship')) return false;
     if (f.noSponsorship && j.sponsorship === 'none') return false;
@@ -1052,7 +1335,7 @@ export function filterMatches(
       if (f.wayIn === 'reach' && w === 'none') return false;
       if (f.wayIn === 'none' && w !== 'none') return false;
     }
-    // a role not read closely has no number: it is not held back by the least fit
+    // an estimate is a score here; only a row with no number at all (an older answer) is not held back
     const s = fitOfMatch(m);
     if (s !== undefined && s < fitFloor(f.minFit)) return false;
     return true;
@@ -1131,9 +1414,12 @@ export const BAND_WORDS: Record<string, string> = {
   out: 'Out of reach for now',
 };
 
-/** "San Francisco" or "Remote", the first place; "and 2 more" kept for the hover. */
+/**
+ * "SF Bay Area" or "Remote", the first place; "and 2 more" kept for the hover. One label a metro (plan 47): "SF",
+ * "San Francisco, CA" and "San Jose" are one place on the card.
+ */
 export function whereWords(job: Job): { place: string; all: string; term?: string } {
-  const places = job.places.map((p) => p.replace(/,\s*[A-Z]{2}$/, '').replace(/^Remote\b.*$/i, 'Remote'));
+  const places = placeLabels(job.places).map((p) => p.replace(/^Remote\b.*$/i, 'Remote'));
   const first = job.remote === 'remote' ? 'Remote' : (places[0] ?? (job.remote === 'hybrid' ? 'Hybrid' : ''));
   const rest = [...new Set(places)].filter((p) => p !== first);
   return {
@@ -1164,6 +1450,19 @@ const PART_NAMES = {
 } as const;
 export type FitPartName = keyof typeof PART_NAMES;
 
+/** What an estimated fit says of itself where the ring is (plan 47). */
+export const ESTIMATED_WORDS =
+  'Estimated from the listing. Orbit reads the posting closely when you open it.';
+
+/** Each part of an estimate, in words: where the number comes from when no posting has been read closely. */
+const ESTIMATE_WORDS: Record<FitPartName, string> = {
+  skills: 'Estimated from the skills the listing names and where your lines show them.',
+  experience: 'Estimated from the jobs you have held and how close your lines are to what the role does.',
+  education: 'Estimated from the degree and field the listing names.',
+  level: 'From the level the listing gives, against yours.',
+  goals: 'How close the role is to the kind of work and the place you are after.',
+};
+
 /** Each part of a score in its own words ("Skills: 3 of 4 the posting asks for. You have Go, SQL. Not on your resume: Kubernetes."). */
 export function partWords(
   m: RoleMatch,
@@ -1172,7 +1471,13 @@ export function partWords(
   const a = m.answers;
   const p = m.fit?.parts ?? {};
   const doc = sources.includes('resume') ? 'resume' : 'profile';
-  if (!a) return [];
+  if (!a) {
+    // an estimate from the listing: the parts it has, each in plain words, with no quotes to rest on
+    if (!m.fit?.estimated) return [];
+    return (Object.keys(PART_NAMES) as FitPartName[])
+      .filter((part) => p[part] !== undefined)
+      .map((part) => ({ part, name: PART_NAMES[part], value: p[part], words: ESTIMATE_WORDS[part] }));
+  }
   const shown = a.skills.filter((s) => s.answer === 'work' || s.answer === 'project');
   const listed = a.skills.filter((s) => s.answer === 'listed');
   const none = a.skills.filter((s) => s.answer === 'none');
