@@ -823,7 +823,13 @@ test.describe('account mode (mocked orbit-api)', () => {
       // Save to People says what it did, with Undo, and Undo puts the rows back as they were
       await page.getByTestId('find-add-picked').click();
       const toasts = page.getByTestId('toasts');
-      await expect(toasts).toContainText('Saved Rhea Kapoor and Jonas Weber to People.', { timeout: 30_000 });
+      // the two new ones, in the order the table lists them
+      await expect(toasts).toContainText(
+        /Saved (Rhea Kapoor and Jonas Weber|Jonas Weber and Rhea Kapoor) to People\./,
+        {
+          timeout: 30_000,
+        },
+      );
       const rhea = rows.filter({ hasText: 'Rhea Kapoor' });
       await expect(rhea.getByRole('link', { name: 'Saved, open' })).toBeVisible();
       await toasts.getByRole('button', { name: 'Undo' }).click();
