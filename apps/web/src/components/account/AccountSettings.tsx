@@ -227,6 +227,21 @@ export function AccountSection() {
   );
 }
 
+/** The postal address card on its own, for the account's page: shown to students with a sales goal, or one saved. */
+export function PostalAddress() {
+  const { user } = useSession();
+  const settings = useLiveQuery(() => (user ? outreachSettings(user.id) : undefined), [user?.id]);
+  const goals = useLiveQuery(() => (user ? activeGoals(user.id) : []), [user?.id]) ?? [];
+  if (!user || !settings) return null;
+  return (
+    <PostalAddressCard
+      userId={user.id}
+      sales={goals.some((g) => g.kind === 'sales')}
+      initial={settings.postalAddress}
+    />
+  );
+}
+
 /** Settings, Outreach: the autonomy level (and per goal), a pause, and the postal address for sales email. */
 export function OutreachSection() {
   const { user } = useSession();

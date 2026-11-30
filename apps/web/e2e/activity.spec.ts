@@ -3,14 +3,14 @@ import { loadDemo } from './helpers';
 
 /** Plan 23 §4.7: one quiet line says what Orbit is doing, and its popover answers "is it working?" in one look. */
 test.describe('the status line', () => {
-  test('a LinkedIn import shows on the line as it runs, then Up to date; the popover agrees with Settings', async ({
+  test('a LinkedIn import shows on the line as it runs, and the line goes away when Orbit is up to date', async ({
     page,
   }) => {
     test.setTimeout(150_000);
     await loadDemo(page);
     await page.goto('settings/integrations');
     const line = page.getByTestId('activity-line');
-    await expect(line).toBeVisible();
+    await expect(line).toBeAttached();
     // every text the line shows from here on, in order
     await page.evaluate(() => {
       const w = window as unknown as { __lines: string[] };
@@ -37,22 +37,13 @@ test.describe('the status line', () => {
         timeout: 30_000,
       })
       .toMatch(/Reading your LinkedIn|Reading LinkedIn profiles/);
-    await expect(page.getByTestId('activity-text')).toHaveText(/^Up to date/, {
-      timeout: 60_000,
-    });
-    await expect(line).toHaveAttribute('data-state', 'idle');
+    // with nothing left to do the line is gone: no "Up to date" filler in the sidebar
+    await expect(line).toHaveAttribute('data-state', 'idle', { timeout: 60_000 });
+    await expect(line).toBeHidden();
+    await expect(page.getByTestId('activity-text')).toHaveCount(0);
     // nothing it said had a dash in it
     const said = await page.evaluate(() => (window as unknown as { __lines: string[] }).__lines);
     for (const t of said) expect(t).not.toMatch(/[–—]/);
-    // the popover says how many profiles are filled in
-    await line.click();
-    const pop = page.getByTestId('activity-popover');
-    await expect(pop).toBeVisible();
-    await expect(pop.getByTestId('activity-profiles-filled')).toHaveText(/\d+ profiles? filled in/);
-    await expect(pop.getByTestId('activity-count-replies')).toHaveText(/\d+ times?/);
-    // click away closes it
-    await page.getByRole('heading', { level: 1 }).first().click();
-    await expect(pop).toHaveCount(0);
   });
 
   test('LinkedIn signed out is an amber problem with Sign in again', async ({ page }) => {
@@ -94,12 +85,12 @@ test.describe('the status line', () => {
     await expect(page).toHaveURL(/settings\/integrations/);
   });
 
-  test('on a phone the line sits at the top of the More sheet', async ({ page }) => {
+  test('on a phone the line has its place at the top of the More sheet', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await loadDemo(page);
     await page.getByTestId('tab-more').click();
     const sheet = page.getByTestId('more-sheet');
-    await expect(sheet.getByTestId('activity-line')).toBeVisible();
-    await expect(sheet.getByTestId('activity-text')).toHaveText(/Up to date|Checking|Reading|Fetching/);
+    // shown while Orbit is working, hidden when there is nothing to say
+    await expect(sheet.getByTestId('activity-line')).toBeAttached();
   });
 });

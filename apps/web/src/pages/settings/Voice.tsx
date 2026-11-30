@@ -28,7 +28,7 @@ function scoreWords(score: number | null): { value: string; line: string } {
   return { value: `${score.toFixed(1)} of 3`, line };
 }
 
-export function VoiceSection() {
+export function VoiceSection({ embedded }: { embedded?: boolean } = {}) {
   const { user } = useSession();
   const toast = useToast();
   const [view, setView] = useState<VoiceView>();
@@ -78,10 +78,12 @@ export function VoiceSection() {
   const score = scoreWords(view?.soundsLikeYou ?? null);
   return (
     <>
-      <SettingsHeader
-        title="Voice"
-        description="How Orbit writes as you, and what it learned from your edits."
-      />
+      {!embedded && (
+        <SettingsHeader
+          title="Voice"
+          description="How Orbit writes as you, and what it learned from your edits."
+        />
+      )}
       {!view ? (
         <Spinner />
       ) : (

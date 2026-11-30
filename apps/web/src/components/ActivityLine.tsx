@@ -110,6 +110,9 @@ export function ActivityLine({
     };
   }, [open]);
   if (!on) return null;
+  // nothing to say when nothing is happening: the line shows only while Orbit is working or something needs a look
+  // (the hidden mark keeps "Orbit has settled" readable by tests)
+  if (line.state === 'idle') return <span hidden data-testid="activity-line" data-state="idle" />;
   return (
     <div ref={box} className={cx('relative', className)}>
       <button

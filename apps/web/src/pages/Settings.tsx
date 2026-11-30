@@ -36,7 +36,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { settingById } from '../chat/settingsMap';
-import { AccountSection, MemorySection, OutreachSection } from '../components/account/AccountSettings';
+import { AccountSection, MemorySection, PostalAddress } from '../components/account/AccountSettings';
 import { MeetingLinkRow, MeetRow, ZoomRow } from '../components/CallAppRows';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
@@ -148,26 +148,22 @@ import { VoiceSection } from './settings/Voice';
 /** The section with the LinkedIn import, the resume and the Claude key (its route keeps the older name). */
 const INTEGRATIONS_LABEL = 'Integrations';
 
+/**
+ * Seven sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
+ * going for, what is connected, how they write, how much Orbit does on its own, their data); everything else is a
+ * default. Writing holds the coach and what Orbit learned of their voice; Autopilot holds everything Orbit does on
+ * its own (sending, replies, warm-ups, the morning brief, the pause) with the rarely changed numbers under More
+ * controls; the account sits with its data.
+ */
 const BASE_SECTIONS = [
   ['profile', 'Profile'],
   ['goals', 'Goals'],
   ['integrations', INTEGRATIONS_LABEL],
   ['style', 'Writing style'],
-  ['voice', 'Voice'],
   ['autopilot', 'Autopilot'],
-  ['limits', 'Limits and schedule'],
   ['privacy', 'Data & privacy'],
-] as const;
-
-/** Account mode adds the Orbit account, outreach rules (autonomy, pause, postal address) and memory. */
-const ACCOUNT_SECTIONS = [
-  ['account', 'Account'],
-  ['outreach', 'Outreach'],
   ['memory', 'Memory'],
 ] as const;
-
-/** What Orbit remembers from the chat: on the account when signed in, in this browser otherwise. */
-const MEMORY_SECTION = ['memory', 'Memory'] as const;
 
 const SECTION_ICONS: Record<string, LucideIcon> = {
   profile: UserRound,
@@ -188,17 +184,27 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
 const LAUNCH_SECTION = ['launch', 'Launch'] as const;
 
 function sections(owner = false): readonly (readonly [string, string])[] {
-  if (!isAccountMode()) return [...BASE_SECTIONS, MEMORY_SECTION];
-  return [...BASE_SECTIONS, ...ACCOUNT_SECTIONS, ...(owner ? [LAUNCH_SECTION] : [])];
+  if (!isAccountMode()) return BASE_SECTIONS;
+  return [
+    ...BASE_SECTIONS.map(([k, l]) =>
+      k === 'privacy' ? ([k, 'Account and data'] as const) : ([k, l] as const),
+    ),
+    ...(owner ? [LAUNCH_SECTION] : []),
+  ];
 }
 
 const SECTION_ALIASES: Record<string, string> = {
   writing: 'style',
   tone: 'style',
-  'voice-notes': 'voice',
+  // sections folded into others keep their old addresses
+  voice: 'style',
+  'voice-notes': 'style',
+  limits: 'autopilot',
+  outreach: 'autopilot',
+  account: 'privacy',
   autonomy: 'autopilot',
-  sending: 'limits',
-  schedule: 'limits',
+  sending: 'autopilot',
+  schedule: 'autopilot',
   data: 'privacy',
   linkedin: 'integrations',
   google: 'integrations',
@@ -224,6 +230,8 @@ function useSettingFocus(section: string) {
       clearInterval(look);
       if (!el) return;
       lit = el;
+      // a setting kept under More controls: open the fold it is in
+      el.closest('details')?.setAttribute('open', '');
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       el.setAttribute('data-setting-flash', spot.id);
       if (
@@ -254,8 +262,9 @@ function useSettingFocus(section: string) {
 export function SettingsPage() {
   const { section = 'profile' } = useParams();
   const nav = useNavigate();
-  const { search } = useLocation();
-  useSettingFocus(section);
+  const { search, hash } = useLocation();
+  // a link to a setting in a section that was folded into another lands on it all the same
+  useSettingFocus(SECTION_ALIASES[section] ?? section);
   const owner = useIsOwner();
   const SECTIONS = sections(owner);
   // back from Instagram's, X's or Zoom's sign-in (/settings?x=connected): the rows that say how it went are under
@@ -266,7 +275,7 @@ export function SettingsPage() {
   const hidden = section === 'costs' && isAccountMode();
   if (!hidden && !SECTIONS.some(([k]) => k === section))
     // the words a student might guess ("writing", "tone") go to the section that has them
-    return <Navigate to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}`} replace />;
+    return <Navigate to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash}`} replace />;
   return (
     <div>
       <PageHeader title="Settings" />
@@ -327,12 +336,8 @@ export function SettingsPage() {
             {section === 'goals' && <Goals />}
             {section === 'integrations' && <Integrations />}
             {section === 'style' && <StyleCoach />}
-            {section === 'voice' && <VoiceSection />}
-            {section === 'autopilot' && <AutopilotSection />}
-            {section === 'limits' && <Limits />}
+            {section === 'autopilot' && <AutopilotPage />}
             {section === 'privacy' && <Privacy />}
-            {section === 'account' && <AccountSection />}
-            {section === 'outreach' && <OutreachSection />}
             {section === 'memory' && <MemorySection />}
             {section === 'launch' && <LaunchSection />}
             {hidden && <CostsSection />}
@@ -1488,72 +1493,19 @@ function StyleCoach() {
         description="How your drafts sound. Tell the coach what to change and every draft after follows it."
       />
       <OutreachCoach user={user} />
+      {/* what Orbit learned of the student's voice sits with the coach: one place for how drafts sound */}
+      <div className="mt-8">
+        <VoiceSection embedded />
+      </div>
     </div>
   );
 }
 
-/**
- * The trust ladder as it stands (plan 23 §4.9): each kind Orbit may send on its own, earned by approvals without an
- * edit, with a switch; and what it never sends on its own.
- */
-function TrustLadder() {
-  const user = useSession().user!;
-  const on = useFlag('trustLadder');
-  const settings = useLiveQuery(() => db.settings.get(user.id), [user.id]);
-  const streaks = useLiveQuery(() => approvalStreaks(user.id), [user.id]);
-  if (!on || !settings || !streaks) return null;
-  const auto = new Set(settings.autoKinds ?? []);
-  return (
-    <SettingsCard
-      title="What Orbit sends on its own"
-      description={`After you approve ${OFFER_AT} of a kind without changing a word, Orbit offers to send that kind itself, by email, in their morning. You see each one after it goes and can undo it for a minute.`}
-      data-testid="settings-ladder"
-      footer={
-        <p className="mr-auto text-[12px] text-ink-3" data-testid="settings-ladder-never">
-          Never on its own: first messages, intro asks, anything on LinkedIn.
-        </p>
-      }
-    >
-      {LADDER_KINDS.map((k) => {
-        const w = LADDER_WORDS[k];
-        const mine = auto.has(k);
-        return (
-          <div
-            key={k}
-            className="flex items-center gap-3 px-5 py-3.5 text-[13.5px]"
-            data-testid="settings-ladder-row"
-          >
-            <span className="font-medium min-w-0 flex-1">{w.title}</span>
-            <span
-              className={cx('text-[12.5px]', mine ? 'text-good' : 'text-ink-3')}
-              data-testid="settings-ladder-state"
-            >
-              {mine
-                ? 'Orbit sends'
-                : streaks[k].unedited >= OFFER_AT
-                  ? 'earned, asks you'
-                  : `${Math.min(streaks[k].unedited, OFFER_AT)} of ${OFFER_AT} approved`}
-            </span>
-            <Switch
-              checked={mine}
-              onChange={(v: boolean) => void setAutoKind(user.id, k, v)}
-              label={`Orbit sends ${w.many} on its own`}
-            />
-          </div>
-        );
-      })}
-    </SettingsCard>
-  );
-}
-
-function Limits() {
+/** The student's limits and switches, and one way to change them. */
+function useLimitSettings() {
   const user = useSession().user!;
   const settings = useLiveQuery(async () => (await db.settings.get(user.id)) ?? null, [user.id]);
-  const limits = useWeeklyLimits(user.id);
-  const [savedAt, setSavedAt] = useState<number>();
-  if (settings === undefined) return <FormLoading fields={6} />;
-  if (!settings) return null;
-  const upd = async (p: Partial<typeof settings>) => {
+  const upd = async (p: Partial<NonNullable<typeof settings>>) => {
     if ('schedulingLink' in p) await setSchedulingLink(user.id, p.schedulingLink);
     else await updateLimits(user.id, p);
     // "Run warm-ups for me" turned off stops the warm-ups under way: show that now, not at the next sync
@@ -1561,227 +1513,187 @@ function Limits() {
       if (usesMockConnectors(user.id)) void tickDemoWarmUps(user).catch(() => undefined);
       else if (isServerUser(user.id)) void pullNow(user.id).catch(() => undefined);
     }
-    setSavedAt(Date.now());
   };
+  return { user, settings, upd };
+}
+
+/** Autopilot with what else Orbit does on its own: warm-ups and the morning brief; the numbers under More controls. */
+function AutopilotPage() {
+  return <AutopilotSection everyday={<Everyday />} more={<PaceAndLimits />} />;
+}
+
+/** The two things Orbit does every day besides sending: LinkedIn warm-ups and the morning brief. */
+function Everyday() {
+  const { user, settings, upd } = useLimitSettings();
+  if (!settings) return null;
+  const setSavedAt = (_: number) => undefined;
   return (
     <>
-      <SettingsHeader
-        title="Limits and schedule"
-        description="How many people Orbit drafts for, how fast it sends, and when it checks in."
-        aside={
-          savedAt ? (
-            <span
-              className="inline-flex h-7 items-center gap-1.5 rounded-full bg-canvas-2 px-2.5 text-[12px] text-ink-3"
-              aria-live="polite"
-            >
-              <Check size={13} className="text-good" /> Saved
-            </span>
-          ) : undefined
+      <SettingsCard title="LinkedIn warm-ups" data-testid="settings-warmups">
+        <SettingsRow
+          label="Warm up before messaging strangers on LinkedIn"
+          description="A few days of small steps on LinkedIn before the message: a profile view, a like, one comment."
+          control={
+            <Switch
+              checked={settings.warmUpEnabled}
+              onChange={(on) => upd({ warmUpEnabled: on })}
+              label="Warm up before messaging strangers on LinkedIn"
+            />
+          }
+        />
+        {settings.warmUpEnabled && (isServerUser(user.id) || usesMockConnectors(user.id)) && (
+          <SettingsRow
+            label="Run warm-ups for me"
+            description="Orbit does the steps from your LinkedIn after you approve the plan and the comment. It needs LinkedIn connected. Off, Orbit reminds you and you do each step yourself."
+            control={
+              <Switch
+                checked={settings.warmUpAuto !== false}
+                onChange={(on) => upd({ warmUpAuto: on })}
+                label="Run warm-ups for me"
+                data-testid="settings-warmup-auto"
+              />
+            }
+          />
+        )}
+      </SettingsCard>
+      <SettingsCard title="Morning brief" data-testid="settings-morning">
+        <SettingsRow
+          label="Show it once a day"
+          description="What to decide today, when you first open Orbit."
+          control={
+            <Switch
+              checked={settings.morningBrief !== false}
+              onChange={(on) => void setMorningBrief(user.id, on).then(() => setSavedAt(Date.now()))}
+              label="Show the morning brief once a day"
+              data-testid="settings-morning-on"
+            />
+          }
+        />
+        <SettingsRow
+          label="Today's brief"
+          control={
+            <Button size="sm" onClick={openMorningBrief} data-testid="settings-morning-show">
+              Show it now
+            </Button>
+          }
+        />
+      </SettingsCard>
+    </>
+  );
+}
+
+/** The numbers Orbit works to. They have sensible defaults; most students never change them. */
+function PaceAndLimits() {
+  const { user, settings, upd } = useLimitSettings();
+  const limits = useWeeklyLimits(user.id);
+  if (!settings) return null;
+  return (
+    <SettingsCard
+      title="Pace and limits"
+      description="How many people Orbit drafts for and how much it sends in a day. The defaults keep your accounts in good standing."
+      data-testid="limits-advanced"
+    >
+      <SettingsRow
+        stack
+        label="First messages a week"
+        description="Orbit drafts this many first messages, spread over your sending days."
+      >
+        <WeeklyTargetSlider
+          id="lim-week"
+          value={settings.weeklyOutreachTarget}
+          onChange={(v) => upd({ weeklyOutreachTarget: v })}
+          testId="settings-weekly"
+          limits={limits}
+        />
+      </SettingsRow>
+      <SettingsRow
+        htmlFor="lim-gmail"
+        label="Emails per day"
+        description="At most, across everyone."
+        control={
+          <Input
+            id="lim-gmail"
+            type="number"
+            min={1}
+            max={LIMIT_RANGES.dailySendCapGmail[1]}
+            value={settings.dailySendCapGmail}
+            onChange={(e) => upd({ dailySendCapGmail: Number(e.target.value) })}
+            className="w-24 h-9 text-right tabular-nums"
+          />
         }
       />
-      <SettingsStack>
-        <SettingsCard title="Weekly pace">
-          <SettingsRow
-            stack
-            label="First messages a week"
-            description="Orbit drafts this many first messages, spread over your sending days."
-          >
-            <WeeklyTargetSlider
-              id="lim-week"
-              value={settings.weeklyOutreachTarget}
-              onChange={(v) => upd({ weeklyOutreachTarget: v })}
-              testId="settings-weekly"
-              limits={limits}
-            />
-          </SettingsRow>
-        </SettingsCard>
-        <SettingsCard
-          title="Sending limits"
-          description="Guard rails that keep your accounts in good standing."
-          data-testid="limits-advanced"
-        >
-          <SettingsRow
-            htmlFor="lim-gmail"
-            label="Emails per day"
-            description="At most, across everyone."
-            control={
-              <Input
-                id="lim-gmail"
-                type="number"
-                min={1}
-                max={LIMIT_RANGES.dailySendCapGmail[1]}
-                value={settings.dailySendCapGmail}
-                onChange={(e) => upd({ dailySendCapGmail: Number(e.target.value) })}
-                className="w-24 h-9 text-right tabular-nums"
-              />
-            }
+      <SettingsRow
+        htmlFor="lim-li"
+        label="LinkedIn messages per day"
+        description="At most, across everyone."
+        control={
+          <Input
+            id="lim-li"
+            type="number"
+            min={1}
+            max={LIMIT_RANGES.dailySendCapLinkedin[1]}
+            value={settings.dailySendCapLinkedin}
+            onChange={(e) => upd({ dailySendCapLinkedin: Number(e.target.value) })}
+            className="w-24 h-9 text-right tabular-nums"
           />
-          <SettingsRow
-            htmlFor="lim-li"
-            label="LinkedIn messages per day"
-            description="At most, across everyone."
-            control={
-              <Input
-                id="lim-li"
-                type="number"
-                min={1}
-                max={LIMIT_RANGES.dailySendCapLinkedin[1]}
-                value={settings.dailySendCapLinkedin}
-                onChange={(e) => upd({ dailySendCapLinkedin: Number(e.target.value) })}
-                className="w-24 h-9 text-right tabular-nums"
-              />
+        }
+      />
+      <SettingsRow
+        htmlFor="lim-bumps"
+        label="Follow-ups without a reply"
+        description="None, one or two."
+        control={
+          <Input
+            id="lim-bumps"
+            type="number"
+            min={0}
+            max={2}
+            value={settings.maxBumps}
+            onChange={(e) =>
+              upd({
+                maxBumps: Math.max(0, Math.min(2, Number(e.target.value))),
+              })
             }
+            className="w-24 h-9 text-right tabular-nums"
           />
-          <SettingsRow
-            htmlFor="lim-cool"
-            label="Hours between messages to one person"
-            control={
-              <Input
-                id="lim-cool"
-                type="number"
-                min={0}
-                value={settings.perPersonCooldownHours}
-                onChange={(e) => upd({ perPersonCooldownHours: Number(e.target.value) })}
-                className="w-24 h-9 text-right tabular-nums"
-              />
-            }
-          />
-          <SettingsRow
-            htmlFor="lim-bumps"
-            label="Follow-ups without a reply"
-            description="None, one or two."
-            control={
-              <Input
-                id="lim-bumps"
-                type="number"
-                min={0}
-                max={2}
-                value={settings.maxBumps}
-                onChange={(e) =>
-                  upd({
-                    maxBumps: Math.max(0, Math.min(2, Number(e.target.value))),
-                  })
-                }
-                className="w-24 h-9 text-right tabular-nums"
-              />
-            }
-          />
-          <SettingsRow
-            label="Warm up before messaging strangers on LinkedIn"
-            description="A few days of small steps on LinkedIn before the message: a profile view, a like, one comment."
-            control={
-              <Switch
-                checked={settings.warmUpEnabled}
-                onChange={(on) => upd({ warmUpEnabled: on })}
-                label="Warm up before messaging strangers on LinkedIn"
-              />
-            }
-          />
-          {settings.warmUpEnabled && (isServerUser(user.id) || usesMockConnectors(user.id)) && (
-            <SettingsRow
-              label="Run warm-ups for me"
-              description="Orbit does the steps from your LinkedIn after you approve the plan and the comment. It needs LinkedIn connected. Off, Orbit reminds you and you do each step yourself."
-              control={
-                <Switch
-                  checked={settings.warmUpAuto !== false}
-                  onChange={(on) => upd({ warmUpAuto: on })}
-                  label="Run warm-ups for me"
-                  data-testid="settings-warmup-auto"
-                />
-              }
-            />
-          )}
-          {settings.warmUpEnabled && (
-            <SettingsRow
-              htmlFor="lim-wdays"
-              label="Warm-up length"
-              description="In working days."
-              control={
-                <Input
-                  id="lim-wdays"
-                  type="number"
-                  min={2}
-                  max={10}
-                  value={settings.warmUpDays}
-                  onChange={(e) => upd({ warmUpDays: Number(e.target.value) })}
-                  className="w-24 h-9 text-right tabular-nums"
-                />
-              }
-            />
-          )}
-        </SettingsCard>
-        <TrustLadder />
-        <SettingsCard title="Morning brief" data-testid="settings-morning">
-          <SettingsRow
-            label="Show it once a day"
-            description="What to decide today, when you first open Orbit."
-            control={
-              <Switch
-                checked={settings.morningBrief !== false}
-                onChange={(on) => void setMorningBrief(user.id, on).then(() => setSavedAt(Date.now()))}
-                label="Show the morning brief once a day"
-                data-testid="settings-morning-on"
-              />
-            }
-          />
-          {settings.morningBrief !== false && (
-            <SettingsRow
-              htmlFor="lim-brief"
-              label="From"
-              description="It waits until this time."
-              control={
-                <Input
-                  id="lim-brief"
-                  type="time"
-                  value={settings.briefTimeLocal ?? '07:00'}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v) void setBriefTime(user.id, v).then(() => setSavedAt(Date.now()));
-                  }}
-                  className="w-[124px] h-9"
-                />
-              }
-            />
-          )}
-          <SettingsRow
-            label="Today's brief"
-            control={
-              <Button size="sm" onClick={openMorningBrief} data-testid="settings-morning-show">
-                Show it now
-              </Button>
-            }
-          />
-        </SettingsCard>
-        <SettingsCard title="Closeness" data-testid="settings-closeness">
-          <SettingsRow
+        }
+      />
+    </SettingsCard>
+  );
+}
+
+/** Two switches about the people Orbit keeps: how closeness is read, and who is set aside. */
+function PeopleSwitches() {
+  const { user, settings } = useLimitSettings();
+  if (!settings) return null;
+  const setSavedAt = (_: number) => undefined;
+  return (
+    <SettingsCard title="Your people" data-testid="settings-people">
+      <SettingsRow
+        label="Read the tone of replies"
+        description="Warm or short replies change how close someone shows. Only you see it."
+        control={
+          <Switch
+            checked={settings.readReplyTone !== false}
+            onChange={(on) => void setReadReplyTone(user.id, on).then(() => setSavedAt(Date.now()))}
             label="Read the tone of replies"
-            description="Warm or short replies change how close someone shows. Only you see it."
-            control={
-              <Switch
-                checked={settings.readReplyTone !== false}
-                onChange={(on) => void setReadReplyTone(user.id, on).then(() => setSavedAt(Date.now()))}
-                label="Read the tone of replies"
-                data-testid="settings-reply-tone"
-              />
-            }
+            data-testid="settings-reply-tone"
           />
-        </SettingsCard>
-        <SettingsCard title="Marketers" data-testid="settings-marketers">
-          <SettingsRow
+        }
+      />
+      <SettingsRow
+        label="Set aside people who only pitch you"
+        description="Someone who only ever wrote to sell you something, and whom you never answered, is kept out of your people, searches and suggestions. They are listed under People, Hidden, where you can bring anyone back."
+        control={
+          <Switch
+            checked={settings.hideMarketers !== false}
+            onChange={(on) => void setHideMarketers(user.id, on).then(() => setSavedAt(Date.now()))}
             label="Set aside people who only pitch you"
-            description="Someone who only ever wrote to sell you something, and whom you never answered, is kept out of your people, searches and suggestions. They are listed under People, Hidden, where you can bring anyone back."
-            control={
-              <Switch
-                checked={settings.hideMarketers !== false}
-                onChange={(on) => void setHideMarketers(user.id, on).then(() => setSavedAt(Date.now()))}
-                label="Set aside people who only pitch you"
-                data-testid="settings-hide-marketers"
-              />
-            }
+            data-testid="settings-hide-marketers"
           />
-        </SettingsCard>
-      </SettingsStack>
-    </>
+        }
+      />
+    </SettingsCard>
   );
 }
 
@@ -1847,13 +1759,20 @@ function Privacy() {
       'only with an account, and only the friends you accept: who you know and how well, never your messages',
     ],
   ];
+  // with an Orbit account, the account's own page (sign out, download, delete) comes first and is the one copy
+  const account = isAccountMode();
   return (
     <>
-      <SettingsHeader
-        title="Data & privacy"
-        description="Your people, notes, drafts and settings stay in this browser, not on a server."
-      />
-      <SettingsStack>
+      {account ? (
+        <AccountSection />
+      ) : (
+        <SettingsHeader
+          title="Data & privacy"
+          description="Your people, notes, drafts and settings stay in this browser, not on a server."
+        />
+      )}
+      <SettingsStack className={account ? 'mt-6' : undefined}>
+        <PeopleSwitches />
         <SettingsCard
           title="What leaves this browser"
           description="Only for the connections you use."
@@ -1903,47 +1822,52 @@ function Privacy() {
             </span>
           }
         >
-          <SettingsRow
-            label="Download a copy"
-            description={
-              <span data-testid="export-contents">
-                One file with everything Orbit keeps:{' '}
-                {sources.google || sources.demo ? 'email text and headers, calendar events, ' : ''}
-                people, notes, facts, drafts and what you sent. It does not include your Anthropic key.
-              </span>
-            }
-            control={
-              <Button onClick={exportAll} loading={working.busy === 'export'} disabled={!!working.busy}>
-                {working.busy !== 'export' && <Download size={14} />} Download all my data
-              </Button>
-            }
-          />
+          {!account && (
+            <SettingsRow
+              label="Download a copy"
+              description={
+                <span data-testid="export-contents">
+                  One file with everything Orbit keeps:{' '}
+                  {sources.google || sources.demo ? 'email text and headers, calendar events, ' : ''}
+                  people, notes, facts, drafts and what you sent. It does not include your Anthropic key.
+                </span>
+              }
+              control={
+                <Button onClick={exportAll} loading={working.busy === 'export'} disabled={!!working.busy}>
+                  {working.busy !== 'export' && <Download size={14} />} Download all my data
+                </Button>
+              }
+            />
+          )}
         </SettingsCard>
-        <SettingsCard id="danger-zone" title="Danger zone" tone="danger">
-          <DemoResetRow />
-          <SettingsRow
-            label="Delete all data"
-            description="Everything Orbit keeps in this browser. This cannot be undone."
-            control={
-              <Button
-                variant="ghost"
-                className="text-bad hover:bg-bad-soft hover:text-bad border border-bad/25"
-                loading={working.busy === 'delete'}
-                disabled={!!working.busy}
-                onClick={() => {
-                  if (!confirm('Delete all Orbit data from this browser? This cannot be undone.')) return;
-                  void working.run('delete', 'Deleting your data…', async () => {
-                    await deleteAllData();
-                    await signOut();
-                    nav('/');
-                  });
-                }}
-              >
-                {working.busy !== 'delete' && <Trash2 size={14} />} Delete all data
-              </Button>
-            }
-          />
-        </SettingsCard>
+        {!account && (
+          <SettingsCard id="danger-zone" title="Danger zone" tone="danger">
+            <DemoResetRow />
+            <SettingsRow
+              label="Delete all data"
+              description="Everything Orbit keeps in this browser. This cannot be undone."
+              control={
+                <Button
+                  variant="ghost"
+                  className="text-bad hover:bg-bad-soft hover:text-bad border border-bad/25"
+                  loading={working.busy === 'delete'}
+                  disabled={!!working.busy}
+                  onClick={() => {
+                    if (!confirm('Delete all Orbit data from this browser? This cannot be undone.')) return;
+                    void working.run('delete', 'Deleting your data…', async () => {
+                      await deleteAllData();
+                      await signOut();
+                      nav('/');
+                    });
+                  }}
+                >
+                  {working.busy !== 'delete' && <Trash2 size={14} />} Delete all data
+                </Button>
+              }
+            />
+          </SettingsCard>
+        )}
+        {account && <PostalAddress />}
       </SettingsStack>
     </>
   );

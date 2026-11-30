@@ -165,7 +165,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'voice',
     label: 'Voice',
-    section: 'voice',
+    section: 'style',
     target: '[data-testid="voice-card"]',
     what: 'What Orbit learned about how you write, and notes you can add.',
     words: /\b(my voice|voice (notes?|settings?|score))\b/i,
@@ -182,7 +182,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'weekly-target',
     label: 'Weekly pace',
-    section: 'limits',
+    section: 'autopilot',
     target: row('weekly'),
     what: 'How many new people to reach each week.',
     words: /\b(weekly (target|pace|goal|number)|how many (people|messages|emails) (a|per|each) week)\b/i,
@@ -190,7 +190,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'follow-ups',
     label: 'Follow-ups',
-    section: 'limits',
+    section: 'autopilot',
     target: '#lim-bumps',
     what: 'How many times Orbit follows up, and how long it waits.',
     words: /\b(follow-?ups?|bumps?|nudges?)\b/i,
@@ -198,7 +198,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'send-days',
     label: 'Sending days',
-    section: 'limits',
+    section: 'autopilot',
     target: '#lim-wdays',
     what: 'Which days messages may go out.',
     words: /\b(send(ing)? days|work days|weekends?|which days)\b/i,
@@ -206,7 +206,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'sending-limits',
     label: 'Sending limits',
-    section: 'limits',
+    section: 'autopilot',
     target: '#lim-gmail',
     what: 'How many emails and LinkedIn messages may go out in a day.',
     words:
@@ -215,7 +215,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'morning-brief',
     label: 'Morning brief',
-    section: 'limits',
+    section: 'autopilot',
     target: row('morning'),
     what: 'When the morning brief arrives, or turn it off.',
     words: /\b(morning|daily) brief\b/i,

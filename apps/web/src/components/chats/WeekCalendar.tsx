@@ -462,7 +462,7 @@ function CallList({
                   )}
                   <div
                     className={cx(
-                      'group grid grid-cols-[64px_84px_minmax(0,1fr)_auto] items-center gap-x-3 px-3 py-2.5 transition-colors hover:bg-canvas-2/50',
+                      'group grid grid-cols-[64px_auto_minmax(0,1fr)_auto] sm:grid-cols-[64px_132px_minmax(0,1fr)_auto] items-center gap-x-3 px-3 py-2.5 transition-colors hover:bg-canvas-2/50',
                       // one rule between days; calls on the same day sit together
                       first && !newMonth && 'border-t border-line-2',
                     )}
@@ -489,11 +489,16 @@ function CallList({
                           </span>
                         ))}
                     </div>
-                    <div className="leading-tight">
-                      <span className={cx('block text-[13px] tabular', past ? 'text-ink-3' : 'text-ink-2')}>
-                        {clockTime(at)}
-                      </span>
-                      {length && <span className="block text-[11.5px] text-ink-3">{length}</span>}
+                    {/* one line, as a calendar writes it: "2:40 AM · 20 min" (the length drops off on a phone) */}
+                    <div
+                      className={cx(
+                        'whitespace-nowrap text-[13px] tabular',
+                        past ? 'text-ink-3' : 'text-ink-2',
+                      )}
+                      data-testid="chats-list-time"
+                    >
+                      {at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                      {length && <span className="hidden text-ink-3 sm:inline"> · {length}</span>}
                     </div>
                     <div className="flex min-w-0 items-center gap-2.5">
                       {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />}

@@ -65,6 +65,8 @@ test.describe('autopilot (plan 29 B7, fake orbit-api)', () => {
     await page.goto('settings/autopilot');
     for (const mode of ['Off', 'Assist', 'Autopilot'])
       await expect(page.getByTestId(`autopilot-mode-${mode.toLowerCase()}`)).toContainText(mode);
+    // the rules, what each kind has earned and the goal switches are under More controls
+    await page.getByTestId('autopilot-more-toggle').click();
     await expect(page.getByTestId('autopilot-rules')).toContainText('Email only, never LinkedIn');
     await expect(page.getByTestId('autopilot-rules')).toContainText('At most 5 sends a day on its own');
     await expect(page.getByTestId('autopilot-rung-first_touch')).toContainText('14 of 20');

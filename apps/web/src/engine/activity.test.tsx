@@ -200,7 +200,9 @@ describe('the dot', () => {
     expect(host.querySelector('[data-testid="activity-text"]')?.textContent).toBe('Checking for replies');
     await act(async () => endActivity('replies'));
     await act(() => new Promise((r) => setTimeout(r, 2100)));
-    expect(host.querySelector('[data-testid="activity-dot"]')!.className).not.toContain('breathe');
+    // idle: nothing breathes, because the line itself is gone
+    expect(host.querySelector('[data-testid="activity-dot"]')).toBeNull();
+    expect(host.querySelector('[data-testid="activity-line"]')?.getAttribute('data-state')).toBe('idle');
     await act(async () => root.unmount());
   });
 });

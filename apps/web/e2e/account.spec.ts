@@ -871,7 +871,8 @@ test.describe('account mode (mocked orbit-api)', () => {
 
     test('Settings: the postal address and the booking link reach the server', async ({ page }) => {
       const api = await signedIn(page);
-      await page.goto('settings/outreach');
+      // the postal address sits with the account now
+      await page.goto('settings/privacy');
       await page.getByTestId('settings-postal').fill('20 Elm St, Ithaca, NY 14850');
       await page.getByTestId('settings-postal').blur();
       await expect.poll(() => api.state.profile.postalAddress).toBe('20 Elm St, Ithaca, NY 14850');

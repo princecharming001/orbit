@@ -7,8 +7,8 @@
 import type { AutopilotMode, AutopilotRung, Goal } from '@orbit/core';
 import { firstTouchRungLine } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check } from 'lucide-react';
-import { useState } from 'react';
+import { Check, ChevronRight } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import { useAutopilotStatus } from '../../components/autopilot/useAutopilotStatus';
 import {
   ChoiceTiles,
@@ -50,7 +50,15 @@ const RUNG_TITLES: Record<AutopilotRung['kind'], string> = {
   first_touch: 'First messages',
 };
 
-export function AutopilotSection() {
+export function AutopilotSection({
+  everyday,
+  more,
+}: {
+  /** what else Orbit does on its own, shown with the switches (warm-ups, the morning brief) */
+  everyday?: ReactNode;
+  /** rarely changed numbers, shown first under More controls */
+  more?: ReactNode;
+} = {}) {
   const { user } = useSession();
   const toast = useToast();
   const view = useAutopilotStatus(user);
@@ -175,119 +183,7 @@ export function AutopilotSection() {
           />
         </SettingsCard>
 
-        <SettingsCard title="Rules Autopilot never breaks" description="They hold whenever Autopilot is on.">
-          <ul
-            className="p-4 grid gap-x-8 gap-y-2.5 @[34rem]:grid-cols-2 text-[13px] text-ink-2"
-            data-testid="autopilot-rules"
-          >
-            {[...AUTOPILOT_RULES, FIRST_TOUCH_RUNG_RULE].map((r) => (
-              <li key={r} className="flex items-start gap-2.5">
-                <Check size={14} className="mt-[3px] shrink-0 text-good" aria-hidden />
-                <span>{r}</span>
-              </li>
-            ))}
-          </ul>
-        </SettingsCard>
-
-        <SettingsCard
-          title="What Orbit has earned"
-          description="Orbit earns each kind when you approve its drafts unchanged. First messages come last."
-          data-testid="autopilot-rungs"
-        >
-          {rungs.map((r) => {
-            const ladder = r.kind !== 'first_touch';
-            const mine = ladder && auto.has(r.kind as LadderKind);
-            return (
-              <SettingsRow
-                key={r.kind}
-                data-testid={`autopilot-rung-${r.kind}`}
-                label={RUNG_TITLES[r.kind]}
-                description={
-                  ladder
-                    ? rungState({ ...r, unlocked: mine })
-                    : firstTouchRungLine({ unchanged: r.unchanged, needed: r.needed, earned: r.unlocked })
-                }
-                control={
-                  ladder ? (
-                    <Switch
-                      checked={mine}
-                      onChange={(v: boolean) =>
-                        void run(
-                          `kind:${r.kind}`,
-                          async () => {
-                            await setAutoKind(user.id, r.kind as LadderKind, v);
-                            return { ok: true };
-                          },
-                          v
-                            ? `Orbit sends ${LADDER_WORDS[r.kind as LadderKind].many} on its own.`
-                            : `${LADDER_WORDS[r.kind as LadderKind].title} wait for your tap again.`,
-                        )
-                      }
-                      label={`Orbit sends ${LADDER_WORDS[r.kind as LadderKind].many} on its own`}
-                    />
-                  ) : (
-                    <span className="text-[12.5px] text-ink-2 tabular" data-testid="autopilot-rung-count">
-                      {r.unchanged} of {r.needed}
-                    </span>
-                  )
-                }
-              />
-            );
-          })}
-          {!rungs.length && (
-            <p className="px-5 py-4 text-[13px] text-ink-3">Reading where each kind stands.</p>
-          )}
-        </SettingsCard>
-
-        <SettingsCard
-          title="Goals on autopilot"
-          description="A goal can run on autopilot while the rest stays by hand. The rules above apply to every goal."
-          data-testid="autopilot-goals"
-        >
-          {goals.length ? (
-            goals.map((g) => {
-              const on = (g.autonomyLevel ?? accountLevel) === 2;
-              const pausedGoal = status?.pausedGoals.find((p) => p.goalId === g.id);
-              return (
-                <SettingsRow
-                  key={g.id}
-                  data-testid={`goal-autopilot-${g.id}`}
-                  label={g.title}
-                  description={
-                    pausedGoal
-                      ? `${GOAL_KIND_LABELS[g.kind]}. Paused: ${pausedGoal.reason}`
-                      : `${GOAL_KIND_LABELS[g.kind]}. ${g.targets.organizations.length ? `${g.targets.organizations.length} ${g.targets.organizations.length === 1 ? 'company' : 'companies'} on it.` : 'No companies on it yet, so autopilot has no one to write to first.'}`
-                  }
-                  control={
-                    <>
-                      {pausedGoal && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void liftGoal(g.id)}
-                          disabled={!!busy}
-                        >
-                          Lift the pause
-                        </Button>
-                      )}
-                      <Switch
-                        checked={on}
-                        busy={busy === `goal:${g.id}`}
-                        onChange={(v: boolean) => void goalSwitch(g, v)}
-                        label={`Run ${g.title} on autopilot`}
-                        data-testid="goal-autopilot-switch"
-                      />
-                    </>
-                  }
-                />
-              );
-            })
-          ) : (
-            <p className="px-5 py-4 text-[13px] text-ink-3">
-              No goals yet. Add one in Goals and it can run on autopilot from here.
-            </p>
-          )}
-        </SettingsCard>
+        {everyday}
 
         <SettingsCard
           title="Pause"
@@ -339,6 +235,136 @@ export function AutopilotSection() {
                 : 'On.'}
           </p>
         </SettingsCard>
+
+        {/* what most students never change: the numbers, the rules, what each kind has earned, goal by goal */}
+        <details className="group/more" data-testid="autopilot-more">
+          <summary
+            className="flex h-10 cursor-pointer list-none items-center gap-2 text-[13.5px] font-medium text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden"
+            data-testid="autopilot-more-toggle"
+          >
+            <ChevronRight size={15} className="transition-transform group-open/more:rotate-90" aria-hidden />
+            More controls
+          </summary>
+          <div className="mt-4 space-y-10">
+            {more}
+            <SettingsCard
+              title="Rules Autopilot never breaks"
+              description="They hold whenever Autopilot is on."
+            >
+              <ul
+                className="p-4 grid gap-x-8 gap-y-2.5 @[34rem]:grid-cols-2 text-[13px] text-ink-2"
+                data-testid="autopilot-rules"
+              >
+                {[...AUTOPILOT_RULES, FIRST_TOUCH_RUNG_RULE].map((r) => (
+                  <li key={r} className="flex items-start gap-2.5">
+                    <Check size={14} className="mt-[3px] shrink-0 text-good" aria-hidden />
+                    <span>{r}</span>
+                  </li>
+                ))}
+              </ul>
+            </SettingsCard>
+
+            <SettingsCard
+              title="What Orbit has earned"
+              description="Orbit earns each kind when you approve its drafts unchanged. First messages come last."
+              data-testid="autopilot-rungs"
+            >
+              {rungs.map((r) => {
+                const ladder = r.kind !== 'first_touch';
+                const mine = ladder && auto.has(r.kind as LadderKind);
+                return (
+                  <SettingsRow
+                    key={r.kind}
+                    data-testid={`autopilot-rung-${r.kind}`}
+                    label={RUNG_TITLES[r.kind]}
+                    description={
+                      ladder
+                        ? rungState({ ...r, unlocked: mine })
+                        : firstTouchRungLine({ unchanged: r.unchanged, needed: r.needed, earned: r.unlocked })
+                    }
+                    control={
+                      ladder ? (
+                        <Switch
+                          checked={mine}
+                          onChange={(v: boolean) =>
+                            void run(
+                              `kind:${r.kind}`,
+                              async () => {
+                                await setAutoKind(user.id, r.kind as LadderKind, v);
+                                return { ok: true };
+                              },
+                              v
+                                ? `Orbit sends ${LADDER_WORDS[r.kind as LadderKind].many} on its own.`
+                                : `${LADDER_WORDS[r.kind as LadderKind].title} wait for your tap again.`,
+                            )
+                          }
+                          label={`Orbit sends ${LADDER_WORDS[r.kind as LadderKind].many} on its own`}
+                        />
+                      ) : (
+                        <span className="text-[12.5px] text-ink-2 tabular" data-testid="autopilot-rung-count">
+                          {r.unchanged} of {r.needed}
+                        </span>
+                      )
+                    }
+                  />
+                );
+              })}
+              {!rungs.length && (
+                <p className="px-5 py-4 text-[13px] text-ink-3">Reading where each kind stands.</p>
+              )}
+            </SettingsCard>
+
+            <SettingsCard
+              title="Goals on autopilot"
+              description="A goal can run on autopilot while the rest stays by hand. The rules above apply to every goal."
+              data-testid="autopilot-goals"
+            >
+              {goals.length ? (
+                goals.map((g) => {
+                  const on = (g.autonomyLevel ?? accountLevel) === 2;
+                  const pausedGoal = status?.pausedGoals.find((p) => p.goalId === g.id);
+                  return (
+                    <SettingsRow
+                      key={g.id}
+                      data-testid={`goal-autopilot-${g.id}`}
+                      label={g.title}
+                      description={
+                        pausedGoal
+                          ? `${GOAL_KIND_LABELS[g.kind]}. Paused: ${pausedGoal.reason}`
+                          : `${GOAL_KIND_LABELS[g.kind]}. ${g.targets.organizations.length ? `${g.targets.organizations.length} ${g.targets.organizations.length === 1 ? 'company' : 'companies'} on it.` : 'No companies on it yet, so autopilot has no one to write to first.'}`
+                      }
+                      control={
+                        <>
+                          {pausedGoal && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => void liftGoal(g.id)}
+                              disabled={!!busy}
+                            >
+                              Lift the pause
+                            </Button>
+                          )}
+                          <Switch
+                            checked={on}
+                            busy={busy === `goal:${g.id}`}
+                            onChange={(v: boolean) => void goalSwitch(g, v)}
+                            label={`Run ${g.title} on autopilot`}
+                            data-testid="goal-autopilot-switch"
+                          />
+                        </>
+                      }
+                    />
+                  );
+                })
+              ) : (
+                <p className="px-5 py-4 text-[13px] text-ink-3">
+                  No goals yet. Add one in Goals and it can run on autopilot from here.
+                </p>
+              )}
+            </SettingsCard>
+          </div>
+        </details>
       </SettingsStack>
     </div>
   );

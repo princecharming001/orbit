@@ -131,14 +131,13 @@ test.describe('the trust ladder', () => {
     await row.getByTestId('sent-for-you-undo').click();
     await expect(page.getByTestId('toasts')).toContainText('Not sent. The draft is back in Drafts.');
     await expect(sent).toHaveCount(0);
-    // Settings shows the ladder as it stands
-    await page.goto('settings/limits');
-    const ladder = page.getByTestId('settings-ladder');
-    await expect(ladder.getByTestId('settings-ladder-row').first()).toContainText('Bumps');
-    await expect(ladder.getByTestId('settings-ladder-state').first()).toHaveText('Orbit sends');
-    await expect(ladder.getByTestId('settings-ladder-never')).toHaveText(
-      'Never on its own: first messages, intro asks, anything on LinkedIn.',
-    );
-    expect(await ladder.innerText()).not.toMatch(/[–—]/);
+    // Settings shows the ladder as it stands: Autopilot, under More controls
+    await page.goto('settings/autopilot');
+    await page.getByTestId('autopilot-more-toggle').click();
+    const rung = page.getByTestId('autopilot-rung-bump');
+    await expect(rung).toContainText('Bumps');
+    await expect(rung.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('autopilot-rules')).toContainText('never LinkedIn');
+    expect(await page.getByTestId('autopilot-more').innerText()).not.toMatch(/[–—]/);
   });
 });
