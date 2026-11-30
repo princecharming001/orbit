@@ -53,6 +53,30 @@ export async function addToPipeline(
   return { chat, added: true };
 }
 
+/**
+ * Undo for cards just put on the pipeline: each one still at To contact, with nothing sent from it, goes, with its
+ * stage history. A card that moved on or has a message out stays. Returns how many went.
+ */
+export async function removeFromPipeline(chatIds: string[]): Promise<number> {
+  let n = 0;
+  for (const id of chatIds) {
+    const chat = await db.chats.get(id);
+    if (!chat || chat.stage !== 'identified') continue;
+    const out = await db.outbound
+      .where('chatId')
+      .equals(id)
+      .filter((o) => o.status !== 'draft' && o.status !== 'cancelled')
+      .count();
+    if (out) continue;
+    await db.transaction('rw', db.chats, db.stageEvents, async () => {
+      await db.stageEvents.where('chatId').equals(id).delete();
+      await db.chats.delete(id);
+    });
+    n++;
+  }
+  return n;
+}
+
 const UUID_IN_ID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 /** A row's id without the prefix this browser gives the rows it makes: `c_<uuid>` and `<uuid>` are one row. */
 const sameRowKey = (id: string) => UUID_IN_ID.exec(id)?.[1]?.toLowerCase() ?? id;

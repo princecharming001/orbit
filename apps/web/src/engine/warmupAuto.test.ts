@@ -10,9 +10,12 @@ import { moveChat } from './move';
 import { pullNow, refreshSyncStatus } from './serverSync';
 import { updateLimits } from './settings';
 import {
+  approveAutoComment,
   autoWarmUpMode,
   demoRunNextStep,
-  opensWarmUpSheet,
+  GO_RETRY,
+  goAutoWarmUp,
+  orbitRunsWarmUp,
   previewAutoWarmUp,
   startAutoWarmUp,
   stopMovedWarmUps,
@@ -93,20 +96,22 @@ describe('an Orbit account with LinkedIn connected', () => {
 
   it('is offered only where Orbit can run it', async () => {
     expect(await autoWarmUpMode(user)).toBe('server');
-    expect(await opensWarmUpSheet(user, P)).toBe(true);
+    expect(await orbitRunsWarmUp(user, P)).toBe(true);
     // someone the student already knows is written to, not warmed up to
     await db.people.put({ ...person('p_warm', { strength: 0.6 }), userId: user.id });
-    expect(await opensWarmUpSheet(user, 'p_warm')).toBe(false);
-    // the setting off: back to the manual reminders
+    expect(await orbitRunsWarmUp(user, 'p_warm')).toBe(false);
+    // the setting off: Orbit runs nothing, and the one click starts the manual reminders instead, with a way to turn
+    // the setting on (engine/warmupOneClick.ts)
     await updateLimits(user.id, { warmUpAuto: false });
     expect(await autoWarmUpMode(user)).toBeUndefined();
-    expect(await opensWarmUpSheet(user, P)).toBe(false);
+    expect(await orbitRunsWarmUp(user, P)).toBe(true);
+    expect(await goAutoWarmUp(user, P)).toMatchObject({ ok: false, reason: 'off' });
     expect(api.calls.find((c) => c.route === '/settings/profile')?.body).toMatchObject({ warmUpAuto: false });
     await updateLimits(user.id, { warmUpAuto: true });
     expect(await autoWarmUpMode(user)).toBe('server');
     // warm-ups off altogether: nothing to run
     await updateLimits(user.id, { warmUpEnabled: false });
-    expect(await opensWarmUpSheet(user, P)).toBe(false);
+    expect(await orbitRunsWarmUp(user, P)).toBe(false);
   });
 
   it('is not offered while LinkedIn is not connected on the server, or in the local copy', async () => {
@@ -122,7 +127,7 @@ describe('an Orbit account with LinkedIn connected', () => {
     const local = await createLocalUser({ fullName: 'Local Student', email: 'local@example.edu' });
     expect(await autoWarmUpMode(local)).toBeUndefined();
     await db.people.put({ ...person('p_local'), userId: local.id });
-    expect(await opensWarmUpSheet(local, 'p_local')).toBe(false);
+    expect(await orbitRunsWarmUp(local, 'p_local')).toBe(false);
     const pre = await previewAutoWarmUp(local, 'p_local');
     expect(pre).toMatchObject({ ok: false, reason: 'not_connected' });
   });
@@ -153,8 +158,10 @@ describe('an Orbit account with LinkedIn connected', () => {
     const { run, chat } = await begin(edited);
     // the server got the words as they were, to the byte
     expect(api.state.warmups.started).toEqual([{ warmupId: run.id, personId: P, comment: edited }]);
+    // the person goes with it, so a plan that is gone on the server is made again rather than refused
     expect(api.calls.find((c) => c.route === '/warmups/start')?.body).toEqual({
       warmupId: run.id,
+      personId: P,
       comment: edited,
     });
     expect(chat.stage).toBe('warming');
@@ -162,7 +169,7 @@ describe('an Orbit account with LinkedIn connected', () => {
     expect(chat.warmUp?.actions.map((a) => a.label)).toEqual([
       'Orbit views their profile',
       'Orbit likes one recent post',
-      'Orbit leaves the comment you approved',
+      'Orbit leaves the comment you approve',
     ]);
     for (const a of chat.warmUp!.actions)
       expect(inWorkingHours(new Date(a.dueAt), 'America/New_York')).toBe(true);
@@ -558,5 +565,169 @@ describe('the sample student (the demo simulates the run in this browser)', () =
     expect(await db.warmups.get(r2.run.id)).toMatchObject({ status: 'stopped', stopReason: 'setting_off' });
     expect((await db.chats.get(r2.chat.id))?.warmUp?.auto?.status).toBe('stopped');
     expect(await autoWarmUpMode(user)).toBeUndefined();
+  });
+});
+
+describe('the one click (goAutoWarmUp) and the OK of the comment', () => {
+  let api: FakeOrbitApi;
+  let user: User;
+  const P = '7a1d2c3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d';
+
+  beforeEach(async () => {
+    GO_RETRY.ms = 0;
+    await wipeDatabase();
+    const signedIn = await signInToFakeApi();
+    api = signedIn.api;
+    await db.users.update(signedIn.user.id, { onboardingCompletedAt: AT, timezone: 'America/New_York' });
+    user = (await db.users.get(signedIn.user.id))!;
+    api.state.linkedin.status = 'active';
+    api.state.status.marks = { changed: 'm0', linkedin: 'l0', autopilot: 'a0' };
+    await refreshSyncStatus();
+    await db.people.put({ ...person(P), userId: user.id });
+  });
+  afterEach(async () => {
+    GO_RETRY.ms = 800;
+    await leaveFakeApi();
+  });
+
+  it('makes the plan and starts it in one call; the comment waits, and no words are sent', async () => {
+    const r = await goAutoWarmUp(user, P);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(api.calls.filter((c) => c.route.startsWith('/warmups/')).map((c) => c.route)).toEqual([
+      '/warmups/go',
+    ]);
+    expect(r.chat.stage).toBe('warming');
+    expect(r.chat.warmUp?.auto).toMatchObject({ status: 'running', comment: null });
+    expect(r.chat.warmUp?.auto?.commentDraft).toBeTruthy();
+    expect(r.chat.warmUp?.auto?.commentApprovedAt).toBeUndefined();
+    // pressed again: the run under way, and nothing new
+    const again = await goAutoWarmUp(user, P);
+    expect(again).toMatchObject({ ok: true, already: true, run: { id: r.run.id } });
+    expect(api.calls.filter((c) => c.route === '/warmups/go')).toHaveLength(1);
+  });
+
+  it('the OK sends exactly the approved words; a second OK with other words is refused in plain words', async () => {
+    const r = await goAutoWarmUp(user, P);
+    if (!r.ok) throw new Error(r.message);
+    expect(await approveAutoComment(user, r.chat.id, '   ')).toEqual({
+      ok: false,
+      message: 'Write the comment, or leave it out.',
+    });
+    expect(api.calls.filter((c) => c.route === '/warmups/comment')).toEqual([]);
+    const mine = 'Did it hold at twenty?  Asking as a student 🙂';
+    expect(await approveAutoComment(user, r.chat.id, mine)).toEqual({ ok: true });
+    expect(api.state.warmups.approved).toEqual([{ warmupId: r.run.id, comment: mine }]);
+    expect((await chatOf(P)).warmUp?.auto?.comment).toBe(mine);
+    expect(await approveAutoComment(user, r.chat.id, 'Other words')).toEqual({
+      ok: false,
+      message: 'You already decided on this comment.',
+    });
+  });
+
+  it('a server that cannot start it: one quiet retry, then a reason, never the server’s words', async () => {
+    api.state.warmups.failOnce = 503;
+    expect((await goAutoWarmUp(user, P)).ok).toBe(true);
+    expect(api.calls.filter((c) => c.route === '/warmups/go')).toHaveLength(2);
+    await db.chats.clear();
+    await db.warmups.clear();
+    api.state.warmups.runs = [];
+    api.state.warmups.failOnce = 500;
+    api.state.warmups.refuseOnce = 'busy';
+    const r = await goAutoWarmUp(user, P);
+    expect(r).toMatchObject({ ok: false, reason: 'busy' });
+    if (!r.ok) expect(r.message).not.toMatch(/upstream|_/);
+    api.state.warmups.refuse = 'sign_in';
+    expect(await goAutoWarmUp(user, P)).toMatchObject({ ok: false, reason: 'sign_in' });
+  });
+
+  it('a Start whose preview is gone on the server starts all the same', async () => {
+    const pre = await previewAutoWarmUp(user, P);
+    if (!pre.ok) throw new Error(pre.message);
+    api.state.warmups.previews.clear();
+    const r = await startAutoWarmUp(user, pre.preview, pre.preview.comment);
+    expect(r.ok).toBe(true);
+    expect(api.calls.find((c) => c.route === '/warmups/start')?.body).toMatchObject({ personId: P });
+  });
+});
+
+describe('the sample student: the comment waits for the OK', () => {
+  let user: User;
+  const NOW = new Date('2026-11-16T15:00:00.000Z'); // Monday 10:00 in New York
+
+  beforeEach(async () => {
+    await wipeDatabase();
+    setConnectorsMockForTests(true);
+    user = await createLocalUser({
+      fullName: 'Sam Demo',
+      email: 'sam@example.edu',
+      timezone: 'America/New_York',
+      onboardingCompletedAt: AT,
+    });
+    await db.integrations.put({
+      id: 'int_li',
+      userId: user.id,
+      provider: 'linkedin_live',
+      externalAccountId: 'demo-linkedin-account',
+      status: 'active',
+      syncState: {},
+    } as never);
+  });
+  afterEach(() => {
+    setConnectorsMockForTests(undefined);
+  });
+
+  /** someone the demo gives a post to */
+  async function withPost(): Promise<string> {
+    for (let i = 0; i < 12; i++) {
+      const id = `p_demo_${i}`;
+      await db.people.put({ ...person(id, { linkedinSlug: `priya-${i}` }), userId: user.id });
+      const pre = await previewAutoWarmUp(user, id, NOW);
+      if (pre.ok && pre.preview.post) return id;
+    }
+    throw new Error('no demo person with a post');
+  }
+
+  it('with no OK by its day the comment is skipped, and the view and the like still run', async () => {
+    const id = await withPost();
+    const r = await goAutoWarmUp(user, id, 'manual', NOW);
+    if (!r.ok) throw new Error(r.message);
+    expect(r.run.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'comment_post']);
+    expect(r.run.comment).toBeNull();
+    expect(r.run.commentDraft).toBeTruthy();
+    await tickDemoWarmUps(user, new Date(NOW.getTime() + 14 * 86_400_000));
+    const run = (await db.warmups.get(r.run.id))!;
+    expect(run.steps.map((s) => [s.kind, s.status, s.note ?? null])).toEqual([
+      ['view_profile', 'done', null],
+      ['react_post', 'done', null],
+      ['comment_post', 'skipped', 'not_approved'],
+    ]);
+    expect(run.status).toBe('done');
+    const chat = (await db.chats.get(r.chat.id))!;
+    expect(chat.warmUp?.actions[2]?.autoNote).toBe('No comment was posted: it waited for your OK.');
+  });
+
+  it('an OK in time is posted with the run', async () => {
+    const id = await withPost();
+    const r = await goAutoWarmUp(user, id, 'manual', NOW);
+    if (!r.ok) throw new Error(r.message);
+    expect(await approveAutoComment(user, r.chat.id, 'My words.', NOW)).toEqual({ ok: true });
+    await tickDemoWarmUps(user, new Date(NOW.getTime() + 14 * 86_400_000));
+    const run = (await db.warmups.get(r.run.id))!;
+    expect(run.comment).toBe('My words.');
+    expect(run.steps.every((s) => s.status === 'done')).toBe(true);
+  });
+
+  it('Skip leaves the comment out at once', async () => {
+    const id = await withPost();
+    const r = await goAutoWarmUp(user, id, 'manual', NOW);
+    if (!r.ok) throw new Error(r.message);
+    expect(await approveAutoComment(user, r.chat.id, null, NOW)).toEqual({ ok: true });
+    const run = (await db.warmups.get(r.run.id))!;
+    expect(run.steps.find((x) => x.kind === 'comment_post')).toMatchObject({
+      status: 'skipped',
+      note: 'left_out',
+    });
+    expect(run.comment).toBeNull();
   });
 });

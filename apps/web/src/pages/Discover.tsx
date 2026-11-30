@@ -1,3 +1,4 @@
+import { normalizeCompany } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Compass, Link2, type LucideIcon, RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -6,6 +7,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { FindPeople } from '../components/account/FindPeople';
 import { LogoText } from '../components/CompanyLogo';
+import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import {
   actionKey,
   FoundCardView,
@@ -16,7 +18,9 @@ import {
 } from '../components/discover/cards';
 import { CardSkeleton, FeedFilters, type FeedSort } from '../components/discover/parts';
 import { LinkedInImportButton } from '../components/LinkedInImport';
+import { ProfileLinkCard } from '../components/ProfileLink';
 import { StrengthDots } from '../components/people/shared';
+import { useStartWarmUp } from '../components/StartWarmUp';
 import { TargetPlanCard } from '../components/TargetPlanCard';
 import { db } from '../db/schema';
 import { recommendationsRefresh, startWarmUpOrOutreach } from '../engine/brief';
@@ -42,12 +46,11 @@ import {
   unsaveRecommendation,
 } from '../engine/recommend';
 import { planFromInput } from '../engine/targetPlan';
-import { autoWarmUpMode, opensWarmUpSheet } from '../engine/warmupAuto';
+import { autoWarmUpMode, orbitRunsWarmUp } from '../engine/warmupAuto';
 import { isServerUser } from '../integrations/orbitApi';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import {
   Avatar,
   Button,
@@ -104,6 +107,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   // starting someone (Claude writes the first message) and Refresh each take a while: the button spins, a working
   // toast says what is happening, and a failure says so; Refresh runs apart so a card can start while it works
   const { busy, run } = useWorking();
+  const oneClick = useStartWarmUp();
   const refreshing = useWorking();
   // the network list is brought up to date each time the page opens, so someone just added shows up without a Refresh
   // (the update itself starts once the people already listed are on screen: see below)
@@ -283,6 +287,27 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       )
       .slice(0, 12);
   }, [q, people]);
+  // a search for a company (a company page's old link, or a company Orbit knows typed here) where nobody in the
+  // network works: the people Orbit finds there on LinkedIn go on top, without being asked
+  const companyQ =
+    useLiveQuery(async () => {
+      const term = q.trim();
+      const norm = normalizeCompany(term);
+      if (!norm || term.length < 2 || linkIn(term) || !userId) return '';
+      const org = await db.organizations.where('nameNormalized').equals(norm).first();
+      const tc = await db.targetCompanies
+        .where('userId')
+        .equals(userId)
+        .filter((t) => normalizeCompany(t.nameRaw) === norm)
+        .first();
+      return org?.name ?? tc?.nameRaw ?? (term === linkedQ.trim() ? term : '');
+    }, [q, linkedQ, userId]) ?? '';
+  const nobodyThere =
+    !!companyQ &&
+    !people.some(
+      (p) =>
+        p.isHuman && !p.hiddenAt && normalizeCompany(p.currentOrganizationRaw) === normalizeCompany(companyQ),
+    );
   if (!user) return null;
 
   const start = (personId: string, opts: { skipWarmUp?: boolean } = {}) => {
@@ -300,9 +325,9 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           ? `Writing to ${first}…`
           : `Getting the first step ready for ${first}…`;
     return run(actionKey(personId, opts.skipWarmUp ? 'write' : 'start'), label, async () => {
-      // Orbit can run the warm-up itself: the plan and the comment are shown first, and Start is pressed there
-      if (!opts.skipWarmUp && (await opensWarmUpSheet(user, personId))) {
-        openWarmUpSheet({ personId, source: 'recommendation' });
+      // Orbit can run the warm-up itself: it starts in one click (the comment waits for the student's OK)
+      if (!opts.skipWarmUp && (await orbitRunsWarmUp(user, personId))) {
+        await oneClick.start(personId, 'recommendation');
         return;
       }
       const r = await startWarmUpOrOutreach(
@@ -362,7 +387,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
             ? `Starting the warm-up with ${first}…`
             : `Adding ${first} to your people…`;
       void run(actionKey(card.id, action), label, async () => {
-        // a warm-up Orbit can run: the person is saved first, then the start sheet shows the plan and the comment
+        // a warm-up Orbit can run: the person is saved first, then it starts in one click
         const sheet = action === 'warm_up' && !!(await autoWarmUpMode(user));
         const r = await actOnFound(user, card.entry.memberId, sheet ? 'save' : action);
         if (!r.ok) {
@@ -371,7 +396,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         }
         goHere(card.entry.memberId);
         if (sheet) {
-          openWarmUpSheet({ personId: r.personId, source: 'recommendation' });
+          await oneClick.start(r.personId, 'recommendation');
           return;
         }
         if (action === 'write' && r.draftId) nav(`/people/${r.personId}?open=${r.draftId}`);
@@ -490,7 +515,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            // plan 23 §4.1: a job link pasted here becomes the plan
+            // plan 23 §4.1: a job link pasted here becomes the plan (a LinkedIn profile is a person, shown below)
             if (e.key === 'Enter' && linkIn(q) && isJobLink(q)) void openJob(q);
           }}
           placeholder="Search your network, or paste a job link"
@@ -516,6 +541,10 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       )}
       {job?.state === 'error' && <p className="mb-4 text-[13px] text-ink-2">{job.message}</p>}
       {jobPlan && <TargetPlanCard plan={jobPlan} className="mb-6" />}
+      <ProfileLinkCard user={user} text={q} className="mb-4" />
+      {nobodyThere && (
+        <CompanyPeopleFound company={companyQ} className="mb-6" testId="discover-company-people" />
+      )}
       {searchHits.length > 0 && (
         <div className="mb-6 border border-line rounded-[var(--radius-card)] divide-y divide-line">
           {searchHits.map((p) => (

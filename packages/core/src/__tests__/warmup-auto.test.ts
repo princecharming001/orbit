@@ -20,6 +20,7 @@ import {
   type WarmUpStopReason,
   warmUpCapVerdict,
   warmUpCommentProblems,
+  warmUpCommentState,
   warmUpPostCandidates,
   warmUpStopWords,
   whenWorking,
@@ -666,6 +667,75 @@ describe('the plan in plain words', () => {
         tz: NY,
       })[0]!.text,
     ).toBe("view James' profile.");
+  });
+});
+
+describe('the comment waits for the OK', () => {
+  const steps: WarmUpRun['steps'] = [
+    { id: 's1', seq: 1, kind: 'view_profile', dueAt: '2026-12-14T15:05:00Z', status: 'pending', attempts: 0 },
+    { id: 's2', seq: 2, kind: 'react_post', dueAt: '2026-12-16T16:00:00Z', status: 'pending', attempts: 0 },
+    { id: 's3', seq: 3, kind: 'comment_post', dueAt: '2026-12-17T18:00:00Z', status: 'pending', attempts: 0 },
+  ];
+  const run = (over: Partial<WarmUpRun> = {}): WarmUpRun => ({
+    id: 'r1',
+    userId: 'u',
+    personId: 'p1',
+    status: 'running',
+    post: { url: 'https://www.linkedin.com/posts/priya_activity-1', excerpt: 'Week one' },
+    comment: null,
+    commentDraft: 'Did that hold once the team grew?',
+    steps,
+    startedAt: '2026-12-14T15:00:00Z',
+    readyAt: '2026-12-17T18:00:00Z',
+    ...over,
+  });
+
+  it('a started run with a drafted comment and no decision: the draft waits, with the step’s day', () => {
+    const plan = planFromRun(run(), 'priya');
+    expect(plan.auto).toMatchObject({ comment: null, commentDraft: 'Did that hold once the team grew?' });
+    expect(warmUpCommentState(plan)).toEqual({
+      state: 'waiting',
+      draft: 'Did that hold once the team grew?',
+      dueAt: '2026-12-17T18:00:00Z',
+    });
+  });
+
+  it('approved words are the comment; left out, skipped, over or stopped: nothing to decide', () => {
+    const approved = planFromRun(
+      run({ comment: 'Mine', commentDraft: undefined, commentApprovedAt: '2026-12-15T10:00:00Z' }),
+      'priya',
+    );
+    expect(warmUpCommentState(approved)).toEqual({
+      state: 'approved',
+      text: 'Mine',
+      dueAt: '2026-12-17T18:00:00Z',
+      posted: false,
+    });
+    const leftOut = run({
+      commentApprovedAt: '2026-12-15T10:00:00Z',
+      steps: steps.map((s) =>
+        s.kind === 'comment_post' ? { ...s, status: 'skipped' as const, note: 'left_out' } : s,
+      ),
+    });
+    expect(warmUpCommentState(planFromRun(leftOut, 'priya'))).toEqual({ state: 'none' });
+    expect(planFromRun(leftOut, 'priya').actions[2]!.autoNote).toBe('You left the comment out.');
+    const late = run({
+      steps: steps.map((s) =>
+        s.kind === 'comment_post' ? { ...s, status: 'skipped' as const, note: 'not_approved' } : s,
+      ),
+    });
+    expect(warmUpCommentState(planFromRun(late, 'priya'))).toEqual({ state: 'none' });
+    expect(planFromRun(late, 'priya').actions[2]!.autoNote).toBe(
+      'No comment was posted: it waited for your OK.',
+    );
+    expect(warmUpCommentState(planFromRun(run({ status: 'stopped' }), 'priya'))).toEqual({ state: 'none' });
+    expect(warmUpCommentState(planFromRun(run({ commentDraft: undefined }), 'priya'))).toEqual({
+      state: 'none',
+    });
+    // a manual plan has no comment of Orbit's to decide on
+    expect(warmUpCommentState(buildWarmUpPlan('priya', at('2026-12-14T15:00:00Z'), 4, NY))).toEqual({
+      state: 'none',
+    });
   });
 });
 

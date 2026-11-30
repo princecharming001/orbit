@@ -16,10 +16,12 @@ vi.mock('../../integrations/anthropic', async (orig) => ({
 }));
 
 import {
+  isNameRead,
   itemSaid,
   type JudgeItem,
   judge,
   questionSaid,
+  quotesOnlyName,
   SCREEN_BATCH,
   SCREEN_MAX,
   screen,
@@ -207,6 +209,64 @@ describe('the judge keeps the answers it is given', () => {
     expect(system).toMatch(/answer likely, never yes, and quote the name exactly as it is written/);
     expect(system).toMatch(/A name answers nothing else/);
     expect(system).toMatch(/never guess someone's work, employer, school or place from a name/);
+  });
+
+  it('a yes that rests on nothing but the name is a likely that quotes the name; their own words stay a yes', async () => {
+    llm.judge.mockResolvedValue({
+      people: [
+        {
+          person: 'P1',
+          answers: [
+            { question: 'Q1', answer: 'yes', quote: 'Ada Quist' },
+            { question: 'Q2', answer: 'yes', quote: 'Quist' },
+          ],
+        },
+      ],
+    });
+    const who = [
+      { key: 'criterion:0', text: 'Has a South Asian name' },
+      { key: 'criterion:1', text: 'Is a woman' },
+    ];
+    const out = await judge('u1', 'brown girls', [{ doc: items[0]!.doc, questions: who }]);
+    expect(out.answers.get('a')!.get('criterion:0')).toEqual({ answer: 'likely', quote: 'Ada Quist' });
+    expect(out.answers.get('a')!.get('criterion:1')).toEqual({ answer: 'likely', quote: 'Quist' });
+    // a quote from what they wrote is their own words: "she/her" in a headline is a yes
+    const own = { ...items[0]!.doc, headline: 'Builder (she/her)' } as PersonDoc;
+    llm.judge.mockResolvedValue({
+      people: [{ person: 'P1', answers: [{ question: 'Q1', answer: 'yes', quote: 'she/her' }] }],
+    });
+    const yes = await judge('u2', 'women', [
+      { doc: own, questions: [{ key: 'criterion:0', text: 'Is a woman' }] },
+    ]);
+    expect(yes.answers.get('a')!.get('criterion:0')).toEqual({ answer: 'yes', quote: 'she/her' });
+    // a name says nothing of anyone's work: a yes to a job on their name is still checked as any other quote
+    expect(isNameRead('Works at Google')).toBe(false);
+    const system = llm.judge.mock.calls[0]![0] as string;
+    expect(system).toMatch(
+      /Being Black rarely shows in a name: answer unknown unless their own words say it/,
+    );
+  });
+
+  it('knows which criteria are read from a name, and when a quote is only the name', () => {
+    for (const c of [
+      'Is a woman',
+      'Is a man',
+      'Is female',
+      'Has a South Asian name',
+      'Has an Indian name',
+      'Has a Hispanic or Latino name',
+      'Has an Arab or Middle Eastern name',
+      'Is Black',
+      'Is Hispanic or Latino',
+    ])
+      expect([c, isNameRead(c)]).toEqual([c, true]);
+    for (const c of ['Works on AI agents', 'Founded a company valued at over $1 billion', 'Is a founder'])
+      expect([c, isNameRead(c)]).toEqual([c, false]);
+    expect(quotesOnlyName('"Priya Patel"', 'Priya Patel')).toBe(true);
+    expect(quotesOnlyName('Patel', 'Priya R. Patel')).toBe(true);
+    expect(quotesOnlyName('she/her', 'Priya Patel')).toBe(false);
+    expect(quotesOnlyName('Priya Patel, PM at Stripe', 'Priya Patel')).toBe(false);
+    expect(quotesOnlyName(undefined, 'Priya Patel')).toBe(false);
   });
 
   it('the reader is told a founder says nothing of what the company is worth, and how a known company may count', async () => {

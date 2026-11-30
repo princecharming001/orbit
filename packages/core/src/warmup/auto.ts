@@ -384,7 +384,11 @@ export type WarmUpStepNote =
   | 'unconfirmed'
   | 'already_reacted'
   | 'stopped'
-  | 'no_profile';
+  | 'no_profile'
+  /** the comment came due without the student's OK of its words, so nothing was posted */
+  | 'not_approved'
+  /** the student skipped the comment */
+  | 'left_out';
 
 export interface WarmUpRunStep {
   id: ID;
@@ -406,8 +410,12 @@ export interface WarmUpRun {
   stopReason?: WarmUpStopReason | string;
   /** the post the like and the comment go on; unset when the person has no recent post */
   post?: { url?: string; excerpt?: string; topic?: string; postedAt?: string };
-  /** the comment approved at Start, exactly as posted; null or unset when left out */
+  /** the comment the student approved, exactly as posted; null or unset when not approved (yet) or left out */
   comment?: string | null;
+  /** the comment Orbit drafted, shown for the student's OK; it is never posted unless they approve it */
+  commentDraft?: string | null;
+  /** when the student decided on the comment (approved its words, or left it out); unset: it waits for their OK */
+  commentApprovedAt?: string;
   steps: WarmUpRunStep[];
   startedAt: string;
   readyAt: string;
@@ -418,9 +426,9 @@ export interface WarmUpRun {
 }
 
 /**
- * What the start sheet shows before anything runs: the post Orbit picked, the comment it drafted and the days of the
- * steps. Nothing is scheduled until the student presses Start; the comment they approve there (edited or not) is the
- * only text that is ever posted.
+ * The plan before anything runs: the post Orbit picked, the comment it drafted and the days of the steps. Nothing is
+ * scheduled until it is started; the comment the student approves (edited or not, at Start or later on the plan) is
+ * the only text that is ever posted.
  */
 export interface WarmUpPreview {
   /** the preview's id: Start names it, so the post is the one the student saw */
@@ -440,7 +448,8 @@ export interface WarmUpPreview {
  * `sign_in`: LinkedIn is not connected, or needs a new sign-in; `unconfigured`: this server cannot reach LinkedIn;
  * `no_profile`: Orbit has no LinkedIn profile for the person; `unknown_person`: the server does not have the person
  * yet (they were added a moment ago); `blocked`: they are hidden or marked do not contact;
- * `busy`: LinkedIn cannot be read right now, try later; `running`: a warm-up for them is already under way.
+ * `busy`: LinkedIn cannot be read right now, try later; `running`: a warm-up for them is already under way;
+ * `paused`: Orbit's own switch has warm-ups paused for everyone for now.
  */
 export type WarmUpRefusal =
   | 'off'
@@ -451,14 +460,23 @@ export type WarmUpRefusal =
   | 'unknown_person'
   | 'blocked'
   | 'busy'
-  | 'running';
+  | 'running'
+  | 'paused';
 
 export type WarmUpPreviewResult =
   | { ok: true; preview: WarmUpPreview }
   | { ok: false; reason: WarmUpRefusal; run?: WarmUpRun };
 export type WarmUpStartResult =
+  /** `already`: the one click found a run under way for the person, and that run is the answer */
+  { ok: true; run: WarmUpRun; already?: boolean } | { ok: false; reason: WarmUpRefusal; run?: WarmUpRun };
+
+/**
+ * The student's OK (or Skip) of the drafted comment on a running warm-up. `gone`: no such run of theirs;
+ * `too_late`: the comment step has run, been skipped, or come due; `decided`: other words were approved already.
+ */
+export type WarmUpCommentResult =
   | { ok: true; run: WarmUpRun }
-  | { ok: false; reason: WarmUpRefusal; run?: WarmUpRun };
+  | { ok: false; reason: 'gone' | 'too_late' | 'decided'; run?: WarmUpRun };
 
 /** A refusal in words for the student. */
 export const WARMUP_REFUSAL_WORDS: Record<WarmUpRefusal, string> = {
@@ -471,13 +489,14 @@ export const WARMUP_REFUSAL_WORDS: Record<WarmUpRefusal, string> = {
   blocked: 'This person is hidden or marked do not contact, so Orbit will not start a warm-up.',
   busy: 'LinkedIn cannot be read right now. Try again in a little while.',
   running: 'A warm-up for this person is already under way.',
+  paused: 'Warm-ups are paused for now.',
 };
 
 /** What each step is called while Orbit runs it. */
 export const AUTO_STEP_LABELS: Record<WarmUpAutoKind, string> = {
   view_profile: 'Orbit views their profile',
   react_post: 'Orbit likes one recent post',
-  comment_post: 'Orbit leaves the comment you approved',
+  comment_post: 'Orbit leaves the comment you approve',
 };
 
 const MANUAL_LABELS: Record<WarmUpAutoKind, string> = {
@@ -494,6 +513,8 @@ export const WARMUP_STEP_NOTE_WORDS: Record<WarmUpStepNote, string> = {
   already_reacted: 'You had already reacted to this post.',
   stopped: 'Not run: the warm-up stopped first.',
   no_profile: 'Orbit could not find their LinkedIn profile.',
+  not_approved: 'No comment was posted: it waited for your OK.',
+  left_out: 'You left the comment out.',
 };
 
 /** Why a run stopped, in words. `first` is the person's first name. */
@@ -570,6 +591,8 @@ export function planFromRun(run: WarmUpRun, slug: string): WarmUpPlan {
       ...(run.stopReason ? { stopReason: run.stopReason } : {}),
       ...(run.finishedAt ? { finishedAt: run.finishedAt } : {}),
       comment: run.comment ?? null,
+      ...(run.commentDraft ? { commentDraft: run.commentDraft } : {}),
+      ...(run.commentApprovedAt ? { commentApprovedAt: run.commentApprovedAt } : {}),
       ...(run.post?.url ? { postUrl: run.post.url } : {}),
       ...(run.post?.excerpt ? { postExcerpt: run.post.excerpt } : {}),
     },
@@ -579,6 +602,35 @@ export function planFromRun(run: WarmUpRun, slug: string): WarmUpPlan {
 /** Whether Orbit is running this plan right now (the student has nothing to do). */
 export function autoWarmUpRunning(plan: WarmUpPlan | undefined): boolean {
   return plan?.auto?.status === 'running';
+}
+
+/**
+ * Where the comment of a warm-up Orbit runs stands. `waiting`: Orbit drafted words and the comment step has not come
+ * yet, so they wait for the student's OK (nothing is posted without it); `approved`: the student approved these exact
+ * words; `none`: there is no comment to decide on (no post, left out, skipped, or the step is over).
+ */
+export type WarmUpCommentState =
+  | { state: 'waiting'; draft: string; dueAt: string }
+  | { state: 'approved'; text: string; dueAt?: string; posted: boolean }
+  | { state: 'none' };
+
+export function warmUpCommentState(plan: WarmUpPlan | undefined): WarmUpCommentState {
+  const auto = plan?.auto;
+  const step = plan?.actions.find((a) => a.kind === 'comment_post');
+  if (!auto || !step) return { state: 'none' };
+  if (auto.comment)
+    return step.skippedAt
+      ? { state: 'none' }
+      : { state: 'approved', text: auto.comment, dueAt: step.dueAt, posted: !!step.doneAt };
+  if (
+    auto.status !== 'running' ||
+    step.doneAt ||
+    step.skippedAt ||
+    auto.commentApprovedAt ||
+    !auto.commentDraft
+  )
+    return { state: 'none' };
+  return { state: 'waiting', draft: auto.commentDraft, dueAt: step.dueAt };
 }
 
 // ---- the plan in plain words --------------------------------------------------------------------------------------
@@ -602,7 +654,7 @@ export interface AutoPlanLine {
 }
 
 /**
- * The whole plan as the start sheet says it: "Today: view Priya's profile." "Wednesday: like their post: …"
+ * The whole plan in plain words: "Today: view Priya's profile." "Wednesday: like their post: …"
  * "Thursday: comment on that post." The comment's own words are shown under its line, where the student can edit them.
  */
 export function autoPlanLines(o: {

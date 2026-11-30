@@ -16,12 +16,10 @@ import { db, wipeDatabase } from '../db/schema';
 import { refreshSyncStatus } from '../engine/serverSync';
 import { SessionProvider } from '../state/session';
 import { closeWarmUpPlan, openWarmUpPlan } from '../state/warmUpPlan';
-import { closeWarmUpSheet } from '../state/warmUpSheet';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { ToastProvider } from '../ui';
 import { planWhen, WarmUpPlanSheet, warmUpPlanRows } from './WarmUpPlanView';
-import { WarmUpStartSheet } from './WarmUpStartSheet';
 
 /**
  * The plan of a warm-up, opened from wherever the warm-up is listed: every step with its day and time in the
@@ -143,7 +141,6 @@ async function mount() {
         <SessionProvider>
           <ToastProvider>
             <WarmUpPlanSheet />
-            <WarmUpStartSheet />
           </ToastProvider>
         </SessionProvider>
       </MemoryRouter>,
@@ -189,7 +186,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => {
     closeWarmUpPlan();
-    closeWarmUpSheet();
   });
   unmount?.();
   unmount = undefined;
@@ -252,12 +248,15 @@ describe('the warm-up plan', () => {
       'Your connection request and first message are ready for you to send',
     );
     expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
-    // Orbit can run warm-ups for this student: "Let Orbit run it" hands over to the start sheet
-    await until(() => !!q('warmup-plan-hand-over'), 'Let Orbit run it');
+    // Orbit can run warm-ups for this student: "Start warm-up" hands it over in one click, with no sheet first
+    await until(() => !!q('warmup-plan-hand-over'), 'Start warm-up');
+    expect(q('warmup-plan-hand-over')?.textContent).toBe('Start warm-up');
     expect(q('warmup-plan-stop')).not.toBeNull();
     await click(q('warmup-plan-hand-over'));
-    expect(q('warmup-plan-view')).toBeNull();
-    await until(() => !!q('warmup-sheet-loading') || !!q('warmup-sheet'), 'the start sheet');
+    await until(() => q('warmup-plan-status')?.textContent === 'Orbit is running it', 'Orbit running it');
+    expect(api.calls.filter((c) => c.route === '/warmups/go')).toHaveLength(1);
+    expect(document.body.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(document.body.textContent).toContain("Warm-up started. Orbit views Priya's profile");
   });
 
   it('a comment step with no words yet says so, and a run with the comment left out has no comment step', async () => {

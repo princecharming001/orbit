@@ -130,8 +130,9 @@ describe('the tools loaded up front (plan 35 A1)', () => {
     note('whole tool list (chars)', JSON.stringify(all).length);
     expect(loaded.map((t) => t.name).sort()).toEqual([...CORE_TOOLS].sort());
     // 30k, plus search_chats (plan 39): a student who says "last time" must never wait on a tool search to be heard
-    // and open_page names every setting it can go straight to (settingsMap.ts)
-    expect(loadedChars).toBeLessThan(30_900);
+    // and open_page names every setting it can go straight to (settingsMap.ts); search_network says in one line that
+    // who someone is (brown girls, Latinas) is a criterion read from names, not unsupported, so it is never refused
+    expect(loadedChars).toBeLessThan(31_100);
     expect(deferred.length).toBeGreaterThanOrEqual(80);
     expect(deferred.every((t) => t.cache_control === undefined)).toBe(true);
   });

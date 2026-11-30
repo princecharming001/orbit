@@ -1,28 +1,37 @@
 /**
- * Send to many (plan 38 §B): the whole job on one page, top to bottom. Who (each person once, the ones who cannot be
- * emailed set aside with the reason), the message (Orbit writes each one, or the student writes one and Orbit fills
- * it in), when they go (a pace, the plan as days), what happens when they reply (the group's funnel), and one button.
- * Opened from People (Select), a company page, the chat's drafts card, or Drafts: `?people=a,b`, `?drafts=x,y`,
- * `?batch=id`.
+ * Send to many (plan 38 §B): the messages, ready, and one button. Each person is a row with their photo, their name,
+ * where the message goes (LinkedIn or email, picked for them) and the message itself, changed in place with a click;
+ * x leaves someone out. Orbit writes each one; "Write one message for all" swaps the list for one message with their
+ * name and company filled in.
+ *
+ * "Send all" sends everything that can go on one press: the emails at the steady pace (a few a day in each person's
+ * morning and early afternoon, under the daily limit, every one through the same approval as a single send), and the
+ * first LinkedIn message. LinkedIn is never planned: each further LinkedIn message is its own tap on the same button.
+ * The pace, the start day and what happens when they reply wait under More, where the defaults are right for most.
+ * People Orbit cannot reach are one quiet line at the bottom.
+ *
+ * Opened from Find people's pick menu (`?batch=id&via=linkedin|email`), People (Select), a company page, the chat's
+ * drafts card, or Drafts: `?people=a,b`, `?drafts=x,y`, `?batch=id`.
  */
 import type { FunnelInterested, OutboundMessage, Person } from '@orbit/core';
 import { LINK_REPLY } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ChevronDown, ChevronRight, Clock, Mail, Sparkles, X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CompanyLogo } from '../components/CompanyLogo';
+import { Link, useSearchParams } from 'react-router-dom';
+import { runApproval } from '../components/approve';
 import { SchedulingLinkField } from '../components/SchedulingLinkField';
-import { ChoiceTiles } from '../components/settings/kit';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
 import {
   applyTemplate,
   type BatchOutcome,
+  type BatchVia,
   batchCanSend,
   createBatch,
   dailyEmailCap,
   draftForBatch,
+  linkedInBatchReady,
   type PlannedSend,
   planForBatch,
   type RecipientState,
@@ -37,7 +46,19 @@ import { autoRepliesOn, saveFunnel, setAutoReplies } from '../engine/funnels';
 import { setSchedulingLink } from '../engine/settings';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
-import { Avatar, Button, cx, Input, PageHeader, Skeleton, Switch, Textarea, useToast, Working } from '../ui';
+import {
+  Avatar,
+  Button,
+  ChannelMark,
+  cx,
+  Input,
+  PageHeader,
+  Skeleton,
+  Switch,
+  Textarea,
+  useToast,
+  Working,
+} from '../ui';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -49,6 +70,8 @@ const DEFAULT_TEMPLATE = {
 interface Row {
   person: Person;
   state: RecipientState;
+  /** where the message goes, picked for them: LinkedIn when Orbit can send there, else email */
+  channel: 'gmail' | 'linkedin';
   draftId?: string;
   writing?: boolean;
   error?: string;
@@ -57,6 +80,9 @@ interface Row {
   /** the student changed this one by hand: the shared message no longer writes over it */
   edited?: boolean;
 }
+
+/** What one press did for one message: an email planned for its time, or a LinkedIn message sent on the tap. */
+type Outcome = BatchOutcome & { channel: 'gmail' | 'linkedin' };
 
 /** A message that is not ready to go: a gap Orbit marked, or a field left in braces. */
 function gapIn(d: Pick<OutboundMessage, 'bodyDraft' | 'bodyFinal' | 'subject' | 'needsInput'>): boolean {
@@ -68,38 +94,39 @@ function gapIn(d: Pick<OutboundMessage, 'bodyDraft' | 'bodyFinal' | 'subject' | 
   );
 }
 
-function Section({
-  n,
-  title,
-  aside,
+/** A small pill among a few, for the choices under More. */
+function Pill({
+  on,
+  onClick,
   children,
   testId,
 }: {
-  n: number;
-  title: string;
-  aside?: React.ReactNode;
+  on: boolean;
+  onClick: () => void;
   children: React.ReactNode;
-  testId: string;
+  testId?: string;
 }) {
   return (
-    <section className="py-8 border-t border-line-2 first:border-t-0 first:pt-2" data-testid={testId}>
-      <div className="mb-4 flex items-baseline justify-between gap-3">
-        <h2 className="section-title flex items-baseline gap-2.5">
-          <span className="font-mono text-[12px] text-ink-3 tabular">{n}</span>
-          {title}
-        </h2>
-        {aside}
-      </div>
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cx(
+        'h-8 rounded-full border px-3 text-[13px] transition-colors',
+        on ? 'border-ink bg-ink text-canvas' : 'border-line bg-canvas text-ink-2 hover:bg-canvas-2',
+      )}
+      data-testid={testId}
+    >
       {children}
-    </section>
+    </button>
   );
 }
 
 export function SendManyPage() {
   const { user, settings } = useSession();
   const toast = useToast();
-  const nav = useNavigate();
   const [params] = useSearchParams();
+  const via: BatchVia = params.get('via') === 'email' ? 'email' : 'linkedin';
   const [batch, setBatch] = useState<BatchRow>();
   const [rows, setRows] = useState<Row[]>();
   const [mode, setMode] = useState<'orbit' | 'own'>('orbit');
@@ -114,9 +141,12 @@ export function SendManyPage() {
   const [ownReply, setOwnReply] = useState('');
   const [followUp, setFollowUp] = useState('');
   const [replies, setReplies] = useState(false);
-  const [open, setOpen] = useState<string>();
-  const [scheduling, setScheduling] = useState(false);
-  const [done, setDone] = useState<BatchOutcome[]>();
+  const [more, setMore] = useState(false);
+  const [editing, setEditing] = useState<string>();
+  const [sending, setSending] = useState(false);
+  // what the presses so far did; set once the emails are planned, and the LinkedIn ones go one tap at a time after
+  const [outcomes, setOutcomes] = useState<Outcome[]>();
+  const [done, setDone] = useState(false);
   const writingRef = useRef(false);
   // bumped when one message is written, so the next one starts (the row update can land before the flag is down)
   const [pump, setPump] = useState(0);
@@ -140,17 +170,27 @@ export function SendManyPage() {
         ];
         b = await createBatch(user, personIds, { draftIds: fromDrafts.map((d) => d.id) });
       }
+      const linkedIn = await linkedInBatchReady(user).catch(() => false);
       const people = (await db.people.bulkGet(b.personIds)).filter((p): p is Person => !!p);
       const drafts = (await db.outbound.bulkGet(b.draftIds)).filter((d): d is OutboundMessage => !!d);
       const out: Row[] = [];
       for (const p of people) {
-        const d = drafts.find((x) => x.personId === p.id && x.status === 'draft');
+        const d = drafts.find(
+          (x) =>
+            x.personId === p.id &&
+            x.status === 'draft' &&
+            (x.channel === 'gmail' || (x.channel === 'linkedin' && linkedIn)),
+        );
+        // a draft already written goes the way it was written; a draft to an address Orbit built says so
+        const state: RecipientState = d
+          ? d.channel === 'linkedin'
+            ? { state: 'ready', channel: 'linkedin' }
+            : { state: 'ready', ...(addressUnconfirmed(p) ? { unconfirmed: true } : {}) }
+          : await recipientState(user, p, new Date(), { linkedIn, via });
         out.push({
           person: p,
-          // a draft to an address Orbit built is still to an unconfirmed address, and the row says so
-          state: d
-            ? { state: 'ready', ...(addressUnconfirmed(p) ? { unconfirmed: true } : {}) }
-            : await recipientState(user, p),
+          state,
+          channel: state.state === 'ready' && state.channel === 'linkedin' ? 'linkedin' : 'gmail',
           draftId: d?.id,
         });
       }
@@ -187,7 +227,7 @@ export function SendManyPage() {
     patch(next.person.id, { writing: true });
     void (async () => {
       try {
-        const r = await draftForBatch(user, next.person.id);
+        const r = await draftForBatch(user, next.person.id, new Date(), next.channel);
         if (r.draft) {
           patch(next.person.id, { writing: false, draftId: r.draft.id });
           const b = await db.batches.get(batch.id);
@@ -220,15 +260,23 @@ export function SendManyPage() {
     return () => clearTimeout(t);
   }, [mode, template, rows?.map((r) => `${r.draftId}:${r.edited}`).join(','), userId]);
 
-  // the messages that can go, and their plan
-  const goable = drafts.filter((d) => d.status === 'draft' && d.channel === 'gmail' && !gapIn(d));
-  const goKey = goable.map((d) => d.id).join(',');
+  // the messages that can go, by email on the plan and on LinkedIn one tap each, in the order listed; one a press
+  // already took is not offered again while its new status is on its way
+  const tried = new Set(outcomes?.map((o) => o.draftId));
+  const goable = ready
+    .map((r) => (r.draftId ? byId.get(r.draftId) : undefined))
+    .filter((d): d is OutboundMessage => !!d && d.status === 'draft' && !gapIn(d) && !tried.has(d.id));
+  const emails = goable.filter((d) => d.channel === 'gmail');
+  // email goes only from Orbit (Gmail's send permission); without it the emails wait and the page says so
+  const goEmails = canSend === false ? [] : emails;
+  const goLinkedIn = goable.filter((d) => d.channel === 'linkedin');
+  const goKey = goEmails.map((d) => d.id).join(',');
   useEffect(() => {
-    if (!user) return;
+    if (!user || outcomes) return;
     let live = true;
     const t = setTimeout(() => {
       const start = startDate ? new Date(`${startDate}T00:00:00`) : undefined;
-      void planForBatch(user, goable, pace, { start, oneCompanyADay: spread }).then(
+      void planForBatch(user, goEmails, pace, { start, oneCompanyADay: spread }).then(
         (p) => live && setPlan(p),
       );
     }, 150);
@@ -236,7 +284,7 @@ export function SendManyPage() {
       live = false;
       clearTimeout(t);
     };
-  }, [goKey, pace, startDate, spread, userId]);
+  }, [goKey, pace, startDate, spread, userId, !!outcomes]);
 
   const days = useMemo(() => planDays(plan.map((p) => p.at)), [plan]);
   const twins = useMemo(
@@ -253,464 +301,476 @@ export function SendManyPage() {
     [goable.map((d) => `${d.id}:${(d.bodyFinal ?? d.bodyDraft).length}`).join(',')],
   );
   const stillWriting = ready.some((r) => r.writing || (!r.draftId && !r.error));
-  // the ones that need the student first, then the rest; a long batch shows a few until asked
-  const [allMessages, setAllMessages] = useState(false);
-  const rank = (r: Row) => {
-    const d = r.draftId ? byId.get(r.draftId) : undefined;
-    return r.error ? 0 : d && gapIn(d) ? 1 : 2;
-  };
-  const ordered = [...ready].sort((a, b) => rank(a) - rank(b));
-  const listed = allMessages
-    ? ordered
-    : ordered.slice(0, Math.max(8, ordered.filter((r) => rank(r) < 2).length));
   const needsLine = ready.filter((r) => r.draftId && byId.get(r.draftId) && gapIn(byId.get(r.draftId)!));
 
   if (!user) return null;
 
-  const schedule = async () => {
-    if (!batch || !plan.length) return;
-    setScheduling(true);
+  /** The first press: the reply settings kept, the emails planned, and the first LinkedIn message sent. */
+  const firstPress = async (): Promise<Outcome[]> => {
+    if (!batch) return [];
+    // the group's funnel and the reply switch go first, so a fast reply already finds them
+    await saveFunnel(user.id, {
+      id: batch.id,
+      name: batch.name,
+      personIds: [...new Set(goable.map((d) => d.personId))],
+      interested,
+      reply: interested === 'own' ? ownReply : interested === 'link' ? ownReply || undefined : undefined,
+      followUp: followUp.trim() || undefined,
+      createdAt: batch.createdAt,
+    });
+    if (replies !== (await autoRepliesOn(user.id))) await setAutoReplies(user.id, replies);
+    // a name that only counted who was picked now counts who it goes to
+    const n = goEmails.length + goLinkedIn.length;
+    const name = /^\d+ (people|person), /.test(batch.name)
+      ? batch.name.replace(/^\d+ (people|person)/, `${n} ${n === 1 ? 'person' : 'people'}`)
+      : batch.name;
+    await db.batches.update(batch.id, { name, pace, ...(mode === 'own' ? { template } : {}) });
+    if (!plan.length) return [];
+    return (await scheduleBatch(user, batch.id, plan)).map((o) => ({ ...o, channel: 'gmail' as const }));
+  };
+
+  /** One LinkedIn message, sent on this tap through the same approval as a single send. */
+  const sendOnLinkedIn = async (d: OutboundMessage): Promise<Outcome> => {
+    const p = rows?.find((r) => r.draftId === d.id)?.person;
+    const error = await runApproval(user, d, d.bodyFinal ?? d.bodyDraft, undefined, toast, p?.firstName);
+    if (batch) {
+      const b = await db.batches.get(batch.id);
+      if (b && !b.draftIds.includes(d.id))
+        await db.batches.update(batch.id, { draftIds: [...b.draftIds, d.id] });
+    }
+    return error
+      ? { draftId: d.id, ok: false, error, channel: 'linkedin' }
+      : { draftId: d.id, ok: true, at: new Date().toISOString(), channel: 'linkedin' };
+  };
+
+  const press = async () => {
+    setSending(true);
+    setEditing(undefined);
     try {
-      // the group's funnel and the reply switch go first, so a fast reply already finds them
-      await saveFunnel(user.id, {
-        id: batch.id,
-        name: batch.name,
-        personIds: plan.map((p) => p.personId),
-        interested,
-        reply: interested === 'own' ? ownReply : interested === 'link' ? ownReply || undefined : undefined,
-        followUp: followUp.trim() || undefined,
-        createdAt: batch.createdAt,
-      });
-      if (replies !== (await autoRepliesOn(user.id))) await setAutoReplies(user.id, replies);
-      // a name that only counted who was picked now counts who it goes to
-      const name = /^\d+ (people|person), /.test(batch.name)
-        ? batch.name.replace(
-            /^\d+ (people|person)/,
-            `${plan.length} ${plan.length === 1 ? 'person' : 'people'}`,
-          )
-        : batch.name;
-      await db.batches.update(batch.id, {
-        name,
-        pace,
-        ...(mode === 'own' ? { template } : {}),
-      });
-      const out = await scheduleBatch(user, batch.id, plan);
-      setDone(out);
-      const n = out.filter((o) => o.ok).length;
-      toast.push({
-        text: n ? `${n} ${n === 1 ? 'email' : 'emails'} scheduled.` : 'Nothing was scheduled.',
-        tone: n ? 'good' : 'bad',
-      });
+      let out = outcomes ?? (await firstPress());
+      const next = goLinkedIn[0];
+      if (next) out = [...out, await sendOnLinkedIn(next)];
+      setOutcomes(out);
+      // the last LinkedIn message (or none at all): everything that could go has
+      if (goLinkedIn.length <= 1) {
+        setDone(true);
+        const planned = out.filter((o) => o.ok && o.channel === 'gmail').length;
+        if (planned)
+          toast.push({
+            text: `${planned} ${planned === 1 ? 'email' : 'emails'} scheduled.`,
+            tone: 'good',
+          });
+      }
     } finally {
-      setScheduling(false);
+      setSending(false);
     }
   };
 
-  if (done) return <Done user={user} batch={batch!} out={done} rows={rows ?? []} />;
+  if (done && batch) return <Done batch={batch} out={outcomes ?? []} rows={rows ?? []} />;
 
   const perDay = perDayFor(pace, cap);
   const last = days[days.length - 1];
+  const total = goEmails.length + goLinkedIn.length;
+  const started = !!outcomes;
+  const nextLinkedIn = goLinkedIn[0] && rows?.find((r) => r.draftId === goLinkedIn[0]!.id)?.person;
+  const label = started
+    ? `Send to ${nextLinkedIn?.firstName ?? 'the next one'} on LinkedIn`
+    : total <= 1
+      ? 'Send'
+      : `Send all ${total}`;
+  // one quiet line under the button: how the emails spread, and that LinkedIn goes a tap at a time
+  const paceLine = [
+    !started && days.length > 1 ? `Goes out over ${days.length} days, up to ${perDay} a day.` : '',
+    started
+      ? `${goLinkedIn.length} more on LinkedIn, one tap each.`
+      : goLinkedIn.length > 1
+        ? 'LinkedIn messages go one tap each.'
+        : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const count = rows ? ready.length : undefined;
+  // the reason, when everyone left out shares it ("no LinkedIn or email")
+  const reasons = new Set(aside.map((r) => stateWords(r.state, r.person.firstName)));
+  const shared = reasons.size === 1 ? [...reasons][0] : undefined;
   return (
-    <div className="max-w-[880px] pb-6" data-testid="send-many">
-      <PageHeader title="Send to many" subtitle={rows ? batch?.name : 'Getting everyone ready'} />
-      {canSend === false && (
-        <div
-          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-warn-soft px-4 py-3 text-[13.5px]"
-          data-testid="send-many-no-gmail"
-        >
-          <span>Connect Gmail with permission to send, so Orbit can send these at their times.</span>
-          <Link to="/settings/integrations">
-            <Button size="sm" variant="secondary">
-              Connect Gmail
-            </Button>
+    <div className="max-w-[760px] pb-6" data-testid="send-many">
+      <PageHeader
+        title={
+          count === undefined
+            ? 'Messages'
+            : count === 1
+              ? 'Message to 1 person'
+              : `Messages to ${count} people`
+        }
+      />
+      {canSend === false && emails.length > 0 && (
+        <p className="mb-4 text-[13px] text-ink-2" data-testid="send-many-no-gmail">
+          {emails.length === 1 ? 'The email waits' : `The ${emails.length} emails wait`} until Gmail can send
+          for you.{' '}
+          <Link to="/settings/integrations" className="font-medium text-accent hover:underline">
+            Connect Gmail
           </Link>
-        </div>
+        </p>
       )}
 
-      <Section
-        n={1}
-        title="Who"
-        testId="send-many-who"
-        aside={
-          rows && (
-            <span className="text-[13px] text-ink-3 tabular">
-              {ready.length} can be emailed{aside.length ? ` · ${aside.length} set aside` : ''}
-            </span>
-          )
-        }
-      >
-        {!rows ? (
-          <div className="space-y-3">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-12" />
-            ))}
-          </div>
-        ) : !rows.length ? (
-          <p className="text-[13.5px] text-ink-3">
-            Nobody picked yet. Select people on{' '}
-            <Link to="/people?view=list" className="underline underline-offset-2">
-              People
-            </Link>{' '}
-            and choose Write to them.
-          </p>
-        ) : (
-          <>
-            <PeoplePicked
-              rows={ready}
-              onRemove={(id) => setRows((rs) => rs?.filter((x) => x.person.id !== id))}
-            />
-            {aside.length > 0 && (
-              <details className="mt-4 group" data-testid="send-many-aside">
-                <summary className="cursor-pointer list-none inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink">
-                  <ChevronRight size={14} className="group-open:rotate-90 transition-transform" aria-hidden />
-                  {aside.length} set aside
-                </summary>
-                <ul className="mt-2 divide-y divide-line-2">
-                  {aside.map((r) => (
-                    <li key={r.person.id} className="flex items-center gap-3 py-2 text-[13.5px]">
-                      <Avatar
-                        name={r.person.displayName}
-                        src={r.person.photoUrl}
-                        id={r.person.id}
-                        size={26}
-                      />
-                      <Link to={`/people/${r.person.id}`} className="font-medium hover:underline">
-                        {r.person.displayName}
-                      </Link>
-                      <span className="text-ink-3 text-[12.5px]" data-testid="send-many-aside-why">
-                        {stateWords(r.state, r.person.firstName)}
-                        {r.state.state === 'no_email' && '. Write to them on LinkedIn from their page'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-          </>
-        )}
-      </Section>
-
-      <Section n={2} title="The message" testId="send-many-message">
-        <ChoiceTiles
-          label="How the messages are written"
-          value={mode}
-          onChange={(m) => {
-            setMode(m);
-            if (m === 'orbit') setRows((rs) => rs?.map((r) => ({ ...r, missing: undefined })));
-          }}
-          options={[
-            {
-              value: 'orbit',
-              title: 'Orbit writes each one',
-              line: 'Fitted to each person, from what Orbit knows',
-              testId: 'send-many-mode-orbit',
-            },
-            {
-              value: 'own',
-              title: 'Write your own',
-              line: 'One message, with their name and company filled in',
-              testId: 'send-many-mode-own',
-            },
-          ]}
-        />
-        {mode === 'own' && <TemplateEditor template={template} onChange={setTemplate} school={user.school} />}
-        {ready.length > 0 && (
-          <div className="mt-5">
-            <div className="mb-2 flex items-center justify-between text-[12.5px] text-ink-3">
-              <span>
-                {stillWriting ? (
-                  <span className="inline-flex items-center gap-1.5" data-testid="send-many-writing">
-                    <Working /> Writing {ready.filter((r) => r.draftId).length + 1} of {ready.length}
-                  </span>
-                ) : (
-                  `${goable.length} ready${needsLine.length ? ` · ${needsLine.length} need a line` : ''}`
-                )}
-              </span>
-              <span>Open one to change it</span>
-            </div>
+      {!rows ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-16" />
+          ))}
+        </div>
+      ) : !rows.length ? (
+        <p className="text-[13.5px] text-ink-3">
+          Nobody picked yet. Select people on{' '}
+          <Link to="/people?view=list" className="underline underline-offset-2">
+            People
+          </Link>{' '}
+          and choose Write to them.
+        </p>
+      ) : (
+        <>
+          {mode === 'own' ? (
+            // one message for all: the list gives way to one editor, and how it reads for the first person
+            <>
+              <TemplateEditor template={template} onChange={setTemplate} school={user.school} />
+              <OwnPreview rows={ready} byId={byId} />
+            </>
+          ) : (
             <ul className="divide-y divide-line-2 border-y border-line-2" data-testid="send-many-messages">
-              {listed.map((r) => (
+              {ready.map((r) => (
                 <MessageRow
                   key={r.person.id}
                   row={r}
                   draft={r.draftId ? byId.get(r.draftId) : undefined}
-                  open={open === r.person.id}
-                  onToggle={() => setOpen((o) => (o === r.person.id ? undefined : r.person.id))}
+                  editing={editing === r.person.id}
+                  onEdit={() => setEditing(r.person.id)}
+                  onDone={() => setEditing((e) => (e === r.person.id ? undefined : e))}
                   onEdited={() => patch(r.person.id, { edited: true })}
+                  onRemove={() => setRows((rs) => rs?.filter((x) => x.person.id !== r.person.id))}
+                  sent={!!outcomes?.some((o) => o.draftId === r.draftId)}
                 />
               ))}
             </ul>
-            {ordered.length > listed.length || allMessages ? (
+          )}
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3">
+            {stillWriting ? (
+              <span className="inline-flex items-center gap-1.5" data-testid="send-many-writing">
+                <Working /> Writing {ready.filter((r) => r.draftId).length + 1} of {ready.length}
+              </span>
+            ) : needsLine.length ? (
+              <span className="text-warn">
+                {needsLine.length === 1 ? '1 needs a line' : `${needsLine.length} need a line`} before it can
+                go
+              </span>
+            ) : null}
+            {mode === 'orbit' && ready.length > 1 && !started && (
               <button
                 type="button"
-                className="mt-2 text-[13px] text-ink-2 hover:text-ink underline-offset-2 hover:underline"
-                onClick={() => setAllMessages((v) => !v)}
-                data-testid="send-many-messages-more"
+                className="underline-offset-2 hover:text-ink hover:underline"
+                onClick={() => setMode('own')}
+                data-testid="send-many-mode-own"
               >
-                {allMessages ? 'Show fewer' : `Show all ${ordered.length}`}
+                Write one message for all
               </button>
-            ) : null}
-            {twins >= 3 && twins >= goable.length * 0.3 && (
-              <p
-                className="mt-3 flex items-start gap-2 text-[13px] text-ink-2"
-                data-testid="send-many-similar"
+            )}
+            {mode === 'own' && !started && (
+              // each message as it now reads, to change one by hand
+              <button
+                type="button"
+                className="underline-offset-2 hover:text-ink hover:underline"
+                onClick={() => {
+                  setMode('orbit');
+                  setRows((rs) => rs?.map((r) => ({ ...r, missing: undefined })));
+                }}
+                data-testid="send-many-mode-orbit"
               >
-                <Sparkles size={14} className="mt-[3px] shrink-0 text-warn" aria-hidden />
-                {twins} of these read nearly the same. Spam filters group mail like that, so a line about each
-                person helps more than anything else here.
-              </p>
+                Show each message
+              </button>
+            )}
+            {!started && (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 underline-offset-2 hover:text-ink hover:underline"
+                aria-expanded={more}
+                onClick={() => setMore((v) => !v)}
+                data-testid="send-many-more"
+              >
+                <ChevronRight
+                  size={13}
+                  aria-hidden
+                  className={cx('transition-transform', more && 'rotate-90')}
+                />
+                More
+              </button>
             )}
           </div>
-        )}
-      </Section>
-
-      <Section n={3} title="When they go" testId="send-many-when">
-        <ChoiceTiles
-          label="Pace"
-          value={pace}
-          onChange={setPace}
-          options={(Object.keys(BATCH_PACES) as BatchPace[]).map((p) => ({
-            value: p,
-            title: p === 'steady' ? `${BATCH_PACES[p].title} (recommended)` : BATCH_PACES[p].title,
-            line: p === 'faster' ? `Up to ${cap} a day, your limit` : BATCH_PACES[p].line,
-            testId: `send-many-pace-${p}`,
-          }))}
-        />
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-[13.5px]">
-          <label className="inline-flex items-center gap-2">
-            <span className="text-ink-2">Start</span>
-            <Input
-              type="date"
-              value={startDate}
-              min={new Date().toISOString().slice(0, 10)}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="h-9 w-[10.5rem]"
-              aria-label="Start on"
-              data-testid="send-many-start"
-            />
-            {!startDate && (
-              <span className="text-ink-3 text-[12.5px] whitespace-nowrap">the next good time</span>
-            )}
-          </label>
-          <label className="inline-flex items-center gap-2.5">
-            <Switch checked={spread} onChange={setSpread} label="One person per company a day" />
-            <span className="text-ink-2">One person per company a day</span>
-          </label>
-        </div>
-        <p className="mt-3 text-[12.5px] text-ink-3 max-w-[70ch]">
-          {pace === 'gentle'
-            ? 'Tuesday to Thursday, 8 to 10:30 in the morning, in each person’s time zone.'
-            : 'Weekdays, 8 to 11:30 and 1 to 4, in each person’s time zone.'}{' '}
-          A few minutes apart at random, never a holiday, and counted against your daily limit with anything
-          already scheduled. Anyone who replies is not sent anything else.
-          {!isServerUser(user.id) && ' Orbit sends from this browser, so keep it open at those times.'}
-        </p>
-        <div className="mt-5" data-testid="send-many-plan">
-          {!plan.length ? (
-            <p className="text-[13px] text-ink-3">
-              {stillWriting ? 'The plan shows once the messages are written.' : 'Nothing ready to plan yet.'}
+          {twins >= 3 && twins >= goable.length * 0.3 && (
+            <p className="mt-2 text-[12.5px] text-warn" data-testid="send-many-similar">
+              {twins} of these read nearly the same. A line about each person keeps them out of spam.
             </p>
-          ) : (
-            <>
-              <ul className="space-y-1.5">
-                {days.map((d) => (
-                  <li key={d.key} className="flex items-center gap-3 text-[13px]" data-testid="send-many-day">
-                    <span className="w-[6.5rem] shrink-0 font-medium">{d.label}</span>
-                    <span className="relative h-2 flex-1 max-w-[220px] rounded-full bg-line-2 overflow-hidden">
-                      <span
-                        className="absolute inset-y-0 left-0 rounded-full bg-accent"
-                        style={{ width: `${Math.min(100, (d.count / perDay) * 100)}%` }}
-                      />
-                    </span>
-                    <span className="tabular text-ink-2 w-[5.5rem]">
-                      {d.count} {d.count === 1 ? 'email' : 'emails'}
-                    </span>
-                    <span className="tabular text-ink-3">
-                      {clockTime(d.first)}
-                      {d.count > 1 ? ` to ${clockTime(d.last)}` : ''}
+          )}
+          {more && !started && (
+            <MorePanel
+              user={user}
+              settings={settings}
+              pace={pace}
+              setPace={setPace}
+              cap={cap}
+              startDate={startDate}
+              setStartDate={setStartDate}
+              spread={spread}
+              setSpread={setSpread}
+              plan={plan}
+              days={days}
+              perDay={perDay}
+              lastLabel={last?.label}
+              interested={interested}
+              setInterested={setInterested}
+              ownReply={ownReply}
+              setOwnReply={setOwnReply}
+              followUp={followUp}
+              setFollowUp={setFollowUp}
+              replies={replies}
+              setReplies={setReplies}
+            />
+          )}
+          {aside.length > 0 && (
+            <details className="mt-5 group" data-testid="send-many-aside">
+              <summary className="cursor-pointer list-none inline-flex items-center gap-1.5 text-[12.5px] text-ink-3 hover:text-ink">
+                <ChevronRight size={13} className="group-open:rotate-90 transition-transform" aria-hidden />
+                {aside.length} could not be reached
+                {shared ? `: ${shared.charAt(0).toLowerCase()}${shared.slice(1)}` : ''}
+              </summary>
+              <ul className="mt-2 divide-y divide-line-2">
+                {aside.map((r) => (
+                  <li key={r.person.id} className="flex items-center gap-3 py-2 text-[13px]">
+                    <Avatar name={r.person.displayName} src={r.person.photoUrl} id={r.person.id} size={24} />
+                    <Link to={`/people/${r.person.id}`} className="font-medium hover:underline">
+                      {r.person.displayName}
+                    </Link>
+                    <span className="text-ink-3 text-[12.5px]" data-testid="send-many-aside-why">
+                      {stateWords(r.state, r.person.firstName)}
                     </span>
                   </li>
                 ))}
               </ul>
-              <p className="mt-3 text-[12.5px] text-ink-3" data-testid="send-many-summary">
-                {plan.length} {plan.length === 1 ? 'email' : 'emails'} over {days.length}{' '}
-                {days.length === 1 ? 'day' : 'days'}, at most {perDay} a day. The last one goes {last?.label}.
-              </p>
-            </>
+            </details>
           )}
-        </div>
-      </Section>
+        </>
+      )}
 
-      <Section n={4} title="When they reply" testId="send-many-replies">
-        <div className="text-[13.5px] font-medium mb-2">If they are interested</div>
-        <ChoiceTiles
-          label="When someone is interested"
-          value={interested}
-          onChange={setInterested}
-          options={[
-            {
-              value: 'slots',
-              title: 'Offer three times',
-              line: 'Free times from your calendar, in their time',
-              testId: 'send-many-interested-slots',
-            },
-            {
-              value: 'link',
-              title: 'Send my booking link',
-              line: settings?.schedulingLink ? 'They pick a time themselves' : 'Add your link below',
-              testId: 'send-many-interested-link',
-            },
-            {
-              value: 'own',
-              title: 'My own reply',
-              line: 'Your words for this group',
-              testId: 'send-many-interested-own',
-            },
-          ]}
-        />
-        {interested === 'link' && (
+      {rows && rows.length > 0 && (
+        <div
+          // the page fades out under the button, so the line beside it never sits on a message scrolling past
+          className="sticky bottom-0 z-20 -mx-1 mt-4 flex flex-col items-stretch gap-1.5 px-1 pt-6 pb-3 sm:flex-row sm:items-center sm:justify-end sm:gap-3"
+          style={{ background: 'linear-gradient(to top, var(--color-page) 70%, transparent)' }}
+          data-testid="send-many-bar"
+        >
+          {paceLine && (
+            <span
+              className="order-2 text-center text-[12.5px] text-ink-3 sm:order-1 sm:text-right"
+              data-testid="send-many-pace-line"
+            >
+              {paceLine}
+            </span>
+          )}
+          <Button
+            variant="primary"
+            size="lg"
+            className={cx(TAP, 'order-1 w-full shadow-[0_8px_24px_rgba(0,0,0,0.12)] sm:order-2 sm:w-auto')}
+            disabled={!total || stillWriting || !batch}
+            loading={sending}
+            onClick={() => void press()}
+            data-testid="send-many-schedule"
+          >
+            {label}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The rarely needed: the pace, the start day, the day plan, and what happens when they reply. */
+function MorePanel(p: {
+  user: { id: string; timezone?: string };
+  settings?: { schedulingLink?: string } | null;
+  pace: BatchPace;
+  setPace: (p: BatchPace) => void;
+  cap: number;
+  startDate: string;
+  setStartDate: (d: string) => void;
+  spread: boolean;
+  setSpread: (v: boolean) => void;
+  plan: PlannedSend[];
+  days: ReturnType<typeof planDays>;
+  perDay: number;
+  lastLabel?: string;
+  interested: FunnelInterested;
+  setInterested: (i: FunnelInterested) => void;
+  ownReply: string;
+  setOwnReply: (t: string) => void;
+  followUp: string;
+  setFollowUp: (t: string) => void;
+  replies: boolean;
+  setReplies: (v: boolean) => void;
+}) {
+  return (
+    <div
+      className="mt-3 space-y-5 rounded-[10px] bg-canvas-2/60 p-4 text-[13px]"
+      data-testid="send-many-when"
+    >
+      <div>
+        <div className="mb-2 font-medium">Pace for the emails</div>
+        <div className="flex flex-wrap gap-1.5">
+          {(Object.keys(BATCH_PACES) as BatchPace[]).map((k) => (
+            <Pill key={k} on={p.pace === k} onClick={() => p.setPace(k)} testId={`send-many-pace-${k}`}>
+              {k === 'faster'
+                ? `Faster, up to ${p.cap} a day`
+                : `${BATCH_PACES[k].title}, ${BATCH_PACES[k].line.charAt(0).toLowerCase()}${BATCH_PACES[k].line.slice(1)}`}
+            </Pill>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <label className="inline-flex items-center gap-2">
+            <span className="text-ink-2">Start</span>
+            <Input
+              type="date"
+              value={p.startDate}
+              min={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => p.setStartDate(e.target.value)}
+              className="h-8 w-[10.5rem]"
+              aria-label="Start on"
+              data-testid="send-many-start"
+            />
+          </label>
+          <label className="inline-flex items-center gap-2">
+            <Switch checked={p.spread} onChange={p.setSpread} label="One person per company a day" />
+            <span className="text-ink-2">One person per company a day</span>
+          </label>
+        </div>
+        {p.plan.length > 0 && (
+          <div className="mt-3" data-testid="send-many-plan">
+            <ul className="space-y-1">
+              {p.days.map((d) => (
+                <li key={d.key} className="flex items-center gap-3 text-[12.5px]" data-testid="send-many-day">
+                  <span className="w-[6.5rem] shrink-0 font-medium">{d.label}</span>
+                  <span className="tabular text-ink-2">
+                    {d.count} {d.count === 1 ? 'email' : 'emails'}
+                  </span>
+                  <span className="tabular text-ink-3">
+                    {clockTime(d.first)}
+                    {d.count > 1 ? ` to ${clockTime(d.last)}` : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[12.5px] text-ink-3" data-testid="send-many-summary">
+              {p.plan.length} {p.plan.length === 1 ? 'email' : 'emails'} over {p.days.length}{' '}
+              {p.days.length === 1 ? 'day' : 'days'}, at most {p.perDay} a day. The last one goes{' '}
+              {p.lastLabel}. Each goes in the person's own morning or early afternoon, never on a holiday.
+              {!isServerUser(p.user.id) && ' Orbit sends from this browser, so keep it open at those times.'}
+            </p>
+          </div>
+        )}
+      </div>
+      <div data-testid="send-many-replies">
+        <div className="mb-2 font-medium">When someone is interested</div>
+        <div className="flex flex-wrap gap-1.5">
+          <Pill
+            on={p.interested === 'slots'}
+            onClick={() => p.setInterested('slots')}
+            testId="send-many-interested-slots"
+          >
+            Offer three times
+          </Pill>
+          <Pill
+            on={p.interested === 'link'}
+            onClick={() => p.setInterested('link')}
+            testId="send-many-interested-link"
+          >
+            Send my booking link
+          </Pill>
+          <Pill
+            on={p.interested === 'own'}
+            onClick={() => p.setInterested('own')}
+            testId="send-many-interested-own"
+          >
+            My own reply
+          </Pill>
+        </div>
+        {p.interested === 'link' && (
           <div className="mt-3 max-w-xl space-y-3">
-            {!settings?.schedulingLink && (
+            {!p.settings?.schedulingLink && (
               <SchedulingLinkField
-                user={user}
-                value={settings?.schedulingLink}
-                onChange={(link) => void setSchedulingLink(user.id, link)}
+                user={p.user}
+                value={p.settings?.schedulingLink}
+                onChange={(link) => void setSchedulingLink(p.user.id, link)}
               />
             )}
             <Textarea
               rows={5}
-              value={ownReply || LINK_REPLY}
-              onChange={(e) => setOwnReply(e.target.value)}
+              value={p.ownReply || LINK_REPLY}
+              onChange={(e) => p.setOwnReply(e.target.value)}
               aria-label="The reply with your booking link"
               data-testid="send-many-link-reply"
             />
           </div>
         )}
-        {interested === 'own' && (
+        {p.interested === 'own' && (
           <Textarea
-            rows={5}
+            rows={4}
             className="mt-3 max-w-xl"
-            value={ownReply}
-            onChange={(e) => setOwnReply(e.target.value)}
+            value={p.ownReply}
+            onChange={(e) => p.setOwnReply(e.target.value)}
             placeholder="Hi {first}, thank you so much. Could I send you my resume for the {company} role first?"
             aria-label="Your reply when someone is interested"
             data-testid="send-many-own-reply"
           />
         )}
-        <div className="mt-6 text-[13.5px] font-medium mb-1">If they do not answer</div>
-        <p className="text-[12.5px] text-ink-3 mb-2">
-          Orbit drafts one follow-up a few days later. Leave this empty for Orbit to write it.
-        </p>
+        <div className="mt-4 mb-1 font-medium">When they do not answer</div>
         <Textarea
-          rows={3}
+          rows={2}
           className="max-w-xl"
-          value={followUp}
-          onChange={(e) => setFollowUp(e.target.value)}
-          placeholder="Hi {first}, floating this back up in case it got buried. Happy to work around your schedule."
+          value={p.followUp}
+          onChange={(e) => p.setFollowUp(e.target.value)}
+          placeholder="Orbit drafts one follow-up a few days later. Write your own here, or leave it to Orbit."
           aria-label="Your follow-up"
           data-testid="send-many-follow-up"
         />
-        <label className="mt-6 flex items-start gap-3 max-w-xl" data-testid="send-many-auto-replies">
-          <Switch checked={replies} onChange={setReplies} label="Send these replies for me" />
+        <label className="mt-4 flex items-start gap-3 max-w-xl" data-testid="send-many-auto-replies">
+          <Switch checked={p.replies} onChange={p.setReplies} label="Send these replies for me" />
           <span>
-            <span className="block text-[13.5px] font-medium">Send these replies for me</span>
+            <span className="block font-medium">Send these replies for me</span>
             <span className="block text-[12.5px] text-ink-3">
-              Booking a time, thank-yous and interested replies go on their own, from your Gmail. A question,
-              a no or anything else waits for you. Off, each one waits in Drafts for a tap.
+              Booking a time, thank-yous and interested replies go on their own, from your Gmail. Anything
+              else waits for you in Drafts.
             </span>
           </span>
         </label>
-      </Section>
-
-      <div className="sticky bottom-4 z-20 mt-2">
-        <div>
-          <div
-            className="flex flex-wrap items-center justify-end sm:justify-between gap-3 rounded-[12px] border border-line bg-canvas/95 backdrop-blur px-3 sm:px-4 py-2.5 sm:py-3 shadow-[0_8px_30px_rgba(0,0,0,0.08)]"
-            data-testid="send-many-bar"
-          >
-            <span className="hidden sm:inline text-[13px] text-ink-2">
-              {plan.length
-                ? `${plan.length} ready · ${days[0]?.label}${days.length > 1 ? ` to ${last?.label}` : ''}`
-                : stillWriting
-                  ? 'Writing the messages'
-                  : 'Nothing ready yet'}
-            </span>
-            <span className="flex items-center gap-2">
-              <Button variant="ghost" className={TAP} onClick={() => nav(-1)}>
-                Not now
-              </Button>
-              <Button
-                variant="primary"
-                className={TAP}
-                disabled={!plan.length || canSend === false || stillWriting}
-                loading={scheduling}
-                onClick={() => void schedule()}
-                data-testid="send-many-schedule"
-              >
-                <Clock size={14} aria-hidden />
-                Schedule {plan.length || ''} {plan.length === 1 ? 'email' : 'emails'}
-              </Button>
-            </span>
-          </div>
-        </div>
       </div>
     </div>
   );
 }
 
-/** Who is in: a row of faces and the count, opening to everyone with a way to leave any of them out. */
-function PeoplePicked({ rows, onRemove }: { rows: Row[]; onRemove: (personId: string) => void }) {
-  const [all, setAll] = useState(rows.length <= 12);
-  const shown = all ? rows : rows.slice(0, 12);
-  const companies = new Set(rows.map((r) => r.person.currentOrganizationRaw).filter(Boolean)).size;
+/** How the one message reads for the first person, and who it cannot fill in for. */
+function OwnPreview({ rows, byId }: { rows: Row[]; byId: Map<string, OutboundMessage> }) {
+  const first = rows.find((r) => r.draftId && byId.get(r.draftId));
+  const d = first?.draftId ? byId.get(first.draftId) : undefined;
+  const short = rows.filter((r) => r.missing?.length);
+  if (!first || !d) return null;
   return (
-    <div data-testid="send-many-people">
-      <div className="flex items-center gap-3">
-        <span className="flex -space-x-2">
-          {rows.slice(0, 6).map((r) => (
-            <span key={r.person.id} className="rounded-full ring-2 ring-[var(--color-page,#fdfcfc)]">
-              <Avatar name={r.person.displayName} src={r.person.photoUrl} id={r.person.id} size={28} />
-            </span>
-          ))}
-        </span>
-        <span className="text-[13.5px] text-ink-2">
-          <span className="font-medium text-ink">
-            {rows.length} {rows.length === 1 ? 'person' : 'people'}
-          </span>
-          {companies > 1 ? ` at ${companies} companies` : ''}
-        </span>
-      </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {shown.map((r) => (
-          <span
-            key={r.person.id}
-            className="inline-flex items-center gap-1.5 h-8 pl-1 pr-1.5 rounded-full border border-line bg-canvas text-[13px]"
-            data-testid="send-many-person"
-          >
-            <Avatar name={r.person.displayName} src={r.person.photoUrl} id={r.person.id} size={24} />
-            <span className="max-w-[160px] truncate">{r.person.displayName}</span>
-            <button
-              type="button"
-              className="h-5 w-5 inline-flex items-center justify-center rounded-full text-ink-3 hover:bg-canvas-2 hover:text-ink"
-              aria-label={`Leave ${r.person.firstName} out`}
-              onClick={() => onRemove(r.person.id)}
-              data-testid="send-many-remove"
-            >
-              <X size={12} aria-hidden />
-            </button>
-          </span>
-        ))}
-        {rows.length > 12 && (
-          <button
-            type="button"
-            className="h-8 px-3 rounded-full text-[13px] text-ink-2 hover:bg-canvas-2"
-            onClick={() => setAll((v) => !v)}
-            data-testid="send-many-people-more"
-          >
-            {all ? 'Show fewer' : `and ${rows.length - 12} more`}
-          </button>
-        )}
-      </div>
+    <div className="mt-4 rounded-[10px] bg-canvas-2/60 p-3.5 text-[13.5px]" data-testid="send-many-preview">
+      <div className="mb-1 text-[12.5px] text-ink-3">For {first.person.firstName}, it reads</div>
+      {d.channel === 'gmail' && d.subject && <div className="font-medium">{d.subject}</div>}
+      <p className="whitespace-pre-line text-ink-2 line-clamp-6">{d.bodyFinal ?? d.bodyDraft}</p>
+      {short.length > 0 && (
+        <p className="mt-2 text-[12.5px] text-warn">
+          Orbit cannot fill in everything for {short.map((r) => r.person.firstName).join(', ')}. Show each
+          message to write it in where the braces are.
+        </p>
+      )}
     </div>
   );
 }
@@ -739,12 +799,12 @@ function TemplateEditor({
     });
   };
   return (
-    <div className="mt-4 space-y-2" data-testid="send-many-template">
+    <div className="space-y-2" data-testid="send-many-template">
       <Input
         value={template.subject}
         onChange={(e) => onChange({ ...template, subject: e.target.value })}
         aria-label="Subject"
-        placeholder="Subject"
+        placeholder="Subject, for the emails"
         data-testid="send-many-template-subject"
       />
       <Textarea
@@ -778,154 +838,173 @@ function TemplateEditor({
   );
 }
 
+/**
+ * One person and their message, ready. A click on the message opens it in place to change (the email's subject
+ * too); it is kept when the box loses focus. x leaves them out of this batch.
+ */
 function MessageRow({
   row,
   draft,
-  open,
-  onToggle,
+  editing,
+  onEdit,
+  onDone,
   onEdited,
+  onRemove,
+  sent,
 }: {
   row: Row;
   draft?: OutboundMessage;
-  open: boolean;
-  onToggle: () => void;
+  editing: boolean;
+  onEdit: () => void;
+  onDone: () => void;
   onEdited: () => void;
+  onRemove: () => void;
+  /** it went (or was planned) on an earlier press: no more changes or leaving out */
+  sent: boolean;
 }) {
   const p = row.person;
+  const channel =
+    draft?.channel === 'linkedin' || (!draft && row.channel === 'linkedin') ? 'linkedin' : 'gmail';
   const body = draft ? (draft.bodyFinal ?? draft.bodyDraft) : '';
   const [text, setText] = useState(body);
   const [subject, setSubject] = useState(draft?.subject ?? '');
   useEffect(() => {
-    if (!open) {
+    if (!editing) {
       setText(body);
       setSubject(draft?.subject ?? '');
     }
-  }, [body, draft?.subject, open]);
+  }, [body, draft?.subject, editing]);
   const gap = draft ? gapIn(draft) : false;
-  // the first words after the greeting ("Hi Zara," is the same on every row)
-  const firstLine = body
-    .replace(/^\s*(hi|hey|hello|dear)\b[^,\n]*,?\s*/i, '')
-    .split('\n')
-    .map((l) => l.trim())
-    .find(Boolean);
   const save = async () => {
     if (!draft) return;
     if (text === body && subject === (draft.subject ?? '')) return;
     await setDraftText(draft.id, { body: text, subject });
     onEdited();
   };
+  const where =
+    channel === 'linkedin' ? 'on LinkedIn' : `to ${draft?.toEmail ?? p.primaryEmail ?? 'their email'}`;
   return (
-    <li data-testid="send-many-row" data-person-id={p.id}>
-      <button
-        type="button"
-        className="w-full flex items-center gap-3 py-3 text-left hover:bg-canvas-2/50 px-1 -mx-1 rounded-[6px]"
-        onClick={onToggle}
-        aria-expanded={open}
-      >
-        <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2 text-[13.5px]">
-            <span className="font-medium truncate">{p.displayName}</span>
-            {p.currentOrganizationRaw && (
-              <span className="inline-flex items-center gap-1 text-ink-3 truncate">
-                <CompanyLogo
-                  name={p.currentOrganizationRaw}
-                  orgId={p.currentOrganizationId}
-                  size={13}
-                  decorative
-                />
-                {p.currentOrganizationRaw}
-              </span>
-            )}
-          </span>
-          <span className="block text-[12.5px] text-ink-3 truncate">
-            {row.writing || (!draft && !row.error) ? (
-              <span className="inline-flex items-center gap-1.5">
-                <Working /> Writing
-              </span>
-            ) : row.error ? (
-              <span className="text-bad">{row.error}</span>
-            ) : (
-              <>
-                {draft?.subject && <span className="text-ink-2">{draft.subject} · </span>}
-                {firstLine}
-              </>
-            )}
-          </span>
-        </span>
-        {draft &&
-          (gap ? (
-            <span className="text-[12px] font-medium text-warn shrink-0" data-testid="send-many-needs-line">
+    <li
+      className="flex items-start gap-3 py-3.5"
+      data-testid="send-many-row"
+      data-person-id={p.id}
+      data-channel={channel}
+    >
+      <Link to={`/people/${p.id}`} className="shrink-0" tabIndex={-1} aria-hidden>
+        <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={32} />
+      </Link>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <Link to={`/people/${p.id}`} className="min-w-0 truncate text-[14px] font-medium hover:underline">
+            {p.displayName}
+          </Link>
+          <ChannelMark channel={channel} size={14} />
+          {gap && (
+            <span className="shrink-0 text-[12px] font-medium text-warn" data-testid="send-many-needs-line">
               Needs a line
             </span>
-          ) : (
-            <Check size={15} className="shrink-0 text-good" aria-label="Ready" />
-          ))}
-        <ChevronDown
-          size={15}
-          className={cx('shrink-0 text-ink-3 transition-transform', open && 'rotate-180')}
-          aria-hidden
-        />
-      </button>
-      {open && draft && (
-        <div className="pb-4 pl-[42px] space-y-2" data-testid="send-many-editor">
-          <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
-            <Mail size={13} aria-hidden /> To {draft.toEmail ?? p.primaryEmail}
-          </div>
-          <Input
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            onBlur={() => void save()}
-            aria-label={`Subject to ${p.firstName}`}
-          />
-          <Textarea
-            rows={9}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onBlur={() => void save()}
-            aria-label={`Message to ${p.firstName}`}
-            data-testid="send-many-editor-body"
-          />
-          {row.missing?.length ? (
-            <p className="text-[12.5px] text-warn">
-              Orbit has no {row.missing.map((m) => FIELD_LABELS[m].toLowerCase()).join(' or ')} for{' '}
-              {p.firstName}: write it in where the braces are.
-            </p>
-          ) : null}
+          )}
+          {!sent && (
+            <button
+              type="button"
+              className="ml-auto -mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-canvas-2 hover:text-ink"
+              aria-label={`Leave ${p.firstName} out`}
+              title={`Leave ${p.firstName} out`}
+              onClick={onRemove}
+              data-testid="send-many-remove"
+            >
+              <X size={14} aria-hidden />
+            </button>
+          )}
         </div>
-      )}
+        {row.writing || (!draft && !row.error) ? (
+          <span className="mt-1 inline-flex items-center gap-1.5 text-[13px] text-ink-3">
+            <Working /> Writing
+          </span>
+        ) : row.error ? (
+          <p className="mt-1 text-[13px] text-bad">{row.error}</p>
+        ) : editing && draft ? (
+          <div className="mt-1.5 space-y-1.5" data-testid="send-many-editor">
+            {channel === 'gmail' && (
+              <Input
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                onBlur={() => void save()}
+                aria-label={`Subject to ${p.firstName}`}
+                className="h-8 text-[13.5px]"
+              />
+            )}
+            <Textarea
+              rows={Math.min(10, Math.max(4, text.split('\n').length + 1))}
+              value={text}
+              autoFocus
+              onChange={(e) => setText(e.target.value)}
+              onBlur={() => void save()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  void save().then(onDone);
+                }
+              }}
+              aria-label={`Message to ${p.firstName}`}
+              className="text-[13.5px]"
+              data-testid="send-many-editor-body"
+            />
+            <div className="flex items-center justify-between gap-2 text-[12px] text-ink-3">
+              <span className="truncate">Goes {where}</span>
+              <button
+                type="button"
+                className="shrink-0 font-medium text-ink-2 hover:text-ink"
+                onClick={() => void save().then(onDone)}
+              >
+                Done
+              </button>
+            </div>
+            {row.missing?.length ? (
+              <p className="text-[12.5px] text-warn">
+                Orbit has no {row.missing.map((m) => FIELD_LABELS[m].toLowerCase()).join(' or ')} for{' '}
+                {p.firstName}: write it in where the braces are.
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="mt-0.5 block w-full rounded-[6px] text-left text-[13.5px] leading-relaxed text-ink-2 hover:bg-canvas-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 disabled:hover:bg-transparent"
+            onClick={onEdit}
+            disabled={sent}
+            aria-label={`Change the message to ${p.firstName}`}
+          >
+            {channel === 'gmail' && draft?.subject && (
+              <span className="block font-medium text-ink">{draft.subject}</span>
+            )}
+            <span className="line-clamp-4 whitespace-pre-line">{body}</span>
+          </button>
+        )}
+      </div>
     </li>
   );
 }
 
-function Done({
-  user,
-  batch,
-  out,
-  rows,
-}: {
-  user: { timezone?: string };
-  batch: BatchRow;
-  out: BatchOutcome[];
-  rows: Row[];
-}) {
-  const ok = out.filter((o): o is Extract<BatchOutcome, { ok: true }> => o.ok);
-  const bad = out.filter((o): o is Extract<BatchOutcome, { ok: false }> => !o.ok);
+function Done({ batch, out, rows }: { batch: BatchRow; out: Outcome[]; rows: Row[] }) {
+  const planned = out.filter((o): o is Extract<Outcome, { ok: true }> => o.ok && o.channel === 'gmail');
+  const sentLi = out.filter((o) => o.ok && o.channel === 'linkedin');
+  const bad = out.filter((o): o is Extract<Outcome, { ok: false }> => !o.ok);
   const name = (draftId: string) => rows.find((r) => r.draftId === draftId)?.person;
-  const first = ok.sort((a, b) => a.at.localeCompare(b.at))[0];
+  const first = [...planned].sort((a, b) => a.at.localeCompare(b.at))[0];
   const firstWho = first ? name(first.draftId) : undefined;
-  void user;
+  const title = [
+    planned.length ? `${planned.length} ${planned.length === 1 ? 'email' : 'emails'} scheduled` : '',
+    sentLi.length ? `${sentLi.length} sent on LinkedIn` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
   return (
     <div className="max-w-[760px]" data-testid="send-many-done">
-      <PageHeader
-        title={
-          ok.length ? `${ok.length} ${ok.length === 1 ? 'email' : 'emails'} scheduled` : 'Nothing scheduled'
-        }
-        subtitle={batch.name}
-      />
+      <PageHeader title={title || 'Nothing went'} subtitle={batch.name} />
       {first && (
         <p className="text-[14px] text-ink-2" data-testid="send-many-done-first">
-          The first goes to {firstWho?.displayName ?? 'them'}{' '}
+          The first email goes to {firstWho?.displayName ?? 'them'}{' '}
           {new Date(first.at).toLocaleString('en-US', {
             weekday: 'long',
             hour: 'numeric',
@@ -953,11 +1032,19 @@ function Done({
         </div>
       )}
       <div className="mt-8 flex flex-wrap gap-2">
-        <Link to="/inbox?tab=scheduled">
-          <Button variant="primary" data-testid="send-many-see-queue">
-            See the queue
-          </Button>
-        </Link>
+        {planned.length > 0 ? (
+          <Link to="/inbox?tab=scheduled">
+            <Button variant="primary" data-testid="send-many-see-queue">
+              See the queue
+            </Button>
+          </Link>
+        ) : (
+          <Link to="/inbox">
+            <Button variant="primary" data-testid="send-many-see-queue">
+              Open Drafts
+            </Button>
+          </Link>
+        )}
         <Link to="/people?view=list">
           <Button variant="secondary">Back to People</Button>
         </Link>

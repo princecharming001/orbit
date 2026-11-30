@@ -142,6 +142,12 @@ describe('the questions already waiting, and doubles of one profile', () => {
   it('two rows for one LinkedIn profile are one person; and once they are, a question that waited on it is settled', async () => {
     const { userId } = await signedInUser(t, { firstName: 'Val' });
     const first = await addPerson(t, userId, linkedIn('Cosima Altenberg', 'ACoEEE1'));
+    // the first ingest recorded the profile as this person's, as ingest does; the racing second one could not, so the
+    // row that owns the identity is the one that stays. (Without it the older row stays, and two rows made in the
+    // same millisecond have no older one: the pick fell to their ids and the test failed about half the time.)
+    await t.db.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${first}::uuid, 'linkedin_member', 'ACoEEE1', 'ACoEEE1', 'test')`;
     // the same profile again, made by a second ingest at the same moment
     const [dup] = await t.db.sql<{ id: string }>`
       insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, linkedin_member_id, sources)

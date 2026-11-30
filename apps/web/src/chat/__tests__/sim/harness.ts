@@ -799,6 +799,28 @@ export async function judge(
 }
 
 /** Save a transcript, its verdict and its shape for human review. */
+/** A network search as it ran, for reading a transcript: the filters and criteria the engine read, and unsupported. */
+function searchLine(tool: Exchange['tools'][number]): string | undefined {
+  const d = tool.data as
+    | {
+        ui?: {
+          ask?: string;
+          unsupported?: string[];
+          table?: {
+            result?: { form?: { filters?: Record<string, unknown>; criteria?: { text: string }[] } };
+          };
+        };
+      }
+    | undefined;
+  const ui = d?.ui;
+  if (!ui?.ask) return undefined;
+  const form = ui.table?.result?.form;
+  const filters = Object.entries(form?.filters ?? {}).filter(
+    ([k, v]) => (Array.isArray(v) ? v.length > 0 : !!v) && !k.endsWith('Need'),
+  );
+  return `- ${tool.name}: ask "${ui.ask}"; filters ${JSON.stringify(Object.fromEntries(filters))}; criteria ${JSON.stringify((form?.criteria ?? []).map((c) => c.text))}; unsupported ${JSON.stringify(ui.unsupported ?? [])}`;
+}
+
 export function saveRun(
   name: string,
   t: Transcript,
@@ -825,6 +847,8 @@ export function saveRun(
     '',
     '## transcript',
     t.screen,
+    '## searches',
+    ...t.turns.flatMap((x) => x.tools.map(searchLine).filter((l): l is string => !!l)),
   ]
     .filter((x) => x !== '')
     .join('\n');

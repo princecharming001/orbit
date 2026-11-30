@@ -42,9 +42,8 @@ import { photoWanted } from '../engine/photoSignals';
 import { currentResumeFacets, sharesOrgNow } from '../engine/resume';
 import { snoozeSuggestion } from '../engine/send';
 import { decideProposedStage } from '../engine/stages';
-import { opensWarmUpSheet } from '../engine/warmupAuto';
+import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import { Avatar, Button, cx, LinkedInMark, useToast } from '../ui';
 import { DeckLayer, useDeckFocus, useDeckKeys, useDeckSwipe } from '../ui/Deck';
 import { runApproval } from './approve';
@@ -53,6 +52,7 @@ import { DraftEditor } from './DraftEditor';
 import { WhyThem } from './discover/parts';
 import { MergePair, PersonNameLink } from './MergePair';
 import { SocialAskCard } from './SocialPeople';
+import { useStartWarmUp } from './StartWarmUp';
 import { gapLabel, KIND_LABEL } from './SuggestionCard';
 import { WeekPaceCard } from './WeekPaceCard';
 
@@ -644,6 +644,7 @@ function Decision({
   onLeave: (to?: string) => void;
 }) {
   const toast = useToast();
+  const oneClick = useStartWarmUp();
   const { settings, user: me } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -821,9 +822,15 @@ function Decision({
     review: () => void review(),
     start_warm_up: () =>
       void (async () => {
-        // Orbit can run it: the start sheet shows the plan and the comment, and Start is pressed there
-        if (await opensWarmUpSheet(user, person!.id)) {
-          openWarmUpSheet({ personId: person!.id, source: 'recommendation' });
+        // Orbit can run it: it starts in one click, and the toast says what happens today
+        if (await orbitRunsWarmUp(user, person!.id)) {
+          setBusy(true);
+          try {
+            const r = await oneClick.start(person!.id, 'recommendation');
+            if (r && r.kind !== 'refused') onResolve('done', r.notice.text);
+          } finally {
+            setBusy(false);
+          }
           return;
         }
         await decide(
@@ -1082,6 +1089,7 @@ function MoveRow({
   onLeave: (to?: string) => void;
 }) {
   const toast = useToast();
+  const oneClick = useStartWarmUp();
   const person = useLiveQuery(() => db.people.get(m.personId), [m.personId], known);
   // what they do, so a line about someone new says who they are
   const role = person
@@ -1248,17 +1256,12 @@ function MoveRow({
               onClick={() =>
                 act(async () => {
                   const source = m.kind === 'reach_out' ? 'recommendation' : 'manual';
-                  if (await opensWarmUpSheet(user, m.personId)) {
-                    openWarmUpSheet({
-                      personId: m.personId,
-                      source,
-                      onStarted: () => {
-                        setDoneText(
-                          `Warm-up started for ${first}. Orbit runs it and tells you when it is done.`,
-                        );
-                        setPhase('done');
-                      },
-                    });
+                  if (await orbitRunsWarmUp(user, m.personId)) {
+                    const r = await oneClick.start(m.personId, source);
+                    if (r && r.kind !== 'refused') {
+                      setDoneText(r.notice.text);
+                      setPhase('done');
+                    }
                     return;
                   }
                   await startWarmUpOrOutreach(user, m.personId, 'linkedin', source);

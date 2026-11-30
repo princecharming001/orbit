@@ -946,8 +946,12 @@ export interface WarmUpAutoState {
   /** why a run stopped before its last step (WarmUpStopReason in warmup/auto.ts) */
   stopReason?: string;
   finishedAt?: string;
-  /** the comment the student approved at Start, exactly as it is posted; null when they left it out */
+  /** the comment the student approved, exactly as it is posted; null when not approved (yet) or left out */
   comment?: string | null;
+  /** the comment Orbit drafted, waiting for the student's OK; never posted without it */
+  commentDraft?: string | null;
+  /** when the student decided on the comment (approved it, or left it out); unset: it waits for their OK */
+  commentApprovedAt?: string;
   /** the post the like and the comment go on */
   postUrl?: string;
   postExcerpt?: string;

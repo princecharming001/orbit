@@ -128,6 +128,7 @@ import type {
   VoiceNoteResponse,
   VoiceRelearnResponse,
   VoiceResponse,
+  WarmUpCommentResult,
   WarmUpPreviewResult,
   WarmUpRun,
   WarmUpStartResult,
@@ -378,9 +379,13 @@ export interface ApiRoutes {
   '/linkedin/connect/start': [Record<string, never>, LinkedinConnectStartResponse];
   '/linkedin/status': [Record<string, never>, LinkedinStatusResponse];
   '/linkedin/search': [
-    { q: string },
+    /**
+     * `cursor`: the next page (from the page before). `company`: only people who work there now (a server before it
+     * took this searches `q` as words).
+     */
+    { q: string; cursor?: string; company?: string },
     (
-      | { ok: true; people: import('./unipile').LinkedInFound[] }
+      | { ok: true; people: import('./unipile').LinkedInFound[]; cursor?: string; company?: string }
       | { ok: false; reason: 'not_connected' | 'unconfigured' | 'limit' | 'error' }
     ),
   ];
@@ -470,8 +475,10 @@ export interface ApiRoutes {
   // the owner's cost view (plan 34 E3); anyone else gets 404
   '/admin/costs': [Record<string, never>, CostDigestResponse];
   // the automated LinkedIn warm-up: the plan before anything runs, Start with the approved comment, Stop, and "seen"
+  '/warmups/go': [{ personId: string; source?: string; warmUpDays?: number }, WarmUpStartResult];
   '/warmups/preview': [{ personId: string; warmUpDays?: number }, WarmUpPreviewResult];
-  '/warmups/start': [{ warmupId: string; comment: string | null }, WarmUpStartResult];
+  '/warmups/start': [{ warmupId: string; personId?: string; comment?: string | null }, WarmUpStartResult];
+  '/warmups/comment': [{ warmupId: string; comment: string | null }, WarmUpCommentResult];
   '/warmups/stop': [{ warmupId?: string; personId?: string }, { stopped: boolean; run?: WarmUpRun }];
   '/warmups/told': [{ warmupId: string }, { ok: boolean }];
 }
@@ -688,6 +695,8 @@ const SLOW_ROUTES: Record<string, number> = {
   '/source/search': 75_000,
   // reads the person's posts on LinkedIn and drafts the comment before it answers
   '/warmups/preview': 60_000,
+  '/warmups/go': 60_000,
+  '/warmups/start': 60_000,
   // saves the person (an address lookup of up to 12 seconds), then asks LinkedIn, which may be slow to answer
   '/source/connect': 70_000,
 };

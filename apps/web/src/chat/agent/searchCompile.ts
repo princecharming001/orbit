@@ -2,7 +2,8 @@
  * Network search without a model (plan 32 §6.9): the no-key router's reading of the common shapes of "who in my
  * network fits this", into a QuerySpec. It only claims a sentence that says it is about the student's own network
  * (YC, "in my network", "I know", alums, "I haven't talked to"); anything it cannot read stays with the other phrases.
- * Criteria are never produced here: with no model, nothing could check them.
+ * The one kind of criterion produced here is who someone is ("brown girls", "Indian guys"), read from each person's name
+ * when a model can read: with none, the search drops it and says so, and lists who fits the rest.
  */
 import { INDUSTRY_WORDS, type PositionSpec, type QuerySpec, type TitleFamily } from '@orbit/core/search';
 
@@ -35,8 +36,40 @@ const ROLE_WORDS: [RegExp, { families?: TitleFamily[]; founder?: boolean; titles
   ],
 ];
 
+/**
+ * Who someone is, as students say it, and the criterion each word is read as (from the person's name). "Brown" is how
+ * US campuses say South Asian. Each is a guess from a name, never a fact about the person.
+ */
+export const WHO_WORDS: [RegExp, string][] = [
+  [/\b(girls?|women|woman|ladies|lady|females?|gals?|latinas?)\b/i, 'Is a woman'],
+  [/\b(guys?|men|man|males?|dudes?|boys?)\b/i, 'Is a man'],
+  // Brown the university is not brown the people ("Brown alums", "who went to Brown")
+  [
+    /(?<!\b(?:at|from|to|attends?|attending)\s)\b(brown(?!\s+(?:university|alums?|alumni|grads?|students?))|desi|south asians?)\b/i,
+    'Has a South Asian name',
+  ],
+  [/\bindians?\b(?!\s+(?:institute|school|university|college))/i, 'Has an Indian name'],
+  [/\bkoreans?\b(?!\s+(?:institute|school|university|college|air))/i, 'Has a Korean name'],
+  [/\bchinese\b(?!\s+(?:institute|school|university|college|academy))/i, 'Has a Chinese name'],
+  [/\beast asians?\b/i, 'Has an East Asian name'],
+  [/\b(hispanics?|latin[aoxe]s?)\b/i, 'Has a Hispanic or Latino name'],
+  [/\bblack\b/i, 'Is Black'],
+  [/\b(arabs?|middle eastern)\b/i, 'Has an Arab or Middle Eastern name'],
+  [/\b(persians?|iranians?)\b/i, 'Has a Persian name'],
+];
+
+/** The who-someone-is criteria a sentence names, at most three ("brown girls": South Asian, then a woman). */
+export function whoCriteria(text: string): string[] {
+  const out: string[] = [];
+  // where the name is from first, then gender, the way it is said back ("South Asian and female")
+  for (const [re, c] of [...WHO_WORDS.slice(2), ...WHO_WORDS.slice(0, 2)]) if (re.test(text)) out.push(c);
+  // "brown" and "Indian" in one sentence say the same thing twice
+  const said = out.includes('Has an Indian name') ? out.filter((c) => c !== 'Has a South Asian name') : out;
+  return said.slice(0, 3);
+}
+
 const NETWORK =
-  /\b(in my network|my network|i know|do i know|people i know|my connections|my contacts|alums?|alumni|y ?c\b|y combinator|(?:not|haven'?t|have not|never) (?:talked|spoken|reached out)|(?:went to|go to|from|at|attended) my (?:high ?school|hs|secondary school|college|university|uni|school|alma mater))\b/i;
+  /\b(in my network|my network|i know|do i know|people i know|my connections|my contacts|i'?m connected (?:with|to)|i am connected (?:with|to)|alums?|alumni|y ?c\b|y combinator|(?:not|haven'?t|have not|never) (?:talked|spoken|reached out)|(?:went to|go to|from|at|attended) my (?:high ?school|hs|secondary school|college|university|uni|school|alma mater))\b/i;
 
 const BATCH =
   /\b(?:yc\s*)?([wsfx])\s?'?(\d{2})\b|\b(winter|summer|fall|spring)\s+(?:of\s+)?'?(\d{2}|\d{4})\b/gi;
@@ -99,7 +132,13 @@ function schoolsIn(text: string): string[] {
     /\b(?:went to|studied at|graduated from)\s+([A-Z][\w&.' -]*?)(?=\s+(?:in|at|who|that)\b|[,?.]|$)/.exec(
       text,
     );
-  return c?.[1] && !/^(y ?c|y combinator)$/i.test(c[1].trim()) ? [c[1].trim()] : [];
+  if (c?.[1] && !/^(y ?c|y combinator)$/i.test(c[1].trim())) return [c[1].trim()];
+  // "who go to berkeley", "that attend NYU": a school they go to now, however it is typed
+  const d =
+    /\b(?:go|goes|going|attend|attends|attending|study at|studies at)\s+(?:to\s+)?(?!my\b|the\b|a\b|an\b|work\b|school\b|college\b)([a-z][\w&.'-]*(?:\s+(?!that\b|who\b|and\b|in\b|at\b|i\b|i'?m\b)[a-z][\w&.'-]*)?)(?=\s+(?:that|who|and|in|at|i|i'?m)\b|[,?.]|$)/i.exec(
+      text,
+    );
+  return d?.[1] ? [d[1].trim()] : [];
 }
 
 /** Compiles one sentence, or undefined when it is not a network search this reader understands. */
@@ -124,7 +163,12 @@ export function fieldIn(t: string): string | undefined {
  */
 export function compileSearch(text: string, opts: { any?: boolean } = {}): QuerySpec | undefined {
   const t = text.trim().replace(/\s+/g, ' ');
-  if (!opts.any && !NETWORK.test(t)) return undefined;
+  const who = whoCriteria(t);
+  // "Korean engineers", "women PMs at Stripe": who someone is beside a job, a school or a company is a search for people
+  const kindOfPerson =
+    who.length > 0 &&
+    (ROLE_WORDS.some(([re]) => re.test(t)) || schoolsIn(t).length > 0 || companiesIn(t).length > 0);
+  if (!opts.any && !NETWORK.test(t) && !kindOfPerson) return undefined;
   // other screens' words: the map, prep questions, friends' reach, routes into one company
   if (
     !opts.any &&
@@ -140,7 +184,15 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
       if (r.founder) role.founder = true;
       if (r.families) role.families = [...new Set([...(role.families ?? []), ...r.families])];
     }
-  const companies = yc ? [] : companiesIn(t);
+  // "indian guys at google": typed in lower case, a single word after "at" is the company when the sentence is about
+  // who someone is and names no school
+  const lowerAt =
+    who.length && !schoolsIn(t).length
+      ? /\bat\s+(?!my\b|the\b|a\b|an\b|work\b|home\b|school\b|least\b|all\b)([a-z][\w.&-]+)(?=\s|[,?.]|$)/i.exec(
+          t,
+        )?.[1]
+      : undefined;
+  const companies = yc ? [] : companiesIn(t).length ? companiesIn(t) : lowerAt ? [lowerAt] : [];
   const spec: QuerySpec = { ask: t };
   const hasRole = !!role.founder || !!role.families?.length;
   if (yc || hasRole || companies.length) {
@@ -192,8 +244,18 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
   if (places.length) spec.places = [{ names: places }];
   // a field ("who do I know who works in climate", "anyone I know in fintech"): the ask's topic, which the search and
   // its ladder widen to the field's neighbours (plan 36)
-  const field = fieldIn(t);
+  const field =
+    fieldIn(t) ??
+    (who.length
+      ? fieldIn(
+          t.replace(/\s+(?:that |who )?(?:i know|i'?m connected (?:with|to)|in my network)\s*\??$/i, ''),
+        )
+      : undefined);
   if (field && !places.length) spec.keywords = { terms: [field] };
+  if (who.length) spec.criteria = who.map((text) => ({ text }));
+  // "give me 10 ...": how many to show
+  const count = /\b(?:give|show|find|get|list)\s+(?:me\s+)?(\d{1,2})\b/i.exec(t)?.[1];
+  if (count && Number(count) >= 1) spec.limit = Math.min(50, Number(count));
   const quiet =
     /\b(?:not|haven'?t|have not|never)\s+(?:talked|spoken)(?: to)?(?: (?:them|in|for))*\s+(?:(a|an|one|\d+)\s+)?(day|week|month|year)s?\b/i.exec(
       t,
@@ -208,6 +270,7 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
   // "who do I know at Stripe" alone is a company question (routes into it); a search needs a kind of person, YC, a
   // school, or how the student knows them
   const kind =
+    who.length > 0 ||
     !!spec.keywords ||
     yc ||
     hasRole ||

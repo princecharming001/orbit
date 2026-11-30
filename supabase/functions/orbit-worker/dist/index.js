@@ -39373,7 +39373,7 @@ async function runWarmupStep(s, userId, stepId) {
   const [st] = await db2.sql`
     select s.id, s.seq, s.kind, s.due_at, s.status, s.attempts, s.result, s.warmup_id,
            w.person_id, w.status as run_status, w.linkedin_account, w.target_member_id, w.target_slug, w.post_id,
-           w.comment, w.timezone
+           w.comment, w.comment_approved_at, w.timezone
       from orbit.warmup_steps s join orbit.warmups w on w.id = s.warmup_id
      where s.id = ${stepId}::uuid and s.user_id = ${userId}::uuid and w.user_id = ${userId}::uuid`;
   if (!st) return { kind: "nothing", why: "no such step" };
@@ -39396,6 +39396,8 @@ async function runWarmupStep(s, userId, stepId) {
     await stopRun(db2, userId, st.warmup_id, stop.reason, now);
     return { kind: "stopped", reason: stop.reason };
   }
+  if (st.kind === "comment_post" && st.comment === null)
+    return skip(st.comment_approved_at ? "left_out" : "not_approved");
   const acct = await ownLinkedin(db2, userId);
   if (acct?.status !== "active" || !acct.accountId || acct.accountId !== st.linkedin_account)
     return defer("account", tomorrow());
@@ -39408,7 +39410,6 @@ async function runWarmupStep(s, userId, stepId) {
     return skip(ambiguousComment ? "unconfirmed" : "failed");
   }
   if (st.kind !== "view_profile" && !st.post_id) return skip("post_gone");
-  if (st.kind === "comment_post" && st.comment === null) return skip("stopped");
   const target = st.target_member_id ?? st.target_slug;
   if (st.kind === "view_profile" && !target) return skip("no_profile");
   if (st.kind === "view_profile") {
@@ -42532,7 +42533,8 @@ var unipileSearchItemSchema2 = z.looseObject({
   public_profile_url: z.string().nullish(),
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
-  network_distance: z.union([z.string(), z.number()]).nullish()
+  network_distance: z.union([z.string(), z.number()]).nullish(),
+  shared_connections_count: z.number().nullish()
 });
 var RELATIONS_LIMIT = 50;
 var CHATS_LIMIT = 250;
@@ -42599,14 +42601,21 @@ function createUnipileSync(opts) {
         schema: z.looseObject({ url: z.string() })
       });
     },
-    async searchPeople(accountId, keywords, limit2 = 8) {
+    async searchPeople(accountId, keywords, o = {}) {
       if (!configured2) return no2();
+      const company = o.company?.trim();
       const r = await requestJson(opts, {
         provider: "unipile",
-        url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: limit2 })}`,
+        url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
         method: "POST",
         headers: headers3(),
-        body: { api: "classic", category: "people", keywords, network_distance: [1, 2, 3] },
+        body: {
+          api: "classic",
+          category: "people",
+          ...keywords.trim() ? { keywords } : {},
+          ...company ? { advanced_keywords: { company } } : {},
+          network_distance: [1, 2, 3]
+        },
         schema: page(unipileSearchItemSchema2)
       });
       if (!r.ok) return r;
@@ -42616,15 +42625,19 @@ function createUnipileSync(opts) {
       };
       return {
         ok: true,
-        value: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
-          memberId: p2.id,
-          name: p2.name.trim(),
-          headline: p2.headline?.trim() || void 0,
-          location: p2.location?.trim() || void 0,
-          profileUrl: p2.public_profile_url || p2.profile_url || void 0,
-          pictureUrl: p2.profile_picture_url || void 0,
-          distance: degree(p2.network_distance)
-        }))
+        value: {
+          people: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
+            memberId: p2.id,
+            name: p2.name.trim(),
+            headline: p2.headline?.trim() || void 0,
+            location: p2.location?.trim() || void 0,
+            profileUrl: p2.public_profile_url || p2.profile_url || void 0,
+            pictureUrl: p2.profile_picture_url || void 0,
+            distance: degree(p2.network_distance),
+            mutualCount: typeof p2.shared_connections_count === "number" && p2.shared_connections_count >= 0 ? p2.shared_connections_count : void 0
+          })),
+          cursor: r.value.cursor || void 0
+        }
       };
     }
   };

@@ -143,14 +143,45 @@ function serial<T>(userId: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * Take one of today's Discover searches for a search outside the feed (the people at a company with no warm path,
+ * engine/companyFinds.ts): the same daily budget, so the two never run more than DISCOVER_SEARCHES_PER_DAY together.
+ * False when none are left today, or LinkedIn said the account had run all of its searches.
+ */
+export function takeDiscoverSearch(userId: string, now = new Date()): Promise<boolean> {
+  return serial(userId, async () => {
+    const s = await readFeedState(userId, now);
+    if (s.limitDay === dayOf(now) || s.searches >= DISCOVER_SEARCHES_PER_DAY) return false;
+    await saveFeedState(userId, { ...s, searches: s.searches + 1 });
+    return true;
+  });
+}
+
+/** How many of today's Discover searches are left (0 once LinkedIn said the account ran all of its searches). */
+export async function discoverSearchesLeft(userId: string, now = new Date()): Promise<number> {
+  const s = await readFeedState(userId, now);
+  return s.limitDay === dayOf(now) ? 0 : Math.max(0, DISCOVER_SEARCHES_PER_DAY - s.searches);
+}
+
+/** LinkedIn said the account ran all of today's searches: Discover and the company lookups stop until tomorrow. */
+export function noteDiscoverLimit(userId: string, now = new Date()): Promise<void> {
+  return serial(userId, async () => {
+    const s = await readFeedState(userId, now);
+    await saveFeedState(userId, { ...s, limitDay: dayOf(now) });
+  });
+}
+
+/**
  * Save what a load of more people found. A search takes seconds, and the student may dismiss or act on a card
  * meanwhile: those lists are theirs, so they are read fresh at save time, never written back from the load's copy.
  */
-function saveLoaded(userId: string, s: FeedState): Promise<void> {
+function saveLoaded(userId: string, s: FeedState, base = s.searches): Promise<void> {
   return serial(userId, async () => {
     const latest = await readFeedState(userId);
     await saveFeedState(userId, {
       ...s,
+      // searches a company lookup took meanwhile (takeDiscoverSearch) stay counted: this load adds its own on top
+      searches: latest.day === s.day ? latest.searches + Math.max(0, s.searches - base) : s.searches,
+      limitDay: s.limitDay ?? latest.limitDay,
       dismissed: latest.dismissed,
       acted: latest.acted,
       rotated: latest.rotated,
@@ -293,6 +324,7 @@ async function loadMore(user: User, opts: { fetch?: typeof fetch; now?: Date }):
   const queries = discoverQueries(profile);
   if (!queries.length) return { status: 'no_queries' };
   const known = orbitIdentities(people, user);
+  const base = state.searches;
   const skip = new Set([
     ...state.people.map((p) => p.memberId),
     ...state.dismissed.map((d) => d.memberId),
@@ -303,7 +335,7 @@ async function loadMore(user: User, opts: { fetch?: typeof fetch; now?: Date }):
   const at = now.toISOString();
   while (calls < MAX_CALLS_PER_LOAD && added < ENOUGH_NEW) {
     if (state.searches >= DISCOVER_SEARCHES_PER_DAY) {
-      await saveLoaded(user.id, state);
+      await saveLoaded(user.id, state, base);
       return added ? { status: 'ok', added } : { status: 'budget' };
     }
     const q = nextDiscoverQuery(queries, state.queries);
@@ -318,7 +350,7 @@ async function loadMore(user: User, opts: { fetch?: typeof fetch; now?: Date }):
     state.searches++;
     if (!r.ok) {
       if (r.limit) state.limitDay = today;
-      await saveLoaded(user.id, state);
+      await saveLoaded(user.id, state, base);
       if (added) return { status: 'ok', added };
       return r.limit ? { status: 'limit', message: r.message } : { status: 'error', message: r.message };
     }
@@ -344,7 +376,7 @@ async function loadMore(user: User, opts: { fetch?: typeof fetch; now?: Date }):
       added++;
     }
   }
-  await saveLoaded(user.id, state);
+  await saveLoaded(user.id, state, base);
   if (added) return { status: 'ok', added };
   return nextDiscoverQuery(queries, state.queries) ? { status: 'ok', added: 0 } : { status: 'exhausted' };
 }

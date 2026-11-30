@@ -106,8 +106,16 @@ export interface UnipileSync {
     /** which network the student signs in to (plan 43 §3.10): LinkedIn unless said */
     provider?: 'LINKEDIN' | 'INSTAGRAM';
   }): Promise<ProviderResult<{ url: string }>>;
-  /** LinkedIn's people search from the account, any degree: the people a typed name or role finds, best first */
-  searchPeople(accountId: string, keywords: string, limit?: number): Promise<ProviderResult<UnipileFound[]>>;
+  /**
+   * LinkedIn's people search from the account, any degree: the people a typed name or role finds, best first, a page
+   * at a time (`cursor` is the one the page before returned; none comes back after the last page).
+   * `company`: only people whose current company LinkedIn matches (its Company keyword field), with or without words.
+   */
+  searchPeople(
+    accountId: string,
+    keywords: string,
+    o?: { limit?: number; cursor?: string; company?: string },
+  ): Promise<ProviderResult<{ people: UnipileFound[]; cursor?: string }>>;
 }
 
 /** One person a LinkedIn search found, as the app shows them: photo, name, headline. */
@@ -120,6 +128,8 @@ export interface UnipileFound {
   pictureUrl?: string;
   /** 1, 2 or 3: how far out on LinkedIn they are */
   distance?: number;
+  /** how many connections the student shares with them, when LinkedIn says */
+  mutualCount?: number;
 }
 
 const unipileSearchItemSchema = z.looseObject({
@@ -131,6 +141,7 @@ const unipileSearchItemSchema = z.looseObject({
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
   network_distance: z.union([z.string(), z.number()]).nullish(),
+  shared_connections_count: z.number().nullish(),
 });
 
 /**
@@ -206,14 +217,21 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
         schema: z.looseObject({ url: z.string() }),
       });
     },
-    async searchPeople(accountId, keywords, limit = 8) {
+    async searchPeople(accountId, keywords, o = {}) {
       if (!configured) return no();
+      const company = o.company?.trim();
       const r = await requestJson(opts, {
         provider: 'unipile',
-        url: `${base}/api/v1/linkedin/search${query({ account_id: accountId, limit })}`,
+        url: `${base}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
         method: 'POST',
         headers: headers(),
-        body: { api: 'classic', category: 'people', keywords, network_distance: [1, 2, 3] },
+        body: {
+          api: 'classic',
+          category: 'people',
+          ...(keywords.trim() ? { keywords } : {}),
+          ...(company ? { advanced_keywords: { company } } : {}),
+          network_distance: [1, 2, 3],
+        },
         schema: page(unipileSearchItemSchema),
       });
       if (!r.ok) return r;
@@ -223,17 +241,24 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
       };
       return {
         ok: true,
-        value: r.value.items
-          .filter((p) => !!p.id && !!p.name?.trim())
-          .map((p) => ({
-            memberId: p.id!,
-            name: p.name!.trim(),
-            headline: p.headline?.trim() || undefined,
-            location: p.location?.trim() || undefined,
-            profileUrl: p.public_profile_url || p.profile_url || undefined,
-            pictureUrl: p.profile_picture_url || undefined,
-            distance: degree(p.network_distance),
-          })),
+        value: {
+          people: r.value.items
+            .filter((p) => !!p.id && !!p.name?.trim())
+            .map((p) => ({
+              memberId: p.id!,
+              name: p.name!.trim(),
+              headline: p.headline?.trim() || undefined,
+              location: p.location?.trim() || undefined,
+              profileUrl: p.public_profile_url || p.profile_url || undefined,
+              pictureUrl: p.profile_picture_url || undefined,
+              distance: degree(p.network_distance),
+              mutualCount:
+                typeof p.shared_connections_count === 'number' && p.shared_connections_count >= 0
+                  ? p.shared_connections_count
+                  : undefined,
+            })),
+          cursor: r.value.cursor || undefined,
+        },
       };
     },
   };

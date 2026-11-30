@@ -1,18 +1,20 @@
 import { normalizeCompany, TARGET_STATUS_LABELS, type TargetCompany, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Building2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { askIntroKey, useAskIntro } from '../components/askIntro';
 import { CompanyLogo } from '../components/CompanyLogo';
+import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { RouteBadge } from '../components/map/RouteBadge';
 import { PersonRow } from '../components/PersonRow';
+import { useStartWarmUp } from '../components/StartWarmUp';
 import { TargetPlanCard } from '../components/TargetPlanCard';
 import { db } from '../db/schema';
 import { createBatch } from '../engine/batch';
 import { startWarmUpOrOutreach } from '../engine/brief';
+import { hasWarmPath, longShots } from '../engine/companyFinds';
 import {
   COMPANY_TEAM_LABELS,
   type CompanyPerson,
@@ -22,11 +24,11 @@ import {
 } from '../engine/graph';
 import { setTargetStatus } from '../engine/settings';
 import { planForPosting } from '../engine/targetPlan';
-import { opensWarmUpSheet } from '../engine/warmupAuto';
+import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import {
   Button,
+  Card,
   cx,
   NotFound,
   PageHeader,
@@ -54,6 +56,7 @@ export function CompanyPage() {
   const toast = useToast();
   // one slow click at a time on the page (planning, an intro request, a warm-up), each with its spinner
   const working = useWorking();
+  const oneClick = useStartWarmUp();
   const { ask: askIntro } = useAskIntro(user, working);
   // null means "looked it up and it is not there", undefined means "still loading".
   const org = useLiveQuery(async () => (id ? ((await db.organizations.get(id)) ?? null) : null), [id]);
@@ -148,9 +151,11 @@ export function CompanyPage() {
       return;
     }
     if (c.action === 'warm_up') {
-      // Orbit can run the warm-up from the student's LinkedIn: the start sheet shows the plan and the comment first
-      if (await opensWarmUpSheet(user, c.person.id)) {
-        openWarmUpSheet({ personId: c.person.id, source: 'reach' });
+      // Orbit can run the warm-up from the student's LinkedIn: it starts in one click, the button working meanwhile
+      if (await orbitRunsWarmUp(user, c.person.id)) {
+        await working.run(actKey(c), `Starting the warm-up with ${c.person.firstName}…`, async () => {
+          await oneClick.start(c.person.id, 'reach');
+        });
         return;
       }
       await working.run(actKey(c), `Writing to ${c.person.firstName}…`, async () => {
@@ -243,7 +248,7 @@ export function CompanyPage() {
       {plan && (plan.steps.length > 0 || plan.id === askedPlan) && (
         <section ref={planRef} className="mt-8 scroll-mt-6" data-testid="company-plan-card">
           <h2 className="text-[16px] font-semibold mb-3">Who to write first</h2>
-          <TargetPlanCard plan={plan} hideTarget />
+          <TargetPlanCard plan={plan} hideTarget hidePeopleFound={!!reach && !hasWarmPath(reach)} />
         </section>
       )}
     </div>
@@ -340,19 +345,8 @@ function CompanyBody({
     (b, c) => (c.route.path && (!b || c.route.score > b.route.score) ? c : b),
     undefined,
   );
-  if (!people.length && !reach.former.length)
-    return (
-      <StateCard
-        tone="empty"
-        size="page"
-        framed
-        icon={Building2}
-        title={`Nobody in your network touches ${name} yet`}
-        body="Find people who work there, and Orbit helps you write the first message."
-        action={{ label: 'Find people there', to: `/discover?q=${encodeURIComponent(name)}` }}
-        testId="company-empty"
-      />
-    );
+  // no warm path: the people Orbit finds there on LinkedIn are the page, without being asked
+  if (!people.length && !reach.former.length) return <CompanyPeopleFound company={name} />;
   let drawn = 0;
   return (
     <div className="space-y-5">
@@ -376,6 +370,7 @@ function CompanyBody({
       </dl>
       {/* plan 29 §A1: "Through friends: 3 people", with names and how well the friend knows each */}
       <ThroughFriends user={user} target={{ company: name, domain: reach.org?.domains?.[0] }} />
+      {!hasWarmPath(reach) && <CompanyPeopleFound company={name} longShots={longShots(reach)} />}
       {people.length > 0 && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Team" data-testid="company-teams">
           <TeamChip on={filter === 'all'} onClick={() => setFilter('all')} label="All teams" />

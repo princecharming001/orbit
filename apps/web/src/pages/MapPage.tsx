@@ -21,6 +21,7 @@ import { AddTargetCompany, TargetToggle } from '../components/AddTargetCompany';
 import { useAskIntro } from '../components/askIntro';
 import { UnsettledCompany } from '../components/CompanyChooser';
 import { CompanyLogo, LogoText } from '../components/CompanyLogo';
+import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { LensList } from '../components/map/LensList';
 import { MapPersonCard } from '../components/map/MapPersonCard';
@@ -41,6 +42,7 @@ import { loadSchoolIndex } from '../data/schoolMatch';
 import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { draftMessage } from '../engine/brief';
+import { hasWarmPath, longShots } from '../engine/companyFinds';
 import {
   buildReachGraph,
   type CompanyReach,
@@ -1704,6 +1706,13 @@ export function MapPage() {
                     testId="company-none"
                   />
                 )}
+                {/* no route in: the people Orbit finds there on LinkedIn, without being asked */}
+                <CompanyPeopleFound
+                  company={company.org?.name ?? company.label}
+                  enabled={!hasWarmPath(company)}
+                  longShots={longShots(company)}
+                  testId="map-company-people"
+                />
                 {(
                   [
                     ['People you know there', company.direct],

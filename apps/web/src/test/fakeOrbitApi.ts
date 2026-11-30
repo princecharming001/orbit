@@ -191,16 +191,21 @@ export interface FakeState {
   proposals: ProposedGoal[];
   due: DueItem[];
   /**
-   * The automated LinkedIn warm-up. `post` and `comment` are what the next /warmups/preview answers (post null: the
-   * person has no recent post); `refuse` answers a refusal instead; `started` keeps the comment each Start arrived
-   * with, exactly; `runs` are the runs as the server holds them (advanceWarmup moves one and sends it down the pull).
+   * The automated LinkedIn warm-up. `post` and `comment` are what the next /warmups/preview or /warmups/go makes
+   * (post null: the person has no recent post); `refuse` answers a refusal instead (`refuseOnce`: the next call only,
+   * then it goes through); `failOnce` answers the next call with that HTTP status; `started` keeps the comment each
+   * Start arrived with, exactly (undefined: none sent, it waits for the OK); `approved` keeps each OK of a comment;
+   * `runs` are the runs as the server holds them (advanceWarmup moves one and sends it down the pull).
    */
   warmups: {
     post: { url?: string; excerpt: string } | null;
     comment: string | null;
     refuse?: WarmUpRefusal;
+    refuseOnce?: WarmUpRefusal;
+    failOnce?: number;
     previews: Map<string, { personId: string; hasPost: boolean }>;
-    started: { warmupId: string; personId: string; comment: string | null }[];
+    started: { warmupId: string; personId: string; comment?: string | null }[];
+    approved: { warmupId: string; comment: string | null }[];
     stopped: string[];
     told: string[];
     runs: WarmUpRun[];
@@ -445,6 +450,7 @@ export function createFakeOrbitApi(
       comment: 'Did the week one rule hold once the team passed twenty people?',
       previews: new Map(),
       started: [],
+      approved: [],
       stopped: [],
       told: [],
       runs: [],
@@ -639,6 +645,50 @@ export function createFakeOrbitApi(
     };
     state.memories.push(m);
     return { memory: m, deduped: false };
+  };
+
+  /**
+   * Start a preview of the fake's warm-ups, as the server's startWarmup: `comment` approved (text, or null to leave it
+   * out), or undefined to leave the drafted comment waiting for the student's OK.
+   */
+  const startFake = (id: string, comment: string | null | undefined) => {
+    const w = state.warmups;
+    const pre = w.previews.get(id)!;
+    const decided = comment !== undefined;
+    const withComment = pre.hasPost && (decided ? comment !== null : !!w.comment);
+    const sched = autoWarmUpSchedule({
+      now: new Date(clock),
+      warmUpDays: 4,
+      tz: state.profile.timezone,
+      hasPost: pre.hasPost,
+      withComment,
+      random: () => 0,
+    });
+    const run: WarmUpRun = {
+      id,
+      userId: state.user.id,
+      personId: pre.personId,
+      status: 'running',
+      ...(pre.hasPost && w.post ? { post: { ...w.post, topic: 'new analysts shipping in week one' } } : {}),
+      comment: decided ? comment : null,
+      ...(decided ? { commentApprovedAt: iso(clock) } : {}),
+      ...(!decided && withComment && w.comment ? { commentDraft: w.comment } : {}),
+      steps: sched.steps.map((x) => ({
+        id: uuid(),
+        seq: x.seq,
+        kind: x.kind,
+        dueAt: x.dueAt,
+        status: 'pending' as const,
+        attempts: 0,
+      })),
+      startedAt: iso(clock),
+      readyAt: sched.readyAt,
+      updatedAt: iso(clock),
+    };
+    w.previews.delete(id);
+    w.started.push({ warmupId: id, personId: pre.personId, ...(decided ? { comment } : {}) });
+    w.runs.push(run);
+    return { ok: true as const, run };
   };
 
   const handle = async (route: string, body: Record<string, unknown>, req: Request): Promise<Response> => {
@@ -1499,9 +1549,16 @@ export function createFakeOrbitApi(
         if (state.linkedin.searchReason) return json(200, { ok: false, reason: state.linkedin.searchReason });
         const q = String(body.q ?? '').toLowerCase();
         state.linkedin.searches = [...(state.linkedin.searches ?? []), q];
+        // any typed word in the name, in the order given (LinkedIn's own guesses at a spelling come with the
+        // name), pages of ten: the cursor is where the next page starts
+        const all = (state.linkedin.found ?? []).filter((p) =>
+          q.split(' ').some((w) => p.name.toLowerCase().includes(w)),
+        );
+        const from = Number(/^fake:(\d+)$/.exec(String(body.cursor ?? ''))?.[1] ?? 0);
         return json(200, {
           ok: true,
-          people: (state.linkedin.found ?? []).filter((p) => p.name.toLowerCase().includes(q)),
+          people: all.slice(from, from + 10),
+          ...(from + 10 < all.length ? { cursor: `fake:${from + 10}` } : {}),
         });
       }
       // everything with one person, for their page
@@ -1908,10 +1965,22 @@ export function createFakeOrbitApi(
       }
       case '/cadence/due':
         return json(200, { items: state.due });
-      // the automated LinkedIn warm-up (supabase/functions/orbit-api/routes/warmups.ts)
-      case '/warmups/preview': {
+      // the automated LinkedIn warm-up (supabase/functions/orbit-api/routes/warmups.ts): /warmups/go and Start
+      // share one start, where a comment not sent waits for the student's OK
+      case '/warmups/preview':
+      case '/warmups/go': {
         const w = state.warmups;
         const personId = String(body.personId ?? '');
+        if (w.failOnce) {
+          const status = w.failOnce;
+          w.failOnce = undefined;
+          return error(status, 'unavailable', 'upstream_timeout at warmup.go()');
+        }
+        if (w.refuseOnce) {
+          const reason = w.refuseOnce;
+          w.refuseOnce = undefined;
+          return json(200, { ok: false, reason });
+        }
         if (!w.refuse && state.profile.warmUpAuto === false) return json(200, { ok: false, reason: 'off' });
         if (!w.refuse && state.linkedin.status !== 'active')
           return json(200, {
@@ -1920,9 +1989,16 @@ export function createFakeOrbitApi(
           });
         if (w.refuse) return json(200, { ok: false, reason: w.refuse });
         const running = w.runs.find((r) => r.personId === personId && r.status === 'running');
-        if (running) return json(200, { ok: false, reason: 'running', run: running });
+        if (running)
+          return json(
+            200,
+            route === '/warmups/go'
+              ? { ok: true, run: running, already: true }
+              : { ok: false, reason: 'running', run: running },
+          );
         const id = uuid();
         w.previews.set(id, { personId, hasPost: !!w.post });
+        if (route === '/warmups/go') return json(200, startFake(id, undefined));
         const sched = autoWarmUpSchedule({
           now: new Date(clock),
           warmUpDays: typeof body.warmUpDays === 'number' ? body.warmUpDays : 4,
@@ -1945,48 +2021,53 @@ export function createFakeOrbitApi(
       }
       case '/warmups/start': {
         const w = state.warmups;
-        const id = String(body.warmupId ?? '');
-        const pre = w.previews.get(id);
-        if (!pre) return error(404, 'not_found', 'no such warm-up');
-        if (body.comment !== null && typeof body.comment !== 'string')
+        let id = String(body.warmupId ?? '');
+        const comment = 'comment' in body ? (body.comment as string | null) : undefined;
+        if (comment !== undefined && comment !== null && typeof comment !== 'string')
           return error(400, 'bad_request', 'comment is the text to post, or null to leave it out');
+        const done = w.runs.find((r) => r.id === id);
+        if (done?.status === 'running') return json(200, { ok: true, run: done });
+        let pre = w.previews.get(id);
+        if (!pre) {
+          // the preview is gone: made again for the person, as the server does
+          if (typeof body.personId !== 'string')
+            return error(404, 'not_found', 'That warm-up plan is gone. Start it again.');
+          id = uuid();
+          pre = { personId: body.personId, hasPost: !!w.post };
+          w.previews.set(id, pre);
+          return json(200, startFake(id, undefined));
+        }
+        if (comment && !pre.hasPost) return error(400, 'bad_request', 'There is no post to comment on.');
+        if (comment && approvedCommentError(comment))
+          return error(400, 'bad_request', approvedCommentError(comment)!);
+        return json(200, startFake(id, comment));
+      }
+      case '/warmups/comment': {
+        const w = state.warmups;
+        const run = w.runs.find((r) => r.id === body.warmupId);
+        if (!run) return json(200, { ok: false, reason: 'gone' });
         const comment = body.comment as string | null;
-        if (comment !== null && !pre.hasPost)
-          return error(400, 'bad_request', 'there is no post to comment on');
+        if (comment !== null && typeof comment !== 'string')
+          return error(400, 'bad_request', 'comment is the text to post, or null to skip it');
         if (comment !== null && approvedCommentError(comment))
           return error(400, 'bad_request', approvedCommentError(comment)!);
-        const sched = autoWarmUpSchedule({
-          now: new Date(clock),
-          warmUpDays: 4,
-          tz: state.profile.timezone,
-          hasPost: pre.hasPost,
-          withComment: pre.hasPost && comment !== null,
-          random: () => 0,
-        });
-        const run: WarmUpRun = {
-          id,
-          userId: state.user.id,
-          personId: pre.personId,
-          status: 'running',
-          ...(pre.hasPost && w.post
-            ? { post: { ...w.post, topic: 'new analysts shipping in week one' } }
-            : {}),
-          comment,
-          steps: sched.steps.map((x) => ({
-            id: uuid(),
-            seq: x.seq,
-            kind: x.kind,
-            dueAt: x.dueAt,
-            status: 'pending' as const,
-            attempts: 0,
-          })),
-          startedAt: iso(clock),
-          readyAt: sched.readyAt,
-          updatedAt: iso(clock),
-        };
-        w.previews.delete(id);
-        w.started.push({ warmupId: id, personId: pre.personId, comment });
-        w.runs.push(run);
+        const step = run.steps.find((x) => x.kind === 'comment_post');
+        if (run.status !== 'running' || !step || step.status !== 'pending' || Date.parse(step.dueAt) <= clock)
+          return json(200, { ok: false, reason: 'too_late', run });
+        if (run.commentApprovedAt)
+          return json(
+            200,
+            run.comment === comment ? { ok: true, run } : { ok: false, reason: 'decided', run },
+          );
+        run.commentApprovedAt = iso(clock);
+        run.comment = comment;
+        run.commentDraft = undefined;
+        if (comment === null)
+          run.steps = run.steps.map((x) =>
+            x.id === step.id ? { ...x, status: 'skipped' as const, note: 'left_out', ranAt: iso(clock) } : x,
+          );
+        run.updatedAt = iso(clock);
+        w.approved.push({ warmupId: run.id, comment });
         return json(200, { ok: true, run });
       }
       case '/warmups/stop': {
@@ -2097,6 +2178,14 @@ export function advanceWarmup(
     run.steps = run.steps.map((x) => {
       if (x.status !== 'pending' || left <= 0) return x;
       left--;
+      // the comment goes only with the student's OK of its words: none by its time, and it is skipped
+      if (x.kind === 'comment_post' && !run.comment && !o.skip)
+        return {
+          ...x,
+          status: 'skipped' as const,
+          note: run.commentApprovedAt ? 'left_out' : 'not_approved',
+          ranAt: at,
+        };
       return o.skip
         ? { ...x, status: 'skipped' as const, note: o.skip, ranAt: at, attempts: 2 }
         : { ...x, status: 'done' as const, ranAt: at, attempts: 1 };

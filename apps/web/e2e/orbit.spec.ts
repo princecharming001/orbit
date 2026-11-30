@@ -660,6 +660,69 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
   });
 });
 
+test.describe('Map search through LinkedIn: every result, and a pasted profile', () => {
+  test('a name shows the exact matches first with See more in place; a pasted profile shows that one person', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    await loadDemo(page);
+    // the demo's LinkedIn connects at once (mock), which turns on searching everyone on LinkedIn from the map
+    await page.goto('settings/integrations');
+    const card = page.getByTestId('settings-linkedin-live');
+    await card.getByTestId('settings-linkedin-live-connect').click();
+    await expect(card.getByTestId('settings-linkedin-live-status')).toContainText(/Connected/, {
+      timeout: 60_000,
+    });
+    await page.goto('map?reach=1');
+    // the mock's Reddys: LinkedIn's spelling guesses (Sasya, Satya) come before the Sanya Reddys, as LinkedIn has them
+    await page.getByTestId('reach-input').fill('sanya reddy');
+    const results = page.getByTestId('map-linkedin-result');
+    await expect(results).toHaveCount(10, { timeout: 15_000 });
+    await expect(results.first()).toContainText('Sanya Reddy');
+    await expect(results.first()).toContainText('Accounting Co-op at BXP');
+    await expect(results.first()).toContainText('2nd');
+    await expect(results.filter({ hasText: '1st' })).toHaveCount(1);
+    const url = page.url();
+    // the next page, in place: the list grows and the other Sanya Reddy comes up with the first
+    await page.getByTestId('map-linkedin-more').click();
+    await expect(results).toHaveCount(14, { timeout: 15_000 });
+    await expect(results.nth(1)).toContainText('exploring + building');
+    // that was the last page: no See more
+    await expect(page.getByTestId('map-linkedin-more')).toHaveCount(0);
+    expect(page.url()).toBe(url);
+    await expect(page.getByTestId('reach-input')).toHaveValue('sanya reddy');
+    // a pasted profile is that person, never a job posting
+    await page.getByTestId('reach-input').fill('https://www.linkedin.com/in/reddysanya/');
+    await expect(results).toHaveCount(1, { timeout: 15_000 });
+    await expect(results.first()).toContainText('exploring + building');
+    await expect(page.getByText("Orbit couldn't open that page")).toHaveCount(0);
+    const people = () =>
+      page.evaluate(async () => {
+        const db = (
+          window as unknown as {
+            __orbitDb: {
+              people: { toArray(): Promise<{ displayName: string; headline?: string }[]> };
+              chats: { toArray(): Promise<{ personId: string }[]> };
+            };
+          }
+        ).__orbitDb;
+        return {
+          sanyas: (await db.people.toArray()).filter((p) => p.displayName === 'Sanya Reddy').length,
+          chats: (await db.chats.toArray()).length,
+        };
+      });
+    const before = await people();
+    // looking her up added nobody
+    expect(before.sanyas).toBe(0);
+    // Enter picks her: the routes to her, and still nothing on the pipeline
+    await page.getByTestId('reach-input').press('Enter');
+    await expect(page.getByTestId('reach-add-pipeline')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('reach-input')).toHaveValue('Sanya Reddy');
+    expect((await people()).chats).toBe(before.chats);
+    await expect(page.getByText(/couldn't open that page/)).toHaveCount(0);
+  });
+});
+
 test.describe('Map on a touch phone (UI-18)', () => {
   test.use({
     viewport: { width: 390, height: 844 },
@@ -1687,7 +1750,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     // the copied message stays in To send, waiting for I sent it
     const waiting = handedOff(page).getByTestId('outbox-handed_off');
     await expect(waiting).toBeVisible();
-    await expect(waiting).toContainText(/press I sent it/i);
+    await expect(waiting).toContainText(/then mark it sent/i);
     // only the message is copied: a "Subject:" line pasted into the body would go out as its first line
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied).not.toMatch(/^Subject:/);

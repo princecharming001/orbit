@@ -39,6 +39,13 @@ import {
 } from '@orbit/core';
 import { db } from '../../db/schema';
 import { localScore } from '../../engine/closeness';
+import {
+  type CompanyFind,
+  type CompanyLookup,
+  companyFindsForTurn,
+  longShots,
+  warmPathStrength,
+} from '../../engine/companyFinds';
 import { resolutionsFor, resolveCompanyRef } from '../../engine/companyRef';
 import { conversationWith } from '../../engine/conversation';
 import { DEMO_USER_ID } from '../../engine/demo';
@@ -1401,6 +1408,18 @@ export const findRoutes = defineTool({
         if (p) all.set(p.id, p);
       }
     const name = reach.org?.name ?? company!;
+    // no warm path: Orbit looks on LinkedIn by itself, through the same kept lookup the card under the answer reads
+    // (once a week per company, one search a chat turn at most); nobody is added by looking
+    // weak ways in (every route a long shot, no one known, no alum) count as none: the best people there to write to
+    // directly lead, and the faint way stays as a long shot under them
+    const waysIn = warmPathStrength(reach);
+    const faint = waysIn === 'weak' ? longShots(reach) : [];
+    const linkedIn =
+      waysIn === 'strong'
+        ? undefined
+        : await companyFindsForTurn(ctx.user, name, `${ctx.conversationId}|${ctx.said ?? ''}`, ctx.now).catch(
+            () => undefined,
+          );
     const warmIntros = await warmIntrosFor(ctx.user, { company: name }, { signal: ctx.signal });
     // plan 29 §A5: the people friends on Orbit know there, each a route the friend forwards
     const throughFriends = (await friendRoutes(ctx.user, { company: name })).map((r) => ({
@@ -1450,12 +1469,17 @@ export const findRoutes = defineTool({
     const friendsLine = throughFriends.length
       ? ` Through friends: ${throughFriends.map((t) => `${t.name} (${t.how})`).join(', ')}; ask the friend, never the person.`
       : '';
-    const summary = `${name}: ${reach.direct.length ? `${plural(reach.direct.length, 'person', 'people')} you know there now` : 'nobody you know there now'}, ${plural(reach.former.length, 'former employee')} you know${reach.saved.length ? `; ${plural(reach.saved.length, 'person', 'people')} there saved to contact (${reach.saved.map((s) => s.person.displayName).join(', ')}), not someone you know yet` : ''}${reach.twoHop.length ? `, ${plural(reach.twoHop.length, 'route')} through someone closer` : ''}.${friendsLine}${warmIntroLine(warmIntros)}`;
+    const direct = linkedIn && waysIn === 'weak' ? weakLead(name, linkedIn.people, faint) : undefined;
+    const summary =
+      direct ??
+      `${name}: ${reach.direct.length ? `${plural(reach.direct.length, 'person', 'people')} you know there now` : 'nobody you know there now'}, ${plural(reach.former.length, 'former employee')} you know${reach.saved.length ? `; ${plural(reach.saved.length, 'person', 'people')} there saved to contact (${reach.saved.map((s) => s.person.displayName).join(', ')}), not someone you know yet` : ''}${reach.twoHop.length ? `, ${plural(reach.twoHop.length, 'route')} through someone closer` : ''}.${friendsLine}${warmIntroLine(warmIntros)}${linkedIn ? linkedInLine(name, linkedIn.lookup, linkedIn.people) : ''}`;
     return ok(
       'company',
-      { ...view, warmIntros, throughFriends },
+      { ...view, warmIntros, throughFriends, ...(waysIn === 'weak' ? { waysIn, longShots: faint } : {}) },
       {
         ...view,
+        ...(linkedIn ? { onLinkedIn: linkedInForModel(linkedIn.lookup, linkedIn.people) } : {}),
+        ...(waysIn === 'weak' ? { waysIn: 'weak: every way in is a long shot', longShots: faint } : {}),
         throughFriends: throughFriends.length ? throughFriends : undefined,
         warmIntros: warmIntros.length ? warmIntros.map((w) => warmIntroForModel(w, ctx)) : undefined,
       },
@@ -1465,6 +1489,53 @@ export const findRoutes = defineTool({
   },
   toModel,
 });
+
+/**
+ * The answer when every way in is faint and LinkedIn found people there: one sentence that says so, who leads, and the
+ * long shot after. Undefined when nobody new was found (the usual answer says what happened).
+ */
+function weakLead(name: string, people: CompanyFind[], faint: string[]): string | undefined {
+  const fresh = people.filter((p) => !p.personId);
+  if (!fresh.length) return undefined;
+  const top = fresh
+    .slice(0, 3)
+    .map((p) => (p.title ? `${p.name} (${p.title})` : p.name))
+    .join(', ');
+  const shot = faint[0] ? ` A long shot: ${faint[0]}.` : '';
+  return `No strong way in, so here are the best people at ${name} to write to directly: ${top}. None are in your People until you pick one.${shot}`;
+}
+
+/** What the company lookup on LinkedIn found, as a sentence of the answer. */
+function linkedInLine(name: string, lookup: CompanyLookup, people: CompanyFind[]): string {
+  const fresh = people.filter((p) => !p.personId);
+  if (fresh.length)
+    return ` Orbit found ${plural(fresh.length, 'person', 'people')} at ${name} on LinkedIn, best fit first: ${fresh
+      .slice(0, 3)
+      .map((p) => (p.title ? `${p.name} (${p.title})` : p.name))
+      .join(', ')}. None are in your People until you pick one.`;
+  if (lookup.status === 'none')
+    return ` Orbit found nobody at ${name} on LinkedIn yet. It looks again next week.`;
+  if (lookup.status === 'not_connected') return ` Connect LinkedIn and Orbit finds people at ${name}.`;
+  if (lookup.status === 'budget' || lookup.status === 'limit')
+    return ` Orbit has used today's LinkedIn searches. It looks for people at ${name} tomorrow.`;
+  return '';
+}
+
+/** The same, for the model: who, with their role and how far out, never added to People by looking. */
+function linkedInForModel(lookup: CompanyLookup, people: CompanyFind[]) {
+  return {
+    status: lookup.status,
+    people: people.slice(0, 8).map((p) => ({
+      name: p.name,
+      title: p.title,
+      degree: p.distance,
+      alum: p.alum || undefined,
+      inPeople: !!p.personId || undefined,
+      linkedin: p.profileUrl,
+    })),
+    note: 'Found on LinkedIn by Orbit. Nobody is in People until the student acts on a row of the card.',
+  };
+}
 
 // ---------- get_intro_web ----------
 

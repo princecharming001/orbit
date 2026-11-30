@@ -1,12 +1,14 @@
 /**
  * A chat's LinkedIn warm-up on the person's page. Two shapes:
  *
- * - one Orbit runs (the plan carries `auto`): each step with when it ran or when it is due, the comment the student
- *   approved, Stop while it is under way, "Warmed up" once the last step has run, and plain words when it stopped;
- * - one the student does by hand: the steps as links to LinkedIn, as before, with Stop, and "Let Orbit run it" when
- *   Orbit can (an Orbit account with LinkedIn connected and the setting on).
+ * - one Orbit runs (the plan carries `auto`): each step with when it ran or when it is due, the comment Orbit drafted
+ *   waiting for the student's OK (Post this comment, Edit, Skip) or the words they approved, Stop while it is under
+ *   way, "Warmed up" once the last step has run, and plain words when it stopped;
+ * - one the student does by hand: the steps as links to LinkedIn, as before, with Stop, and "Start warm-up" when
+ *   Orbit can run it (an Orbit account with LinkedIn connected and the setting on), in one click.
  *
- * Either way "See the plan" opens the whole plan with the day and time of each step (WarmUpPlanView.tsx).
+ * Either way the segmented bar shows each step (hover a node for its day), and "See the plan" opens the whole plan
+ * with the day and time of each step (WarmUpPlanView.tsx).
  */
 import {
   autoDayLabel,
@@ -14,7 +16,9 @@ import {
   linkedinActivityUrl,
   type Person,
   type User,
+  WARMUP_STEP_NOTE_WORDS,
   type WarmUpAction,
+  warmUpCommentState,
   warmUpStopWords,
 } from '@orbit/core';
 import { ExternalLink } from 'lucide-react';
@@ -22,9 +26,11 @@ import { useEffect, useState } from 'react';
 import { autoWarmUpMode, demoRunNextStep, stopWarmUp } from '../engine/warmupAuto';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { openWarmUpPlan } from '../state/warmUpPlan';
-import { openWarmUpSheet } from '../state/warmUpSheet';
 import { Button, Card, Chip, cx, useToast } from '../ui';
+import { useStartWarmUp } from './StartWarmUp';
+import { WarmUpCommentOk } from './WarmUpComment';
 import { warmUpPlanRows } from './WarmUpPlanView';
+import { WarmUpProgress, warmUpProgressSteps } from './WarmUpProgress';
 
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -111,11 +117,20 @@ export function WarmUpCard({
 }) {
   const canAuto = useAutoWarmUp(user);
   const { stop, stopping } = useStopWarmUp(user);
+  const { start, busy } = useStartWarmUp();
   const plan = chat.warmUp;
   if (!plan) return null;
   const auto = plan.auto;
   const first = person.firstName || 'them';
   const warming = chat.stage === 'warming';
+  const bar = (
+    <WarmUpProgress
+      steps={warmUpProgressSteps({ plan, firstName: person.firstName, now, tz: user.timezone })}
+      auto={!!auto && auto.status !== 'stopped'}
+      onOpen={() => openWarmUpPlan({ chatId: chat.id })}
+      className="mb-3"
+    />
+  );
 
   if (auto && auto.status !== 'stopped') {
     const over = auto.status === 'done';
@@ -135,6 +150,7 @@ export function WarmUpCard({
             <Chip data-testid="warmup-running">Orbit is running it</Chip>
           )}
         </div>
+        {bar}
         <ul className="space-y-2 text-[13px]" data-testid="warmup-progress">
           {plan.actions.map((a) => (
             <li key={a.id} className="flex items-start gap-2" data-testid={`warmup-step-${a.kind}`}>
@@ -184,10 +200,18 @@ export function WarmUpCard({
           <p className="text-[12.5px] text-ink-2 mt-3" data-testid="warmup-approved-comment">
             <span className="text-ink-3">The comment you approved:</span> {auto.comment}
           </p>
+        ) : warmUpCommentState(plan).state === 'waiting' ? (
+          <div
+            className="mt-3 rounded-lg bg-canvas-2 px-3 py-2 text-[13px]"
+            data-testid="warmup-comment-waiting"
+          >
+            <WarmUpCommentOk user={user} chat={chat} now={now} />
+          </div>
         ) : (
-          plan.actions.some((a) => a.kind === 'react_post') && (
-            <p className="text-[12px] text-ink-3 mt-3">No comment, as you chose.</p>
-          )
+          plan.actions.some((a) => a.kind === 'react_post') &&
+          plan.actions.every(
+            (a) => a.kind !== 'comment_post' || a.autoNote === WARMUP_STEP_NOTE_WORDS.left_out,
+          ) && <p className="text-[12px] text-ink-3 mt-3">No comment, as you chose.</p>
         )}
         {auto.postUrl && (
           <a
@@ -238,6 +262,7 @@ export function WarmUpCard({
         <span className="font-medium">LinkedIn warm-up</span>
         <PlanLink chat={chat} />
       </div>
+      {bar}
       {auto?.status === 'stopped' && (
         <p className="text-[12.5px] text-ink-2 mb-2" data-testid="warmup-stopped-line">
           {warmUpStopWords(auto.stopReason, first)}
@@ -284,10 +309,11 @@ export function WarmUpCard({
             <Button
               size="sm"
               variant="primary"
-              onClick={() => openWarmUpSheet({ personId: person.id, source: chat.source })}
+              loading={busy === person.id}
+              onClick={() => void start(person.id, chat.source)}
               data-testid="warmup-hand-over"
             >
-              Let Orbit run it
+              Start warm-up
             </Button>
           )}
           <Button
