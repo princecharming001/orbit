@@ -2,24 +2,42 @@
  * Plan 44 §5 steps 1 and 2: from every open role to the student's list. The filter is SQL over
  * orbit_private.jobs (open, listed once, at the levels the profile searches or not said, in the families of the kinds
  * ticked or sharing their title words, in the student's places or remote, sponsorship as they said, the companies they
- * named, nothing they dismissed). The rank is `rankRoles` in core, in code, over what the filter kept. The top 60 go
- * into orbit.role_matches as to be read, keeping each row's status; a row read against other evidence goes back to be
- * read again.
+ * named, nothing they dismissed). A place is matched by metro (plan 47): the student's "San Francisco" finds roles
+ * written "SF" or "San Jose", through `jobs.place_keys`. The rank is the fit estimated from the listing (core
+ * `estimateFit`, no model), then who the student knows there and how new the role is, over what the filter kept. The
+ * top 60 go into orbit.role_matches as to be read, at most two a company (the best two), keeping each row's status; a
+ * row read against other evidence goes back to be read again.
  *
  * Roles from the student's own LinkedIn job search (§4.4) join the candidates: one search per ticked kind, at most
  * three, through their own active account, each query run at most once a day (orbit.role_source_reads). A LinkedIn
  * role is the searching student's: other students never see it in their filter.
  */
 
+import { estimateFit, type IdfTable } from '../../../../packages/core/src/roles/estimate.ts';
+import { placesAllIn, wantedPlaceKeys } from '../../../../packages/core/src/roles/place.ts';
 import { levelsFor } from '../../../../packages/core/src/roles/profileLevel.ts';
-import { kindFamilies, rankRoles, roleTitleWords } from '../../../../packages/core/src/roles/rank.ts';
-import type { Job, JobLevel, ProfileLevel, RoleProfile } from '../../../../packages/core/src/roles/types.ts';
+import {
+  kindFamilies,
+  RANK_WEIGHTS,
+  rankRoles,
+  roleTitleWords,
+} from '../../../../packages/core/src/roles/rank.ts';
+import type {
+  Fit,
+  Job,
+  JobLevel,
+  JobRequirement,
+  ProfileLevel,
+  RoleProfile,
+  RolesHeld,
+} from '../../../../packages/core/src/roles/types.ts';
 import { normalizeCompany } from '../../../../packages/core/src/text/normalize.ts';
 import { sha256Hex } from '../crypto.ts';
 import type { Db } from '../db.ts';
 import { iso } from '../rows.ts';
 import type { Services } from '../services.ts';
 import type { LinkedinJobAccess, LinkedinJobQuery, RoleNet, RoleSources } from './contracts.ts';
+import { rolePlacesReady } from './features.ts';
 
 /** How many roles a search lists for reading (§5). */
 export const LIST_SIZE = 60;
@@ -27,6 +45,10 @@ export const LIST_SIZE = 60;
 export const LINKEDIN_KINDS = 3;
 /** The filter's row limit before ranking: newest first. */
 export const FILTER_LIMIT = 2000;
+/** Roles of one company a list shows at most: the best two (plan 47). */
+export const PER_COMPANY = 2;
+/** A role held back by the two-a-company cap counts as "more at the company" from this estimate up. */
+export const HELD_MIN_FIT = 50;
 
 /** A role as the filter reads it. */
 export type JobRow = {
@@ -55,11 +77,16 @@ export type JobRow = {
   posted_at: Date | string | null;
   first_seen_at: Date | string;
   closed_at: Date | string | null;
+  /** what the estimate reads from the listing (core JobFeatures), once the worker has filled it */
+  features?: unknown;
+  /** the requirements the close read found, when the role has been read once for anyone */
+  requirements?: JobRequirement[] | null;
 };
 
 export const JOB_COLUMNS = `j.id::text as id, j.source, j.external_id, j.company_key, j.company_name, j.company_domain,
   j.company_logo_url, j.title, j.title_key, j.team, j.family, j.level, j.employment, j.places, j.countries, j.remote,
-  j.term, j.pay, j.sponsorship, j.degrees, j.url, j.apply_url, j.posted_at, j.first_seen_at, j.closed_at`;
+  j.term, j.pay, j.sponsorship, j.degrees, j.url, j.apply_url, j.posted_at, j.first_seen_at, j.closed_at,
+  j.features, j.requirements`;
 
 /** A stored role in the shape every part shares. */
 export function jobOf(r: JobRow): Job {
@@ -138,16 +165,19 @@ export async function filterRoles(
   const words = [...new Set(kinds.flatMap((k) => [...roleTitleWords(k.title)]))].filter((w) => w.length >= 3);
   const anyKind = kinds.length === 0;
   const levels = searchLevels(p);
+  const index = rolePlacesReady();
   const places = p.wants.places.map((x) => x.trim().toLowerCase()).filter(Boolean);
+  // each wanted place as its metro, region or country: "san francisco", "sf" and "bay area" are all 'm:sf_bay'
+  const placeKeys = [...new Set(p.wants.places.flatMap((x) => wantedPlaceKeys(x, index)))];
   const notPlaces = p.wants.notPlaces.map((x) => x.trim().toLowerCase()).filter(Boolean);
   const companies = (p.wants.companies ?? []).map((c) => normalizeCompany(c)).filter(Boolean);
   const sponsor = p.eligibility.needsSponsorship === true;
   const include = o.include ?? [];
-  return db.sql<JobRow>`
+  const rows = await db.sql<JobRow>`
     select j.id::text as id, j.source, j.external_id, j.company_key, j.company_name, j.company_domain,
            j.company_logo_url, j.title, j.title_key, j.team, j.family, j.level, j.employment, j.places, j.countries,
            j.remote, j.term, j.pay, j.sponsorship, j.degrees, j.url, j.apply_url, j.posted_at, j.first_seen_at,
-           j.closed_at
+           j.closed_at, j.features
       from orbit_private.jobs j
      where j.closed_at is null and j.dupe_of is null
        and (j.level is null or j.level = any(${levels}::text[]))
@@ -157,6 +187,7 @@ export async function filterRoles(
        and ((cardinality(${places}::text[]) = 0 and not ${p.wants.remote}::boolean)
             or cardinality(j.places) = 0
             or (${p.wants.remote}::boolean and j.remote = 'remote')
+            or j.place_keys && ${placeKeys}::text[]
             or exists (select 1 from unnest(j.places) jp, unnest(${places}::text[]) w
                         where lower(jp) like '%' || w || '%'))
        and not (cardinality(${notPlaces}::text[]) > 0 and coalesce(j.remote, '') <> 'remote'
@@ -176,6 +207,9 @@ export async function filterRoles(
               where m.user_id = ${userId}::uuid and m.status = 'dismissed' and m.dismiss_reason = 'company')
      order by coalesce(j.posted_at, j.first_seen_at) desc
      limit ${o.limit ?? FILTER_LIMIT}::int`;
+  // "not these places" by metro too: a role only in "SF" is out for someone who ruled out San Francisco
+  if (!p.wants.notPlaces.length) return rows;
+  return rows.filter((r) => r.remote === 'remote' || !placesAllIn(r.places ?? [], p.wants.notPlaces, index));
 }
 
 /** Stored roles by id, in no order. */
@@ -230,6 +264,87 @@ export function rankJobs(rows: JobRow[], p: RoleProfile, warm: ReadonlySet<strin
     warm: warmKeys,
     now,
   });
+}
+
+/** One role of a list: its estimate and where it stands in the list. */
+export interface ListedRole {
+  id: string;
+  /** the estimate, then who the student knows there and how new it is: the order roles are listed and read in */
+  rank: number;
+  /** the fit estimated from the listing (plan 47) */
+  estimate: Fit;
+  row: JobRow;
+}
+
+/** What a way in and a new posting add to the estimate in the list's order: a few points, never the fit itself. */
+export const LIST_BONUS = { warm: 4, recency: 3 } as const;
+
+/**
+ * Step 2 as plan 47 has it: every role the filter kept gets its fit estimated from the listing (no model), and the
+ * list is in that order, a little higher where the student knows someone and where the role is new; the free rank
+ * (`rankJobs`) settles ties. The top of this list is what is read closely first.
+ */
+export function rankByEstimate(
+  rows: JobRow[],
+  p: RoleProfile,
+  warm: ReadonlySet<string>,
+  now: Date,
+  idf?: IdfTable,
+): ListedRole[] {
+  rolePlacesReady();
+  const free = new Map(rankJobs(rows, p, warm, now).map((r) => [r.id, r]));
+  return rows
+    .map((row, i) => {
+      const estimate = estimateFit(jobOf(row), row.features as never, p, { idf });
+      const f = free.get(row.id);
+      const at = Date.parse(iso(row.posted_at ?? row.first_seen_at) ?? '');
+      const days = Number.isFinite(at) ? Math.max(0, (now.getTime() - at) / 86_400_000) : Infinity;
+      const rank =
+        estimate.score +
+        (f && warm.has(f.companyKey) ? LIST_BONUS.warm : 0) +
+        LIST_BONUS.recency * Math.max(0, 1 - days / RANK_WEIGHTS.recencyDays) +
+        (f?.rank ?? 0) / 100;
+      return { id: row.id, rank: Math.round(rank * 1000) / 1000, estimate, row, i };
+    })
+    .sort((a, b) => b.rank - a.rank || a.i - b.i)
+    .map(({ i: _i, ...r }) => r);
+}
+
+/**
+ * The roles a list shows, from the ranked ones: the best `size`, at most two a company (plan 47: a list of four roles
+ * at one company is one company, not four choices). `lift` names companies the cap does not apply to (the student
+ * asked for them by name). `held` says, for each company with roles held back, how many more fit.
+ */
+export function capPerCompany(
+  ranked: ListedRole[],
+  size: number,
+  lift: ReadonlySet<string> = new Set(),
+  per = PER_COMPANY,
+): { listed: ListedRole[]; held: RolesHeld[] } {
+  const taken = new Map<string, number>();
+  const more = new Map<string, { company: string; more: number }>();
+  const listed: ListedRole[] = [];
+  for (const r of ranked) {
+    const key = r.row.company_key;
+    const n = taken.get(key) ?? 0;
+    if (n >= per && !lift.has(key)) {
+      if (r.estimate.score >= HELD_MIN_FIT) {
+        const h = more.get(key) ?? { company: r.row.company_name, more: 0 };
+        h.more++;
+        more.set(key, h);
+      }
+      continue;
+    }
+    if (listed.length >= size) continue;
+    taken.set(key, n + 1);
+    listed.push(r);
+  }
+  // only for companies the list shows: "2 more at Stripe" sits under Stripe's two
+  const shown = new Set(listed.map((r) => r.row.company_key));
+  return {
+    listed,
+    held: [...more.entries()].filter(([k]) => shown.has(k)).map(([, h]) => h),
+  };
 }
 
 /**
