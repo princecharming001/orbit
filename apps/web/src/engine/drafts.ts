@@ -173,11 +173,17 @@ export async function composeDraft(
   user: User,
   personId: string,
   kind: MessageKind,
-  opts: { skipWarmUp?: boolean; confirmed?: boolean; chat?: CoffeeChat | null } = {},
+  /** `channel`: the way it goes (Send to many picks one per person); by default email when there is an address */
+  opts: {
+    skipWarmUp?: boolean;
+    confirmed?: boolean;
+    chat?: CoffeeChat | null;
+    channel?: 'gmail' | 'linkedin';
+  } = {},
 ): Promise<ComposeOutcome> {
   const person = await db.people.get(personId);
   if (!person) return { kind: 'no_person' };
-  const channel = person.primaryEmail ? 'gmail' : 'linkedin';
+  const channel = opts.channel ?? (person.primaryEmail ? 'gmail' : 'linkedin');
   const chat = opts.chat === undefined ? await liveChatOf(personId) : (opts.chat ?? undefined);
   const started = await unsentDraftOf(personId, kind);
   if (started) return { kind: 'draft', draft: started, reopened: true };
