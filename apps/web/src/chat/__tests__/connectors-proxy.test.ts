@@ -12,6 +12,7 @@ import {
   memorySharedReads,
   memoryTake,
   postDate,
+  postgrestSwitchOn,
   postgrestTake,
   type Take,
 } from '../../../../../supabase/functions/orbit-connectors/connectors';
@@ -683,6 +684,99 @@ describe('orbit-connectors proxy', () => {
         body: { account_id: 'acc_1', text: 'Hi Priya', attendees_ids: 'm1' },
       },
     ]);
+  });
+
+  it('sends nothing while the owner’s `sends` stop button is off, says so, and sends again when it is on', async () => {
+    let on = false;
+    const { handler, upstream } = harness({ sendsOn: async () => on }, (url) =>
+      url.endsWith('/api/v1/chats')
+        ? new Response(JSON.stringify({ object: 'ChatStarted', chat_id: 'c1', message_id: 'msg1' }), {
+            status: 201,
+          })
+        : new Response('{}', { status: 404 }),
+    );
+    const send = () =>
+      handler(post('/send', { accountId: 'acc_1', token: TOKEN.acc_1, memberId: 'm1', text: 'Hi Priya' }));
+    const held = await send();
+    expect(held.status).toBe(200);
+    expect(await held.json()).toEqual({
+      ok: false,
+      reason: 'paused',
+      message:
+        'Sending is paused by Orbit for a moment. Your message is kept. Send it again in a little while.',
+    });
+    expect(upstream).toEqual([]);
+    // a connection request is a send too
+    const invite = await handler(
+      post('/send', { accountId: 'acc_1', token: TOKEN.acc_1, memberId: 'm1', text: 'Hi', invite: true }),
+    );
+    expect(((await invite.json()) as { reason: string }).reason).toBe('paused');
+    expect(upstream).toEqual([]);
+    on = true;
+    expect(((await (await send()).json()) as { ok: boolean }).ok).toBe(true);
+    expect(upstream).toHaveLength(1);
+    // a switch store that cannot answer counts as on
+    const flaky = harness(
+      {
+        sendsOn: async () => {
+          throw new Error('store down');
+        },
+      },
+      (url) =>
+        url.endsWith('/api/v1/chats')
+          ? new Response(JSON.stringify({ chat_id: 'c2', message_id: 'msg2' }), { status: 201 })
+          : new Response('{}', { status: 404 }),
+    );
+    const through = await flaky.handler(
+      post('/send', { accountId: 'acc_1', token: TOKEN.acc_1, memberId: 'm1', text: 'Hi' }),
+    );
+    expect(((await through.json()) as { ok: boolean }).ok).toBe(true);
+  });
+
+  it('reads the stop button over PostgREST at most every 30 seconds, and counts a store that is down as on', async () => {
+    let now = 1_000_000;
+    let answer: Response | Error = new Response('false', { status: 200 });
+    const asked: { url: string; body: string; auth: string | null }[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      asked.push({
+        url,
+        body: String(init.body),
+        auth: new Headers(init.headers).get('authorization'),
+      });
+      if (answer instanceof Error) throw answer;
+      return answer.clone();
+    }) as typeof fetch;
+    const on = postgrestSwitchOn(
+      'https://ref.supabase.co',
+      'service-key-placeholder',
+      'sends',
+      f,
+      30_000,
+      () => now,
+    );
+    expect(await on()).toBe(false);
+    expect(asked).toEqual([
+      {
+        url: 'https://ref.supabase.co/rest/v1/rpc/orbit_provider_enabled',
+        body: '{"p":"sends"}',
+        auth: 'Bearer service-key-placeholder',
+      },
+    ]);
+    // kept for the half minute, then read again
+    answer = new Response('true', { status: 200 });
+    now += 29_000;
+    expect(await on()).toBe(false);
+    expect(asked).toHaveLength(1);
+    now += 2000;
+    expect(await on()).toBe(true);
+    expect(asked).toHaveLength(2);
+    // a store that is down, or answers an error, never stops a send
+    now += 31_000;
+    answer = new Error('network');
+    expect(await on()).toBe(true);
+    now += 31_000;
+    answer = new Response('{"message":"nope"}', { status: 500 });
+    expect(await on()).toBe(true);
   });
 
   it('sends a connection request with the note to someone not connected, looking them up by profile name', async () => {

@@ -107,6 +107,9 @@ export const SENDS_PAUSED_TEXT =
   'Sending is paused by Orbit for a moment. Your message is kept and will go out.';
 export const SENDS_PAUSED_TAP_TEXT =
   'Sending is paused by Orbit for a moment. Your message is kept. Send it again in a little while.';
+/** What the student reads when Connect in a people search is stopped by `sends`: the person is saved all the same. */
+export const SENDS_PAUSED_CONNECT_TEXT =
+  'Sending is paused by Orbit for a moment, so no request was sent. Saved to People instead.';
 /** What someone without an account reads while `signups` is off. */
 export const SIGNUPS_CLOSED_TEXT = 'Orbit is not taking new sign-ups right now.';
 /** A send held by a switch is looked at again this often, and at once when the owner turns the switch back on. */

@@ -1381,6 +1381,12 @@ function companyIntros(r) {
   ).filter((x) => !!x).sort((a, b) => b.warmth - a.warmth);
 }
 
+// supabase/functions/_shared/switches.ts
+var SWITCH_TTL_MS = 5 * 6e4;
+var ACTION_TTL_MS = 3e4;
+var SENDS_PAUSED_TAP_TEXT = "Sending is paused by Orbit for a moment. Your message is kept. Send it again in a little while.";
+var SWITCH_RECHECK_SEC = 5 * 60;
+
 // supabase/functions/orbit-connectors/people.ts
 var PERSON_DAYS = 30;
 var VIEWER_DAYS = 14;
@@ -1761,6 +1767,31 @@ function memoryLinks() {
     },
     get: async (ref) => m.get(ref)?.id,
     created: async (accountId) => [...m.values()].some((l) => l.id === accountId && l.status === LINK_CREATED)
+  };
+}
+function postgrestSwitchOn(url2, serviceKey2, name, doFetch = fetch, ttlMs = ACTION_TTL_MS, clock = Date.now) {
+  let kept;
+  return () => {
+    if (kept && clock() - kept.at < ttlMs) return kept.on;
+    const on = (async () => {
+      try {
+        const r = await doFetch(`${url2}/rest/v1/rpc/orbit_provider_enabled`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            apikey: serviceKey2,
+            Authorization: `Bearer ${serviceKey2}`
+          },
+          body: JSON.stringify({ p: name })
+        });
+        if (!r.ok) return true;
+        return await r.json() !== false;
+      } catch {
+        return true;
+      }
+    })();
+    kept = { at: clock(), on };
+    return on;
   };
 }
 function postgrestLinks(url2, serviceKey2, doFetch = fetch) {
@@ -2264,7 +2295,11 @@ function makeHandler(deps) {
         return json(200, st, h);
       }
       if (path === "/account") return json(200, await unipileAccountHealth(deps, accountId, doFetch), h);
-      if (path === "/send") return json(200, await unipileSend(deps, body, doFetch), h);
+      if (path === "/send") {
+        if (deps.sendsOn && !await deps.sendsOn().catch(() => true))
+          return json(200, { ok: false, reason: "paused", message: SENDS_PAUSED_TAP_TEXT }, h);
+        return json(200, await unipileSend(deps, body, doFetch), h);
+      }
       if (path === "/relations") return json(200, await unipileRelations(deps, body, doFetch), h);
       if (path === "/mutuals")
         return json(200, await unipileMutuals(deps, body, doFetch, spend, { saved, now: now() }), h);
@@ -3954,6 +3989,8 @@ Deno.serve(
     villageBase: villageBase || "https://api.village.do",
     villageUser: villageEmail ? { externalUserId: villageExternalUser || "orbit-local", email: villageEmail } : void 0,
     origins: defaultOrigins,
+    // the owner's stop button for every send (Settings, Launch): off, /send sends nothing; read every 30 seconds
+    sendsOn: url && serviceKey ? postgrestSwitchOn(url, serviceKey, "sends") : void 0,
     // per-visitor counters in the shared store orbit-claude uses; in memory when it is not reachable from here
     take: url && serviceKey ? postgrestTake(url, serviceKey) : memoryTake(),
     salt: serviceKey.slice(-16) || "orbit",

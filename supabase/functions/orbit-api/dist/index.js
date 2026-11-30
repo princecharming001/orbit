@@ -2519,6 +2519,7 @@ var AUTO_SENDS_PAUSED = "auto_sends_paused";
 var SENDS_PAUSED_TAP = "sends_paused_tap";
 var SENDS_PAUSED_TEXT = "Sending is paused by Orbit for a moment. Your message is kept and will go out.";
 var SENDS_PAUSED_TAP_TEXT = "Sending is paused by Orbit for a moment. Your message is kept. Send it again in a little while.";
+var SENDS_PAUSED_CONNECT_TEXT = "Sending is paused by Orbit for a moment, so no request was sent. Saved to People instead.";
 var SIGNUPS_CLOSED_TEXT = "Orbit is not taking new sign-ups right now.";
 var SWITCH_RECHECK_SEC = 5 * 60;
 
@@ -42901,6 +42902,7 @@ async function connectSourced(s, userId, who) {
      where user_id = ${userId}::uuid and provider = 'linkedin'`;
   if (acct?.status !== "active" || !acct.external_account_id)
     return saved("linkedin_not_active", acct && NOT_ACTIVE[acct.status] || void 0);
+  if (!await actionOn(db2, "sends")) return saved("unavailable", SENDS_PAUSED_CONNECT_TEXT);
   const cap = await inviteCapReached(db2, userId, now);
   if (cap) return saved(codeOf(cap));
   const [claim] = await db2.sql`

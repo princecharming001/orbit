@@ -90,6 +90,7 @@ import {
   type VillageIntro,
   type VillageUser,
 } from '../_shared/providers/village';
+import { ACTION_TTL_MS, SENDS_PAUSED_TAP_TEXT } from '../_shared/switches.ts';
 import {
   aliases,
   type CallCount,
@@ -130,6 +131,11 @@ export interface Take {
 }
 
 export interface ConnectorDeps {
+  /**
+   * whether the owner's `sends` stop button is on (orbit_private.provider_switches, _shared/switches.ts): while it
+   * is off /send sends nothing and says so. Absent, or a store that cannot answer, means on
+   */
+  sendsOn?: () => Promise<boolean>;
   unipileKey: string | undefined;
   unipileBase: string | undefined; // e.g. https://api{dc}.unipile.com:{port}
   /** Village app secret key (VILLAGE_SECRET_KEY, or VILLAGE_API_KEY) */
@@ -551,6 +557,43 @@ export function memoryLinks(): LinkStore {
     get: async (ref) => m.get(ref)?.id,
     created: async (accountId) =>
       [...m.values()].some((l) => l.id === accountId && l.status === LINK_CREATED),
+  };
+}
+
+/**
+ * One of the owner's stop buttons over PostgREST (public.orbit_provider_enabled, service role only), read at most
+ * every `ttlMs` so a flip holds within half a minute. A store that cannot answer counts as on.
+ */
+export function postgrestSwitchOn(
+  url: string,
+  serviceKey: string,
+  name: string,
+  doFetch: typeof fetch = fetch,
+  ttlMs: number = ACTION_TTL_MS,
+  clock: () => number = Date.now,
+): () => Promise<boolean> {
+  let kept: { at: number; on: Promise<boolean> } | undefined;
+  return () => {
+    if (kept && clock() - kept.at < ttlMs) return kept.on;
+    const on = (async () => {
+      try {
+        const r = await doFetch(`${url}/rest/v1/rpc/orbit_provider_enabled`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+          },
+          body: JSON.stringify({ p: name }),
+        });
+        if (!r.ok) return true;
+        return (await r.json()) !== false;
+      } catch {
+        return true;
+      }
+    })();
+    kept = { at: clock(), on };
+    return on;
   };
 }
 
@@ -1214,7 +1257,12 @@ export function makeHandler(deps: ConnectorDeps): (req: Request) => Promise<Resp
         return json(200, st, h);
       }
       if (path === '/account') return json(200, await unipileAccountHealth(deps, accountId, doFetch), h);
-      if (path === '/send') return json(200, await unipileSend(deps, body, doFetch), h);
+      if (path === '/send') {
+        // the owner's stop button for every send: nothing reaches LinkedIn, and the student is told to try again
+        if (deps.sendsOn && !(await deps.sendsOn().catch(() => true)))
+          return json(200, { ok: false, reason: 'paused', message: SENDS_PAUSED_TAP_TEXT }, h);
+        return json(200, await unipileSend(deps, body, doFetch), h);
+      }
       if (path === '/relations') return json(200, await unipileRelations(deps, body, doFetch), h);
       if (path === '/mutuals')
         return json(200, await unipileMutuals(deps, body, doFetch, spend, { saved, now: now() }), h);

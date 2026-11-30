@@ -7,6 +7,7 @@
 import { SEND_CAPS } from '@orbit/core/safety/rules';
 import type { SourceConnectResponse } from '@orbit/core/server/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { forgetSwitches } from '../../functions/_shared/switches.ts';
 import { addPerson, api, fakeNet, jsonRes, type NetCall, signedInUser, UNIPILE } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
@@ -209,6 +210,34 @@ describe('POST /source/connect', () => {
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     expect(both.filter((r) => r.body.sent)).toHaveLength(1);
     expect(both.find((r) => !r.body.sent)!.body.code).toBe('already_requested');
+    expect(s.invites()).toHaveLength(1);
+    expect(await s.markers()).toHaveLength(1);
+  });
+
+  it('the owner’s `sends` stop button: it saves the person, asks nothing of LinkedIn, and a later click sends', async () => {
+    const s = await setup();
+    const flip = async (on: boolean) => {
+      await t.db.sql`select public.orbit_provider_switch_set('sends', ${on}, null::text)`;
+      forgetSwitches(t.db);
+    };
+    await flip(false);
+    try {
+      const r = await s.connect();
+      expect(r.body).toMatchObject({
+        sent: false,
+        code: 'unavailable',
+        reason: 'Sending is paused by Orbit for a moment, so no request was sent. Saved to People instead.',
+      });
+      expect(s.unipile()).toEqual([]);
+      expect(r.body.person.displayName).toBe('Maya Chen');
+      expect((await s.chatOf(r.body.person.chatId)).stage).toBe('identified');
+      // no marker is left, so nothing stands in the way of the next click
+      expect(await s.markers()).toEqual([]);
+    } finally {
+      await flip(true);
+    }
+    const again = await s.connect();
+    expect(again.body).toMatchObject({ sent: true });
     expect(s.invites()).toHaveLength(1);
     expect(await s.markers()).toHaveLength(1);
   });
