@@ -1287,7 +1287,8 @@ export function PersonPage() {
             </div>
           )}
           {tab === 'connections' && (
-            <div className="space-y-2">
+            // one list with a hairline between people, like the timeline beside it: not a stack of boxes
+            <div className="divide-y divide-line-2">
               {tabsLoading && <SkeletonRows rows={4} avatar={28} testId="connections-loading" />}
               {!tabsLoading && neighbours.filter(Boolean).length === 0 && (
                 <p className="text-ink-3 text-[13px]">No inferred connections yet.</p>
@@ -1301,7 +1302,7 @@ export function PersonPage() {
                   <Link
                     key={e.id}
                     to={`/people/${other.id}`}
-                    className="flex items-center gap-3 border border-line rounded-lg p-3 hover:bg-canvas-2/60"
+                    className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-3 hover:bg-canvas-2/60"
                   >
                     <Avatar name={other.displayName} src={other.photoUrl} id={other.id} size={30} />
                     <div className="min-w-0 flex-1">

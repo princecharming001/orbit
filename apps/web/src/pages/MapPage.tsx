@@ -984,7 +984,7 @@ export function MapPage() {
   const litSentence = stories.some((s) => s.text === chainSentence) ? '' : chainSentence;
   return (
     <div className="flex flex-col lg:flex-1 lg:min-h-0" data-testid="map-page">
-      <div className="px-4 md:px-8 pt-5 pb-3 flex flex-wrap items-center gap-2 border-b border-line bg-canvas">
+      <div className="px-4 md:px-8 xl:px-10 pt-5 pb-3 flex flex-wrap items-center gap-2 border-b border-line bg-canvas">
         <div className="min-w-0">
           <h1 className="text-[24px] font-normal tracking-[-0.02em]">
             {reachMode ? 'Reach' : webMode ? 'Introductions' : 'Your orbit'}

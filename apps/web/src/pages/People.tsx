@@ -398,7 +398,8 @@ export function People() {
         </div>
       </div>
       {loading ? (
-        view === 'list' ? (
+        // the shape of the view that is coming: rows for the list and the companies, columns for the board
+        view !== 'board' ? (
           <SkeletonRows rows={8} divided testId="people-loading" />
         ) : (
           <BoardSkeleton />
