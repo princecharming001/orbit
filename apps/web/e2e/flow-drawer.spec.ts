@@ -1,0 +1,122 @@
+import { expect, type Page, test } from '@playwright/test';
+
+/**
+ * A draft opens where the student is. "Ask X for an intro" and "Write to X" on the Map, a company's page, Chats,
+ * Discover and the People list open the draft in a panel over that page; it is sent there, the panel closes itself,
+ * the student is still on the page they pressed the button on, and the row says where the ask stands.
+ */
+
+/** The demo as a visitor has it: a send goes through Orbit (with its Undo), not the mail-app hand-off. */
+async function demo(page: Page) {
+  await page.clock.install({ time: new Date('2026-10-06T10:00:00') });
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
+  await page.goto('');
+  await page
+    .getByRole('button', { name: /^try the demo$/i })
+    .first()
+    .click();
+  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
+}
+
+const stepPanel = (page: Page) => page.getByTestId('next-panel');
+const draftPanel = (page: Page) => page.getByTestId('draft-panel');
+
+test.describe('Drafts open over the page you are on', () => {
+  test('the Map: an intro request is read and sent over the map, and the button says Asked', async ({ page }) => {
+    await demo(page);
+    await page.goto('map?reach=1&company=Stripe');
+    const ask = page.getByTestId('map-warm-intro-ask').first();
+    await expect(ask).toHaveText('Ask Ines for an intro', { timeout: 20_000 });
+    await ask.click();
+    await expect(stepPanel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('next-panel-title')).toHaveText('Ask Ines for an intro');
+    // still on the map, with the company the student was looking at
+    await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe&next=/);
+    await expect(page.getByTestId('map-page')).toBeVisible();
+    await expect(stepPanel(page).getByLabel('Message body')).toHaveValue(/Felix/);
+    // closed without sending, the request waits and the button offers it again
+    await page.keyboard.press('Escape');
+    await expect(stepPanel(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
+    await expect(ask).toHaveText('Review your ask to Ines');
+    await ask.click();
+    await expect(stepPanel(page)).toBeVisible();
+    await stepPanel(page).getByRole('button', { name: 'Send to Ines' }).click();
+    // sent: the panel gets out of the way, the map is as it was, and the button says so
+    await expect(stepPanel(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
+    await expect(ask).toHaveText('Asked Ines', { timeout: 30_000 });
+  });
+
+  test('a company page: Write to and Ask both open over the list, and closing keeps the place', async ({
+    page,
+  }) => {
+    await demo(page);
+    await page.goto('companies/org_stripe');
+    const write = page.getByTestId('company-person-action').filter({ hasText: /^Write to / }).first();
+    await expect(write).toBeVisible({ timeout: 20_000 });
+    await write.click();
+    await expect(draftPanel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/companies\/org_stripe\?compose=/);
+    await expect(draftPanel(page).getByLabel('Message body')).toHaveValue(/\S/);
+    await page.getByTestId('draft-panel-close').click();
+    await expect(draftPanel(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/companies\/org_stripe$/);
+
+    const ask = page.getByTestId('company-person-action').filter({ hasText: /^Ask / }).first();
+    await ask.click();
+    await expect(stepPanel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/companies\/org_stripe\?next=/);
+    await page.goBack();
+    await expect(stepPanel(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/companies\/org_stripe$/);
+    await expect(
+      page.getByTestId('company-person-action').filter({ hasText: /^Review your ask to / }).first(),
+    ).toBeVisible();
+  });
+
+  test('Chats: the thank-you and Propose times open over Chats and close when sent', async ({ page }) => {
+    await demo(page);
+    await page.goto('chats');
+    await page.getByTestId('chats-thank-you').click();
+    await expect(stepPanel(page)).toBeVisible();
+    await expect(page).toHaveURL(/\/chats\?next=/);
+    await expect(page.getByTestId('next-panel-title')).toContainText('Lena');
+    // the thank-you promises the resume: the same card as in Drafts, so it is attached here too
+    await stepPanel(page).getByTestId('draft-attach-resume-file').click();
+    await stepPanel(page).getByRole('button', { name: 'Send to Lena' }).click();
+    await expect(stepPanel(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/chats$/);
+
+    await page.getByTestId('chats-propose').click();
+    await expect(draftPanel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/chats\?compose=/);
+    await expect(page.getByTestId('draft-panel-title')).toHaveText('Write to Omar');
+    await draftPanel(page).getByRole('button', { name: 'Send to Omar' }).click();
+    await expect(draftPanel(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/chats$/);
+    await expect(page.getByTestId('chats-page')).toBeVisible();
+  });
+
+  test('Discover and the People list: the first message opens over the list', async ({ page }) => {
+    await demo(page);
+    await page.goto('discover');
+    await page.getByTestId('suggest-action').first().click();
+    await expect(draftPanel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/discover\?compose=/);
+    await page.keyboard.press('Escape');
+    await expect(draftPanel(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/discover$/);
+
+    await page.goto('people?view=list');
+    const start = page.getByTestId('list-start-chat').first();
+    await start.scrollIntoViewIfNeeded();
+    await start.click();
+    await expect(draftPanel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/people\?view=list&compose=/);
+    await page.getByTestId('draft-panel-close').click();
+    await expect(page).toHaveURL(/\/people\?view=list$/);
+  });
+});

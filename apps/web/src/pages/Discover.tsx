@@ -15,6 +15,7 @@ import {
   SuggestedRow,
 } from '../components/discover/cards';
 import { CardSkeleton, FeedFilters, type FeedSort } from '../components/discover/parts';
+import { StepDrawers, useOpenDraft } from '../components/DraftDrawer';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { StrengthDots } from '../components/people/shared';
 import { TargetPlanCard } from '../components/TargetPlanCard';
@@ -87,6 +88,7 @@ const NETWORK_BATCH = 20;
 function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const { user, userId, goals } = useSession();
   const nav = useNavigate();
+  const openDraft = useOpenDraft();
   const toast = useToast();
   // starting someone (Claude writes the first message) and Refresh each take a while: the button spins, a working
   // toast says what is happening, and a failure says so; Refresh runs apart so a card can start while it works
@@ -292,7 +294,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         'recommendation',
         opts,
       );
-      if (r.draft) nav(`/people/${personId}?open=${r.draft.id}`);
+      // the draft opens over the list: the student is still choosing who to meet
+      if (r.draft) openDraft(r.draft.id);
       else {
         // stay on the list: the student is still choosing who to meet, and the first step waits in Drafts
         toast.push({
@@ -354,7 +357,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           openWarmUpSheet({ personId: r.personId, source: 'recommendation' });
           return;
         }
-        if (action === 'write' && r.draftId) nav(`/people/${r.personId}?open=${r.draftId}`);
+        if (action === 'write' && r.draftId) openDraft(r.draftId);
         else if (action === 'intro') nav(`/map?reach=${r.personId}`);
         else if (action === 'warm_up')
           toast.push({
@@ -456,6 +459,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const server = isServerUser(user.id);
   return (
     <div>
+      <StepDrawers />
       <PageHeader
         title="Discover"
         actions={
