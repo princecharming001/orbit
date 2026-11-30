@@ -12,6 +12,7 @@
  * credit. Caps are facts from the posting set against what the student said (`capsFor`), never the model's call. The
  * way in (who the student knows there) is never part of the fit: it is shown beside it and ranks the list.
  */
+import { placeIn, placesAllIn } from './place';
 import { kindFamilies, titleMatch } from './rank';
 import type {
   EducationAnswer,
@@ -156,12 +157,10 @@ export function fitOf(answers: FitAnswers, o: FitOptions = {}): Fit {
   return { score, raw, parts, weights, caps, band: bandOf(score), scale: 100 };
 }
 
-const placeIn = (places: string[], wanted: string[]) =>
-  places.some((p) => wanted.some((w) => w.trim() && p.toLowerCase().includes(w.trim().toLowerCase())));
-
 /**
  * The goals part, 0 to 1: is the role the kind of work the student ticked (its title's words, or at least its
- * family), and where they want to be (a place they named, or remote when they asked for it). Undefined when the
+ * family), and where they want to be (a place they named, by metro: "San Francisco" is "SF" and "San Jose"; or remote
+ * when they asked for it). Undefined when the
  * student ticked no kind and named no place: nothing to measure against, so the part is left out.
  */
 export function goalsOf(
@@ -234,12 +233,6 @@ const DEGREE_WORDS: Record<NonNullable<JobRequirement['degree']>, string> = {
 /** "2027-05" → "2027". */
 const yearOf = (ym?: string) => (ym ? ym.slice(0, 4) : undefined);
 
-/** The place words a role lists, lowercased, for matching against what the student excluded. */
-const placeHits = (places: string[], words: string[]) =>
-  places.length > 0 &&
-  words.length > 0 &&
-  places.every((p) => words.some((w) => w.trim() && p.toLowerCase().includes(w.trim().toLowerCase())));
-
 /**
  * The caps (§6.4) for one student and one role, from the requirements read from the posting and the role's own
  * fields, set against what the student said. Unknown is never a cap: a posting silent on sponsorship holds nobody
@@ -301,7 +294,7 @@ export function capsFor(
     add({ kind: 'graduation', label: 'An internship, for current students' });
   if (job?.sponsorship === 'none' && profile.eligibility.needsSponsorship === true)
     add({ kind: 'sponsorship', label: 'Does not sponsor visas' });
-  if (job && job.remote !== 'remote' && placeHits(job.places, profile.wants.notPlaces))
+  if (job && job.remote !== 'remote' && placesAllIn(job.places, profile.wants.notPlaces))
     add({ kind: 'place', label: `On site in ${job.places[0]}` });
   // two caps of one kind of fact: keep the stricter
   if (caps.some((c) => c.kind === 'citizenship_no')) return caps.filter((c) => c.kind !== 'citizenship_ask');

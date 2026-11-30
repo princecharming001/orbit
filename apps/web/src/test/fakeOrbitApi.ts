@@ -218,7 +218,14 @@ export interface FakeState {
     relations: number;
     sendError?: string;
     /** who /linkedin/search finds (matched on the typed words), and a reason it answers with instead */
-    found?: { memberId: string; name: string; headline?: string; distance?: number }[];
+    found?: {
+      memberId: string;
+      name: string;
+      headline?: string;
+      distance?: number;
+      profileUrl?: string;
+      mutualCount?: number;
+    }[];
     searchReason?: 'limit' | 'error';
     searches?: string[];
     /**
@@ -1628,9 +1635,15 @@ export function createFakeOrbitApi(
         const q = String(body.q ?? '').toLowerCase();
         state.linkedin.searches = [...(state.linkedin.searches ?? []), q];
         // any typed word in the name, in the order given (LinkedIn's own guesses at a spelling come with the
-        // name), pages of ten: the cursor is where the next page starts
-        const all = (state.linkedin.found ?? []).filter((p) =>
-          q.split(' ').some((w) => p.name.toLowerCase().includes(w)),
+        // name), or words that are all in the name and headline ("stripe recruiter", a company's name); pages of
+        // ten: the cursor is where the next page starts
+        const all = (state.linkedin.found ?? []).filter(
+          (p) =>
+            q.split(' ').some((w) => p.name.toLowerCase().includes(w)) ||
+            q
+              .split(/\s+/)
+              .filter(Boolean)
+              .every((w) => `${p.name} ${p.headline ?? ''}`.toLowerCase().includes(w)),
         );
         const from = Number(/^fake:(\d+)$/.exec(String(body.cursor ?? ''))?.[1] ?? 0);
         return json(200, {

@@ -40,6 +40,52 @@ export interface SampleJob {
   /** facts that hold a score down whatever else fits (citizenship, a PhD) */
   caps?: (FitCapFact & { needs?: 'citizen' | 'phd' })[];
   pay?: Job['pay'];
+  /** applications close this many days from now (the posting gives a deadline) */
+  closesInDays?: number;
+  /** the day-to-day work as the posting describes it, two or three lines; `workOf` writes them when left out */
+  work?: string[];
+}
+
+const WORK_BY_FAMILY: Partial<Record<TitleFamily, (s: SampleJob) => string[]>> = {
+  engineering: (s) => [
+    `Build and ship features${s.team ? ` on the ${s.team} team` : ''} alongside other engineers.`,
+    s.skills.length
+      ? `Write and review code in ${s.skills
+          .slice(0, 2)
+          .map((x) => x.name)
+          .join(' and ')}.`
+      : 'Write, test and review code every day.',
+    s.level === 'intern'
+      ? 'Own one project from design to launch over the term.'
+      : 'Take features from design through to production.',
+  ],
+  product: () => [
+    'Decide what gets built next with engineering and design.',
+    'Talk to users and turn what they say into a plan.',
+    'Write short specs and follow a launch through.',
+  ],
+  data_ml: (s) => [
+    `Answer product questions with data${s.team ? ` for the ${s.team} team` : ''}.`,
+    'Build the queries, dashboards and models people decide from.',
+  ],
+  research: () => [
+    'Run experiments and write up what they show.',
+    'Read the literature and turn ideas into working prototypes.',
+  ],
+  finance: () => [
+    'Build financial models and analyses for live deals.',
+    'Prepare the materials partners take to client meetings.',
+  ],
+};
+
+/**
+ * What the person in a sample role does day to day, as the server reads it from a posting. A posting that says
+ * little (its score is capped as thin) says nothing of the work either, so it has no lines.
+ */
+export function workOf(s: SampleJob): string[] {
+  if (s.work) return s.work;
+  if (s.caps?.some((c) => c.kind === 'thin')) return [];
+  return WORK_BY_FAMILY[s.family]?.(s) ?? [];
 }
 
 const gh = (board: string, id: number) => `https://boards.greenhouse.io/${board}/jobs/${id}`;
@@ -78,6 +124,11 @@ export const SAMPLE_JOBS: SampleJob[] = [
     },
     experienceQuote: 'You have built and shipped software in a team before, in an internship or a project',
     pay: { min: 52, max: 58, currency: 'USD', per: 'hour' },
+    work: [
+      'Build the services that move money between banks and Stripe.',
+      'Write and review Go and SQL with a team of six engineers.',
+      'Ship one project to production by the end of the summer.',
+    ],
   },
   {
     id: 'j_ramp_swe_intern',
@@ -179,6 +230,7 @@ export const SAMPLE_JOBS: SampleJob[] = [
     url: gh('datadog', 7012345),
     source: 'greenhouse',
     postedDaysAgo: 9,
+    closesInDays: 12,
     sponsorship: 'offers',
     skills: [
       { name: 'Go', need: 'must', quote: 'Go, Python or Java' },
@@ -247,6 +299,7 @@ export const SAMPLE_JOBS: SampleJob[] = [
     url: gh('janestreet', 3300112),
     source: 'greenhouse',
     postedDaysAgo: 20,
+    closesInDays: 5,
     skills: [{ name: 'OCaml', need: 'nice', quote: 'No OCaml needed, though functional programming helps' }],
     experienceQuote: 'Curiosity about how markets work',
   },
@@ -484,6 +537,148 @@ export const SAMPLE_JOBS: SampleJob[] = [
 ];
 
 /** Plain words for a requirement name the sample text has ("Go" in "built the API in Go"). */
+/**
+ * Plan 47: the wider sample, made from a few patterns. A search lists from `SAMPLE_JOBS`; these are the roles beyond
+ * the ones a search lists, which a filter reaches ("San Francisco" leaves a long list, written the ways boards write
+ * it: "SF", "San Jose, CA", "Palo Alto, CA") and which "2 more at Stripe" reveals. Each comes with an estimated fit
+ * and is read closely only when opened, as on the server.
+ */
+const MORE_COMPANIES: [string, string, Job['source']][] = [
+  ['Stripe', 'stripe.com', 'greenhouse'],
+  ['Ramp', 'ramp.com', 'ashby'],
+  ['Figma', 'figma.com', 'greenhouse'],
+  ['Brex', 'brex.com', 'greenhouse'],
+  ['Databricks', 'databricks.com', 'greenhouse'],
+  ['Airbnb', 'airbnb.com', 'greenhouse'],
+  ['DoorDash', 'doordash.com', 'greenhouse'],
+  ['Robinhood', 'robinhood.com', 'greenhouse'],
+  ['Cloudflare', 'cloudflare.com', 'greenhouse'],
+  ['Rippling', 'rippling.com', 'ashby'],
+  ['Asana', 'asana.com', 'greenhouse'],
+  ['Instacart', 'instacart.com', 'greenhouse'],
+  ['Discord', 'discord.com', 'greenhouse'],
+  ['Pinterest', 'pinterest.com', 'greenhouse'],
+  ['Roblox', 'roblox.com', 'greenhouse'],
+  ['Duolingo', 'duolingo.com', 'greenhouse'],
+  ['Gusto', 'gusto.com', 'greenhouse'],
+  ['Affirm', 'affirm.com', 'greenhouse'],
+  ['Chime', 'chime.com', 'greenhouse'],
+  ['Snowflake', 'snowflake.com', 'ashby'],
+  ['Lyft', 'lyft.com', 'greenhouse'],
+  ['Dropbox', 'dropbox.com', 'greenhouse'],
+  ['Twilio', 'twilio.com', 'greenhouse'],
+  ['Samsara', 'samsara.com', 'greenhouse'],
+];
+
+/** The ways boards write the same few places. */
+const MORE_PLACES: string[][] = [
+  ['San Francisco, CA'],
+  ['SF'],
+  ['New York, NY'],
+  ['San Jose, CA'],
+  ['Seattle, WA'],
+  ['Palo Alto, CA'],
+  ['NYC'],
+  ['San Francisco'],
+  ['Austin, TX'],
+  ['Mountain View, CA', 'New York, NY'],
+];
+
+interface MoreKind {
+  slug: string;
+  title: string;
+  team?: string;
+  family: TitleFamily;
+  level: JobLevel;
+  skills: SampleReq[];
+  education?: SampleJob['education'];
+  experienceQuote: string;
+}
+
+const MORE_KINDS: MoreKind[] = [
+  {
+    slug: 'backend_intern',
+    title: 'Software Engineer Intern, Backend',
+    team: 'Platform',
+    family: 'engineering',
+    level: 'intern',
+    skills: [
+      { name: 'Go', need: 'must', quote: 'Experience with Go, Java or Python' },
+      { name: 'SQL', need: 'must', quote: 'Comfortable writing SQL' },
+      { name: 'Kubernetes', need: 'nice', quote: 'Familiarity with Kubernetes is a plus' },
+    ],
+    education: { field: 'Computer Science', quote: 'Pursuing a BS in Computer Science or a related field' },
+    experienceQuote: 'You have built software in an internship or a project',
+  },
+  {
+    slug: 'fullstack_intern',
+    title: 'Software Engineer Intern, Full Stack',
+    team: 'Growth',
+    family: 'engineering',
+    level: 'intern',
+    skills: [
+      { name: 'React', need: 'must', quote: 'Experience with React and TypeScript' },
+      { name: 'TypeScript', need: 'must', quote: 'Experience with React and TypeScript' },
+      { name: 'GraphQL', need: 'nice', quote: 'GraphQL is a plus' },
+    ],
+    education: {
+      field: 'Computer Science',
+      quote: 'Pursuing a degree in Computer Science or a related field',
+    },
+    experienceQuote: 'You have shipped a web product people use',
+  },
+  {
+    slug: 'data_intern',
+    title: 'Data Analyst Intern',
+    team: 'Analytics',
+    family: 'data_ml',
+    level: 'intern',
+    skills: [
+      { name: 'SQL', need: 'must', quote: 'Strong SQL' },
+      { name: 'Python', need: 'must', quote: 'Python or R for analysis' },
+      { name: 'Tableau', need: 'nice', quote: 'Tableau or Looker is a plus' },
+    ],
+    experienceQuote: 'You have analysed data to answer a real question',
+  },
+  {
+    slug: 'new_grad',
+    title: 'Software Engineer, New Grad',
+    family: 'engineering',
+    level: 'entry',
+    skills: [
+      { name: 'Go', need: 'must', quote: 'Go, Java or Python' },
+      { name: 'SQL', need: 'must', quote: 'SQL' },
+      { name: 'AWS', need: 'nice', quote: 'AWS is a plus' },
+    ],
+    education: { field: 'Computer Science', quote: 'BS in Computer Science or a related field' },
+    experienceQuote: 'One or more software engineering internships',
+  },
+];
+
+export const SAMPLE_MORE: SampleJob[] = MORE_COMPANIES.flatMap(([company, domain, source], c) =>
+  MORE_KINDS.map((k, i): SampleJob => {
+    const board = company.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return {
+      id: `j_more_${board}_${k.slug}`,
+      company,
+      domain,
+      title: k.title,
+      team: k.team,
+      family: k.family,
+      level: k.level,
+      places: MORE_PLACES[(c * 3 + i) % MORE_PLACES.length]!,
+      remote: 'on_site',
+      term: k.level === 'intern' ? 'Summer 2027' : undefined,
+      url: source === 'ashby' ? ashby(board, `more-${k.slug}`) : gh(board, 7_000_000 + c * 10 + i),
+      source,
+      postedDaysAgo: 1 + ((c * 5 + i * 3) % 20),
+      skills: k.skills,
+      education: k.education,
+      experienceQuote: k.experienceQuote,
+    };
+  }),
+);
+
 export const SKILL_WORDS = [
   'Go',
   'Python',

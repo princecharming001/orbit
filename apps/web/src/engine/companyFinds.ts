@@ -11,6 +11,14 @@
  * normalized name with the time it was read. Each search takes one of Discover's searches for the day
  * (takeDiscoverSearch, DISCOVER_SEARCHES_PER_DAY), and one company view never runs more than one: the same company
  * asked twice at once shares the one search, and a failed search is not tried again by itself in the same session.
+ *
+ * Every list of people at a company reads this one lookup: the Company page, the Map, the target plan's card, the chat,
+ * Discover, and the open role's pane on Roles (components/roles/useRolePeople.ts through engine/rolesWayIn.ts), so a
+ * company costs one search a week wherever the student meets it.
+ *
+ * linkedInPeopleAt is the target plan's own look for the kinds of people a plan still lacks (a recruiter, someone in
+ * the role, an alum): one search per kind, counted against the day's LinkedIn searches where this browser's own
+ * LinkedIn makes it.
  */
 import {
   cleanRole,
@@ -28,12 +36,21 @@ import {
   type User,
 } from '@orbit/core';
 import { db } from '../db/schema';
+import { usesMockConnectors } from '../integrations/connectorsMock';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import type { LinkedInFound } from '../integrations/unipile';
 import { startWarmUpOrOutreach } from './brief';
 import { discoverSearchesLeft, noteDiscoverLimit, takeDiscoverSearch } from './discoverFeed';
+import { budgetLeft, readBudget, spend } from './enrichment/store';
 import type { CompanyReach } from './graph';
-import { addLinkedInFound, linkedInLookupReady, rememberFound, searchLinkedInLive } from './linkedinSearch';
+import {
+  addLinkedInFound,
+  type FoundView,
+  linkedInLookupReady,
+  lookUpLinkedInPeople,
+  rememberFound,
+  searchLinkedInLive,
+} from './linkedinSearch';
 import { orbitRunsWarmUp } from './warmupAuto';
 
 /** A way in this weak or weaker is a long shot (the badge's "Long shot", a faint first tie): the find runs anyway. */
@@ -153,6 +170,16 @@ export async function readCompanyFinds(
 
 const fresh = (r: CompanyFindsRecord | undefined, now: Date): r is CompanyFindsRecord =>
   !!r && now.getTime() - Date.parse(r.at) < COMPANY_FINDS_FOR;
+
+/** The kept lookup while it is under a week old (what a view shows at once, searching nothing); else undefined. */
+export async function keptCompanyFinds(
+  userId: string,
+  company: string,
+  now = new Date(),
+): Promise<CompanyFindsRecord | undefined> {
+  const kept = await readCompanyFinds(userId, company);
+  return fresh(kept, now) ? kept : undefined;
+}
 
 /** One search at a time per student and company: a second caller (the card under a chat answer) shares it. */
 const running = new Map<string, Promise<CompanyLookup>>();
@@ -478,4 +505,85 @@ export async function startFromCompanyFind(
     skipWarmUp: step === 'write',
   });
   return { ok: true, personId, draftId: r.draft?.id, warming: !r.draft && !!r.chat?.warmUp };
+}
+
+// ---- The target plan's look: one search per kind of person ------------------------------------------------------
+
+/** Which kind of person a plan's search was for: a recruiter, someone in the role, or an alum of the student's school. */
+export type FindRole = 'recruiter' | 'team' | 'alum';
+
+/** One person a kind's search picked, as LinkedIn gave them. */
+export interface KindFind {
+  role: FindRole;
+  found: FoundView;
+}
+
+/** Why a look stopped early: today's searches are spent, LinkedIn is not connected, or it did not answer. */
+export type FindStop = 'limit' | 'not_connected' | 'unavailable';
+
+/** One counted search: the people it found, or why there are none to read. */
+async function kindSearch(
+  user: Pick<User, 'id'>,
+  keywords: string,
+  now: Date,
+): Promise<{ ok: true; people: FoundView[] } | { ok: false; reason: FindStop }> {
+  // with an account the server counts LinkedIn searches; this browser's own LinkedIn counts them here
+  if (!isServerUser(user.id) && !usesMockConnectors(user.id)) {
+    if (budgetLeft(await readBudget(user.id, now), 'search') <= 0) return { ok: false, reason: 'limit' };
+    await spend(user.id, 'search', now);
+  }
+  return lookUpLinkedInPeople(user, keywords);
+}
+
+/** A result is at the company when its headline names it (a result with no headline is given the benefit). */
+const headlineAt = (p: FoundView, norm: string) => !p.headline || normalizeCompany(p.headline).includes(norm);
+
+/**
+ * People at a company, one kind each: a recruiter (`<company> recruiter`), someone in the role (`<company> <role>`),
+ * an alum of the student's school (`<company> <school>`). The target plan's card looks this way for the kinds it does
+ * not have yet. Nobody is added to Orbit.
+ */
+export async function linkedInPeopleAt(
+  user: Pick<User, 'id' | 'school'>,
+  company: string,
+  opts: {
+    /** the role the posting names: the team search looks for it */
+    role?: string;
+    /** the most people to pick in all */
+    max: number;
+    /** the most to pick from one search (one by default) */
+    perSearch?: number;
+    /** searches not to run: that kind of person is found already */
+    skip?: ReadonlySet<string>;
+    /** result ids not to pick */
+    seen?: Iterable<string>;
+    /** also pick people Orbit already has (left out by default) */
+    known?: boolean;
+    now?: Date;
+  },
+): Promise<{ finds: KindFind[]; stopped?: FindStop }> {
+  const now = opts.now ?? new Date();
+  const per = opts.perSearch ?? 1;
+  const queries: [FindRole, string][] = [
+    ['recruiter', `${company} recruiter`],
+    ['team', opts.role ? `${company} ${opts.role}` : company],
+    ...(user.school ? ([['alum', `${company} ${user.school}`]] as [FindRole, string][]) : []),
+  ];
+  const norm = normalizeCompany(company);
+  const seen = new Set(opts.seen ?? []);
+  const finds: KindFind[] = [];
+  for (const [role, keywords] of queries) {
+    if (opts.skip?.has(role) || finds.length >= opts.max) continue;
+    const r = await kindSearch(user, keywords, now);
+    if (!r.ok) return { finds, stopped: r.reason };
+    let took = 0;
+    for (const p of r.people) {
+      if (took >= per || finds.length >= opts.max) break;
+      if ((p.knownPersonId && !opts.known) || seen.has(p.id) || !headlineAt(p, norm)) continue;
+      seen.add(p.id);
+      finds.push({ role, found: p });
+      took++;
+    }
+  }
+  return { finds };
 }

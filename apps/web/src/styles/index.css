@@ -344,6 +344,32 @@ button.underline:focus-visible {
 .sheet-in {
   animation: sheet-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
+/* the open role's content, on a change of role: a short fade up, so the pane reads as updated and never jumps */
+@keyframes role-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.role-in {
+  animation: role-in 0.14s ease-out both;
+}
+/* a fit ring's arc draws once when it first shows (--ring-arc of --ring-all, set on the circle) */
+@keyframes ring-draw {
+  from {
+    stroke-dasharray: 0 var(--ring-all);
+  }
+  to {
+    stroke-dasharray: var(--ring-arc) var(--ring-all);
+  }
+}
+.ring-draw {
+  animation: ring-draw 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
 /* a search that found no one: the box shakes once, so the student sees it was heard */
 @keyframes shake-x {
   0%,
@@ -370,6 +396,8 @@ button.underline:focus-visible {
   .fade-up,
   .panel-in,
   .sheet-in,
+  .role-in,
+  .ring-draw,
   .shake-x,
   .shimmer,
   .skeleton,

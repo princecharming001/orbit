@@ -6,19 +6,27 @@
  *   /roles/search   {fresh?} → RolesSearchResponse: filter, rank, list the 60 to read, what is already read
  *   /roles/more     {searchId} → the next 10 read closely; in production the answer comes at once with every row read so
  *                   far and the reading carries on behind it. 404 `search_replaced` when a newer search took its place
- *   /roles/list     {view?: 'matches' | 'saved', rest?} → what is stored, free; Saved keeps closed roles
- *   /roles/score    {url? | text?, title?, company?} → {match} or {problem} (no profile yet is a problem, not an error)
+ *   /roles/list     {view?: 'matches' | 'saved', rest?, filter?} → what is stored, free; Saved keeps closed roles;
+ *                   with `filter` (plan 47) also more open roles that pass it, each with its estimated fit
+ *   /roles/score    {url? | text?, title?, company?} → {match} or {problem} (no profile yet is a problem, not an error);
+ *                   {matchId} → one listed role that only has an estimate, read closely now
  *   /roles/act      {matchId, status, dismissReason?} → {match} | {watch: {companyName, on}} → {watching}
  *
  * Every route answers 404 `not_offered` while the feature is not offered (the owner's Launch switch or ORBIT_FEATURES)
  * to anyone but the owner, who can always try it.
  */
-import type { ProfileLines, RolesProfileResponse } from '../../../../packages/core/src/roles/types.ts';
+import {
+  JOB_LEVELS,
+  type JobLevel,
+  type ProfileLines,
+  type RolesListFilter,
+  type RolesProfileResponse,
+} from '../../../../packages/core/src/roles/types.ts';
 import { featureOffered } from '../../_shared/features.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { loadProfile, readProfile, saveProfile } from '../../_shared/roles/profile.ts';
 import type { RolesDeps } from '../../_shared/roles/score.ts';
-import { act, list, more, scoreOne, startSearch } from '../../_shared/roles/search.ts';
+import { act, list, more, readOne, scoreOne, startSearch } from '../../_shared/roles/search.ts';
 import { roleSources } from '../../_shared/roles/sources.ts';
 import type { Ctx, Route } from '../api.ts';
 import { isOwner } from './admin.ts';
@@ -120,14 +128,47 @@ async function moreRoute(ctx: Ctx): Promise<Response> {
   return json(200, await more(ctx.services(), deps(ctx), ctx.userId!, uuid(b, 'searchId')));
 }
 
+/** What the student is filtering by, as sent: only what is well formed is kept, each word capped. */
+function filterOf(raw: unknown): RolesListFilter | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const v = raw as Record<string, unknown>;
+  const text = (x: unknown, max: number) =>
+    typeof x === 'string' && x.trim() ? x.trim().slice(0, max) : undefined;
+  const out: RolesListFilter = {};
+  const place = text(v.place, 80);
+  if (place) out.place = place;
+  if (typeof v.level === 'string' && (JOB_LEVELS as readonly string[]).includes(v.level))
+    out.level = v.level as JobLevel;
+  if (Array.isArray(v.kinds))
+    out.kinds = v.kinds
+      .filter((k): k is string => typeof k === 'string' && !!k.trim())
+      .slice(0, 12)
+      .map((k) => k.trim().slice(0, 80));
+  if (v.remote === true) out.remote = true;
+  const company = text(v.company, 120);
+  if (company) out.company = company;
+  const query = text(v.query, 120);
+  if (query) out.query = query;
+  if (typeof v.minFit === 'number' && Number.isFinite(v.minFit))
+    out.minFit = Math.max(0, Math.min(100, Math.round(v.minFit)));
+  return out;
+}
+
 async function listRoute(ctx: Ctx): Promise<Response> {
   const b = await body(ctx, true);
   const view = b.view === 'saved' ? 'saved' : 'matches';
-  return json(200, await list(ctx.services(), ctx.userId!, view, { rest: b.rest === true }));
+  const filter = view === 'matches' ? filterOf(b.filter) : undefined;
+  return json(
+    200,
+    await list(ctx.services(), ctx.userId!, view, { rest: b.rest === true, ...(filter ? { filter } : {}) }),
+  );
 }
 
 async function score(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
+  // one listed role the student opened: read closely now when the day's reads allow
+  if (b.matchId !== undefined)
+    return json(200, await readOne(ctx.services(), deps(ctx), ctx.userId!, uuid(b, 'matchId')));
   const str = (k: string, max: number) => {
     const v = b[k];
     if (v === undefined || v === null) return undefined;

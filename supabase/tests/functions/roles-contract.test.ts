@@ -58,6 +58,7 @@ import {
   setOrbitApiBaseForTests,
   setOrbitApiFetchForTests,
 } from '../../../apps/web/src/integrations/orbitApi.ts';
+import { ESTIMATE_WEIGHTS } from '../../../packages/core/src/roles/estimate.ts';
 import { bandOf, FIT_WEIGHTS } from '../../../packages/core/src/roles/fit.ts';
 import type {
   Fit,
@@ -67,6 +68,7 @@ import type {
   RoleMatch,
   RoleProfile,
   RolesCoverage,
+  RolesHeld,
   RolesListResponse,
   RolesProfileResponse,
   RolesScoreResponse,
@@ -451,6 +453,7 @@ const JOB_KEYS = [
   'postedAt',
   'firstSeenAt',
   'closedAt',
+  'deadline',
 ];
 
 function checkJob(j: Job, what: string) {
@@ -464,6 +467,8 @@ function checkJob(j: Job, what: string) {
   expect(j.firstSeenAt, what).toMatch(ISO);
   if (j.postedAt !== undefined) expect(j.postedAt, what).toMatch(ISO);
   if (j.closedAt !== undefined) expect(j.closedAt, what).toMatch(ISO);
+  // the day applications close, when the source gave one: a day, never a time
+  if (j.deadline !== undefined) expect(j.deadline, what).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   if (j.level !== undefined) expect(JOB_LEVELS, what).toContain(j.level);
   if (j.remote !== undefined) expect(['remote', 'hybrid', 'on_site'], what).toContain(j.remote);
   // the words the table and the panel build from a role
@@ -472,11 +477,24 @@ function checkJob(j: Job, what: string) {
   expect(postedWords(j, now()), what).not.toMatch(/undefined|NaN|Invalid/);
 }
 
-function checkFit(f: Fit, a: FitAnswers, what: string) {
-  only(f, ['score', 'raw', 'parts', 'weights', 'caps', 'band', 'scale'], `${what} fit`);
+/**
+ * A fit as it crossed the wire: the close read's (with the answers it rests on), or, with no answers, the estimate
+ * from the listing (plan 47: `estimated: true`, the same parts and caps, never above 85).
+ */
+function checkFit(f: Fit, a: FitAnswers | undefined, what: string) {
+  only(f, ['score', 'raw', 'parts', 'weights', 'caps', 'band', 'scale', 'estimated'], `${what} fit`);
   expect(f.scale, what).toBe(100);
   expect(Number.isInteger(f.score) && f.score >= 0 && f.score <= 100, `${what} score ${f.score}`).toBe(true);
-  expect(Number.isInteger(f.raw) && f.raw >= f.score, `${what} raw ${f.raw}`).toBe(true);
+  expect(Number.isInteger(f.raw) && f.raw >= 0 && f.raw <= 100, `${what} raw ${f.raw}`).toBe(true);
+  if (a) {
+    expect(f.estimated, `${what}: a close read is not an estimate`).toBeUndefined();
+    expect(f.raw >= f.score, `${what} raw ${f.raw}`).toBe(true);
+  } else {
+    expect(f.estimated, `${what}: a fit with no answers is an estimate and says so`).toBe(true);
+    expect(f.score, `${what}: an estimate is never as sure as a read`).toBeLessThanOrEqual(
+      ESTIMATE_WEIGHTS.ceiling.top,
+    );
+  }
   expect(f.band, what).toBe(bandOf(f.score));
   const parts = Object.keys(f.parts);
   expect(parts.sort(), what).toEqual(Object.keys(f.weights).sort());
@@ -491,8 +509,10 @@ function checkFit(f: Fit, a: FitAnswers, what: string) {
     what,
   ).toBeCloseTo(1, 6);
   // a part the posting says nothing about is left out
-  expect('education' in f.parts, what).toBe(a.education.answer !== 'unsaid');
-  expect('skills' in f.parts, what).toBe(a.skills.length > 0);
+  if (a) {
+    expect('education' in f.parts, what).toBe(a.education.answer !== 'unsaid');
+    expect('skills' in f.parts, what).toBe(a.skills.length > 0);
+  }
   expect(Array.isArray(f.caps), what).toBe(true);
   for (const c of f.caps) {
     only(c, ['kind', 'quote', 'label'], `${what} cap`);
@@ -503,7 +523,11 @@ function checkFit(f: Fit, a: FitAnswers, what: string) {
 }
 
 function checkAnswers(a: FitAnswers, what: string) {
-  only(a, ['skills', 'experience', 'education', 'level', 'caps', 'reason', 'gaps'], `${what} answers`);
+  only(
+    a,
+    ['skills', 'experience', 'education', 'level', 'caps', 'reason', 'gaps', 'dayToDay'],
+    `${what} answers`,
+  );
   for (const s of a.skills) {
     only(s, ['name', 'need', 'answer', 'you', 'posting'], `${what} skill`);
     text(s.name, `${what} skill.name`);
@@ -523,6 +547,14 @@ function checkAnswers(a: FitAnswers, what: string) {
   expect(typeof a.reason, what).toBe('string');
   expect(Array.isArray(a.gaps) && Array.isArray(a.caps), what).toBe(true);
   for (const line of [a.reason, ...a.gaps]) expect(line, what).not.toMatch(/[—!]/);
+  // the day-to-day work: two or three short lines when the posting describes it, left out when it does not
+  if (a.dayToDay !== undefined) {
+    expect(a.dayToDay.length >= 1 && a.dayToDay.length <= 3, `${what} dayToDay`).toBe(true);
+    for (const line of a.dayToDay) {
+      text(line, `${what} dayToDay line`);
+      expect(line, what).not.toMatch(/[—!]/);
+    }
+  }
 }
 
 const MATCH_KEYS = [
@@ -553,7 +585,7 @@ function checkMatch(m: RoleMatch, what: string) {
   );
   if (m.dismissReason)
     expect(['kind', 'level', 'place', 'company', 'other'], what).toContain(m.dismissReason);
-  if (m.fit) {
+  if (m.fit && !m.fit.estimated) {
     // read closely: the score, what it rests on, and never the rough parts beside it
     expect(m.state, what).toBe('read');
     expect(m.answers, `${what} answers`).toBeDefined();
@@ -576,15 +608,29 @@ function checkMatch(m: RoleMatch, what: string) {
     const q = quotesOf(m);
     expect(q.posting.length, `${what} quotes from the posting`).toBeGreaterThan(0);
   } else {
-    // not read closely: no number anywhere, and the free parts when the server sent the row for the table
+    // not read closely: the number is the estimate from the listing, with no answers, reason or quotes behind it,
+    // and the free parts older browsers show
     expect(m.answers, what).toBeUndefined();
     expect(m.reason, what).toBeUndefined();
     expect(m.readAt, what).toBeUndefined();
     expect(['to_read', 'failed', 'read'], what).toContain(m.state);
+    if (m.fit) {
+      checkFit(m.fit, undefined, what);
+      // the panel's words for each part of an estimate: the parts it has, each with its value
+      const words = partWords(m);
+      expect(words.map((w) => w.part).sort(), what).toEqual(Object.keys(m.fit.parts).sort());
+      for (const w of words) {
+        text(w.words, `${what} words for ${w.part}`);
+        expect(w.value, `${what} value of ${w.part}`).toBe(m.fit.parts[w.part]);
+      }
+      expect(quotesOf(m), what).toEqual({ posting: [], you: [] });
+    }
     if (m.roughFit) {
       only(m.roughFit, ['skills', 'level', 'place'], `${what} roughFit`);
       expect(m.roughFit.skills >= 0 && m.roughFit.skills <= 1, what).toBe(true);
       expect([typeof m.roughFit.level, typeof m.roughFit.place], what).toEqual(['boolean', 'boolean']);
+      // a row sent for the table is never without a number
+      expect(m.fit?.estimated, `${what}: every listed role has a number`).toBe(true);
     }
   }
 }
@@ -601,8 +647,19 @@ function checkCoverage(c: RolesCoverage | undefined, what: string) {
   expect(coverageWords(c), what).not.toMatch(/undefined|NaN/);
 }
 
+function checkHeld(held: RolesHeld[] | undefined, what: string) {
+  if (held === undefined) return;
+  expect(Array.isArray(held) && held.length > 0, `${what} held`).toBe(true);
+  for (const h of held) {
+    only(h, ['company', 'more'], `${what} held`);
+    text(h.company, `${what} held.company`);
+    expect(Number.isInteger(h.more) && h.more > 0, `${what} held.more`).toBe(true);
+  }
+}
+
 function checkSearch(r: RolesSearchResponse, what: string) {
-  only(r, ['searchId', 'matches', 'listed', 'read', 'done', 'coverage', 'note'], what);
+  only(r, ['searchId', 'matches', 'listed', 'read', 'done', 'coverage', 'note', 'held'], what);
+  checkHeld(r.held, what);
   expect(r.searchId, what).toMatch(UUID);
   expect(Number.isInteger(r.listed) && Number.isInteger(r.read) && r.read <= r.listed, what).toBe(true);
   expect(typeof r.done, what).toBe('boolean');
@@ -618,7 +675,14 @@ function checkSearch(r: RolesSearchResponse, what: string) {
   );
   for (const m of r.matches) checkMatch(m, `${what} ${m.job.title}`);
   // every role read closely is in the answer: the answer is the whole of what is read so far
-  expect(r.matches.filter((m) => m.fit).length, `${what}: every row read so far`).toBe(r.read);
+  expect(r.matches.filter((m) => m.fit && !m.fit.estimated).length, `${what}: every row read so far`).toBe(
+    r.read,
+  );
+  // and every role in it has a number: the close read's, or the estimate from the listing
+  expect(
+    r.matches.every((m) => typeof m.fit?.score === 'number'),
+    `${what}: every listed role has a number`,
+  ).toBe(true);
 }
 
 /** Every /roles answer the browser got, checked. Returns how many of each route. */
@@ -638,7 +702,15 @@ function checkWire(wire: Wire[]): Record<string, number> {
       checkSearch(w.json as RolesSearchResponse, what);
     if (w.route === '/roles/list') {
       const r = w.json as RolesListResponse;
-      only(r, ['matches', 'searchId', 'coverage', 'profileAt'], what);
+      only(r, ['matches', 'searchId', 'coverage', 'profileAt', 'held', 'more'], what);
+      checkHeld(r.held, what);
+      if (r.more !== undefined) {
+        const ids = new Set(r.matches.map((m) => m.id));
+        expect(
+          r.more.every((id) => ids.has(id)),
+          `${what}: the roles listed for the filter are in the answer`,
+        ).toBe(true);
+      }
       for (const m of r.matches) checkMatch(m, `${what} ${m.job.title}`);
       if (r.searchId !== undefined) expect(r.searchId, what).toMatch(UUID);
       if (r.coverage !== undefined) checkCoverage(r.coverage, what);
@@ -917,7 +989,10 @@ describe('a search, read behind the answer as production reads it', () => {
     expect(seen['/roles/search']).toBe(1);
     // the first answer comes at once, before anything is read
     const first = s.calls('/roles/search')[0]!.json as RolesSearchResponse;
-    expect(first).toMatchObject({ listed: 16, read: 0, done: false, matches: [] });
+    // every role listed is in it with the fit estimated from its listing, none read closely yet
+    expect(first).toMatchObject({ listed: 16, read: 0, done: false });
+    expect(first.matches).toHaveLength(16);
+    expect(first.matches.every((m) => m.state === 'to_read' && m.fit?.estimated === true)).toBe(true);
     expect(first.coverage).toEqual({ boards: 2, roles: 18, linkedin: false, simplify: false });
     // then /roles/more: answered at once each time, the rows growing, `done` only on the last
     const more = s.calls('/roles/more').map((w) => w.json as RolesSearchResponse);
@@ -942,7 +1017,9 @@ describe('a search, read behind the answer as production reads it', () => {
     expect(rows).toHaveLength(16);
     const table = tableMatches(rows, search);
     expect(table).toHaveLength(16);
-    expect(table.every((m) => m.fit && m.state === 'read' && m.status === 'new')).toBe(true);
+    expect(table.every((m) => m.fit && !m.fit.estimated && m.state === 'read' && m.status === 'new')).toBe(
+      true,
+    );
     // open roles at the student's level, of the kind they ticked: not the senior role, the sales one or the closed one
     expect(table.every((m) => m.job.level === 'intern' && !m.job.closedAt)).toBe(true);
     const titles = table.map((m) => `${m.job.title} at ${m.job.companyName}`);
@@ -952,7 +1029,8 @@ describe('a search, read behind the answer as production reads it', () => {
     const harbor = table.filter((m) => m.job.companyName === 'Harbor');
     expect(harbor).toHaveLength(1);
     expect(harbor[0]!.job).toMatchObject({ places: ['New York, NY', 'San Francisco, CA'], team: 'Platform' });
-    expect(whereWords(harbor[0]!.job).all).toMatch(/New York.*San Francisco/);
+    // on the card each place is its metro's one label
+    expect(whereWords(harbor[0]!.job).all).toBe('New York; SF Bay Area');
     // the Greenhouse role's text was read from its board when first needed, and scored on it
     const nimbus = table.find((m) => m.job.companyName === 'Nimbus Pay')!;
     expect(s.net.count((c) => c.url.includes('/boards/nimbuspay/jobs/7770001'))).toBe(1);
@@ -1215,7 +1293,7 @@ describe('a posting scored now', () => {
 // ---- the model off --------------------------------------------------------------------------------------------------------
 
 describe('the model unavailable', () => {
-  it('every role comes ranked by what Orbit can read without it: no number, a note, and they stay listed', async () => {
+  it('every role comes ranked by what Orbit can read without it: an estimate, a note, and they stay listed', async () => {
     await seedRoles();
     // the profile is built while the model answers; then it is gone
     server();
@@ -1230,17 +1308,20 @@ describe('the model unavailable', () => {
     const first = s.calls('/roles/search')[0]!.json as RolesSearchResponse;
     expect(first).toMatchObject({ listed: 16, read: 0, done: true, note: NOT_READ_NOTE });
     expect(first.matches).toHaveLength(16);
-    expect(first.matches.every((m) => m.state === 'to_read' && !m.fit && m.roughFit)).toBe(true);
+    expect(first.matches.every((m) => m.state === 'to_read' && m.fit?.estimated && m.roughFit)).toBe(true);
     const search = (await keptSearch(user.id))!;
     expect(search).toMatchObject({ done: true, note: NOT_READ_NOTE });
-    // the browser lists them, each marked not read closely, none hidden by the least fit shown
+    // the browser lists them, each with its estimate; the least fit shown treats an estimate as a score
     const table = tableMatches(await keptMatches(user.id), search);
     expect(table).toHaveLength(16);
-    expect(table.every((m) => !m.fit && m.roughFit)).toBe(true);
-    expect(filterMatches(table, DEFAULT_FILTERS)).toHaveLength(16);
-    // by word: the role that names their skills is above the one that names none
+    expect(table.every((m) => m.fit?.estimated === true && !m.answers && m.roughFit)).toBe(true);
+    const shown = filterMatches(table, DEFAULT_FILTERS);
+    expect(shown.length).toBeGreaterThanOrEqual(14);
+    expect(shown.every((m) => m.fit!.score >= 50)).toBe(true);
+    // the role that names their skills is above the one that asks for nothing they have, which is hidden
     const sorted = sortMatches(table, 'fit');
     expect(sorted.at(-1)!.job.companyName).toBe('Beta');
+    expect(shown.map((m) => m.job.companyName)).not.toContain('Beta');
     expect(sorted[0]!.roughFit).toMatchObject({ level: true, place: true });
     // saving one keeps it listed and still not read closely
     const one = await actOnMatch(user, table[0]!, 'saved');
@@ -1250,7 +1331,7 @@ describe('the model unavailable', () => {
     expect(await refreshMatches(user)).toEqual({ ok: true });
     const later = tableMatches(await keptMatches(user.id), await keptSearch(user.id));
     expect(later).toHaveLength(16);
-    expect(later.every((m) => m.state === 'to_read' && m.roughFit)).toBe(true);
+    expect(later.every((m) => m.state === 'to_read' && m.roughFit && m.fit?.estimated)).toBe(true);
     checkWire(s.wire);
     // the model is back: the same search carries on and reads them
     const back = server();
@@ -1260,7 +1341,7 @@ describe('the model unavailable', () => {
     expect(done).toMatchObject({ done: true, read: 16, searchId: search.searchId });
     const read = tableMatches(await keptMatches(user.id), done);
     expect(read).toHaveLength(16);
-    expect(read.every((m) => m.fit && !m.roughFit)).toBe(true);
+    expect(read.every((m) => m.fit && !m.fit.estimated && !m.roughFit)).toBe(true);
     expect(read.find((m) => m.id === table[0]!.id)!.status).toBe('saved');
     checkWire(back.wire);
   });

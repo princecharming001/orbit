@@ -9,12 +9,15 @@
  *    links name.
  * 4. The boards that are due, until their share of the tick (time and bytes) is spent.
  * 5. The text of a few new roles from boards that list without it, students' levels first.
- * 6. Looking for more companies' boards with what is left.
+ * 6. What the estimate reads from each role (plan 47): the skills and words of a few hundred listings whose features
+ *    are missing or stale, their places as metro keys, and once a day the IDF table of the open roles. No requests.
+ * 7. Looking for more companies' boards with what is left.
  */
 import type { Db } from '../db.ts';
 import type { Queue } from '../queue.ts';
 import { BOARD_BYTES_PER_TICK, readDueBoards } from './boards.ts';
 import { discoverSome, harvestBoards } from './discover.ts';
+import { FEATURES_PER_TICK, fillFeatures, refreshIdf } from './features.ts';
 import { keepListings } from './intake.ts';
 import type { ReaderNet } from './readers/http.ts';
 import { readSimplify, type SimplifyList } from './readers/simplify.ts';
@@ -56,6 +59,7 @@ export interface RolesTickDeps {
   maxBytes?: number;
   discoveryPerTick?: number;
   textsPerTick?: number;
+  featuresPerTick?: number;
 }
 
 export interface RolesTickSummary {
@@ -72,6 +76,9 @@ export interface RolesTickSummary {
     stoppedBy?: string;
   };
   texts: number;
+  /** roles whose features and place keys were filled this tick, and the words in the day's IDF table when made */
+  features: number;
+  idfWords?: number;
   discovery: { looked: number; found: number; refused: number; stoppedBy?: string };
   ms: number;
 }
@@ -190,6 +197,7 @@ export async function runRolesTick(db: Db, deps: RolesTickDeps): Promise<RolesTi
     topups: null,
     boards: { read: 0, failed: 0, tooLarge: 0, added: 0, closed: 0 },
     texts: 0,
+    features: 0,
     discovery: { looked: 0, found: 0, refused: 0 },
     ms: 0,
   };
@@ -222,6 +230,16 @@ export async function runRolesTick(db: Db, deps: RolesTickDeps): Promise<RolesTi
     deadline: start + budget * 0.85,
     max: deps.textsPerTick ?? TEXTS_PER_TICK,
   });
+  // pure CPU and two statements a hundred roles: new roles, texts read since, and the backlog a few hundred a tick
+  s.features = await fillFeatures(db, {
+    clock: deps.clock,
+    deadline: start + budget * 0.92,
+    max: deps.featuresPerTick ?? FEATURES_PER_TICK,
+  });
+  if (deps.clock() < start + budget * 0.92) {
+    const words = await refreshIdf(db, now).catch(() => null);
+    if (words !== null) s.idfWords = words;
+  }
   const d = await discoverSome(db, deps.net, now, {
     clock: deps.clock,
     deadline: end,

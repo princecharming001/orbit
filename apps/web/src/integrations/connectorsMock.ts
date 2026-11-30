@@ -618,8 +618,12 @@ export function mockLinkedInSearchPage(
         p.schools.some((s) => lower(s).includes(lower(q.school)) || lower(q.school).includes(lower(s)))) &&
       (!q.location || lower(p.location).includes(lower(q.location).split(',')[0]!.trim())),
   );
+  // LinkedIn's keywords read the education too: a school typed in full puts the people who went there first
+  const typed = lower(q.keywords);
   const score = (p: PoolPerson) =>
-    words.filter((w) => lower(`${p.headline} ${p.location} ${p.company}`).includes(w)).length +
+    words.filter((w) => lower(`${p.headline} ${p.location} ${p.company} ${p.schools.join(' ')}`).includes(w))
+      .length +
+    (p.schools.some((s) => typed.includes(lower(s))) ? 2 : 0) +
     (q.title ? titleSimilarity(p.title, q.title) : 0);
   const ranked = matches
     .map((p, i) => ({ p, s: score(p), i }))

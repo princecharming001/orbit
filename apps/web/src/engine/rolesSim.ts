@@ -13,11 +13,21 @@
  * `showsSkill`). Only the answers themselves are made up here, where the server asks the model: this file reads them
  * from the student's lines by word. So the same answers give the same score here, in the fake API and on the server.
  *
- * Pure: no database, no network; the caller passes `load` and `save` to keep its state.
+ * Plan 47, as the server has it: every role not read closely carries the fit estimated from its listing (core
+ * `estimateFit`, the server's own function, on the sample posting's own words), so nothing is listed without a number;
+ * a search lists at most two roles a company and says which companies have more (`held`); `/roles/list` with a
+ * `filter` lists more roles that pass it from the wider sample (`more`), none read until opened; and `/roles/score`
+ * with a `matchId` reads that one role closely.
+ *
+ * No database and no network; the caller passes `load` and `save` to keep its state. The one thing it loads is the
+ * place index (a chunk of the app's own), so it matches places by metro wherever it runs: the browser, or the Node
+ * side of an end-to-end test.
  */
 import {
   capsFor,
   type DismissReason,
+  estimateFit,
+  type Fit,
   type FitAnswers,
   type FitCapFact,
   fitOf,
@@ -30,22 +40,27 @@ import {
   type MatchStatus,
   normalizeCompany,
   type ProfileLines,
+  placeIn,
   profileLevelOf,
   type RoleKind,
   type RoleMatch,
   type RoleProfile,
   type RolesActRequest,
   type RolesCoverage,
+  type RolesHeld,
+  type RolesListFilter,
   type RolesListRequest,
   type RolesProfileRequest,
   type RolesScoreRequest,
+  rolePlaces,
   sameSkill,
+  setRolePlaces,
   showsSkill,
   skillShownIn,
   yearMonth,
 } from '@orbit/core';
-import type { TitleFamily } from '@orbit/core/search';
-import { SAMPLE_COVERAGE, SAMPLE_JOBS, type SampleJob, SKILL_WORDS } from './rolesSample';
+import { buildPlaceIndex, type TitleFamily } from '@orbit/core/search';
+import { SAMPLE_COVERAGE, SAMPLE_JOBS, type SampleJob, SKILL_WORDS, workOf } from './rolesSample';
 
 /** What the server says when it could not read roles closely (supabase/functions/_shared/roles/score.ts). */
 export const NOT_READ_NOTE =
@@ -54,6 +69,22 @@ export const NOT_READ_NOTE =
 export const SEARCH_REPLACED = 'That search was replaced by a newer one.';
 /** What /roles/score says when there is no profile yet (search.ts NO_PROFILE). */
 export const NO_PROFILE = 'Read your resume or LinkedIn profile first, so Orbit has something to match.';
+
+let placesLoading: Promise<void> | undefined;
+
+/** The place index, as the server has it: loaded once and handed to core, wherever the sample server runs. */
+function placesReady(): Promise<void> {
+  if (rolePlaces()) return Promise.resolve();
+  placesLoading ??= import('@orbit/core/search-places')
+    .then((m) => {
+      if (!rolePlaces()) setRolePlaces(buildPlaceIndex(m.PLACES_DATA));
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      placesLoading = undefined;
+    });
+  return placesLoading;
+}
 
 // ---- reading a profile --------------------------------------------------------------------------------------------
 
@@ -324,7 +355,17 @@ function answersFor(p: RoleProfile, s: SampleJob): FitAnswers {
         (x) => `${x.name} is listed but not shown in your work: a line about where you used it would count`,
       ),
   ];
-  return { skills, experience, education, level, caps, reason, gaps };
+  const dayToDay = workOf(s);
+  return {
+    skills,
+    experience,
+    education,
+    level,
+    caps,
+    reason,
+    gaps,
+    ...(dayToDay.length ? { dayToDay } : {}),
+  };
 }
 
 /** A sample posting's facts as the requirements the server reads from a posting (plan 44 §6.2). */
@@ -368,6 +409,19 @@ export function requirementsOf(s: SampleJob): JobRequirement[] {
   return out;
 }
 
+/** A sample posting as the text a board would give: what it asks, what is a bonus, and what it says of school. */
+export function postingText(s: SampleJob): string {
+  const must = s.skills.filter((r) => r.need === 'must').map((r) => `- ${r.quote}`);
+  const nice = s.skills.filter((r) => r.need === 'nice').map((r) => `- ${r.quote}`);
+  return [
+    ...(s.experienceQuote ? ['What you will do', `- ${s.experienceQuote}`] : []),
+    ...(must.length || s.education ? ['Requirements', ...must] : []),
+    ...(s.education ? [`- ${s.education.quote}`] : []),
+    ...(nice.length ? ['Preferred qualifications', ...nice] : []),
+    ...(s.caps ?? []).flatMap((c) => (c.quote ? [`- ${c.quote}`] : [])),
+  ].join('\n');
+}
+
 /** The score of one sample posting's answers: the server's formula, thin when the posting asks for little. */
 function fitFor(answers: FitAnswers, s: SampleJob) {
   return fitOf(answers, { requirements: s.skills.length });
@@ -381,8 +435,8 @@ export interface RolesSimState {
   /** what the last read proposed */
   proposed?: RoleProfile;
   profileAt?: string;
-  /** the search now running, its roles in the order they are read */
-  search?: { id: string; order: string[]; read: number; profileKey: string };
+  /** the search now running, its roles in the order they are read, and the companies it holds more roles of */
+  search?: { id: string; order: string[]; read: number; profileKey: string; held?: RolesHeld[] };
   matches: Record<string, RoleMatch>;
   watching: string[];
   /** postings the student scored on their own (a link or pasted text): listed with every search, as the server does */
@@ -428,6 +482,8 @@ export function createRolesSim(
     /** how many roles one /roles/more reads (the server reads 10) */
     step?: number;
     jobs?: SampleJob[];
+    /** the wider sample: roles beyond the ones a search lists, which a filter or "2 more at X" reaches (none by default) */
+    more?: SampleJob[];
     load?: () => Promise<RolesSimState | undefined>;
     save?: (s: RolesSimState) => Promise<void>;
   } = {},
@@ -435,6 +491,8 @@ export function createRolesSim(
   const now = opts.now ?? (() => new Date());
   const step = opts.step ?? 10;
   const jobs = opts.jobs ?? SAMPLE_JOBS;
+  const wider = opts.more ?? [];
+  const everyJob = (id: string) => jobs.find((j) => j.id === id) ?? wider.find((j) => j.id === id);
   let state: RolesSimState | undefined;
   const get = async (): Promise<RolesSimState> => {
     state ??= { ...emptyState(), ...((await opts.load?.()) ?? {}) };
@@ -469,6 +527,9 @@ export function createRolesSim(
       url: s.url,
       postedAt: posted,
       firstSeenAt: posted,
+      ...(s.closesInDays !== undefined
+        ? { deadline: new Date(now().getTime() + s.closesInDays * 86_400_000).toISOString().slice(0, 10) }
+        : {}),
       ...(st.closed.includes(s.id) ? { closedAt: now().toISOString() } : {}),
     };
   };
@@ -495,9 +556,14 @@ export function createRolesSim(
     };
   };
 
+  /** The fit estimated from a sample posting's listing, as the server estimates a role nobody has read (no model). */
+  const estimate = (p: RoleProfile, s: SampleJob, st: RolesSimState): Fit =>
+    estimateFit(jobOf(s, st), postingText(s), p);
+
   /**
-   * A role not read closely, as the server sends it: still to be read, with the parts it can read without the model
-   * (the share of the student's skills the listing names, the level, the place) and never a number.
+   * A role not read closely, as the server sends it: still to be read, with its fit estimated from the listing
+   * (`fit.estimated`) and the parts older browsers show (the share of the student's skills the listing names, the
+   * level, the place).
    */
   const rough = (p: RoleProfile, s: SampleJob, st: RolesSimState, rank: number): RoleMatch => {
     const had = st.matches[`rm_${s.id}`];
@@ -510,6 +576,7 @@ export function createRolesSim(
       job: jobOf(s, st),
       state: 'to_read',
       rank,
+      fit: estimate(p, s, st),
       status: had?.status ?? 'new',
       dismissReason: had?.dismissReason,
       roughFit: {
@@ -523,15 +590,24 @@ export function createRolesSim(
     };
   };
 
-  const placeFits = (p: RoleProfile, s: SampleJob) =>
-    s.places.some((pl) => p.wants.places.some((w) => pl.toLowerCase().includes(w.toLowerCase())));
+  // by metro, as the server matches a place: "San Francisco" finds "SF" and "San Jose, CA"
+  const placeFits = (p: RoleProfile, s: SampleJob) => placeIn(s.places, p.wants.places);
 
-  /** Plan 44 §5 step 1: open roles at the profile's levels, in its kinds, in its places, not dismissed. */
-  const candidates = (p: RoleProfile, st: RolesSimState): SampleJob[] => {
+  /**
+   * Plan 44 §5 step 1: open roles at the profile's levels, in its kinds, in its places, not dismissed; then step 2
+   * as plan 47 has it: best estimate first.
+   */
+  const candidates = (p: RoleProfile, st: RolesSimState, pool: SampleJob[] = jobs): SampleJob[] => {
     const families = new Set(p.kinds.filter((k) => k.on).map((k) => k.family ?? familyOfTitle(k.title)));
     const levels = new Set(p.wants.levels.length ? p.wants.levels : levelsFor(p.level));
     const companies = p.wants.companies?.map((c) => normalizeCompany(c));
-    return jobs
+    const est = new Map<string, number>();
+    const score = (s: SampleJob) => {
+      let v = est.get(s.id);
+      if (v === undefined) est.set(s.id, (v = estimate(p, s, st).score));
+      return v;
+    };
+    return pool
       .filter((s) => !st.closed.includes(s.id))
       .filter((s) => !s.level || levels.has(s.level))
       .filter((s) => families.size === 0 || families.has(s.family))
@@ -544,13 +620,96 @@ export function createRolesSim(
           (p.wants.remote && s.remote === 'remote'),
       )
       .filter((s) => st.matches[`rm_${s.id}`]?.status !== 'dismissed')
-      .sort((a, b) => cheapRank(p, b) - cheapRank(p, a) || a.postedDaysAgo - b.postedDaysAgo);
+      .sort(
+        (a, b) =>
+          score(b) - score(a) || cheapRank(p, b) - cheapRank(p, a) || a.postedDaysAgo - b.postedDaysAgo,
+      );
   };
 
-  /** §5 step 2, without embeddings: the share of the role's skill words the student has, and entry before not said. */
+  /** What settles two roles of one estimate: the share of the role's skill words the student has, and a level said. */
   const cheapRank = (p: RoleProfile, s: SampleJob) =>
     s.skills.filter((r) => p.skills.some((x) => showsSkill(x.name, r.name))).length / (s.skills.length || 1) +
     (s.level ? 0.2 : 0);
+
+  /**
+   * Plan 47: at most two roles a company in a list, the best two; `lift` names a company the student asked for by
+   * name. `held` says how many more of each listed company's roles fit (an estimate of 50 or more).
+   */
+  const capped = (
+    p: RoleProfile,
+    st: RolesSimState,
+    ranked: SampleJob[],
+    size: number,
+    lift: Set<string>,
+  ): { listed: SampleJob[]; held: RolesHeld[] } => {
+    const taken = new Map<string, number>();
+    const more = new Map<string, RolesHeld>();
+    const listed: SampleJob[] = [];
+    for (const s of ranked) {
+      const key = normalizeCompany(s.company);
+      const n = taken.get(key) ?? 0;
+      if (n >= 2 && !lift.has(key)) {
+        if (estimate(p, s, st).score >= 50) {
+          const h = more.get(key) ?? { company: s.company, more: 0 };
+          h.more++;
+          more.set(key, h);
+        }
+        continue;
+      }
+      if (listed.length >= size) continue;
+      taken.set(key, n + 1);
+      listed.push(s);
+    }
+    const shown = new Set(listed.map((s) => normalizeCompany(s.company)));
+    return { listed, held: [...more.entries()].filter(([k]) => shown.has(k)).map(([, h]) => h) };
+  };
+
+  const named = (p: RoleProfile) => new Set((p.wants.companies ?? []).map((c) => normalizeCompany(c)));
+
+  /**
+   * Plan 47: more roles that pass what the student is filtering by, from the listed sample and the wider one, each
+   * with its estimate, none read: the best first, at most two a company unless one is named.
+   */
+  const listMore = (st: RolesSimState, f: RolesListFilter): RoleMatch[] => {
+    const base = st.profile!;
+    const company = f.company ? normalizeCompany(f.company) : '';
+    const picked = f.kinds?.length ? base.kinds.filter((k) => k.on && f.kinds!.includes(k.title)) : [];
+    const laid: RoleProfile = {
+      ...base,
+      kinds: picked.length ? picked : base.kinds,
+      wants: {
+        ...base.wants,
+        ...(f.level ? { levels: [f.level] } : {}),
+        ...(f.place ? { places: [f.place], remote: false } : {}),
+        ...(f.remote ? { places: [], remote: true } : {}),
+        ...(company ? { companies: [f.company!] } : {}),
+      },
+    };
+    const q = (f.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const pool = [...jobs, ...wider.filter((w) => !jobs.some((j) => j.id === w.id))];
+    const ranked = candidates(laid, st, pool)
+      .filter((s) => !f.remote || s.remote === 'remote')
+      .filter(
+        (s) => !f.place || placeIn(s.places, [f.place]) || (s.remote === 'remote' && /remote/i.test(f.place)),
+      )
+      .filter((s) => {
+        const hay = `${s.title} ${s.company} ${s.team ?? ''} ${s.places.join(' ')}`.toLowerCase();
+        return q.every((w) => hay.includes(w));
+      })
+      // the fit is of the profile as it is, whatever the filter
+      .map((s) => ({ s, score: estimate(base, s, st).score }))
+      .filter((x) => x.score >= (f.minFit ?? 0))
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.s);
+    const { listed } = capped(base, st, ranked, 60, company ? new Set([company]) : new Set());
+    return listed.map((s, i) => {
+      const had = st.matches[`rm_${s.id}`];
+      // a role already read keeps its reading; any other is listed with its estimate, to be read when opened
+      const m = had?.state === 'read' ? had : rough(base, s, st, had?.rank ?? listed.length - i);
+      st.matches[m.id] = m;
+      return m;
+    });
+  };
 
   /** The ids of a search's roles that are read closely, in the order they were listed. */
   const readIds = (st: RolesSimState): string[] =>
@@ -584,7 +743,8 @@ export function createRolesSim(
     const search = st.search;
     const left = search ? search.order.length - search.read : 0;
     const ids = readIds(st);
-    if (st.modelOff && left > 0) ids.push(...restIds(st));
+    // the roles not read closely come too, each with its estimate: every listed role has a number
+    if (left > 0) ids.push(...restIds(st));
     const read = search ? readIds(st).length : 0;
     return {
       searchId: search?.id ?? '',
@@ -594,6 +754,7 @@ export function createRolesSim(
       done: !search || left <= 0 || !!st.modelOff,
       coverage,
       ...(st.modelOff && left > 0 ? { note: NOT_READ_NOTE } : {}),
+      ...(search?.held?.length ? { held: search.held } : {}),
       ...extra,
     };
   };
@@ -605,7 +766,8 @@ export function createRolesSim(
     const next = search.order.slice(search.read, search.read + step);
     for (const [i, jobId] of next.entries()) {
       const s = jobs.find((j) => j.id === jobId);
-      if (!s) continue;
+      // read on its own meanwhile (the student opened it): its reading stands
+      if (!s || st.matches[`rm_${jobId}`]?.state === 'read') continue;
       const m = score(st.profile, s, st, search.order.length - search.read - i);
       st.matches[m.id] = m;
     }
@@ -631,6 +793,7 @@ export function createRolesSim(
       await put();
     },
     async handle(route, body) {
+      await placesReady();
       const st = await get();
       switch (route) {
         case '/roles/profile': {
@@ -666,9 +829,26 @@ export function createRolesSim(
             return okv(out);
           }
           st.searches++;
-          const order = candidates(st.profile, st)
-            .slice(0, 60)
-            .map((s) => s.id);
+          // the best 60 by estimate, at most two a company; `held` counts what else fits at the companies listed,
+          // the wider sample included
+          const lift = named(st.profile);
+          const order = capped(st.profile, st, candidates(st.profile, st), 60, lift).listed.map((s) => s.id);
+          const pool = [...jobs, ...wider.filter((w) => !jobs.some((j) => j.id === w.id))];
+          const listedCompanies = new Set(
+            order.map((id) => normalizeCompany(jobs.find((j) => j.id === id)?.company ?? '')),
+          );
+          // what else fits at each company listed (an estimate of 50 or more), which "2 more at Stripe" reveals
+          const more = new Map<string, RolesHeld>();
+          if (!lift.size)
+            for (const x of candidates(st.profile, st, pool)) {
+              const k = normalizeCompany(x.company);
+              if (order.includes(x.id) || !listedCompanies.has(k)) continue;
+              if (estimate(st.profile, x, st).score < 50) continue;
+              const h = more.get(k) ?? { company: x.company, more: 0 };
+              h.more++;
+              more.set(k, h);
+            }
+          const held = [...more.values()];
           // a role read for this profile before keeps its reading; the others are to be read
           const read = order.filter(
             (j) => st.matches[`rm_${j}`]?.state === 'read' && st.search?.profileKey === key,
@@ -678,6 +858,7 @@ export function createRolesSim(
             order: [...read, ...order.filter((j) => !read.includes(j))],
             read: read.length,
             profileKey: key,
+            ...(held.length ? { held } : {}),
           };
           for (const j of order)
             if (!read.includes(j) && st.matches[`rm_${j}`]) {
@@ -688,6 +869,7 @@ export function createRolesSim(
                 state: 'to_read',
                 rank: had.rank,
                 status: had.status,
+                ...(had.dismissReason ? { dismissReason: had.dismissReason } : {}),
               };
             }
           const out = listResponse(st);
@@ -709,7 +891,10 @@ export function createRolesSim(
           const req = body as RolesListRequest;
           const view = req.view ?? 'matches';
           const rest = new Set(view === 'matches' && req.rest ? restIds(st) : []);
-          if (rest.size) await put();
+          const more =
+            view === 'matches' && req.filter && st.profile && st.search ? listMore(st, req.filter) : [];
+          const moreIds = new Set(more.map((m) => m.id));
+          if (rest.size || more.length) await put();
           const all = Object.values(st.matches);
           const loose = new Set(st.loose ?? []);
           const matches =
@@ -727,16 +912,31 @@ export function createRolesSim(
                     (!st.search || st.search.order.includes(m.job.id) || loose.has(m.id)) &&
                     (m.state === 'read' || rest.has(m.id)),
                 );
+          for (const m of more) if (!matches.some((x) => x.id === m.id)) matches.push(m);
           return okv({
             matches: matches.sort((a, b) => (b.fit?.score ?? 0) - (a.fit?.score ?? 0) || a.rank - b.rank),
             searchId: st.search?.id,
             coverage,
             profileAt: st.profileAt,
+            ...(view === 'matches' && st.search?.held?.length ? { held: st.search.held } : {}),
+            ...(req.filter && view === 'matches' ? { more: [...moreIds] } : {}),
           });
         }
         case '/roles/score': {
           const req = body as RolesScoreRequest;
           if (!st.profile) return okv({ problem: NO_PROFILE });
+          if (req.matchId) {
+            // one listed role the student opened: read closely now (the estimate stays while the model is off)
+            const had = st.matches[req.matchId];
+            const sample = had ? everyJob(had.job.id) : undefined;
+            if (!had || !sample) return fail(404, 'not_found', 'no such role');
+            if (had.state === 'read' || st.modelOff || st.closed.includes(sample.id))
+              return okv({ match: had });
+            const m = { ...score(st.profile, sample, st, had.rank), status: had.status };
+            st.matches[m.id] = m;
+            await put();
+            return okv({ match: m });
+          }
           const url = req.url?.trim();
           const known = url ? jobs.find((j) => sameUrl(j.url, url)) : undefined;
           const keepLoose = (id: string) => {
