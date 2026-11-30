@@ -341,7 +341,8 @@ function BoardCard({
       )}
       data-testid={`chat-card-${stage}`}
     >
-      <div className="flex items-center gap-2">
+      {/* the face sits by the name's first line, however many lines the name and title take */}
+      <div className="flex items-start gap-2">
         <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={28} />
         {/* room for the corner menu on the name's line only; the title line below runs to the edge */}
         <div className="min-w-0 flex-1">

@@ -92,7 +92,7 @@ export function ChatHome() {
       )}
     </div>
   );
-  // in a conversation the pill floats over the thread, so on phones it shrinks to its icon
+  // in a conversation the pill sits in a row above the thread; on phones it shrinks to its icon
   const temporaryPill = (compact = false) => (
     <button
       type="button"
@@ -234,14 +234,15 @@ export function ChatHome() {
       data-temporary={thread.temporary || undefined}
       data-testid="chat-thread"
     >
-      <div className="absolute right-4 top-3 sm:right-6 sm:top-4 z-20">{temporaryPill(true)}</div>
+      {/* its own row above the thread, so it never sits on top of a card as the thread scrolls under it */}
+      <div className="shrink-0 flex justify-end px-4 sm:px-6 pt-3 sm:pt-4 pb-1">{temporaryPill(true)}</div>
       <div
         ref={scrollRef}
         onScroll={onScroll}
         className="flex-1 min-h-0 overflow-y-auto scroll-thin px-4 sm:px-6"
         data-testid="thread-scroll"
       >
-        <div className="@container max-w-[760px] mx-auto pt-16 sm:pt-6 pb-44">
+        <div className="@container max-w-[760px] mx-auto pt-2 pb-44">
           <Thread turns={thread.turns} actions={cardActions} running={thread.running} />
         </div>
       </div>

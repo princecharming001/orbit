@@ -32,9 +32,10 @@ export function DemoBanner() {
       >
         <span className="text-ink-2 min-w-0 inline-flex items-center gap-2">
           <span className="w-1.5 h-1.5 rounded-full bg-ember shrink-0" aria-hidden />
-          <span className="md:hidden">Demo data for a made-up student.</span>
+          {/* short enough that the line and its action share one row, from a small phone to a tablet */}
+          <span className="md:hidden">This is demo data.</span>
           <span className="hidden md:inline">
-            You are looking at demo data for {user.fullName}, a made-up student. Nothing here is real or sent.
+            Demo data for {user.fullName}, a made-up student. Nothing here is real or sent.
           </span>
         </span>
         <button

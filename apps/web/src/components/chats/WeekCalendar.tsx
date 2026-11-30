@@ -337,12 +337,13 @@ function MonthGrid({
             <div
               key={d.date.toISOString()}
               className={cx(
-                'min-h-[96px] p-1.5 border-line-2',
+                // on a phone a day is too narrow for a time: it shows a dot a call, under the date
+                'min-w-0 overflow-hidden min-h-[56px] p-1 @md:min-h-[96px] @md:p-1.5 border-line-2',
                 i >= 7 && 'border-t',
                 !own && 'bg-canvas-2/40',
               )}
             >
-              <div className="mb-1 flex justify-end">
+              <div className="mb-1 flex justify-center @md:justify-end">
                 <span
                   className={cx(
                     'text-[12px] tabular',
@@ -356,25 +357,31 @@ function MonthGrid({
                   {d.date.getDate()}
                 </span>
               </div>
-              <ul className="space-y-0.5">
+              <ul className="flex flex-wrap justify-center gap-1 @md:block @md:space-y-0.5">
                 {shown.map((c) => {
                   const p = c.personId ? people.get(c.personId) : undefined;
                   return (
                     <li key={c.id} data-testid="chats-month-call">
                       <Link
                         to={callHref(p)}
-                        className="flex items-center gap-1.5 rounded-[4px] px-1 py-0.5 text-[12px] hover:bg-canvas-2 min-w-0"
+                        className="flex items-center gap-1.5 rounded-[4px] p-0.5 @md:px-1 text-[12px] hover:bg-canvas-2 min-w-0"
                         title={`${clockTime(new Date(c.startAt))} ${callName(c, p, true)}`}
                       >
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink-3" aria-hidden />
-                        <span className="tabular text-ink-3 shrink-0">{clockTime(new Date(c.startAt))}</span>
-                        <span className="truncate font-medium">{callName(c, p)}</span>
+                        <span className="tabular text-ink-3 shrink-0 @max-md:sr-only">
+                          {clockTime(new Date(c.startAt))}
+                        </span>
+                        <span className="truncate font-medium @max-xl:sr-only">{callName(c, p)}</span>
                       </Link>
                     </li>
                   );
                 })}
                 {d.calls.length > shown.length && (
-                  <li className="px-1 text-[11.5px] text-ink-3">{d.calls.length - shown.length} more</li>
+                  <li className="px-1 text-[11.5px] text-ink-3">
+                    <span className="@md:hidden">+</span>
+                    {d.calls.length - shown.length}
+                    <span className="@max-md:hidden"> more</span>
+                  </li>
                 )}
               </ul>
             </div>
@@ -429,7 +436,7 @@ function CallList({
     let lastDay = '';
     let lastMonth = '';
     return (
-      <section className="mb-8 max-w-[860px]" data-testid={testId}>
+      <section className="mb-8" data-testid={testId}>
         <h3 className="mb-2 flex items-baseline gap-2 text-[12px] font-medium uppercase tracking-wide text-ink-3">
           {title}
           {calls.length > 0 && <span className="tabular font-normal normal-case">{calls.length}</span>}

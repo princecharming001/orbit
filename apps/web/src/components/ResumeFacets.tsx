@@ -103,7 +103,7 @@ function FacetEditor({ facet, onDone }: { facet: ResumeFacet; onDone: () => void
   return (
     <li className="bg-canvas p-3 space-y-2 text-[13px]" data-testid="resume-facet-editor">
       {role && (
-        <div className="grid sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div>
             <Label htmlFor={`${facet.id}-title`}>{facet.kind === 'education' ? 'Degree' : 'Role'}</Label>
             <Input id={`${facet.id}-title`} value={title} onChange={(e) => setTitle(e.target.value)} />

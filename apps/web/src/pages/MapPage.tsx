@@ -1005,7 +1005,7 @@ export function MapPage() {
   const litSentence = stories.some((s) => s.text === chainSentence) ? '' : chainSentence;
   return (
     <div className="flex flex-col lg:flex-1 lg:min-h-0" data-testid="map-page">
-      <div className="px-4 md:px-8 pt-5 pb-3 flex flex-wrap items-center gap-2 border-b border-line bg-canvas">
+      <div className="px-4 md:px-8 xl:px-10 pt-5 pb-3 flex flex-wrap items-center gap-2 border-b border-line bg-canvas">
         <div className="min-w-0">
           <h1 className="text-[24px] font-normal tracking-[-0.02em]">
             {reachMode ? 'Reach' : webMode ? 'Introductions' : 'Your orbit'}
@@ -1158,7 +1158,8 @@ export function MapPage() {
               adding={!!working.busy?.startsWith('linkedin:')}
               onSubmit={(q) => void runSearch(q)}
               compact={!!(target || companyFocus || choices)}
-              placeholder={webMode ? 'Search your introductions' : 'Paste a job link, or a person or company'}
+              // short enough for the side column's search box, which cuts a longer one off
+              placeholder={webMode ? 'Search your introductions' : 'Person, company or job link'}
               hint={reachMode ? undefined : null}
               linkedIn={!webMode}
               autoFocus={reachMode}

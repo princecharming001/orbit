@@ -436,7 +436,7 @@ export function FriendsPage() {
           </Button>
         </Card>
       )}
-      <div className="grid gap-x-12 gap-y-10 @4xl:grid-cols-[minmax(0,1fr)_300px] items-start">
+      <div className="grid grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-[minmax(0,1fr)_300px] items-start">
         <div className="min-w-0 space-y-10">
           <FriendSearch onSearch={(q) => void search(q)} />
           {searching && (
@@ -548,7 +548,7 @@ export function FriendsPage() {
           )}
           {(received.length > 0 || mine.length > 0) && (
             <Section title="Asks" testId="friends-section-asks">
-              <div className="grid gap-5 @3xl:grid-cols-2">
+              <div className="grid grid-cols-1 gap-5 @3xl:grid-cols-2">
                 <div>
                   <div className="text-[12.5px] text-ink-3 mb-1">Friends asked you</div>
                   {received.length ? (

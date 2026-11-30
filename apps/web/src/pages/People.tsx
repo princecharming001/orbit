@@ -294,7 +294,11 @@ export function People() {
           ))}
         </div>
         {view !== 'companies' && (
-          <details className="group/stages text-[13px] w-full @[40rem]:w-auto" data-testid="stage-legend">
+          // closed, it sits beside the view switch; open on a phone, its legend takes the full width below
+          <details
+            className="group/stages text-[13px] open:w-full @[40rem]:open:w-auto"
+            data-testid="stage-legend"
+          >
             <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer h-9 px-3 rounded-full inline-flex items-center gap-1 text-ink-2 hover:text-ink hover:bg-canvas-2 w-fit transition-colors">
               Stages
               <ChevronDown
@@ -403,7 +407,8 @@ export function People() {
         </div>
       </div>
       {loading ? (
-        view === 'list' ? (
+        // the shape of the view that is coming: rows for the list and the companies, columns for the board
+        view !== 'board' ? (
           <SkeletonRows rows={8} divided testId="people-loading" />
         ) : (
           <BoardSkeleton />

@@ -243,7 +243,7 @@ export function Select({
       data-select-box=""
       className={cx(
         'relative inline-flex rounded-[10px] border border-line bg-canvas align-middle transition-shadow',
-        'focus-within:ring-4 focus-within:ring-ink/[0.06] focus-within:border-[#bdbab5]',
+        'focus-within:ring-4 focus-within:ring-ink/[0.06] focus-within:border-[#8f8a83]',
         open && 'ring-4 ring-ink/[0.06] border-[#bdbab5]',
         disabled && 'opacity-50',
         // the default size gives way to one the caller sets (a compact select in a table row or on a card)

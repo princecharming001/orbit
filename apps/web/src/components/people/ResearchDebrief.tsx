@@ -435,7 +435,12 @@ function Debrief({
         </div>
       )}
 
-      <div className={cx('mt-5 grid gap-x-8', side && '@3xl:grid-cols-[minmax(0,1fr)_minmax(0,280px)]')}>
+      <div
+        className={cx(
+          'mt-5 grid grid-cols-1 gap-x-8',
+          side && '@3xl:grid-cols-[minmax(0,1fr)_minmax(0,280px)]',
+        )}
+      >
         <div className="min-w-0">
           {showCareer && (
             <Block title="Career" testId="debrief-career">
@@ -495,7 +500,7 @@ function Debrief({
           )}
           {v.highlights.length > 0 && (
             <Block title="What they've made and said" testId="debrief-highlights">
-              <div className="grid @xl:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 @xl:grid-cols-2 gap-2.5">
                 {v.highlights.map((h, i) => {
                   const href = h.url ?? sources.find((s) => s.n === h.sources[0])?.url;
                   const demo = sources.find((s) => s.n === h.sources[0])?.demo;

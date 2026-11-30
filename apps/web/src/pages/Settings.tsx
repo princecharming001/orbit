@@ -279,7 +279,7 @@ export function SettingsPage() {
   return (
     <div>
       <PageHeader title="Settings" />
-      <div className="grid @3xl:grid-cols-[208px_minmax(0,1fr)] gap-x-10 gap-y-6 items-start">
+      <div className="grid grid-cols-1 @3xl:grid-cols-[208px_minmax(0,1fr)] gap-x-10 gap-y-6 items-start">
         {/* on a phone the six sections are one menu, not three rows of buttons */}
         <label className="@3xl:hidden">
           <span className="sr-only">Settings section</span>
@@ -1787,10 +1787,13 @@ function Privacy() {
         >
           <ul className="divide-y divide-line-2" data-testid="privacy-leaves">
             {leaves.map(([name, what, logo]) => (
-              <li key={name} className="flex items-center gap-3 px-5 py-3 text-[13.5px]">
+              // on a phone what leaves goes under the name, instead of a column a few words wide beside it
+              <li key={name} className="flex items-start @2xl:items-center gap-3 px-5 py-3 text-[13.5px]">
                 <AppMark logo={logo}>{logo ? name[0] : <Users size={15} aria-hidden />}</AppMark>
-                <span className="font-medium w-32 shrink-0">{name}</span>
-                <span className="text-ink-3 text-[12.5px] min-w-0">{what}</span>
+                <div className="min-w-0 flex-1 @2xl:flex @2xl:items-center @2xl:gap-3">
+                  <span className="block font-medium @2xl:w-32 @2xl:shrink-0">{name}</span>
+                  <span className="block text-ink-3 text-[12.5px] min-w-0">{what}</span>
+                </div>
               </li>
             ))}
           </ul>

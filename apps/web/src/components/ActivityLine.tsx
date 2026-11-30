@@ -130,7 +130,8 @@ export function ActivityLine({
       >
         <Dot state={line.state} />
         {!compact && (
-          <span className="truncate" aria-live="polite" data-testid="activity-text">
+          // two lines at most in the sidebar, so "Up to date · checked replies just now" is read whole
+          <span className="line-clamp-2" aria-live="polite" data-testid="activity-text">
             {line.text}
             {line.fix && <span className="text-warn"> · {line.fix.text}</span>}
           </span>

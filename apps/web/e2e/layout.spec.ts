@@ -1,5 +1,77 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { clippedLabels, loadDemo, openDrafts, prep } from './helpers';
+
+/**
+ * Anything on the page that reaches past the right edge of the screen, outside a box that scrolls sideways on purpose
+ * (a carousel, the board): "tag: text" for each. The page itself may not scroll, so these are cut off for good.
+ */
+async function pastTheEdge(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const scrolls = (el: Element | null): boolean => {
+      for (let p = el?.parentElement; p; p = p.parentElement) {
+        const o = getComputedStyle(p).overflowX;
+        if (o === 'auto' || o === 'scroll') return p.tagName !== 'MAIN';
+      }
+      return false;
+    };
+    for (const el of document.querySelectorAll<HTMLElement>('main *')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.right <= window.innerWidth + 1) continue;
+      if (scrolls(el)) continue;
+      found.push(`${el.tagName.toLowerCase()}: ${(el.textContent ?? '').trim().slice(0, 40)}`);
+    }
+    return found.slice(0, 10);
+  });
+}
+
+/** Someone with a long name, a long company and a long-titled colleague who is a mutual connection. */
+async function addLongPerson(page: Page): Promise<string> {
+  return page.evaluate(async () => {
+    const db = (
+      window as unknown as {
+        __orbitDb: {
+          users: { toArray(): Promise<{ id: string }[]> };
+          people: { put(p: Record<string, unknown>): Promise<unknown> };
+        };
+      }
+    ).__orbitDb;
+    const userId = (await db.users.toArray())[0]!.id;
+    const now = new Date().toISOString();
+    const base = {
+      userId,
+      emails: [],
+      relationshipType: 'unknown',
+      interactionCount: 0,
+      sources: ['manual'],
+      isHuman: true,
+      tags: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const company = 'Massachusetts Institute of Technology Lincoln Laboratory';
+    await db.people.put({
+      ...base,
+      id: 'e2e-long',
+      displayName: 'Christopher Ramaswamy Venkataraman',
+      firstName: 'Christopher',
+      lastName: 'Ramaswamy Venkataraman',
+      nameNormalized: 'christopher ramaswamy venkataraman',
+      currentOrganizationRaw: company,
+      strength: 0.1,
+    });
+    await db.people.put({
+      ...base,
+      id: 'e2e-long-colleague',
+      displayName: 'Bartholomew Papadopoulos-Fitzgerald',
+      nameNormalized: 'bartholomew papadopoulos-fitzgerald',
+      currentTitle: 'Principal Software Engineer, Machine Learning Infrastructure Platform',
+      currentOrganizationRaw: company,
+      strength: 0.5,
+    });
+    return 'e2e-long';
+  });
+}
 
 /**
  * No name, title or status line is ever cut off or spills out of its card: the demo's board, Drafts and person page
@@ -61,6 +133,68 @@ test.describe('Layout', () => {
         await page.evaluate(() => document.documentElement.scrollWidth),
         `Landing, ${size.name}`,
       ).toBeLessThanOrEqual(size.width);
+    }
+  });
+
+  test('a long name and a long company never push a person page past a small phone', async ({ page }) => {
+    await loadDemo(page);
+    const id = await addLongPerson(page);
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 780 });
+      await page.goto(`people/${id}`);
+      await expect(page.getByRole('heading', { name: 'Christopher Ramaswamy Venkataraman' })).toBeVisible();
+      await expect(page.getByText('Mutual connections').first()).toBeVisible();
+      expect(await pastTheEdge(page), `Person page, ${width}px`).toEqual([]);
+    }
+  });
+
+  test("a phone's month calendar keeps each call inside its day", async ({ page }) => {
+    await loadDemo(page);
+    await page.evaluate(() => localStorage.setItem('orbit:chats-view', 'month'));
+    for (const width of [360, 390, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('chats');
+      const calls = page.getByTestId('chats-month-call');
+      await expect(calls.first()).toBeVisible();
+      const spills = await calls.evaluateAll((items) =>
+        items.flatMap((li) => {
+          const day = li.closest('ul')!.parentElement!.getBoundingClientRect();
+          return [...li.querySelectorAll<HTMLElement>('*')]
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 1 && (r.left < day.left - 1 || r.right > day.right + 1);
+            })
+            .map((el) => (el.textContent ?? '').trim());
+        }),
+      );
+      expect(spills, `Month, ${width}px`).toEqual([]);
+    }
+  });
+
+  test('the People list shows each stage whole on a laptop', async ({ page }) => {
+    await loadDemo(page);
+    for (const width of [1280, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('people?view=list');
+      await expect(page.getByTestId('list-stage').first()).toBeAttached();
+      expect(
+        await clippedLabels(page, '[data-select-box]:has([data-testid="list-stage"])'),
+        `People list, ${width}px`,
+      ).toEqual([]);
+    }
+  });
+
+  test('the Temporary switch in a conversation sits above the thread, never over it', async ({ page }) => {
+    await loadDemo(page);
+    for (const width of [390, 1024]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('');
+      await page.getByTestId('composer-input').fill('show my pipeline');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('chat-thread')).toBeVisible();
+      const toggle = (await page.getByTestId('temporary-toggle').boundingBox())!;
+      const thread = (await page.getByTestId('thread-scroll').boundingBox())!;
+      expect(toggle.y + toggle.height, `Chat, ${width}px`).toBeLessThanOrEqual(thread.y + 1);
     }
   });
 });

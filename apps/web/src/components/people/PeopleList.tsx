@@ -178,7 +178,8 @@ export function PeopleList({
                     <span className="inline-flex items-center gap-1">
                       Closeness <StrengthDots v={p.strength} />
                     </span>
-                    {role(p) && <span>{role(p)}</span>}
+                    {/* "Alum" already sits by the name: said once */}
+                    {role(p) && !(p.isAlumni && role(p) === 'Alum') && <span>{role(p)}</span>}
                     {c && <Chip className="h-5">{STAGE_LABELS[c.stage]}</Chip>}
                     {c && wentQuiet(c) && <span className="text-warn">quiet</span>}
                   </span>
@@ -194,7 +195,7 @@ export function PeopleList({
         <Table data-testid="people-table" className="table-fixed [&_td]:overflow-hidden">
           <thead>
             <tr>
-              <Th className="w-[25%]">
+              <Th className="w-[23%]">
                 <span className="flex items-center gap-3">
                   {selection && (
                     <Check
@@ -208,14 +209,14 @@ export function PeopleList({
                   Name
                 </span>
               </Th>
-              <Th className="w-[27%]">Title · Company</Th>
+              <Th className="w-[23%]">Title · Company</Th>
               {/* on a laptop the table keeps to the width it has: how you know them shows from a wide screen up */}
               <Th wrap className="hidden @6xl:table-cell w-[12%]">
                 How you know them
               </Th>
-              <Th className="w-[10%]">Closeness</Th>
-              <Th className="w-[14%]">Stage</Th>
-              <Th wrap className="w-[10%]">
+              <Th className="w-[9%]">Closeness</Th>
+              <Th className="w-[19%]">Stage</Th>
+              <Th wrap className="w-[12%]">
                 Last touch
               </Th>
               <Th className="w-[14%]">Next</Th>
@@ -317,7 +318,7 @@ export function PeopleList({
                       <Select
                         value={c.stage}
                         onChange={(e) => move(c, e.target.value as ChatStage)}
-                        className="h-7 w-full max-w-[150px] text-[12px]"
+                        className="h-7 w-full max-w-[170px] text-[12px]"
                         aria-label={`Stage for ${p.displayName}`}
                         data-testid="list-stage"
                       >

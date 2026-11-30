@@ -959,11 +959,20 @@ function useOther(id?: string): Person | undefined {
   return useLiveQuery(() => (id ? db.people.get(id) : undefined), [id]) ?? undefined;
 }
 
-/** The draft is being written (or still loading): says so when writing, with lines where the message will be. */
+/**
+ * The draft is being written (or still loading): says which, in words, with lines where the message will be. A read
+ * that answers at once never shows it (it fades in after a beat).
+ */
 function DraftComing({ first }: { first?: string }) {
   return (
-    <div className="mt-3 rounded-lg bg-canvas-2 px-3 py-3" aria-busy="true" data-testid="draft-coming">
-      {first && <p className="text-[13px] shimmer">Writing your draft to {first}…</p>}
+    <div
+      className={cx('mt-3 rounded-lg bg-canvas-2 px-3 py-3', !first && 'loading-in')}
+      aria-busy="true"
+      data-testid="draft-coming"
+    >
+      <p className="text-[13px] shimmer">
+        {first ? `Writing your draft to ${first}…` : 'Opening the draft…'}
+      </p>
       <div className="mt-2.5 space-y-1.5" aria-hidden>
         <span className="skeleton block h-2.5 w-full" />
         <span className="skeleton block h-2.5 w-11/12" />

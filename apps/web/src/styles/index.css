@@ -89,6 +89,18 @@ button.underline:focus-visible {
   text-underline-offset: 3px;
 }
 
+/* Keyboard focus reads the same everywhere: a 2px ring in the accent, just outside the control. The faint rings the
+   controls drew on their own (an ink tint at 20%) were hard to see on the warm white page. Unlayered, so it wins over
+   `focus-visible:outline-none`. A text field keeps its own focus look (its border darkens), and so does a control that
+   opted out with `focus:outline-none` (a card whose name link stretches over it rings the whole card instead). */
+:is(a[href], button, summary, [role="tab"], [role="switch"], [role="option"]):not(
+  [class~="focus:outline-none"]
+):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  --tw-ring-shadow: 0 0 #0000;
+}
+
 /* Component classes live in the components layer, so a utility on the same element (a radius, a border colour,
    position: absolute) still wins. */
 @layer components {

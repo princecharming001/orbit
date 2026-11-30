@@ -51,6 +51,7 @@ import { openWarmUpSheet } from '../state/warmUpSheet';
 import {
   Avatar,
   Button,
+  ButtonLink,
   EmptyState,
   Input,
   PageHeader,
@@ -491,12 +492,14 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           data-testid="discover-search"
         />
         {humans > 1 && (
-          <Link
+          // one link, as tall as the search beside it (a button inside a link was two stops for the keyboard)
+          <ButtonLink
             to="/map?reach=1"
+            className="h-10"
             title="Opens the Map, where you pick a person and see who could introduce you"
           >
-            <Button variant="secondary">Find an intro on the Map</Button>
-          </Link>
+            Find an intro on the Map
+          </ButtonLink>
         )}
       </div>
       {job?.state === 'reading' && (
@@ -544,7 +547,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
               Checking your network…
             </p>
           ) : null}
-          <div className="grid @3xl:grid-cols-2 @7xl:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 @3xl:grid-cols-2 @7xl:grid-cols-3 gap-3">
             <CardSkeleton />
             <CardSkeleton />
             <CardSkeleton />
@@ -583,7 +586,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
             role="feed"
             aria-busy={loading || networkLoading}
             data-testid="discover-feed"
-            className="stagger grid @3xl:grid-cols-2 @7xl:grid-cols-3 @[104rem]:grid-cols-4 gap-3 [&>*]:min-w-0"
+            className="stagger grid grid-cols-1 @3xl:grid-cols-2 @7xl:grid-cols-3 @[104rem]:grid-cols-4 gap-3 [&>*]:min-w-0"
           >
             {feed.map((c) =>
               c.kind === 'found' ? (
