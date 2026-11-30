@@ -507,12 +507,12 @@ export async function approveIfAllowed(
 }
 
 /**
- * A decline or an unsubscribe (plan 29 §B2.3): their chats move to declined, anything approved or scheduled to go to
- * them is cancelled (nothing goes out on its own to someone who said no), the student is told through a card, and
+ * A decline or an unsubscribe (plan 29 §B2.3): their chats move to declined, the student is told through a card, and
  * the breaker looks at it (an unsubscribe trips it at once, a decline when it is the second today for that goal).
- * Only an explicit request to stop (`unsubscribe`) marks the person do not contact and cancels the unsent drafts to
- * them: "no thanks" or "not now" is one reading of one reply, so the student's own drafts and the flag are left
- * alone, and the move to Declined is one they can take back. A reply read from the history still closes, but raises
+ * Only an explicit request to stop (`unsubscribe`) marks the person do not contact and cancels every unsent draft to
+ * them: "no thanks" or "not now" is one reading of one reply, so the drafts and the flag are left alone, and the move
+ * to Declined is one they can take back. Nothing written before the reply goes out on its own either way: the send
+ * path cancels a message older than their reply (`replied`). A reply read from the history still closes, but raises
  * no card and trips nothing: it was dealt with before Orbit.
  */
 export async function closeOnReply(
@@ -543,12 +543,13 @@ export async function closeOnReply(
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'agent', 'person.do_not_contact', 'people', ${personId}, ${{ source: 'reply', reply_class: cls }}::jsonb)`;
   }
-  // a plain decline leaves the drafts that wait for the student where they are
-  const open = cls === 'unsubscribe' ? ['draft', 'approved', 'scheduled'] : ['approved', 'scheduled'];
-  await db.sql`
-    update orbit.drafts set status = 'cancelled', cancel_reason = ${cls}
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid
-       and status = any(${open}::text[])`;
+  // only an explicit request to stop cancels what waits for them. After a plain no every draft stays as it is, and
+  // nothing written before their reply goes out: the send path holds it back on its own (`replied`)
+  if (cls === 'unsubscribe')
+    await db.sql`
+      update orbit.drafts set status = 'cancelled', cancel_reason = ${cls}
+       where user_id = ${userId}::uuid and person_id = ${personId}::uuid
+         and status in ('draft', 'approved', 'scheduled')`;
   const chats = await db.sql<{ id: string; goal_id: string | null }>`
     select id, goal_id from orbit.chats where user_id = ${userId}::uuid and person_id = ${personId}::uuid
        and archived_at is null`;

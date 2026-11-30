@@ -241,17 +241,17 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
     expect(await drafts(other.userId)).toEqual([]);
   });
 
-  it('decline: the chat moves to declined and the student is told; a plain no is not do not contact and their own draft stays; a second decline today trips the breaker', async () => {
+  it('decline: the chat moves to declined and the student is told; a plain no is not do not contact and no draft is touched; a second decline today trips the breaker', async () => {
     const net = fakeNet(google());
     const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
     const first = await replyOf('decline', "I'll pass on this one. Best of luck with the search.", {
       name: 'Jonah Reyes',
     });
-    // a note the student is still writing to them, and a bump Orbit had approved to go on its own
+    // a note the student is still writing to them, and a bump approved to go later, both written before the reply
     const draftTo = (status: string) => t.db.sql<{ id: string }>`
-      insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, body, status)
+      insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, body, status, created_at)
       values (${first.userId}::uuid, ${first.personId}::uuid, ${first.chatId}::uuid, ${first.goalId}::uuid, 'gmail',
-              'bump', 'Circling back on this.', ${status})
+              'bump', 'Circling back on this.', ${status}, '2026-10-13T14:00:00Z'::timestamptz)
       returning id`;
     const [mine] = await draftTo('draft');
     const [queued] = await draftTo('approved');
@@ -265,12 +265,15 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
       stage: string;
     }>`select stage from orbit.chats where id = ${first.chatId}::uuid`;
     expect(c!.stage).toBe('declined');
-    // nothing was drafted in answer; the student's own draft waits, and what would have gone on its own does not
+    // nothing was drafted in answer, and the close itself cancelled nothing: a plain no is not a request to stop
     expect(await drafts(first.userId)).toEqual([]);
     const status = async (id: string) =>
       (await t.db.sql<{ status: string }>`select status from orbit.drafts where id = ${id}::uuid`)[0]!.status;
     expect(await status(mine!.id)).toBe('draft');
-    expect(await status(queued!.id)).toBe('cancelled');
+    expect(await status(queued!.id)).toBe('approved');
+    // still, what was written before the reply does not go out: the send path holds it back
+    expect(await sendDraft(s, queued!.id)).toEqual({ status: 'cancelled', reason: 'replied' });
+    expect(net.calls.filter((c) => c.url === GMAIL_SEND)).toHaveLength(0);
     const told = await cards(first.userId);
     expect(told.map((x) => x.kind)).toEqual(['needs_you']);
     expect(told[0]!.reason_text).toBe('Jonah Reyes said no. Moved to Declined.');

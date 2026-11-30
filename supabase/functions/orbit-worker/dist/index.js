@@ -29853,11 +29853,11 @@ async function closeOnReply(s, userId, messageId, personId, cls, now, history = 
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'agent', 'person.do_not_contact', 'people', ${personId}, ${{ source: "reply", reply_class: cls }}::jsonb)`;
   }
-  const open = cls === "unsubscribe" ? ["draft", "approved", "scheduled"] : ["approved", "scheduled"];
-  await db2.sql`
-    update orbit.drafts set status = 'cancelled', cancel_reason = ${cls}
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid
-       and status = any(${open}::text[])`;
+  if (cls === "unsubscribe")
+    await db2.sql`
+      update orbit.drafts set status = 'cancelled', cancel_reason = ${cls}
+       where user_id = ${userId}::uuid and person_id = ${personId}::uuid
+         and status in ('draft', 'approved', 'scheduled')`;
   const chats = await db2.sql`
     select id, goal_id from orbit.chats where user_id = ${userId}::uuid and person_id = ${personId}::uuid
        and archived_at is null`;
