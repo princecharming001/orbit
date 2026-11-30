@@ -203,6 +203,13 @@ export function ChatHome() {
               </div>
             ))}
           </div>
+          {chips.some((c) => c.tool === 'import_linkedin' && !c.message) && (
+            // the chip opens a file picker: which file it wants is said before the picker opens
+            <p className="mt-2.5 text-center text-[12.5px] text-ink-3" data-testid="linkedin-chip-hint">
+              {chips.find((c) => c.tool === 'import_linkedin')?.label}: pick Connections.csv, or the whole
+              zip, from LinkedIn. On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections.
+            </p>
+          )}
           <input
             ref={chipFile}
             type="file"
@@ -234,14 +241,15 @@ export function ChatHome() {
       data-temporary={thread.temporary || undefined}
       data-testid="chat-thread"
     >
-      <div className="absolute right-4 top-3 sm:right-6 sm:top-4 z-20">{temporaryPill(true)}</div>
+      {/* its own row above the thread: floating over it, it hid the buttons of the cards beneath */}
+      <div className="shrink-0 flex justify-end px-4 sm:px-6 pt-3 sm:pt-4">{temporaryPill(true)}</div>
       <div
         ref={scrollRef}
         onScroll={onScroll}
         className="flex-1 min-h-0 overflow-y-auto scroll-thin px-4 sm:px-6"
         data-testid="thread-scroll"
       >
-        <div className="@container max-w-[760px] mx-auto pt-16 sm:pt-6 pb-44">
+        <div className="@container max-w-[760px] mx-auto pt-2 pb-44">
           <Thread turns={thread.turns} actions={cardActions} running={thread.running} />
         </div>
       </div>

@@ -4,8 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { askIntroKey, useAskIntro } from '../components/askIntro';
-import { StepDrawers, useIntroAsks, useOpenDraft } from '../components/DraftDrawer';
+import { CompanyBackLink } from '../components/BackLink';
 import { CompanyLogo } from '../components/CompanyLogo';
+import { StepDrawers, useIntroAsks, useOpenDraft } from '../components/DraftDrawer';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { RouteBadge } from '../components/map/RouteBadge';
 import { PersonRow } from '../components/PersonRow';
@@ -167,6 +168,7 @@ export function CompanyPage() {
   };
   return (
     <div data-testid="company-page">
+      <CompanyBackLink />
       <StepDrawers />
       <PageHeader
         title={

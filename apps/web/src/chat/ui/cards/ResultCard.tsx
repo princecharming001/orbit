@@ -1925,6 +1925,21 @@ function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardAction
         <NextSteps steps={cardSteps('create_draft', env)} send={actions.send} />
       </GlassCard>
     );
+  // something that needs an account: the card ends with the one thing to press (sign in, or what works without one)
+  const next = (env.data as { next?: { href?: unknown; label?: unknown } } | null)?.next;
+  if (next && typeof next.href === 'string' && typeof next.label === 'string')
+    return (
+      <GlassCard kind="text">
+        <Markdown text={env.summary} className="text-[13.5px]" />
+        <Link
+          to={next.href}
+          className="mt-2 inline-flex items-center h-8 px-3 rounded-[6px] bg-accent text-[#fdfcfc] text-[13px] font-medium hover:bg-accent-2"
+          data-testid="needs-account-next"
+        >
+          {next.label}
+        </Link>
+      </GlassCard>
+    );
   if (!quote && !file && !env.href) return <Markdown text={env.summary} className="my-2" />;
   return (
     <GlassCard kind="text">

@@ -6,6 +6,7 @@ import { moveChatGuarded, undoStageMove } from '../../engine/pipeline';
 import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 import { ConfirmEarlyDone, ScheduleChatDialog } from '../ScheduleChat';
+import { useOpenNextStep } from './NextStep';
 
 /**
  * Moving a chat to another stage from the board or the list: the move itself, the toast that says what happened
@@ -25,6 +26,7 @@ export function useChatMove({
 } {
   const { user } = useSession();
   const toast = useToast();
+  const openStep = useOpenNextStep();
   const [asking, setAsking] = useState<CoffeeChat>();
   // a chat whose meeting is still ahead, about to be marked done: asked first
   const [early, setEarly] = useState<{ chat: CoffeeChat; at: string }>();
@@ -66,6 +68,18 @@ export function useChatMove({
               .filter((x) => x.kind === 'thank_you' && x.status === 'pending')
               .first()
           : undefined;
+      // the draft the move brought (the reply, the thank-you): Open shows it here, in the panel over the board
+      const step =
+        thanks ??
+        (to === 'replied'
+          ? (
+              await db.suggestions
+                .where('chatId')
+                .equals(chat.id)
+                .filter((x) => x.status === 'pending' && !!x.outboundMessageId)
+                .toArray()
+            ).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+          : undefined);
       toast.push({
         text: `Moved ${name} to ${STAGE_LABELS[to]}.${
           to === 'completed'
@@ -80,6 +94,7 @@ export function useChatMove({
           label: 'Undo',
           onClick: () => undoStageMove(chat.id, from),
         },
+        ...(step ? { also: { label: 'Open', onClick: () => openStep(step.id) } } : {}),
         ttl: 6000,
       });
     } catch (e) {

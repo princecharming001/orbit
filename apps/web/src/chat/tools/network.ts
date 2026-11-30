@@ -101,18 +101,22 @@ function list<M>(title: string, items: Item[], forModel: M, summary: string, hre
   return ok('list', { title, items }, forModel, summary, href);
 }
 
-/** What an account-only tool says without an account: a friendly line, never an error. */
-export function needsAccount(what: string): ResultEnvelope {
+/**
+ * What an account-only tool says without an account: a friendly line, never an error. The card always has something
+ * to press: Sign in with Google where an account can be made, else `instead` (what works without one), when given.
+ */
+export function needsAccount(what: string, instead?: { href: string; label: string }): ResultEnvelope {
   const signIn = isAccountMode();
   const summary = signIn
     ? `${what} needs an Orbit account. Sign in with Google first, under Settings, Account, and then ask again.`
     : `${what} needs an Orbit account, and this copy of Orbit runs only on this device, so it is not available here.`;
+  const next = signIn ? { href: '/settings/account', label: 'Sign in with Google' } : instead;
   return ok(
     'text',
-    { available: false },
+    { available: false, ...(next ? { next } : {}) },
     { available: false, reason: signIn ? 'sign_in_with_google_first' : 'not_available_in_this_copy' },
     summary,
-    signIn ? '/settings/account' : undefined,
+    next?.href,
   );
 }
 

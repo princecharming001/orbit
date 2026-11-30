@@ -937,6 +937,8 @@ interface ToastItem {
   id: number;
   text: string;
   action?: { label: string; onClick: () => void };
+  /** a second button beside the first (Undo, then Open) */
+  also?: { label: string; onClick: () => void };
   tone?: 'neutral' | 'good' | 'bad';
   /** something is being worked on: a spinner, and it stays up until it is dismissed or replaced */
   working?: boolean;
@@ -1023,16 +1025,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div className="min-w-0 flex-1 pt-[2px]">
               <p className="text-[13.5px] leading-[1.45] text-ink">{t.text}</p>
               {t.action && (
-                <button
-                  type="button"
-                  className="mt-1.5 text-[13px] font-medium text-accent hover:underline underline-offset-2"
-                  onClick={() => {
-                    t.action!.onClick();
-                    dismiss(t.id);
-                  }}
-                >
-                  {t.action.label}
-                </button>
+                <span className="mt-1.5 flex flex-wrap gap-x-4">
+                  {[t.action, ...(t.also ? [t.also] : [])].map((a) => (
+                    <button
+                      key={a.label}
+                      type="button"
+                      className="text-[13px] font-medium text-accent hover:underline underline-offset-2"
+                      onClick={() => {
+                        a.onClick();
+                        dismiss(t.id);
+                      }}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </span>
               )}
             </div>
             <button

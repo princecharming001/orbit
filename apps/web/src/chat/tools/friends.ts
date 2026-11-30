@@ -27,6 +27,9 @@ import type { ResultEnvelope, ToolContext } from '../types';
 import { type AnyTool, defineTool, ok, plural, toModel, wrapped } from './_shared';
 import { needsAccount } from './network';
 
+/** Without an account, routes through people the student knows still work: the Friends cards offer those. */
+const WITHOUT_FRIENDS = { href: '/map?reach=1', label: 'Find a route through people you know' };
+
 const MODES = ['all', 'companies', 'none'] as const;
 
 function accountBlock(ctx: ToolContext): string | undefined {
@@ -88,7 +91,7 @@ export const listFriendsTool = defineTool({
   capabilities: ['friend_list'],
   progress: 'Reading your friends',
   async execute(input, ctx): Promise<ResultEnvelope> {
-    if (!friendsAvailable(ctx.user)) return needsAccount('Friends');
+    if (!friendsAvailable(ctx.user)) return needsAccount('Friends', WITHOUT_FRIENDS);
     const [r, asks] = await Promise.all([listFriends(ctx.user), listAsks(ctx.user)]);
     if (!r.ok) throw new Error(r.message);
     const { friends, pending } = r.value;
@@ -369,7 +372,7 @@ export const askFriendForIntroTool = defineTool({
     };
   },
   async execute(input, ctx) {
-    if (!friendsAvailable(ctx.user)) return needsAccount('Asking a friend for an intro');
+    if (!friendsAvailable(ctx.user)) return needsAccount('Asking a friend for an intro', WITHOUT_FRIENDS);
     const friend = await friendNamed(ctx, input.friendName);
     if (!friend) throw new Error(`No friend on Orbit named ${input.friendName}.`);
     const target = await sharedNamed(ctx, friend, input.targetName);
@@ -506,7 +509,7 @@ export const previewMySharesTool = defineTool({
   capabilities: ['friend_preview'],
   progress: 'Reading what your friends see',
   async execute(input, ctx): Promise<ResultEnvelope> {
-    if (!friendsAvailable(ctx.user)) return needsAccount('Friends');
+    if (!friendsAvailable(ctx.user)) return needsAccount('Friends', WITHOUT_FRIENDS);
     const friend = input.friendName ? await friendNamed(ctx, input.friendName) : undefined;
     if (input.friendName && !friend) throw new Error(`No friend on Orbit named ${input.friendName}.`);
     const r = await previewShares(ctx.user, friend?.friendshipId);

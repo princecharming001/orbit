@@ -123,6 +123,8 @@ describe('the home: gentle for an empty account, the full set once there are peo
 
   it('the LinkedIn chip opens the file picker; the message chips just say it', async () => {
     await mount();
+    // which file it wants is said before the picker opens
+    expect($('[data-testid="linkedin-chip-hint"]')?.textContent).toMatch(/Connections\.csv/);
     const input = $('[data-testid="linkedin-chip-file"]') as HTMLInputElement;
     const click = vi.spyOn(input, 'click');
     await act(async () => $('[data-testid="chip-linkedin"]')!.click());

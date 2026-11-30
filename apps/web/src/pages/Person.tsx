@@ -64,7 +64,7 @@ import {
 } from '../engine/facts';
 import { moveChat } from '../engine/move';
 import { checkNotesForPerson } from '../engine/notesCheck';
-import { setRelationshipType, unhidePerson } from '../engine/people';
+import { hidePerson, setRelationshipType, unhidePerson } from '../engine/people';
 import { loadPersonHistory } from '../engine/personHistory';
 import { moveChatGuarded } from '../engine/pipeline';
 import { personSummary, toYou } from '../engine/prep';
@@ -810,7 +810,29 @@ export function PersonPage() {
                 >
                   Find an intro
                 </Button>
-                {/* someone hidden before can still come back; hiding itself is no longer offered */}
+                {/* someone added by mistake, or not worth a card: off the lists, with Undo; hidden, they can come back */}
+                {!person.hiddenAt && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full justify-start"
+                    title="Take this person off People, Today and the map. Nothing is deleted"
+                    data-testid="person-hide"
+                    onClick={async (e) => {
+                      (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute(
+                        'open',
+                      );
+                      await hidePerson(person.id);
+                      toast.push({
+                        text: `${person.firstName} is hidden from People, Today and the map. Nothing was deleted.`,
+                        action: { label: 'Undo', onClick: () => void unhidePerson(person.id) },
+                        ttl: 8000,
+                      });
+                    }}
+                  >
+                    Hide {person.firstName}
+                  </Button>
+                )}
                 {person.hiddenAt && (
                   <Button
                     variant="ghost"
