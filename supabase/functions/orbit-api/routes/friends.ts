@@ -42,6 +42,7 @@ import { normalizeEmail } from '@orbit/core/text/normalize';
 import { toServerDraft } from '../../_shared/compose/drafts.ts';
 import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
+import { friendInviteEmail } from '../../_shared/email/messages.ts';
 import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
 import { networkState, stillImporting } from '../../_shared/friends/network.ts';
 import {
@@ -300,7 +301,12 @@ async function list(ctx: Ctx): Promise<Response> {
 
 interface MailLike {
   configured: boolean;
-  send(m: { to: string; subject: string; text: string }): Promise<{ ok: boolean; error?: string }>;
+  send(m: {
+    to: string;
+    subject: string;
+    text: string;
+    html?: string;
+  }): Promise<{ ok: boolean; error?: string }>;
 }
 
 /**
@@ -316,13 +322,13 @@ async function mailInvite(
   to: string,
   link: string,
 ): Promise<{ via: 'gmail' | 'orbit' } | { via: null; why: 'none' | 'failed'; error?: string }> {
-  const subject = `${firstOf(u)} wants to pool networks with you on Orbit`;
-  const text = [
-    `${nameOf(u)} invited you to be friends on Orbit.`,
-    'Friends pool their networks: you see who they know and how well, they see yours, and intros happen in one tap. Nothing else crosses: not your messages, notes or contact details.',
-    `Open this link to sign in and accept: ${link}`,
-    `It stops working in ${INVITE_DAYS} days.`,
-  ].join('\n\n');
+  // the same words as ever in the plain part, and the designed twin beside it (email/layout.ts)
+  const { subject, text, html } = friendInviteEmail({
+    name: nameOf(u),
+    firstName: firstOf(u),
+    link,
+    days: INVITE_DAYS,
+  });
   const s = ctx.services();
   let tried = false;
   let error: string | undefined;
@@ -336,6 +342,7 @@ async function mailInvite(
         to,
         subject,
         body: text,
+        html,
         draftId: `invite-${inviteId}`,
         date: ctx.now(),
       }),
@@ -354,7 +361,7 @@ async function mailInvite(
   const mailer = (s as unknown as { mailer?: MailLike }).mailer;
   if (mailer?.configured) {
     tried = true;
-    const r = await mailer.send({ to, subject, text }).catch(() => ({ ok: false, error: 'mailer' }));
+    const r = await mailer.send({ to, subject, text, html }).catch(() => ({ ok: false, error: 'mailer' }));
     if (r.ok) return { via: 'orbit' };
     error = r.error ?? error;
   }

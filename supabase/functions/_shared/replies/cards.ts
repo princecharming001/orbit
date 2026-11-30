@@ -7,6 +7,7 @@
  */
 import type { SuggestionKind } from '@orbit/core/types';
 import type { Db } from '../db.ts';
+import { needsYouEmail } from '../email/messages.ts';
 import type { Services } from '../services.ts';
 
 /** A card lives this long unless answered. */
@@ -87,11 +88,7 @@ export async function mailIfAway(
   if (seen && p.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: 'app_open' };
   const [u] = await s.db.sql<{ email: string }>`select email from orbit.users where id = ${userId}::uuid`;
   if (!u?.email) return { sent: false, reason: 'no_email' };
-  const r = await s.mailer.send({
-    to: u.email,
-    subject: `${p.personFirstName} asked one thing`,
-    text: `${p.personFirstName} asked one thing. Reply in Orbit.\n\nhttps://tryorbit.today/inbox`,
-  });
+  const r = await s.mailer.send({ to: u.email, ...needsYouEmail({ personFirstName: p.personFirstName }) });
   if (!r.ok) return { sent: false, reason: r.error };
   await s.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)

@@ -610,10 +610,14 @@ describe('Needs you and /replies/answer (plan 29 §B2.3)', () => {
     await maybeAutoReply(t.db, q.userId, q.messageId, { services: withKey });
     const mails = net.calls.filter(resend);
     expect(mails).toHaveLength(1);
-    const body = mails[0]!.body as { to: string[]; subject: string; text: string };
+    const body = mails[0]!.body as { to: string[]; subject: string; text: string; html: string };
     expect(body.subject).toBe('Omar asked one thing');
     expect(body.text).toContain('Omar asked one thing. Reply in Orbit.');
     expect(body.text).not.toContain('team');
+    // the HTML part is the same nudge in Orbit's layout: the name, the inbox link, and nothing of the reply either
+    expect(body.html).toContain('Omar asked one thing');
+    expect(body.html).toContain('href="https://tryorbit.today/inbox"');
+    expect(body.html).not.toContain('team');
     expect(mails[0]!.headers.authorization).toBe('Bearer re_test');
     // without a key, nothing is mailed and nothing fails
     const noKey = makeServices(agentConfig(net, {}), { db: t.db, now: () => NOW });

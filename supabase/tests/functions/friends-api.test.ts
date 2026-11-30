@@ -3,6 +3,7 @@ import { refreshFriendShares } from '../../functions/_shared/friends/shares.ts';
 import { sqlQueue } from '../../functions/_shared/queue.ts';
 import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
 import { addPerson, addTie, api, fakeNet, jsonRes, signedInUser } from '../helpers/agents.ts';
+import { parseMime } from '../helpers/mime.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
 /**
@@ -660,16 +661,17 @@ describe('one invite an address, and the email really goes (or the student is to
     expect(text).toMatch(/^To: new\.friend@example\.org$/m);
     expect(text).toMatch(new RegExp(`^From: .*<${me.email.replace(/[.+]/g, '\\$&')}>$`, 'm'));
     expect(text).toMatch(/^Subject: Gia wants to pool networks with you on Orbit$/m);
-    // the body is base64 inside the message: the link is in it
-    const body = Buffer.from(
-      text
-        .split(/\r?\n\r?\n/)
-        .slice(1)
-        .join('')
-        .replace(/\s+/g, ''),
-      'base64',
-    ).toString('utf8');
-    expect(body).toContain(r.body.link);
+    // two alternatives, the plain note first and Orbit's layout second, each base64 inside the message: the link is
+    // in both, and the plain one says what it always said
+    const mime = parseMime(raw, true);
+    expect(mime.type).toBe('multipart/alternative');
+    expect(mime.parts.map((p) => p.type)).toEqual(['text/plain', 'text/html']);
+    const [plain, html] = mime.parts;
+    expect(plain!.text).toContain(`Open this link to sign in and accept: ${r.body.link}`);
+    expect(plain!.text).toContain('Nothing else crosses: not your messages, notes or contact details.');
+    expect(html!.text).toContain(`href="${r.body.link}"`);
+    expect(html!.text).toContain('Gia wants to pool networks with you');
+    expect(html!.text).toMatch(/^<!doctype html>/);
     const [row] = await t.db.sql<{ emailed_via: string | null; emailed_at: Date | null }>`
       select emailed_via, emailed_at from orbit.friend_invites where id = ${r.body.invite.id}::uuid`;
     expect(row).toMatchObject({ emailed_via: 'gmail' });
@@ -736,7 +738,12 @@ describe('one invite an address, and the email really goes (or the student is to
     const r = await call<Invite>('/friends/invite', me.token, { email: 'fallback@example.org' });
     expect(r.body).toMatchObject({ status: 'sent', via: 'orbit', invite: { emailed: true } });
     expect(sends(net, RESEND)).toHaveLength(1);
-    expect((sends(net, RESEND)[0]!.body as { to: string[] }).to).toEqual(['fallback@example.org']);
+    const mail = sends(net, RESEND)[0]!.body as { to: string[]; subject: string; text: string; html: string };
+    expect(mail.to).toEqual(['fallback@example.org']);
+    // both parts go to Resend too: the plain note and the layout, the same link in each
+    expect(mail.subject).toBe('Kit wants to pool networks with you on Orbit');
+    expect(mail.text).toContain(`Open this link to sign in and accept: ${r.body.link}`);
+    expect(mail.html).toContain(`href="${r.body.link}"`);
   });
 
   it('nothing could send it: the invite is a link to pass on, says why, and the next tap tries the email again', async () => {

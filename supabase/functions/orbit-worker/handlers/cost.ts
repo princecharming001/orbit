@@ -9,6 +9,7 @@
  * each still billed), with Osmo's and other accounts counted apart; null when the reconciler has not run.
  */
 import type { Db } from '../../_shared/db.ts';
+import { type RenderedEmail, renderEmail } from '../../_shared/email/layout.ts';
 import { type RolesDigest, rolesDigest, rolesDigestLines } from '../../_shared/roles/digest.ts';
 import type { Mailer } from '../../_shared/services.ts';
 import type { JobHandler } from '../worker.ts';
@@ -308,14 +309,11 @@ const LABELS: Record<string, string> = {
   unipileOrphans: 'Unipile LinkedIn accounts Orbit made that no student holds',
 };
 
-/** the email: plain text, numbers first, no em dashes or exclamation marks */
-export function costDigestText(d: CostDigest): string {
+const FULL_DIGEST = 'The full digest is in the audit log (action cost.digest).';
+
+/** everything under the crossed thresholds: the day's totals, the accounts, the roles and the providers */
+function detailLines(d: CostDigest): string[] {
   const lines = [
-    `Orbit spend for ${d.day} (UTC)`,
-    '',
-    'Over the line:',
-    ...d.crossed.map((c) => `- ${LABELS[c.key] ?? c.key}: ${c.value} (limit ${c.limit})`),
-    '',
     `Total recorded: $${d.totalUsd.toFixed(2)}. Anthropic: $${d.anthropicUsd.toFixed(2)}.`,
     `Hunter credits this month: ${d.hunterMonthCredits}.`,
     `Jobs: ${d.jobs.runs} runs, ${d.jobs.errors} errors, ${d.jobs.isolateDeaths} isolate deaths, ${d.jobs.deadLetters} dead letters.`,
@@ -343,8 +341,36 @@ export function costDigestText(d: CostDigest): string {
     for (const p of d.providers.slice(0, 12))
       lines.push(`- ${p.provider} ${p.operation}: $${p.usd.toFixed(4)} over ${p.calls} calls`);
   }
-  lines.push('', 'The full digest is in the audit log (action cost.digest).');
-  return lines.join('\n');
+  return lines;
+}
+
+/** the email's plain part: numbers first, no em dashes or exclamation marks */
+export function costDigestText(d: CostDigest): string {
+  return [
+    `Orbit spend for ${d.day} (UTC)`,
+    '',
+    'Over the line:',
+    ...d.crossed.map((c) => `- ${LABELS[c.key] ?? c.key}: ${c.value} (limit ${c.limit})`),
+    '',
+    ...detailLines(d),
+    '',
+    FULL_DIGEST,
+  ].join('\n');
+}
+
+/** the owner's email: the same numbers in Orbit's layout (email/layout.ts), the plain part beside it */
+export function costDigestEmail(d: CostDigest): RenderedEmail {
+  const n = d.crossed.length;
+  return renderEmail({
+    subject: `Orbit spend ${d.day}: ${n} over the line`,
+    preheader: `Total recorded $${d.totalUsd.toFixed(2)}, Anthropic $${d.anthropicUsd.toFixed(2)}.`,
+    headline: `Spend for ${d.day}`,
+    paragraphs: [`${n === 1 ? 'One number is' : `${n} numbers are`} over the line for the day (UTC).`],
+    rows: d.crossed.map((c) => ({ label: LABELS[c.key] ?? c.key, value: `${c.value} (limit ${c.limit})` })),
+    lines: detailLines(d),
+    footer: ['You get this as the owner when a threshold is crossed.', FULL_DIGEST],
+    text: costDigestText(d),
+  });
 }
 
 export function costHandlers(deps: CostDigestDeps = {}): Record<string, JobHandler> {
@@ -360,11 +386,7 @@ export function costHandlers(deps: CostDigestDeps = {}): Record<string, JobHandl
             select email from orbit.users where id = ${deps.ownerId}::uuid and deleted_at is null`;
           if (!owner) digest.mailError = 'no_owner';
           else {
-            const sent = await deps.mailer.send({
-              to: owner.email,
-              subject: `Orbit spend ${digest.day}: ${digest.crossed.length} over the line`,
-              text: costDigestText(digest),
-            });
+            const sent = await deps.mailer.send({ to: owner.email, ...costDigestEmail(digest) });
             digest.mailed = sent.ok;
             if (!sent.ok) digest.mailError = sent.error;
           }

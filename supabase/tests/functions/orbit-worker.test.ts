@@ -375,11 +375,11 @@ describe('cost.digest (plan 34 E2)', () => {
     t.db.sql<{ details: CostDigest; target_id: string }>`
       select details, target_id from orbit.audit_log where action = 'cost.digest' order by id`;
   const mailer = () => {
-    const sent: { to: string; subject: string; text: string }[] = [];
+    const sent: { to: string; subject: string; text: string; html?: string }[] = [];
     return {
       sent,
       configured: true,
-      send: async (m: { to: string; subject: string; text: string }) => {
+      send: async (m: { to: string; subject: string; text: string; html?: string }) => {
         sent.push(m);
         return { ok: true as const, id: 'm1' };
       },
@@ -444,6 +444,12 @@ describe('cost.digest (plan 34 E2)', () => {
     expect(m.sent[0]!.text).toContain('Anthropic spend in the day');
     expect(m.sent[0]!.text).toContain('Switched off: hunter.');
     expect(m.sent[0]!.text + m.sent[0]!.subject).not.toMatch(/[\u2014!]/);
+    // the HTML part carries the same numbers in Orbit's layout: the crossed lines as rows, the rest as small print
+    const html = m.sent[0]!.html!;
+    expect(html).toContain('Spend for 2026-11-09');
+    expect(html).toContain('Anthropic spend in the day ($)');
+    expect(html).toContain('Switched off: hunter.');
+    expect(html).toContain('The full digest is in the audit log (action cost.digest).');
     const d = (await digestRows())[0]!.details;
     expect(d.crossed.map((c) => c.key)).toEqual(['anthropicUsdDay', 'switchedOff']);
     expect(d.mailed).toBe(true);
