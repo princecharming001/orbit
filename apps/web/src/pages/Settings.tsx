@@ -189,7 +189,8 @@ const SECTION_ALIASES: Record<string, string> = {
   // sections folded into others keep their old addresses
   voice: 'style',
   'voice-notes': 'style',
-  // the pace, the daily limits and the morning brief live with the goals; autopilot itself is gone
+  // the pace, the daily limits and the morning brief live with the goals; autopilot itself is gone. Every old address
+  // that leads to Goals lands on its Pace and limits card, not the top of the page
   autopilot: 'goals',
   limits: 'goals',
   outreach: 'goals',
@@ -205,8 +206,6 @@ const SECTION_ALIASES: Record<string, string> = {
   google: 'integrations',
 };
 
-/** Old addresses of what now sits in Goals' Pace and limits card: they land on that card, not the top of Goals. */
-const PACE_ALIASES = new Set(['autopilot', 'limits', 'outreach', 'autonomy', 'sending', 'schedule', 'pace']);
 
 /**
  * A link from the chat lands on one setting (`/settings/profile#resume`): once that spot is on the page it is
@@ -275,7 +274,7 @@ export function SettingsPage() {
     // the words a student might guess ("writing", "tone") go to the section that has them
     return (
       <Navigate
-        to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash || (PACE_ALIASES.has(section) ? '#sending-limits' : '')}`}
+        to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash || (SECTION_ALIASES[section] === 'goals' ? '#sending-limits' : '')}`}
         replace
       />
     );
