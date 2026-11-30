@@ -54,6 +54,7 @@ export function RowMenu({
   const [up, setUp] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   // below by default; above when the nearest box that clips (or the window) has no room for it below and room above
   useLayoutEffect(() => {
     if (!open) {
@@ -97,6 +98,14 @@ export function RowMenu({
   }, [open]);
   // the arrow keys move between the items that can be picked
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
+    // Escape closes the menu only (not a row or a panel it sits in), and the focus goes back to its button
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+      return;
+    }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const list = [
       ...(box.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? []),
@@ -115,6 +124,7 @@ export function RowMenu({
     <div ref={box} className={cx('relative', className)}>
       {trigger ? (
         <Button
+          ref={button}
           type="button"
           size="sm"
           variant={triggerVariant}
@@ -134,6 +144,7 @@ export function RowMenu({
         </Button>
       ) : (
         <button
+          ref={button}
           type="button"
           onClick={toggle}
           disabled={disabled}
