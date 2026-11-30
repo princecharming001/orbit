@@ -1598,12 +1598,14 @@ async function addByHand(
   await page.getByTestId('add-person-company').fill(company);
   if (how.email) await page.getByTestId('add-person-email').fill(how.email);
   if (how.linkedin) await page.getByTestId('add-person-linkedin').fill(how.linkedin);
+  // the form names both choices; this is the pipeline one
+  await expect(page.getByTestId('add-person-save')).toHaveText('Add to pipeline');
   await page.getByTestId('add-person-save').click();
-  // added to the Pipeline; the toast opens their page
-  await page
-    .getByTestId('toasts')
-    .getByRole('button', { name: /^Open / })
-    .click();
+  // added to the Pipeline: the toast says where, with Undo, and their card opens their page
+  await expect(page.getByTestId('toasts')).toContainText(`Added ${name} to your pipeline, under To contact.`);
+  await expect(page.getByTestId('toasts').getByRole('button', { name: 'Undo' })).toBeVisible();
+  await page.goto('people?view=list');
+  await page.getByRole('link', { name }).first().click();
   await expect(page).toHaveURL(/\/people\//);
 }
 
@@ -2169,10 +2171,9 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await page.getByTestId('add-person-company').fill('McKinsey');
     await page.getByTestId('add-person-email').fill('rachel.kim@mckinsey.com');
     await page.getByTestId('add-person-save').click();
-    await page
-      .getByTestId('toasts')
-      .getByRole('button', { name: /^open rachel$/i })
-      .click();
+    await expect(page.getByTestId('toasts')).toContainText('Added Rachel Kim to your pipeline');
+    await page.goto('people?view=list');
+    await page.getByRole('link', { name: 'Rachel Kim' }).first().click();
     await expect(page).toHaveURL(/\/people\//);
     await page.getByTestId('person-write').click();
     await page.getByRole('button', { name: /^open email to rachel$/i }).click();
@@ -2742,12 +2743,18 @@ test.describe('Discover: a feed of new people', () => {
       await cards.filter({ hasText: saved }).getByTestId('found-save').click({ timeout: 5_000 });
     }).toPass({ timeout: 60_000 });
     // the save writes them into Orbit while the LinkedIn sync started on connect may still be writing: allow for it
-    await expect(page.getByTestId('toasts')).toContainText(new RegExp(`saved ${saved.split(' ')[0]}`, 'i'), {
-      timeout: 15_000,
-    });
+    await expect(page.getByTestId('toasts')).toContainText(
+      `Saved ${saved.split(' ')[0]} to People. Not added to your pipeline.`,
+      { timeout: 15_000 },
+    );
+    await expect(page.getByTestId('toasts').getByRole('button', { name: 'Undo' })).toBeVisible();
     await expect(cards.filter({ hasText: saved })).toHaveCount(0);
     await page.goto('people?view=list');
     await expect(page.getByRole('link', { name: saved }).first()).toBeVisible();
+    // saved is only saved: no card for them on the pipeline
+    await page.goto('pipeline');
+    await expect(page.locator('[data-testid^="chat-card-"]').first()).toBeVisible();
+    await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: saved })).toHaveCount(0);
   });
 
   test('Discover on a phone: one column, picks swipe sideways, nothing wider than the screen', async ({
