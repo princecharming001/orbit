@@ -27,11 +27,11 @@ import type { ChatClient } from './client';
 import { type Effort, type EffortChoice, JUDGEMENT_TOOLS, pickEffort } from './effort';
 import type { ExecuteFn } from './loop';
 import { chatMode, chatModeNote } from './mode';
-import { ORBIT_NOTE } from './orbitNote';
+import { isOrbitText, ORBIT_NOTE } from './orbitNote';
 import { type RouterIntent, routeUtterance } from './router';
 import { routerContextFor } from './routerContext';
 import { threadContextFor } from './routerThread';
-import { ChatStore, conversationNonce } from './store';
+import { ChatStore, conversationNonce, toolResultsOf } from './store';
 
 export { chatMode, chatModeNote } from './mode';
 export { ChatStore } from './store';
@@ -197,9 +197,12 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
     conversation: ChatConversation,
     text: string,
     onEvent: (e: TurnEvent) => void,
+    /** the student's message is already the last stored row (a turn picked up again): it is not stored twice */
+    stored = false,
   ): Promise<void> => {
     const user = getUser();
-    await store.append(conversation.id, { role: 'user', content: [{ type: 'text', text }] }, clock());
+    if (!stored)
+      await store.append(conversation.id, { role: 'user', content: [{ type: 'text', text }] }, clock());
     const [first, thread] = await Promise.all([
       routerContextFor(user.id, clock()),
       threadContextFor(store, conversation.id),
@@ -410,6 +413,53 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
       // account mode: memories and a possible goal from this turn, on the server, never awaited (afterTurn.ts)
       if (finished && !signal?.aborted)
         void learnAfterTurn({ user: getUser(), conversationId: conversation.id, store, onEvent });
+    },
+
+    async resume(conversationId, onEvent, signal) {
+      const conversation = await store.getConversation(conversationId);
+      if (!conversation || conversation.model !== MODEL) return false;
+      // what the model would read next: a turn is picked up only where a message still waits for its answer (the
+      // student's own, or the results of the tools that ran before the connection dropped)
+      const rows = await store.replayableRows(conversationId);
+      const last = rows.at(-1);
+      if (last?.role !== 'user') return false;
+      const asked = [...rows].reverse().find((r) => !!studentWords(r));
+      const said = asked ? studentWords(asked) : '';
+      if (!asked || !said) return false;
+      // anything else at the end (an Approve or Cancel line since) is the start of something new, not this turn
+      if (last !== asked && !toolResultsOf(last.content).length) return false;
+      await refreshPrefs();
+      let finished = false;
+      const watch = (e: TurnEvent) => {
+        if (e.type === 'done') finished = true;
+        onEvent(e);
+      };
+      const picked = /\[rec [^\]\s]+\]/.test(said) && /^add (?:them |these |those )?to people\b/i.test(said);
+      const client = chatMode() === 'router' || picked ? undefined : await getClient();
+      if (!client) {
+        // without the model a turn is one pass over the student's words: only one that had stored nothing yet
+        if (last !== asked) return false;
+        await routerTurn(conversation, said, watch, true);
+      } else
+        await (await import('./loop')).runTurn(
+          {
+            client,
+            registry: deps.registry,
+            execute: deps.execute,
+            store,
+            user: getUser(),
+            conversation,
+            now: clock,
+            prefixMismatch: deps.prefixMismatch,
+          },
+          [],
+          watch,
+          signal,
+          { said },
+        );
+      if (finished && !signal?.aborted)
+        void learnAfterTurn({ user: getUser(), conversationId: conversation.id, store, onEvent });
+      return true;
     },
 
     chips: (): ChipSpec[] => chipsFor(deps.registry),
@@ -628,6 +678,15 @@ export async function attachInput(
   if (keys.has('mimeType') && file.type) input.mimeType = file.type;
   if (keys.has('title') && kind === 'note') input.title = file.name.replace(/\.[a-z0-9]+$/i, '');
   return input;
+}
+
+/** The student's own words in a stored row (never Orbit's note after them, a tool's results or a context row). */
+export function studentWords(row: ChatMessage): string {
+  if (row.role !== 'user' || row.meta || !Array.isArray(row.content)) return '';
+  return (row.content as { type?: string; text?: unknown }[])
+    .map((b) => (b.type === 'text' && typeof b.text === 'string' && !isOrbitText(b.text) ? b.text : ''))
+    .join(' ')
+    .trim();
 }
 
 /**
