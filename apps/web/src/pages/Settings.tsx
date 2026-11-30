@@ -206,7 +206,6 @@ const SECTION_ALIASES: Record<string, string> = {
   google: 'integrations',
 };
 
-
 /**
  * A link from the chat lands on one setting (`/settings/profile#resume`): once that spot is on the page it is
  * scrolled into the middle and lit for a moment, and a field takes the cursor, so the student never hunts for it.
