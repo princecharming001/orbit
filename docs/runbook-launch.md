@@ -1,0 +1,128 @@
+# Orbit launch runbook
+
+What to do when something goes wrong, and what to check before launch. Written 2026-11-30.
+The Supabase project is shared with other products. Only ever touch things whose name starts with `orbit`.
+
+## 1. Stop buttons (no deploy needed)
+
+Sign in as the owner, open Settings, then Launch. Under "Stop buttons" there are four switches. All are on by
+default. Turning one off asks you to confirm. It holds everywhere within 30 seconds.
+
+| Switch | What turning it off does | What happens to work in flight |
+|---|---|---|
+| Sending | Nothing is sent for any student, by tap or on Orbit's own. | Approved emails stay approved and go out when you turn it back on. A LinkedIn, Instagram or X message goes back to the student's drafts with a note to send it again. |
+| Automatic sends | Orbit sends nothing on its own (autopilot first messages, automatic replies, follow-ups it approved). Students can still send by tap. | What Orbit had approved waits and goes out when you turn it back on. New replies wait as drafts for the student. |
+| LinkedIn warm-ups | No automated profile view, like or comment runs. | Each warm-up keeps its place and carries on when you turn it back on. |
+| New sign-ups | Nobody new can create an account. They see "Orbit is not taking new sign-ups right now." | Students who already have an account sign in as usual. |
+
+The row shows how many messages are waiting behind a send switch. Turning it back on sends them at once.
+
+If the app itself is down, flip a switch in the Supabase SQL editor instead. Use `false` to turn off, `true` to turn on:
+
+```sql
+select public.orbit_provider_switch_set('sends', false, 'incident');
+-- names: sends, auto_sends, warmups, signups
+select provider, enabled, updated_at from orbit_private.provider_switches order by 1;
+```
+
+A switch flipped in SQL holds within 30 seconds. Turning `sends` back on in SQL does not push the waiting emails at
+once: each one is looked at again within 5 minutes. Turning it on from the Launch screen sends them straight away.
+
+Other switches that already existed, in the same table (they take up to 5 minutes): `anthropic`, `hunter`, `apollo`,
+`exa`, `unipile_reads`, `village`, `web_search`, `enrow`, `icypeas`, `reoon`. The Launch screen also has the switches
+for Instagram, X, Texts and the Roles tab.
+
+## 2. Pause the worker
+
+The worker runs every minute from a scheduled job. Pausing it stops all background work: syncing, scoring,
+scheduled sends and warm-ups. A send made directly by a student's tap still goes, so use the Sending switch for that.
+
+```sql
+-- pause
+select cron.alter_job(jobid, active := false) from cron.job where jobname = 'orbit-worker-tick';
+-- resume
+select cron.alter_job(jobid, active := true) from cron.job where jobname = 'orbit-worker-tick';
+-- check
+select jobname, schedule, active from cron.job where jobname like 'orbit-%' order by 1;
+```
+
+Jobs wait in their queues while the worker is paused and run when it resumes. Nothing is lost.
+
+## 3. Roll back a function
+
+Supabase has no undo button for a function. Rolling back means deploying the bundle from an earlier commit.
+
+1. Find the commit that last worked: `git log --oneline -- supabase/functions/orbit-api/dist/index.js`
+2. Check it out in a separate folder, so your working copy is untouched:
+   `git worktree add ../orbit-rollback <sha>`
+3. Deploy that one function from there:
+   `cd ../orbit-rollback && supabase functions deploy orbit-api --project-ref <ref>`
+4. Confirm: `curl -i https://<ref>.supabase.co/functions/v1/orbit-api/auth/me` answers 401 with a JSON error.
+   If it answers "Invalid JWT", the JWT check got turned on. Deploy again from a commit that has `supabase/config.toml`,
+   or add `--no-verify-jwt`.
+5. Remove the folder: `git worktree remove ../orbit-rollback`
+
+The same steps work for `orbit-worker`, `orbit-webhooks`, `orbit-notify`, `orbit-connectors` and `orbit-research`.
+`orbit-claude` and `orbit-notes` are deployed from source, not a bundle, so use
+`git log --oneline -- supabase/functions/orbit-claude` to find the commit.
+
+A migration is never rolled back by hand. Migrations only add things, so an older function runs fine on a newer
+database. If a migration itself is the problem, write a new one that fixes it.
+
+## 4. Where the logs are
+
+- Function logs: Supabase dashboard, Edge Functions, pick the function, Logs. Each request is one JSON line with
+  `route`, `status`, `duration_ms`, `request_id` and a scrambled user id. No names, addresses or message text.
+- A crash in a student's browser: search the `orbit-api` logs for `client_error`. The line has the error name, the
+  message, the top of the stack, the page and the build.
+- A request a student reports: ask for the request id, or search by route and time.
+- Background jobs: table `orbit.job_runs` (30 days), failures in `orbit.dead_letters` (90 days).
+- What Orbit did for a student: table `orbit.audit_log`. Switch flips are there as `switch.on` and `switch.off`.
+- Health: `select orbit.health();` shows queue depth, dead letters and accounts that need a new sign-in.
+- Cost: Settings, Costs in the app (the owner only), and the daily digest email.
+
+## 5. Before launch: Supabase dashboard (owner)
+
+- [ ] Backups: Database, Backups shows a daily backup from the last 24 hours.
+- [ ] Point in time recovery is on (a paid add-on). Without it a bad day can lose up to 24 hours.
+- [ ] Do one restore into a scratch project and open the app against it.
+- [ ] SSL enforcement is on (Database, Settings).
+- [ ] Security Advisor shows zero errors (Advisors, Security).
+- [ ] Network restrictions limit direct database access to the addresses that need it.
+- [ ] MFA is on for every Supabase, GitHub and Google Cloud account that can reach Orbit.
+- [ ] The new migrations are applied, in order, and the functions that changed are deployed.
+- [ ] `ORBIT_ALLOW_LOCALHOST` is NOT set on the production project. Set it to `1` only on a project used for development.
+- [ ] Function secrets are set and none is in the repo: `supabase secrets list` shows names only.
+- [ ] `ORBIT_GLOBAL_DAILY_USD` is raised for launch volume. `ORBIT_ANON_DAILY_USD` (default 3) caps people who are not signed in.
+- [ ] Two functions in the project are not in this repo: `orbit-migrate` and `orbit-probe`. Delete them if they are not needed.
+
+## 6. Uptime checks to set up (owner)
+
+Use any uptime service (Better Stack, UptimeRobot, Checkly). Check every minute and alert by text or phone.
+
+| Check | Expect |
+|---|---|
+| `GET https://tryorbit.today/` | 200, and the page contains "Orbit" |
+| `GET https://<ref>.supabase.co/functions/v1/orbit-api/auth/me` | 401 (the API is up and refusing a missing session) |
+| `OPTIONS https://<ref>.supabase.co/functions/v1/orbit-claude/v1/messages` with header `Origin: https://tryorbit.today` | 204 |
+| `GET https://tryorbit.today/privacy/` | 200 |
+
+Also alert when the daily cost digest email does not arrive, and when `orbit.health()` shows dead letters growing.
+There is no status page yet. Set one up with the same uptime service and link it from the app.
+
+## 7. Mail DNS to verify (owner)
+
+Orbit's own email (ready notices, friend invitations) is sent by Resend from the address in `RESEND_FROM`,
+by default `orbit@tryorbit.today`. For the domain that address is on, check:
+
+- [ ] SPF: a TXT record on the sending domain that includes Resend, as shown on Resend's domain page.
+- [ ] DKIM: the CNAME or TXT records Resend lists for the domain are present, and Resend shows the domain as verified.
+- [ ] DMARC: a TXT record at `_dmarc.<domain>`. Start with `v=DMARC1; p=none; rua=mailto:<your address>`, read the
+      reports for two weeks, then move to `p=quarantine`.
+- [ ] Send a test to a Gmail and an Outlook address. Open the original message and confirm SPF, DKIM and DMARC all say pass.
+
+Emails a student approves do not use this. They are sent through the student's own Gmail.
+
+## 8. If you are not sure
+
+Turn Sending off first. It costs nothing, loses nothing, and gives you time to look.
