@@ -103,7 +103,10 @@ export function PeopleList({
   nextFor,
   move,
   selection,
+  onStartChat,
 }: {
+  /** "Start a chat" writes the first message where the student is, instead of opening the person's page */
+  onStartChat?: (personId: string) => void;
   people: Person[];
   chatFor: (personId: string) => CoffeeChat | undefined;
   nextFor: (chatId: string, personId: string) => Suggestion | undefined;
@@ -252,6 +255,12 @@ export function PeopleList({
                       <Link
                         to={`/people/${p.id}`}
                         className="inline-flex min-w-0 items-center gap-2 font-medium hover:underline"
+                        // while picking people the name picks too: a slip onto it must not open a page and lose the picks
+                        onClick={(e) => {
+                          if (!selection) return;
+                          e.preventDefault();
+                          toggle(p.id);
+                        }}
                       >
                         <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={24} />
                         <span className="min-w-0 truncate" data-testid="person-name">
@@ -341,6 +350,12 @@ export function PeopleList({
                       <Link
                         to={`/people/${p.id}?draft=outreach`}
                         className="text-[12.5px] text-accent font-medium hover:underline"
+                        // the first message opens over the list (the page passes how); the link still works without it
+                        onClick={(e) => {
+                          if (!onStartChat || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                          e.preventDefault();
+                          onStartChat(p.id);
+                        }}
                         data-testid="list-start-chat"
                       >
                         Start a chat

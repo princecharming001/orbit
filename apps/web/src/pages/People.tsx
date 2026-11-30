@@ -15,7 +15,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { CompaniesView } from '../components/people/CompaniesView';
-import { NextStepPanel } from '../components/people/NextStep';
+import { StepDrawers, useWriteHere } from '../components/DraftDrawer';
 import { PeopleList, SelectionBar } from '../components/people/PeopleList';
 import { BoardSkeleton, type ChatRow, PipelineBoard } from '../components/people/PipelineBoard';
 import { QUIET_DAYS, STAGE_COLOR, useNarrow, wentQuiet } from '../components/people/shared';
@@ -209,12 +209,18 @@ export function People() {
     return found.slice().sort((a, b) => rank(a) - rank(b));
   }, [people, known, chats, chatByPerson, q, filter, sort, showClosed, targetNames]);
   // plan 38: pick many people and write to them all from Send to many
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // kept while the student is away (state/viewState): a profile opened part way through costs no picks
+  const [selecting, setSelecting] = useViewState(`people:selecting:${userId ?? ''}`, false);
+  const [selected, setSelected] = useViewState<Set<string>>(`people:selected:${userId ?? ''}`, new Set());
+  // "Start a chat" on a row: the first message opens over the list
+  const { write: writeHere } = useWriteHere(user);
   const writeToSelected = async () => {
     if (!user || !selected.size) return;
     const ids = list.map((p) => p.id).filter((id) => selected.has(id));
     const b = await createBatch(user, ids);
+    // the picks became the batch: the list is back to a plain list for the next visit
+    setSelecting(false);
+    setSelected(new Set());
     nav(`/send?batch=${b.id}`);
   };
   const updateParams = (change: (p: URLSearchParams) => void) => {
@@ -459,6 +465,7 @@ export function People() {
               chatFor={(id) => chatByPerson.get(id)}
               nextFor={nextFor}
               move={move}
+              onStartChat={(id) => void writeHere(id)}
               selection={
                 selecting
                   ? {
@@ -531,7 +538,7 @@ export function People() {
       )}
       {dialogs}
       {/* a next step's pill (on a board card or a list row) opens here, over the page, not in Drafts */}
-      <NextStepPanel />
+      <StepDrawers />
     </div>
   );
 }
