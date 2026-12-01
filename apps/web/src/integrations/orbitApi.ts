@@ -390,6 +390,38 @@ export interface ApiRoutes {
       | { ok: false; reason: 'not_connected' | 'unconfigured' | 'limit' | 'error' }
     ),
   ];
+  /**
+   * Discover's Refresh (orbit-api routes/discover.ts): new people for the student's goals, from the people found
+   * before and not shown yet, then LinkedIn searches; never anyone in `exclude`, shown in the last 14 days, or already
+   * in Orbit.
+   */
+  '/discover/refresh': [
+    {
+      queries: {
+        key: string;
+        keywords?: string;
+        title?: string;
+        company?: string;
+        school?: string;
+        location?: string;
+        why?: string;
+        cursor?: string;
+      }[];
+      exclude: string[];
+      want?: number;
+    },
+    (
+      | {
+          ok: true;
+          people: (import('./unipile').LinkedInFound & { queryKey: string; why?: string })[];
+          searches: number;
+          progress: Record<string, { cursor?: string; done: boolean }>;
+          left: number;
+          stopped?: 'budget' | 'limit' | 'not_connected' | 'unconfigured' | 'error';
+        }
+      | { ok: false; reason: 'not_connected' | 'unconfigured' | 'budget' | 'limit' | 'error' }
+    ),
+  ];
   '/linkedin/reader': [
     Record<string, never>,
     { ok: true; accountId: string; token: string } | { ok: false; reason: 'not_connected' | 'unconfigured' },

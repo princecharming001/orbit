@@ -42617,7 +42617,9 @@ function createUnipileSync(opts) {
     },
     async searchPeople(accountId, keywords, o = {}) {
       if (!configured2) return no2();
-      const company = o.company?.trim();
+      const advanced = Object.fromEntries(
+        ["company", "title", "school"].map((k) => [k, o[k]?.trim()]).filter(([, v]) => !!v)
+      );
       const r = await requestJson(opts, {
         provider: "unipile",
         url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
@@ -42627,8 +42629,8 @@ function createUnipileSync(opts) {
           api: "classic",
           category: "people",
           ...keywords.trim() ? { keywords } : {},
-          ...company ? { advanced_keywords: { company } } : {},
-          network_distance: [1, 2, 3]
+          ...Object.keys(advanced).length ? { advanced_keywords: advanced } : {},
+          network_distance: o.distance?.length ? o.distance : [1, 2, 3]
         },
         schema: page(unipileSearchItemSchema2)
       });

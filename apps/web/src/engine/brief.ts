@@ -2412,11 +2412,16 @@ export async function markWarmUpAction(
  * Rank the student's own network for Discover and the first-message cards: continuous fit and reach (core
  * recommendPeople), learning from who they wrote to (people who replied count double) and from the cards they turned
  * down. `batchSize` people are added per run (10 by default; Discover asks for more, since its feed mixes them in).
+ *
+ * Discover's Refresh passes `exclude` (the people on screen, who are about to move out) and `floor` (the Match and
+ * rank a network card needs to be shown, DISCOVER_MIN_MATCH and DISCOVER_MIN_SCORE): the batch is then drawn from
+ * people who clear it. Without the floor the batch was the next best by rank, often all below it: written as new,
+ * shown to nobody, and kept out of every Refresh for two weeks, so Refresh said "nobody new" with plenty left.
  */
 export async function recommendationsRefresh(
   user: User,
   now = new Date(),
-  opts: { batchSize?: number } = {},
+  opts: { batchSize?: number; exclude?: Iterable<string>; floor?: { match: number; score: number } } = {},
 ): Promise<number> {
   const { recommendPeople } = await import('@orbit/core');
   const [goals, targetCompanies, resumeFacets, people, chats, existing, signals, touches] = await Promise.all(
@@ -2444,7 +2449,8 @@ export async function recommendationsRefresh(
       )
       .map((r) => r.personId),
   );
-  const recs = recommendPeople({
+  for (const id of opts.exclude ?? []) recent.add(id);
+  const ranked = recommendPeople({
     userId: user.id,
     user: {
       school: user.school,
@@ -2461,12 +2467,17 @@ export async function recommendationsRefresh(
     pathStrength: (id) => bestPathStrength(g, id),
     recentlyRecommended: recent,
     now,
-    batchSize: opts.batchSize,
+    // with a floor, everyone is ranked and the batch is cut after it (the order, alumni and per-company caps kept)
+    batchSize: opts.floor ? Number.MAX_SAFE_INTEGER : opts.batchSize,
     outreach: signals.outreach,
     dismissed: signals.dismissed,
     // written to lately with no answer yet: not suggested again
     contacted: waitingSet(touches, now),
   });
+  const floor = opts.floor;
+  const recs = floor
+    ? ranked.filter((r) => r.fitScore >= floor.match && r.score >= floor.score).slice(0, opts.batchSize ?? 10)
+    : ranked;
   const named = new Map(people.map((p) => [p.id, p]));
   // a way in found after ranking raises the reply odds, and the rank with them
   const lift = (r: (typeof recs)[number], by: number) => {
