@@ -57,6 +57,12 @@ export interface ScriptTurn {
   error?: { status: number; type: string; message: string };
   /** stream the content, then hold the connection open until the request is aborted */
   hang?: boolean;
+  /**
+   * Lose the connection after this many frames of the stream: `error` the way wifi dropping does (the read fails with
+   * the browser's network error), `close` the way a proxy does (the stream just ends, with no stop reason). A text
+   * turn's frames are message_start, the block's start, then its three deltas: `after: 4` cuts after two of them.
+   */
+  cut?: { after: number; how?: 'error' | 'close' };
 }
 
 export interface RecordedRequest {
@@ -268,6 +274,25 @@ export function scriptedFetch(script: ScriptTurn[] = []): FakeAnthropic {
     const frames = encodeTurn(turn, body?.model ?? 'unknown');
     const enc = new TextEncoder();
     const signal = init?.signal;
+    if (turn.cut) {
+      const { after, how } = turn.cut;
+      let sent = 0;
+      // one frame per read, so every frame before the cut is delivered before the connection goes
+      const broken = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent < Math.min(after, frames.length)) {
+            controller.enqueue(enc.encode(frames[sent++]!));
+            return;
+          }
+          if (how === 'close') controller.close();
+          else controller.error(new TypeError('network error'));
+        },
+      });
+      return new Response(broken, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream', 'request-id': nextId('req') },
+      });
+    }
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         for (const f of frames.slice(0, turn.hang ? -2 : frames.length)) controller.enqueue(enc.encode(f));

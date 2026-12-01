@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
+import { AGE_TERMS_TEXT, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import type { LiveConnectResult } from '../engine/linkedinLive';
 import { SessionProvider } from '../state/session';
 import { Onboarding } from './Onboarding';
@@ -353,5 +354,145 @@ describe('the written questions (plan 24)', () => {
     // the next step is LinkedIn
     expect(host.querySelector('h1')?.textContent).toMatch(/LinkedIn/);
     done();
+  });
+});
+
+describe('18 or older, and the terms (launch audit item 15)', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    localStorage.clear();
+  });
+  const primary = (host: HTMLElement, label: RegExp) =>
+    [...host.querySelectorAll('button')].find((b) => label.test(b.textContent ?? '')) as HTMLButtonElement;
+  const fillYou = async (q: (id: string) => HTMLElement | null) => {
+    await act(async () => type(q('ob-email') as HTMLInputElement, 'sam@umich.edu'));
+    const year = q('ob-year') as HTMLSelectElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+      setter.call(year, year.options[1]!.value);
+      year.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  };
+
+  it('the first step a student sees asks, with links to the Terms and the Privacy Policy, and waits for the tick', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/1', 2);
+    await fillYou(q);
+    const box = q('ob-age-terms') as HTMLInputElement;
+    expect(box.type).toBe('checkbox');
+    expect(box.required).toBe(true);
+    expect(box.checked).toBe(false);
+    const label = box.closest('label')!;
+    expect(label.textContent).toBe('I am 18 or older and agree to the Terms and Privacy Policy.');
+    expect([...label.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Terms', '/terms/'],
+      ['Privacy Policy', '/privacy/'],
+    ]);
+    // everything else is filled in: only the box holds Continue back, and the page says so
+    const go = primary(host, /^Continue$/);
+    expect(go.disabled).toBe(true);
+    expect(host.textContent).toContain('Tick the box to continue.');
+    await act(async () => box.click());
+    expect(go.disabled).toBe(false);
+    expect(host.textContent).not.toContain('Tick the box to continue.');
+    const before = Date.now();
+    await act(async () => go.click());
+    await settle();
+    // setup moved on, and the time they confirmed is on their settings in this browser
+    expect(host.querySelector('h1')?.textContent).not.toMatch(/Tell us about you/);
+    const user = (await db.users.toArray())[0]!;
+    const at = ((await db.settings.get(user.id)) as { adultConfirmedAt?: string }).adultConfirmedAt!;
+    expect(Date.parse(at)).toBeGreaterThanOrEqual(before - 1000);
+    expect(await adultConfirmedAt(user.id)).toBe(at);
+    done();
+  });
+
+  it('is asked once: a student who ticked it never sees it again', async () => {
+    const first = await renderSetup('/onboarding/1', 2);
+    await fillYou(first.q);
+    await act(async () => (first.q('ob-age-terms') as HTMLInputElement).click());
+    await act(async () => primary(first.host, /^Continue$/).click());
+    await settle();
+    first.done();
+    const user = (await db.users.toArray())[0]!;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/onboarding/1']}>
+          <SessionProvider>
+            <Routes>
+              <Route path="/onboarding/:step" element={<Onboarding />} />
+            </Routes>
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    await settle();
+    expect(user.id).toBeTruthy();
+    expect(host.querySelector('[data-testid="ob-name"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="ob-age-terms"]')).toBeNull();
+    act(() => root.unmount());
+  });
+
+  it('Welcome asks too when that is where they start, and does not go on without it', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/0', 1);
+    expect(q('ob-welcome')).not.toBeNull();
+    const start = primary(host, /^Get started$/);
+    expect(start.disabled).toBe(true);
+    await act(async () => start.click());
+    await settle();
+    expect(q('ob-welcome')).not.toBeNull();
+    await act(async () => (q('ob-age-terms') as HTMLInputElement).click());
+    expect(start.disabled).toBe(false);
+    await act(async () => start.click());
+    await settle();
+    expect(q('ob-welcome')).toBeNull();
+    // the next step does not ask a second time
+    expect(q('ob-name')).not.toBeNull();
+    expect(q('ob-age-terms')).toBeNull();
+    done();
+  });
+
+  it('a tick given just before signing in with Google goes with them to the account profile, once', async () => {
+    const before = await createLocalUser({ fullName: 'Sam Okafor' });
+    const at = await confirmAdult(before.id, { carry: true });
+    // signing in makes them another profile in this browser
+    const account = await createLocalUser({ fullName: 'Sam Okafor', email: 'sam@umich.edu' });
+    expect(await adultConfirmedAt(account.id)).toBe(at);
+    // it was theirs alone: the next new profile in this browser is asked
+    const other = await createLocalUser({ fullName: 'Someone Else' });
+    expect(await adultConfirmedAt(other.id)).toBeUndefined();
+    // and one given without that hop stays with the profile it was given on
+    const plain = await createLocalUser({ fullName: 'Plain' });
+    await confirmAdult(plain.id);
+    const next = await createLocalUser({ fullName: 'Next' });
+    expect(await adultConfirmedAt(next.id)).toBeUndefined();
+  });
+
+  it('back from Google sign-in, the step opens with the tick they gave, keeps it, and never asks again', async () => {
+    const before = await createLocalUser({ fullName: 'Sam Okafor' });
+    const at = await confirmAdult(before.id, { carry: true });
+    // signing in made them another profile in this browser; the step reads the tick in a live query, which only reads
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { q, done } = await renderSetup('/onboarding/1', 2);
+    expect(q('ob-name')).not.toBeNull();
+    expect(q('ob-age-terms')).toBeNull();
+    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/ReadOnlyError|liveQuery/);
+    // and it is kept on this profile, and the carry is over
+    const account = (await db.users.toArray()).find((u) => u.id !== before.id)!;
+    await vi.waitFor(async () =>
+      expect(((await db.settings.get(account.id)) as { adultConfirmedAt?: string }).adultConfirmedAt).toBe(
+        at,
+      ),
+    );
+    expect(localStorage.getItem('orbit:adult-confirmed')).toBeNull();
+    errors.mockRestore();
+    done();
+  });
+
+  it('the words have no em dash and no exclamation mark', () => {
+    expect(AGE_TERMS_TEXT).toBe('I am 18 or older and agree to the Terms and Privacy Policy');
+    expect(AGE_TERMS_TEXT).not.toMatch(/[—–!]/);
   });
 });

@@ -98,6 +98,38 @@ export class TruncatedToolInput extends Error {
   }
 }
 
+/** The answer's stream closed before the message was whole (no stop reason): the connection was cut on the way. */
+export class StreamCut extends Error {
+  constructor() {
+    super('the stream ended before the message was complete');
+    this.name = 'StreamCut';
+  }
+}
+
+/**
+ * The connection was lost while an answer was on its way (wifi dropped, the laptop slept, a proxy closed the stream):
+ * not an answer from the API, not the student's Stop, and not tool JSON the SDK could not read (which the loop sends
+ * again). The SDK wraps the browser's own read error in a plain AnthropicError.
+ */
+export function connectionLost(err: unknown): boolean {
+  if (err instanceof StreamCut || err instanceof Anthropic.APIConnectionError) return true;
+  if (err instanceof Anthropic.APIError || err instanceof TruncatedToolInput || err instanceof LlmError)
+    return false;
+  const cause = (err as { cause?: unknown } | null)?.cause;
+  const text = `${err instanceof Error ? err.message : String(err)} ${cause instanceof Error ? cause.message : ''}`;
+  if (/parse/i.test(text)) return false;
+  // each browser's words for a read that broke: Chrome "network error", Firefox "Error in body stream", Safari
+  // "Load failed" or "The network connection was lost", and the SDK's own for a stream that closed early
+  return /network|failed to fetch|fetch failed|load failed|terminated|connection|body stream|ended without/i.test(
+    text,
+  );
+}
+
+/** What a turn that picks up a stored one needs: the student's own words of that turn, as they typed them. */
+export interface ResumeTurn {
+  said: string;
+}
+
 /**
  * The results whose data holds third-party text (an email, a note, a LinkedIn field). In the chat loop a tool's own
  * `wrap` only neutralizes such text and marks the result here; the loop then wraps the whole projected data once,
@@ -537,33 +569,51 @@ function storedUsage(u: Anthropic.Beta.BetaUsage): StoredUsage {
   };
 }
 
+/**
+ * One turn of the chat. Normally the student's message (`userBlocks`) is stored and answered. With `resume` nothing
+ * new is stored for the student: the turn picks up the stored conversation where it stopped (the connection dropped
+ * mid-answer, a failure, Stop), so Retry never stores their words a second time, and the tools that already ran are
+ * in the history with their results and do not run again.
+ */
 export async function runTurn(
   deps: TurnDeps,
   userBlocks: Anthropic.Beta.BetaContentBlockParam[],
   onEvent: (e: TurnEvent) => void,
   signal?: AbortSignal,
+  resume?: ResumeTurn,
 ): Promise<void> {
   const { store, conversation, user, registry } = deps;
   const clock = deps.now ?? (() => new Date());
   // the student's own words this turn: a tool that reads an ask (find_people) checks the model's restating against them
-  const typed = userBlocks
-    .flatMap((b) => (b.type === 'text' ? [b.text] : []))
-    .join(' ')
+  const typed = (
+    resume ? resume.said : userBlocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join(' ')
+  )
     .replace(/\s+/g, ' ')
     .trim();
   const nonce = conversationNonce(conversation.id);
   const { wrap } = makeWrap(nonce);
+  // the words of the request now streaming, as shown: kept if the connection drops before the message is whole
+  let partial = '';
 
-  const fail = async (e: LlmError): Promise<void> => {
+  const fail = async (e: LlmError, cut = false): Promise<void> => {
     recordFailure(e);
     const message = failureMessage(e);
+    // the connection dropped mid-answer: the words already on screen are kept as an interrupted row, for the thread
+    // only (`history()` leaves it out, like the note below), so a reload still shows them
+    const interrupted = cut && !!partial.trim();
+    if (interrupted)
+      await store.append(
+        conversation.id,
+        { role: 'assistant', content: [{ type: 'text', text: partial }], meta: 'interrupted' },
+        clock(),
+      );
     // a note for the thread only: `history()` leaves meta 'error' rows out of the next request
     await store.append(
       conversation.id,
       { role: 'system', content: [{ type: 'text', text: message }], meta: 'error' },
       clock(),
     );
-    onEvent({ type: 'error', message, kind: eventKind(e) });
+    onEvent({ type: 'error', message, kind: eventKind(e), ...(interrupted ? { interrupted: true } : {}) });
   };
 
   // one request is reserved per turn before anything is sent; the cap error means nothing happened
@@ -580,8 +630,10 @@ export async function runTurn(
   const history = await store.history(conversation.id);
   // the level for this reply: a per-message change just before the student's message, only when it differs from the
   // level the conversation is at (plan 37 §5); appended, never edited, so the history replays exactly
-  const effort: Effort = deps.effort ?? (deps.quick ? 'low' : 'medium');
   const atNow = (await store.currentEffort(conversation.id)) ?? REQUEST_EFFORT;
+  // a turn picked up again runs at the level its message was stored under: the change goes before a message, never
+  // after one
+  const effort: Effort = resume ? (atNow as Effort) : (deps.effort ?? (deps.quick ? 'low' : 'medium'));
   if (effort !== atNow) {
     await store.append(
       conversation.id,
@@ -590,14 +642,22 @@ export async function runTurn(
     );
     history.push(effortMessage(effort));
   }
-  const userMsg: Anthropic.Beta.BetaMessageParam = { role: 'user', content: userBlocks };
-  await store.append(conversation.id, userMsg, clock());
-  const messages: Anthropic.Beta.BetaMessageParam[] = [...history, userMsg];
+  const messages: Anthropic.Beta.BetaMessageParam[] = [...history];
+  if (!resume) {
+    const userMsg: Anthropic.Beta.BetaMessageParam = { role: 'user', content: userBlocks };
+    await store.append(conversation.id, userMsg, clock());
+    messages.push(userMsg);
+  }
+  // picked up after its tools ran: the model has this turn's context already, and the results stay the last thing
+  // it reads
+  const midTurn = !!resume && toolResultsOf(messages.at(-1)?.content).length > 0;
   // the student's words of this turn pick what "Remembered" holds
-  const lastUserText = userBlocks
-    .map((b) => (b.type === 'text' && !isOrbitText(b.text) ? b.text : ''))
-    .join(' ')
-    .trim();
+  const lastUserText = resume
+    ? resume.said
+    : userBlocks
+        .map((b) => (b.type === 'text' && !isOrbitText(b.text) ? b.text : ''))
+        .join(' ')
+        .trim();
   // what the student said in the turns before this one: a short follow-up recalls memory by them too
   const recentUserText = history
     .filter((m) => m.role === 'user')
@@ -624,7 +684,7 @@ export async function runTurn(
   // snapshot is appended only when the student's state changed
   const memoryStale =
     !!snapshot.memory && snapshot.memory !== (previous.memory ? memoryLineOf(previous.memory) : undefined);
-  if (snapshotStale || memoryStale) {
+  if ((snapshotStale || memoryStale) && !midTurn) {
     const sys: Anthropic.Beta.BetaMessageParam = {
       role: 'system',
       content: [{ type: 'text', text: snapshotStale ? snapshotText(snapshot) : snapshot.memory! }],
@@ -799,17 +859,22 @@ export async function runTurn(
 
   let lastRowId = '';
   let lastStop = 'end_turn';
+  // the sentence gate of the request now streaming: what it still holds goes out if the connection drops
+  let openGate: { flush: () => void } | undefined;
 
   for (let attempt = 0; ; attempt++) {
     try {
       for await (const stream of runner) {
         // listeners go on before anything is awaited: the stream does not replay events emitted before they attach
         // the words go out a sentence at a time, without the ones about the buttons ("The options are below.")
+        partial = '';
         const gate = sentenceGate((text) => {
           spoken += text;
           spokenAfterWork += text;
+          partial += text;
           onEvent({ type: 'text', delta: text });
         });
+        openGate = gate;
         stream.on('text', (delta) => {
           if (closedAfter?.trim()) {
             muted += delta;
@@ -859,7 +924,12 @@ export async function runTurn(
         // results the tools did not write themselves (a tool_use whose input failed validation never ran)
         await flushResults();
         const message = await stream.finalMessage();
+        // a stream that closed early leaves a message with no stop reason: half an answer, never stored as a whole
+        // one (its thinking and tool blocks may be cut mid-way, and would not replay)
+        if (!message.stop_reason) throw new StreamCut();
         gate.flush();
+        openGate = undefined;
+        partial = '';
         recordTokens(message.usage);
         webSearches += message.usage.server_tool_use?.web_search_requests ?? 0;
         // the next request the runner sends is the next of the turn
@@ -934,7 +1004,15 @@ export async function runTurn(
         );
         continue;
       }
+      // the connection dropped while the answer was on its way: the words that arrived are shown and kept, and the
+      // turn ends there (sending it again here would write the same words twice; Continue picks it up instead)
+      const cut = !signal?.aborted && connectionLost(err);
+      if (cut) {
+        openGate?.flush();
+        openGate = undefined;
+      }
       if (
+        cut ||
         err instanceof Anthropic.APIError ||
         err instanceof TruncatedToolInput ||
         err instanceof LlmError ||
@@ -947,8 +1025,14 @@ export async function runTurn(
             ? new LlmError('other', 'Orbit ran out of room while working on this. Try again.', err.message)
             : signal?.aborted
               ? new LlmError('aborted', 'Stopped.', err instanceof Error ? err.message : String(err))
-              : toLlmError(err);
-        return fail(e);
+              : cut && !(err instanceof Anthropic.APIError)
+                ? new LlmError(
+                    'network',
+                    'The connection dropped before Claude finished.',
+                    err instanceof Error ? err.message : String(err),
+                  )
+                : toLlmError(err);
+        return fail(e, cut);
       }
       // tool JSON the SDK could not parse at all: the failed turn was never appended, so re-issue it
       console.warn('[orbit chat] tool input was not parseable JSON, re-issuing the turn', err);

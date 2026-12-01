@@ -222,9 +222,10 @@ export interface ChatMessage {
   content: unknown;
   /**
    * 'decision' = an Approve/Cancel line; 'snapshot' = an appended context block; 'memory' = an appended context block
-   * holding only the Remembered line; 'error' = a failed turn note
+   * holding only the Remembered line; 'error' = a failed turn note; 'interrupted' = the words of an answer the
+   * connection cut short, kept for the thread and never sent back to the model
    */
-  meta?: 'decision' | 'snapshot' | 'memory' | 'error' | 'effort';
+  meta?: 'decision' | 'snapshot' | 'memory' | 'error' | 'effort' | 'interrupted';
   model?: string;
   /** an effort-only row (plan 37 §5): the level for this reply on, sent as `output_config` with empty content */
   outputConfig?: { effort: 'low' | 'medium' | 'high' };
@@ -274,7 +275,13 @@ export type TurnEvent =
   /** what that search found, or that it failed */
   | { type: 'web_results'; id: string; sources: { title: string; url: string }[]; failed?: boolean }
   | { type: 'done'; stopReason: string; messageId: string }
-  | { type: 'error'; message: string; kind: 'no_key' | 'cap' | 'refusal' | 'network' | 'aborted' | 'other' };
+  | {
+      type: 'error';
+      message: string;
+      kind: 'no_key' | 'cap' | 'refusal' | 'network' | 'aborted' | 'other';
+      /** the connection dropped mid-answer: the words that arrived are kept, and the turn can be continued */
+      interrupted?: boolean;
+    };
 
 // ---- The engine the UI talks to (built by the loop track; faked in UI tests) ----------------------------
 
@@ -311,6 +318,13 @@ export interface ChatEngine {
     onEvent: (e: TurnEvent) => void,
     signal?: AbortSignal,
   ): Promise<void>;
+  /**
+   * Pick up the last turn from what is stored, without storing the student's message a second time: after the
+   * connection dropped mid-answer, a failure, or Stop. Tools that already ran are in the history with their results
+   * and do not run again. Resolves false, with no event emitted, when the stored conversation does not end on a
+   * message still waiting for its answer; the caller then sends the text as a new turn.
+   */
+  resume?(conversationId: string, onEvent: (e: TurnEvent) => void, signal?: AbortSignal): Promise<boolean>;
   chips(): ChipSpec[];
   runChip(conversationId: string, chipId: string, onEvent: (e: TurnEvent) => void): Promise<void>;
   /**

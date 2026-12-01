@@ -38,6 +38,7 @@ import {
   type PushChange,
   type SyncStatus,
 } from '../integrations/orbitApi';
+import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activity';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { linkedInImageExpired } from './photos';
@@ -1030,26 +1031,61 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
   }
 }
 
-/** Permanent refusals: the change is dropped. Anything else is tried again later (up to five times). */
+/**
+ * Refusals the server will repeat however often the change is sent. Anything else is tried again: five times at the
+ * push timer's pace, then at long intervals. Nothing the student changed is dropped without a word: a refused or
+ * failing change stays in the outbox, flagged, and the app says what was not saved (components/sync/UnsavedNotice).
+ */
 const PERMANENT = new Set(['invalid', 'not_allowed', 'not_found', 'conflict']);
 const MAX_ATTEMPTS = 5;
 const PUSH_BATCH = 500;
+/** after the fifth failure: 5 minutes, then double each time, never more than 6 hours */
+export const STUCK_RETRY_MS = 5 * 60_000;
+const STUCK_RETRY_MAX_MS = 6 * 3_600_000;
+
+export function stuckRetryDelay(attempts: number): number {
+  return Math.min(STUCK_RETRY_MS * 2 ** Math.max(0, attempts - MAX_ATTEMPTS), STUCK_RETRY_MAX_MS);
+}
+
+/** Bookkeeping the student never sees or misses: a refusal of one of these is dropped, not reported. */
+const QUIET_TABLES = new Set(['draft_edits']);
 
 export interface PushOutcome {
   ok: boolean;
   sent: number;
   failed: number;
+  /** changes with nothing to send (the row is gone, or not the server's kind) */
   dropped: number;
+  /** changes the server refused for good: kept in the outbox, flagged, for the student to retry or discard */
+  rejected?: number;
   message?: string;
 }
 
 let pushing: Promise<PushOutcome> | undefined;
+/** how many changes go in one request: halved when the server refuses a whole request, back to full when one works */
+let batchLimit = PUSH_BATCH;
 
-/** Send what the outbox holds through /sync/push. One push at a time. */
-export function pushOutbox(): Promise<PushOutcome> {
+/** Whether a queued change is due: one the server refused waits for the student, a failing one for its next time. */
+function due(e: OutboxRow, now: number): boolean {
+  if (e.stuck === 'rejected') return false;
+  return !e.nextAttemptAt || Date.parse(e.nextAttemptAt) <= now;
+}
+
+/**
+ * Send what the outbox holds through /sync/push. One push at a time. With `stuck`, the changes the server refused or
+ * that kept failing go too, now, with their flags left on until the server answers: the student's Try again
+ * (retryStuckChanges). A push already under way is waited for first, so Try again is never swallowed by it.
+ */
+export function pushOutbox(opts: { stuck?: boolean } = {}): Promise<PushOutcome> {
+  if (opts.stuck && pushing) return pushing.catch(() => undefined).then(() => pushOutbox(opts));
   pushing ??= (async (): Promise<PushOutcome> => {
     await flushQueue();
-    const entries = await db.outbox.orderBy('createdAt').limit(PUSH_BATCH).toArray();
+    const clock = Date.now();
+    const entries = await db.outbox
+      .orderBy('createdAt')
+      .filter((e) => (opts.stuck && !!e.stuck) || due(e, clock))
+      .limit(batchLimit)
+      .toArray();
     if (!entries.length) return { ok: true, sent: 0, failed: 0, dropped: 0 };
     const pairs: [string, string][] = [];
     const changes: { entry: OutboxRow; change: PushChange }[] = [];
@@ -1065,11 +1101,34 @@ export function pushOutbox(): Promise<PushOutcome> {
     await rememberAliases(pairs);
     const r = await callApi('/sync/push', { changes: changes.map((c) => c.change) });
     if (!r.ok) {
+      // the server answered and refused the request as a whole (too big, or a shape it does not take): the next
+      // push sends half as many, and a change refused on its own is the one at fault
+      const refusedWhole =
+        r.reason === 'error' && !!r.status && r.status >= 400 && r.status < 500 && r.status !== 409;
+      if (refusedWhole && changes.length > 1) batchLimit = Math.max(1, Math.floor(changes.length / 2));
+      else if (refusedWhole) {
+        const { entry } = changes[0]!;
+        const now = await db.outbox.get(entry.key);
+        if (now && now.updatedAt === entry.updatedAt) {
+          if (QUIET_TABLES.has(entry.table)) await db.outbox.delete(entry.key);
+          else
+            await db.outbox.update(entry.key, {
+              stuck: 'rejected',
+              code: r.code ?? 'invalid',
+              attempts: now.attempts + 1,
+              lastError: r.message,
+            });
+        }
+        batchLimit = PUSH_BATCH;
+        return { ok: false, sent: 0, failed: 0, dropped: unsendable.length, rejected: 1, message: r.message };
+      }
       // nothing went up; everything stays queued for the next try
       return { ok: false, sent: 0, failed: changes.length, dropped: unsendable.length, message: r.message };
     }
+    batchLimit = PUSH_BATCH;
     let sent = 0;
     let failed = 0;
+    let rejected = 0;
     let dropped = unsendable.length;
     const results = r.value.results ?? [];
     for (let i = 0; i < changes.length; i++) {
@@ -1077,24 +1136,125 @@ export function pushOutbox(): Promise<PushOutcome> {
       const res = results[i];
       // a row edited again while this push was out stays queued: its newer version goes next time
       const now = await db.outbox.get(entry.key);
+      const same = !!now && now.updatedAt === entry.updatedAt;
       if (res?.ok) {
         sent++;
-        if (now && now.updatedAt === entry.updatedAt) await db.outbox.delete(entry.key);
+        if (same) await db.outbox.delete(entry.key);
       } else if (res?.error && PERMANENT.has(res.error.code)) {
-        dropped++;
-        if (now && now.updatedAt === entry.updatedAt) await db.outbox.delete(entry.key);
+        // already gone on the server, or bookkeeping: nothing of the student's is lost
+        const nothingLost =
+          (entry.op === 'delete' && res.error.code === 'not_found') || QUIET_TABLES.has(entry.table);
+        if (nothingLost) {
+          dropped++;
+          if (same) await db.outbox.delete(entry.key);
+        } else {
+          rejected++;
+          if (same)
+            await db.outbox.update(entry.key, {
+              stuck: 'rejected',
+              code: res.error.code,
+              attempts: now.attempts + 1,
+              lastError: res.error.message,
+              nextAttemptAt: undefined,
+            });
+        }
       } else {
         failed++;
-        const attempts = (now?.attempts ?? entry.attempts) + 1;
-        if (attempts >= MAX_ATTEMPTS) await db.outbox.delete(entry.key);
-        else if (now) await db.outbox.update(entry.key, { attempts, lastError: res?.error?.message });
+        if (!same) continue;
+        const attempts = now.attempts + 1;
+        // five failures: kept, and tried again at long intervals instead of every few seconds. One the server had
+        // refused that now fails for another reason stays listed, and the push timer takes it up again.
+        await db.outbox.update(
+          entry.key,
+          attempts >= MAX_ATTEMPTS
+            ? {
+                attempts,
+                lastError: res?.error?.message,
+                code: res?.error?.code,
+                stuck: 'failing',
+                nextAttemptAt: new Date(Date.now() + stuckRetryDelay(attempts)).toISOString(),
+              }
+            : now.stuck === 'rejected'
+              ? { attempts, lastError: res?.error?.message, code: res?.error?.code, stuck: 'failing' }
+              : { attempts, lastError: res?.error?.message },
+        );
       }
     }
-    return { ok: failed === 0, sent, failed, dropped };
+    return { ok: failed === 0 && rejected === 0, sent, failed, dropped, rejected };
   })().finally(() => {
     pushing = undefined;
   });
   return pushing;
+}
+
+// ---- changes that did not save ------------------------------------------------------------------------------------
+
+/** The queued changes the server would not take: what the notice lists. */
+export async function stuckChanges(): Promise<OutboxRow[]> {
+  return db.outbox.filter((e) => !!e.stuck).sortBy('createdAt');
+}
+
+/** One stuck change in plain words ("your note about Priya Shah"), from the row as it is in this browser. */
+export async function describeChange(e: Pick<OutboxRow, 'table' | 'id' | 'op'>): Promise<string> {
+  const nameOf = async (id: unknown) =>
+    typeof id === 'string' ? ((await db.people.get(id))?.displayName ?? undefined) : undefined;
+  const about = (what: string, link: string, name?: string) => (name ? `${what} ${link} ${name}` : what);
+  switch (e.table) {
+    case 'people':
+      return e.op === 'delete' ? 'removing a person' : about('your edit', 'to', await nameOf(e.id));
+    case 'chats': {
+      const c = await db.chats.get(e.id);
+      return about(e.op === 'delete' ? 'removing a chat' : 'a chat', 'with', await nameOf(c?.personId));
+    }
+    case 'stage_events': {
+      const s = await db.stageEvents.get(e.id);
+      const c = s ? await db.chats.get(s.chatId) : undefined;
+      return about('a stage change', 'for', await nameOf(c?.personId));
+    }
+    case 'notes': {
+      const n = await db.notes.get(e.id);
+      return about(
+        e.op === 'delete' ? 'removing a note' : 'a note',
+        'about',
+        await nameOf(n?.personIds?.[0]),
+      );
+    }
+    case 'drafts': {
+      const d = await db.outbound.get(e.id);
+      return about('a draft', 'to', await nameOf(d?.personId));
+    }
+    case 'tie_labels':
+      return about('how close you are', 'to', await nameOf(e.id));
+    case 'uploads':
+      return 'your resume';
+    case 'goals':
+      return 'a goal';
+    case 'memories':
+      return 'forgetting a memory';
+    default:
+      return 'a change';
+  }
+}
+
+/**
+ * Try the stuck changes again now. Their flags stay on while the push is out, so the line that lists them does not
+ * go away and come back: a change leaves it only when the server took it (the outbox row is deleted then).
+ */
+export async function retryStuckChanges(): Promise<PushOutcome> {
+  return pushOutbox({ stuck: true });
+}
+
+/**
+ * Give up on the stuck changes: they leave the outbox, and the next pull starts from the beginning so this browser
+ * shows what the account holds for those rows again.
+ */
+export async function discardStuckChanges(): Promise<number> {
+  const stuck = await stuckChanges();
+  if (!stuck.length) return 0;
+  await db.outbox.bulkDelete(stuck.map((e) => e.key));
+  await db.kv.delete(CURSOR_KEY);
+  if (syncUserId) void pullNow(syncUserId).catch(() => undefined);
+  return stuck.length;
 }
 
 // ---- status ---------------------------------------------------------------------------------------------------------
@@ -1347,10 +1507,21 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     }
   };
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+  // the connection came back: what waited goes up and the server is checked at once, not at the next timer tick
+  let wasOnline = isOnline();
+  const offOnline = subscribeOnline(() => {
+    const online = isOnline();
+    if (online && !wasOnline && !stopped) {
+      push();
+      void poll();
+    }
+    wasOnline = online;
+  });
   return () => {
     stopped = true;
     stopTimer();
     clearInterval(pushTimer);
+    offOnline();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
   };
 }
@@ -1364,6 +1535,7 @@ export function resetServerSyncForTests(): void {
   if (queueTimer) clearTimeout(queueTimer);
   queueTimer = undefined;
   persisting = Promise.resolve();
+  batchLimit = PUSH_BATCH;
   lastDerived = 0;
   linkedinAskedAt = 0;
   linkedinAsking = undefined;

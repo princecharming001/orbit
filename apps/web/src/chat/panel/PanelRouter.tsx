@@ -27,10 +27,11 @@ import {
   RolesPage,
   SettingsPage,
 } from '../../pages/lazyPages';
+import { whenOnline } from '../../state/useOnline';
 import { panelAnchorHref } from './routes';
 
 /** A card button's result (plan 42), drawn as the chat's own card. */
-const ResultPanel = lazy(() => import('./ResultPanel'));
+const ResultPanel = lazy(whenOnline(() => import('./ResultPanel')));
 
 /**
  * Runs the app's own pages inside the side panel. The panel is not a second router: it is a small navigation scope

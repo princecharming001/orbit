@@ -186,7 +186,10 @@ export class ChatStore {
    * verbatim.
    */
   async replayableRows(conversationId: string): Promise<ChatMessage[]> {
-    const rows = (await this.messages(conversationId)).filter((r) => r.meta !== 'error');
+    // an answer the connection cut short (`interrupted`) is for the thread too: half a message never goes back
+    const rows = (await this.messages(conversationId)).filter(
+      (r) => r.meta !== 'error' && r.meta !== 'interrupted',
+    );
     // an effort-only row may sit anywhere (plan 37 §5): it never needs an assistant turn after it
     return rows.filter(
       (r, i) => r.role !== 'system' || r.meta === 'effort' || rows[i + 1]?.role === 'assistant',

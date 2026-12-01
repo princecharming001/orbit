@@ -6,6 +6,7 @@ import { ChatWithPanel } from './chat/ui/ChatWithPanel';
 import { AppShell } from './components/AppShell';
 import { AccountSync } from './components/account/AccountSync';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { StorageNotice } from './components/StorageNotice';
 import { LegacyRedirect } from './legacyRoutes';
 import { AuthApp } from './pages/AuthApp';
 import { AuthDone } from './pages/AuthDone';
@@ -82,6 +83,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
         <ChatEngineProvider engine={chatEngine}>
           <ToastProvider>
             <AccountSync />
+            {/* the browser ran out of space, or another tab changed the database: said plainly, with Reload */}
+            <StorageNotice />
             <Suspense fallback={<PageLoading />}>
               <RoutesBoundary>
                 <Routes>

@@ -182,4 +182,78 @@ describe('calls with the session', () => {
     const r = await callApi('/goals/list', {});
     expect(r).toMatchObject({ ok: false, reason: 'network' });
   });
+
+  it('a 401 followed by a refresh the network drops is a failed request, never "session ended"', async () => {
+    // the server forgot the access token, and the wifi goes before the refresh gets through
+    api.state.access.clear();
+    const real = api.fetch;
+    setOrbitApiFetchForTests(async (input, init) => {
+      if (String(input).endsWith('/auth/refresh')) throw new TypeError('Failed to fetch');
+      return real(input, init);
+    });
+    const r = await callApi('/memory/list', {});
+    expect(r).toMatchObject({ ok: false, reason: 'network' });
+    expect(r.ok ? '' : r.message).not.toMatch(/session ended|Sign in/i);
+    // the session is kept, here and in the stored copy
+    expect(isSignedIn()).toBe(true);
+    expect(sessionTokensForTests().refreshToken).toBeTruthy();
+    // the connection is back: the same session carries on, with no new sign-in
+    setOrbitApiFetchForTests(api.fetch);
+    expect(await callApi('/memory/list', {})).toEqual({ ok: true, value: { memories: [] } });
+  });
+
+  it('a refresh the server answers with a fault keeps the session too', async () => {
+    api.state.access.clear();
+    const real = api.fetch;
+    setOrbitApiFetchForTests(async (input, init) => {
+      if (String(input).endsWith('/auth/refresh'))
+        return new Response(
+          JSON.stringify({ error: { code: 'internal', message: 'something went wrong' } }),
+          {
+            status: 500,
+            headers: { 'content-type': 'application/json' },
+          },
+        );
+      return real(input, init);
+    });
+    const r = await callApi('/memory/list', {});
+    expect(r).toMatchObject({ ok: false, reason: 'network' });
+    expect(isSignedIn()).toBe(true);
+  });
+
+  it("a fault on the server carries the request's reference, so whoever is asked can find it", async () => {
+    const fault = (headers: Record<string, string>) =>
+      setOrbitApiFetchForTests(
+        async () =>
+          new Response(JSON.stringify({ error: { code: 'internal', message: 'something went wrong' } }), {
+            status: 500,
+            headers: { 'content-type': 'application/json', ...headers },
+          }),
+      );
+    fault({ 'x-request-id': '3f9c2d1e-aaaa-4bbb-8ccc-0123456789ab' });
+    const r = await callApi('/goals/list', {});
+    expect(r).toMatchObject({ ok: false, reason: 'error', status: 500, reference: '3f9c2d1e' });
+    expect(r.ok ? '' : r.message).toBe('Something went wrong. Reference 3f9c2d1e.');
+    // no id from the server: the words stand alone
+    fault({});
+    const plain = await callApi('/goals/list', {});
+    expect(plain.ok ? '' : plain.message).toBe('Something went wrong.');
+    expect(plain.ok ? '' : plain.reference).toBeUndefined();
+    // an id that is not a sane token is never shown
+    fault({ 'x-request-id': '<script>alert(1)</script>' });
+    const odd = await callApi('/goals/list', {});
+    expect(odd.ok ? '' : odd.message).toBe('Something went wrong.');
+  });
+
+  it('a refusal that says what is wrong in plain words needs no reference', async () => {
+    const real = api.fetch;
+    setOrbitApiFetchForTests(async (input, init) => {
+      const res = await real(input, init);
+      const headers = new Headers(res.headers);
+      headers.set('x-request-id', '3f9c2d1e-aaaa-4bbb-8ccc-0123456789ab');
+      return new Response(res.body, { status: res.status, headers });
+    });
+    const r = await callApi('/goals/archive', { id: 'nope' });
+    expect(r.ok ? '' : r.message).toBe('No such goal.');
+  });
 });

@@ -125,6 +125,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       .first()
       .click();
     await expect(page.getByTestId('ob-welcome')).toBeVisible();
+    // 18 or older, and the terms: setup does not go on without the tick
+    await page.getByTestId('ob-age-terms').check();
     await page.getByTestId('ob-google-signin').click();
     // /auth/done trades the code for a session and goes on to You, with Google's name and email filled in
     await expect(page).toHaveURL(/\/onboarding\/1$/, { timeout: 20_000 });
@@ -255,6 +257,8 @@ test.describe('account mode (mocked orbit-api)', () => {
         .getByRole('button', { name: /^get started/i })
         .first()
         .click();
+      // 18 or older, and the terms: setup does not go on without the tick
+      await page.getByTestId('ob-age-terms').check();
       await page.getByTestId('ob-google-signin').click();
       await expect(page).toHaveURL(/\/onboarding\/1$/, { timeout: 20_000 });
       await page.getByTestId('ob-year').selectOption('2027');

@@ -1,4 +1,15 @@
-import { ArrowUp, ChevronDown, FileText, Linkedin, Mail, Mic, NotebookPen, Plus, Square } from 'lucide-react';
+import {
+  ArrowUp,
+  ChevronDown,
+  FileText,
+  Linkedin,
+  Mail,
+  Mic,
+  NotebookPen,
+  Plus,
+  Square,
+  WifiOff,
+} from 'lucide-react';
 import {
   type KeyboardEvent,
   useEffect,
@@ -9,7 +20,9 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { Link } from 'react-router-dom';
+import { useOnline } from '../../state/useOnline';
 import { cx } from '../../ui';
+import { readComposerDraft, writeComposerDraft } from './composerDraft';
 import { ModeIcon } from './modeIcons';
 import {
   type ChatMode,
@@ -19,6 +32,9 @@ import {
   setChatMode,
   subscribeLastAutoChoice,
 } from './prefs';
+
+/** what the composer says while there is no connection and the answer needs one */
+export const OFFLINE_HINT = "You're offline. What you type stays here until you're back.";
 
 type AttachKind = 'note' | 'resume' | 'linkedin' | 'email';
 const ATTACH: { kind: AttachKind; label: string; accept: string; icon: typeof Plus }[] = [
@@ -61,6 +77,8 @@ export function Composer({
   autoFocus,
   size = 'home',
   temporary = false,
+  draftKey,
+  needsNetwork = false,
 }: {
   onSend: (text: string) => void;
   onStop: () => void;
@@ -72,8 +90,29 @@ export function Composer({
   size?: 'home' | 'thread';
   /** a temporary chat's composer has a dashed edge, like the pill's icon */
   temporary?: boolean;
+  /**
+   * Which chat this is, so what is typed and not sent survives a reload (kept for the tab, per chat). Left out for a
+   * temporary chat, which keeps nothing.
+   */
+  draftKey?: string;
+  /** answering takes the network (Claude, or an Orbit account): offline, Send waits and the composer says why */
+  needsNetwork?: boolean;
 }) {
-  const [text, setText] = useState('');
+  const [text, setTextState] = useState(() => readComposerDraft(draftKey));
+  // every change is kept as it is made, so a reload, a crash or a closed lid loses nothing typed
+  const setText = (next: string) => {
+    setTextState(next);
+    writeComposerDraft(draftKey, next);
+  };
+  // another chat opened in the same composer: each keeps its own unsent words
+  const shownKey = useRef(draftKey);
+  useEffect(() => {
+    if (shownKey.current === draftKey) return;
+    shownKey.current = draftKey;
+    setTextState(readComposerDraft(draftKey));
+  }, [draftKey]);
+  const online = useOnline();
+  const waiting = needsNetwork && !online;
   const [menu, setMenu] = useState<'attach' | 'mode' | undefined>();
   const [chatMode, setMode] = useState<ChatMode>(() => getChatMode());
   // what Auto picked for the last reply, shown in the menu and nowhere else (plan 37 §5.1)
@@ -113,7 +152,8 @@ export function Composer({
   useEffect(() => () => recog.current?.stop(), []);
   const send = () => {
     const t = text.trim();
-    if (!t || running) return;
+    // offline: the message stays in the box (and is kept), instead of failing with an error after it is gone
+    if (!t || running || waiting) return;
     recog.current?.stop();
     setText('');
     onSend(t);
@@ -298,8 +338,11 @@ export function Composer({
             <button
               type="button"
               onClick={send}
-              className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-ink text-white inline-flex items-center justify-center hover:bg-[#262626] transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 fade-up"
+              disabled={waiting}
+              title={waiting ? OFFLINE_HINT : undefined}
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-ink text-white inline-flex items-center justify-center hover:bg-[#262626] transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 fade-up disabled:bg-[#c9c7c2] disabled:cursor-not-allowed disabled:active:scale-100"
               aria-label="Send"
+              aria-describedby={waiting ? `${menuId}-offline` : undefined}
               data-testid="composer-send"
             >
               <ArrowUp size={18} aria-hidden />
@@ -334,6 +377,17 @@ export function Composer({
           )}
         </span>
       </div>
+      {waiting && (
+        <p
+          id={`${menuId}-offline`}
+          role="status"
+          className="mt-2 px-1 flex items-start gap-1.5 text-[12.5px] leading-[1.45] text-ink-3"
+          data-testid="composer-offline"
+        >
+          <WifiOff size={13} className="shrink-0 mt-[3px]" aria-hidden />
+          {OFFLINE_HINT}
+        </p>
+      )}
       <input
         ref={fileRef}
         type="file"

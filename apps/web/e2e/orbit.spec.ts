@@ -811,6 +811,8 @@ async function startSetup(page: Page) {
     .first()
     .click();
   await expect(page).toHaveURL(/\/onboarding\/0$/);
+  // 18 or older, and the terms: setup does not go on without the tick
+  await page.getByTestId('ob-age-terms').check();
   await page
     .getByTestId('ob-welcome')
     .getByRole('button', { name: /get started/i })
@@ -1398,6 +1400,8 @@ test.describe('First-run guidance and plain next steps', () => {
     await page.getByTestId('demo-start-confirm').click();
     // a new profile starts setup at its Welcome step, with nothing of the demo student's in it
     await expect(page).toHaveURL(/\/onboarding\/0$/, { timeout: 15_000 });
+    // 18 or older, and the terms: setup does not go on without the tick
+    await page.getByTestId('ob-age-terms').check();
     await page
       .getByTestId('ob-welcome')
       .getByRole('button', { name: /get started/i })
@@ -1453,6 +1457,8 @@ test.describe('Setup without Google', () => {
       .click();
     // without Google sign-in there are ten steps: Welcome, You, Goals, five written questions, LinkedIn, Ready
     await expect(page.getByTestId('ob-progress')).toHaveText(/step 1 of 11/i);
+    // 18 or older, and the terms: setup does not go on without the tick
+    await page.getByTestId('ob-age-terms').check();
     await page
       .getByTestId('ob-welcome')
       .getByRole('button', { name: /get started/i })
@@ -1537,6 +1543,8 @@ test.describe('Setup without Google', () => {
       .getByRole('button', { name: /^get started/i })
       .first()
       .click();
+    // 18 or older, and the terms: setup does not go on without the tick
+    await page.getByTestId('ob-age-terms').check();
     await page
       .getByTestId('ob-welcome')
       .getByRole('button', { name: /get started/i })
@@ -2359,6 +2367,8 @@ test.describe('Usability round 5 on a phone', () => {
     await expect(progress).toContainText('1 of 11');
     await expect(page.getByTestId('ob-progress-bar')).toBeVisible();
     await fits();
+    // 18 or older, and the terms: setup does not go on without the tick
+    await page.getByTestId('ob-age-terms').check();
     await page
       .getByTestId('ob-welcome')
       .getByRole('button', { name: /get started/i })

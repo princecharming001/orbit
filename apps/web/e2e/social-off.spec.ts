@@ -49,6 +49,8 @@ test('nothing offered: setup has no Instagram, X or Texts step', async ({ page }
     .getByRole('button', { name: /^get started/i })
     .first()
     .click();
+  // 18 or older, and the terms: setup does not go on without the tick
+  await page.getByTestId('ob-age-terms').check();
   await page.getByTestId('ob-google-signin').click();
   await expect(page).toHaveURL(/\/onboarding\/1$/, { timeout: 20_000 });
   await expect(page.getByTestId('ob-name')).toBeVisible();

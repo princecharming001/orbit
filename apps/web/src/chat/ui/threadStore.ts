@@ -62,6 +62,11 @@ export interface AssistantTurn {
   blocks: Block[];
   status: 'streaming' | 'done' | 'error' | 'stopped';
   error?: { message: string; kind: ErrorKind };
+  /**
+   * The connection dropped while this answer was on its way: the words that arrived are kept (its last text), and
+   * Continue picks the turn up from the student's stored message.
+   */
+  interrupted?: boolean;
   at: string;
 }
 export interface LineTurn {
@@ -271,7 +276,12 @@ export function applyEvent(turnId: string, e: TurnEvent) {
       updateTurn(turnId, (t) =>
         e.kind === 'aborted'
           ? { ...t, status: 'stopped' }
-          : { ...t, status: 'error', error: { message: e.message, kind: e.kind } },
+          : {
+              ...t,
+              status: 'error',
+              error: { message: e.message, kind: e.kind },
+              ...(e.interrupted ? { interrupted: true } : {}),
+            },
       );
       break;
   }
@@ -282,8 +292,16 @@ export function applyEvent(turnId: string, e: TurnEvent) {
  * is often several stored assistant messages (a card, then the reply chips, then the words after a tool result or a
  * nudge): they read as the one turn they were live, so a conversation opened later reads the way it did then, with no
  * empty turn and no row of buttons between its parts.
+ *
+ * A turn that failed and was picked up again (Continue, Retry) reads as the one answer it became: the half answer the
+ * connection cut and the failure's note go, and what came after joins what came before. `resuming` draws the last
+ * turn that way before its answer exists, for the moment it is being picked up.
  */
-export function hydrate(messages: ChatMessage[], actions: ChatAction[]): Turn[] {
+export function hydrate(
+  messages: ChatMessage[],
+  actions: ChatAction[],
+  opts: { resuming?: boolean } = {},
+): Turn[] {
   const byId = new Map(actions.map((a) => [a.id, a]));
   const byMessage = new Map<string, ChatAction[]>();
   for (const a of actions)
@@ -291,16 +309,41 @@ export function hydrate(messages: ChatMessage[], actions: ChatAction[]): Turn[] 
   const turns: Turn[] = [];
   // the answer being built: assistant messages join it until the student says something or a line is drawn
   let open: AssistantTurn | undefined;
+  // an answer the connection cut short: its turn, and where in the turn the half answer starts
+  let cut: { turn: AssistantTurn; from: number } | undefined;
+  // a turn that failed: its note, and the answer it was part of
+  let failed: { note: LineTurn; before?: AssistantTurn } | undefined;
+  /** The failed turn went on (or is about to): the half answer and the note go, the rest joins what came before. */
+  const pickedUp = () => {
+    if (cut) {
+      cut.turn.blocks.splice(cut.from);
+      cut.turn.interrupted = undefined;
+      cut.turn.status = 'done';
+      open = cut.turn;
+      cut = undefined;
+    }
+    if (failed) {
+      const i = turns.indexOf(failed.note);
+      if (i >= 0) turns.splice(i, 1);
+      open = failed.before;
+      failed = undefined;
+    }
+  };
   for (const m of [...messages].sort((a, b) => a.seq - b.seq)) {
     if (m.meta === 'snapshot' || m.meta === 'memory') continue;
+    // the note of a turn the connection cut: the quiet line under its words says it, with the way on
+    if (m.meta === 'error' && cut && cut.turn === open) continue;
     if (m.meta === 'decision' || m.meta === 'error') {
-      open = undefined;
-      turns.push({
+      const line: LineTurn = {
         id: m.id,
         role: m.meta === 'decision' ? 'decision' : 'note',
         text: textOf(m.content),
         at: m.createdAt,
-      });
+      };
+      cut = undefined;
+      failed = m.meta === 'error' ? { note: line, before: open } : undefined;
+      open = undefined;
+      turns.push(line);
       continue;
     }
     // Orbit's own note to the model (the nudge for words after a turn of cards alone): not the student's, so no
@@ -312,11 +355,31 @@ export function hydrate(messages: ChatMessage[], actions: ChatAction[]): Turn[] 
       const text = textOf(m.content).trim();
       if (text) {
         open = undefined;
+        cut = undefined;
+        failed = undefined;
         turns.push({ id: m.id, role: 'user', text, at: m.createdAt });
       }
       continue;
     }
     if (m.role !== 'assistant') continue;
+    if (m.meta === 'interrupted') {
+      const text = withoutButtonTalk(textOf(m.content));
+      if (!text.trim()) continue;
+      // a second cut of the same turn: only the latest half answer is shown
+      if (cut && cut.turn === open) cut.turn.blocks.splice(cut.from);
+      else if (failed) pickedUp();
+      if (!open) {
+        open = { id: m.id, role: 'assistant', blocks: [], status: 'error', at: m.createdAt };
+        turns.push(open);
+      }
+      cut = { turn: open, from: open.blocks.length };
+      open.blocks.push({ type: 'text', text });
+      open.status = 'error';
+      open.interrupted = true;
+      continue;
+    }
+    // the turn went on after it failed: it reads as the one answer it became
+    if (cut || failed) pickedUp();
     const blocks: Block[] = [];
     for (const raw of Array.isArray(m.content) ? m.content : [m.content]) {
       const b = raw as {
@@ -407,6 +470,8 @@ export function hydrate(messages: ChatMessage[], actions: ChatAction[]): Turn[] 
     open = { id: m.id, role: 'assistant', blocks, status: stopped ? 'stopped' : 'done', at: m.createdAt };
     turns.push(open);
   }
+  // the last turn is being picked up right now: drawn as it will read once its answer comes
+  if (opts.resuming) pickedUp();
   return turns;
 }
 
@@ -434,23 +499,24 @@ export function threadActions(engine: ChatEngine) {
   async function turn(
     userText: string,
     go: (conversationId: string, onEvent: (e: TurnEvent) => void, signal: AbortSignal) => Promise<void>,
+    /**
+     * a stored turn picked up again: the thread as stored, with no new bubble for the student, and the answer goes
+     * on in the turn it belongs to (the last one, when that is an assistant turn)
+     */
+    from?: Turn[],
   ) {
     if (state.conversation && live.has(state.conversation.id)) return;
     const c = await ensureConversation();
     if (live.has(c.id)) return;
     const controller = new AbortController();
-    const assistant: AssistantTurn = {
-      id: id(),
-      role: 'assistant',
-      blocks: [],
-      status: 'streaming',
-      at: new Date().toISOString(),
-    };
-    const turns: Turn[] = [
-      ...state.turns,
-      { id: id(), role: 'user', text: userText, at: new Date().toISOString() },
-      assistant,
-    ];
+    const last = from?.at(-1);
+    const assistant: AssistantTurn =
+      last?.role === 'assistant'
+        ? { ...last, status: 'streaming', error: undefined, interrupted: undefined }
+        : { id: id(), role: 'assistant', blocks: [], status: 'streaming', at: new Date().toISOString() };
+    const turns: Turn[] = from
+      ? [...(last?.role === 'assistant' ? from.slice(0, -1) : from), assistant]
+      : [...state.turns, { id: id(), role: 'user', text: userText, at: new Date().toISOString() }, assistant];
     live.set(c.id, { conversation: c, turns, controller });
     turnHome.set(assistant.id, c.id);
     set({ running: true, turns });
@@ -533,14 +599,48 @@ export function threadActions(engine: ChatEngine) {
     stop() {
       if (state.conversation) live.get(state.conversation.id)?.controller.abort();
     },
-    /** re-asks the student's message before this assistant turn */
-    retry(turnId: string) {
-      const i = state.turns.findIndex((t) => t.id === turnId);
-      const prev = state.turns
+    /**
+     * Runs the student's message before this assistant turn again. A turn that did not finish (the connection
+     * dropped, a failure, Stop) and is still the last thing in the chat is picked up from what is stored: their
+     * message is not stored or shown a second time, and tools that already ran do not run again. Anything else (an
+     * answer that finished) asks again as a new message.
+     */
+    async retry(turnId: string) {
+      const before = state.turns;
+      const i = before.findIndex((t) => t.id === turnId);
+      const failedTurn = before[i];
+      const prev = before
         .slice(0, i)
         .reverse()
         .find((t): t is UserTurn => t.role === 'user');
-      if (prev) return this.send(prev.text);
+      if (!prev) return;
+      const c = state.conversation;
+      // nothing after it but the failure's own note (a chat opened again draws the failure as a line under the turn)
+      const after = before.slice(i + 1);
+      const unfinished =
+        failedTurn?.role === 'assistant' &&
+        after.every((t) => t.role === 'note') &&
+        (failedTurn.status === 'error' || failedTurn.status === 'stopped' || after.length > 0);
+      if (!c || !unfinished || !engine.resume || live.has(c.id)) return this.send(prev.text);
+      let stored: Turn[];
+      try {
+        const { messages, actions } = await engine.loadConversation(c.id);
+        stored = hydrate(messages, actions, { resuming: true });
+      } catch {
+        return this.send(prev.text);
+      }
+      let resumed = false;
+      await turn(
+        prev.text,
+        async (cid, on, signal) => {
+          resumed = await engine.resume!(cid, on, signal);
+        },
+        stored,
+      );
+      if (resumed) return;
+      // nothing stored to pick up (the message never reached the store, or the turn ended on an answer): as before
+      if (state.conversation?.id === c.id) set({ turns: before });
+      return this.send(prev.text);
     },
     async approve(
       toolUseId: string,

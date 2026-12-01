@@ -27,6 +27,8 @@ import type { ChatConversation } from '../chat/types';
 import { withoutRefs } from '../chat/ui/cards/next';
 import { isRunning, threadActions, useThread } from '../chat/ui/threadStore';
 import { db } from '../db/schema';
+import { requestPersistentStorage } from '../db/storageHealth';
+import { DEMO_USER_ID } from '../engine/demo';
 import { useFeature } from '../engine/features';
 import { dailyMaintenance } from '../engine/sync';
 import { draftLists, startedDrafts } from '../engine/today';
@@ -46,10 +48,12 @@ import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { MeetingNotesAutoSync } from './MeetingNotesAutoSync';
 import { MorningBrief } from './MorningBrief';
 import { NotesWatch } from './NotesWatch';
+import { OfflineBanner } from './OfflineBanner';
 import { OutboxScheduler } from './OutboxScheduler';
 import { PrepHost } from './people/PrepHost';
 import { ReplyWatch } from './ReplyWatch';
 import { ReadinessChip, ReadinessWatch } from './sync/ReadinessChip';
+import { UnsavedNotice } from './sync/UnsavedNotice';
 import { useLogOut } from './useLogOut';
 import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WarmUpWatch } from './WarmUpWatch';
@@ -285,6 +289,20 @@ export function AppShell() {
   useEffect(() => {
     if (user?.onboardingCompletedAt) dailyMaintenance(user).catch(console.error);
   }, [user?.id, user?.onboardingCompletedAt]);
+  // The signed-in app is nobody's search result: the shell asks crawlers not to index it, for as long as it is up
+  // (the landing page and the static pages carry no such tag).
+  useEffect(() => {
+    const meta = document.createElement('meta');
+    meta.name = 'robots';
+    meta.content = 'noindex';
+    document.head.append(meta);
+    return () => meta.remove();
+  }, []);
+  // Once someone has set Orbit up for themselves, ask the browser (once) to keep their data when the disk runs low.
+  // Never for the made-up demo student: there is nothing of theirs to keep, and Firefox asks out loud.
+  useEffect(() => {
+    if (user?.onboardingCompletedAt && user.id !== DEMO_USER_ID) void requestPersistentStorage();
+  }, [user?.id, user?.onboardingCompletedAt]);
   // the phone's More sheet closes on Escape like any other sheet
   useEffect(() => {
     if (!more) return;
@@ -499,6 +517,10 @@ export function AppShell() {
           </NavLink>
         </header>
         <DemoBanner />
+        {/* no connection: one slim line saying nothing typed is lost, and "Back online" for a moment after */}
+        <OfflineBanner />
+        {/* a change Orbit's server would not take: said once, with Try again and Discard, never dropped quietly */}
+        <UnsavedNotice />
         <main
           ref={mainRef}
           className={cx(

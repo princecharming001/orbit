@@ -5,6 +5,7 @@ import { ActivityLine } from '../../components/ActivityLine';
 import { CurrentJobPlan } from '../../components/CurrentJobPlan';
 import { NextChatLine } from '../../components/NextChatLine';
 import { ReadinessBanner } from '../../components/sync/ReadinessChip';
+import { isAccountMode } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { cx } from '../../ui';
 import { chipRows, homeChips } from '../agent/chips';
@@ -69,6 +70,12 @@ export function ChatHome() {
       modeNote={modeNote}
       autoFocus={!inConversation}
       temporary={thread.temporary}
+      // what is typed and not sent is kept per student and chat, so a reload gives it back; a temporary chat keeps
+      // nothing
+      draftKey={thread.temporary || !user ? undefined : `${user.id}:${thread.conversation?.id ?? 'new'}`}
+      // Claude answers over the network, and so does anything on an Orbit account; the templates of a copy that
+      // lives only in this browser work without one
+      needsNetwork={mode === 'llm' || isAccountMode()}
     />
   );
   const footer = (

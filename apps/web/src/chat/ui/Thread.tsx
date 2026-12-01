@@ -12,12 +12,14 @@ import {
   ThumbsDown,
   ThumbsUp,
   TriangleAlert,
+  WifiOff,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../components/approve';
 import { isStaleChunk } from '../../components/ErrorBoundary';
 import { WaitGame } from '../../components/waitGame/WaitGame';
 import { useShowReasoning } from '../../state/showReasoning';
+import { useOnline } from '../../state/useOnline';
 import { cx, StateCard, type StateTone, useToast } from '../../ui';
 import { ChoicesContext } from './cards/Choices';
 import { withoutRefs } from './cards/next';
@@ -307,6 +309,7 @@ function Assistant({
   askText?: string;
 }) {
   const toast = useToast();
+  const online = useOnline();
   const [vote, setVote] = useState<'up' | 'down'>();
   // the model's notes to itself before each step stay out of the thread unless the student turned them on
   const showReasoning = useShowReasoning();
@@ -392,13 +395,41 @@ function Assistant({
           Stopped. What came through is kept.
         </p>
       )}
-      {turn.status === 'error' && turn.error && (
-        <ErrorLine
-          kind={turn.error.kind}
-          message={turn.error.message}
-          onRetry={() => actions.retry(turn.id)}
-          busy={running}
-        />
+      {turn.interrupted && !streaming ? (
+        // the connection dropped mid-answer: the words that arrived stay, and one quiet line offers the way on
+        <p
+          className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-ink-3"
+          role="status"
+          data-testid="turn-interrupted"
+        >
+          <WifiOff size={13} className="shrink-0" aria-hidden />
+          <span>Connection lost.</span>
+          {!last ? (
+            <span>What came through is kept.</span>
+          ) : online ? (
+            <button
+              type="button"
+              onClick={() => actions.retry(turn.id)}
+              disabled={running}
+              className="font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink disabled:opacity-50"
+              data-testid="turn-continue"
+            >
+              Continue
+            </button>
+          ) : (
+            <span data-testid="turn-continue-later">You can continue when you're back online.</span>
+          )}
+        </p>
+      ) : (
+        turn.status === 'error' &&
+        turn.error && (
+          <ErrorLine
+            kind={turn.error.kind}
+            message={turn.error.message}
+            onRetry={() => actions.retry(turn.id)}
+            busy={running}
+          />
+        )
       )}
       {!streaming && (
         <div

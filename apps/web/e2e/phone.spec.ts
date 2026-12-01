@@ -12,6 +12,8 @@ async function upToPhone(page: Page) {
     .getByRole('button', { name: /^get started/i })
     .first()
     .click();
+  // 18 or older, and the terms: setup does not go on without the tick
+  await page.getByTestId('ob-age-terms').check();
   await page
     .getByTestId('ob-welcome')
     .getByRole('button', { name: /get started/i })

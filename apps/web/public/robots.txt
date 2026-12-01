@@ -1,0 +1,4 @@
+# Orbit: a networking assistant for college students. The public pages are the landing page, /about/, /privacy/ and
+# /terms/. Everything else is the app, which a crawler without an account sees as the landing page.
+User-agent: *
+Allow: /

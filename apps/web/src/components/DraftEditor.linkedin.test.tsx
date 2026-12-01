@@ -10,11 +10,12 @@ import { draftTypedMessage } from '../engine/brief';
 import { refreshSyncStatus, serverIdOf } from '../engine/serverSync';
 import { loadSources } from '../engine/sources';
 import { SessionProvider, useSession } from '../state/session';
+import { resetOnlineForTests } from '../state/useOnline';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { ToastProvider, useToast } from '../ui';
 import { runApproval } from './approve';
-import { DraftEditor } from './DraftEditor';
+import { DraftEditor, OFFLINE_SEND } from './DraftEditor';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -245,6 +246,46 @@ describe('a LinkedIn message written in Orbit, on an Orbit account', () => {
     expect(opened).not.toHaveBeenCalled();
     expect(ui.q('outbox-handed_off')).toBeNull();
     ui.unmount();
+  });
+
+  it('no connection: Send waits and says why, the draft is kept, and nothing is asked of the server', async () => {
+    const browser = (online: boolean) => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+      window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+    };
+    try {
+      api.state.linkedin.status = 'active';
+      await refreshSyncStatus();
+      const ui = await mount();
+      const send = ui.button(/^Send to Kelly$/) as HTMLButtonElement;
+      expect(send.disabled).toBe(false);
+      expect(ui.q('draft-offline')).toBeNull();
+      await act(async () => browser(false));
+      await settle();
+      expect(send.disabled).toBe(true);
+      expect(send.title).toBe(OFFLINE_SEND);
+      expect(ui.q('draft-offline')!.textContent).toBe(
+        "You're offline. Your draft is kept, and you can send it when you're back.",
+      );
+      expect(OFFLINE_SEND).not.toMatch(/[—–!]/);
+      // a tap on it does nothing: no raw failure after the fact
+      await act(async () => send.click());
+      await settle();
+      expect(approvals()).toHaveLength(0);
+      expect((await db.outbound.get(draftId))?.status).not.toBe('failed');
+      // the connection is back: Send is Send again, and it goes
+      await act(async () => browser(true));
+      await settle();
+      expect(ui.q('draft-offline')).toBeNull();
+      expect(send.disabled).toBe(false);
+      await click(send);
+      await until(() => !!ui.q('outbox-sent'), 'the sent state');
+      expect(approvals()).toHaveLength(1);
+      ui.unmount();
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+      resetOnlineForTests();
+    }
   });
 });
 

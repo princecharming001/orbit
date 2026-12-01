@@ -14,11 +14,13 @@ import { startGoogleSignIn } from '../integrations/orbitApi';
 import { envGoogleClientId } from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
+import { whenOnline } from '../state/useOnline';
 import { Avatar, Button, Chip, cx, Spinner } from '../ui';
 import { onboardingPath } from './onboardingPath';
 
-// the interactive map draws on a canvas with the app's map engine: loaded after the page itself
-const NetworkDemo = lazy(() => import('../components/landing/NetworkDemo'));
+// the interactive map draws on a canvas with the app's map engine: loaded after the page itself (and, with no
+// connection, once there is one)
+const NetworkDemo = lazy(whenOnline(() => import('../components/landing/NetworkDemo')));
 
 export function Landing() {
   const nav = useNavigate();

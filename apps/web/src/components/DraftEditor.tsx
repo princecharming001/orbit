@@ -55,6 +55,7 @@ import { googleClientId } from '../integrations/google';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSyncStatus } from '../state/account';
 import { useSession } from '../state/session';
+import { useOnline } from '../state/useOnline';
 import { Avatar, Button, ButtonLink, cx, Input, relDate, Textarea, useToast } from '../ui';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { copyText, handoffToast, openHandoff, runApproval } from './approve';
@@ -136,6 +137,19 @@ const COMPACT_LABEL: Record<PromptNeed, string> = {
   posting: 'Posting',
   takeaway: 'What stuck',
 };
+
+/** under a draft while there is no connection and sending it needs one */
+export const OFFLINE_SEND = "You're offline. Your draft is kept, and you can send it when you're back.";
+
+/**
+ * True while there is no connection and a send would need one: every send on an Orbit account goes through its
+ * server, and so does one that goes straight from Orbit (`direct`). The demo's made-up sends never do.
+ */
+export function useSendWaitsOffline(direct = false): boolean {
+  const { user } = useSession();
+  const online = useOnline();
+  return !online && !!user && !usesMockConnectors(user.id) && (direct || isServerUser(user.id));
+}
 
 /** The tallest the chat's editor grows before it scrolls, so a long email does not fill the screen. */
 const COMPACT_MAX_HEIGHT = 232;
@@ -238,6 +252,9 @@ export function DraftEditor({
     [user?.id, draft.id, draft.channel],
   );
   const direct = draft.channel === 'linkedin' ? way?.inApp : mailDirect;
+  // No connection: a send that goes through Orbit (or anything on an Orbit account) waits, and the button says why,
+  // instead of failing after the tap. A hand-off to the mail app, and the demo's made-up sends, need no network.
+  const offline = useSendWaitsOffline(direct === true);
   // An Orbit account's LinkedIn message is sent from Orbit on the tap of Send. When it cannot be, the reason and the
   // fix are on screen and pasting it into LinkedIn is the second choice, never something Send does on its own.
   const accountLinkedIn = draft.channel === 'linkedin' && !!user && isServerUser(user.id);
@@ -708,8 +725,9 @@ export function DraftEditor({
     <Button
       variant="primary"
       size="sm"
-      disabled={busy || !body.trim() || blocked}
+      disabled={busy || !body.trim() || blocked || offline}
       title={
+        (offline ? OFFLINE_SEND : undefined) ??
         notAllowed ??
         issues.find((i) => i.blocking)?.text ??
         (fileMissing
@@ -806,6 +824,9 @@ export function DraftEditor({
       });
     const rank = { bad: 0, warn: 1, muted: 2 };
     lines.sort((a, b) => rank[a.tone] - rank[b.tone]);
+    // no connection is why Send is off right now: said first, quietly (nothing is wrong with the draft)
+    if (offline)
+      lines.unshift({ key: 'offline', tone: 'muted', node: OFFLINE_SEND, testId: 'draft-offline' });
     const shownLines = showAllLines ? lines : lines.slice(0, 1);
     const note = isLinkedIn && connectionNote;
     return (
@@ -1268,6 +1289,11 @@ export function DraftEditor({
           </span>
         )}
       </div>
+      {offline && (
+        <p className="mt-1.5 text-[12.5px] text-ink-2" role="status" data-testid="draft-offline">
+          {OFFLINE_SEND}
+        </p>
+      )}
       {linkedInNotice && (
         <p className="mt-1.5 text-[12.5px] text-ink-2" data-testid="draft-linkedin-blocked">
           {linkedInNotice}
