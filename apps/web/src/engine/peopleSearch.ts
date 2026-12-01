@@ -9,7 +9,7 @@
  * places, keywords and criteria. Must-haves decide who fits; nice-to-haves rank people higher.
  */
 import type { GoalKind, Person, SourcedCandidate, User } from '@orbit/core';
-import { normalizeCompany } from '@orbit/core';
+import { normalizeCompany, unnamedProfile } from '@orbit/core';
 import {
   type Answer,
   type Need,
@@ -825,6 +825,8 @@ function outsideRows(found: SourcedCandidate[], form: SearchForm, have: Set<stri
   const out: ResultRow[] = [];
   for (const c of found) {
     if (c.knownPersonId && have.has(c.knownPersonId)) continue;
+    // "LinkedIn Member" and other unnamed profiles: nothing to write to and a profile address that does not open
+    if (!c.knownPersonId && unnamedProfile(c.name)) continue;
     const path = pathOfSourced(c);
     // the columns are the student's own criteria; a filter's answer counts in the match and is not a column
     const asked = (c.checks ?? []).filter((x) => !x.filter);

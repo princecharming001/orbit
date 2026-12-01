@@ -8,6 +8,7 @@ import {
   liftOdds,
   rankScore,
   replyOdds,
+  unnamedProfile,
   worthSuggesting,
 } from '../recommend/quality';
 
@@ -143,5 +144,14 @@ describe('a or an', () => {
     expect(article('SDE')).toBe('an');
     expect(article('PM at Stripe')).toBe('a');
     expect(article('Product Manager')).toBe('a');
+  });
+});
+
+describe('unnamedProfile', () => {
+  it('is LinkedIn Member, no name or initials only; a real name, a handle or one word is a person', () => {
+    for (const n of ['LinkedIn Member', 'linkedin member', '', '   ', 'J. S.', '.', undefined])
+      expect(unnamedProfile(n)).toBe(true);
+    for (const n of ['Jasmine W.', 'Abby Tatro', 'Maya', 'jdoe_1987', 'Ivo Okafor 18'])
+      expect(unnamedProfile(n)).toBe(false);
   });
 });

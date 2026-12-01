@@ -4,6 +4,8 @@
  * the query when nothing comes back (§6.5), and rank `0.45·fit + 0.35·reach + 0.20·responsiveness` (§6.2).
  * Returns rows shaped like `orbit.recommendations` (§11.3) plus the providers that had no key.
  */
+
+import { unnamedProfile } from '../../../../packages/core/src/recommend/quality.ts';
 import { type Apollo, type ApolloPeopleSearch, type ApolloPerson, apolloName } from '../providers/apollo';
 import {
   type Exa,
@@ -367,6 +369,9 @@ export async function sourcePeople(deps: SourcingDeps, input: SourcingInput): Pr
   if (g.filters && relax.seniority) g.filters = { ...g.filters, seniority: [] };
   // a people search lists people: a fund or a company a provider returned is not one
   if (g.peopleOnly) merged = merged.filter((c) => c.entity === 'person');
+  // someone LinkedIn will not name ("LinkedIn Member", initials only) cannot be written to or opened: their
+  // profile address does not resolve outside their network. They are never listed, saved or suggested
+  merged = merged.filter((c) => c.entity !== 'person' || !unnamedProfile(c.name));
 
   // dedupe against the pipeline for this goal: each check is a lookup, so a few run at once (order is kept)
   if (deps.inPipeline) {

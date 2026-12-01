@@ -118,7 +118,14 @@ describe('the steps of the bar', () => {
 
   it('with the chat, the first message is the last node: later, then next once the steps are over, then done', () => {
     const plan = running();
-    const later = warmUpProgressSteps({ plan, firstName: 'Sean', now: NOW, tz: TZ, chat: {}, connected: true });
+    const later = warmUpProgressSteps({
+      plan,
+      firstName: 'Sean',
+      now: NOW,
+      tz: TZ,
+      chat: {},
+      connected: true,
+    });
     expect(later.at(-1)).toEqual({ key: 'message', state: 'later', text: 'Then your first message · Fri' });
     const over = running({ status: 'done' }, [
       action({ kind: 'view_profile', dueAt: MON, doneAt: MON }),

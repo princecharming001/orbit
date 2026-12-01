@@ -1,6 +1,6 @@
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Search, SearchX, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Search, SearchX, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
@@ -58,8 +58,13 @@ interface FindSession {
   notes?: Record<string, string>;
   /** counts the searches started: a slower one that finishes after a newer one began is dropped */
   run: number;
+  /** the student stopped the last search: one quiet line says so, until the next search */
+  stopped?: boolean;
 }
 const NO_SESSION: FindSession = { query: '', phase: 'idle', picked: new Set(), added: {}, run: 0 };
+/** The search running for each table (by its key), so Stop can cancel it, also after the student came back. */
+const runningSearches = new Map<string, AbortController>();
+
 /** Where Discover's own Find people keeps its search. */
 export const findPeopleKey = (userId: string) => `find-people:${userId}`;
 const findKey = findPeopleKey;
@@ -181,17 +186,32 @@ export function FindPeople({
 
   const search = async (next: SearchForm) => {
     const mine = now().run + 1;
-    change({ run: mine, phase: 'searching', error: undefined, picked: new Set() });
+    change({ run: mine, phase: 'searching', error: undefined, picked: new Set(), stopped: false });
+    runningSearches.get(key)?.abort();
+    const ctl = new AbortController();
+    runningSearches.set(key, ctl);
     try {
-      const r = await runPeopleSearch(who, next);
-      if (mine !== now().run) return;
+      const r = await runPeopleSearch(who, next, { signal: ctl.signal });
+      if (mine !== now().run || ctl.signal.aborted) return;
       change({ form: r.form, result: r });
     } catch (e) {
       if (mine === now().run)
         change({ error: e instanceof Error ? e.message : 'The search did not finish. Try again.' });
     } finally {
+      if (runningSearches.get(key) === ctl) runningSearches.delete(key);
       if (mine === now().run) change({ phase: 'idle' });
     }
+  };
+
+  /**
+   * Stop: the search in flight is cancelled and its answer dropped; what the table showed before stays, and the
+   * student can search again at once. Also Escape in the search box.
+   */
+  const stop = () => {
+    if (!busy) return;
+    runningSearches.get(key)?.abort();
+    runningSearches.delete(key);
+    change((s) => ({ run: s.run + 1, phase: 'idle', stopped: true }));
   };
 
   const submit = async (e?: FormEvent) => {
@@ -199,7 +219,7 @@ export function FindPeople({
     const ask = query.replace(/\s+/g, ' ').trim();
     if (!ask || busy) return;
     const mine = now().run + 1;
-    change({ run: mine, phase: 'reading', error: undefined });
+    change({ run: mine, phase: 'reading', error: undefined, stopped: false });
     const { form: read } = await interpretAsk(ask);
     if (mine !== now().run) return;
     await search(read);
@@ -689,15 +709,34 @@ export function FindPeople({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && busy) {
+                  e.preventDefault();
+                  stop();
+                }
+              }}
               placeholder="Investors at VC firms in London"
               aria-label="Who are you looking for"
               className="h-10 w-full rounded-[10px] border border-line bg-canvas pl-10 pr-3 text-[14.5px] outline-none transition-colors focus:border-ink placeholder:text-[#a59f97]"
               data-testid="find-query"
             />
           </label>
-          <Button type="submit" variant="primary" disabled={busy || !query.trim()} data-testid="find-search">
-            {busy ? <Spinner className="border-white/30 border-t-white" /> : null} Search
-          </Button>
+          {busy ? (
+            // while it runs, the same place stops it: the answer is dropped, and nothing found is added
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={stop}
+              title="Stop searching (Esc)"
+              data-testid="find-stop"
+            >
+              <Square size={11} fill="currentColor" aria-hidden /> Stop
+            </Button>
+          ) : (
+            <Button type="submit" variant="primary" disabled={!query.trim()} data-testid="find-search">
+              Search
+            </Button>
+          )}
         </form>
         {form && (
           <div className="flex items-center gap-1" data-testid="find-tools">
@@ -784,6 +823,11 @@ export function FindPeople({
           <WaitGame />
         </div>
       )}
+      {session.stopped && !busy ? (
+        <p className="mt-4 text-[13px] text-ink-3" data-testid="find-stopped">
+          Search stopped.
+        </p>
+      ) : null}
       {error ? (
         <p className="mt-3 text-[13px] text-bad" role="alert">
           {error}

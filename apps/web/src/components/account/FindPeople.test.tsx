@@ -170,6 +170,44 @@ async function searchFor(rows: ResultRow[], over: Partial<PeopleSearchResult> = 
 }
 
 describe('Find people: the results table', () => {
+  it('Stop: the Search button turns into Stop while it runs; Stop cancels it and keeps the page as it was', async () => {
+    let signal: AbortSignal | undefined;
+    search.runPeopleSearch.mockImplementation(
+      (_u: unknown, _f: unknown, o?: { signal?: AbortSignal }) =>
+        new Promise(() => {
+          signal = o?.signal;
+        }),
+    );
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ToastProvider>
+            <FindPeople userId="u1" />
+          </ToastProvider>
+        </MemoryRouter>,
+      );
+    });
+    await type($('find-query') as HTMLInputElement, 'seed investors');
+    await click($('find-search'));
+    expect($('find-search')).toBeNull();
+    expect($('find-stop')!.textContent).toContain('Stop');
+    await click($('find-stop'));
+    expect(signal?.aborted).toBe(true);
+    expect($('find-stop')).toBeNull();
+    expect($('find-search')).not.toBeNull();
+    expect($('find-stopped')!.textContent).toBe('Search stopped.');
+    expect($('find-busy')).toBeNull();
+    // Escape in the box stops it too
+    await click($('find-search'));
+    await act(async () => {
+      ($('find-query') as HTMLInputElement).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    });
+    expect($('find-stop')).toBeNull();
+    expect($('find-stopped')).not.toBeNull();
+  });
+
   it('has no purpose pills, and the tools appear only once a search has been read', async () => {
     await act(async () => {
       root.render(
@@ -186,7 +224,9 @@ describe('Find people: the results table', () => {
   it('reads the sentence, runs the search, and lists everyone in one table with its columns', async () => {
     await searchFor([own, fresh]);
     expect(search.interpretAsk).toHaveBeenCalledWith('seed investors');
-    expect(search.runPeopleSearch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, FORM);
+    expect(search.runPeopleSearch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, FORM, {
+      signal: expect.any(AbortSignal),
+    });
     expect($('find-count')!.textContent).toBe('2 matches');
     // titles and groups are one filter, keywords another
     expect($('find-filters')!.textContent).toBe('2');

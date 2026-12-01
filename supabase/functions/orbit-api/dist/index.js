@@ -22312,6 +22312,13 @@ function titleStatus(text5) {
 for (const table of [FUNCTION_TITLE, FUNCTION_SEARCH_TITLE, WORD_FORM, NEAR])
   Object.setPrototypeOf(table, null);
 
+// packages/core/src/recommend/quality.ts
+var PICTO = /\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu;
+function unnamedProfile(name) {
+  const s = (name ?? "").replace(PICTO, " ").replace(/\s+/g, " ").trim();
+  return !s || /^linkedin member$/i.test(s) || !/\p{L}{2}/u.test(s);
+}
+
 // packages/core/src/recommend/wantToMeet.ts
 var ROLES = [
   [/\b(co-?)?founders?\b/, "Founder"],
@@ -42267,6 +42274,7 @@ async function sourcePeople(deps2, input) {
   if (g.filters && (relax.location || relax.place)) g.filters = { ...g.filters, placesNeed: "nice" };
   if (g.filters && relax.seniority) g.filters = { ...g.filters, seniority: [] };
   if (g.peopleOnly) merged = merged.filter((c) => c.entity === "person");
+  merged = merged.filter((c) => c.entity !== "person" || !unnamedProfile(c.name));
   if (deps2.inPipeline) {
     const inPipeline2 = deps2.inPipeline;
     const drop2 = await mapLimit(merged, LOOKUP_CONCURRENCY, (c) => inPipeline2(c));

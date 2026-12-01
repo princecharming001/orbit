@@ -305,7 +305,10 @@ test.describe('Orbit runs the LinkedIn warm-up', () => {
     await expect(line.getByTestId('warmup-bar-segment')).toHaveCount(4);
     const nodes = line.getByTestId('warmup-bar-node');
     await expect(nodes).toHaveCount(4);
-    await expect(nodes.nth(3)).toHaveAttribute('aria-label', /^Then your (connection request and )?first message/);
+    await expect(nodes.nth(3)).toHaveAttribute(
+      'aria-label',
+      /^Then your (connection request and )?first message/,
+    );
     await nodes.nth(0).hover();
     await expect(page.getByRole('tooltip')).toHaveText("View Priya's profile · today");
     await expect(nodes.nth(0)).toHaveAttribute('aria-label', "View Priya's profile · today");

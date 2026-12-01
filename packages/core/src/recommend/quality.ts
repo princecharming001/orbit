@@ -78,6 +78,16 @@ export function cleanName(raw: string | undefined): { name: string; first: strin
   return { name, first, quality };
 }
 
+/**
+ * A profile LinkedIn will not name: "LinkedIn Member", no name, or no word of two letters or more ("J. S."). Such a
+ * person cannot be written to, and their profile address does not open outside their own network, so they are never
+ * listed, saved or suggested. Narrower than a junk name: a handle or a one-word name is still a person.
+ */
+export function unnamedProfile(name: string | undefined): boolean {
+  const s = (name ?? '').replace(PICTO, ' ').replace(/\s+/g, ' ').trim();
+  return !s || /^linkedin member$/i.test(s) || !/\p{L}{2}/u.test(s);
+}
+
 // ---- roles --------------------------------------------------------------------------------------------------------
 
 /** Words people open a description of themselves with: never the first word of a job title. */
