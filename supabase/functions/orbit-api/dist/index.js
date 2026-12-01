@@ -44602,6 +44602,7 @@ var f = (col, type, schema2, owned) => ({
   schema: schema2,
   owned
 });
+var lenient = (field) => ({ ...field, lenient: true });
 var PUSH = {
   goals: {
     table: "goals",
@@ -44653,11 +44654,12 @@ var PUSH = {
     required: ["personId", "stage"],
     fields: {
       personId: f("person_id", "uuid", uuidS, "people"),
-      goalId: f("goal_id", "uuid", uuidS.nullable(), "goals"),
-      orgId: f("org_id", "uuid", uuidS.nullable(), "organizations"),
+      // goals and companies only ever come from the server: a chat whose goal or company is gone is saved without it
+      goalId: lenient(f("goal_id", "uuid", uuidS.nullable(), "goals")),
+      orgId: lenient(f("org_id", "uuid", uuidS.nullable(), "organizations")),
       stage: f("stage", "text", z10.string().min(1).max(40)),
       stageEnteredAt: f("stage_entered_at", "timestamptz", tsS),
-      data: f("data", "jsonb", obj4(64e3)),
+      data: lenient(f("data", "jsonb", obj4(64e3))),
       archivedAt: f("archived_at", "timestamptz", tsS.nullable())
     }
   },
@@ -44672,9 +44674,9 @@ var PUSH = {
       toStage: f("to_stage", "text", z10.string().min(1).max(40)),
       status: f("status", "text", z10.string().min(1).max(40)),
       actor: f("actor", "text", z10.enum(["user", "agent", "system"])),
-      reason: f("reason", "text", z10.string().max(2e3).nullable()),
-      evidence: f("evidence", "jsonb", obj4(2e4).nullable()),
-      confidence: f("confidence", "real", z10.number().min(0).max(1).nullable()),
+      reason: lenient(f("reason", "text", z10.string().max(2e3).nullable())),
+      evidence: lenient(f("evidence", "jsonb", obj4(2e4).nullable())),
+      confidence: lenient(f("confidence", "real", z10.number().min(0).max(1).nullable())),
       decidedAt: f("decided_at", "timestamptz", tsS.nullable())
     }
   },
@@ -44691,7 +44693,7 @@ var PUSH = {
       title: f("title", "text", z10.string().max(300).nullable()),
       occurredAt: f("occurred_at", "timestamptz", tsS),
       rawText: f("raw_text", "text", z10.string().max(1e5)),
-      extraction: f("extraction", "jsonb", obj4(64e3).nullable())
+      extraction: lenient(f("extraction", "jsonb", obj4(64e3).nullable()))
     }
   },
   people: {
@@ -44703,21 +44705,23 @@ var PUSH = {
     fields: {
       displayName: f("display_name", "text", z10.string().trim().min(1).max(200)),
       notes: f("notes", "text", z10.string().max(2e4).nullable()),
-      tags: f("tags", "text[]", z10.array(z10.string().max(60)).max(50)),
-      relationshipType: f("relationship_type", "text", z10.string().max(40).nullable()),
+      tags: lenient(f("tags", "text[]", z10.array(z10.string().max(60)).max(50))),
+      relationshipType: lenient(f("relationship_type", "text", z10.string().max(40).nullable())),
       hiddenAt: f("hidden_at", "timestamptz", tsS.nullable()),
       doNotContact: f("do_not_contact", "boolean", z10.boolean()),
       // plan 29 §A1: hidden from friends; the people_unshare trigger drops the projection row at once
       private: f("private", "boolean", z10.boolean()),
       // a fresh LinkedIn photo (or a Gravatar) the browser fetched for someone whose link had expired or was missing:
-      // only those hosts, so a person's picture is never an arbitrary address
-      photoUrl: f(
-        "photo_url",
-        "text",
-        z10.string().max(2e3).regex(
-          /^https:\/\/([a-z0-9-]+\.)*(licdn\.com|gravatar\.com)\//,
-          "must be a LinkedIn or Gravatar image"
-        ).nullable()
+      // only those hosts, so a person's picture is never an arbitrary address (another is left out, not the person)
+      photoUrl: lenient(
+        f(
+          "photo_url",
+          "text",
+          z10.string().max(2e3).regex(
+            /^https:\/\/([a-z0-9-]+\.)*(licdn\.com|gravatar\.com)\//,
+            "must be a LinkedIn or Gravatar image"
+          ).nullable()
+        )
       )
     },
     // a person added in the app: what the student typed, once; imports keep these up to date afterwards
@@ -44825,17 +44829,18 @@ async function applyChange(db2, userId, raw) {
     const spec = PUSH[c.table];
     if (!spec) throw new ChangeError("not_allowed", `${c.table} cannot be changed from the app`);
     const phones = spec.table === "people" && c.op === "upsert" ? phonesOf(c.row ?? {}) : void 0;
+    const dropped = [];
     const row = await db2.begin(async (tx) => {
       if (c.op === "delete") return remove(tx, userId, spec, c.id);
       if (spec.table === "drafts") return pushDraft(tx, userId, c.id, c.row ?? {});
       if (spec.table === "draft_edits") return pushEdit(tx, userId, c.id, c.row ?? {});
       if (spec.write === "none")
         throw new ChangeError("not_allowed", `${c.table} can only be deleted from the app`);
-      const out = await write(tx, userId, spec, c.id, c.row ?? {});
+      const out = await write(tx, userId, spec, c.id, c.row ?? {}, dropped);
       if (phones?.length) await addPhoneIdentities(tx, userId, c.id, phones, "manual");
       return out;
     });
-    return { ...ref, ok: true, ...row ? { row } : {} };
+    return { ...ref, ok: true, ...row ? { row } : {}, ...dropped.length ? { dropped } : {} };
   } catch (e) {
     if (e instanceof ChangeError)
       return { ...ref, ok: false, error: { code: e.code, message: e.message } };
@@ -44889,27 +44894,36 @@ async function checkOwned(db2, userId, table, ids) {
     [userId, unique]
   );
   if ((r?.n ?? 0) !== unique.length)
-    throw new ChangeError("not_found", `a referenced ${table} row was not found`);
+    throw new ChangeError("missing_ref", `a referenced ${table} row was not found`);
 }
-async function validFields(db2, userId, spec, row, insert) {
+async function validFields(db2, userId, spec, row, insert, dropped = []) {
   const out = [];
   const all = insert ? { ...spec.fields, ...spec.insertOnly } : spec.fields;
   for (const [name, field] of Object.entries(all)) {
     if (!(name in row)) continue;
     const r = field.schema.safeParse(row[name]);
-    if (!r.success) throw new ChangeError("invalid", `${name}: ${r.error.issues[0]?.message ?? "invalid"}`);
-    if (field.owned && r.data != null)
-      await checkOwned(
-        db2,
-        userId,
-        field.owned,
-        Array.isArray(r.data) ? r.data : [r.data]
-      );
+    if (!r.success) {
+      if (field.lenient) {
+        dropped.push(name);
+        continue;
+      }
+      throw new ChangeError("invalid", `${name}: ${r.error.issues[0]?.message ?? "invalid"}`);
+    }
+    if (field.owned && r.data != null) {
+      const ids = Array.isArray(r.data) ? r.data : [r.data];
+      try {
+        await checkOwned(db2, userId, field.owned, ids);
+      } catch (e) {
+        if (!field.lenient || !(e instanceof ChangeError)) throw e;
+        dropped.push(name);
+        continue;
+      }
+    }
     out.push({ field, name, value: r.data });
   }
   return out;
 }
-async function write(db2, userId, spec, id, row) {
+async function write(db2, userId, spec, id, row, dropped = []) {
   const keyCol = spec.key;
   if (keyCol === "person_id") await checkOwned(db2, userId, "people", [id]);
   const [existing] = await db2.query(
@@ -44919,7 +44933,7 @@ async function write(db2, userId, spec, id, row) {
   if (existing && existing.user_id !== userId)
     throw new ChangeError("not_found", `${spec.table} ${id} was not found`);
   const insert = !existing && spec.write !== "update";
-  const fields = await validFields(db2, userId, spec, row, insert);
+  const fields = await validFields(db2, userId, spec, row, insert, dropped);
   const values = Object.fromEntries(fields.map((x) => [x.name, x.value]));
   const derived = spec.derive?.(values, insert ? "insert" : "update") ?? [];
   const cols = [...fields.map((x) => ({ col: x.field.col, type: x.field.type })), ...derived];

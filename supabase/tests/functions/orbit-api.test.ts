@@ -550,7 +550,8 @@ describe('/sync/push', () => {
         id: string;
         ok: boolean;
         row?: Record<string, unknown>;
-        error?: { code: string };
+        error?: { code: string; message?: string };
+        dropped?: string[];
       }[];
     };
 
@@ -592,7 +593,7 @@ describe('/sync/push', () => {
     expect(audit.map((a) => a.action)).toEqual(['sync.insert', 'sync.update', 'sync.delete']);
   });
 
-  it('checks ownership: another user’s rows and references are not found', async () => {
+  it('checks ownership: another user’s rows are not found, and their references are missing', async () => {
     const { handler } = harness();
     const me = await signedIn();
     const other = await signedIn();
@@ -611,7 +612,16 @@ describe('/sync/push', () => {
       { table: 'goals', op: 'delete', id: theirGoal!.id },
       { table: 'people', op: 'upsert', id: theirs!.id, row: { displayName: 'Hijack' } },
     ]);
-    expect(r.results.map((x) => x.error?.code)).toEqual(['not_found', 'not_found', 'not_found', 'not_found']);
+    // a reference the user does not hold is `missing_ref` (the app may still be sending it), never written
+    expect(r.results.map((x) => x.error?.code)).toEqual([
+      'missing_ref',
+      'not_found',
+      'not_found',
+      'not_found',
+    ]);
+    expect(r.results[0]!.error?.message).toBe('a referenced people row was not found');
+    const chats = await t.db.sql`select 1 from orbit.chats where user_id = ${me.userId}::uuid`;
+    expect(chats).toHaveLength(0);
     const [still] = await t.db.sql<{
       title: string;
     }>`select title from orbit.goals where id = ${theirGoal!.id}::uuid`;
@@ -659,7 +669,7 @@ describe('/sync/push', () => {
     expect(only.results[0]).toMatchObject({ ok: true, row: { title: 'PM' } });
   });
 
-  it('keeps a renewed LinkedIn photo from the browser, and refuses a picture from anywhere else', async () => {
+  it('keeps a renewed LinkedIn photo from the browser, and leaves out a picture from anywhere else', async () => {
     const { handler } = harness();
     const { token, userId } = await signedIn();
     const [p] = await t.db.sql<{ id: string }>`
@@ -678,11 +688,99 @@ describe('/sync/push', () => {
         row: { displayName: 'Bo', photoUrl: 'https://evil.example/x.png' },
       },
     ]);
-    expect(bad.results[0]!.ok).toBe(false);
+    // the link is left out; the rest of the person is saved
+    expect(bad.results[0]).toMatchObject({ ok: true, dropped: ['photoUrl'] });
     const [row] = await t.db.sql<{
       photo_url: string;
     }>`select photo_url from orbit.people where id = ${p!.id}::uuid`;
     expect(row!.photo_url).toBe(fresh);
+  });
+
+  it('saves a row without its one bad optional field; a bad required field still refuses it', async () => {
+    const { handler } = harness();
+    const { token, userId } = await signedIn();
+    const personId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const r = await push(handler, token, [
+      {
+        table: 'people',
+        op: 'upsert',
+        id: personId,
+        row: {
+          displayName: 'Nico Z',
+          photoUrl: 'https://evil.example/x.png',
+          relationshipType: 'x'.repeat(41),
+          tags: Array.from({ length: 51 }, (_, i) => `t${i}`),
+          notes: 'met at the fair',
+        },
+      },
+      {
+        table: 'chats',
+        op: 'upsert',
+        id: chatId,
+        row: {
+          personId,
+          stage: 'identified',
+          // over its cap, and a goal and company the server does not have
+          data: { blob: 'x'.repeat(64_001) },
+          goalId: crypto.randomUUID(),
+          orgId: crypto.randomUUID(),
+        },
+      },
+      { table: 'people', op: 'upsert', id: crypto.randomUUID(), row: { displayName: '' } },
+      { table: 'chats', op: 'upsert', id: crypto.randomUUID(), row: { personId, stage: 'x'.repeat(41) } },
+    ]);
+    expect(r.results[0]).toMatchObject({
+      ok: true,
+      dropped: ['tags', 'relationshipType', 'photoUrl'],
+      row: { displayName: 'Nico Z', notes: 'met at the fair' },
+    });
+    expect(r.results[1]).toMatchObject({ ok: true, dropped: ['goalId', 'orgId', 'data'] });
+    expect(r.results[1]!.row).toMatchObject({ personId, goalId: null });
+    expect(r.results.slice(2).map((x) => x.error?.code)).toEqual(['invalid', 'invalid']);
+    const [chat] = await t.db.sql<{ person_id: string; data: unknown }>`
+      select person_id, data from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+    expect(chat!.person_id).toBe(personId);
+    expect(JSON.stringify(chat!.data).length).toBeLessThan(64_000);
+  });
+
+  it('a change whose referenced row is missing is missing_ref, and goes through once that row is there', async () => {
+    const { handler } = harness();
+    const { token } = await signedIn();
+    const personId = crypto.randomUUID();
+    const chatId = crypto.randomUUID();
+    const stage = {
+      table: 'stage_events',
+      op: 'upsert',
+      id: crypto.randomUUID(),
+      row: { chatId, toStage: 'outreach_sent', status: 'applied', actor: 'user' },
+    };
+    const chat = { table: 'chats', op: 'upsert', id: chatId, row: { personId, stage: 'identified' } };
+    const r1 = await push(handler, token, [chat, stage]);
+    expect(r1.results.map((x) => x.error)).toEqual([
+      { code: 'missing_ref', message: 'a referenced people row was not found' },
+      { code: 'missing_ref', message: 'a referenced chats row was not found' },
+    ]);
+    const note = {
+      table: 'notes',
+      op: 'upsert',
+      id: crypto.randomUUID(),
+      row: {
+        personIds: [personId],
+        source: 'manual',
+        occurredAt: new Date().toISOString(),
+        rawText: 'Coffee',
+      },
+    };
+    expect((await push(handler, token, [note])).results[0]!.error?.code).toBe('missing_ref');
+    // the browser sends the person first, then the rest again
+    const r2 = await push(handler, token, [
+      { table: 'people', op: 'upsert', id: personId, row: { displayName: 'Nico Z' } },
+      chat,
+      stage,
+      note,
+    ]);
+    expect(r2.results.map((x) => x.ok)).toEqual([true, true, true, true]);
   });
 
   it('creates a person added in the app, with derived name_norm and sources and their identities', async () => {

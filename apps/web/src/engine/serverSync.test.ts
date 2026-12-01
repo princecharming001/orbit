@@ -7,13 +7,17 @@ import { resetOnlineForTests } from '../state/useOnline';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import {
+  autoRetryStuck,
   describeChange,
   discardStuckChanges,
   flushQueue,
   installOutboxHooks,
+  isMissingRef,
   pullNow,
+  pushablePhoto,
   pushOutbox,
   refreshSyncStatus,
+  rememberAlias,
   repairStoredCompanies,
   retryStuckChanges,
   STATUS_EVERY_MS,
@@ -729,3 +733,190 @@ describe('push', () => {
 function chatToServer(c: CoffeeChat, id: string) {
   return { ...c, id, personId: c.personId };
 }
+
+describe('changes heal themselves (stuck changes)', () => {
+  const pushes = () => api.routes().filter((r) => r === '/sync/push').length;
+
+  beforeEach(async () => {
+    api.state.pages.push({ changes: { people: [personRow(P1, 'Priya Shah')] } });
+    await pullNow(user.id);
+  });
+
+  /** someone added in this browser, with a chat and its stage change */
+  async function addedHere(name: string) {
+    const personId = newId('p');
+    await db.people.add({ ...(personRow(personId, name) as unknown as Person), firstName: name });
+    const chatId = newId('chat');
+    await db.chats.add({
+      id: chatId,
+      userId: user.id,
+      personId,
+      stage: 'identified',
+      stageEnteredAt: at,
+      createdAt: at,
+      updatedAt: at,
+    } as unknown as CoffeeChat);
+    const stageId = newId('se');
+    await db.stageEvents.add({
+      id: stageId,
+      userId: user.id,
+      chatId,
+      fromStage: 'identified',
+      toStage: 'outreach_sent',
+      status: 'applied',
+      actor: 'user',
+      createdAt: at,
+    } as never);
+    await flushQueue();
+    return { personId, chatId, stageId };
+  }
+
+  it('a chat whose person never went up sends the person first, in the same push', async () => {
+    api.state.serverRows = new Set([P1]);
+    const { personId } = await addedHere('Nico Zed');
+    // the person's own change was never queued (lost, or from before the outbox watched people)
+    await db.outbox.delete(`people:${personId}`);
+    expect(await pushOutbox()).toMatchObject({ ok: true, sent: 3 });
+    expect(api.state.pushed.map((c) => c.table)).toEqual(['people', 'chats', 'stage_events']);
+    expect(await db.outbox.count()).toBe(0);
+    // a person the server already has is not sent again with the next change to their chat
+    const chat = (await db.chats.toArray())[0]!;
+    await db.chats.update(chat.id, { stage: 'replied' });
+    await pushOutbox();
+    expect(api.state.pushed.at(-1)).toMatchObject({ table: 'chats' });
+    expect(api.state.pushed.filter((c) => c.table === 'people')).toHaveLength(1);
+  });
+
+  it('a chat whose person is not on the server heals in the next pushes, never listed as not saved', async () => {
+    api.state.serverRows = new Set([P1]);
+    const { personId, chatId, stageId } = await addedHere('Nico Zed');
+    // the person went up once (its id is known) but the server does not have it: discarded, or refused
+    await db.outbox.delete(`people:${personId}`);
+    await rememberAlias(serverIdOf(personId)!, personId);
+    const first = await pushOutbox();
+    expect(first).toMatchObject({ ok: false, failed: 2, rejected: 0 });
+    // nothing is refused for good: both wait for the next push, and the person is queued to go before them
+    expect(await stuckChanges()).toEqual([]);
+    expect(await db.outbox.get(`chats:${chatId}`)).toMatchObject({ attempts: 1, code: 'missing_ref' });
+    await flushQueue();
+    expect(await db.outbox.get(`people:${personId}`)).toBeDefined();
+    // the next push sends the person, then the chat, then its stage change
+    expect(await pushOutbox()).toMatchObject({ ok: true, failed: 0 });
+    expect(api.state.serverRows.has(serverIdOf(personId)!)).toBe(true);
+    expect(api.state.serverRows.has(serverIdOf(chatId)!)).toBe(true);
+    expect(api.state.serverRows.has(serverIdOf(stageId)!)).toBe(true);
+    expect(await db.outbox.count()).toBe(0);
+  });
+
+  it('reads an older server’s "a referenced … row was not found" the same way', () => {
+    expect(isMissingRef({ code: 'missing_ref', message: 'a referenced people row was not found' })).toBe(
+      true,
+    );
+    expect(isMissingRef({ code: 'not_found', message: 'a referenced chats row was not found' })).toBe(true);
+    expect(isMissingRef({ code: 'not_found', message: 'chats 1 was not found' })).toBe(false);
+    expect(isMissingRef({ code: 'invalid', message: 'a referenced people row was not found' })).toBe(false);
+    expect(isMissingRef(undefined)).toBe(false);
+  });
+
+  it('a photo link the server would refuse is left out, and the person saves', async () => {
+    await db.people.update(P1, { photoUrl: 'https://evil.example/x.png', tags: ['mentor'] });
+    expect(await pushOutbox()).toMatchObject({ ok: true, sent: 1 });
+    expect(api.state.pushed.at(-1)!.row).toMatchObject({ tags: ['mentor'] });
+    expect(api.state.pushed.at(-1)!.row).not.toHaveProperty('photoUrl');
+    // too long, or not https: left out too
+    const long = `https://media.licdn.com/dms/image/${'a'.repeat(2000)}`;
+    expect(pushablePhoto(long)).toBe(false);
+    expect(pushablePhoto('http://media.licdn.com/dms/image/x')).toBe(false);
+    expect(pushablePhoto('https://www.gravatar.com/avatar/abc')).toBe(true);
+  });
+
+  it('a change refused under an older build is tried once by itself, and stays listed if refused again', async () => {
+    await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
+    api.state.rejectPush.set(P1, 'invalid');
+    await pushOutbox();
+    expect(await stuckChanges()).toHaveLength(1);
+    // this build tries it once: refused again, so it stays listed, marked as tried by this build
+    const before = pushes();
+    expect(await autoRetryStuck('build-2')).toMatchObject({ rejected: 1 });
+    expect(pushes()).toBe(before + 1);
+    expect(await db.outbox.get(`tie_labels:${P1}`)).toMatchObject({
+      stuck: 'rejected',
+      autoRetryBuild: 'build-2',
+    });
+    // not again under the same build: no loop
+    expect(await autoRetryStuck('build-2')).toBeUndefined();
+    expect(pushes()).toBe(before + 1);
+    expect(await stuckChanges()).toHaveLength(1);
+    // the next build tries it once more, and this time the server takes it
+    api.state.rejectPush.clear();
+    expect(await autoRetryStuck('build-3')).toMatchObject({ ok: true, sent: 1 });
+    expect(await stuckChanges()).toEqual([]);
+  });
+
+  it('on start, after the first pull, the changes an older build left stuck are saved unasked', async () => {
+    api.state.serverRows = new Set([P1]);
+    const { personId, chatId, stageId } = await addedHere('Nico Zed');
+    // as an older build left them: the person refused over a field, the chat and stage change over the missing rows
+    const old = { attempts: 1, autoRetryBuild: 'old-build' };
+    await db.outbox.update(`people:${personId}`, { ...old, stuck: 'rejected', code: 'invalid' });
+    await db.outbox.update(`chats:${chatId}`, {
+      ...old,
+      stuck: 'rejected',
+      code: 'not_found',
+      lastError: 'a referenced people row was not found',
+    });
+    await db.outbox.update(`stage_events:${stageId}`, {
+      ...old,
+      stuck: 'rejected',
+      code: 'not_found',
+      lastError: 'a referenced chats row was not found',
+    });
+    expect(await stuckChanges()).toHaveLength(3);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    try {
+      await vi.waitFor(async () => expect(await db.outbox.count()).toBe(0), { timeout: 5000 });
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+    expect(api.state.pushed.map((c) => c.table).slice(-3)).toEqual(['people', 'chats', 'stage_events']);
+  });
+
+  it('a stuck change is reported once per table and code, with no ids, names or row contents', async () => {
+    await writeFromServer('people', [personRow(P2, 'Dan Ortiz')], user.id);
+    const real = api.fetch;
+    // a server whose refusal names the row and quotes what it holds
+    setOrbitApiFetchForTests(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.endsWith('/sync/push')) return real(input, init);
+      const { changes } = JSON.parse(String(init?.body)) as { changes: { table: string; id: string }[] };
+      return new Response(
+        JSON.stringify({
+          results: changes.map((c) => ({
+            table: c.table,
+            id: c.id,
+            ok: false,
+            error: { code: 'invalid', message: `tie_labels ${c.id} for "Priya Shah": closeness too big` },
+          })),
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    try {
+      await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
+      await pushOutbox();
+      await db.tieLabels.put({ personId: P2, userId: user.id, closeness: 3, updatedAt: at });
+      await pushOutbox();
+    } finally {
+      setOrbitApiFetchForTests(api.fetch);
+    }
+    expect(await stuckChanges()).toHaveLength(2);
+    await vi.waitFor(() => expect(api.state.clientErrors).toHaveLength(1));
+    const report = api.state.clientErrors[0]!;
+    expect(report).toMatchObject({ name: 'sync_stuck' });
+    expect(String(report.message)).toMatch(/^tie_labels upsert invalid: tie_labels \[id\] for \[value\]/);
+    const sent = JSON.stringify(report);
+    for (const secret of [P1, P2, user.id, 'Priya', 'Dan']) expect(sent).not.toContain(secret);
+  });
+});

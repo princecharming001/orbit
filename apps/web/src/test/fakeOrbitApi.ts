@@ -134,6 +134,13 @@ export interface FakeState {
   /** push ids the server refuses, with the code */
   rejectPush: Map<string, string>;
   /**
+   * The ids the server holds, when a test wants references checked as orbit-api does: a chat whose person, or a stage
+   * change or note whose chat or people, is not here is refused with `missing_ref`; each upsert taken is added.
+   */
+  serverRows?: Set<string>;
+  /** the reports the browser sent to POST /client-error (errorReport.ts), kept apart from `calls` */
+  clientErrors: Record<string, unknown>[];
+  /**
    * A server from before it kept the student's own LinkedIn messages: `write` on /drafts/approve is ignored, so a
    * draft made in the browser is not found.
    */
@@ -456,6 +463,7 @@ export function createFakeOrbitApi(
     pages: [],
     pushed: [],
     rejectPush: new Map(),
+    clientErrors: [],
     warmups: {
       post: {
         url: 'https://www.linkedin.com/posts/priya-rao_onboarding-activity-7332661864792854528-hcGT',
@@ -1519,6 +1527,25 @@ export function createFakeOrbitApi(
           const refused = state.rejectPush.get(c.id);
           if (refused)
             return { table: c.table, id: c.id, ok: false, error: { code: refused, message: 'refused' } };
+          const held = state.serverRows;
+          if (held && c.op === 'upsert' && c.row) {
+            const refs: [string, unknown][] = [
+              ['people', c.table === 'chats' ? c.row.personId : undefined],
+              ['chats', c.table === 'stage_events' || c.table === 'notes' ? c.row.chatId : undefined],
+              ...(c.table === 'notes' && Array.isArray(c.row.personIds)
+                ? c.row.personIds.map((p): [string, unknown] => ['people', p])
+                : []),
+            ];
+            const miss = refs.find(([, v]) => typeof v === 'string' && !held.has(v));
+            if (miss)
+              return {
+                table: c.table,
+                id: c.id,
+                ok: false,
+                error: { code: 'missing_ref', message: `a referenced ${miss[0]} row was not found` },
+              };
+            held.add(c.id);
+          }
           state.pushed.push(c);
           if (c.table === 'drafts') {
             const d = state.drafts.get(c.id);
@@ -2128,6 +2155,11 @@ export function createFakeOrbitApi(
     if (req.method === 'POST' || req.method === 'PUT') {
       const text = await req.text();
       body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    }
+    // a crash or a stuck change reported by the browser: kept on its own, so the routes the app called read as before
+    if (route === '/client-error') {
+      state.clientErrors.push(body);
+      return new Response(null, { status: 204 });
     }
     calls.push({ route, body, auth: req.headers.get('authorization') ?? undefined });
     return handle(route, body, req);

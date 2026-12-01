@@ -362,6 +362,11 @@ interface Field {
   schema: z.ZodType;
   /** the orbit table the referenced id(s) must belong to the user in */
   owned?: 'people' | 'goals' | 'organizations' | 'chats';
+  /**
+   * An optional field that is derived or only cosmetic: a value that fails its check (or a reference the server does
+   * not have) is left out of the write, and the rest of the row is saved, instead of the whole change being refused.
+   */
+  lenient?: true;
 }
 
 /** A column the server computes from the validated values instead of taking it from the app. */
@@ -401,6 +406,8 @@ const f = (col: string, type: ColType, schema: z.ZodType, owned?: Field['owned']
   schema,
   owned,
 });
+/** A field whose bad value is dropped from the write rather than refusing the row (Field.lenient). */
+const lenient = (field: Field): Field => ({ ...field, lenient: true });
 
 export const PUSH: Record<string, PushSpec> = {
   goals: {
@@ -453,11 +460,12 @@ export const PUSH: Record<string, PushSpec> = {
     required: ['personId', 'stage'],
     fields: {
       personId: f('person_id', 'uuid', uuidS, 'people'),
-      goalId: f('goal_id', 'uuid', uuidS.nullable(), 'goals'),
-      orgId: f('org_id', 'uuid', uuidS.nullable(), 'organizations'),
+      // goals and companies only ever come from the server: a chat whose goal or company is gone is saved without it
+      goalId: lenient(f('goal_id', 'uuid', uuidS.nullable(), 'goals')),
+      orgId: lenient(f('org_id', 'uuid', uuidS.nullable(), 'organizations')),
       stage: f('stage', 'text', z.string().min(1).max(40)),
       stageEnteredAt: f('stage_entered_at', 'timestamptz', tsS),
-      data: f('data', 'jsonb', obj(64_000)),
+      data: lenient(f('data', 'jsonb', obj(64_000))),
       archivedAt: f('archived_at', 'timestamptz', tsS.nullable()),
     },
   },
@@ -472,9 +480,9 @@ export const PUSH: Record<string, PushSpec> = {
       toStage: f('to_stage', 'text', z.string().min(1).max(40)),
       status: f('status', 'text', z.string().min(1).max(40)),
       actor: f('actor', 'text', z.enum(['user', 'agent', 'system'])),
-      reason: f('reason', 'text', z.string().max(2000).nullable()),
-      evidence: f('evidence', 'jsonb', obj(20_000).nullable()),
-      confidence: f('confidence', 'real', z.number().min(0).max(1).nullable()),
+      reason: lenient(f('reason', 'text', z.string().max(2000).nullable())),
+      evidence: lenient(f('evidence', 'jsonb', obj(20_000).nullable())),
+      confidence: lenient(f('confidence', 'real', z.number().min(0).max(1).nullable())),
       decidedAt: f('decided_at', 'timestamptz', tsS.nullable()),
     },
   },
@@ -491,7 +499,7 @@ export const PUSH: Record<string, PushSpec> = {
       title: f('title', 'text', z.string().max(300).nullable()),
       occurredAt: f('occurred_at', 'timestamptz', tsS),
       rawText: f('raw_text', 'text', z.string().max(100_000)),
-      extraction: f('extraction', 'jsonb', obj(64_000).nullable()),
+      extraction: lenient(f('extraction', 'jsonb', obj(64_000).nullable())),
     },
   },
   people: {
@@ -503,25 +511,27 @@ export const PUSH: Record<string, PushSpec> = {
     fields: {
       displayName: f('display_name', 'text', z.string().trim().min(1).max(200)),
       notes: f('notes', 'text', z.string().max(20_000).nullable()),
-      tags: f('tags', 'text[]', z.array(z.string().max(60)).max(50)),
-      relationshipType: f('relationship_type', 'text', z.string().max(40).nullable()),
+      tags: lenient(f('tags', 'text[]', z.array(z.string().max(60)).max(50))),
+      relationshipType: lenient(f('relationship_type', 'text', z.string().max(40).nullable())),
       hiddenAt: f('hidden_at', 'timestamptz', tsS.nullable()),
       doNotContact: f('do_not_contact', 'boolean', z.boolean()),
       // plan 29 §A1: hidden from friends; the people_unshare trigger drops the projection row at once
       private: f('private', 'boolean', z.boolean()),
       // a fresh LinkedIn photo (or a Gravatar) the browser fetched for someone whose link had expired or was missing:
-      // only those hosts, so a person's picture is never an arbitrary address
-      photoUrl: f(
-        'photo_url',
-        'text',
-        z
-          .string()
-          .max(2000)
-          .regex(
-            /^https:\/\/([a-z0-9-]+\.)*(licdn\.com|gravatar\.com)\//,
-            'must be a LinkedIn or Gravatar image',
-          )
-          .nullable(),
+      // only those hosts, so a person's picture is never an arbitrary address (another is left out, not the person)
+      photoUrl: lenient(
+        f(
+          'photo_url',
+          'text',
+          z
+            .string()
+            .max(2000)
+            .regex(
+              /^https:\/\/([a-z0-9-]+\.)*(licdn\.com|gravatar\.com)\//,
+              'must be a LinkedIn or Gravatar image',
+            )
+            .nullable(),
+        ),
       ),
     },
     // a person added in the app: what the student typed, once; imports keep these up to date afterwards
@@ -604,7 +614,7 @@ export const PUSH: Record<string, PushSpec> = {
 
 class ChangeError extends Error {
   constructor(
-    readonly code: 'invalid' | 'not_found' | 'conflict' | 'not_allowed',
+    readonly code: 'invalid' | 'not_found' | 'conflict' | 'not_allowed' | 'missing_ref',
     message: string,
   ) {
     super(message);
@@ -643,17 +653,19 @@ export async function applyChange(db: Db, userId: string, raw: unknown) {
     if (!spec) throw new ChangeError('not_allowed', `${c.table} cannot be changed from the app`);
     // plan 43 §6: a person may carry phone numbers (a friend known from texts); they become phone identities
     const phones = spec.table === 'people' && c.op === 'upsert' ? phonesOf(c.row ?? {}) : undefined;
+    // lenient fields left out of the write (a bad photo link, say): the rest of the row is saved
+    const dropped: string[] = [];
     const row = await db.begin(async (tx) => {
       if (c.op === 'delete') return remove(tx, userId, spec, c.id);
       if (spec.table === 'drafts') return pushDraft(tx, userId, c.id, c.row ?? {});
       if (spec.table === 'draft_edits') return pushEdit(tx, userId, c.id, c.row ?? {});
       if (spec.write === 'none')
         throw new ChangeError('not_allowed', `${c.table} can only be deleted from the app`);
-      const out = await write(tx, userId, spec, c.id, c.row ?? {});
+      const out = await write(tx, userId, spec, c.id, c.row ?? {}, dropped);
       if (phones?.length) await addPhoneIdentities(tx, userId, c.id, phones, 'manual');
       return out;
     });
-    return { ...ref, ok: true as const, ...(row ? { row } : {}) };
+    return { ...ref, ok: true as const, ...(row ? { row } : {}), ...(dropped.length ? { dropped } : {}) };
   } catch (e) {
     if (e instanceof ChangeError)
       return { ...ref, ok: false as const, error: { code: e.code, message: e.message } };
@@ -725,6 +737,10 @@ async function audit(
     values (${userId}::uuid, 'user', ${action}, ${table}, ${id}, ${{ fields }}::jsonb)`;
 }
 
+/**
+ * The referenced rows must be the user's. A miss is `missing_ref`, not `not_found`: the row it points at may simply
+ * not have reached the server yet (the browser sends it, then this change again), so the app retries it.
+ */
 async function checkOwned(db: Db, userId: string, table: string, ids: string[]) {
   const unique = [...new Set(ids)];
   if (!unique.length) return;
@@ -733,7 +749,7 @@ async function checkOwned(db: Db, userId: string, table: string, ids: string[]) 
     [userId, unique],
   );
   if ((r?.n ?? 0) !== unique.length)
-    throw new ChangeError('not_found', `a referenced ${table} row was not found`);
+    throw new ChangeError('missing_ref', `a referenced ${table} row was not found`);
 }
 
 /** Validates the provided fields of a row against the spec (unknown keys, and insert-only ones on update, are ignored). */
@@ -743,26 +759,44 @@ async function validFields(
   spec: PushSpec,
   row: Record<string, unknown>,
   insert: boolean,
+  dropped: string[] = [],
 ) {
   const out: { field: Field; name: string; value: unknown }[] = [];
   const all = insert ? { ...spec.fields, ...spec.insertOnly } : spec.fields;
   for (const [name, field] of Object.entries(all)) {
     if (!(name in row)) continue;
     const r = field.schema.safeParse(row[name]);
-    if (!r.success) throw new ChangeError('invalid', `${name}: ${r.error.issues[0]?.message ?? 'invalid'}`);
-    if (field.owned && r.data != null)
-      await checkOwned(
-        db,
-        userId,
-        field.owned,
-        Array.isArray(r.data) ? (r.data as string[]) : [r.data as string],
-      );
+    if (!r.success) {
+      // a cosmetic or derived field: the row is saved without it
+      if (field.lenient) {
+        dropped.push(name);
+        continue;
+      }
+      throw new ChangeError('invalid', `${name}: ${r.error.issues[0]?.message ?? 'invalid'}`);
+    }
+    if (field.owned && r.data != null) {
+      const ids = Array.isArray(r.data) ? (r.data as string[]) : [r.data as string];
+      try {
+        await checkOwned(db, userId, field.owned, ids);
+      } catch (e) {
+        if (!field.lenient || !(e instanceof ChangeError)) throw e;
+        dropped.push(name);
+        continue;
+      }
+    }
     out.push({ field, name, value: r.data });
   }
   return out;
 }
 
-async function write(db: Db, userId: string, spec: PushSpec, id: string, row: Record<string, unknown>) {
+async function write(
+  db: Db,
+  userId: string,
+  spec: PushSpec,
+  id: string,
+  row: Record<string, unknown>,
+  dropped: string[] = [],
+) {
   const keyCol = spec.key;
   // tie_labels are keyed by the person: the change id is the person's id
   if (keyCol === 'person_id') await checkOwned(db, userId, 'people', [id]);
@@ -773,7 +807,7 @@ async function write(db: Db, userId: string, spec: PushSpec, id: string, row: Re
   if (existing && existing.user_id !== userId)
     throw new ChangeError('not_found', `${spec.table} ${id} was not found`);
   const insert = !existing && spec.write !== 'update';
-  const fields = await validFields(db, userId, spec, row, insert);
+  const fields = await validFields(db, userId, spec, row, insert, dropped);
   const values = Object.fromEntries(fields.map((x) => [x.name, x.value]));
   const derived = spec.derive?.(values, insert ? 'insert' : 'update') ?? [];
   const cols = [...fields.map((x) => ({ col: x.field.col, type: x.field.type })), ...derived];

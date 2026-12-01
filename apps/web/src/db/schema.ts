@@ -250,10 +250,15 @@ export interface OutboxRow {
    * new edit to the same row starts it afresh.
    */
   stuck?: 'rejected' | 'failing';
-  /** the server's code for the refusal (invalid, not_allowed, not_found, conflict, failed) */
+  /** the server's code for the refusal (invalid, not_allowed, not_found, missing_ref, conflict, failed) */
   code?: string;
   /** a `failing` change is not tried again before this time */
   nextAttemptAt?: string;
+  /**
+   * The build that last tried this stuck change again by itself (engine/serverSync autoRetryStuck): each build tries
+   * a stuck change once, on its own, before it is left for the student, so a fix that shipped saves it unasked.
+   */
+  autoRetryBuild?: string;
 }
 
 /**
