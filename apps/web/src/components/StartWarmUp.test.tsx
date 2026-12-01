@@ -339,8 +339,8 @@ describe('the warm-up on the person’s page', () => {
       /^Orbit views their profile(Today|Tomorrow|Monday|Tuesday|Wednesday|Thursday|Friday)$/,
     );
     expect(q('warmup-stop')).not.toBeNull();
-    // the segmented bar: one node per step
-    expect(q('warmup-card')?.querySelectorAll('[data-testid="warmup-bar-node"]')).toHaveLength(3);
+    // the segmented bar: one node per step, then the first message
+    expect(q('warmup-card')?.querySelectorAll('[data-testid="warmup-bar-node"]')).toHaveLength(4);
     await click(q('warmup-comment-post'));
     advanceWarmup(api, run.id, { at: '2026-11-16T15:01:00.000Z' });
     await act(async () => void (await pullNow(user.id)));

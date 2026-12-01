@@ -111,8 +111,35 @@ describe('the steps of the bar', () => {
     const noPost = running({ commentDraft: undefined }, [action({ kind: 'view_profile', dueAt: WED })]);
     expect(texts(warmUpProgressSteps({ plan: noPost, firstName: 'Sean', now: NOW, tz: TZ }))).toEqual([
       "View Sean's profile · today",
-      'Skipped: no recent post',
+      'Skipped: no recent post to like',
+      'Skipped: no recent post to comment on',
     ]);
+  });
+
+  it('with the chat, the first message is the last node: later, then next once the steps are over, then done', () => {
+    const plan = running();
+    const later = warmUpProgressSteps({ plan, firstName: 'Sean', now: NOW, tz: TZ, chat: {}, connected: true });
+    expect(later.at(-1)).toEqual({ key: 'message', state: 'later', text: 'Then your first message · Fri' });
+    const over = running({ status: 'done' }, [
+      action({ kind: 'view_profile', dueAt: MON, doneAt: MON }),
+      action({ kind: 'react_post', dueAt: WED, doneAt: WED }),
+      action({ kind: 'comment_post', dueAt: THU, skippedAt: THU }),
+    ]);
+    const ready = warmUpProgressSteps({ plan: over, firstName: 'Sean', now: NOW, tz: TZ, chat: {} });
+    expect(ready.at(-1)).toEqual({
+      key: 'message',
+      state: 'next',
+      text: 'Your connection request and first message · ready for you to send',
+    });
+    const sent = warmUpProgressSteps({
+      plan: over,
+      firstName: 'Sean',
+      now: NOW,
+      tz: TZ,
+      chat: { firstOutreachAt: WED },
+      connected: true,
+    });
+    expect(sent.at(-1)).toEqual({ key: 'message', state: 'done', text: 'Sent your first message · Wed' });
   });
 
   it('a hand-run plan: the student skipped one; no words with dashes or exclamation marks anywhere', () => {

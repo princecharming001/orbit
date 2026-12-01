@@ -125,7 +125,14 @@ export function WarmUpCard({
   const warming = chat.stage === 'warming';
   const bar = (
     <WarmUpProgress
-      steps={warmUpProgressSteps({ plan, firstName: person.firstName, now, tz: user.timezone })}
+      steps={warmUpProgressSteps({
+        plan,
+        firstName: person.firstName,
+        now,
+        tz: user.timezone,
+        chat,
+        connected: !!person.linkedinConnectedOn,
+      })}
       auto={!!auto && auto.status !== 'stopped'}
       onOpen={() => openWarmUpPlan({ chatId: chat.id })}
       className="mb-3"

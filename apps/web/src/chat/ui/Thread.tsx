@@ -362,7 +362,7 @@ function Assistant({
       <TurnPersonCardsContext.Provider value={personCards}>
         <div aria-live="polite" aria-busy={streaming} className="space-y-4">
           {!revealed && <TurnStatus step={activity} />}
-          {!revealed && <WaitGame />}
+          {!revealed && <WaitGame fill />}
           <ChoicesContext.Provider value={{ running, laterUserText, askText, firstClarify }}>
             {(revealed ? turnLayout(questionLast(turn.blocks), streaming) : []).map((piece) =>
               piece.type === 'work' ? (

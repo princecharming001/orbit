@@ -301,10 +301,11 @@ test.describe('Orbit runs the LinkedIn warm-up', () => {
     const line = page.getByTestId('card-warmup');
     await expect(line).toHaveAttribute('data-auto', 'manual', { timeout: 20_000 });
     await expect(line).toContainText('Warm-up · 3 steps');
-    // one segment and one node per step; a node names its step and day on hover
-    await expect(line.getByTestId('warmup-bar-segment')).toHaveCount(3);
+    // one segment and one node per step, then the first message; a node names its step and day on hover
+    await expect(line.getByTestId('warmup-bar-segment')).toHaveCount(4);
     const nodes = line.getByTestId('warmup-bar-node');
-    await expect(nodes).toHaveCount(3);
+    await expect(nodes).toHaveCount(4);
+    await expect(nodes.nth(3)).toHaveAttribute('aria-label', /^Then your (connection request and )?first message/);
     await nodes.nth(0).hover();
     await expect(page.getByRole('tooltip')).toHaveText("View Priya's profile · today");
     await expect(nodes.nth(0)).toHaveAttribute('aria-label', "View Priya's profile · today");
@@ -439,7 +440,7 @@ test.describe('The plan, step by step, wherever a warm-up shows', () => {
     await expect(comment.getByTestId('warmup-comment-edit')).toHaveText('Edit');
     await expect(comment.getByTestId('warmup-comment-skip')).toHaveText('Skip');
     // the plan's header has the same segmented bar
-    await expect(plan.getByTestId('warmup-bar-node')).toHaveCount(3);
+    await expect(plan.getByTestId('warmup-bar-node')).toHaveCount(4);
     await expect(plan.getByTestId('warmup-plan-step-message')).toContainText(
       'Nothing goes out until you press Send.',
     );

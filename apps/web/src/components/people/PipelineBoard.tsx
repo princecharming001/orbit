@@ -633,7 +633,13 @@ function WarmUpLine({
         ? `Warm-up · ${total} ${total === 1 ? 'step' : 'steps'}`
         : `Warm-up · ${done} of ${total}`;
   const canStart = !running && !over && !!next && canAuto;
-  const steps = warmUpProgressSteps({ plan: warmUp, firstName: person.firstName, tz: user?.timezone });
+  const steps = warmUpProgressSteps({
+    plan: warmUp,
+    firstName: person.firstName,
+    tz: user?.timezone,
+    chat,
+    connected: !!person.linkedinConnectedOn,
+  });
   const open = () => openWarmUpPlan({ chatId: chat.id });
   return (
     <div className="relative mt-2" data-testid="card-warmup" data-auto={status ?? 'manual'}>

@@ -52,9 +52,12 @@ test.describe('the wait game', () => {
       'aria-label',
       'Space game while Orbit works. Press Space to play.',
     );
-    const box = await game(page).boundingBox();
-    expect(box && Math.round(box.width)).toBe(320);
-    expect(box && Math.round(box.height)).toBe(90);
+    // in the chat it fills the chat's width and most of the window's height, with no frame around it
+    const box = (await game(page).boundingBox())!;
+    const column = (await page.getByTestId('turn-assistant').last().boundingBox())!;
+    expect(box.height).toBeGreaterThan(200);
+    expect(box.width).toBeGreaterThan(column.width - 2);
+    expect(await game(page).evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('0px');
     await shot(page, 'chat-idle');
 
     // Space in the composer is the composer's: the game stays idle

@@ -79,12 +79,21 @@ function stepText(a: WarmUpAction, whose: string, waiting: boolean, day: string)
   }
 }
 
-/** The bar's steps for a chat's warm-up, in order, with the words each node says. */
+/**
+ * The bar's steps for a chat's warm-up, in order, with the words each node says: the whole way from the profile view
+ * to the first message, so every step there is and will be has its node. A like or a comment the plan has none of
+ * (nothing recent to act on) is still a node, skipped and saying why; with the chat, the student's first message is
+ * the last node.
+ */
 export function warmUpProgressSteps(o: {
   plan: NonNullable<CoffeeChat['warmUp']>;
   firstName: string;
   now?: Date;
   tz?: string;
+  /** the chat the warm-up is for: its first message becomes the last node */
+  chat?: Pick<CoffeeChat, 'firstOutreachAt'>;
+  /** already connected on LinkedIn: the last node is the message alone, not a request and a message */
+  connected?: boolean;
 }): ProgressStep[] {
   const now = o.now ?? new Date();
   const first = o.firstName.trim() || 'their';
@@ -98,9 +107,29 @@ export function warmUpProgressSteps(o: {
     const day = dayWord(a.doneAt ?? a.dueAt, now, o.tz, open);
     return { key: a.id, state, text: stepText(a, whose, waiting && a.kind === 'comment_post', day) };
   });
-  // Orbit's plan for someone who posted nothing lately is the view alone: the bar says why it is short
+  // Orbit's plan for someone who posted nothing lately is the view alone: the like and the comment still have their
+  // nodes, saying why they are skipped
   if (o.plan.auto && !o.plan.actions.some((a) => a.kind === 'react_post' || a.kind === 'comment_post'))
-    out.push({ key: 'no_post', state: 'skipped', text: 'Skipped: no recent post' });
+    out.push(
+      { key: 'no_post_like', state: 'skipped', text: 'Skipped: no recent post to like' },
+      { key: 'no_post_comment', state: 'skipped', text: 'Skipped: no recent post to comment on' },
+    );
+  if (o.chat) {
+    const what = o.connected ? 'first message' : 'connection request and first message';
+    const sent = o.chat.firstOutreachAt;
+    const ready = o.plan.auto?.status === 'done' || Date.parse(o.plan.readyAt) <= now.getTime();
+    out.push(
+      sent
+        ? { key: 'message', state: 'done', text: `Sent your ${what} · ${dayWord(sent, now, o.tz)}` }
+        : {
+            key: 'message',
+            state: nextSeen ? 'later' : 'next',
+            text: ready
+              ? `Your ${what} · ready for you to send`
+              : `Then your ${what} · ${dayWord(o.plan.readyAt, now, o.tz, true)}`,
+          },
+    );
+  }
   return out;
 }
 

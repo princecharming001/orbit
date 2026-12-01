@@ -317,7 +317,14 @@ export function WarmUpPlanView({
         </Chip>
       </div>
       <WarmUpProgress
-        steps={warmUpProgressSteps({ plan, firstName: person.firstName, now, tz: user.timezone })}
+        steps={warmUpProgressSteps({
+          plan,
+          firstName: person.firstName,
+          now,
+          tz: user.timezone,
+          chat,
+          connected: !!person.linkedinConnectedOn,
+        })}
         auto={!!auto && auto.status !== 'stopped'}
       />
 

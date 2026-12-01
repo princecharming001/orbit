@@ -29,9 +29,14 @@ export interface SpaceGameProps {
   scoreRef?: MutableRefObject<number | undefined>;
   /** The obstacles' random source (the tests pass a seeded one). */
   random?: () => number;
+  /**
+   * Fill the box it is given (the chat's wait): the same pixel world drawn bigger, in whole steps so the squares stay
+   * crisp, and as wide as the box. Without it, the game is one strip at its own size.
+   */
+  fill?: boolean;
 }
 
-export default function SpaceGame({ scoreRef, random }: SpaceGameProps) {
+export default function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const controls = useRef<{ press: () => void; pause: () => void } | undefined>(undefined);
@@ -39,6 +44,8 @@ export default function SpaceGame({ scoreRef, random }: SpaceGameProps) {
   const [result, setResult] = useState<{ score: number; best: number }>();
   const [reduced] = useState(() => matches('(prefers-reduced-motion: reduce)'));
   const [touch] = useState(() => matches('(pointer: coarse)'));
+  // filled: how many screen pixels a game pixel is, and where the drawing starts, for the caption over it
+  const [frame, setFrame] = useState({ scale: 1, top: 0 });
 
   useEffect(() => {
     const box = boxRef.current;
@@ -57,17 +64,23 @@ export default function SpaceGame({ scoreRef, random }: SpaceGameProps) {
     let alive = true;
 
     const size = () => {
-      resize(g, Math.max(160, Math.round(box.clientWidth || 320)));
+      const w = Math.round(box.clientWidth || 320);
+      const h = Math.round(box.clientHeight || HEIGHT);
+      // filled: as tall as the box allows, in whole steps, and never so big the world is too narrow to play
+      const scale = fill ? Math.max(1, Math.min(Math.floor(h / HEIGHT), Math.floor(w / 200))) : 1;
+      resize(g, Math.max(160, Math.floor(w / scale)));
       // a whole number of device pixels per CSS pixel keeps every square the same size
       const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1));
-      canvas.width = g.width * dpr;
-      canvas.height = HEIGHT * dpr;
-      canvas.style.width = `${g.width}px`;
-      canvas.style.height = `${HEIGHT}px`;
+      canvas.width = g.width * scale * dpr;
+      canvas.height = HEIGHT * scale * dpr;
+      canvas.style.width = `${g.width * scale}px`;
+      canvas.style.height = `${HEIGHT * scale}px`;
       if (ctx) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
         ctx.imageSmoothingEnabled = false;
       }
+      const top = fill ? Math.max(0, Math.floor((h - HEIGHT * scale) / 2)) : 0;
+      setFrame((f) => (f.scale === scale && f.top === top ? f : { scale, top }));
     };
     const render = (now: number) => {
       if (ctx) draw(ctx, g, getComputedStyle(box).color || '#0a0a0a', now);
@@ -142,7 +155,7 @@ export default function SpaceGame({ scoreRef, random }: SpaceGameProps) {
       document.removeEventListener('visibilitychange', onVisibility);
       controls.current = undefined;
     };
-  }, [random, reduced, scoreRef]);
+  }, [random, reduced, scoreRef, fill]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== ' ' && e.key !== 'ArrowUp' && e.code !== 'Space') return;
@@ -187,12 +200,13 @@ export default function SpaceGame({ scoreRef, random }: SpaceGameProps) {
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       onBlur={() => controls.current?.pause()}
-      className="relative h-[90px] w-full cursor-pointer touch-manipulation select-none overflow-hidden rounded-[6px] border border-line bg-canvas text-ink outline-none focus:border-ink-3 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-safe:transition-opacity motion-safe:duration-300 starting:opacity-0"
+      className={`relative ${fill ? 'flex h-full items-center justify-center' : 'h-[90px]'} w-full cursor-pointer touch-manipulation select-none overflow-hidden text-ink outline-none motion-safe:transition-opacity motion-safe:duration-300 starting:opacity-0`}
     >
       <canvas ref={canvasRef} aria-hidden className="block [image-rendering:pixelated]" />
       {caption ? (
         <p
-          className="pointer-events-none absolute inset-x-2 top-[26px] text-center text-[12.5px] leading-tight text-ink-3"
+          className={`pointer-events-none absolute inset-x-2 text-center leading-tight text-ink-3 ${fill && frame.scale > 1 ? 'text-[15px]' : 'top-[26px] text-[12.5px]'}`}
+          style={fill && frame.scale > 1 ? { top: frame.top + 26 * frame.scale } : undefined}
           aria-live="polite"
           data-testid="wait-game-caption"
         >
