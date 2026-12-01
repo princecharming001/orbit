@@ -1,5 +1,5 @@
 /**
- * The wait game's pixel art, in the style of the chat's mode icons (chat/ui/modeIcons.tsx): small grids of '#' and
+ * The wait game's pixel art: small grids of '#' and
  * '.', drawn at 2 by 2 screen pixels a square in the text's own colour, with smoothing off so the edges stay crisp.
  * Orbit's own drawings; the game they live in is adapted from 404game (see ./LICENSE).
  */
