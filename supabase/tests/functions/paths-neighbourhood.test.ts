@@ -89,6 +89,7 @@ async function reference(userId: string, targetId: string) {
     people: g.people,
     pairs: g.pairs,
     blockedPairs: g.blocked,
+    connectors: g.connectors,
     now: NOW,
   });
 }

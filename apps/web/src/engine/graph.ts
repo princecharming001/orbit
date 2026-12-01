@@ -48,6 +48,7 @@ import {
   SOURCES,
   seniorityClass,
   socialFollowWeight,
+  storedConnector,
   TIE_CONFIDENCE,
   toReachPath,
   USER_NODE,
@@ -343,11 +344,20 @@ export function userTieWeight(p: Person): number {
   return Math.max(p.strength > 0.02 ? p.strength : 0, p.linkedinConnectedOn ? LINKEDIN_ONLY_WEIGHT : 0);
 }
 
+/**
+ * Which first hops a route may take. `close`: the warm-connector pool only (graph/connectors.ts), the people the
+ * student has a real relationship with, read from what scoring stored on each person; every warm path in the app uses
+ * it. `all`: anyone the student has a tie with, any first-degree connection (the Map's "All connections").
+ */
+export type WarmPool = 'close' | 'all';
+
 /** What the v2 route ranking (plan 16 §4.2) needs beyond the graph: the people as routing sees them, and the pairs. */
 interface ReachContext {
   people: Map<string, Person>;
   routePeople: Map<string, RoutePerson>;
   pairs: Map<string, TiePair>;
+  /** the stored warm-connector pool: people who may be asked for an introduction */
+  connectors: ReadonlySet<string>;
   /** pairs the student said do not really know each other (plan 21 §3.5) */
   blocked: ReadonlySet<string>;
   user?: Pick<User, 'school' | 'majors' | 'graduationYear'>;
@@ -433,6 +443,8 @@ export function reachGraphFrom(
     people: map,
     routePeople: routePeopleFrom(map, known, now, extra),
     pairs: mergeTies(pairsFromEdges(known, now), extra.evidence?.ties ?? [], now),
+    // read, never worked out here: scoring stored it on each person (repo.ts locally, the server's people columns)
+    connectors: new Set([...map.values()].filter((p) => storedConnector(p)).map((p) => p.id)),
     blocked: extra.evidence?.blocked ?? new Set(),
     user: extra.user,
     now,
@@ -440,16 +452,39 @@ export function reachGraphFrom(
   return { g, people: map, edges };
 }
 
-const tables = new WeakMap<WeightedGraph, PathTable>();
+/** The stored warm-connector pool of a reach graph (empty for a bare graph). */
+export function connectorsIn(g: WeightedGraph): ReadonlySet<string> {
+  return contexts.get(g)?.connectors ?? new Set();
+}
 
-/** Best route strength from the student to a person. One search per graph, then O(path) lookups. */
-export function bestPathStrength(g: WeightedGraph, personId: string): number {
-  let t = tables.get(g);
+const tables = new WeakMap<WeightedGraph, Partial<Record<WarmPool, PathTable>>>();
+
+/** The graph with the student's own edges to the connector pool only: what a route through someone may start with. */
+function throughPool(g: WeightedGraph, pool: ReadonlySet<string>): WeightedGraph {
+  const adj = new Map(g.adj);
+  const mine = g.adj.get(USER_NODE);
+  if (mine) adj.set(USER_NODE, new Map([...mine].filter(([id]) => pool.has(id))));
+  return { nodes: g.nodes, adj };
+}
+
+/**
+ * Best route strength from the student to a person. One search per graph and pool, then O(path) lookups. With the
+ * `close` pool (the default) a route through someone starts with a qualified connector; the student's own tie to the
+ * person counts either way, since writing to them needs nobody's introduction.
+ */
+export function bestPathStrength(g: WeightedGraph, personId: string, pool: WarmPool = 'close'): number {
+  const ctx = contexts.get(g);
+  const close = pool === 'close' && !!ctx;
+  const key: WarmPool = close ? 'close' : 'all';
+  const kept = tables.get(g) ?? {};
+  tables.set(g, kept);
+  let t = kept[key];
   if (!t) {
-    t = bestPathsFrom(g, 'user', 3);
-    tables.set(g, t);
+    t = bestPathsFrom(close ? throughPool(g, ctx.connectors) : g, USER_NODE, 3);
+    kept[key] = t;
   }
-  return t.score(personId);
+  const s = t.score(personId);
+  return close ? Math.max(s, g.adj.get(USER_NODE)?.get(personId)?.weight ?? 0) : s;
 }
 
 /** A route as the Reach panels read it, with what the v2 ranking (plan 16 §4.2) says about it. */
@@ -473,13 +508,13 @@ export async function reachPerson(
   userId: string,
   targetPersonId: string,
   k = 3,
-  opts: { external?: boolean; signal?: AbortSignal } = {},
+  opts: { external?: boolean; signal?: AbortSignal; pool?: WarmPool } = {},
 ): Promise<WarmReachPath[]> {
   const [{ g }, candidates] = await Promise.all([
     buildReachGraph(userId),
     opts.external === false ? [] : reachCandidates(userId, targetPersonId, opts),
   ]);
-  return reachPersonIn(g, targetPersonId, k, candidates);
+  return reachPersonIn(g, targetPersonId, k, candidates, { pool: opts.pool });
 }
 
 /**
@@ -641,13 +676,15 @@ function toV2ReachPath(g: WeightedGraph, w: WarmPath, ctx?: ReachContext): WarmR
  * contract instead of §4.2's: someone the student knows well (a Warm tie or closer) is written to first, with the
  * other ways in after it (§4.2 would skip routing), and a fainter tie comes after the warmer routes (the panels say
  * why it is not the first suggestion), scored at the chance they answer; with no route it comes first. A bare graph
- * keeps the v1 ranking (product of hop weights).
+ * keeps the v1 ranking (product of hop weights). A route through someone starts with a qualified warm connector (the
+ * stored pool) unless `pool: 'all'` asks for any first-degree connection, as the Map's toggle does.
  */
 export function reachPersonIn(
   g: WeightedGraph,
   targetPersonId: string,
   k = 3,
   candidates: ExternalCandidate[] = [],
+  opts: { pool?: WarmPool } = {},
 ): WarmReachPath[] {
   const ctx = contexts.get(g);
   if (!ctx) return reachPersonV1(g, targetPersonId, k);
@@ -667,6 +704,8 @@ export function reachPersonIn(
     pairs: ctx.pairs,
     candidates,
     blockedPairs: ctx.blocked,
+    // the hard rule: only someone in the stored pool is asked for the intro, unless the student asked for everyone
+    connectors: (opts.pool ?? 'close') === 'close' ? ctx.connectors : undefined,
     now: ctx.now,
     limit: Math.max(k, 5),
   });
@@ -942,7 +981,9 @@ export async function reachCompany(
   userId: string,
   orgQuery: string,
   now = new Date(),
+  opts: { pool?: WarmPool } = {},
 ): Promise<CompanyReach> {
+  const pool = opts.pool ?? 'close';
   const orgs = await db.organizations.toArray();
   const org = resolveOrg(orgs, orgQuery);
   const norm = org?.nameNormalized ?? normalizeCompany(orgQuery);
@@ -1012,6 +1053,7 @@ export async function reachCompany(
     const ranked = rankCompanyTargets({
       people: ctx.routePeople,
       pairs: ctx.pairs,
+      connectors: pool === 'close' ? ctx.connectors : undefined,
       targets: reachable.map((d) => ({
         id: d.person.id,
         name: d.person.firstName,
@@ -1025,7 +1067,7 @@ export async function reachCompany(
   }
   const twoHop: CompanyReach['twoHop'] = [];
   for (const d of reachable) {
-    const first = reachPersonIn(g, d.person.id, 1)[0];
+    const first = reachPersonIn(g, d.person.id, 1, [], { pool })[0];
     if (first && first.hops.length > 1) twoHop.push({ target: d.person, path: first });
   }
   twoHop.sort((a, b) => b.path.score - a.path.score);
@@ -1040,6 +1082,7 @@ export async function reachCompany(
     people: companyPeople(
       g,
       [...direct, ...saved].map((d) => d.person),
+      pool,
     ),
   };
 }
@@ -1053,10 +1096,10 @@ function tieWordsOf(p: Person): string {
 /**
  * Everyone at a company with the way in, as the Map would show it for each: someone the student knows gets the
  * direct route and its score; anyone else the best route Reach finds through people the student knows (the
- * COMPANY_ROUTED most reachable of them, at a big company); with none, cold. Sorted by team (Other last), then route
- * score, alumni first within a tie.
+ * COMPANY_ROUTED most reachable of them, at a big company), starting with a qualified connector unless `pool` is
+ * `all`; with none, cold. Sorted by team (Other last), then route score, alumni first within a tie.
  */
-export function companyPeople(g: WeightedGraph, here: Person[]): CompanyPerson[] {
+export function companyPeople(g: WeightedGraph, here: Person[], pool: WarmPool = 'close'): CompanyPerson[] {
   const tieOf = (p: Person) => Math.round((g.adj.get(USER_NODE)?.get(p.id)?.weight ?? 0) * 100);
   const known = here.filter((p) => tieOf(p) >= DIRECT_TIE_SCORE);
   const knownIds = new Set(known.map((p) => p.id));
@@ -1065,7 +1108,7 @@ export function companyPeople(g: WeightedGraph, here: Person[]): CompanyPerson[]
   const routed = new Set(
     (rest.length > COMPANY_ROUTED
       ? [...rest]
-          .sort((a, b) => bestPathStrength(g, b.id) - bestPathStrength(g, a.id))
+          .sort((a, b) => bestPathStrength(g, b.id, pool) - bestPathStrength(g, a.id, pool))
           .slice(0, COMPANY_ROUTED)
       : rest
     ).map((p) => p.id),
@@ -1087,7 +1130,7 @@ export function companyPeople(g: WeightedGraph, here: Person[]): CompanyPerson[]
         line: `You know ${person.firstName || person.displayName} directly · ${tieWordsOf(person)}`,
       };
     } else {
-      const best = routed.has(person.id) ? reachPersonIn(g, person.id, 1)[0] : undefined;
+      const best = routed.has(person.id) ? reachPersonIn(g, person.id, 1, [], { pool })[0] : undefined;
       if (best && best.hops.length > 1) {
         const via = best.hops[0]!.toId;
         const viaPerson = contexts.get(g)?.people.get(via);

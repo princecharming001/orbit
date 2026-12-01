@@ -2,7 +2,8 @@
  * Tie scores (§3):
  *   POST /scores/explain {personId}            → score, band, explanation, contributions, label
  *   POST /scores/label {personId, closeness}   → the user's own 1–5 label; re-scored at once from the stored
- *                                                features (the label's band midpoint, §3.5), else score.person queued
+ *                                                features (the label's band midpoint, §3.5), else score.person queued;
+ *                                                either way the person's warm-connector entry is built again
  */
 
 import { TIE_LABEL_MIDPOINTS, type TieBand, tieBand } from '@orbit/core/scoring/tieScore';
@@ -94,6 +95,13 @@ async function label(ctx: Ctx): Promise<Response> {
              computed_at = ${now}::timestamptz
        where user_id = ${userId}::uuid and person_id = ${personId}::uuid`;
     await ctx.db.sql`update orbit.people set strength = ${score / 100}::real where id = ${personId}::uuid`;
+    // the rating is evidence for the warm-connector pool (4 or 5 of 5 is a close tie): their entry is built again
+    await sqlQueue(ctx.db).enqueue({
+      kind: 'connectors.build',
+      userId,
+      payload: { personIds: [personId] },
+      dedupeKey: `connectors.build:${personId}:label:${now.toISOString().slice(0, 16)}`,
+    });
     return json(200, explainOf(personId, (await scoreRow(ctx, personId))!));
   }
   const queued = await sqlQueue(ctx.db).enqueue({

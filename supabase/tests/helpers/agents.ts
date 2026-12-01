@@ -238,6 +238,11 @@ export interface PersonSeed {
   doNotContact?: boolean;
   features?: Record<string, number>;
   lastInteractionAt?: string;
+  /**
+   * The stored warm-connector entry (people.connector_reason): someone given a tie score is someone the student talks
+   * to ('email', the fixtures' "You email each other"), unless said otherwise; null keeps them a connection only.
+   */
+  connector?: string | null;
 }
 
 export async function addPerson(t: TestDb, userId: string, p: PersonSeed): Promise<string> {
@@ -252,6 +257,10 @@ export async function addPerson(t: TestDb, userId: string, p: PersonSeed): Promi
             ${p.timezone ?? null}, ${p.doNotContact ?? false}, ${['test']}::text[], ${p.lastInteractionAt ?? null}::timestamptz)
     returning id`;
   const id = row!.id;
+  const connector = p.connector !== undefined ? p.connector : (p.score ?? 0) > 0 ? 'email' : null;
+  if (connector)
+    await t.db.sql`
+      update orbit.people set connector_reason = ${connector}, connector_strength = 0.7 where id = ${id}::uuid`;
   if (p.email)
     await t.db.sql`
       insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)

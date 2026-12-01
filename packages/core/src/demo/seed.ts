@@ -410,6 +410,25 @@ export const DEMO_NAMESAKE_ORGS: DemoOrg[] = [
   },
 ];
 
+/**
+ * Firms the student worked at themselves (their resume): a contact from there counts as a coworker in the warm-connector
+ * pool (graph/connectors.ts). Never picked for the generated network, so the sample's texture stays as it was.
+ */
+export const DEMO_PAST_ORGS: DemoOrg[] = [
+  {
+    name: 'Brex',
+    domain: 'brex.com',
+    industry: 'Fintech',
+    size: '1001-5000',
+    slug: 'brex',
+    founded: 2017,
+    emailPattern: 'first',
+    cities: ['San Francisco, CA', 'New York, NY'],
+    weight: 0,
+    functions: TECH_FUNCTIONS,
+  },
+];
+
 /** The title ladder a demo firm uses. */
 export const demoRolesFor = (slug: string): DemoRole[] => FIRM_ROLES[slug] ?? TECH_ROLES;
 const eligible = (r: DemoRole, years: number) => years >= r.min && (r.max === undefined || years <= r.max);
@@ -541,6 +560,16 @@ export interface DemoDataset {
     chatId: string;
     messages: { id: string; at: string; out: boolean; text: string }[];
   }[];
+  /**
+   * Comments and reactions on LinkedIn posts between the student and a connection, as Orbit's LinkedIn reader keeps
+   * them (plan 17 B): ids and dates, never the words
+   */
+  postEngagement: {
+    id: string;
+    personId: string;
+    kind: 'comment_in' | 'comment_out' | 'reaction_in';
+    at: string;
+  }[];
 }
 
 export function buildDemoDataset(
@@ -640,7 +669,7 @@ export function buildDemoDataset(
     neverDo: 'Never mention my GPA. Never write to two people at the same company on the same day.',
     currentJob: { text: `Stripe, Software Engineering Intern, Summer ${fallYear + 1}` },
   };
-  const organizations: Organization[] = [...DEMO_ORGS, ...DEMO_NAMESAKE_ORGS].map((o) => ({
+  const organizations: Organization[] = [...DEMO_ORGS, ...DEMO_NAMESAKE_ORGS, ...DEMO_PAST_ORGS].map((o) => ({
     id: `org_${o.slug}`,
     name: o.name,
     nameNormalized: normalizeCompany(o.name),
@@ -649,7 +678,8 @@ export function buildDemoDataset(
     industry: o.industry,
     sizeBucket: o.size,
   }));
-  const orgSpec = (slug: string) => [...DEMO_ORGS, ...DEMO_NAMESAKE_ORGS].find((o) => o.slug === slug)!;
+  const orgSpec = (slug: string) =>
+    [...DEMO_ORGS, ...DEMO_NAMESAKE_ORGS, ...DEMO_PAST_ORGS].find((o) => o.slug === slug)!;
   const targetCompanies: TargetCompany[] = [
     {
       // not applied yet on purpose: in tech the referral goes in before the portal application (15 §2.11)
@@ -2740,6 +2770,99 @@ export function buildDemoDataset(
     connectedOn: businessDay(now, -95, 18),
     sources: ['linkedin_csv'],
   });
+
+  // ---------- close ties beyond mail: the warm-connector pool (graph/connectors.ts) ----------
+  // Who may be asked for an introduction is someone the student has a real relationship with. Besides the people they
+  // email above: a Stripe engineer they message on LinkedIn, a Figma connection who comments on their posts, and an
+  // engineer from their Brex internship. Every other LinkedIn connection is a connection only.
+  const postEngagement: DemoDataset['postEngagement'] = [];
+  const untouched = (slug: string) =>
+    people.find(
+      (p) =>
+        p.currentOrganizationId === `org_${slug}` &&
+        p.sources.length === 1 &&
+        p.sources[0] === 'linkedin_csv' &&
+        !threads.some((t) => t.participantPersonIds.includes(p.id)) &&
+        !events.some((e) => e.attendeePersonIds.includes(p.id)) &&
+        !chats.some((c) => c.personId === p.id) &&
+        !linkedinChats.some((c) => c.personId === p.id),
+    );
+  const messaged = untouched('stripe');
+  if (messaged) {
+    const asked = businessDayNear(now, 75, 19);
+    const answered = businessDay(asked, 1, 12, 40);
+    const thanked = businessDay(asked, 1, 20, 15);
+    const offered = businessDay(asked, 3, 9, 5);
+    const done = businessDay(asked, 3, 18, 30);
+    const f = messaged.firstName;
+    linkedinChats.push({
+      personId: messaged.id,
+      chatId: `li_chat_${messaged.id}`,
+      messages: [
+        {
+          id: `li_${messaged.id}_1`,
+          at: asked.toISOString(),
+          out: true,
+          text: `Hi ${f}, I read your post on retiring old API versions at Stripe. How does the team decide when an old version can finally go?`,
+        },
+        {
+          id: `li_${messaged.id}_2`,
+          at: answered.toISOString(),
+          out: false,
+          text: 'Good question. We watch traffic on each version and only retire one once it is close to zero, then we write to the last few users ourselves.',
+        },
+        {
+          id: `li_${messaged.id}_3`,
+          at: thanked.toISOString(),
+          out: true,
+          text: 'That makes sense. Our campus marketplace has a small API now, so I am going to copy that.',
+        },
+        {
+          id: `li_${messaged.id}_4`,
+          at: offered.toISOString(),
+          out: false,
+          text: 'Send it over when it is live, happy to take a look at the versioning.',
+        },
+        {
+          id: `li_${messaged.id}_5`,
+          at: done.toISOString(),
+          out: true,
+          text: 'Will do, thanks again. I will send it once the next version ships.',
+        },
+      ],
+    });
+  }
+  const commenter = untouched('figma');
+  if (commenter)
+    for (const [i, [kind, days]] of (
+      [
+        ['comment_in', 88],
+        ['comment_out', 61],
+        ['comment_in', 40],
+        ['reaction_in', 19],
+      ] as const
+    ).entries())
+      postEngagement.push({
+        id: `post_${commenter.id}_${i}`,
+        personId: commenter.id,
+        kind,
+        at: businessDayNear(now, days, 11).toISOString(),
+      });
+  // on the Brex payments team the summer the student interned there, and a LinkedIn connection since
+  addPerson({
+    id: 'p904',
+    first: 'Wren',
+    last: 'Halvorsen',
+    org: 'brex',
+    title: 'Software Engineer',
+    school: 'University of Washington',
+    grad: fallYear - 2,
+    since: ymd(fallYear - 2, 7, 1),
+    email: false,
+    connectedOn: new Date(fallYear, 6, 22, 18),
+    sources: ['linkedin_csv'],
+    city: 'San Francisco, CA',
+  });
   return {
     user,
     settings,
@@ -2757,5 +2880,6 @@ export function buildDemoDataset(
     chats,
     notes,
     linkedinChats,
+    postEngagement,
   };
 }

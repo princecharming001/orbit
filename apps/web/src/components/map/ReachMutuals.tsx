@@ -157,9 +157,18 @@ export function ReachMutuals({
   isAsking,
   noRoute,
   onDirect,
+  pool,
+  onShowAll,
 }: {
   user: User;
   target: Person;
+  /**
+   * The Map's "Close ties": only these people (the stored warm-connector pool) are listed to ask; the others are
+   * counted under the list, with a way to show all connections. Undefined lists everyone LinkedIn names.
+   */
+  pool?: ReadonlySet<string>;
+  /** switch the Map to all connections */
+  onShowAll?: () => void;
   /** draft an intro request from this person to the target */
   onAsk: (personId: string, score: number) => void;
   /** the request through this person is being drafted: their button spins */
@@ -186,7 +195,7 @@ export function ReachMutuals({
   // student reads it update the words, and the order on the next open, so rows never jump under their hand
   const order = useRef<{ key: string; ids: string[] }>({ key: '', ids: [] });
   const [showBlocked, setShowBlocked] = useState(false);
-  const { rows, blocked } = useMemo(() => {
+  const { rows, outside, blocked } = useMemo(() => {
     const all = (result?.mutuals ?? []).map((m): Row => {
       const person = m.personId ? known?.get(m.personId) : undefined;
       // a mutual is one of the student's LinkedIn connections, so at least that close
@@ -204,11 +213,15 @@ export function ReachMutuals({
     }
     const pos = new Map(order.current.ids.map((k, i) => [k, i]));
     const sorted = [...all].sort((a, b) => (pos.get(rowKey(a)) ?? 0) - (pos.get(rowKey(b)) ?? 0));
+    const open = sorted.filter((r) => !r.standing?.blocked);
+    // close ties only: someone outside the pool is not offered to ask, only counted
+    const inPool = (r: Row) => !pool || (!!r.person && pool.has(r.person.id));
     return {
-      rows: sorted.filter((r) => !r.standing?.blocked),
+      rows: open.filter(inPool),
+      outside: open.filter((r) => !inPool(r)).length,
       blocked: sorted.filter((r) => r.standing?.blocked),
     };
-  }, [result, known, standing, notes]);
+  }, [result, known, standing, notes, pool]);
 
   const heading = (
     <div className="text-[12px] uppercase tracking-wide text-ink-3 mb-1.5">
@@ -220,19 +233,21 @@ export function ReachMutuals({
   const social = (
     <div className="mt-1.5">
       <SocialBridgeList user={user} target={target}>
-        {(_b, p) => (
-          <Button
-            size="sm"
-            variant="secondary"
-            className={cx('mt-1', TAP)}
-            onClick={() => onAsk(p.id, Math.max(userTieWeight(p), 0.12))}
-            loading={isAsking?.(p.id)}
-            aria-label={`Ask ${p.firstName} for an intro`}
-            data-testid="reach-social-ask"
-          >
-            Ask for intro
-          </Button>
-        )}
+        {(_b, p) =>
+          pool && !pool.has(p.id) ? null : (
+            <Button
+              size="sm"
+              variant="secondary"
+              className={cx('mt-1', TAP)}
+              onClick={() => onAsk(p.id, Math.max(userTieWeight(p), 0.12))}
+              loading={isAsking?.(p.id)}
+              aria-label={`Ask ${p.firstName} for an intro`}
+              data-testid="reach-social-ask"
+            >
+              Ask for intro
+            </Button>
+          )
+        }
       </SocialBridgeList>
     </div>
   );
@@ -334,6 +349,20 @@ export function ReachMutuals({
       action: { label: 'Try again', onClick: retry, loading: retrying, testId: 'reach-mutuals-retry' },
     });
   }
+  // everyone who knows them is a connection only: the Map's close ties have no one to ask
+  const showAll =
+    outside > 0 && onShowAll
+      ? { label: 'Show all connections', onClick: onShowAll, testId: 'reach-mutuals-show-all' }
+      : undefined;
+  if (!rows.length && !blocked.length && outside > 0)
+    return state({
+      tone: 'empty',
+      icon: Waypoints,
+      title: `No close tie knows ${first}`,
+      body: `${outside} of your connections ${outside === 1 ? 'knows' : 'know'} ${first}, but you have not been in touch with ${outside === 1 ? 'them' : 'any of them'}.`,
+      testId: 'reach-mutuals-outside',
+      action: showAll,
+    });
   if (!rows.length && !blocked.length)
     return state({
       tone: 'empty',
@@ -409,6 +438,21 @@ export function ReachMutuals({
           );
         })}
       </ul>
+      {outside > 0 && (
+        <p className="mt-2 text-[12px] text-ink-3" data-testid="reach-mutuals-outside-line">
+          {outside} more {outside === 1 ? 'connection knows' : 'connections know'} {first}.{' '}
+          {onShowAll && (
+            <button
+              type="button"
+              className={cx('font-medium text-ink-2 hover:text-ink hover:underline', TAP)}
+              onClick={onShowAll}
+              data-testid="reach-mutuals-show-all"
+            >
+              Show all connections
+            </button>
+          )}
+        </p>
+      )}
       {rows.length > SHOWN && (
         <button
           type="button"

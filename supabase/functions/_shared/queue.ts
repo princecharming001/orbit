@@ -42,6 +42,8 @@ export const KIND_QUEUE: Record<string, QueueName> = {
   'score.page': 'orbit_score',
   'score.ties': 'orbit_score',
   'score.person': 'orbit_score',
+  // the warm-connector pool built without a score: some people, or everyone a page a job (paths/connectorJob.ts)
+  'connectors.build': 'orbit_score',
   friend_shares_refresh: 'orbit_score',
   // plan 43: a source switched on, off or removed: rescore twice, the friend projection, the graph mark
   'sources.switch': 'orbit_score',

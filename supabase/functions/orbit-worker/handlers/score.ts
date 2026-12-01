@@ -13,6 +13,9 @@
  *   score.page {personIds}                scores one page from the stored ties, no inference; the last page of a
  *                                         user with a friend rebuilds their friend projection, so a fresh backfill
  *                                         reaches friends the same day
+ *   connectors.build {personIds?, full?}  the warm-connector pool without a score (paths/connectorJob.ts): every
+ *                                         score run above writes it too; score.user queues the full build when the
+ *                                         pool was never built under the current rule or the student's jobs changed
  */
 
 import { isUuid } from '../../_shared/crypto.ts';
@@ -22,6 +25,12 @@ import { settleSamePeople } from '../../_shared/ingest/people.ts';
 import { changedPeople, fullRescoreDue, readCalibration, scorePeople } from '../../_shared/ingest/score.ts';
 import { refreshTies, TIE_GROUPS } from '../../_shared/ingest/ties.ts';
 import { chunks } from '../../_shared/ingest/util.ts';
+import {
+  poolBuilt,
+  queueFullBuild,
+  runConnectorBuild,
+  studentJobsChanged,
+} from '../../_shared/paths/connectorJob.ts';
 import { sourcesFor } from '../../_shared/sources/states.ts';
 import type { JobHandler } from '../worker.ts';
 import { type HandlerDeps, JobSkipped, LONG_VT_SEC } from './deps.ts';
@@ -83,6 +92,10 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       }
       const full = job.payload.full === true || refit || (await fullRescoreDue(ctx.db, job.userId));
       const runKey = job.dedupeKey ?? `score.user:${job.userId}:${now.toISOString()}`;
+      // the warm-connector pool: built in full when the rule changed since (or it never was), or the student's own
+      // jobs changed (every coworker test reads differently); a person's own changes reach it through their score
+      if (!(await poolBuilt(ctx.db, job.userId)) || (await studentJobsChanged(ctx.db, job.userId)))
+        await queueFullBuild(ctx.queue, job.userId, now, 'nightly');
       await ctx.queue.enqueue({
         kind: 'score.ties',
         userId: job.userId,
@@ -125,6 +138,11 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
           payload: { personIds, page: i, pages: pages.length },
           dedupeKey: `${runKey}:page:${i}`,
         });
+    },
+    'connectors.build': async (job, ctx) => {
+      if (!job.userId) throw new JobSkipped('no_user');
+      const sources = await sourcesFor(ctx.db, job.userId, offered);
+      await runConnectorBuild(ctx.db, ctx.queue, job.userId, job.payload, ctx.now(), sources);
     },
     'score.page': async (job, ctx) => {
       if (!job.userId) throw new JobSkipped('no_user');

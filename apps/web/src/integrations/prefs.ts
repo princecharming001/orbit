@@ -78,6 +78,11 @@ export interface LocalPrefs {
   warmIntros?: boolean;
   /** show the chat model's own notes to itself (the grey lines before each step); off unless the student asks */
   showReasoning?: boolean;
+  /**
+   * The Map's warm paths, per student (by user id): 'close' (the default) routes through the warm-connector pool only,
+   * 'all' through any first-degree connection. Everywhere else in the app routes use the pool.
+   */
+  mapWarmPool?: Record<string, 'close' | 'all'>;
   /** Orbit's shared Claude access said stop (daily limit, or not set up): the chat uses commands until `until`. */
   sharedClaudePause?: {
     until: string;

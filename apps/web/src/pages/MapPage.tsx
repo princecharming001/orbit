@@ -1,4 +1,12 @@
-import type { ExternalCandidate, IntroWeb, OrbitNode, Person, ReachPath, TargetCompany } from '@orbit/core';
+import type {
+  ExternalCandidate,
+  IntroWeb,
+  OrbitNode,
+  Person,
+  ReachPath,
+  TargetCompany,
+  WeightedGraph,
+} from '@orbit/core';
 import {
   buildIntroWeb,
   combinedPairWeights,
@@ -10,6 +18,7 @@ import {
   normalizeCompany,
   orbitGroupKey,
   STAGE_LABELS,
+  storedConnector,
   TIE_BAND_LABELS,
   tieBand,
 } from '@orbit/core';
@@ -31,6 +40,7 @@ import { ReachMutuals } from '../components/map/ReachMutuals';
 import { ReachSearch } from '../components/map/ReachSearch';
 import { RouteBadge } from '../components/map/RouteBadge';
 import { useClosenessKey } from '../components/map/useCloseness';
+import { WarmPoolToggle } from '../components/map/WarmPoolToggle';
 import { type CardPlace, OrbitMap, useCoarsePointer } from '../components/OrbitMap';
 import type { FocusSpec, WebSpec } from '../components/orbitScene';
 import { LINEAGE } from '../components/orbitScene';
@@ -47,6 +57,7 @@ import { hasWarmPath, longShots } from '../engine/companyFinds';
 import {
   buildReachGraph,
   type CompanyReach,
+  connectorsIn,
   isColdDirect,
   isUnambiguous,
   mutualStandings,
@@ -71,6 +82,7 @@ import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
 import { useViewState } from '../state/viewState';
+import { useMapWarmPool } from '../state/warmPool';
 import { Avatar, Button, Card, Chip, cx, LinkedInMark, StateCard, useToast, useWorking } from '../ui';
 
 type Filter = 'all' | 'targets' | 'alumni' | 'chats' | 'recent' | 'intros';
@@ -111,6 +123,14 @@ function tieWords(p: Person): string {
   return `${TIE_BAND_LABELS[tieBand(s)].toLowerCase()} tie · ${s}`;
 }
 
+/** With close ties only: the routes all connections would add, the ones that start with someone outside the pool. */
+function outsidePool(g: WeightedGraph, targetId: string, candidates: ExternalCandidate[]): number {
+  const pool = connectorsIn(g);
+  return reachPersonIn(g, targetId, 3, candidates, { pool: 'all' }).filter(
+    (r) => r.hops.length > 1 && !pool.has(r.hops[0]!.toId),
+  ).length;
+}
+
 /** How well two people on a route know each other, in the route card's words (plan 21 §3.7). */
 const HOP_WORDS = {
   close: 'close',
@@ -141,8 +161,14 @@ export function MapPage() {
   // map is the map they left
   const [query, setQuery] = useViewState(`map:q:${userId ?? ''}`, '');
   const [filter, setFilter] = useViewState<Filter>(`map:lens:${userId ?? ''}`, 'all');
+  // who may introduce the student on the Map: close ties (the stored warm-connector pool) unless they chose everyone
+  const [pool, setPool] = useMapWarmPool(userId);
+  const poolRef = useRef(pool);
+  poolRef.current = pool;
   // undefined while routes are being computed, so the panel never claims "no route" before it knows
   const [paths, setPaths] = useState<WarmReachPath[] | undefined>([]);
+  // with close ties only: how many more routes all connections would show (the line under the routes offers them)
+  const [moreRoutes, setMoreRoutes] = useState(0);
   // plan 21: routes re-ranked by evidence that landed while the student was reading; applied when they say so
   const [pendingPaths, setPendingPaths] = useState<WarmReachPath[]>();
   // the LinkedIn mutuals and Village introducers the current routes were ranked with, for re-ranking on new evidence
@@ -589,25 +615,30 @@ export function MapPage() {
       setPaths(undefined);
       setPendingPaths(undefined);
       setPathIdx(0);
+      setMoreRoutes(0);
       candidatesRef.current = [];
       // Orbit's own routes show at once; LinkedIn mutuals and Village introducers join them when they answer. With no
       // route of its own, the panel keeps saying it is looking rather than "No route found" before they have.
       const { g } = await buildReachGraph(userId);
       if (cancelled) return;
-      const local = reachPersonIn(g, p.id);
+      const local = reachPersonIn(g, p.id, 3, [], { pool });
       if (local.length) setPaths(local);
       const extra = await reachCandidates(userId, p.id);
       if (cancelled) return;
       candidatesRef.current = extra;
-      setPaths(extra.length ? reachPersonIn(g, p.id, 3, extra) : local);
+      setPaths(extra.length ? reachPersonIn(g, p.id, 3, extra, { pool }) : local);
+      setMoreRoutes(pool === 'close' ? outsidePool(g, p.id, extra) : 0);
       // plan 21: now that the student opened them, read how well the target's mutuals know them, best-first
       const mutualIds = extra.filter((c) => c.kind === 'linkedin_mutual').map((c) => c.introducerId);
       if (!user || !p.linkedinMemberId || !mutualIds.length) return;
       const standing = mutualStandings(g, p.id, mutualIds);
+      // close ties first: LinkedIn's reads go to the people a route starts with by default
+      const close = connectorsIn(g);
       const ranked = [...mutualIds].sort(
         (a, b) =>
+          Number(close.has(b)) - Number(close.has(a)) ||
           (standing.get(b)?.ask ?? 0) * (standing.get(b)?.know ?? 0) -
-          (standing.get(a)?.ask ?? 0) * (standing.get(a)?.know ?? 0),
+            (standing.get(a)?.ask ?? 0) * (standing.get(a)?.know ?? 0),
       );
       const people = (await db.people.bulkGet(ranked)).filter((x): x is Person => !!x);
       if (!cancelled) void checkHops(user, p, people);
@@ -615,7 +646,7 @@ export function MapPage() {
     return () => {
       cancelled = true;
     };
-  }, [reachParam, userId]);
+  }, [reachParam, userId, pool]);
   // plan 21: new evidence (a LinkedIn read landing) updates the hop words in place; a changed order waits behind
   // "Order changed" so routes never move under the student's hand. What the student says about a pair applies at once.
   useEffect(() => {
@@ -627,7 +658,7 @@ export function MapPage() {
     const recompute = async (theirs: boolean) => {
       const { g } = await buildReachGraph(userId);
       if (!live) return;
-      const next = reachPersonIn(g, id, 3, candidatesRef.current);
+      const next = reachPersonIn(g, id, 3, candidatesRef.current, { pool: poolRef.current });
       setPaths((cur) => {
         if (!cur || theirs || order(cur) === order(next)) {
           setPendingPaths(undefined);
@@ -682,8 +713,9 @@ export function MapPage() {
       label: org?.name ?? label,
     });
     setParams({ reach: '1', company: label });
+    companyAsked.current = { query: orgIdOrName, label };
     try {
-      const found = await reachCompany(userId, orgIdOrName);
+      const found = await reachCompany(userId, orgIdOrName, undefined, { pool: poolRef.current });
       if (viewReq.current === req) setCompany({ ...found, label });
     } catch {
       if (viewReq.current !== req) return;
@@ -696,6 +728,19 @@ export function MapPage() {
       });
     }
   };
+  // the student switched who may introduce them: the company's ways in again, through that pool
+  const companyAsked = useRef<{ query: string; label: string } | undefined>(undefined);
+  const companyLabel = company?.label;
+  useEffect(() => {
+    const asked = companyAsked.current;
+    if (!userId || !asked || companyLabel !== asked.label) return;
+    const req = viewReq.current;
+    void reachCompany(userId, asked.query, undefined, { pool })
+      .then((found) => {
+        if (viewReq.current === req) setCompany({ ...found, label: asked.label });
+      })
+      .catch(() => undefined);
+  }, [pool]);
   // a company link opened directly (or a reload) focuses that company again
   const companyParam = params.get('company');
   useEffect(() => {
@@ -946,10 +991,13 @@ export function MapPage() {
   const hovered = hover ? byId.get(hover) : undefined;
   const current = paths?.[pathIdx];
   // Village's warm intros to the target: shown on the route through the same person, or as a route of their own
-  const targetIntros = useWarmIntros(user ?? undefined, target ?? undefined);
+  const targetIntros = useWarmIntros(user ?? undefined, target ?? undefined, undefined, pool);
   const villageFor = (personId: string) =>
     targetIntros?.find((w) => w.introducer.personId === personId && w.targetPersonId === target?.id);
-  // an introducer Orbit does not have yet is shown too, by name and LinkedIn; only someone Orbit has can be asked here
+  // the stored warm-connector pool, for the Map's own lists (the routes read it through the reach graph)
+  const poolIds = useMemo(() => new Set(people.filter((p) => storedConnector(p)).map((p) => p.id)), [people]);
+  // an introducer Orbit does not have yet is shown too, by name and LinkedIn; only someone Orbit has can be asked here.
+  // With close ties only (the default), warmIntrosFor has kept to them.
   const extraIntros = (targetIntros ?? []).filter(
     (w) =>
       w.introducer.personId !== target?.id &&
@@ -1222,6 +1270,8 @@ export function MapPage() {
               autoFocus={reachMode}
             />
           )}
+          {/* who may introduce the student: close ties (the default) or anyone they are connected with */}
+          {reachMode && (target || companyFocus) && <WarmPoolToggle pool={pool} onChange={setPool} />}
           {/* keyed on what the panel shows, so its cards cascade in again when the target changes; the search above
               stays the same element, so what the student types while a result lands is never lost */}
           <div
@@ -1582,6 +1632,20 @@ export function MapPage() {
                     </div>
                   );
                 })}
+                {pool === 'close' && moreRoutes > 0 && (
+                  <p className="text-[12.5px] text-ink-3" data-testid="map-pool-more">
+                    {moreRoutes} more {moreRoutes === 1 ? 'route starts' : 'routes start'} with a connection
+                    you have not been in touch with.{' '}
+                    <button
+                      type="button"
+                      className={cx('font-medium text-ink-2 hover:text-ink hover:underline', TAP)}
+                      onClick={() => setPool('all')}
+                      data-testid="map-pool-show-all"
+                    >
+                      Show all connections
+                    </button>
+                  </p>
+                )}
                 {/* warm intros from Village through someone no route above goes through: one more route each */}
                 {extraIntros.length > 0 && (
                   <div className="space-y-2" data-testid="map-warm-intros">
@@ -1691,6 +1755,8 @@ export function MapPage() {
                     // route to Peter yet", why, and what to do), never a loose line above a second one
                     noRoute={paths?.length === 0 && extraIntros.length === 0}
                     onDirect={() => nav(`/people/${target.id}?draft=outreach`)}
+                    pool={pool === 'close' ? poolIds : undefined}
+                    onShowAll={() => setPool('all')}
                   />
                 )}
                 {/* plan 29 §A5: friends on Orbit who know them, each a route the friend forwards */}
@@ -1759,6 +1825,7 @@ export function MapPage() {
                     company={company.org?.name ?? company.label}
                     onAsk={askIntroVia}
                     isAsking={isAsking}
+                    pool={pool}
                   />
                 )}
                 {/* plan 29 §A5: the people friends on Orbit know there */}

@@ -1,5 +1,5 @@
 import type { CoffeeChat, DemoDataset, User } from '@orbit/core';
-import { buildDemoDataset, businessDay } from '@orbit/core';
+import { buildDemoDataset, businessDay, TOUCHPOINT_WEIGHTS } from '@orbit/core';
 import { recomputeAllStrengths, setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { generateBrief, recommendationsRefresh, refreshPersonSummary } from './brief';
@@ -233,10 +233,36 @@ export async function loadDemo(
   await db.outbound.bulkDelete(replayed.map((s) => s.outboundMessageId).filter((id): id is string => !!id));
   await db.suggestions.bulkDelete(replayed.map((s) => s.id));
 
-  // the LinkedIn messages Orbit would have read live, on the people's Messages tabs (plan 25)
+  // the LinkedIn messages Orbit would have read live, on the people's Messages tabs (plan 25), and the touches the
+  // LinkedIn reader records for them (a day each way), so they count in closeness and the warm-connector pool
+  const { recordDmTouches } = await import('./linkedinActivity');
   for (const c of ds.linkedinChats) {
     const person = ds.people.find((p) => p.id === c.personId);
-    if (person) await storeLinkedInChat(user, person, c.chatId, c.messages, now);
+    if (!person) continue;
+    await storeLinkedInChat(user, person, c.chatId, c.messages, now);
+    await recordDmTouches(user.id, person, c.messages);
+  }
+  // comments and reactions on LinkedIn posts, as the reader records them (plan 17 B): ids and dates, no words
+  for (const e of ds.postEngagement) {
+    const person = ds.people.find((p) => p.id === e.personId);
+    if (!person) continue;
+    const kind = `linkedin_${e.kind}` as const;
+    await db.touchpoints.put({
+      id: `tp_${e.id}`,
+      userId: user.id,
+      personId: person.id,
+      kind,
+      occurredAt: e.at,
+      refTable: 'linkedin_posts',
+      refId: `${e.kind}:${e.id}`,
+      summary:
+        e.kind === 'comment_in'
+          ? `${person.firstName} commented on your post`
+          : e.kind === 'comment_out'
+            ? `You commented on ${person.firstName}'s post`
+            : `${person.firstName} reacted to your post`,
+      weight: TOUCHPOINT_WEIGHTS[kind],
+    });
   }
 
   log('Drawing the sample network');

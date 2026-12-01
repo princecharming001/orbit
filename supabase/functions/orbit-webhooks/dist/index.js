@@ -4395,6 +4395,8 @@ var KIND_QUEUE = {
   "score.page": "orbit_score",
   "score.ties": "orbit_score",
   "score.person": "orbit_score",
+  // the warm-connector pool built without a score: some people, or everyone a page a job (paths/connectorJob.ts)
+  "connectors.build": "orbit_score",
   friend_shares_refresh: "orbit_score",
   // plan 43: a source switched on, off or removed: rescore twice, the friend projection, the graph mark
   "sources.switch": "orbit_score",
@@ -4686,6 +4688,14 @@ function tieScoreFromRow(r) {
     modelVersion: r.model_version
   };
 }
+function storedPoolEntry(r) {
+  if (!r.connector_reason) return {};
+  return {
+    connectorReason: r.connector_reason,
+    connectorStrength: Number(r.connector_strength ?? 0),
+    ...r.connector_at ? { connectorAt: r.connector_at } : {}
+  };
+}
 function personFromRow(r, extra = {}) {
   const emails = [
     ...new Set(
@@ -4730,6 +4740,7 @@ function personFromRow(r, extra = {}) {
     hiddenAt: u(r.hidden_at),
     doNotContact: r.do_not_contact || void 0,
     private: r.private || void 0,
+    ...storedPoolEntry(r),
     summary: u(r.summary),
     tags: r.tags,
     notes: u(r.notes),

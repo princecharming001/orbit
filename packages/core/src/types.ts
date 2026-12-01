@@ -654,6 +654,16 @@ export interface Person {
   hiddenAt?: string;
   /** why Orbit hid them ('marketer': they only ever pitched the student), or that the student brought them back */
   hiddenReason?: 'marketer' | 'kept';
+  /**
+   * In the warm-connector pool (graph/connectors.ts): why they may be asked for an introduction, the strongest reason
+   * that holds. Stored when the tie is scored (the browser in local mode, people.connector_reason on the server);
+   * absent for someone who is only a connection
+   */
+  connectorReason?: import('./graph/connectors').ConnectorReason;
+  /** 0..1, every reason that holds counted */
+  connectorStrength?: number;
+  /** the newest date of that evidence */
+  connectorAt?: string;
   /** they asked not to be contacted (an `unsubscribe` reply, plan 16 §8.1): nothing is drafted or sent to them */
   doNotContact?: boolean;
   /** hidden from friends (plan 29 §A1): never in the projection a friend may read, whatever the student shares */
