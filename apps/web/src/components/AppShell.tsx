@@ -108,6 +108,8 @@ function useNarrowScreen(): boolean {
   return narrow;
 }
 
+/** How long a place the student came back to is held once the page is tall enough for it. */
+const HOLD_PLACE_MS = 400;
 export function AppShell() {
   const { user, userId } = useSession();
   const nav = useNavigate();
@@ -187,6 +189,9 @@ export function AppShell() {
     }
     // a time, not a count of frames: on a slow machine the frames come slowly and a list can take seconds to fill
     const started = performance.now();
+    // when the page first grew tall enough: the place is held a moment longer, since a list that is still filling in
+    // can shrink for a frame (a skeleton swapped for its rows) and the browser would pull the scroll up to fit it
+    let reachedAt = 0;
     let frame = 0;
     let given = false;
     const giveUp = () => {
@@ -196,21 +201,37 @@ export function AppShell() {
     const place = () => {
       if (given) return;
       main.scrollTop = back;
-      // tall enough to hold the place, or three seconds have passed: done
+      // tall enough to hold the place for a few frames running, or three seconds have passed: done
+      const now = performance.now();
       const reached = main.scrollHeight - main.clientHeight >= back;
-      if (reached || performance.now() - started > 3000) {
+      if (!reached) reachedAt = 0;
+      else if (!reachedAt) reachedAt = now;
+      if ((reached && now - reachedAt >= HOLD_PLACE_MS) || now - started > 3000) {
         settled(reached);
         return;
       }
       frame = requestAnimationFrame(place);
     };
+    // while the place is held, a scroll the page had room for is the student's own (a scrollbar drag, a jump): it ends
+    // the hold. One the page forced, by shrinking under the place, is put back on the next frame.
+    const onScroll = () => {
+      if (!reachedAt || given) return;
+      const room = main.scrollHeight - main.clientHeight >= back;
+      if (room && Math.abs(main.scrollTop - back) > 1) {
+        giveUp();
+        // the shell's own listener set this scroll aside as the shell's: it is the student's, and is their place now
+        if (liveKey.current === placeKey) keepScroll(placeKey, main.scrollTop);
+      }
+    };
     place();
+    main.addEventListener('scroll', onScroll, { passive: true });
     main.addEventListener('wheel', giveUp, { passive: true, once: true });
     main.addEventListener('touchstart', giveUp, { passive: true, once: true });
     main.addEventListener('keydown', giveUp, { once: true });
     return () => {
       given = true;
       cancelAnimationFrame(frame);
+      main.removeEventListener('scroll', onScroll);
       main.removeEventListener('wheel', giveUp);
       main.removeEventListener('touchstart', giveUp);
       main.removeEventListener('keydown', giveUp);
