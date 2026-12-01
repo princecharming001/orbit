@@ -534,15 +534,20 @@ async function unkeep(userId: string, searchId: string, matches: RoleMatch[]): P
   if (kept?.searchId === searchId && !running.has(userId)) await db.kv.delete(SEARCH_KEY(userId));
 }
 
-/** The refreshes on their way: the page starts one on arriving and does not wait for it. */
-const refreshes = new Set<Promise<unknown>>();
+/** The reads on their way that the page starts and does not wait for (a refresh on arriving, more for a filter). */
+const onTheirWay = new Set<Promise<unknown>>();
+function tracked<T>(p: Promise<T>): Promise<T> {
+  onTheirWay.add(p);
+  void p.finally(() => onTheirWay.delete(p)).catch(() => {});
+  return p;
+}
 
 /**
- * Test hook: wait for the refreshes still on their way. One the page started is not awaited by anything, and its
- * writes would otherwise land after the test is over, in the next test's fresh database.
+ * Test hook: wait for the reads still on their way. One the page started is not awaited by anything, and its writes
+ * would otherwise land after the test is over, in the next test's fresh database (or a closed one).
  */
 export async function rolesSettledForTests(): Promise<void> {
-  while (refreshes.size) await Promise.allSettled([...refreshes]);
+  while (onTheirWay.size) await Promise.allSettled([...onTheirWay]);
 }
 
 /** Bring the kept copy up to date from the server's stored matches (free): the matches and Saved. */
@@ -553,10 +558,7 @@ export function refreshMatches(
     rest?: boolean;
   } = {},
 ): Promise<{ ok: boolean; offline?: boolean }> {
-  const p = refreshNow(user, opts);
-  refreshes.add(p);
-  void p.finally(() => refreshes.delete(p)).catch(() => {});
-  return p;
+  return tracked(refreshNow(user, opts));
 }
 
 async function refreshNow(
@@ -842,7 +844,16 @@ export const DISMISS_REASONS: { value: DismissReason; label: string }[] = [
 ];
 
 /** Save, dismiss with a reason, mark applied or interviewing: kept here at once, then on the server. */
-export async function actOnMatch(
+export function actOnMatch(
+  user: Pick<User, 'id'>,
+  match: RoleMatch,
+  status: MatchStatus,
+  reason?: DismissReason,
+): Promise<{ ok: true; match: RoleMatch } | { ok: false; message: string }> {
+  return tracked(actNow(user, match, status, reason));
+}
+
+async function actNow(
   user: Pick<User, 'id'>,
   match: RoleMatch,
   status: MatchStatus,
@@ -989,7 +1000,7 @@ export function readClosely(user: Pick<User, 'id'>, match: RoleMatch): Promise<R
     return got;
   })().finally(() => reading.delete(key));
   reading.set(key, p);
-  return p;
+  return tracked(p);
 }
 
 /** When the filters leave fewer roles than this, the server is asked for more that pass them. */
@@ -1020,10 +1031,18 @@ const asked = new Set<string>();
  * search listed (plan 47), each with its estimated fit; or, with `company`, the rest of one company's roles ("2 more
  * at Stripe"). Free: no close read is made. Kept under the search, so the table lists them. Answers how many came.
  */
-export async function moreForFilters(
+export function moreForFilters(
   user: Pick<User, 'id'>,
   f: RoleFilters,
   opts: { company?: string } = {},
+): Promise<{ ok: boolean; added: number }> {
+  return tracked(moreNow(user, f, opts));
+}
+
+async function moreNow(
+  user: Pick<User, 'id'>,
+  f: RoleFilters,
+  opts: { company?: string },
 ): Promise<{ ok: boolean; added: number }> {
   const search = await keptSearch(user.id);
   if (!search) return { ok: false, added: 0 };
