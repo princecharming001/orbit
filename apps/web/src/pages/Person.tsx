@@ -24,7 +24,6 @@ import { ChevronDown, History, Linkedin, Mail, NotebookPen, Plus, Trash2, Waypoi
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
-import { PersonAsks } from '../components/autopilot/NeedsYou';
 import { BackLink } from '../components/BackLink';
 import { PersonCompanyLogo } from '../components/CompanyLogo';
 import { Conversation, composesHere } from '../components/Conversation';
@@ -41,6 +40,7 @@ import { PrepDeck } from '../components/people/PrepDeck';
 import { ResearchDebrief } from '../components/people/ResearchDebrief';
 import { STAGE_COLOR, StrengthDots } from '../components/people/shared';
 import { TieScoreCard } from '../components/people/TieScoreCard';
+import { PersonAsks } from '../components/ReplyAsks';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
 import { PersonSocialCard, SocialHandles } from '../components/SocialPeople';
 import { StartWarmUpOffer, useStartWarmUp } from '../components/StartWarmUp';

@@ -35,11 +35,11 @@ export function useSyncStatus(): SyncStatus | undefined {
 }
 
 /**
- * One of the status's marks (plan 35 B3): it changes when what /linkedin/status or /autopilot/status answers changed
- * on the server, so a screen reads that route again only then. Undefined before the first status, or from a server
+ * One of the status's marks (plan 35 B3): it changes when what /linkedin/status answers changed on the server, so a
+ * screen reads that route again only then. Undefined before the first status, or from a server
  * from before the marks.
  */
-export function useStatusMark(kind: 'linkedin' | 'autopilot'): string | undefined {
+export function useStatusMark(kind: 'linkedin'): string | undefined {
   const [m, setM] = useState(() => statusMark(kind, syncStatusNow()));
   useEffect(() => subscribeSyncStatus((s) => setM(s ? statusMark(kind, s) : undefined)), [kind]);
   return m;

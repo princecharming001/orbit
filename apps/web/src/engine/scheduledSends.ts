@@ -1,31 +1,32 @@
 /**
- * Autopilot in the browser (plan 29 §B2.1, local mode and the demo): the student approves a set of drafts once, and
- * Orbit sends them itself over the coming days, spaced the way a person writes: each in its recipient's morning send
- * window (core's `nextSendWindow`, the same one the server uses), a different gap each time, never more in a day
- * than their daily limits. Email only: a LinkedIn message always waits for the student's own tap, at every level.
- * Each message is approved like any other (the text is bound and checked), then waits in the outbox with its own
- * time. When its time comes it is checked again (a reply since, a cooldown, a hidden person) and sent, or put back as
- * a draft with the reason. If Orbit was closed, the ones it missed are spread out again instead of going all at once.
+ * Scheduled sends in the browser (plan 29 §B2.1, local mode and the demo): the student approves a set of email drafts
+ * with the times Orbit planned for them, and they go out over the coming days, spaced the way a person writes: each
+ * in its recipient's morning send window (core's `nextSendWindow`, the same one the server uses), a different gap
+ * each time, never more in a day than the student's daily limits. Email only: a LinkedIn message always waits for the
+ * student's own tap. Each message is approved like any other (the text is bound and checked), then waits in the
+ * outbox with its own time. When its time comes it is checked again (a reply since, a cooldown, a hidden person) and
+ * sent, or put back as a draft with the reason. If Orbit was closed, the ones it missed are spread out again instead
+ * of going all at once.
  */
 import type { OutboundMessage, User } from '@orbit/core';
 import { SEND_CAPS } from '@orbit/core';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
-import { AUTOPILOT_DEFAULT_PER_DAY, planSpread } from './autopilotTime';
 import { approveAndSend, googleSendActive } from './send';
-import { personZone } from './trust';
+import { PLANNED_PER_DAY, planSpread } from './sendSpread';
+import { personZone } from './timezone';
 
 /** The one reason a LinkedIn draft is never scheduled, said the same way everywhere. */
 export const LINKEDIN_WAITS = 'LinkedIn messages always wait for your own tap.';
 
-/** Autopilot can send this message itself: Gmail with send permission, or the demo's simulation. Never LinkedIn. */
-export async function autopilotCanSend(user: User, msg: OutboundMessage): Promise<boolean> {
+/** A planned send of this message can go out from Orbit: Gmail with send permission, or the demo. Never LinkedIn. */
+export async function canPlanSend(user: User, msg: OutboundMessage): Promise<boolean> {
   if (msg.channel !== 'gmail') return false;
   if (usesMockConnectors(user.id)) return true;
   return googleSendActive(user.id);
 }
 
-/** Sends already planned by autopilot, soonest first. */
+/** Sends already planned, soonest first. */
 export async function scheduledSends(userId: string): Promise<OutboundMessage[]> {
   const rows = await db.outbound
     .where('userId')
@@ -59,7 +60,7 @@ export async function planSchedule(
   const now = opts.now ?? new Date();
   const settings = await db.settings.get(user.id);
   const cap = Math.min(settings?.dailySendCapGmail ?? SEND_CAPS.gmailPerDay, SEND_CAPS.gmailPerDay);
-  const perDay = Math.max(1, Math.min(cap, opts.perDay ?? AUTOPILOT_DEFAULT_PER_DAY));
+  const perDay = Math.max(1, Math.min(cap, opts.perDay ?? PLANNED_PER_DAY));
   const fixed = drafts.filter((d) => opts.at?.[d.id]);
   const spread = drafts.filter((d) => !opts.at?.[d.id]);
   const taken = (await scheduledSends(user.id)).map((o) => new Date(o.sendAt!));
@@ -82,7 +83,7 @@ export async function planSchedule(
 export type ScheduleOutcome = { id: string; ok: true; at: string } | { id: string; ok: false; error: string };
 
 /**
- * Approve each draft for autopilot at its planned time. The engine checks each one as if it were sent then (caps
+ * Approve each draft for its planned time. The engine checks each one as if it were sent then (caps
  * count on the day it goes out); one that cannot go is left as a draft with the reason. LinkedIn drafts are refused
  * with the reason: they are never sent without a tap.
  */
@@ -102,12 +103,12 @@ export async function scheduleSends(
       out.push({ id: p.id, ok: false, error: LINKEDIN_WAITS });
       continue;
     }
-    if (!(await autopilotCanSend(user, msg))) {
+    if (!(await canPlanSend(user, msg))) {
       out.push({
         id: p.id,
         ok: false,
         error:
-          'Autopilot sends email through Gmail. Connect Google with permission to send, in Settings, Integrations.',
+          'Planned emails go out through Gmail. Connect Google with permission to send, in Settings, Integrations.',
       });
       continue;
     }
@@ -119,7 +120,7 @@ export async function scheduleSends(
   return out;
 }
 
-/** Take a planned send off autopilot: it goes back to a draft, untouched. */
+/** Take a planned send off the schedule: it goes back to a draft, untouched. */
 export async function cancelScheduled(userId: string, id: string): Promise<boolean> {
   return db.transaction('rw', db.outbound, async () => {
     const m = await db.outbound.get(id);
@@ -129,10 +130,9 @@ export async function cancelScheduled(userId: string, id: string): Promise<boole
       sendAt: undefined,
       queuedAt: undefined,
       autopilot: undefined,
-      reviewUntil: undefined,
     });
     return true;
   });
 }
 
-export { AUTOPILOT_DEFAULT_PER_DAY, AUTOPILOT_GAP_MIN, nextOpen, planSpread } from './autopilotTime';
+export { nextOpen, PLANNED_PER_DAY, planSpread, SEND_GAP_MIN } from './sendSpread';

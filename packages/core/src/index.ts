@@ -64,15 +64,12 @@ export * from './resume/parse';
 export * from './resume/profile';
 export * from './resume/schools';
 export * from './roles/index';
-export * from './safety/firstTouch';
 export * from './safety/rules';
 export * from './scoring/known';
 export * from './scoring/rapport';
 export * from './scoring/strength';
 export * from './scoring/tieFit';
 export * from './scoring/tieScore';
-// plan 29: the mode union lives in the api contract and in the send rules; the contract's is the package's
-export type { AutopilotMode } from './server/api';
 export * from './server/api';
 export * from './server/mappers';
 export * from './sources';

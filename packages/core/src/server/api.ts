@@ -463,7 +463,7 @@ export interface DraftApproveRequest {
   body?: string;
   subject?: string | null;
   /**
-   * when approving is sending (autopilot off), wait this many seconds first (at most 60) so the student can undo:
+   * approving is sending: wait this many seconds first (at most 60) so the student can undo:
    * the browser's ten seconds, kept when an account's email goes out from the server (plan 29 §B2.1)
    */
   undoSec?: number;
@@ -675,7 +675,7 @@ export interface CallNotesResponse {
   none: string[];
 }
 
-// ---- memory, autonomy, cadence (P5) --------------------------------------------------------------------------------
+// ---- memory, the pause, cadence (P5) -------------------------------------------------------------------------------
 
 export type MemoryKind = 'preference' | 'constraint' | 'goal_detail' | 'outcome' | 'person_fact' | 'note';
 export interface MemoryItem {
@@ -726,11 +726,6 @@ export interface MemoryExtractResponse {
   unconfigured?: true;
 }
 
-/** POST /settings/autonomy */
-export interface AutonomyRequest {
-  level: 0 | 1 | 2;
-  goalId?: string;
-}
 /** POST /settings/pause { until } (quiet_until, §9.3) */
 export interface PauseRequest {
   until: string | null;
@@ -773,30 +768,16 @@ export interface ProfileSettingsRequest {
    * plan (users.settings.warmup_auto); on unless turned off, and turning it off stops the warm-ups under way
    */
   warmUpAuto?: boolean;
-  /**
-   * the ladder's kinds the student handed to Orbit (plan 23 §4.9, plan 29 §B2.1): the whole list replaces
-   * users.settings.auto_kinds, and the server cadence auto-approves drafts of those kinds
-   */
-  autoKinds?: MessageKind[];
-  /** off, assist or autopilot (plan 29 §B1): users.settings.autopilot_mode, and users.autonomy_level with it */
-  autopilotMode?: 'off' | 'assist' | 'autopilot';
-  /** ISO: Orbit sends nothing on its own before then (users.settings.autopilot_paused_until); null resumes */
-  autopilotPausedUntil?: string | null;
   /** the student's own daily limits, when lower than the cap table (users.settings.daily_send_cap_gmail, _linkedin) */
   dailySendCapGmail?: number;
   dailySendCapLinkedin?: number;
-  /** first messages a week (the Limits page): users.settings.weekly_target, which the autopilot plan paces against */
+  /** first messages a week: users.settings.weekly_target */
   weeklyOutreachTarget?: number;
   /**
    * the student's style card as this browser learned it (plan 29 §B2.4a), for the server's drafts and checks:
    * users.settings.style_card; null removes it
    */
   styleCard?: StyleCard | null;
-  /**
-   * plan 38 §E: Orbit answers simple replies itself (offers times or books the call, says thanks, an interested reply
-   * without a question) in threads the student started, without Autopilot mode: users.settings.auto_replies
-   */
-  autoReplies?: boolean;
   /** plan 38 §G: each group's funnel (what an interested reply gets, the follow-up's words): users.settings.reply_funnels */
   replyFunnels?: ReplyFunnel[];
 }
@@ -1089,162 +1070,7 @@ export interface FriendAskRespondResponse {
   draft: ServerDraft | null;
 }
 
-// ---- autopilot and voice (plan 29 Part B) --------------------------------------------------------------------------
-
-/**
- * The three modes Settings offers (plan 29 B1): off writes only, assist sends what was tapped, autopilot plans too.
- * core/safety/rules.ts carries the same union for the send rules; index.ts re-exports this one by name so the two
- * never collide at the package root.
- */
-export type AutopilotMode = 'off' | 'assist' | 'autopilot';
-
-/** POST /autopilot/mode { mode, goalId? }: for the account, or for one goal */
-export interface AutopilotModeRequest {
-  mode: AutopilotMode;
-  goalId?: string;
-}
-export interface AutopilotModeResponse {
-  mode: AutopilotMode;
-  goalId: string | null;
-}
-
-/** A rung of the trust ladder (plan 23 §4.9, plan 29 B2.2): how many unchanged approvals unlock a kind of send. */
-export interface AutopilotRung {
-  kind: 'bump' | 'thank_you' | 'schedule' | 'first_touch';
-  needed: number;
-  unchanged: number;
-  unlocked: boolean;
-}
-
-/** One message autopilot touched: queued for tomorrow, held, sent today, or waiting on the student. */
-export interface AutopilotItem {
-  draftId: string;
-  personId: string | null;
-  personName: string;
-  company: string | null;
-  kind: MessageKind;
-  replyClass?: ReplyClass;
-  subject: string | null;
-  /** when it goes or went, in the recipient's morning */
-  sendAt: string | null;
-  /** the recipient's time zone, the one the send window was picked in, when Orbit knows it */
-  recipientTimeZone?: string;
-  sentAt: string | null;
-  /**
-   * `needs_tap`: an autopilot first message in tomorrow's batch before the first-message rung is earned (plan 29
-   * §B2.2): it goes in the morning only if the student taps it in the evening
-   */
-  status: 'queued' | 'needs_tap' | 'held' | 'sent' | 'needs_you' | 'cancelled';
-  /** why it was held or not sent: the rule, in a sentence */
-  reason?: string;
-  /** a reply that asked something only the student knows */
-  question?: string;
-  /** the rung that let it go on its own */
-  autoRung?: AutopilotRung['kind'];
-  /** how it ended (plan 29 §B2.5): a scheduling reply that booked the call says `booked` */
-  outcome?: 'replied' | 'booked' | 'declined' | 'silent' | null;
-  /** the inbound message this item answers (a reply, or the question under Needs you) */
-  messageId?: string;
-}
-
-/** GET /autopilot/status */
-export interface AutopilotStatus {
-  mode: AutopilotMode;
-  pausedUntil: string | null;
-  pausedGoals: { goalId: string; title: string; until: string | null; reason: string }[];
-  /** tomorrow's batch: the first messages that go in the morning unless held */
-  queued: AutopilotItem[];
-  held: AutopilotItem[];
-  sentToday: AutopilotItem[];
-  /** replies that asked a question only the student can answer */
-  needsYou: AutopilotItem[];
-  rungs: AutopilotRung[];
-  caps: {
-    autoPerDay: number;
-    firstTouchPerWeek: number;
-    firstTouchPerDay: number;
-    usedToday: number;
-    firstTouchesThisWeek: number;
-  };
-  /** when the evening review opens for tomorrow's batch */
-  reviewUntil: string | null;
-  /**
-   * Why people at the goals' companies were not written to first by the last plan (plan 29 §B6): one rule each, in a
-   * sentence ("Priya is a recruiter at Figma. Autopilot never writes a first message to a recruiter")
-   */
-  skipped?: AutopilotSkip[];
-  /** asks to a friend the plan drafted for the student to send: a friend's contact is always asked of the friend */
-  friendAsks?: AutopilotFriendAsk[];
-  /** tonight's batch card, once it is raised (at 18:00 the student's time, when the batch is not empty) */
-  batch?: { at: string; text: string; firstTouches: number } | null;
-  /** the last seven days on autopilot, for the weekly review's line (plan 29 §B1) */
-  week?: AutopilotWeek;
-}
-/** "On autopilot this week: 9 sent, 4 replies, 2 calls, 1 pushback at Stripe" as numbers (plan 29 §B1); `paused` names where the breaker tripped, not what is paused now. */
-export interface AutopilotWeek {
-  /** what Orbit sent on its own */
-  sent: number;
-  /** of those, the ones answered */
-  replies: number;
-  /** calls booked from a reply */
-  calls: number;
-  /** times the breaker paused a goal */
-  pushbacks: number;
-  /** what the pushbacks paused, by company or goal */
-  paused: string[];
-  /** who tripped each pushback and why (the breaker's reason), so "which one was it" is read, never guessed */
-  who?: { personName: string; reason: string }[];
-}
-/** A person the plan step weighed and left out, with the rule (plan 29 §B6). */
-export interface AutopilotSkip {
-  personId: string | null;
-  personName: string;
-  company: string | null;
-  rule: string;
-  reason: string;
-  /** when the plan decided it */
-  at: string;
-}
-/** An intro ask to a friend the plan step drafted (plan 29 §A2.5, §C1 phase 5): sent only on the student's tap. */
-export interface AutopilotFriendAsk {
-  /** the card's id */
-  id: string;
-  friendUserId: string;
-  friendName: string;
-  /** the friend's own person id for the contact (their share row), what /friends/asks takes */
-  targetPersonId: string;
-  targetName: string;
-  company: string | null;
-  /** the note the friend forwards, in the student's words */
-  note: string;
-  goalId: string | null;
-}
-/** POST /autopilot/hold { draftId }: the batch goes without this one */
-export interface AutopilotHoldRequest {
-  draftId: string;
-}
-export interface AutopilotHoldResponse {
-  item: AutopilotItem;
-}
-/** POST /autopilot/pause { until, goalId? }: null lifts the pause; no goal pauses everything */
-export interface AutopilotPauseRequest {
-  until: string | null;
-  goalId?: string;
-}
-export interface AutopilotPauseResponse {
-  pausedUntil: string | null;
-  goalId: string | null;
-  /** queued sends that were cancelled by the pause */
-  cancelled: number;
-}
-
-/** POST /autopilot/dismiss { id }: a plan card set aside (an ask to a friend, tonight's batch card) */
-export interface AutopilotDismissRequest {
-  id: string;
-}
-export interface AutopilotDismissResponse {
-  id: string;
-}
+// ---- replies and voice (plan 29 Part B) ------------------------------------------------------------------------------
 
 /**
  * POST /replies/answer { draftId | messageId, answer }: the student's one line answers the question a reply asked
@@ -1338,7 +1164,6 @@ export const API_ROUTES = [
   '/memory/list',
   '/memory/forget',
   '/memory/extract',
-  '/settings/autonomy',
   '/settings/pause',
   '/settings/profile',
   '/cadence/due',
@@ -1360,12 +1185,7 @@ export const API_ROUTES = [
   '/friends/search',
   '/friends/request',
   '/friends/link',
-  // plan 29 Part B: autopilot and voice
-  '/autopilot/mode',
-  '/autopilot/status',
-  '/autopilot/hold',
-  '/autopilot/pause',
-  '/autopilot/dismiss',
+  // plan 29 Part B: replies and voice
   '/replies/answer',
   '/voice',
   '/voice/notes',

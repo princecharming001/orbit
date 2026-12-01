@@ -1,12 +1,12 @@
 /**
  * The Claude work that goes through Message Batches (plan 35 C2) and the job `claude.batch.poll` runs for it.
  *
- * A caller that nobody waits on (cadence drafts, autopilot first messages, auto replies, the nightly voice distill,
+ * A caller that nobody waits on (cadence drafts, reply drafts for a Send to many group, the nightly voice distill,
  * the background search_reading pass) asks `claude.structuredBatch` instead of `claude.structured`; the request waits
  * in orbit.claude_batch_requests with the name of the continuation below and what it needs. Every five minutes while a
  * request waits, pg_cron queues `claude.batch.poll` (orbit.enqueue_claude_batch_poll), which submits the queued
  * requests as one batch, reads the batches that ended, and runs each request's continuation on its answer: the same
- * post-processing the synchronous path runs (drafts written, checks, the ladder, readings stored), recorded in the
+ * post-processing the synchronous path runs (drafts written, checks, readings stored), recorded in the
  * ledger as `<task>:batch` at half price.
  *
  * A request the batch could not answer (expired after 24 hours, errored, canceled, or batching was turned off while it
@@ -18,11 +18,9 @@
 
 import type { ReplyClass } from '@orbit/core/email/replyClass';
 import type { z } from 'zod/v4';
-import { afterFirstTouch, firstTouchStillWanted } from './autopilot/plan.ts';
 import { cadenceLadder, loadCadence } from './cadence/cadence.ts';
 import type { BatchOutcome, BatchRow, ClaudeResult } from './claude.ts';
 import { type ComposeFrozen, type ComposeRequest, composeFromBatch } from './compose/compose.ts';
-import { loadUserRow } from './compose/context.ts';
 import { composeSchema } from './compose/prompts.ts';
 import { HttpError } from './http.ts';
 import { autoReplyFromBatch } from './replies/replies.ts';
@@ -30,7 +28,6 @@ import { readCompaniesFromBatch, readPeopleFromBatch } from './search/reading.ts
 import type { Services } from './services.ts';
 import { offeredOf, sourcesFor } from './sources/states.ts';
 import { distillFromBatch } from './voice/voice.ts';
-import { validZone } from './zones.ts';
 
 /** The answer, read lazily: a continuation that skips never pays for a synchronous fallback. */
 export type Answer = <S extends z.ZodType>(schema: S) => Promise<ClaudeResult<z.infer<S>>>;
@@ -71,25 +68,8 @@ export const BATCH_CONTINUATIONS: Record<string, Continuation> = {
     }
   },
 
-  'compose.first_touch': async (s, row, answer) => {
-    const p = row.payload as ComposePayload & { goalId: string; goalTitle: string };
-    const userId = row.user_id;
-    if (!userId) return 'no_user';
-    // the goal was paused or taken off autopilot while the answer was on its way: no message
-    if (!(await firstTouchStillWanted(s, userId, p.goalId))) return 'not_wanted';
-    try {
-      const draft = (await composeFromBatch(s, p.req, p.frozen, await composeAnswer(answer))).draft;
-      const user = await loadUserRow(s.db, userId);
-      return afterFirstTouch(s, userId, { id: p.goalId, title: p.goalTitle }, p.req.personId, draft, {
-        user,
-        now: s.now(),
-        tz: validZone(user.timezone) ?? 'America/New_York',
-      });
-    } catch (e) {
-      if (e instanceof HttpError) return e.code;
-      throw e;
-    }
-  },
+  // autopilot's first messages are gone: a request still waiting from before writes nothing
+  'compose.first_touch': async () => 'not_wanted',
 
   'voice.distill': async (s, row, answer) => {
     const p = row.payload as { editIds?: string[] };

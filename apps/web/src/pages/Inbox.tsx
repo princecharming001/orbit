@@ -5,15 +5,12 @@ import { AlarmClock, PenLine, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
-import { TomorrowBatch } from '../components/autopilot/TomorrowBatch';
-import { useAutopilotStatus } from '../components/autopilot/useAutopilotStatus';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
 import { MessageRow, useOpenRows } from '../components/DraftMessage';
 import { DraftsSplit } from '../components/DraftsSplit';
 import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
 import { RepliesChecked } from '../components/RepliesChecked';
-import { SentForYou } from '../components/SentForYou';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { openWeekReview } from '../components/WeekReview';
@@ -96,8 +93,6 @@ export function InboxPage() {
   const split = width >= 1100;
   const sideBySide = split ? width >= 1300 : width >= 896;
   const [params] = useSearchParams();
-  // plan 29 §B1: tomorrow's batch, the replies that need the student, and what went out on its own
-  const autopilot = useAutopilotStatus(user);
   // the week's review, from Sunday evening until the next one (and the notification's link opens it)
   const lastReview = useLiveQuery(
     async () =>
@@ -208,12 +203,10 @@ export function InboxPage() {
       (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now),
   );
   const { cards, more } = todayCards(live, latest, now);
-  // Needs you and the breaker have their own section above (plan 29 §B1)
-  const own = (s: Suggestion) => s.kind === 'needs_you' || s.kind === 'breaker';
-  // the batch itself is on this page, so the card that points at it would only say it twice
-  const elsewhere = (s: { kind: string }) => s.kind !== 'batch_ready';
-  const otherCards = cards.filter((s) => !isMessageSuggestion(s.kind) && !own(s) && elsewhere(s));
-  const otherMore = more.filter((s) => !isMessageSuggestion(s.kind) && !own(s) && elsewhere(s));
+  // a reply's question is answered in the chat (Needs you), not as a card here
+  const own = (s: Suggestion) => s.kind === 'needs_you';
+  const otherCards = cards.filter((s) => !isMessageSuggestion(s.kind) && !own(s));
+  const otherMore = more.filter((s) => !isMessageSuggestion(s.kind) && !own(s));
   // someone added by hand and not written to yet: the next step is to write to them
   // the ones put away from the card (its menu: Not now, Hide this card) stay away
   const skipped = useLiveQuery(async () => {
@@ -252,7 +245,7 @@ export function InboxPage() {
   const sent = outbound
     .filter((o) => o.status === 'sent')
     .sort((a, b) => (b.sentAt ?? '').localeCompare(a.sentAt ?? ''));
-  // autopilot's sends wait under Scheduled with their times, not with the ones opened in the mail app
+  // the sends the student scheduled wait under Scheduled with their times, not with the ones opened in the mail app
   const scheduled = outbound.filter((o) => isScheduled(o)).sort((a, b) => a.sendAt!.localeCompare(b.sendAt!));
   const outbox = outbound
     .filter((o) => IN_FLIGHT.includes(o.status) && !(o.autopilot && o.status === 'queued'))
@@ -394,7 +387,6 @@ export function InboxPage() {
           {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
               says it twice, so it shows once there is a second tab to choose */}
           {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
-          {shown === 'pending' && <TomorrowBatch view={autopilot} />}
           {shown === 'pending' && toWrite.length > 0 && userId && (
             <ToWrite people={toWrite} userId={userId} />
           )}
@@ -573,7 +565,6 @@ export function InboxPage() {
         </div>
         <div className="rail-flat min-w-0">
           <ComingUp user={user} events={events} warming={warming} byId={byId} now={now} />
-          <SentForYou view={autopilot} />
           {quiet.length > 0 && user && (
             <Card data-testid="drafts-quiet">
               <div className="font-medium">Waiting on a reply</div>
@@ -890,4 +881,4 @@ function OutboxItem({ o, person }: { o: OutboundMessage; person?: Person }) {
   );
 }
 
-/** One message autopilot will send: who, when, the first line, and Cancel (it goes back to a draft). */
+/** One message scheduled to go: who, when, the first line, and Cancel (it goes back to a draft). */

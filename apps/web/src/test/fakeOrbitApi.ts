@@ -5,8 +5,6 @@
  */
 
 import type {
-  AutopilotItem,
-  AutopilotStatus,
   Dossier,
   DueItem,
   Friend,
@@ -161,7 +159,8 @@ export interface FakeState {
       scopes?: string[];
     };
     /** plan 35 B3: the marks /sync/status carries; left out, the fake answers like a server from before them */
-    marks?: { changed: string | null; linkedin: string | null; autopilot: string | null };
+    /** the server still sends an `autopilot` mark (a timestamp the database keeps); nothing reads it */
+    marks?: { changed: string | null; linkedin: string | null; autopilot?: string | null };
   };
   goals: Goal[];
   scores: Map<string, { score: number; band: string; explanation: string[] }>;
@@ -180,7 +179,6 @@ export interface FakeState {
   inbox: InboxListResponse;
   drafts: Map<string, ServerDraft>;
   memories: MemoryItem[];
-  autonomy: { level: number; goalId?: string }[];
   pausedUntil: string | null | undefined;
   /** what /settings/profile keeps (users.settings and users.timezone on the server) */
   profile: {
@@ -275,12 +273,6 @@ export interface FakeState {
   ownShares: FriendShare[];
   /** intros asked of friends and asked by them, both directions */
   friendAsks: FriendIntroAsk[];
-  /** what /autopilot/status answers (plan 29 B) */
-  autopilot: AutopilotStatus;
-  /** per-goal autopilot modes set through /autopilot/mode */
-  goalModes: Map<string, AutopilotStatus['mode']>;
-  /** batch items the student tapped (/drafts/approve on a needs_tap item): their own sends */
-  tapped: Set<string>;
   /** what /voice answers; relearnRequests counts /voice/relearn calls */
   voice: {
     cardProse: string[];
@@ -504,7 +496,6 @@ export function createFakeOrbitApi(
     inbox: { items: [], email: 'ok', linkedin: 'ok' },
     drafts: new Map(),
     memories: [],
-    autonomy: [],
     pausedUntil: undefined,
     profile: { postalAddress: null, schedulingLink: null, timezone: 'America/New_York' },
     extractable: [],
@@ -590,9 +581,6 @@ export function createFakeOrbitApi(
     friendCompanyDomains: [],
     ownShares: [],
     friendAsks: [],
-    autopilot: emptyAutopilot(),
-    goalModes: new Map(),
-    tapped: new Set(),
     voice: { cardProse: [], notes: [], soundsLikeYou: null, relearnedAt: null, relearnRequests: 0 },
     sources: { offered: [], states: {}, shareFollows: {} },
     isOwner: false,
@@ -1369,72 +1357,9 @@ export function createFakeOrbitApi(
           forwardedDraftId: null,
         };
         state.friendAsks.push(ask);
-        // the plan's drafted ask for this contact is done (plan 29 §C1 phase 5)
-        state.autopilot.friendAsks = (state.autopilot.friendAsks ?? []).filter(
-          (a) => !(a.friendUserId === f.userId && a.targetPersonId === target.personId),
-        );
         return json(200, { ask });
       }
-      // autopilot and voice (plan 29 Part B)
-      case '/autopilot/mode': {
-        const mode = body.mode as AutopilotStatus['mode'];
-        if (!['off', 'assist', 'autopilot'].includes(mode)) return error(400, 'bad_request', 'mode');
-        const level = mode === 'off' ? 0 : mode === 'assist' ? 1 : 2;
-        if (typeof body.goalId === 'string') {
-          state.goalModes.set(body.goalId, mode);
-          state.autonomy.push({ level, goalId: body.goalId });
-          return json(200, { mode, goalId: body.goalId });
-        }
-        state.autopilot.mode = mode;
-        state.autonomy.push({ level });
-        return json(200, { mode, goalId: null });
-      }
-      case '/autopilot/status':
-        return json(200, state.autopilot);
-      case '/autopilot/dismiss': {
-        const had = (state.autopilot.friendAsks ?? []).some((a) => a.id === body.id);
-        if (!had && state.autopilot.batch?.at !== body.id) return error(404, 'not_found', 'no such card');
-        state.autopilot.friendAsks = (state.autopilot.friendAsks ?? []).filter((a) => a.id !== body.id);
-        return json(200, { id: body.id });
-      }
-      case '/autopilot/hold': {
-        const i = state.autopilot.queued.findIndex((x) => x.draftId === body.draftId);
-        if (i < 0) return error(404, 'not_found', 'nothing queued with that id');
-        const [item] = state.autopilot.queued.splice(i, 1);
-        const held: AutopilotItem = { ...item!, status: 'held', reason: 'You held it' };
-        state.autopilot.held.push(held);
-        const d = state.drafts.get(held.draftId);
-        if (d) d.status = 'draft';
-        return json(200, { item: held });
-      }
-      case '/autopilot/pause': {
-        const until = (body.until as string | null) ?? null;
-        if (typeof body.goalId === 'string') {
-          const g = state.goals.find((x) => x.id === body.goalId);
-          state.autopilot.pausedGoals = state.autopilot.pausedGoals.filter((p) => p.goalId !== body.goalId);
-          if (until)
-            state.autopilot.pausedGoals.push({
-              goalId: body.goalId,
-              title: g?.title ?? 'this goal',
-              until,
-              reason: 'You paused it',
-            });
-          return json(200, { pausedUntil: until, goalId: body.goalId, cancelled: 0 });
-        }
-        state.autopilot.pausedUntil = until;
-        state.pausedUntil = until;
-        let cancelled = 0;
-        if (until) {
-          cancelled = state.autopilot.queued.length;
-          for (const q of state.autopilot.queued) {
-            q.status = 'cancelled';
-            const d = state.drafts.get(q.draftId);
-            if (d) d.status = 'cancelled';
-          }
-          state.autopilot.queued = [];
-        }
-        return json(200, { pausedUntil: until, goalId: null, cancelled });
-      }
+      // replies and voice (plan 29 Part B)
       case '/replies/answer': {
         const answer = typeof body.answer === 'string' ? body.answer.trim() : '';
         if (!answer) return error(400, 'bad_request', 'an answer is needed');
@@ -1466,9 +1391,6 @@ export function createFakeOrbitApi(
           reply.answer = answer;
           reply.draftId = draft.id;
         }
-        state.autopilot.needsYou = state.autopilot.needsYou.filter(
-          (x) => x.draftId !== draft.id && x.messageId !== body.messageId && x.draftId !== body.draftId,
-        );
         return json(200, { draft });
       }
       case '/voice':
@@ -1929,12 +1851,11 @@ export function createFakeOrbitApi(
         d.status = 'approved';
         if (typeof body.body === 'string') d.body = body.body;
         if (typeof body.subject === 'string') d.subject = body.subject;
+        // the student sends (level 0 always): at once after the undo window, or at the time they set
         d.sendAt =
           typeof body.sendAt === 'string'
             ? body.sendAt
-            : typeof body.undoSec === 'number' && (state.user.autonomyLevel ?? 0) === 0
-              ? iso(Date.now() + body.undoSec * 1000)
-              : iso(clock + 18 * 3600_000);
+            : iso(Date.now() + Math.max(0, Math.min(60, Number(body.undoSec) || 0)) * 1000);
         // LinkedIn goes on the tap, at once, or fails with the reason (the server's sendDraft)
         if (d.channel === 'linkedin') {
           const now = iso(Date.now());
@@ -1943,19 +1864,6 @@ export function createFakeOrbitApi(
           else Object.assign(d, { status: 'sent', sendAt: now, sentAt: now, error: null });
           return json(200, { draft: d });
         }
-        // a held one approved again goes back in the batch at its planned time
-        const back = state.autopilot.held.findIndex((h) => h.draftId === d.id && h.sendAt);
-        if (back >= 0 && typeof body.sendAt === 'string') {
-          const [h] = state.autopilot.held.splice(back, 1);
-          state.autopilot.queued.push({ ...h!, status: 'queued', reason: undefined, sendAt: body.sendAt });
-          state.tapped.add(d.id);
-        }
-        // a tap on a first message in tomorrow's batch makes it the student's own (plan 29 §B2.2)
-        for (const q of state.autopilot.queued)
-          if (q.draftId === d.id && q.status === 'needs_tap') {
-            q.status = 'queued';
-            state.tapped.add(d.id);
-          }
         return json(200, { draft: d });
       }
       case '/drafts/cancel':
@@ -1998,8 +1906,6 @@ export function createFakeOrbitApi(
         for (const r of state.replies)
           if (r.offered?.draftId === body.draftId || r.draftId === body.draftId) {
             r.outcome = 'booked';
-            for (const i of state.autopilot.sentToday)
-              if (i.personId === r.personId || i.personName === r.personName) i.outcome = 'booked';
           }
         return json(200, { eventId });
       }
@@ -2046,9 +1952,6 @@ export function createFakeOrbitApi(
         return json(200, { ok: true });
       }
       // settings and cadence
-      case '/settings/autonomy':
-        state.autonomy.push({ level: Number(body.level), goalId: body.goalId as string | undefined });
-        return json(200, { ok: true });
       case '/settings/pause':
         state.pausedUntil = (body.until as string | null) ?? null;
         return json(200, { ok: true });
@@ -2314,7 +2217,7 @@ export function advanceWarmup(
   }
   run.updatedAt = at;
   api.state.pages.push({ changes: { warmups: [JSON.parse(JSON.stringify(run))] } });
-  const marks = api.state.status.marks ?? { changed: null, linkedin: null, autopilot: null };
+  const marks = api.state.status.marks ?? { changed: null, linkedin: null };
   api.state.status.marks = { ...marks, changed: `${at}#${api.state.pages.length}` };
   return run;
 }
@@ -2352,75 +2255,7 @@ export function fakeDossier(userId: string, personId: string, over: Partial<Doss
   };
 }
 
-// ---- friends and autopilot (plan 29), what the fake keeps and the seeds the bench uses --------------------------------
-
-function emptyAutopilot(): AutopilotStatus {
-  return {
-    mode: 'off',
-    pausedUntil: null,
-    pausedGoals: [],
-    queued: [],
-    held: [],
-    sentToday: [],
-    needsYou: [],
-    rungs: [
-      { kind: 'bump', needed: 10, unchanged: 0, unlocked: false },
-      { kind: 'thank_you', needed: 10, unchanged: 0, unlocked: false },
-      { kind: 'schedule', needed: 10, unchanged: 0, unlocked: false },
-      { kind: 'first_touch', needed: 20, unchanged: 0, unlocked: false },
-    ],
-    caps: {
-      autoPerDay: 5,
-      firstTouchPerWeek: 12,
-      firstTouchPerDay: 3,
-      usedToday: 0,
-      firstTouchesThisWeek: 0,
-    },
-    reviewUntil: null,
-    skipped: [],
-    friendAsks: [],
-    batch: null,
-    week: { sent: 0, replies: 0, calls: 0, pushbacks: 0, paused: [] },
-  };
-}
-
-/**
- * The morning in the fake (plan 29 §B2.2): every queued message whose time has come goes the way the send job sends
- * it. A first message nobody tapped before the rung is earned goes back to Held with the reason; anything else goes
- * and shows under Sent for you (a tapped one is the student's own send and leaves the batch without showing there).
- */
-export function sendTheBatch(api: FakeOrbitApi, at: string): void {
-  const { autopilot } = api.state;
-  const earned = !!autopilot.rungs.find((r) => r.kind === 'first_touch')?.unlocked;
-  const due = autopilot.queued.filter((q) => !!q.sendAt && q.sendAt <= at);
-  autopilot.queued = autopilot.queued.filter((q) => !due.includes(q));
-  for (const q of due) {
-    const d = api.state.drafts.get(q.draftId);
-    if (q.status === 'needs_tap' && !earned) {
-      autopilot.held.push({
-        ...q,
-        status: 'held',
-        sendAt: null,
-        reason:
-          'It waited for your tap. Until twenty first messages go out as Orbit wrote them, each one in the evening batch needs one.',
-      });
-      if (d) d.status = 'draft';
-      continue;
-    }
-    if (d) {
-      d.status = 'sent';
-      d.sentAt = q.sendAt;
-    }
-    if (api.state.tapped.has(q.draftId)) continue;
-    autopilot.sentToday.push({
-      ...q,
-      status: 'sent',
-      sentAt: q.sendAt,
-      autoRung: q.autoRung ?? 'first_touch',
-    });
-    autopilot.caps.usedToday++;
-  }
-}
+// ---- friends and replies (plan 29), what the fake keeps and the seeds the bench uses ---------------------------------
 
 /** What the friend shares with the student, under the friend's mode. */
 function visibleShares(f: FakeFriend): FakeFriendShare[] {
@@ -2728,7 +2563,7 @@ export function withFriend(
   return ana;
 }
 
-/** The replies the autopilot bench needs: one of every class the classifier knows, except other. */
+/** The replies the bench needs: one of every class the classifier knows, except other. */
 const REPLY_SEEDS: {
   cls: ReplyClass;
   name: string;
@@ -2744,7 +2579,7 @@ const REPLY_SEEDS: {
       'This sounds great, happy to help however I can. Tell me a bit more about what you are looking for.',
     minutesAgo: 70,
   },
-  // the time names an offered slot (Thu Oct 8, 11:00 to 11:30 ET), so a confirmed slot can book itself (B2.3)
+  // the time names an offered slot (Thu Oct 8, 11:00 to 11:30 ET), which the student confirms and books
   {
     cls: 'scheduling',
     name: 'Lena Novak',
@@ -2812,9 +2647,8 @@ const REPLY_SEEDS: {
 ];
 
 /**
- * The autopilot bench (plan 29 C2): an inbound reply of every class, and a day on autopilot behind /autopilot/status:
- * three sent this morning, two queued for tomorrow's batch, one held (Priya, with the rule that held her), one reply
- * that needs the student (Daniel's question, with its draft), the rungs and the caps, and three voice notes.
+ * The replies bench (plan 29 C2): an inbound reply of every class, one reply that needs the student (Daniel's question,
+ * with its draft), and three voice notes.
  */
 export function withReplies(
   api: FakeOrbitApi,
@@ -2882,189 +2716,6 @@ export function withReplies(
   qDraft.needsInput = ['Have you applied through the portal yet?'];
   state.drafts.set(qDraft.id, qDraft);
   question.draftId = qDraft.id;
-  // the day on autopilot
-  const org = (name: string, fallback: string) => own.get(name)?.currentOrganizationRaw ?? fallback;
-  const pid = (name: string) => own.get(name)?.id ?? null;
-  const item = (
-    over: Partial<AutopilotItem> & Pick<AutopilotItem, 'draftId' | 'personName' | 'kind' | 'status'>,
-  ): AutopilotItem => ({
-    personId: pid(over.personName),
-    company: null,
-    subject: null,
-    sendAt: null,
-    sentAt: null,
-    ...over,
-  });
-  const tomorrow = '2026-10-07T12:40:00.000Z'; // 8:40 am in New York
-  for (const q of [
-    item({
-      draftId: 'draft_ap_grace',
-      personName: 'Grace Liu',
-      company: 'Linear',
-      kind: 'first_touch',
-      status: 'queued',
-      subject: 'Linear and a question about onboarding flows',
-      sendAt: tomorrow,
-    }),
-    item({
-      draftId: 'draft_ap_omar',
-      personName: 'Omar Haddad',
-      company: 'Notion',
-      kind: 'first_touch',
-      status: 'queued',
-      subject: 'Quick question from a Cornell junior',
-      sendAt: '2026-10-07T12:58:00.000Z',
-    }),
-  ]) {
-    const d = draftRow(
-      q.draftId,
-      q.personId ?? '',
-      'gmail',
-      `Hi ${q.personName.split(' ')[0]},\n\nShort first note.\n\nBest,\n${first}`,
-      now,
-    );
-    d.kind = 'first_touch';
-    d.subject = q.subject;
-    d.status = 'scheduled';
-    d.sendAt = q.sendAt;
-    state.drafts.set(d.id, d);
-  }
-  state.autopilot = {
-    mode: 'autopilot',
-    pausedUntil: null,
-    pausedGoals: [],
-    queued: [
-      item({
-        draftId: 'draft_ap_grace',
-        personName: 'Grace Liu',
-        company: 'Linear',
-        kind: 'first_touch',
-        status: 'needs_tap',
-        subject: 'Linear and a question about onboarding flows',
-        sendAt: tomorrow,
-      }),
-      item({
-        draftId: 'draft_ap_omar',
-        personName: 'Omar Haddad',
-        company: 'Notion',
-        kind: 'first_touch',
-        status: 'needs_tap',
-        subject: 'Quick question from a Cornell junior',
-        sendAt: '2026-10-07T12:58:00.000Z',
-      }),
-    ],
-    held: [
-      item({
-        draftId: 'draft_ap_priya',
-        personName: 'Priya Shah',
-        company: 'Figma',
-        kind: 'first_touch',
-        status: 'held',
-        subject: 'Figma design systems and a Cornell junior',
-        sendAt: null,
-        reason:
-          'Kenji Mori at Figma was written to this morning; autopilot never writes to two people at one firm on the same day. Priya moves to Thursday.',
-      }),
-    ],
-    sentToday: [
-      item({
-        draftId: 'draft_ap_kenji',
-        personName: 'Kenji Mori',
-        company: org('Kenji Mori', 'Figma'),
-        kind: 'first_touch',
-        status: 'sent',
-        subject: 'Figma and a question about design tooling',
-        sendAt: '2026-10-06T12:41:00.000Z',
-        sentAt: '2026-10-06T12:41:00.000Z',
-        autoRung: 'first_touch',
-      }),
-      item({
-        draftId: 'draft_ap_ethan',
-        personName: 'Ethan Park',
-        company: org('Ethan Park', 'Anthropic'),
-        kind: 'bump',
-        status: 'sent',
-        subject: 'Re: Quick question from a Cornell junior',
-        sendAt: '2026-10-06T12:52:00.000Z',
-        sentAt: '2026-10-06T12:52:00.000Z',
-        autoRung: 'bump',
-      }),
-      item({
-        draftId: 'draft_ap_lena',
-        personName: 'Lena Novak',
-        company: org('Lena Novak', 'Ramp'),
-        kind: 'schedule',
-        replyClass: 'scheduling',
-        status: 'sent',
-        subject: 'Re: Coffee chat',
-        sendAt: '2026-10-06T13:05:00.000Z',
-        sentAt: '2026-10-06T13:05:00.000Z',
-        autoRung: 'schedule',
-      }),
-    ],
-    needsYou: [
-      item({
-        draftId: qDraft.id,
-        personName: 'Daniel Okafor',
-        company: org('Daniel Okafor', 'Goldman Sachs'),
-        kind: 'reply',
-        replyClass: 'question',
-        status: 'needs_you',
-        subject: 'Re: Quick question from a Cornell junior',
-        question: 'Have you applied through the portal yet?',
-        messageId: question.messageId,
-      }),
-    ],
-    rungs: [
-      { kind: 'bump', needed: 10, unchanged: 10, unlocked: true },
-      { kind: 'thank_you', needed: 10, unchanged: 10, unlocked: true },
-      { kind: 'schedule', needed: 10, unchanged: 10, unlocked: true },
-      { kind: 'first_touch', needed: 20, unchanged: 14, unlocked: false },
-    ],
-    caps: {
-      autoPerDay: 5,
-      firstTouchPerWeek: 12,
-      firstTouchPerDay: 3,
-      usedToday: 3,
-      firstTouchesThisWeek: 5,
-    },
-    reviewUntil: '2026-10-07T04:40:00.000Z',
-    // who the plan left out and why (plan 29 §B6), the ask to a friend it drafted, tonight's card, and the week
-    skipped: [
-      {
-        personId: null,
-        personName: 'Noah Kim',
-        company: 'Linear',
-        rule: 'recruiter',
-        reason:
-          'Noah is a recruiter at Linear. Autopilot never writes a first message to a recruiter; that one is yours to send.',
-        at: '2026-10-06T23:00:00.000Z',
-      },
-      {
-        personId: null,
-        personName: 'Sam Patel',
-        company: 'Acme',
-        rule: 'not_target_company',
-        reason: 'Sam is at Acme, which is not one of the companies on your goals.',
-        at: '2026-10-06T23:00:00.000Z',
-      },
-    ],
-    friendAsks: [],
-    batch: {
-      at: '2026-10-06T22:00:00.000Z',
-      text: "Tomorrow's batch is ready: 2 first messages wait for your tap tonight. Until 20 go out as Orbit wrote them, only the ones you tap are sent.",
-      firstTouches: 2,
-    },
-    week: {
-      sent: 9,
-      replies: 4,
-      calls: 2,
-      pushbacks: 1,
-      paused: ['Ramp'],
-      who: [{ personName: 'Chloe Dubois', reason: 'unsubscribe' }],
-    },
-  };
-  state.pausedUntil = null;
   // what Orbit learned from the student's edits (B2.4), in their words, each with the edits behind it
   state.voice = {
     cardProse: [

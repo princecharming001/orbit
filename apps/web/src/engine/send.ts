@@ -38,7 +38,6 @@ import {
   messageIdTokens,
 } from '../integrations/google';
 import { callApi, isServerUser } from '../integrations/orbitApi';
-import { AUTOPILOT_GAP_MIN, nextSlotAfter } from './autopilotTime';
 import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
@@ -51,8 +50,9 @@ import {
   NOT_CONNECTED_CODE,
 } from './linkedinSendWords';
 import { scheduleChatAt, upcomingMeeting } from './move';
+import { nextSlotAfter } from './sendSpread';
 import { evaluateTrigger, recordAlreadyDone } from './stages';
-import { personZone } from './trust';
+import { personZone } from './timezone';
 
 /** Provider sends wait this long in `queued` so the student can undo (01 §6, 07 §5, 14 §7). */
 export const UNDO_WINDOW_MS = 10_000;
@@ -636,7 +636,7 @@ async function approveOnServer(
   body: string,
   subject: string | undefined,
   undoMs: number,
-  /** autopilot's planned time: the server holds it until then instead of the undo window */
+  /** the time the student planned it for: the server holds it until then instead of the undo window */
   sendAt?: Date,
   /** a LinkedIn message: the student's tap is the confirmation the server asks for, and it goes at once */
   confirm = false,
@@ -915,7 +915,7 @@ export async function approveAndSend(
   opts: {
     undoWindowMs?: number;
     via?: 'copy' | 'handoff';
-    /** autopilot: send it at this time instead, checked as if it went out then (its day's limits, cooldowns) */
+    /** a planned send: at this time instead, checked as if it went out then (its day's limits, cooldowns) */
     scheduleAt?: Date;
   } = {},
 ): Promise<ApproveResult> {
@@ -1078,10 +1078,8 @@ export async function approveAndSend(
       ok: false,
       error:
         msg.channel === 'gmail'
-          ? 'Autopilot sends email through Gmail. Connect Google with permission to send first.'
-          : isServerUser(user.id)
-            ? 'LinkedIn messages go only on your tap, so Orbit does not plan a time for them.'
-            : 'Autopilot sends LinkedIn messages through live LinkedIn. Connect it first.',
+          ? 'A planned email goes out through Gmail. Connect Google with permission to send first.'
+          : 'LinkedIn messages go only on your tap, so Orbit does not plan a time for them.',
     };
   if (direct && opts.scheduleAt) {
     if (msg.channel === 'gmail' && !msg.toEmail)
@@ -1446,8 +1444,9 @@ export async function sendDueQueued(
       .filter((o) => o.userId === user.id && !!o.sendAt)
       .toArray();
     const waiting = due.some((o) => o.autopilot && o.status === 'queued');
-    // autopilot keeps a gap between its sends: the last one it sent, if any (read only when one is waiting)
-    let lastAuto = waiting
+    // planned sends keep a gap after the last one that went, so the ones missed while Orbit was closed never go in a
+    // burst (read only when one is waiting)
+    const lastPlanned = waiting
       ? (
           await db.outbound
             .where('status')
@@ -1458,51 +1457,31 @@ export async function sendDueQueued(
           .map((o) => new Date(o.sentAt!))
           .sort((a, b) => b.getTime() - a.getTime())[0]
       : undefined;
-    // the pause (plan 29 §B2.7): nothing Orbit chose a time for goes out before it ends; taps still go
-    const pausedUntil = waiting ? (await db.settings.get(user.id))?.autopilotPausedUntil : undefined;
-    const paused = !!pausedUntil && now.getTime() < Date.parse(pausedUntil);
     // the last slot handed out in this run, so the sends it moves line up one after another
     let cursor: Date | undefined;
     for (const o of due.sort((a, b) => a.sendAt!.localeCompare(b.sendAt!))) {
       const late = now.getTime() - new Date(o.sendAt!).getTime();
       if (o.autopilot && o.status === 'queued') {
         if (late < 0) continue;
-        // the review window (plan 29 §B2.2) and the pause hold it where it is; it goes to the next window after
-        if (paused || (o.reviewUntil && now.getTime() < Date.parse(o.reviewUntil))) continue;
-        // plan 29 §B2.2, §B6: an autopilot first message Orbit approved itself goes on silence only once the rung is
-        // earned, while every condition about the person holds and the judge says it sounds like the student
-        if (o.autoRung === 'first_touch' && o.autoSent) {
-          const gate = await import('./autopilotPlan').then((m) =>
-            m.localFirstTouchGate(user, o, now, { judge: false }),
-          );
-          if (!gate.ok) {
-            const m = gate.later
-              ? await transition(o.id, ['queued'], {
-                  status: 'queued',
-                  sendAt: gate.until,
-                  queuedAt: gate.until,
-                  reviewUntil: gate.until,
-                })
-              : await transition(o.id, ['queued'], {
-                  status: 'draft',
-                  sendAt: undefined,
-                  queuedAt: undefined,
-                  autopilot: undefined,
-                  error: gate.reason,
-                });
-            if (m && !gate.later) out.push({ id: o.id, ok: false, error: m.error });
-            continue;
-          }
+        // Orbit never sends on its own: one Orbit approved itself (the trust ladder or autopilot an older build ran)
+        // goes back to a draft, untouched, for the student to send or not
+        if (o.autoSent) {
+          await transition(o.id, ['queued'], {
+            status: 'draft',
+            sendAt: undefined,
+            queuedAt: undefined,
+            autopilot: undefined,
+            autoSent: undefined,
+            error: undefined,
+          });
+          continue;
         }
-        // missed while Orbit was closed, or too soon after the last one: the next slot, never a burst
-        // (only what Orbit approved itself keeps autopilot's gap; a batch the student planned keeps its own spacing)
-        const tooSoon =
-          !!o.autoSent && !!lastAuto && now.getTime() - lastAuto.getTime() < AUTOPILOT_GAP_MIN.min * 60_000;
-        if (late > STALE_QUEUE_MS || tooSoon) {
+        // missed while Orbit was closed: the next slot, never a burst
+        if (late > STALE_QUEUE_MS) {
           // each one moved goes a gap after the one before it, in the recipient's window
           const person = await db.people.get(o.personId);
           const zone = (person && personZone(person)) || user.timezone;
-          const next = nextSlotAfter(cursor ?? lastAuto, now, o.id.length * 97 + now.getUTCHours(), zone);
+          const next = nextSlotAfter(cursor ?? lastPlanned, now, o.id.length * 97 + now.getUTCHours(), zone);
           cursor = next;
           const at = next.toISOString();
           if (at !== o.sendAt)
@@ -1521,43 +1500,18 @@ export async function sendDueQueued(
             sendAt: undefined,
             queuedAt: undefined,
             autopilot: undefined,
-            error: `${o.autoSent ? 'Autopilot held this back' : 'Held back at its time'}: ${still.reason ?? 'it is not a good time to send it'}`,
+            error: `Held back at its time: ${still.reason ?? 'it is not a good time to send it'}`,
           });
           if (m) {
-            await notify(
-              user.id,
-              'system',
-              o.autoSent ? 'Autopilot held a message back' : 'A scheduled message was held back',
-              m.error ?? '',
-            );
+            await notify(user.id, 'system', 'A scheduled message was held back', m.error ?? '');
             out.push({ id: o.id, ok: false, error: m.error });
           }
           continue;
         }
-        // the voice judge reads an autopilot first message once, right before it goes (plan 29 §B2.4c)
-        if (o.autoRung === 'first_touch' && o.autoSent) {
-          const gate = await import('./autopilotPlan').then((m) => m.localFirstTouchGate(user, o, now));
-          if (!gate.ok) {
-            const m = await transition(o.id, ['queued'], {
-              status: 'draft',
-              sendAt: undefined,
-              queuedAt: undefined,
-              autopilot: undefined,
-              error: gate.reason,
-            });
-            if (m) out.push({ id: o.id, ok: false, error: m.error });
-            continue;
-          }
-        }
         const claimed = await transition(o.id, ['queued'], { status: 'sending' });
         if (!claimed) continue;
         const r = await deliver(user, claimed, now);
-        if (r.ok) {
-          lastAuto = now;
-          if (!cursor || cursor < now) cursor = now;
-          // plan 29 §B2.7: what Orbit sent on its own is on the record and under Sent for you, with a minute to undo
-          if (o.autoSent) await recordAutoSent(user, claimed, now);
-        }
+        if (r.ok && (!cursor || cursor < now)) cursor = now;
         out.push(r.ok ? { id: o.id, ok: true } : { id: o.id, ok: false, error: r.error });
         continue;
       }
@@ -1601,34 +1555,6 @@ export async function sendDueQueued(
   }
 }
 
-/** The audit row and the notice for a message Orbit sent without a tap (the ladder's kinds, plan 23 §4.9). */
-async function recordAutoSent(user: User, msg: OutboundMessage, now: Date): Promise<void> {
-  try {
-    const person = await db.people.get(msg.personId);
-    const name = person?.firstName ?? 'them';
-    await audit(user.id, 'message.auto_sent', {
-      actor: 'system',
-      objectTable: 'outbound',
-      objectId: msg.id,
-      metadata: {
-        channel: msg.channel,
-        kind: msg.kind,
-        rung: msg.autoRung ?? msg.kind,
-        at: now.toISOString(),
-      },
-    });
-    await notify(
-      user.id,
-      'system',
-      'Sent for you',
-      `Orbit sent ${MESSAGE_KIND_LABELS[msg.kind].toLowerCase()} to ${name}. It is under Sent for you, where you can undo it for a minute.`,
-      '/inbox?tab=sent',
-    );
-  } catch {
-    // the message is out either way; the record is best effort
-  }
-}
-
 /** Send a claimed (`sending`) message through the Gmail API. */
 async function deliver(
   user: User,
@@ -1655,7 +1581,7 @@ async function deliver(
   if (!msg.toEmail) return fail(`There is no email address for ${person.firstName}.`);
   const env = await envelopeFor(msg, msg.subject);
   if (!env.subject) return fail('This email has no subject.');
-  // the demo sends like an account does, through Orbit (its autopilot too): recorded as sent, and nothing leaves
+  // the demo sends like an account does, through Orbit (a planned send too): recorded as sent, and nothing leaves
   // the browser
   if (
     (msg.autopilot || demoSendsFromOrbit(user.id)) &&
@@ -1841,8 +1767,6 @@ async function finalizeSent(
         editAfter: edited ? msg.bodyFinal : undefined,
       }),
     );
-    // plan 23 §4.9: ten untouched approvals of a kind earn the offer to send that kind on its own
-    if (!msg.autoSent) await step(() => import('./trust').then((m) => m.raiseTrustCards(user, now)));
   }
   // plan 29 §B2.4: an edited send is the student's voice, kept typed whether or not a card raised it; every tenth
   // send learns the card again (neither is ever a reason this send failed to record)

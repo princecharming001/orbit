@@ -1,7 +1,7 @@
 /**
  * Plan 35 E1 and E5 on PGlite with a fake Unipile (no network): the reconciler only reads the shared account list and
- * keeps Osmo's accounts apart from Orbit's orphans; parking picks only idle students with nothing waiting and autopilot
- * off; a parked link is passed over by the poll, webhooks and sends; reconnecting reuses the row and resumes from the
+ * keeps Osmo's accounts apart from Orbit's orphans; parking picks only idle students with nothing waiting (a stored
+ * autopilot mode no longer counts: Orbit never sends on its own); a parked link is passed over by the poll, webhooks and sends; reconnecting reuses the row and resumes from the
  * last finished pass without doubling anything.
  */
 import type { LinkedinStatusResponse } from '@orbit/core/server/api';
@@ -272,7 +272,7 @@ describe('linkedin.park (E5)', () => {
     expect(parkDays('nope')).toBe(21);
   });
 
-  it('parks only idle students with nothing waiting and autopilot off, keeping the row and the synced data', async () => {
+  it('parks only idle students with nothing waiting, whatever autopilot mode they stored, keeping the row and the synced data', async () => {
     const idle = await linkedinUser({ account: 'acc-idle', seenDaysAgo: 30 });
     const person = (
       await t.db.sql<{ id: string }>`
@@ -308,19 +308,32 @@ describe('linkedin.park (E5)', () => {
 
     const net = fakeAccounts([
       { id: 'acc-idle', type: 'LINKEDIN', name: idle },
+      { id: 'acc-autopilot', type: 'LINKEDIN', name: autopilot },
+      { id: 'acc-assist', type: 'LINKEDIN', name: assist },
       { id: 'acc-misnamed', type: 'LINKEDIN', name: 'osmo-someone' },
       { id: 'acc-osmo', type: 'LINKEDIN', name: 'osmo-anish' },
     ]);
     await enqueue('linkedin.park');
     await drain(t, handlersFor(net.fetch, { days: 21 }), () => new Date());
 
-    // one account checked and unlinked; the misnamed one checked and left alone; Osmo's never touched
-    expect(net.calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /api/v1/accounts/acc-idle']);
+    // the idle accounts checked and unlinked (a stored autopilot mode or level keeps none); the misnamed one checked
+    // and left alone; Osmo's never touched
+    expect(net.calls.filter((c) => c.startsWith('DELETE')).sort()).toEqual(
+      [
+        'DELETE /api/v1/accounts/acc-idle',
+        'DELETE /api/v1/accounts/acc-autopilot',
+        'DELETE /api/v1/accounts/acc-assist',
+      ].sort(),
+    );
     expect(net.calls.sort()).toEqual(
       [
         'GET /api/v1/accounts/acc-misnamed',
         'GET /api/v1/accounts/acc-idle',
         'DELETE /api/v1/accounts/acc-idle',
+        'GET /api/v1/accounts/acc-autopilot',
+        'DELETE /api/v1/accounts/acc-autopilot',
+        'GET /api/v1/accounts/acc-assist',
+        'DELETE /api/v1/accounts/acc-assist',
       ].sort(),
     );
     expect(net.list.map((a) => a.id)).toEqual(['acc-misnamed', 'acc-osmo']);
@@ -334,17 +347,18 @@ describe('linkedin.park (E5)', () => {
       parked: { accountId: 'acc-idle', since: '2026-10-05T00:00:00.000Z' },
     });
     expect(await t.db.sql`select 1 from orbit.people where id = ${person}::uuid`).toHaveLength(1);
-    for (const u of [recent, session, scheduled, needsYou, replied, autopilot, assist, unsynced, misnamed])
+    for (const u of [recent, session, scheduled, needsYou, replied, unsynced, misnamed])
       expect((await row(u)).status).toBe('active');
+    for (const u of [autopilot, assist]) expect((await row(u)).status).toBe('parked');
 
     const [run] = await t.db.sql<{
       details: { parked: string[]; skipped: { userId: string; reason: string }[] };
     }>`
       select details from orbit.audit_log where action = 'linkedin.park'`;
-    expect(run!.details.parked).toEqual([idle]);
+    expect([...run!.details.parked].sort()).toEqual([idle, autopilot, assist].sort());
     expect(run!.details.skipped).toEqual([{ userId: misnamed, reason: 'not_orbit_named' }]);
     const [h] = await t.db.sql<{ h: { linkedin_parked: number } }>`select orbit.health() as h`;
-    expect(h!.h.linkedin_parked).toBe(1);
+    expect(h!.h.linkedin_parked).toBe(3);
   });
 
   it('does nothing when ORBIT_LINKEDIN_PARK_DAYS is 0', async () => {

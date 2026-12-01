@@ -1,15 +1,14 @@
 /**
- * When autopilot sends (plan 29 §B2.1): the one send window everything else uses, core's `nextSendWindow` (the
- * recipient's Tuesday to Thursday, 8:00 to 10:30, never a US holiday), with the spread kept from before: a
- * different 25 to 70 minute gap between sends and at most so many a day. No database, no sending. The 9 to 17
- * weekday window this file once had is retired; the server's copy of the window answers the same.
+ * When a send the student planned goes (plan 29 §B2.1): the one send window everything else uses, core's
+ * `nextSendWindow` (the recipient's Tuesday to Thursday, 8:00 to 10:30, never a US holiday), with a different 25 to 70
+ * minute gap between sends and at most so many a day. No database, no sending.
  */
 import { nextSendWindow } from '@orbit/core';
 
-/** Gap between two autopilot sends, in minutes: a random point in this range, so the rhythm is never mechanical. */
-export const AUTOPILOT_GAP_MIN = { min: 25, max: 70 } as const;
+/** Gap between two planned sends, in minutes: a random point in this range, so the rhythm is never mechanical. */
+export const SEND_GAP_MIN = { min: 25, max: 70 } as const;
 /** The default number a day, under the daily limits. */
-export const AUTOPILOT_DEFAULT_PER_DAY = 6;
+export const PLANNED_PER_DAY = 6;
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -66,19 +65,19 @@ export function planSpread(opts: {
       at = nextOpen(nextLocalDay(at), zone, rand);
     out.push(at);
     used.set(dayKey(at), (used.get(dayKey(at)) ?? 0) + 1);
-    const gap = AUTOPILOT_GAP_MIN.min + rand() * (AUTOPILOT_GAP_MIN.max - AUTOPILOT_GAP_MIN.min);
+    const gap = SEND_GAP_MIN.min + rand() * (SEND_GAP_MIN.max - SEND_GAP_MIN.min);
     cursor = new Date(at.getTime() + Math.round(gap) * MINUTE);
   }
   return out;
 }
 
 /**
- * When the next autopilot send may go: a gap after the last one sent, inside the recipient's window, so a backlog
+ * When the next planned send may go: a gap after the last one sent, inside the recipient's window, so a backlog
  * never goes out at once.
  */
 export function nextSlotAfter(last: Date | undefined, now: Date, seed: number, zone: string): Date {
   const rand = rng(seed);
-  const gap = (AUTOPILOT_GAP_MIN.min + rand() * (AUTOPILOT_GAP_MIN.max - AUTOPILOT_GAP_MIN.min)) * MINUTE;
+  const gap = (SEND_GAP_MIN.min + rand() * (SEND_GAP_MIN.max - SEND_GAP_MIN.min)) * MINUTE;
   const earliest = last ? new Date(Math.max(now.getTime(), last.getTime() + gap)) : now;
   return nextOpen(earliest, zone, rand);
 }

@@ -403,7 +403,8 @@ describe('X, launched by the owner', () => {
       { ...agentConfig({ fetch: fake.fetch, calls: [] } as never, { x: cfg() }), fetch: fake.fetch },
       { db: t.db, now: () => new Date(), queue: sqlQueue(t.db) },
     );
-    expect(await sendDraft(services, d3!.id)).toEqual({ status: 'held', reason: 'x_never_auto' });
+    // the one check every channel shares: what only Orbit approved goes back to a draft
+    expect(await sendDraft(services, d3!.id)).toEqual({ status: 'held', reason: 'not_approved' });
     expect(fake.paths('/messages')).toHaveLength(1);
   });
 });

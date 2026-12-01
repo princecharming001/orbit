@@ -1,21 +1,14 @@
-import type { Goal, MemoryItem } from '@orbit/core';
+import type { MemoryItem } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Brain, Download, LogOut, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { deleteAccount, exportAccount, signOutHere } from '../../engine/accountMode';
-import { activeGoals, GOAL_KIND_LABELS } from '../../engine/goals';
+import { activeGoals } from '../../engine/goals';
 import { forget, listMemories, MEMORY_KIND_LABELS, memoryOnServer } from '../../engine/memory';
 import { localMemories, toMemoryItem } from '../../engine/memoryLocal';
-import {
-  AUTONOMY_TEXT,
-  type AutonomyLevel,
-  outreachSettings,
-  pauseOutreach,
-  setAutonomy,
-  setPostalAddress,
-} from '../../engine/outreach';
+import { outreachSettings, setPostalAddress } from '../../engine/outreach';
 import {
   acceptResumeProposal,
   describeResumeProfile,
@@ -24,8 +17,8 @@ import {
 } from '../../engine/resume';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
-import { Button, Input, relDate, Select, Spinner, Textarea, useToast, useWorking } from '../../ui';
-import { ChoiceTiles, SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../settings/kit';
+import { Button, Input, relDate, Spinner, Textarea, useToast, useWorking } from '../../ui';
+import { SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../settings/kit';
 
 function download(json: string, name: string) {
   const blob = new Blob([json], { type: 'application/json' });
@@ -239,180 +232,6 @@ export function PostalAddress() {
       sales={goals.some((g) => g.kind === 'sales')}
       initial={settings.postalAddress}
     />
-  );
-}
-
-/** Settings, Outreach: the autonomy level (and per goal), a pause, and the postal address for sales email. */
-export function OutreachSection() {
-  const { user } = useSession();
-  const account = useAccount();
-  const toast = useToast();
-  const settings = useLiveQuery(() => (user ? outreachSettings(user.id) : undefined), [user?.id]);
-  const goals = useLiveQuery(() => (user ? activeGoals(user.id) : []), [user?.id]) ?? [];
-  const [until, setUntil] = useState('');
-  const [error, setError] = useState<string>();
-  // the choice shows as made at once; the server confirms it a moment later (or the error says it did not take)
-  const [pending, setPending] = useState<{ l: AutonomyLevel; goalId?: string }>();
-  const working = useWorking();
-  useEffect(() => {
-    if (settings?.quietUntil) setUntil(settings.quietUntil);
-  }, [settings]);
-  if (!user || !settings) return null;
-  const sales = goals.some((g) => g.kind === 'sales');
-  // an account kept in this browser: the student sends every message; sending on its own runs on the server
-  const header = (
-    <SettingsHeader title="Outreach" description="How much Orbit may do on its own, and when it holds off." />
-  );
-  if (!account.signedIn)
-    return (
-      <div data-testid="settings-outreach">
-        {header}
-        <SettingsStack>
-          <SettingsCard title="How much Orbit may do" data-testid="settings-outreach-browser">
-            <p className="px-5 py-4 text-[13px] text-ink-2">
-              You approve and send every message yourself. Sending on its own and pausing outreach run on
-              Orbit's server, which an account kept in this browser does not use.
-            </p>
-          </SettingsCard>
-          <PostalAddressCard userId={user.id} sales={sales} initial={settings.postalAddress} />
-        </SettingsStack>
-      </div>
-    );
-  const level = (settings.autonomyLevel ?? 0) as AutonomyLevel;
-  const choose = async (l: AutonomyLevel, goal?: Goal) => {
-    setError(undefined);
-    setPending({ l, goalId: goal?.id });
-    try {
-      const r = await setAutonomy(user, l, goal?.id);
-      if (!r.ok) setError(r.message);
-      else toast.push({ text: `${goal ? `${goal.title}: ` : ''}${AUTONOMY_TEXT[l].title}.` });
-    } finally {
-      setPending(undefined);
-    }
-  };
-  const shown = pending && !pending.goalId ? pending.l : level;
-  const today = new Date().toISOString().slice(0, 10);
-  const paused = !!settings.quietUntil && settings.quietUntil >= today;
-  return (
-    <div data-testid="settings-outreach">
-      {header}
-      <SettingsStack>
-        <SettingsCard title="How much Orbit may do">
-          <div className="p-4">
-            <ChoiceTiles
-              label="Autonomy"
-              value={shown}
-              onChange={(l) => void choose(l)}
-              busy={pending && !pending.goalId ? pending.l : undefined}
-              options={([0, 1, 2] as const).map((l) => ({
-                value: l,
-                title: AUTONOMY_TEXT[l].title,
-                line: AUTONOMY_TEXT[l].line,
-                testId: `autonomy-${l}`,
-              }))}
-            />
-            <p
-              className="mt-4 text-[13px] leading-relaxed text-ink-2 max-w-[68ch]"
-              data-testid="autonomy-body"
-            >
-              {AUTONOMY_TEXT[shown].body}
-            </p>
-          </div>
-          {goals.map((g) => (
-            <SettingsRow
-              key={g.id}
-              label={g.title}
-              description={GOAL_KIND_LABELS[g.kind]}
-              control={
-                <Select
-                  value={
-                    pending?.goalId === g.id
-                      ? String(pending.l)
-                      : g.autonomyLevel === undefined
-                        ? ''
-                        : String(g.autonomyLevel)
-                  }
-                  onChange={(e) =>
-                    e.target.value !== '' && choose(Number(e.target.value) as AutonomyLevel, g)
-                  }
-                  className="h-8 text-[13px]"
-                  aria-label={`How much Orbit may do for ${g.title}`}
-                >
-                  <option value="">Same as above</option>
-                  {([0, 1, 2] as const).map((l) => (
-                    <option key={l} value={String(l)}>
-                      {AUTONOMY_TEXT[l].title}
-                    </option>
-                  ))}
-                </Select>
-              }
-            />
-          ))}
-        </SettingsCard>
-        <SettingsCard title="Pause outreach">
-          <SettingsRow
-            label={paused ? `Paused until ${settings.quietUntil}` : 'Pause until'}
-            description={
-              paused
-                ? 'Nothing is drafted or sent until then.'
-                : 'Going on vacation or exams? Nothing is drafted or sent until the date you pick.'
-            }
-            control={
-              <>
-                <Input
-                  type="date"
-                  value={until}
-                  min={today}
-                  onChange={(e) => setUntil(e.target.value)}
-                  aria-label="Pause until"
-                  className="w-40 h-9"
-                  data-testid="settings-pause-until"
-                />
-                <Button
-                  disabled={!until || !!working.busy}
-                  loading={working.busy === 'pause'}
-                  onClick={() =>
-                    working.run('pause', 'Pausing outreach…', async () => {
-                      const r = await pauseOutreach(user, until);
-                      if (!r.ok) setError(r.message);
-                      else toast.push({ text: `Outreach paused until ${until}.` });
-                    })
-                  }
-                  data-testid="settings-pause"
-                >
-                  Pause
-                </Button>
-                {settings.quietUntil ? (
-                  <Button
-                    variant="ghost"
-                    disabled={!!working.busy}
-                    loading={working.busy === 'resume'}
-                    onClick={() =>
-                      working.run('resume', 'Turning outreach back on…', async () => {
-                        const r = await pauseOutreach(user, null);
-                        if (!r.ok) setError(r.message);
-                        else {
-                          setUntil('');
-                          toast.push({ text: 'Outreach is back on.' });
-                        }
-                      })
-                    }
-                  >
-                    Resume now
-                  </Button>
-                ) : null}
-              </>
-            }
-          />
-        </SettingsCard>
-        <PostalAddressCard userId={user.id} sales={sales} initial={settings.postalAddress} />
-        {error ? (
-          <p className="text-[13px] text-bad" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </SettingsStack>
-    </div>
   );
 }
 

@@ -684,8 +684,8 @@ export class OrbitDB extends Dexie {
     this.version(10).stores({
       events: 'id, userId, externalEventId, startAt, chatId, *attendeePersonIds',
     });
-    // plan 29 §B3: the outbox carries reviewUntil and autoRung, the settings row autopilotMode and
-    // autopilotPausedUntil; none is indexed, so the stores are unchanged and the version marks the shape
+    // plan 29 §B3: the outbox and the settings row gained fields (since retired); none is indexed, so the stores
+    // are unchanged and the version marks the shape
     this.version(11).stores({});
     // plan 29 §A3: the friends list and the asks either way, pulled from the server and read here; the settings row
     // gains friendShareMode and people gain `private` (neither indexed)

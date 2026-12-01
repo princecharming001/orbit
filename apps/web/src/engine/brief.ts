@@ -1329,13 +1329,6 @@ export async function draftForSuggestion(
   };
   await db.outbound.add(msg);
   await db.suggestions.update(s.id, { outboundMessageId: msg.id });
-  // plan 23 §4.9: a kind the student handed over goes out on its own, in the recipient's morning, with a minute to undo
-  if (DRAFT_KIND[s.kind] && msg.channel === 'gmail') {
-    const r = await import('./trust')
-      .then((m) => m.maybeAutoSend(user, s, now, msg.id))
-      .catch(() => undefined);
-    if (r?.sent) return (await db.outbound.get(msg.id)) ?? msg;
-  }
   return msg;
 }
 
@@ -2045,11 +2038,12 @@ const BRIEF_LABELS: Record<SuggestionKind, (n: number) => string> = {
   confirm_merge: (n) => `${n} possible duplicate${n > 1 ? 's' : ''}`,
   confirm_note_match: (n) => `${n} note${n > 1 ? 's' : ''} to match`,
   confirm_intro: (n) => `${n} intro${n > 1 ? 's' : ''} to confirm`,
-  trust_offer: (n) => `${n} offer${n > 1 ? 's' : ''} to send on its own`,
   needs_you: (n) => `${n} repl${n > 1 ? 'ies' : 'y'} that need${n > 1 ? '' : 's'} you`,
-  breaker: (n) => `${n} pause${n > 1 ? 's' : ''} to read`,
-  batch_ready: (n) => `${n} batch${n > 1 ? 'es' : ''} to review tonight`,
-  friend_ask_ready: (n) => `${n} ask${n > 1 ? 's' : ''} for a friend's intro`,
+  // retired with autopilot: never raised, never counted
+  trust_offer: (n) => `${n} to review`,
+  breaker: (n) => `${n} to review`,
+  batch_ready: (n) => `${n} to review`,
+  friend_ask_ready: (n) => `${n} to review`,
   confirm_social_match: (n) => `${n} account${n > 1 ? 's' : ''} to confirm`,
   book_call: (n) => `${n} call${n > 1 ? 's' : ''} to book`,
 };
@@ -2121,13 +2115,7 @@ export async function generateBrief(user: User, kind: Brief['kind'], now = new D
   const counts = new Map<string, number>();
   for (const s of sugg) counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
   const peopleCount = [...inp.people.values()].filter((p) => p.isHuman && !p.hiddenAt).length;
-  // plan 29 §B1: what autopilot did, in one line after the cards
-  const autopilot = await import('./autopilotMode')
-    .then((m) => m.autopilotBriefLine(user.id, now))
-    .catch(() => undefined);
-  const summaryText = autopilot
-    ? `${briefSummaryText(counts, upcoming.length, peopleCount)} ${autopilot}.`
-    : briefSummaryText(counts, upcoming.length, peopleCount);
+  const summaryText = briefSummaryText(counts, upcoming.length, peopleCount);
   const brief: Brief = {
     id: briefId,
     userId: user.id,

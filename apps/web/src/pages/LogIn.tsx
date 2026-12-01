@@ -1,10 +1,11 @@
 /**
  * Log in. With Orbit accounts, Continue with Google. Without them (Orbit keeps everything in this browser), the
  * profiles saved here, each one click to pick up where it was: setup resumes on its step, a finished one opens Orbit.
- * Nobody saved here: says so plainly, with Get started and the demo, so nobody makes a second profile by accident.
+ * Nobody saved here: one calm line and one way on (start fresh), so nobody makes a second profile by accident.
  */
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Laptop } from 'lucide-react';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Logo } from '../components/AppShell';
@@ -12,7 +13,7 @@ import { savedProfiles } from '../engine/account';
 import { DEMO_USER_ID } from '../engine/demo';
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
-import { Avatar, Button, cx, Spinner } from '../ui';
+import { Avatar, Button, cx, Spinner, StateCard } from '../ui';
 import { onboardingPath } from './onboardingPath';
 
 export function LogInPage() {
@@ -21,6 +22,7 @@ export function LogInPage() {
   const profiles = useLiveQuery(() => savedProfiles(DEMO_USER_ID), []);
   const [opening, setOpening] = useState<string>();
   const account = isAccountMode();
+  const none = !account && !loading && profiles?.length === 0;
   // already in: Log in has nothing to do
   if (!loading && userId) return <Navigate to="/" replace />;
   const open = async (u: User) => {
@@ -79,21 +81,27 @@ export function LogInPage() {
             </ul>
           </div>
         ) : (
-          !account && (
-            <div className="mt-6 rounded-[14px] border border-line bg-canvas p-4" data-testid="login-none">
-              <p className="text-[14px] text-ink-2">
-                No Orbit profile is saved in this browser. Orbit keeps your network in the browser you set it
-                up in, so log in there, or start fresh here.
-              </p>
-            </div>
+          none && (
+            <StateCard
+              size="inline"
+              icon={Laptop}
+              className="mt-8"
+              title="No profile is saved in this browser"
+              body="Orbit keeps your network in the browser you set it up in. Open Orbit there, or start fresh here."
+              action={{ label: 'Start fresh', to: '/', look: 'primary', testId: 'login-start' }}
+              testId="login-none"
+            />
           )
         )}
-        <p className="mt-8 text-[13.5px] text-ink-3">
-          New to Orbit?{' '}
-          <Link to="/" className="text-ink underline underline-offset-4">
-            Get started or try the demo
-          </Link>
-        </p>
+        {/* with nobody saved here, Start fresh is the one way on */}
+        {!none && (
+          <p className="mt-8 text-[13.5px] text-ink-3">
+            New to Orbit?{' '}
+            <Link to="/" className="text-ink underline underline-offset-4">
+              Get started or try the demo
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   );

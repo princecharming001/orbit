@@ -65,15 +65,17 @@ describe('the stop buttons', () => {
     expect(q('launch-stops')).toBeNull();
   });
 
-  it('lists the four, each on, with one line saying what it covers', async () => {
+  it('lists the three, each on, with one line saying what it covers', async () => {
     api.state.isOwner = true;
     await mount(<LaunchSection />);
-    for (const name of ['sends', 'auto_sends', 'warmups', 'signups']) {
+    // the server's auto_sends switch is not shown: Orbit never sends on its own
+    expect(q('launch-stop-auto_sends')).toBeNull();
+    for (const name of ['sends', 'warmups', 'signups']) {
       expect(text(`launch-stop-${name}-state`)).toBe('On');
       expect(q(`launch-stop-${name}-switch`)?.getAttribute('aria-checked')).toBe('true');
       expect(text(`launch-stop-${name}-line`)).toBe(STOPS[name]!.line);
     }
-    expect(text('launch-stop-sends-line')).toMatch(/Every email and message Orbit sends/);
+    expect(text('launch-stop-sends-line')).toMatch(/Every email and message a student sends/);
     expect(text('launch-stop-signups-line')).toMatch(/New people creating an Orbit account/);
   });
 

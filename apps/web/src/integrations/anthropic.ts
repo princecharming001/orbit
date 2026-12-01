@@ -38,9 +38,7 @@ import {
   strictSchema,
   tzAbbr,
   VOICE_DISTILL_SYSTEM,
-  VOICE_JUDGE_SYSTEM,
   voiceDistillUser,
-  voiceJudgeUser,
 } from '@orbit/core';
 import { draftPlaybookFor } from '../engine/draftKnowledge';
 import { z } from '../zod';
@@ -1044,26 +1042,6 @@ export async function llmVoiceNotes(input: {
     { quiet: true },
   );
   return r?.notes.map((n) => ({ text: n.text, avoid: n.avoid.trim() || null, evidence: n.evidence }));
-}
-
-/**
- * The judge for a first message Orbit would send on its own (plan 29 §B2.4c): 0 to 3, was it written by the same
- * person as these sent emails. Undefined without a key; the caller then holds the draft for a tap.
- */
-export async function llmJudgeVoice(
-  draft: { subject?: string | null; body: string },
-  exemplars: string[],
-): Promise<{ score: number; reason: string } | undefined> {
-  const schema = z.object({ score: z.number().int().min(0).max(3), reason: z.string() });
-  return runParse(
-    'drafts',
-    VOICE_JUDGE_SYSTEM,
-    (wrap) => wrap('voice_check', voiceJudgeUser(draft, exemplars)),
-    schema,
-    'low',
-    300,
-    { quiet: true, model: LIGHT_MODEL },
-  );
 }
 
 /** What Claude read in a chat turn: memories, and recruiting targets the student stated. Checked by the caller. */

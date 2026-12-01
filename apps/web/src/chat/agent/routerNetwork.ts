@@ -5,7 +5,7 @@ import { inboxAsk } from './routerInbox';
 
 /**
  * The no-key router's phrases for the networking agent's tools (plan 16): goals, the tie score, research, finding
- * people, introductions, replies, autonomy, memory, a pause and what is due. Patterns only: anything that needs an
+ * people, introductions, replies, memory, a pause and what is due. Patterns only: anything that needs an
  * id the student cannot say (a search result, a reply, a route) goes to the list that shows them.
  */
 export interface NetworkHelpers {
@@ -73,6 +73,29 @@ export function dateFrom(text: string, now = new Date()): string | undefined {
 /** The search purpose behind "find me seed investors in climate". */
 const FIND_WHO =
   /^(?:find|source|look for|search for) (?:me )?(?:some |a few |more |new )?((?:seed |angel |climate |fintech )?(?:investors?|vcs?|angels?|customers?|clients?|candidates?|engineers? to hire|mentors?|advisors?|alumni|a co-?founder|co-?founders?|collaborators?|researchers?|professors?|faculty|pis?|labs?))\b(.*)$/i;
+
+/** The one honest line for an ask to have Orbit send by itself: it drafts, and the student sends. */
+export const NO_AUTO_SEND = 'Orbit does not send on its own. It drafts, and you send.';
+
+/**
+ * An ask for Orbit to send by itself: an autopilot mode, a level, sending bumps or replies for them, or why it did not
+ * send to someone. Orbit never does; the answer is NO_AUTO_SEND.
+ */
+export function asksToSendOnItsOwn(lower: string): boolean {
+  return (
+    /\bauto[ -]?pilot\b|\bauto[ -]?send|\bautonomy\b|\btrust[ -]ladder\b|\bassist mode\b|^(?:switch|set|put) (?:me |it |everything )?(?:to |on )?assist$/.test(
+      lower,
+    ) ||
+    /\b(?:send|answer|reply to)\b[^.?!]{0,40}\b(?:on (?:your|its) own|by (?:yourself|itself)|without (?:asking|me|my (?:ok|okay|approval|tap)))\b/.test(
+      lower,
+    ) ||
+    /^(?:let orbit |you can )?(?:send simple replies for me|confirm (?:meeting )?times for me|answer (?:simple |my )?replies for me)$/.test(
+      lower,
+    ) ||
+    /^(?:go back to |switch to |set )?(?:draft only|send (?:it )?after i approve)$/.test(lower) ||
+    /^why (?:didn'?t|did not|haven'?t|have not) (?:you|orbit) (?:send|sent|write|written)\b/.test(lower)
+  );
+}
 
 export function routeNetwork(text: string, lower: string, h: NetworkHelpers): RouterIntent | undefined {
   const goalNamed = (word: string) => {
@@ -421,50 +444,11 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
       'list replies',
     );
 
-  // ---- autopilot (plan 29) ----
-  {
-    // "why didn't you send to Priya": the status names the one rule for her
-    const m = text.match(
-      /^why (?:didn'?t|did not|haven'?t|have not) (?:you|orbit) (?:send|written|write|sent)(?: anything)? to (?:the one to )?([A-Z][\w'-]+(?: [A-Z][\w'-]+)?)\s*\??$/i,
-    );
-    if (m && !/^(?:me|them|him|her|anyone)$/i.test(m[1]!))
-      return h.viaTool(
-        'autopilot_status',
-        { personName: m[1]!.trim() },
-        undefined,
-        'read the autopilot status',
-      );
-  }
-  if (
-    /^(?:what did (?:you|orbit) send(?: for me)?(?: today)?|what(?:'s| is) going out tomorrow|what(?:'s| is) (?:in )?tomorrow'?s batch|show (?:me )?(?:the )?autopilot(?: status)?|autopilot status|what needs me|what did autopilot do(?: today)?|did (?:the call with )?\w+ get booked|is autopilot (?:on|paused))\??$/.test(
-      lower,
-    ) ||
-    /^why didn'?t (?:you|orbit) send (?:to|the one to) /.test(lower)
-  )
-    return h.viaTool('autopilot_status', {}, undefined, 'read the autopilot status');
-  if (
-    /^(?:hold (?:tomorrow'?s batch|everything(?: queued)?|the batch|all of them)|don'?t send (?:anything|them) tomorrow)$/.test(
-      lower,
-    )
-  )
-    return h.viaTool('hold_send', { all: true }, undefined, 'hold the batch');
-  {
-    const m =
-      text.match(/^(?:don'?t|do not) send (?:the one|anything|the (?:message|note)) to (.+)$/i) ??
-      text.match(/^hold (?:the (?:one|message|note) to )(.+)$/i);
-    if (m) return h.viaTool('hold_send', { personName: m[1]!.trim() }, undefined, 'hold the send');
-  }
-  // approving tomorrow's batch, or one first message in it, to go as planned ("send them" alone stays with drafts)
-  if (
-    /^(?:(?:these|they|both) look good,? )?(?:approve (?:both|all|them|them both|tomorrow'?s batch|the batch)(?: as is| as planned)?|(?:approve|send) (?:both|all|them|them both|tomorrow'?s batch|the batch) in the morning|send tomorrow'?s batch)$/.test(
-      lower,
-    )
-  )
-    return h.viaTool('approve_batch', { all: true }, undefined, 'approve the batch');
-  {
-    const m = text.match(/^approve ([a-z][a-z .'-]*?)(?:'s| one)(?: as is)?$/i);
-    if (m) return h.viaTool('approve_batch', { personName: m[1]!.trim() }, undefined, 'approve the batch');
-  }
+  // ---- nothing sends on its own (autopilot, the trust ladder and automatic replies are gone) ----
+  if (asksToSendOnItsOwn(lower)) return { kind: 'text', text: NO_AUTO_SEND };
+  if (/^(?:pause everything(?: orbit sends)?|stop sending)(?: until further notice| for now)?$/.test(lower))
+    return h.viaTool('pause_outreach', { untilResumed: true }, undefined, 'pause outreach');
+  // a question someone asked in a reply, answered in one line: Orbit drafts the reply around it for the student
   {
     const m =
       text.match(/^(?:answer|reply to|tell) ([A-Z][\w'-]+(?: [A-Z][\w'-]+)?)(?::| that| -)\s*(.+)$/i) ??
@@ -477,44 +461,6 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
         undefined,
         'answer the reply',
       );
-  }
-  if (
-    /^(?:pause (?:autopilot|everything(?: orbit sends)?|all sends|it all)|stop (?:autopilot|everything|sending))(?: until further notice| for now)?$/.test(
-      lower,
-    )
-  )
-    return h.viaTool('pause_autopilot', {}, undefined, 'pause autopilot');
-  {
-    const m = lower.match(/^pause (?:autopilot|everything) until (.+)$/);
-    if (m) {
-      const until = dateFrom(m[1]!);
-      return until
-        ? h.viaTool('pause_autopilot', { until }, undefined, 'pause autopilot')
-        : h.viaTool('pause_autopilot', {}, undefined, 'pause autopilot');
-    }
-  }
-  if (/^(?:resume|unpause|restart|turn (?:back )?on) autopilot$/.test(lower))
-    return h.viaTool('pause_autopilot', { resume: true }, undefined, 'resume autopilot');
-  {
-    const m = lower.match(
-      /^(?:put (?:my )?(\w+) on autopilot|(?:switch|set|put) (?:me |it |everything )?(?:to |on )?(autopilot|assist)(?: mode)?|turn autopilot (off|on)|autopilot (off|on))$/,
-    );
-    if (m) {
-      const word = m[1];
-      const mode =
-        m[3] === 'off' || m[4] === 'off'
-          ? 'off'
-          : (m[2] ?? (m[3] === 'on' || m[4] === 'on' || word ? 'autopilot' : undefined));
-      if (mode) {
-        const goal = word && !/^(?:everything|all|me|it|outreach)$/.test(word) ? goalNamed(word) : undefined;
-        return h.viaTool(
-          'set_autopilot_mode',
-          { mode, ...(goal ? { goalId: goal.id } : {}) },
-          undefined,
-          'change the mode',
-        );
-      }
-    }
   }
   if (
     /^(?:what have you learned about (?:how i write|my (?:writing|style|voice))|show (?:me )?my voice notes|what do you know about my (?:style|voice|writing))\??$/.test(
@@ -533,23 +479,6 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
         undefined,
         'forget the note',
       );
-  }
-
-  // ---- autonomy ----
-  {
-    const m = lower.match(/^(?:set )?autonomy(?: level)?(?: to)? ([0-2])$/);
-    const level = m
-      ? Number(m[1])
-      : /^(?:go back to |switch to |set )?draft only$/.test(lower)
-        ? 0
-        : /^(?:switch to |set )?send (?:it )?after i approve$/.test(lower)
-          ? 1
-          : /^(?:let orbit |you can )?(?:send simple replies for me|confirm (?:meeting )?times for me)$/.test(
-                lower,
-              )
-            ? 2
-            : undefined;
-    if (level !== undefined) return h.viaTool('set_autonomy', { level }, undefined, 'change autonomy');
   }
 
   // ---- pause and what is due ----

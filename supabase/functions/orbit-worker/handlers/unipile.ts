@@ -16,8 +16,8 @@
  *
  * linkedin.park (E5, cron orbit-linkedin-park, 07:10 UTC, one job for everyone): with ORBIT_LINKEDIN_PARK_DAYS above 0
  * (default 21), a student whose LinkedIn is active and who has not opened Orbit in that many days, has no send
- * approved, scheduled or going out, no needs-you card open, no LinkedIn reply arrived in that time, autopilot off,
- * and at least one finished LinkedIn pass, has their Unipile account unlinked (DELETE, after checking the account is a
+ * approved, scheduled or going out, no needs-you card open, no LinkedIn reply arrived in that time, and at least one
+ * finished LinkedIn pass, has their Unipile account unlinked (DELETE, after checking the account is a
  * LinkedIn one Orbit named). The integration row stays, with status `parked`, external_account_id cleared (so the
  * poll, webhooks, sends, research and status all pass it over), every synced row kept, and
  * sync_state.linkedin.parked = {at, accountId, since}: `since` is the end of the last finished pass, the point the
@@ -156,8 +156,9 @@ type ParkCandidate = {
 };
 
 /**
- * The students whose link can be parked tonight: away `days` days (no visit and no session refreshed), autopilot off,
- * nothing approved, scheduled or sending, no needs-you card open, no LinkedIn reply in that time, a finished pass.
+ * The students whose link can be parked tonight: away `days` days (no visit and no session refreshed), nothing
+ * approved, scheduled or sending, no needs-you card open, no LinkedIn reply in that time, a finished pass. (A stored
+ * autopilot mode no longer counts: Orbit never sends on its own.)
  */
 export async function parkCandidates(db: Db, now: Date, days: number, limit = PARK_PER_RUN) {
   const cutoff = new Date(now.getTime() - days * 86_400_000);
@@ -174,9 +175,6 @@ export async function parkCandidates(db: Db, now: Date, days: number, limit = PA
          select 1 from orbit.sessions s
           where s.user_id = u.id and s.revoked_at is null
             and coalesce(s.last_used_at, s.created_at) >= ${cutoff}::timestamptz)
-       and coalesce(nullif(u.settings->>'autopilot_mode', ''),
-                    case when u.autonomy_level >= 2 then 'autopilot'
-                         when u.autonomy_level = 1 then 'assist' else 'off' end) = 'off'
        and not exists (
          select 1 from orbit.drafts d
           where d.user_id = u.id and d.status in ('approved', 'scheduled', 'sending'))

@@ -136,25 +136,17 @@ describe('scores', () => {
 });
 
 describe('settings', () => {
-  it('sets the autonomy level for the user or one goal, and pauses outreach', async () => {
+  it('has no autonomy level to set any more, and pauses outreach', async () => {
     const call = api(t, fakeNet());
     const { userId, token } = await signedInUser(t);
-    expect((await call('/settings/autonomy', token, { level: 2 })).status).toBe(200);
-    const g = await call<{ goal: { id: string } }>('/goals/upsert', token, {
-      goal: { kind: 'sales', title: 'Pilots' },
-    });
-    expect((await call('/settings/autonomy', token, { level: 1, goalId: g.body.goal.id })).status).toBe(200);
-    expect((await call('/settings/autonomy', token, { level: 3 })).status).toBe(400);
+    // Orbit never sends on its own: the route that set a level is gone
+    expect((await call('/settings/autonomy', token, { level: 2 })).status).toBe(404);
     const until = new Date(Date.now() + 7 * DAY).toISOString();
     expect((await call('/settings/pause', token, { until })).status).toBe(200);
     const [u] = await t.db.sql<{ autonomy_level: number; settings: { quiet_until?: string } }>`
       select autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
-    expect(u!.autonomy_level).toBe(2);
+    expect(Number(u!.autonomy_level)).toBe(0);
     expect(u!.settings.quiet_until).toBe(until);
-    const [goal] = await t.db.sql<{
-      autonomy_level: number;
-    }>`select autonomy_level from orbit.goals where id = ${g.body.goal.id}::uuid`;
-    expect(goal!.autonomy_level).toBe(1);
     await call('/settings/pause', token, { until: null });
     const [u2] = await t.db.sql<{
       settings: { quiet_until?: string };
@@ -162,12 +154,7 @@ describe('settings', () => {
     expect(u2!.settings.quiet_until).toBeUndefined();
     const audit = await t.db.sql<{ action: string }>`
       select action from orbit.audit_log where user_id = ${userId}::uuid and action like 'settings.%' order by id`;
-    expect(audit.map((a) => a.action)).toEqual([
-      'settings.autonomy',
-      'settings.autonomy',
-      'settings.pause',
-      'settings.pause',
-    ]);
+    expect(audit.map((a) => a.action)).toEqual(['settings.pause', 'settings.pause']);
   });
 });
 

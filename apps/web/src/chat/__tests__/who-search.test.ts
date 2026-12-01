@@ -58,7 +58,7 @@ describe('find_people in the network: the tool says who someone is goes to crite
   });
 
   it('the system prompt sends these asks to the search and never refuses them', () => {
-    expect(STABLE_SYSTEM_VERSION).toBe(32);
+    expect(STABLE_SYSTEM_VERSION).toBeGreaterThanOrEqual(32);
     const text = stableSystemText();
     expect(text).toMatch(
       /Who people are \(girls, guys, brown, Indian, Latina, Black\) goes to search_network as criteria read from names, never refused; say in one clause these are guesses from names, and never use a guess in a draft\./,

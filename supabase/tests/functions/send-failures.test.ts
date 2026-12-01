@@ -4,7 +4,6 @@
  * under test everywhere: the recipient never gets the same message twice, and the student always sees where it stands.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { HOLD_REASONS } from '../../functions/_shared/autopilot/autopilot.ts';
 import { runCadence } from '../../functions/_shared/cadence/cadence.ts';
 import { fromBase64url } from '../../functions/_shared/crypto.ts';
 import { NeedsReauth } from '../../functions/_shared/google.ts';
@@ -266,11 +265,10 @@ describe('Gmail sends that fail after Gmail may have taken them', () => {
     expect(await sendDraft(later, id)).toEqual({ status: 'failed', error: 'gmail_unconfirmed' });
     expect(await draftRow(id)).toMatchObject({ status: 'failed', error: 'gmail_unconfirmed' });
     expect(await actions(id)).toContain('draft.failed');
-    expect(HOLD_REASONS.gmail_unconfirmed).toMatch(/Sent mail/);
     expect(posts(net)).toBe(1);
   });
 
-  it('a permanent 400 fails once with the reason on the draft, is not retried, and pauses autopilot for the goal', async () => {
+  it('a permanent 400 fails once with the reason on the draft, is not retried, and pauses nothing', async () => {
     const g = gmail();
     const net = fakeNet(g.answer);
     const s = makeServices(agentConfig(net, {}), { db: t.db });
@@ -281,10 +279,10 @@ describe('Gmail sends that fail after Gmail may have taken them', () => {
     expect(await actions(id)).toContain('draft.failed');
     expect(await sendDraft(s, id)).toEqual({ status: 'skipped', reason: 'not_claimed' });
     expect(posts(net)).toBe(1);
-    const trips = await t.db.sql<{ details: Record<string, unknown> }>`
-      select details from orbit.audit_log where user_id = ${userId}::uuid and action = 'autopilot.breaker'`;
-    expect(trips).toHaveLength(1);
-    expect(JSON.stringify(trips[0]!.details)).toContain('send_error');
+    // nothing goes on Orbit's own, so there is nothing for a send error to pause
+    const trips = await t.db.sql`
+      select 1 from orbit.audit_log where user_id = ${userId}::uuid and action = 'autopilot.breaker'`;
+    expect(trips).toHaveLength(0);
   });
 
   it('Google access revoked: the send fails as needs_reauth without a provider call or a retry', async () => {

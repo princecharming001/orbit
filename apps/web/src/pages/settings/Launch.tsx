@@ -12,7 +12,7 @@
  * minute, with nothing rebuilt.
  */
 import type { OptionalSource } from '@orbit/core';
-import { Bot, Briefcase, Flame, Instagram, MessageCircle, Send, Twitter, UserPlus } from 'lucide-react';
+import { Briefcase, Flame, Instagram, MessageCircle, Send, Twitter, UserPlus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AppMark, IntegrationRow, RowGroup, RowStatus } from '../../components/IntegrationRow';
 import { SettingsHeader } from '../../components/settings/kit';
@@ -320,20 +320,15 @@ function FeatureRows() {
 
 /**
  * The owner's stop buttons (GET /admin/switches, PUT /admin/switches/:name): what Orbit does to the outside world,
- * each on unless turned off. `off` is what the confirmation says before one is turned off.
+ * each on unless turned off. `off` is what the confirmation says before one is turned off. The server still lists an
+ * `auto_sends` switch; it is not shown, since Orbit never sends on its own and the code refuses such sends anyway.
  */
 export const STOPS: Record<string, { name: string; line: string; off: string; icon: ReactNode }> = {
   sends: {
     name: 'Sending',
-    line: 'Every email and message Orbit sends for a student, by their tap or on its own',
+    line: 'Every email and message a student sends through Orbit',
     off: 'Nothing goes out for any student. Emails they approve are kept and go out when you turn this back on. A LinkedIn, Instagram or X message goes back to their drafts for them to send again.',
     icon: <Send size={16} aria-hidden />,
-  },
-  auto_sends: {
-    name: 'Automatic sends',
-    line: 'What Orbit sends on its own: autopilot first messages, automatic replies and follow-ups',
-    off: 'Orbit sends nothing on its own. What it had already approved is kept and goes out when you turn this back on. Students can still send by their own tap.',
-    icon: <Bot size={16} aria-hidden />,
   },
   warmups: {
     name: 'LinkedIn warm-ups',

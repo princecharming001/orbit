@@ -228,8 +228,9 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
       title={title}
       aside={<OpenInApp href={env.href} className="shrink-0 -mr-1.5" />}
     >
-      {/* two columns of cards (one on a narrow chat): who, where, how close, and one thing to do */}
-      <ul className="grid grid-cols-1 @md:grid-cols-2 border-t border-line-2" data-testid="known-people-grid">
+      {/* two columns (one on a narrow chat): who, where, how close, and one thing to do. One surface: the people sit
+          on the card itself, set apart by space, not each in a box of its own */}
+      <ul className="grid grid-cols-1 @md:grid-cols-2 gap-1 px-1.5 pb-1.5" data-testid="known-people-grid">
         {fold.shown.map(({ person, why, stage }) => (
           <PersonTile
             key={person.id}
@@ -332,7 +333,7 @@ export function PersonTile({
   const first = person.firstName || person.displayName.split(' ')[0];
   return (
     <li
-      className="group/tile relative list-none border-b border-line-2 p-4 @md:[&:nth-child(odd)]:border-r"
+      className="group/tile relative list-none rounded-[6px] px-2.5 py-3 transition-colors hover:bg-canvas-2/70"
       data-testid="known-person"
     >
       <Link
@@ -392,7 +393,7 @@ function TileWrite({
   return (
     <button
       type="button"
-      className="relative z-10 inline-flex h-8 items-center gap-1.5 px-3 rounded-[6px] border border-line bg-canvas text-[13px] font-medium hover:bg-canvas-2 disabled:opacity-60"
+      className="relative z-10 -mr-1.5 inline-flex h-8 items-center gap-1.5 px-2 rounded-[6px] text-[13px] font-medium text-accent hover:bg-canvas hover:text-accent-2 disabled:opacity-60"
       onClick={g.go}
       disabled={g.blocked || g.state === 'running'}
       aria-busy={g.state === 'running'}

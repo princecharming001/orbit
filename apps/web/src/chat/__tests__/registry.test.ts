@@ -246,15 +246,9 @@ describe('every tool parses and executes its example input against the demo', ()
       save_phone: { phone: '+1 415 555 0123' },
       ask_for_intro: { pathId: 'path_1' },
       book_call: { draftId: 'out_1', slotStart: '2026-10-21T14:00:00Z' },
-      set_autonomy: { level: 1 },
       forget: { memoryId: 'mem_1' },
-      // plan 29 phase 3: autopilot in the chat
-      set_autopilot_mode: { mode: 'assist' },
-      autopilot_status: {},
-      hold_send: { all: true },
-      approve_batch: { all: true },
+      // plan 29 phase 3: a reply's question answered in the chat, and the voice
       answer_reply: { personName: 'Dan', answer: 'yes, applied Monday' },
-      pause_autopilot: { until: '2026-12-20' },
       list_voice_notes: {},
       forget_voice_note: { note: 'Thanks either way' },
       // plan 29 Part A: friends; in the demo each says it needs an account, the risky ones ask first

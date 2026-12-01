@@ -207,7 +207,7 @@ describe('a card in Drafts', () => {
   });
 });
 
-describe('a time someone picked (autopilot off)', () => {
+describe('a time someone picked', () => {
   async function bookCard(): Promise<{ b: Built; s: Suggestion }> {
     const b = await build({ name: 'book', seed: seed++, now: TUESDAY, people: 2, kinds: [] });
     const p = b.people[0]!;

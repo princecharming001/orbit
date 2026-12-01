@@ -528,6 +528,7 @@ function useSending(chatId: string): string | undefined {
     return () => clearInterval(t);
   }, [queued]);
   if (!queued) return undefined;
+  // `autopilot` on a queued message now only means a planned send (Send to many's times): no countdown for it
   if (queued.autopilot) return undefined;
   const left = queued.sendAt ? Math.ceil((new Date(queued.sendAt).getTime() - now) / 1000) : 0;
   return left > 0 ? `Sending in ${left}s…` : 'Sending…';

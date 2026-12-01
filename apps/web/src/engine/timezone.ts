@@ -1,8 +1,14 @@
 /**
  * A person's time zone from where they are (plan 23 §4.9), with no network: a table of cities, then US states and
- * countries. What Orbit sends on its own goes out in the recipient's morning; with no match, the student's own zone
+ * countries. A send the student planned goes out in the recipient's morning; with no match, the student's own zone
  * is used. "San Francisco Bay Area", "Greater Boston", "New York, NY" and "London, England, United Kingdom" all match.
  */
+import type { Person } from '@orbit/core';
+
+/** A person's time zone: kept on them, else read from where they are, else undefined. */
+export function personZone(p: Pick<Person, 'timezone' | 'location'>): string | undefined {
+  return p.timezone ?? zoneFromLocation(p.location);
+}
 
 const CITIES: Record<string, string> = {
   // United States and Canada

@@ -17,10 +17,11 @@ import type { User } from '@orbit/core';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { currentGoogleToken } from '../integrations/google';
-import { isServerUser } from '../integrations/orbitApi';
+import { isServerUser, type SyncStatus } from '../integrations/orbitApi';
 import { countActivity, endActivity, startActivity } from './activity';
 import { evaluateImmediateSuggestions } from './brief';
 import { syncLinkedInReplies } from './linkedinInbox';
+import { googleSignedOut, syncStatusNow } from './serverSync';
 import { runTimedStageRules } from './stages';
 import { syncGoogle } from './sync';
 
@@ -65,11 +66,21 @@ export function replyCheckKey(userId: string): string {
   return `${REPLY_CHECK_KV}${userId}`;
 }
 
-export async function replySources(userId: string): Promise<ReplySources> {
+/**
+ * Where replies can reach this student. Google is connected the way Settings says it is: an Orbit account's Google
+ * lives on the server (connected at sign-in, and on until the server says Google signed it out), so the browser's own
+ * Google row, which an account never has, is not asked; without an account, that row is the answer.
+ */
+export async function replySources(
+  userId: string,
+  status: SyncStatus | undefined = syncStatusNow(),
+): Promise<ReplySources> {
   const rows = await db.integrations.where('userId').equals(userId).toArray();
   const li = rows.find((i) => i.provider === 'linkedin_live');
   return {
-    gmail: rows.some((i) => i.provider === 'google' && i.status === 'active'),
+    gmail: isServerUser(userId)
+      ? !googleSignedOut(status)
+      : rows.some((i) => i.provider === 'google' && i.status === 'active'),
     linkedin: !!li && li.status !== 'revoked' && !!li.externalAccountId,
     demo: rows.some((i) => i.provider === 'demo'),
   };
@@ -182,11 +193,8 @@ async function checkOnce(
         () => undefined,
       );
   }
-  // plan 29 §B2.3: the class table on what came in: Needs you, a closed thread, a booked slot, the breaker
+  // plan 29 §B2.3: the class table on what came in: Needs you, a closed thread
   await import('./replyFunnel').then((m) => m.runReplyFunnel(user, now)).catch(() => undefined);
-  // plan 29 §B4: local mode plans tomorrow morning's first messages here, while a tab is open (an account's server
-  // plans its own every hour)
-  await import('./autopilotPlan').then((m) => m.runLocalAutopilotPlan(user, now)).catch(() => undefined);
   // plan 23 §4.6: a reply a plan was waiting on ("after Dana replies") releases the next step's draft
   await import('./targetPlan').then((m) => m.releaseHeldSteps(user, now)).catch(() => undefined);
   // plan 27: new replies get the classifier's reading of their warmth in the background, then a rescore

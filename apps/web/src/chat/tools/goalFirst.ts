@@ -1,6 +1,6 @@
 /**
  * Plan 23's tools: the plan from a job posting, and the week's chats. The weekly review's numbers come from
- * week_review (engine/weekReview.ts), and what Orbit may send on its own from update_limits' autoKinds.
+ * week_review (engine/weekReview.ts).
  */
 import { db } from '../../db/schema';
 import { afterText, type ChatRow, clockOf, upcomingChats } from '../../engine/chatsView';
@@ -50,9 +50,6 @@ export const planForPosting = defineTool({
     const target = await db.targetCompanies.get(p.targetCompanyId);
     // nobody in the network there: Orbit looks on LinkedIn by itself (the card shows the same kept lookup)
     const co = p.posting.company;
-    const notTarget = target
-      ? ''
-      : ` ${co} is not one of your targets: the card has a Make ${co} a target button if you want it there.`;
     // every pick a long shot counts as nobody: the best people there to write to directly lead
     const weak = p.steps.length > 0 && planPathsWeak(p.steps);
     const found =
@@ -62,8 +59,11 @@ export const planForPosting = defineTool({
           )
         : undefined;
     const fresh = found?.people.filter((x) => !x.personId) ?? [];
+    const notTarget = target
+      ? ''
+      : ` ${co} is not one of your targets: the card has a Make ${co} a target button if you want it there.`;
     const summary =
-      (weak && fresh.length
+      weak && fresh.length
         ? `No strong way in, so here are the best people at ${co} to write to directly: ${fresh
             .slice(0, 3)
             .map((x) => (x.title ? `${x.name} (${x.title})` : x.name))
@@ -83,7 +83,8 @@ export const planForPosting = defineTool({
                 : found?.lookup.status === 'none'
                   ? `Nobody you know is at ${co} yet, and Orbit found nobody at ${co} on LinkedIn. It looks again next week.`
                   : `Nobody you know is at ${co} yet.`
-            : `Everyone Orbit would pick at ${co} is already in your pipeline.`) + notTarget;
+            : `Everyone Orbit would pick at ${co} is already in your pipeline.`;
+    const said = summary + notTarget;
     const org = target?.organizationId ?? (await upsertOrganization(co))?.id;
     return ok(
       'plan',
@@ -102,7 +103,7 @@ export const planForPosting = defineTool({
             }
           : {}),
       },
-      summary,
+      said,
       org ? `/companies/${org}` : undefined,
     );
   },

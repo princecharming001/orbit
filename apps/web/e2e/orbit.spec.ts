@@ -1517,9 +1517,14 @@ test.describe('Setup without Google', () => {
     await page.goto('people');
     const empty = page.getByTestId('people-empty-network');
     await expect(empty).toBeVisible();
-    await expect(empty.getByRole('button', { name: /someone at evercore/i })).toBeVisible();
-    await empty.getByRole('button', { name: /someone at evercore/i }).click();
-    await expect(page.getByTestId('add-person-company')).toHaveValue('Evercore');
+    // nobody yet: the page is one calm line and Add a person, with no views, filters or sort to pick from
+    await expect(page.getByTestId('people-filters')).toBeHidden();
+    await expect(page.getByTestId('people-filter')).toBeHidden();
+    await expect(page.getByTestId('stage-legend')).toBeHidden();
+    await expect(page.getByRole('button', { name: /add a person/i })).toHaveCount(1);
+    await empty.getByRole('button', { name: /add a person/i }).click();
+    await page.getByTestId('add-person-by-hand').click();
+    await page.getByTestId('add-person-company').fill('Evercore');
     await page.getByTestId('add-person-name').fill('Priya Shah');
     await expect(page.getByTestId('add-person-save')).toBeDisabled(); // needs a way to reach them
     await page.getByTestId('add-person-email').fill('priya.shah@evercore.com');
@@ -3407,18 +3412,21 @@ test.describe('Chat memory (plan 17 §G)', () => {
   });
 });
 
-test.describe('Autopilot', () => {
+test.describe('Scheduled sends', () => {
   test('the chat plans the sends, the student approves once, and Drafts lists them under Scheduled', async ({
     page,
   }) => {
     test.setTimeout(180_000);
     await loadDemo(page);
-    await page.getByTestId('composer-input').fill('send these on autopilot');
+    await page.getByTestId('composer-input').fill('spread my emails over the week');
     await page.keyboard.press('Enter');
     const card = page.getByTestId('result-needs_confirmation').last();
-    await expect(card).toContainText(/on autopilot, each in the recipient.s morning window, spaced out/, {
-      timeout: 30_000,
-    });
+    await expect(card).toContainText(
+      /Schedule \d+ messages, each in the recipient.s morning window, spaced out/,
+      {
+        timeout: 30_000,
+      },
+    );
     await card.getByTestId('confirm-approve').click();
     // the result lists each one with its time
     await expect(page.getByText('Scheduled', { exact: true }).first()).toBeVisible({ timeout: 30_000 });

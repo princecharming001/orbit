@@ -22,7 +22,7 @@ import { composeDraft, nextMessageKind, setDraftText } from './drafts';
 import { linkedInSendWay } from './linkedinLive';
 import { blockForStatus } from './linkedinSendWords';
 import { approveAndSend, googleSendActive } from './send';
-import { personZone } from './trust';
+import { personZone } from './timezone';
 
 export type { BatchRow };
 

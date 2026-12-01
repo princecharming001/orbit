@@ -240,9 +240,12 @@ test.describe('a page whose code is not in the tab yet', () => {
     // the connection comes back: the page opens in place, in the same tab
     await context.setOffline(false);
     // (with nobody picked, Send to many's heading counts who it would write to)
-    await expect(page.getByTestId('send-many').getByRole('heading', { level: 1 })).toHaveText(/^Messages to/, {
-      timeout: 30_000,
-    });
+    await expect(page.getByTestId('send-many').getByRole('heading', { level: 1 })).toHaveText(
+      /^Messages to/,
+      {
+        timeout: 30_000,
+      },
+    );
     await expect(state).toHaveCount(0);
     expect(asked.length).toBeGreaterThan(0);
     expect(await page.evaluate(() => (window as unknown as { __sameTab?: boolean }).__sameTab)).toBe(true);

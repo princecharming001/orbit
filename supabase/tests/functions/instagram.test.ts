@@ -622,7 +622,8 @@ describe('sending', () => {
       },
     );
     const r = await sendDraft(services, d!.id);
-    expect(r).toEqual({ status: 'held', reason: 'instagram_never_auto' });
+    // the one check every channel shares: what only Orbit approved goes back to a draft
+    expect(r).toEqual({ status: 'held', reason: 'not_approved' });
     expect(fake.sent).toHaveLength(0);
   });
 

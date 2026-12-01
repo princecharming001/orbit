@@ -1,16 +1,16 @@
 /**
- * The queue (plan 38 §C): every email that is going out at a set time, whoever set it (autopilot, a batch the student
- * scheduled, an account's email the server holds), by day, with Send now, Move to the next day and Cancel. A move is
+ * The queue (plan 38 §C): every email that is going out at a set time the student set (a batch they scheduled, a
+ * time they picked, an account's email the server holds for that time), by day, with Send now, Move to the next day and Cancel. A move is
  * a new time in the same hours of the recipient's next working day; the server never sends a held email before its
  * time, so moving one later is safe.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
-import { cancelScheduled } from './autopilot';
 import { nextBatchOpen, seeded, studentDay } from './batchTime';
+import { cancelScheduled } from './scheduledSends';
 import { undoQueued } from './send';
-import { personZone } from './trust';
+import { personZone } from './timezone';
 
 /** Whether a row is waiting for its time: queued here with a time, or held by the server for one. */
 export function isScheduled(
@@ -71,11 +71,7 @@ async function setTime(user: User, o: OutboundMessage, at: Date): Promise<boolea
   if (o.status === 'approved' && isServerUser(user.id)) return setServerTime(user, o, at);
   if (o.status !== 'queued') return false;
   const iso = at.toISOString();
-  await db.outbound.update(o.id, {
-    sendAt: iso,
-    queuedAt: iso,
-    ...(o.reviewUntil ? { reviewUntil: iso } : {}),
-  });
+  await db.outbound.update(o.id, { sendAt: iso, queuedAt: iso });
   return true;
 }
 

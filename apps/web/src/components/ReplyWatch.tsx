@@ -4,7 +4,7 @@ import { db } from '../db/schema';
 import { autoCheckReplies, checkReplies, nextCheckDelay } from '../engine/checkReplies';
 import { useSession } from '../state/session';
 import { useToast } from '../ui';
-import { undoCloseWithToast } from './autopilot/NeedsYou';
+import { undoCloseWithToast } from './ReplyAsks';
 
 /** At most this many "said no" toasts at once; every one is also a card on its person's page. */
 const TELL_MAX = 3;

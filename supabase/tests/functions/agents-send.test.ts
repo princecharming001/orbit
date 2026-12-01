@@ -149,35 +149,23 @@ describe('sending (§8.5, §14.6, §16)', () => {
     );
   });
 
-  it('level 1 (16 §8.3): schedules for the next send window when no time is given, and the job sends it once due', async () => {
+  it('a time the student set: approved for it, and the job sends it once due', async () => {
     const net = fakeNet(google());
     const call = api(t, net, { env: {} });
     const { userId, token } = await signedInUser(t);
-    await t.db.sql`update orbit.users set autonomy_level = 1 where id = ${userId}::uuid`;
-    const zone = closedZone();
-    const p = await addPerson(t, userId, {
-      name: 'Omar Hale',
-      email: 'omar@example.com',
-      timezone: zone,
-    });
+    const p = await addPerson(t, userId, { name: 'Omar Hale', email: 'omar@example.com' });
     const c = await call<{ draft: { id: string } }>('/drafts/compose', token, {
       personId: p,
       kind: 'first_touch',
       channel: 'gmail',
     });
+    const when = new Date(Date.now() + DAY);
     const r = await call<{ draft: { status: string; sendAt: string } }>('/drafts/approve', token, {
       draftId: c.body.draft.id,
+      sendAt: when.toISOString(),
     });
     expect(r.body.draft.status).toBe('approved');
-    const at = new Date(r.body.draft.sendAt);
-    const local = new Intl.DateTimeFormat('en-US', {
-      timeZone: zone,
-      weekday: 'short',
-      hour: 'numeric',
-      hourCycle: 'h23',
-    }).formatToParts(at);
-    expect(['Tue', 'Wed', 'Thu']).toContain(local.find((x) => x.type === 'weekday')!.value);
-    expect(Number(local.find((x) => x.type === 'hour')!.value)).toBeGreaterThanOrEqual(8);
+    expect(new Date(r.body.draft.sendAt).getTime()).toBe(when.getTime());
     expect(sends(net)).toHaveLength(0);
     const [job] = await t.db.sql<{ message: { kind: string; payload: { draftId: string } } }>`
       select message from pgmq.q_orbit_send where message->>'userId' = ${userId}`;
@@ -194,7 +182,8 @@ describe('sending (§8.5, §14.6, §16)', () => {
       kind: 'thank_you',
       channel: 'gmail',
     });
-    await call('/drafts/approve', token, { draftId: c2.body.draft.id });
+    // set for later, so there is time to take it back
+    await call('/drafts/approve', token, { draftId: c2.body.draft.id, sendAt: when.toISOString() });
     expect(
       (await call<{ draft: { status: string } }>('/drafts/cancel', token, { draftId: c2.body.draft.id })).body
         .draft.status,
@@ -206,10 +195,12 @@ describe('sending (§8.5, §14.6, §16)', () => {
     expect((await call('/drafts/cancel', token, { draftId: c.body.draft.id })).status).toBe(409);
   });
 
-  it('level 0 (16 §8.3): approving without a time is the student sending, so it goes at once; a goal at level 1 waits for the window', async () => {
+  it('approving without a time is the student sending: it goes at once, whatever level the student or a goal stored', async () => {
     const net = fakeNet(google());
     const call = api(t, net, { env: {} });
     const { userId, token } = await signedInUser(t);
+    // what assist and autopilot left behind: a stored level, for the student and for a goal
+    await t.db.sql`update orbit.users set autonomy_level = 2 where id = ${userId}::uuid`;
     const p = await addPerson(t, userId, { name: 'Zed Now', email: 'zed@example.com' });
     const c = await call<{ draft: { id: string } }>('/drafts/compose', token, {
       personId: p,
@@ -224,7 +215,6 @@ describe('sending (§8.5, §14.6, §16)', () => {
     const [row] = await t.db.sql<{ autonomy_level: number }>`
       select autonomy_level from orbit.drafts where id = ${c.body.draft.id}::uuid`;
     expect(Number(row!.autonomy_level)).toBe(0);
-    // the goal's own level wins for its drafts
     const g = await call<{ goal: { id: string } }>('/goals/upsert', token, {
       goal: { kind: 'recruiting', title: 'Summer', autonomyLevel: 1 },
     });
@@ -235,19 +225,17 @@ describe('sending (§8.5, §14.6, §16)', () => {
       channel: 'gmail',
       goalId: g.body.goal.id,
     });
-    // Yara is somewhere her send window is not open right now, whatever the hour the test runs at: inside the
-    // window a level 1 approval sends at once, which is right and is not what this checks
-    const zone = closedZone('America/New_York');
-    await t.db.sql`update orbit.people set timezone = ${zone} where id = ${q}::uuid`;
-    const r2 = await call<{ draft: { status: string; sendAt: string } }>('/drafts/approve', token, {
+    // somewhere her send window is shut right now: it goes all the same, since the student sent it
+    await t.db
+      .sql`update orbit.people set timezone = ${closedZone('America/New_York')} where id = ${q}::uuid`;
+    const r2 = await call<{ draft: { status: string } }>('/drafts/approve', token, {
       draftId: c2.body.draft.id,
     });
-    expect(r2.body.draft.status).toBe('approved');
-    expect(new Date(r2.body.draft.sendAt).getTime()).toBeGreaterThan(Date.now());
-    expect(sends(net)).toHaveLength(1);
+    expect(r2.body.draft.status).toBe('sent');
+    expect(sends(net)).toHaveLength(2);
     const [row2] = await t.db.sql<{ autonomy_level: number }>`
       select autonomy_level from orbit.drafts where id = ${c2.body.draft.id}::uuid`;
-    expect(Number(row2!.autonomy_level)).toBe(1);
+    expect(Number(row2!.autonomy_level)).toBe(0);
   });
 
   it("plan 29 §B2.1: an undo window delays a level 0 send; the student can stop it and approve it again, Orbit's own cancel cannot", async () => {
@@ -297,10 +285,52 @@ describe('sending (§8.5, §14.6, §16)', () => {
     expect(no.body.error.code).toBe('not_approvable');
   });
 
-  it('plan 29 §B2.2: the send job waits for review_until, back in the queue rather than dead-lettered, then sends', async () => {
+  it("a draft only Orbit approved (an older build's autopilot, ladder or automatic reply) is never sent: it is a draft again", async () => {
     const net = fakeNet(google());
     const call = api(t, net, { env: {} });
     const { userId, token } = await signedInUser(t);
+    const s = makeServices(agentConfig(net, {}), { db: t.db });
+    for (const [name, rung] of [
+      ['Ada Auto', 'first_touch'],
+      ['Ben Bump', 'bump'],
+      ['Cy Reply', 'reply'],
+    ] as const) {
+      const p = await addPerson(t, userId, {
+        name,
+        email: `${name.split(' ')[0]!.toLowerCase()}@example.com`,
+      });
+      const c = await call<{ draft: { id: string } }>('/drafts/compose', token, {
+        personId: p,
+        kind: 'first_touch',
+        channel: 'gmail',
+      });
+      const id = c.body.draft.id;
+      // what the old paths wrote: approved by the agent, with the hash of the exact words, its time come
+      const [row] = await t.db.sql<{ channel: 'gmail'; subject: string | null; body: string }>`
+        update orbit.drafts set status = 'approved', send_at = now() - interval '1 minute', autonomy_level = 2,
+                                auto_rung = ${rung}
+         where id = ${id}::uuid returning channel, subject, body`;
+      await t.db.sql`
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+        values (${userId}::uuid, 'agent', 'draft.auto_approve', 'drafts', ${id}, ${{ hash: messageHash(row!) }}::jsonb)`;
+      expect(await sendDraft(s, id), name).toEqual({ status: 'held', reason: 'not_approved' });
+      const [after] = await t.db.sql<{ status: string; error: string }>`
+        select status, error from orbit.drafts where id = ${id}::uuid`;
+      expect(after, name).toEqual({ status: 'draft', error: 'not_approved' });
+    }
+    expect(sends(net)).toHaveLength(0);
+    const audit = await t.db.sql<{ action: string }>`
+      select action from orbit.audit_log where user_id = ${userId}::uuid`;
+    expect(audit.map((a) => a.action)).not.toContain('draft.auto_sent');
+    expect(audit.map((a) => a.action)).not.toContain('draft.sent');
+  });
+
+  it('a review window or an autopilot pause an older build left holds nothing the student approved', async () => {
+    const net = fakeNet(google());
+    const call = api(t, net, { env: {} });
+    const { userId, token } = await signedInUser(t, {
+      settings: { autopilot_paused_until: new Date(Date.now() + DAY).toISOString() },
+    });
     const p = await addPerson(t, userId, { name: 'Rae View', email: 'rae@example.com' });
     const c = await call<{ draft: { id: string } }>('/drafts/compose', token, {
       personId: p,
@@ -309,72 +339,12 @@ describe('sending (§8.5, §14.6, §16)', () => {
     });
     const id = c.body.draft.id;
     await call('/drafts/approve', token, { draftId: id, sendAt: new Date(Date.now() + DAY).toISOString() });
-    const review = new Date(Date.now() + 8 * 3_600_000);
-    await t.db
-      .sql`update orbit.drafts set send_at = now() - interval '1 minute', review_until = ${review}::timestamptz
-                   where id = ${id}::uuid`;
+    await t.db.sql`update orbit.drafts set send_at = now() - interval '1 minute', autonomy_level = 1,
+                   review_until = ${new Date(Date.now() + 8 * 3_600_000)}::timestamptz where id = ${id}::uuid`;
     const s = makeServices(agentConfig(net, {}), { db: t.db });
-    expect(await sendDraft(s, id)).toEqual({ status: 'held', reason: 'review_window' });
-    expect(sends(net)).toHaveLength(0);
-    const [held] = await t.db.sql<{ status: string; error: string; send_at: Date }>`
-      select status, error, send_at from orbit.drafts where id = ${id}::uuid`;
-    expect(held).toMatchObject({ status: 'approved', error: 'review_window' });
-    expect(new Date(held!.send_at).getTime()).toBe(review.getTime());
-    const jobs = await t.db.sql<{ message: { dedupeKey: string } }>`
-      select message from pgmq.q_orbit_send where message->>'userId' = ${userId}`;
-    expect(jobs.some((j) => j.message.dedupeKey.startsWith(`send:${id}:review_window:`))).toBe(true);
-    expect(await t.db.sql`select 1 from orbit.dead_letters`).toHaveLength(0);
-    // the review is over
-    await t.db
-      .sql`update orbit.drafts set send_at = now() - interval '1 minute', review_until = now() - interval '1 minute'
-                   where id = ${id}::uuid`;
     expect((await sendDraft(s, id)).status).toBe('sent');
     expect(sends(net)).toHaveLength(1);
-    const audit = await t.db.sql<{ action: string; details: { reason?: string } }>`
-      select action, details from orbit.audit_log where target_id = ${id} order by id`;
-    expect(audit.map((a) => a.action)).toEqual(
-      expect.arrayContaining(['draft.approve', 'draft.hold', 'draft.sent']),
-    );
-    expect(audit.find((a) => a.action === 'draft.hold')!.details.reason).toBe('review_window');
-  });
-
-  it('plan 29 §B2.7: while autopilot_paused_until is ahead, what Orbit chose a time for waits; a level 0 tap goes', async () => {
-    const net = fakeNet(google());
-    const call = api(t, net, { env: {} });
-    const { userId, token } = await signedInUser(t, {
-      settings: { autopilot_paused_until: new Date(Date.now() + DAY).toISOString() },
-    });
-    const p = await addPerson(t, userId, { name: 'Pat Pause', email: 'pat@example.com' });
-    const s = makeServices(agentConfig(net, {}), { db: t.db });
-    // a level 1 approval, its window come
-    const c = await call<{ draft: { id: string } }>('/drafts/compose', token, {
-      personId: p,
-      kind: 'first_touch',
-      channel: 'gmail',
-    });
-    await call('/drafts/approve', token, {
-      draftId: c.body.draft.id,
-      sendAt: new Date(Date.now() + DAY).toISOString(),
-    });
-    await t.db.sql`update orbit.drafts set send_at = now() - interval '1 minute', autonomy_level = 1
-                   where id = ${c.body.draft.id}::uuid`;
-    expect(await sendDraft(s, c.body.draft.id)).toEqual({ status: 'held', reason: 'autopilot_paused' });
-    expect(sends(net)).toHaveLength(0);
-    const [held] = await t.db.sql<{ status: string; error: string; send_at: Date }>`
-      select status, error, send_at from orbit.drafts where id = ${c.body.draft.id}::uuid`;
-    expect(held).toMatchObject({ status: 'approved', error: 'autopilot_paused' });
-    // looked at again within a quarter of an hour, not at the end of the pause
-    expect(new Date(held!.send_at).getTime()).toBeLessThanOrEqual(Date.now() + 15 * 60_000 + 1000);
-    expect(await t.db.sql`select 1 from orbit.dead_letters`).toHaveLength(0);
-    // the pause ends: it goes
-    await t.db.sql`update orbit.users set settings = '{}'::jsonb where id = ${userId}::uuid`;
-    await t.db
-      .sql`update orbit.drafts set send_at = now() - interval '1 minute' where id = ${c.body.draft.id}::uuid`;
-    expect((await sendDraft(s, c.body.draft.id)).status).toBe('sent');
-    // paused again: a level 0 tap is the student sending
-    await t.db
-      .sql`update orbit.users set settings = ${{ autopilot_paused_until: new Date(Date.now() + DAY).toISOString() }}::jsonb
-                   where id = ${userId}::uuid`;
+    // and a tap with the pause still stored goes at once
     const q = await addPerson(t, userId, { name: 'Tap Goes', email: 'tap@example.com' });
     const c2 = await call<{ draft: { id: string } }>('/drafts/compose', token, {
       personId: q,
@@ -388,7 +358,7 @@ describe('sending (§8.5, §14.6, §16)', () => {
     expect(sends(net)).toHaveLength(2);
   });
 
-  it('plan 29 §B2.1: /settings/profile keeps the ladder’s kinds, the mode (with the level), the pause and the limits; /settings/pause sets both pauses', async () => {
+  it('/settings/profile keeps the limits and ignores the autopilot settings an older browser sends; /settings/pause holds the drafting', async () => {
     const call = api(t, fakeNet(), { env: {} });
     const { userId, token } = await signedInUser(t);
     const settings = async () =>
@@ -396,47 +366,29 @@ describe('sending (§8.5, §14.6, §16)', () => {
         await t.db.sql<{ settings: Record<string, unknown>; autonomy_level: number }>`
           select settings, autonomy_level from orbit.users where id = ${userId}::uuid`
       )[0]!;
-    expect((await call('/settings/profile', token, { autoKinds: ['bump', 'nurture'] })).status).toBe(400);
-    expect((await call('/settings/profile', token, { autopilotMode: 'full' })).status).toBe(400);
     expect((await call('/settings/profile', token, { dailySendCapGmail: 40 })).status).toBe(400);
-    expect((await call('/settings/profile', token, { autopilotPausedUntil: 'soon' })).status).toBe(400);
     const r = await call('/settings/profile', token, {
-      autoKinds: ['bump', 'thank_you', 'bump'],
-      autopilotMode: 'assist',
+      autoKinds: ['bump', 'thank_you'],
+      autopilotMode: 'autopilot',
       autopilotPausedUntil: '2026-11-03T12:00:00Z',
+      autoReplies: true,
       dailySendCapGmail: 8,
       dailySendCapLinkedin: 4,
     });
     expect(r.status).toBe(200);
     let s = await settings();
-    expect(s.settings).toMatchObject({
-      auto_kinds: ['bump', 'thank_you'],
-      autopilot_mode: 'assist',
-      autopilot_paused_until: '2026-11-03T12:00:00.000Z',
-      daily_send_cap_gmail: 8,
-      daily_send_cap_linkedin: 4,
-    });
-    expect(Number(s.autonomy_level)).toBe(1);
-    await call('/settings/profile', token, {
-      autopilotMode: 'autopilot',
-      autopilotPausedUntil: null,
-      autoKinds: [],
-    });
-    s = await settings();
-    expect(Number(s.autonomy_level)).toBe(2);
-    expect(s.settings.autopilot_paused_until).toBeUndefined();
-    expect(s.settings.auto_kinds).toEqual([]);
-    expect(s.settings.daily_send_cap_gmail).toBe(8);
-    // the pause holds the drafting and what Orbit chose a time for, and resuming lifts both
+    expect(s.settings).toMatchObject({ daily_send_cap_gmail: 8, daily_send_cap_linkedin: 4 });
+    for (const key of ['auto_kinds', 'autopilot_mode', 'autopilot_paused_until', 'auto_replies'])
+      expect(s.settings[key], key).toBeUndefined();
+    expect(Number(s.autonomy_level)).toBe(0);
+    // the pause holds the drafting, and resuming lifts it
     await call('/settings/pause', token, { until: '2026-11-10' });
     s = await settings();
     expect(s.settings.quiet_until).toBe('2026-11-10T00:00:00.000Z');
-    expect(s.settings.autopilot_paused_until).toBe('2026-11-10T00:00:00.000Z');
+    expect(s.settings.autopilot_paused_until).toBeUndefined();
     await call('/settings/pause', token, { until: null });
     s = await settings();
     expect(s.settings.quiet_until).toBeUndefined();
-    expect(s.settings.autopilot_paused_until).toBeUndefined();
-    expect(s.settings.autopilot_mode).toBe('autopilot');
   });
 
   it('plan 29 §B2.1: emails by hand stop at the table’s 15 a day, or the student’s own lower limit', async () => {
@@ -798,19 +750,19 @@ describe('replies (§8)', () => {
     expect(s[0]!.label).toBe('Wed, Nov 25, 10:00 to 10:30 ET');
   });
 
-  it('§8.8 test 3: level 2 auto-sends a confirmation in a two-way Gmail thread, and only there', async () => {
+  it('§8.8 test 3, now: no confirmation goes on its own, even in a two-way Gmail thread at a stored level 2', async () => {
     const claude = anthropic(() => CONFIRM_REPLY);
     const net = fakeNet(claude.answer, google());
-    const { userId } = await signedInUser(t);
+    const { userId } = await signedInUser(t, { settings: { auto_replies: true } });
     await t.db.sql`update orbit.users set autonomy_level = 2 where id = ${userId}::uuid`;
     const at = new Date('2026-10-15T15:00:00Z'); // 11:00 in New York
     const cfg = agentConfig(net);
-    const two = async (provider: 'gmail' | 'linkedin', tz: string, outFirst = true) => {
+    const two = async (outFirst = true) => {
       const p = await addPerson(t, userId, {
         name: 'Maya Chen',
         email: `maya${Math.random()}@example.com`,
         score: 55,
-        timezone: tz,
+        timezone: 'America/New_York',
       });
       const msgs = [
         ...(outFirst
@@ -829,59 +781,22 @@ describe('replies (§8)', () => {
           replyClass: 'scheduling',
         },
       ];
-      const th = await addThread(t, userId, p, msgs, { provider });
+      const th = await addThread(t, userId, p, msgs);
       return th.messageIds[th.messageIds.length - 1]!;
     };
-    const ok = await maybeAutoReply(t.db, userId, await two('gmail', 'America/New_York'), {
-      config: cfg,
-      now: () => at,
-    });
-    expect(ok.action).toBe('auto_sent');
-    if (ok.action !== 'auto_sent') return;
-    const [d] = await t.db.sql<{
-      status: string;
-      autonomy_level: number;
-    }>`select status, autonomy_level from orbit.drafts where id = ${ok.draftId}::uuid`;
-    expect(d).toEqual({ status: 'approved', autonomy_level: 2 });
-    const cold = await maybeAutoReply(t.db, userId, await two('gmail', 'America/New_York', false), {
-      config: cfg,
-      now: () => at,
-    });
+    const ok = await maybeAutoReply(t.db, userId, await two(), { config: cfg, now: () => at });
+    expect(ok).toEqual({ action: 'none', reason: 'not_asked' });
+    const cold = await maybeAutoReply(t.db, userId, await two(false), { config: cfg, now: () => at });
     // they wrote first (a cold message): nothing is drafted, it is inbox mail
     expect(cold).toEqual({ action: 'none', reason: 'not_their_outreach' });
-    const li = await maybeAutoReply(t.db, userId, await two('linkedin', 'America/New_York'), {
-      config: cfg,
-      now: () => at,
-    });
-    expect(li).toMatchObject({ action: 'drafted', reasons: expect.arrayContaining(['not Gmail']) });
-    const late = await maybeAutoReply(t.db, userId, await two('gmail', 'Asia/Tokyo'), {
-      config: cfg,
-      now: () => at,
-    });
-    expect(late).toMatchObject({ action: 'drafted' });
-    if (late.action === 'drafted')
-      expect(late.reasons.some((r) => r.includes('in their time zone'))).toBe(true);
-    // idempotent per message, and the queued send goes out as an auto-send
-    const again = await maybeAutoReply(
-      t.db,
-      userId,
-      (
-        await t.db.sql<{ id: string }>`
-      select ask->>'replyToMessageId' as id from orbit.drafts where id = ${ok.draftId}::uuid`
-      )[0]!.id,
-      { config: cfg, now: () => at },
-    );
-    expect(again).toEqual({ action: 'auto_sent', draftId: ok.draftId });
     await runTick({ db: t.db, handlers: defaultHandlers(cfg), now: () => at });
-    expect(sends(net)).toHaveLength(1);
-    const audit = await t.db.sql<{ action: string; actor: string }>`
-      select action, actor from orbit.audit_log where target_id = ${ok.draftId} order by id`;
-    expect(audit.map((a) => `${a.actor}:${a.action}`)).toEqual(
-      expect.arrayContaining(['agent:draft.auto_approve', 'agent:draft.auto_sent']),
-    );
+    expect(sends(net)).toHaveLength(0);
+    const [n] = await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.drafts where user_id = ${userId}::uuid`;
+    expect(n!.n).toBe(0);
   });
 
-  it('classify.message leads to the reply: level 2 approves and queues a scheduling answer, level 0 drafts nothing', async () => {
+  it('classify.message on a scheduling reply classifies it and drafts, books and sends nothing, at any stored level', async () => {
     const claude = anthropic(() => CONFIRM_REPLY);
     const net = fakeNet(claude.answer, google());
     const cfg = agentConfig(net);
@@ -936,18 +851,14 @@ describe('replies (§8)', () => {
       return { userId, drafts, queued };
     };
 
+    // what autopilot left behind (a stored level 2) changes nothing: the student drafts and sends
     const auto = await scheduling(2);
-    expect(auto.drafts).toEqual([{ id: expect.any(String), status: 'approved', kind: 'reply' }]);
-    expect(auto.queued.map((q) => q.message)).toEqual([
-      expect.objectContaining({ kind: 'send.draft', payload: { draftId: auto.drafts[0]!.id } }),
-    ]);
-    const audit = await t.db.sql<{ actor: string; action: string }>`
-      select actor, action from orbit.audit_log where target_id = ${auto.drafts[0]!.id} order by id`;
-    expect(audit.map((a) => `${a.actor}:${a.action}`)).toContain('agent:draft.auto_approve');
+    expect(auto.drafts).toEqual([]);
+    expect(auto.queued).toEqual([]);
     await runTick({ db: t.db, handlers, now: () => at });
-    expect(sends(net)).toHaveLength(1);
+    expect(sends(net)).toHaveLength(0);
 
-    // autopilot off: drafts are the student's choice, so nothing is drafted until they tap Draft reply
+    // drafts are the student's choice, so nothing is drafted until they tap Draft reply
     const manual = await scheduling(0);
     expect(manual.drafts).toEqual([]);
     expect(manual.queued).toEqual([]);
@@ -1004,13 +915,26 @@ describe('replies (§8)', () => {
     const net = fakeNet(google());
     const cfg = agentConfig(net, {});
     const { userId } = await signedInUser(t);
-    // assist is on: Orbit drafts answers on its own (with it off, nothing is drafted until asked)
-    await t.db.sql`update orbit.users set autonomy_level = 1 where id = ${userId}::uuid`;
+    // the person is in a Send to many group, whose funnel drafts an answer (nothing else is drafted until asked)
+    const inGroup = async (personId: string) =>
+      t.db.sql`
+        update orbit.users set settings = settings || jsonb_build_object('reply_funnels',
+          coalesce(settings->'reply_funnels', '[]'::jsonb) || ${JSON.stringify([
+            {
+              id: `g-${personId}`,
+              name: 'Group',
+              personIds: [personId],
+              interested: 'slots',
+              createdAt: iso(5 * DAY),
+            },
+          ])}::jsonb)
+         where id = ${userId}::uuid`;
     const twoReplies = async (name: string) => {
       const p = await addPerson(t, userId, {
         name,
         email: `${name.split(' ')[0]!.toLowerCase()}@example.com`,
       });
+      await inGroup(p);
       return addThread(t, userId, p, [
         { direction: 'out', at: iso(4 * DAY), body: 'Would you have time for a short call next week?' },
         {

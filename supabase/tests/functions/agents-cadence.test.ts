@@ -159,7 +159,7 @@ describe('cadence.user (§9)', () => {
     expect(await t.db.sql`select 1 from orbit.drafts where user_id = ${userId}::uuid`).toHaveLength(3);
   });
 
-  it('plan 29 §B2.1: a bump of a kind in auto_kinds is approved for the window on its own at level 1, with the record; never at level 0, under a score of 40, or while paused', async () => {
+  it('a bump is drafted for the student and never approved on its own, whatever ladder kinds or level a student stored', async () => {
     const net = fakeNet();
     const s = makeServices(agentConfig(net, {}), { db: t.db, now: () => NOW });
     const seed = async (settings: Record<string, unknown>, level: number, score = 70) => {
@@ -176,49 +176,26 @@ describe('cadence.user (§9)', () => {
       await outreachChat(userId, p, 12);
       return { userId, p };
     };
-    const draftOf = async (userId: string) =>
-      (
-        await t.db.sql<{
-          id: string;
-          status: string;
-          auto_rung: string | null;
-          autonomy_level: number;
-          send_at: Date | null;
-        }>`select id, status, auto_rung, autonomy_level, send_at from orbit.drafts where user_id = ${userId}::uuid`
-      )[0]!;
-
-    const on = await seed({ auto_kinds: ['bump'] }, 1);
-    expect(await runCadence(s, on.userId)).toMatchObject({ drafted: 1, approved: 1 });
-    const d = await draftOf(on.userId);
-    expect(d).toMatchObject({ status: 'approved', auto_rung: 'bump' });
-    expect(Number(d.autonomy_level)).toBe(1);
-    expect(new Date(d.send_at!).getTime()).toBeGreaterThan(NOW.getTime());
-    const audit = await t.db.sql<{ action: string; actor: string; details: Record<string, unknown> }>`
-      select action, actor, details from orbit.audit_log where target_id = ${d.id} and action = 'draft.auto_approve'`;
-    expect(audit).toHaveLength(1);
-    expect(audit[0]).toMatchObject({
-      actor: 'agent',
-      details: { standing: 'auto_kinds', rung: 'bump', level: 1 },
-    });
-    const jobs = await t.db.sql<{ message: { kind: string; payload: { draftId: string } } }>`
-      select message from pgmq.q_orbit_send where message->>'userId' = ${on.userId}`;
-    expect(jobs.map((j) => j.message)).toMatchObject([{ kind: 'send.draft', payload: { draftId: d.id } }]);
-
-    const off = await seed({ auto_kinds: ['bump'] }, 0);
-    expect(await runCadence(s, off.userId)).toMatchObject({ drafted: 1, approved: 0 });
-    expect((await draftOf(off.userId)).status).toBe('draft');
-
-    const notHanded = await seed({}, 1);
-    expect(await runCadence(s, notHanded.userId)).toMatchObject({ drafted: 1, approved: 0 });
-
-    const stranger = await seed({ auto_kinds: ['bump'] }, 1, 30);
-    expect(await runCadence(s, stranger.userId)).toMatchObject({ drafted: 1, approved: 0 });
-
-    const paused = await seed(
-      { auto_kinds: ['bump'], autopilot_paused_until: new Date(NOW.getTime() + DAY).toISOString() },
-      1,
-    );
-    expect(await runCadence(s, paused.userId)).toMatchObject({ drafted: 1, approved: 0 });
+    for (const [settings, level] of [
+      [{ auto_kinds: ['bump', 'thank_you', 'schedule'], autopilot_mode: 'autopilot' }, 2],
+      [{ auto_kinds: ['bump'] }, 1],
+      [{}, 0],
+    ] as const) {
+      const { userId } = await seed(settings, level);
+      expect(await runCadence(s, userId), JSON.stringify(settings)).toMatchObject({
+        drafted: 1,
+        approved: 0,
+      });
+      const [d] = await t.db.sql<{ status: string; auto_rung: string | null; autonomy_level: number }>`
+        select status, auto_rung, autonomy_level from orbit.drafts where user_id = ${userId}::uuid`;
+      expect(d).toMatchObject({ status: 'draft', auto_rung: null });
+      expect(Number(d!.autonomy_level)).toBe(0);
+      const approvals = await t.db.sql`
+        select 1 from orbit.audit_log where user_id = ${userId}::uuid and action = 'draft.auto_approve'`;
+      expect(approvals).toHaveLength(0);
+      const jobs = await t.db.sql`select 1 from pgmq.q_orbit_send where message->>'userId' = ${userId}`;
+      expect(jobs).toHaveLength(0);
+    }
   });
 
   it('queues approved drafts whose time has come once, and does nothing while paused', async () => {

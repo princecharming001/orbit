@@ -16,16 +16,6 @@
  * each other the new pair on a BroadcastChannel.
  */
 import type {
-  AutonomyRequest,
-  AutopilotDismissRequest,
-  AutopilotDismissResponse,
-  AutopilotHoldRequest,
-  AutopilotHoldResponse,
-  AutopilotModeRequest,
-  AutopilotModeResponse,
-  AutopilotPauseRequest,
-  AutopilotPauseResponse,
-  AutopilotStatus,
   BookRequest,
   BookResponse,
   CallNotesRequest,
@@ -218,10 +208,10 @@ export interface SyncStatus {
   /** what the server still has queued for this account; counted only while setup runs (plan 35 B3) */
   jobs: { pending: number };
   /**
-   * Plan 35 B3: when what /sync/pull returns, what /linkedin/status answers and what /autopilot/status answers last
-   * changed. Compared only for equality. Missing from a server from before the marks.
+   * Plan 35 B3: when what /sync/pull returns and what /linkedin/status answers last changed. Compared only for
+   * equality. Missing from a server from before the marks.
    */
-  marks?: { changed: string | null; linkedin: string | null; autopilot: string | null };
+  marks?: { changed: string | null; linkedin: string | null };
   /** setup is still running on the server (onboarding unfinished, an import going) */
   setup?: boolean;
 }
@@ -438,11 +428,6 @@ export interface ApiRoutes {
   '/inbox/list': [InboxListRequest, InboxListResponse];
   '/replies/draft': [ReplyDraftRequest, DraftResponse];
   '/replies/answer': [ReplyAnswerRequest, ReplyAnswerResponse];
-  '/autopilot/mode': [AutopilotModeRequest, AutopilotModeResponse];
-  '/autopilot/status': [Record<string, never>, AutopilotStatus];
-  '/autopilot/hold': [AutopilotHoldRequest, AutopilotHoldResponse];
-  '/autopilot/pause': [AutopilotPauseRequest, AutopilotPauseResponse];
-  '/autopilot/dismiss': [AutopilotDismissRequest, AutopilotDismissResponse];
   '/calendar/slots': [SlotsRequest, SlotsResponse];
   '/calendar/book': [BookRequest, BookResponse];
   '/memory/search': [MemorySearchRequest, MemorySearchResponse];
@@ -450,7 +435,6 @@ export interface ApiRoutes {
   '/memory/list': [Record<string, never>, MemoryListResponse];
   '/memory/forget': [IdRequest, unknown];
   '/memory/extract': [MemoryExtractRequest, MemoryExtractResponse];
-  '/settings/autonomy': [AutonomyRequest, unknown];
   '/settings/pause': [PauseRequest, unknown];
   '/settings/profile': [ProfileSettingsRequest, ProfileSettingsResponse];
   '/cadence/due': [Record<string, never>, DueResponse];

@@ -6,13 +6,25 @@ const DASHES = /[—–]/;
 
 describe('capability manifest', () => {
   it('lists every inventory id once, with an area, a title, a kind and three utterances', () => {
-    // the 184 of the capability inventory plus the networking agent's 22 (plan 16, and plan 20's research), autopilot, and small talk (plan 19)
-    // plus plan 23's job plan and chats, plan 28's playbook lookup, and plan 29's eight autopilot and five friends capabilities,
-    // and plan 32's network search
+    // the 184 of the capability inventory plus the networking agent's 22 (plan 16, and plan 20's research), and small talk
+    // (plan 19), plus plan 23's job plan and chats, plan 28's playbook lookup, plan 29's replies, voice and five friends
+    // capabilities, and plan 32's network search
     // plan 43 adds five: connect Instagram, X and texts, where they stand, and a check for a way in
     // plan 44 adds one: roles that fit (find_roles)
-    expect(CAPABILITIES).toHaveLength(237);
-    expect(CAPABILITY_IDS.size).toBe(237);
+    // autopilot's seven are gone (the mode, its status, hold, the batch tap, its pause, autonomy, the trust ladder)
+    expect(CAPABILITIES).toHaveLength(230);
+    expect(CAPABILITY_IDS.size).toBe(230);
+    for (const gone of [
+      'autopilot_mode',
+      'autopilot_status',
+      'autopilot_hold',
+      'autopilot_tap',
+      'autopilot_pause',
+      'autonomy_set',
+      'trust_ladder',
+    ])
+      expect(CAPABILITY_IDS.has(gone), gone).toBe(false);
+    for (const c of CAPABILITIES) expect(`${c.title} ${c.utterances.join(' ')}`).not.toMatch(/auto-?pilot/i);
     for (const c of CAPABILITIES) {
       expect(c.id).toMatch(/^[a-z0-9_]+$/);
       expect(c.area.length).toBeGreaterThan(0);
@@ -61,13 +73,23 @@ describe('registry coverage', () => {
     // 69 before plan 16's networking agent added 20, then schedule_sends and create_drafts, then plan 20's
     // research_left (show_research took research_person's place: the chat reads briefs, it never starts one)
     // plan 23: plan_for_posting, list_upcoming_chats and week_review; plan 28: lookup_playbook; plan 29 Part A: the
-    // five friends tools; plan 29 phase 3: the eight autopilot tools (the two voice ones honest stubs until phase 4);
+    // five friends tools; plan 29 phase 3: answer_reply and the two voice tools (autopilot's five and set_autonomy are gone);
     // plan 32: search_network and search_network_more; plan 35 A1: search_network_spec, the router's compiled form
     // (the model sees the flat search_network)
     // plan 43: social_status and check_social_paths
     // plan 44: find_roles
-    expect(names.length).toBe(119);
-    expect(names.length).toBeLessThanOrEqual(119);
+    expect(names.length).toBe(113);
+    expect(names.length).toBeLessThanOrEqual(113);
+    for (const gone of [
+      'set_autopilot_mode',
+      'autopilot_status',
+      'hold_send',
+      'approve_batch',
+      'pause_autopilot',
+      'set_autonomy',
+    ])
+      expect(registry.has(gone), gone).toBe(false);
+    for (const t of tools) expect(t.description, t.name).not.toMatch(/auto-?pilot/i);
     expect(registry.size).toBe(names.length);
     const counts = toolCountByKind();
     expect(counts.read + counts.write + counts.risky).toBe(names.length);

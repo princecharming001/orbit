@@ -3,7 +3,7 @@
  * reads like a person writing, never a blast. Pure: no database, no sending.
  *
  * - A pace sets the day's number and the hours: Steady (8 a day) and Faster (up to the day's limit) on weekdays, 8:00
- *   to 11:30 and 13:00 to 16:00 in each person's own time; Gentle (4 a day) on autopilot's window, Tuesday to
+ *   to 11:30 and 13:00 to 16:00 in each person's own time; Gentle (4 a day) in the recipient's morning window, Tuesday to
  *   Thursday mornings. Never a US federal holiday.
  * - A random 6 to 20 minutes between two emails on the same day, whatever their zones (they leave one account).
  * - Never two people at one company on the same day (recruiters at one firm compare notes).
@@ -25,11 +25,11 @@ export type BatchPace = 'steady' | 'faster' | 'gentle';
 
 export const BATCH_PACES: Record<
   BatchPace,
-  { title: string; line: string; perDay: number | 'cap'; windows: 'workday' | 'autopilot' }
+  { title: string; line: string; perDay: number | 'cap'; windows: 'workday' | 'morning' }
 > = {
   steady: { title: 'Steady', line: 'Up to 8 a day, weekdays', perDay: 8, windows: 'workday' },
   faster: { title: 'Faster', line: 'Up to your daily limit', perDay: 'cap', windows: 'workday' },
-  gentle: { title: 'Gentle', line: 'Up to 4 a day, Tue to Thu mornings', perDay: 4, windows: 'autopilot' },
+  gentle: { title: 'Gentle', line: 'Up to 4 a day, Tue to Thu mornings', perDay: 4, windows: 'morning' },
 };
 
 /** Minutes between two emails on one day: a random point in this range, so the rhythm is never mechanical. */
@@ -85,7 +85,7 @@ export function nextWorkdayOpen(from: Date, zone: string, random: () => number =
 
 /** The earliest moment at or after `from` in the pace's hours for this recipient. */
 export function nextBatchOpen(from: Date, zone: string, pace: BatchPace, random: () => number): Date {
-  if (BATCH_PACES[pace].windows === 'autopilot') {
+  if (BATCH_PACES[pace].windows === 'morning') {
     const at = new Date(nextSendWindow(from, zone, 'gmail', random).notBefore);
     return at < from ? from : at;
   }
@@ -95,7 +95,7 @@ export function nextBatchOpen(from: Date, zone: string, pace: BatchPace, random:
 /** Whether `at` is inside the pace's hours for this recipient (so a time a gap later still fits that day). */
 function inWindow(at: Date, zone: string, pace: BatchPace): boolean {
   const p = zonedParts(at, zone);
-  if (BATCH_PACES[pace].windows === 'autopilot') {
+  if (BATCH_PACES[pace].windows === 'morning') {
     if (!sendDayAllowed(p.key, 'gmail')) return false;
     const m = p.hour * 60 + p.minute;
     return m >= 8 * 60 && m <= 10 * 60 + 30;

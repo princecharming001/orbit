@@ -43,7 +43,7 @@ import {
 import { FIELD_LABELS, fieldsIn, nearTwins, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
 import { BATCH_PACES, type BatchPace, clockTime, perDayFor, planDays } from '../engine/batchTime';
 import { setDraftText } from '../engine/drafts';
-import { autoRepliesOn, saveFunnel, setAutoReplies } from '../engine/funnels';
+import { saveFunnel } from '../engine/funnels';
 import { setSchedulingLink } from '../engine/settings';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
@@ -143,7 +143,6 @@ export function SendManyPage() {
   const [interested, setInterested] = useState<FunnelInterested>('slots');
   const [ownReply, setOwnReply] = useState('');
   const [followUp, setFollowUp] = useState('');
-  const [replies, setReplies] = useState(false);
   const [more, setMore] = useState(false);
   const [editing, setEditing] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -202,7 +201,6 @@ export function SendManyPage() {
       setRows(out);
       setCap(await dailyEmailCap(user.id));
       setCanSend(await batchCanSend(user));
-      setReplies(await autoRepliesOn(user.id));
     })();
     return () => {
       live = false;
@@ -321,7 +319,6 @@ export function SendManyPage() {
       followUp: followUp.trim() || undefined,
       createdAt: batch.createdAt,
     });
-    if (replies !== (await autoRepliesOn(user.id))) await setAutoReplies(user.id, replies);
     // a name that only counted who was picked now counts who it goes to
     const n = goEmails.length + goLinkedIn.length;
     const name = /^\d+ (people|person), /.test(batch.name)
@@ -544,8 +541,6 @@ export function SendManyPage() {
               setOwnReply={setOwnReply}
               followUp={followUp}
               setFollowUp={setFollowUp}
-              replies={replies}
-              setReplies={setReplies}
             />
           )}
           {aside.length > 0 && (
@@ -626,8 +621,6 @@ function MorePanel(p: {
   setOwnReply: (t: string) => void;
   followUp: string;
   setFollowUp: (t: string) => void;
-  replies: boolean;
-  setReplies: (v: boolean) => void;
 }) {
   return (
     <div
@@ -752,16 +745,6 @@ function MorePanel(p: {
           aria-label="Your follow-up"
           data-testid="send-many-follow-up"
         />
-        <label className="mt-4 flex items-start gap-3 max-w-xl" data-testid="send-many-auto-replies">
-          <Switch checked={p.replies} onChange={p.setReplies} label="Send these replies for me" />
-          <span>
-            <span className="block font-medium">Send these replies for me</span>
-            <span className="block text-[12.5px] text-ink-3">
-              Booking a time, thank-yous and interested replies go on their own, from your Gmail. Anything
-              else waits for you in Drafts.
-            </span>
-          </span>
-        </label>
       </div>
     </div>
   );

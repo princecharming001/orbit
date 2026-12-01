@@ -7,7 +7,7 @@ import { setConnectorsMockForTests } from '../../integrations/connectorsMock';
 import { setOrbitApiBaseForTests } from '../../integrations/orbitApi';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import { type FakeOrbitApi, fakeDossier } from '../../test/fakeOrbitApi';
-import { execute, modelResult } from '../registry';
+import { execute, modelResult, registry } from '../registry';
 import type { ResultEnvelope, ToolContext } from '../types';
 import { makeCtx, nextToolUseId } from './helpers';
 
@@ -257,10 +257,7 @@ describe('local mode', () => {
       plainSummary(env);
     }
     // risky ones explain on the Approve card why they cannot run
-    for (const [name, input] of [
-      ['ask_for_intro', { pathId: 'x' }],
-      ['set_autonomy', { level: 1 }],
-    ] as const) {
+    for (const [name, input] of [['ask_for_intro', { pathId: 'x' }]] as const) {
       const env = await execute(name, input, makeCtx(user, { toolUseId: nextToolUseId() }));
       expect(env.kind, name).toBe('needs_confirmation');
       expect((env.data as { blockedReason?: string }).blockedReason, name).toMatch(/Orbit account/);
@@ -588,25 +585,14 @@ describe('account mode, against a fake orbit-api', () => {
     expect(booked.summary).toBe('Booked Wed Oct 7, 10:00 ET and sent the invite.');
   });
 
-  it('set_autonomy needs approval, then sets the level (for a goal too); pause_outreach and list_due', async () => {
-    const first = await execute('set_autonomy', { level: 1 }, ctx());
-    expect(first.kind).toBe('needs_confirmation');
-    expect(api.state.autonomy).toEqual([]);
-    const done = await execute(
-      'set_autonomy',
-      { level: 1 },
-      { ...ctx(), confirmation: first.confirmationId },
-    );
-    expect(done.summary).toMatch(/Send after I approve/);
-    expect(api.state.autonomy).toEqual([{ level: 1 }]);
+  it('pause_outreach and list_due (there is no autonomy to set: Orbit never sends on its own)', async () => {
+    expect(registry.has('set_autonomy')).toBe(false);
     const paused = await execute('pause_outreach', { until: '2026-12-20' }, ctx());
     expect(paused.summary).toMatch(/paused until 2026-12-20/);
     expect(api.state.pausedUntil).toBe('2026-12-20');
     // "until I say": no end date the student never chose, said as theirs to lift
     const open = await execute('pause_outreach', { untilResumed: true }, ctx());
-    expect(open.summary).toBe(
-      'Outreach is paused until you say resume. Nothing is drafted or sent until then.',
-    );
+    expect(open.summary).toBe('Outreach is paused until you say resume. Orbit drafts nothing until then.');
     expect(api.state.pausedUntil).toBe('2099-12-31');
     await execute('pause_outreach', {}, ctx());
     expect(api.state.pausedUntil).toBeNull();

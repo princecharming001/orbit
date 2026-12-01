@@ -7,7 +7,7 @@ import { db } from '../../db/schema';
 import { nextStepPhrase, SUGGESTION_KIND_LABELS } from '../../engine/today';
 import { useSession } from '../../state/session';
 import { Drawer, useLastToastAt } from '../../ui';
-import { NeedsYouCard } from '../autopilot/NeedsYou';
+import { NeedsYouCard } from '../NeedsYouCard';
 import { SuggestionCard } from '../SuggestionCard';
 
 /** The address keeps which next step is open (`/people?next=<suggestion id>`): Back closes it, a reload reopens it. */

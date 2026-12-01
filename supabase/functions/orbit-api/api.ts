@@ -43,7 +43,6 @@ import {
   readCapped,
 } from './clientError.ts';
 import { adminPatternRoute, adminRoutes } from './routes/admin.ts';
-import { autopilotRoutes } from './routes/autopilot.ts';
 import { cadenceRoutes } from './routes/cadence.ts';
 import { calendarRoutes } from './routes/calendar.ts';
 import { callRoutes } from './routes/calls.ts';
@@ -214,7 +213,6 @@ const ROUTES: Record<string, Route> = {
   ...memoryRoutes,
   ...settingsRoutes,
   ...cadenceRoutes,
-  ...autopilotRoutes,
   ...friendRoutes,
   ...friendDiscoverRoutes,
   ...voiceRoutes,

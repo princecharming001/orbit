@@ -39,7 +39,7 @@ describe('logging in with Google', () => {
     expect(u.onboardingStep).toBe(ONBOARDING_DONE_STEP);
   });
 
-  it('takes the one rulebook’s settings from the server: the ladder’s kinds, the mode, a pause and the limits', async () => {
+  it('takes the student’s own limits from the server, and none of the autopilot settings an older build stored', async () => {
     const u = await adoptAccountUser(
       account({
         settings: {
@@ -51,10 +51,11 @@ describe('logging in with Google', () => {
         },
       }),
     );
-    const s = (await db.settings.get(u.id))!;
-    expect(s.autoKinds).toEqual(['bump', 'thank_you']);
-    expect(s.autopilotMode).toBe('assist');
-    expect(s.autopilotPausedUntil).toBe('2026-11-03T00:00:00.000Z');
+    const s = (await db.settings.get(u.id))! as unknown as Record<string, unknown>;
+    expect(s.autoKinds).toBeUndefined();
+    expect(s.autopilotMode).toBeUndefined();
+    expect(s.autopilotPausedUntil).toBeUndefined();
+    expect(s.autonomyLevel).toBeUndefined();
     expect(s.dailySendCapGmail).toBe(8);
     expect(s.dailySendCapLinkedin).toBe(4);
     // an account that never chose: the browser's defaults stand
@@ -62,8 +63,7 @@ describe('logging in with Google', () => {
       account({ id: '22222222-2222-4222-8222-222222222222', settings: {} }),
     );
     const p = (await db.settings.get(plain.id))!;
-    expect(p.autopilotMode).toBeUndefined();
-    expect(p.autoKinds).toBeUndefined();
+    expect(p.dailySendCapGmail).toBeGreaterThan(0);
   });
 
   it('logging in from the demo carries nothing of the sample student over', async () => {

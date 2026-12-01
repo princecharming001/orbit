@@ -3,20 +3,18 @@ import type { ReplyClass } from './replyClass';
 
 /**
  * The class table, complete (plan 16 §8.3, plan 29 §B2.3): what happens next for each kind of reply, in one place
- * both senders read. The server's funnel (`maybeAutoReply`, `funnel.reply`) and the browser's local check run the
- * same rows; the chat quotes them when it explains what Orbit did with a reply.
+ * both sides read. The server's `maybeAutoReply` and the browser's local check run the same rows; the chat quotes them
+ * when it explains what happens with a reply. Nothing in it is ever sent on Orbit's own: a draft waits for the student.
  *
- *   interested     draft the reply with three free slots; at autopilot it goes on its own when the reply holds no
- *                  question
- *   scheduling     a time that matches an offered slot books the call and sends the confirmation; otherwise the
- *                  slots reply, which goes on its own at autopilot
+ *   interested     a reply with three free slots, for the student to send
+ *   scheduling     a time they picked: the student confirms it (and books the call) with their own press
  *   question       nothing is drafted: a Needs you card with the question, and the student's one line fills it
  *   objection      a draft for approval, never on its own
  *   not_now        a draft for approval, never on its own
  *   referral       a draft for approval, never on its own
  *   decline        no reply: the chat closes, the person is not written to again, the student is told
  *   unsubscribe    no reply: the chat closes, do not contact, the student is told
- *   thanks         a short acknowledgement, on its own at autopilot only when the reply holds no question
+ *   thanks         a short acknowledgement, for the student to send if they like
  *   out_of_office  no reply: the bumps wait, and the follow-up goes after the return date
  *   other          a draft only when the student asks for one
  */
@@ -31,15 +29,10 @@ export type ReplyNextAction =
   | 'hold'
   | 'on_request';
 
-/** Whether the reply Orbit drafts may go on its own at autopilot, before the send rules are checked. */
-export type AutoRule = 'never' | 'always' | 'no_question';
-
 export interface ReplyNextStep {
   action: ReplyNextAction;
   /** a draft is written without being asked */
   drafts: boolean;
-  /** may go on its own at autopilot (then `autonomyAllows` has the last word) */
-  auto: AutoRule;
   /** the person is not written to again */
   doNotContact: boolean;
   /** the chat moves to declined */
@@ -58,31 +51,27 @@ export const REPLY_NEXT_ACTION: Record<ReplyClass, ReplyNextStep> = {
   interested: {
     action: 'draft_slots',
     drafts: true,
-    auto: 'no_question',
     doNotContact: false,
     closes: false,
     tells: false,
     holdsBumps: false,
     outcome: 'replied',
-    summary:
-      'They are interested: Orbit drafts a reply with three free times. On autopilot it goes on its own when they asked nothing.',
+    summary: 'They are interested: Orbit drafts a reply with three free times for you to send.',
   },
   scheduling: {
     action: 'book_or_slots',
     drafts: true,
-    auto: 'always',
     doNotContact: false,
     closes: false,
     tells: false,
     holdsBumps: false,
     outcome: 'replied',
     summary:
-      'They picked a time: when it matches one Orbit offered and the calendar is still free, the call is booked and the confirmation sent; otherwise a reply with free times.',
+      'They picked a time: confirm it in your reply and book the call. Nothing goes until you send it.',
   },
   question: {
     action: 'needs_you',
     drafts: false,
-    auto: 'never',
     doNotContact: false,
     closes: false,
     tells: true,
@@ -94,30 +83,27 @@ export const REPLY_NEXT_ACTION: Record<ReplyClass, ReplyNextStep> = {
   objection: {
     action: 'draft',
     drafts: true,
-    auto: 'never',
     doNotContact: false,
     closes: false,
     tells: false,
     holdsBumps: true,
     outcome: 'replied',
-    summary: 'They raised a concern: Orbit drafts a reply for your approval and never sends it on its own.',
+    summary: 'They raised a concern: Orbit drafts a reply for your approval.',
   },
   not_now: {
     action: 'draft',
     drafts: true,
-    auto: 'never',
     doNotContact: false,
     closes: false,
     tells: false,
     holdsBumps: true,
     outcome: 'replied',
     summary:
-      'Not now: Orbit drafts a short reply for your approval and comes back when they said to, never on its own.',
+      'Not now: Orbit drafts a short reply for your approval and reminds you when they said to come back.',
   },
   referral: {
     action: 'draft',
     drafts: true,
-    auto: 'never',
     doNotContact: false,
     closes: false,
     tells: false,
@@ -128,7 +114,6 @@ export const REPLY_NEXT_ACTION: Record<ReplyClass, ReplyNextStep> = {
   decline: {
     action: 'close',
     drafts: false,
-    auto: 'never',
     doNotContact: true,
     closes: true,
     tells: true,
@@ -139,7 +124,6 @@ export const REPLY_NEXT_ACTION: Record<ReplyClass, ReplyNextStep> = {
   unsubscribe: {
     action: 'close',
     drafts: false,
-    auto: 'never',
     doNotContact: true,
     closes: true,
     tells: true,
@@ -151,19 +135,16 @@ export const REPLY_NEXT_ACTION: Record<ReplyClass, ReplyNextStep> = {
   thanks: {
     action: 'acknowledge',
     drafts: true,
-    auto: 'no_question',
     doNotContact: false,
     closes: false,
     tells: false,
     holdsBumps: false,
     outcome: 'replied',
-    summary:
-      'They said thanks: a short acknowledgement, which goes on its own at autopilot when they asked nothing.',
+    summary: 'They said thanks: a short acknowledgement, for you to send if you like.',
   },
   out_of_office: {
     action: 'hold',
     drafts: false,
-    auto: 'always',
     doNotContact: false,
     closes: false,
     tells: false,
@@ -174,7 +155,6 @@ export const REPLY_NEXT_ACTION: Record<ReplyClass, ReplyNextStep> = {
   other: {
     action: 'on_request',
     drafts: false,
-    auto: 'never',
     doNotContact: false,
     closes: false,
     tells: false,
@@ -220,15 +200,4 @@ export function holdsQuestion(text: string): boolean {
   const unquoted = body.replace(/"[^"\n]*"/g, '').replace(/“[^”\n]*”/g, '');
   if (/\?/.test(unquoted)) return true;
   return ASKING.some((re) => re.test(unquoted));
-}
-
-/**
- * Whether a reply of this class may go on its own at autopilot, before the send rules: the table's rule, with
- * `no_question` read against the reply's text. `autonomyAllows` applies this through `replyHoldsQuestion`.
- */
-export function autoReplyClassAllowed(cls: ReplyClass, replyHoldsQuestion: boolean): boolean {
-  const rule = REPLY_NEXT_ACTION[cls].auto;
-  if (rule === 'never') return false;
-  if (rule === 'always') return true;
-  return !replyHoldsQuestion;
 }

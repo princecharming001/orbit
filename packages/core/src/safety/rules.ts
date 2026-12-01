@@ -1,6 +1,4 @@
 import { unsupportedDetails } from '../drafts/validate';
-import { autoReplyClassAllowed } from '../email/nextAction';
-import type { ReplyClass } from '../email/replyClass';
 import { extractProposedTimes } from '../email/triage';
 import { normalizeEmail } from '../text/normalize';
 import type { MessageKind } from '../types';
@@ -280,124 +278,39 @@ export function sendAllowed(violations: SafetyViolation[]): boolean {
 // --- the cap table (plan 29 §B2.1): one rulebook for the browser's outbox and the server's send job ---------------
 
 /**
- * How much may go out, by hand and on Orbit's own. The browser (`checkSendAllowed`) and the server (`sendDraft`)
- * both read this table; a lower limit the student set for themselves still wins. "By hand" counts every approval,
- * one tap or a plan approved once; "auto" counts what Orbit sent without a tap at send time (the ladder's kinds, and
- * later the first messages autopilot writes). LinkedIn is never sent on Orbit's own, at any level.
+ * How much may go out in a day or a week. The browser (`checkSendAllowed`) and the server (`sendDraft`) both read this
+ * table; a lower limit the student set for themselves still wins. Every message counted here went because the student
+ * pressed Send (or approved a batch they set): Orbit never sends on its own.
  */
 export const SEND_CAPS = {
-  /** emails a day, by hand */
+  /** emails a day */
   gmailPerDay: 15,
-  /** LinkedIn messages a day, by hand (every one a tap) */
+  /** LinkedIn messages a day (every one a tap) */
   linkedinPerDay: 10,
   /** a sales goal's first touches by email a day: commercial email, with the postal address and the opt-out (§7.7) */
   gmailSalesFirstTouchesPerDay: 30,
-  /** what Orbit sends on its own, a day */
-  autoPerDay: 5,
-  /** first messages Orbit sends on its own, a day and a week (plan 29 §B6) */
-  autoFirstTouchesPerDay: 3,
-  autoFirstTouchesPerWeek: 12,
-  /** LinkedIn on Orbit's own: never */
-  linkedinAutoPerDay: 0,
   /** LinkedIn invites (taps only), a day and a week, as the server counts them */
   linkedinInvitesPerDay: 15,
   linkedinInvitesPerWeek: 60,
 } as const;
 
-/**
- * The kinds the trust ladder (plan 23 §4.9) can hand to Orbit, in the order it offers them: bumps, then thank-yous,
- * then scheduling replies. `settings.autoKinds` holds the ones the student handed over; the server reads the same
- * list as `users.settings.auto_kinds` and auto-approves cadence drafts of those kinds under the same conditions.
- */
-export const AUTO_KINDS = ['bump', 'thank_you', 'schedule'] as const satisfies readonly MessageKind[];
-export type AutoKind = (typeof AUTO_KINDS)[number];
-
-/** The three modes Settings offers (plan 29 §B1), one per autonomy level: off is 0, assist is 1, autopilot is 2. */
-export type AutopilotMode = 'off' | 'assist' | 'autopilot';
-export const AUTOPILOT_MODES: readonly AutopilotMode[] = ['off', 'assist', 'autopilot'];
-export const AUTOPILOT_MODE_LEVEL: Record<AutopilotMode, 0 | 1 | 2> = { off: 0, assist: 1, autopilot: 2 };
+// --- nothing goes on Orbit's own --------------------------------------------------------------------------------------
 
 /**
- * The first-message rung (plan 29 §B2.2): first messages the student approved without an edit before autopilot's own
- * first messages go on silence. Until then each one in the evening batch waits for a tap.
+ * Orbit never sends on its own. The autopilot modes, the trust ladder, the automatic replies and the first messages
+ * Orbit once queued by itself were removed: every message goes only when the student presses Send, approves a batch
+ * they chose (Send to many) or set a time for it. The send paths read this, and `autonomyAllows` below says no.
  */
-export const AUTO_FIRST_TOUCH_RUNG = 20;
-/** The evening review (plan 29 §B2.2): the batch opens this many hours before its morning send time. */
-export const REVIEW_WINDOW_HOURS = 8;
+export const AUTO_SENDS_ALLOWED = false;
 
-// --- autonomy level 2 (§8.4) --------------------------------------------------------------------------------------
-
-export const AUTO_SEND_DAILY_CAP = SEND_CAPS.autoPerDay;
-export const AUTO_SEND_MIN_SCORE = 40;
-/**
- * The classes whose answer may go on its own, unconditionally or (thanks) when the reply holds no question. The class
- * table (`email/nextAction.ts`) adds `interested` under the same no-question condition; `autonomyAllows` reads the
- * table, so the two never disagree.
- */
-export const AUTO_SEND_CLASSES: ReadonlySet<ReplyClass> = new Set(['scheduling', 'thanks', 'out_of_office']);
-
-/** The classes that go on their own only when the reply holds no question (plan 29 §B2.3). */
-export const REPLY_AUTO_WITHOUT_QUESTION: ReadonlySet<ReplyClass> = new Set(['interested', 'thanks']);
-
-export interface AutonomyContext extends SendContext {
-  /** the student's level, and the goal's override when it has one */
-  userAutonomy: 0 | 1 | 2;
-  goalAutonomy?: 0 | 1 | 2;
-  /** the class of the reply this message answers */
-  replyClass: ReplyClass;
-  /** the reply asked the student something (`holdsQuestion`): an interested or thanks reply then waits for them */
-  replyHoldsQuestion?: boolean;
-  /** the message answers inside an existing thread */
-  inThread: boolean;
-  /** the recipient's tie score */
-  recipientScore: number;
-  /** compose validation passed (`validateComposed(...).ok`) */
-  validatorOk: boolean;
-  /** auto-sends already made today */
-  autoSentToday: number;
-  /** the recipient's time zone (the student's when unknown) */
-  recipientTimeZone?: string;
-}
-
-function localHour(d: Date, tz?: string): number {
-  if (!tz) return d.getUTCHours();
-  return Number(
-    new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' }).format(d),
-  );
-}
+/** Why something Orbit wrote waits for the student, in their words. */
+export const NO_AUTO_SENDS = 'Orbit does not send on its own';
 
 /**
- * Whether level 2 may send this reply without asking (§8.4). All must hold: the effective level is 2; Gmail; a reply
- * inside a thread where both sides have written; a class the table lets go on its own (scheduling, an out-of-office
- * follow-up, and interested or thanks when the reply holds no question); the recipient's
- * score at least 40; no new commitments (money, times beyond the offered slots, attachments, links other than the
- * scheduling link) and no hard-rule violation; the validator passed; fewer than five auto-sends today; and not
- * between 21:00 and 7:00 in the recipient's time zone. `reasons` lists every condition that failed.
+ * Whether Orbit may send this message without the student's press: never. Kept as the one question the send paths
+ * ask, so a path that once sent on its own (an automatic reply, a ladder kind, an autopilot first message) still asks
+ * and is told no, whatever autonomy level, mode or switch a student has stored from before.
  */
-export function autonomyAllows(
-  d: OutgoingAction,
-  ctx: AutonomyContext,
-): { allowed: boolean; reasons: string[] } {
-  const reasons: string[] = [];
-  const level = ctx.goalAutonomy ?? ctx.userAutonomy;
-  if (level < 2) reasons.push(`autonomy level ${level}`);
-  if (d.channel !== 'gmail') reasons.push('not Gmail');
-  const bothWrote =
-    ctx.history.some((m) => m.direction === 'in') && ctx.history.some((m) => m.direction === 'out');
-  if (!ctx.inThread || !bothWrote) reasons.push('not a reply in a two-way thread');
-  if (!autoReplyClassAllowed(ctx.replyClass, !!ctx.replyHoldsQuestion))
-    reasons.push(
-      ctx.replyHoldsQuestion && REPLY_AUTO_WITHOUT_QUESTION.has(ctx.replyClass)
-        ? `reply class ${ctx.replyClass} with a question`
-        : `reply class ${ctx.replyClass}`,
-    );
-  if (ctx.recipientScore < AUTO_SEND_MIN_SCORE)
-    reasons.push(`score ${ctx.recipientScore} below ${AUTO_SEND_MIN_SCORE}`);
-  const holds = checkSend(d, { ...ctx, approvedHash: undefined });
-  for (const v of holds) reasons.push(v.rule);
-  if (!ctx.validatorOk) reasons.push('validator failed');
-  if (ctx.autoSentToday >= AUTO_SEND_DAILY_CAP) reasons.push(`${ctx.autoSentToday} auto-sends today`);
-  const hour = localHour(ctx.now, ctx.recipientTimeZone ?? ctx.timeZone);
-  if (hour >= 21 || hour < 7) reasons.push(`${hour}:00 in their time zone`);
-  return { allowed: reasons.length === 0, reasons: [...new Set(reasons)] };
+export function autonomyAllows(_d: OutgoingAction, _ctx?: unknown): { allowed: false; reasons: string[] } {
+  return { allowed: false, reasons: [NO_AUTO_SENDS] };
 }

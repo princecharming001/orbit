@@ -219,7 +219,8 @@ test.describe('Send to many, on an account (plan 38)', () => {
     await expect(page.getByTestId('send-many')).toBeVisible();
     await expect(page.getByTestId('send-many')).toContainText('Messages to 3 people');
     await page.getByTestId('send-many-more').click();
-    await page.getByTestId('send-many-auto-replies').getByRole('switch').click();
+    // Orbit never answers on its own: there is no switch to hand the replies to it
+    await expect(page.getByTestId('send-many-auto-replies')).toHaveCount(0);
     await expect(page.getByTestId('send-many-schedule')).toBeEnabled({ timeout: 60_000 });
     await page.getByTestId('send-many-schedule').click();
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
@@ -236,7 +237,8 @@ test.describe('Send to many, on an account (plan 38)', () => {
     for (const t of times) expect(t).toBeGreaterThan(Date.parse('2026-10-06T10:00:00'));
     // one recruiter a company a day: three companies, so the day holds all three, spaced apart
     const settings = api.calls.filter((c) => c.route === '/settings/profile').map((c) => c.body);
-    expect(settings.some((b) => b.autoReplies === true)).toBe(true);
+    // and nothing hands the replies to Orbit behind the student's back
+    expect(settings.some((b) => 'autoReplies' in b || 'autoKinds' in b)).toBe(false);
     const funnels = settings.flatMap((b) => (b.replyFunnels as { personIds: string[] }[] | undefined) ?? []);
     expect(funnels.at(-1)?.personIds.sort()).toEqual([...ids].sort());
     // the queue shows the server's held emails

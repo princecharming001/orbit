@@ -3,9 +3,8 @@ import { type FakeOrbitApi, withFriend, withReplies } from '../src/test/fakeOrbi
 import { withFakeApi } from './fakeApi';
 
 /**
- * The screen pass for plan 29 (§C1 phase 6, §C3 "Screen"): the Friends tab, Drafts with Tomorrow's batch, Needs you
- * and Sent for you, Settings, Autopilot and Voice, and the Map's friend routes, each at the four viewports the chat
- * home is held to. Every page must fit without sideways scroll, show no clipped one-line label, and say nothing with a
+ * The screen pass for plan 29 (§C1 phase 6, §C3 "Screen"): the Friends tab, Drafts, Settings, Goals (with the pace
+ * and the morning brief) and Voice, each at the four viewports the chat home is held to. Every page must fit without sideways scroll, show no clipped one-line label, and say nothing with a
  * dash or an exclamation mark. PLAN29_SHOTS, when set, receives a screenshot of each page at each size.
  */
 const SHOTS = process.env.PLAN29_SHOTS;
@@ -28,7 +27,7 @@ const PEOPLE = [
   { id: 'p_ethan_park', displayName: 'Ethan Park', currentOrganizationRaw: 'Anthropic' },
 ];
 
-/** Signed in to the fake account with Ana as a friend, a reply of every class and a day on autopilot. */
+/** Signed in to the fake account with Ana as a friend and a reply of every class. */
 async function signedIn(page: Page): Promise<FakeOrbitApi> {
   const api = await withFakeApi(page);
   const me = { id: api.state.user.id, firstName: api.state.user.firstName ?? 'Maya' };
@@ -61,8 +60,8 @@ async function signedIn(page: Page): Promise<FakeOrbitApi> {
 
 const PAGES: { name: string; path: string; ready: string }[] = [
   { name: 'friends', path: 'friends', ready: 'friend-row' },
-  { name: 'drafts', path: 'drafts', ready: 'sent-for-you' },
-  { name: 'settings-autopilot', path: 'settings/autopilot', ready: 'settings-autopilot' },
+  { name: 'drafts', path: 'drafts', ready: 'coming-up' },
+  { name: 'settings-goals', path: 'settings/goals', ready: 'limits-advanced' },
   { name: 'settings-voice', path: 'settings/voice', ready: 'voice-card' },
 ];
 
