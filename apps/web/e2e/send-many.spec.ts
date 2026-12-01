@@ -77,12 +77,9 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('send-many-done-first')).toContainText('The first email goes to');
     await page.getByTestId('send-many-see-queue').click();
-    // the queue: by day, each with its count against the limit, the batch with its progress
+    // the queue: one line with the count and Cancel all, then the emails by day with their times
     await expect(page.getByTestId('drafts-scheduled')).toBeVisible();
-    await expect(page.getByTestId('queue-next')).toContainText(
-      `${n} ${n === 1 ? 'email' : 'emails'} scheduled`,
-    );
-    await expect(page.getByTestId('queue-batch').first()).toContainText('to go');
+    await expect(page.getByTestId('queue-next')).toHaveText(`${n} ${n === 1 ? 'email' : 'emails'} scheduled`);
     const items = page.getByTestId('scheduled-item');
     await expect(items).toHaveCount(n);
     // Next day moves one; Cancel makes one a draft again
@@ -90,8 +87,8 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     await expect(page.getByTestId('toasts')).toContainText('Moved to the next working day');
     await items.first().getByTestId('scheduled-cancel').click();
     await expect(items).toHaveCount(n - 1);
-    // Cancel the rest empties the batch
-    await page.getByTestId('queue-cancel-rest').first().click();
+    // Cancel all makes the rest drafts again
+    await page.getByTestId('queue-cancel-all').click();
     await expect(page.getByTestId('scheduled-item')).toHaveCount(0);
   });
 

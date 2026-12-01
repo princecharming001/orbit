@@ -1,15 +1,14 @@
 /**
- * Drafts, Scheduled (plan 38 §C): every email waiting for its time, by day against the day's limit, the next one in
- * words, each batch's progress with Cancel the rest, and on each row Send now, Move to the next day and Cancel.
+ * Drafts, Scheduled (plan 38 §C): one line with how many emails wait and Cancel all, then the emails by day with the
+ * time each one goes, and on each row Send now, Move to the next day and Cancel. A day says the daily limit only when
+ * it has reached it.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { draftKindLabel } from '@orbit/core';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowRight, CalendarClock, Send, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type BatchRow, db } from '../db/schema';
-import { type BatchProgress, batchProgress, dailyEmailCap } from '../engine/batch';
+import { dailyEmailCap } from '../engine/batch';
 import { clockTime } from '../engine/batchTime';
 import { cancelSend, moveToNextDay, queueDays, sendNow } from '../engine/queue';
 import { lastTouch } from '../engine/search';
@@ -35,19 +34,6 @@ export function Queue({
   }, [user.id]);
   const days = queueDays(rows);
   const total = days.reduce((n, d) => n + d.rows.length, 0);
-  const batches = useLiveQuery(
-    async () => {
-      const bs = (await db.batches.where('userId').equals(user.id).toArray()).filter((b) => !!b.scheduledAt);
-      const out: { batch: BatchRow; progress: BatchProgress }[] = [];
-      for (const b of bs) {
-        const progress = await batchProgress(b);
-        if (progress.scheduled > 0) out.push({ batch: b, progress });
-      }
-      return out.sort((a, b) => (a.progress.nextAt ?? '').localeCompare(b.progress.nextAt ?? ''));
-    },
-    [user.id, rows.map((r) => `${r.id}:${r.status}`).join(',')],
-    [],
-  );
   if (!total)
     return (
       <EmptyState
@@ -61,8 +47,6 @@ export function Queue({
         }
       />
     );
-  const first = days[0]!.rows[0]!;
-  const firstWho = byId.get(first.personId);
   const act = async (key: string, run: () => Promise<unknown>, done: string) => {
     setBusy(key);
     try {
@@ -75,80 +59,48 @@ export function Queue({
       setBusy(undefined);
     }
   };
-  const cancelRest = (b: BatchRow) =>
+  const cancelAll = () =>
     act(
-      `rest:${b.id}`,
+      'all',
       async () => {
-        const left = rows.filter((r) => b.draftIds.includes(r.id) && days.some((d) => d.rows.includes(r)));
         let n = 0;
-        for (const o of left) if (await cancelSend(user, o)) n++;
+        for (const d of days) for (const o of d.rows) if (await cancelSend(user, o)) n++;
         return n > 0;
       },
-      'The rest are drafts again.',
+      total === 1 ? 'It is a draft again.' : 'They are drafts again.',
     );
   return (
     <div data-testid="drafts-scheduled">
-      <p
-        className="text-[13.5px] text-ink-2"
-        // how the queue behaves is on hover, not a standing second line
-        title="Each one is checked again at its time and held back if they replied. Each goes in its recipient's working hours."
-        data-testid="queue-next"
-      >
-        <span className="font-medium text-ink">
-          {total} {total === 1 ? 'email' : 'emails'} scheduled.
-        </span>{' '}
-        Next: {firstWho?.displayName ?? 'someone'},{' '}
-        {new Date(first.sendAt!).toLocaleDateString('en-US', { weekday: 'short' })}{' '}
-        {clockTime(new Date(first.sendAt!))}.
-      </p>
-      {batches.length > 0 && (
-        <ul className="mt-5 divide-y divide-line-2 border-y border-line-2" data-testid="queue-batches">
-          {batches.map(({ batch: b, progress: p }) => (
-            <li
-              key={b.id}
-              className="py-3 flex flex-wrap items-center gap-x-4 gap-y-2"
-              data-testid="queue-batch"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="text-[13.5px] font-medium">{b.name}</div>
-                <div className="text-[12.5px] text-ink-3 tabular">
-                  {p.sent} sent · {p.replied} replied · {p.scheduled} to go
-                </div>
-              </div>
-              <span className="h-1.5 w-28 rounded-full bg-line-2 overflow-hidden" aria-hidden>
-                <span
-                  className="block h-full bg-accent"
-                  style={{ width: `${Math.round((p.sent / Math.max(1, p.total)) * 100)}%` }}
-                />
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className={TAP}
-                loading={busy === `rest:${b.id}`}
-                onClick={() => void cancelRest(b)}
-                data-testid="queue-cancel-rest"
-              >
-                Cancel the rest
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="mt-6 space-y-7">
+      <div className="flex items-center justify-between gap-3">
+        <p
+          className="text-[13.5px] font-medium"
+          // how the queue behaves is on hover, not a standing second line
+          title="Each one is checked again at its time and held back if they replied. Each goes in its recipient's working hours."
+          data-testid="queue-next"
+        >
+          {total} {total === 1 ? 'email' : 'emails'} scheduled
+        </p>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={TAP}
+          loading={busy === 'all'}
+          onClick={() => void cancelAll()}
+          data-testid="queue-cancel-all"
+        >
+          Cancel all
+        </Button>
+      </div>
+      <div className="mt-4 space-y-7">
         {days.map((d) => (
           <section key={d.key} data-testid="queue-day">
-            <div className="mb-2 flex items-center gap-3">
+            <div className="mb-2 flex items-baseline gap-2">
               <h3 className="text-[13.5px] font-semibold">{d.label}</h3>
-              <span className="h-1.5 w-20 rounded-full bg-line-2 overflow-hidden" aria-hidden>
-                <span
-                  className="block h-full bg-accent"
-                  style={{ width: `${Math.min(100, (d.rows.length / cap) * 100)}%` }}
-                />
-              </span>
-              <span className="text-[12px] text-ink-3 tabular" data-testid="queue-day-count">
-                {d.rows.length} of {cap}
-              </span>
+              {d.rows.length >= cap && (
+                <span className="text-[12px] text-ink-3" data-testid="queue-day-full">
+                  Daily limit reached
+                </span>
+              )}
             </div>
             <ul className="divide-y divide-line-2 border-y border-line-2">
               {d.rows.map((o) => {
