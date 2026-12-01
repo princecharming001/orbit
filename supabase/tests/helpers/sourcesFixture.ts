@@ -190,7 +190,7 @@ export async function seedStudent(t: TestDb, o: SeedOptions): Promise<Seeded> {
     await tie('ben', 'cara', 'linkedin_mutual', 0.3, 0.95, { source: 'unipile' });
     await tie('ana', 'dev', 'email_cc', 0.4, 0.8, { threads: 1 });
     await tie('dev', 'cara', 'email_exchange', 0.5, 0.9, { threads: 1, messages: 2 });
-    await db.sql`insert into orbit.tie_labels (user_id, person_id, closeness) values (${u}::uuid, ${people.ana!}::uuid, 4)`;
+    await db.sql`insert into orbit.tie_labels (user_id, person_id, closeness, updated_at) values (${u}::uuid, ${people.ana!}::uuid, 4, ${NOW.toISOString()}::timestamptz)`;
   } else {
     await person('eve', 'Eve Ford', { sources: ['manual'], title: 'Student', org: 'Stanford' });
     await db.sql`insert into orbit.notes (user_id, person_ids, source, occurred_at, raw_text)

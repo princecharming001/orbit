@@ -176,8 +176,8 @@
           ],
           "names": {
             "person:Cara Diaz": "Cara Diaz",
-            "person:Dev Shah": "Dev Shah",
             "person:Ana Lopez": "Ana Lopez",
+            "person:Dev Shah": "Dev Shah",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
@@ -260,8 +260,8 @@
           ],
           "names": {
             "person:Cara Diaz": "Cara Diaz",
-            "person:Dev Shah": "Dev Shah",
             "person:Ana Lopez": "Ana Lopez",
+            "person:Dev Shah": "Dev Shah",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
@@ -278,7 +278,7 @@
         "people": [
           {
             "coldPitch": null,
-            "connectorAt": "2026-12-01T12:20:39.115+00:00",
+            "connectorAt": "2026-11-01T12:00:00+00:00",
             "connectorReason": "email",
             "connectorStrength": 0.907,
             "currentOrganizationId": null,
