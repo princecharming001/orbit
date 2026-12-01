@@ -36,7 +36,7 @@ async function staleCard(kind: Suggestion['kind'] = 'follow_up_bump'): Promise<S
     personId: PITCHER,
     channel: 'linkedin',
     kind: 'bump',
-    bodyDraft: 'Hi Brandon, just following up.',
+    bodyDraft: 'Hi Tom, just following up.',
     status: 'draft',
     createdAt: at,
     updatedAt: at,
@@ -47,7 +47,7 @@ async function staleCard(kind: Suggestion['kind'] = 'follow_up_bump'): Promise<S
     kind,
     personId: PITCHER,
     dedupeKey: `${kind}:${PITCHER}:${draftId}`,
-    reasonText: 'Follow up with Brandon',
+    reasonText: 'Follow up with Tom',
     signals: {},
     payload: {},
     priorityScore: 0.99,
@@ -131,11 +131,11 @@ describe('the demo cold pitch', () => {
 
   it('is still found by name, after everyone else', async () => {
     const people = await db.people.where('userId').equals(user.id).toArray();
-    expect(rankPeople(people, 'Brandon').map((p) => p.id)).toContain(PITCHER);
+    expect(rankPeople(people, 'Kessler').map((p) => p.id)).toContain(PITCHER);
     expect(rankPeople(people, '', 50).map((p) => p.id)).not.toContain(PITCHER);
     const named = rankPeople(
       [...people, { ...(await pitcher()), id: 'twin', coldPitch: undefined } as Person],
-      'Brandon Kessler',
+      'Tom Kessler',
     );
     expect(named.map((p) => p.id)).toEqual(['twin', PITCHER]);
     const list = filterPeople(people, { activeChat: new Set(), targetNames: new Set(), sort: 'name' });

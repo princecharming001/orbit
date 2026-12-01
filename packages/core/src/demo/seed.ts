@@ -2761,7 +2761,7 @@ export function buildDemoDataset(
     const connected = businessDay(now, -9, 11);
     const pitcher = addPerson({
       id: 'p904',
-      first: 'Brandon',
+      first: 'Tom',
       last: 'Kessler',
       org: 'leadflow',
       title: 'Business Development Representative',
