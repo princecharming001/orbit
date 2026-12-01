@@ -13,7 +13,7 @@ type Table = {
   get(id: string): Promise<Row | undefined>;
   toArray(): Promise<Row[]>;
 };
-type Db = Record<'users' | 'people' | 'threads' | 'messages' | 'chats' | 'outbound' | 'suggestions', Table>;
+type Db = Record<'users' | 'people' | 'threads' | 'messages' | 'chats' | 'outbound' | 'suggestions' | 'kv', Table>;
 
 const pipelineCard = (page: Page, name: string) =>
   page.locator('[data-testid^="chat-card-"]').filter({ hasText: name });
@@ -206,6 +206,19 @@ test.describe('a reply read as a no', () => {
     page,
   }) => {
     await loadDemo(page);
+    // the check this page ran on opening is done first: otherwise it reads the reply below before the reload, and the
+    // page that opens next has nothing new to say
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            const db = (window as unknown as { __orbitDb: Db }).__orbitDb;
+            const user = (await db.users.toArray())[0];
+            return !!user && !!(await db.kv.get(`replies-check:${user.id}`));
+          }),
+        { timeout: 60_000 },
+      )
+      .toBe(true);
     await seedDecline(page);
     // the app opens again: the reply check reads the new reply
     await page.goto('pipeline');

@@ -10,6 +10,14 @@ import { undoCloseWithToast } from './ReplyAsks';
 const TELL_MAX = 3;
 
 /**
+ * When this tab opened, and the closes already said in it. Kept for the tab, not for one mount of the watcher: a check
+ * another part of the app starts as a page opens can close a chat a moment before the watcher mounts, and that close
+ * is still news; a watcher mounted again (signing out and in) says nothing twice.
+ */
+const tabOpenedAt = new Date().toISOString();
+const toldInTab = new Set<string>();
+
+/**
  * Checks for replies while the app is open (engine/checkReplies.ts): once when it opens, about every ten minutes
  * after that (at random), and when the window comes back after five minutes away. Mounted once in the app shell, next to the outbox
  * scheduler. Quiet: the board and Drafts update live, and the line under their titles says when the last check was.
@@ -27,8 +35,6 @@ export function ReplyWatch() {
   const userId = user?.id;
   const ready = !!user?.onboardingCompletedAt;
   // chats closed since this tab opened: each is said once
-  const since = useRef(new Date().toISOString());
-  const told = useRef(new Set<string>());
   const closed = useLiveQuery(
     () =>
       userId && ready
@@ -40,7 +46,7 @@ export function ReplyWatch() {
                 s.kind === 'needs_you' &&
                 s.status === 'pending' &&
                 !!s.payload.closed &&
-                s.createdAt >= since.current,
+                s.createdAt >= tabOpenedAt,
             )
             .toArray()
         : [],
@@ -49,8 +55,8 @@ export function ReplyWatch() {
   useEffect(() => {
     const who = userRef.current;
     if (!who || !closed?.length) return;
-    const fresh = closed.filter((s) => !told.current.has(s.id));
-    for (const s of fresh) told.current.add(s.id);
+    const fresh = closed.filter((s) => !toldInTab.has(s.id));
+    for (const s of fresh) toldInTab.add(s.id);
     for (const s of fresh.slice(0, TELL_MAX))
       toast.push({
         text: s.reasonText,
