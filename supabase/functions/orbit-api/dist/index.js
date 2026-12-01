@@ -18556,6 +18556,257 @@ var callRoutes = {
   "/meet/notes": { method: "POST", auth: true, run: meetNotes }
 };
 
+// packages/core/src/recommend/title.ts
+var FUNCTION_TITLE = {
+  swe: /\b(software|engineer|developer|swe|sde|backend|frontend|full[- ]?stack|ml engineer|infrastructure|platform)\b/i,
+  pm: /\b(product manager|product lead|\bpm\b|head of product|product owner|associate product)\b/i,
+  ib: /\b(investment bank(ing|er)?|m&a|mergers|capital markets|leveraged finance|ecm|dcm|restructuring)\b/i,
+  consulting: /\b(consult(ant|ing)?|strategy|bain|mckinsey|bcg|boston consulting|deloitte|accenture|oliver wyman|kearney|engagement manager)\b/i,
+  data: /\b(data (scientist|analyst|engineer)|analytics|machine learning|ml|ai research|quant)\b/i,
+  design: /\b(designer|design lead|ux|product design|ui)\b/i,
+  finance: /\b(finance|fp&a|treasury|controller|accounting|private equity|hedge fund|asset management|wealth|credit|lending|underwriting)\b/i,
+  marketing: /\b(marketing|growth|brand|content|communications|demand gen)\b/i,
+  research: /\b(research|scientist|lab|phd|postdoc)\b/i,
+  vc: /\b(venture|vc|investor|principal|partner)\b/i,
+  ops: /\b(operations|ops|chief of staff|bizops|strategy & operations)\b/i
+};
+var FUNCTION_SEARCH_TITLE = {
+  swe: "Software Engineer",
+  pm: "Product Manager",
+  ib: "Investment Banking Analyst",
+  consulting: "Consultant",
+  data: "Data Scientist",
+  design: "Product Designer",
+  finance: "Financial Analyst",
+  marketing: "Marketing Manager",
+  research: "Research Scientist",
+  vc: "Venture Capital Investor",
+  ops: "Operations Associate"
+};
+var PHRASES = [
+  [/\bsr\b\.?/g, "senior"],
+  [/\bjr\b\.?/g, "junior"],
+  [/\b(swe|sde)\b/g, "software engineer"],
+  [/\bapm\b/g, "associate product manager"],
+  [/\btpm\b/g, "technical program manager"],
+  [/\bpm\b/g, "product manager"],
+  [/\bib\b/g, "investment banking"],
+  [/\bsvp\b/g, "senior vice president"],
+  [/\bevp\b/g, "executive vice president"],
+  [/\bvp\b/g, "vice president"],
+  [/\bmd\b/g, "managing director"],
+  [/\bmgr\b\.?/g, "manager"],
+  [/\bengr?\b\.?/g, "engineer"],
+  [/\bassoc\b\.?/g, "associate"],
+  [/\bmktg\b|\bmkt\b/g, "marketing"],
+  [/\bbiz ?dev\b|\bbd\b/g, "business development"],
+  [/\bm&a\b/g, "mergers acquisitions"],
+  [/\bfp&a\b/g, "financial planning analysis"],
+  [/\bs&t\b/g, "sales trading"],
+  [/\bpe\b/g, "private equity"],
+  [/\bvc\b/g, "venture capital"],
+  [/\bhr\b/g, "people"],
+  [/\bceo\b/g, "chief executive officer"],
+  [/\bcto\b/g, "chief technology officer"],
+  [/\bcoo\b/g, "chief operating officer"],
+  [/\bcfo\b/g, "chief financial officer"],
+  [/\bcpo\b/g, "chief product officer"],
+  [/\bcmo\b/g, "chief marketing officer"],
+  [/\bco-?founder\b/g, "founder"],
+  [/\bfull[- ]?stack\b/g, "fullstack"],
+  [/\bfront[- ]?end\b/g, "frontend"],
+  [/\bback[- ]?end\b/g, "backend"],
+  [/\bmachine learning\b/g, "ml"],
+  [/\bartificial intelligence\b/g, "ai"],
+  [/\buser experience\b/g, "ux"],
+  [/\bnew grad(uate)?\b/g, "entry"]
+];
+var WORD_FORM = {
+  engineering: "engineer",
+  engineers: "engineer",
+  consulting: "consultant",
+  consultants: "consultant",
+  banking: "banker",
+  bank: "banker",
+  bankers: "banker",
+  management: "manager",
+  managers: "manager",
+  managing: "managing",
+  science: "scientist",
+  sciences: "scientist",
+  analytics: "analyst",
+  analysis: "analyst",
+  analysts: "analyst",
+  designer: "design",
+  designers: "design",
+  designing: "design",
+  marketer: "marketing",
+  researcher: "research",
+  researchers: "research",
+  strategist: "strategy",
+  strategic: "strategy",
+  financial: "finance",
+  trader: "trading",
+  traders: "trading",
+  products: "product",
+  developers: "developer",
+  development: "development",
+  investments: "investment",
+  investing: "investment",
+  operation: "operations",
+  internship: "intern",
+  interns: "intern",
+  programs: "program",
+  programme: "program",
+  technologies: "technology",
+  technical: "technology",
+  sales: "sales"
+};
+var LEVEL_WORDS = /* @__PURE__ */ new Set([
+  "intern",
+  "summer",
+  "coop",
+  "co",
+  "op",
+  "junior",
+  "senior",
+  "staff",
+  "principal",
+  "lead",
+  "head",
+  "chief",
+  "vice",
+  "president",
+  "director",
+  "managing",
+  "executive",
+  "entry",
+  "level",
+  "incoming",
+  "aspiring",
+  "founder",
+  "owner",
+  "partner",
+  "officer",
+  "apprentice",
+  "trainee"
+]);
+var STOP2 = /* @__PURE__ */ new Set([
+  "a",
+  "an",
+  "and",
+  "at",
+  "for",
+  "in",
+  "of",
+  "on",
+  "the",
+  "to",
+  "with",
+  "team",
+  "group",
+  "global",
+  "i",
+  "ii",
+  "iii",
+  "iv",
+  "v",
+  "l1",
+  "l2",
+  "l3",
+  "l4",
+  "l5",
+  "l6",
+  "l7",
+  "l8",
+  "l9"
+]);
+var NEAR = {
+  ml: ["ai", "data"],
+  ai: ["ml"],
+  ux: ["design", "ui"],
+  ui: ["design", "ux"],
+  design: ["ux", "ui"],
+  developer: ["engineer"],
+  engineer: ["developer"],
+  frontend: ["fullstack"],
+  backend: ["fullstack", "infrastructure", "platform"],
+  fullstack: ["frontend", "backend"],
+  investment: ["banker", "investor"],
+  investor: ["investment", "venture"],
+  venture: ["investor"],
+  strategy: ["consultant", "operations"],
+  operations: ["strategy"]
+};
+function normalizeTitle(title) {
+  if (!title) return "";
+  let s = ` ${stripDiacritics(title).toLowerCase()} `;
+  s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+  for (const [re, to] of PHRASES) s = s.replace(re, ` ${to} `);
+  return s.replace(/[^a-z0-9&+#\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+function wordForm(w) {
+  const f2 = WORD_FORM[w];
+  if (f2) return f2;
+  if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us")) return w.slice(0, -1);
+  return w;
+}
+function titleWords(title) {
+  const out = [];
+  for (const raw of normalizeTitle(title).split(" ")) {
+    if (!raw || STOP2.has(raw) || /^\d+$/.test(raw)) continue;
+    const w = wordForm(raw);
+    if (LEVEL_WORDS.has(w) || STOP2.has(w)) continue;
+    if (!out.includes(w)) out.push(w);
+  }
+  return out;
+}
+function withoutLadder(t) {
+  return t.replace(/\s+\b(i{1,3}|iv|v|[1-5]|l[1-9])\s*$/i, "").trim();
+}
+function titleLevel(title) {
+  const t = ` ${withoutLadder(normalizeTitle(title))} `;
+  if (!t.trim()) return void 0;
+  if (/\b(intern|internship|summer analyst|summer associate|co ?op|student|undergraduate|incoming|aspiring|candidate|trainee)\b/.test(
+    t
+  ))
+    return "student";
+  if (/\bchief of staff\b/.test(t)) return "senior";
+  if (/\bvice president\b/.test(t)) return "vp";
+  if (/\b(chief|founder|owner|president|managing director|general partner|managing partner|partner|executive director)\b/.test(
+    t
+  ))
+    return "exec";
+  if (/\b(director|head of|head)\b/.test(t)) return "director";
+  if (/\b(principal|staff|tech lead|team lead|lead|engineering manager|general manager|senior manager|people manager|manager of)\b/.test(
+    t
+  ))
+    return "lead";
+  if (/\b(senior|engagement manager)\b/.test(t)) return "senior";
+  if (/\b(junior|associate|analyst|entry|apprentice|fellow|assistant|graduate)\b/.test(t)) return "entry";
+  return "mid";
+}
+function titleStatus(text5) {
+  const t = ` ${(text5 ?? "").toLowerCase()} `;
+  if (/\b(aspiring|seeking|looking for|open to (work|opportunities|roles)|future|hopeful|wannabe)\b/.test(t))
+    return "aspiring";
+  if (/\bincoming\b/.test(t)) return "incoming";
+  if (/\b(student|undergrad(uate)?|candidate|class of|studying|major(ing)?|freshman|sophomore|junior at|senior at)\b|'\d{2}\b/.test(
+    t
+  ))
+    return "student";
+  return "working";
+}
+for (const table of [FUNCTION_TITLE, FUNCTION_SEARCH_TITLE, WORD_FORM, NEAR])
+  Object.setPrototypeOf(table, null);
+
+// packages/core/src/recommend/quality.ts
+var PICTO = /\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu;
+function unnamedProfile(name) {
+  const s = (name ?? "").replace(PICTO, " ").replace(/\s+/g, " ").trim();
+  return !s || /^linkedin member$/i.test(s) || !/\p{L}{2}/u.test(s);
+}
+
 // supabase/functions/orbit-api/routes/discover.ts
 var DISCOVER_SEARCHES_PER_DAY = 15;
 var MAX_SEARCHES_PER_REFRESH = 4;
@@ -18733,6 +18984,7 @@ async function refresh2(ctx) {
         for (const [i, p2] of people.entries()) {
           if (had.has(p2.memberId) || taken.has(p2.memberId) || exclude.has(p2.memberId)) continue;
           if (isKnown(known, p2.memberId, p2.profileUrl)) continue;
+          if (unnamedProfile(p2.name)) continue;
           had.add(p2.memberId);
           const candidate = {
             name: p2.name,
@@ -22384,257 +22636,6 @@ function rankCompanyTargets(input) {
     chosen.push(x);
   }
   return chosen;
-}
-
-// packages/core/src/recommend/title.ts
-var FUNCTION_TITLE = {
-  swe: /\b(software|engineer|developer|swe|sde|backend|frontend|full[- ]?stack|ml engineer|infrastructure|platform)\b/i,
-  pm: /\b(product manager|product lead|\bpm\b|head of product|product owner|associate product)\b/i,
-  ib: /\b(investment bank(ing|er)?|m&a|mergers|capital markets|leveraged finance|ecm|dcm|restructuring)\b/i,
-  consulting: /\b(consult(ant|ing)?|strategy|bain|mckinsey|bcg|boston consulting|deloitte|accenture|oliver wyman|kearney|engagement manager)\b/i,
-  data: /\b(data (scientist|analyst|engineer)|analytics|machine learning|ml|ai research|quant)\b/i,
-  design: /\b(designer|design lead|ux|product design|ui)\b/i,
-  finance: /\b(finance|fp&a|treasury|controller|accounting|private equity|hedge fund|asset management|wealth|credit|lending|underwriting)\b/i,
-  marketing: /\b(marketing|growth|brand|content|communications|demand gen)\b/i,
-  research: /\b(research|scientist|lab|phd|postdoc)\b/i,
-  vc: /\b(venture|vc|investor|principal|partner)\b/i,
-  ops: /\b(operations|ops|chief of staff|bizops|strategy & operations)\b/i
-};
-var FUNCTION_SEARCH_TITLE = {
-  swe: "Software Engineer",
-  pm: "Product Manager",
-  ib: "Investment Banking Analyst",
-  consulting: "Consultant",
-  data: "Data Scientist",
-  design: "Product Designer",
-  finance: "Financial Analyst",
-  marketing: "Marketing Manager",
-  research: "Research Scientist",
-  vc: "Venture Capital Investor",
-  ops: "Operations Associate"
-};
-var PHRASES = [
-  [/\bsr\b\.?/g, "senior"],
-  [/\bjr\b\.?/g, "junior"],
-  [/\b(swe|sde)\b/g, "software engineer"],
-  [/\bapm\b/g, "associate product manager"],
-  [/\btpm\b/g, "technical program manager"],
-  [/\bpm\b/g, "product manager"],
-  [/\bib\b/g, "investment banking"],
-  [/\bsvp\b/g, "senior vice president"],
-  [/\bevp\b/g, "executive vice president"],
-  [/\bvp\b/g, "vice president"],
-  [/\bmd\b/g, "managing director"],
-  [/\bmgr\b\.?/g, "manager"],
-  [/\bengr?\b\.?/g, "engineer"],
-  [/\bassoc\b\.?/g, "associate"],
-  [/\bmktg\b|\bmkt\b/g, "marketing"],
-  [/\bbiz ?dev\b|\bbd\b/g, "business development"],
-  [/\bm&a\b/g, "mergers acquisitions"],
-  [/\bfp&a\b/g, "financial planning analysis"],
-  [/\bs&t\b/g, "sales trading"],
-  [/\bpe\b/g, "private equity"],
-  [/\bvc\b/g, "venture capital"],
-  [/\bhr\b/g, "people"],
-  [/\bceo\b/g, "chief executive officer"],
-  [/\bcto\b/g, "chief technology officer"],
-  [/\bcoo\b/g, "chief operating officer"],
-  [/\bcfo\b/g, "chief financial officer"],
-  [/\bcpo\b/g, "chief product officer"],
-  [/\bcmo\b/g, "chief marketing officer"],
-  [/\bco-?founder\b/g, "founder"],
-  [/\bfull[- ]?stack\b/g, "fullstack"],
-  [/\bfront[- ]?end\b/g, "frontend"],
-  [/\bback[- ]?end\b/g, "backend"],
-  [/\bmachine learning\b/g, "ml"],
-  [/\bartificial intelligence\b/g, "ai"],
-  [/\buser experience\b/g, "ux"],
-  [/\bnew grad(uate)?\b/g, "entry"]
-];
-var WORD_FORM = {
-  engineering: "engineer",
-  engineers: "engineer",
-  consulting: "consultant",
-  consultants: "consultant",
-  banking: "banker",
-  bank: "banker",
-  bankers: "banker",
-  management: "manager",
-  managers: "manager",
-  managing: "managing",
-  science: "scientist",
-  sciences: "scientist",
-  analytics: "analyst",
-  analysis: "analyst",
-  analysts: "analyst",
-  designer: "design",
-  designers: "design",
-  designing: "design",
-  marketer: "marketing",
-  researcher: "research",
-  researchers: "research",
-  strategist: "strategy",
-  strategic: "strategy",
-  financial: "finance",
-  trader: "trading",
-  traders: "trading",
-  products: "product",
-  developers: "developer",
-  development: "development",
-  investments: "investment",
-  investing: "investment",
-  operation: "operations",
-  internship: "intern",
-  interns: "intern",
-  programs: "program",
-  programme: "program",
-  technologies: "technology",
-  technical: "technology",
-  sales: "sales"
-};
-var LEVEL_WORDS = /* @__PURE__ */ new Set([
-  "intern",
-  "summer",
-  "coop",
-  "co",
-  "op",
-  "junior",
-  "senior",
-  "staff",
-  "principal",
-  "lead",
-  "head",
-  "chief",
-  "vice",
-  "president",
-  "director",
-  "managing",
-  "executive",
-  "entry",
-  "level",
-  "incoming",
-  "aspiring",
-  "founder",
-  "owner",
-  "partner",
-  "officer",
-  "apprentice",
-  "trainee"
-]);
-var STOP2 = /* @__PURE__ */ new Set([
-  "a",
-  "an",
-  "and",
-  "at",
-  "for",
-  "in",
-  "of",
-  "on",
-  "the",
-  "to",
-  "with",
-  "team",
-  "group",
-  "global",
-  "i",
-  "ii",
-  "iii",
-  "iv",
-  "v",
-  "l1",
-  "l2",
-  "l3",
-  "l4",
-  "l5",
-  "l6",
-  "l7",
-  "l8",
-  "l9"
-]);
-var NEAR = {
-  ml: ["ai", "data"],
-  ai: ["ml"],
-  ux: ["design", "ui"],
-  ui: ["design", "ux"],
-  design: ["ux", "ui"],
-  developer: ["engineer"],
-  engineer: ["developer"],
-  frontend: ["fullstack"],
-  backend: ["fullstack", "infrastructure", "platform"],
-  fullstack: ["frontend", "backend"],
-  investment: ["banker", "investor"],
-  investor: ["investment", "venture"],
-  venture: ["investor"],
-  strategy: ["consultant", "operations"],
-  operations: ["strategy"]
-};
-function normalizeTitle(title) {
-  if (!title) return "";
-  let s = ` ${stripDiacritics(title).toLowerCase()} `;
-  s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
-  for (const [re, to] of PHRASES) s = s.replace(re, ` ${to} `);
-  return s.replace(/[^a-z0-9&+#\s]/g, " ").replace(/\s+/g, " ").trim();
-}
-function wordForm(w) {
-  const f2 = WORD_FORM[w];
-  if (f2) return f2;
-  if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us")) return w.slice(0, -1);
-  return w;
-}
-function titleWords(title) {
-  const out = [];
-  for (const raw of normalizeTitle(title).split(" ")) {
-    if (!raw || STOP2.has(raw) || /^\d+$/.test(raw)) continue;
-    const w = wordForm(raw);
-    if (LEVEL_WORDS.has(w) || STOP2.has(w)) continue;
-    if (!out.includes(w)) out.push(w);
-  }
-  return out;
-}
-function withoutLadder(t) {
-  return t.replace(/\s+\b(i{1,3}|iv|v|[1-5]|l[1-9])\s*$/i, "").trim();
-}
-function titleLevel(title) {
-  const t = ` ${withoutLadder(normalizeTitle(title))} `;
-  if (!t.trim()) return void 0;
-  if (/\b(intern|internship|summer analyst|summer associate|co ?op|student|undergraduate|incoming|aspiring|candidate|trainee)\b/.test(
-    t
-  ))
-    return "student";
-  if (/\bchief of staff\b/.test(t)) return "senior";
-  if (/\bvice president\b/.test(t)) return "vp";
-  if (/\b(chief|founder|owner|president|managing director|general partner|managing partner|partner|executive director)\b/.test(
-    t
-  ))
-    return "exec";
-  if (/\b(director|head of|head)\b/.test(t)) return "director";
-  if (/\b(principal|staff|tech lead|team lead|lead|engineering manager|general manager|senior manager|people manager|manager of)\b/.test(
-    t
-  ))
-    return "lead";
-  if (/\b(senior|engagement manager)\b/.test(t)) return "senior";
-  if (/\b(junior|associate|analyst|entry|apprentice|fellow|assistant|graduate)\b/.test(t)) return "entry";
-  return "mid";
-}
-function titleStatus(text5) {
-  const t = ` ${(text5 ?? "").toLowerCase()} `;
-  if (/\b(aspiring|seeking|looking for|open to (work|opportunities|roles)|future|hopeful|wannabe)\b/.test(t))
-    return "aspiring";
-  if (/\bincoming\b/.test(t)) return "incoming";
-  if (/\b(student|undergrad(uate)?|candidate|class of|studying|major(ing)?|freshman|sophomore|junior at|senior at)\b|'\d{2}\b/.test(
-    t
-  ))
-    return "student";
-  return "working";
-}
-for (const table of [FUNCTION_TITLE, FUNCTION_SEARCH_TITLE, WORD_FORM, NEAR])
-  Object.setPrototypeOf(table, null);
-
-// packages/core/src/recommend/quality.ts
-var PICTO = /\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu;
-function unnamedProfile(name) {
-  const s = (name ?? "").replace(PICTO, " ").replace(/\s+/g, " ").trim();
-  return !s || /^linkedin member$/i.test(s) || !/\p{L}{2}/u.test(s);
 }
 
 // packages/core/src/recommend/wantToMeet.ts

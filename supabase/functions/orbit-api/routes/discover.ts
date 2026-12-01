@@ -22,6 +22,8 @@
  * MAX_SEARCHES_PER_REFRESH per call. A search is not a look at one person, so the swarm limit (linkedinTargets.ts) has
  * nothing to ask; no profile is read here.
  */
+
+import { unnamedProfile } from '../../../../packages/core/src/recommend/quality.ts';
 import { badRequest, json } from '../../_shared/http.ts';
 import { linkedInSlugOf } from '../../_shared/providers/unipileResearch.ts';
 import { createUnipileSync, type UnipileFound } from '../../_shared/providers/unipileSync.ts';
@@ -269,6 +271,8 @@ async function refresh(ctx: Ctx): Promise<Response> {
         for (const [i, p] of people.entries()) {
           if (had.has(p.memberId) || taken.has(p.memberId) || exclude.has(p.memberId)) continue;
           if (isKnown(known, p.memberId, p.profileUrl)) continue;
+          // LinkedIn Member and other unnamed profiles: nothing to write to, and the address does not open
+          if (unnamedProfile(p.name)) continue;
           had.add(p.memberId);
           const candidate = {
             name: p.name,
