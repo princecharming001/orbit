@@ -27,7 +27,10 @@
  *   after a chat turn) and `resume` (reading their resume) are structured-output calls with one message, no tools, no
  *   thinking, a small max_tokens and body, counted in the same minute, day and global counters as the chat and in a
  *   daily counter of their own (resumes 5 a day, memory reads 200, until raised); over that one the proxy answers 429
- *   `x-orbit-limit: call`, which leaves the chat alone
+ *   `x-orbit-limit: call`, which leaves the chat alone. `smalltalk` is the chat's fast path for a greeting or a thanks:
+ *   the light model only, no tools, no thinking, a few short messages and a short answer
+ * - `GET .../warm`: wakes the function and loads its cached settings while the student is still typing, so the first
+ *   message does not wait for them; it answers 204 and calls nothing upstream
  *
  * Responses, including the SSE stream, pass through unchanged. Kept free of Deno APIs so it runs under Node tests.
  */
@@ -54,8 +57,8 @@ export const MAX_TOKENS = 16_000;
 export const MAX_BODY_BYTES = 1_500_000;
 
 /** The kinds of call the proxy forwards: the chat, and small structured reads. */
-export type CallType = 'chat' | 'memory' | 'resume' | 'rapport' | 'judge';
-export const CALL_TYPES: readonly CallType[] = ['chat', 'memory', 'resume', 'rapport', 'judge'];
+export type CallType = 'chat' | 'memory' | 'resume' | 'rapport' | 'judge' | 'smalltalk';
+export const CALL_TYPES: readonly CallType[] = ['chat', 'memory', 'resume', 'rapport', 'judge', 'smalltalk'];
 /** Per call type: the largest max_tokens and request body allowed (the chat keeps MAX_TOKENS and MAX_BODY_BYTES). */
 export const CALL_LIMITS: Record<Exclude<CallType, 'chat'>, { maxTokens: number; maxBytes: number }> = {
   memory: { maxTokens: 1024, maxBytes: 60_000 },
@@ -64,7 +67,11 @@ export const CALL_LIMITS: Record<Exclude<CallType, 'chat'>, { maxTokens: number;
   rapport: { maxTokens: 300, maxBytes: 24_000 },
   // network search (plan 32 §6.6): whether up to a dozen people meet an ask, with the words it rests on
   judge: { maxTokens: 2048, maxBytes: 60_000 },
+  // the chat's fast path for small talk: the student's context, a few recent lines and a one or two sentence answer
+  smalltalk: { maxTokens: 400, maxBytes: 40_000 },
 };
+/** The most messages a small-talk call may carry: the last few lines of the conversation and the student's own. */
+export const SMALLTALK_MAX_MESSAGES = 13;
 
 export interface Limits {
   perMinute: number;
@@ -81,6 +88,7 @@ export const DEFAULT_CALL_PER_DAY: Record<Exclude<CallType, 'chat'>, number> = {
   resume: 50,
   rapport: 3000,
   judge: 5000,
+  smalltalk: 3000,
 };
 /**
  * Requests a day across everyone who is not signed in: a fifth of the day's count for everyone, so callers without
@@ -293,6 +301,12 @@ export function rejectCall(call: CallType, body: unknown, bytes: number): string
   if (b.tools !== undefined || b.tool_choice !== undefined) return `A ${call} request takes no tools.`;
   const thinking = b.thinking as { type?: unknown } | undefined;
   if (thinking !== undefined && thinking?.type !== 'disabled') return `A ${call} request takes no thinking.`;
+  if (call === 'smalltalk') {
+    if (!LIGHT_MODELS.has(String(b.model))) return 'Small talk runs on the light model here.';
+    if (!Array.isArray(b.messages) || b.messages.length > SMALLTALK_MAX_MESSAGES)
+      return `A smalltalk request is at most ${SMALLTALK_MAX_MESSAGES} messages.`;
+    return undefined;
+  }
   if (!Array.isArray(b.messages) || b.messages.length !== 1) return `A ${call} request is one message.`;
   return undefined;
 }
@@ -483,12 +497,16 @@ export function meter(
     totals.webSearches += u.server_tool_use?.web_search_requests ?? 0;
     totals.usd += usd;
   };
-  const priced = async (u: Usage) => {
+  // the charges go to the spend store while the answer keeps streaming: awaiting each one here held the next chunk
+  // (the first words) back for a round trip to the database. They are all settled before the stream closes.
+  const charges: Promise<void>[] = [];
+  const priced = (u: Usage) => {
     const usd = answerCost(model, u);
     tally(u, usd);
-    await safely(usd);
+    charges.push(safely(usd));
   };
   const finish = async () => {
+    await Promise.all(charges);
     if (!done || !seen) return;
     try {
       await done({ ...totals, usd: Math.round(totals.usd * 100_000) / 100_000 });
@@ -504,7 +522,7 @@ export function meter(
       // metering never breaks the answer
     }
   };
-  const onEvent = async (data: string) => {
+  const onEvent = (data: string) => {
     let d: {
       type?: string;
       message?: { model?: string; usage?: Partial<Usage> };
@@ -524,14 +542,14 @@ export function meter(
         cache_read_input_tokens: u.cache_read_input_tokens ?? 0,
         cache_creation_input_tokens: u.cache_creation_input_tokens ?? 0,
       };
-      await priced(started);
+      priced(started);
     } else if (d.type === 'message_delta' && d.usage) {
       // the totals at the end: the output, the searches, and any input read after the start (a web search's results
       // are read in further passes), less what message_start already charged
       const u = d.usage;
       const more = (n: number | null | undefined, had: number | null | undefined) =>
         Math.max(0, (n ?? 0) - (had ?? 0));
-      await priced({
+      priced({
         input_tokens: more(u.input_tokens, started.input_tokens),
         output_tokens: u.output_tokens ?? 0,
         cache_read_input_tokens: more(u.cache_read_input_tokens, started.cache_read_input_tokens),
@@ -542,7 +560,7 @@ export function meter(
   };
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
-      async transform(chunk, controller) {
+      transform(chunk, controller) {
         controller.enqueue(chunk);
         pending += decoder.decode(chunk, { stream: true });
         if (!stream) return;
@@ -550,7 +568,7 @@ export function meter(
         while (nl >= 0) {
           const line = pending.slice(0, nl).trim();
           pending = pending.slice(nl + 1);
-          if (line.startsWith('data:')) await onEvent(line.slice(5).trim());
+          if (line.startsWith('data:')) onEvent(line.slice(5).trim());
           nl = pending.indexOf('\n');
         }
       },
@@ -558,7 +576,7 @@ export function meter(
         pending += decoder.decode();
         if (stream) {
           const line = pending.trim();
-          if (line.startsWith('data:')) await onEvent(line.slice(5).trim());
+          if (line.startsWith('data:')) onEvent(line.slice(5).trim());
           await finish();
           return;
         }
@@ -566,7 +584,7 @@ export function meter(
           const d = JSON.parse(pending) as { model?: string; usage?: Usage };
           if (d.usage) {
             model = d.model;
-            await priced(d.usage);
+            priced(d.usage);
           }
         } catch {
           // not an answer we can price
@@ -581,12 +599,30 @@ export function meter(
 const ANON_POOL_MESSAGE =
   'Orbit’s shared Claude has done enough for today without a sign-in. Sign in, or add your own Anthropic key in Settings, to keep chatting.';
 
+/** A setting given as a value or a lookup; a lookup that fails reads as unset. */
+async function settingOf<T>(v: T | (() => Promise<T>) | undefined): Promise<T | undefined> {
+  try {
+    return typeof v === 'function' ? await (v as () => Promise<T>)() : v;
+  } catch {
+    return undefined;
+  }
+}
+
 export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response> {
   const limits = deps.limits ?? DEFAULT_LIMITS;
   const cap = deps.capUsd ?? DEFAULT_CAP_USD;
   const monthCap = deps.monthlyUsd ?? DEFAULT_MONTHLY_USD;
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
+  // the settings every request reads, together: each lookup is cached for minutes, but on a cold start they were four
+  // database round trips one after another before anything else happened
+  const settings = () =>
+    Promise.all([
+      settingOf(deps.apiKey),
+      deps.enabled ? deps.enabled().catch(() => true) : Promise.resolve(true),
+      settingOf(deps.sessionSecret),
+      settingOf(deps.ownerId),
+    ]);
   return async (req) => {
     const origin = req.headers.get('origin');
     const allowed = !!origin && deps.origins(origin);
@@ -607,25 +643,19 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
     if (!allowed)
       return apiError(403, 'permission_error', 'This origin may not use Orbit’s Claude access.', h);
     const path = new URL(req.url).pathname;
+    // the composer was focused: wake up and read the settings now, so the first message does not wait for them
+    if (req.method === 'GET' && path.endsWith('/warm')) {
+      await settings();
+      return new Response(null, { status: 204, headers: { ...h, 'cache-control': 'no-store' } });
+    }
     if (req.method !== 'POST' || !path.endsWith('/v1/messages'))
       return apiError(404, 'not_found_error', 'Only POST /v1/messages is available here.', h);
-    let apiKey: string | undefined;
-    try {
-      apiKey = typeof deps.apiKey === 'function' ? await deps.apiKey() : deps.apiKey;
-    } catch {
-      apiKey = undefined;
-    }
+    const [apiKey, on, sessionSecret, ownerIdSetting] = await settings();
     if (!apiKey)
       return apiError(503, 'api_error', 'Orbit’s shared Claude access is not set up yet.', h, {
         'x-should-retry': 'false',
         'x-orbit-limit': 'unconfigured',
       });
-    let on = true;
-    try {
-      on = deps.enabled ? await deps.enabled() : true;
-    } catch {
-      on = true;
-    }
     if (!on)
       return apiError(503, 'api_error', 'Orbit’s shared Claude access is paused right now.', h, {
         'x-should-retry': 'false',
@@ -651,21 +681,45 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
     const visitor = (await sha256(`${deps.salt ?? 'orbit'}:${clientIp(req)}`)).slice(0, 32);
     // who is asking, before anything is counted: a caller without a signed-in session is counted in a pool of their
     // own as well, in requests and in dollars
-    let sessionSecret: string | undefined;
-    try {
-      sessionSecret =
-        typeof deps.sessionSecret === 'function' ? await deps.sessionSecret() : deps.sessionSecret;
-    } catch {
-      sessionSecret = undefined;
-    }
     const who = await subjectOf(req, visitor, sessionSecret, now());
     const signedIn = who.startsWith('user:');
-    let verdict: { allowed: boolean; over?: string };
-    try {
-      verdict = await deps.take(buckets(visitor, now(), limits, call, !signedIn));
-    } catch {
+    // the per-user dollar cap for the day: counted before the call, charged as the answer streams back
+    const day = now().toISOString().slice(0, 10);
+    const subject = `${who}:${day}`;
+    // also counted: the day's total for everyone; when nobody is signed in, the day's total for this network and the
+    // day's total for everyone without a session (their own pool); and a signed-in user's lifetime total (the
+    // subject the server's caps read, so chat and server spend see each other)
+    const globalDay = `global:${day}`;
+    const ipDay = signedIn ? undefined : `ipday:${visitor}:${day}`;
+    const anonDay = signedIn ? undefined : `anon:${day}`;
+    // a signed-in student's month, for the monthly allowance; the owner has none
+    const ownerId = signedIn ? ownerIdSetting : undefined;
+    const monthSubject = signedIn ? `${who}:m:${day.slice(0, 7)}` : undefined;
+    const monthCapped = !!monthSubject && (!ownerId || who !== `user:${ownerId}`);
+    // the request counters and the dollar totals are read at the same time (two database round trips in a row
+    // before every answer were one too many); the counters still decide first
+    const counted = Promise.resolve()
+      .then(() => deps.take(buckets(visitor, now(), limits, call, !signedIn)))
+      .then(
+        (verdict) => ({ verdict }),
+        () => ({ verdict: undefined }),
+      );
+    const spend = deps.spend;
+    const totals = spend
+      ? Promise.all([
+          spend.total(subject),
+          spend.total(globalDay),
+          ipDay ? spend.total(ipDay) : Promise.resolve(0),
+          monthSubject && monthCapped ? spend.total(monthSubject) : Promise.resolve(0),
+          anonDay ? spend.total(anonDay) : Promise.resolve(0),
+        ]).then(
+          (t) => ({ t }),
+          () => ({ t: undefined }),
+        )
+      : undefined;
+    const { verdict } = await counted;
+    if (!verdict)
       return apiError(503, 'api_error', 'Orbit’s shared Claude access is unavailable right now.', h);
-    }
     if (!verdict.allowed) {
       // the day's count for everyone without a session is used up: the same answer as their dollar pool
       if (verdict.over?.includes(':anon:'))
@@ -677,7 +731,7 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
         ? 'minute'
         : verdict.over?.includes(':global:')
           ? 'global'
-          : /^orbit:(?:memory|resume|rapport):/.test(verdict.over ?? '')
+          : /^orbit:(?:memory|resume|rapport|judge|smalltalk):/.test(verdict.over ?? '')
             ? 'call'
             : 'day';
       const message =
@@ -693,25 +747,6 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
       });
     }
 
-    // the per-user dollar cap for the day: counted before the call, charged as the answer streams back
-    const day = now().toISOString().slice(0, 10);
-    const subject = `${who}:${day}`;
-    // also counted: the day's total for everyone; when nobody is signed in, the day's total for this network and the
-    // day's total for everyone without a session (their own pool); and a signed-in user's lifetime total (the
-    // subject the server's caps read, so chat and server spend see each other)
-    const globalDay = `global:${day}`;
-    const ipDay = signedIn ? undefined : `ipday:${visitor}:${day}`;
-    const anonDay = signedIn ? undefined : `anon:${day}`;
-    // a signed-in student's month, for the monthly allowance; the owner has none
-    let ownerId: string | undefined;
-    if (signedIn && deps.ownerId)
-      try {
-        ownerId = typeof deps.ownerId === 'function' ? await deps.ownerId() : deps.ownerId;
-      } catch {
-        ownerId = undefined;
-      }
-    const monthSubject = signedIn ? `${who}:m:${day.slice(0, 7)}` : undefined;
-    const monthCapped = !!monthSubject && (!ownerId || who !== `user:${ownerId}`);
     const charged = [
       subject,
       globalDay,
@@ -725,22 +760,12 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
       Number.isInteger(iterHeader) && iterHeader >= 0 && iterHeader <= 1000 ? iterHeader : undefined;
     let spent = 0;
     let monthSpent = 0;
-    if (deps.spend) {
-      const spend = deps.spend;
-      let globalSpent = 0;
-      let ipSpent = 0;
-      let anonSpent = 0;
-      try {
-        [spent, globalSpent, ipSpent, monthSpent, anonSpent] = await Promise.all([
-          spend.total(subject),
-          spend.total(globalDay),
-          ipDay ? spend.total(ipDay) : Promise.resolve(0),
-          monthSubject && monthCapped ? spend.total(monthSubject) : Promise.resolve(0),
-          anonDay ? spend.total(anonDay) : Promise.resolve(0),
-        ]);
-      } catch {
-        return apiError(503, 'api_error', 'Orbit’s shared Claude access is unavailable right now.', h);
-      }
+    if (totals) {
+      const { t } = await totals;
+      if (!t) return apiError(503, 'api_error', 'Orbit’s shared Claude access is unavailable right now.', h);
+      const [s0, globalSpent, ipSpent, m0, anonSpent] = t;
+      spent = s0;
+      monthSpent = m0;
       if (globalSpent >= (deps.globalDailyUsd ?? DEFAULT_GLOBAL_DAILY_USD))
         return apiError(
           429,
@@ -825,7 +850,6 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
         'x-orbit-limit': 'unconfigured',
       });
     }
-    const spend = deps.spend;
     if (!spend || !upstream.ok || !upstream.body)
       return new Response(upstream.body, { status: upstream.status, headers: out });
     const streamed = (upstream.headers.get('content-type') ?? '').includes('text/event-stream');

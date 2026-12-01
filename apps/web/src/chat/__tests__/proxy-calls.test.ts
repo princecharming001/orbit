@@ -16,6 +16,7 @@ import {
   defaultOrigins,
   makeHandler,
   rejectCall,
+  SMALLTALK_MAX_MESSAGES,
   type Take,
 } from '../../../../../supabase/functions/orbit-claude/proxy';
 import {
@@ -175,6 +176,62 @@ describe('the proxy: memory and resume reads', () => {
     expect(res.headers.get('x-orbit-limit')).toBe('call');
     expect(upstream).toHaveLength(0);
     expect((await post(read('memory'), { 'x-orbit-call': 'memory' })).status).toBe(200);
+  });
+});
+
+describe('the proxy: the chat fast path for small talk', () => {
+  const talk = (extra: Record<string, unknown> = {}) => ({
+    model: 'claude-haiku-5-5',
+    max_tokens: 300,
+    thinking: { type: 'disabled' },
+    system: [{ type: 'text', text: 'You are Orbi.' }],
+    messages: [
+      { role: 'user', content: 'who went quiet' },
+      { role: 'assistant', content: 'Lena did.' },
+      { role: 'user', content: 'thanks' },
+    ],
+    stream: true,
+    ...extra,
+  });
+
+  it('forwards a short conversation on the light model, counted in its own daily counter', async () => {
+    const { post, upstream, taken } = harness();
+    const res = await post(talk(), { 'x-orbit-call': 'smalltalk' });
+    expect(res.status).toBe(200);
+    expect(upstream).toHaveLength(1);
+    expect(upstream[0]!.body.model).toBe('claude-haiku-5-5');
+    expect(taken[0]!.find((b) => b.key.startsWith('orbit:smalltalk:'))!.limit).toBe(3000);
+  });
+
+  it('refuses Opus, tools, thinking, a long answer and a long conversation', async () => {
+    const { post, upstream } = harness();
+    const many = Array.from({ length: SMALLTALK_MAX_MESSAGES + 1 }, (_, i) => ({
+      role: i % 2 ? 'assistant' : 'user',
+      content: 'hi',
+    }));
+    for (const body of [
+      talk({ model: 'claude-opus-5-5' }),
+      talk({ tools: [{ name: 'x', input_schema: { type: 'object' } }] }),
+      talk({ thinking: { type: 'adaptive' } }),
+      talk({ max_tokens: CALL_LIMITS.smalltalk.maxTokens + 1 }),
+      talk({ messages: many }),
+    ]) {
+      const res = await post(body, { 'x-orbit-call': 'smalltalk' });
+      expect(res.status, JSON.stringify(body).slice(0, 120)).toBe(400);
+    }
+    expect(upstream).toHaveLength(0);
+  });
+
+  it('a used-up small-talk count answers "call", which never pauses the chat', async () => {
+    const { post } = harness({
+      take: async (bs) => {
+        const over = bs.find((b) => b.key.startsWith('orbit:smalltalk:'));
+        return over ? { allowed: false, over: over.key } : { allowed: true };
+      },
+    });
+    const res = await post(talk(), { 'x-orbit-call': 'smalltalk' });
+    expect(res.status).toBe(429);
+    expect(res.headers.get('x-orbit-limit')).toBe('call');
   });
 });
 

@@ -22,6 +22,7 @@ import {
 import { Link } from 'react-router-dom';
 import { useOnline } from '../../state/useOnline';
 import { cx } from '../../ui';
+import { prewarmChat } from '../agent/prewarm';
 import { readComposerDraft, writeComposerDraft } from './composerDraft';
 import { ModeIcon } from './modeIcons';
 import {
@@ -224,7 +225,11 @@ export function Composer({
         id={`${menuId}-input`}
         ref={ref}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          prewarmChat();
+        }}
+        onFocus={() => prewarmChat()}
         onKeyDown={onKeyDown}
         rows={1}
         placeholder="Message Orbi"

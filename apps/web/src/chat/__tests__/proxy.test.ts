@@ -775,6 +775,117 @@ describe('the $3 per-user daily cap on Orbit’s key', () => {
   });
 });
 
+describe('how long the proxy holds a chat request (Enter to first word)', () => {
+  it('GET /warm wakes the function and reads its settings, all at once, without calling Anthropic', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const slow =
+      <T>(v: T) =>
+      async () => {
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight--;
+        return v;
+      };
+    const upstream: string[] = [];
+    const handler = makeHandler({
+      apiKey: slow('server-key'),
+      enabled: slow(true),
+      sessionSecret: slow('s'.repeat(40)),
+      ownerId: slow('owner'),
+      origins: defaultOrigins,
+      take: async () => ({ allowed: true }),
+      fetch: (async (url: string) => {
+        upstream.push(url);
+        return new Response('{}');
+      }) as typeof fetch,
+    });
+    const res = await handler(new Request(`${BASE}/warm`, { method: 'GET', headers: { origin: ORIGIN } }));
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+    // the four lookups ran side by side, not one after another
+    expect(most).toBe(4);
+    expect(upstream).toHaveLength(0);
+    // another site gets nothing
+    const other = await handler(
+      new Request(`${BASE}/warm`, { method: 'GET', headers: { origin: 'https://evil.example' } }),
+    );
+    expect(other.status).toBe(403);
+  });
+
+  it('reads the request counters and the dollar totals at the same time, and the counters still decide', async () => {
+    const order: string[] = [];
+    const m = memSpend();
+    const spend: Spend = {
+      total: async (subject) => {
+        order.push('total start');
+        await new Promise((r) => setTimeout(r, 10));
+        order.push('total end');
+        return m.spend.total(subject);
+      },
+      add: m.spend.add,
+    };
+    const { client } = harness({
+      spend,
+      headers: { 'x-orbit-client': CLIENT },
+      take: async () => {
+        order.push('take start');
+        await new Promise((r) => setTimeout(r, 10));
+        order.push('take end');
+        return { allowed: true };
+      },
+    });
+    const stream = await client.beta.messages.create({ ...chatParams, stream: true });
+    for await (const _ of stream) {
+      // read through
+    }
+    expect(order.indexOf('total start')).toBeLessThan(order.indexOf('take end'));
+    // a used-up counter still answers 429 before anything is forwarded
+    const denied = harness({ spend: m.spend, take: async () => ({ allowed: false, over: 'orbit:day:x' }) });
+    await expect(denied.client.beta.messages.create(chatParams)).rejects.toMatchObject({ status: 429 });
+    expect(denied.upstream).toHaveLength(0);
+  });
+
+  it('passes the first words on while the spend store is still writing the charge', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const charged: number[] = [];
+    // one network chunk per event, as Anthropic streams them
+    const frames = STREAM.split('\n\n')
+      .filter(Boolean)
+      .map((f) => new TextEncoder().encode(`${f}\n\n`));
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (const f of frames) c.enqueue(f);
+        c.close();
+      },
+    });
+    const reader = meter(body, true, async (usd) => {
+      await held;
+      charged.push(usd);
+    }).getReader();
+    let text = '';
+    const decoder = new TextDecoder();
+    // the stream reaches the first text delta while the charge for message_start has not finished
+    while (!text.includes('text_delta')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    expect(text).toContain('"text":"Hi"');
+    expect(charged).toHaveLength(0);
+    release();
+    while (!(await reader.read()).done) {
+      // the rest
+    }
+    // every charge is settled before the stream closes
+    expect(charged).toHaveLength(2);
+  }, 10_000);
+});
+
 describe('callers without a session have a pool of their own (launch audit item 12)', () => {
   const day = () => new Date().toISOString().slice(0, 10);
   const session = async () =>
