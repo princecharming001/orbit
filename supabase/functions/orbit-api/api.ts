@@ -46,6 +46,7 @@ import { adminPatternRoute, adminRoutes } from './routes/admin.ts';
 import { cadenceRoutes } from './routes/cadence.ts';
 import { calendarRoutes } from './routes/calendar.ts';
 import { callRoutes } from './routes/calls.ts';
+import { discoverRoutes } from './routes/discover.ts';
 import { draftRoutes } from './routes/drafts.ts';
 import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
 import { friendDiscoverRoutes } from './routes/friendsDiscover.ts';
@@ -204,6 +205,7 @@ const ROUTES: Record<string, Route> = {
   ...messageRoutes,
   ...researchRoutes,
   ...sourceRoutes,
+  ...discoverRoutes,
   ...pathRoutes,
   ...draftRoutes,
   ...replyRoutes,

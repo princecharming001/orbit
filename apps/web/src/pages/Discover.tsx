@@ -29,15 +29,18 @@ import { recommendationsRefresh, startWarmUpOrOutreach } from '../engine/brief';
 import {
   actOnFound,
   type DiscoverCard,
+  type DiscoverView,
   discoverView,
   dismissFound,
   type LoadMoreOutcome,
   loadMoreDiscover,
   type NetworkCard,
+  type RefreshOutcome,
+  refreshDiscover,
+  refreshLine,
   restoreFound,
-  rotateDiscover,
+  shownOf,
   undoFoundSave,
-  unrotateDiscover,
 } from '../engine/discoverFeed';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
 import { type LoadedPointContext, loadPointContext } from '../engine/personPoints';
@@ -100,6 +103,21 @@ export function Discover() {
   );
 }
 
+/** The people with a network suggestion on Discover (new or saved), as the page keys its read of what cards say. */
+function listedRecIds(userId: string): Promise<string> {
+  return db.recommendations
+    .where('userId')
+    .equals(userId)
+    .filter((r) => r.status === 'new' || r.status === 'saved')
+    .toArray()
+    .then((rs) => [...new Set(rs.map((r) => r.personId))].sort().join());
+}
+
+/** Who a list shows, as one key: two lists with the same key show the same people. */
+function cardsKey(v: Pick<DiscoverView, 'found' | 'network'>): string {
+  return [...v.found.map((c) => c.id), ...v.network.map((c) => c.id)].sort().join();
+}
+
 /** How many network people the page asks the ranker for each time it opens (the feed mixes them in). */
 const NETWORK_BATCH = 20;
 
@@ -153,18 +171,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const [connecting, setConnecting] = useState(false);
   // what the network cards say about their people is read in its own live query: it reads tables a LinkedIn sync
   // writes to all the time, and the feed should not wait on them (discoverView reads it itself if this is behind)
-  const recIdsQ = useLiveQuery(
-    () =>
-      userId
-        ? db.recommendations
-            .where('userId')
-            .equals(userId)
-            .filter((r) => r.status === 'new' || r.status === 'saved')
-            .toArray()
-            .then((rs) => [...new Set(rs.map((r) => r.personId))].sort().join())
-        : '',
-    [userId],
-  );
+  const recIdsQ = useLiveQuery(() => (userId ? listedRecIds(userId) : ''), [userId]);
   const recIds = recIdsQ ?? '';
   // read once for each list of people, not live: it reads every person, edge and thread, and a LinkedIn sync writes
   // to those all the time, so a live query restarted on every write and, with a big network, never finished; the
@@ -210,7 +217,12 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     return () => clearTimeout(t);
   }, [user?.id, recIds]);
   const networkLoading = !!recIds && ctxFor !== recIds;
-  const view = useLiveQuery(
+  // while Refresh looks for new people the list on screen stays as it was (what it writes would otherwise trickle in
+  // and out of the live list); the new set replaces it in one go when it comes back
+  const [frozen, setFrozen] = useState<DiscoverView>();
+  // what the last Refresh said, kept under the header until the next one
+  const [refreshNote, setRefreshNote] = useState<string>();
+  const liveView = useLiveQuery(
     () =>
       user
         ? discoverView(
@@ -222,6 +234,25 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         : undefined,
     [user?.id, pointCtx, ctxFailed],
   );
+  const view = frozen ?? liveView;
+  // after a Refresh that brought new people the new set is held whole until the live list shows the same people (its
+  // own read of what the network cards say has landed), or a few seconds pass: the cards never come in one by one,
+  // and the old set never blinks back while the live list catches up
+  const thawFrom = useRef<number>(undefined);
+  useEffect(() => {
+    const t = thawFrom.current;
+    if (t === undefined || !frozen || refreshing.busy) return;
+    const thaw = () => {
+      thawFrom.current = undefined;
+      setFrozen(undefined);
+    };
+    if (liveView && cardsKey(liveView) === cardsKey(frozen)) {
+      thaw();
+      return;
+    }
+    const timer = setTimeout(thaw, Math.max(0, t + 8000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [frozen, liveView, refreshing.busy]);
   const people =
     useLiveQuery(() => (userId ? db.people.where('userId').equals(userId).toArray() : []), [userId]) ?? [];
   const tcCount =
@@ -465,28 +496,30 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       });
     },
   };
-  // Refresh means a new set: everyone on screen now (saved ones aside) moves out for two weeks and the next best
-  // come in. When nobody new turns up the set comes back as it was, so the page is never left empty.
+  // Refresh means a new set: the network first, then new people on LinkedIn (through Orbit's server with an account).
+  // The list on screen stays while it looks; when new people come back they replace it, and everyone who was on
+  // screen (saved ones aside) moves out for two weeks. When there is nobody new the list stays and the page says why.
   const refresh = () =>
-    refreshing.run('refresh', 'Finding a new set of people…', async () => {
-      const shown = {
-        memberIds: (view?.found ?? []).map((c) => c.entry.memberId),
-        recIds: (view?.network ?? []).filter((c) => c.rec.status === 'new').map((c) => c.rec.id),
-      };
-      const moved = await rotateDiscover(user.id, shown);
-      await recommendationsRefresh(user, new Date(), { batchSize: NETWORK_BATCH });
-      if (view?.connected) await loadMore();
-      const next = await discoverView(user, new Date());
-      const count = next.found.length + next.network.filter((c) => c.rec.status === 'new').length;
-      if (!count) {
-        if (moved.memberIds.length || moved.recIds.length) {
-          await unrotateDiscover(user.id, moved);
-          toast.push({ text: 'Nobody new yet. These are still your best matches.', ttl: 5000 });
-        } else toast.push({ text: 'Nobody new yet. Add goals or connect LinkedIn.', ttl: 5000 });
-        return;
+    refreshing.run('refresh', 'Finding new people…', async () => {
+      const before = view;
+      setFrozen(before);
+      setRefreshNote(undefined);
+      let r: RefreshOutcome;
+      try {
+        r = await refreshDiscover(user, shownOf(before), { batchSize: NETWORK_BATCH });
+      } catch {
+        r = { status: 'failed', reason: 'error' };
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      toast.push({ text: `${count} new ${count === 1 ? 'person' : 'people'} for you.`, ttl: 5000 });
+      if (r.status === 'new') {
+        // the new set, read whole, until the page's own read of the new network cards lands (thaw, below)
+        const next = await discoverView(user, new Date()).catch(() => undefined);
+        thawFrom.current = Date.now();
+        setFrozen(next);
+      } else setFrozen(undefined);
+      const text = refreshLine(r, isServerUser(user.id));
+      setRefreshNote(text);
+      toast.push({ text, tone: r.status === 'new' ? 'good' : undefined, ttl: 6000 });
+      if (r.status === 'new') window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   const connect = async () => {
     setConnecting(true);
@@ -533,12 +566,25 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       <PageHeader
         title="Discover"
         actions={
-          <Button onClick={() => void refresh()} loading={refreshing.busy === 'refresh'}>
+          <Button
+            onClick={() => void refresh()}
+            loading={refreshing.busy === 'refresh'}
+            data-testid="discover-refresh"
+          >
             {refreshing.busy !== 'refresh' && <RefreshCw size={14} />} Refresh
           </Button>
         }
       />
       {tabs}
+      {refreshing.busy === 'refresh' ? (
+        <p className="mb-3 text-[13px] text-ink-3" aria-live="polite" data-testid="discover-refreshing">
+          Finding new people…
+        </p>
+      ) : refreshNote ? (
+        <p className="mb-3 text-[13px] text-ink-2" aria-live="polite" data-testid="discover-refresh-note">
+          {refreshNote}
+        </p>
+      ) : null}
       <div className="mb-4 flex flex-wrap gap-2">
         <Input
           value={q}

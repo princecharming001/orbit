@@ -13,6 +13,7 @@
  */
 import type {
   CoffeeChat,
+  DiscoverQuery,
   DiscoverReason,
   DiscoverScore,
   DismissSignal,
@@ -48,8 +49,10 @@ import {
 } from '@orbit/core';
 import { feedback } from '../db/repo';
 import { db } from '../db/schema';
+import { callApi, isServerUser } from '../integrations/orbitApi';
 import type { LinkedInFound } from '../integrations/unipile';
-import { evaluateImmediateSuggestions, startWarmUpOrOutreach } from './brief';
+import { isOffline } from '../state/useOnline';
+import { evaluateImmediateSuggestions, recommendationsRefresh, startWarmUpOrOutreach } from './brief';
 import { addLinkedInFound, linkedInSearchReady, rememberFound, searchLinkedInLive } from './linkedinSearch';
 import {
   type LoadedPointContext,
@@ -379,6 +382,143 @@ async function loadMore(user: User, opts: { fetch?: typeof fetch; now?: Date }):
   }
   await saveLoaded(user.id, state, base);
   if (added) return { status: 'ok', added };
+  return nextDiscoverQuery(queries, state.queries) ? { status: 'ok', added: 0 } : { status: 'exhausted' };
+}
+
+// ---- new people through Orbit's server (account mode) --------------------------------------------------------------
+
+/** At most this many searches go to the server in one ask, best first; it runs at most four of them. */
+const SERVER_QUERIES = 6;
+/** LinkedIn member ids sent as "already have them": the newest this many. */
+const EXCLUDE_MAX = 2000;
+
+/** The searches not run out yet, best first by the weight nextDiscoverQuery picks by (each once). */
+function queriesInOrder(
+  queries: DiscoverQuery[],
+  progress: FeedState['queries'],
+  n: number,
+): DiscoverQuery[] {
+  const out: DiscoverQuery[] = [];
+  const seen: Record<string, { pages: number; done?: boolean }> = { ...progress };
+  for (let i = 0; i < n; i++) {
+    const q = nextDiscoverQuery(queries, seen);
+    if (!q) break;
+    out.push(q);
+    seen[q.key] = { pages: seen[q.key]?.pages ?? 0, done: true };
+  }
+  return out;
+}
+
+/**
+ * New people for an Orbit account, found by Orbit's server (POST /discover/refresh): people a search there found
+ * before and nobody was shown yet, then LinkedIn searches built from the student's goals, through the LinkedIn linked
+ * on the server. The server keeps everyone it finds (orbit.recommendations), never sends anyone shown in the last two
+ * weeks or already in Orbit, and holds Discover's searches to their daily share; this browser keeps the people it gets
+ * in its feed the way a search from its own LinkedIn does (loadMoreDiscover), and counts the searches against the
+ * same day. With today's searches used here (company lookups take from them too) only the people found before are
+ * asked for.
+ */
+export function findMoreOnServer(
+  user: User,
+  opts: { now?: Date; want?: number; exclude?: string[] } = {},
+): Promise<LoadMoreOutcome> {
+  const running = inflight.get(user.id);
+  if (running) return running;
+  const p = fromServer(user, opts).finally(() => inflight.delete(user.id));
+  inflight.set(user.id, p);
+  return p;
+}
+
+async function fromServer(
+  user: User,
+  opts: { now?: Date; want?: number; exclude?: string[] },
+): Promise<LoadMoreOutcome> {
+  const now = opts.now ?? new Date();
+  const { profile, people, state } = await loadContext(user, now);
+  const today = dayOf(now);
+  const queries = discoverQueries(profile);
+  const spent = state.limitDay === today || state.searches >= DISCOVER_SEARCHES_PER_DAY;
+  const asking = spent ? [] : queriesInOrder(queries, state.queries, SERVER_QUERIES);
+  const exclude = [
+    ...new Set([
+      ...(opts.exclude ?? []),
+      ...state.people.map((p) => p.memberId),
+      ...state.dismissed.map((d) => d.memberId),
+      ...state.acted.map((a) => a.memberId),
+      ...(state.rotated ?? []).map((r) => r.memberId),
+    ]),
+  ].slice(-EXCLUDE_MAX);
+  const r = await callApi('/discover/refresh', {
+    queries: asking.map((q) => ({
+      key: q.key,
+      ...(q.keywords ? { keywords: q.keywords } : {}),
+      ...(q.title ? { title: q.title } : {}),
+      ...(q.company ? { company: q.company } : {}),
+      ...(q.school ? { school: q.school } : {}),
+      ...(q.location ? { location: q.location } : {}),
+      why: q.why,
+      ...(state.queries[q.key]?.cursor ? { cursor: state.queries[q.key]!.cursor } : {}),
+    })),
+    exclude,
+    want: opts.want ?? ENOUGH_NEW,
+  });
+  if (!r.ok) return { status: 'error', message: r.message };
+  const v = r.value;
+  if (!v.ok) {
+    if (v.reason === 'not_connected') return { status: 'not_connected' };
+    if (v.reason === 'budget') return { status: 'budget' };
+    if (v.reason === 'limit') {
+      await noteDiscoverLimit(user.id, now);
+      return { status: 'limit', message: 'LinkedIn searches are used up for today.' };
+    }
+    return {
+      status: 'error',
+      message:
+        v.reason === 'unconfigured'
+          ? "LinkedIn search is not set up on Orbit's server yet."
+          : 'LinkedIn did not answer just now.',
+    };
+  }
+  const base = state.searches;
+  state.searches += v.searches;
+  if (v.stopped === 'limit') state.limitDay = today;
+  for (const [key, p] of Object.entries(v.progress)) {
+    const had = state.queries[key] ?? { pages: 0 };
+    state.queries[key] = { pages: had.pages + 1, cursor: p.cursor, ...(p.done ? { done: true } : {}) };
+  }
+  const known = orbitIdentities(people, user);
+  const skip = new Set([
+    ...state.people.map((p) => p.memberId),
+    ...state.dismissed.map((d) => d.memberId),
+    ...state.acted.map((a) => a.memberId),
+  ]);
+  const byKey = new Map(queries.map((q) => [q.key, q]));
+  const at = now.toISOString();
+  let added = 0;
+  for (const f of v.people) {
+    if (!f.memberId || !f.name || skip.has(f.memberId)) continue;
+    const q = byKey.get(f.queryKey);
+    const entry = entryFrom(
+      f,
+      { ...(q ?? {}), key: f.queryKey, why: q?.why || f.why || 'Fits your goals' },
+      user.school,
+      at,
+    );
+    if (known(entry)) continue;
+    skip.add(f.memberId);
+    state.people.push(entry);
+    added++;
+  }
+  await saveLoaded(user.id, state, base);
+  if (added) return { status: 'ok', added };
+  if (v.stopped === 'limit') return { status: 'limit', message: 'LinkedIn searches are used up for today.' };
+  if (spent && state.limitDay === today && !v.people.length)
+    return { status: 'limit', message: 'LinkedIn searches are used up for today.' };
+  if (v.stopped === 'budget' || (spent && !v.people.length)) return { status: 'budget' };
+  if (v.stopped === 'not_connected') return { status: 'not_connected' };
+  if (v.stopped === 'error' || v.stopped === 'unconfigured')
+    return { status: 'error', message: 'LinkedIn did not answer just now.' };
+  if (!queries.length) return { status: 'no_queries' };
   return nextDiscoverQuery(queries, state.queries) ? { status: 'ok', added: 0 } : { status: 'exhausted' };
 }
 
@@ -806,6 +946,124 @@ export async function unrotateDiscover(userId: string, moved: RotatedSet): Promi
         r.status = 'new';
         delete r.rotatedAt;
       });
+}
+
+/** Who is on screen when Refresh is pressed: the new people, and the network suggestions that are not saved. */
+export interface ShownSet {
+  memberIds: string[];
+  recIds: string[];
+  personIds: string[];
+}
+
+export function shownOf(view: Pick<DiscoverView, 'found' | 'network'> | undefined): ShownSet {
+  const net = (view?.network ?? []).filter((c) => c.rec.status === 'new');
+  return {
+    memberIds: (view?.found ?? []).map((c) => c.entry.memberId),
+    recIds: net.map((c) => c.rec.id),
+    personIds: net.map((c) => c.person.id),
+  };
+}
+
+/**
+ * What a Refresh came back with. `new`: that many people nobody showed the student lately, and the old set moved out.
+ * `none`: nobody new, and why (the old set stays): every search has run out (`exhausted`), today's searches are used
+ * (`budget`, `limit`), LinkedIn is not connected, there is nothing to search for yet (`no_queries`), or the searches
+ * that ran found only people already seen (`nothing_new`). `failed`: offline, or Orbit's server or LinkedIn did not
+ * answer; the old set stays.
+ */
+export type RefreshOutcome =
+  | { status: 'new'; count: number }
+  | {
+      status: 'none';
+      reason: 'exhausted' | 'budget' | 'limit' | 'not_connected' | 'no_queries' | 'nothing_new';
+    }
+  | { status: 'failed'; reason: 'offline' | 'error'; message?: string };
+
+/** With this many new people from the network, Refresh does not spend a LinkedIn search. */
+const REFRESH_ENOUGH = 8;
+
+/**
+ * Refresh: an entirely new set of people, or the old set kept with the reason there is none. Nothing on screen moves
+ * while it looks (the page keeps showing the old list); only when someone new came back does the old set move out
+ * for two weeks (rotateDiscover), so the list is replaced at once and never emptied and put back.
+ *
+ * In order: the student's network not suggested lately (core recommendPeople through recommendationsRefresh, with the
+ * people on screen kept out and only people who clear the floor a network card is shown at), then, when that leaves
+ * fewer than REFRESH_ENOUGH, new people on LinkedIn for their goals: through Orbit's server with an account
+ * (findMoreOnServer, which also brings people found before and not shown yet), or from this browser's own LinkedIn
+ * (loadMoreDiscover). Both keep to the day's search budget.
+ */
+export async function refreshDiscover(
+  user: User,
+  shown: ShownSet,
+  opts: { now?: Date; batchSize?: number; offline?: boolean } = {},
+): Promise<RefreshOutcome> {
+  const now = opts.now ?? new Date();
+  const offline = opts.offline ?? isOffline();
+  const seenMembers = new Set(shown.memberIds);
+  const seenPeople = new Set(shown.personIds);
+  const fresh = (v: DiscoverView) =>
+    v.found.filter((c) => !seenMembers.has(c.entry.memberId)).length +
+    v.network.filter((c) => c.rec.status === 'new' && !seenPeople.has(c.person.id)).length;
+
+  await recommendationsRefresh(user, now, {
+    batchSize: opts.batchSize ?? 20,
+    exclude: shown.personIds,
+    floor: { match: DISCOVER_MIN_MATCH, score: DISCOVER_MIN_SCORE },
+  });
+  let count = fresh(await discoverView(user, now));
+  let search: LoadMoreOutcome | undefined;
+  if (count < REFRESH_ENOUGH) {
+    if (isServerUser(user.id))
+      search = offline
+        ? { status: 'error', message: 'offline' }
+        : await findMoreOnServer(user, { now, exclude: shown.memberIds });
+    else if (await linkedInSearchReady(user))
+      search = offline ? { status: 'error', message: 'offline' } : await loadMoreDiscover(user, { now });
+    else search = { status: 'not_connected' };
+    if (search.status === 'ok' && search.added) count = fresh(await discoverView(user, now));
+  }
+  if (count > 0) {
+    await rotateDiscover(user.id, { memberIds: shown.memberIds, recIds: shown.recIds }, now);
+    return { status: 'new', count };
+  }
+  if (!search) return { status: 'none', reason: 'exhausted' };
+  switch (search.status) {
+    case 'error':
+      return offline
+        ? { status: 'failed', reason: 'offline' }
+        : { status: 'failed', reason: 'error', message: search.message };
+    case 'ok':
+      return { status: 'none', reason: 'nothing_new' };
+    default:
+      return { status: 'none', reason: search.status };
+  }
+}
+
+/** What the page says after a Refresh: how many new people, or plainly why there are none and the list stayed. */
+export function refreshLine(r: RefreshOutcome, server: boolean): string {
+  if (r.status === 'new') return `${r.count} new ${r.count === 1 ? 'person' : 'people'} for you.`;
+  if (r.status === 'failed')
+    return r.reason === 'offline'
+      ? 'You are offline. These are still your best matches, and Refresh finds new people once you are back.'
+      : server
+        ? "Orbit's server did not answer just now. These are still your best matches. Try Refresh again in a moment."
+        : 'LinkedIn did not answer just now. These are still your best matches. Try Refresh again in a moment.';
+  switch (r.reason) {
+    case 'budget':
+    case 'limit':
+      return "Today's searches are used up; more tomorrow. These are still your best matches.";
+    case 'not_connected':
+      return server
+        ? 'Connect LinkedIn in Settings so Orbit can look beyond your network. These are still your best matches.'
+        : 'Connect LinkedIn above so Orbit can look beyond your network. These are still your best matches.';
+    case 'no_queries':
+      return 'Add target companies or roles to your goals so Orbit knows who to look for. These are still your best matches.';
+    case 'nothing_new':
+      return 'Nobody new turned up in this search. Refresh again later to look further.';
+    default:
+      return 'You have seen everyone Orbit can find for now. New people come as your network grows.';
+  }
 }
 
 // ---- acting on a card --------------------------------------------------------------------------------------------

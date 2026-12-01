@@ -110,11 +110,20 @@ export interface UnipileSync {
    * LinkedIn's people search from the account, any degree: the people a typed name or role finds, best first, a page
    * at a time (`cursor` is the one the page before returned; none comes back after the last page).
    * `company`: only people whose current company LinkedIn matches (its Company keyword field), with or without words.
+   * `title` and `school`: LinkedIn's Title and School keyword fields, the same way (Discover's searches for the
+   * student's goals). `distance`: which degrees, all three unless said.
    */
   searchPeople(
     accountId: string,
     keywords: string,
-    o?: { limit?: number; cursor?: string; company?: string },
+    o?: {
+      limit?: number;
+      cursor?: string;
+      company?: string;
+      title?: string;
+      school?: string;
+      distance?: (1 | 2 | 3)[];
+    },
   ): Promise<ProviderResult<{ people: UnipileFound[]; cursor?: string }>>;
 }
 
@@ -219,7 +228,11 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
     },
     async searchPeople(accountId, keywords, o = {}) {
       if (!configured) return no();
-      const company = o.company?.trim();
+      const advanced = Object.fromEntries(
+        (['company', 'title', 'school'] as const)
+          .map((k) => [k, o[k]?.trim()] as const)
+          .filter(([, v]) => !!v),
+      );
       const r = await requestJson(opts, {
         provider: 'unipile',
         url: `${base}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
@@ -229,8 +242,8 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
           api: 'classic',
           category: 'people',
           ...(keywords.trim() ? { keywords } : {}),
-          ...(company ? { advanced_keywords: { company } } : {}),
-          network_distance: [1, 2, 3],
+          ...(Object.keys(advanced).length ? { advanced_keywords: advanced } : {}),
+          network_distance: o.distance?.length ? o.distance : [1, 2, 3],
         },
         schema: page(unipileSearchItemSchema),
       });

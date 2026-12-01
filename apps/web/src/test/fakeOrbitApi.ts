@@ -241,6 +241,22 @@ export interface FakeState {
     searchReason?: 'limit' | 'error';
     searches?: string[];
     /**
+     * POST /discover/refresh: who Discover's searches for the student's goals find (each person once, never anyone
+     * already sent or in `exclude`), what it answers with instead (`budget`, `limit`, `error`), the asks it got, and
+     * the member ids it has sent (as the server marks them shown)
+     */
+    discover?: {
+      memberId: string;
+      name: string;
+      headline?: string;
+      distance?: number;
+      profileUrl?: string;
+      mutualCount?: number;
+    }[];
+    discoverReason?: 'budget' | 'limit' | 'error';
+    discoverAsks?: Record<string, unknown>[];
+    discoverShown?: string[];
+    /**
      * POST /source/connect: the recommendations a connection request went out for (one each, however often asked),
      * and what LinkedIn answers with instead of taking a request (`weekly_limit`, `profile_not_found`, ...)
      */
@@ -1606,6 +1622,36 @@ export function createFakeOrbitApi(
           ok: true,
           people: all.slice(from, from + 10),
           ...(from + 10 < all.length ? { cursor: `fake:${from + 10}` } : {}),
+        });
+      }
+      // Discover's Refresh: people found for the student's goals, a few at a time, never one sent before
+      case '/discover/refresh': {
+        const li = state.linkedin;
+        li.discoverAsks = [...(li.discoverAsks ?? []), body];
+        if (li.status !== 'active') return json(200, { ok: false, reason: 'not_connected' });
+        if (li.discoverReason) return json(200, { ok: false, reason: li.discoverReason });
+        const queries = (body.queries as { key: string; why?: string }[] | undefined) ?? [];
+        const exclude = new Set((body.exclude as string[] | undefined) ?? []);
+        const shown = new Set(li.discoverShown ?? []);
+        const want = typeof body.want === 'number' ? body.want : 12;
+        const q = queries[0];
+        const people = (li.discover ?? [])
+          .filter((p) => !exclude.has(p.memberId) && !shown.has(p.memberId))
+          .slice(0, want);
+        li.discoverShown = [...shown, ...people.map((p) => p.memberId)];
+        const left = (li.discover ?? []).filter((p) => !li.discoverShown!.includes(p.memberId)).length;
+        return json(200, {
+          ok: true,
+          people: people.map((p) => ({ ...p, queryKey: q?.key ?? '', why: q?.why })),
+          searches: q ? 1 : 0,
+          // the first search has more pages while anyone is left; with nobody left, every search sent has run out
+          progress: Object.fromEntries(
+            (left ? queries.slice(0, 1) : queries).map((x) => [
+              x.key,
+              left ? { cursor: `fake:${left}`, done: false } : { done: true },
+            ]),
+          ),
+          left: 14,
         });
       }
       // everything with one person, for their page
