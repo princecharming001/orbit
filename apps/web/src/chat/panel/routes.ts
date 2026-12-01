@@ -17,6 +17,9 @@ const PANEL_ROUTES: RegExp[] = [
   /^\/roles$/,
   /^\/inbox$/,
   /^\/drafts$/,
+  // calls and friends are read beside the conversation like the rest (Send to many stays a page: it is a long review)
+  /^\/chats$/,
+  /^\/friends$/,
   /^\/notes\/new$/,
   /^\/settings(\/[^/]+)?$/,
   // a card button's result (plan 42): drawn only in the panel, never a page of its own
@@ -98,6 +101,8 @@ const STATIC_TITLES: Record<string, string> = {
   '/discover': 'Discover',
   '/roles': 'Roles',
   '/inbox': 'Drafts',
+  '/chats': 'Chats',
+  '/friends': 'Friends',
   '/drafts': 'Drafts',
   '/notes/new': 'Add a note',
   '/settings': 'Settings',

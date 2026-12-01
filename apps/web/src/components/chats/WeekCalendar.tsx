@@ -24,6 +24,7 @@ import {
 import { useViewState } from '../../state/viewState';
 import { Avatar, cx } from '../../ui';
 import { PersonCompanyLogo } from '../CompanyLogo';
+import { PrepLink } from '../people/PrepHost';
 
 const DAY = 86_400_000;
 
@@ -227,8 +228,8 @@ export function WeekCalendar({ userId }: { userId: string }) {
                       const done = new Date(c.endAt || c.startAt).getTime() < Date.now();
                       return (
                         <li key={c.id} data-testid="chats-week-call">
-                          <Link
-                            to={callHref(p)}
+                          <PrepLink
+                            personId={p?.id}
                             className={cx(
                               'relative block rounded-[6px] border border-line-2 bg-canvas py-2.5 pl-3.5 pr-2.5 transition-colors hover:border-line hover:bg-canvas-2/60',
                               done && 'text-ink-3',
@@ -262,7 +263,7 @@ export function WeekCalendar({ userId }: { userId: string }) {
                                 <span className="truncate">{p.currentOrganizationRaw}</span>
                               </span>
                             )}
-                          </Link>
+                          </PrepLink>
                         </li>
                       );
                     })}
@@ -301,8 +302,6 @@ export function WeekCalendar({ userId }: { userId: string }) {
   );
 }
 
-/** Where a call opens: the person's prep, else the chats page. */
-const callHref = (p: Person | undefined) => (p ? `/people/${p.id}?prep=1` : '/chats');
 const callName = (c: WeekCall, p: Person | undefined, full = false) =>
   (full ? p?.displayName : p?.firstName) ?? c.title.replace(/^Coffee chat with /i, '');
 
@@ -362,8 +361,8 @@ function MonthGrid({
                   const p = c.personId ? people.get(c.personId) : undefined;
                   return (
                     <li key={c.id} data-testid="chats-month-call">
-                      <Link
-                        to={callHref(p)}
+                      <PrepLink
+                        personId={p?.id}
                         className="flex items-center gap-1.5 rounded-[4px] p-0.5 @md:px-1 text-[12px] hover:bg-canvas-2 min-w-0"
                         title={`${clockTime(new Date(c.startAt))} ${callName(c, p, true)}`}
                       >
@@ -372,7 +371,7 @@ function MonthGrid({
                           {clockTime(new Date(c.startAt))}
                         </span>
                         <span className="truncate font-medium @max-xl:sr-only">{callName(c, p)}</span>
-                      </Link>
+                      </PrepLink>
                     </li>
                   );
                 })}
@@ -541,13 +540,13 @@ function CallList({
                         </a>
                       )}
                       {p && !past && (
-                        <Link
-                          to={callHref(p)}
+                        <PrepLink
+                          personId={p?.id}
                           className="inline-flex h-7 items-center rounded-[6px] px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
                           data-testid="chats-list-prep"
                         >
                           Prep
-                        </Link>
+                        </PrepLink>
                       )}
                       {p && past && (
                         <Link

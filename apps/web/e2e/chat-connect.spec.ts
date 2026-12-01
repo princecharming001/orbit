@@ -152,8 +152,10 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
       ? tagged.first().getByTestId('reach-path-action')
       : extra.first().getByTestId('map-warm-intro-ask');
     await ask.click();
-    await expect(page.getByTestId('toasts')).toContainText(/for an intro to/);
-    await expect(page).toHaveURL(/\/inbox\?card=/);
+    // the request opens over the map, ready to read and send
+    await expect(page.getByTestId('next-panel')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('next-panel-title')).toHaveText(/^Ask \w+ for an intro$/);
+    await expect(page).toHaveURL(/\/map\?.*next=/);
     await page.goto('map?reach=1&company=Stripe');
     await expect(page.getByTestId('map-warm-intros').getByTestId('map-warm-intro').first()).toContainText(
       '→ Stripe',

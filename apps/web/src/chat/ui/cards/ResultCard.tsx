@@ -33,11 +33,13 @@ import { copyText } from '../../../components/approve';
 import { CompanyLogo, LogoText } from '../../../components/CompanyLogo';
 import { CompanyPeopleFound } from '../../../components/CompanyPeopleFound';
 import { DraftEditor, OutboxStatus } from '../../../components/DraftEditor';
+import { useOpenPrep } from '../../../components/people/PrepHost';
 import { PlatformMark, SocialCheckButton, SocialCheckResult } from '../../../components/SocialPeople';
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
 import { conversationWith } from '../../../engine/conversation';
+import { markPrepOpened } from '../../../engine/drafts';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
@@ -1172,6 +1174,9 @@ function openLabel(s: Suggestion): string {
 function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggle: () => void }) {
   const person = useLiveQuery(() => (s.personId ? db.people.get(s.personId) : undefined), [s.personId]);
   const meta = KIND_LABEL[s.kind];
+  const openPrep = useOpenPrep();
+  // a card with one thing to do does it from the row: Prep opens the deck over the conversation
+  const prep = s.kind === 'prep_brief' && person ? person : undefined;
   return (
     <li data-testid={`suggestion-${s.kind}`} className="min-w-0">
       <div className="flex items-center gap-2.5 py-1.5 min-w-0">
@@ -1199,8 +1204,15 @@ function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggl
           size="sm"
           variant={open ? 'ghost' : 'secondary'}
           className="!h-7 !px-2.5 !text-[12.5px]"
-          aria-expanded={open}
-          onClick={onToggle}
+          aria-expanded={prep ? undefined : open}
+          onClick={
+            prep
+              ? async () => {
+                  await markPrepOpened(s.id);
+                  openPrep(prep.id);
+                }
+              : onToggle
+          }
           data-testid="brief-open"
         >
           {open ? 'Close' : openLabel(s)}
@@ -1624,7 +1636,8 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
             className="inline-flex items-center h-8 px-3 rounded-[6px] bg-accent text-[#fdfcfc] text-[13px] font-medium hover:bg-accent-2"
             data-testid="company-see-all"
           >
-            See all {rows.length} {rows.length === 1 ? 'person' : 'people'}
+            {/* says where it goes: the Map opens beside the chat */}
+            See all {rows.length} on the map
           </Link>
         )}
       </div>
@@ -1937,6 +1950,21 @@ function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardAction
           {env.summary.replace(/\s*Pass a kind to write anyway\.?$/, '')}
         </p>
         <NextSteps steps={cardSteps('create_draft', env)} send={actions.send} />
+      </GlassCard>
+    );
+  // something that needs an account: the card ends with the one thing to press (sign in, or what works without one)
+  const next = (env.data as { next?: { href?: unknown; label?: unknown } } | null)?.next;
+  if (next && typeof next.href === 'string' && typeof next.label === 'string')
+    return (
+      <GlassCard kind="text">
+        <Markdown text={env.summary} className="text-[13.5px]" />
+        <Link
+          to={next.href}
+          className="mt-2 inline-flex items-center h-8 px-3 rounded-[6px] bg-accent text-[#fdfcfc] text-[13px] font-medium hover:bg-accent-2"
+          data-testid="needs-account-next"
+        >
+          {next.label}
+        </Link>
       </GlassCard>
     );
   if (!quote && !file && !env.href) return <Markdown text={env.summary} className="my-2" />;

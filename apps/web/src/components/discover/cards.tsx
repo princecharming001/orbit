@@ -132,6 +132,8 @@ export interface NetworkHandlers {
   onStart: (personId: string, opts?: { skipWarmUp?: boolean }) => void;
   onToggleSave: (card: NetworkCard) => void;
   onDismiss: (card: NetworkCard, reason: RecommendationDismissReason, label: string) => void;
+  /** "Intro through X": write the request to X here, in place (without it the button opens the route on the Map) */
+  onIntro?: (card: NetworkCard) => void;
   /** the start being worked on: actionKey(personId, 'start' or 'write') */
   busy?: string;
 }
@@ -195,7 +197,16 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
       <div className="pt-3 border-t border-line-2 flex items-center gap-1.5 min-w-0">
         {card.action === 'intro' && introducer ? (
           // someone the student knows can introduce them: that beats a warm-up with a stranger
-          <Link to={`/map?reach=${p.id}`} data-testid="rec-intro" className="min-w-0">
+          <Link
+            to={`/map?reach=${p.id}`}
+            data-testid="rec-intro"
+            className="min-w-0"
+            onClick={(e) => {
+              if (!h.onIntro || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              h.onIntro(card);
+            }}
+          >
             <Button variant="primary" size="sm" className="max-w-full truncate">
               Intro through {introducer.firstName}
             </Button>
@@ -309,7 +320,15 @@ export function SuggestionCard({
         <PickLines line={line} way={way} />
         <div className="mt-auto">
           {card.action === 'intro' && introducer ? (
-            <Link to={`/map?reach=${p.id}`} className="inline-block max-w-full">
+            <Link
+              to={`/map?reach=${p.id}`}
+              className="inline-block max-w-full"
+              onClick={(e) => {
+                if (!network.onIntro || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                network.onIntro(card);
+              }}
+            >
               <Button
                 size="sm"
                 variant="primary"

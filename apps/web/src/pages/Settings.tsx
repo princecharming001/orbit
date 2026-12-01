@@ -37,6 +37,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { settingById } from '../chat/settingsMap';
 import { AccountSection, MemorySection, PostalAddress } from '../components/account/AccountSettings';
+import { SettingsBackLink } from '../components/BackLink';
 import { MeetingLinkRow, MeetRow, ZoomRow } from '../components/CallAppRows';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
@@ -278,6 +279,8 @@ export function SettingsPage() {
     return <Navigate to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash}`} replace />;
   return (
     <div>
+      {/* back to the page Settings was opened from, whichever section was read on the way */}
+      <SettingsBackLink />
       <PageHeader title="Settings" />
       <div className="grid grid-cols-1 @3xl:grid-cols-[208px_minmax(0,1fr)] gap-x-10 gap-y-6 items-start">
         {/* on a phone the six sections are one menu, not three rows of buttons */}
@@ -285,7 +288,7 @@ export function SettingsPage() {
           <span className="sr-only">Settings section</span>
           <Select
             value={section}
-            onChange={(e) => nav(`/settings/${e.target.value}`)}
+            onChange={(e) => nav(`/settings/${e.target.value}`, { replace: true })}
             className="w-full"
             data-testid="settings-section-select"
           >
@@ -306,6 +309,8 @@ export function SettingsPage() {
               <NavLink
                 key={k}
                 to={`/settings/${k}`}
+                // one entry for Settings, whichever sections are read: Back leaves it in one step
+                replace
                 className={({ isActive }) =>
                   cx(
                     'group h-9 px-2.5 rounded-[9px] flex items-center gap-2.5 text-[13.5px] whitespace-nowrap transition-colors',

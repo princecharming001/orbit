@@ -6,8 +6,10 @@ import { useInView } from 'react-intersection-observer';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { FindPeople } from '../components/account/FindPeople';
+import { useAskIntro } from '../components/askIntro';
 import { LogoText } from '../components/CompanyLogo';
 import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
+import { StepDrawers, useOpenDraft } from '../components/DraftDrawer';
 import {
   actionKey,
   FoundCardView,
@@ -104,6 +106,8 @@ const NETWORK_BATCH = 20;
 function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const { user, userId, goals } = useSession();
   const nav = useNavigate();
+  const openDraft = useOpenDraft();
+  const { ask: askIntro } = useAskIntro(user);
   const toast = useToast();
   // starting someone (Claude writes the first message) and Refresh each take a while: the button spins, a working
   // toast says what is happening, and a failure says so; Refresh runs apart so a card can start while it works
@@ -331,7 +335,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         'recommendation',
         opts,
       );
-      if (r.draft) nav(`/people/${personId}?open=${r.draft.id}`);
+      // the draft opens over the list: the student is still choosing who to meet
+      if (r.draft) openDraft(r.draft.id);
       else {
         // stay on the list: the student is still choosing who to meet, and the first step waits in Drafts
         toast.push({
@@ -346,6 +351,9 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const networkH: NetworkHandlers = {
     busy,
     onStart: (id, opts) => void start(id, opts),
+    // the card already names who would introduce them: the request to that person is written here, over the list
+    onIntro: (card) =>
+      card.introducer && void askIntro(card.introducer.id, card.person.id, card.metrics.reach),
     onToggleSave: async (card) => {
       const r = card.rec;
       if (r.status === 'saved') {
@@ -393,7 +401,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           await oneClick.start(r.personId, 'recommendation');
           return;
         }
-        if (action === 'write' && r.draftId) nav(`/people/${r.personId}?open=${r.draftId}`);
+        if (action === 'write' && r.draftId) openDraft(r.draftId);
         else if (action === 'intro') nav(`/map?reach=${r.personId}`);
         else if (action === 'warm_up')
           toast.push({
@@ -510,6 +518,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const server = isServerUser(user.id);
   return (
     <div>
+      <StepDrawers />
       <PageHeader
         title="Discover"
         actions={
@@ -533,9 +542,10 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           data-testid="discover-search"
         />
         {humans > 1 && (
-          // one link, as tall as the search beside it (a button inside a link was two stops for the keyboard)
+          // one link, as tall as the search beside it (a button inside a link was two stops for the keyboard);
+          // the typed search goes along, so the Map opens on it
           <ButtonLink
-            to="/map?reach=1"
+            to={q.trim() ? `/map?reach=1&q=${encodeURIComponent(q.trim())}` : '/map?reach=1'}
             className="h-10"
             title="Opens the Map, where you pick a person and see who could introduce you"
           >
@@ -549,7 +559,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         </p>
       )}
       {job?.state === 'error' && <p className="mb-4 text-[13px] text-ink-2">{job.message}</p>}
-      {jobPlan && <TargetPlanCard plan={jobPlan} className="mb-6" />}
+      {jobPlan && <TargetPlanCard plan={jobPlan} className="mb-6" reviewHere />}
       <ProfileLinkCard user={user} text={q} className="mb-4" />
       {nobodyThere && (
         <CompanyPeopleFound company={companyQ} className="mb-6" testId="discover-company-people" />

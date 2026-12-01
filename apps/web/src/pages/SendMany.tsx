@@ -20,6 +20,7 @@ import { ChevronRight, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
+import { usePlaceBefore } from '../components/BackLink';
 import { SchedulingLinkField } from '../components/SchedulingLinkField';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
@@ -127,6 +128,8 @@ export function SendManyPage() {
   const toast = useToast();
   const [params] = useSearchParams();
   const via: BatchVia = params.get('via') === 'email' ? 'email' : 'linkedin';
+  // where the student came from (the People list, the chat, a company's page): the end screen offers the way back
+  const before = usePlaceBefore();
   const [batch, setBatch] = useState<BatchRow>();
   const [rows, setRows] = useState<Row[]>();
   const [mode, setMode] = useState<'orbit' | 'own'>('orbit');
@@ -366,7 +369,7 @@ export function SendManyPage() {
     }
   };
 
-  if (done && batch) return <Done batch={batch} out={outcomes ?? []} rows={rows ?? []} />;
+  if (done && batch) return <Done batch={batch} out={outcomes ?? []} rows={rows ?? []} before={before} />;
 
   const perDay = perDayFor(pace, cap);
   const last = days[days.length - 1];
@@ -986,7 +989,18 @@ function MessageRow({
   );
 }
 
-function Done({ batch, out, rows }: { batch: BatchRow; out: Outcome[]; rows: Row[] }) {
+function Done({
+  batch,
+  out,
+  rows,
+  before,
+}: {
+  batch: BatchRow;
+  out: Outcome[];
+  rows: Row[];
+  /** the page this was opened from, when there is one */
+  before?: { label: string; go: () => void };
+}) {
   const planned = out.filter((o): o is Extract<Outcome, { ok: true }> => o.ok && o.channel === 'gmail');
   const sentLi = out.filter((o) => o.ok && o.channel === 'linkedin');
   const bad = out.filter((o): o is Extract<Outcome, { ok: false }> => !o.ok);
@@ -1045,9 +1059,17 @@ function Done({ batch, out, rows }: { batch: BatchRow; out: Outcome[]; rows: Row
             </Button>
           </Link>
         )}
-        <Link to="/people?view=list">
-          <Button variant="secondary">Back to People</Button>
-        </Link>
+        {before ? (
+          <Button variant="secondary" onClick={before.go} data-testid="send-many-back">
+            {before.label}
+          </Button>
+        ) : (
+          <Link to="/people?view=list">
+            <Button variant="secondary" data-testid="send-many-back">
+              Back to People
+            </Button>
+          </Link>
+        )}
       </div>
     </div>
   );

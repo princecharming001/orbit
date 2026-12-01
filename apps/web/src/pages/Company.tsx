@@ -4,8 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { askIntroKey, useAskIntro } from '../components/askIntro';
+import { CompanyBackLink } from '../components/BackLink';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
+import { StepDrawers, useIntroAsks, useOpenDraft } from '../components/DraftDrawer';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { RouteBadge } from '../components/map/RouteBadge';
 import { PersonRow } from '../components/PersonRow';
@@ -15,6 +17,7 @@ import { db } from '../db/schema';
 import { createBatch } from '../engine/batch';
 import { startWarmUpOrOutreach } from '../engine/brief';
 import { hasWarmPath, longShots } from '../engine/companyFinds';
+import { composeDraft } from '../engine/drafts';
 import {
   COMPANY_TEAM_LABELS,
   type CompanyPerson,
@@ -58,6 +61,9 @@ export function CompanyPage() {
   const working = useWorking();
   const oneClick = useStartWarmUp();
   const { ask: askIntro } = useAskIntro(user, working);
+  // a message or an intro request started from a row opens over this page, and the row says where it stands
+  const openDraft = useOpenDraft();
+  const asks = useIntroAsks(user?.id);
   // null means "looked it up and it is not there", undefined means "still loading".
   const org = useLiveQuery(async () => (id ? ((await db.organizations.get(id)) ?? null) : null), [id]);
   // a target matches by its organization, or by name when it was added before it had one
@@ -160,7 +166,7 @@ export function CompanyPage() {
       }
       await working.run(actKey(c), `Writing to ${c.person.firstName}…`, async () => {
         const r = await startWarmUpOrOutreach(user, c.person.id, 'linkedin', 'reach');
-        if (r.draft) nav(`/people/${c.person.id}?open=${r.draft.id}`);
+        if (r.draft) openDraft(r.draft.id);
         else
           toast.push({
             text: `Warm-up started for ${c.person.firstName}. The first step is in Drafts.`,
@@ -169,10 +175,17 @@ export function CompanyPage() {
       });
       return;
     }
-    nav(`/people/${c.person.id}?draft=outreach`);
+    await working.run(actKey(c), `Writing to ${c.person.firstName}…`, async () => {
+      const r = await composeDraft(user, c.person.id, 'outreach');
+      if (r.kind === 'draft') openDraft(r.draft.id);
+      // a cold contact's choice between a warm-up and writing now is made on their page
+      else nav(`/people/${c.person.id}?draft=outreach`);
+    });
   };
   return (
     <div data-testid="company-page">
+      <CompanyBackLink />
+      <StepDrawers />
       <PageHeader
         title={
           <span className="inline-flex items-center gap-3">
@@ -221,6 +234,7 @@ export function CompanyPage() {
           setFilter={setFilter}
           onAct={(c) => void act(c)}
           busy={working.busy}
+          asks={asks}
         />
       )}
       {tc && plan === null && user && reach && reach.people.length > 0 && (
@@ -248,7 +262,12 @@ export function CompanyPage() {
       {plan && (plan.steps.length > 0 || plan.id === askedPlan) && (
         <section ref={planRef} className="mt-8 scroll-mt-6" data-testid="company-plan-card">
           <h2 className="text-[16px] font-semibold mb-3">Who to write first</h2>
-          <TargetPlanCard plan={plan} hideTarget hidePeopleFound={!!reach && !hasWarmPath(reach)} />
+          <TargetPlanCard
+            plan={plan}
+            hideTarget
+            hidePeopleFound={!!reach && !hasWarmPath(reach)}
+            reviewHere
+          />
         </section>
       )}
     </div>
@@ -292,7 +311,10 @@ function CompanyBody({
   setFilter,
   onAct,
   busy,
+  asks,
 }: {
+  /** where each intro request made here stands, by "connector:target" */
+  asks?: Map<string, 'drafted' | 'asked'>;
   user: User | undefined;
   name: string;
   reach: CompanyReach;
@@ -429,7 +451,7 @@ function CompanyBody({
                         loading={!!busy && busy === actKey(c)}
                         data-testid="company-person-action"
                       >
-                        {actionLabel(c)}
+                        {actionLabel(c, asks)}
                       </Button>
                     }
                   />
@@ -470,9 +492,15 @@ function schoolLine(c: CompanyPerson): string | undefined {
   return c.person.school ?? 'Alum';
 }
 
-function actionLabel(c: CompanyPerson): string {
+function actionLabel(c: CompanyPerson, asks?: Map<string, 'drafted' | 'asked'>): string {
   const first = c.person.firstName || c.person.displayName;
-  if (c.action === 'ask') return `Ask ${c.route.via?.name ?? 'for an intro'}`;
+  if (c.action === 'ask') {
+    // the request this button made: waiting to be read, or sent
+    const state = c.route.path ? asks?.get(`${c.route.path.hops[0]!.toId}:${c.person.id}`) : undefined;
+    if (state === 'asked') return `Asked ${c.route.via?.name ?? 'for an intro'}`;
+    if (state === 'drafted') return `Review your ask to ${c.route.via?.name ?? 'them'}`;
+    return `Ask ${c.route.via?.name ?? 'for an intro'}`;
+  }
   if (c.action === 'warm_up') return 'Warm up';
   if (c.action === 'save') return 'Save';
   return `Write to ${first}`;

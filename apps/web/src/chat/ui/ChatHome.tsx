@@ -203,6 +203,13 @@ export function ChatHome() {
               </div>
             ))}
           </div>
+          {chips.some((c) => c.tool === 'import_linkedin' && !c.message) && (
+            // the chip opens a file picker: which file it wants is said before the picker opens
+            <p className="mt-2.5 text-center text-[12.5px] text-ink-3" data-testid="linkedin-chip-hint">
+              {chips.find((c) => c.tool === 'import_linkedin')?.label}: pick Connections.csv, or the whole
+              zip, from LinkedIn. On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections.
+            </p>
+          )}
           <input
             ref={chipFile}
             type="file"

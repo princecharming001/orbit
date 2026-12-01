@@ -34,6 +34,7 @@ import { DetectedMark } from '../components/people/DetectedMark';
 import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
+import { PersonIntros } from '../components/people/PersonIntros';
 import { PersonNoteCard } from '../components/people/PersonNoteCard';
 import { PrepButton } from '../components/people/PrepButton';
 import { PrepDeck } from '../components/people/PrepDeck';
@@ -66,7 +67,7 @@ import {
 } from '../engine/facts';
 import { moveChat } from '../engine/move';
 import { checkNotesForPerson } from '../engine/notesCheck';
-import { setRelationshipType, unhidePerson } from '../engine/people';
+import { hidePerson, setRelationshipType, unhidePerson } from '../engine/people';
 import { loadPersonHistory } from '../engine/personHistory';
 import { moveChatGuarded, undoStageMove } from '../engine/pipeline';
 import { personSummary, toYou } from '../engine/prep';
@@ -835,12 +836,40 @@ export function PersonPage() {
                   variant="ghost"
                   size="sm"
                   className="w-full justify-start"
-                  onClick={() => nav(`/map?reach=${person.id}`)}
+                  onClick={(e) => {
+                    // the routes and the ask are on this page, under Who they know
+                    (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute(
+                      'open',
+                    );
+                    setParams({ tab: 'connections' }, { replace: true });
+                  }}
                   title={`See who you know that could introduce you to ${person.firstName}`}
                 >
                   Find an intro
                 </Button>
-                {/* someone hidden before can still come back; hiding itself is no longer offered */}
+                {/* someone added by mistake, or not worth a card: off the lists, with Undo; hidden, they can come back */}
+                {!person.hiddenAt && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full justify-start"
+                    title="Take this person off People, Today and the map. Nothing is deleted"
+                    data-testid="person-hide"
+                    onClick={async (e) => {
+                      (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute(
+                        'open',
+                      );
+                      await hidePerson(person.id);
+                      toast.push({
+                        text: `${person.firstName} is hidden from People, Today and the map. Nothing was deleted.`,
+                        action: { label: 'Undo', onClick: () => void unhidePerson(person.id) },
+                        ttl: 8000,
+                      });
+                    }}
+                  >
+                    Hide {person.firstName}
+                  </Button>
+                )}
                 {person.hiddenAt && (
                   <Button
                     variant="ghost"
@@ -909,10 +938,14 @@ export function PersonPage() {
           items={items}
           resumeFacets={resumeFacets}
           onClose={() => {
+            // opened by the button on this page: closing is going back to the page as it was
+            if ((window.history.state as { usr?: { prepHere?: boolean } } | null)?.usr?.prepHere)
+              return nav(-1);
             const next = new URLSearchParams(params);
             next.delete('prep');
             if (next.get('tab') === 'prep') next.set('tab', 'facts');
-            setParams(next);
+            // closing is not a new page: Back from here leaves the profile, it does not open the deck again
+            setParams(next, { replace: true });
           }}
         />
       )}
@@ -1079,7 +1112,7 @@ export function PersonPage() {
           <button
             type="button"
             className="underline underline-offset-2 hover:text-ink pointer-coarse:min-h-11"
-            onClick={() => setParams({ tab: 'conversation' })}
+            onClick={() => setParams({ tab: 'conversation' }, { replace: true })}
             data-testid="person-reply-open"
           >
             Review it in Messages
@@ -1171,7 +1204,7 @@ export function PersonPage() {
         <div className="min-w-0">
           <Tabs
             value={tab}
-            onChange={(v) => setParams({ tab: v })}
+            onChange={(v) => setParams({ tab: v }, { replace: true })}
             items={[
               { value: 'timeline', label: 'Timeline', count: tabsLoading ? undefined : timeline.length },
               { value: 'conversation', label: 'Messages', count: messageCount || undefined },
@@ -1336,6 +1369,8 @@ export function PersonPage() {
           {tab === 'connections' && (
             // one list with a hairline between people, like the timeline beside it: not a stack of boxes
             <div className="divide-y divide-line-2">
+              {/* who could introduce the student, and the ask, without a trip to the Map */}
+              {user && <PersonIntros user={user} person={person} />}
               {tabsLoading && <SkeletonRows rows={4} avatar={28} testId="connections-loading" />}
               {!tabsLoading && neighbours.filter(Boolean).length === 0 && (
                 <StateCard

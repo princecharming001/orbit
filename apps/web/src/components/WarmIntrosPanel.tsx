@@ -7,6 +7,7 @@ import type { Person, User } from '@orbit/core';
 import { useEffect, useState } from 'react';
 import { type WarmIntro, warmIntrosFor } from '../engine/warmIntros';
 import { Button, Chip, cx } from '../ui';
+import { askLabel, useIntroAsks } from './DraftDrawer';
 
 /** Warm intro paths to a person or a company (undefined while they load; empty when warm intros are off). */
 export function useWarmIntros(
@@ -51,6 +52,7 @@ export function WarmIntrosPanel({
   className?: string;
 }) {
   const intros = useWarmIntros(user, target, company);
+  const asks = useIntroAsks(user.id);
   if (!intros?.length) return null;
   return (
     <div className={cx('space-y-1.5', className)} data-testid="map-warm-intros">
@@ -87,7 +89,7 @@ export function WarmIntrosPanel({
                   loading={isAsking?.(w.introducer.personId!, w.targetPersonId!)}
                   data-testid="map-warm-intro-ask"
                 >
-                  Ask {first} for an intro
+                  {askLabel(asks.get(`${w.introducer.personId}:${w.targetPersonId}`), first)}
                 </Button>
               )}
             </li>

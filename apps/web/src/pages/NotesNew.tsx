@@ -188,8 +188,14 @@ export function NotesNew() {
     try {
       if (existing) {
         await rematchNote(user, existing.id, personId || undefined);
-        toast.push({ text: personId ? 'Note matched.' : 'Saved without a person.', tone: 'good' });
-        nav(personId ? `/people/${personId}` : '/inbox');
+        // filed to nobody: the student stays on the note (Drafts has nothing about it), and the toast says so
+        toast.push({
+          text: personId
+            ? 'Note matched.'
+            : 'Saved without a person. Pick who it was with here whenever you know.',
+          tone: 'good',
+        });
+        if (personId) nav(`/people/${personId}`);
         return;
       }
       const stageOf = async (pid?: string) =>
@@ -245,12 +251,14 @@ export function NotesNew() {
       const moved =
         after && after !== before && who ? ` Moved ${who.firstName} to ${STAGE_LABELS[after]}.` : '';
       toast.push({
-        text: `Saved${who ? ` for ${who.displayName}` : ''}.${found.length ? ` Orbit noted ${found.join(' and ')}.` : ''}${moved}${thanks ? ' Your thank-you draft is at the top of the page.' : ''}`,
+        text: `Saved${who ? ` for ${who.displayName}` : ''}.${found.length ? ` Orbit noted ${found.join(' and ')}.` : ''}${moved}${thanks ? ' Your thank-you draft is at the top of the page.' : ''}${n.personIds[0] ? '' : ' It is not filed to anyone yet: pick who it was with here.'}`,
         tone: 'good',
         ttl: 8000,
       });
-      // the person page shows the thank-you draft at its top, so the student lands on it
-      nav(n.personIds[0] ? `/people/${n.personIds[0]}${facts && !thanks ? '?tab=facts' : ''}` : '/inbox');
+      // the person page shows the thank-you draft at its top, so the student lands on it; a note filed to nobody
+      // stays open here, where who it was with can be picked
+      if (n.personIds[0]) nav(`/people/${n.personIds[0]}${facts && !thanks ? '?tab=facts' : ''}`);
+      else nav(`/notes/new?note=${n.id}`, { replace: true });
     } finally {
       setBusy(false);
     }

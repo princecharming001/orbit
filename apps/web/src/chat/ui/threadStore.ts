@@ -121,6 +121,11 @@ export function resetThread() {
   set({ conversation: undefined, temporary: false, turns: [], running: false });
 }
 
+/** tests only */
+export function setTurnsForTests(turns: Turn[]) {
+  set({ turns });
+}
+
 /** Whether a turn is still running in this conversation (the sidebar can mark it). */
 export function isRunning(conversationId: string | undefined): boolean {
   return !!conversationId && live.has(conversationId);
@@ -131,6 +136,40 @@ const autoOpenListeners = new Set<(href: string) => void>();
 export function subscribeAutoOpen(l: (href: string) => void): () => void {
   autoOpenListeners.add(l);
   return () => autoOpenListeners.delete(l);
+}
+
+/** A result that opens its page beside the chat by itself. Never a draft: its card in the thread is where it is
+ * read, edited and sent, so nothing opens beside it. */
+function opensPanel(env: ResultEnvelope): boolean {
+  return !!env.autoOpen && !!env.href && env.kind !== 'draft';
+}
+
+/** what a finished answer was about: the pages its cards point at, whether it drew any card at all, and whether it
+ * opened a page beside the chat itself */
+export interface TurnTopic {
+  hrefs: string[];
+  cards: number;
+  opened: boolean;
+}
+const turnDoneListeners = new Set<(topic: TurnTopic) => void>();
+/** Called when an answer in the chat on screen finishes (the side panel drops a page the assistant opened that the
+ * answer has moved on from). */
+export function subscribeTurnDone(l: (topic: TurnTopic) => void): () => void {
+  turnDoneListeners.add(l);
+  return () => turnDoneListeners.delete(l);
+}
+function turnTopic(turnId: string): TurnTopic | undefined {
+  const home = turnHome.get(turnId);
+  if (home && state.conversation?.id !== home) return undefined;
+  const turns = (home ? live.get(home)?.turns : undefined) ?? state.turns;
+  const t = turns.find((x) => x.id === turnId && x.role === 'assistant') as AssistantTurn | undefined;
+  if (!t) return undefined;
+  const envs = t.blocks.flatMap((b) => (b.type === 'tool' && b.envelope ? [b.envelope] : []));
+  return {
+    hrefs: envs.flatMap((e) => (e.href ? [e.href] : [])),
+    cards: envs.length,
+    opened: envs.some(opensPanel),
+  };
 }
 
 function updateTurn(turnId: string, fn: (t: AssistantTurn) => AssistantTurn) {
@@ -176,7 +215,7 @@ export function applyEvent(turnId: string, e: TurnEvent) {
     case 'tool_result': {
       // a side panel opens only for the chat on screen, never for one running in the background
       const home = turnHome.get(turnId);
-      if (e.envelope.autoOpen && e.envelope.href && (!home || state.conversation?.id === home))
+      if (opensPanel(e.envelope) && e.envelope.href && (!home || state.conversation?.id === home))
         for (const l of autoOpenListeners) l(e.envelope.href);
       updateTurn(turnId, (t) => ({
         ...t,
@@ -222,9 +261,12 @@ export function applyEvent(turnId: string, e: TurnEvent) {
         };
       });
       break;
-    case 'done':
+    case 'done': {
+      const topic = turnTopic(turnId);
       updateTurn(turnId, (t) => ({ ...t, status: 'done' }));
+      if (topic) for (const l of turnDoneListeners) l(topic);
       break;
+    }
     case 'error':
       updateTurn(turnId, (t) =>
         e.kind === 'aborted'

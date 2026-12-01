@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { subscribeAutoOpen } from '../ui/threadStore';
+import { subscribeAutoOpen, subscribeTurnDone } from '../ui/threadStore';
 import { setPanelHint } from './panelHint';
 import { chatUrlWithPanel, panelFromSearch, panelizable, panelKey } from './routes';
 import { usePanelTitle } from './usePanelTitle';
@@ -34,6 +34,8 @@ interface PanelEntryState {
   fromChat: boolean;
   /** the student asked for this (a click), so the panel takes focus; an assistant-opened panel does not */
   focus?: boolean;
+  /** the assistant opened this page by itself (not a click): the next answer about something else closes it */
+  auto?: boolean;
 }
 
 export interface PanelApi {
@@ -46,7 +48,7 @@ export interface PanelApi {
   canGoBack: boolean;
   /** the student's click opened it, so the panel takes focus */
   focusOnOpen: boolean;
-  open: (href: string, opts?: { focus?: boolean }) => void;
+  open: (href: string, opts?: { focus?: boolean; auto?: boolean }) => void;
   close: () => void;
   closeTab: (id: string) => void;
   goBack: () => void;
@@ -98,20 +100,34 @@ export function PanelProvider({ children }: { children: ReactNode }) {
     return () => setPanelHint(undefined);
   }, [href, title]);
 
-  const latest = useRef({ href, depth, fromChat, tabs, navigate });
-  latest.current = { href, depth, fromChat, tabs, navigate };
+  const auto = !!entry?.auto;
+  const latest = useRef({ href, depth, fromChat, tabs, navigate, auto });
+  latest.current = { href, depth, fromChat, tabs, navigate, auto };
 
-  const open = useCallback((target: string, opts?: { focus?: boolean }) => {
-    const { href: cur, depth: d, fromChat: fc, navigate: nav } = latest.current;
+  const open = useCallback((target: string, opts?: { focus?: boolean; auto?: boolean }) => {
+    const { href: cur, depth: d, fromChat: fc, navigate: nav, auto: curAuto } = latest.current;
     if (!panelizable(target)) return;
     const focus = opts?.focus ?? false;
-    if (!cur) nav(chatUrlWithPanel(target), { state: { orbitPanel: { depth: 0, fromChat: true, focus } } });
-    else if (panelKey(cur) === panelKey(target))
+    const same = !!cur && panelKey(cur) === panelKey(target);
+    // the assistant showing again a page the student opened leaves it theirs: it does not close by itself later
+    const mark = opts?.auto && (!same || curAuto) ? { auto: true } : {};
+    if (!cur)
+      nav(chatUrlWithPanel(target), { state: { orbitPanel: { depth: 0, fromChat: true, focus, ...mark } } });
+    else if (same)
       nav(chatUrlWithPanel(target), {
         replace: true,
-        state: { orbitPanel: { depth: d, fromChat: fc, focus } },
+        state: { orbitPanel: { depth: d, fromChat: fc, focus, ...mark } },
       });
-    else nav(chatUrlWithPanel(target), { state: { orbitPanel: { depth: d + 1, fromChat: fc, focus } } });
+    // the assistant's pages do not pile up: a new one takes the place of the last one it opened
+    else if (opts?.auto && curAuto)
+      nav(chatUrlWithPanel(target), {
+        replace: true,
+        state: { orbitPanel: { depth: d, fromChat: fc, focus, ...mark } },
+      });
+    else
+      nav(chatUrlWithPanel(target), {
+        state: { orbitPanel: { depth: d + 1, fromChat: fc, focus, ...mark } },
+      });
   }, []);
 
   const close = useCallback(() => {
@@ -163,9 +179,25 @@ export function PanelProvider({ children }: { children: ReactNode }) {
       subscribeAutoOpen((target) => {
         if (typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 768px)').matches)
           return;
-        open(target);
+        open(target, { auto: true });
       }),
     [open],
+  );
+
+  // a page the assistant opened by itself goes stale when the next answer is about something else: an answer that
+  // drew cards, none of them about that page, closes it. A page the student opened (or moved to) stays.
+  useEffect(
+    () =>
+      subscribeTurnDone(({ hrefs, cards, opened }) => {
+        const { href: cur, auto: byAssistant, depth: d, navigate: nav } = latest.current;
+        // an answer that opened its own page has already put it on screen
+        if (!cur || !byAssistant || !cards || opened) return;
+        if (hrefs.some((h) => panelizable(h) && panelKey(h) === panelKey(cur))) return;
+        // over a page the student opened, it steps back to that page; on its own, the panel closes
+        if (d > 0) nav(-1);
+        else close();
+      }),
+    [close],
   );
 
   const api = useMemo<PanelApi>(

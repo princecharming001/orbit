@@ -161,15 +161,28 @@ const thankYou: Resolver = async (userId) => {
   };
 };
 
-/** The top-priority target company that is still open. */
+/** The open target companies, top priority first: one runs at once, several are offered as choices to tap. */
 const route: Resolver = async (userId) => {
-  const target = (
+  const targets = (
     await db.targetCompanies
       .where('userId')
       .equals(userId)
       .filter((t) => t.status !== 'closed')
       .toArray()
-  ).sort((a, b) => a.priority - b.priority || a.nameRaw.localeCompare(b.nameRaw))[0];
+  ).sort((a, b) => a.priority - b.priority || a.nameRaw.localeCompare(b.nameRaw));
+  const target = targets[0];
+  // the chip names no company: with several targets the student picks one, instead of Orbit picking the first
+  if (targets.length > 1)
+    return {
+      tool: 'offer_choices',
+      input: {
+        options: targets.slice(0, 3).map((t) => ({
+          label: t.nameRaw.slice(0, 28),
+          message: `Find a route to ${t.nameRaw}`,
+        })),
+      },
+      lead: 'Which company? Or name another one, like: who do I know at Stripe.',
+    };
   if (target) return { tool: 'find_routes', input: { company: target.nameRaw } };
   return {
     tool: 'open_page',

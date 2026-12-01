@@ -51,6 +51,7 @@ import { PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
 import { WhyThem } from './discover/parts';
 import { MergePair, PersonNameLink } from './MergePair';
+import { useOpenPrep } from './people/PrepHost';
 import { SocialAskCard } from './SocialPeople';
 import { useStartWarmUp } from './StartWarmUp';
 import { gapLabel, KIND_LABEL } from './SuggestionCard';
@@ -769,6 +770,7 @@ function Decision({
     }
     setComposing(true);
   };
+  const openPrep = useOpenPrep();
   const run: Record<MorningActionId, () => void> = {
     yes: () =>
       s.kind === 'confirm_intro'
@@ -808,9 +810,12 @@ function Decision({
         `Skipped that step for ${first}.`,
       ),
     prep_open: () => {
-      void decide(() => markPrepOpened(s.id), `Opened prep for ${first}.`).then(
-        (ok) => ok && person && onLeave(`/people/${person.id}?tab=facts&prep=1`),
-      );
+      void decide(() => markPrepOpened(s.id), `Opened prep for ${first}.`).then((ok) => {
+        if (!ok || !person) return;
+        // this deck waits as a pill while the prep deck opens over the page underneath
+        onLeave();
+        openPrep(person.id);
+      });
     },
     prep_done: () => void decide(() => markPrepOpened(s.id), `Marked prep for ${first} done.`),
     item_done: () =>
@@ -1139,14 +1144,20 @@ function MoveRow({
       setBusy(false);
     }
   };
+  const openPrep = useOpenPrep();
   let button: ReactNode = null;
   if (phase === 'idle' || phase === 'choice') {
     if (m.kind === 'prep')
       button = (
         <Button
           size="sm"
-          onClick={() => onLeave(m.href)}
-          title="Opens their prep page. This brief waits at the bottom of the screen"
+          onClick={() => {
+            // this deck waits as a pill while the prep deck opens over the page underneath
+            onLeave();
+            if (person) openPrep(person.id);
+            else onLeave(m.href);
+          }}
+          title="Opens their prep. This brief waits at the bottom of the screen"
           data-testid="morning-move-action"
           data-effect="page"
         >

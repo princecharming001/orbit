@@ -35,6 +35,7 @@ import { CompanyLogo, PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor, OutboxStatus } from './DraftEditor';
 import { WhyThem } from './discover/parts';
 import { MergePair } from './MergePair';
+import { useOpenPrep } from './people/PrepHost';
 import { SocialAskCard } from './SocialPeople';
 import { useStartWarmUp } from './StartWarmUp';
 import { useAutoWarmUp } from './WarmUpCard';
@@ -76,6 +77,7 @@ export function SuggestionCard({
     [socialAskId],
   );
   const nav = useNavigate();
+  const openPrep = useOpenPrep();
   const toast = useToast();
   const [open, setOpen] = useState(!!defaultOpen);
   const [busy, setBusy] = useState(false);
@@ -439,7 +441,8 @@ export function SuggestionCard({
         size={sm}
         onClick={async () => {
           await markPrepOpened(s.id);
-          nav(`/people/${person.id}?tab=facts&prep=1`);
+          // the deck opens over the page (or the conversation) this card is on
+          openPrep(person.id);
         }}
       >
         Open prep

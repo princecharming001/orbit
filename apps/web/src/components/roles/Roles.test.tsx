@@ -294,6 +294,32 @@ describe('the first visit and the profile screen', () => {
     expect(api.state.roles.state().profile).toBeTruthy();
   });
 
+  it('the profile chip opens the profile itself, also on a new browser and after a Read again given up', async () => {
+    await buildAndSearch();
+    // a new browser: the profile is only on the server, so the page opens before it arrives
+    act(() => root.unmount());
+    forgetViews();
+    resetRolesForTests();
+    await db.kv.delete(`roles:profile:${user.id}`);
+    root = createRoot(host);
+    await show();
+    await until(() => $('roles-edit-profile'));
+    await click($('roles-edit-profile'));
+    await until(() => $('roles-profile'));
+    expect($('roles-first-visit')).toBeNull();
+    // Read again, then Cancel: the next press of the chip is the profile again
+    await click($('profile-reread'));
+    await until(() => $('roles-first-visit'));
+    const cancel = [...$('roles-first-visit')!.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Cancel',
+    );
+    await click(cancel ?? null);
+    await until(() => $('roles-edit-profile'));
+    await click($('roles-edit-profile'));
+    await until(() => $('roles-profile'));
+    expect($('roles-first-visit')).toBeNull();
+  });
+
   it('edit a skill, untick a kind, widen the level and answer sponsorship: the saved profile has each', async () => {
     await show();
     await until(() => $('profile-use-resume'));

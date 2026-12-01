@@ -10,6 +10,7 @@ import { useAutopilotStatus } from '../components/autopilot/useAutopilotStatus';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
 import { MessageRow, useOpenRows } from '../components/DraftMessage';
 import { DraftsSplit } from '../components/DraftsSplit';
+import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
 import { RepliesChecked } from '../components/RepliesChecked';
 import { SentForYou } from '../components/SentForYou';
@@ -666,9 +667,17 @@ function ComingUp({
               <li key={e.id} className="flex items-center gap-2.5">
                 {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />}
                 <div className="min-w-0 flex-1">
-                  <Link to="/chats" className="block text-[13.5px] font-medium truncate hover:underline">
-                    {p?.displayName ?? e.title}
-                  </Link>
+                  {/* the name is the person; Prep beside it opens the call's prep here, over Drafts */}
+                  {p ? (
+                    <Link
+                      to={`/people/${p.id}`}
+                      className="block text-[13.5px] font-medium truncate hover:underline"
+                    >
+                      {p.displayName}
+                    </Link>
+                  ) : (
+                    <span className="block text-[13.5px] font-medium truncate">{e.title}</span>
+                  )}
                   <div className="text-[12px] text-ink-3 truncate">
                     {new Date(e.startAt).toLocaleString('en-US', {
                       weekday: 'short',
@@ -678,6 +687,16 @@ function ComingUp({
                     · {relDate(e.startAt, now)}
                   </div>
                 </div>
+                {p && (
+                  <PrepLink
+                    personId={p.id}
+                    className="shrink-0 inline-flex h-7 items-center rounded-[6px] px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
+                    title={`Prep for your chat with ${p.firstName}`}
+                    data-testid="coming-up-prep"
+                  >
+                    Prep
+                  </PrepLink>
+                )}
               </li>
             );
           })}

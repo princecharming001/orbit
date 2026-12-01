@@ -78,19 +78,29 @@ export function ProfileSetup({
   onCancel?: () => void;
 }) {
   const toast = useToast();
+  // the profile chip goes straight to the profile: a saved profile opens on itself, never on "Where should Orbit
+  // read you from?" first (this screen may have been shown empty while the profile was still coming from the server)
+  const onKept = (k: KeptProfile): Draft => ({
+    step: 'review',
+    use: { resume: true, linkedin: true },
+    profile: k.profile,
+    note: k.note,
+  });
   const [draft, setDraft] = useViewState<Draft | undefined>(DRAFT_KEY(user.id), () =>
-    kept
-      ? { step: 'review', use: { resume: true, linkedin: true }, profile: kept.profile, note: kept.note }
-      : undefined,
+    kept ? onKept(kept) : undefined,
   );
   const sources = useLiveQuery(() => profileSources(user.id), [user.id]);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const d: Draft = draft ?? {
-    step: 'choose',
-    use: { resume: !!sources?.resume, linkedin: !!sources?.linkedin },
-  };
+  const d: Draft =
+    draft ??
+    (kept
+      ? onKept(kept)
+      : {
+          step: 'choose',
+          use: { resume: !!sources?.resume, linkedin: !!sources?.linkedin },
+        });
   const set = (part: Partial<Draft>) => setDraft({ ...(readView<Draft>(DRAFT_KEY(user.id)) ?? d), ...part });
   const setProfile = (part: Partial<RoleProfile>) => {
     const cur = readView<Draft>(DRAFT_KEY(user.id)) ?? d;
@@ -200,7 +210,14 @@ export function ProfileSetup({
             {reading ? 'Reading your profile' : 'Read my profile'}
           </Button>
           {onCancel && (
-            <Button variant="ghost" onClick={onCancel}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                // a "Read again" given up: the profile chip opens the profile next time, not this step
+                clearProfileDraft(user.id);
+                onCancel();
+              }}
+            >
               Cancel
             </Button>
           )}

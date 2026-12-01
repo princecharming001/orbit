@@ -14,8 +14,10 @@ import {
 import { InPanel } from '../../components/BackLink';
 import { LegacyRedirect } from '../../legacyRoutes';
 import {
+  ChatsPage,
   CompanyPage,
   Discover,
+  FriendsPage,
   InboxPage,
   MapPage,
   NotesNew,
@@ -110,6 +112,8 @@ export function PanelRoutes() {
         <Route path="/discover" element={<Discover />} />
         <Route path="/roles" element={<RolesPage />} />
         <Route path="/inbox" element={<InboxPage />} />
+        <Route path="/chats" element={<ChatsPage />} />
+        <Route path="/friends" element={<FriendsPage />} />
         <Route path="/drafts" element={<Navigate to="/inbox" replace />} />
         <Route path="/notes/new" element={<NotesNew />} />
         <Route path="/settings" element={<SettingsPage />} />

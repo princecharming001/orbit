@@ -47,6 +47,7 @@ import { MeetingNotesAutoSync } from './MeetingNotesAutoSync';
 import { MorningBrief } from './MorningBrief';
 import { NotesWatch } from './NotesWatch';
 import { OutboxScheduler } from './OutboxScheduler';
+import { PrepHost } from './people/PrepHost';
 import { ReplyWatch } from './ReplyWatch';
 import { ReadinessChip, ReadinessWatch } from './sync/ReadinessChip';
 import { useLogOut } from './useLogOut';
@@ -138,30 +139,65 @@ export function AppShell() {
   const chat = useMemo(() => threadActions(engine), [engine]);
   // A page the student goes to starts at its top (before any card scrolls itself into view). A page they come BACK
   // to (the back or forward button) opens where they left it: down a long list, a profile opened and closed should
-  // not cost them their place. Lists fill in a moment after the page mounts, so the place is set again for a few
-  // frames until the page is tall enough, and given up the moment the student scrolls themselves.
+  // not cost them their place. Lists fill in a moment after the page mounts, so the place is set again each frame
+  // until the page is tall enough (for up to three seconds), and given up the moment the student scrolls themselves.
+  // The entry on screen, and whether the shell itself is moving the page: while it is, the scroll it causes (the
+  // reset for a new page, the page being left shrinking away) is not the student's and must not be written over
+  // the place they left.
+  const liveKey = useRef(placeKey);
+  const lastPath = useRef(pathname);
+  const moving = useRef(0);
   useLayoutEffect(() => {
-    void pathname;
-    setMore(false);
     const main = mainRef.current;
+    const samePage = lastPath.current === pathname && liveKey.current !== placeKey;
+    lastPath.current = pathname;
+    liveKey.current = placeKey;
+    // the same page under another address (a filter, a tab, a drawer over it) stays where it is
+    if (samePage) {
+      if (main) keepScroll(placeKey, main.scrollTop);
+      return;
+    }
+    setMore(false);
+    const turn = ++moving.current;
+    // two frames on, the scroll events of this move have been delivered. The place is kept as it is then: a scroll the
+    // student made in those two frames (its events were set aside with the shell's own) is not lost. `reached`
+    // false: the list never grew tall enough to hold the place, and the place they left is kept for next time.
+    const settled = (reached = true) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (moving.current !== turn) return;
+          moving.current = 0;
+          if (reached && main && liveKey.current === placeKey) keepScroll(placeKey, main.scrollTop);
+        }),
+      );
     const back = arrivedBy === 'POP' ? scrollOf(placeKey) : 0;
     if (!back) {
       if (main) main.scrollTop = 0;
       window.scrollTo(0, 0);
+      settled();
       return;
     }
-    if (!main) return;
-    let frames = 0;
+    if (!main) {
+      moving.current = 0;
+      return;
+    }
+    // a time, not a count of frames: on a slow machine the frames come slowly and a list can take seconds to fill
+    const started = performance.now();
     let frame = 0;
     let given = false;
     const giveUp = () => {
       given = true;
+      if (moving.current === turn) moving.current = 0;
     };
     const place = () => {
       if (given) return;
       main.scrollTop = back;
-      // tall enough to hold the place, or a second has passed: done
-      if (main.scrollHeight - main.clientHeight >= back || ++frames > 60) return;
+      // tall enough to hold the place, or three seconds have passed: done
+      const reached = main.scrollHeight - main.clientHeight >= back;
+      if (reached || performance.now() - started > 3000) {
+        settled(reached);
+        return;
+      }
       frame = requestAnimationFrame(place);
     };
     place();
@@ -181,10 +217,12 @@ export function AppShell() {
   useEffect(() => {
     const main = mainRef.current;
     if (!main) return;
-    const keep = () => keepScroll(placeKey, main.scrollTop);
+    const keep = () => {
+      if (!moving.current) keepScroll(liveKey.current, main.scrollTop);
+    };
     main.addEventListener('scroll', keep, { passive: true });
     return () => main.removeEventListener('scroll', keep);
-  }, [placeKey]);
+  }, []);
   // what waits on the student in Drafts: the "To send" tab (drafts worth sending today, not the ones that can wait,
   // and the drafts the student started) plus messages opened in the mail app or LinkedIn and not marked as sent
   const pending =
@@ -361,6 +399,7 @@ export function AppShell() {
       <ReplyWatch />
       <WarmUpWatch />
       <WarmUpPlanSheet />
+      <PrepHost />
       <NotesWatch />
       <WeekReviewLauncher />
       <LinkedInAutoSync />

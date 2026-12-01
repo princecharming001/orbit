@@ -207,6 +207,8 @@ export function AddPersonDialog({
                 }),
             }
           : { label: `Open ${first}`, onClick: () => nav(`/people/${personId}`) },
+      // the next thing after adding someone: their page with the first message open
+      also: { label: `Write to ${first}`, onClick: () => nav(`/people/${personId}?draft=outreach`) },
     });
   };
   const pick = async (o: Option) => {

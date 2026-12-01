@@ -653,10 +653,11 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
       },
     );
     await expect(panel.getByTestId('reach-mutuals-blocked')).toHaveCount(0);
-    // asking one of them goes through the same intro draft as a route
+    // asking one of them goes through the same intro draft as a route, opened over the map, ready to send
     await rows.first().getByTestId('reach-mutual-ask').click();
-    await expect(page.getByTestId('toasts')).toContainText(/for an intro to/);
-    await expect(page).toHaveURL(/\/inbox\?card=/);
+    await expect(page.getByTestId('next-panel')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('next-panel-title')).toHaveText(/^Ask \w+ for an intro$/);
+    await expect(page).toHaveURL(/\/map\?.*next=/);
   });
 });
 
@@ -2017,20 +2018,23 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
       .first()
       .getByTestId('rec-start')
       .click();
-    await expect(page).toHaveURL(/\/people\//);
-    await expect(page.getByLabel('Message body')).toBeVisible({
+    // the draft opens over the list, ready to read and send: the student is still choosing who to meet
+    const panel = page.getByTestId('draft-panel');
+    await expect(panel).toBeVisible({ timeout: 15_000 });
+    await expect(page).toHaveURL(/\/discover\?compose=/);
+    await expect(panel.getByLabel('Message body')).toBeVisible({
       timeout: 15_000,
     });
-    // one draft: the composer, not a second copy waiting under it, and no "First message" card beside it
+    // one draft: the one in the panel, not a second copy waiting anywhere else
     await page.waitForTimeout(1000);
     await expect(page.getByTestId('approvals-badge').first()).toHaveText(String(badge + 1));
-    await expect(page.getByTestId('person-started-draft')).toHaveCount(0);
-    await expect(page.getByTestId('suggestion-new_outreach')).toHaveCount(0);
-    await page.getByRole('button', { name: /^open email to /i }).click();
-    await page.getByRole('button', { name: /^i sent it to /i }).click();
+    await panel.getByRole('button', { name: /^open email to /i }).click();
+    await panel.getByRole('button', { name: /^i sent it to /i }).click();
     await expect(page.getByText(/logged as sent to/i)).toBeVisible();
+    // sent: the panel closes itself and Discover is as the student left it
+    await expect(panel).toHaveCount(0);
+    await expect(page).toHaveURL(/\/discover$/);
     await expect(page.getByTestId('approvals-badge').first()).toHaveText(String(badge));
-    await expect(page.getByTestId('person-started-draft')).toHaveCount(0);
     await openDrafts(page);
     await expect(page.getByTestId('started-draft')).toHaveCount(0);
   });
@@ -2157,7 +2161,7 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await loadDemo(page);
     await page.goto('discover');
     const intro = page.getByTestId('rec-intro').first();
-    // it opens the routes on the Map, so it says that, not that it drafts the ask
+    // it names who would introduce the student (the ask to them opens over the list: e2e/flow-places.spec.ts)
     await expect(intro).toHaveText(/^Intro through \S+$/);
     const card = page
       .getByTestId('rec-card')
@@ -2165,8 +2169,11 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
       .first();
     await expect(card).toContainText(/could introduce you|LinkedIn/);
     await card.getByTestId('rec-write-now').click();
-    await expect(page).toHaveURL(/\/people\//);
-    await expect(page.getByLabel('Message body')).toBeVisible({
+    // writing now opens the first message over the list, with no warm-up choice in the way
+    const panel = page.getByTestId('draft-panel');
+    await expect(panel).toBeVisible({ timeout: 15_000 });
+    await expect(page).toHaveURL(/\/discover\?compose=/);
+    await expect(panel.getByLabel('Message body')).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByTestId('warmup-choice')).toBeHidden();
@@ -2600,13 +2607,13 @@ test.describe('People holds the board and the list; Drafts holds the day', () =>
     await expect(page.getByTestId('people-view-companies')).toHaveAttribute('aria-selected', 'true');
     await expect(page).toHaveURL(/view=companies/);
     await expect(page.getByTestId('company-target').first()).toBeVisible();
-    // Start a chat opens the first message on their page
+    // Start a chat writes the first message over the list (a cold LinkedIn contact gets the warm-up choice on their
+    // page instead)
     await page.getByTestId('people-view-list').click();
     await rows.filter({ hasText: name }).getByTestId('list-start-chat').click();
-    await expect(page).toHaveURL(/\/people\/p/);
-    await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
     await expect(
       page
+        .getByTestId('draft-panel')
         .getByLabel('Message body')
         .or(page.getByTestId('warmup-choice'))
         .or(page.getByText(/check-in fits/i)),
@@ -3207,14 +3214,16 @@ test.describe('Morning brief', () => {
     await page.getByTestId('morning-resume').click();
     await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
     await expect(brief.getByTestId('morning-decision')).toHaveAttribute('data-kind', second!);
-    // prep needs its own page: the button says so, opens it, and the pill brings the student back to the next step
+    // prep is its own deck: it opens over the page underneath, and the pill brings the student back to the next step
     await page.keyboard.press('ArrowLeft');
     if ((await stepToDecision(page, (k) => k === 'prep_brief')) === 'prep_brief') {
       const at = (await brief.getByTestId('morning-count').textContent())!;
       const n = Number(/Decision (\d+)/.exec(at)![1]);
+      const before = page.url();
       await brief.getByTestId('morning-action-prep_open').click();
-      await expect(page).toHaveURL(/\/people\/[^?]+\?tab=facts&prep=1/);
       await expect(page.getByTestId('prep-deck')).toBeVisible();
+      // the page underneath is the one the student was on
+      expect(page.url()).toBe(before);
       await expect(page.getByTestId('morning-pill')).toContainText('Back to your morning brief');
       // done with prep: the deck closes and the pill brings the student back to the brief
       await page.getByTestId('prep-close').click();

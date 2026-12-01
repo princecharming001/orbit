@@ -8,7 +8,10 @@ import { CalendarClock, ChevronDown, Video } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { WeekCalendar } from '../components/chats/WeekCalendar';
+import { StepDrawers, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { PersonRow } from '../components/PersonRow';
+import { useOpenNextStep } from '../components/people/NextStep';
+import { PrepLink } from '../components/people/PrepHost';
 import { db } from '../db/schema';
 import { connectedCallApps } from '../engine/callNotes';
 import { callsBetween } from '../engine/callsWeek';
@@ -103,6 +106,7 @@ export function ChatsPage() {
   const empty = !view.days.length && !view.justHappened.length && !view.noTime.length && !recentCalls;
   return (
     <div className="max-w-[1040px]" data-testid="chats-page">
+      <StepDrawers />
       <PageHeader title="Chats" />
       {user && <WeekCalendar userId={user.id} />}
       {empty && (
@@ -174,14 +178,40 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
       <span data-testid="chats-when">{when}</span>
     );
   const button = 'pointer-coarse:min-h-11';
+  // the thank-you Orbit drafted for this chat: it opens here, over Chats, and closes when it is sent
+  const thanks = useLiveQuery(
+    async () =>
+      past && after?.kind === 'notes_in' && after.thankYou
+        ? (await db.suggestions.where('personId').equals(p.id).toArray()).find(
+            (s) => s.kind === 'thank_you' && s.status === 'pending',
+          )
+        : undefined,
+    [p.id, past, after?.kind],
+  );
+  const openStep = useOpenNextStep();
+  const { user } = useSession();
+  const { write, busy } = useWriteHere(user);
   const actions = past ? (
     after?.kind === 'notes_in' ? (
       after.thankYou ? (
-        <Link to="/inbox">
-          <Button size="sm" variant="primary" className={button}>
+        thanks ? (
+          <Button
+            size="sm"
+            variant="primary"
+            className={button}
+            onClick={() => openStep(thanks.id)}
+            data-testid="chats-thank-you"
+          >
             Thank-you
           </Button>
-        </Link>
+        ) : (
+          // the card belongs to the chat, not the person: Drafts shows it, with this person's cards outlined
+          <Link to={`/inbox?person=${p.id}`}>
+            <Button size="sm" variant="primary" className={button} data-testid="chats-thank-you">
+              Thank-you
+            </Button>
+          </Link>
+        )
       ) : null
     ) : (
       <Link to={`/people/${p.id}?note=${row.startAt ? encodeURIComponent(row.startAt) : '1'}`}>
@@ -205,17 +235,23 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
         </a>
       )}
       {row.startAt ? (
-        <Link to={`/people/${p.id}?tab=facts&prep=1`} data-testid="chats-prep">
+        // the deck opens over Chats, and closing it leaves the student here
+        <PrepLink personId={p.id} data-testid="chats-prep">
           <Button size="sm" variant="primary" className={button}>
             Prep
           </Button>
-        </Link>
+        </PrepLink>
       ) : (
-        <Link to={`/people/${p.id}?draft=schedule`} data-testid="chats-propose">
-          <Button size="sm" variant="primary" className={button}>
-            Propose times
-          </Button>
-        </Link>
+        <Button
+          size="sm"
+          variant="primary"
+          className={button}
+          onClick={() => void write(p.id, 'schedule')}
+          loading={busy === writeKey(p.id, 'schedule')}
+          data-testid="chats-propose"
+        >
+          Propose times
+        </Button>
       )}
     </div>
   );

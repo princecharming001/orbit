@@ -69,9 +69,14 @@ describe('chips', () => {
       expect(spec, id).toBeTruthy();
       expect(spec.input.strict().safeParse(run.input).success, `${id} ${JSON.stringify(run)}`).toBe(true);
     }
-    // on the demo each data-driven chip finds its target: the newest thank-you, the top target company, the next chat
+    // on the demo each data-driven chip finds its target: the newest thank-you, the target companies to pick from
+    // (the demo has several, so the student picks one), the next chat
     expect((await resolveChip(CHIPS[1]!, registry, user.id, NOW)).tool).toBe('create_draft');
-    expect((await resolveChip(CHIPS[2]!, registry, user.id, NOW)).tool).toBe('find_routes');
+    const route = await resolveChip(CHIPS[2]!, registry, user.id, NOW);
+    expect(route.tool).toBe('offer_choices');
+    expect((route.input as { options: { message: string }[] }).options[0]!.message).toMatch(
+      /^Find a route to /,
+    );
     expect((await resolveChip(CHIPS[5]!, registry, user.id, NOW)).tool).toBe('get_person');
   });
 
