@@ -1,4 +1,5 @@
 import type { Brief, CalendarEvent, CoffeeChat, OutboundMessage, Person, Suggestion } from '@orbit/core';
+import { keptOutOfSuggestions } from '@orbit/core';
 import { db } from '../db/schema';
 import { briefSummaryText, isMessageSuggestion } from './brief';
 
@@ -168,6 +169,8 @@ export function draftLists(
   outbound: Pick<OutboundMessage, 'id' | 'status'>[],
   latest: Pick<Brief, 'suggestionIds'> | undefined,
   now: Date,
+  /** the student's people: a card for someone kept out of suggestions (a cold pitch) is not listed */
+  people?: ReadonlyMap<string, Pick<Person, 'hiddenAt' | 'coldPitch'>>,
 ): { forToday: Suggestion[]; later: Suggestion[] } {
   const inFlight = new Set(outbound.filter((o) => IN_FLIGHT.includes(o.status)).map((o) => o.id));
   const pending = suggestions
@@ -175,6 +178,7 @@ export function draftLists(
       (s) =>
         s.status === 'pending' &&
         isMessageSuggestion(s.kind) &&
+        !(people && s.personId && keptOutOfSuggestions(people.get(s.personId))) &&
         !(s.outboundMessageId && inFlight.has(s.outboundMessageId)),
     )
     .sort((a, b) => b.priorityScore - a.priorityScore || a.id.localeCompare(b.id));
@@ -204,7 +208,7 @@ const NEW_PERSON_DAYS = 30;
  * the demo) is left out: Discover ranks those.
  */
 export function notYetWritten<
-  P extends Pick<Person, 'id' | 'isHuman' | 'hiddenAt' | 'sources' | 'createdAt'>,
+  P extends Pick<Person, 'id' | 'isHuman' | 'hiddenAt' | 'sources' | 'createdAt' | 'coldPitch'>,
 >(
   people: P[],
   chats: Pick<CoffeeChat, 'personId' | 'stage'>[],
@@ -222,7 +226,7 @@ export function notYetWritten<
     .filter(
       (p) =>
         p.isHuman &&
-        !p.hiddenAt &&
+        !keptOutOfSuggestions(p) &&
         p.sources.includes('manual') &&
         !busy.has(p.id) &&
         now.getTime() - new Date(p.createdAt).getTime() < NEW_PERSON_DAYS * DAY,

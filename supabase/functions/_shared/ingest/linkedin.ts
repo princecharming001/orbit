@@ -204,7 +204,8 @@ export async function storeChat(
   db: Db,
   userId: string,
   self: Pick<SelfInfo, 'selfId' | 'emails' | 'memberIds'>,
-  chat: { id: string; attendees: ChatAttendeeInput[] },
+  /** `contentType`: Unipile's kind of chat (inmail, sponsored, linkedin_offer), kept on the thread for cold pitches */
+  chat: { id: string; attendees: ChatAttendeeInput[]; contentType?: string | null },
   messages: ChatMessageInput[],
   now: Date,
   ownIds: Set<string>,
@@ -268,9 +269,10 @@ export async function storeChat(
   }
 
   const [thread] = await db.sql<{ id: string }>`
-    insert into orbit.threads (user_id, provider, external_id, category, is_networking)
-    values (${userId}::uuid, 'linkedin', ${chat.id}, 'networking', true)
-    on conflict (user_id, provider, external_id) do update set is_networking = true
+    insert into orbit.threads (user_id, provider, external_id, category, is_networking, content_type)
+    values (${userId}::uuid, 'linkedin', ${chat.id}, 'networking', true, ${chat.contentType ?? null})
+    on conflict (user_id, provider, external_id) do update
+      set is_networking = true, content_type = coalesce(excluded.content_type, orbit.threads.content_type)
     returning id`;
   const threadId = thread!.id;
   const out: StoredChat = { threadId, inbound: [], inserted: 0, personIds: otherIds };

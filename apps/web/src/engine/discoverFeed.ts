@@ -31,6 +31,7 @@ import {
   directorOrAbove,
   discoverQueries,
   junkProfile,
+  keptOutOfSuggestions,
   linkedInSlug,
   newId,
   nextDiscoverQuery,
@@ -556,7 +557,7 @@ export async function discoverView(
   ]);
   const byOrg = new Map<string, Person[]>();
   for (const p of people) {
-    if (p.hiddenAt || !p.isHuman || !knowsWell(p)) continue;
+    if (keptOutOfSuggestions(p) || !p.isHuman || !knowsWell(p)) continue;
     const k = normalizeCompany(p.currentOrganizationRaw);
     if (k) byOrg.set(k, [...(byOrg.get(k) ?? []), p]);
   }
@@ -664,7 +665,8 @@ export async function discoverView(
     .filter(
       (x): x is { rec: Recommendation; person: Person } =>
         !!x.person &&
-        !x.person.hiddenAt &&
+        // never a cold pitch, even a pick ranked before Orbit knew
+        !keptOutOfSuggestions(x.person) &&
         !x.person.doNotContact &&
         x.person.isHuman &&
         // already in a chat (to contact, waiting, declined, archived): the board has them, Discover does not

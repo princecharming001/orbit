@@ -90,6 +90,8 @@ type GraphPersonRow = {
   linkedin_member_id: string | null;
   hidden_at: Date | null;
   do_not_contact: boolean;
+  /** flagged as a cold pitch (ingest/coldPitch.ts): never a hop or a route */
+  cold_pitch: boolean | null;
   last_interaction_at: Date | null;
   score: number | null;
   reciprocity: unknown;
@@ -113,7 +115,7 @@ type GraphTieRow = {
  */
 const personColumns = (hidden: string) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
        o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
-       p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
+       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
   from orbit.people p
   left join orbit.organizations o on o.id = p.org_id
   left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
@@ -215,7 +217,7 @@ function graphPerson(r: GraphPersonRow, c: GraphContext, now: Date): GraphPerson
     introducedUserBefore: mine.some((i) => i.status === 'intro_made' || i.status === 'meeting'),
     owesReply: c.owes.has(r.id),
     lastContactAt: iso(r.last_interaction_at) ?? undefined,
-    hidden: !!r.hidden_at || r.do_not_contact,
+    hidden: !!r.hidden_at || r.do_not_contact || !!r.cold_pitch,
     declinedIntroAt: declined,
     title: r.title ?? undefined,
     org,

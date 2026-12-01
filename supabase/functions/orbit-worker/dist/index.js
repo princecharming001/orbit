@@ -11552,9 +11552,9 @@ var FIELD_WORDS = [
 var SENTENCE_START = /^(?:i|we|my|our|helping|help|making|turning|empowering|solving|bridging|playing|bringing|text|get|keep|most|it'?s|its|your|you|on a mission|driven by|passionate|obsessed)\b/i;
 var TITLE_FILLER = /^(?:head|lead|leader|leadership|director|manager|vice|president|vp|chief|officer|senior|junior|staff|principal|associate|intern|team|member|global|of|the|and|at|in|for|&|\+|\/|-)$/;
 function isFieldTitle(t) {
-  const words6 = t.trim().split(" ").filter(Boolean);
-  if (!words6.length || words6.length > 5) return false;
-  return words6.every((w) => TITLE_FILLER.test(w) || FIELD_WORDS.some(([, re]) => re.test(` ${w} `)));
+  const words7 = t.trim().split(" ").filter(Boolean);
+  if (!words7.length || words7.length > 5) return false;
+  return words7.every((w) => TITLE_FILLER.test(w) || FIELD_WORDS.some(([, re]) => re.test(` ${w} `)));
 }
 var EARLY = /\b(founding (?:\w+ ){0,2}(engineer|designer|team|member|pm|product|scientist|researcher|hire|employee|ae|gtm|marketer|recruiter|analyst|operator|associate|healthcare)|first (engineer|hire|employee)|employee #?\d{1,2})\b/;
 var YEAR_ONLY = /^\s*(rising\s+)?(freshman|sophomore|junior|senior|first year|second year|third year|fourth year|final year)\s*$/;
@@ -12188,15 +12188,15 @@ var OTHER = new Set(
 var NOT_ENGLISH_TITLE = /\b(ingeniero|ingeniera|desarrollador|desarrolladora|entwickler|entwicklerin|praktikant|praktikantin|werkstudent|werkstudentin|stagiaire|ingénieur|ingenieur|développeur|developpeur|analista|becario|becaria|estagiário|estagiario|pasante|mitarbeiter|mitarbeiterin|vertrieb|kaufmann|kauffrau|sachbearbeiter|leiter|leiterin|técnico|tecnico|gerente|responsable|chargé|chargée|consultor|consultora|vendedor|desenvolvedor|ausbildung|duales studium|alternance|stage)\b/i;
 function languageOf(title, text4) {
   if (text4) {
-    const words6 = text4.toLowerCase().match(/[a-zà-ÿäöüß]+/g)?.slice(0, 400) ?? [];
-    if (words6.length >= 40) {
+    const words7 = text4.toLowerCase().match(/[a-zà-ÿäöüß]+/g)?.slice(0, 400) ?? [];
+    if (words7.length >= 40) {
       let en = 0;
       let other = 0;
-      for (const w of words6) {
+      for (const w of words7) {
         if (EN.has(w)) en++;
         else if (OTHER.has(w)) other++;
       }
-      if (en / words6.length >= 0.06 && en >= other) return "en";
+      if (en / words7.length >= 0.06 && en >= other) return "en";
       if (other > en) return "other";
     }
   }
@@ -15160,6 +15160,198 @@ var NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS = 10;
 var NO_RESPONSE_SILENT_DAYS = 21;
 var NO_RESPONSE_SILENT_BUSINESS_DAYS = 15;
 
+// packages/core/src/text/marketer.ts
+var SELLING = [
+  [
+    /\bwe (help|work with|partner with|support|assist) (companies|founders|teams|business(es)?|startups|brands|agencies|clients|b2b|saas|e-?commerce|coaches|creators)\b/i,
+    "Says who their company sells to"
+  ],
+  [
+    /\b(our|my) (platform|agency|firm|company|services?|solution|software|tool|product|team of (developers|engineers|designers|experts))\b[^.!?\n]{0,60}\b(helps?|specializ|speciali[sz]es?|builds?|offers?|provides?|delivers?|automates?)\b/i,
+    "Describes what their company offers"
+  ],
+  [
+    /\bfree (trial|demo|audit|consult(ation)?|strategy (call|session)|sample|quote|assessment|growth plan)\b/i,
+    "Offers something free to start"
+  ],
+  [
+    /\b(book|schedule|grab|claim) (a|your) (free )?(demo|strategy call|discovery call|consultation)\b/i,
+    "Asks to book a demo"
+  ],
+  [
+    /\b\d{1,3}\s?% off\b|\bspecial offer\b|\blimited[- ]time\b|\bdiscount code\b|\bpromo code\b/i,
+    "Offers a discount"
+  ],
+  [
+    /\bare you the right person\b|\bwho (is|would be) the (right|best) person\b|\bpoint me (to|toward) the right person\b/i,
+    "Asks who handles buying"
+  ],
+  [
+    /\bunsubscribe\b|\bopt[- ]out\b|\bif you(?:'|’)?d (rather|prefer) not (to )?(hear|receive)\b/i,
+    "Has an unsubscribe line"
+  ],
+  [
+    /\b(generate|book|get|deliver|bring) (you |your team )?(\d+\+? )?(more )?(qualified |warm |sales )?(leads|meetings|appointments|clients|customers|demos)\b/i,
+    "Promises leads or clients"
+  ],
+  [
+    /\b(lead gen(eration)?|outsourc(e|ing)|white[- ]label|offshore (team|developers)|dev shop|seo services|link building|guest post|backlinks?|virtual assistants?|cold email (agency|service)|appointment setting)\b/i,
+    "Sells an outsourced service"
+  ],
+  [
+    /\b(i|we) (noticed|saw|came across|checked out|was looking at) (your|that your) (website|company|profile|post|linkedin|business|store)\b[^.!?\n]{0,120}\b(help|improve|increase|boost|grow|scale|optimi[sz]e|save you)\b/i,
+    "Opens with their product after seeing the profile"
+  ],
+  [/\b(pricing|packages?) (start|starts|begin) (at|from)\b|\bstarting at \$\d/i, "Quotes a price"]
+];
+var PUSHING = [
+  // a follow-up into silence: people do it, sellers do it more
+  /\b(bumping this|circling back|just following up|following up on my (last|previous|earlier) (email|message|note))\b/i,
+  /\b(quick|brief|short) (call|chat|intro call|zoom)\b/i,
+  /\b(10|15|20|30)[- ]?min(ute)?s?\b/i,
+  /\b(calendly\.com|cal\.com\/|savvycal\.com|hubspot\.com\/meetings|chili ?piper|tidycal\.com)\b/i,
+  /\bhop on a (quick )?(call|zoom)\b/i,
+  /\b(open|interested) (to|in) (learning|hearing|exploring|seeing) more\b/i,
+  /\bwould love to (show|share|walk you through|give you)\b/i,
+  /\bworth a (quick )?(chat|conversation|call)\b/i
+];
+var DECISIVE = ["Offers a discount", "Has an unsubscribe line", "Promises leads or clients"];
+var READ = 4e3;
+function marketerVerdict(messages) {
+  const said = messages.filter((m) => m.text?.trim() || m.unsubscribe);
+  if (!said.length) return { marketer: false, reasons: [] };
+  const reasons = [];
+  if (said.some((m) => m.unsubscribe)) reasons.push("Sent by a mailing tool");
+  let pushing = false;
+  for (const m of said) {
+    const text4 = (m.text ?? "").slice(0, READ);
+    for (const [re, why] of SELLING) if (re.test(text4) && !reasons.includes(why)) reasons.push(why);
+    if (PUSHING.some((re) => re.test(text4))) pushing = true;
+  }
+  const selling = reasons.filter((r) => r !== "Sent by a mailing tool").length;
+  const marketer = reasons.includes("Sent by a mailing tool") || // nobody writes these to someone they know
+  DECISIVE.some((r) => reasons.includes(r)) || selling >= 2 || selling === 1 && pushing || // said it once, then kept writing into silence
+  selling === 1 && said.length >= 2;
+  if (marketer && pushing && selling === 1) reasons.push("Pushes for a call");
+  return { marketer, reasons: marketer ? reasons.slice(0, 3) : [] };
+}
+
+// packages/core/src/text/coldPitch.ts
+var READ2 = 4e3;
+var NONE = { pitch: false, unsure: false, reasons: [] };
+var DECISIVE_MORE = [
+  [
+    /\b(be your own boss|work from home opportunit(y|ies)|unlimited (earning|income) potential|residual income|passive income|financial freedom|side hustle|no experience (needed|required)|earn (up to )?\$\s?\d)/i,
+    "Offers an income opportunity"
+  ],
+  [
+    /\b(crypto|bitcoin|forex|nft|token (presale|sale)|trading signals|web3 project)\b[^.!?\n]{0,80}\b(invest|returns?|profits?|opportunity|earn|signals|presale|whitelist)\b/i,
+    "Pitches crypto or trading"
+  ]
+];
+var SELLING_MORE = [
+  [
+    /\bi help (\w+ ){0,3}(companies|founders|businesses|brands|teams|startups|agencies|coaches|creators|professionals|executives|clients|leaders|ceos|students|job ?seekers)\b/i,
+    "Says who they sell to"
+  ],
+  [
+    /\bscal(e|ing) your (business|company|startup|brand|agency|revenue|sales|outreach|pipeline|team|operations)\b/i,
+    "Offers to grow a business"
+  ],
+  [
+    /\b(explore|discuss|exploring|discussing) (some |potential |possible |a |any )?(synerg(y|ies)|partnership|collaboration opportunit(y|ies)|ways we could work together)\b/i,
+    "Proposes a partnership"
+  ],
+  [/\bbook (a|your) (quick )?(demo|call with (me|us|our team))\b/i, "Asks to book a demo"],
+  [
+    /\b(our|my) clients?\b[^.!?\n]{0,80}\b(results?|increase[ds]?|grew|saw|achieved|generated|booked|roi)\b|\bcase stud(y|ies)\b/i,
+    "Cites results for clients"
+  ],
+  [
+    /\b(website (re)?design|app development|mvp development|custom software development|hire (dedicated |remote )?developers|staff augmentation|software outsourcing|nearshore|dedicated development team)\b/i,
+    "Sells development work"
+  ],
+  [
+    /\b(my|our) (coaching|mentorship|mentoring|accelerator|bootcamp|cohort|program(me)?|masterclass|course|community)\b[^.!?\n]{0,80}\b(spots?|enrol(l|ment)?|join|apply|seats?|price|pricing|investment|sign up|waitlist)\b/i,
+    "Sells a program or coaching"
+  ],
+  [/\b(i|we) (run|own|founded|lead|started) (an? |the |my |our )?(\w+ ){0,2}agency\b/i, "Runs an agency"],
+  [/\b(qualified|warm|b2b) (leads|appointments|meetings)\b|\bleads? (for|to) your\b/i, "Talks about leads"]
+];
+var BUMP = /\b(bump(ing)? (this|it|my)|circling back|circle back|just following up|following up on|just checking in|any thoughts|did you (get|have) a chance|did you see my|floating this|top of your inbox|last (attempt|try|note|message|time reaching)|haven'?t heard back|should i close|i'?ll assume|re-?sending|in case (this|it|my message) got (buried|lost))\b/i;
+var PUSHING_MORE = [
+  /\bopen to a (quick |brief |short )?(call|chat|conversation|zoom)\b/i,
+  /\bdo you have (10|15|20|30) ?min/i,
+  /\b(grab|book) (some )?time (on|in) my calendar\b/i
+];
+var SALES_TITLE = /\b(sdr|bdr|sales development|business development (rep|representative|manager|executive|associate)|account executive|sales (manager|director|lead|rep|representative|executive|consultant|specialist)|head of sales|vp,? (of )?sales|growth (hacker|marketer|consultant|partner|strategist|expert)|lead gen(eration)?|demand gen(eration)?|appointment setter|outbound (specialist|expert|consultant)|helping (b2b|saas|founders|companies|businesses|brands|coaches|agencies|startups)|(founder|ceo|owner|director|partner)\b[^|,]{0,40}\b(agency|outsourcing|lead gen\w*|marketing studio|dev shop))\b/i;
+var BRUSH_OFF = /\b(not interested|no thanks|no, thanks|not (a|the) (good )?fit|not looking|not at this time|not right now|unsubscribe|remove me|please stop|stop messaging|i(?:'?m| am) (just )?a student|we(?:'?re| are) all set|i'?ll pass|pass for now)\b/i;
+var words = (t) => t.split(/\s+/).filter(Boolean).length;
+function isBriefReply(text4) {
+  const n = words(text4);
+  return n <= 15 || n <= 40 && BRUSH_OFF.test(text4) && !text4.includes("?");
+}
+function openingKey(text4) {
+  const body2 = text4.toLowerCase().replace(/^\s*(hi|hey|hello|dear|good (morning|afternoon|evening))\b[^\n,!.]{0,40}[,!.\n]/, "").replace(/https?:\/\/\S+/g, " ").replace(/[0-9]+/g, "#").replace(/[^a-z#\s]/g, " ").replace(/\s+/g, " ").trim();
+  return words(body2) >= 12 ? body2.slice(0, 140) : "";
+}
+function coldPitchVerdict(inp) {
+  if (inp.warm || inp.met) return NONE;
+  const msgs = inp.messages.filter((m) => (m.text ?? "").trim() || m.sponsored || m.unsubscribe).sort((a, b) => a.at.localeCompare(b.at));
+  const inbound = msgs.filter((m) => m.direction === "in");
+  if (!inbound.length) return NONE;
+  if (msgs[0].direction === "out") return NONE;
+  const outs = msgs.filter((m) => m.direction === "out");
+  if (outs.length >= 3 || outs.some((m) => !isBriefReply(m.text ?? ""))) return NONE;
+  const decisive = [];
+  const selling = [];
+  const support = [];
+  const add2 = (list3, why) => {
+    if (!list3.includes(why)) list3.push(why);
+  };
+  if (inbound.some((m) => m.sponsored)) add2(decisive, "A LinkedIn sponsored message");
+  if (inbound.some((m) => m.unsubscribe)) add2(decisive, "Sent by a mailing tool");
+  let pushing = false;
+  for (const m of inbound.slice(0, 8)) {
+    const text4 = (m.text ?? "").slice(0, READ2);
+    for (const [re, why] of SELLING) if (re.test(text4)) add2(DECISIVE.includes(why) ? decisive : selling, why);
+    for (const [re, why] of DECISIVE_MORE) if (re.test(text4)) add2(decisive, why);
+    for (const [re, why] of SELLING_MORE) if (re.test(text4)) add2(selling, why);
+    if (PUSHING.some((re) => re.test(text4)) || PUSHING_MORE.some((re) => re.test(text4))) pushing = true;
+  }
+  let bumps = 0;
+  for (let i = 1; i < msgs.length; i++)
+    if (msgs[i].direction === "in" && msgs[i - 1].direction === "in") bumps++;
+  const bumped = inbound.slice(1).some((m) => BUMP.test(m.text ?? ""));
+  if (pushing) add2(support, "Pushes for a call");
+  if (bumps >= 1 && bumped || bumps >= 2) add2(support, "Kept writing with no answer");
+  if (SALES_TITLE.test(`${inp.title ?? ""} | ${inp.headline ?? ""}`)) add2(support, "Works in sales");
+  if (inbound.some((m) => m.inmail)) add2(support, "Came as an InMail");
+  if (inp.connectedAt && selling.length && new Date(inbound[0].at).getTime() - new Date(inp.connectedAt).getTime() < 2 * 864e5 && new Date(inbound[0].at).getTime() >= new Date(inp.connectedAt).getTime() - 36e5)
+    add2(support, "Pitched right after connecting");
+  if ((inp.sameOpeningElsewhere ?? 0) >= 2) add2(support, "Sent the same words to other people");
+  const pitch = decisive.length > 0 || selling.length >= 2 || selling.length === 1 && support.length >= 1 || // no selling words, but every other sign: a sales title, a call pushed, bumps or a template
+  support.includes("Works in sales") && pushing && (support.includes("Kept writing with no answer") || support.includes("Sent the same words to other people"));
+  const reasons = [...decisive, ...selling, ...support].slice(0, 4);
+  if (pitch) return { pitch: true, unsure: false, reasons };
+  const unsure = selling.length === 1 || support.length >= 2;
+  return { pitch: false, unsure, reasons: unsure ? reasons : [] };
+}
+function isColdPitch(p2) {
+  return p2?.coldPitch?.verdict === "pitch";
+}
+function keptOutOfSuggestions(p2) {
+  return !!p2 && (!!p2.hiddenAt || isColdPitch(p2));
+}
+function nextColdPitchMark(current, v, now) {
+  if (current?.by === "student") return void 0;
+  if (v.pitch) {
+    if (current?.verdict === "pitch" && current.reasons?.join("|") === v.reasons.join("|")) return void 0;
+    return { verdict: "pitch", by: "orbit", reasons: v.reasons, at: now.toISOString() };
+  }
+  return current ? null : void 0;
+}
+
 // packages/core/src/warmup/rules.ts
 var pad2 = (n) => String(n).padStart(2, "0");
 function wallClock(ms2, tz) {
@@ -15328,6 +15520,10 @@ function cadenceActions(inp) {
   };
   const blocked = (personId) => {
     const p2 = inp.people.get(personId);
+    return !!p2?.person.doNotContact || keptOutOfSuggestions(p2?.person);
+  };
+  const stopped = (personId) => {
+    const p2 = inp.people.get(personId);
     return !!p2?.person.doNotContact || !!p2?.person.hiddenAt;
   };
   const room = (personId) => unansweredCount(personId, inp.messages) < MAX_UNANSWERED;
@@ -15368,7 +15564,7 @@ function cadenceActions(inp) {
           });
       }
     }
-    if (wentQuiet(chat, now))
+    if (wentQuiet(chat, now) && !isColdPitch(pc?.person))
       out.push({
         kind: "went_quiet",
         ...base2,
@@ -15432,7 +15628,7 @@ function cadenceActions(inp) {
   }
   for (const d of inp.drafts) {
     if (!["approved", "scheduled", "queued"].includes(d.status) || !d.sendAt) continue;
-    if (new Date(d.sendAt).getTime() > now.getTime() || blocked(d.personId)) continue;
+    if (new Date(d.sendAt).getTime() > now.getTime() || stopped(d.personId)) continue;
     if (cancelIfReplied(d, inp.messages).cancel || !room(d.personId)) continue;
     const ptz = inp.people.get(d.personId)?.timeZone ?? tz;
     if (!isSendDay(now, ptz)) continue;
@@ -16966,18 +17162,18 @@ var TITLE_WORDS = /\b(engineer|engineering manager|manager|director|analyst|asso
 var TEAM_WORDS = /\b(team|group|growth|banking|engineering|marketing|sales|operations|ops|research|strategy|product|design|data|platform|infrastructure|infra|finance|technology|tech|division|coverage|m&a|capital markets|consulting|recruiting|talent|people|legal|security|ads|cloud|payments|analytics|investments?|equity|credit|trading|wealth|risk|ai|ml|machine learning|mobile|web|backend|frontend|core|search|commerce|partnerships|business development|bd|corporate development|communications|policy|healthcare|consumer|enterprise|americas|emea|apac|north america|east|west|university relations|campus)\b/i;
 var NAME_LINE = /^(?:(?:dr|prof|mr|ms|mrs|mx)\.?\s+)?[A-Z][A-Za-z'’-]+(?:\s+(?:[A-Z][A-Za-z'’.-]*|de|del|da|van|von|der|la|le|bin|al))*(?:,?\s+(?:phd|ph\.d\.|mba|cfa|cpa|md|jd|pe|she\/her|he\/him|they\/them))*$/i;
 var ORG_HINT = /\b(inc|llc|llp|ltd|corp|co|company|group|partners|capital|bank|university|college|school|institute|labs?|technologies|systems|ventures|holdings|foundation|associates)\b\.?/i;
-function words(l) {
+function words2(l) {
   return l.trim() ? l.trim().split(/\s+/).length : 0;
 }
 function sigLike(line) {
   const l = line.trim();
   if (!l) return true;
   if (MOBILE_FOOTER.test(l) || DISCLAIMER.test(l)) return true;
-  if (MEETING_URL.test(l) && words(l) > 1) return false;
+  if (MEETING_URL.test(l) && words2(l) > 1) return false;
   if (l.includes("?")) return false;
   const piped = /\s[|•·]\s/.test(l);
-  if (l.length > (piped ? 140 : 100) || words(l) > (piped ? 18 : 10)) return false;
-  if (/[.!]$/.test(l) && words(l) >= 4 && !CONTACT.test(l)) return false;
+  if (l.length > (piped ? 140 : 100) || words2(l) > (piped ? 18 : 10)) return false;
+  if (/[.!]$/.test(l) && words2(l) >= 4 && !CONTACT.test(l)) return false;
   return true;
 }
 function contentBefore(lines, idx) {
@@ -17002,7 +17198,7 @@ function findSignatureStart(lines) {
     const next = lines.slice(i + 1).find((x) => x.trim()) ?? "";
     const isName = /^[A-Z][a-z'-]+(\s[A-Z][a-z'.-]*){0,3}$/.test(l);
     if (isName && (TITLE_WORDS.test(next) || CONTACT.test(next) && !MEETING_URL.test(next))) return i;
-    if (CONTACT.test(l) && !MEETING_URL.test(l) && words(l) <= 5 && !/[.!?]$/.test(l)) return i;
+    if (CONTACT.test(l) && !MEETING_URL.test(l) && words2(l) <= 5 && !/[.!?]$/.test(l)) return i;
     if (MOBILE_FOOTER.test(l)) return i;
   }
   return -1;
@@ -17156,11 +17352,11 @@ function phrasesOf(bodies, firstName) {
   const name = firstName.toLowerCase();
   for (const b of bodies) {
     const lines = b.split("\n").map((l) => l.trim().replace(GREETING2, "").trim()).filter((l) => l && !SIGNOFF.test(l));
-    const words6 = lines.join(" ").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+    const words7 = lines.join(" ").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
     const mine = /* @__PURE__ */ new Set();
-    for (let i = 0; i + 3 <= words6.length; i++) {
-      const g = words6.slice(i, i + 3).join(" ");
-      const parts = words6.slice(i, i + 3);
+    for (let i = 0; i + 3 <= words7.length; i++) {
+      const g = words7.slice(i, i + 3).join(" ");
+      const parts = words7.slice(i, i + 3);
       if (g.includes(name) || FILLER.has(g) || parts.some((w) => /\d/.test(w))) continue;
       if (parts.filter((w) => !PLAIN.has(w) && w.length > 2).length < 2) continue;
       mine.add(g);
@@ -17292,8 +17488,8 @@ function mentionTarget(clause2) {
   if (!m) return void 0;
   const what = m[1].replace(/^that\s+/i, "").replace(/^I\s+(?:go to|attend|am at|study at|went to|transferred from|am|was|have|had)\s+/i, "").replace(/^I'm\s+(?=(an?|the)\s)/i, (x) => /\bstudent\b/i.test(m[1]) ? x : "");
   if (/^(I|I'm|I am|I go)$/i.test(what.trim())) return void 0;
-  const words6 = what.replace(/^["'‘“]+|["'’”]+$/g, "").replace(/\b(in|to|on|with|when|unless|because|anywhere|ever|at all|please)\b.*$/i, "").replace(/^(my|the|that|about|any|a|an|our)\s+/i, "").trim().split(/\s+/).slice(0, 4);
-  const phrase = words6.join(" ").trim();
+  const words7 = what.replace(/^["'‘“]+|["'’”]+$/g, "").replace(/\b(in|to|on|with|when|unless|because|anywhere|ever|at all|please)\b.*$/i, "").replace(/^(my|the|that|about|any|a|an|our)\s+/i, "").trim().split(/\s+/).slice(0, 4);
+  const phrase = words7.join(" ").trim();
   if (phrase.length < 2 || VAGUE.has(phrase.toLowerCase())) return void 0;
   return phrase;
 }
@@ -17821,11 +18017,11 @@ function unsupportedDetails(body2, context) {
     const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);
     const phrase = m[0].replace(/'s$/, "").replace(/[.'-]+$/, "");
     if (!phrase || has(phrase)) continue;
-    const words6 = phrase.split(/\s+/);
-    const unknown = words6.filter((w, i) => {
+    const words7 = phrase.split(/\s+/);
+    const unknown = words7.filter((w, i) => {
       const bare4 = w.replace(/'s$/, "").replace(/[.'-]+$/, "");
       if (!bare4 || COMMON_CAPS.has(bare4.toLowerCase()) || has(bare4)) return false;
-      if (i === 0 && sentenceStart && words6.length === 1 && /^[A-Z][a-z]+(?:'(?:ll|ve|re|d|s|m|t))?$/.test(bare4))
+      if (i === 0 && sentenceStart && words7.length === 1 && /^[A-Z][a-z]+(?:'(?:ll|ve|re|d|s|m|t))?$/.test(bare4))
         return false;
       return true;
     });
@@ -18064,14 +18260,14 @@ function prose(body2) {
   );
   const text4 = lines.join(" ");
   const sentences3 = text4.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => /[A-Za-z]/.test(s));
-  const words6 = text4.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
-  return { words: words6, sentences: sentences3 };
+  const words7 = text4.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
+  return { words: words7, sentences: sentences3 };
 }
 function fleschKincaidGrade(body2) {
-  const { words: words6, sentences: sentences3 } = prose(body2);
-  if (!words6.length || !sentences3.length) return 0;
-  const syl = words6.reduce((s, w) => s + syllables(w), 0);
-  return 0.39 * (words6.length / sentences3.length) + 11.8 * (syl / words6.length) - 15.59;
+  const { words: words7, sentences: sentences3 } = prose(body2);
+  if (!words7.length || !sentences3.length) return 0;
+  const syl = words7.reduce((s, w) => s + syllables(w), 0);
+  return 0.39 * (words7.length / sentences3.length) + 11.8 * (syl / words7.length) - 15.59;
 }
 var ASK_PHRASE = /\b(would you|could you|could we|can we|can you|are you open|open to|worth a (quick )?look|happy to (chat|talk|hop)|let me know if|would it be|do you have|are you up for|might you|would love (it )?if you)\b/i;
 function asksIn(body2) {
@@ -18089,7 +18285,7 @@ function validateComposed(msg, ctx) {
   const block3 = (code, detail) => issues.push({ code, detail, blocking: true });
   const body2 = msg.body;
   const lower2 = body2.toLowerCase();
-  const words6 = wordsIn(body2);
+  const words7 = wordsIn(body2);
   const grade = Math.round(fleschKincaidGrade(body2) * 10) / 10;
   const v1 = validateDraft(
     {
@@ -18123,10 +18319,10 @@ function validateComposed(msg, ctx) {
         ctx.connectionNote ? "connection_note_too_long" : "linkedin_too_long",
         `${body2.length} characters, at most ${max}`
       );
-    if (FIRST_TOUCH_KINDS.has(msg.kind) && words6 < 12) block3("words_out_of_range", `${words6} words`);
+    if (FIRST_TOUCH_KINDS.has(msg.kind) && words7 < 12) block3("words_out_of_range", `${words7} words`);
   } else {
     const [min, max] = wordRange(msg.kind, ctx.goal, ctx.niche);
-    if (words6 < min || words6 > max) block3("words_out_of_range", `${words6} words, want ${min}–${max}`);
+    if (words7 < min || words7 > max) block3("words_out_of_range", `${words7} words, want ${min}–${max}`);
   }
   const gradeMax = ctx.niche ? NICHE_FORM[ctx.niche].gradeMax : READING_GRADE_MAX;
   if (grade > gradeMax + READING_GRADE_SLACK)
@@ -18190,7 +18386,7 @@ ${body2}`, ctx.inputs))
     seen.add(k);
     return true;
   });
-  return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words6, grade };
+  return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words7, grade };
 }
 
 // packages/core/src/drafts/typing.ts
@@ -18800,10 +18996,10 @@ function checkIntroAsk(d) {
   return d.kind === "intro_request" || d.kind === "forwardable_blurb" ? [approval("intro_ask_needs_approval", "asking a third party for an introduction is approved")] : [];
 }
 function checkCrossThread(d, ctx) {
-  const words6 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
-  const body2 = ` ${words6(d.body).join(" ")} `;
+  const words7 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  const body2 = ` ${words7(d.body).join(" ")} `;
   for (const t of ctx.otherThreads ?? []) {
-    const w = words6(t);
+    const w = words7(t);
     for (let i = 0; i + 8 <= w.length; i++) {
       const run = ` ${w.slice(i, i + 8).join(" ")} `;
       if (body2.includes(run))
@@ -18919,8 +19115,8 @@ function firstNameOf(p2) {
 function lastNameOf(p2) {
   const l = typeof p2.last_name === "string" && p2.last_name.trim() ? p2.last_name.trim() : "";
   if (l) return l;
-  const words6 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
-  return words6.length > 1 ? words6[words6.length - 1] : void 0;
+  const words7 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
+  return words7.length > 1 ? words7[words7.length - 1] : void 0;
 }
 
 // supabase/functions/_shared/zones.ts
@@ -19294,15 +19490,15 @@ function cardProse(card) {
   if (g && s) out.push(`${g} and ${s}.`);
   else if (g) out.push(`${g}.`);
   else if (s) out.push(`You ${s}.`);
-  const words6 = Math.round(card.avgMessageWords);
-  const length = words6 <= 70 ? "short" : words6 <= 130 ? "at medium length" : "long";
+  const words7 = Math.round(card.avgMessageWords);
+  const length = words7 <= 70 ? "short" : words7 <= 130 ? "at medium length" : "long";
   const marks = card.exclamationsPerMessage <= 0.05 ? "no exclamation marks" : card.exclamationsPerMessage < 0.5 ? "an exclamation mark now and then" : "exclamation marks often";
   const parts = [
     card.contractions ? "contractions" : "no contractions",
     marks,
     ...card.emoji ? ["the odd emoji"] : []
   ];
-  out.push(`You write ${length}, about ${words6} words, with ${listWords(parts)}.`);
+  out.push(`You write ${length}, about ${words7} words, with ${listWords(parts)}.`);
   out.push(`Your sentences run about ${Math.round(card.avgSentenceWords)} words.`);
   if (card.characteristicPhrases.length)
     out.push(`Phrases of yours: ${listWords(card.characteristicPhrases.slice(0, 5).map((p2) => `'${p2}'`))}.`);
@@ -21611,7 +21807,7 @@ function writtenSurnameFirst(s) {
 }
 
 // packages/core/src/entity/names.ts
-var NONE = { given: "different", surname: "different", swapped: false, score: 0 };
+var NONE2 = { given: "different", surname: "different", swapped: false, score: 0 };
 function foldWord(s) {
   return transliterate(s).toLowerCase().replace(/[^a-z]/g, "");
 }
@@ -21846,8 +22042,8 @@ function permutations(n) {
 function compareNames(a, b) {
   const x = isFolded(a) ? a : foldName(a);
   const y = isFolded(b) ? b : foldName(b);
-  if (!x.given && !x.surnames.length) return NONE;
-  if (!y.given && !y.surnames.length) return NONE;
+  if (!x.given && !x.surnames.length) return NONE2;
+  if (!y.given && !y.surnames.length) return NONE2;
   const given = compareGiven(x, y);
   const surname = compareSurname(x, y);
   const straight = SCORES[surname][given] ?? 0;
@@ -21925,8 +22121,8 @@ function accountKind(a) {
   const name = (a.name ?? "").trim();
   if (a.business && (!name || BRAND_WORDS.test(name) || BRAND_WORDS.test(a.category ?? ""))) return "brand";
   if (name && BRAND_WORDS.test(name)) return "brand";
-  const words6 = name.replace(/[^\p{L}\s'.-]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
-  if (words6.length >= 2) return "person";
+  const words7 = name.replace(/[^\p{L}\s'.-]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
+  if (words7.length >= 2) return "person";
   if (a.business) return "brand";
   return "unknown";
 }
@@ -21993,12 +22189,12 @@ var GENERIC_ORG_WORDS = /* @__PURE__ */ new Set([
 function bioMentions(bio, org) {
   if (!bio || !org) return false;
   const norm3 = normalizeCompany(org);
-  const words6 = tokensOf2(norm3).filter((w) => w.length >= 2 && !GENERIC_ORG_WORDS.has(w));
-  if (!words6.length || words6.length === 1 && words6[0].length < 3) return false;
+  const words7 = tokensOf2(norm3).filter((w) => w.length >= 2 && !GENERIC_ORG_WORDS.has(w));
+  if (!words7.length || words7.length === 1 && words7[0].length < 3) return false;
   const bioTokens = tokensOf2(bio);
   const joined = ` ${bioTokens.join(" ")} `;
-  if (joined.includes(` ${words6.join(" ")} `)) return true;
-  const squashed = words6.join("");
+  if (joined.includes(` ${words7.join(" ")} `)) return true;
+  const squashed = words7.join("");
   return bioTokens.some((t) => t === squashed || t === `${squashed}hq`);
 }
 function bioYear(bio) {
@@ -23315,14 +23511,14 @@ async function exemplars(s, userId, personId, situation, opts = {}) {
   const names = ids.length ? await s.db.sql`
         select first_name, last_name, display_name from orbit.people
          where user_id = ${userId}::uuid and id = any(${ids}::uuid[])` : [];
-  const words6 = [
+  const words7 = [
     ...new Set(
       names.flatMap((n) => [n.display_name, n.first_name, n.last_name]).filter((x) => !!x?.trim())
     )
   ].sort((a, b) => b.length - a.length);
   return rows.map((r) => {
     let text4 = stripQuotedReply(r.body_text).trim().slice(0, opts.maxChars ?? 1200);
-    for (const w of words6) text4 = text4.replace(new RegExp(`\\b${escapeRe3(w)}\\b`, "g"), "[name]");
+    for (const w of words7) text4 = text4.replace(new RegExp(`\\b${escapeRe3(w)}\\b`, "g"), "[name]");
     return text4.replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+/i, (m) => `${m.split(/\s+/)[0]} [name]`);
   });
 }
@@ -26380,13 +26576,13 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
     const from = m.fromStudent ? null : personOf.get(m.senderAccountId) ?? (oneToOne ? partnerPerson : null);
     const to = m.fromStudent ? others : [];
     const stamp = m.fromStudent ? partner?.accountId ?? null : m.senderAccountId || partner?.accountId || null;
-    const words6 = pipeline && text4 ? text4 : null;
+    const words7 = pipeline && text4 ? text4 : null;
     const [row] = await db2.sql`
       insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
                                   sent_at, snippet, body_text, social_account_id, has_words)
       values (${userId}::uuid, ${threadId}::uuid, ${platform}, ${m.messageId}, ${m.fromStudent ? "out" : "in"},
-              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words6 ? words6.slice(0, 200) : null},
-              ${words6}, ${stamp}, ${m.hasWords && !!text4})
+              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words7 ? words7.slice(0, 200) : null},
+              ${words7}, ${stamp}, ${m.hasWords && !!text4})
       on conflict (user_id, provider, external_id) do update set
         thread_id = excluded.thread_id,
         body_text = coalesce(orbit.messages.body_text, excluded.body_text),
@@ -26526,11 +26722,11 @@ function unipileIso(v) {
 }
 function readRelation(v) {
   if (v == null) return void 0;
-  const words6 = typeof v === "string" ? v.toLowerCase().split(/[\s,|]+/) : Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : void 0;
-  if (words6)
+  const words7 = typeof v === "string" ? v.toLowerCase().split(/[\s,|]+/) : Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : void 0;
+  if (words7)
     return {
-      following: words6.includes("following") || words6.includes("mutual"),
-      followedBy: words6.includes("followed_by") || words6.includes("mutual")
+      following: words7.includes("following") || words7.includes("mutual"),
+      followedBy: words7.includes("followed_by") || words7.includes("mutual")
     };
   if (typeof v === "object") {
     const o = v;
@@ -28457,7 +28653,7 @@ function registrable(host) {
   const keep2 = parts.length >= 3 && /^(co|com|ac|org|net|gov|edu)$/.test(parts.at(-2)) && parts.at(-1).length === 2 ? 3 : 2;
   return parts.slice(-keep2).join(".");
 }
-var words2 = (s) => norm2(s).split(/[^a-z0-9+#]+/).filter((w) => w.length >= 3 && !STOP2.has(w));
+var words3 = (s) => norm2(s).split(/[^a-z0-9+#]+/).filter((w) => w.length >= 3 && !STOP2.has(w));
 var STOP2 = /* @__PURE__ */ new Set([
   "the",
   "and",
@@ -28718,7 +28914,7 @@ function warmthOf(c, input) {
     return { tier: 4, why: "Their page invites students to reach out" };
   if (recentGrad(text4, input.year))
     return { tier: 4, why: "Graduated recently, so likely to remember being a student" };
-  const hook = student.interests.find((i) => words2(i).length > 0 && !isBroad(i) && hasPhrase2(work, norm2(i)));
+  const hook = student.interests.find((i) => words3(i).length > 0 && !isBroad(i) && hasPhrase2(work, norm2(i)));
   return hook ? { tier: 5, why: `Works on ${hook}, which is on your résumé` } : { tier: 5 };
 }
 function schoolLabel(hit, school) {
@@ -28776,9 +28972,9 @@ var PATTERNS = {
 };
 var part = (s) => norm2(s).replace(/[^a-z]/g, "").slice(0, 40);
 function nameParts(name, first, last) {
-  const words6 = norm2(name).replace(/\b(dr|prof|professor|mr|ms|mrs|phd|md|jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
-  const f = part(first ?? words6[0]);
-  const l = part(last ?? words6.at(-1));
+  const words7 = norm2(name).replace(/\b(dr|prof|professor|mr|ms|mrs|phd|md|jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
+  const f = part(first ?? words7[0]);
+  const l = part(last ?? words7.at(-1));
   if (!f || !l || f === l || l.length < 2) return void 0;
   return { f, l };
 }
@@ -30244,7 +30440,8 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
     .../* @__PURE__ */ new Set([...chats.map((c) => c.personId), ...drafts.map((d) => d.personId), ...goalPeople])
   ];
   const peopleRows = await db2.sql`
-    select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.timezone,
+    select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.cold_pitch,
+           p.timezone,
            p.last_interaction_at, ts.score::int as score,
            d.content->'recently' as recently, d.updated_at as dossier_at,
            (select f.text from orbit.facts f where f.person_id = p.id and f.deleted_at is null
@@ -30267,7 +30464,9 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
         currentTitle: p2.title ?? void 0,
         currentOrganizationRaw: p2.org_raw ?? void 0,
         hiddenAt: iso3(p2.hidden_at) ?? void 0,
-        doNotContact: p2.do_not_contact
+        doNotContact: p2.do_not_contact,
+        // a cold pitch gets no bump, thank-you or check-in (core cadence `blocked`)
+        coldPitch: p2.cold_pitch ?? void 0
       },
       score: p2.score ?? 0,
       lastContactAt: iso3(p2.last_interaction_at) ?? void 0,
@@ -30307,13 +30506,13 @@ async function cadenceLadder(s, _userId, st, a, _channel, draft) {
       const [who] = await db2.sql`
         select p.first_name, p.org_raw as org, u.full_name
           from orbit.people p join orbit.users u on u.id = p.user_id where p.id = ${a.personId}::uuid`;
-      const words6 = fillFunnelText(f.followUp, {
+      const words7 = fillFunnelText(f.followUp, {
         first: who?.first_name,
         company: who?.org,
         link: typeof st.settings?.scheduling_link === "string" ? st.settings.scheduling_link : void 0,
         signOff: (who?.full_name ?? "").split(/\s+/)[0] || void 0
       });
-      await db2.sql`update orbit.drafts set body = ${words6} where id = ${draft.id}::uuid and status = 'draft'`;
+      await db2.sql`update orbit.drafts set body = ${words7} where id = ${draft.id}::uuid and status = 'draft'`;
     }
   }
   return "none";
@@ -30565,6 +30764,123 @@ function holdsQuestion(text4) {
   return ASKING.some((re) => re.test(unquoted));
 }
 
+// supabase/functions/_shared/ingest/coldPitch.ts
+var SWEEP_PEOPLE = 3e3;
+var SWEEP_MESSAGES = 3e4;
+async function markColdPitches(db2, userId, now, opts = {}) {
+  const only = opts.personIds;
+  if (only && !only.length) return { looked: 0, flagged: [], cleared: [] };
+  const people = await db2.sql`
+    select p.id, p.title, p.headline, p.cold_pitch,
+           (cardinality(p.tags) > 0 or coalesce(p.notes, '') <> ''
+             or exists (select 1 from orbit.tie_labels l where l.user_id = p.user_id and l.person_id = p.id)
+             or exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id
+                          and coalesce(c.data->>'source', 'detected') <> 'detected')) as warm,
+           (exists (select 1 from orbit.calendar_events e
+                     where e.user_id = p.user_id and p.id = any(e.attendee_person_ids))
+             or exists (select 1 from orbit.notes n where n.user_id = p.user_id and p.id = any(n.person_ids))) as met,
+           (select min(i.created_at) from orbit.person_identities i
+             where i.user_id = p.user_id and i.person_id = p.id and i.source = 'linkedin_relation') as connected_at
+      from orbit.people p
+     where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
+       and (p.cold_pitch is null or p.cold_pitch->>'by' is distinct from 'student')
+       and (${only ?? null}::uuid[] is null or p.id = any(${only ?? []}::uuid[]))
+       and exists (select 1 from orbit.messages m
+                    where m.user_id = p.user_id and m.from_person_id = p.id and m.direction = 'in')
+     limit ${SWEEP_PEOPLE}`;
+  if (!people.length) return { looked: 0, flagged: [], cleared: [] };
+  const ids = people.map((p2) => p2.id);
+  const rows = await db2.sql`
+    select m.direction, m.from_person_id, m.to_person_ids, m.sent_at, m.list_unsubscribe, t.content_type,
+           left(coalesce(m.subject || E'\n', '') || coalesce(m.body_text, m.snippet, ''), 4000) as text
+      from orbit.messages m
+      left join orbit.threads t on t.id = m.thread_id
+     where m.user_id = ${userId}::uuid
+       and (m.from_person_id = any(${ids}::uuid[]) or m.to_person_ids && ${ids}::uuid[]
+            or m.cc_person_ids && ${ids}::uuid[])
+     order by m.sent_at desc
+     limit ${SWEEP_MESSAGES}`;
+  const sent = await db2.sql`
+    select person_id, sent_at, body from orbit.drafts
+     where user_id = ${userId}::uuid and status = 'sent' and sent_at is not null and person_id = any(${ids}::uuid[])`;
+  const wanted = new Set(ids);
+  const byPerson = /* @__PURE__ */ new Map();
+  const push = (pid, m) => {
+    if (!wanted.has(pid)) return;
+    const list3 = byPerson.get(pid) ?? [];
+    list3.push(m);
+    byPerson.set(pid, list3);
+  };
+  for (const r of rows) {
+    const base2 = {
+      text: r.text ?? "",
+      at: new Date(r.sent_at).toISOString(),
+      ...r.content_type === "inmail" ? { inmail: true } : {},
+      ...r.content_type === "sponsored" ? { sponsored: true } : {}
+    };
+    if (r.direction === "in") {
+      if (r.from_person_id)
+        push(r.from_person_id, { ...base2, direction: "in", unsubscribe: !!r.list_unsubscribe });
+    } else for (const pid of r.to_person_ids ?? []) push(pid, { ...base2, direction: "out" });
+  }
+  for (const d of sent)
+    push(d.person_id, { direction: "out", text: d.body ?? "", at: new Date(d.sent_at).toISOString() });
+  const senders = /* @__PURE__ */ new Map();
+  const openingOf = /* @__PURE__ */ new Map();
+  for (const [pid, list3] of byPerson) {
+    const first = list3.filter((m) => m.direction === "in").sort((a, b) => a.at.localeCompare(b.at))[0];
+    const key2 = first ? openingKey(first.text) : "";
+    if (!key2) continue;
+    openingOf.set(pid, key2);
+    senders.set(key2, (senders.get(key2) ?? 0) + 1);
+  }
+  const flagged = [];
+  const cleared = [];
+  for (const p2 of people) {
+    const key2 = openingOf.get(p2.id);
+    const v = coldPitchVerdict({
+      messages: byPerson.get(p2.id) ?? [],
+      title: p2.title ?? void 0,
+      headline: p2.headline ?? void 0,
+      warm: !!p2.warm,
+      met: !!p2.met,
+      connectedAt: p2.connected_at ? new Date(p2.connected_at).toISOString() : void 0,
+      sameOpeningElsewhere: key2 ? (senders.get(key2) ?? 1) - 1 : 0
+    });
+    const next = nextColdPitchMark(p2.cold_pitch, v, now);
+    if (next === void 0) continue;
+    await db2.sql`
+      update orbit.people set cold_pitch = ${next}::jsonb, updated_at = ${now}::timestamptz
+       where id = ${p2.id}::uuid and user_id = ${userId}::uuid
+         and (cold_pitch is null or cold_pitch->>'by' is distinct from 'student')`;
+    (next ? flagged : cleared).push(p2.id);
+  }
+  await settleColdPitches(db2, userId, now);
+  return { looked: people.length, flagged, cleared };
+}
+async function settleColdPitches(db2, userId, now) {
+  await db2.sql`
+    update orbit.suggestions s set status = 'expired', decided_at = ${now}::timestamptz, updated_at = ${now}::timestamptz
+      from orbit.people p
+     where s.user_id = ${userId}::uuid and s.status in ('pending', 'snoozed') and p.id = s.person_id
+       and p.user_id = s.user_id and p.cold_pitch->>'verdict' = 'pitch'`;
+  await db2.sql`
+    update orbit.drafts d set status = 'cancelled', cancel_reason = 'cold_pitch', updated_at = ${now}::timestamptz
+      from orbit.people p
+     where d.user_id = ${userId}::uuid and d.status = 'draft' and d.kind in ('bump', 'nurture', 'reengage')
+       and p.id = d.person_id and p.user_id = d.user_id and p.cold_pitch->>'verdict' = 'pitch'`;
+}
+async function isColdPitchPerson(db2, userId, personId, now) {
+  const [p2] = await db2.sql`
+    select cold_pitch from orbit.people where id = ${personId}::uuid and user_id = ${userId}::uuid`;
+  if (p2?.cold_pitch?.by === "student") return p2.cold_pitch.verdict === "pitch";
+  await markColdPitches(db2, userId, now, { personIds: [personId] });
+  const [after] = await db2.sql`
+    select coalesce(cold_pitch->>'verdict' = 'pitch', false) as pitch from orbit.people
+     where id = ${personId}::uuid and user_id = ${userId}::uuid`;
+  return !!after?.pitch;
+}
+
 // supabase/functions/_shared/email/messages.ts
 var INBOX_URL = "https://tryorbit.today/inbox";
 function needsYouEmail(o) {
@@ -30668,6 +30984,8 @@ async function maybeAutoReply(db2, userId, messageId, deps = {}) {
   const cls = m.reply_class;
   if (!cls) return { action: "none", reason: "not_classified" };
   const step = REPLY_NEXT_ACTION[cls];
+  if (m.from_person_id && await isColdPitchPerson(db2, userId, m.from_person_id, now))
+    return { action: "none", reason: "cold_pitch" };
   if (cls === "decline" || cls === "unsubscribe") {
     if (m.from_person_id) await closeOnReply(s, userId, m.id, m.from_person_id, cls, now, deps.history);
     return cls === "unsubscribe" ? { action: "unsubscribed" } : { action: "closed", reason: "decline" };
@@ -30753,15 +31071,15 @@ async function keepForStudent(s, userId, draft, cls) {
   if (cls === "interested" && funnel) {
     const [who] = await db2.sql`
       select first_name, org_raw as org from orbit.people where id = ${draft.person_id}::uuid`;
-    const words6 = funnelReply(funnel, {
+    const words7 = funnelReply(funnel, {
       first: who?.first_name,
       company: who?.org,
       link: typeof u2?.settings?.scheduling_link === "string" ? u2.settings.scheduling_link : void 0,
       signOff: (u2?.full_name ?? "").split(/\s+/)[0] || void 0
     });
-    if (words6 && words6 !== draft.body) {
+    if (words7 && words7 !== draft.body) {
       const [kept] = await db2.sql`
-        update orbit.drafts set body = ${words6}, ask = coalesce(ask, '{}'::jsonb) - 'slots'
+        update orbit.drafts set body = ${words7}, ask = coalesce(ask, '{}'::jsonb) - 'slots'
          where id = ${draft.id}::uuid and status = 'draft' returning *`;
       if (kept) draft = kept;
     }
@@ -30935,8 +31253,8 @@ function isAmbiguousKey(key2, common) {
   if (!key2) return true;
   if (key2.replace(/\s/g, "").length <= 3) return true;
   if (common.has(key2)) return true;
-  const words6 = key2.split(" ");
-  return words6.length === 2 && words6.every((w) => common.has(w));
+  const words7 = key2.split(" ");
+  return words7.length === 2 && words7.every((w) => common.has(w));
 }
 var PARENTS = {
   instagram: "meta",
@@ -33914,7 +34232,7 @@ function dropUncited(d, allowed2) {
     confidence: "low"
   };
 }
-var words3 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
+var words4 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 function finish2(d, history, noOutsideSources) {
   const clean4 = (xs) => xs.filter((x) => !sensitiveCategory(x.text));
   return {
@@ -33922,7 +34240,7 @@ function finish2(d, history, noOutsideSources) {
     who: stripSensitiveSentences(d.who),
     recently: clean4(d.recently).slice(0, 3),
     in_common: clean4(d.in_common),
-    openers: clean4(d.openers).filter((o) => words3(o.text) <= 25).slice(0, 3),
+    openers: clean4(d.openers).filter((o) => words4(o.text) <= 25).slice(0, 3),
     // company context only, each line cited; nothing about the person's own life (guards.ts)
     careful: carefulItems(d.careful).filter((c) => carefulAllowed(c.text) && c.source_ids.length > 0),
     career: (d.career ?? []).slice(0, 12),
@@ -35158,7 +35476,7 @@ var PATTERNS2 = [
   ],
   ["hostile", /\b(spam(ming)?|annoying|inappropriate|unprofessional|harass(ing|ment)?)\b/i]
 ];
-var words4 = (text4) => text4.toLowerCase().match(/[a-z']+/g) ?? [];
+var words5 = (text4) => text4.toLowerCase().match(/[a-z']+/g) ?? [];
 var FUNCTION_CLASSES = {
   personal: new Set(
     "i me my mine myself we us our ours ourselves you your yours yourself yourselves he him his she her hers they them their theirs".split(
@@ -35195,8 +35513,8 @@ var FUNCTION_CLASSES = {
   quantifiers: new Set("all some many much more most few several any each every both lot lots".split(" "))
 };
 function styleMatch(a, b) {
-  const wa = words4(a);
-  const wb = words4(b);
+  const wa = words5(a);
+  const wb = words5(b);
   if (wa.length < 15 || wb.length < 15) return void 0;
   const share = (ws, set) => ws.filter((w) => set.has(w)).length / ws.length;
   const parts = Object.values(FUNCTION_CLASSES).map((set) => {
@@ -35209,13 +35527,13 @@ function styleMatch(a, b) {
 var clamp = (x, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, x));
 function replyRapport(input) {
   const text4 = input.text.trim();
-  const ws = words4(text4);
+  const ws = words5(text4);
   const cues = /* @__PURE__ */ new Set();
   for (const [cue, re] of PATTERNS2) if (re.test(text4)) cues.add(cue);
   const name = input.studentFirstName?.trim();
   if (name && name.length >= 2 && new RegExp(`\\b${name.replace(/[^\p{L}\p{N}' -]/gu, "")}\\b`, "iu").test(text4))
     cues.add("uses_your_name");
-  const theirs = input.answering ? words4(input.answering).length : 0;
+  const theirs = input.answering ? words5(input.answering).length : 0;
   if (ws.length >= 60 && ws.length >= Math.max(20, theirs)) cues.add("thoughtful");
   if (cues.has("formal")) cues.delete("uses_your_name");
   let sum = 0;
@@ -36575,7 +36893,7 @@ var DAY14 = 864e5;
 var TIE_KIND_SET = new Set(TIE_KINDS);
 var personColumns = (hidden) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
        o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
-       p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
+       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
   from orbit.people p
   left join orbit.organizations o on o.id = p.org_id
   left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
@@ -36640,7 +36958,7 @@ function graphPerson(r, c, now) {
     introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
     owesReply: c.owes.has(r.id),
     lastContactAt: iso3(r.last_interaction_at) ?? void 0,
-    hidden: !!r.hidden_at || r.do_not_contact,
+    hidden: !!r.hidden_at || r.do_not_contact || !!r.cold_pitch,
     declinedIntroAt: declined,
     title: r.title ?? void 0,
     org,
@@ -37823,7 +38141,7 @@ function plan(ctx) {
   const g = ctx.input.goal;
   if (g.peopleOnly) return planPeople(ctx);
   const roles = g.roles ?? [];
-  const words6 = (...xs) => xs.filter((x) => x?.trim()).join(" ");
+  const words7 = (...xs) => xs.filter((x) => x?.trim()).join(" ");
   const exaPeople = (q, extra = {}) => (r) => exaCall(ctx, { query: q, category: "people", ...extra }, r, "person");
   const web = [(r) => webCall(ctx, r)];
   switch (g.kind) {
@@ -37840,16 +38158,16 @@ function plan(ctx) {
         (r) => apolloCall(ctx, r, {
           person_titles: roles.length ? roles : void 0,
           q_organization_domains_list: g.domains?.length ? g.domains : void 0,
-          q_keywords: g.domains?.length ? g.keywords?.join(" ") : words6(...g.orgs ?? [], ...g.keywords ?? [])
+          q_keywords: g.domains?.length ? g.keywords?.join(" ") : words7(...g.orgs ?? [], ...g.keywords ?? [])
         })
       ];
     case "fundraising":
       return [
         ...web,
         exaPeople(
-          words6(
+          words7(
             roles[0] ?? "partner",
-            `at a ${words6(g.stage) || "venture"} fund investing in`,
+            `at a ${words7(g.stage) || "venture"} fund investing in`,
             g.sector ?? g.keywords?.join(" ")
           ),
           {}
@@ -37857,7 +38175,7 @@ function plan(ctx) {
         (r) => exaCall(
           ctx,
           {
-            query: words6(g.stage, "venture fund investing in", g.sector ?? g.keywords?.join(" ")),
+            query: words7(g.stage, "venture fund investing in", g.sector ?? g.keywords?.join(" ")),
             category: "company"
           },
           r,
@@ -37865,7 +38183,7 @@ function plan(ctx) {
         ),
         (r) => apolloCall(ctx, r, {
           person_titles: ["Partner", "Principal", "General Partner", "Investor"],
-          q_keywords: words6(g.sector, g.stage, ...g.keywords ?? []) || void 0
+          q_keywords: words7(g.sector, g.stage, ...g.keywords ?? []) || void 0
         })
       ];
     case "sales":
@@ -37874,7 +38192,7 @@ function plan(ctx) {
         (r) => apolloCall(ctx, r, {
           person_titles: roles.length ? roles : void 0,
           organization_num_employees_ranges: g.employeeRanges,
-          q_keywords: words6(g.sector, ...g.keywords ?? []) || void 0,
+          q_keywords: words7(g.sector, ...g.keywords ?? []) || void 0,
           q_organization_domains_list: g.domains?.length ? g.domains : void 0
         })
       ];
@@ -37882,18 +38200,18 @@ function plan(ctx) {
       const calls = [
         ...web,
         (r) => linkedInCall(ctx, r, {
-          keywords: words6(orJoin(roles), ...g.skills ?? []),
+          keywords: words7(orJoin(roles), ...g.skills ?? []),
           pastCompanies: g.pastCompanies,
           school: ctx.input.user.school,
           distance: [2, 3]
         }),
-        exaPeople(words6(roles[0], ...g.skills ?? []))
+        exaPeople(words7(roles[0], ...g.skills ?? []))
       ];
       if (roles.some((x) => /engineer|developer|programmer|software|ml|data scientist/i.test(x)))
         calls.push(
           (r) => exaCall(
             ctx,
-            { query: words6(roles[0], ...g.skills ?? []), includeDomains: ["github.com"] },
+            { query: words7(roles[0], ...g.skills ?? []), includeDomains: ["github.com"] },
             r,
             "person"
           )
@@ -37903,8 +38221,8 @@ function plan(ctx) {
     case "cofounder":
       return [
         ...web,
-        exaPeople(words6(...g.skills ?? [], g.topic, "founder")),
-        (r) => linkedInCall(ctx, r, { keywords: words6(...g.skills ?? [], g.topic), distance: [2] })
+        exaPeople(words7(...g.skills ?? [], g.topic, "founder")),
+        (r) => linkedInCall(ctx, r, { keywords: words7(...g.skills ?? [], g.topic), distance: [2] })
       ];
     case "collaboration":
       return [
@@ -37912,14 +38230,14 @@ function plan(ctx) {
         (r) => scholarCall(ctx, r),
         (r) => exaCall(
           ctx,
-          { query: words6(g.topic, ...g.keywords ?? []), category: "publication" },
+          { query: words7(g.topic, ...g.keywords ?? []), category: "publication" },
           r,
           "person"
         )
       ];
     case "community":
       return [
-        (r) => linkedInCall(ctx, r, { keywords: words6(g.topic, ...g.keywords ?? []), distance: [1, 2] }),
+        (r) => linkedInCall(ctx, r, { keywords: words7(g.topic, ...g.keywords ?? []), distance: [1, 2] }),
         ...web
       ];
   }
@@ -41574,8 +41892,8 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
       ).test(cl.toLowerCase())
     );
     const vocative = clauses2.map((cl) => {
-      const words6 = cl.replace(/[!.?]+/g, " ").split(/\s+/).filter(Boolean);
-      return words6.length > 0 && words6.length <= 5 && words6.every((w) => GREETING_WORDS.has(w.toLowerCase()) || isStudentWord(w) || isCandidateWord(w)) && words6.some((w) => isStudentWord(w) || isCandidateWord(w));
+      const words7 = cl.replace(/[!.?]+/g, " ").split(/\s+/).filter(Boolean);
+      return words7.length > 0 && words7.length <= 5 && words7.every((w) => GREETING_WORDS.has(w.toLowerCase()) || isStudentWord(w) || isCandidateWord(w)) && words7.some((w) => isStudentWord(w) || isCandidateWord(w));
     });
     let aimed = false;
     let introducing = false;
@@ -42817,9 +43135,10 @@ async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
     if (!known) return { threadId: twins[0].thread_id, inbound: [], inserted: 0, personIds: otherIds };
   }
   const [thread] = await db2.sql`
-    insert into orbit.threads (user_id, provider, external_id, category, is_networking)
-    values (${userId}::uuid, 'linkedin', ${chat.id}, 'networking', true)
-    on conflict (user_id, provider, external_id) do update set is_networking = true
+    insert into orbit.threads (user_id, provider, external_id, category, is_networking, content_type)
+    values (${userId}::uuid, 'linkedin', ${chat.id}, 'networking', true, ${chat.contentType ?? null})
+    on conflict (user_id, provider, external_id) do update
+      set is_networking = true, content_type = coalesce(excluded.content_type, orbit.threads.content_type)
     returning id`;
   const threadId = thread.id;
   const out = { threadId, inbound: [], inserted: 0, personIds: otherIds };
@@ -43036,7 +43355,7 @@ function linkedinHandlers(deps) {
             ctx.db,
             userId,
             self,
-            { id: chat.id, attendees },
+            { id: chat.id, attendees, contentType: chat.content_type },
             kept.map((m) => ({
               id: m.id,
               text: m.text,
@@ -43087,6 +43406,9 @@ function linkedinHandlers(deps) {
         }
       }
       await scorePeople(ctx, userId, [...touched], `${job.msgId}`);
+      await markColdPitches(ctx.db, userId, now, { personIds: [...touched] }).catch(
+        (e) => console.warn("[orbit sync.linkedin] cold pitches", e instanceof Error ? e.message : e)
+      );
       if (finished) {
         if (!shortPass)
           await ctx.queue.enqueue({
@@ -44043,11 +44365,11 @@ function capsFor(reqs, profile, job) {
       if (r.eligibility === "no_sponsorship" && profile.eligibility.needsSponsorship === true)
         add2({ kind: "sponsorship", quote: r.quote, label: "Does not sponsor visas" });
       if (r.eligibility === "citizenship" || r.eligibility === "clearance") {
-        const words6 = r.eligibility === "clearance" ? "a security clearance" : "US citizenship";
+        const words7 = r.eligibility === "clearance" ? "a security clearance" : "US citizenship";
         if (profile.eligibility.usCitizen === false)
-          add2({ kind: "citizenship_no", quote: r.quote, label: `Asks for ${words6}` });
+          add2({ kind: "citizenship_no", quote: r.quote, label: `Asks for ${words7}` });
         else if (profile.eligibility.usCitizen === void 0)
-          add2({ kind: "citizenship_ask", quote: r.quote, label: `Asks for ${words6}. Do you hold it?` });
+          add2({ kind: "citizenship_ask", quote: r.quote, label: `Asks for ${words7}. Do you hold it?` });
       }
     }
   }
@@ -44408,14 +44730,14 @@ function wordsOf(line, v) {
   }
   return out;
 }
-function inAList(words6, i) {
-  const w = words6[i];
-  const prev = words6[i - 1];
-  const next = words6[i + 1];
+function inAList(words7, i) {
+  const w = words7[i];
+  const prev = words7[i - 1];
+  const next = words7[i + 1];
   if (/^series$/i.test(prev?.core ?? "")) return false;
   if (/^(?:programming|language|lang)/i.test(next?.core ?? "")) return true;
   if (w.comma || w.before || prev?.comma) return true;
-  if (/^(?:and|or)$/i.test(prev?.core ?? "")) return w.stop || !next || !!words6[i - 2]?.comma;
+  if (/^(?:and|or)$/i.test(prev?.core ?? "")) return w.stop || !next || !!words7[i - 2]?.comma;
   if (/^(?:in|with|using)$/i.test(prev?.core ?? ""))
     return w.stop || !next || /^(?:and|or)$/i.test(next.core);
   return false;
@@ -44425,11 +44747,11 @@ function skillsByLine(text4) {
   if (!text4) return out;
   const v = vocab();
   const lines = text4.split("\n");
-  const keyAt = (words6, i, n, low) => {
-    const first = words6[i];
+  const keyAt = (words7, i, n, low) => {
+    const first = words7[i];
     if (n === 1 && first.core.length <= 2 && /^[A-Za-z]{1,2}$/.test(first.core)) {
       const k = v.keyOf.get(`=${first.core}`);
-      return k && (!EVERYDAY.has(first.core) || inAList(words6, i)) ? k : void 0;
+      return k && (!EVERYDAY.has(first.core) || inAList(words7, i)) ? k : void 0;
     }
     let f = low;
     let key2 = v.keyOf.get(f);
@@ -44440,23 +44762,23 @@ function skillsByLine(text4) {
     if (!key2) return void 0;
     const exact = v.exact.get(f);
     if (exact || n === 1 && EVERYDAY.has(first.core)) {
-      const written = n === 1 ? first.core : words6.slice(i, i + n).map((w) => w.core).join(" ");
+      const written = n === 1 ? first.core : words7.slice(i, i + n).map((w) => w.core).join(" ");
       if (exact && !exact.some((x) => written === x || written === `${x}s`)) return void 0;
-      if (EVERYDAY.has(written) && !inAList(words6, i)) return void 0;
+      if (EVERYDAY.has(written) && !inAList(words7, i)) return void 0;
     }
     return key2;
   };
   for (let line = 0; line < lines.length; line++) {
-    const words6 = wordsOf(lines[line], v);
-    for (let i = 0; i < words6.length; ) {
-      let low = words6[i].low;
-      let best = keyAt(words6, i, 1, low);
+    const words7 = wordsOf(lines[line], v);
+    for (let i = 0; i < words7.length; ) {
+      let low = words7[i].low;
+      let best = keyAt(words7, i, 1, low);
       let took = best ? 1 : 0;
-      for (let n = 2; i + n <= words6.length && v.starts.has(low); n++) {
-        const prev = words6[i + n - 2];
+      for (let n = 2; i + n <= words7.length && v.starts.has(low); n++) {
+        const prev = words7[i + n - 2];
         if (prev.comma || prev.stop) break;
-        low = `${low} ${words6[i + n - 1].low}`;
-        const k = keyAt(words6, i, n, low);
+        low = `${low} ${words7[i + n - 1].low}`;
+        const k = keyAt(words7, i, n, low);
         if (k) {
           best = k;
           took = n;
@@ -44464,7 +44786,7 @@ function skillsByLine(text4) {
       }
       if (best) out.push({ line, key: best });
       else {
-        const w = words6[i].core;
+        const w = words7[i].core;
         if (w.includes("-"))
           for (const part2 of w.split("-")) {
             if (part2.length < 3) continue;
@@ -44618,8 +44940,8 @@ function workWords(text4) {
   }
   return out;
 }
-function counted2(words6, into = /* @__PURE__ */ new Map(), by = 1) {
-  for (const w of words6) into.set(w, (into.get(w) ?? 0) + by);
+function counted2(words7, into = /* @__PURE__ */ new Map(), by = 1) {
+  for (const w of words7) into.set(w, (into.get(w) ?? 0) + by);
   return into;
 }
 var COMMON = Object.fromEntries(
@@ -44927,10 +45249,10 @@ function creditFor(d, name) {
     if (best >= 1) return 1;
     if (skillShownIn(d.workText, alt)) return 1;
     if (skillShownIn(d.projectText, alt)) best = Math.max(best, FIT_WEIGHTS.skill.project);
-    const words6 = [...new Set(workWords(alt))];
-    if (words6.length < 2) continue;
-    if (words6.every((w) => d.workWords.has(w))) best = Math.max(best, ESTIMATE_WEIGHTS.byWords.work);
-    else if (words6.every((w) => d.workWords.has(w) || d.projectWords.has(w)))
+    const words7 = [...new Set(workWords(alt))];
+    if (words7.length < 2) continue;
+    if (words7.every((w) => d.workWords.has(w))) best = Math.max(best, ESTIMATE_WEIGHTS.byWords.work);
+    else if (words7.every((w) => d.workWords.has(w) || d.projectWords.has(w)))
       best = Math.max(best, ESTIMATE_WEIGHTS.byWords.project);
   }
   return best;
@@ -45825,8 +46147,8 @@ async function runRolesTick(db2, deps) {
     max: deps.featuresPerTick ?? FEATURES_PER_TICK
   });
   if (deps.clock() < start + budget2 * 0.92) {
-    const words6 = await refreshIdf(db2, now).catch(() => null);
-    if (words6 !== null) s.idfWords = words6;
+    const words7 = await refreshIdf(db2, now).catch(() => null);
+    if (words7 !== null) s.idfWords = words7;
   }
   const d = await discoverSome(db2, deps.net, now, {
     clock: deps.clock,
@@ -45911,7 +46233,7 @@ var ticked = (p2) => {
 async function filterRoles(db2, userId, p2, o = {}) {
   const kinds = ticked(p2);
   const families = [...new Set(kinds.flatMap(kindFamilies))];
-  const words6 = [...new Set(kinds.flatMap((k) => [...roleTitleWords(k.title)]))].filter((w) => w.length >= 3);
+  const words7 = [...new Set(kinds.flatMap((k) => [...roleTitleWords(k.title)]))].filter((w) => w.length >= 3);
   const anyKind = kinds.length === 0;
   const levels = searchLevels(p2);
   const index3 = rolePlacesReady();
@@ -45930,7 +46252,7 @@ async function filterRoles(db2, userId, p2, o = {}) {
      where j.closed_at is null and j.dupe_of is null
        and (j.level is null or j.level = any(${levels}::text[]))
        and (${anyKind}::boolean or j.id = any(${include}::uuid[]) or j.family = any(${families}::text[])
-            or exists (select 1 from unnest(${words6}::text[]) w
+            or exists (select 1 from unnest(${words7}::text[]) w
                         where lower(j.title) like '%' || w || '%' or j.title_key like '%' || w || '%'))
        and ((cardinality(${places2}::text[]) = 0 and not ${p2.wants.remote}::boolean)
             or cardinality(j.places) = 0
@@ -46287,8 +46609,8 @@ function quoteNames(quote2, name) {
   const q = quote2.toLowerCase();
   return skillAlternatives(name).some((alt) => {
     if (skillShownIn(quote2, alt)) return true;
-    const words6 = alt.toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length > 2);
-    return words6.length > 1 && words6.every((w) => q.includes(w));
+    const words7 = alt.toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length > 2);
+    return words7.length > 1 && words7.every((w) => q.includes(w));
   });
 }
 function wholeSentences(text4, max) {
@@ -46750,85 +47072,9 @@ function rolesTopupHandlers(config = { env: {} }, deps = { sources: roleSources 
   };
 }
 
-// packages/core/src/text/marketer.ts
-var SELLING = [
-  [
-    /\bwe (help|work with|partner with|support|assist) (companies|founders|teams|business(es)?|startups|brands|agencies|clients|b2b|saas|e-?commerce|coaches|creators)\b/i,
-    "Says who their company sells to"
-  ],
-  [
-    /\b(our|my) (platform|agency|firm|company|services?|solution|software|tool|product|team of (developers|engineers|designers|experts))\b[^.!?\n]{0,60}\b(helps?|specializ|speciali[sz]es?|builds?|offers?|provides?|delivers?|automates?)\b/i,
-    "Describes what their company offers"
-  ],
-  [
-    /\bfree (trial|demo|audit|consult(ation)?|strategy (call|session)|sample|quote|assessment|growth plan)\b/i,
-    "Offers something free to start"
-  ],
-  [
-    /\b(book|schedule|grab|claim) (a|your) (free )?(demo|strategy call|discovery call|consultation)\b/i,
-    "Asks to book a demo"
-  ],
-  [
-    /\b\d{1,3}\s?% off\b|\bspecial offer\b|\blimited[- ]time\b|\bdiscount code\b|\bpromo code\b/i,
-    "Offers a discount"
-  ],
-  [
-    /\bare you the right person\b|\bwho (is|would be) the (right|best) person\b|\bpoint me (to|toward) the right person\b/i,
-    "Asks who handles buying"
-  ],
-  [
-    /\bunsubscribe\b|\bopt[- ]out\b|\bif you(?:'|’)?d (rather|prefer) not (to )?(hear|receive)\b/i,
-    "Has an unsubscribe line"
-  ],
-  [
-    /\b(generate|book|get|deliver|bring) (you |your team )?(\d+\+? )?(more )?(qualified |warm |sales )?(leads|meetings|appointments|clients|customers|demos)\b/i,
-    "Promises leads or clients"
-  ],
-  [
-    /\b(lead gen(eration)?|outsourc(e|ing)|white[- ]label|offshore (team|developers)|dev shop|seo services|link building|guest post|backlinks?|virtual assistants?|cold email (agency|service)|appointment setting)\b/i,
-    "Sells an outsourced service"
-  ],
-  [
-    /\b(i|we) (noticed|saw|came across|checked out|was looking at) (your|that your) (website|company|profile|post|linkedin|business|store)\b[^.!?\n]{0,120}\b(help|improve|increase|boost|grow|scale|optimi[sz]e|save you)\b/i,
-    "Opens with their product after seeing the profile"
-  ],
-  [/\b(pricing|packages?) (start|starts|begin) (at|from)\b|\bstarting at \$\d/i, "Quotes a price"]
-];
-var PUSHING = [
-  // a follow-up into silence: people do it, sellers do it more
-  /\b(bumping this|circling back|just following up|following up on my (last|previous|earlier) (email|message|note))\b/i,
-  /\b(quick|brief|short) (call|chat|intro call|zoom)\b/i,
-  /\b(10|15|20|30)[- ]?min(ute)?s?\b/i,
-  /\b(calendly\.com|cal\.com\/|savvycal\.com|hubspot\.com\/meetings|chili ?piper|tidycal\.com)\b/i,
-  /\bhop on a (quick )?(call|zoom)\b/i,
-  /\b(open|interested) (to|in) (learning|hearing|exploring|seeing) more\b/i,
-  /\bwould love to (show|share|walk you through|give you)\b/i,
-  /\bworth a (quick )?(chat|conversation|call)\b/i
-];
-var DECISIVE = ["Offers a discount", "Has an unsubscribe line", "Promises leads or clients"];
-var READ = 4e3;
-function marketerVerdict(messages) {
-  const said = messages.filter((m) => m.text?.trim() || m.unsubscribe);
-  if (!said.length) return { marketer: false, reasons: [] };
-  const reasons = [];
-  if (said.some((m) => m.unsubscribe)) reasons.push("Sent by a mailing tool");
-  let pushing = false;
-  for (const m of said) {
-    const text4 = (m.text ?? "").slice(0, READ);
-    for (const [re, why] of SELLING) if (re.test(text4) && !reasons.includes(why)) reasons.push(why);
-    if (PUSHING.some((re) => re.test(text4))) pushing = true;
-  }
-  const selling = reasons.filter((r) => r !== "Sent by a mailing tool").length;
-  const marketer = reasons.includes("Sent by a mailing tool") || // nobody writes these to someone they know
-  DECISIVE.some((r) => reasons.includes(r)) || selling >= 2 || selling === 1 && pushing || // said it once, then kept writing into silence
-  selling === 1 && said.length >= 2;
-  if (marketer && pushing && selling === 1) reasons.push("Pushes for a call");
-  return { marketer, reasons: marketer ? reasons.slice(0, 3) : [] };
-}
-
 // supabase/functions/_shared/ingest/marketers.ts
-var SWEEP_PEOPLE = 3e3;
-var SWEEP_MESSAGES = 5;
+var SWEEP_PEOPLE2 = 3e3;
+var SWEEP_MESSAGES2 = 5;
 async function marketersOn(db2, userId) {
   const [u2] = await db2.sql`
     select settings from orbit.users where id = ${userId}::uuid`;
@@ -46842,12 +47088,14 @@ async function setAsideMarketers(db2, userId, now) {
   const rows = await db2.sql`
     select p.id,
            (array_agg(left(coalesce(m.subject || E'\n', '') || coalesce(m.body_text, m.snippet, ''), 4000)
-                      order by m.sent_at desc))[1:${SWEEP_MESSAGES}] as texts,
+                      order by m.sent_at desc))[1:${SWEEP_MESSAGES2}] as texts,
            bool_or(m.list_unsubscribe) as unsub
       from orbit.people p
       join orbit.messages m on m.user_id = p.user_id and m.from_person_id = p.id and m.direction = 'in'
      where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
        and p.hidden_at is null and p.hidden_reason is distinct from 'kept'
+       -- the student said they are not a cold pitch (ingest/coldPitch.ts): never set aside
+       and p.cold_pitch->>'verdict' is distinct from 'not'
        and cardinality(p.tags) = 0 and coalesce(p.notes, '') = ''
        -- the student never wrote to them
        and not exists (select 1 from orbit.messages o
@@ -46860,7 +47108,7 @@ async function setAsideMarketers(db2, userId, now) {
        and not exists (select 1 from orbit.notes n where n.user_id = p.user_id and p.id = any(n.person_ids))
        and not exists (select 1 from orbit.tie_labels l where l.user_id = p.user_id and l.person_id = p.id)
      group by p.id
-     limit ${SWEEP_PEOPLE}`;
+     limit ${SWEEP_PEOPLE2}`;
   const ids = [];
   for (const r of rows) {
     const texts = (r.texts ?? []).filter((t) => !!t);
@@ -47306,6 +47554,9 @@ function scoreHandlers(deps) {
       await setAsideMarketers(ctx.db, job.userId, now).catch(
         (e) => console.warn("[orbit score.user] marketers", e instanceof Error ? e.message : e)
       );
+      await markColdPitches(ctx.db, job.userId, now).catch(
+        (e) => console.warn("[orbit score.user] cold pitches", e instanceof Error ? e.message : e)
+      );
       const labelled = (await ctx.db.sql`
           select person_id from orbit.tie_labels where user_id = ${job.userId}::uuid`).map((r) => r.person_id);
       let refit2 = false;
@@ -47461,7 +47712,7 @@ var answerOf = (r) => ({
   name: r.name,
   logoUrl: r.logoUrl
 });
-function words5(v) {
+function words6(v) {
   return String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
 }
 var SMALL_WORDS = /* @__PURE__ */ new Set(["of", "the", "and", "at", "for", "in", "de", "la"]);
@@ -47470,9 +47721,9 @@ function namesCompany(theirs, asked) {
   const t = String(theirs ?? "");
   const head = /^(.+?)\s*(?:\s[-–—|:]\s|\()/.exec(t)?.[1];
   if (head && sameCompanyName(head, asked)) return true;
-  const want = words5(asked).join("");
-  if (want.length < 3 || want.length > 8 || words5(asked).length !== 1) return false;
-  const all = words5(t);
+  const want = words6(asked).join("");
+  if (want.length < 3 || want.length > 8 || words6(asked).length !== 1) return false;
+  const all = words6(t);
   const initials = (ws) => ws.map((w) => w[0]).join("");
   return initials(all) === want || initials(all.filter((w) => !SMALL_WORDS.has(w))) === want;
 }
@@ -48341,7 +48592,7 @@ function ycOssFact(c, asOf) {
   const name = clip2(c.name, 160);
   const key2 = name ? orgKey(name) : "";
   if (!name || !key2) return void 0;
-  const words6 = [...c.industries ?? [], ...c.tags ?? []].filter((w) => typeof w === "string" && !!w.trim()).map((w) => w.trim().slice(0, 60));
+  const words7 = [...c.industries ?? [], ...c.tags ?? []].filter((w) => typeof w === "string" && !!w.trim()).map((w) => w.trim().slice(0, 60));
   const team = typeof c.team_size === "number" && Number.isFinite(c.team_size) && c.team_size >= 0 ? c.team_size : void 0;
   const formerNames = (c.former_names ?? []).filter((n) => typeof n === "string" && !!n.trim()).slice(0, 5);
   const f = { key: key2, name, source: "yc" };
@@ -48353,7 +48604,7 @@ function ycOssFact(c, asOf) {
   if (c.status && STATUSES.has(c.status)) f.ycStatus = c.status;
   if (c.stage && STAGES2.has(c.stage)) f.ycStage = c.stage;
   if (team !== void 0) f.teamSize = team;
-  const industries = [...new Set(words6)].slice(0, 16);
+  const industries = [...new Set(words7)].slice(0, 16);
   if (industries.length) f.industries = industries;
   const oneLiner = clip2(c.one_liner, 300);
   if (oneLiner) f.oneLiner = oneLiner;

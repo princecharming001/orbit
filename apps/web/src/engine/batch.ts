@@ -12,7 +12,7 @@
  * there until their time, so they go with the tab closed; elsewhere they wait in this browser's outbox.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
-import { newId, SEND_CAPS } from '@orbit/core';
+import { isColdPitch, newId, SEND_CAPS } from '@orbit/core';
 import { type BatchRow, db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { addressUnconfirmed, UNCONFIRMED_NOTE } from './addressNote';
@@ -42,6 +42,8 @@ export type RecipientState =
   | { state: 'bad_email' }
   | { state: 'do_not_contact' }
   | { state: 'hidden' }
+  /** they only ever pitched the student something (core text/coldPitch.ts): never a pick for Send to many */
+  | { state: 'cold_pitch' }
   /** a message does not fit yet (they were written to and have not answered) */
   | { state: 'wait'; until?: string };
 
@@ -60,6 +62,7 @@ export async function recipientState(
   opts: { linkedIn?: boolean; via?: BatchVia } = {},
 ): Promise<RecipientState> {
   if (person.hiddenAt) return { state: 'hidden' };
+  if (isColdPitch(person)) return { state: 'cold_pitch' };
   if (person.doNotContact) return { state: 'do_not_contact' };
   const next = await nextMessageKind(user, person.id, now);
   if ('wait' in next) return { state: 'wait', until: next.wait.until };
@@ -102,6 +105,8 @@ export function stateWords(s: RecipientState, firstName: string): string | undef
       return `${firstName} asked not to be contacted`;
     case 'hidden':
       return 'Hidden';
+    case 'cold_pitch':
+      return 'A cold pitch';
     case 'wait':
       return s.until
         ? `A message fits from ${new Date(s.until).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`

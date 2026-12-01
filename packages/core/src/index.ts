@@ -79,6 +79,7 @@ export { isBusinessDayKey, usHolidayName, usHolidays } from './suggestions/calen
 export * from './suggestions/pace';
 export * from './suggestions/rules';
 export * from './sync/readiness';
+export * from './text/coldPitch';
 export * from './text/companyDomain';
 export * from './text/email';
 export * from './text/jaro';

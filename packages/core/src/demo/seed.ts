@@ -349,6 +349,7 @@ const TECH_ROLES: DemoRole[] = [
   { fn: 'other', title: 'Marketing Manager', min: 3, from: 'Marketing Associate' },
 ];
 const FIRM_ROLES: Record<string, DemoRole[]> = {
+  leadflow: [{ fn: 'other', title: 'Business Development Representative', min: 0, max: 8 }],
   'goldman-sachs': [
     { fn: 'ib', title: 'Investment Banking Analyst', min: 0, max: 3 },
     { fn: 'ib', title: 'Investment Banking Associate', min: 3, max: 7, from: 'Investment Banking Analyst' },
@@ -381,7 +382,8 @@ const FIRM_ROLES: Record<string, DemoRole[]> = {
 };
 /**
  * Two small firms that share a first word (plan 37): "who do I know at Juniper" fits both, so the demo can show the
- * question Orbit asks back. They hold three hand-placed people and are never drawn for anyone else.
+ * question Orbit asks back. They hold three hand-placed people and are never drawn for anyone else. And one agency,
+ * for the demo's cold pitch, likewise never drawn.
  */
 export const DEMO_NAMESAKE_ORGS: DemoOrg[] = [
   {
@@ -405,6 +407,19 @@ export const DEMO_NAMESAKE_ORGS: DemoOrg[] = [
     founded: 2014,
     emailPattern: 'first',
     cities: ['New York, NY'],
+    weight: 0,
+    functions: { other: 1 },
+  },
+  // a lead-generation agency whose rep connected and pitched (core text/coldPitch.ts): the demo's one cold pitch
+  {
+    name: 'Leadflow Partners',
+    domain: 'leadflowpartners.io',
+    industry: 'Marketing services',
+    size: '11-50',
+    slug: 'leadflow',
+    founded: 2019,
+    emailPattern: 'first',
+    cities: ['Austin, TX'],
     weight: 0,
     functions: { other: 1 },
   },
@@ -2740,6 +2755,49 @@ export function buildDemoDataset(
     connectedOn: businessDay(now, -95, 18),
     sources: ['linkedin_csv'],
   });
+  // A cold pitch (core text/coldPitch.ts): a lead-generation rep who connected, pitched at once, got a quick no and
+  // bumped. Orbit flags them and keeps them out of every suggestion; their page says so, with "Not a cold pitch".
+  {
+    const connected = businessDay(now, -9, 11);
+    const pitcher = addPerson({
+      id: 'p904',
+      first: 'Brandon',
+      last: 'Kessler',
+      org: 'leadflow',
+      title: 'Business Development Representative',
+      school: 'Texas State University',
+      grad: Y - 3,
+      since: ymd(Y - 1, 2),
+      email: false,
+      connectedOn: connected,
+      sources: ['linkedin_csv'],
+    });
+    pitcher.headline = 'BDR at Leadflow Partners | Helping B2B startups book more qualified meetings';
+    linkedinChats.push({
+      personId: pitcher.id,
+      chatId: 'li_chat_pitch',
+      messages: [
+        {
+          id: 'li_pitch_1',
+          at: addMinutes(connected, 12).toISOString(),
+          out: false,
+          text: `Hi ${meFirst}, thanks for connecting! I help B2B founders book 15-20 qualified meetings a month with done-for-you outbound. Open to a quick 15 minute call this week?`,
+        },
+        {
+          id: 'li_pitch_2',
+          at: businessDay(connected, 1, 10).toISOString(),
+          out: true,
+          text: 'Thanks, not interested.',
+        },
+        {
+          id: 'li_pitch_3',
+          at: businessDay(connected, 4, 9, 30).toISOString(),
+          out: false,
+          text: `Totally understand, ${meFirst}! Just circling back in case timing is better now. Worth a quick chat?`,
+        },
+      ],
+    });
+  }
   return {
     user,
     settings,

@@ -28,6 +28,7 @@ import type { DraftMeta, DraftRow } from '../compose/drafts.ts';
 import type { ComposeOutput } from '../compose/prompts.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
+import { isColdPitchPerson } from '../ingest/coldPitch.ts';
 import { firstNameOf, iso, num } from '../rows.ts';
 import { type AgentConfig, makeServices, type Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
@@ -99,6 +100,8 @@ export async function listReplies(
      where m.user_id = ${userId}::uuid and m.direction = 'in' and m.reply_class is not null
        and m.provider <> all(${src.excluded.providers}::text[])
        and (p.id is null or orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[]))
+       -- a cold pitch answered with a quick no is not a reply to the student's outreach
+       and (p.id is null or p.cold_pitch->>'verdict' is distinct from 'pitch')
        and m.sent_at >= ${new Date(now.getTime() - REPLY_WINDOW_DAYS * 86_400_000)}::timestamptz
        and exists (
          select 1 from orbit.messages o
@@ -242,6 +245,9 @@ export async function maybeAutoReply(
   const cls = m.reply_class as ReplyClass | null;
   if (!cls) return { action: 'none', reason: 'not_classified' };
   const step = REPLY_NEXT_ACTION[cls];
+  // someone who only pitched the student is never a card, a draft or a closing note (ingest/coldPitch.ts)
+  if (m.from_person_id && (await isColdPitchPerson(db, userId, m.from_person_id, now)))
+    return { action: 'none', reason: 'cold_pitch' };
 
   if (cls === 'decline' || cls === 'unsubscribe') {
     if (m.from_person_id) await closeOnReply(s, userId, m.id, m.from_person_id, cls, now, deps.history);

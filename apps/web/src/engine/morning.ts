@@ -23,6 +23,7 @@ import {
   cleanAnswer,
   differentLinkedInProfiles,
   isSendingDay,
+  keptOutOfSuggestions,
   paceLine,
   STAGE_LABELS,
   todayKey,
@@ -250,7 +251,8 @@ export async function morningDeck(
     db.goals.get(user.id),
   ]);
   const byId = new Map(people.map((p) => [p.id, p]));
-  const visible = (id?: string) => !id || (byId.has(id) && !byId.get(id)!.hiddenAt);
+  // hidden people and cold pitches are never in the deck
+  const visible = (id?: string) => !id || (byId.has(id) && !keptOutOfSuggestions(byId.get(id)));
   const latest = briefs
     .filter((b) => b.kind === 'daily')
     .sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
@@ -269,7 +271,7 @@ export async function morningDeck(
         (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now)),
   );
   const { cards } = todayCards(live, latest, now);
-  const { forToday } = draftLists(suggestions, outbound, latest, now);
+  const { forToday } = draftLists(suggestions, outbound, latest, now, byId);
   const messages = forToday.filter((s) => visible(s.personId));
   const nonMessages = cards.filter((s) => !isMessageSuggestion(s.kind));
   // a time today first (a chat to prep, someone waiting on a time), then the quick questions, then the messages,

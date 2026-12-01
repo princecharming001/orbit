@@ -3,6 +3,7 @@ import { buildDemoDataset, businessDay } from '@orbit/core';
 import { recomputeAllStrengths, setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { generateBrief, recommendationsRefresh, refreshPersonSummary } from './brief';
+import { refreshColdPitches } from './coldPitch';
 import { storeLinkedInChat } from './conversation';
 import { DEMO_STUDENT_FACE, withDemoFaces } from './demoFaces';
 import { recomputeEdges } from './graph';
@@ -238,6 +239,8 @@ export async function loadDemo(
     const person = ds.people.find((p) => p.id === c.personId);
     if (person) await storeLinkedInChat(user, person, c.chatId, c.messages, now);
   }
+  // the sample cold pitch is marked before anything ranks the network (engine/coldPitch.ts)
+  await refreshColdPitches(user.id, now);
 
   log('Drawing the sample network');
   await recomputeAllStrengths(user.id, now);

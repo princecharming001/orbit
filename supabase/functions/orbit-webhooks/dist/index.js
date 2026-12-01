@@ -5485,9 +5485,10 @@ async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
     if (!known) return { threadId: twins[0].thread_id, inbound: [], inserted: 0, personIds: otherIds };
   }
   const [thread] = await db2.sql`
-    insert into orbit.threads (user_id, provider, external_id, category, is_networking)
-    values (${userId}::uuid, 'linkedin', ${chat.id}, 'networking', true)
-    on conflict (user_id, provider, external_id) do update set is_networking = true
+    insert into orbit.threads (user_id, provider, external_id, category, is_networking, content_type)
+    values (${userId}::uuid, 'linkedin', ${chat.id}, 'networking', true, ${chat.contentType ?? null})
+    on conflict (user_id, provider, external_id) do update
+      set is_networking = true, content_type = coalesce(excluded.content_type, orbit.threads.content_type)
     returning id`;
   const threadId = thread.id;
   const out = { threadId, inbound: [], inserted: 0, personIds: otherIds };

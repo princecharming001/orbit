@@ -28,6 +28,7 @@ import {
   hopBand,
   hopEvidence,
   inferEdges,
+  keptOutOfSuggestions,
   kShortestPaths,
   MEDIUM_TIE,
   MUTUAL_MIN_SCORE,
@@ -413,7 +414,8 @@ export function reachGraphFrom(
   const g = makeGraph();
   const map = new Map<string, Person>();
   for (const p of people) {
-    if (!p.isHuman || p.hiddenAt) continue;
+    // a cold pitch is never a hop on a warm path, nor someone the routes rank
+    if (!p.isHuman || keptOutOfSuggestions(p)) continue;
     map.set(p.id, p);
     const w = userTieWeight(p);
     if (w > 0) addEdge(g, 'user', p.id, w, 'strength', describeUserTie(p, now), true);

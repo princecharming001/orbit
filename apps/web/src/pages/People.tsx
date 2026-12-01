@@ -4,6 +4,7 @@ import {
   CLOSED_STAGES,
   isKnownContact,
   isRecruiter,
+  keptOutOfSuggestions,
   normalizeCompany,
   STAGE_HELP,
   STAGE_LABELS,
@@ -157,7 +158,9 @@ export function People() {
     .map((c) => ({ chat: c, person: byId.get(c.personId) }))
     .filter(
       (r): r is ChatRow =>
-        !!r.person && r.person.isHuman && (filter === 'hidden' ? !!r.person.hiddenAt : !r.person.hiddenAt),
+        !!r.person &&
+        r.person.isHuman &&
+        (filter === 'hidden' ? !!r.person.hiddenAt : !keptOutOfSuggestions(r.person)),
     )
     .filter((r) => matches(r.person))
     .filter((r) =>
@@ -175,7 +178,10 @@ export function People() {
                 : true,
     )
     .sort((a, b) => b.chat.updatedAt.localeCompare(a.chat.updatedAt));
-  const visibleChats = chats.filter((c) => byId.get(c.personId) && !byId.get(c.personId)!.hiddenAt);
+  // a cold pitch's card stays off the board (core text/coldPitch.ts)
+  const visibleChats = chats.filter(
+    (c) => byId.get(c.personId) && !keptOutOfSuggestions(byId.get(c.personId)),
+  );
   const quietCount = visibleChats.filter((c) => wentQuiet(c)).length;
   const hiddenCount = people.filter((p) => p.hiddenAt).length;
   // the list holds people the student really knows: named, with history both ways or a chat; a brand's account, a
