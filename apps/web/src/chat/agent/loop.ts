@@ -28,7 +28,7 @@ import { knowledgeTextFor } from './knowledge';
 import { isOrbitText } from './orbitNote';
 import { buildSnapshot, memoryLineOf, snapshotIsStale, snapshotKeyOf, snapshotText } from './snapshot';
 import { type ChatStore, conversationNonce, effortMessage, toolResultsOf, toolUsesOf } from './store';
-import { systemBlocks } from './system';
+import { SHARED_PREFIX_CACHE, systemBlocks } from './system';
 import { WEB_SEARCH_TOOL, WEB_SEARCH_TURN_BUDGET, webSources } from './webSearch';
 
 /**
@@ -87,6 +87,12 @@ export interface TurnDeps {
   effort?: Effort;
   /** why Auto picked the level, kept with the reply's usage */
   effortReason?: string;
+  /**
+   * The level, still being worked out (Auto reads the message with the router, which takes a moment on a big
+   * account): the turn reads its history, playbook and snapshot meanwhile and waits for the level only where it is
+   * written. Wins over `effort` and `effortReason` when given.
+   */
+  level?: Promise<{ effort: Effort; effortReason?: string }>;
   /** 'drop_block' in production (degrade, do not fail); 'error' in tests so any history edit fails the test */
   prefixMismatch?: 'drop_block' | 'error';
 }
@@ -514,7 +520,7 @@ export function buildRunnerTools(
 export function withWebSearch(tools: BetaRunnableTool[]): BetaToolRunnerParams['tools'] {
   const plain = tools.map(({ cache_control: _c, ...t }) => t as BetaRunnableTool);
   const search = plain.some((t) => t.defer_loading) ? [TOOL_SEARCH_TOOL] : [];
-  return [...plain, ...search, { ...WEB_SEARCH_TOOL, cache_control: { type: 'ephemeral' } }];
+  return [...plain, ...search, { ...WEB_SEARCH_TOOL, cache_control: SHARED_PREFIX_CACHE }];
 }
 
 /**
@@ -617,31 +623,19 @@ export async function runTurn(
     return;
   }
 
-  // the history, the student's turn and, when stale, a fresh snapshot: all appended, nothing edited
-  const history = await store.history(conversation.id);
+  // the history, the student's turn and, when stale, a fresh snapshot: all appended, nothing edited. What the turn
+  // reads is read at once, side by side, not one after another
+  const [history, storedEffort, knowledge, previous] = await Promise.all([
+    store.history(conversation.id),
+    store.currentEffort(conversation.id),
+    // the playbook for this student's goals, after the frozen block (plan 28); a failure here is never a failed turn
+    knowledgeTextFor(user.id).catch(() => undefined),
+    // the context rows the model already has (the rows appended below are never context rows)
+    store.lastContextTexts(conversation.id),
+  ]);
   // the level for this reply: a per-message change just before the student's message, only when it differs from the
   // level the conversation is at (plan 37 §5); appended, never edited, so the history replays exactly
-  const atNow = (await store.currentEffort(conversation.id)) ?? REQUEST_EFFORT;
-  // a turn picked up again runs at the level its message was stored under: the change goes before a message, never
-  // after one
-  const effort: Effort = resume ? (atNow as Effort) : (deps.effort ?? (deps.quick ? 'low' : 'medium'));
-  if (effort !== atNow) {
-    await store.append(
-      conversation.id,
-      { role: 'system', content: [], meta: 'effort', outputConfig: { effort } },
-      clock(),
-    );
-    history.push(effortMessage(effort));
-  }
-  const messages: Anthropic.Beta.BetaMessageParam[] = [...history];
-  if (!resume) {
-    const userMsg: Anthropic.Beta.BetaMessageParam = { role: 'user', content: userBlocks };
-    await store.append(conversation.id, userMsg, clock());
-    messages.push(userMsg);
-  }
-  // picked up after its tools ran: the model has this turn's context already, and the results stay the last thing
-  // it reads
-  const midTurn = !!resume && toolResultsOf(messages.at(-1)?.content).length > 0;
+  const atNow = storedEffort ?? REQUEST_EFFORT;
   // the student's words of this turn pick what "Remembered" holds
   const lastUserText = resume
     ? resume.said
@@ -659,14 +653,36 @@ export async function runTurn(
     .slice(-2)
     .join(' ')
     .slice(0, 400);
-  const snapshot = await buildSnapshot(user.id, clock(), {
+  // the snapshot (Dexie, and the server's memories in account mode) is read while this turn's rows are written
+  const snapshotAsk = buildSnapshot(user.id, clock(), {
     lastUserText,
     recentUserText,
     conversationId: conversation.id,
   });
-  // the playbook for this student's goals, after the frozen block (plan 28); a failure here is never a failed turn
-  const knowledge = await knowledgeTextFor(user.id).catch(() => undefined);
-  const previous = await store.lastContextTexts(conversation.id);
+  snapshotAsk.catch(() => undefined);
+  const picked = deps.level ? await deps.level : { effort: deps.effort, effortReason: deps.effortReason };
+  const effortReason = picked.effortReason;
+  // a turn picked up again runs at the level its message was stored under: the change goes before a message, never
+  // after one
+  const effort: Effort = resume ? (atNow as Effort) : (picked.effort ?? (deps.quick ? 'low' : 'medium'));
+  if (effort !== atNow) {
+    await store.append(
+      conversation.id,
+      { role: 'system', content: [], meta: 'effort', outputConfig: { effort } },
+      clock(),
+    );
+    history.push(effortMessage(effort));
+  }
+  const messages: Anthropic.Beta.BetaMessageParam[] = [...history];
+  if (!resume) {
+    const userMsg: Anthropic.Beta.BetaMessageParam = { role: 'user', content: userBlocks };
+    await store.append(conversation.id, userMsg, clock());
+    messages.push(userMsg);
+  }
+  // picked up after its tools ran: the model has this turn's context already, and the results stay the last thing
+  // it reads
+  const midTurn = !!resume && toolResultsOf(messages.at(-1)?.content).length > 0;
+  const snapshot = await snapshotAsk;
   const snapshotStale = snapshotIsStale(
     previous.snapshot ? snapshotKeyOf(previous.snapshot) : undefined,
     snapshot,
@@ -839,7 +855,7 @@ export async function runTurn(
         role: 'assistant',
         content: message.content,
         model: message.model,
-        usage: { ...storedUsage(message.usage), effort, effortReason: deps.effortReason },
+        usage: { ...storedUsage(message.usage), effort, effortReason },
         stopReason: message.stop_reason ?? undefined,
       },
       clock(),

@@ -104,7 +104,8 @@ describe('request shape', () => {
     // the frozen block carries the breakpoint and is the same for everyone; the student's playbook block (plan 28)
     // and the conversation's tag rule follow, neither with a breakpoint of its own
     expect(body.system).toHaveLength(3);
-    expect(body.system[0].cache_control).toEqual({ type: 'ephemeral' });
+    // the shared prefix (the tools and the frozen block) is kept for an hour, the rest for five minutes
+    expect(body.system[0].cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
     // the playbook has its own breakpoint (plan 34 C3): four in all with the last tool's and the request's own
     expect(body.system[1].cache_control).toEqual({ type: 'ephemeral' });
     const breakpoints =
@@ -130,7 +131,7 @@ describe('request shape', () => {
       type: 'web_search_20260209',
       name: 'web_search',
       max_uses: 2,
-      cache_control: { type: 'ephemeral' },
+      cache_control: { type: 'ephemeral', ttl: '1h' },
     });
     expect(body.tools.at(-2)).toEqual({
       type: 'tool_search_tool_bm25_20251119',

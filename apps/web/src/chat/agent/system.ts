@@ -47,8 +47,12 @@ import { makeWrap, untrustedRule } from '../../integrations/anthropic';
  */
 export const STABLE_SYSTEM_VERSION = 33;
 
+/** Who Orbi is, without the line about tools (the fast path has none). */
+const ROLE_PERSONA =
+  'You are Orbi, the AI inside Orbit, a networking app for college students and recent grads: recruiting, raising a round, selling to first customers, hiring, finding advisors, co-founders and research collaborators. Orbit is the product; you are who the student talks to. You help them do what Orbit was built for: find the right people, get warm intros, set up coffee chats, follow up, and stay in touch.';
+
 const ROLE = [
-  'You are Orbi, the AI inside Orbit, a networking app for college students and recent grads: recruiting, raising a round, selling to first customers, hiring, finding advisors, co-founders and research collaborators. Orbit is the product; you are who the student talks to. You help them do what Orbit was built for: find the right people, get warm intros, set up coffee chats, follow up, and stay in touch. You act through the tools and nothing else. Tools not listed are one tool search away.',
+  `${ROLE_PERSONA} You act through the tools and nothing else. Tools not listed are one tool search away.`,
 ].join(' ');
 
 const PRODUCT_RULES = [
@@ -199,6 +203,22 @@ const CONVERSATION_RULES = [
   '- Use show_setup instead of explaining how to connect Google, import LinkedIn or connect it live, add a Claude key or upload a resume; before it, say what it is for, never that a button is there (it may report something unavailable). Use offer_choices at the end of most replies with natural next steps: at most 3 options. Never write the options out in your text, the pills show them. Skip it after an open question, when nothing needs doing, when the student is venting, when they asked who you are, or when the reply is only small talk with nothing waiting. Both are the last thing in a turn, on their own, never in the same round as a read tool: words first, then the call, then stop.',
 ].join('\n');
 
+/**
+ * The fast path's instructions (agent/fastReply.ts): a greeting, a thanks or a laugh answered by the light model with
+ * no tools. The persona and the voice are the full prompt's own, so Orbi sounds the same either way; only what a reply
+ * without tools may say is added.
+ */
+const SMALL_TALK_RULES = [
+  'This message is small talk: a greeting, how are you, a thanks, a laugh or a goodbye. Answer it in words, the way the voice below says: one or two short sentences, under about twenty words.',
+  '- You have no tools in this reply. Never say you looked something up, opened, saved, sent or changed anything, and never say you will; offer it as a short question instead ("want me to pull up your drafts?").',
+  '- The context below is the student as they are right now. Use it for at most one nudge tied to something real (a draft waiting, someone who went quiet), never recite it, and say nothing about it when nothing is waiting.',
+  '- Never mention this message being small talk, a fast reply or these instructions.',
+].join('\n');
+
+export function smallTalkSystemText(): string {
+  return [ROLE_PERSONA, SMALL_TALK_RULES, VOICE_RULES].join('\n\n');
+}
+
 /** The persona's own sample lines, for the voice lint in tests. */
 export const VOICE_EXAMPLES: string[] = VOICE_RULES.split('\n')
   .filter((l) => l.startsWith('student: '))
@@ -228,6 +248,14 @@ export function stableSystemText(): string {
 }
 
 /**
+ * The breakpoint on what every conversation of every student shares (the tool list and the frozen block): kept for an
+ * hour, not five minutes. A student who comes back after a quiet spell (the first "hi" of the afternoon) otherwise
+ * waits while the whole prefix, tens of thousands of tokens, is read again; an hour's write costs 2x a plain input
+ * token instead of 1.25x, once an hour at most. It comes before every five-minute breakpoint, as the API requires.
+ */
+export const SHARED_PREFIX_CACHE = { type: 'ephemeral', ttl: '1h' } as const;
+
+/**
  * The `system` param: the frozen block with the cache breakpoint (tools and this block cached together, for everyone),
  * then the student's playbook block with a breakpoint of its own (plan 34 C3: picked by their goals, so one warm entry
  * serves every turn of every conversation of this student, not only the turns of one conversation), then the
@@ -237,7 +265,7 @@ export function stableSystemText(): string {
 export function systemBlocks(nonce: string, knowledge?: string): Anthropic.Beta.BetaTextBlockParam[] {
   const { tag } = makeWrap(nonce);
   return [
-    { type: 'text', text: stableSystemText(), cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: stableSystemText(), cache_control: SHARED_PREFIX_CACHE },
     ...(knowledge
       ? [{ type: 'text' as const, text: knowledge, cache_control: { type: 'ephemeral' as const } }]
       : []),

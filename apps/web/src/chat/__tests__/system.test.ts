@@ -29,7 +29,7 @@ describe('stable system block', () => {
     const a = systemBlocks('0123456789abcdef');
     const b = systemBlocks('fedcba9876543210');
     // the cached block (tools and this) is the same for everyone: one warm cache entry serves every student
-    expect(a[0]).toEqual({ type: 'text', text, cache_control: { type: 'ephemeral' } });
+    expect(a[0]).toEqual({ type: 'text', text, cache_control: { type: 'ephemeral', ttl: '1h' } });
     expect(b[0]).toEqual(a[0]);
     expect(text).not.toMatch(/0123456789abcdef/);
     // the conversation's own untrusted-content rule, read fresh each time, carries its nonce and nothing else
@@ -165,7 +165,7 @@ describe('stable system block', () => {
       const playbook = 'Playbook. ## Investment banking recruiting\n\nThe timeline runs early.';
       const blocks = systemBlocks('0123456789abcdef', playbook);
       expect(blocks).toHaveLength(3);
-      expect(blocks[0]).toEqual({ type: 'text', text, cache_control: { type: 'ephemeral' } });
+      expect(blocks[0]).toEqual({ type: 'text', text, cache_control: { type: 'ephemeral', ttl: '1h' } });
       expect(blocks[1]).toEqual({ type: 'text', text: playbook, cache_control: { type: 'ephemeral' } });
       expect(blocks[2]!.cache_control).toBeUndefined();
       expect(blocks[2]!.text).toMatch(/0123456789abcdef/);

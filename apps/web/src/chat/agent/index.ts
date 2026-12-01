@@ -24,7 +24,8 @@ import { acceptLearnedOffer, learnAfterTurn, takeLearnedOffer } from './afterTur
 import { chipsFor, resolveChip, setupChipsFor } from './chips';
 // the client and the loop carry the Anthropic SDK: loaded on the first turn that talks to Claude, not with the page
 import type { ChatClient } from './client';
-import { type Effort, type EffortChoice, JUDGEMENT_TOOLS, pickEffort } from './effort';
+import { type Effort, type EffortChoice, isPureSmallTalk, JUDGEMENT_TOOLS, pickEffort } from './effort';
+import { fastReply } from './fastReply';
 import type { ExecuteFn } from './loop';
 import { chatMode, chatModeNote } from './mode';
 import { isOrbitText, ORBIT_NOTE } from './orbitNote';
@@ -298,7 +299,7 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
   const effortFor = async (
     conversation: ChatConversation,
     text: string,
-  ): Promise<{ effort: Effort; effortReason?: string }> => {
+  ): Promise<{ effort: Effort; effortReason?: string; fast?: boolean }> => {
     const mode = deps.chatMode?.();
     if (!mode) {
       const quick = typeof deps.quick === 'function' ? deps.quick() : deps.quick;
@@ -309,6 +310,16 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
     let choice: EffortChoice;
     try {
       const user = getUser();
+      // small talk and nothing else ("hi", "thanks") is read without the router: the router answers it socially, never
+      // with a tool, and reading the account for it is most of the time this takes
+      if (isPureSmallTalk(text)) {
+        choice = pickEffort(text, {
+          registry: deps.registry,
+          ...lastTurnOf(await store.messages(conversation.id)),
+        });
+        deps.onEffort?.(choice);
+        return { effort: choice.effort, effortReason: choice.reason, ...(choice.fast ? { fast: true } : {}) };
+      }
       const [ctx, thread, rows] = await Promise.all([
         routerContextFor(user.id, clock()),
         threadContextFor(store, conversation.id),
@@ -325,7 +336,7 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
       choice = { effort: 'medium', reason: 'could not read the message' };
     }
     deps.onEffort?.(choice);
-    return { effort: choice.effort, effortReason: choice.reason };
+    return { effort: choice.effort, effortReason: choice.reason, ...(choice.fast ? { fast: true } : {}) };
   };
 
   /**
@@ -407,25 +418,52 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
       // it runs as asked, the same way with or without the model, and never guesses at the ids
       const picked =
         /\[rec [^\]\s]+\]/.test(trimmed) && /^add (?:them |these |those )?to people\b/i.test(trimmed);
-      const client = chatMode() === 'router' || picked ? undefined : await getClient();
+      const clientAsk = chatMode() === 'router' || picked ? undefined : getClient();
+      // the loop carries the SDK: its chunk loads while the client and the level are worked out, not after
+      const loopAsk = clientAsk ? import('./loop') : undefined;
+      loopAsk?.catch(() => undefined);
+      const client = await clientAsk;
       if (!client) await routerTurn(conversation, trimmed, watch);
-      else
-        await (await import('./loop')).runTurn(
-          {
-            client,
-            registry: deps.registry,
-            execute: deps.execute,
-            store,
-            user: getUser(),
-            conversation,
-            now: clock,
-            ...(await effortFor(conversation, trimmed)),
-            prefixMismatch: deps.prefixMismatch,
-          },
-          [{ type: 'text', text: trimmed }, ...(await tapNote(conversation.id))],
-          watch,
-          signal,
-        );
+      else {
+        // a greeting or a thanks in Gravity: the light model answers it on its own (agent/fastReply.ts), or the full
+        // turn runs as before
+        let level: ReturnType<typeof effortFor> | undefined;
+        let answered = false;
+        if (deps.chatMode?.() === 'auto' && isPureSmallTalk(trimmed)) {
+          const { fast, ...chosen } = await effortFor(conversation, trimmed);
+          level = Promise.resolve(chosen);
+          answered =
+            !!fast &&
+            (await fastReply(
+              { client, store, user: getUser(), conversation, now: clock, effortReason: chosen.effortReason },
+              trimmed,
+              watch,
+              signal,
+            ));
+        }
+        if (!answered) {
+          // anything else: the level is worked out while the turn reads what it needs, not before (the turn waits
+          // for it before it writes anything, so Auto still reads the conversation as it was)
+          level ??= effortFor(conversation, trimmed);
+          const [{ runTurn }, taps] = await Promise.all([loopAsk!, tapNote(conversation.id)]);
+          await runTurn(
+            {
+              client,
+              registry: deps.registry,
+              execute: deps.execute,
+              store,
+              user: getUser(),
+              conversation,
+              now: clock,
+              level,
+              prefixMismatch: deps.prefixMismatch,
+            },
+            [{ type: 'text', text: trimmed }, ...taps],
+            watch,
+            signal,
+          );
+        }
+      }
       // account mode: memories and a possible goal from this turn, on the server, never awaited (afterTurn.ts)
       if (finished && !signal?.aborted)
         void learnAfterTurn({ user: getUser(), conversationId: conversation.id, store, onEvent });
