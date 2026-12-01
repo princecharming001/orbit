@@ -49,9 +49,12 @@ beforeEach(async () => {
   setVillageUrlForTests(BASE);
   calls = [];
   await db.people.bulkPut([
+    // the student messages Mia: a close tie, in the stored warm-connector pool
     person('p_mia', 'Mia Chen', {
       linkedinUrl: 'https://www.linkedin.com/in/mia-chen',
       linkedinSlug: 'mia-chen',
+      connectorReason: 'dm',
+      connectorStrength: 0.8,
     }),
     person('p_dana', 'Dana Lee', { currentOrganizationRaw: 'Stripe' }),
     person('p_sam', 'Sam Ortiz', { currentOrganizationRaw: 'Stripe' }),
@@ -98,7 +101,11 @@ describe('warm intros from Village', () => {
 
   it('match the introducer and the person at the company to the people Orbit knows', async () => {
     writePrefs({ warmIntros: true });
-    const r = await warmIntrosFor(user, { company: 'Stripe' });
+    // close ties only (every warm path in the app): Mia, whom the student messages; nobody Orbit does not know
+    const close = await warmIntrosFor(user, { company: 'Stripe' });
+    expect(close.map((w) => w.introducer.personId)).toEqual(['p_mia']);
+    // all connections (the Map's toggle): everyone Village names
+    const r = await warmIntrosFor(user, { company: 'Stripe' }, { pool: 'all' });
     expect(calls[0]).toMatchObject({ company: 'Stripe' });
     expect(r[0]).toMatchObject({
       introducer: { name: 'Mia C.', personId: 'p_mia' },

@@ -62,8 +62,20 @@ const chat = (personId: string, stage: CoffeeChat['stage'], extra: Partial<Coffe
 
 // Dana: engineer on Payments the student knows; Priya: recruiter, through Kenji; Marcus: engineering manager,
 // through Dana; Omar: a cold engineer; Zed: do-not-contact recruiter; Sky: an engineer already in the pipeline
-const dana = person('Dana', { currentTitle: 'Software Engineer, Payments', strength: 0.68, isAlumni: true });
-const kenji = person('Kenji', { currentTitle: 'Analyst', currentOrganizationRaw: 'Lazard', strength: 0.82 });
+// the student writes to Dana and Kenji: close ties (the stored warm-connector pool), so they can introduce
+const close = { connectorReason: 'email', connectorStrength: 0.75 } as const;
+const dana = person('Dana', {
+  currentTitle: 'Software Engineer, Payments',
+  strength: 0.68,
+  isAlumni: true,
+  ...close,
+});
+const kenji = person('Kenji', {
+  currentTitle: 'Analyst',
+  currentOrganizationRaw: 'Lazard',
+  strength: 0.82,
+  ...close,
+});
 const priya = person('Priya', { currentTitle: 'University Recruiter' });
 const marcus = person('Marcus', { currentTitle: 'Engineering Manager, Payments' });
 const omar = person('Omar', { currentTitle: 'Software Engineer' });

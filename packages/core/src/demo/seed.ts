@@ -2851,7 +2851,7 @@ export function buildDemoDataset(
   // on the Brex payments team the summer the student interned there, and a LinkedIn connection since
   addPerson({
     id: 'p904',
-    first: 'Wren',
+    first: 'Freya',
     last: 'Halvorsen',
     org: 'brex',
     title: 'Software Engineer',

@@ -57,7 +57,10 @@ const person = (id: string, name: string, extra: Partial<Person> = {}): Person =
   };
 };
 
-/** Mia: a LinkedIn connection and nothing more. Ben: a real friend who works at Figma. */
+/**
+ * Mia: a LinkedIn connection and nothing more, so not someone to ask for an introduction unless the student asks for all
+ * connections (the Map's toggle). Ben: a real friend who works at Figma, in the stored warm-connector pool.
+ */
 const MIA = person('p_mia', 'Mia Chen', {
   linkedinConnectedOn: '2024-03-02',
   linkedinUrl: 'https://www.linkedin.com/in/mia-chen',
@@ -66,6 +69,8 @@ const MIA = person('p_mia', 'Mia Chen', {
 });
 const BEN = person('p_ben', 'Ben Ortiz', {
   strength: 0.7,
+  connectorReason: 'text',
+  connectorStrength: 0.8,
   currentOrganizationRaw: 'Figma',
   currentTitle: 'Engineer',
   linkedinUrl: 'https://www.linkedin.com/in/ben-ortiz',
@@ -178,9 +183,11 @@ describe('a second-degree person found on LinkedIn', () => {
       ),
     ).toBe(true);
 
-    // a colleague alone is not a route (§4.1: company-only pairs are too unsure); LinkedIn's word makes both routes
+    // a colleague alone is not a route (§4.1: company-only pairs are too unsure); LinkedIn's word makes both routes,
+    // and only Ben's starts with a close tie: Mia's is offered when the student asks for all connections
     expect(await reachPerson(user.id, kenji.id, 3, { external: false })).toEqual([]);
-    const paths = await reachPerson(user.id, kenji.id);
+    expect(await names((await reachPerson(user.id, kenji.id)).map((p) => p.hops[0]!.toId))).toEqual(['Ben']);
+    const paths = await reachPerson(user.id, kenji.id, 3, { pool: 'all' });
     expect(await names(paths.map((p) => p.hops[0]!.toId))).toEqual(['Ben', 'Mia']);
     expect(paths[0]!.reason).toMatch(/^Through Ben, a strong tie \(70\): Ben /);
     const viaMia = paths.find((p) => p.hops[0]!.toId === MIA.id)!;
@@ -220,14 +227,17 @@ describe('a second-degree person found on LinkedIn', () => {
         mutuals: targetMemberId === 'm_sara' ? [{ name: 'Mia Chen', member_id: 'm_mia' }] : [],
       },
     });
-    const paths = await reachPerson(user.id, sara.id);
+    // Mia is a connection only: her route is one of all connections (the Map's toggle), never a close-tie one
+    const all = { pool: 'all' } as const;
+    expect(await reachPerson(user.id, sara.id)).toEqual([]);
+    const paths = await reachPerson(user.id, sara.id, 3, all);
     expect(searchCalls()[0]!.body).toMatchObject({ keywords: 'Sara Lee', distance: [1, 2, 3] });
     expect((await db.people.get(sara.id))!.linkedinMemberId).toBe('m_sara');
     expect(paths.map((p) => p.hops.map((h) => h.toId))).toEqual([[MIA.id, sara.id]]);
 
     // the same day: LinkedIn is not asked again, for the id or for the mutuals
     resetTargetMutualsForTests();
-    expect((await reachPerson(user.id, sara.id)).length).toBe(1);
+    expect((await reachPerson(user.id, sara.id, 3, all)).length).toBe(1);
     expect(searchCalls()).toHaveLength(1);
     expect(mutualsCalls()).toHaveLength(1);
     // the next day too: who two people both know is kept two weeks (plan 41), then asked for again
@@ -258,7 +268,9 @@ describe('a second-degree person found on LinkedIn', () => {
         ],
       },
     };
-    const paths = await reachPerson(user.id, ceo.id);
+    // close ties only: Ben; all connections adds Mia
+    expect(await names((await reachPerson(user.id, ceo.id)).map((p) => p.hops[0]!.toId))).toEqual(['Ben']);
+    const paths = await reachPerson(user.id, ceo.id, 3, { pool: 'all' });
     expect(await names(paths.map((p) => p.hops[0]!.toId))).toEqual(['Ben', 'Mia']);
     const [ben, mia] = paths;
     expect(ben!.weak).toBeUndefined();

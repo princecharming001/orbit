@@ -58,10 +58,13 @@ describe('the company list (plan 23 §4.2)', () => {
     strength: 0.68,
     isAlumni: true,
   });
+  // the student writes to Kenji: a close tie, in the stored warm-connector pool
   const kenji = person('Kenji', {
     currentTitle: 'Analyst',
     currentOrganizationRaw: 'Lazard',
     strength: 0.82,
+    connectorReason: 'email',
+    connectorStrength: 0.8,
   });
   const priya = person('Priya', { currentTitle: 'University Recruiter', currentOrganizationRaw: 'Stripe' });
   const sam = person('Sam', { currentTitle: 'Engineering Manager', currentOrganizationRaw: 'Stripe' });

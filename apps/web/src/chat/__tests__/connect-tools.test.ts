@@ -125,7 +125,7 @@ describe('find_routes with warm intros', () => {
     expect(env.summary).toMatch(/^Stripe: .*warm intros? too/);
   });
 
-  it('returns Village-only results when Orbit has no route of its own', async () => {
+  it('offers a Village intro through a close tie, and none through someone the student has no history with', async () => {
     const other = await createLocalUser({ fullName: 'Sam Lee', firstName: 'Sam' });
     await db.people.put({
       id: 'v_target',
@@ -145,6 +145,26 @@ describe('find_routes with warm intros', () => {
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
     });
+    // Lee: someone the student emails (a close tie, in the stored warm-connector pool), whom Orbit has no route through
+    await db.people.put({
+      id: 'v_lee',
+      userId: other.id,
+      displayName: 'Lee Park',
+      firstName: 'Lee',
+      lastName: 'Park',
+      nameNormalized: 'lee park',
+      emails: [],
+      relationshipType: 'unknown',
+      strength: 0.5,
+      interactionCount: 6,
+      connectorReason: 'email',
+      connectorStrength: 0.7,
+      sources: ['gmail'],
+      isHuman: true,
+      tags: [],
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    });
     setConnectorsMockForTests(false);
     setVillageUrlForTests('https://proxy.test/functions/v1/orbit-connectors');
     writePrefs({ warmIntros: true });
@@ -155,6 +175,12 @@ describe('find_routes with warm intros', () => {
           JSON.stringify({
             paths: [
               { introducer: { name: 'Lee Park' }, warmth: 0.75, hops: ['You', 'Lee Park', 'Dana Fox'] },
+              // someone the student has no history with: not a warm path the chat offers
+              {
+                introducer: { name: 'Kim Stranger' },
+                warmth: 0.9,
+                hops: ['You', 'Kim Stranger', 'Dana Fox'],
+              },
             ],
           }),
           { status: 200 },
@@ -163,11 +189,14 @@ describe('find_routes with warm intros', () => {
     const env = await execute('find_routes', { personId: 'v_target' }, makeCtx(other));
     writePrefs({ warmIntros: undefined });
     expect(env.kind).toBe('routes');
-    const ui = (env.data as { ui: { routes: unknown[]; warmIntros: { warmthWord: string }[] } }).ui;
-    expect(ui.routes).toEqual([]);
+    const ui = (
+      env.data as {
+        ui: { routes: { firstHopId?: string }[]; warmIntros: { warmthWord: string }[] };
+      }
+    ).ui;
+    // Village's word on Lee makes a route through her; Kim, whom the student has never been in touch with, is no way in
+    expect(ui.routes.map((r) => r.firstHopId)).toEqual(['v_lee']);
     expect(ui.warmIntros).toMatchObject([{ warmthWord: 'warm', introducer: { name: 'Lee Park' } }]);
-    expect(env.summary).toBe(
-      'No route to Dana Fox through people you know yet. One warm intro too, the best through Lee Park (warm).',
-    );
+    expect(env.summary).toBe('1 route to Dana Fox. One warm intro too, the best through Lee Park (warm).');
   });
 });
