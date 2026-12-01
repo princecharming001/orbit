@@ -364,6 +364,7 @@
       "changes": {
         "people": [
           {
+            "coldPitch": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Plaid",
             "currentTitle": "Founder",
@@ -410,6 +411,7 @@
             "title": "Founder"
           },
           {
+            "coldPitch": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Ramp",
             "currentTitle": "Analyst",
@@ -456,6 +458,7 @@
             "title": "Analyst"
           },
           {
+            "coldPitch": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Engineer",
@@ -502,6 +505,7 @@
             "title": "Engineer"
           },
           {
+            "coldPitch": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Product Designer",
@@ -548,6 +552,7 @@
             "title": "Product Designer"
           },
           {
+            "coldPitch": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": null,
             "currentTitle": null,
@@ -645,6 +650,7 @@
           {
             "category": null,
             "chatId": null,
+            "contentType": null,
             "externalId": "gmail-ana-1",
             "externalThreadId": "gmail-ana-1",
             "firstAt": "2026-09-22T12:00:00+00:00",
@@ -663,6 +669,7 @@
           {
             "category": null,
             "chatId": null,
+            "contentType": null,
             "externalId": "gmail-dev-2",
             "externalThreadId": "gmail-dev-2",
             "firstAt": "2026-08-03T12:00:00+00:00",
@@ -1109,6 +1116,7 @@
       "changes": {
         "people": [
           {
+            "coldPitch": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stanford",
             "currentTitle": "Student",
@@ -1155,6 +1163,7 @@
             "title": "Student"
           },
           {
+            "coldPitch": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Product Designer",
@@ -1201,6 +1210,7 @@
             "title": "Product Designer"
           },
           {
+            "coldPitch": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": null,
             "currentTitle": null,
