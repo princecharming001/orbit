@@ -15,10 +15,14 @@
  *   structural    the previous scores of P's routable contacts
  *   label         the user's closeness rating, shown as its band midpoint until new contact
  * Family and partners are floored at 80 (§3.7). score.user also fits the per-user calibration from ≥ 8 labels.
+ * Beside the score, the warm-connector pool entry (core graph/connectors.ts) from the same history, the student's jobs
+ * against the person's and the pitcher flag, is written to people.connector_* (paths/connectors.ts): every score run
+ * keeps the pool current, and warm paths read it from there.
  * Beside the score, share_score (plan 29 §A2.2): the same history scored with every Google-derived feature zeroed,
  * the number a friend's closeness word is cut from. It never carries the family floor: a friend sees signal, not who
  * the student's family is.
  */
+import { contactStints, studentStints, type WorkStint } from '@orbit/core/graph/connectors';
 import { ROUTABLE_TIE_KINDS } from '@orbit/core/graph/ties';
 import {
   CALIBRATION_MIN_LABELS,
@@ -38,6 +42,7 @@ import { affiliationFromRow, type Row } from '@orbit/core/server/mappers';
 import { isAtsSender } from '@orbit/core/text/email';
 import type { Affiliation, Person } from '@orbit/core/types';
 import type { Db } from '../db.ts';
+import { connectorRows, pitcherIds } from '../paths/connectors.ts';
 import { NO_SOURCES, type SourcesInUse } from '../sources/states.ts';
 import { chunks, day, iso, PERSON_COLUMNS, toPerson } from './util.ts';
 
@@ -103,6 +108,10 @@ export async function loadHistories(
   people: Person[];
   histories: Map<string, TieHistory>;
   relationship: Map<string, string | null>;
+  /** where each person has worked (their affiliations and current employer), for the coworker test */
+  stints: Map<string, WorkStint[]>;
+  /** where the student has worked: the self person's affiliations and users.current_org */
+  studentJobs: WorkStint[];
 }> {
   const people = (
     await db.query<Record<string, unknown>>(
@@ -116,15 +125,17 @@ export async function loadHistories(
   const ids = people.map((p) => p.person.id);
   const histories = new Map<string, TieHistory>();
   const relationship = new Map<string, string | null>();
-  if (!ids.length) return { people: [], histories, relationship };
+  const stints = new Map<string, WorkStint[]>();
+  if (!ids.length) return { people: [], histories, relationship, stints, studentJobs: [] };
 
   const [user] = await db.sql<{
     school: string | null;
     current_city: string | null;
+    current_org: string | null;
     tone: boolean | null;
     timezone: string | null;
   }>`
-    select school, current_city, (settings ->> 'read_reply_tone')::boolean as tone, timezone
+    select school, current_city, current_org, (settings ->> 'read_reply_tone')::boolean as tone, timezone
       from orbit.users where id = ${userId}::uuid`;
   // the student can turn the tone of replies off (plan 27): then f16 stays 0
   const readTone = user?.tone !== false;
@@ -133,6 +144,7 @@ export async function loadHistories(
      where a.user_id = ${userId}::uuid and (p.is_self or a.person_id = any(${ids}::uuid[]))`;
   const affs = new Map<string, Affiliation[]>();
   const userEmployers: { name: string; startDate?: string; endDate?: string }[] = [];
+  const selfJobs: Parameters<typeof studentStints>[0] = [];
   for (const a of affRows) {
     const aff = affiliationFromRow({
       ...a,
@@ -142,6 +154,14 @@ export async function loadHistories(
     if (a.is_self) {
       if (aff.kind === 'employment' && aff.nameRaw)
         userEmployers.push({ name: aff.nameRaw, startDate: aff.startDate, endDate: aff.endDate });
+      if (aff.kind === 'employment' && (aff.nameRaw || aff.organizationId))
+        selfJobs.push({
+          name: aff.nameRaw,
+          orgId: aff.organizationId,
+          startDate: aff.startDate,
+          endDate: aff.endDate,
+          current: aff.isCurrent,
+        });
       continue;
     }
     const arr = affs.get(aff.personId) ?? [];
@@ -305,6 +325,13 @@ export async function loadHistories(
 
   for (const { row, person } of people) {
     relationship.set(person.id, (row.relationship_type as string | null) ?? null);
+    stints.set(
+      person.id,
+      contactStints(affs.get(person.id) ?? [], {
+        org: person.currentOrganizationRaw,
+        orgId: person.currentOrganizationId,
+      }),
+    );
     const messages = toTieMessages(msgsBy.get(person.id) ?? []);
     const intro = introsBy.get(person.id) ?? [];
     const mutual = mutualBy.get(person.id) ?? [];
@@ -350,7 +377,14 @@ export async function loadHistories(
       ...(timeZone ? { timeZone } : {}),
     });
   }
-  return { people: people.map((p) => p.person), histories, relationship };
+  // the student's own current employer as their profile states it, unless an affiliation already names it
+  const studentJobs = studentStints(
+    user?.current_org &&
+      !selfJobs.some((j) => j.name.trim().toLowerCase() === user.current_org!.trim().toLowerCase())
+      ? [...selfJobs, { name: user.current_org, current: true }]
+      : selfJobs,
+  );
+  return { people: people.map((p) => p.person), histories, relationship, stints, studentJobs };
 }
 
 /** Messages of one person as TieMessages, with the reply latency read within each thread. */
@@ -401,13 +435,22 @@ export async function scorePeople(
   const [u] = await db.sql<{ settings: Record<string, unknown> | null }>`
     select settings from orbit.users where id = ${userId}::uuid`;
   let calibration = readCalibration(u?.settings ?? {});
-  const { people, histories, relationship } = await loadHistories(
+  const { people, histories, relationship, stints, studentJobs } = await loadHistories(
     db,
     userId,
     now,
     opts.personIds,
     src,
     opts.structural ?? true,
+  );
+  // the warm-connector pool entry of each person, from the same history (paths/connectors.ts)
+  const pitchers = await pitcherIds(
+    db,
+    userId,
+    people.map((p) => p.id),
+  );
+  const connectors = new Map(
+    connectorRows(people, histories, stints, studentJobs, pitchers, now).map((c) => [c.id, c]),
   );
 
   if (opts.fit) {
@@ -455,6 +498,9 @@ export async function scorePeople(
       strength: exists ? score / 100 : 0,
       last: lastAt ?? null,
       hiddenLast: null as string | null,
+      connector_reason: connectors.get(p.id)?.reason ?? null,
+      connector_strength: connectors.get(p.id)?.strength ?? null,
+      connector_at: connectors.get(p.id)?.at ?? null,
     };
   });
   // plan 43 §3.2: a last contact that came from a source now out of use goes with it (the person's newest contact in
@@ -507,6 +553,9 @@ export async function scorePeople(
                when r ->> 'hiddenLast' is not null
                     and p.last_interaction_at <= (r ->> 'hiddenLast')::timestamptz + interval '1 day' then null
                else p.last_interaction_at end,
+             connector_reason = r ->> 'connector_reason',
+             connector_strength = (r ->> 'connector_strength')::real,
+             connector_at = (r ->> 'connector_at')::timestamptz,
              scored_at = now()
         from jsonb_array_elements(${json}::jsonb) r
        where p.id = (r ->> 'id')::uuid and p.user_id = ${userId}::uuid`;

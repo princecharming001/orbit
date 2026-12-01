@@ -160,6 +160,13 @@ export interface WarmPathInput {
    * whatever the evidence says, until the student undoes it.
    */
   blockedPairs?: ReadonlySet<string>;
+  /**
+   * The warm-connector pool (graph/connectors.ts), as stored: when given, only these people may be the first hop of a
+   * route, the person the student asks for the introduction; a LinkedIn mutual or a Village introducer outside it is
+   * not one either. A first hop with a fixed `pAsk` (a friend on Orbit, plan 29 §A4) is a tie the student made on Orbit
+   * and always may be. Undefined: anyone the student has a tie with may be (the Map's "All connections").
+   */
+  connectors?: ReadonlySet<string>;
   now?: Date;
   /** Yen's k */
   k?: number;
@@ -321,6 +328,11 @@ function usable(p: RoutePerson | undefined, now: Date): boolean {
     if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY) return false;
   }
   return true;
+}
+
+/** Whether a person may be the first hop: in the connector pool, a friend on Orbit, or any tie when there is no pool. */
+function mayAsk(connectors: ReadonlySet<string> | undefined, p: RoutePerson): boolean {
+  return !connectors || connectors.has(p.id) || p.pAsk !== undefined;
 }
 
 const strength = (t: Tie, now: Date) => decayedTieWeight(t, now) * t.confidence;
@@ -526,6 +538,8 @@ function routingGraph(
   const floor = firstHopFloor(input.goal);
   for (const p of input.people.values()) {
     if (p.id === input.targetId || !usable(p, now)) continue;
+    // a hard rule: only a qualified connector is asked for an introduction (WarmPathInput.connectors)
+    if (!mayAsk(input.connectors, p)) continue;
     const mutual = mutuals.has(p.id);
     const score = mutual ? Math.max(p.score, MUTUAL_MIN_SCORE) : p.score;
     const passes = p.score > 0 && p.score >= floor;

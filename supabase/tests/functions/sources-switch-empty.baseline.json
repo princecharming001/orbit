@@ -143,9 +143,9 @@
             "user": "You"
           },
           "nodes": ["user", "person:Cara Diaz"],
-          "otherWays": 3,
+          "otherWays": 1,
           "p": 0.47502081252106,
-          "reasonText": "Write to Cara directly (Faint · 12). 3 other ways in."
+          "reasonText": "Write to Cara directly (Faint · 12). 1 other way in."
         },
         {
           "band": "low",
@@ -175,73 +175,15 @@
             }
           ],
           "names": {
-            "person:Ana Lopez": "Ana Lopez",
             "person:Cara Diaz": "Cara Diaz",
             "person:Dev Shah": "Dev Shah",
+            "person:Ana Lopez": "Ana Lopez",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
-          "otherWays": 3,
+          "otherWays": 1,
           "p": 0.09725287584081402,
-          "reasonText": "Ana (Strong · 70) is on email with Dev, who emails with Cara. 3 other ways in."
-        },
-        {
-          "band": "low",
-          "firstHopId": "person:Ben Ortiz",
-          "hops": [
-            {
-              "fromId": "user",
-              "kind": "strength",
-              "p": 0.1794615194073268,
-              "toId": "person:Ben Ortiz"
-            },
-            {
-              "band": "connected",
-              "fromId": "person:Ben Ortiz",
-              "kind": "linkedin_mutual",
-              "p": 0.2849999999999999,
-              "phrase": "is connected to Cara on LinkedIn",
-              "toId": "person:Cara Diaz"
-            }
-          ],
-          "names": {
-            "person:Cara Diaz": "Cara Diaz",
-            "person:Ben Ortiz": "Ben Ortiz",
-            "user": "You"
-          },
-          "nodes": ["user", "person:Ben Ortiz", "person:Cara Diaz"],
-          "otherWays": 3,
-          "p": 0.056261186334196946,
-          "reasonText": "Through Ben, a faint tie (12): Ben is connected to Cara on LinkedIn. 3 other ways in."
-        },
-        {
-          "band": "low",
-          "firstHopId": "person:Dev Shah",
-          "hops": [
-            {
-              "fromId": "user",
-              "kind": "strength",
-              "p": 0.16798161486607552,
-              "toId": "person:Dev Shah"
-            },
-            {
-              "band": "connected",
-              "fromId": "person:Dev Shah",
-              "kind": "email_exchange",
-              "p": 0.4415407201783157,
-              "phrase": "emails with Cara",
-              "toId": "person:Cara Diaz"
-            }
-          ],
-          "names": {
-            "person:Cara Diaz": "Cara Diaz",
-            "person:Dev Shah": "Dev Shah",
-            "user": "You"
-          },
-          "nodes": ["user", "person:Dev Shah", "person:Cara Diaz"],
-          "otherWays": 3,
-          "p": 0.0815877955251518,
-          "reasonText": "Dev (Faint · 10) emails with Cara. 3 other ways in."
+          "reasonText": "Ana (Strong · 70) is on email with Dev, who emails with Cara. 1 other way in."
         }
       ],
       "sources": ["graph"],
@@ -265,9 +207,9 @@
             "user": "You"
           },
           "nodes": ["user", "person:Ben Ortiz"],
-          "otherWays": 1,
+          "otherWays": 0,
           "p": 0.47502081252106,
-          "reasonText": "Write to Ben directly (Faint · 12). 1 other way in."
+          "reasonText": "Write to Ben directly (Faint · 12)."
         },
         {
           "band": "high",
@@ -285,9 +227,9 @@
             "user": "You"
           },
           "nodes": ["user", "person:Cara Diaz"],
-          "otherWays": 3,
+          "otherWays": 1,
           "p": 0.47502081252106,
-          "reasonText": "Write to Cara directly (Faint · 12). 3 other ways in."
+          "reasonText": "Write to Cara directly (Faint · 12). 1 other way in."
         },
         {
           "band": "low",
@@ -317,44 +259,15 @@
             }
           ],
           "names": {
-            "person:Ana Lopez": "Ana Lopez",
             "person:Cara Diaz": "Cara Diaz",
             "person:Dev Shah": "Dev Shah",
+            "person:Ana Lopez": "Ana Lopez",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
-          "otherWays": 3,
-          "p": 0.09725287584081402,
-          "reasonText": "Ana (Strong · 70) is on email with Dev, who emails with Cara. 3 other ways in."
-        },
-        {
-          "band": "low",
-          "firstHopId": "person:Cara Diaz",
-          "hops": [
-            {
-              "fromId": "user",
-              "kind": "strength",
-              "p": 0.1794615194073268,
-              "toId": "person:Cara Diaz"
-            },
-            {
-              "band": "connected",
-              "fromId": "person:Cara Diaz",
-              "kind": "linkedin_mutual",
-              "p": 0.2849999999999999,
-              "phrase": "is connected to Ben on LinkedIn",
-              "toId": "person:Ben Ortiz"
-            }
-          ],
-          "names": {
-            "person:Cara Diaz": "Cara Diaz",
-            "person:Ben Ortiz": "Ben Ortiz",
-            "user": "You"
-          },
-          "nodes": ["user", "person:Cara Diaz", "person:Ben Ortiz"],
           "otherWays": 1,
-          "p": 0.056261186334196946,
-          "reasonText": "Through Cara, a faint tie (12): Cara is connected to Ben on LinkedIn. 1 other way in."
+          "p": 0.09725287584081402,
+          "reasonText": "Ana (Strong · 70) is on email with Dev, who emails with Cara. 1 other way in."
         }
       ],
       "sources": ["graph", "linkedin_mutual"],
@@ -365,53 +278,9 @@
         "people": [
           {
             "coldPitch": null,
-            "currentOrganizationId": null,
-            "currentOrganizationRaw": "Plaid",
-            "currentTitle": "Founder",
-            "deletedAt": null,
-            "displayName": "Dev Shah",
-            "doNotContact": false,
-            "emailCheckedAt": null,
-            "emailConfidence": null,
-            "firstName": "Dev",
-            "firstSeenAt": null,
-            "headline": null,
-            "hiddenAt": null,
-            "hiddenReason": null,
-            "isAlumni": false,
-            "isSelf": false,
-            "lastInteractionAt": "2026-08-03T12:00:00+00:00",
-            "lastName": "Shah",
-            "linkedinConnectedOn": null,
-            "linkedinConnectionsCount": null,
-            "linkedinFollowerCount": null,
-            "linkedinMemberId": null,
-            "linkedinSlug": null,
-            "linkedinUrl": null,
-            "listed": true,
-            "location": null,
-            "mergedInto": null,
-            "nameNorm": "dev shah",
-            "nameNormalized": "dev shah",
-            "notes": null,
-            "orgId": null,
-            "orgRaw": "Plaid",
-            "photoUrl": null,
-            "primaryEmail": "dev@example.org",
-            "private": false,
-            "relationshipType": null,
-            "rolesFromHeadlineAt": null,
-            "school": null,
-            "sourceAccount": null,
-            "sources": ["gmail"],
-            "strength": 0.1,
-            "summary": null,
-            "tags": [],
-            "timezone": null,
-            "title": "Founder"
-          },
-          {
-            "coldPitch": null,
+            "connectorAt": "2026-12-01T12:20:39.115+00:00",
+            "connectorReason": "email",
+            "connectorStrength": 0.907,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Ramp",
             "currentTitle": "Analyst",
@@ -459,6 +328,59 @@
           },
           {
             "coldPitch": null,
+            "connectorAt": null,
+            "connectorReason": null,
+            "connectorStrength": null,
+            "currentOrganizationId": null,
+            "currentOrganizationRaw": "Plaid",
+            "currentTitle": "Founder",
+            "deletedAt": null,
+            "displayName": "Dev Shah",
+            "doNotContact": false,
+            "emailCheckedAt": null,
+            "emailConfidence": null,
+            "firstName": "Dev",
+            "firstSeenAt": null,
+            "headline": null,
+            "hiddenAt": null,
+            "hiddenReason": null,
+            "isAlumni": false,
+            "isSelf": false,
+            "lastInteractionAt": "2026-08-03T12:00:00+00:00",
+            "lastName": "Shah",
+            "linkedinConnectedOn": null,
+            "linkedinConnectionsCount": null,
+            "linkedinFollowerCount": null,
+            "linkedinMemberId": null,
+            "linkedinSlug": null,
+            "linkedinUrl": null,
+            "listed": true,
+            "location": null,
+            "mergedInto": null,
+            "nameNorm": "dev shah",
+            "nameNormalized": "dev shah",
+            "notes": null,
+            "orgId": null,
+            "orgRaw": "Plaid",
+            "photoUrl": null,
+            "primaryEmail": "dev@example.org",
+            "private": false,
+            "relationshipType": null,
+            "rolesFromHeadlineAt": null,
+            "school": null,
+            "sourceAccount": null,
+            "sources": ["gmail"],
+            "strength": 0.1,
+            "summary": null,
+            "tags": [],
+            "timezone": null,
+            "title": "Founder"
+          },
+          {
+            "coldPitch": null,
+            "connectorAt": null,
+            "connectorReason": null,
+            "connectorStrength": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Engineer",
@@ -506,6 +428,9 @@
           },
           {
             "coldPitch": null,
+            "connectorAt": null,
+            "connectorReason": null,
+            "connectorStrength": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Product Designer",
@@ -553,6 +478,9 @@
           },
           {
             "coldPitch": null,
+            "connectorAt": null,
+            "connectorReason": null,
+            "connectorStrength": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": null,
             "currentTitle": null,
@@ -1117,6 +1045,9 @@
         "people": [
           {
             "coldPitch": null,
+            "connectorAt": null,
+            "connectorReason": null,
+            "connectorStrength": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stanford",
             "currentTitle": "Student",
@@ -1164,6 +1095,9 @@
           },
           {
             "coldPitch": null,
+            "connectorAt": null,
+            "connectorReason": null,
+            "connectorStrength": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Product Designer",
@@ -1211,6 +1145,9 @@
           },
           {
             "coldPitch": null,
+            "connectorAt": null,
+            "connectorReason": null,
+            "connectorStrength": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": null,
             "currentTitle": null,

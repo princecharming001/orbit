@@ -955,7 +955,7 @@ async function providerSecret(env2, db2, name) {
 function unconfigured2(provider, what = "API key") {
   return { ok: false, kind: "unconfigured", provider, message: `${provider}: no ${what} configured` };
 }
-var defaultSleep = (ms2) => new Promise((r) => setTimeout(r, ms2));
+var defaultSleep = (ms3) => new Promise((r) => setTimeout(r, ms3));
 function retryAfterMs(header, now) {
   if (!header) return void 0;
   const secs = Number(header);
@@ -1165,7 +1165,7 @@ function createEnrow(given) {
   const opts = { ...given, maxRetries: 0, timeoutMs: given.timeoutMs ?? 6e3 };
   const base2 = trimBase(opts.baseUrl ?? ENROW_BASE);
   const headers3 = () => ({ "x-api-key": opts.apiKey ?? "" });
-  const sleep = opts.sleep ?? ((ms2) => new Promise((r) => setTimeout(r, ms2)));
+  const sleep = opts.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3)));
   let spent = false;
   return {
     configured: !!opts.apiKey,
@@ -1387,7 +1387,7 @@ function createIcypeas(given) {
   const opts = { ...given, maxRetries: 0, timeoutMs: given.timeoutMs ?? 6e3 };
   const base2 = trimBase(opts.baseUrl ?? ICYPEAS_BASE);
   const headers3 = () => ({ Authorization: opts.apiKey ?? "" });
-  const sleep = opts.sleep ?? ((ms2) => new Promise((r) => setTimeout(r, ms2)));
+  const sleep = opts.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3)));
   let spent = false;
   return {
     configured: !!opts.apiKey,
@@ -2208,6 +2208,8 @@ var KIND_QUEUE = {
   "score.page": "orbit_score",
   "score.ties": "orbit_score",
   "score.person": "orbit_score",
+  // the warm-connector pool built without a score: some people, or everyone a page a job (paths/connectorJob.ts)
+  "connectors.build": "orbit_score",
   friend_shares_refresh: "orbit_score",
   // plan 43: a source switched on, off or removed: rescore twice, the friend projection, the graph mark
   "sources.switch": "orbit_score",
@@ -12382,7 +12384,7 @@ async function keepListings(db2, listings, o = {}) {
   const otherRows = rows.filter((r) => !isBoardSource(r.source));
   const stored = [];
   if (boardRows.length) {
-    const keyOf2 = (r) => `${r.title_key}|${(r.team ?? "").toLowerCase()}|${r.text_hash ?? ""}`;
+    const keyOf3 = (r) => `${r.title_key}|${(r.team ?? "").toLowerCase()}|${r.text_hash ?? ""}`;
     const sources = [...new Set(boardRows.map((r) => r.source))];
     const existing = await db2.sql`
       select id, source, external_id, board_id, title_key, team, text_hash, first_seen_at, posted_at, closed_at, dupe_of
@@ -12393,7 +12395,7 @@ async function keepListings(db2, listings, o = {}) {
     const byExt = new Map(existing.map((e) => [`${e.source}:${e.external_id}`, e]));
     const groups = /* @__PURE__ */ new Map();
     for (const r of boardRows) {
-      const k = `${r.board_id ?? `${r.source}:${r.company_key}`}|${keyOf2(r)}`;
+      const k = `${r.board_id ?? `${r.source}:${r.company_key}`}|${keyOf3(r)}`;
       const g = groups.get(k);
       if (g) g.push(r);
       else groups.set(k, [r]);
@@ -12411,7 +12413,7 @@ async function keepListings(db2, listings, o = {}) {
       })[0];
       const ids = new Set(g.map((r) => r.external_id));
       const before = existing.filter(
-        (e) => e.board_id === o.boardId && !ids.has(e.external_id) && keyOf2({ title_key: e.title_key, team: e.team, text_hash: e.text_hash }) === keyOf2(shown)
+        (e) => e.board_id === o.boardId && !ids.has(e.external_id) && keyOf3({ title_key: e.title_key, team: e.team, text_hash: e.text_hash }) === keyOf3(shown)
       );
       for (const e of before) {
         const first2 = iso(e.first_seen_at);
@@ -12565,7 +12567,7 @@ async function keep(db2, listings, o) {
 var DEFAULT_TIMEOUT_MS2 = 15e3;
 var DEFAULT_MAX_BYTES = 8e6;
 var MAX_WAIT_MS = 2e4;
-var sleepFor = (net) => net.sleep ?? ((ms2) => new Promise((r) => setTimeout(r, ms2)));
+var sleepFor = (net) => net.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3)));
 var fail = (reason2, message, status, bytes) => ({
   ok: false,
   reason: reason2,
@@ -14066,6 +14068,14 @@ function tieScoreFromRow(r) {
     modelVersion: r.model_version
   };
 }
+function storedPoolEntry(r) {
+  if (!r.connector_reason) return {};
+  return {
+    connectorReason: r.connector_reason,
+    connectorStrength: Number(r.connector_strength ?? 0),
+    ...r.connector_at ? { connectorAt: r.connector_at } : {}
+  };
+}
 function personFromRow(r, extra = {}) {
   const emails = [
     ...new Set(
@@ -14110,6 +14120,7 @@ function personFromRow(r, extra = {}) {
     hiddenAt: u(r.hidden_at),
     doNotContact: r.do_not_contact || void 0,
     private: r.private || void 0,
+    ...storedPoolEntry(r),
     summary: u(r.summary),
     tags: r.tags,
     notes: u(r.notes),
@@ -14354,7 +14365,7 @@ var GoogleApiError = class extends Error {
     this.name = "GoogleApiError";
   }
 };
-var realSleep = (ms2) => new Promise((r) => setTimeout(r, ms2));
+var realSleep = (ms3) => new Promise((r) => setTimeout(r, ms3));
 var QuotaPacer = class {
   rate;
   max;
@@ -15354,9 +15365,9 @@ function nextColdPitchMark(current, v, now) {
 
 // packages/core/src/warmup/rules.ts
 var pad2 = (n) => String(n).padStart(2, "0");
-function wallClock(ms2, tz) {
+function wallClock(ms3, tz) {
   if (!tz) {
-    const d = new Date(ms2);
+    const d = new Date(ms3);
     return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
   }
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -15368,7 +15379,7 @@ function wallClock(ms2, tz) {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit"
-  }).formatToParts(new Date(ms2));
+  }).formatToParts(new Date(ms3));
   const get = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
   return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
 }
@@ -23323,7 +23334,7 @@ async function applyDistill(s, userId, rows, r) {
       evidence: n.evidence.filter((e) => ids.has(e))
     })).filter((n) => n.evidence.length > 0).slice(0, VOICE_NOTES_MAX);
   } else learned = editObservations(edits);
-  const newest = rows.map((x) => new Date(x.created_at).getTime()).reduce((a, b) => Math.max(a, b), 0);
+  const newest2 = rows.map((x) => new Date(x.created_at).getTime()).reduce((a, b) => Math.max(a, b), 0);
   const out = await s.db.begin(async (tx) => {
     const [fresh] = await tx.sql`
       select settings from orbit.users where id = ${userId}::uuid for update`;
@@ -23332,7 +23343,7 @@ async function applyDistill(s, userId, rows, r) {
       newId: () => crypto.randomUUID()
     });
     const prior = fresh?.settings?.[DISTILLED_AT];
-    const mark = Math.max(newest, typeof prior === "string" ? Date.parse(prior) || 0 : 0);
+    const mark = Math.max(newest2, typeof prior === "string" ? Date.parse(prior) || 0 : 0);
     await tx.sql`
       update orbit.users set settings = settings || jsonb_build_object('voice_notes', ${JSON.stringify(merged.notes)}::jsonb,
                                                                        'voice_relearned_at', ${s.now().toISOString()}::text,
@@ -25697,7 +25708,7 @@ function engagementScore(items, ctx = {}) {
     const share = followers === void 0 ? W.unknownPopularity : W.audience / Math.max(W.audience, followers);
     const t = it.at ? Date.parse(it.at) : Number.NaN;
     const months = Number.isFinite(t) ? (now - t) / (30.44 * DAY9) : Number.POSITIVE_INFINITY;
-    const recency = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
+    const recency2 = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
     if (Number.isFinite(t)) {
       dated++;
       const iso5 = new Date(t).toISOString();
@@ -25709,14 +25720,14 @@ function engagementScore(items, ctx = {}) {
       c.reactions++;
       const volume = ctx.reactionVolume?.get(it.actorId) ?? 0;
       const liker = volume >= W.serialLiker ? W.serialLikerFactor : 1;
-      reactionsE[it.actorId] = (reactionsE[it.actorId] ?? 0) + W.reaction * share * recency * liker;
+      reactionsE[it.actorId] = (reactionsE[it.actorId] ?? 0) + W.reaction * share * recency2 * liker;
       continue;
     }
     if (it.kind === "comment") c.comments++;
     else if (it.kind === "reply") c.replies++;
     else c.reposts++;
     writers.add(it.actorId);
-    otherE[it.actorId] = (otherE[it.actorId] ?? 0) + W[it.kind] * Math.sqrt(share) * recency;
+    otherE[it.actorId] = (otherE[it.actorId] ?? 0) + W[it.kind] * Math.sqrt(share) * recency2;
   }
   const curve = (e) => W.scale * (1 - Math.exp(-e / W.saturation));
   const eBy = {};
@@ -29141,10 +29152,10 @@ async function fillEmails(cands, opts) {
   );
 }
 var EMAIL_DEADLINE_MS = 12e3;
-function withDeadline(work, ms2) {
+function withDeadline(work, ms3) {
   let timer;
   const stop = new Promise((resolve) => {
-    timer = setTimeout(resolve, ms2);
+    timer = setTimeout(resolve, ms3);
   });
   return Promise.race([work.catch(() => void 0), stop]).finally(() => clearTimeout(timer));
 }
@@ -33680,7 +33691,7 @@ var EXA_CACHE_MS = 7 * 864e5;
 var DOSSIER_MODEL = "claude-opus-5-5";
 var SYNTH_OUT_USD = 2e3 * 2e-5;
 var synthEstimateUsd = (promptChars) => promptChars / 4 * 4e-6 + SYNTH_OUT_USD;
-var iso4 = (ms2) => new Date(ms2).toISOString();
+var iso4 = (ms3) => new Date(ms3).toISOString();
 async function buildDossier(deps, input) {
   const now = deps.clock();
   const prior = await deps.db.getDossier(input.userId, input.personId);
@@ -35412,6 +35423,236 @@ var GOAL_KINDS = [
   "collaboration"
 ];
 
+// packages/core/src/graph/connectors.ts
+var CONNECTOR_RULE_VERSION = 1;
+var CONNECTOR_REASONS = [
+  "dm",
+  "text",
+  "email",
+  "met",
+  "introduced",
+  "marked_close",
+  "engagement",
+  "coworker"
+];
+var CONVERSATION_MIN_MESSAGES = 3;
+var CONVERSATION_MAX_PEOPLE = 4;
+var MEETING_MAX_PEOPLE = 4;
+var ENGAGEMENT_MIN = 3;
+var CLOSE_LABEL = 4;
+var ADJACENT_MONTHS = 6;
+var DAY12 = 864e5;
+var YEAR2 = 365.25 * DAY12;
+var ms = (iso5) => {
+  if (!iso5) return void 0;
+  const t = Date.parse(iso5);
+  return Number.isNaN(t) ? void 0 : t;
+};
+var newest = (...xs) => xs.filter((x) => !!x && ms(x) !== void 0).sort((a, b) => ms(b) - ms(a))[0];
+function recency(at, now) {
+  const t = ms(at);
+  if (t === void 0) return 0.85;
+  const age = (now.getTime() - t) / YEAR2;
+  return age <= 1 ? 1 : age <= 3 ? 0.85 : 0.7;
+}
+function isConversation(c) {
+  return !!c && c.in >= 1 && c.out >= 1 && c.in + c.out >= CONVERSATION_MIN_MESSAGES;
+}
+function conversationStrength(c, base2, now) {
+  const both = Math.min(c.in, c.out);
+  const volume = 0.04 * Math.min(3, Math.log2(Math.max(1, both)));
+  return Math.min(0.95, base2 + volume) * recency(c.lastAt, now);
+}
+function engagementHolds(e) {
+  if (!e) return false;
+  const comments = e.commentsIn + e.commentsOut;
+  return comments >= 1 && comments + e.reactionsIn >= ENGAGEMENT_MIN;
+}
+var COWORKER_STRENGTH = {
+  now: 0.55,
+  overlap: 0.5,
+  adjacent: 0.4,
+  undated: 0.3
+};
+function qualifyConnector(e, now = /* @__PURE__ */ new Date()) {
+  const close = (e.closeness?.value ?? 0) >= CLOSE_LABEL;
+  if (e.pitcher && !close) return void 0;
+  const held = [];
+  if (isConversation(e.dm))
+    held.push({ reason: "dm", strength: conversationStrength(e.dm, 0.8, now), at: e.dm.lastAt });
+  if (isConversation(e.text))
+    held.push({ reason: "text", strength: conversationStrength(e.text, 0.75, now), at: e.text.lastAt });
+  if (isConversation(e.email))
+    held.push({ reason: "email", strength: conversationStrength(e.email, 0.65, now), at: e.email.lastAt });
+  if ((e.meetings?.count ?? 0) >= 1) {
+    const m = e.meetings;
+    const s = Math.min(0.8, 0.6 + 0.05 * Math.min(4, m.count - 1)) * recency(m.lastAt, now);
+    held.push({ reason: "met", strength: s, at: m.lastAt });
+  }
+  if (e.introducedYou) held.push({ reason: "introduced", strength: 0.7 });
+  if (close)
+    held.push({
+      reason: "marked_close",
+      strength: e.closeness.value >= 5 ? 0.85 : 0.7,
+      at: e.closeness.at
+    });
+  if (engagementHolds(e.engagement)) {
+    const g = e.engagement;
+    const total = g.commentsIn + g.commentsOut + g.reactionsIn;
+    const bothWays = g.commentsOut > 0 && g.commentsIn + g.reactionsIn > 0;
+    const s = Math.min(0.6, 0.35 + 0.04 * Math.min(5, total - ENGAGEMENT_MIN) + (bothWays ? 0.1 : 0)) * recency(g.lastAt, now);
+    held.push({ reason: "engagement", strength: s, at: g.lastAt });
+  }
+  if (e.coworker) {
+    const c = e.coworker;
+    const t = ms(c.at);
+    const fade = t !== void 0 && (now.getTime() - t) / YEAR2 > 5 ? 0.7 : 1;
+    held.push({ reason: "coworker", strength: COWORKER_STRENGTH[c.when] * fade, at: c.at });
+  }
+  if (!held.length) return void 0;
+  held.sort((a, b) => CONNECTOR_REASONS.indexOf(a.reason) - CONNECTOR_REASONS.indexOf(b.reason));
+  const strength2 = Math.min(0.99, 1 - held.reduce((p2, h) => p2 * (1 - h.strength), 1));
+  const evidenceAt = newest(...held.map((h) => h.at));
+  return {
+    reason: held[0].reason,
+    strength: Math.round(strength2 * 1e3) / 1e3,
+    ...evidenceAt ? { evidenceAt } : {}
+  };
+}
+var CHANNEL = {
+  linkedin: "dm",
+  instagram: "dm",
+  x: "dm",
+  text: "text",
+  email: "email"
+};
+function connectorEvidence(h, extra = {}) {
+  const now = extra.now ?? /* @__PURE__ */ new Date();
+  const out = {};
+  for (const m of h.messages) {
+    if (m.automated || m.threadParticipants > CONVERSATION_MAX_PEOPLE || m.words === false) continue;
+    const t = ms(m.at);
+    if (t === void 0 || t > now.getTime() + DAY12) continue;
+    const ch = CHANNEL[m.channel];
+    const c = out[ch] ??= { in: 0, out: 0 };
+    if (m.direction === "in") c.in++;
+    else c.out++;
+    c.lastAt = newest(c.lastAt, m.at);
+  }
+  for (const m of h.meetings) {
+    const t = ms(m.at);
+    if (m.attendees > MEETING_MAX_PEOPLE || t === void 0 || t > now.getTime()) continue;
+    const cur = out.meetings ??= { count: 0 };
+    cur.count++;
+    cur.lastAt = newest(cur.lastAt, m.at);
+  }
+  if (h.introRole === "they_introduced_you") out.introducedYou = true;
+  if (h.label) out.closeness = { value: h.label.closeness, at: h.label.at };
+  for (const g of h.engagement ?? []) {
+    if (g.kind === "chat_light") continue;
+    const e = out.engagement ??= { commentsIn: 0, commentsOut: 0, reactionsIn: 0 };
+    if (g.kind === "comment_in") e.commentsIn++;
+    else if (g.kind === "comment_out") e.commentsOut++;
+    else e.reactionsIn++;
+    e.lastAt = newest(e.lastAt, g.at);
+  }
+  if (extra.coworker) out.coworker = extra.coworker;
+  if (extra.pitcher) out.pitcher = true;
+  return out;
+}
+var NOT_AN_EMPLOYER = /* @__PURE__ */ new Set([
+  "self employed",
+  "self",
+  "freelance",
+  "freelancer",
+  "independent",
+  "independent consultant",
+  "consultant",
+  "stealth",
+  "stealth startup",
+  "stealth mode",
+  "stealth mode startup",
+  "confidential",
+  "undisclosed",
+  "none",
+  "n a",
+  "na",
+  "unemployed",
+  "student",
+  "various",
+  "open to work",
+  "retired"
+]);
+var keyOf2 = (s) => {
+  const norm3 = normalizeCompany(s.org);
+  return norm3 && !NOT_AN_EMPLOYER.has(norm3) ? norm3 : "";
+};
+function coworkerOverlap(student, theirs, now = /* @__PURE__ */ new Date()) {
+  const rank2 = { now: 0, overlap: 1, adjacent: 2, undated: 3 };
+  let best;
+  const nowMs = now.getTime();
+  for (const s of student) {
+    const sk = keyOf2(s);
+    if (!sk && !s.orgId) continue;
+    for (const t of theirs) {
+      const same = !!s.orgId && s.orgId === t.orgId || !!sk && sk === keyOf2(t);
+      if (!same) continue;
+      const found = stintsMeet(s, t, nowMs);
+      if (!found) continue;
+      const cand = { org: t.org || s.org, ...found };
+      if (!best || rank2[cand.when] < rank2[best.when]) best = cand;
+    }
+  }
+  return best;
+}
+function studentStints(employers) {
+  return employers.filter((e) => !!e.name || !!e.orgId).map((e) => ({
+    org: e.name,
+    ...e.orgId ? { orgId: e.orgId } : {},
+    ...e.startDate ? { start: e.startDate } : {},
+    ...e.endDate ? { end: e.endDate } : {},
+    ...e.current ?? (!!e.startDate && !e.endDate) ? { current: true } : {}
+  }));
+}
+function contactStints(affiliations, current) {
+  const out = affiliations.filter((a) => a.kind === "employment" && (!!a.nameRaw || !!a.organizationId)).map((a) => ({
+    org: a.nameRaw,
+    ...a.organizationId ? { orgId: a.organizationId } : {},
+    ...a.startDate ? { start: a.startDate } : {},
+    ...a.endDate ? { end: a.endDate } : {},
+    ...a.isCurrent ? { current: true } : {}
+  }));
+  const org = current?.org ?? "";
+  const norm3 = normalizeCompany(org);
+  const named = out.some(
+    (s) => !!current?.orgId && s.orgId === current.orgId || !!norm3 && normalizeCompany(s.org) === norm3
+  );
+  if ((org || current?.orgId) && !named)
+    out.push({ org, ...current?.orgId ? { orgId: current.orgId } : {}, current: true });
+  return out;
+}
+var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY12;
+function stintsMeet(a, b, nowMs) {
+  if (a.current && b.current) return { when: "now" };
+  const bounds = (s) => {
+    const start = ms(s.start);
+    const end = s.current ? nowMs : ms(s.end);
+    return { start, end, known: start !== void 0 && end !== void 0 };
+  };
+  const x = bounds(a);
+  const y = bounds(b);
+  const lo = Math.max(x.start ?? Number.NEGATIVE_INFINITY, y.start ?? Number.NEGATIVE_INFINITY);
+  const hi = Math.min(x.end ?? Number.POSITIVE_INFINITY, y.end ?? Number.POSITIVE_INFINITY);
+  const at = Number.isFinite(hi) && hi < nowMs ? new Date(hi).toISOString() : void 0;
+  if (x.known && y.known) {
+    if (lo <= hi) return { when: "overlap", at };
+    if (lo - hi <= ADJACENT_MS) return { when: "adjacent", at };
+    return void 0;
+  }
+  if (lo - hi > ADJACENT_MS) return void 0;
+  return { when: "undated", ...at ? { at } : {} };
+}
+
 // packages/core/src/scoring/rapport.ts
 var RAPPORT_VERSION = 1;
 var RAPPORT_CUES = [
@@ -35604,7 +35845,7 @@ for (const table of [FUNCTION_CLASSES]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/scoring/tieScore.ts
 var TIE_MODEL_VERSION = "tie-v2";
-var DAY12 = 864e5;
+var DAY13 = 864e5;
 var YEAR_DAYS = 365;
 var TIE_FEATURES = [
   "log_days_last",
@@ -35692,7 +35933,7 @@ function tieBand(score) {
   return "faint";
 }
 var sigmoid3 = (x) => 1 / (1 + Math.exp(-x));
-function ms(iso5) {
+function ms2(iso5) {
   if (!iso5) return void 0;
   const t = new Date(iso5).getTime();
   return Number.isNaN(t) ? void 0 : t;
@@ -35774,8 +36015,8 @@ var ENGAGEMENT_SATURATION = 8;
 function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   const t = now.getTime();
   const when3 = (iso5) => {
-    const x = ms(iso5);
-    if (x === void 0 || x > t + DAY12) return void 0;
+    const x = ms2(iso5);
+    if (x === void 0 || x > t + DAY13) return void 0;
     return Math.min(x, t);
   };
   const chat = chatDays(h);
@@ -35807,9 +36048,9 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   if (connectedAt !== void 0) seen(connectedAt);
   const never = messages.length === 0 && meetings.length === 0;
   const lastRef = lastTwoWay ?? lastAny;
-  const daysLast = lastRef === void 0 ? void 0 : (t - lastRef) / DAY12;
-  const daysFirst = firstAny === void 0 ? void 0 : (t - firstAny) / DAY12;
-  const decay = (x) => 0.5 ** ((t - x) / DAY12 / YEAR_DAYS);
+  const daysLast = lastRef === void 0 ? void 0 : (t - lastRef) / DAY13;
+  const daysFirst = firstAny === void 0 ? void 0 : (t - firstAny) / DAY13;
+  const decay = (x) => 0.5 ** ((t - x) / DAY13 / YEAR_DAYS);
   let outD = 0;
   let inD = 0;
   let outCount = 0;
@@ -35832,7 +36073,7 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   let meetingSum = 0;
   let meetingCount = 0;
   for (const m of meetings) {
-    if (t - m.t > 2 * YEAR_DAYS * DAY12) continue;
+    if (t - m.t > 2 * YEAR_DAYS * DAY13) continue;
     meetingSum += meetingWeight(m.attendees);
     meetingCount++;
   }
@@ -35960,8 +36201,8 @@ function scoreTie(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGH
   let labelled = false;
   const label3 = history.label;
   if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0) {
-    const at = ms(label3.at) ?? 0;
-    const newer2 = history.messages.some((m) => !m.automated && (ms(m.at) ?? 0) > at) || history.meetings.some((m) => (ms(m.at) ?? 0) > at);
+    const at = ms2(label3.at) ?? 0;
+    const newer2 = history.messages.some((m) => !m.automated && (ms2(m.at) ?? 0) > at) || history.meetings.some((m) => (ms2(m.at) ?? 0) > at);
     if (!newer2) {
       score = TIE_LABEL_MIDPOINTS[label3.closeness];
       labelled = true;
@@ -35982,8 +36223,8 @@ function scoreTie(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGH
   };
 }
 function anyMeeting(h, now) {
-  const t = now.getTime() + DAY12;
-  return h.meetings.some((m) => m.attendees <= 8 && (ms(m.at) ?? Number.POSITIVE_INFINITY) <= t);
+  const t = now.getTime() + DAY13;
+  return h.meetings.some((m) => m.attendees <= 8 && (ms2(m.at) ?? Number.POSITIVE_INFINITY) <= t);
 }
 var SHARE_MASKED_FEATURES = [
   "log_days_last",
@@ -36169,10 +36410,10 @@ function sharedContext(input) {
     if (!norm3) continue;
     for (const a of input.affiliations ?? []) {
       if (a.kind !== "employment" || normalizeCompany(a.nameRaw) !== norm3) continue;
-      const us = ms(u2.startDate) ?? Number.NEGATIVE_INFINITY;
-      const ue = ms(u2.endDate) ?? Number.POSITIVE_INFINITY;
-      const as = ms(a.startDate) ?? Number.NEGATIVE_INFINITY;
-      const ae = a.isCurrent ? Number.POSITIVE_INFINITY : ms(a.endDate) ?? Number.POSITIVE_INFINITY;
+      const us = ms2(u2.startDate) ?? Number.NEGATIVE_INFINITY;
+      const ue = ms2(u2.endDate) ?? Number.POSITIVE_INFINITY;
+      const as = ms2(a.startDate) ?? Number.NEGATIVE_INFINITY;
+      const ae = a.isCurrent ? Number.POSITIVE_INFINITY : ms2(a.endDate) ?? Number.POSITIVE_INFINITY;
       if (Math.max(us, as) > Math.min(ue, ae)) continue;
       employer = a.nameRaw;
       const from = Math.max(yearOf3(u2.startDate) ?? 0, yearOf3(a.startDate) ?? 0) || void 0;
@@ -36412,7 +36653,7 @@ function kShortestPaths(g, source, target, k = 3, maxHops = 3) {
 // packages/core/src/graph/route.ts
 var USER_NODE = "user";
 var sigmoid4 = (x) => 1 / (1 + Math.exp(-x));
-var DAY13 = 864e5;
+var DAY14 = 864e5;
 function pAsk(f) {
   return sigmoid4(
     -2 + 4 * Math.max(0, Math.min(100, f.score)) / 100 + 0.8 * Math.max(0, Math.min(1, f.reciprocity ?? 0)) + (f.introducedUserBefore ? 0.6 : 0) + (f.sharesGoalTargetOrg ? 0.3 : 0) - (f.askedRecently ? 0.7 : 0) - (f.owesReply ? 0.5 : 0)
@@ -36499,9 +36740,12 @@ function usable2(p2, now) {
   if (!p2 || p2.hidden) return false;
   if (p2.declinedIntroAt) {
     const t = new Date(p2.declinedIntroAt).getTime();
-    if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY13) return false;
+    if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY14) return false;
   }
   return true;
+}
+function mayAsk(connectors, p2) {
+  return !connectors || connectors.has(p2.id) || p2.pAsk !== void 0;
 }
 var strength = (t, now) => decayedTieWeight(t, now) * t.confidence;
 function strongestTie(pair, now) {
@@ -36512,17 +36756,17 @@ function strongestSupport(pair, now) {
   return [...pair.ties].filter((t) => SUPPORT_ONLY_TIE_KINDS.has(t.kind)).sort((x, y) => strength(y, now) - strength(x, now))[0];
 }
 function pairIsOld(pair, now) {
-  const cutoff = now.getTime() - OLD_EVIDENCE_YEARS * 365.25 * DAY13;
-  let newest = pair.lastSeenAt ? new Date(pair.lastSeenAt).getTime() : Number.NaN;
+  const cutoff = now.getTime() - OLD_EVIDENCE_YEARS * 365.25 * DAY14;
+  let newest2 = pair.lastSeenAt ? new Date(pair.lastSeenAt).getTime() : Number.NaN;
   for (const t of pair.ties) {
     const ev = t.evidence;
     if (ev.ongoing || Array.isArray(ev.current) && ev.current.length === 2) return false;
     if (typeof ev.toYear === "number") {
       const end = Date.UTC(ev.toYear, 11, 31);
-      newest = Number.isNaN(newest) ? end : Math.max(newest, end);
+      newest2 = Number.isNaN(newest2) ? end : Math.max(newest2, end);
     }
   }
-  return !Number.isNaN(newest) && newest < cutoff;
+  return !Number.isNaN(newest2) && newest2 < cutoff;
 }
 var MONTHS2 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function monthYear(iso5) {
@@ -36635,6 +36879,7 @@ function routingGraph(input, pairs, now, mutuals = /* @__PURE__ */ new Set()) {
   const floor = firstHopFloor(input.goal);
   for (const p2 of input.people.values()) {
     if (p2.id === input.targetId || !usable2(p2, now)) continue;
+    if (!mayAsk(input.connectors, p2)) continue;
     const mutual = mutuals.has(p2.id);
     const score = mutual ? Math.max(p2.score, MUTUAL_MIN_SCORE) : p2.score;
     const passes = p2.score > 0 && p2.score >= floor;
@@ -36697,7 +36942,7 @@ function rankWarmPaths(input) {
         hops.push({ fromId: from, toId: to, p: a, kind: "strength" });
         p2 *= a;
         const last = input.people.get(to)?.lastContactAt;
-        if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY13) old = true;
+        if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY14) old = true;
         continue;
       }
       const pair = pairs.get(pk(from, to));
@@ -36892,15 +37137,561 @@ async function hasActiveFriend(db2, ownerId2) {
   return !!r?.ok;
 }
 
+// supabase/functions/_shared/paths/connectors.ts
+async function pitcherIds(db2, userId, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Set();
+  const rows = await db2.sql`
+    select id from orbit.people
+     where user_id = ${userId}::uuid and id = any(${ids}::uuid[])
+       and (cold_pitch->>'verdict' = 'pitch'
+         or (hidden_reason = 'marketer' and coalesce(cold_pitch->>'verdict', '') <> 'not'))`;
+  return new Set(rows.map((r) => r.id));
+}
+function connectorRows(people, histories, stints, studentJobs, pitchers, now) {
+  return people.map((p2) => {
+    const h = histories.get(p2.id);
+    const c = h ? qualifyConnector(
+      connectorEvidence(h, {
+        coworker: coworkerOverlap(studentJobs, stints.get(p2.id) ?? [], now),
+        pitcher: pitchers.has(p2.id),
+        now
+      }),
+      now
+    ) : void 0;
+    return { id: p2.id, reason: c?.reason ?? null, strength: c?.strength ?? null, at: c?.evidenceAt ?? null };
+  });
+}
+async function writeConnectors(db2, userId, rows) {
+  let changed = 0;
+  for (const part2 of chunks(rows, 500)) {
+    const out = await db2.sql`
+      update orbit.people p set connector_reason = r ->> 'reason', connector_strength = (r ->> 'strength')::real,
+             connector_at = (r ->> 'at')::timestamptz
+        from jsonb_array_elements(${JSON.stringify(part2)}::jsonb) r
+       where p.id = (r ->> 'id')::uuid and p.user_id = ${userId}::uuid
+         and (p.connector_reason, p.connector_strength, p.connector_at)
+             is distinct from (r ->> 'reason', (r ->> 'strength')::real, (r ->> 'at')::timestamptz)
+      returning p.id`;
+    changed += out.length;
+  }
+  return changed;
+}
+
+// supabase/functions/_shared/ingest/score.ts
+var HOUR = 36e5;
+var FLOOR_TYPES = /* @__PURE__ */ new Set(["family", "partner"]);
+var channelOf = (m) => m.text ? "text" : m.provider === "linkedin" ? "linkedin" : m.provider === "instagram" ? "instagram" : m.provider === "x" ? "x" : "email";
+function readCalibration(settings) {
+  const c = settings.tie_calibration;
+  if (!c || typeof c.a !== "number" || typeof c.c !== "number") return void 0;
+  if (!Number.isFinite(c.a) || !Number.isFinite(c.c)) return void 0;
+  return { a: c.a, c: c.c };
+}
+async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, structural = true) {
+  const people = (await db2.query(
+    `select ${PERSON_COLUMNS} from orbit.people p
+        where p.user_id = $1::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
+          and ($2::uuid[] is null or p.id = any($2::uuid[]))
+          and orbit.person_in_use(p.sources, p.source_account, $3::text[])`,
+    [userId, personIds ?? null, src.hidden]
+  )).map((r) => ({ row: r, person: toPerson(r) }));
+  const ids = people.map((p2) => p2.person.id);
+  const histories = /* @__PURE__ */ new Map();
+  const relationship = /* @__PURE__ */ new Map();
+  const stints = /* @__PURE__ */ new Map();
+  if (!ids.length) return { people: [], histories, relationship, stints, studentJobs: [] };
+  const [user] = await db2.sql`
+    select school, current_city, current_org, (settings ->> 'read_reply_tone')::boolean as tone, timezone
+      from orbit.users where id = ${userId}::uuid`;
+  const readTone = user?.tone !== false;
+  const affRows = await db2.sql`
+    select a.*, p.is_self from orbit.affiliations a join orbit.people p on p.id = a.person_id
+     where a.user_id = ${userId}::uuid and (p.is_self or a.person_id = any(${ids}::uuid[]))`;
+  const affs = /* @__PURE__ */ new Map();
+  const userEmployers = [];
+  const selfJobs = [];
+  for (const a of affRows) {
+    const aff = affiliationFromRow({
+      ...a,
+      start_date: day(a.start_date),
+      end_date: day(a.end_date)
+    });
+    if (a.is_self) {
+      if (aff.kind === "employment" && aff.nameRaw)
+        userEmployers.push({ name: aff.nameRaw, startDate: aff.startDate, endDate: aff.endDate });
+      if (aff.kind === "employment" && (aff.nameRaw || aff.organizationId))
+        selfJobs.push({
+          name: aff.nameRaw,
+          orgId: aff.organizationId,
+          startDate: aff.startDate,
+          endDate: aff.endDate,
+          current: aff.isCurrent
+        });
+      continue;
+    }
+    const arr2 = affs.get(aff.personId) ?? [];
+    arr2.push(aff);
+    affs.set(aff.personId, arr2);
+  }
+  const msgs = await db2.sql`
+    select m.from_person_id, m.to_person_ids, m.direction, m.sent_at, m.provider, m.thread_id,
+           m.is_automated or m.list_unsubscribe as automated, m.from_addr, t.participant_count,
+           m.extraction -> 'rapport' as rapport, m.has_words
+      from orbit.messages m join orbit.threads t on t.id = m.thread_id
+     where m.user_id = ${userId}::uuid and m.provider <> all(${src.excluded.providers}::text[])
+       and ((m.direction = 'in' and m.from_person_id = any(${ids}::uuid[]))
+         or (m.direction = 'out' and m.to_person_ids && ${ids}::uuid[]))`;
+  if (src.inUse.has("imessage")) {
+    const days = await db2.sql`
+      select person_id, day, in_count, out_count, group_size, words from orbit.text_days
+       where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[]) and (in_count > 0 or out_count > 0)`;
+    for (const d of days) {
+      const at = `${day(d.day)}T12:00:00.000Z`;
+      for (const [direction, n] of [
+        ["in", d.in_count],
+        ["out", d.out_count]
+      ])
+        if (n > 0)
+          msgs.push({
+            text: true,
+            from_person_id: direction === "in" ? d.person_id : null,
+            to_person_ids: direction === "out" ? [d.person_id] : [],
+            direction,
+            sent_at: at,
+            provider: "imessage",
+            thread_id: `text:${d.person_id}`,
+            automated: false,
+            from_addr: null,
+            // a thread's participant count leaves the student out; the row counts everyone in the chat
+            participant_count: Math.max(1, Number(d.group_size) - 1),
+            rapport: null,
+            has_words: d.words
+          });
+    }
+  }
+  const msgsBy = /* @__PURE__ */ new Map();
+  const push = (map, k, v) => {
+    const arr2 = map.get(k) ?? [];
+    arr2.push(v);
+    map.set(k, arr2);
+  };
+  const idSet = new Set(ids);
+  for (const m of msgs) {
+    if (m.direction === "in" && m.from_person_id) push(msgsBy, m.from_person_id, m);
+    else for (const p2 of m.to_person_ids ?? []) if (idSet.has(p2)) push(msgsBy, p2, m);
+  }
+  const events = await db2.sql`
+    select start_at, attendees, attendee_person_ids from orbit.calendar_events
+     where user_id = ${userId}::uuid and status is distinct from 'cancelled' and start_at <= ${now}::timestamptz
+       and attendee_person_ids && ${ids}::uuid[]`;
+  const meetingsBy = /* @__PURE__ */ new Map();
+  for (const e of events) {
+    const going = (e.attendees ?? []).filter((a) => a.responseStatus !== "declined").length;
+    const attendees = Math.max(2, going || e.attendee_person_ids.length + 1);
+    for (const p2 of e.attendee_person_ids)
+      if (idSet.has(p2)) push(meetingsBy, p2, { at: iso2(e.start_at), attendees });
+  }
+  const intros = await db2.sql`
+    select a_person_id, b_person_id, evidence ->> 'introducerId' as introducer from orbit.ties
+     where user_id = ${userId}::uuid and kind = 'introduced_by'
+       and (a_person_id = any(${ids}::uuid[]) or b_person_id = any(${ids}::uuid[]))
+       and not exists (select 1 from orbit.people q where q.id in (a_person_id, b_person_id)
+                        and not orbit.person_in_use(q.sources, q.source_account, ${src.hidden}::text[]))`;
+  const introsBy = /* @__PURE__ */ new Map();
+  for (const t of intros)
+    for (const p2 of [t.a_person_id, t.b_person_id])
+      if (idSet.has(p2)) push(introsBy, p2, t.introducer === p2 ? "they_introduced_you" : "introduced_to_you");
+  const connected = new Map(
+    (await db2.sql`
+        select person_id, min(created_at) as at from orbit.person_identities
+         where user_id = ${userId}::uuid and kind = 'linkedin_member' and source = 'linkedin_relation'
+           and person_id = any(${ids}::uuid[])
+         group by person_id`).map((r) => [r.person_id, iso2(r.at)])
+  );
+  const notes = await db2.sql`
+    select person_ids, extraction ->> 'warmth' as warmth from orbit.notes
+     where user_id = ${userId}::uuid and person_ids && ${ids}::uuid[] and extraction ? 'warmth'`;
+  const warmthBy = /* @__PURE__ */ new Map();
+  for (const n of notes)
+    for (const p2 of n.person_ids)
+      if (idSet.has(p2)) push(warmthBy, p2, warmthValue(n.warmth));
+  const routable = [...ROUTABLE_TIE_KINDS];
+  const mutualRows = await db2.sql`
+    select x.person, x.other, s.score, coalesce(o.first_name, o.display_name) as name
+      from (select a_person_id as person, b_person_id as other from orbit.ties
+             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and a_person_id = any(${ids}::uuid[])
+               and kind <> all(${src.excluded.tieKinds}::text[])
+            union
+            select b_person_id, a_person_id from orbit.ties
+             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and b_person_id = any(${ids}::uuid[])
+               and kind <> all(${src.excluded.tieKinds}::text[])) x
+      join orbit.people o on o.id = x.other and o.merged_into is null and o.deleted_at is null
+       and orbit.person_in_use(o.sources, o.source_account, ${src.hidden}::text[])
+      left join orbit.tie_scores s on s.user_id = ${userId}::uuid and s.person_id = x.other`;
+  const mutualBy = /* @__PURE__ */ new Map();
+  for (const m of mutualRows)
+    if (structural && m.score != null)
+      push(mutualBy, m.person, { score: Number(m.score), name: m.name ?? "" });
+  const platforms = ["instagram", "x"].filter((s) => src.inUse.has(s));
+  const followsBy = /* @__PURE__ */ new Map();
+  if (platforms.length)
+    for (const f of await db2.sql`
+      select distinct l.person_id, l.platform from orbit.social_links l
+        join orbit.integration_accounts i
+          on i.user_id = l.user_id and i.provider = l.platform and i.social_account_id is not null
+       where l.user_id = ${userId}::uuid and l.platform = any(${platforms}::text[]) and l.person_id = any(${ids}::uuid[])
+         and exists (select 1 from orbit.social_follows f
+                      where f.platform = l.platform and f.owner_user_id = l.user_id
+                        and f.follower_id = i.social_account_id and f.followed_id = l.account_id)
+         and exists (select 1 from orbit.social_follows f
+                      where f.platform = l.platform and f.owner_user_id = l.user_id
+                        and f.follower_id = l.account_id and f.followed_id = i.social_account_id)`)
+      followsBy.set(f.person_id, { ...followsBy.get(f.person_id), [f.platform]: true });
+  const timeZone = src.inUse.size && user?.timezone ? user.timezone : void 0;
+  const labels = new Map(
+    (await db2.sql`
+        select person_id, closeness, updated_at from orbit.tie_labels
+         where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[])`).map((l) => [l.person_id, { closeness: Number(l.closeness), at: iso2(l.updated_at) }])
+  );
+  for (const { row, person } of people) {
+    relationship.set(person.id, row.relationship_type ?? null);
+    stints.set(
+      person.id,
+      contactStints(affs.get(person.id) ?? [], {
+        org: person.currentOrganizationRaw,
+        orgId: person.currentOrganizationId
+      })
+    );
+    const messages = toTieMessages(msgsBy.get(person.id) ?? []);
+    const intro2 = introsBy.get(person.id) ?? [];
+    const mutual = mutualBy.get(person.id) ?? [];
+    const warmth = warmthBy.get(person.id) ?? [];
+    const toned = (msgsBy.get(person.id) ?? []).filter(
+      (m) => m.provider === "gmail" || m.provider === "linkedin"
+    );
+    const rapport = readTone ? gatherRapport(
+      toned.map((m) => ({
+        at: iso2(m.sent_at),
+        inbound: m.direction === "in",
+        automated: !!m.automated,
+        participants: Math.max(2, Number(m.participant_count ?? 1) + 1),
+        channel: m.provider === "linkedin" ? "linkedin" : "email",
+        reading: m.rapport,
+        fromEmail: m.from_addr ?? void 0
+      }))
+    ) : [];
+    histories.set(person.id, {
+      name: person.firstName || void 0,
+      messages,
+      meetings: meetingsBy.get(person.id) ?? [],
+      intros: intro2.length,
+      introRole: intro2.includes("they_introduced_you") ? "they_introduced_you" : intro2[0],
+      shared: sharedContext({
+        person,
+        user: { school: user?.school ?? void 0, currentCity: user?.current_city ?? void 0 },
+        userEmployers,
+        affiliations: affs.get(person.id) ?? []
+      }),
+      linkedinConnected: connected.has(person.id),
+      connectedAt: connected.get(person.id),
+      noteWarmth: warmth,
+      mutualScores: mutual.map((m) => m.score),
+      mutualNames: mutual.map((m) => m.name),
+      label: labels.get(person.id),
+      ...rapport.length ? { rapport } : {},
+      ...followsBy.has(person.id) ? { follows: followsBy.get(person.id) } : {},
+      ...timeZone ? { timeZone } : {}
+    });
+  }
+  const studentJobs = studentStints(
+    user?.current_org && !selfJobs.some((j) => j.name.trim().toLowerCase() === user.current_org.trim().toLowerCase()) ? [...selfJobs, { name: user.current_org, current: true }] : selfJobs
+  );
+  return { people: people.map((p2) => p2.person), histories, relationship, stints, studentJobs };
+}
+function toTieMessages(rows) {
+  const out = rows.map((m) => ({
+    at: iso2(m.sent_at),
+    direction: m.direction,
+    channel: channelOf(m),
+    threadParticipants: Math.max(2, Number(m.participant_count ?? 1) + 1),
+    threadId: m.thread_id,
+    automated: !!m.automated || m.direction === "in" && !!m.from_addr && isAtsSender(m.from_addr),
+    // a chat message with nothing written counts as light engagement (plan 43 §3.8)
+    ...m.has_words === false ? { words: false } : {}
+  })).sort((a, b) => a.at.localeCompare(b.at));
+  const lastOut = /* @__PURE__ */ new Map();
+  const prevDir = /* @__PURE__ */ new Map();
+  for (const m of out) {
+    const t = new Date(m.at).getTime();
+    if (m.direction === "in" && !m.automated && prevDir.get(m.threadId) === "out") {
+      const hrs = (t - lastOut.get(m.threadId)) / HOUR;
+      if (hrs >= 0) m.isReplyLatencyHours = hrs;
+    }
+    if (m.direction === "out") lastOut.set(m.threadId, t);
+    prevDir.set(m.threadId, m.direction);
+  }
+  return out;
+}
+async function scorePeople(db2, userId, opts) {
+  const { now } = opts;
+  const src = opts.sources ?? NO_SOURCES;
+  const [u2] = await db2.sql`
+    select settings from orbit.users where id = ${userId}::uuid`;
+  let calibration = readCalibration(u2?.settings ?? {});
+  const { people, histories, relationship, stints, studentJobs } = await loadHistories(
+    db2,
+    userId,
+    now,
+    opts.personIds,
+    src,
+    opts.structural ?? true
+  );
+  const pitchers = await pitcherIds(
+    db2,
+    userId,
+    people.map((p2) => p2.id)
+  );
+  const connectors = new Map(
+    connectorRows(people, histories, stints, studentJobs, pitchers, now).map((c) => [c.id, c])
+  );
+  if (opts.fit) {
+    const labelled = [...histories.entries()].filter(([, h]) => h.label);
+    if (labelled.length >= CALIBRATION_MIN_LABELS) {
+      const fitted = fitCalibration(
+        labelled.map(([, h]) => ({
+          z: scoreTie({ ...h, label: void 0 }, now).z,
+          closeness: h.label.closeness
+        }))
+      );
+      if (fitted) {
+        calibration = fitted;
+        await db2.sql`
+          update orbit.users set settings = settings || jsonb_build_object('tie_calibration',
+            ${{ a: fitted.a, c: fitted.c, n: labelled.length, fittedAt: now.toISOString() }}::jsonb)
+           where id = ${userId}::uuid`;
+      }
+    }
+  }
+  const rows = people.map((p2) => {
+    const h = histories.get(p2.id);
+    const tie = scoreTie(h, now, TIE_WEIGHTS, calibration);
+    const score = FLOOR_TYPES.has(relationship.get(p2.id) ?? "") ? Math.max(80, tie.score) : tie.score;
+    const share = shareScore(h, now, TIE_WEIGHTS, calibration);
+    const exists2 = !tie.facts.never || h.linkedinConnected || h.intros > 0 || !!h.follows?.instagram || !!h.follows?.x;
+    const lastAt = [
+      ...h.messages.filter((m) => !m.automated && m.threadParticipants <= 9).map((m) => m.at),
+      ...h.meetings.map((m) => m.at)
+    ].sort().pop();
+    return {
+      id: p2.id,
+      score,
+      share,
+      band: tieBand(score),
+      features: tie.features,
+      contributions: tie.contributions,
+      explanation: tie.explanation,
+      model: tie.modelVersion,
+      strength: exists2 ? score / 100 : 0,
+      last: lastAt ?? null,
+      hiddenLast: null,
+      connector_reason: connectors.get(p2.id)?.reason ?? null,
+      connector_strength: connectors.get(p2.id)?.strength ?? null,
+      connector_at: connectors.get(p2.id)?.at ?? null
+    };
+  });
+  if (src.hidden.length && rows.length) {
+    const ids = rows.map((r) => r.id);
+    const hiddenLast = new Map(
+      (await db2.sql`
+          select x.person_id, max(x.at) as at from (
+            select m.from_person_id as person_id, m.sent_at as at from orbit.messages m
+             where m.user_id = ${userId}::uuid and m.provider = any(${src.hidden}::text[])
+               and m.from_person_id = any(${ids}::uuid[])
+            union all
+            select unnest(m.to_person_ids), m.sent_at from orbit.messages m
+             where m.user_id = ${userId}::uuid and m.provider = any(${src.hidden}::text[])
+               and m.to_person_ids && ${ids}::uuid[]
+            union all
+            select d.person_id, (d.day + 1)::timestamptz from orbit.text_days d
+             where d.user_id = ${userId}::uuid and 'imessage' = any(${src.hidden}::text[])
+               and d.person_id = any(${ids}::uuid[])) x
+           group by x.person_id`).map((r) => [r.person_id, iso2(r.at)])
+    );
+    for (const r of rows) r.hiddenLast = hiddenLast.get(r.id) ?? null;
+  }
+  for (const part2 of chunks(rows, 500)) {
+    const json2 = JSON.stringify(part2);
+    await db2.sql`
+      insert into orbit.tie_scores (user_id, person_id, score, share_score, band, features, contributions,
+                                    explanation, model_version, computed_at)
+      select ${userId}::uuid, (r ->> 'id')::uuid, (r ->> 'score')::smallint, (r ->> 'share')::smallint, r ->> 'band',
+             r -> 'features', r -> 'contributions', array(select jsonb_array_elements_text(r -> 'explanation')),
+             r ->> 'model', ${now}::timestamptz
+        from jsonb_array_elements(${json2}::jsonb) r
+      on conflict (user_id, person_id) do update set
+        score = excluded.score, share_score = excluded.share_score, band = excluded.band, features = excluded.features,
+        contributions = excluded.contributions, explanation = excluded.explanation,
+        model_version = excluded.model_version, computed_at = excluded.computed_at
+      where (orbit.tie_scores.score, orbit.tie_scores.share_score, orbit.tie_scores.band, orbit.tie_scores.features,
+             orbit.tie_scores.contributions, orbit.tie_scores.explanation, orbit.tie_scores.model_version)
+            is distinct from (excluded.score, excluded.share_score, excluded.band, excluded.features,
+                              excluded.contributions, excluded.explanation, excluded.model_version)`;
+    await db2.sql`
+      update orbit.people p set strength = (r ->> 'strength')::real,
+             last_interaction_at = case
+               when r ->> 'last' is not null then (r ->> 'last')::timestamptz
+               when r ->> 'hiddenLast' is not null
+                    and p.last_interaction_at <= (r ->> 'hiddenLast')::timestamptz + interval '1 day' then null
+               else p.last_interaction_at end,
+             connector_reason = r ->> 'connector_reason',
+             connector_strength = (r ->> 'connector_strength')::real,
+             connector_at = (r ->> 'connector_at')::timestamptz,
+             scored_at = now()
+        from jsonb_array_elements(${json2}::jsonb) r
+       where p.id = (r ->> 'id')::uuid and p.user_id = ${userId}::uuid`;
+  }
+  return { scored: rows.length, calibration };
+}
+var FULL_RESCORE_DAYS = 7;
+async function fullRescoreDue(db2, userId) {
+  const [r] = await db2.sql`
+    select min(scored_at) < now() - make_interval(days => ${FULL_RESCORE_DAYS}) as due from orbit.people
+     where user_id = ${userId}::uuid and not is_self and deleted_at is null and merged_into is null`;
+  return r?.due === true;
+}
+async function changedPeople(db2, userId) {
+  const rows = await db2.sql`
+    with live as (
+      select id, scored_at, updated_at from orbit.people
+       where user_id = ${userId}::uuid and not is_self and deleted_at is null and merged_into is null),
+    since as (select coalesce(min(scored_at), '-infinity'::timestamptz) as t from live),
+    touched as (
+      select m.from_person_id as id, m.updated_at as at from orbit.messages m, since
+       where m.user_id = ${userId}::uuid and m.updated_at > since.t and m.from_person_id is not null
+      union all
+      select unnest(m.to_person_ids), m.updated_at from orbit.messages m, since
+       where m.user_id = ${userId}::uuid and m.updated_at > since.t
+      union all
+      select unnest(e.attendee_person_ids),
+             case when e.start_at <= now() then greatest(e.updated_at, e.start_at) else e.updated_at end
+        from orbit.calendar_events e, since
+       where e.user_id = ${userId}::uuid and (e.updated_at > since.t or e.start_at between since.t and now())
+      union all
+      select t.a_person_id, t.updated_at from orbit.ties t, since
+       where t.user_id = ${userId}::uuid and t.updated_at > since.t
+      union all
+      select t.b_person_id, t.updated_at from orbit.ties t, since
+       where t.user_id = ${userId}::uuid and t.updated_at > since.t
+      union all
+      select a.person_id, a.updated_at from orbit.affiliations a, since
+       where a.user_id = ${userId}::uuid and a.updated_at > since.t
+      union all
+      select l.person_id, l.updated_at from orbit.tie_labels l, since
+       where l.user_id = ${userId}::uuid and l.updated_at > since.t
+      union all
+      select unnest(n.person_ids), n.updated_at from orbit.notes n, since
+       where n.user_id = ${userId}::uuid and n.updated_at > since.t
+      union all
+      select i.person_id, i.created_at from orbit.person_identities i, since
+       where i.user_id = ${userId}::uuid and i.created_at > since.t
+      -- plan 43: texts a signed-in student's browser sent, and accounts attached to people
+      union all
+      select d.person_id, d.updated_at from orbit.text_days d, since
+       where d.user_id = ${userId}::uuid and d.updated_at > since.t
+      union all
+      select l.person_id, l.updated_at from orbit.social_links l, since
+       where l.user_id = ${userId}::uuid and l.updated_at > since.t)
+    select l.id from live l
+     where l.scored_at is null or l.updated_at > l.scored_at
+        or exists (select 1 from touched x where x.id = l.id and x.at > l.scored_at)
+     order by l.id`;
+  return rows.map((r) => r.id);
+}
+
+// supabase/functions/_shared/paths/connectorJob.ts
+var POOL_STAMP = "connectors_rule";
+var CONNECTOR_PAGE = 250;
+async function buildConnectors(db2, userId, now, opts = {}) {
+  const { people, histories, stints, studentJobs } = await loadHistories(
+    db2,
+    userId,
+    now,
+    opts.personIds,
+    opts.sources ?? NO_SOURCES,
+    false
+  );
+  const pitchers = await pitcherIds(
+    db2,
+    userId,
+    people.map((p2) => p2.id)
+  );
+  const rows = connectorRows(people, histories, stints, studentJobs, pitchers, now);
+  const changed = await writeConnectors(db2, userId, rows);
+  return { looked: rows.length, pool: rows.filter((r) => r.reason).length, changed };
+}
+async function poolBuilt(db2, userId) {
+  const [u2] = await db2.sql`
+    select settings ->> ${POOL_STAMP} as v from orbit.users where id = ${userId}::uuid`;
+  return Number(u2?.v) === CONNECTOR_RULE_VERSION;
+}
+async function markPoolBuilt(db2, userId) {
+  await db2.sql`
+    update orbit.users
+       set settings = settings || jsonb_build_object(${POOL_STAMP}::text, ${CONNECTOR_RULE_VERSION}::int,
+                                                     'connectors_built_at', now()::text)
+     where id = ${userId}::uuid`;
+}
+async function studentJobsChanged(db2, userId) {
+  const [r] = await db2.sql`
+    select exists (
+      select 1 from orbit.affiliations a join orbit.people p on p.id = a.person_id and p.is_self
+       where a.user_id = ${userId}::uuid and a.kind = 'employment'
+         and a.updated_at > coalesce((select (settings ->> 'connectors_built_at')::timestamptz
+                                        from orbit.users where id = ${userId}::uuid), '-infinity'::timestamptz)
+    ) as changed`;
+  return r?.changed === true;
+}
+async function queueFullBuild(queue, userId, now, why) {
+  await queue.enqueue({
+    kind: "connectors.build",
+    userId,
+    payload: { full: true, why },
+    dedupeKey: `connectors.build:${userId}:full:${now.toISOString().slice(0, 13)}`
+  });
+}
+async function runConnectorBuild(db2, queue, userId, payload, now, sources) {
+  const full = payload.full === true;
+  let ids = Array.isArray(payload.personIds) ? payload.personIds.filter((x) => typeof x === "string") : void 0;
+  if (!ids && full)
+    ids = (await db2.sql`
+        select id from orbit.people
+         where user_id = ${userId}::uuid and deleted_at is null and merged_into is null and not is_self
+         order by id`).map((r) => r.id);
+  if (!ids) return;
+  const [page2, rest] = [ids.slice(0, CONNECTOR_PAGE), ids.slice(CONNECTOR_PAGE)];
+  if (page2.length) await buildConnectors(db2, userId, now, { personIds: page2, sources });
+  if (rest.length) {
+    await queue.enqueue({
+      kind: "connectors.build",
+      userId,
+      payload: { personIds: rest, ...full ? { full: true } : {} },
+      dedupeKey: `connectors.build:${userId}:${rest[0]}:${rest.length}:${now.toISOString().slice(0, 13)}`
+    });
+    return;
+  }
+  if (full) await markPoolBuilt(db2, userId);
+}
+
 // supabase/functions/_shared/paths/externalCandidates.ts
 var EXTERNAL_CACHE_MS = 30 * 864e5;
 
 // supabase/functions/_shared/paths/find.ts
-var DAY14 = 864e5;
+var DAY15 = 864e5;
 var TIE_KIND_SET = new Set(TIE_KINDS);
 var personColumns = (hidden) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
        o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
-       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
+       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score,
+       ts.features->'reciprocity' as reciprocity, p.connector_reason
   from orbit.people p
   left join orbit.organizations o on o.id = p.org_id
   left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
@@ -36925,29 +37716,32 @@ var SLIM_EVIDENCE = `jsonb_strip_nulls(jsonb_build_object(${RANKING_EVIDENCE_KEY
 var TIE_COLUMNS = (slim) => `t.a_person_id, t.b_person_id, t.kind, t.weight, t.confidence, ${slim ? SLIM_EVIDENCE : "t.evidence"} as evidence,
    t.first_seen_at, t.last_seen_at`;
 async function graphContext(db2, userId, now, src = NO_SOURCES) {
-  const intros = await db2.sql`
-    select introducer_person_id, status, asked_at, outcome_at from orbit.intro_requests
-     where user_id = ${userId}::uuid and introducer_person_id is not null`;
-  const goals = await db2.sql`
-    select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`;
+  const [intros, goals, owes, blockedRows, hidden] = await Promise.all([
+    db2.sql`
+      select introducer_person_id, status, asked_at, outcome_at from orbit.intro_requests
+       where user_id = ${userId}::uuid and introducer_person_id is not null`,
+    db2.sql`
+      select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`,
+    db2.sql`
+      select distinct m.from_person_id as person_id from orbit.threads t
+        join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
+       where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
+         and t.provider <> all(${src.excluded.providers}::text[])
+         and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY15)}::timestamptz`,
+    db2.sql`
+      select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`,
+    hiddenPeople(db2, userId, src)
+  ]);
   const targetOrgs = new Set(
     goals.flatMap((g) => g.targets?.organizations ?? []).map((o) => o.toLowerCase().trim())
   );
-  const owes = await db2.sql`
-    select distinct m.from_person_id as person_id from orbit.threads t
-      join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
-     where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
-       and t.provider <> all(${src.excluded.providers}::text[])
-       and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY14)}::timestamptz`;
-  const blockedRows = await db2.sql`
-    select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`;
   return {
     intros,
     targetOrgs,
     owes: new Set(owes.map((o) => o.person_id)),
     blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
     src,
-    hidden: await hiddenPeople(db2, userId, src)
+    hidden
   };
 }
 function graphPerson(r, c, now) {
@@ -36961,7 +37755,7 @@ function graphPerson(r, c, now) {
     score: r.score ?? 0,
     reciprocity: num3(r.reciprocity),
     sharesGoalTargetOrg: !!org && c.targetOrgs.has(org.toLowerCase().trim()),
-    askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY14),
+    askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY15),
     introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
     owesReply: c.owes.has(r.id),
     lastContactAt: iso3(r.last_interaction_at) ?? void 0,
@@ -36972,7 +37766,8 @@ function graphPerson(r, c, now) {
     isAlumni: r.is_alumni,
     linkedinUrl: r.linkedin_url ?? void 0,
     memberId: r.linkedin_member_id ?? void 0,
-    doNotContact: r.do_not_contact
+    doNotContact: r.do_not_contact,
+    ...r.connector_reason ? { connector: true } : {}
   };
 }
 var tieKey = (a, b, kind) => `${a}|${b}|${kind}`;
@@ -37022,9 +37817,14 @@ async function loadWhole(db2, userId, now, slim, src = NO_SOURCES) {
 function graphOf(userId, now, ctx, rows) {
   let selfId = null;
   const people = /* @__PURE__ */ new Map();
+  const connectors = /* @__PURE__ */ new Set();
   for (const r of rows) {
     if (r.is_self) selfId = r.id;
-    else people.set(r.id, graphPerson(r, ctx, now));
+    else {
+      const p2 = graphPerson(r, ctx, now);
+      people.set(r.id, p2);
+      if (p2.connector) connectors.add(p2.id);
+    }
   }
   return {
     userId,
@@ -37032,6 +37832,7 @@ function graphOf(userId, now, ctx, rows) {
     ctx,
     selfId,
     people,
+    connectors,
     pairs: /* @__PURE__ */ new Map(),
     blocked: ctx.blocked,
     ties: /* @__PURE__ */ new Map(),
@@ -37070,6 +37871,7 @@ function bestReach(g, personId, goal, now) {
     people: g.people,
     pairs: g.pairs,
     blockedPairs: g.blocked,
+    connectors: g.connectors,
     now,
     limit: 1
   });
@@ -37878,14 +38680,14 @@ async function sourceFromWeb(o) {
   );
   notes.push(`searched ${gathered.hits.length} hits, read ${pages.length} pages`);
   const found = /* @__PURE__ */ new Map();
-  const keyOf2 = (name, email, dept) => email ? `em:${email}` : `nm:${name.toLowerCase()}|${(dept ?? o.ask.place).toLowerCase()}`;
+  const keyOf3 = (name, email, dept) => email ? `em:${email}` : `nm:${name.toLowerCase()}|${(dept ?? o.ask.place).toLowerCase()}`;
   const cleanName2 = (n) => n.replace(/\s+/g, " ").replace(/^(?:dr|prof|professor)\.?\s+/i, "").replace(/,.*$/, "").trim();
   for (const { page: page2, people } of read)
     for (const p2 of people) {
       const name = cleanName2(p2.name);
       if (!name || name.split(" ").length < 2) continue;
       const email = cleanEmail(p2.email);
-      const k = keyOf2(name, email, p2.department);
+      const k = keyOf3(name, email, p2.department);
       const prev = found.get(k);
       if (prev) {
         fill(prev.person, { ...p2, email: email ?? null });
@@ -38041,9 +38843,9 @@ async function sourcePeople(deps, input) {
   let mark = t0;
   const lap = () => {
     const now = Date.now();
-    const ms2 = now - mark;
+    const ms3 = now - mark;
     mark = now;
-    return ms2;
+    return ms3;
   };
   let merged = await gather(calls, relax);
   const gatherMs = lap();
@@ -40719,7 +41521,7 @@ async function ingestEvents(d, events) {
 }
 
 // supabase/functions/orbit-worker/handlers/calendar.ts
-var DAY15 = 864e5;
+var DAY16 = 864e5;
 var PAGES_MAX = 20;
 function calendarHandlers(deps) {
   const google = googleFor(deps);
@@ -40747,8 +41549,8 @@ function calendarHandlers(deps) {
           try {
             page2 = await api.events(
               syncToken ? { syncToken, pageToken } : {
-                timeMin: new Date(now.getTime() - 730 * DAY15).toISOString(),
-                timeMax: new Date(now.getTime() + 90 * DAY15).toISOString(),
+                timeMin: new Date(now.getTime() - 730 * DAY16).toISOString(),
+                timeMax: new Date(now.getTime() + 90 * DAY16).toISOString(),
                 pageToken
               }
             );
@@ -42194,7 +42996,7 @@ async function pool(items, n, fn) {
 }
 var GROUP_MAX4 = 8;
 var CLASSIFY_WINDOW_DAYS = 180;
-var DAY16 = 864e5;
+var DAY17 = 864e5;
 var addrs = (raw) => parseAddressList(raw).map(parseAddress).filter((a) => a.email.includes("@"));
 function parseMail(m, self) {
   const labels = m.labelIds ?? [];
@@ -42259,16 +43061,16 @@ async function ingestGmail(d, refs) {
     byThread.set(p2.threadId, arr2);
   }
   if (!byThread.size) return stats;
-  const others = (ms2) => {
+  const others = (ms3) => {
     const s = /* @__PURE__ */ new Set();
-    for (const m of ms2)
+    for (const m of ms3)
       for (const a of [m.from, ...m.to, ...m.cc]) {
         const e = normalizeEmail(a.email);
         if (e.includes("@") && !self.emails.has(e)) s.add(e);
       }
     return s;
   };
-  const allAddrs = [...new Set([...byThread.values()].flatMap((ms2) => [...others(ms2)]))];
+  const allAddrs = [...new Set([...byThread.values()].flatMap((ms3) => [...others(ms3)]))];
   const knownAddrs = new Set(
     (await db2.sql`
         select pi.value_norm as v from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
@@ -42282,10 +43084,10 @@ async function ingestGmail(d, refs) {
          where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${threadKeys}::text[])`).map((t) => [t.external_id, t])
   );
   const candidates = /* @__PURE__ */ new Set();
-  for (const [tid, ms2] of byThread) {
-    const human = ms2.some((m) => !m.automated);
-    const addrsOn = others(ms2);
-    const candidate = existingThreads.get(tid)?.is_networking || human && (ms2.some((m) => m.outbound) || addrsOn.size <= GROUP_MAX4 && [...addrsOn].some((a) => knownAddrs.has(a)));
+  for (const [tid, ms3] of byThread) {
+    const human = ms3.some((m) => !m.automated);
+    const addrsOn = others(ms3);
+    const candidate = existingThreads.get(tid)?.is_networking || human && (ms3.some((m) => m.outbound) || addrsOn.size <= GROUP_MAX4 && [...addrsOn].some((a) => knownAddrs.has(a)));
     if (!candidate) continue;
     candidates.add(tid);
   }
@@ -42305,8 +43107,8 @@ async function ingestGmail(d, refs) {
     }
   });
   const items = [];
-  for (const ms2 of byThread.values())
-    for (const m of ms2) {
+  for (const ms3 of byThread.values())
+    for (const m of ms3) {
       if (m.automated) continue;
       const sig = !m.outbound && m.body ? splitSignature(stripQuotedReply(m.body), { name: m.from.name }) : void 0;
       const add2 = (a, sender) => {
@@ -42336,17 +43138,17 @@ async function ingestGmail(d, refs) {
   const classify = [];
   const sent = [];
   for (const [tid, raw] of byThread) {
-    const ms2 = [...raw].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
+    const ms3 = [...raw].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
     const pids = /* @__PURE__ */ new Set();
-    for (const m of ms2) for (const a of [m.from, ...m.to, ...m.cc]) if (personOf(a)) pids.add(personOf(a));
+    for (const m of ms3) for (const a of [m.from, ...m.to, ...m.cc]) if (personOf(a)) pids.add(personOf(a));
     const existing = existingThreads.get(tid);
     if (!pids.size && !existing) continue;
     let category = null;
     let networking = existing?.is_networking ?? false;
     if (candidates.has(tid)) {
       const tri = heuristicTriage({
-        subject: ms2[0]?.subject,
-        messages: ms2.map((m) => ({
+        subject: ms3[0]?.subject,
+        messages: ms3.map((m) => ({
           fromEmail: m.from.email,
           direction: m.outbound ? "outbound" : "inbound",
           body: stripQuotedReply(m.body ?? m.snippet ?? ""),
@@ -42356,12 +43158,12 @@ async function ingestGmail(d, refs) {
       });
       category = tri.category;
       networking ||= tri.isNetworking;
-    } else if (ms2.every((m) => m.automated)) category = "automated";
-    const intros = candidates.has(tid) && pids.size >= 2 ? await findIntroductions(db2, userId, self, ms2, personOf) : [];
+    } else if (ms3.every((m) => m.automated)) category = "automated";
+    const intros = candidates.has(tid) && pids.size >= 2 ? await findIntroductions(db2, userId, self, ms3, personOf) : [];
     if (intros.length) networking = true;
     const [thread] = await db2.sql`
       insert into orbit.threads (user_id, provider, external_id, subject, category, is_networking)
-      values (${userId}::uuid, 'gmail', ${tid}, ${ms2[0]?.subject ?? null}, ${category}, ${networking})
+      values (${userId}::uuid, 'gmail', ${tid}, ${ms3[0]?.subject ?? null}, ${category}, ${networking})
       on conflict (user_id, provider, external_id) do update set
         subject = coalesce(orbit.threads.subject, excluded.subject),
         category = coalesce(excluded.category, orbit.threads.category),
@@ -42371,7 +43173,7 @@ async function ingestGmail(d, refs) {
     stats.threads++;
     if (networking) stats.networking++;
     let inserted = 0;
-    for (const m of ms2) {
+    for (const m of ms3) {
       const body2 = networking && m.body !== void 0 ? stripQuotedReply(m.body) : null;
       const toIds = m.to.map(personOf).filter((x) => !!x);
       const ccIds = m.cc.map(personOf).filter((x) => !!x);
@@ -42392,7 +43194,7 @@ async function ingestGmail(d, refs) {
         inserted++;
         stats.stored++;
         if (m.outbound && !m.automated && exemplarText(body2)) sent.push({ id: row.id, body: body2 });
-        if (networking && !m.outbound && !m.automated && d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY16)
+        if (networking && !m.outbound && !m.automated && d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY17)
           classify.push({ id: row.id, externalId: m.id });
       } else if (body2 !== null)
         await db2.sql`
@@ -42466,9 +43268,9 @@ async function recountThread(db2, threadId, self) {
     ) s
     where t.id = ${threadId}::uuid`;
 }
-async function findIntroductions(db2, userId, self, ms2, personOf) {
+async function findIntroductions(db2, userId, self, ms3, personOf) {
   const ids = [
-    ...new Set(ms2.flatMap((m) => [m.from, ...m.to, ...m.cc].map(personOf)).filter((x) => !!x))
+    ...new Set(ms3.flatMap((m) => [m.from, ...m.to, ...m.cc].map(personOf)).filter((x) => !!x))
   ];
   if (ids.length < 2) return [];
   const rows = await db2.sql`
@@ -42486,7 +43288,7 @@ async function findIntroductions(db2, userId, self, ms2, personOf) {
   }));
   const out = [];
   let prior;
-  for (const m of ms2) {
+  for (const m of ms3) {
     if (m.outbound || m.automated || m.body === void 0) continue;
     const fromPersonId = personOf(m.from);
     if (!fromPersonId) continue;
@@ -42520,7 +43322,7 @@ var DEEP_CAP = 5e4;
 var CHAIN_DELAY_SEC = 5;
 var RECOVERY_DAYS = 30;
 var HISTORY_PAGES_MAX = 20;
-var DAY17 = 864e5;
+var DAY18 = 864e5;
 var FILL_STALE_MS = 60 * 6e4;
 function bodyFillDue(state, now) {
   if (!state) return true;
@@ -42540,9 +43342,9 @@ async function account(job, ctx) {
 }
 function phaseQuery(bf, now) {
   if (bf.phase === "recent") return `newer_than:${bf.days ?? 90}d -in:chats`;
-  const sec = (ms2) => Math.floor(ms2 / 1e3);
+  const sec = (ms3) => Math.floor(ms3 / 1e3);
   const t = now.getTime();
-  return `after:${sec(t - 730 * DAY17)} before:${sec(t - 90 * DAY17)} -in:chats`;
+  return `after:${sec(t - 730 * DAY18)} before:${sec(t - 90 * DAY18)} -in:chats`;
 }
 var reauth = async (fn) => {
   try {
@@ -43182,10 +43984,10 @@ var JOB_BUDGET_MS = 6e4;
 var RELATION_PAGES_PER_JOB = 2;
 var CHATS_PER_JOB = 4;
 var FRESH_FOR_MS = 7 * 864e5;
-var DAY18 = 864e5;
+var DAY19 = 864e5;
 var str6 = (v) => typeof v === "string" && v ? v : void 0;
 function linkedinHandlers(deps) {
-  const sleep = deps.sleep ?? ((ms2) => new Promise((r) => setTimeout(r, ms2)));
+  const sleep = deps.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3)));
   const unipile = createUnipileSync({
     fetch: deps.fetch ?? fetch,
     apiKey: deps.unipile?.apiKey,
@@ -43223,7 +44025,7 @@ function linkedinHandlers(deps) {
           ],
           now
         );
-        await scorePeople(ctx, userId, [...r.byMember.values()], `${job.msgId}`);
+        await scorePeople2(ctx, userId, [...r.byMember.values()], `${job.msgId}`);
         return;
       }
       await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
@@ -43246,7 +44048,7 @@ function linkedinHandlers(deps) {
       };
       const save2 = (patch) => patchSyncState(ctx.db, userId, "linkedin", "linkedin", patch, { lastSyncedAt: now, lastError: null });
       const filled = await fillRolesFromHeadlines(ctx.db, userId, now).catch(() => []);
-      await scorePeople(ctx, userId, filled, `${job.msgId}:roles`).catch(() => void 0);
+      await scorePeople2(ctx, userId, filled, `${job.msgId}:roles`).catch(() => void 0);
       const self = await loadSelf(ctx.db, userId);
       if (!state.selfMemberId) {
         const me = await call(() => unipile.me(accountId));
@@ -43324,7 +44126,7 @@ function linkedinHandlers(deps) {
           });
           continue;
         }
-        const after = state.short && state.chatsAfter ? state.chatsAfter : new Date(now.getTime() - 730 * DAY18).toISOString();
+        const after = state.short && state.chatsAfter ? state.chatsAfter : new Date(now.getTime() - 730 * DAY19).toISOString();
         const page2 = await call(() => unipile.chats(accountId, { after, cursor: state.chatsCursor }));
         if (!page2.ok) throw new Error(`unipile chats ${page2.status ?? page2.kind}`);
         const chats = page2.value.items;
@@ -43379,7 +44181,7 @@ function linkedinHandlers(deps) {
           );
           if (stored.inserted) for (const p2 of stored.personIds) touched.add(p2);
           for (const m of stored.inbound)
-            if (now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY18)
+            if (now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY19)
               await ctx.queue.enqueue({
                 kind: "classify.message",
                 userId,
@@ -43415,7 +44217,7 @@ function linkedinHandlers(deps) {
           finished = true;
         }
       }
-      await scorePeople(ctx, userId, [...touched], `${job.msgId}`);
+      await scorePeople2(ctx, userId, [...touched], `${job.msgId}`);
       await markColdPitches(ctx.db, userId, now, { personIds: [...touched] }).catch(
         (e) => console.warn("[orbit sync.linkedin] cold pitches", e instanceof Error ? e.message : e)
       );
@@ -43440,7 +44242,7 @@ function linkedinHandlers(deps) {
     }
   };
 }
-async function scorePeople(ctx, userId, personIds, key2) {
+async function scorePeople2(ctx, userId, personIds, key2) {
   if (!personIds.length) return;
   await ctx.queue.enqueue({
     kind: "score.person",
@@ -43541,9 +44343,9 @@ function looksLikeSchool(name) {
 }
 
 // supabase/functions/_shared/roles/discover.ts
-var DAY19 = 864e5;
-var LOOKUP_RECHECK_MS = 30 * DAY19;
-var LOOKUP_FAILED_RECHECK_MS = 3 * DAY19;
+var DAY20 = 864e5;
+var LOOKUP_RECHECK_MS = 30 * DAY20;
+var LOOKUP_FAILED_RECHECK_MS = 3 * DAY20;
 var DISCOVERY_PER_DAY = 500;
 var PAGES_PER_COMPANY = 4;
 var PAGE_MAX_BYTES = 15e5;
@@ -44680,7 +45482,7 @@ var CAPITAL = new Set(
 );
 var vocabulary;
 function build() {
-  const keyOf2 = /* @__PURE__ */ new Map();
+  const keyOf3 = /* @__PURE__ */ new Map();
   const shown = /* @__PURE__ */ new Map();
   const exact = /* @__PURE__ */ new Map();
   const starts = /* @__PURE__ */ new Set();
@@ -44691,11 +45493,11 @@ function build() {
       if (!s) continue;
       const f = fold6(s);
       if (/^[A-Za-z]{1,2}$/.test(s)) {
-        if (!keyOf2.has(`=${s}`)) keyOf2.set(`=${s}`, key2);
+        if (!keyOf3.has(`=${s}`)) keyOf3.set(`=${s}`, key2);
         continue;
       }
-      if (keyOf2.has(f)) continue;
-      keyOf2.set(f, key2);
+      if (keyOf3.has(f)) continue;
+      keyOf3.set(f, key2);
       const parts = f.split(" ");
       for (let n = 1; n < parts.length; n++) starts.add(parts.slice(0, n).join(" "));
       const caps = /^[A-Z0-9&+#./-]{2,}$/.test(s) && /[A-Z]/.test(s);
@@ -44705,7 +45507,7 @@ function build() {
   };
   for (const [key2, spellings] of knownSkillSpellings()) add2(key2, spellings);
   for (const [key2, spellings] of Object.entries(MORE)) add2(canonicalSkill(key2) || key2, spellings);
-  return { keyOf: keyOf2, shown, exact, starts };
+  return { keyOf: keyOf3, shown, exact, starts };
 }
 var vocab = () => vocabulary ??= build();
 function skillKey(name) {
@@ -46015,13 +46817,13 @@ async function linkedinSearch(net, access, q) {
 var roleSources = { keep, text: text2, linkedinSearch, readUrl };
 
 // supabase/functions/_shared/roles/tick.ts
-var DAY20 = 864e5;
+var DAY21 = 864e5;
 var TICK_MS = 4e4;
 var TICK_MAX_BYTES = BOARD_BYTES_PER_TICK;
-var LIST_UNSEEN_MS = 3 * DAY20;
-var CLOSED_KEEP_MS = 60 * DAY20;
+var LIST_UNSEEN_MS = 3 * DAY21;
+var CLOSED_KEEP_MS = 60 * DAY21;
 var TOPUP_HOUR = 6;
-var TOPUP_ACTIVE_MS = 14 * DAY20;
+var TOPUP_ACTIVE_MS = 14 * DAY21;
 var SIMPLIFY_PART = 500;
 var SIMPLIFY_PER_TICK = 2e3;
 var TEXTS_PER_TICK = 15;
@@ -46783,9 +47585,9 @@ function matchOf(r, job, current, listing) {
   return match;
 }
 var LATER2 = Symbol("read later");
-var textNow = (p2, ms2) => Promise.race([
+var textNow = (p2, ms3) => Promise.race([
   p2.catch((e) => e instanceof TextLater ? LATER2 : void 0),
-  new Promise((r) => setTimeout(() => r(LATER2), ms2))
+  new Promise((r) => setTimeout(() => r(LATER2), ms3))
 ]);
 function listingText(j) {
   return [
@@ -47135,403 +47937,6 @@ async function setAsideMarketers(db2, userId, now) {
   return { looked: rows.length, setAside: ids.length };
 }
 
-// supabase/functions/_shared/ingest/score.ts
-var HOUR = 36e5;
-var FLOOR_TYPES = /* @__PURE__ */ new Set(["family", "partner"]);
-var channelOf = (m) => m.text ? "text" : m.provider === "linkedin" ? "linkedin" : m.provider === "instagram" ? "instagram" : m.provider === "x" ? "x" : "email";
-function readCalibration(settings) {
-  const c = settings.tie_calibration;
-  if (!c || typeof c.a !== "number" || typeof c.c !== "number") return void 0;
-  if (!Number.isFinite(c.a) || !Number.isFinite(c.c)) return void 0;
-  return { a: c.a, c: c.c };
-}
-async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, structural = true) {
-  const people = (await db2.query(
-    `select ${PERSON_COLUMNS} from orbit.people p
-        where p.user_id = $1::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
-          and ($2::uuid[] is null or p.id = any($2::uuid[]))
-          and orbit.person_in_use(p.sources, p.source_account, $3::text[])`,
-    [userId, personIds ?? null, src.hidden]
-  )).map((r) => ({ row: r, person: toPerson(r) }));
-  const ids = people.map((p2) => p2.person.id);
-  const histories = /* @__PURE__ */ new Map();
-  const relationship = /* @__PURE__ */ new Map();
-  if (!ids.length) return { people: [], histories, relationship };
-  const [user] = await db2.sql`
-    select school, current_city, (settings ->> 'read_reply_tone')::boolean as tone, timezone
-      from orbit.users where id = ${userId}::uuid`;
-  const readTone = user?.tone !== false;
-  const affRows = await db2.sql`
-    select a.*, p.is_self from orbit.affiliations a join orbit.people p on p.id = a.person_id
-     where a.user_id = ${userId}::uuid and (p.is_self or a.person_id = any(${ids}::uuid[]))`;
-  const affs = /* @__PURE__ */ new Map();
-  const userEmployers = [];
-  for (const a of affRows) {
-    const aff = affiliationFromRow({
-      ...a,
-      start_date: day(a.start_date),
-      end_date: day(a.end_date)
-    });
-    if (a.is_self) {
-      if (aff.kind === "employment" && aff.nameRaw)
-        userEmployers.push({ name: aff.nameRaw, startDate: aff.startDate, endDate: aff.endDate });
-      continue;
-    }
-    const arr2 = affs.get(aff.personId) ?? [];
-    arr2.push(aff);
-    affs.set(aff.personId, arr2);
-  }
-  const msgs = await db2.sql`
-    select m.from_person_id, m.to_person_ids, m.direction, m.sent_at, m.provider, m.thread_id,
-           m.is_automated or m.list_unsubscribe as automated, m.from_addr, t.participant_count,
-           m.extraction -> 'rapport' as rapport, m.has_words
-      from orbit.messages m join orbit.threads t on t.id = m.thread_id
-     where m.user_id = ${userId}::uuid and m.provider <> all(${src.excluded.providers}::text[])
-       and ((m.direction = 'in' and m.from_person_id = any(${ids}::uuid[]))
-         or (m.direction = 'out' and m.to_person_ids && ${ids}::uuid[]))`;
-  if (src.inUse.has("imessage")) {
-    const days = await db2.sql`
-      select person_id, day, in_count, out_count, group_size, words from orbit.text_days
-       where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[]) and (in_count > 0 or out_count > 0)`;
-    for (const d of days) {
-      const at = `${day(d.day)}T12:00:00.000Z`;
-      for (const [direction, n] of [
-        ["in", d.in_count],
-        ["out", d.out_count]
-      ])
-        if (n > 0)
-          msgs.push({
-            text: true,
-            from_person_id: direction === "in" ? d.person_id : null,
-            to_person_ids: direction === "out" ? [d.person_id] : [],
-            direction,
-            sent_at: at,
-            provider: "imessage",
-            thread_id: `text:${d.person_id}`,
-            automated: false,
-            from_addr: null,
-            // a thread's participant count leaves the student out; the row counts everyone in the chat
-            participant_count: Math.max(1, Number(d.group_size) - 1),
-            rapport: null,
-            has_words: d.words
-          });
-    }
-  }
-  const msgsBy = /* @__PURE__ */ new Map();
-  const push = (map, k, v) => {
-    const arr2 = map.get(k) ?? [];
-    arr2.push(v);
-    map.set(k, arr2);
-  };
-  const idSet = new Set(ids);
-  for (const m of msgs) {
-    if (m.direction === "in" && m.from_person_id) push(msgsBy, m.from_person_id, m);
-    else for (const p2 of m.to_person_ids ?? []) if (idSet.has(p2)) push(msgsBy, p2, m);
-  }
-  const events = await db2.sql`
-    select start_at, attendees, attendee_person_ids from orbit.calendar_events
-     where user_id = ${userId}::uuid and status is distinct from 'cancelled' and start_at <= ${now}::timestamptz
-       and attendee_person_ids && ${ids}::uuid[]`;
-  const meetingsBy = /* @__PURE__ */ new Map();
-  for (const e of events) {
-    const going = (e.attendees ?? []).filter((a) => a.responseStatus !== "declined").length;
-    const attendees = Math.max(2, going || e.attendee_person_ids.length + 1);
-    for (const p2 of e.attendee_person_ids)
-      if (idSet.has(p2)) push(meetingsBy, p2, { at: iso2(e.start_at), attendees });
-  }
-  const intros = await db2.sql`
-    select a_person_id, b_person_id, evidence ->> 'introducerId' as introducer from orbit.ties
-     where user_id = ${userId}::uuid and kind = 'introduced_by'
-       and (a_person_id = any(${ids}::uuid[]) or b_person_id = any(${ids}::uuid[]))
-       and not exists (select 1 from orbit.people q where q.id in (a_person_id, b_person_id)
-                        and not orbit.person_in_use(q.sources, q.source_account, ${src.hidden}::text[]))`;
-  const introsBy = /* @__PURE__ */ new Map();
-  for (const t of intros)
-    for (const p2 of [t.a_person_id, t.b_person_id])
-      if (idSet.has(p2)) push(introsBy, p2, t.introducer === p2 ? "they_introduced_you" : "introduced_to_you");
-  const connected = new Map(
-    (await db2.sql`
-        select person_id, min(created_at) as at from orbit.person_identities
-         where user_id = ${userId}::uuid and kind = 'linkedin_member' and source = 'linkedin_relation'
-           and person_id = any(${ids}::uuid[])
-         group by person_id`).map((r) => [r.person_id, iso2(r.at)])
-  );
-  const notes = await db2.sql`
-    select person_ids, extraction ->> 'warmth' as warmth from orbit.notes
-     where user_id = ${userId}::uuid and person_ids && ${ids}::uuid[] and extraction ? 'warmth'`;
-  const warmthBy = /* @__PURE__ */ new Map();
-  for (const n of notes)
-    for (const p2 of n.person_ids)
-      if (idSet.has(p2)) push(warmthBy, p2, warmthValue(n.warmth));
-  const routable = [...ROUTABLE_TIE_KINDS];
-  const mutualRows = await db2.sql`
-    select x.person, x.other, s.score, coalesce(o.first_name, o.display_name) as name
-      from (select a_person_id as person, b_person_id as other from orbit.ties
-             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and a_person_id = any(${ids}::uuid[])
-               and kind <> all(${src.excluded.tieKinds}::text[])
-            union
-            select b_person_id, a_person_id from orbit.ties
-             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and b_person_id = any(${ids}::uuid[])
-               and kind <> all(${src.excluded.tieKinds}::text[])) x
-      join orbit.people o on o.id = x.other and o.merged_into is null and o.deleted_at is null
-       and orbit.person_in_use(o.sources, o.source_account, ${src.hidden}::text[])
-      left join orbit.tie_scores s on s.user_id = ${userId}::uuid and s.person_id = x.other`;
-  const mutualBy = /* @__PURE__ */ new Map();
-  for (const m of mutualRows)
-    if (structural && m.score != null)
-      push(mutualBy, m.person, { score: Number(m.score), name: m.name ?? "" });
-  const platforms = ["instagram", "x"].filter((s) => src.inUse.has(s));
-  const followsBy = /* @__PURE__ */ new Map();
-  if (platforms.length)
-    for (const f of await db2.sql`
-      select distinct l.person_id, l.platform from orbit.social_links l
-        join orbit.integration_accounts i
-          on i.user_id = l.user_id and i.provider = l.platform and i.social_account_id is not null
-       where l.user_id = ${userId}::uuid and l.platform = any(${platforms}::text[]) and l.person_id = any(${ids}::uuid[])
-         and exists (select 1 from orbit.social_follows f
-                      where f.platform = l.platform and f.owner_user_id = l.user_id
-                        and f.follower_id = i.social_account_id and f.followed_id = l.account_id)
-         and exists (select 1 from orbit.social_follows f
-                      where f.platform = l.platform and f.owner_user_id = l.user_id
-                        and f.follower_id = l.account_id and f.followed_id = i.social_account_id)`)
-      followsBy.set(f.person_id, { ...followsBy.get(f.person_id), [f.platform]: true });
-  const timeZone = src.inUse.size && user?.timezone ? user.timezone : void 0;
-  const labels = new Map(
-    (await db2.sql`
-        select person_id, closeness, updated_at from orbit.tie_labels
-         where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[])`).map((l) => [l.person_id, { closeness: Number(l.closeness), at: iso2(l.updated_at) }])
-  );
-  for (const { row, person } of people) {
-    relationship.set(person.id, row.relationship_type ?? null);
-    const messages = toTieMessages(msgsBy.get(person.id) ?? []);
-    const intro2 = introsBy.get(person.id) ?? [];
-    const mutual = mutualBy.get(person.id) ?? [];
-    const warmth = warmthBy.get(person.id) ?? [];
-    const toned = (msgsBy.get(person.id) ?? []).filter(
-      (m) => m.provider === "gmail" || m.provider === "linkedin"
-    );
-    const rapport = readTone ? gatherRapport(
-      toned.map((m) => ({
-        at: iso2(m.sent_at),
-        inbound: m.direction === "in",
-        automated: !!m.automated,
-        participants: Math.max(2, Number(m.participant_count ?? 1) + 1),
-        channel: m.provider === "linkedin" ? "linkedin" : "email",
-        reading: m.rapport,
-        fromEmail: m.from_addr ?? void 0
-      }))
-    ) : [];
-    histories.set(person.id, {
-      name: person.firstName || void 0,
-      messages,
-      meetings: meetingsBy.get(person.id) ?? [],
-      intros: intro2.length,
-      introRole: intro2.includes("they_introduced_you") ? "they_introduced_you" : intro2[0],
-      shared: sharedContext({
-        person,
-        user: { school: user?.school ?? void 0, currentCity: user?.current_city ?? void 0 },
-        userEmployers,
-        affiliations: affs.get(person.id) ?? []
-      }),
-      linkedinConnected: connected.has(person.id),
-      connectedAt: connected.get(person.id),
-      noteWarmth: warmth,
-      mutualScores: mutual.map((m) => m.score),
-      mutualNames: mutual.map((m) => m.name),
-      label: labels.get(person.id),
-      ...rapport.length ? { rapport } : {},
-      ...followsBy.has(person.id) ? { follows: followsBy.get(person.id) } : {},
-      ...timeZone ? { timeZone } : {}
-    });
-  }
-  return { people: people.map((p2) => p2.person), histories, relationship };
-}
-function toTieMessages(rows) {
-  const out = rows.map((m) => ({
-    at: iso2(m.sent_at),
-    direction: m.direction,
-    channel: channelOf(m),
-    threadParticipants: Math.max(2, Number(m.participant_count ?? 1) + 1),
-    threadId: m.thread_id,
-    automated: !!m.automated || m.direction === "in" && !!m.from_addr && isAtsSender(m.from_addr),
-    // a chat message with nothing written counts as light engagement (plan 43 §3.8)
-    ...m.has_words === false ? { words: false } : {}
-  })).sort((a, b) => a.at.localeCompare(b.at));
-  const lastOut = /* @__PURE__ */ new Map();
-  const prevDir = /* @__PURE__ */ new Map();
-  for (const m of out) {
-    const t = new Date(m.at).getTime();
-    if (m.direction === "in" && !m.automated && prevDir.get(m.threadId) === "out") {
-      const hrs = (t - lastOut.get(m.threadId)) / HOUR;
-      if (hrs >= 0) m.isReplyLatencyHours = hrs;
-    }
-    if (m.direction === "out") lastOut.set(m.threadId, t);
-    prevDir.set(m.threadId, m.direction);
-  }
-  return out;
-}
-async function scorePeople2(db2, userId, opts) {
-  const { now } = opts;
-  const src = opts.sources ?? NO_SOURCES;
-  const [u2] = await db2.sql`
-    select settings from orbit.users where id = ${userId}::uuid`;
-  let calibration = readCalibration(u2?.settings ?? {});
-  const { people, histories, relationship } = await loadHistories(
-    db2,
-    userId,
-    now,
-    opts.personIds,
-    src,
-    opts.structural ?? true
-  );
-  if (opts.fit) {
-    const labelled = [...histories.entries()].filter(([, h]) => h.label);
-    if (labelled.length >= CALIBRATION_MIN_LABELS) {
-      const fitted = fitCalibration(
-        labelled.map(([, h]) => ({
-          z: scoreTie({ ...h, label: void 0 }, now).z,
-          closeness: h.label.closeness
-        }))
-      );
-      if (fitted) {
-        calibration = fitted;
-        await db2.sql`
-          update orbit.users set settings = settings || jsonb_build_object('tie_calibration',
-            ${{ a: fitted.a, c: fitted.c, n: labelled.length, fittedAt: now.toISOString() }}::jsonb)
-           where id = ${userId}::uuid`;
-      }
-    }
-  }
-  const rows = people.map((p2) => {
-    const h = histories.get(p2.id);
-    const tie = scoreTie(h, now, TIE_WEIGHTS, calibration);
-    const score = FLOOR_TYPES.has(relationship.get(p2.id) ?? "") ? Math.max(80, tie.score) : tie.score;
-    const share = shareScore(h, now, TIE_WEIGHTS, calibration);
-    const exists2 = !tie.facts.never || h.linkedinConnected || h.intros > 0 || !!h.follows?.instagram || !!h.follows?.x;
-    const lastAt = [
-      ...h.messages.filter((m) => !m.automated && m.threadParticipants <= 9).map((m) => m.at),
-      ...h.meetings.map((m) => m.at)
-    ].sort().pop();
-    return {
-      id: p2.id,
-      score,
-      share,
-      band: tieBand(score),
-      features: tie.features,
-      contributions: tie.contributions,
-      explanation: tie.explanation,
-      model: tie.modelVersion,
-      strength: exists2 ? score / 100 : 0,
-      last: lastAt ?? null,
-      hiddenLast: null
-    };
-  });
-  if (src.hidden.length && rows.length) {
-    const ids = rows.map((r) => r.id);
-    const hiddenLast = new Map(
-      (await db2.sql`
-          select x.person_id, max(x.at) as at from (
-            select m.from_person_id as person_id, m.sent_at as at from orbit.messages m
-             where m.user_id = ${userId}::uuid and m.provider = any(${src.hidden}::text[])
-               and m.from_person_id = any(${ids}::uuid[])
-            union all
-            select unnest(m.to_person_ids), m.sent_at from orbit.messages m
-             where m.user_id = ${userId}::uuid and m.provider = any(${src.hidden}::text[])
-               and m.to_person_ids && ${ids}::uuid[]
-            union all
-            select d.person_id, (d.day + 1)::timestamptz from orbit.text_days d
-             where d.user_id = ${userId}::uuid and 'imessage' = any(${src.hidden}::text[])
-               and d.person_id = any(${ids}::uuid[])) x
-           group by x.person_id`).map((r) => [r.person_id, iso2(r.at)])
-    );
-    for (const r of rows) r.hiddenLast = hiddenLast.get(r.id) ?? null;
-  }
-  for (const part2 of chunks(rows, 500)) {
-    const json2 = JSON.stringify(part2);
-    await db2.sql`
-      insert into orbit.tie_scores (user_id, person_id, score, share_score, band, features, contributions,
-                                    explanation, model_version, computed_at)
-      select ${userId}::uuid, (r ->> 'id')::uuid, (r ->> 'score')::smallint, (r ->> 'share')::smallint, r ->> 'band',
-             r -> 'features', r -> 'contributions', array(select jsonb_array_elements_text(r -> 'explanation')),
-             r ->> 'model', ${now}::timestamptz
-        from jsonb_array_elements(${json2}::jsonb) r
-      on conflict (user_id, person_id) do update set
-        score = excluded.score, share_score = excluded.share_score, band = excluded.band, features = excluded.features,
-        contributions = excluded.contributions, explanation = excluded.explanation,
-        model_version = excluded.model_version, computed_at = excluded.computed_at
-      where (orbit.tie_scores.score, orbit.tie_scores.share_score, orbit.tie_scores.band, orbit.tie_scores.features,
-             orbit.tie_scores.contributions, orbit.tie_scores.explanation, orbit.tie_scores.model_version)
-            is distinct from (excluded.score, excluded.share_score, excluded.band, excluded.features,
-                              excluded.contributions, excluded.explanation, excluded.model_version)`;
-    await db2.sql`
-      update orbit.people p set strength = (r ->> 'strength')::real,
-             last_interaction_at = case
-               when r ->> 'last' is not null then (r ->> 'last')::timestamptz
-               when r ->> 'hiddenLast' is not null
-                    and p.last_interaction_at <= (r ->> 'hiddenLast')::timestamptz + interval '1 day' then null
-               else p.last_interaction_at end,
-             scored_at = now()
-        from jsonb_array_elements(${json2}::jsonb) r
-       where p.id = (r ->> 'id')::uuid and p.user_id = ${userId}::uuid`;
-  }
-  return { scored: rows.length, calibration };
-}
-var FULL_RESCORE_DAYS = 7;
-async function fullRescoreDue(db2, userId) {
-  const [r] = await db2.sql`
-    select min(scored_at) < now() - make_interval(days => ${FULL_RESCORE_DAYS}) as due from orbit.people
-     where user_id = ${userId}::uuid and not is_self and deleted_at is null and merged_into is null`;
-  return r?.due === true;
-}
-async function changedPeople(db2, userId) {
-  const rows = await db2.sql`
-    with live as (
-      select id, scored_at, updated_at from orbit.people
-       where user_id = ${userId}::uuid and not is_self and deleted_at is null and merged_into is null),
-    since as (select coalesce(min(scored_at), '-infinity'::timestamptz) as t from live),
-    touched as (
-      select m.from_person_id as id, m.updated_at as at from orbit.messages m, since
-       where m.user_id = ${userId}::uuid and m.updated_at > since.t and m.from_person_id is not null
-      union all
-      select unnest(m.to_person_ids), m.updated_at from orbit.messages m, since
-       where m.user_id = ${userId}::uuid and m.updated_at > since.t
-      union all
-      select unnest(e.attendee_person_ids),
-             case when e.start_at <= now() then greatest(e.updated_at, e.start_at) else e.updated_at end
-        from orbit.calendar_events e, since
-       where e.user_id = ${userId}::uuid and (e.updated_at > since.t or e.start_at between since.t and now())
-      union all
-      select t.a_person_id, t.updated_at from orbit.ties t, since
-       where t.user_id = ${userId}::uuid and t.updated_at > since.t
-      union all
-      select t.b_person_id, t.updated_at from orbit.ties t, since
-       where t.user_id = ${userId}::uuid and t.updated_at > since.t
-      union all
-      select a.person_id, a.updated_at from orbit.affiliations a, since
-       where a.user_id = ${userId}::uuid and a.updated_at > since.t
-      union all
-      select l.person_id, l.updated_at from orbit.tie_labels l, since
-       where l.user_id = ${userId}::uuid and l.updated_at > since.t
-      union all
-      select unnest(n.person_ids), n.updated_at from orbit.notes n, since
-       where n.user_id = ${userId}::uuid and n.updated_at > since.t
-      union all
-      select i.person_id, i.created_at from orbit.person_identities i, since
-       where i.user_id = ${userId}::uuid and i.created_at > since.t
-      -- plan 43: texts a signed-in student's browser sent, and accounts attached to people
-      union all
-      select d.person_id, d.updated_at from orbit.text_days d, since
-       where d.user_id = ${userId}::uuid and d.updated_at > since.t
-      union all
-      select l.person_id, l.updated_at from orbit.social_links l, since
-       where l.user_id = ${userId}::uuid and l.updated_at > since.t)
-    select l.id from live l
-     where l.scored_at is null or l.updated_at > l.scored_at
-        or exists (select 1 from touched x where x.id = l.id and x.at > l.scored_at)
-     order by l.id`;
-  return rows.map((r) => r.id);
-}
-
 // supabase/functions/orbit-worker/handlers/score.ts
 var SCORE_PAGE = 100;
 function scoreHandlers(deps) {
@@ -47548,7 +47953,7 @@ function scoreHandlers(deps) {
       const now = ctx.now();
       await refreshTies(ctx.db, job.userId, now, { personIds: now_ });
       const sources = await sourcesFor(ctx.db, job.userId, offered2);
-      await scorePeople2(ctx.db, job.userId, { now, personIds: now_, sources });
+      await scorePeople(ctx.db, job.userId, { now, personIds: now_, sources });
     },
     /**
      * The nightly rebuild: the calibration is refit first from the labelled people, then the tie inference starts
@@ -47575,11 +47980,13 @@ function scoreHandlers(deps) {
           select settings from orbit.users where id = ${job.userId}::uuid`;
         const before = readCalibration(u2?.settings ?? {});
         const sources = await sourcesFor(ctx.db, job.userId, offered2);
-        const r = await scorePeople2(ctx.db, job.userId, { now, personIds: labelled, fit: true, sources });
+        const r = await scorePeople(ctx.db, job.userId, { now, personIds: labelled, fit: true, sources });
         refit2 = r.calibration?.a !== before?.a || r.calibration?.c !== before?.c;
       }
       const full = job.payload.full === true || refit2 || await fullRescoreDue(ctx.db, job.userId);
       const runKey = job.dedupeKey ?? `score.user:${job.userId}:${now.toISOString()}`;
+      if (!await poolBuilt(ctx.db, job.userId) || await studentJobsChanged(ctx.db, job.userId))
+        await queueFullBuild(ctx.queue, job.userId, now, "nightly");
       await ctx.queue.enqueue({
         kind: "score.ties",
         userId: job.userId,
@@ -47619,13 +48026,18 @@ function scoreHandlers(deps) {
           dedupeKey: `${runKey}:page:${i}`
         });
     },
+    "connectors.build": async (job, ctx) => {
+      if (!job.userId) throw new JobSkipped("no_user");
+      const sources = await sourcesFor(ctx.db, job.userId, offered2);
+      await runConnectorBuild(ctx.db, ctx.queue, job.userId, job.payload, ctx.now(), sources);
+    },
     "score.page": async (job, ctx) => {
       if (!job.userId) throw new JobSkipped("no_user");
       const raw = Array.isArray(job.payload.personIds) ? job.payload.personIds : [];
       const ids = [...new Set(raw.filter(isUuid))];
       const now = ctx.now();
       if (ids.length)
-        await scorePeople2(ctx.db, job.userId, {
+        await scorePeople(ctx.db, job.userId, {
           now,
           personIds: ids,
           sources: await sourcesFor(ctx.db, job.userId, offered2)
@@ -47838,15 +48250,15 @@ async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
     (o) => o.logoUrl && isLinkedInImage(o.logoUrl) && /^\d+$/.test(o.companyId ?? o.schoolId ?? "")
   );
   if (!linked.length) return 0;
-  const keyOf2 = (o) => companyNameKey(o.company ?? o.school ?? "");
-  const keys = [...new Set(linked.map(keyOf2).filter(Boolean))];
+  const keyOf3 = (o) => companyNameKey(o.company ?? o.school ?? "");
+  const keys = [...new Set(linked.map(keyOf3).filter(Boolean))];
   const rows = keys.length ? await cache4.getMany(keys).catch(() => ({})) : {};
   const copies = /* @__PURE__ */ new Map();
   let kept = 0;
   await Promise.all(
     linked.map(async (o) => {
       const id = o.companyId ?? o.schoolId;
-      const key2 = keyOf2(o);
+      const key2 = keyOf3(o);
       const row = key2 ? rows[key2] : void 0;
       let url;
       if (row?.companyId === id && row.logoUrl) url = row.logoUrl;
@@ -49326,7 +49738,7 @@ function searchHandlers(deps) {
           apiKey,
           baseUrl,
           storeLogo: storageLogoWriter(url, serviceKey, doFetch),
-          sleep: deps.sleep ?? ((ms2) => new Promise((res) => setTimeout(res, ms2))),
+          sleep: deps.sleep ?? ((ms3) => new Promise((res) => setTimeout(res, ms3))),
           random: deps.random ?? Math.random,
           clock: deps.clock ?? Date.now
         },
@@ -49363,7 +49775,7 @@ function searchHandlers(deps) {
           baseUrl,
           storeLogo: storageLogoWriter(url, serviceKey, doFetch),
           logosBase: logosPublicBase(url),
-          sleep: deps.sleep ?? ((ms2) => new Promise((res) => setTimeout(res, ms2))),
+          sleep: deps.sleep ?? ((ms3) => new Promise((res) => setTimeout(res, ms3))),
           random: deps.random ?? Math.random,
           clock: deps.clock ?? Date.now,
           targetTake: targetTake(ctx.db)
@@ -49400,7 +49812,7 @@ function searchHandlers(deps) {
           fetch: doFetch,
           apiKey,
           baseUrl,
-          sleep: deps.sleep ?? ((ms2) => new Promise((r) => setTimeout(r, ms2))),
+          sleep: deps.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3))),
           random: deps.random ?? Math.random,
           clock: deps.clock ?? Date.now
         },
@@ -49443,7 +49855,7 @@ function searchHandlers(deps) {
           apiKey,
           baseUrl,
           claude: deps.claude,
-          sleep: deps.sleep ?? ((ms2) => new Promise((r) => setTimeout(r, ms2))),
+          sleep: deps.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3))),
           random: deps.random ?? Math.random,
           clock: deps.clock ?? Date.now,
           targetTake: targetTake(ctx.db),
@@ -49525,7 +49937,7 @@ async function removeSocialRows(db2, userId, platform, o = {}) {
 // supabase/functions/_shared/social/firstDays.ts
 var SYNC_CALLS_PER_RUN = 3;
 var FIRST_CHATS = 60;
-var DAY21 = 864e5;
+var DAY22 = 864e5;
 async function patchSocialState(db2, userId, platform, patch) {
   await db2.sql`
     update orbit.integration_accounts
@@ -49652,7 +50064,7 @@ async function runSocialSync(db2, queue, adapters, userId, o) {
         await offerFollowBacks(db2, queue, userId, platform, me);
       }
       await listAfterExchange(db2, userId);
-      if (adapters.targets && (!state.targetsAt || o.now.getTime() - Date.parse(state.targetsAt) >= DAY21)) {
+      if (adapters.targets && (!state.targetsAt || o.now.getTime() - Date.parse(state.targetsAt) >= DAY22)) {
         await save2({ targetsAt: o.now.toISOString() });
         await matchTargets(db2, adapters.targets, userId, { now: o.now });
       }
@@ -49914,8 +50326,8 @@ function socialHandlers(deps) {
     if (!account2) throw new JobSkipped("not_connected");
     return { userId, account: account2 };
   }
-  const later = async (ctx, job, ms2, tag) => {
-    const at = new Date(ctx.now().getTime() + ms2);
+  const later = async (ctx, job, ms3, tag) => {
+    const at = new Date(ctx.now().getTime() + ms3);
     await ctx.queue.enqueue(
       {
         kind: job.kind,
@@ -49923,7 +50335,7 @@ function socialHandlers(deps) {
         payload: job.payload,
         dedupeKey: `${job.kind}:${job.userId}:${tag}:${job.msgId}:${at.toISOString()}`
       },
-      { delaySec: Math.max(1, Math.ceil(ms2 / 1e3)) }
+      { delaySec: Math.max(1, Math.ceil(ms3 / 1e3)) }
     );
   };
   return {
@@ -50057,8 +50469,8 @@ function socialHandlers(deps) {
       }
       const out = await runLookup(ctx.db, adapter, lookupId, { now: ctx.now(), offered: offered2 });
       if (out.status !== "waiting") return;
-      const ms2 = out.retryAt ? Math.max(MIN, out.retryAt.getTime() - ctx.now().getTime()) + unevenMs(2 * MIN, random) : unevenMs(LOOKUP_SOON_MS, random);
-      await later(ctx, job, ms2, "resume");
+      const ms3 = out.retryAt ? Math.max(MIN, out.retryAt.getTime() - ctx.now().getTime()) + unevenMs(2 * MIN, random) : unevenMs(LOOKUP_SOON_MS, random);
+      await later(ctx, job, ms3, "resume");
     }
   };
 }
@@ -50093,7 +50505,7 @@ function sourceHandlers(deps = {}) {
             select l.person_id from orbit.tie_labels l where l.user_id = ${userId}::uuid
                and l.person_id = any(${ids}::uuid[])`).map((r) => r.person_id);
         if (labelled.length)
-          await scorePeople2(ctx.db, userId, {
+          await scorePeople(ctx.db, userId, {
             now,
             personIds: labelled,
             fit: true,
@@ -50103,7 +50515,7 @@ function sourceHandlers(deps = {}) {
       }
       const part2 = pages[page2];
       if (part2?.length)
-        await scorePeople2(ctx.db, userId, { now, personIds: part2, sources: src, structural: pass > 1 });
+        await scorePeople(ctx.db, userId, { now, personIds: part2, sources: src, structural: pass > 1 });
       const next = page2 + 1 < pages.length ? { pass, page: page2 + 1 } : pass < SWITCH_PASSES ? { pass: pass + 1, page: 0 } : null;
       if (next) {
         const runKey = typeof job.payload.runKey === "string" ? job.payload.runKey : job.dedupeKey ?? `sources.switch:${userId}:${job.msgId}`;
@@ -50199,11 +50611,11 @@ async function pollXDms(db2, userId, deps) {
     const chat = chatOf.get(m.chatId);
     if (chat) await deps.writer(db2, userId, { platform: "x", chat, message: m });
   }
-  let newest = cursor;
-  for (const e of events) if (newer(e.id, newest)) newest = e.id;
+  let newest2 = cursor;
+  for (const e of events) if (newer(e.id, newest2)) newest2 = e.id;
   await saveXState(db2, userId, {
     dmReadAt: now().toISOString(),
-    ...newest ? { dmCursor: newest } : {}
+    ...newest2 ? { dmCursor: newest2 } : {}
   });
   return { events: events.length, messages: messages.length, first };
 }
@@ -50374,7 +50786,8 @@ var HEAVY_KINDS = /* @__PURE__ */ new Set([
   "score.ties",
   "score.page",
   "score.person",
-  "sources.switch"
+  "sources.switch",
+  "connectors.build"
 ]);
 var HEAVY_PER_TICK = 1;
 var HEAVY_QUEUES = new Set(
@@ -50391,6 +50804,7 @@ var RESERVE_MS = {
   "score.page": 2e4,
   "score.ties": 2e4,
   "sources.switch": 2e4,
+  "connectors.build": 2e4,
   search_census: 58e3,
   search_reading: 58e3,
   company_facts_sync: 3e4,

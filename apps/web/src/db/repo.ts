@@ -9,6 +9,10 @@ import type {
   Touchpoint,
 } from '@orbit/core';
 import {
+  buildTieHistory,
+  CONNECTOR_RULE_VERSION,
+  connectorEvidenceOf,
+  connectorFieldsOf,
   fitCalibration,
   gatherRapport,
   keepTouch,
@@ -16,10 +20,12 @@ import {
   newId,
   type OptionalSource,
   pairsFromEdges,
+  qualifyConnector,
   type RapportSource,
   replyRapport,
   type TieCalibration,
   type TieHistory,
+  type TieHistoryInput,
   type TieRapport,
   tieStrength,
   warmthValue,
@@ -226,16 +232,43 @@ async function labelsFor(userId: string): Promise<Map<string, TieHistory['label'
 
 const calibrationKey = (userId: string) => `tie-calibration:${userId}`;
 
+/**
+ * What scoring a tie writes on the person: the score, and the warm-connector pool entry beside it (graph/connectors.ts),
+ * so the pool is stored and every warm-path consumer reads it instead of working it out again. Someone no longer in the
+ * pool has the entry cleared.
+ */
 function tieFields(
   r: TieStrength,
-): Pick<Person, 'strength' | 'strengthBreakdown' | 'tieScore' | 'tieBand' | 'tieExplanation'> {
+): Pick<
+  Person,
+  | 'strength'
+  | 'strengthBreakdown'
+  | 'tieScore'
+  | 'tieBand'
+  | 'tieExplanation'
+  | 'connectorReason'
+  | 'connectorStrength'
+  | 'connectorAt'
+> {
   return {
     strength: r.strength,
     strengthBreakdown: r.breakdown,
     tieScore: r.tie.score,
     tieBand: r.tie.band,
     tieExplanation: r.tie.explanation,
+    ...connectorFieldsOf(r.connector),
   };
+}
+
+const poolKey = (userId: string) => `warmConnectors:rule:${userId}`;
+
+/**
+ * Whether this browser's warm-connector pool was built under the current rule (local mode; an account's pool is the
+ * server's). False after an update that changed the rule, until the next full rescore builds it again.
+ */
+export async function connectorPoolCurrent(userId: string): Promise<boolean> {
+  if (isServerUser(userId)) return true;
+  return (await db.kv.get(poolKey(userId)))?.value === CONNECTOR_RULE_VERSION;
 }
 
 /**
@@ -250,6 +283,32 @@ export async function recomputePersonStrength(
   if (!person) return undefined;
   // account mode: orbit-api scores from the whole mailbox; this browser only holds a slice of it
   if (isServerUser(person.userId)) return person;
+  const { input, calibration, touches } = await tieInputOf(person);
+  const r = tieStrength(input, now, calibration);
+  const last = r.breakdown.lastInteractionAt;
+  const fields = { ...tieFields(r), lastInteractionAt: last, interactionCount: touches };
+  await db.people.update(personId, { ...fields, updatedAt: now.toISOString() });
+  return { ...person, ...fields };
+}
+
+/**
+ * Build one person's warm-connector entry again without rescoring them (local mode): after a closeness rating, which
+ * is evidence for the pool (4 or 5 of 5) but whose effect on the score waits for the daily rescore, so the page can
+ * still say what the model thought.
+ */
+export async function recomputePersonConnector(personId: string, now = new Date()): Promise<void> {
+  const person = await db.people.get(personId);
+  if (!person || isServerUser(person.userId)) return;
+  const { input } = await tieInputOf(person);
+  const connector = qualifyConnector(connectorEvidenceOf(input, buildTieHistory(input), now), now);
+  await db.people.update(personId, connectorFieldsOf(connector));
+}
+
+/** What scoring one person reads: their touches (sources in use), jobs, notes, rating, replies and the calibration. */
+async function tieInputOf(
+  person: Person,
+): Promise<{ input: TieHistoryInput; calibration?: TieCalibration; touches: number }> {
+  const personId = person.id;
   const inUse = await inUseNow(person.userId);
   const [all, affiliations, ctx, notes, label, calibration] = await Promise.all([
     db.touchpoints.where('personId').equals(personId).toArray(),
@@ -266,8 +325,8 @@ export async function recomputePersonStrength(
   const tps = counted(all, inUse);
   const rapport = (await rapportByPerson(person.userId, tps, inUse, personId)).get(personId);
   const mutuals = person.strengthBreakdown?.tieScore?.mutuals ?? [];
-  const r = tieStrength(
-    {
+  return {
+    input: {
       person,
       touchpoints: tps,
       affiliations,
@@ -278,13 +337,9 @@ export async function recomputePersonStrength(
       ...(label ? { label: { closeness: label.closeness, at: label.updatedAt } } : {}),
       ...(rapport?.length ? { rapport } : {}),
     },
-    now,
-    calibration?.value as TieCalibration | undefined,
-  );
-  const last = r.breakdown.lastInteractionAt;
-  const fields = { ...tieFields(r), lastInteractionAt: last, interactionCount: tps.length };
-  await db.people.update(personId, { ...fields, updatedAt: now.toISOString() });
-  return { ...person, ...fields };
+    calibration: calibration?.value as TieCalibration | undefined,
+    touches: tps.length,
+  };
 }
 
 /**
@@ -374,4 +429,6 @@ export async function recomputeAllStrengths(userId: string, now = new Date()): P
   await db.transaction('rw', db.people, async () => {
     for (const u of updates) await db.people.update(u.id, u.changes);
   });
+  // the whole pool was built just now, under this rule
+  await db.kv.put({ key: poolKey(userId), value: CONNECTOR_RULE_VERSION });
 }

@@ -116,6 +116,9 @@ async function knows(userId: string, id: string, name: string, org: string): Pro
     strength: 0.7,
     tieScore: 80,
     interactionCount: 5,
+    // they write to each other: a close tie, in the stored warm-connector pool
+    connectorReason: 'email',
+    connectorStrength: 0.75,
     sources: ['manual'],
     isHuman: true,
     tags: [],
@@ -356,7 +359,13 @@ describe('Find people at X, where the role is open', { timeout: 60_000 }, () => 
   it('someone the student knows who left the company can make the intro', async () => {
     const kenji = await knows(user.id, 'p_kenji', 'Kenji Mori', 'Acme');
     await knows(user.id, 'p_stranger', 'Sam Poe', 'Initech');
-    await db.people.update('p_stranger', { tieScore: 0, strength: 0, interactionCount: 0 });
+    await db.people.update('p_stranger', {
+      tieScore: 0,
+      strength: 0,
+      interactionCount: 0,
+      connectorReason: undefined,
+      connectorStrength: undefined,
+    });
     const left = { kind: 'employment', isCurrent: false, nameRaw: 'Bask Health', endDate: '2025-06-01' };
     await db.affiliations.bulkPut([
       { id: 'af1', userId: user.id, personId: kenji.id, ...left },

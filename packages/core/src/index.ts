@@ -30,6 +30,7 @@ export * from './entity/phone';
 export * from './entity/resolve';
 export * from './entity/social';
 export { transliterate } from './entity/translit';
+export * from './graph/connectors';
 export * from './graph/edges';
 export * from './graph/hopFit';
 export * from './graph/introWeb';

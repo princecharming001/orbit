@@ -20,7 +20,7 @@ test.describe('Cold pitches', () => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.getByText('Tom Kessler')).toHaveCount(0);
 
-    await page.goto('people/p904');
+    await page.goto('people/p905');
     const line = page.getByTestId('person-cold-pitch');
     await expect(line).toContainText('Cold pitch. Orbit keeps them out of suggestions.');
     await expect(line).not.toContainText(/[!—]/);

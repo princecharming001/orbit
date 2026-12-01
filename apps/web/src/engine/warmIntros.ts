@@ -8,13 +8,17 @@
  * One lookup per target is shared for a few minutes, so the Map's warm intros and its routes (engine/graph.ts
  * `reachPerson`, which adds Village introducers as candidates) ask Village once, and its answer is kept on this
  * device for a week.
+ *
+ * An intro is a warm path, so its introducer must be in the stored warm-connector pool (graph/connectors.ts) unless
+ * the caller asks for all connections (the Map's toggle, and the route candidates, which routing filters itself).
  */
 import type { Person, User } from '@orbit/core';
-import { linkedInSlug, normalizeCompany, normalizeLinkedInUrl } from '@orbit/core';
+import { linkedInSlug, normalizeCompany, normalizeLinkedInUrl, storedConnector } from '@orbit/core';
 import { db } from '../db/schema';
 import { mockVillagePaths, usesMockConnectors } from '../integrations/connectorsMock';
 import { readPrefs, writePrefs } from '../integrations/prefs';
 import { type VillagePath, villageConfigured, villageLookup } from '../integrations/village';
+import type { WarmPool } from './graph';
 
 export type WarmthWord = 'warm' | 'good' | 'a stretch';
 
@@ -107,13 +111,31 @@ function sharedLookup(
   return p;
 }
 
-/** Warm intro paths to a person or a company, warmest first. Never throws; empty when there are none. */
+/**
+ * Warm intro paths to a person or a company, warmest first, through close ties only unless `pool` is `all` (an
+ * introducer Orbit does not have, or has only as a connection, is then left out). Never throws; empty when there are
+ * none.
+ */
 export async function warmIntrosFor(
   user: Pick<User, 'id'>,
   target: { person?: Person; company?: string },
-  opts: { signal?: AbortSignal; limit?: number } = {},
+  opts: { signal?: AbortSignal; limit?: number; pool?: WarmPool } = {},
 ): Promise<WarmIntro[]> {
   const limit = opts.limit ?? 4;
+  const all = await allWarmIntros(user, target, { ...opts, limit: opts.pool === 'all' ? limit : 50 });
+  if (opts.pool === 'all' || !all.length) return all;
+  const ids = [...new Set(all.map((w) => w.introducer.personId).filter((id): id is string => !!id))];
+  const people = await db.people.bulkGet(ids);
+  const close = new Set(people.filter((p) => !!p && !!storedConnector(p)).map((p) => p!.id));
+  return all.filter((w) => !!w.introducer.personId && close.has(w.introducer.personId)).slice(0, limit);
+}
+
+async function allWarmIntros(
+  user: Pick<User, 'id'>,
+  target: { person?: Person; company?: string },
+  opts: { signal?: AbortSignal; limit: number },
+): Promise<WarmIntro[]> {
+  const limit = opts.limit;
   try {
     if (usesMockConnectors(user.id)) {
       const paths = await mockVillagePaths(

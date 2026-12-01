@@ -5,6 +5,7 @@
  */
 import type { Person, User } from '@orbit/core';
 import { TIE_BAND_LABELS, TIE_LABEL_MIDPOINTS, type TieBand, tieBand } from '@orbit/core';
+import { recomputePersonConnector } from '../db/repo';
 import { db, type TieLabelRow } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { writeFromServer } from './serverSync';
@@ -131,7 +132,12 @@ export async function rateCloseness(
     if (!r.ok) return { ok: false, message: r.message };
     // the server has it: kept here without queueing it to go up again
     await writeFromServer('tie_labels', [row as unknown as Record<string, unknown>], user.id);
-  } else await db.tieLabels.put(row);
+  } else {
+    await db.tieLabels.put(row);
+    // the rating is evidence: 4 or 5 of 5 puts them in the warm-connector pool, stored at once (the score itself
+    // takes the rating at the daily rescore, so the page can still say what the model thought)
+    await recomputePersonConnector(personId, now);
+  }
   return { ok: true, view: scoreViewOf(person, row) };
 }
 

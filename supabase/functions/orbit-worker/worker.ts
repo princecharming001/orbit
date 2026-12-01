@@ -131,6 +131,7 @@ export const HEAVY_KINDS: ReadonlySet<string> = new Set([
   'score.page',
   'score.person',
   'sources.switch',
+  'connectors.build',
 ]);
 /**
  * One a tick (plan 34 A7): with three, score.page runs shared one isolate's 2 s CPU allowance and 38 of them died
@@ -158,6 +159,7 @@ export const RESERVE_MS: Readonly<Record<string, number>> = {
   'score.page': 20_000,
   'score.ties': 20_000,
   'sources.switch': 20_000,
+  'connectors.build': 20_000,
   search_census: 58_000,
   search_reading: 58_000,
   company_facts_sync: 30_000,

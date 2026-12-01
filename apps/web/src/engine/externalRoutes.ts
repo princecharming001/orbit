@@ -118,7 +118,10 @@ export async function externalCandidates(
     targetMutuals(user, target, opts).catch(() => undefined),
     // the demo's Village paths are made from reachPerson's own routes: nothing new, and it would loop
     !usesMockConnectors(user.id) && villageAvailable(user)
-      ? warmIntrosFor(user, { person: target }, { limit: 10, signal: opts.signal }).catch(() => [])
+      ? // every introducer: routing keeps to the pool itself, and the Map's "All connections" needs the rest
+        warmIntrosFor(user, { person: target }, { limit: 10, signal: opts.signal, pool: 'all' }).catch(
+          () => [],
+        )
       : Promise.resolve([]),
   ]);
   const out: ExternalCandidate[] = [];

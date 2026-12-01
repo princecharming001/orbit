@@ -1,8 +1,9 @@
 /**
  * Warm paths on the server (§4): the user's graph from orbit.people, tie_scores, ties and intro_requests in the core
  * routing shape; Unipile mutuals and Village introducers gathered (30-day cache) and stored as ties; then core's
- * `rankWarmPaths` for a person and `rankCompanyTargets` for a company. Each path gets a stable id (a hash of the
- * user and its nodes) and the names of its nodes.
+ * `rankWarmPaths` for a person and `rankCompanyTargets` for a company, whose first hops are the stored warm-connector
+ * pool only (people.connector_reason, paths/connectors.ts). Each path gets a stable id (a hash of the user and its
+ * nodes) and the names of its nodes.
  */
 import {
   pairKeyOf,
@@ -46,6 +47,7 @@ import { iso, num } from '../rows.ts';
 import { requestReads } from '../search/reading.ts';
 import type { Services } from '../services.ts';
 import { hiddenPeople, NO_SOURCES, offeredOf, type SourcesInUse, sourcesFor } from '../sources/states.ts';
+import { poolBuilt, queueFullBuild } from './connectorJob.ts';
 import {
   type ExternalResult,
   type ExternalTarget,
@@ -59,6 +61,8 @@ const DAY = 86_400_000;
 
 export interface GraphPerson extends RoutePerson {
   displayName: string;
+  /** in the stored warm-connector pool (people.connector_reason): may be asked for an introduction */
+  connector?: boolean;
   title?: string;
   org?: string;
   isAlumni: boolean;
@@ -71,6 +75,11 @@ export interface UserGraph {
   selfId: string | null;
   people: Map<string, GraphPerson>;
   pairs: Map<string, TiePair>;
+  /**
+   * The stored warm-connector pool among these people (people.connector_reason, paths/connectors.ts): the only first
+   * hops a route takes. Read with the people, never worked out here.
+   */
+  connectors: Set<string>;
   /** pairs the student said do not really know each other (plan 21 §3.5), keyed `${a}|${b}` with a < b */
   blocked: Set<string>;
 }
@@ -95,6 +104,7 @@ type GraphPersonRow = {
   last_interaction_at: Date | null;
   score: number | null;
   reciprocity: unknown;
+  connector_reason: string | null;
 };
 
 type GraphTieRow = {
@@ -115,7 +125,8 @@ type GraphTieRow = {
  */
 const personColumns = (hidden: string) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
        o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
-       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
+       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score,
+       ts.features->'reciprocity' as reciprocity, p.connector_reason
   from orbit.people p
   left join orbit.organizations o on o.id = p.org_id
   left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
@@ -172,29 +183,34 @@ async function graphContext(
   now: Date,
   src: SourcesInUse = NO_SOURCES,
 ): Promise<GraphContext> {
-  const intros = await db.sql<GraphContext['intros'][number]>`
-    select introducer_person_id, status, asked_at, outcome_at from orbit.intro_requests
-     where user_id = ${userId}::uuid and introducer_person_id is not null`;
-  const goals = await db.sql<{ targets: { organizations?: string[] } }>`
-    select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`;
+  // five reads that do not depend on each other, at once (the connection pool has room): each /paths/find waited on
+  // them one after another
+  const [intros, goals, owes, blockedRows, hidden] = await Promise.all([
+    db.sql<GraphContext['intros'][number]>`
+      select introducer_person_id, status, asked_at, outcome_at from orbit.intro_requests
+       where user_id = ${userId}::uuid and introducer_person_id is not null`,
+    db.sql<{ targets: { organizations?: string[] } }>`
+      select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`,
+    db.sql<{ person_id: string }>`
+      select distinct m.from_person_id as person_id from orbit.threads t
+        join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
+       where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
+         and t.provider <> all(${src.excluded.providers}::text[])
+         and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY)}::timestamptz`,
+    db.sql<{ a_person_id: string; b_person_id: string }>`
+      select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`,
+    hiddenPeople(db, userId, src),
+  ]);
   const targetOrgs = new Set(
     goals.flatMap((g) => g.targets?.organizations ?? []).map((o) => o.toLowerCase().trim()),
   );
-  const owes = await db.sql<{ person_id: string }>`
-    select distinct m.from_person_id as person_id from orbit.threads t
-      join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
-     where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
-       and t.provider <> all(${src.excluded.providers}::text[])
-       and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY)}::timestamptz`;
-  const blockedRows = await db.sql<{ a_person_id: string; b_person_id: string }>`
-    select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`;
   return {
     intros,
     targetOrgs,
     owes: new Set(owes.map((o) => o.person_id)),
     blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
     src,
-    hidden: await hiddenPeople(db, userId, src),
+    hidden,
   };
 }
 
@@ -225,7 +241,14 @@ function graphPerson(r: GraphPersonRow, c: GraphContext, now: Date): GraphPerson
     linkedinUrl: r.linkedin_url ?? undefined,
     memberId: r.linkedin_member_id ?? undefined,
     doNotContact: r.do_not_contact,
+    ...(r.connector_reason ? { connector: true } : {}),
   };
+}
+
+/** Add a person to a loaded graph, and to its connector pool when they are in it. */
+function putPerson(g: UserGraph, p: GraphPerson): void {
+  g.people.set(p.id, p);
+  if (p.connector) g.connectors.add(p.id);
 }
 
 const tieKey = (a: string, b: string, kind: string) => `${a}|${b}|${kind}`;
@@ -307,9 +330,14 @@ async function loadWhole(
 function graphOf(userId: string, now: Date, ctx: GraphContext, rows: GraphPersonRow[]): LoadedGraph {
   let selfId: string | null = null;
   const people = new Map<string, GraphPerson>();
+  const connectors = new Set<string>();
   for (const r of rows) {
     if (r.is_self) selfId = r.id;
-    else people.set(r.id, graphPerson(r, ctx, now));
+    else {
+      const p = graphPerson(r, ctx, now);
+      people.set(r.id, p);
+      if (p.connector) connectors.add(p.id);
+    }
   }
   return {
     userId,
@@ -317,6 +345,7 @@ function graphOf(userId: string, now: Date, ctx: GraphContext, rows: GraphPerson
     ctx,
     selfId,
     people,
+    connectors,
     pairs: new Map(),
     blocked: ctx.blocked,
     ties: new Map(),
@@ -461,7 +490,7 @@ async function extendNeighbourhood(
         `select ${personColumns('$3')} and p.id = any($2::uuid[])`,
         [g.userId, fresh, g.ctx.src.hidden],
       );
-      for (const r of rows) if (!r.is_self) g.people.set(r.id, graphPerson(r, g.ctx, g.now));
+      for (const r of rows) if (!r.is_self) putPerson(g, graphPerson(r, g.ctx, g.now));
       // a tie between a fresh person and one already here may be of any kind now that both are inside
       addTies(g, await tiesTouching(db, g.userId, fresh, [...depth.keys()]));
     }
@@ -726,19 +755,43 @@ export async function createPerson(
   return id;
 }
 
+/**
+ * The mutual and Village ties of one lookup, in one statement (it was one insert per tie: a target with twenty mutuals
+ * waited on twenty round trips). Rows for the same pair and kind are merged first, as one upsert after another left
+ * them: the larger weight and the later last-seen, the last confidence and evidence, the first first-seen.
+ */
 export async function upsertTies(db: Db, ties: TieRow[]): Promise<void> {
-  for (const t of ties)
-    await db.sql`
-      insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
-                              last_seen_at)
-      values (${t.user_id}::uuid, ${t.a_person_id}::uuid, ${t.b_person_id}::uuid, ${t.kind}, ${t.weight}::real,
-              ${t.confidence}::real, ${t.evidence}::jsonb, ${t.last_seen_at}::timestamptz, ${t.last_seen_at}::timestamptz)
-      on conflict (user_id, a_person_id, b_person_id, kind) do update set
-        weight = greatest(orbit.ties.weight, excluded.weight), confidence = excluded.confidence,
-        evidence = excluded.evidence, last_seen_at = greatest(orbit.ties.last_seen_at, excluded.last_seen_at)
-      where (orbit.ties.weight, orbit.ties.confidence, orbit.ties.evidence, orbit.ties.last_seen_at)
-            is distinct from (greatest(orbit.ties.weight, excluded.weight), excluded.confidence, excluded.evidence,
-                              greatest(orbit.ties.last_seen_at, excluded.last_seen_at))`;
+  if (!ties.length) return;
+  const merged = new Map<string, TieRow & { first_seen_at: string }>();
+  for (const t of ties) {
+    const k = `${t.user_id}|${t.a_person_id}|${t.b_person_id}|${t.kind}`;
+    const cur = merged.get(k);
+    merged.set(
+      k,
+      cur
+        ? {
+            ...t,
+            weight: Math.max(cur.weight, t.weight),
+            last_seen_at:
+              Date.parse(cur.last_seen_at) > Date.parse(t.last_seen_at) ? cur.last_seen_at : t.last_seen_at,
+            first_seen_at: cur.first_seen_at,
+          }
+        : { ...t, first_seen_at: t.last_seen_at },
+    );
+  }
+  await db.sql`
+    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                            last_seen_at)
+    select (r ->> 'user_id')::uuid, (r ->> 'a_person_id')::uuid, (r ->> 'b_person_id')::uuid, r ->> 'kind',
+           (r ->> 'weight')::real, (r ->> 'confidence')::real, r -> 'evidence', (r ->> 'first_seen_at')::timestamptz,
+           (r ->> 'last_seen_at')::timestamptz
+      from jsonb_array_elements(${JSON.stringify([...merged.values()])}::jsonb) r
+    on conflict (user_id, a_person_id, b_person_id, kind) do update set
+      weight = greatest(orbit.ties.weight, excluded.weight), confidence = excluded.confidence,
+      evidence = excluded.evidence, last_seen_at = greatest(orbit.ties.last_seen_at, excluded.last_seen_at)
+    where (orbit.ties.weight, orbit.ties.confidence, orbit.ties.evidence, orbit.ties.last_seen_at)
+          is distinct from (greatest(orbit.ties.weight, excluded.weight), excluded.confidence, excluded.evidence,
+                            greatest(orbit.ties.last_seen_at, excluded.last_seen_at))`;
 }
 
 async function externalFor(s: Services, userId: string, target: ExternalTarget): Promise<ExternalResult> {
@@ -790,6 +843,9 @@ export async function findPaths(
   const now = s.now();
   // plan 43 §3.2: which optional sources count for this student
   const src = await sourcesFor(db, userId, offeredOf(s.env));
+  // the warm-connector pool is read with the people, never worked out here: one never built under the current rule
+  // is built now in the background (routes until then start only with the people already in it)
+  if (!(await poolBuilt(db, userId))) await queueFullBuild(s.queue, userId, now, 'paths');
   let goalKind: GoalKind | undefined;
   if (req.goalId) {
     const [g] = await db.sql<{ kind: GoalKind }>`
@@ -863,6 +919,8 @@ export async function findPaths(
         people: g.people,
         pairs: g.pairs,
         blockedPairs: g.blocked,
+        // the hard rule: only a qualified warm connector (the stored pool) is asked for an introduction
+        connectors: g.connectors,
         now,
       });
     let chosen = rank(targets);
@@ -953,6 +1011,7 @@ export async function findPaths(
       people: g.people,
       pairs: g.pairs,
       blockedPairs: g.blocked,
+      connectors: g.connectors,
       now,
     });
   let r = rank();
@@ -1010,7 +1069,9 @@ async function learnMemberIds(
 
 /**
  * The target's LinkedIn mutuals with member ids, best first: the introducers of the ranked routes in order, then the
- * other mutuals by the student's tie score. Blocked pairs are left out (nothing to weigh).
+ * other mutuals, close ties (the stored warm-connector pool, the only people a route starts with by default) before
+ * connections only, each by the student's tie score. The hop_evidence job reads the first few in full, so the day's
+ * LinkedIn reads go to people a route can start with. Blocked pairs are left out (nothing to weigh).
  */
 export function mutualsToWeigh(
   g: UserGraph,
@@ -1032,9 +1093,15 @@ export function mutualsToWeigh(
     const before = p.nodes[p.nodes.length - 2];
     if (before && ids.has(before) && ok(before) && !out.includes(before)) out.push(before);
   }
+  const close = (id: string) => (g.connectors.has(id) ? 1 : 0);
   const rest = [...ids]
     .filter((id) => ok(id) && !out.includes(id))
-    .sort((a, b) => (g.people.get(b)?.score ?? 0) - (g.people.get(a)?.score ?? 0) || a.localeCompare(b));
+    .sort(
+      (a, b) =>
+        close(b) - close(a) ||
+        (g.people.get(b)?.score ?? 0) - (g.people.get(a)?.score ?? 0) ||
+        a.localeCompare(b),
+    );
   return [...out, ...rest];
 }
 
@@ -1090,6 +1157,7 @@ export function bestReach(
     people: g.people,
     pairs: g.pairs,
     blockedPairs: g.blocked,
+    connectors: g.connectors,
     now,
     limit: 1,
   });

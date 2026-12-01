@@ -157,6 +157,10 @@ export namespace Row {
     listed?: boolean | null;
     /** plan 43 §3.3: `${platform}:${account id}` of the account the person was made from */
     source_account?: string | null;
+    /** the warm-connector pool entry (graph/connectors.ts); absent on rows from before the columns */
+    connector_reason?: string | null;
+    connector_strength?: number | null;
+    connector_at?: Ts | null;
     merged_into: Uuid | null;
     created_at: Ts;
     updated_at: Ts;
@@ -642,6 +646,18 @@ export function tieScoreToRow(t: TieScoreSummary, userId: Uuid, personId: Uuid, 
  * `orbit.people` (+ its identities and tie score) → `Person`. `emails` come from the email identities (the primary
  * address first); `strength`, `strengthBreakdown` and the tie fields from `tie_scores` when given.
  */
+/** The stored warm-connector entry of a row, under the Person's names (graph/connectors.ts storedConnector reads it). */
+function storedPoolEntry(
+  r: Pick<Row.People, 'connector_reason' | 'connector_strength' | 'connector_at'>,
+): Pick<Person, 'connectorReason' | 'connectorStrength' | 'connectorAt'> {
+  if (!r.connector_reason) return {};
+  return {
+    connectorReason: r.connector_reason as Person['connectorReason'],
+    connectorStrength: Number(r.connector_strength ?? 0),
+    ...(r.connector_at ? { connectorAt: r.connector_at } : {}),
+  };
+}
+
 export function personFromRow(
   r: Row.People,
   extra: { identities?: Row.PersonIdentities[]; tieScore?: Row.TieScores; interactionCount?: number } = {},
@@ -689,6 +705,7 @@ export function personFromRow(
     hiddenAt: u(r.hidden_at),
     doNotContact: r.do_not_contact || undefined,
     private: r.private || undefined,
+    ...storedPoolEntry(r),
     summary: u(r.summary),
     tags: r.tags,
     notes: u(r.notes),

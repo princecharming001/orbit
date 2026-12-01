@@ -1,6 +1,6 @@
 import type { User } from '@orbit/core';
 import { decodeMimeWords, parseAddressList } from '@orbit/core';
-import { notify, recomputeAllStrengths } from '../db/repo';
+import { connectorPoolCurrent, notify, recomputeAllStrengths } from '../db/repo';
 import { db } from '../db/schema';
 import {
   currentGoogleToken,
@@ -264,7 +264,11 @@ export async function dailyMaintenance(user: User, now = new Date()): Promise<vo
       .equals(user.id)
       .filter((b) => b.kind === 'daily' && b.briefDate === today)
       .first();
-    if (existing) return;
+    if (existing) {
+      // an update that changed who counts as a warm connector builds the stored pool again, once
+      if (!(await connectorPoolCurrent(user.id))) await recomputeAllStrengths(user.id, now);
+      return;
+    }
     await recomputeAllStrengths(user.id, now);
     await generateBrief(user, 'daily', now);
   } finally {

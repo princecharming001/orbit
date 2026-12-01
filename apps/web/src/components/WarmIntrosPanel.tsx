@@ -5,24 +5,29 @@
  */
 import type { Person, User } from '@orbit/core';
 import { useEffect, useState } from 'react';
+import type { WarmPool } from '../engine/graph';
 import { type WarmIntro, warmIntrosFor } from '../engine/warmIntros';
 import { Button, Chip, cx } from '../ui';
 import { askLabel, useIntroAsks } from './DraftDrawer';
 
-/** Warm intro paths to a person or a company (undefined while they load; empty when warm intros are off). */
+/**
+ * Warm intro paths to a person or a company (undefined while they load; empty when warm intros are off), through close
+ * ties unless `pool` is `all` (the Map's toggle).
+ */
 export function useWarmIntros(
   user: User | undefined,
   target?: Person,
   company?: string,
+  pool: WarmPool = 'close',
 ): WarmIntro[] | undefined {
   const [intros, setIntros] = useState<WarmIntro[]>();
-  const key = target ? `p:${target.id}` : company ? `c:${company}` : '';
+  const key = target ? `p:${target.id}:${pool}` : company ? `c:${company}:${pool}` : '';
   useEffect(() => {
     if (!key || !user) return;
     setIntros(undefined);
     const ctrl = new AbortController();
     let live = true;
-    warmIntrosFor(user, target ? { person: target } : { company }, { signal: ctrl.signal })
+    warmIntrosFor(user, target ? { person: target } : { company }, { signal: ctrl.signal, pool })
       .then((r) => live && setIntros(r))
       .catch(() => live && setIntros([]));
     return () => {
@@ -41,17 +46,20 @@ export function WarmIntrosPanel({
   onAsk,
   isAsking,
   className,
+  pool,
 }: {
   user: User;
   target?: Person;
   company?: string;
+  /** the Map's toggle: close ties only (the default), or all connections */
+  pool?: WarmPool;
   /** draft an intro request from this person to that one (the map's own "Ask X for an intro") */
   onAsk: (connectorId: string, targetId: string, warmth: number) => void;
   /** that request is being drafted: its button spins */
   isAsking?: (connectorId: string, targetId: string) => boolean;
   className?: string;
 }) {
-  const intros = useWarmIntros(user, target, company);
+  const intros = useWarmIntros(user, target, company, pool);
   const asks = useIntroAsks(user.id);
   if (!intros?.length) return null;
   return (

@@ -5,7 +5,14 @@
  * visit. The actions write the message and return it, so the role's pane shows it under the person: a referral ask
  * to someone they know, a first message to an alum, an intro request through a friend.
  */
-import { normalizeCompany, type OutboundMessage, type RoleMatch, schoolShort, type User } from '@orbit/core';
+import {
+  normalizeCompany,
+  type OutboundMessage,
+  type RoleMatch,
+  schoolShort,
+  storedConnector,
+  type User,
+} from '@orbit/core';
 import { db } from '../db/schema';
 import {
   addCompanyFind,
@@ -84,10 +91,9 @@ async function readReach(userId: string, company: string): Promise<ReachRead> {
     .sort((a, b) => b.route.score - a.route.score)
     .slice(0, PER_COMPANY);
   const vias = await db.people.bulkGet(warm.map((c) => c.route.via!.id));
-  // the same test the Path column uses for "someone the student knows" (pathsFor)
-  const left = (r.former ?? []).find(
-    ({ person: p }) => (p.tieScore ?? 0) > 0 || p.interactionCount > 0 || p.strength > 0.15,
-  )?.person;
+  // an introducer, so a close tie: someone in the stored warm-connector pool (graph/connectors.ts), never a person the
+  // student is only connected to
+  const left = (r.former ?? []).find(({ person: p }) => !!storedConnector(p))?.person;
   return {
     intros: warm.map((c, i) => ({
       via: { id: c.route.via!.id, name: c.route.via!.name, photoUrl: vias[i]?.photoUrl },

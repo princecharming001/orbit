@@ -17,7 +17,7 @@ import { filterPeople, rankPeople } from './search';
 import { draftLists } from './today';
 
 const NOW = new Date('2026-10-06T10:00:00');
-const PITCHER = 'p904';
+const PITCHER = 'p905';
 
 let user: User;
 beforeAll(async () => {

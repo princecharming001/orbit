@@ -65,8 +65,19 @@ const ARLAN = person('p_arlan', 'Arlan Rakhmetzhanov', {
   linkedinMemberId: 'm_arlan',
   linkedinConnectedOn: undefined,
 });
-const NOAH = person('p_noah', 'Noah Kim', { linkedinMemberId: 'm_noah', strength: 0.65 });
-const JAI = person('p_jai', 'Jai Patel', { linkedinMemberId: 'm_jai', strength: 0.4 });
+// the student messages both (the stored warm-connector pool): either may be asked about Arlan
+const NOAH = person('p_noah', 'Noah Kim', {
+  linkedinMemberId: 'm_noah',
+  strength: 0.65,
+  connectorReason: 'dm',
+  connectorStrength: 0.85,
+});
+const JAI = person('p_jai', 'Jai Patel', {
+  linkedinMemberId: 'm_jai',
+  strength: 0.4,
+  connectorReason: 'email',
+  connectorStrength: 0.7,
+});
 const mutuals = [NOAH, JAI];
 const candidates = mutuals.map((m) => ({ introducerId: m.id, kind: 'linkedin_mutual' as const }));
 

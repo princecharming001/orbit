@@ -2420,6 +2420,8 @@ var KIND_QUEUE = {
   "score.page": "orbit_score",
   "score.ties": "orbit_score",
   "score.person": "orbit_score",
+  // the warm-connector pool built without a score: some people, or everyone a page a job (paths/connectorJob.ts)
+  "connectors.build": "orbit_score",
   friend_shares_refresh: "orbit_score",
   // plan 43: a source switched on, off or removed: rescore twice, the friend projection, the graph mark
   "sources.switch": "orbit_score",
@@ -19447,6 +19449,13 @@ function networkState(mode, visible, importing) {
   return visible > 0 ? "ready" : "empty";
 }
 
+// packages/core/src/graph/connectors.ts
+var CONNECTOR_RULE_VERSION = 1;
+var ADJACENT_MONTHS = 6;
+var DAY9 = 864e5;
+var YEAR2 = 365.25 * DAY9;
+var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY9;
+
 // packages/core/src/scoring/rapport.ts
 var RAPPORT_CUES = [
   "asks_about_you",
@@ -21480,7 +21489,7 @@ var INBOX_MAX_DAYS = 30;
 var INBOX_DEFAULT_LIMIT = 25;
 var INBOX_MAX_LIMIT = 50;
 var PARALLEL_READS = 8;
-var DAY9 = 864e5;
+var DAY10 = 864e5;
 function inboxOptions(b) {
   const days = Math.min(
     INBOX_MAX_DAYS,
@@ -21619,7 +21628,7 @@ async function readLinkedIn(deps2, userId, o) {
     select status, last_synced_at from orbit.integration_accounts
      where user_id = ${userId}::uuid and provider = 'linkedin' and external_account_id is not null`;
   if (acct?.status !== "active") return { items: [], status: "not_connected", syncedAt: null };
-  const since2 = new Date(deps2.now.getTime() - o.days * DAY9);
+  const since2 = new Date(deps2.now.getTime() - o.days * DAY10);
   const like = o.query ? `%${o.query.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
   const hidden = [...deps2.hidden ?? NO_SOURCES.hidden];
   const rows = await deps2.db.sql`
@@ -22207,7 +22216,7 @@ function personalizedPageRank(adj, source2, opts = {}) {
 // packages/core/src/graph/route.ts
 var USER_NODE = "user";
 var sigmoid = (x) => 1 / (1 + Math.exp(-x));
-var DAY10 = 864e5;
+var DAY11 = 864e5;
 function pAsk(f2) {
   return sigmoid(
     -2 + 4 * Math.max(0, Math.min(100, f2.score)) / 100 + 0.8 * Math.max(0, Math.min(1, f2.reciprocity ?? 0)) + (f2.introducedUserBefore ? 0.6 : 0) + (f2.sharesGoalTargetOrg ? 0.3 : 0) - (f2.askedRecently ? 0.7 : 0) - (f2.owesReply ? 0.5 : 0)
@@ -22294,9 +22303,12 @@ function usable(p2, now) {
   if (!p2 || p2.hidden) return false;
   if (p2.declinedIntroAt) {
     const t = new Date(p2.declinedIntroAt).getTime();
-    if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY10) return false;
+    if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY11) return false;
   }
   return true;
+}
+function mayAsk(connectors, p2) {
+  return !connectors || connectors.has(p2.id) || p2.pAsk !== void 0;
 }
 var strength = (t, now) => decayedTieWeight(t, now) * t.confidence;
 function strongestTie(pair, now) {
@@ -22307,7 +22319,7 @@ function strongestSupport(pair, now) {
   return [...pair.ties].filter((t) => SUPPORT_ONLY_TIE_KINDS.has(t.kind)).sort((x, y) => strength(y, now) - strength(x, now))[0];
 }
 function pairIsOld(pair, now) {
-  const cutoff = now.getTime() - OLD_EVIDENCE_YEARS * 365.25 * DAY10;
+  const cutoff = now.getTime() - OLD_EVIDENCE_YEARS * 365.25 * DAY11;
   let newest = pair.lastSeenAt ? new Date(pair.lastSeenAt).getTime() : Number.NaN;
   for (const t of pair.ties) {
     const ev = t.evidence;
@@ -22430,6 +22442,7 @@ function routingGraph(input, pairs, now, mutuals = /* @__PURE__ */ new Set()) {
   const floor = firstHopFloor(input.goal);
   for (const p2 of input.people.values()) {
     if (p2.id === input.targetId || !usable(p2, now)) continue;
+    if (!mayAsk(input.connectors, p2)) continue;
     const mutual = mutuals.has(p2.id);
     const score2 = mutual ? Math.max(p2.score, MUTUAL_MIN_SCORE) : p2.score;
     const passes = p2.score > 0 && p2.score >= floor;
@@ -22492,7 +22505,7 @@ function rankWarmPaths(input) {
         hops.push({ fromId: from, toId: to, p: a, kind: "strength" });
         p2 *= a;
         const last = input.people.get(to)?.lastContactAt;
-        if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY10) old = true;
+        if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY11) old = true;
         continue;
       }
       const pair = pairs.get(pk(from, to));
@@ -24191,6 +24204,22 @@ async function runReadingStep(db2, deps2, userId, accountId, now, opts = {}) {
   return step;
 }
 
+// supabase/functions/_shared/paths/connectorJob.ts
+var POOL_STAMP = "connectors_rule";
+async function poolBuilt(db2, userId) {
+  const [u2] = await db2.sql`
+    select settings ->> ${POOL_STAMP} as v from orbit.users where id = ${userId}::uuid`;
+  return Number(u2?.v) === CONNECTOR_RULE_VERSION;
+}
+async function queueFullBuild(queue, userId, now, why) {
+  await queue.enqueue({
+    kind: "connectors.build",
+    userId,
+    payload: { full: true, why },
+    dedupeKey: `connectors.build:${userId}:full:${now.toISOString().slice(0, 13)}`
+  });
+}
+
 // supabase/functions/_shared/paths/externalCandidates.ts
 var EXTERNAL_CACHE_MS = 30 * 864e5;
 var MUTUAL_WEIGHT = 0.3;
@@ -24464,11 +24493,12 @@ async function deleteTies(db2, userId, aId, bId, kinds, keep2 = [], by = { actor
 }
 
 // supabase/functions/_shared/paths/find.ts
-var DAY11 = 864e5;
+var DAY12 = 864e5;
 var TIE_KIND_SET = new Set(TIE_KINDS);
 var personColumns = (hidden) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
        o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
-       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
+       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score,
+       ts.features->'reciprocity' as reciprocity, p.connector_reason
   from orbit.people p
   left join orbit.organizations o on o.id = p.org_id
   left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
@@ -24493,29 +24523,32 @@ var SLIM_EVIDENCE = `jsonb_strip_nulls(jsonb_build_object(${RANKING_EVIDENCE_KEY
 var TIE_COLUMNS = (slim) => `t.a_person_id, t.b_person_id, t.kind, t.weight, t.confidence, ${slim ? SLIM_EVIDENCE : "t.evidence"} as evidence,
    t.first_seen_at, t.last_seen_at`;
 async function graphContext(db2, userId, now, src = NO_SOURCES) {
-  const intros = await db2.sql`
-    select introducer_person_id, status, asked_at, outcome_at from orbit.intro_requests
-     where user_id = ${userId}::uuid and introducer_person_id is not null`;
-  const goals = await db2.sql`
-    select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`;
+  const [intros, goals, owes, blockedRows, hidden] = await Promise.all([
+    db2.sql`
+      select introducer_person_id, status, asked_at, outcome_at from orbit.intro_requests
+       where user_id = ${userId}::uuid and introducer_person_id is not null`,
+    db2.sql`
+      select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`,
+    db2.sql`
+      select distinct m.from_person_id as person_id from orbit.threads t
+        join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
+       where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
+         and t.provider <> all(${src.excluded.providers}::text[])
+         and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY12)}::timestamptz`,
+    db2.sql`
+      select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`,
+    hiddenPeople(db2, userId, src)
+  ]);
   const targetOrgs = new Set(
     goals.flatMap((g) => g.targets?.organizations ?? []).map((o) => o.toLowerCase().trim())
   );
-  const owes = await db2.sql`
-    select distinct m.from_person_id as person_id from orbit.threads t
-      join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
-     where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
-       and t.provider <> all(${src.excluded.providers}::text[])
-       and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY11)}::timestamptz`;
-  const blockedRows = await db2.sql`
-    select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`;
   return {
     intros,
     targetOrgs,
     owes: new Set(owes.map((o) => o.person_id)),
     blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
     src,
-    hidden: await hiddenPeople(db2, userId, src)
+    hidden
   };
 }
 function graphPerson(r, c, now) {
@@ -24529,7 +24562,7 @@ function graphPerson(r, c, now) {
     score: r.score ?? 0,
     reciprocity: num(r.reciprocity),
     sharesGoalTargetOrg: !!org && c.targetOrgs.has(org.toLowerCase().trim()),
-    askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY11),
+    askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY12),
     introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
     owesReply: c.owes.has(r.id),
     lastContactAt: iso(r.last_interaction_at) ?? void 0,
@@ -24540,8 +24573,13 @@ function graphPerson(r, c, now) {
     isAlumni: r.is_alumni,
     linkedinUrl: r.linkedin_url ?? void 0,
     memberId: r.linkedin_member_id ?? void 0,
-    doNotContact: r.do_not_contact
+    doNotContact: r.do_not_contact,
+    ...r.connector_reason ? { connector: true } : {}
   };
+}
+function putPerson(g, p2) {
+  g.people.set(p2.id, p2);
+  if (p2.connector) g.connectors.add(p2.id);
 }
 var tieKey = (a, b, kind) => `${a}|${b}|${kind}`;
 function tieOf(t, userId) {
@@ -24590,9 +24628,14 @@ async function loadWhole(db2, userId, now, slim, src = NO_SOURCES) {
 function graphOf(userId, now, ctx, rows) {
   let selfId = null;
   const people = /* @__PURE__ */ new Map();
+  const connectors = /* @__PURE__ */ new Set();
   for (const r of rows) {
     if (r.is_self) selfId = r.id;
-    else people.set(r.id, graphPerson(r, ctx, now));
+    else {
+      const p2 = graphPerson(r, ctx, now);
+      people.set(r.id, p2);
+      if (p2.connector) connectors.add(p2.id);
+    }
   }
   return {
     userId,
@@ -24600,6 +24643,7 @@ function graphOf(userId, now, ctx, rows) {
     ctx,
     selfId,
     people,
+    connectors,
     pairs: /* @__PURE__ */ new Map(),
     blocked: ctx.blocked,
     ties: /* @__PURE__ */ new Map(),
@@ -24700,7 +24744,7 @@ async function extendNeighbourhood(db2, g, added, learned) {
         `select ${personColumns("$3")} and p.id = any($2::uuid[])`,
         [g.userId, fresh, g.ctx.src.hidden]
       );
-      for (const r of rows) if (!r.is_self) g.people.set(r.id, graphPerson(r, g.ctx, g.now));
+      for (const r of rows) if (!r.is_self) putPerson(g, graphPerson(r, g.ctx, g.now));
       addTies(g, await tiesTouching(db2, g.userId, fresh, [...depth.keys()]));
     }
   }
@@ -24891,18 +24935,34 @@ async function createPerson(db2, userId, p2, source2) {
   return id;
 }
 async function upsertTies2(db2, ties) {
-  for (const t of ties)
-    await db2.sql`
-      insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
-                              last_seen_at)
-      values (${t.user_id}::uuid, ${t.a_person_id}::uuid, ${t.b_person_id}::uuid, ${t.kind}, ${t.weight}::real,
-              ${t.confidence}::real, ${t.evidence}::jsonb, ${t.last_seen_at}::timestamptz, ${t.last_seen_at}::timestamptz)
-      on conflict (user_id, a_person_id, b_person_id, kind) do update set
-        weight = greatest(orbit.ties.weight, excluded.weight), confidence = excluded.confidence,
-        evidence = excluded.evidence, last_seen_at = greatest(orbit.ties.last_seen_at, excluded.last_seen_at)
-      where (orbit.ties.weight, orbit.ties.confidence, orbit.ties.evidence, orbit.ties.last_seen_at)
-            is distinct from (greatest(orbit.ties.weight, excluded.weight), excluded.confidence, excluded.evidence,
-                              greatest(orbit.ties.last_seen_at, excluded.last_seen_at))`;
+  if (!ties.length) return;
+  const merged = /* @__PURE__ */ new Map();
+  for (const t of ties) {
+    const k = `${t.user_id}|${t.a_person_id}|${t.b_person_id}|${t.kind}`;
+    const cur = merged.get(k);
+    merged.set(
+      k,
+      cur ? {
+        ...t,
+        weight: Math.max(cur.weight, t.weight),
+        last_seen_at: Date.parse(cur.last_seen_at) > Date.parse(t.last_seen_at) ? cur.last_seen_at : t.last_seen_at,
+        first_seen_at: cur.first_seen_at
+      } : { ...t, first_seen_at: t.last_seen_at }
+    );
+  }
+  await db2.sql`
+    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                            last_seen_at)
+    select (r ->> 'user_id')::uuid, (r ->> 'a_person_id')::uuid, (r ->> 'b_person_id')::uuid, r ->> 'kind',
+           (r ->> 'weight')::real, (r ->> 'confidence')::real, r -> 'evidence', (r ->> 'first_seen_at')::timestamptz,
+           (r ->> 'last_seen_at')::timestamptz
+      from jsonb_array_elements(${JSON.stringify([...merged.values()])}::jsonb) r
+    on conflict (user_id, a_person_id, b_person_id, kind) do update set
+      weight = greatest(orbit.ties.weight, excluded.weight), confidence = excluded.confidence,
+      evidence = excluded.evidence, last_seen_at = greatest(orbit.ties.last_seen_at, excluded.last_seen_at)
+    where (orbit.ties.weight, orbit.ties.confidence, orbit.ties.evidence, orbit.ties.last_seen_at)
+          is distinct from (greatest(orbit.ties.weight, excluded.weight), excluded.confidence, excluded.evidence,
+                            greatest(orbit.ties.last_seen_at, excluded.last_seen_at))`;
 }
 async function externalFor(s, userId, target) {
   const accountId = await linkedinAccountOf(s.db, userId);
@@ -24944,6 +25004,7 @@ async function findPaths(s, userId, req) {
   const db2 = s.db;
   const now = s.now();
   const src = await sourcesFor(db2, userId, offeredOf(s.env));
+  if (!await poolBuilt(db2, userId)) await queueFullBuild(s.queue, userId, now, "paths");
   let goalKind;
   if (req.goalId) {
     const [g2] = await db2.sql`
@@ -25008,6 +25069,8 @@ async function findPaths(s, userId, req) {
       people: g2.people,
       pairs: g2.pairs,
       blockedPairs: g2.blocked,
+      // the hard rule: only a qualified warm connector (the stored pool) is asked for an introduction
+      connectors: g2.connectors,
       now
     });
     let chosen = rank3(targets);
@@ -25086,6 +25149,7 @@ async function findPaths(s, userId, req) {
     people: g.people,
     pairs: g.pairs,
     blockedPairs: g.blocked,
+    connectors: g.connectors,
     now
   });
   let r = rank2();
@@ -25144,7 +25208,10 @@ function mutualsToWeigh(g, targetId, paths, candidateIds) {
     const before = p2.nodes[p2.nodes.length - 2];
     if (before && ids.has(before) && ok(before) && !out.includes(before)) out.push(before);
   }
-  const rest = [...ids].filter((id) => ok(id) && !out.includes(id)).sort((a, b) => (g.people.get(b)?.score ?? 0) - (g.people.get(a)?.score ?? 0) || a.localeCompare(b));
+  const close2 = (id) => g.connectors.has(id) ? 1 : 0;
+  const rest = [...ids].filter((id) => ok(id) && !out.includes(id)).sort(
+    (a, b) => close2(b) - close2(a) || (g.people.get(b)?.score ?? 0) - (g.people.get(a)?.score ?? 0) || a.localeCompare(b)
+  );
   return [...out, ...rest];
 }
 async function queueHopEvidence(s, userId, g, targetId, paths, ext) {
@@ -25177,6 +25244,7 @@ function bestReach(g, personId, goal, now) {
     people: g.people,
     pairs: g.pairs,
     blockedPairs: g.blocked,
+    connectors: g.connectors,
     now,
     limit: 1
   });
@@ -38881,9 +38949,9 @@ async function readWorkdayJob(net, token2, path, o = {}) {
 }
 
 // supabase/functions/_shared/roles/boards.ts
-var DAY12 = 864e5;
+var DAY13 = 864e5;
 var RATE_LIMIT_RETRY_MS = 3 * 36e5;
-var UNSEEN_CLOSE_MS = 7 * DAY12;
+var UNSEEN_CLOSE_MS = 7 * DAY13;
 var READ_MS = {
   greenhouse: 4e3,
   lever: 15e3,
@@ -39510,6 +39578,12 @@ async function label3(ctx) {
              computed_at = ${now}::timestamptz
        where user_id = ${userId}::uuid and person_id = ${personId}::uuid`;
     await ctx.db.sql`update orbit.people set strength = ${score2 / 100}::real where id = ${personId}::uuid`;
+    await sqlQueue(ctx.db).enqueue({
+      kind: "connectors.build",
+      userId,
+      payload: { personIds: [personId] },
+      dedupeKey: `connectors.build:${personId}:label:${now.toISOString().slice(0, 16)}`
+    });
     return json(200, explainOf(personId, await scoreRow(ctx, personId)));
   }
   const queued2 = await sqlQueue(ctx.db).enqueue({

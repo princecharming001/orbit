@@ -1,3 +1,13 @@
+import {
+  type ConnectorEvidence,
+  connectorEvidence,
+  contactStints,
+  coworkerOverlap,
+  flaggedAsPitcher,
+  qualifyConnector,
+  studentStints,
+  type WarmConnector,
+} from '../graph/connectors';
 import { isChatChannel } from '../sources';
 import { isAtsSender } from '../text/email';
 import { normalizeCompany } from '../text/normalize';
@@ -1307,6 +1317,29 @@ export interface TieStrength {
   strength: number;
   breakdown: StrengthBreakdown;
   tie: TieScore;
+  /** in the warm-connector pool (graph/connectors.ts), and why; undefined when they are only a connection */
+  connector?: WarmConnector;
+}
+
+/**
+ * The warm-connector rule's evidence for one person from the browser's records: the same history the score reads, the
+ * student's resume against the person's jobs for coworkers, and the pitcher flag.
+ */
+export function connectorEvidenceOf(
+  input: Pick<TieHistoryInput, 'person' | 'userEmployers' | 'affiliations'>,
+  history: TieHistory,
+  now: Date = new Date(),
+): ConnectorEvidence {
+  const { person } = input;
+  const coworker = coworkerOverlap(
+    studentStints(input.userEmployers ?? []),
+    contactStints(input.affiliations ?? [], {
+      org: person.currentOrganizationRaw,
+      orgId: person.currentOrganizationId,
+    }),
+    now,
+  );
+  return connectorEvidence(history, { coworker, pitcher: flaggedAsPitcher(person), now });
 }
 
 /**
@@ -1335,8 +1368,10 @@ export function tieStrength(
     .filter((m) => m.name && m.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 5);
+  const connector = qualifyConnector(connectorEvidenceOf(input, history, now), now);
   return {
     strength: exists ? tie.score / 100 : 0,
+    ...(connector ? { connector } : {}),
     breakdown: {
       ...legacy.breakdown,
       tieScore: {
