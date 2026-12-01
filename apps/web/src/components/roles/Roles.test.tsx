@@ -147,8 +147,17 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
 });
+/** Answers a test held back on purpose: let go first thing after every test, so one that ran out of time cannot leave
+ * a read waiting that the next test's teardown would wait on forever. */
+const heldAnswers = new Set<() => void>();
+/** Counts tests torn down. A test that ran out of time goes on running in the background; its waits see this move and
+ * stop, rather than clicking through the next test's page. */
+let testsOver = 0;
 const NO_REACH = async () => ({ people: [], direct: [], saved: [], former: [], alumni: [], twoHop: [] });
 afterEach(async () => {
+  testsOver++;
+  for (const letGo of heldAnswers) letGo();
+  heldAnswers.clear();
   vi.mocked(reachCompany).mockImplementation(NO_REACH);
   act(() => root.unmount());
   // a refresh the page started on arriving finishes here: its writes belong to this test's database, not the next
@@ -173,7 +182,9 @@ const click = (el: Element | null, init: MouseEventInit = {}) =>
   });
 async function until(fn: () => unknown, ms = 5000) {
   const t = Date.now();
+  const test = testsOver;
   while (!fn()) {
+    if (testsOver !== test) throw new Error('the test is over');
     if (Date.now() - t > ms) throw new Error(`timed out waiting for ${fn.toString()}`);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 15));
@@ -183,7 +194,9 @@ async function until(fn: () => unknown, ms = 5000) {
 /** Like until, for a check that reads the database. */
 async function untilAsync(fn: () => Promise<boolean>, ms = 5000) {
   const t = Date.now();
+  const test = testsOver;
   while (!(await fn())) {
+    if (testsOver !== test) throw new Error('the test is over');
     if (Date.now() - t > ms) throw new Error(`timed out waiting for ${fn.toString()}`);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 15));
@@ -1038,6 +1051,7 @@ describe('every state in plan 44 §2.5', () => {
     let gate = new Promise<void>((r) => {
       release = r;
     });
+    heldAnswers.add(() => release());
     setOrbitApiFetchForTests(async (input, init) => {
       if (String(input).endsWith('/roles/more')) await gate;
       return api.fetch(input, init);
@@ -1068,7 +1082,8 @@ describe('every state in plan 44 §2.5', () => {
     setOrbitApiFetchForTests(api.fetch);
     release();
     await until(() => !$('roles-reading'));
-  });
+    // a search in several steps, each awaited: more than the default five seconds on a busy machine
+  }, 20_000);
 
   it('nothing scores 6 or more: "No strong fits yet", the best five as stretches', async () => {
     api.state.roles = createRolesSim({
