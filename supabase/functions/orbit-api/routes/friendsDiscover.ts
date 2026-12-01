@@ -244,6 +244,7 @@ async function toInvite(
        and (p.primary_email is not null or ${canMessage}::boolean)
        and p.display_name ~ '^[^[:space:]]+[[:space:]]+[^[:space:]]' and p.display_name !~ '@'
        and coalesce(p.relationship_type, '') <> 'recruiter'
+       and p.cold_pitch->>'verdict' is distinct from 'pitch'
        and not exists (select 1 from orbit.users u where p.primary_email is not null
                          and lower(u.email) = lower(p.primary_email) and u.deleted_at is null)
        and not exists (select 1 from orbit.friend_invites fi

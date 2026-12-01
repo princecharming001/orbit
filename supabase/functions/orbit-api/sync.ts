@@ -517,6 +517,19 @@ export const PUSH: Record<string, PushSpec> = {
       doNotContact: f('do_not_contact', 'boolean', z.boolean()),
       // plan 29 §A1: hidden from friends; the people_unshare trigger drops the projection row at once
       private: f('private', 'boolean', z.boolean()),
+      // the student's own word on a cold pitch (core text/coldPitch.ts); Orbit's own mark is set by the sweep
+      coldPitch: f(
+        'cold_pitch',
+        'jsonb',
+        z
+          .object({
+            verdict: z.enum(['pitch', 'not']),
+            by: z.enum(['orbit', 'student']),
+            reasons: z.array(z.string().max(200)).max(6).optional(),
+            at: tsS,
+          })
+          .nullable(),
+      ),
       // a fresh LinkedIn photo (or a Gravatar) the browser fetched for someone whose link had expired or was missing:
       // only those hosts, so a person's picture is never an arbitrary address (another is left out, not the person)
       photoUrl: lenient(

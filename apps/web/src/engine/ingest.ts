@@ -10,6 +10,7 @@ import type {
 import {
   addBusinessDays,
   answersOutreach,
+  coldPitchVerdict,
   detectOutOfOffice,
   emailDomain,
   heuristicSignal,
@@ -18,6 +19,7 @@ import {
   isAutoReply,
   isAutoReplyBody,
   isCalendarNotice,
+  isColdPitch,
   isRoleName,
   newId,
   normalizeEmail,
@@ -469,6 +471,22 @@ async function readReplies(user: User, newMessages: EmailMessage[], all: EmailMe
 /** Stages in which the student's ask is still waiting on the person's answer. */
 const AWAITING_ANSWER = new Set<CoffeeChat['stage']>(['outreach_sent', 'replied', 'no_response']);
 
+/** Someone flagged as a cold pitch, or whose thread reads as one: it never opens a pipeline card. */
+function pitchedInThread(person: Person, all: EmailMessage[]): boolean {
+  if (isColdPitch(person)) return true;
+  if (person.coldPitch?.by === 'student' || person.tags.length || person.notes?.trim()) return false;
+  return coldPitchVerdict({
+    messages: all.map((m) => ({
+      direction: m.direction === 'inbound' ? ('in' as const) : ('out' as const),
+      text: [m.subject, m.bodyText].filter(Boolean).join('\n'),
+      at: m.sentAt,
+      unsubscribe: Object.keys(m.headers ?? {}).some((k) => k.toLowerCase() === 'list-unsubscribe'),
+    })),
+    title: person.currentTitle,
+    headline: person.headline,
+  }).pitch;
+}
+
 async function processNetworkingThread(
   user: User,
   thread: EmailThread,
@@ -515,8 +533,9 @@ async function processNetworkingThread(
           .filter((c) => ACTIVE(c) && c.threadId === thread.id)
           .first();
   const firstOut = all.find((m) => m.direction === 'outbound');
-  // a chat starts from a thread the student wrote in: mail that only came in (a pitch, a newsletter) never makes one
-  if (!chat && beganOneToOne && firstOut) {
+  // a chat starts from a thread the student wrote in: mail that only came in (a pitch, a newsletter) never makes one,
+  // and neither does a pitch the student answered with a quick no (core text/coldPitch.ts)
+  if (!chat && beganOneToOne && firstOut && !pitchedInThread(person, all)) {
     chat = {
       id: newId('c'),
       userId: user.id,

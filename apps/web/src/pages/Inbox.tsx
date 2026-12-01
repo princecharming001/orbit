@@ -1,5 +1,11 @@
 import type { CalendarEvent, CoffeeChat, OutboundMessage, Person, Suggestion, User } from '@orbit/core';
-import { draftKindLabel, MESSAGE_KIND_LABELS, warmUpProgress } from '@orbit/core';
+import {
+  draftKindLabel,
+  isColdPitch,
+  keptOutOfSuggestions,
+  MESSAGE_KIND_LABELS,
+  warmUpProgress,
+} from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlarmClock, PenLine, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -193,14 +199,16 @@ export function InboxPage() {
   const byId = new Map(people.map((p) => [p.id, p]));
   // A draft already opened in the mail app or LinkedIn is under "Opened, not marked sent", not under To send as well.
   const latest = (briefs ?? []).sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
-  const { forToday, later } = draftLists(suggestions, outbound, latest, now);
+  const { forToday, later } = draftLists(suggestions, outbound, latest, now, byId);
   const pending = [...forToday, ...later];
   const started = startedDrafts(outbound).filter((o) => !byId.get(o.personId)?.hiddenAt);
   // the cards that are not a message to send (prep, a warm-up step, a question to answer), the brief's first
   const live = suggestions.filter(
     (s) =>
-      s.status === 'pending' ||
-      (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now),
+      (s.status === 'pending' ||
+        (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now)) &&
+      // a cold pitch is never a card here, even one the server raised before it knew
+      !(s.personId && isColdPitch(byId.get(s.personId))),
   );
   const { cards, more } = todayCards(live, latest, now);
   // a reply's question is answered in the chat (Needs you), not as a card here
@@ -262,13 +270,20 @@ export function InboxPage() {
   const quiet = chats
     .filter(
       (c) =>
-        wentQuiet(c, now) && !covered.has(c.id) && byId.get(c.personId) && !byId.get(c.personId)!.hiddenAt,
+        wentQuiet(c, now) &&
+        !covered.has(c.id) &&
+        byId.get(c.personId) &&
+        !keptOutOfSuggestions(byId.get(c.personId)),
     )
     .sort((a, b) => (a.lastOutboundAt ?? '').localeCompare(b.lastOutboundAt ?? ''));
   // warm-ups under way, so the page still says who is in progress and when the next step comes
   const warming = chats
     .filter(
-      (c) => c.stage === 'warming' && c.warmUp && byId.get(c.personId) && !byId.get(c.personId)!.hiddenAt,
+      (c) =>
+        c.stage === 'warming' &&
+        c.warmUp &&
+        byId.get(c.personId) &&
+        !keptOutOfSuggestions(byId.get(c.personId)),
     )
     .map((c) => ({
       chat: c,

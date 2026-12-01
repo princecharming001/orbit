@@ -24,6 +24,7 @@ import {
   generateCandidates,
   generateDraft,
   isBlocked,
+  isColdPitch,
   isQuietDay,
   isRuleSuggestion,
   liftOdds,
@@ -56,6 +57,7 @@ import {
 import { addTouchpoint, feedback, notify, recomputeAllStrengths } from '../db/repo';
 import { db } from '../db/schema';
 import { describeLlmFailure, hasLlm, llmDraft, llmSummary, toLlmError } from '../integrations/anthropic';
+import { refreshColdPitches } from './coldPitch';
 import { conversationWith, latestReply, linkedInRepliesByPerson, newer } from './conversation';
 import { researchOpeners } from './deepResearch';
 import { draftPlaybookFor } from './draftKnowledge';
@@ -431,6 +433,7 @@ const SCOPE_GLOBAL_KINDS = new Set<SuggestionKind>([
 
 /** Re-check everything pending against the current data without building a new brief (Today runs this on open). */
 export async function revalidatePending(userId: string, now = new Date()): Promise<number> {
+  await refreshColdPitches(userId, now);
   const inp = await ruleInput(userId, now);
   const retired = await revalidateSuggestions(userId, generateCandidates(inp), now);
   await retireMovedOnConfirmations(userId, now);
@@ -470,8 +473,10 @@ export async function ensureDrafts(user: User, ids: string[], now = new Date()):
     }
     const job = (async () => {
       const s = await db.suggestions.get(id);
-      if (s && s.status === 'pending' && !s.outboundMessageId && DRAFT_KIND[s.kind])
-        await draftForSuggestion(user, s, now);
+      if (!s || s.status !== 'pending' || s.outboundMessageId || !DRAFT_KIND[s.kind]) return;
+      // nothing is written to someone who only pitched the student
+      if (s.personId && isColdPitch(await db.people.get(s.personId))) return;
+      await draftForSuggestion(user, s, now);
     })();
     drafting.set(id, job);
     try {
@@ -2071,6 +2076,8 @@ export async function generateBrief(user: User, kind: Brief['kind'], now = new D
   const settings = await db.settings.get(user.id);
   await runTimedStageRules(user.id, settings?.maxBumps ?? 2, now);
   await recomputeAllStrengths(user.id, now);
+  // people who only pitched the student are marked first: the rules below skip them, and their cards are put away
+  await refreshColdPitches(user.id, now);
   const inp = await ruleInput(user.id, now);
   const cands = generateCandidates(inp);
   // validity pass first: nothing stale survives into (or next to) the new brief

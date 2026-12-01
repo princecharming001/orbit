@@ -1,4 +1,4 @@
-import { normalizeCompany } from '@orbit/core';
+import { isColdPitch, normalizeCompany } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Compass, Link2, type LucideIcon, RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -281,16 +281,20 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const searchHits = useMemo(() => {
     const s = q.trim().toLowerCase();
     if (!s) return [];
-    return people
-      .filter(
-        (p) =>
-          p.isHuman &&
-          !p.hiddenAt &&
-          (p.displayName.toLowerCase().includes(s) ||
-            (p.currentOrganizationRaw ?? '').toLowerCase().includes(s) ||
-            (p.currentTitle ?? '').toLowerCase().includes(s)),
-      )
-      .slice(0, 12);
+    return (
+      people
+        .filter(
+          (p) =>
+            p.isHuman &&
+            !p.hiddenAt &&
+            (p.displayName.toLowerCase().includes(s) ||
+              (p.currentOrganizationRaw ?? '').toLowerCase().includes(s) ||
+              (p.currentTitle ?? '').toLowerCase().includes(s)),
+        )
+        // a cold pitch is still found, after everyone else
+        .sort((a, b) => (isColdPitch(a) ? 1 : 0) - (isColdPitch(b) ? 1 : 0))
+        .slice(0, 12)
+    );
   }, [q, people]);
   // a search for a company (a company page's old link, or a company Orbit knows typed here) where nobody in the
   // network works: the people Orbit finds there on LinkedIn go on top, without being asked

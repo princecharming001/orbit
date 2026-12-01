@@ -584,6 +584,15 @@ export type PersonField =
   | 'location'
   | 'school';
 
+/** Whether someone cold-pitched the student, and who said so (text/coldPitch.ts). */
+export interface ColdPitchMark {
+  verdict: 'pitch' | 'not';
+  by: 'orbit' | 'student';
+  /** what in their messages says so, in plain words */
+  reasons?: string[];
+  at: string;
+}
+
 export interface Person {
   id: ID;
   userId: ID;
@@ -654,6 +663,12 @@ export interface Person {
   hiddenAt?: string;
   /** why Orbit hid them ('marketer': they only ever pitched the student), or that the student brought them back */
   hiddenReason?: 'marketer' | 'kept';
+  /**
+   * Cold pitch (text/coldPitch.ts): someone who wrote to sell the student something. `pitch` keeps them out of every
+   * suggestion (follow-ups, drafts, the brief, Discover, warm paths, Send to many); they stay findable by name. Orbit
+   * sets it from their messages; the student's own word (`by: 'student'`) is final either way.
+   */
+  coldPitch?: ColdPitchMark;
   /** they asked not to be contacted (an `unsubscribe` reply, plan 16 §8.1): nothing is drafted or sent to them */
   doNotContact?: boolean;
   /** hidden from friends (plan 29 §A1): never in the projection a friend may read, whatever the student shares */

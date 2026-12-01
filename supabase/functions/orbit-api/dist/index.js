@@ -7225,6 +7225,90 @@ var NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS = 10;
 var NO_RESPONSE_SILENT_DAYS = 21;
 var NO_RESPONSE_SILENT_BUSINESS_DAYS = 15;
 
+// packages/core/src/text/marketer.ts
+var SELLING = [
+  [
+    /\bwe (help|work with|partner with|support|assist) (companies|founders|teams|business(es)?|startups|brands|agencies|clients|b2b|saas|e-?commerce|coaches|creators)\b/i,
+    "Says who their company sells to"
+  ],
+  [
+    /\b(our|my) (platform|agency|firm|company|services?|solution|software|tool|product|team of (developers|engineers|designers|experts))\b[^.!?\n]{0,60}\b(helps?|specializ|speciali[sz]es?|builds?|offers?|provides?|delivers?|automates?)\b/i,
+    "Describes what their company offers"
+  ],
+  [
+    /\bfree (trial|demo|audit|consult(ation)?|strategy (call|session)|sample|quote|assessment|growth plan)\b/i,
+    "Offers something free to start"
+  ],
+  [
+    /\b(book|schedule|grab|claim) (a|your) (free )?(demo|strategy call|discovery call|consultation)\b/i,
+    "Asks to book a demo"
+  ],
+  [
+    /\b\d{1,3}\s?% off\b|\bspecial offer\b|\blimited[- ]time\b|\bdiscount code\b|\bpromo code\b/i,
+    "Offers a discount"
+  ],
+  [
+    /\bare you the right person\b|\bwho (is|would be) the (right|best) person\b|\bpoint me (to|toward) the right person\b/i,
+    "Asks who handles buying"
+  ],
+  [
+    /\bunsubscribe\b|\bopt[- ]out\b|\bif you(?:'|’)?d (rather|prefer) not (to )?(hear|receive)\b/i,
+    "Has an unsubscribe line"
+  ],
+  [
+    /\b(generate|book|get|deliver|bring) (you |your team )?(\d+\+? )?(more )?(qualified |warm |sales )?(leads|meetings|appointments|clients|customers|demos)\b/i,
+    "Promises leads or clients"
+  ],
+  [
+    /\b(lead gen(eration)?|outsourc(e|ing)|white[- ]label|offshore (team|developers)|dev shop|seo services|link building|guest post|backlinks?|virtual assistants?|cold email (agency|service)|appointment setting)\b/i,
+    "Sells an outsourced service"
+  ],
+  [
+    /\b(i|we) (noticed|saw|came across|checked out|was looking at) (your|that your) (website|company|profile|post|linkedin|business|store)\b[^.!?\n]{0,120}\b(help|improve|increase|boost|grow|scale|optimi[sz]e|save you)\b/i,
+    "Opens with their product after seeing the profile"
+  ],
+  [/\b(pricing|packages?) (start|starts|begin) (at|from)\b|\bstarting at \$\d/i, "Quotes a price"]
+];
+var PUSHING = [
+  // a follow-up into silence: people do it, sellers do it more
+  /\b(bumping this|circling back|just following up|following up on my (last|previous|earlier) (email|message|note))\b/i,
+  /\b(quick|brief|short) (call|chat|intro call|zoom)\b/i,
+  /\b(10|15|20|30)[- ]?min(ute)?s?\b/i,
+  /\b(calendly\.com|cal\.com\/|savvycal\.com|hubspot\.com\/meetings|chili ?piper|tidycal\.com)\b/i,
+  /\bhop on a (quick )?(call|zoom)\b/i,
+  /\b(open|interested) (to|in) (learning|hearing|exploring|seeing) more\b/i,
+  /\bwould love to (show|share|walk you through|give you)\b/i,
+  /\bworth a (quick )?(chat|conversation|call)\b/i
+];
+var DECISIVE = ["Offers a discount", "Has an unsubscribe line", "Promises leads or clients"];
+var READ = 4e3;
+function marketerVerdict(messages) {
+  const said = messages.filter((m) => m.text?.trim() || m.unsubscribe);
+  if (!said.length) return { marketer: false, reasons: [] };
+  const reasons = [];
+  if (said.some((m) => m.unsubscribe)) reasons.push("Sent by a mailing tool");
+  let pushing = false;
+  for (const m of said) {
+    const text5 = (m.text ?? "").slice(0, READ);
+    for (const [re, why] of SELLING) if (re.test(text5) && !reasons.includes(why)) reasons.push(why);
+    if (PUSHING.some((re) => re.test(text5))) pushing = true;
+  }
+  const selling = reasons.filter((r) => r !== "Sent by a mailing tool").length;
+  const marketer = reasons.includes("Sent by a mailing tool") || // nobody writes these to someone they know
+  DECISIVE.some((r) => reasons.includes(r)) || selling >= 2 || selling === 1 && pushing || // said it once, then kept writing into silence
+  selling === 1 && said.length >= 2;
+  if (marketer && pushing && selling === 1) reasons.push("Pushes for a call");
+  return { marketer, reasons: marketer ? reasons.slice(0, 3) : [] };
+}
+
+// packages/core/src/text/coldPitch.ts
+function isColdPitch(p2) {
+  return p2?.coldPitch?.verdict === "pitch";
+}
+function keptOutOfSuggestions(p2) {
+  return !!p2 && (!!p2.hiddenAt || isColdPitch(p2));
+}
+
 // packages/core/src/warmup/rules.ts
 var WARMUP_DAYS_MIN = 2;
 var WARMUP_DAYS_MAX = 10;
@@ -7395,6 +7479,10 @@ function cadenceActions(inp) {
   };
   const blocked = (personId) => {
     const p2 = inp.people.get(personId);
+    return !!p2?.person.doNotContact || keptOutOfSuggestions(p2?.person);
+  };
+  const stopped = (personId) => {
+    const p2 = inp.people.get(personId);
     return !!p2?.person.doNotContact || !!p2?.person.hiddenAt;
   };
   const room = (personId) => unansweredCount(personId, inp.messages) < MAX_UNANSWERED;
@@ -7435,7 +7523,7 @@ function cadenceActions(inp) {
           });
       }
     }
-    if (wentQuiet(chat, now))
+    if (wentQuiet(chat, now) && !isColdPitch(pc?.person))
       out.push({
         kind: "went_quiet",
         ...base2,
@@ -7499,7 +7587,7 @@ function cadenceActions(inp) {
   }
   for (const d of inp.drafts) {
     if (!["approved", "scheduled", "queued"].includes(d.status) || !d.sendAt) continue;
-    if (new Date(d.sendAt).getTime() > now.getTime() || blocked(d.personId)) continue;
+    if (new Date(d.sendAt).getTime() > now.getTime() || stopped(d.personId)) continue;
     if (cancelIfReplied(d, inp.messages).cancel || !room(d.personId)) continue;
     const ptz = inp.people.get(d.personId)?.timeZone ?? tz;
     if (!isSendDay(now, ptz)) continue;
@@ -17520,7 +17608,8 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
     .../* @__PURE__ */ new Set([...chats.map((c) => c.personId), ...drafts.map((d) => d.personId), ...goalPeople])
   ];
   const peopleRows = await db2.sql`
-    select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.timezone,
+    select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.cold_pitch,
+           p.timezone,
            p.last_interaction_at, ts.score::int as score,
            d.content->'recently' as recently, d.updated_at as dossier_at,
            (select f.text from orbit.facts f where f.person_id = p.id and f.deleted_at is null
@@ -17543,7 +17632,9 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
         currentTitle: p2.title ?? void 0,
         currentOrganizationRaw: p2.org_raw ?? void 0,
         hiddenAt: iso(p2.hidden_at) ?? void 0,
-        doNotContact: p2.do_not_contact
+        doNotContact: p2.do_not_contact,
+        // a cold pitch gets no bump, thank-you or check-in (core cadence `blocked`)
+        coldPitch: p2.cold_pitch ?? void 0
       },
       score: p2.score ?? 0,
       lastContactAt: iso(p2.last_interaction_at) ?? void 0,
@@ -19979,6 +20070,7 @@ async function toInvite(db2, me2, school, now, skip = 0, hidden = NO_SOURCES.hid
        and (p.primary_email is not null or ${canMessage}::boolean)
        and p.display_name ~ '^[^[:space:]]+[[:space:]]+[^[:space:]]' and p.display_name !~ '@'
        and coalesce(p.relationship_type, '') <> 'recruiter'
+       and p.cold_pitch->>'verdict' is distinct from 'pitch'
        and not exists (select 1 from orbit.users u where p.primary_email is not null
                          and lower(u.email) = lower(p.primary_email) and u.deleted_at is null)
        and not exists (select 1 from orbit.friend_invites fi
@@ -24149,7 +24241,7 @@ var DAY11 = 864e5;
 var TIE_KIND_SET = new Set(TIE_KINDS);
 var personColumns = (hidden) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
        o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
-       p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
+       (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score, ts.features->'reciprocity' as reciprocity
   from orbit.people p
   left join orbit.organizations o on o.id = p.org_id
   left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
@@ -24214,7 +24306,7 @@ function graphPerson(r, c, now) {
     introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
     owesReply: c.owes.has(r.id),
     lastContactAt: iso(r.last_interaction_at) ?? void 0,
-    hidden: !!r.hidden_at || r.do_not_contact,
+    hidden: !!r.hidden_at || r.do_not_contact || !!r.cold_pitch,
     declinedIntroAt: declined,
     title: r.title ?? void 0,
     org,
@@ -25178,6 +25270,8 @@ async function listReplies(db2, userId, now, src = NO_SOURCES) {
      where m.user_id = ${userId}::uuid and m.direction = 'in' and m.reply_class is not null
        and m.provider <> all(${src.excluded.providers}::text[])
        and (p.id is null or orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[]))
+       -- a cold pitch answered with a quick no is not a reply to the student's outreach
+       and (p.id is null or p.cold_pitch->>'verdict' is distinct from 'pitch')
        and m.sent_at >= ${new Date(now.getTime() - REPLY_WINDOW_DAYS * 864e5)}::timestamptz
        and exists (
          select 1 from orbit.messages o
@@ -40191,82 +40285,6 @@ var searchRoutes = {
   "/search/read": { method: "POST", auth: true, run: read }
 };
 
-// packages/core/src/text/marketer.ts
-var SELLING = [
-  [
-    /\bwe (help|work with|partner with|support|assist) (companies|founders|teams|business(es)?|startups|brands|agencies|clients|b2b|saas|e-?commerce|coaches|creators)\b/i,
-    "Says who their company sells to"
-  ],
-  [
-    /\b(our|my) (platform|agency|firm|company|services?|solution|software|tool|product|team of (developers|engineers|designers|experts))\b[^.!?\n]{0,60}\b(helps?|specializ|speciali[sz]es?|builds?|offers?|provides?|delivers?|automates?)\b/i,
-    "Describes what their company offers"
-  ],
-  [
-    /\bfree (trial|demo|audit|consult(ation)?|strategy (call|session)|sample|quote|assessment|growth plan)\b/i,
-    "Offers something free to start"
-  ],
-  [
-    /\b(book|schedule|grab|claim) (a|your) (free )?(demo|strategy call|discovery call|consultation)\b/i,
-    "Asks to book a demo"
-  ],
-  [
-    /\b\d{1,3}\s?% off\b|\bspecial offer\b|\blimited[- ]time\b|\bdiscount code\b|\bpromo code\b/i,
-    "Offers a discount"
-  ],
-  [
-    /\bare you the right person\b|\bwho (is|would be) the (right|best) person\b|\bpoint me (to|toward) the right person\b/i,
-    "Asks who handles buying"
-  ],
-  [
-    /\bunsubscribe\b|\bopt[- ]out\b|\bif you(?:'|’)?d (rather|prefer) not (to )?(hear|receive)\b/i,
-    "Has an unsubscribe line"
-  ],
-  [
-    /\b(generate|book|get|deliver|bring) (you |your team )?(\d+\+? )?(more )?(qualified |warm |sales )?(leads|meetings|appointments|clients|customers|demos)\b/i,
-    "Promises leads or clients"
-  ],
-  [
-    /\b(lead gen(eration)?|outsourc(e|ing)|white[- ]label|offshore (team|developers)|dev shop|seo services|link building|guest post|backlinks?|virtual assistants?|cold email (agency|service)|appointment setting)\b/i,
-    "Sells an outsourced service"
-  ],
-  [
-    /\b(i|we) (noticed|saw|came across|checked out|was looking at) (your|that your) (website|company|profile|post|linkedin|business|store)\b[^.!?\n]{0,120}\b(help|improve|increase|boost|grow|scale|optimi[sz]e|save you)\b/i,
-    "Opens with their product after seeing the profile"
-  ],
-  [/\b(pricing|packages?) (start|starts|begin) (at|from)\b|\bstarting at \$\d/i, "Quotes a price"]
-];
-var PUSHING = [
-  // a follow-up into silence: people do it, sellers do it more
-  /\b(bumping this|circling back|just following up|following up on my (last|previous|earlier) (email|message|note))\b/i,
-  /\b(quick|brief|short) (call|chat|intro call|zoom)\b/i,
-  /\b(10|15|20|30)[- ]?min(ute)?s?\b/i,
-  /\b(calendly\.com|cal\.com\/|savvycal\.com|hubspot\.com\/meetings|chili ?piper|tidycal\.com)\b/i,
-  /\bhop on a (quick )?(call|zoom)\b/i,
-  /\b(open|interested) (to|in) (learning|hearing|exploring|seeing) more\b/i,
-  /\bwould love to (show|share|walk you through|give you)\b/i,
-  /\bworth a (quick )?(chat|conversation|call)\b/i
-];
-var DECISIVE = ["Offers a discount", "Has an unsubscribe line", "Promises leads or clients"];
-var READ = 4e3;
-function marketerVerdict(messages) {
-  const said = messages.filter((m) => m.text?.trim() || m.unsubscribe);
-  if (!said.length) return { marketer: false, reasons: [] };
-  const reasons = [];
-  if (said.some((m) => m.unsubscribe)) reasons.push("Sent by a mailing tool");
-  let pushing = false;
-  for (const m of said) {
-    const text5 = (m.text ?? "").slice(0, READ);
-    for (const [re, why] of SELLING) if (re.test(text5) && !reasons.includes(why)) reasons.push(why);
-    if (PUSHING.some((re) => re.test(text5))) pushing = true;
-  }
-  const selling = reasons.filter((r) => r !== "Sent by a mailing tool").length;
-  const marketer = reasons.includes("Sent by a mailing tool") || // nobody writes these to someone they know
-  DECISIVE.some((r) => reasons.includes(r)) || selling >= 2 || selling === 1 && pushing || // said it once, then kept writing into silence
-  selling === 1 && said.length >= 2;
-  if (marketer && pushing && selling === 1) reasons.push("Pushes for a call");
-  return { marketer, reasons: marketer ? reasons.slice(0, 3) : [] };
-}
-
 // supabase/functions/_shared/ingest/marketers.ts
 var SWEEP_PEOPLE = 3e3;
 var SWEEP_MESSAGES = 5;
@@ -40296,6 +40314,8 @@ async function setAsideMarketers(db2, userId, now) {
       join orbit.messages m on m.user_id = p.user_id and m.from_person_id = p.id and m.direction = 'in'
      where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
        and p.hidden_at is null and p.hidden_reason is distinct from 'kept'
+       -- the student said they are not a cold pitch (ingest/coldPitch.ts): never set aside
+       and p.cold_pitch->>'verdict' is distinct from 'not'
        and cardinality(p.tags) = 0 and coalesce(p.notes, '') = ''
        -- the student never wrote to them
        and not exists (select 1 from orbit.messages o
@@ -44719,6 +44739,17 @@ var PUSH = {
       doNotContact: f("do_not_contact", "boolean", z10.boolean()),
       // plan 29 §A1: hidden from friends; the people_unshare trigger drops the projection row at once
       private: f("private", "boolean", z10.boolean()),
+      // the student's own word on a cold pitch (core text/coldPitch.ts); Orbit's own mark is set by the sweep
+      coldPitch: f(
+        "cold_pitch",
+        "jsonb",
+        z10.object({
+          verdict: z10.enum(["pitch", "not"]),
+          by: z10.enum(["orbit", "student"]),
+          reasons: z10.array(z10.string().max(200)).max(6).optional(),
+          at: tsS
+        }).nullable()
+      ),
       // a fresh LinkedIn photo (or a Gravatar) the browser fetched for someone whose link had expired or was missing:
       // only those hosts, so a person's picture is never an arbitrary address (another is left out, not the person)
       photoUrl: lenient(

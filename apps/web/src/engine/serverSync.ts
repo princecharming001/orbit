@@ -974,6 +974,8 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
         'doNotContact',
         // plan 29 §A1: hidden from friends
         'private',
+        // the student's "Not a cold pitch" or "This is a cold pitch" (core text/coldPitch.ts)
+        'coldPitch',
       ]);
       // a photo this browser fetched (an expired LinkedIn link renewed, a missing one found) goes up while it works,
       // so the next pull, and every other device, shows it instead of initials

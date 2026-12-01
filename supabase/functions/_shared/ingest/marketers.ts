@@ -52,6 +52,8 @@ export async function setAsideMarketers(
       join orbit.messages m on m.user_id = p.user_id and m.from_person_id = p.id and m.direction = 'in'
      where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
        and p.hidden_at is null and p.hidden_reason is distinct from 'kept'
+       -- the student said they are not a cold pitch (ingest/coldPitch.ts): never set aside
+       and p.cold_pitch->>'verdict' is distinct from 'not'
        and cardinality(p.tags) = 0 and coalesce(p.notes, '') = ''
        -- the student never wrote to them
        and not exists (select 1 from orbit.messages o

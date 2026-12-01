@@ -18,6 +18,7 @@
  * draft); the people touched are re-scored, and score.user runs when a full pass ends.
  */
 
+import { markColdPitches } from '../../_shared/ingest/coldPitch.ts';
 import { CLASSIFY_WINDOW_DAYS } from '../../_shared/ingest/gmail.ts';
 import {
   CHAT_MAX_ATTENDEES,
@@ -290,7 +291,7 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
             ctx.db,
             userId,
             self,
-            { id: chat.id, attendees },
+            { id: chat.id, attendees, contentType: chat.content_type },
             kept.map((m) => ({
               id: m.id,
               text: m.text,
@@ -344,6 +345,10 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
       }
 
       await scorePeople(ctx, userId, [...touched], `${job.msgId}`);
+      // people who just pitched the student are marked before anything suggests them (ingest/coldPitch.ts)
+      await markColdPitches(ctx.db, userId, now, { personIds: [...touched] }).catch((e) =>
+        console.warn('[orbit sync.linkedin] cold pitches', e instanceof Error ? e.message : e),
+      );
       if (finished) {
         // a short pass's people were re-scored above; only a full pass rebuilds everyone
         if (!shortPass)

@@ -5,6 +5,7 @@
  * email never rebuilds a doc.
  */
 import type { Affiliation, CoffeeChat, FacetScanWire, Person, Touchpoint, User } from '@orbit/core';
+import { keptOutOfSuggestions } from '@orbit/core';
 import {
   buildPersonDoc,
   type Channel,
@@ -48,9 +49,9 @@ export interface SearchWorld {
   people: Map<string, Person>;
 }
 
-/** The people a search runs over: human, not hidden, not the student. */
+/** The people a search runs over: human, not hidden, not the student, never a cold pitch (a list of whom to contact). */
 function searchable(p: Person): boolean {
-  return p.isHuman && !p.hiddenAt;
+  return p.isHuman && !keptOutOfSuggestions(p);
 }
 
 /**

@@ -1,6 +1,7 @@
 import { maxBumpsFor, sectorOf } from '../drafts/sector';
 import { addBusinessDays, businessDaysBetween, isBusinessDayKey } from '../suggestions/calendar';
 import { bumpDue, thankYouDue } from '../suggestions/rules';
+import { isColdPitch, keptOutOfSuggestions } from '../text/coldPitch';
 import type { ChatStage, CoffeeChat, Goal, GoalKind, MessageKind, Person, UserSettings } from '../types';
 import { todayKey } from '../util/ids';
 import { ACTIVE_STAGES, decideTransition } from './transitions';
@@ -80,7 +81,10 @@ export interface CadenceDraft {
 }
 
 export interface CadencePerson {
-  person: Pick<Person, 'id' | 'firstName' | 'currentTitle' | 'currentOrganizationRaw' | 'hiddenAt'> & {
+  person: Pick<
+    Person,
+    'id' | 'firstName' | 'currentTitle' | 'currentOrganizationRaw' | 'hiddenAt' | 'coldPitch'
+  > & {
     doNotContact?: boolean;
   };
   /** tie score 0–100 */
@@ -201,6 +205,12 @@ export function cadenceActions(inp: CadenceInput): CadenceAction[] {
   };
   const blocked = (personId: string) => {
     const p = inp.people.get(personId);
+    // a cold pitch is never followed up (text/coldPitch.ts)
+    return !!p?.person.doNotContact || keptOutOfSuggestions(p?.person);
+  };
+  // a send the student scheduled themselves still goes to a cold pitch (their "no thanks"); only these stop it
+  const stopped = (personId: string) => {
+    const p = inp.people.get(personId);
     return !!p?.person.doNotContact || !!p?.person.hiddenAt;
   };
   const room = (personId: string) => unansweredCount(personId, inp.messages) < MAX_UNANSWERED;
@@ -254,8 +264,8 @@ export function cadenceActions(inp: CadenceInput): CadenceAction[] {
       }
     }
 
-    // 2. went quiet
-    if (wentQuiet(chat, now))
+    // 2. went quiet (never a nudge about a cold pitch)
+    if (wentQuiet(chat, now) && !isColdPitch(pc?.person))
       out.push({
         kind: 'went_quiet',
         ...base,
@@ -339,7 +349,7 @@ export function cadenceActions(inp: CadenceInput): CadenceAction[] {
   // 6. approved drafts whose time has come (re-checked for a reply and the unanswered limit)
   for (const d of inp.drafts) {
     if (!['approved', 'scheduled', 'queued'].includes(d.status) || !d.sendAt) continue;
-    if (new Date(d.sendAt).getTime() > now.getTime() || blocked(d.personId)) continue;
+    if (new Date(d.sendAt).getTime() > now.getTime() || stopped(d.personId)) continue;
     if (cancelIfReplied(d, inp.messages).cancel || !room(d.personId)) continue;
     const ptz = inp.people.get(d.personId)?.timeZone ?? tz;
     if (!isSendDay(now, ptz)) continue;

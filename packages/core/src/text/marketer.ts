@@ -27,7 +27,7 @@ export interface MarketerVerdict {
 }
 
 /** Says, in so many words, that something is being sold. */
-const SELLING: [RegExp, string][] = [
+export const SELLING: [RegExp, string][] = [
   [
     /\bwe (help|work with|partner with|support|assist) (companies|founders|teams|business(es)?|startups|brands|agencies|clients|b2b|saas|e-?commerce|coaches|creators)\b/i,
     'Says who their company sells to',
@@ -72,7 +72,7 @@ const SELLING: [RegExp, string][] = [
 ];
 
 /** Pushes for a meeting. On its own this is what real people do too, so it only counts beside a sign of selling. */
-const PUSHING: RegExp[] = [
+export const PUSHING: RegExp[] = [
   // a follow-up into silence: people do it, sellers do it more
   /\b(bumping this|circling back|just following up|following up on my (last|previous|earlier) (email|message|note))\b/i,
   /\b(quick|brief|short) (call|chat|intro call|zoom)\b/i,
@@ -85,7 +85,7 @@ const PUSHING: RegExp[] = [
 ];
 
 /** Said once is enough: a discount, an unsubscribe line, a promise of leads. */
-const DECISIVE = ['Offers a discount', 'Has an unsubscribe line', 'Promises leads or clients'];
+export const DECISIVE = ['Offers a discount', 'Has an unsubscribe line', 'Promises leads or clients'];
 
 const READ = 4000;
 

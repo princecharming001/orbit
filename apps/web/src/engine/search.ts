@@ -1,4 +1,4 @@
-import { interactionCount, isRecruiter, normalizeCompany, type Person } from '@orbit/core';
+import { interactionCount, isColdPitch, isRecruiter, normalizeCompany, type Person } from '@orbit/core';
 
 /**
  * Rank people for a typed query the way the command palette does: an exact name (or first name) first, then a
@@ -9,7 +9,13 @@ import { interactionCount, isRecruiter, normalizeCompany, type Person } from '@o
 export function rankPeople<P extends Person>(people: P[], query: string, limit = 8): P[] {
   const s = query.trim().toLowerCase();
   const visible = people.filter((p) => p.isHuman && !p.hiddenAt);
-  if (!s) return visible.sort((a, b) => b.strength - a.strength).slice(0, limit);
+  // the closest people never include a cold pitch; a typed name still finds one, after everyone else
+  if (!s)
+    return visible
+      .filter((p) => !isColdPitch(p))
+      .sort((a, b) => b.strength - a.strength)
+      .slice(0, limit);
+  const last = (p: Person) => (isColdPitch(p) ? 1 : 0);
   const rank = (p: Person) => {
     const name = p.displayName.toLowerCase();
     if (name === s || p.firstName.toLowerCase() === s) return 0;
@@ -25,7 +31,7 @@ export function rankPeople<P extends Person>(people: P[], query: string, limit =
         (p.currentOrganizationRaw ?? '').toLowerCase().includes(s) ||
         (p.currentTitle ?? '').toLowerCase().includes(s),
     )
-    .sort((a, b) => rank(a) - rank(b) || b.strength - a.strength)
+    .sort((a, b) => last(a) - last(b) || rank(a) - rank(b) || b.strength - a.strength)
     .slice(0, limit);
 }
 
@@ -96,11 +102,14 @@ export function filterPeople<P extends Person>(
                   ? !!opts.quiet?.has(p.id)
                   : true,
     )
-    .sort((a, b) =>
-      sort === 'strength'
-        ? b.strength - a.strength
-        : sort === 'recent'
-          ? (lastTouch(b) ?? '').localeCompare(lastTouch(a) ?? '')
-          : a.displayName.localeCompare(b.displayName),
+    .sort(
+      (a, b) =>
+        // cold pitches stay in the list, after everyone else
+        (isColdPitch(a) ? 1 : 0) - (isColdPitch(b) ? 1 : 0) ||
+        (sort === 'strength'
+          ? b.strength - a.strength
+          : sort === 'recent'
+            ? (lastTouch(b) ?? '').localeCompare(lastTouch(a) ?? '')
+            : a.displayName.localeCompare(b.displayName)),
     );
 }

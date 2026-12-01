@@ -19,7 +19,9 @@ import {
   FUNCTION_LABELS,
   findPlaybookSection,
   introStories,
+  isColdPitch,
   KNOWLEDGE_IDS,
+  keptOutOfSuggestions,
   MAX_WORDS,
   MESSAGE_KIND_LABELS,
   normalizeCompany,
@@ -292,7 +294,10 @@ export const getTodayBrief = defineTool({
     const quiet = chats
       .filter(
         (c) =>
-          wentQuiet(c, now) && !onToday.has(c.id) && byId.get(c.personId) && !byId.get(c.personId)!.hiddenAt,
+          wentQuiet(c, now) &&
+          !onToday.has(c.id) &&
+          byId.get(c.personId) &&
+          !keptOutOfSuggestions(byId.get(c.personId)),
       )
       .sort((a, b) => (a.lastOutboundAt ?? '').localeCompare(b.lastOutboundAt ?? ''));
     const shownDrafts = new Set([...cards, ...more].map((x) => x.outboundMessageId));
@@ -300,7 +305,7 @@ export const getTodayBrief = defineTool({
     const started = startedDrafts(outbound).filter((o) => !byId.get(o.personId)?.hiddenAt);
     const toWrite = notYetWritten(people, chats, outbound, suggestions, now).slice(0, 3);
     const warming = chats
-      .filter((c) => c.stage === 'warming' && c.warmUp && !byId.get(c.personId)?.hiddenAt)
+      .filter((c) => c.stage === 'warming' && c.warmUp && !keptOutOfSuggestions(byId.get(c.personId)))
       .map((c) => {
         const prog = warmUpProgress(c.warmUp!, now, ctx.user.timezone);
         const next = prog.ready ? undefined : c.warmUp!.actions.find((a) => !a.doneAt && !a.skippedAt);
@@ -321,7 +326,7 @@ export const getTodayBrief = defineTool({
     const problems = integrations
       .filter((i) => i.status === 'needs_reauth' || i.status === 'error')
       .map((i) => ({ provider: i.provider, error: i.lastError, href: '/settings/integrations' }));
-    const { forToday } = draftLists(suggestions, outbound, latest, now);
+    const { forToday } = draftLists(suggestions, outbound, latest, now, byId);
     const badge = forToday.length + started.length + outbound.filter((o) => o.status === 'handed_off').length;
     const cardsOut = await Promise.all(cards.map((s) => cardDetail(ctx, s, byId)));
     const moreOut = more.map((s) => ({
@@ -434,7 +439,7 @@ export const listPipeline = defineTool({
       .map((chat) => ({ chat, person: byId.get(chat.personId) }))
       .filter(
         (r): r is { chat: CoffeeChat; person: Person } =>
-          !!r.person && r.person.isHuman && !r.person.hiddenAt,
+          !!r.person && r.person.isHuman && !keptOutOfSuggestions(r.person),
       )
       .filter((r) => (input.includeClosed || input.stage ? true : !closed.has(r.chat.stage)))
       .filter((r) => !input.stage || r.chat.stage === input.stage)
@@ -512,7 +517,7 @@ export const listPipeline = defineTool({
     });
     const counts: Record<string, number> = {};
     for (const c of chats)
-      if (byId.get(c.personId) && !byId.get(c.personId)!.hiddenAt)
+      if (byId.get(c.personId) && !keptOutOfSuggestions(byId.get(c.personId)))
         counts[c.stage] = (counts[c.stage] ?? 0) + 1;
     const byCompany =
       input.view === 'companies'
@@ -966,7 +971,7 @@ export const listDrafts = defineTool({
     ]);
     const byId = new Map(people.map((p) => [p.id, p]));
     const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
-    const { forToday, later } = draftLists(suggestions, outbound, latest, ctx.now);
+    const { forToday, later } = draftLists(suggestions, outbound, latest, ctx.now, byId);
     const started = startedDrafts(outbound);
     const inFlight = outbound
       .filter((o) => ['queued', 'sending', 'handed_off', 'failed'].includes(o.status))
@@ -1651,6 +1656,7 @@ export const listRecommendations = defineTool({
           (p) =>
             p.isHuman &&
             !p.hiddenAt &&
+            !isColdPitch(p) &&
             (p.displayName.toLowerCase().includes(s) ||
               (p.currentOrganizationRaw ?? '').toLowerCase().includes(s) ||
               (p.currentTitle ?? '').toLowerCase().includes(s)),
@@ -1671,8 +1677,9 @@ export const listRecommendations = defineTool({
     const chosen = recs
       .filter((r) => (status === 'all' ? r.status === 'new' || r.status === 'saved' : r.status === status))
       .sort((a, b) => (b.status === 'saved' ? 1 : 0) - (a.status === 'saved' ? 1 : 0) || b.score - a.score)
-      .slice(0, limit)
-      .filter((r) => byId.has(r.personId));
+      // never a cold pitch, even a pick made before Orbit knew
+      .filter((r) => byId.has(r.personId) && !keptOutOfSuggestions(byId.get(r.personId)))
+      .slice(0, limit);
     // the same why as their Discover card: one sentence, then the reasons, read from the person as Orbit knows them now
     const pointCtx = chosen.length
       ? await loadPointContext(

@@ -21,7 +21,7 @@ import type {
 import { cadenceActions } from '@orbit/core/pipeline/cadence';
 import type { DueItem } from '@orbit/core/server/api';
 import { chatFromRow, goalFromRow, type Row } from '@orbit/core/server/mappers';
-import type { CoffeeChat, Goal, MessageKind } from '@orbit/core/types';
+import type { CoffeeChat, ColdPitchMark, Goal, MessageKind } from '@orbit/core/types';
 import { type ComposeRequest, composeDraftBatched } from '../compose/compose.ts';
 import type { DraftRow } from '../compose/drafts.ts';
 import type { Db } from '../db.ts';
@@ -136,6 +136,7 @@ export async function loadCadence(
     org_raw: string | null;
     hidden_at: Date | null;
     do_not_contact: boolean;
+    cold_pitch: ColdPitchMark | null;
     timezone: string | null;
     last_interaction_at: Date | null;
     score: number | null;
@@ -143,7 +144,8 @@ export async function loadCadence(
     dossier_at: Date | null;
     fact: string | null;
   }>`
-    select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.timezone,
+    select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.cold_pitch,
+           p.timezone,
            p.last_interaction_at, ts.score::int as score,
            d.content->'recently' as recently, d.updated_at as dossier_at,
            (select f.text from orbit.facts f where f.person_id = p.id and f.deleted_at is null
@@ -167,6 +169,8 @@ export async function loadCadence(
         currentOrganizationRaw: p.org_raw ?? undefined,
         hiddenAt: iso(p.hidden_at) ?? undefined,
         doNotContact: p.do_not_contact,
+        // a cold pitch gets no bump, thank-you or check-in (core cadence `blocked`)
+        coldPitch: p.cold_pitch ?? undefined,
       },
       score: p.score ?? 0,
       lastContactAt: iso(p.last_interaction_at) ?? undefined,

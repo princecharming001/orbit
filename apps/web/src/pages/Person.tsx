@@ -29,6 +29,7 @@ import { PersonCompanyLogo } from '../components/CompanyLogo';
 import { Conversation, composesHere } from '../components/Conversation';
 import { DraftEditor, handoffWhere, OutboxStatus } from '../components/DraftEditor';
 import { MutualConnections } from '../components/MutualConnections';
+import { ColdPitchAction, ColdPitchLine } from '../components/people/ColdPitchLine';
 import { DetectedMark } from '../components/people/DetectedMark';
 import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
@@ -656,6 +657,7 @@ export function PersonPage() {
               {user && <InPlanChip userId={user.id} personId={person.id} />}
             </p>
             {chat && <DetectedMark chat={chat} firstName={person.firstName} />}
+            <ColdPitchLine person={person} />
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-3">
               {person.location && <span>{person.location}</span>}
               {person.school && <span>{person.school}</span>}
@@ -884,6 +886,15 @@ export function PersonPage() {
                     Show again
                   </Button>
                 )}
+                {/* someone selling to the student: out of every suggestion, still in People */}
+                <ColdPitchAction
+                  person={person}
+                  onDone={() =>
+                    document
+                      .querySelector<HTMLDetailsElement>('[data-testid="person-more"]')
+                      ?.removeAttribute('open')
+                  }
+                />
                 {/* how they know them, as one tap: the chosen one is filled, tapped again it is cleared */}
                 <div
                   className="mt-1 border-t border-line px-2.5 pt-2.5 pb-1.5"

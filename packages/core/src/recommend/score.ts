@@ -1,6 +1,7 @@
 import { article, inOrAt } from '../drafts/phrasing';
 import { isRecruiter } from '../drafts/sector';
 import { roleFromHeadline } from '../linkedin/headline';
+import { keptOutOfSuggestions } from '../text/coldPitch';
 import { normalizeCompany } from '../text/normalize';
 import type {
   CoffeeChat,
@@ -143,7 +144,7 @@ export function recommendPeople(inp: RecommendInput): Recommendation[] {
   for (const p of inp.people) {
     if (
       !p.isHuman ||
-      p.hiddenAt ||
+      keptOutOfSuggestions(p) ||
       p.doNotContact ||
       inChat.has(p.id) ||
       inp.contacted?.has(p.id) ||

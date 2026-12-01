@@ -2,6 +2,7 @@ import { promiseText } from '../drafts/phrasing';
 import { maxBumpsFor, sectorOf } from '../drafts/sector';
 import { zonedTime } from '../drafts/time';
 import { declineReengage, reengageDueAt } from '../pipeline/transitions';
+import { isColdPitch, keptOutOfSuggestions } from '../text/coldPitch';
 import type {
   ActionItem,
   CalendarEvent,
@@ -155,7 +156,7 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
   };
   for (const chat of inp.chats) {
     const person = inp.people.get(chat.personId);
-    if (!person?.isHuman || person.hiddenAt) continue;
+    if (!person?.isHuman || keptOutOfSuggestions(person)) continue;
     const rel = goalRel(chat.personId);
     // a live conversation is worth more than its company alone: never let a cold lead outrank it
     const liveRel = Math.max(rel, 0.6);
@@ -563,7 +564,7 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
     if (now.getTime() - new Date(chat.stageEnteredAt).getTime() > 14 * DAY) continue;
     const target = inp.people.get(chat.personId);
     const referrer = inp.people.get(chat.referrerPersonId);
-    if (!target?.isHuman || target.hiddenAt || !referrer) continue;
+    if (!target?.isHuman || keptOutOfSuggestions(target) || !referrer) continue;
     out.push({
       kind: 'new_outreach',
       personId: target.id,
@@ -586,7 +587,7 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
     for (const chat of inp.chats) {
       if (chat.stage !== 'followed_up' && chat.stage !== 'nurturing') continue;
       const p = inp.people.get(chat.personId);
-      if (!p?.isHuman || p.hiddenAt) continue;
+      if (!p?.isHuman || keptOutOfSuggestions(p)) continue;
       const atCompany = targetCompanyOf(p, [tc]) === tc;
       const mentor = p.relationshipType === 'mentor' && tc.status === 'offer';
       if (!atCompany && !mentor) continue;
@@ -623,7 +624,7 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
     if (!chat.referrerPersonId) continue;
     const referrer = inp.people.get(chat.referrerPersonId);
     const target = inp.people.get(chat.personId);
-    if (!referrer || !target || referrer.hiddenAt) continue;
+    if (!referrer || !target || keptOutOfSuggestions(referrer) || isColdPitch(target)) continue;
     const outcome =
       chat.stage === 'completed' || chat.stage === 'followed_up' || chat.stage === 'nurturing'
         ? 'spoke'
@@ -720,7 +721,7 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
   }
   // reconnect (strong ties cooling)
   for (const p of inp.people.values()) {
-    if (!p.isHuman || p.hiddenAt) continue;
+    if (!p.isHuman || keptOutOfSuggestions(p)) continue;
     const last = p.lastInteractionAt ? new Date(p.lastInteractionAt) : undefined;
     const days = last ? (now.getTime() - last.getTime()) / DAY : 0;
     const wasStrong = (p.strengthBreakdown?.raw ?? 0) >= 1.5;
@@ -778,7 +779,7 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
     if (added >= pace.leftToday) break;
     if (inp.chats.some((c) => c.personId === r.personId && c.stage !== 'archived')) continue;
     const p = inp.people.get(r.personId);
-    if (!p) continue;
+    if (!p || keptOutOfSuggestions(p)) continue;
     const k = orgKey(p);
     if (k && (liveByOrg.get(k) ?? 0) >= LIVE_THREADS_PER_COMPANY) continue;
     out.push({

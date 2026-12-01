@@ -25,6 +25,7 @@ import {
   DIRECT_TIE_SCORE,
   functionOf,
   junkProfile,
+  keptOutOfSuggestions,
   normalizeCompany,
   peopleNamed,
   type ReachPath,
@@ -436,7 +437,8 @@ export async function companyFindsView(
     school: user.school,
   });
   const raw = new Map(record.people.map((f) => [f.memberId, f]));
-  const live = people.filter((p) => !p.hiddenAt);
+  // who could introduce them: never a cold pitch
+  const live = people.filter((p) => !keptOutOfSuggestions(p));
   return ranked.map((f) => {
     const mutual = raw.get(f.memberId)?.mutualNames?.find((n) => n.trim());
     const known = mutual ? peopleNamed(live, mutual) : [];

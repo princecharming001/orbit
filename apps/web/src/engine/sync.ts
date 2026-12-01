@@ -11,6 +11,7 @@ import {
   gmailListIds,
 } from '../integrations/google';
 import { generateBrief, recommendationsRefresh } from './brief';
+import { refreshColdPitches } from './coldPitch';
 import { recomputeEdges } from './graph';
 import { ingestEmails, ingestEvents, type RawEmail, type RawEvent } from './ingest';
 import { learnStyle } from './style';
@@ -194,6 +195,7 @@ async function syncGoogleOnce(
     await learnStyle(user).catch(() => undefined);
     await recomputeAllStrengths(user.id);
     await recomputeEdges(user.id);
+    await refreshColdPitches(user.id);
     await recommendationsRefresh(user);
   }
   const nextState: GoogleSyncState = {
