@@ -619,6 +619,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByTestId('toasts')).toContainText('Saved Rhea Kapoor to People.');
       expect(api.calls.find((c) => c.route === '/source/add')?.body).toEqual({
         recommendationIds: ['rec_a'],
+        // Save is only a save: the server is told to put nobody on the pipeline
+        pipeline: false,
       });
       expect(api.calls.some((c) => c.route === '/source/connect')).toBe(false);
       // an address is looked up only when asked
@@ -721,6 +723,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       expect(api.calls.filter((c) => c.route === '/source/connect')).toHaveLength(2);
       expect(api.calls.find((c) => c.route === '/source/add')?.body).toEqual({
         recommendationIds: ['rec_c'],
+        pipeline: false,
       });
       // the row opens their page, and the pipeline has the request under a sent first step, never "To contact"
       await rhea.getByRole('link', { name: 'Request sent, open' }).click();

@@ -328,8 +328,18 @@ export function SendManyPage() {
       ? batch.name.replace(/^\d+ (people|person)/, `${n} ${n === 1 ? 'person' : 'people'}`)
       : batch.name;
     await db.batches.update(batch.id, { name, pace, ...(mode === 'own' ? { template } : {}) });
-    if (!plan.length) return [];
-    return (await scheduleBatch(user, batch.id, plan)).map((o) => ({ ...o, channel: 'gmail' as const }));
+    // the times shown are worked out a beat after the list settles: a press before then (or after the list changed)
+    // works them out now, so an email is never left out of the plan for being quick
+    const planned = new Set(plan.map((p) => p.draftId));
+    const current = goEmails.length === planned.size && goEmails.every((d) => planned.has(d.id));
+    const times = current
+      ? plan
+      : await planForBatch(user, goEmails, pace, {
+          start: startDate ? new Date(`${startDate}T00:00:00`) : undefined,
+          oneCompanyADay: spread,
+        });
+    if (!times.length) return [];
+    return (await scheduleBatch(user, batch.id, times)).map((o) => ({ ...o, channel: 'gmail' as const }));
   };
 
   /** One LinkedIn message, sent on this tap through the same approval as a single send. */

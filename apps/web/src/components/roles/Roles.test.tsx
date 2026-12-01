@@ -35,7 +35,14 @@ import { db, wipeDatabase } from '../../db/schema';
 import { resetCompanyFindsForTests } from '../../engine/companyFinds';
 import { setFeatureForTests } from '../../engine/features';
 import { reachCompany } from '../../engine/graph';
-import { keptMatches, keptProfile, keptSearch, resetRolesForTests, tableMatches } from '../../engine/roles';
+import {
+  keptMatches,
+  keptProfile,
+  keptSearch,
+  resetRolesForTests,
+  rolesSettledForTests,
+  tableMatches,
+} from '../../engine/roles';
 import { SAMPLE_JOBS, SAMPLE_MORE } from '../../engine/rolesSample';
 import { createRolesSim, NOT_READ_NOTE } from '../../engine/rolesSim';
 import { forgetIntros } from '../../engine/rolesWayIn';
@@ -144,6 +151,8 @@ const NO_REACH = async () => ({ people: [], direct: [], saved: [], former: [], a
 afterEach(async () => {
   vi.mocked(reachCompany).mockImplementation(NO_REACH);
   act(() => root.unmount());
+  // a refresh the page started on arriving finishes here: its writes belong to this test's database, not the next
+  await rolesSettledForTests();
   host.remove();
   document.body.innerHTML = '';
   resetRolesForTests();

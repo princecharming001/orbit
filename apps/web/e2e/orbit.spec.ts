@@ -3346,6 +3346,14 @@ test.describe('Chat memory (plan 17 §G)', () => {
       'Noted for later: Targeting product manager internships at fintech startups in New York.',
       { timeout: 30_000 },
     );
+    // a sentence said in passing is offered to the goals, not written into them: Yes adds them
+    await expect(page.getByTestId('turn-assistant').last()).toContainText(
+      'Want me to add these to your goals?',
+    );
+    await page.getByTestId('choice-pill').filter({ hasText: 'Yes, add them' }).click();
+    await expect(page.getByTestId('turn-assistant').last()).toContainText('Added to your goals', {
+      timeout: 30_000,
+    });
     await page.goto('settings/memory');
     const item = page.getByTestId('memory-item');
     await expect(item).toHaveCount(1);

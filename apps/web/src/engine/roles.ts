@@ -534,13 +534,34 @@ async function unkeep(userId: string, searchId: string, matches: RoleMatch[]): P
   if (kept?.searchId === searchId && !running.has(userId)) await db.kv.delete(SEARCH_KEY(userId));
 }
 
+/** The refreshes on their way: the page starts one on arriving and does not wait for it. */
+const refreshes = new Set<Promise<unknown>>();
+
+/**
+ * Test hook: wait for the refreshes still on their way. One the page started is not awaited by anything, and its
+ * writes would otherwise land after the test is over, in the next test's fresh database.
+ */
+export async function rolesSettledForTests(): Promise<void> {
+  while (refreshes.size) await Promise.allSettled([...refreshes]);
+}
+
 /** Bring the kept copy up to date from the server's stored matches (free): the matches and Saved. */
-export async function refreshMatches(
+export function refreshMatches(
   user: Pick<User, 'id'>,
   opts: {
     /** also the roles not read closely yet; by default whenever the kept search is over and none is running */
     rest?: boolean;
   } = {},
+): Promise<{ ok: boolean; offline?: boolean }> {
+  const p = refreshNow(user, opts);
+  refreshes.add(p);
+  void p.finally(() => refreshes.delete(p)).catch(() => {});
+  return p;
+}
+
+async function refreshNow(
+  user: Pick<User, 'id'>,
+  opts: { rest?: boolean },
 ): Promise<{ ok: boolean; offline?: boolean }> {
   const search = await keptSearch(user.id);
   // a search that is over: the roles it could not read closely come too, so they stay listed as such
