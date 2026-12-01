@@ -122,6 +122,8 @@ test.describe('the wait game', () => {
       .getByRole('button', { name: /^get started/i })
       .first()
       .click();
+    // 18 or older, and the terms: setup does not go on without the tick
+    await page.getByTestId('ob-age-terms').check();
     await page.getByTestId('ob-google-signin').click();
     await expect(page).toHaveURL(/\/onboarding\/1$/, { timeout: 20_000 });
     await page.getByTestId('ob-year').selectOption('2027');

@@ -13,7 +13,10 @@ type Table = {
   get(id: string): Promise<Row | undefined>;
   toArray(): Promise<Row[]>;
 };
-type Db = Record<'users' | 'people' | 'threads' | 'messages' | 'chats' | 'outbound' | 'suggestions' | 'kv', Table>;
+type Db = Record<
+  'users' | 'people' | 'threads' | 'messages' | 'chats' | 'outbound' | 'suggestions' | 'kv',
+  Table
+>;
 
 const pipelineCard = (page: Page, name: string) =>
   page.locator('[data-testid^="chat-card-"]').filter({ hasText: name });

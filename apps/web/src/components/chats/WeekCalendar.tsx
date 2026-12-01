@@ -228,8 +228,9 @@ export function WeekCalendar({ userId }: { userId: string }) {
                       const done = new Date(c.endAt || c.startAt).getTime() < Date.now();
                       return (
                         <li key={c.id} data-testid="chats-week-call">
+                          {/* the call knows who it is with: Prep opens before their details have loaded */}
                           <PrepLink
-                            personId={p?.id}
+                            personId={p?.id ?? c.personId ?? undefined}
                             className={cx(
                               'relative block rounded-[6px] border border-line-2 bg-canvas py-2.5 pl-3.5 pr-2.5 transition-colors hover:border-line hover:bg-canvas-2/60',
                               done && 'text-ink-3',
@@ -362,7 +363,7 @@ function MonthGrid({
                   return (
                     <li key={c.id} data-testid="chats-month-call">
                       <PrepLink
-                        personId={p?.id}
+                        personId={p?.id ?? c.personId ?? undefined}
                         className="flex items-center gap-1.5 rounded-[4px] p-0.5 @md:px-1 text-[12px] hover:bg-canvas-2 min-w-0"
                         title={`${clockTime(new Date(c.startAt))} ${callName(c, p, true)}`}
                       >
