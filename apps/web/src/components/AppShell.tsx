@@ -110,6 +110,8 @@ function useNarrowScreen(): boolean {
 
 /** How long a place the student came back to is held once the page is tall enough for it. */
 const HOLD_PLACE_MS = 400;
+/** How long a page may take to grow tall enough for the place it is brought back to (a slow machine, a long list). */
+const PLACE_WAIT_MS = 8000;
 export function AppShell() {
   const { user, userId } = useSession();
   const nav = useNavigate();
@@ -146,7 +148,7 @@ export function AppShell() {
   // A page the student goes to starts at its top (before any card scrolls itself into view). A page they come BACK
   // to (the back or forward button) opens where they left it: down a long list, a profile opened and closed should
   // not cost them their place. Lists fill in a moment after the page mounts, so the place is set again each frame
-  // until the page is tall enough (for up to three seconds), and given up the moment the student scrolls themselves.
+  // until the page is tall enough (for up to PLACE_WAIT_MS), and given up the moment the student scrolls themselves.
   // The entry on screen, and whether the shell itself is moving the page: while it is, the scroll it causes (the
   // reset for a new page, the page being left shrinking away) is not the student's and must not be written over
   // the place they left.
@@ -194,19 +196,28 @@ export function AppShell() {
     let reachedAt = 0;
     let frame = 0;
     let given = false;
+    // while the place is set, the browser's scroll anchoring stays off: it would move the page as rows fill in above,
+    // and that move would read as the student's own
+    const anchor = main.style.overflowAnchor;
+    main.style.overflowAnchor = 'none';
+    const unanchor = () => {
+      main.style.overflowAnchor = anchor;
+    };
     const giveUp = () => {
       given = true;
+      unanchor();
       if (moving.current === turn) moving.current = 0;
     };
     const place = () => {
       if (given) return;
       main.scrollTop = back;
-      // tall enough to hold the place for a few frames running, or three seconds have passed: done
+      // tall enough to hold the place for a few frames running, or the wait is over: done
       const now = performance.now();
       const reached = main.scrollHeight - main.clientHeight >= back;
       if (!reached) reachedAt = 0;
       else if (!reachedAt) reachedAt = now;
-      if ((reached && now - reachedAt >= HOLD_PLACE_MS) || now - started > 3000) {
+      if ((reached && now - reachedAt >= HOLD_PLACE_MS) || now - started > PLACE_WAIT_MS) {
+        unanchor();
         settled(reached);
         return;
       }
@@ -230,6 +241,7 @@ export function AppShell() {
     main.addEventListener('keydown', giveUp, { once: true });
     return () => {
       given = true;
+      unanchor();
       cancelAnimationFrame(frame);
       main.removeEventListener('scroll', onScroll);
       main.removeEventListener('wheel', giveUp);
