@@ -1052,7 +1052,14 @@ describe('every state in plan 44 §2.5', () => {
       release = r;
     });
     heldAnswers.add(() => release());
+    // the search's first answer is held too, so the skeleton stays until it has been seen, however slow the machine
+    let listed: () => void = () => {};
+    const listing = new Promise<void>((r) => {
+      listed = r;
+    });
+    heldAnswers.add(() => listed());
     setOrbitApiFetchForTests(async (input, init) => {
+      if (String(input).endsWith('/roles/search')) await listing;
       if (String(input).endsWith('/roles/more')) await gate;
       return api.fetch(input, init);
     });
@@ -1062,6 +1069,7 @@ describe('every state in plan 44 §2.5', () => {
     await until(() => $('roles-profile'));
     await click($('profile-find'));
     await until(() => $('roles-skeleton'));
+    listed();
     await until(() => /^Reading \d+ roles against your profile/.test($('roles-reading')?.textContent ?? ''));
     // listed at once, before anything is read: every card has a number, the estimate from its listing
     await until(() => $$('role-row').length > 0);
