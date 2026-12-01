@@ -1,6 +1,7 @@
 import type { User } from '@orbit/core';
 import { adoptAccountUser } from '../engine/accountMode';
 import { resetServerSyncForTests } from '../engine/serverSync';
+import { resetErrorReportingForTests } from '../errorReport';
 import {
   clearSession,
   completeSignIn,
@@ -17,6 +18,8 @@ export async function signInToFakeApi(
   const api = createFakeOrbitApi(opts);
   setOrbitApiBaseForTests(api.base);
   setOrbitApiFetchForTests(api.fetch);
+  // the browser's error reports go to the fake too (state.clientErrors), never out to a network
+  resetErrorReportingForTests(api.fetch);
   resetSessionForTests();
   resetServerSyncForTests();
   const r = await completeSignIn(`#code=${api.code}`);
@@ -32,4 +35,5 @@ export async function leaveFakeApi(): Promise<void> {
   resetServerSyncForTests();
   setOrbitApiFetchForTests(undefined);
   setOrbitApiBaseForTests(undefined);
+  resetErrorReportingForTests();
 }

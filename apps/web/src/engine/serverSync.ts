@@ -30,6 +30,7 @@ import type {
 import { chatToRow, linkedInProfileUrl, normalizeCompany, noteToRow, stageEventToRow } from '@orbit/core';
 import Dexie, { type Table, type Transaction } from 'dexie';
 import { db, type OutboxRow, type TieLabelRow } from '../db/schema';
+import { buildId, reportError } from '../errorReport';
 import {
   accountUser,
   callApi,
@@ -394,6 +395,17 @@ export async function repairStoredNames(): Promise<number> {
 
 /** The photos a person's row may carry up: LinkedIn's image host or Gravatar, as the server accepts. */
 const PUSHABLE_PHOTO = /^https:\/\/([a-z0-9-]+\.)*(licdn\.com|gravatar\.com)\//;
+const PHOTO_MAX = 2000;
+
+/** Whether the server takes this photo link: https on licdn.com or gravatar.com, short enough, not expired. */
+export function pushablePhoto(url: unknown): url is string {
+  return (
+    typeof url === 'string' &&
+    url.length <= PHOTO_MAX &&
+    PUSHABLE_PHOTO.test(url) &&
+    !linkedInImageExpired(url)
+  );
+}
 
 /** What a company row learns in this browser alone (enrichment/logos adoptCompany), never sent by the server. */
 const LOCAL_ORG_FIELDS = ['logoUrl', 'linkedinCompanyId', 'linkedinSlug'];
@@ -965,8 +977,8 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
       ]);
       // a photo this browser fetched (an expired LinkedIn link renewed, a missing one found) goes up while it works,
       // so the next pull, and every other device, shows it instead of initials
-      if (p.photoUrl && PUSHABLE_PHOTO.test(p.photoUrl) && !linkedInImageExpired(p.photoUrl))
-        row.photoUrl = p.photoUrl;
+      // any other link is left out here, so the server is never asked to refuse it
+      if (pushablePhoto(p.photoUrl)) row.photoUrl = p.photoUrl;
       // someone added in this browser: the server creates them from what was typed (and ignores these afterwards)
       if (sid !== entry.id) Object.assign(row, { displayName: p.displayName }, typedPersonFields(p));
       return { table: 'people', op: 'upsert', id: sid, row };
@@ -1050,6 +1062,131 @@ export function stuckRetryDelay(attempts: number): number {
 /** Bookkeeping the student never sees or misses: a refusal of one of these is dropped, not reported. */
 const QUIET_TABLES = new Set(['draft_edits']);
 
+/**
+ * The server does not hold a row this change points at (a chat's person, a stage change's chat): `missing_ref`, or
+ * from a server before that code, a `not_found` that says "a referenced ...". Never a refusal for good: the row it
+ * points at goes up from this browser, and the change after it.
+ */
+export function isMissingRef(err: { code?: string; message?: string } | undefined): boolean {
+  if (!err) return false;
+  return (
+    err.code === 'missing_ref' || (err.code === 'not_found' && /^a referenced\b/.test(err.message ?? ''))
+  );
+}
+
+/** The orbit tables a reference can be healed from, and the Dexie table that holds their rows here. */
+const REF_SOURCE: Record<string, string> = { people: 'people', chats: 'chats' };
+
+/** What a change points at that the server must hold first, as [orbit table, local id], from the row as it is now. */
+async function refsOf(e: Pick<OutboxRow, 'table' | 'id' | 'op'>): Promise<[string, string][]> {
+  if (e.op !== 'upsert') return [];
+  switch (e.table) {
+    case 'chats': {
+      const c = await db.chats.get(e.id);
+      return c?.personId ? [['people', c.personId]] : [];
+    }
+    case 'stage_events': {
+      const se = await db.stageEvents.get(e.id);
+      return se?.chatId ? [['chats', se.chatId]] : [];
+    }
+    case 'notes': {
+      const n = await db.notes.get(e.id);
+      const out: [string, string][] = (n?.personIds ?? []).map((p) => ['people', p]);
+      if (n?.chatId) out.push(['chats', n.chatId]);
+      return out;
+    }
+    // a closeness rating is keyed by its person
+    case 'tie_labels':
+      return [['people', e.id]];
+    default:
+      return [];
+  }
+}
+
+/** The row is in this browser, and it is the signed-in student's own. */
+async function existsHere(table: string, id: string): Promise<boolean> {
+  const dexie = REF_SOURCE[table];
+  const row = dexie ? await dexieTable(dexie).get(id) : undefined;
+  return !!row && row.userId === accountUser()?.id;
+}
+
+/**
+ * Before a push: the rows the batch's changes point at that the server may not have, to go in the same push. A row
+ * the server sent (its id is the server's own) is there; one made in this browser went up before when its id is in
+ * the alias map and nothing of it is queued. Anything else that is still here (never queued, or queued and waiting)
+ * goes now, so a chat never reaches the server before its person. A row refused for good waits for its own retry.
+ */
+async function parentsToSend(entries: OutboxRow[]): Promise<OutboxRow[]> {
+  const have = new Set(entries.map((e) => e.key));
+  const map = await aliases();
+  const out: OutboxRow[] = [];
+  let look = entries;
+  // a stage change's chat, then that chat's person
+  for (let round = 0; round < 2 && look.length; round++) {
+    const next: OutboxRow[] = [];
+    for (const e of look)
+      for (const [table, id] of await refsOf(e)) {
+        const key = `${table}:${id}`;
+        if (have.has(key)) continue;
+        have.add(key);
+        const sid = serverIdOf(id);
+        if (!sid || sid === id || !REF_SOURCE[table]) continue;
+        const queued = await db.outbox.get(key);
+        if (queued?.stuck === 'rejected') continue;
+        if (!queued && map[sid] === id) continue;
+        if (!(await existsHere(table, id))) continue;
+        if (queued) next.push(queued);
+        else {
+          const at = new Date().toISOString();
+          const row: OutboxRow = { key, table, id, op: 'upsert', attempts: 0, createdAt: at, updatedAt: at };
+          await db.outbox.put(row);
+          next.push(row);
+        }
+      }
+    out.push(...next);
+    look = next;
+  }
+  return out;
+}
+
+/**
+ * After a `missing_ref`: queue the row the change points at from this browser, when it is here and not queued
+ * already, so the next push sends it first (PUSH_ORDER) and the change after it. Returns how many were queued.
+ */
+async function queueMissingRefs(e: OutboxRow, message: string | undefined): Promise<number> {
+  const named = /^a referenced (\w+) row/.exec(message ?? '')?.[1];
+  let n = 0;
+  for (const [table, id] of await refsOf(e)) {
+    if (named && named !== table) continue;
+    if (await db.outbox.get(`${table}:${id}`)) continue;
+    if (!(await existsHere(table, id))) continue;
+    queueChange(table, id);
+    n++;
+  }
+  return n;
+}
+
+/** table+code pairs reported this session: each is reported once */
+const reportedStuck = new Set<string>();
+
+/**
+ * A change became stuck: one report to Orbit's server (errorReport.ts, scrubbed again there), so the owner can read
+ * in the function logs why changes fail. It says the table, the operation, the code and the server's words, never an
+ * id, a name or what the row holds; quoted values are left out. Once per table and code in a session.
+ */
+function reportStuck(
+  e: Pick<OutboxRow, 'table' | 'op'>,
+  code: string | undefined,
+  message: string | undefined,
+) {
+  const c = code || 'unknown';
+  const key = `${e.table}:${c}`;
+  if (reportedStuck.has(key)) return;
+  reportedStuck.add(key);
+  const words = (message ?? '').replace(/(["'`]).*?\1/g, '[value]').slice(0, 200);
+  reportError({ name: 'sync_stuck', message: `${e.table} ${e.op} ${c}: ${words}`.trim() });
+}
+
 export interface PushOutcome {
   ok: boolean;
   sent: number;
@@ -1076,17 +1213,21 @@ function due(e: OutboxRow, now: number): boolean {
  * that kept failing go too, now, with their flags left on until the server answers: the student's Try again
  * (retryStuckChanges). A push already under way is waited for first, so Try again is never swallowed by it.
  */
-export function pushOutbox(opts: { stuck?: boolean } = {}): Promise<PushOutcome> {
+export function pushOutbox(opts: { stuck?: boolean; only?: string[] } = {}): Promise<PushOutcome> {
   if (opts.stuck && pushing) return pushing.catch(() => undefined).then(() => pushOutbox(opts));
   pushing ??= (async (): Promise<PushOutcome> => {
     await flushQueue();
     const clock = Date.now();
-    const entries = await db.outbox
+    // `only`: the stuck changes to send now are these (autoRetryStuck); without it, every stuck change
+    const only = opts.only ? new Set(opts.only) : undefined;
+    const found = await db.outbox
       .orderBy('createdAt')
-      .filter((e) => (opts.stuck && !!e.stuck) || due(e, clock))
+      .filter((e) => (opts.stuck && !!e.stuck && (!only || only.has(e.key))) || due(e, clock))
       .limit(batchLimit)
       .toArray();
-    if (!entries.length) return { ok: true, sent: 0, failed: 0, dropped: 0 };
+    if (!found.length) return { ok: true, sent: 0, failed: 0, dropped: 0 };
+    // what these changes point at, when the server may not have it yet, goes first in the same push
+    const entries = [...(await parentsToSend(found)), ...found].slice(0, Math.max(1, batchLimit));
     const pairs: [string, string][] = [];
     const changes: { entry: OutboxRow; change: PushChange }[] = [];
     const unsendable: string[] = [];
@@ -1111,13 +1252,15 @@ export function pushOutbox(opts: { stuck?: boolean } = {}): Promise<PushOutcome>
         const now = await db.outbox.get(entry.key);
         if (now && now.updatedAt === entry.updatedAt) {
           if (QUIET_TABLES.has(entry.table)) await db.outbox.delete(entry.key);
-          else
+          else {
             await db.outbox.update(entry.key, {
               stuck: 'rejected',
               code: r.code ?? 'invalid',
               attempts: now.attempts + 1,
               lastError: r.message,
             });
+            reportStuck(entry, r.code ?? 'invalid', r.message);
+          }
         }
         batchLimit = PUSH_BATCH;
         return { ok: false, sent: 0, failed: 0, dropped: unsendable.length, rejected: 1, message: r.message };
@@ -1140,6 +1283,22 @@ export function pushOutbox(opts: { stuck?: boolean } = {}): Promise<PushOutcome>
       if (res?.ok) {
         sent++;
         if (same) await db.outbox.delete(entry.key);
+      } else if (isMissingRef(res?.error)) {
+        // what it points at is not on the server: that row is queued from here, and this change goes after it on the
+        // next push, on the normal path (five tries, then long intervals). Never a refusal for good.
+        failed++;
+        await queueMissingRefs(entry, res?.error?.message);
+        if (!same) continue;
+        const attempts = now.attempts + 1;
+        const stuck = attempts >= MAX_ATTEMPTS;
+        await db.outbox.update(entry.key, {
+          attempts,
+          lastError: res?.error?.message,
+          code: res?.error?.code,
+          stuck: stuck ? 'failing' : undefined,
+          nextAttemptAt: stuck ? new Date(Date.now() + stuckRetryDelay(attempts)).toISOString() : undefined,
+        });
+        if (stuck) reportStuck(entry, res?.error?.code, res?.error?.message);
       } else if (res?.error && PERMANENT.has(res.error.code)) {
         // already gone on the server, or bookkeeping: nothing of the student's is lost
         const nothingLost =
@@ -1149,7 +1308,7 @@ export function pushOutbox(opts: { stuck?: boolean } = {}): Promise<PushOutcome>
           if (same) await db.outbox.delete(entry.key);
         } else {
           rejected++;
-          if (same)
+          if (same) {
             await db.outbox.update(entry.key, {
               stuck: 'rejected',
               code: res.error.code,
@@ -1157,11 +1316,15 @@ export function pushOutbox(opts: { stuck?: boolean } = {}): Promise<PushOutcome>
               lastError: res.error.message,
               nextAttemptAt: undefined,
             });
+            reportStuck(entry, res.error.code, res.error.message);
+          }
         }
       } else {
         failed++;
         if (!same) continue;
         const attempts = now.attempts + 1;
+        if (attempts >= MAX_ATTEMPTS || now.stuck === 'rejected')
+          reportStuck(entry, res?.error?.code ?? 'failed', res?.error?.message);
         // five failures: kept, and tried again at long intervals instead of every few seconds. One the server had
         // refused that now fails for another reason stays listed, and the push timer takes it up again.
         await db.outbox.update(
@@ -1242,6 +1405,21 @@ export async function describeChange(e: Pick<OutboxRow, 'table' | 'id' | 'op'>):
  */
 export async function retryStuckChanges(): Promise<PushOutcome> {
   return pushOutbox({ stuck: true });
+}
+
+/**
+ * Each build tries the stuck changes once by itself before they are left for the student: a change refused under an
+ * older build (or before a fix on the server) is often taken now. Runs on app start, after the first pull that worked;
+ * the build is noted on each row first, so a change refused again stays listed and is not tried in a loop. The next
+ * build tries it once more. Returns undefined when nothing was stuck.
+ */
+export async function autoRetryStuck(build: string = buildId()): Promise<PushOutcome | undefined> {
+  const rows = await db.outbox.filter((e) => !!e.stuck && e.autoRetryBuild !== build).toArray();
+  if (!rows.length) return undefined;
+  const keys = rows.map((e) => e.key);
+  // a fresh start under this build: five tries again if it fails for now, and a missing row is healed first
+  await db.outbox.where('key').anyOf(keys).modify({ autoRetryBuild: build, attempts: 0 });
+  return pushOutbox({ stuck: true, only: keys });
 }
 
 /**
@@ -1441,6 +1619,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     .catch(() => undefined);
   let stopped = false;
   let lastKey = '';
+  let retriedStuck = false;
   const derived = async (out: PullOutcome) => {
     if (!out.changed || !o.onPulled) return;
     const now = Date.now();
@@ -1459,6 +1638,11 @@ export function startServerSync(o: SyncLoopOptions): () => void {
       out = { ...next, changed, tables: [...new Set([...out.tables, ...next.tables])] };
     }
     if (out?.ok) await derived(out).catch(() => undefined);
+    // the first pull that worked: what is stuck from before is tried once more by this build (autoRetryStuck)
+    if (out?.ok && !retriedStuck && !stopped) {
+      retriedStuck = true;
+      await autoRetryStuck().catch(() => undefined);
+    }
   };
   const hidden = () => typeof document !== 'undefined' && document.hidden;
   let every = o.onboarding ? STATUS_EVERY_ONBOARDING_MS : STATUS_EVERY_MS;
@@ -1550,6 +1734,7 @@ export function resetServerSyncForTests(): void {
   linkedinAskedAt = 0;
   linkedinAsking = undefined;
   statusListeners.clear();
+  reportedStuck.clear();
 }
 
 // own keys only: a word like "constructor" or "toString" in someone's data must not find a built-in
