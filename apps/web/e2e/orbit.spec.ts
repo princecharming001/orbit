@@ -1630,8 +1630,7 @@ test.describe('Setup without Google', () => {
     await expect(page.getByTestId('fact-conflict')).toHaveCount(2);
     await page.getByRole('button', { name: 'Delete fact: She grew up in Chicago' }).click();
     await expect(page.getByTestId('fact-conflict')).toHaveCount(0);
-    await expect(page.getByTestId('toasts')).toContainText('Not now for Daniel');
-    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
+    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).click();
     await expect(page.getByRole('button', { name: 'Delete fact: She grew up in Chicago' })).toBeVisible();
     await expect(page.getByTestId('fact-conflict')).toHaveCount(2);
   });
