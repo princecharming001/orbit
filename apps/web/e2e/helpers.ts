@@ -11,6 +11,8 @@ export async function prep(page: Page, opts: { clock?: boolean } = {}) {
     window.open = () => null;
     // these tests were written around the demo's mail-app hand-off; the demo itself sends through Orbit
     (window as unknown as { __ORBIT_DEMO_HANDOFF__?: boolean }).__ORBIT_DEMO_HANDOFF__ = true;
+    // the demo keeps Roles here; visitors to the live demo do not see it while it waits on the owner's account
+    (window as unknown as { __ORBIT_DEMO_FEATURES__?: string[] }).__ORBIT_DEMO_FEATURES__ = ['roles'];
   });
   page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
   page.on('console', (m) => {

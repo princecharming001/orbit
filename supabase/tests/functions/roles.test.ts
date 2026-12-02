@@ -899,7 +899,8 @@ describe('reading closely', () => {
     });
     expect(open.body.match!.reason).toBe('Matches 2 of 3 listed requirements');
     // a posting read before plan 48 has no sections kept: read by rule as the role opens, and kept for everyone
-    await t.db.sql`update orbit_private.jobs set sections = null, sections_hash = null where id = ${job}::uuid`;
+    await t.db
+      .sql`update orbit_private.jobs set sections = null, sections_hash = null where id = ${job}::uuid`;
     const old = await h.call<RolesScoreResponse>('/roles/score', b.token, { matchId: row!.id });
     expect(old.body.match!.posting).toEqual(open.body.match!.posting);
     const [parsed] = await t.db.sql<{ hash: string | null; text_hash: string }>`

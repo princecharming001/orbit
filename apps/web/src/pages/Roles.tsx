@@ -376,16 +376,19 @@ function RolesBody({ user }: { user: User }) {
       setCo({ key: askKey, phase: 'done', result: { ok: false, offline: true, message: '' } });
       return;
     }
-    const timer = setTimeout(() => {
-      setCo({ key: askKey, phase: 'asking' });
-      void companyRoles(user, asking, {
-        guess: !named,
-        onFetching: () => askAt.current === askKey && setCo({ key: askKey, phase: 'fetching' }),
-      }).then((result) => {
-        if (askAt.current === askKey) setCo({ key: askKey, phase: 'done', result });
-      });
-      // words that may not be a company wait for the typing to stop a little longer: each look is one of the day's
-    }, named ? 500 : 900);
+    const timer = setTimeout(
+      () => {
+        setCo({ key: askKey, phase: 'asking' });
+        void companyRoles(user, asking, {
+          guess: !named,
+          onFetching: () => askAt.current === askKey && setCo({ key: askKey, phase: 'fetching' }),
+        }).then((result) => {
+          if (askAt.current === askKey) setCo({ key: askKey, phase: 'done', result });
+        });
+        // words that may not be a company wait for the typing to stop a little longer: each look is one of the day's
+      },
+      named ? 500 : 900,
+    );
     return () => clearTimeout(timer);
   }, [askKey, inForYou, online, !!kept]);
   const coHere = co?.key === askKey ? co : undefined;

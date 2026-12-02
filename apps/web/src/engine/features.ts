@@ -3,8 +3,9 @@
  * says which are on beside the user (`features` on /auth/session and /auth/me); the browser reads one answer,
  * `featureOn`, everywhere a feature shows (the side bar, the route, the command palette, the chat tool and its card).
  *
- * Off by default everywhere. The demo student has every feature (it runs on sample data and never needs the server).
- * A local copy with no Orbit account has none: nothing is offered that cannot work there.
+ * Off by default everywhere. The demo is open to anyone on the landing page, so it shows only DEMO_FEATURES (none
+ * while a feature waits on the owner's account); the tests turn more on with `window.__ORBIT_DEMO_FEATURES__`. A local
+ * copy with no Orbit account has none: nothing is offered that cannot work there.
  */
 import { useEffect, useState } from 'react';
 import {
@@ -20,6 +21,16 @@ const DEMO_ID = 'demo-user';
 
 export const FEATURES = ['roles'] as const;
 export type Feature = (typeof FEATURES)[number];
+
+/** What a visitor trying the demo sees: Roles stays on the owner's account until it is ready. */
+const DEMO_FEATURES: readonly Feature[] = [];
+
+/** The demo's features: DEMO_FEATURES, and any a test turned on with `window.__ORBIT_DEMO_FEATURES__`. */
+function demoFeatures(): readonly Feature[] {
+  const extra = (globalThis as { __ORBIT_DEMO_FEATURES__?: unknown }).__ORBIT_DEMO_FEATURES__;
+  if (!Array.isArray(extra)) return DEMO_FEATURES;
+  return [...DEMO_FEATURES, ...FEATURES.filter((f) => extra.includes(f))];
+}
 
 /** What a test set by hand: a feature on or off whatever the account says. */
 const forced = new Map<Feature, boolean>();
@@ -38,7 +49,7 @@ export function featureOn(feature: Feature, userId: string | undefined): boolean
   const f = forced.get(feature);
   if (f !== undefined) return f;
   if (!userId) return false;
-  if (userId === DEMO_ID) return true;
+  if (userId === DEMO_ID) return demoFeatures().includes(feature);
   if (!isServerUser(userId)) return false;
   return (accountUser()?.features ?? []).includes(feature);
 }
