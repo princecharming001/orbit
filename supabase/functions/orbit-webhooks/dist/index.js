@@ -361,10 +361,10 @@ function normalizeEmail(raw) {
   let e = raw.trim().toLowerCase();
   const m = e.match(/<([^>]+)>/);
   if (m?.[1]) e = m[1].trim().toLowerCase();
-  const at = e.lastIndexOf("@");
-  if (at < 0) return e;
-  let local = e.slice(0, at);
-  let domain = e.slice(at + 1);
+  const at2 = e.lastIndexOf("@");
+  if (at2 < 0) return e;
+  let local = e.slice(0, at2);
+  let domain = e.slice(at2 + 1);
   if (domain === "googlemail.com") domain = "gmail.com";
   if (domain === "gmail.com") {
     local = local.split("+")[0].replace(/\./g, "");
@@ -775,6 +775,198 @@ function unipileTime(v) {
 function parseHeadline(headline) {
   const r = roleFromHeadline(headline ?? void 0);
   return { title: r.title, company: r.org };
+}
+
+// packages/core/src/suggestions/calendar.ts
+var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
+var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
+var MONTH_EDGE = new RegExp(
+  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
+);
+
+// supabase/functions/_shared/google.ts
+import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.12";
+var G = "https://www.googleapis.com/auth/";
+var PHASE1_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  `${G}gmail.readonly`,
+  `${G}gmail.send`,
+  `${G}calendar.readonly`,
+  `${G}contacts.other.readonly`,
+  `${G}contacts.readonly`
+];
+var CALENDAR_EVENTS_SCOPE = `${G}calendar.events`;
+
+// packages/core/src/notes/callNotes.ts
+var CALL_MATCH_WINDOW_MS = 30 * 6e4;
+
+// supabase/functions/_shared/zoom.ts
+async function saveZoomState(db2, userId, patch) {
+  await db2.sql`
+    update orbit.integration_accounts
+       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{zoom}',
+                                  coalesce(sync_state->'zoom', '{}'::jsonb) || ${patch}::jsonb)
+     where user_id = ${userId}::uuid and provider = 'zoom'`;
+}
+async function hmacSha256Hex(secret, message) {
+  const enc2 = new TextEncoder();
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    enc2.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key2, enc2.encode(message)));
+  return Array.from(sig, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+var ZOOM_WEBHOOK_MAX_AGE_MS = 5 * 6e4;
+var READY_KEEP = 20;
+async function zoomWebhook(db2, secret, raw, headers, now) {
+  const ts = Number(headers.timestamp);
+  if (!headers.signature || !Number.isFinite(ts)) return { status: 401 };
+  const at2 = ts > 1e12 ? ts : ts * 1e3;
+  if (Math.abs(now.getTime() - at2) > ZOOM_WEBHOOK_MAX_AGE_MS) return { status: 401 };
+  const expected = `v0=${await hmacSha256Hex(secret, `v0:${headers.timestamp}:${raw}`)}`;
+  if (!await timingSafeEqual(headers.signature, expected)) return { status: 401 };
+  let body2 = {};
+  try {
+    body2 = JSON.parse(raw);
+  } catch {
+    return { status: 200, body: { ok: true } };
+  }
+  if (body2.event === "endpoint.url_validation") {
+    const plainToken = body2.payload?.plainToken;
+    if (typeof plainToken !== "string" || !plainToken || plainToken.length > 200) return { status: 400 };
+    return { status: 200, body: { plainToken, encryptedToken: await hmacSha256Hex(secret, plainToken) } };
+  }
+  if (body2.event !== "recording.transcript_completed") return { status: 200, body: { ok: true } };
+  const obj = body2.payload?.object ?? {};
+  if (typeof obj.host_id !== "string" || obj.id === void 0) return { status: 200, body: { ok: true } };
+  const rows = await db2.sql`
+    select user_id, sync_state->'zoom'->'ready' as ready from orbit.integration_accounts
+     where provider = 'zoom' and external_account_id = ${obj.host_id} and status = 'active'
+     limit 5`;
+  const entry = {
+    meetingId: String(obj.id),
+    ...typeof obj.uuid === "string" ? { uuid: obj.uuid } : {},
+    at: now.toISOString()
+  };
+  for (const row of rows) {
+    const ready = [...(row.ready ?? []).filter((r) => r.meetingId !== entry.meetingId), entry].slice(
+      -READY_KEEP
+    );
+    await saveZoomState(db2, row.user_id, { ready });
+  }
+  return { status: 200, body: { ok: true }, userId: rows[0]?.user_id };
+}
+
+// supabase/functions/_shared/slots/slots.ts
+var STATE_TTL_MS = 10 * 6e4;
+async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") {
+  const [c] = await db2.sql`
+    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  if (!c || c.stage === to) return;
+  await db2.sql`
+    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
+     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  await db2.sql`
+    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz)`;
+}
+
+// supabase/functions/_shared/ingest/chatTimes.ts
+var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
+var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
+var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
+var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
+var timesSql = (messages, chatsWhere) => `
+  with m as (${messages}),
+  x as (
+    select c.id, c.stage,
+           ${at("lastInboundAt")} as had_in,
+           ${at("lastOutboundAt")} as had_out,
+           (select max(m.sent_at) from m where m.direction = 'in' and m.from_person_id = c.person_id) as in_at,
+           greatest(
+             (select max(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)),
+             (select max(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent')) as out_at,
+           least(
+             ${at("firstOutreachAt")},
+             ${at("introducedAt")},
+             ${at("lastOutboundAt")},
+             (select min(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)
+                 and m.sent_at >= c.created_at - interval '14 days'),
+             (select min(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
+                 and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
+             case when c.stage in ('outreach_sent', 'no_response') then c.stage_entered_at end) as started
+      from orbit.chats c
+     where c.user_id = $1::uuid and c.archived_at is null and ${chatsWhere}
+  ),
+  y as (
+    select x.id,
+           case when x.in_at > coalesce(x.had_in, '-infinity'::timestamptz)
+                 and (x.stage <> all($3::text[]) or x.in_at >= x.started) then x.in_at end as new_in,
+           case when x.out_at > coalesce(x.had_out, '-infinity'::timestamptz) then x.out_at end as new_out
+      from x
+  )
+  update orbit.chats c set data = c.data
+         || case when y.new_in is null then '{}'::jsonb
+                 else jsonb_build_object('lastInboundAt', to_char(y.new_in at time zone 'utc', $4)) end
+         || case when y.new_out is null then '{}'::jsonb
+                 else jsonb_build_object('lastOutboundAt', to_char(y.new_out at time zone 'utc', $4)) end
+    from y
+   where c.id = y.id and (y.new_in is not null or y.new_out is not null)
+  returning c.id`;
+var COLUMNS = "m.direction, m.sent_at, m.from_person_id, m.to_person_ids";
+var BY_THREADS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and m.thread_id = any($5::uuid[]) and not m.is_automated`,
+  `c.person_id in (select m.from_person_id from m where m.direction = 'in'
+                   union select unnest(m.to_person_ids) from m where m.direction = 'out')`
+);
+var BY_CHATS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and not m.is_automated
+      and (m.from_person_id = any(array(select person_id from orbit.chats where id = any($5::uuid[])))
+        or m.to_person_ids && array(select person_id from orbit.chats where id = any($5::uuid[])))`,
+  "c.id = any($5::uuid[])"
+);
+var LINK_THREADS = `
+  update orbit.threads t set chat_id = l.chat_id
+    from (select distinct on (t2.id) t2.id, d.chat_id
+            from orbit.threads t2
+            join orbit.drafts d on d.user_id = t2.user_id and d.thread_external_id = t2.external_id
+                               and d.channel = t2.provider
+           where t2.user_id = $1::uuid and t2.id = any($2::uuid[]) and t2.chat_id is null
+             and d.status = 'sent' and d.chat_id is not null
+           order by t2.id, d.sent_at desc) l
+   where t.id = l.id and t.chat_id is null`;
+async function keepChatTimes(db2, userId, scope) {
+  const byThreads = "threadIds" in scope;
+  const ids = [...new Set(byThreads ? scope.threadIds : scope.chatIds)].filter(Boolean);
+  if (!ids.length) return [];
+  if (byThreads) await db2.query(LINK_THREADS, [userId, ids]);
+  const rows = await db2.query(byThreads ? BY_THREADS : BY_CHATS, [
+    userId,
+    ISO_LIKE,
+    [...AWAITING_FIRST_REPLY],
+    ISO_FORMAT,
+    ids
+  ]);
+  return rows.map((r) => r.id);
+}
+async function keepChatTimesQuietly(db2, userId, scope) {
+  try {
+    return await db2.begin((tx) => keepChatTimes(tx, userId, scope));
+  } catch (e) {
+    console.warn("[orbit chat times]", e instanceof Error ? e.message : e);
+    return [];
+  }
 }
 
 // packages/core/src/email/when.ts
@@ -1382,21 +1574,6 @@ var MARKS = {
   caron: "̌"
 };
 for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
-
-// supabase/functions/_shared/google.ts
-import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.12";
-var G = "https://www.googleapis.com/auth/";
-var PHASE1_SCOPES = [
-  "openid",
-  "email",
-  "profile",
-  `${G}gmail.readonly`,
-  `${G}gmail.send`,
-  `${G}calendar.readonly`,
-  `${G}contacts.other.readonly`,
-  `${G}contacts.readonly`
-];
-var CALENDAR_EVENTS_SCOPE = `${G}calendar.events`;
 
 // packages/core/src/style/card.ts
 var PLAIN = new Set(
@@ -5038,7 +5215,7 @@ async function absorb(ctx, survivor, loser) {
 }
 async function insertIdentities(ctx, personId, i) {
   const src = i.identitySource ?? i.source;
-  const at = i.identityAt ?? ctx.now.toISOString();
+  const at2 = i.identityAt ?? ctx.now.toISOString();
   const rows = [];
   if (i.email?.includes("@")) rows.push(["email", normalizeEmail(i.email), i.email.trim()]);
   if (i.linkedinMemberId) rows.push(["linkedin_member", i.linkedinMemberId, i.linkedinMemberId]);
@@ -5049,7 +5226,7 @@ async function insertIdentities(ctx, personId, i) {
     if (ctx.identities.has(`${kind}:${norm}`)) continue;
     await ctx.db.sql`
       insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, created_at)
-      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm}, ${raw}, ${src}, ${at}::timestamptz)
+      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm}, ${raw}, ${src}, ${at2}::timestamptz)
       on conflict (user_id, kind, value_norm) do nothing`;
     ctx.identities.add(`${kind}:${norm}`);
   }
@@ -5463,7 +5640,13 @@ async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
   }));
   const res = await resolvePeople(db2, userId, items, { now });
   const personOf = (providerId) => providerId ? res.byKey.get(`li:${providerId}`) : void 0;
-  const otherIds = [...new Set(others.map((a) => personOf(a.providerId)).filter((x) => !!x))];
+  let otherIds = [...new Set(others.map((a) => personOf(a.providerId)).filter((x) => !!x))];
+  if (!otherIds.length) {
+    const [known] = await db2.sql`
+      select participant_person_ids as ids from orbit.threads
+       where user_id = ${userId}::uuid and provider = 'linkedin' and external_id = ${chat.id}`;
+    if (known?.ids?.length === 1) otherIds = [...known.ids];
+  }
   const wanted = [];
   for (const m of messages) {
     if (m.skip) continue;
@@ -5524,93 +5707,8 @@ async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
         participant_count = greatest(participant_count,
           cardinality(array(select distinct x from unnest(participant_person_ids || ${otherIds}::uuid[]) x)))
        where id = ${threadId}::uuid`;
+  if (out.inserted) await keepChatTimesQuietly(db2, userId, { threadIds: [threadId] });
   return out;
-}
-
-// packages/core/src/suggestions/calendar.ts
-var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
-var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
-var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
-var MONTH_EDGE = new RegExp(
-  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
-);
-
-// packages/core/src/notes/callNotes.ts
-var CALL_MATCH_WINDOW_MS = 30 * 6e4;
-
-// supabase/functions/_shared/zoom.ts
-async function saveZoomState(db2, userId, patch) {
-  await db2.sql`
-    update orbit.integration_accounts
-       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{zoom}',
-                                  coalesce(sync_state->'zoom', '{}'::jsonb) || ${patch}::jsonb)
-     where user_id = ${userId}::uuid and provider = 'zoom'`;
-}
-async function hmacSha256Hex(secret, message) {
-  const enc2 = new TextEncoder();
-  const key2 = await crypto.subtle.importKey(
-    "raw",
-    enc2.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key2, enc2.encode(message)));
-  return Array.from(sig, (x) => x.toString(16).padStart(2, "0")).join("");
-}
-var ZOOM_WEBHOOK_MAX_AGE_MS = 5 * 6e4;
-var READY_KEEP = 20;
-async function zoomWebhook(db2, secret, raw, headers, now) {
-  const ts = Number(headers.timestamp);
-  if (!headers.signature || !Number.isFinite(ts)) return { status: 401 };
-  const at = ts > 1e12 ? ts : ts * 1e3;
-  if (Math.abs(now.getTime() - at) > ZOOM_WEBHOOK_MAX_AGE_MS) return { status: 401 };
-  const expected = `v0=${await hmacSha256Hex(secret, `v0:${headers.timestamp}:${raw}`)}`;
-  if (!await timingSafeEqual(headers.signature, expected)) return { status: 401 };
-  let body2 = {};
-  try {
-    body2 = JSON.parse(raw);
-  } catch {
-    return { status: 200, body: { ok: true } };
-  }
-  if (body2.event === "endpoint.url_validation") {
-    const plainToken = body2.payload?.plainToken;
-    if (typeof plainToken !== "string" || !plainToken || plainToken.length > 200) return { status: 400 };
-    return { status: 200, body: { plainToken, encryptedToken: await hmacSha256Hex(secret, plainToken) } };
-  }
-  if (body2.event !== "recording.transcript_completed") return { status: 200, body: { ok: true } };
-  const obj = body2.payload?.object ?? {};
-  if (typeof obj.host_id !== "string" || obj.id === void 0) return { status: 200, body: { ok: true } };
-  const rows = await db2.sql`
-    select user_id, sync_state->'zoom'->'ready' as ready from orbit.integration_accounts
-     where provider = 'zoom' and external_account_id = ${obj.host_id} and status = 'active'
-     limit 5`;
-  const entry = {
-    meetingId: String(obj.id),
-    ...typeof obj.uuid === "string" ? { uuid: obj.uuid } : {},
-    at: now.toISOString()
-  };
-  for (const row of rows) {
-    const ready = [...(row.ready ?? []).filter((r) => r.meetingId !== entry.meetingId), entry].slice(
-      -READY_KEEP
-    );
-    await saveZoomState(db2, row.user_id, { ready });
-  }
-  return { status: 200, body: { ok: true }, userId: rows[0]?.user_id };
-}
-
-// supabase/functions/_shared/slots/slots.ts
-var STATE_TTL_MS = 10 * 6e4;
-async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") {
-  const [c] = await db2.sql`
-    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  if (!c || c.stage === to) return;
-  await db2.sql`
-    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
-     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  await db2.sql`
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz)`;
 }
 
 // supabase/functions/_shared/social/people.ts
@@ -5791,6 +5889,7 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
             from orbit.messages where thread_id = ${threadId}::uuid) s
     where t.id = ${threadId}::uuid`;
   if (others.length) await listAfterExchange(db2, userId, others);
+  if (out.inserted) await keepChatTimesQuietly(db2, userId, { threadIds: [threadId] });
   return out;
 }
 async function afterInbound(db2, queue, userId, platform, stored, now) {
@@ -6061,11 +6160,11 @@ async function storeInstagramMessage(db2, queue, owner, body2, chatId, messageId
     others.push({ accountId: id, name: str(a.attendee_name) });
   }
   const text2 = (str(body2.message) ?? "").trim();
-  const at = str(body2.timestamp);
+  const at2 = str(body2.timestamp);
   const m = {
     messageId: external,
     chatId,
-    at: at && !Number.isNaN(Date.parse(at)) ? new Date(at).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    at: at2 && !Number.isNaN(Date.parse(at2)) ? new Date(at2).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
     fromStudent,
     senderAccountId: senderId,
     text: text2,

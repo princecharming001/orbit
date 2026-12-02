@@ -8,11 +8,13 @@
  *               never stored as inbound. Unipile's chat and message ids belong to one Unipile account, so after a
  *               reconnect under a new account the same message arrives under a new id: one that is stored already
  *               (same person, direction, time and words) is not stored again.
- * Used by sync.linkedin and by the Unipile webhooks.
+ * Used by sync.linkedin and by the Unipile webhooks; `recordLinkedinSend` records a message Orbit itself sent.
+ * Whatever is stored moves the people's chats' reply and send times (chatTimes.ts).
  */
 import { normalizeLinkedInUrl } from '@orbit/core/text/normalize';
 import type { Db } from '../db.ts';
 import { parseHeadline, type UnipileRelation, unipileTime } from '../providers/unipileSync.ts';
+import { keepChatTimesQuietly } from './chatTimes.ts';
 import { recountThread } from './gmail.ts';
 import { type Incoming, resolvePeople, upsertOrganization } from './people.ts';
 import type { SelfInfo } from './util.ts';
@@ -226,7 +228,15 @@ export async function storeChat(
   const res = await resolvePeople(db, userId, items, { now });
   const personOf = (providerId: string | null | undefined) =>
     providerId ? res.byKey.get(`li:${providerId}`) : undefined;
-  const otherIds = [...new Set(others.map((a) => personOf(a.providerId)).filter((x): x is string => !!x))];
+  let otherIds = [...new Set(others.map((a) => personOf(a.providerId)).filter((x): x is string => !!x))];
+  // no one LinkedIn named could be told apart (an attendee without a member id): the person the chat is already
+  // stored with, when there is one (a chat Orbit started records its person as it sends: recordLinkedinSend)
+  if (!otherIds.length) {
+    const [known] = await db.sql<{ ids: string[] }>`
+      select participant_person_ids as ids from orbit.threads
+       where user_id = ${userId}::uuid and provider = 'linkedin' and external_id = ${chat.id}`;
+    if (known?.ids?.length === 1) otherIds = [...known.ids];
+  }
 
   // what there is to store, less the messages stored already under another id (an earlier Unipile account's). The
   // match is the person, the direction, the time and the words; a body that retention has cleared is matched by its
@@ -298,5 +308,63 @@ export async function storeChat(
         participant_count = greatest(participant_count,
           cardinality(array(select distinct x from unnest(participant_person_ids || ${otherIds}::uuid[]) x)))
        where id = ${threadId}::uuid`;
+  // the people's chats get their reply and send times (chatTimes.ts)
+  if (out.inserted) await keepChatTimesQuietly(db, userId, { threadIds: [threadId] });
   return out;
+}
+
+/**
+ * A LinkedIn message Orbit just sent from the student's account (sending/send.ts), recorded at once: its chat as a
+ * linkedin thread with the person on it (linked to their chat in Orbit, when they have one) and the message itself,
+ * outbound, under Unipile's own message id. The webhook's and the sync's copies of the same message carry that id, so
+ * they are not stored again, and the person's answer lands in this thread. Before this, a chat Orbit started was
+ * stored only if Unipile's webhook or the hourly sync saw it, and a reply had nothing to attach to. A connection
+ * request opens no chat: there is nothing to record until they accept and write. Returns the thread's id.
+ */
+export async function recordLinkedinSend(
+  db: Db,
+  userId: string,
+  self: Pick<SelfInfo, 'selfId' | 'emails'>,
+  sent: {
+    /** Unipile's chat id */
+    chatExternalId: string;
+    /** Unipile's message id */
+    messageId: string;
+    personId: string;
+    /** the person's chat in Orbit */
+    chatId?: string | null;
+    text: string;
+    at: string;
+  },
+): Promise<string> {
+  const text = sent.text.trim();
+  const [thread] = await db.sql<{ id: string }>`
+    insert into orbit.threads (user_id, provider, external_id, category, is_networking, participant_person_ids,
+                               participant_count, chat_id)
+    values (${userId}::uuid, 'linkedin', ${sent.chatExternalId}, 'networking', true, ${[sent.personId]}::uuid[], 1,
+            ${sent.chatId ?? null}::uuid)
+    on conflict (user_id, provider, external_id) do update set
+      is_networking = true,
+      chat_id = coalesce(orbit.threads.chat_id, excluded.chat_id),
+      participant_person_ids = array(select distinct x from unnest(orbit.threads.participant_person_ids
+                                                                   || excluded.participant_person_ids) x),
+      participant_count = greatest(orbit.threads.participant_count,
+        cardinality(array(select distinct x from unnest(orbit.threads.participant_person_ids
+                                                        || excluded.participant_person_ids) x)))
+    returning id`;
+  const threadId = thread!.id;
+  await db.sql`
+    insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
+                                sent_at, snippet, body_text)
+    values (${userId}::uuid, ${threadId}::uuid, 'linkedin', ${sent.messageId}, 'out', null, ${[sent.personId]}::uuid[],
+            ${sent.at}::timestamptz, ${text.slice(0, 200)}, ${text})
+    on conflict (user_id, provider, external_id) do nothing`;
+  await recountThread(db, threadId, self);
+  // the counts above rebuild the participants from the messages: the person stays on, whoever else is in the chat
+  await db.sql`
+    update orbit.threads set
+      participant_person_ids = array(select distinct x from unnest(participant_person_ids || ${[sent.personId]}::uuid[]) x),
+      participant_count = greatest(participant_count, 1)
+     where id = ${threadId}::uuid and not (${sent.personId}::uuid = any(participant_person_ids))`;
+  return threadId;
 }

@@ -5,22 +5,22 @@ import Anthropic from "npm:@anthropic-ai/sdk@0.133.0";
 import { zodOutputFormat } from "npm:@anthropic-ai/sdk@0.133.0/helpers/zod";
 
 // packages/core/src/util/strictSchema.ts
-function jsonAt(text4, at) {
-  const first = text4[at];
+function jsonAt(text4, at2) {
+  const first = text4[at2];
   if (first === void 0) return void 0;
   if (first !== "[" && first !== "{" && first !== '"') {
-    const m = text4.slice(at).match(/^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)/i);
+    const m = text4.slice(at2).match(/^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)/i);
     return m?.[0];
   }
   let depth = 0;
   let inString = false;
-  for (let i = at; i < text4.length; i++) {
+  for (let i = at2; i < text4.length; i++) {
     const ch = text4[i];
     if (inString) {
       if (ch === "\\") i++;
       else if (ch === '"') {
         inString = false;
-        if (depth === 0) return text4.slice(at, i + 1);
+        if (depth === 0) return text4.slice(at2, i + 1);
       }
       continue;
     }
@@ -28,7 +28,7 @@ function jsonAt(text4, at) {
     else if (ch === "[" || ch === "{") depth++;
     else if (ch === "]" || ch === "}") {
       depth--;
-      if (depth === 0) return text4.slice(at, i + 1);
+      if (depth === 0) return text4.slice(at2, i + 1);
     }
   }
   return void 0;
@@ -960,8 +960,8 @@ function retryAfterMs(header, now) {
   if (!header) return void 0;
   const secs = Number(header);
   if (Number.isFinite(secs) && secs >= 0) return Math.min(3e4, secs * 1e3);
-  const at = Date.parse(header);
-  if (Number.isFinite(at)) return Math.min(3e4, Math.max(0, at - now));
+  const at2 = Date.parse(header);
+  if (Number.isFinite(at2)) return Math.min(3e4, Math.max(0, at2 - now));
   return void 0;
 }
 function backoffMs(attempt, random) {
@@ -10856,10 +10856,10 @@ function normalizeEmail(raw) {
   let e = raw.trim().toLowerCase();
   const m = e.match(/<([^>]+)>/);
   if (m?.[1]) e = m[1].trim().toLowerCase();
-  const at = e.lastIndexOf("@");
-  if (at < 0) return e;
-  let local = e.slice(0, at);
-  let domain = e.slice(at + 1);
+  const at2 = e.lastIndexOf("@");
+  if (at2 < 0) return e;
+  let local = e.slice(0, at2);
+  let domain = e.slice(at2 + 1);
   if (domain === "googlemail.com") domain = "gmail.com";
   if (domain === "gmail.com") {
     local = local.split("+")[0].replace(/\./g, "");
@@ -11891,10 +11891,10 @@ async function readText(res, max) {
     size += value.length;
   }
   const all = new Uint8Array(size);
-  let at = 0;
+  let at2 = 0;
   for (const c of chunks3) {
-    all.set(c, at);
-    at += c.length;
+    all.set(c, at2);
+    at2 += c.length;
   }
   return { text: new TextDecoder().decode(all), truncated };
 }
@@ -11909,23 +11909,23 @@ async function fetchPublic(url, opts = {}) {
   });
   timedOut3.catch(() => void 0);
   try {
-    let at = url;
+    let at2 = url;
     for (let hop = 0; hop <= maxHops; hop++) {
-      if (publicUrlProblem(at) || opts.refuse?.(at)) return void 0;
-      if (await Promise.race([nameIsPrivate(new URL(at).hostname, resolve), timedOut3])) return void 0;
-      const res = await doFetch(at, { redirect: "manual", signal: ctrl.signal, headers: opts.headers });
+      if (publicUrlProblem(at2) || opts.refuse?.(at2)) return void 0;
+      if (await Promise.race([nameIsPrivate(new URL(at2).hostname, resolve), timedOut3])) return void 0;
+      const res = await doFetch(at2, { redirect: "manual", signal: ctrl.signal, headers: opts.headers });
       const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (next) {
         drop(res.body);
         try {
-          at = new URL(next, at).toString();
+          at2 = new URL(next, at2).toString();
         } catch {
           return void 0;
         }
         continue;
       }
       const type = res.headers.get("content-type") ?? "";
-      const base2 = { url: at, status: res.status, ok: res.ok, type };
+      const base2 = { url: at2, status: res.status, ok: res.ok, type };
       if (opts.types && type && !opts.types.test(type)) {
         drop(res.body);
         return { ...base2, text: "", skipped: true, truncated: false };
@@ -12212,8 +12212,8 @@ function cleanText(raw) {
   if (!t) return void 0;
   if (t.length <= TEXT_CAP) return t;
   const cut = t.slice(0, TEXT_CAP);
-  const at = cut.lastIndexOf(" ");
-  return at > TEXT_CAP - 200 ? cut.slice(0, at) : cut;
+  const at2 = cut.lastIndexOf(" ");
+  return at2 > TEXT_CAP - 200 ? cut.slice(0, at2) : cut;
 }
 async function sha256(text4) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text4));
@@ -16565,11 +16565,11 @@ function busyAround(text4, start, end) {
   CLAUSE_BREAK.lastIndex = 0;
   let m;
   while (m = CLAUSE_BREAK.exec(text4)) {
-    const at = m.index;
-    const stop = at + m[0].length;
+    const at2 = m.index;
+    const stop = at2 + m[0].length;
     if (stop <= start) lo = stop;
-    else if (at >= end) {
-      hi = at;
+    else if (at2 >= end) {
+      hi = at2;
       break;
     }
   }
@@ -17263,10 +17263,10 @@ function parseTitleCompany(lines, name) {
     if (ti < 0) continue;
     let title = segs[ti];
     let company;
-    const at = /^(.{2,60}?)\s+(?:at|@)\s+(.{2,60})$/i.exec(title);
-    if (at && TITLE_WORDS.test(at[1])) {
-      title = at[1].trim();
-      company = at[2].trim();
+    const at2 = /^(.{2,60}?)\s+(?:at|@)\s+(.{2,60})$/i.exec(title);
+    if (at2 && TITLE_WORDS.test(at2[1])) {
+      title = at2[1].trim();
+      company = at2[2].trim();
     } else if (title.includes(",")) {
       const parts = title.split(/\s*,\s*/);
       const head = [parts[0]];
@@ -18425,12 +18425,12 @@ function escapeRe2(s) {
 var PROTECTED = /(https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|@\w+|\b[\w-]+\.(?:com|io|ai|co|org|net|dev|app|today)\b\S*)/g;
 function mapUnprotected(text4, fn) {
   let out = "";
-  let at = 0;
+  let at2 = 0;
   for (const m of text4.matchAll(PROTECTED)) {
-    out += fn(text4.slice(at, m.index)) + m[0];
-    at = (m.index ?? 0) + m[0].length;
+    out += fn(text4.slice(at2, m.index)) + m[0];
+    at2 = (m.index ?? 0) + m[0].length;
   }
-  return out + fn(text4.slice(at));
+  return out + fn(text4.slice(at2));
 }
 var SIGNOFF_WORDS = /^(best|thanks|thank you|thanks so much|cheers|regards|best regards|warmly|talk soon|all the best)[,.!]?$/i;
 function dropSignoff(body2, firstName) {
@@ -18446,8 +18446,8 @@ function dropSignoff(body2, firstName) {
 }
 function properCase(text4) {
   const withI = mapUnprotected(text4, (part2) => part2.replace(/\bi(?='(?:m|ll|d|ve|re)\b|\b)/g, "I"));
-  return withI.replace(/(^\s*|[.!?]\s+|\n\s*)([a-z])/g, (m, lead, c, at) => {
-    const rest = withI.slice(at + lead.length);
+  return withI.replace(/(^\s*|[.!?]\s+|\n\s*)([a-z])/g, (m, lead, c, at2) => {
+    const rest = withI.slice(at2 + lead.length);
     if (/^(https?:\/\/|www\.|[\w.+-]+@|[\w-]+\.(com|io|ai|co|org|net|dev|app|today)\b)/.test(rest)) return m;
     return lead + c.toUpperCase();
   });
@@ -19568,7 +19568,7 @@ function mergeVoiceNotes(current, learned, opts) {
   const goneAvoid = new Set(
     forgotten.map((n) => avoidOf(n)).filter((a) => !!a).map(normaliseNoteText)
   );
-  const at = opts.now.toISOString();
+  const at2 = opts.now.toISOString();
   const added = [];
   const touched = /* @__PURE__ */ new Set();
   for (const l of learned) {
@@ -19590,7 +19590,7 @@ function mergeVoiceNotes(current, learned, opts) {
       text: text4,
       ...avoid ? { avoid } : {},
       evidence: [...new Set(l.evidence)].slice(-30),
-      createdAt: at,
+      createdAt: at2,
       keptAt: null,
       forgottenAt: null
     };
@@ -22909,8 +22909,8 @@ function orgFromTitle(title, name) {
   const cleaned = title.replace(/\s*[|·]\s*linkedin.*$/i, "").trim();
   const parts = cleaned.split(/\s+[-–—|·]\s+/).map((p2) => p2.trim()).filter((p2) => p2 && norm2(p2) !== norm2(name));
   for (const p2 of parts) {
-    const at = p2.match(/\b(?:at|@)\s+(.+)$/i);
-    if (at) return at[1].trim();
+    const at2 = p2.match(/\b(?:at|@)\s+(.+)$/i);
+    if (at2) return at2[1].trim();
   }
   return parts.length >= 2 ? parts[parts.length - 1] : parts[0];
 }
@@ -23710,8 +23710,8 @@ function nextSendWindow(now, tz, channel, random = Math.random) {
     const start = zonedTime2(key2, WINDOW_START.hour, WINDOW_START.minute, zone).getTime();
     const end = zonedTime2(key2, WINDOW_END.hour, WINDOW_END.minute, zone).getTime();
     if (now.getTime() >= end) continue;
-    const at = Math.min(Math.max(now.getTime(), start) + jitterMs, end);
-    return { notBefore: new Date(at).toISOString(), tz: zone };
+    const at2 = Math.min(Math.max(now.getTime(), start) + jitterMs, end);
+    return { notBefore: new Date(at2).toISOString(), tz: zone };
   }
   return { notBefore: now.toISOString(), tz: zone };
 }
@@ -24327,20 +24327,1241 @@ ${p2.slots.slice(0, 3).map((x) => `- ${x.label}`).join("\n")}`;
   };
 }
 
-// supabase/functions/_shared/social/adapter.ts
-var SocialSignInNeeded = class extends Error {
-  constructor(platform) {
-    super(`${platform} needs you to sign in again`);
-    this.platform = platform;
+// packages/core/src/linkedin/headline.ts
+var PARTS = /\s+[|·•]\s+|\s+[–—-]\s+/;
+var AT = /^(.+?)\s+(?:at|@)\s*(.+)$|^(.+?)\s*@\s*(.+)$/i;
+var LEAD_OF = /^((?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|cmo|president|chair(?:man|woman|person)?|managing (?:director|partner)|general partner|partner|owner|principal)(?:\s*(?:&|and|,|\/)\s*(?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|president|chair))*)\s+of\s+(.+)$/i;
+var SENTENCE = /(?<!\b(?:Sr|Jr|Snr|Dr|Mr|Mrs|Ms|St|Prof|Mgr|Asst|Assoc|Eng|Gen|Corp|Co|Inc|Ltd|No|vs|prev|Prev|ex|Ex|approx|U\.S|e\.g|i\.e))\.\s+(?=\p{Lu})/u;
+var NOT_NOW2 = /^(?:former(?:ly)?|ex[\s-]|ex$|previously|prev\.?|past|retired|incoming|future|soon[\s-]to[\s-]be|aspiring|seeking|looking\s+for|open\s+to)\b/i;
+function roleFromHeadline(headline) {
+  const first = headline?.trim().split(PARTS)[0]?.split(SENTENCE)[0]?.trim();
+  if (!first) return {};
+  if (NOT_NOW2.test(first)) return { notCurrent: true };
+  const lead = LEAD_OF.exec(first);
+  if (lead) {
+    const org2 = lead[2].split(/\s*[,;]\s+/)[0].replace(/[.,;!]+$/, "").trim();
+    if (org2 && org2.length <= 60) return { title: lead[1].trim(), org: org2 };
   }
-};
-var SocialBudgetSpent = class extends Error {
-  constructor(kind, retryAt) {
-    super(`budget spent for ${kind}`);
-    this.kind = kind;
-    this.retryAt = retryAt;
+  const m = AT.exec(first);
+  if (!m) return { title: first.length <= 80 ? first : void 0 };
+  const title = (m[1] ?? m[3]).trim().replace(/[,;]$/, "");
+  const org = (m[2] ?? m[4]).trim().split(/\s*[,;]\s+|\s+\/\s+/)[0].replace(/\s*\(.*\)$/, "").replace(/[.,;!]+$/, "").trim();
+  return { title: title || void 0, org: org || void 0 };
+}
+
+// supabase/functions/_shared/providers/unipileSync.ts
+var when = z.union([z.string(), z.number()]).nullish();
+var unipileMeSchema = z.looseObject({
+  provider_id: z.string().nullish(),
+  public_identifier: z.string().nullish(),
+  first_name: z.string().nullish(),
+  last_name: z.string().nullish()
+});
+var unipileRelationSchema = z.looseObject({
+  member_id: z.string().nullish(),
+  member_urn: z.string().nullish(),
+  public_identifier: z.string().nullish(),
+  public_profile_url: z.string().nullish(),
+  first_name: z.string().nullish(),
+  last_name: z.string().nullish(),
+  headline: z.string().nullish(),
+  profile_picture_url: z.string().nullish(),
+  created_at: when
+});
+var unipileChatSchema = z.looseObject({
+  id: z.string(),
+  type: z.union([z.number(), z.string()]).nullish(),
+  name: z.string().nullish(),
+  attendee_provider_id: z.string().nullish(),
+  timestamp: when,
+  content_type: z.string().nullish()
+});
+var unipileAttendeeSchema = z.looseObject({
+  id: z.string().nullish(),
+  provider_id: z.string().nullish(),
+  name: z.string().nullish(),
+  is_self: z.union([z.number(), z.boolean()]).nullish(),
+  profile_url: z.string().nullish(),
+  picture_url: z.string().nullish(),
+  specifics: z.looseObject({ occupation: z.string().nullish(), location: z.string().nullish() }).nullish()
+});
+var unipileMessageSchema = z.looseObject({
+  id: z.string(),
+  chat_id: z.string().nullish(),
+  sender_id: z.string().nullish(),
+  sender_attendee_id: z.string().nullish(),
+  text: z.string().nullish(),
+  timestamp: when,
+  is_sender: z.union([z.number(), z.boolean()]).nullish(),
+  is_event: z.union([z.number(), z.boolean()]).nullish(),
+  hidden: z.union([z.number(), z.boolean()]).nullish(),
+  deleted: z.union([z.number(), z.boolean()]).nullish()
+});
+var page = (item) => z.looseObject({ items: z.array(item).default([]), cursor: z.string().nullish() });
+var unipileSearchItemSchema2 = z.looseObject({
+  id: z.string().nullish(),
+  name: z.string().nullish(),
+  headline: z.string().nullish(),
+  location: z.string().nullish(),
+  public_profile_url: z.string().nullish(),
+  profile_url: z.string().nullish(),
+  profile_picture_url: z.string().nullish(),
+  network_distance: z.union([z.string(), z.number()]).nullish(),
+  shared_connections_count: z.number().nullish()
+});
+var RELATIONS_LIMIT = 50;
+var CHATS_LIMIT = 250;
+var MESSAGES_LIMIT = 100;
+function createUnipileSync(opts) {
+  const configured2 = !!opts.apiKey && !!opts.baseUrl;
+  const base2 = trimBase(opts.baseUrl ?? "");
+  const headers3 = () => ({ "X-API-KEY": opts.apiKey ?? "" });
+  const no2 = () => unconfigured2("unipile", "API key or base URL");
+  const get = (path, schema2) => requestJson(opts, { provider: "unipile", url: `${base2}${path}`, headers: headers3(), schema: schema2 });
+  return {
+    configured: configured2,
+    async me(accountId) {
+      if (!configured2) return no2();
+      return get(`/api/v1/users/me${query({ account_id: accountId })}`, unipileMeSchema);
+    },
+    async relations(accountId, cursor) {
+      if (!configured2) return no2();
+      return get(
+        `/api/v1/users/relations${query({ account_id: accountId, limit: RELATIONS_LIMIT, cursor: cursor ?? void 0 })}`,
+        page(unipileRelationSchema)
+      );
+    },
+    async chats(accountId, o) {
+      if (!configured2) return no2();
+      return get(
+        `/api/v1/chats${query({ account_id: accountId, limit: CHATS_LIMIT, after: o.after, cursor: o.cursor ?? void 0 })}`,
+        page(unipileChatSchema)
+      );
+    },
+    async attendees(chatId) {
+      if (!configured2) return no2();
+      const r = await get(
+        `/api/v1/chats/${encodeURIComponent(chatId)}/attendees`,
+        page(unipileAttendeeSchema)
+      );
+      return r.ok ? { ok: true, value: r.value.items } : r;
+    },
+    async messages(chatId) {
+      if (!configured2) return no2();
+      const r = await get(
+        `/api/v1/chats/${encodeURIComponent(chatId)}/messages${query({ limit: MESSAGES_LIMIT })}`,
+        page(unipileMessageSchema)
+      );
+      return r.ok ? { ok: true, value: r.value.items } : r;
+    },
+    async hostedLink(b) {
+      if (!configured2) return no2();
+      return requestJson(opts, {
+        provider: "unipile",
+        url: `${base2}/api/v1/hosted/accounts/link`,
+        method: "POST",
+        headers: headers3(),
+        body: {
+          type: "create",
+          providers: [b.provider ?? "LINKEDIN"],
+          api_url: base2,
+          expiresOn: b.expiresOn,
+          name: b.name,
+          notify_url: b.notifyUrl,
+          success_redirect_url: b.successRedirectUrl,
+          ...b.failureRedirectUrl ? { failure_redirect_url: b.failureRedirectUrl } : {}
+        },
+        schema: z.looseObject({ url: z.string() })
+      });
+    },
+    async searchPeople(accountId, keywords, o = {}) {
+      if (!configured2) return no2();
+      const advanced = Object.fromEntries(
+        ["company", "title", "school"].map((k) => [k, o[k]?.trim()]).filter(([, v]) => !!v)
+      );
+      const r = await requestJson(opts, {
+        provider: "unipile",
+        url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
+        method: "POST",
+        headers: headers3(),
+        body: {
+          api: "classic",
+          category: "people",
+          ...keywords.trim() ? { keywords } : {},
+          ...Object.keys(advanced).length ? { advanced_keywords: advanced } : {},
+          network_distance: o.distance?.length ? o.distance : [1, 2, 3]
+        },
+        schema: page(unipileSearchItemSchema2)
+      });
+      if (!r.ok) return r;
+      const degree = (d) => {
+        const m = /(\d)/.exec(String(d ?? ""));
+        return m ? Number(m[1]) : void 0;
+      };
+      return {
+        ok: true,
+        value: {
+          people: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
+            memberId: p2.id,
+            name: p2.name.trim(),
+            headline: p2.headline?.trim() || void 0,
+            location: p2.location?.trim() || void 0,
+            profileUrl: p2.public_profile_url || p2.profile_url || void 0,
+            pictureUrl: p2.profile_picture_url || void 0,
+            distance: degree(p2.network_distance),
+            mutualCount: typeof p2.shared_connections_count === "number" && p2.shared_connections_count >= 0 ? p2.shared_connections_count : void 0
+          })),
+          cursor: r.value.cursor || void 0
+        }
+      };
+    }
+  };
+}
+function unipileTime(v) {
+  if (v === null || v === void 0 || v === "") return void 0;
+  const d = typeof v === "number" ? new Date(v) : /^\d+$/.test(v) ? new Date(Number(v)) : new Date(v);
+  return Number.isNaN(d.getTime()) ? void 0 : d.toISOString();
+}
+function parseHeadline(headline) {
+  const r = roleFromHeadline(headline ?? void 0);
+  return { title: r.title, company: r.org };
+}
+
+// supabase/functions/_shared/ingest/chatTimes.ts
+var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
+var REPLY_MOVES_FROM = ["outreach_sent", "no_response"];
+var NOT_A_REPLY = /* @__PURE__ */ new Set(["out_of_office", "decline", "unsubscribe"]);
+var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
+var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
+var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
+var timesSql = (messages, chatsWhere) => `
+  with m as (${messages}),
+  x as (
+    select c.id, c.stage,
+           ${at("lastInboundAt")} as had_in,
+           ${at("lastOutboundAt")} as had_out,
+           (select max(m.sent_at) from m where m.direction = 'in' and m.from_person_id = c.person_id) as in_at,
+           greatest(
+             (select max(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)),
+             (select max(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent')) as out_at,
+           least(
+             ${at("firstOutreachAt")},
+             ${at("introducedAt")},
+             ${at("lastOutboundAt")},
+             (select min(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)
+                 and m.sent_at >= c.created_at - interval '14 days'),
+             (select min(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
+                 and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
+             case when c.stage in ('outreach_sent', 'no_response') then c.stage_entered_at end) as started
+      from orbit.chats c
+     where c.user_id = $1::uuid and c.archived_at is null and ${chatsWhere}
+  ),
+  y as (
+    select x.id,
+           case when x.in_at > coalesce(x.had_in, '-infinity'::timestamptz)
+                 and (x.stage <> all($3::text[]) or x.in_at >= x.started) then x.in_at end as new_in,
+           case when x.out_at > coalesce(x.had_out, '-infinity'::timestamptz) then x.out_at end as new_out
+      from x
+  )
+  update orbit.chats c set data = c.data
+         || case when y.new_in is null then '{}'::jsonb
+                 else jsonb_build_object('lastInboundAt', to_char(y.new_in at time zone 'utc', $4)) end
+         || case when y.new_out is null then '{}'::jsonb
+                 else jsonb_build_object('lastOutboundAt', to_char(y.new_out at time zone 'utc', $4)) end
+    from y
+   where c.id = y.id and (y.new_in is not null or y.new_out is not null)
+  returning c.id`;
+var COLUMNS = "m.direction, m.sent_at, m.from_person_id, m.to_person_ids";
+var BY_THREADS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and m.thread_id = any($5::uuid[]) and not m.is_automated`,
+  `c.person_id in (select m.from_person_id from m where m.direction = 'in'
+                   union select unnest(m.to_person_ids) from m where m.direction = 'out')`
+);
+var BY_CHATS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and not m.is_automated
+      and (m.from_person_id = any(array(select person_id from orbit.chats where id = any($5::uuid[])))
+        or m.to_person_ids && array(select person_id from orbit.chats where id = any($5::uuid[])))`,
+  "c.id = any($5::uuid[])"
+);
+var LINK_THREADS = `
+  update orbit.threads t set chat_id = l.chat_id
+    from (select distinct on (t2.id) t2.id, d.chat_id
+            from orbit.threads t2
+            join orbit.drafts d on d.user_id = t2.user_id and d.thread_external_id = t2.external_id
+                               and d.channel = t2.provider
+           where t2.user_id = $1::uuid and t2.id = any($2::uuid[]) and t2.chat_id is null
+             and d.status = 'sent' and d.chat_id is not null
+           order by t2.id, d.sent_at desc) l
+   where t.id = l.id and t.chat_id is null`;
+async function keepChatTimes(db2, userId, scope) {
+  const byThreads = "threadIds" in scope;
+  const ids = [...new Set(byThreads ? scope.threadIds : scope.chatIds)].filter(Boolean);
+  if (!ids.length) return [];
+  if (byThreads) await db2.query(LINK_THREADS, [userId, ids]);
+  const rows = await db2.query(byThreads ? BY_THREADS : BY_CHATS, [
+    userId,
+    ISO_LIKE,
+    [...AWAITING_FIRST_REPLY],
+    ISO_FORMAT,
+    ids
+  ]);
+  return rows.map((r) => r.id);
+}
+async function keepChatTimesQuietly(db2, userId, scope) {
+  try {
+    return await db2.begin((tx) => keepChatTimes(tx, userId, scope));
+  } catch (e) {
+    console.warn("[orbit chat times]", e instanceof Error ? e.message : e);
+    return [];
   }
+}
+async function moveOnReply(db2, userId, messageId, replyClass, now) {
+  if (NOT_A_REPLY.has(replyClass)) return null;
+  const [c] = await db2.query(
+    `select c.id, m.provider
+       from orbit.messages m
+       join orbit.chats c on c.user_id = m.user_id and c.person_id = m.from_person_id and c.archived_at is null
+      where m.id = $1::uuid and m.user_id = $2::uuid and m.direction = 'in' and not m.is_automated
+        and m.provider in ('gmail', 'linkedin') and c.stage = any($3::text[])
+        and m.sent_at >= least(
+              ${at("firstOutreachAt", "$4")},
+              ${at("introducedAt", "$4")},
+              ${at("lastOutboundAt", "$4")},
+              (select min(d.sent_at) from orbit.drafts d
+                where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
+                  and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
+              c.stage_entered_at)
+      order by c.updated_at desc
+      limit 1`,
+    [messageId, userId, [...REPLY_MOVES_FROM], ISO_LIKE]
+  );
+  if (!c) return null;
+  await moveChat(db2, userId, c.id, "replied", `${c.provider}_reply:${messageId}`, now);
+  return c.id;
+}
+
+// packages/core/src/pipeline/introductions.ts
+var STRONG = 3;
+var GENERIC = 2;
+var THRESHOLD = 2;
+var fold3 = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'");
+var escapeRe4 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var wordRe = (alt, flags) => new RegExp(`(?<![\\p{L}\\p{N}'])(?:${alt})(?![\\p{L}\\p{N}])`, `${flags}u`);
+var sentencesOf2 = (text4) => text4.split(/(?<!\b(?:Co|Inc|Ltd|Corp|Dr|Prof|Mr|Ms|Mrs|Jr|Sr|St|vs|etc|e\.g|i\.e))(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+var CLAUSE_SPLIT = /\s*(?:[,;:()]|\s-{1,2}\s|[–—]+)\s*/;
+var clausesOf = (sentence2) => sentence2.split(CLAUSE_SPLIT).filter((c) => c.trim());
+var DESC = "(?:(?:my|our|his|her|their)\\s+)?(?:(?:old|former|good|dear|great|close|wonderful)\\s+)?(?:(?:friend|colleague|teammate|coworker|co-worker|advisor|adviser|mentor|manager|boss|partner|classmate|roommate|cofounder|co-founder|student)\\s+)?(?:(?:professor|prof\\.?|dr\\.?|mr\\.?|ms\\.?|mrs\\.?)\\s+)?";
+var MODAL = "(?:should|must|need\\s+to|have\\s+to|ought\\s+to|gotta|have\\s+got\\s+to|'ve\\s+got\\s+to|will\\s+want\\s+to|'ll\\s+want\\s+to|might\\s+want\\s+to|may\\s+want\\s+to|really\\s+should|definitely\\s+should|would\\s+enjoy|'d\\s+enjoy|will\\s+enjoy|'ll\\s+enjoy|'ll\\s+love|will\\s+love)(?:\\s+(?:really|definitely|absolutely|totally|honestly|probably|also))?";
+var CC_STATE = "(?:cc'?d|cc'?ed|cced|copied|on\\s+cc|in\\s+cc|on\\s+(?:this|the)\\s+(?:thread|email|chain)|added(?:\\s+here)?|included|looped\\s+in|on\\s+here|reading\\s+along(?:\\s+on\\s+cc)?)";
+var STUDENT_WORD = "(?:student|junior|sophomore|senior|freshman|undergrad|mentee|candidate|kid)\\b(?!\\s+(?:engineer|manager|associate|analyst|vp|director|designer|partner|scientist|consultant|developer|researcher|lead|banker|trader|recruiter|product|software|data))";
+var BEFORE_NAME = [
+  // "Meet Sam", "please meet Sam", "you should meet Sam", "I'd like you to meet Sam", "I wanted you to meet my
+  // former colleague Sam"
+  new RegExp(
+    `(?:^\\s*(?:(?:and|also|so|now|hi|hey)\\s+)*(?:please\\s+)?|\\bplease\\s+(?:also\\s+)?|\\byou(?:\\s+(?:two|both|all|guys))?\\s+${MODAL}\\s+(?:to\\s+)?(?:also\\s+)?|\\b(?:like|love|want|wanted|get|getting|invite|encourage|asked?)\\s+(?:for\\s+)?you(?:\\s+(?:two|both))?\\s+to\\s+(?:also\\s+)?)(?:meet|get\\s+to\\s+know)\\s+${DESC}$`
+  ),
+  // "introducing you to Sam", "I'd like to introduce Sam", "an introduction to José", "making an intro to Olu"
+  new RegExp(`\\b(?:introduc(?:e|es|ed|ing)|presenting)\\s+(?:you\\s+(?:both\\s+|two\\s+)?to\\s+)?${DESC}$`),
+  new RegExp(`\\bintro(?:duction)?s?\\s+(?:to|for|with)\\s+${DESC}$`),
+  // "connecting you with Kai", "putting you in touch with Marcus", "you have been matched with José"
+  new RegExp(
+    `\\b(?:connect(?:s|ed|ing)?|put(?:ting)?\\s+(?:you\\s+)?in\\s+touch|match(?:ed)?|hook(?:s|ed|ing)?\\s+(?:you\\s+)?up)\\s+(?:you\\s+(?:both\\s+|two\\s+)?)?(?:with|to)\\s+${DESC}$`
+  ),
+  // "you should talk to Ana", "I'd also suggest you talk to David", "for McKinsey questions talk to Siobhan"
+  new RegExp(
+    `(?:^\\s*(?:(?:and|also|so|definitely|honestly|really)\\s+)*|\\b(?:you|u)\\s+(?:${MODAL}|could|can)\\s+(?:also\\s+)?|\\b(?:suggest|recommend)\\s+(?:that\\s+)?(?:you\\s+)?(?:also\\s+)?|\\bquestions?\\s+|\\bworth\\s+|\\b(?:out\\s+of|from|enjoy|benefit\\s+from|value\\s+in)\\s+)(?:talk(?:ing)?|speak(?:ing)?|chat(?:ting)?|connect(?:ing)?|get(?:ting)?\\s+in\\s+touch)\\s+(?:to|with)\\s+${DESC}$`
+  ),
+  // "looping in Ana", "cc'ing Rui", "I've cc'd Olu", "adding Nadia", "copying eli"
+  new RegExp(
+    `\\b(?:loop(?:s|ed|ing)?\\s+in|add(?:s|ed|ing)?|bring(?:s|ing)?\\s+in|cc(?:'?(?:s|ed|d|ing))?|cc-ing|copy(?:ing)?|copied)\\s+(?:in\\s+)?${DESC}$`
+  ),
+  // "pointing you to Ana", "handing you over to Priya", "I'd refer you to Kofi"
+  new RegExp(
+    `\\b(?:point(?:s|ed|ing)?|send(?:s|ing)?|sent|pass(?:es|ed|ing)?|hand(?:s|ed|ing)?|refer(?:s|red|ring)?|direct(?:s|ed|ing)?)\\s+(?:you|u|this(?:\\s+one)?|it)\\s+(?:along\\s+|over\\s+|on\\s+|off\\s+)?(?:to|toward|towards)\\s+${DESC}$`
+  ),
+  // "you're gonna love eli", "you will like Sam"
+  new RegExp(
+    `\\b(?:you're|you\\s+are|ur|you'll|you\\s+will|u\\s+will|u'll)\\s+(?:gonna\\s+|going\\s+to\\s+|really\\s+)?(?:love|like|enjoy)\\s+(?:meeting\\s+|talking\\s+to\\s+)?${DESC}$`
+  ),
+  // "the person you want for rates questions is Marcus", "the one to ask about fraud is Ana"
+  new RegExp(
+    `\\b(?:person|one|guy|people|folks)\\s+(?:you\\s+(?:want|need|should\\s+(?:talk\\s+to|ask|meet))|to\\s+(?:ask|talk\\s+to|speak\\s+(?:to|with)))\\b[^.!?]{0,40}?\\s(?:is|are)\\s+${DESC}$`
+  ),
+  // "+Marcus"
+  /^\s*\+\s*$/,
+  // "Alex, this is Mark", "here is Sam"
+  new RegExp(`^\\s*(?:(?:and|also)\\s+)?(?:this\\s+is|here\\s+is|here's)\\s+${DESC}$`)
+];
+var AROUND_NAME = [
+  [
+    new RegExp(
+      `\\b(?:loop(?:s|ed|ing)?|bring(?:s|ing)?|brought|add(?:s|ed|ing)?|pull(?:s|ed|ing)?)\\s+${DESC}$`
+    ),
+    /^\s+(?:in|into|here)\b(?!\s+on\s+(?:your|the|our|my)\b)/
+  ],
+  // "Alex, say hello to Kenji"; not "say hi to Kenji for me"
+  [
+    /(?:^|\byou\s+should\s+|\bplease\s+|,\s*)\s*say\s+(?:hi|hello|hey)\s+to\s+$/,
+    /^(?!(?:\s+[\p{L}'-]+)?\s+(?:for|when|if|at|from|tomorrow|tonight|on)\b)/u
+  ],
+  // "I thought you and Nadia should meet", "you and Kai would get along"
+  [
+    /\byou\s+(?:and|&)\s+$/,
+    /^(?:\s+[\p{L}'-]+)?\s+(?:should|must|need\s+to|have\s+to|ought\s+to|would|'d|will|'ll|could)\s+(?:really\s+|definitely\s+|totally\s+|also\s+|absolutely\s+)?(?:meet|talk|connect|chat|speak|get\s+(?:to\s+know|along|together|coffee)|know\s+each\s+other|hit\s+it\s+off|compare\s+notes)\b(?!\s+(?:(?:up\s+)?(?:at|in|outside|by)\s+(?:the|our|a|an|\d|reception)|tomorrow|tonight|today|on\s+(?:mon|tue|wed|thu|fri|sat|sun)))/u
+  ],
+  [
+    new RegExp(`\\b(?:asked|told)\\s+${DESC}$`),
+    /^\s+(?:to\s+(?:help|chat|talk|connect|meet|speak|share|join|jump\s+in|chime\s+in|weigh\s+in|get\s+in\s+touch|reach\s+out|email|contact|write|call)|about\s+you|you(?:'d|\s+would|\s+might)\b)/
+  ]
+];
+var AFTER_NAME = [
+  // "Kai (cc'd)", "Mei Lin (cc)", "Grace (copied)", "talk to Siobhan, cc'd here", "Sam's on cc now",
+  // "(David) is copied"; not "Nadia is cc'd for the paperwork"
+  new RegExp(
+    `^\\)?(?:\\s+[\\p{L}'-]+)?(?:\\s+(?:and|&)\\s+[\\p{L}'-]+)?\\s*(?:\\(\\s*(?:also\\s+)?(?:cc|${CC_STATE})(?:\\s+here)?\\s*\\)|,\\s*(?:who\\s+(?:is|'s)\\s+)?${CC_STATE}(?:\\s+here)?\\b|(?:\\s+is|'s|\\s+has\\s+been)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now))?)(?!\\s*,?\\s*(?:and|&)\\s+(?:i|me|myself)\\s+(?:both\\s+|also\\s+|really\\s+|just\\s+)*(?:enjoyed|loved|liked|appreciated|saw|read|reviewed|watched|attended|noticed|heard|judged|interviewed|will|'ll|are|am|would|'d|can|could|look|wanted|want|need|have\\s+(?:reviewed|read|seen|been\\s+(?:reviewing|reading|looking))|were\\s+(?:so\\s+|really\\s+|both\\s+)*(?:impressed|thrilled|blown|delighted|excited|happy|glad|sorry))\\b)(?!\\s*(?:for|so|since|because|as|in\\s+case|to\\s+(?!share|help|answer|talk|chat|walk|tell|explain|give|offer|introduce|connect|meet))\\b)(?!\\s*(?:and\\s+)?(?:will|can|'ll|is\\s+going\\s+to|would)\\s+(?:send|forward|process|handle|share\\s+the|book|schedule|set\\s+up|confirm|add\\s+you|coordinate|bring|walk\\s+you|run\\s+the|track|file)\\b)(?!\\s*(?:and\\s+)?(?:has|have|had|already|just)\\s+(?:already\\s+)?(?:submitted|sent|signed|approved|confirmed|filed|shared|forwarded|reviewed|booked|scheduled|processed)\\b)`,
+    "u"
+  ),
+  // "you will find Ana on cc", "dana is on here too", "Siobhan's email is on this thread"
+  /^(?:\s+[\p{L}'-]+)?(?:'s\s+(?:email|address)\s+is|\s+is|'s)?\s+(?:also\s+|now\s+)?(?:on\s+cc|on\s+here|reading\s+along|on\s+(?:this|the)\s+(?:thread|email|chain))(?:\s+(?:too|now|as\s+well))?\s*(?:[,.!;]|and\b|$)/u,
+  // "Sam said yes", "Kai is happy to talk to you", "José agreed to a conversation", "Ana said she would be glad",
+  // "I spoke to Marcus and he's happy to chat"
+  /^(?:\s+[\p{L}'-]+)?(?:,?\s+and\s+(?:he|she|they))?\s*(?:(?:is|'s|would\s+be|will\s+be|said\s+(?:she|he|they)(?:'d|\s+would)\s+be|is\s+more\s+than)\s+(?:(?:very|really|super|more\s+than|so)\s+)?(?:happy|glad|keen|willing|open|delighted|excited|game)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer|hop|grab)|said\s+yes|agreed\s+to\s+(?:a\s+)?(?:chat|call|talk|conversation|connect|meet|help|speak)|is\s+expecting|knows\s+you\s+(?:might|will|may)|offered\s+to\s+(?:talk|chat|help|speak|meet)|was\s+kind\s+enough\s+to)/u,
+  // "Rui is your person", "Ana is the best person to ask"
+  /^(?:\s+[\p{L}'-]+)?\s*(?:is|'s|would\s+be|will\s+be)\s+(?:your|the\s+(?:right|best|perfect|ideal)|the|a\s+(?:great|good|perfect))\s+(?:person|guy|contact|go-to|one|resource|expert|egg|sounding\s+board)\s*(?:to\s+(?:ask|talk|speak|contact|reach|email)|for\b|i\s+(?:mentioned|told)|$|[,.!;])/u,
+  // "Siobhan is at McKinsey and offered to share her experience"
+  /^[^.!?]{0,60}?\b(?:has\s+(?:kindly\s+)?)?(?:offered|agreed|volunteered)\s+to\s+(?:talk|chat|help|speak|meet|share|answer|walk|run|do|give|be\s+your)/u,
+  // "Rui runs the platform team and is now cc'd", "Marcus has been at Goldman for six years and is on this thread"
+  new RegExp(
+    `^[^.!?]{0,70}?\\band\\s+(?:is|'s|are)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:[.!,;]|$)`,
+    "u"
+  ),
+  // "Sam and Rui are both at Contoso and would be glad to talk", "Mark is our design lead and happy to chat"
+  /^[^.!?]{0,60}?\b(?:(?:would|'d|will|'ll)\s+be|is|are|and)\s+(?:very\s+|more\s+than\s+|really\s+|super\s+)?(?:happy|glad|keen|delighted|willing)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer)/u,
+  // "Tom is the person I mentioned", "Olu is the friend I mentioned"
+  /^(?:\s+[\p{L}'-]+)?\s*(?:\([^)]*\)\s*)?(?:is|was)\s+the\s+(?:[\p{L}'-]+\s+){0,3}?(?:i|we)\s+(?:mentioned|told\s+you\s+about|spoke\s+(?:about|of)|was\s+telling\s+you\s+about)/u
+];
+var MEETING_AFTER = /^(?:\s+[\p{L}'-]+)?\s*(?:(?:and|&)\s+[\p{L}\s]{0,30}?)?(?:at\s+(?:the|our|a|an|\d|reception)|in\s+(?:the|our|front)\b|outside\b|downstairs\b|by\s+the\b|on\s+(?:mon|tue|wed|thu|fri|sat|sun)|tomorrow|tonight|today|this\s+(?:week|morning|afternoon|evening|weekend)|next\s+(?:week|month)|in\s+person|for\s+(?:coffee|lunch|dinner|drinks|breakfast)|after\s+class)/u;
+var GENERIC_CUES = [
+  /\bintroduc(?:e|es|ed|ing)\s+(?:you|y'all|both\s+of\s+you|you\s+both|you\s+two|the\s+two\s+of\s+you|each\s+other)\b(?!rsel)/,
+  /\b(?:make|makes|making|made|do|doing)\s+(?:an?\s+|the\s+|this\s+)?(?:quick\s+|brief\s+|virtual\s+|warm\s+|e-?mail\s+)?intro(?:duction)?s?\b/,
+  /\b(?:quick|brief|virtual|warm|e-?mail|double\s+opt-?in)\s+intro(?:duction)?s?\b/,
+  /\bconnect(?:ing)?\s+(?:you\s+(?:two|both|all|here|as\s+promised)\b|the\s+two\s+of\s+you|you\s*$)/,
+  /\bput(?:ting)?\s+you\s+(?:two\s+|both\s+)?in\s+touch\b/,
+  /\byou\s+(?:two|both|all)\s+(?:should|need\s+to|must|have\s+to|gotta|ought\s+to|will|'ll|would|can|could|might)\s+(?:really\s+|definitely\s+|totally\s+|also\s+)?[\p{L}]+/u,
+  /\blet\s+you\s+(?:two|both)\b/,
+  /\bfor\s+you\s+(?:two|both)\s+to\b/,
+  /\b(?:he|she|they)\b[^.!?]{0,60}?\b(?:offered|agreed|volunteered)\s+to\s+(?:talk|chat|help|speak|meet|share|answer|be\s+your)/,
+  /\b(?:he|she|they)\s+(?:said\s+(?:he|she|they)\s+)?(?:would|'d|will|'ll)\s+love\s+to\s+(?:hear|chat|talk|meet|help|connect)\b/,
+  // "He founded Adeyemi & Co. and is copied here", "He is copied on this email"
+  new RegExp(
+    `\\b(?:he|she|they)\\b[^.!?]{0,60}?\\b(?:is|are|'s|'re|has\\s+been)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:and\\b|[,.!:;]|$)`
+  ),
+  /\b(?:person|name|contact)s?\s+for\s+your\s+list\b/,
+  /\bput(?:ting)?\b[^.!?]{0,40}?\bon\s+(?:this|the\s+same|a|one)\s+(?:thread|email|chain)\b/,
+  new RegExp(`\\b(?:he|she|they)\\b[^.!?]{0,60},\\s*${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`),
+  /\b[\p{L}'-]+\s+and\s+you\s+(?:need|should|have|ought)\s+to\s+(?:talk|meet|connect|chat)\b/u,
+  /\b(?:find|see)\s+(?:him|her|them)\s+(?:on\s+cc|copied|cc'?d|here|on\s+(?:this|the)\s+(?:thread|email))\b/,
+  /\b(?:copied|cc'?d|cc'?ing|looped\s+in|added|adding|introducing|meet)\s+(?:two|three|a\s+few|some|a\s+couple\s+of)\s+(?:friends|people|colleagues|folks|contacts|names)\b/,
+  new RegExp(`^\\s*(?:and\\s+)?(?:is|are)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`),
+  /\b(?:you\s+(?:and|&)\s+[\p{L}'-]+|you\s+(?:two|both))\s+(?:would|will|'d|'ll|should)\s+(?:really\s+)?(?:get\s+along|hit\s+it\s+off|click|have\s+(?:a\s+lot|plenty|lots)\s+to\s+(?:talk|discuss))/u,
+  // "he'd be happy to talk", "said she'd make time for you"
+  /\b(?:he|she|they)(?:'d|\s+would|'s|\s+is|\s+are|'re)\s+(?:be\s+)?(?:very\s+|more\s+than\s+|really\s+)?(?:happy|glad|keen|willing|open|delighted)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer)|\b(?:he|she|they)(?:'d|\s+would|'ll|\s+will)\s+(?:make|find)\s+(?:some\s+)?time\b/,
+  /\bover\s+to\s+you\s+(?:two|both)\b/,
+  /\btake\s+it\s+from\s+here\b/,
+  /\b(?:i'?ll|i\s+will|let\s+me)\s+(?:now\s+)?(?:step\s+back|bow\s+out|get\s+out\s+of\s+the\s+way|drop\s+off(?:\s+(?:the|this)\s+thread)?)\b/,
+  /\b(?:should|ought\s+to)\s+know\s+each\s+other\b/,
+  /\b(?:people|folks|friends|contacts|someone|somebody|a\s+person|a\s+friend|a\s+colleague)\s+(?:to\s+meet|you\s+should\s+(?:meet|talk\s+to|know|speak\s+(?:to|with))|worth\s+(?:meeting|knowing|talking\s+to)|to\s+(?:know|talk\s+to))\b/,
+  /\bexpecting\s+(?:your|you\b|to\s+hear)/,
+  new RegExp(
+    `\\b(?:both|they|he|she)(?:\\s+(?:are|is|have\\s+been|has\\s+been)|'re|'s)?\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:and\\b(?!\\s+(?:will|can|'ll))|[,.!:;]|$)`
+  ),
+  new RegExp(
+    `\\b(?:he|she|they)\\s+(?:is|'s|are)\\s+(?:a|an)\\s+(?:[\\p{L}'&-]+\\s+){0,4}?${STUDENT_WORD}`,
+    "u"
+  ),
+  /\b(?:he|she|they)\s+knows?\s+you\s+(?:might|will|may)\b/,
+  /\bhere\s+is\s+the\s+(?:student|junior|sophomore|senior|freshman|candidate|mentee)\b/,
+  /\b(?:the|a|my|our)\s+(?:[\p{L}'-]+\s+){0,3}?(?:student|junior|sophomore|senior|freshman|undergrad|mentee|candidate|kid)(?:\s+(?:founder|engineer|researcher|designer|developer|builder))?\s+(?:i|we)\s+(?:mentioned|told\s+you\s+about|mentor|spoke\s+(?:about|of))\b/u
+];
+var studentDescription = (student) => new RegExp(
+  `(?<![\\p{L}])(?:${student})(?:\\s*\\([^)]*\\))?\\s+(?:is|'s)\\s+(?:a|an|the|my|our)\\s+(?:[\\p{L}'&-]+\\s+){0,4}?${STUDENT_WORD}`,
+  "iu"
+);
+var THANKS = "(?:thanks|thank\\s+(?:you|u|ya)|thanku|thx|thnx|ty|tysm|many\\s+thanks|much\\s+appreciated|appreciate[ds]?|grateful|gracias|merci|danke|grazie|obrigad[oa])";
+var INTRO_OBJECT = "(?:intro(?:duction)?s?\\b(?!\\s+to\\s+(?:the|our|my|a|an|this|that|your)\\b|\\s+(?:request|ask|offer)s?\\b)|introducing\\s+(?:us|me)|presentacion|connection|connecting\\s+(?:us|me)|loop(?:ing)?\\s+me\\s+in|the\\s+cc|cc'?ing\\s+me|thinking\\s+of\\s+me|putting\\s+us\\s+in\\s+touch|(?:the\\s+)?match|pairing|referral|setting\\s+(?:this|it|us)\\s+up|making\\s+this\\s+happen)";
+var INTRO_THANKS = [
+  /\b(?:for|on|re|about)\s+the\s+(?:kind\s+|warm\s+|quick\s+|lovely\s+)?intro(?:duction)?\b(?!\s+to\s+(?:the|our|my|a|an|this|that|your)\b|\s+(?:request|ask|offer)s?\b)/,
+  new RegExp(`\\b${THANKS}\\b[^.!?]{0,40}?\\b${INTRO_OBJECT}`),
+  /\b(?:great|lovely|wonderful|perfect|fantastic|awesome|amazing|kind|nice|thoughtful|generous)\s+(?:intro(?:duction)?|connection)\b/,
+  /\b(?:connected|introduced)\s+us\b|\bput\s+us\s+in\s+touch\b|\bany\s+friend\s+of\b/
+];
+var BARE_THANKS = new RegExp(
+  `^\\s*(?:(?:and|haha|lol|oh|ah|aw+|wow|omg|ok|okay)\\s+)*${THANKS}(?:\\s+(?:so\\s+much|again|a\\s+lot|a\\s+ton|a\\s+million|both|as\\s+always|as\\s+ever|once\\s+again))?(?:\\s+[\\p{L}'-]+)?\\s*[!.]*\\s*$`,
+  "u"
+);
+var BCC = /\b(?:mov(?:e|ed|es|ing)\s+(?:[\p{L}'-]+\s+){0,2}?to\s+bcc|to\s+bcc\b|bcc'?(?:ing|ed|d)\b|in\s+bcc\b|on\s+bcc\b)|^\s*bcc'?d?\s*$/u;
+var INTRO_REQUEST = /\bintro(?:duction)?\s+(?:request|ask)s?\b|\brequest(?:ing|ed)?\s+(?:for\s+)?(?:an?\s+)?intro(?:duction)?\b|\bask(?:ed|ing)?\s+(?:me\s+)?for\s+(?:an?\s+)?intro(?:duction)?\b/;
+var INTRODUCES_THING = /\bintroduc(?:e|es|ed|ing)\s+(?:you\s+to\s+)?(?:my|our|the|a|an|this|these|some)\s+(?:[\p{L}'-]+\s+){0,3}?(?:schedule|calendar|process|program|programme|policy|policies|tool|tools|system|platform|newsletter|series|sessions?|hours|format|portal|app|feature|course|class|workshop|events?|initiative|guidelines?|rules?|website|site|handbook|sheet|form|way|plan|version|update|changes?|curriculum|syllabus|office|space|lab|club|group\s+chat|channel|podcast|blog|survey|deadline|timeline|structure|rotation|cohort)\b/u;
+var TECH_CONNECT = /\b(?:connect(?:s|ed|ing)?|log(?:ging)?\s+in)\s+(?:to|with|into)\s+(?:the\s+|a\s+|your\s+|our\s+)?(?:zoom|vpn|wi-?fi|wireless|network|internet|portal|drive|shared\s+drive|server|call|meeting|link|webinar|platform|app|system|database|printer|account|teams|slack|stream|room|projector|display|screen|bluetooth|hotspot|guest\s+network)\b|\b(?:trouble|problems?|issues?|difficulty|difficulties)\s+(?:connecting|with\s+(?:the\s+|your\s+)?connection)\b/;
+var SCHEDULER_ROLE2 = /\b(?:ea|executive\s+assistant|assistant|chief\s+of\s+staff|scheduler|coordinator|who\s+(?:manages|runs|handles|keeps)\s+my\s+(?:calendar|schedule|diary))\b/;
+var SCHEDULER_TASK = /\bto\s+(?:help\s+)?(?:set\s+up|find|schedule|book|coordinate|arrange|lock\s+in|nail\s+down|grab|get)\s+(?:a\s+|some\s+)?(?:time|times|slot|slots|\d+\s*(?:min(?:ute)?s?)|call|meeting|chat)\b|\bfor\s+scheduling\b|\bto\s+schedule\b|\b(?:find|book|grab|schedule|set\s+up|get|hold)\s+us\s+(?:a\s+|some\s+)?(?:time|slot|\d+\s*(?:min(?:ute)?s?)|call|meeting|room)\b|\bfind\s+(?:a\s+)?(?:slot|time)\s+for\s+us\b/;
+var OFFER_QUESTION = /\b(?:would\s+you\s+like\s+(?:me\s+)?to|(?:do\s+you\s+)?want\s+me\s+to|shall\s+i|should\s+i|would\s+it\s+help\s+if\s+i)\s+(?:\w+\s+){0,2}?(?:introduc|connect|put\s+you|make\s+(?:an?\s+)?intro|intro)/;
+var OFFER_UNNAMED = /\b(?:introduc(?:e|ing)|connect(?:ing)?|put(?:ting)?\s+you\s+in\s+touch|intro(?:duction)?s?)\s+(?:you\s+)?(?:to|with)\s+(?:someone|somebody|anyone|anybody|a\s+few|a\s+couple|a\s+handful|some|several|other|more|people|folks|others)\b/;
+var ADMIN_PURPOSE = new RegExp(
+  [
+    "\\bfor\\s+(?:the\\s+|your\\s+|any\\s+)?(?:paperwork|visibility|awareness|context|reference|records?|onboarding|logistics|forms?|offer\\s+letter|background\\s+check|benefits|payroll|reimbursements?|expenses?|invoices?|badges?|compliance|approval|sign-?off|fyi)\\b",
+    "\\bfor\\s+(?:the\\s+|your\\s+|any\\s+)?(?:contract|paperwork|legal|visa|tax|payroll|benefits|housing|relocation|logistics|travel|billing|grading)\\s+questions?\\b",
+    "\\bfyi\\b|\\bkeep(?:ing)?\\s+(?:[\\p{L}'-]+\\s+){1,2}in\\s+the\\s+loop\\b",
+    // "so he's in the loop on the judging schedule", "to keep her posted", "so he's aware of the regrade"
+    "\\bso\\s+(?:that\\s+)?(?:he|she|they)(?:'s|'re|\\s+is|\\s+are|\\s+stays?|\\s+can\\s+stay)\\s+(?:also\\s+)?(?:in\\s+the\\s+loop|aware|informed|up\\s+to\\s+speed|in\\s+the\\s+know|across|posted)\\b",
+    "\\bkeep(?:s|ing)?\\s+(?:him|her|them|[\\p{L}'-]+)\\s+(?:posted|informed|updated|in\\s+the\\s+know|up\\s+to\\s+speed|aware)\\b",
+    "\\bso\\s+(?:that\\s+)?(?:he|she|they)\\s+(?:sees?|can\\s+see|gets?|hears?|is\\s+aware)\\b",
+    "\\bsince\\s+(?:he|she|they)(?:'s|'re|\\s+is|\\s+are)\\s+(?:coordinating|organizing|organising|handling|managing|approving|processing|in\\s+charge\\s+of)\\b",
+    "\\b(?:who|that)\\s+(?:handles|processes|manages|coordinates|owns|approves|will\\s+(?:handle|process|send|issue|book|update|file|approve)|can\\s+(?:process|issue|update|file|approve))\\s+(?:(?:our|the|your|all|any)\\s+)?(?:[\\p{L}-]+\\s+){0,2}?(?:applications?|paperwork|onboarding|logistics|forms?|badges?|payroll|benefits|reimbursements?|scheduling|travel|contracts?|i-9|invoices?|expenses?|grades?|access|laptop|accounts?)\\b",
+    "\\bfrom\\s+(?:(?:our|the)\\s+)?(?:hr|human\\s+resources|people\\s+ops|payroll|legal|facilities|benefits|it\\s+(?:team|department|office))\\b|\\b(?:on|in)\\s+(?:our|the)\\s+(?:hr|human\\s+resources|people\\s+ops|payroll|legal|facilities|benefits|it)\\s+(?:team|department|office)\\b",
+    "\\bto\\s+(?:process|sort\\s+out|issue|file|approve|finalize|finalise|update\\s+your)\\b",
+    "\\bso\\s+(?:he|she|they)\\s+(?:has|have|knows|can\\s+(?:update|process|send|issue|book|file|approve|add|track|confirm))\\b",
+    "\\b(?:has|have|holds|needs)\\s+your\\s+(?:[\\p{L}-]+\\s+){0,2}?(?:forms?|paperwork|receipts?|availability|address|documents?|contract|badge|invoices?|expenses?|details)\\b",
+    "\\b(?:cc'?d|copied|looped\\s+in|on\\s+cc|included)\\s+(?:as|since\\s+(?:he|she|they))\\s+(?:the\\s+|our\\s+)?(?:[\\p{L}-]+\\s+)?coordinat\\w*",
+    "\\bfor\\s+your\\s+(?:it\\s+)?(?:setup|set-up|laptop|access|accounts?|equipment)\\b",
+    "\\bquestions?\\s+about\\s+(?:the\\s+|your\\s+)?(?:deadlines?|dates?|logistics|paperwork|forms?|timing|start\\s+dates?|application\\s+(?:process|portal)|reimbursements?|housing|relocation|visas?)\\b"
+  ].join("|"),
+  "u"
+);
+var SUBJECT_INTRO = /\b(?:intro(?:duction)?s?|introducing|connecting)\b(?!\s+(?:call|chat|deck|meeting|session|class|course|video|slides|program|reading|to\s+(?:the|our|my|a|an|this|that|your)\b))/;
+var SUBJECT_PAIR = /([\p{L}][\p{L}'-]*)(?:\s+[\p{L}][\p{L}'-]*)?(?:\s*\([^)]*\))?\s*(?:<>|<->|\/\/|\/|\bx\b|\+|&)\s*([\p{L}][\p{L}'-]*)/gu;
+var REPLY_PREFIX = /^\s*(?:(?:re|aw|sv|antw|r)\s*:\s*)+/i;
+var FORWARD_PREFIX = /^\s*(?:(?:fwd?|wg|tr)\s*:\s*)+/i;
+var DESCRIBED = /^(?:\s+[\p{L}'-]+)?\s+(?:(?:is|'s|was)\s+(?:now\s+|also\s+)?(?:a|an|the|on|in|at|my|our|one)\b|(?:runs|leads|heads|manages|works|worked|did|went|started|founded|built|covers|trades|invests|owns|spent|joined|moved|made|switched)\b)/u;
+var notPresenting = (n) => new RegExp(
+  [
+    `\\b${n}\\s+(?:and|&)\\s+(?:i|me|myself)\\b|\\b(?:i|me)\\s+(?:and|&)\\s+${n}\\b|\\bwith\\s+${n}\\b`,
+    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:will|would|'ll|might|may|can|could)\\s+(?!(?:also\\s+)?be\\s+(?:a\\s+|the\\s+)?(?:great|good|helpful|useful|happy|glad|perfect|right|best|wonderful|fantastic)\\b)`,
+    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:says|said(?!\\s+(?:yes|(?:he|she|they)(?:'d|\\s+would)))|mentioned|enjoyed|loved|liked|took|looked|reviewed|read|submitted|presented|wrote|sent|asked|ran|hosted|recommended|organized|organised)\\b`,
+    `\\b${n}\\s+(?:is|'s)\\s+(?:joining|coming|presenting|organizing|hosting|running|speaking|judging|my\\s+(?:manager|boss|coordinator))\\b`,
+    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:is|'s|has\\s+been)\\s+(?:${CC_STATE})(?:\\s+here)?\\s+(?:for|so|since|to|because|as|in\\s+case)\\b`,
+    `\\bmeet(?:ing)?\\s+${n}\\b`,
+    `^\\s*(?:hi\\s+|hey\\s+)?${n}\\s*,[^.!]*\\?\\s*$|^\\s*${n}\\s*,\\s*(?:please|could\\s+you|can\\s+you|would\\s+you)\\b`
+  ].join("|"),
+  "u"
+);
+var ARRANGES_MEETING = /\blet'?s\s+meet\b|\bmeet\s+(?:you|u|me|us|up|there)\b|\b(?:great|nice|lovely|good|pleasure|fun)\s+(?:to\s+)?meet(?:ing)?\b|\bcome\s+(?:meet|say)\b|\bjoin\s+(?:us|you)\b|\bsee\s+you\s+(?:there|then)\b|\b(?:want|like)\s+to\s+meet\b|\bcan\s+we\s+meet\b/;
+var WORK_SPLIT = /\byou\s+(?:own|take|handle|have)\s+the\b|\b(?:paired|partnered|teamed\s+up)\b|\b(?:proposals?|drafts?|reports?)\s+(?:are|is)\s+due\b|\b(?:course|teaching)\s+staff\b|\bgraders?\b/;
+var roleDescribed = (n) => new RegExp(
+  `\\b${n}\\)?(?:\\s+[\\p{L}'-]+)?(?:\\s*\\([^)]*\\))?\\s*(?:(?:is|'s)\\s+(?:now\\s+|also\\s+)?(?:a|an|our|my|their)\\s+(?:[\\p{L}'&-]+\\s+){0,4}?(?:engineer|scientist|analyst|associate|partner|vp|director|manager|designer|founder|investor|angel|lead|head|recruiter|banker|trader|consultant|professor|researcher|alum|alumna|alumnus|friend|colleague|mentor|pm|developer|architect|principal)\\b|(?:is|'s)\\s+(?:now\\s+)?(?:at\\s+\\p{Lu}|on\\s+the\\s+[\\p{L}\\s-]{0,30}?team\\b|in\\s+(?:restructuring|analytics|banking|consulting|product|design|engineering|recruiting|growth|sales|trading)\\b)|\\s(?:runs|leads|heads|manages|works\\s+(?:at|on|in)|covers|trades|invests|owns|sits\\s+on|does\\s+[\\p{L}-]+\\s+at)\\b)`,
+  "iu"
+);
+var POSSIBLE_TALK = /\b(?:talk(?:ing)?\s+(?:to|with)|chat(?:ting)?\s+(?:to|with)|speak(?:ing)?\s+(?:to|with)|ask\s+(?:him|her|them)|questions|advice|help\s+you|happy\s+to\s+help|glad\s+to\s+help|learn\s+from|hear\s+from|get\s+in\s+touch|reach\s+out|write\s+to|knows?\b|insights?|perspective|went\s+through|did\s+the\s+same|same\s+(?:path|program|rotation|switch|jump)|(?:great|good|right|best)\s+(?:person|resource|contact)|generous\s+with|worth\s+(?:a\s+)?(?:chat|call|talking|conversation)|mentor(?:s|ed|ing)?|loves?\s+helping|happy\s+to|glad\s+to|say\s+(?:hi|hello)|(?:plenty|lots|a\s+lot)\s+to\s+talk\s+about)/;
+var POSSIBLE_PRESENTING = /\b(?:meet|e-?meet|introduc\w*|intros?|connect(?:ing)?|loop(?:ing|ed)?\s+in|cc'?(?:d|ed|ing)?|copy(?:ing)?|copied|adding|added|bring(?:ing)?\s+in|put(?:ting)?\s+you|in\s+touch|over\s+to\s+you|take\s+it\s+from\s+here|each\s+other|you\s+(?:two|both))\b/;
+var POSSIBLE_ROLE = "(?:who\\s+(?:runs|leads|heads|works|worked|did|went|is|was|has|knows|built|started|founded|joined|spent|covers|manages)|(?:is|'s|was)\\s+(?:now\\s+)?(?:a|an|at|on|in|the|my|our|one)\\b|(?:runs|ran|leads|led|heads|manages|works|worked|did|went|started|founded|built|covers|trades|invests|joined|spent|switched|graduated|studied|interned|taught|mentors))";
+var POSSIBLE_COUNTER = (n) => new RegExp(
+  [
+    `\\b${n}(?:\\s+[\\p{L}'-]+)?(?:\\s*\\([^)]*\\))?\\s+(?:and|&)\\s+(?:i|me|myself)\\b|\\b(?:i|me)\\s+(?:and|&)\\s+${n}\\b`,
+    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:will|'ll|is\\s+going\\s+to|is|'s)\\s+(?:send|forward|share|bring|book|schedule|set\\s+up|confirm|handle|process|run|host|give|giving|present|presenting|join|joining|cover|covering|lead|leading|organize|organizing|putting\\s+together|teach|teaching|judge|judging|sit\\s+in|sitting\\s+in)\\b`,
+    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:says|mentioned|enjoyed|loved|liked|took|looked|reviewed|read|submitted|presented|wrote|sent|asked|hosted|recommended|organized|organised|moved|approved|set\\s+up|made|gave|shared|forwarded|booked|signed|added\\s+you|demoed|needs|wants|has\\s+(?:already|your))\\b`,
+    `\\b(?:see|saw|seeing|thank|thanks|congratulate)\\s+(?:you\\s+and\\s+)?${n}\\b|\\b${n}\\s+(?:let\\s+me\\s+know|told\\s+me)\\b`,
+    `\\b${n}(?:\\s+[\\p{L}'-]+)?(?:\\s*\\([^)]*\\))?\\s+(?:submitted|judged|posted|approved|went\\s+through\\s+your|(?:is|'s)\\s+(?:my|our)\\s+(?:manager|boss|coordinator|ta|assistant)|(?:is|'s)\\s+running|would\\s+know\\s+better)\\b`,
+    `\\b${n}'s\\s+(?:talk|lecture|class|session|presentation|team\\s+(?:dinner|offsite|event)|birthday|party|wedding)\\b`
+  ].join("|"),
+  "u"
+);
+var POSSIBLE_WHEN_WHERE = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b(?:front\s+desk|reception|lobby|room\s+\w+|open\s+house|day\s+one|tomorrow|tonight|tmrw)\b/;
+var POSSIBLE_LOGISTICS = /\b(?:attach(?:ed|ing)?|agenda|invite|invitation|deadline|forms?|room|badge|receipts?|slides|packet|syllabus|grades?|assignment|rsvp|parking|zoom\s+link|dial-in|panel|superday|offer\s+letter|reimburse\w*|paperwork|signature|survey|portal|sign\s+up|recording|reservation|dinner|lunch|party|congrats|congratulations|thanks\s+for\s+coming|moved\s+our)\b/;
+var ARRANGES_TIME = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:mon|tue|wed|thu|thurs|fri)\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b(?:calendly|calendar|a few times|a couple (?:of )?times|some times|times that work|what times|what works|when works|free\s+(?:next|this|on|at))\b/i;
+var COMMON_WORD_NAMES = /* @__PURE__ */ new Set([
+  "will",
+  "mark",
+  "grace",
+  "may",
+  "june",
+  "april",
+  "rose",
+  "hope",
+  "faith",
+  "joy",
+  "pat",
+  "bill",
+  "art",
+  "sunny",
+  "summer",
+  "dawn",
+  "rich",
+  "sky",
+  "drew",
+  "chase",
+  "max",
+  "gene"
+]);
+var GREETING_WORDS = /* @__PURE__ */ new Set([
+  "hi",
+  "hey",
+  "hello",
+  "dear",
+  "and",
+  "&",
+  "both",
+  "all",
+  "yo",
+  "good",
+  "morning"
+]);
+var THANKING = /* @__PURE__ */ new Set(["thanks", "bare", "bcc"]);
+function readIntroduction(msg, people, userEmails, ctx = {}) {
+  const out = (kind, reason2, extra = {}) => ({
+    kind,
+    introducedIds: [],
+    thankedIds: [],
+    introThankedIds: [],
+    schedulerIds: [],
+    possible: [],
+    reason: reason2,
+    ...extra
+  });
+  const lower2 = (e) => e.trim().toLowerCase();
+  const mine = new Set(userEmails.map(lower2));
+  const to = msg.toEmails.map(lower2);
+  const cc = msg.ccEmails.map(lower2);
+  const studentOn = to.some((e) => mine.has(e)) ? "to" : cc.some((e) => mine.has(e)) ? "cc" : void 0;
+  const inbound = msg.direction === "inbound";
+  if (msg.isAutomated) return out("none", "machine mail");
+  if (inbound && !studentOn) return out("none", "student not on the message");
+  const sender = msg.fromPersonId ? people.find((p2) => p2.id === msg.fromPersonId) : void 0;
+  if (inbound && (!msg.fromPersonId || sender && !sender.isHuman)) return out("none", "not from a person");
+  const from = lower2(msg.fromEmail);
+  const candidates = [];
+  for (const e of [...to, ...cc]) {
+    if (mine.has(e) || e === from) continue;
+    const p2 = people.find((x) => x.emails.some((y) => lower2(y) === e));
+    if (!p2?.isHuman || p2.id === msg.fromPersonId || candidates.some((c) => c.person.id === p2.id)) continue;
+    const first = fold3(p2.firstName.trim());
+    if (first.length < 2) continue;
+    candidates.push({
+      person: p2,
+      name: first[0].toUpperCase() + first.slice(1),
+      score: 0,
+      strong: false,
+      thanked: false,
+      introThanked: false,
+      looseThanked: false,
+      scheduler: false,
+      admin: false,
+      plainStrong: false
+    });
+  }
+  const isCandidateWord = (w) => candidates.some((c) => c.name.toLowerCase() === w.toLowerCase());
+  const students = (ctx.studentNames ?? []).map((n) => fold3(n.trim())).filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
+  const studentAlt = students.length ? students.map(escapeRe4).join("|") : void 0;
+  const isStudentWord = (w) => !!studentAlt && new RegExp(`^(?:${studentAlt})$`, "i").test(w);
+  const namesStudent = (text4) => !!studentAlt && wordRe(studentAlt, "i").test(text4);
+  const byTitle = (text4) => candidates.reduce((t, c) => {
+    const last = fold3(c.person.lastName?.trim() ?? "");
+    return last.length < 2 ? t : t.replace(
+      new RegExp(
+        `\\b(?:professor|prof\\.?|dr\\.?|mr\\.?|ms\\.?|mrs\\.?)\\s+${escapeRe4(last)}\\b`,
+        "gi"
+      ),
+      c.name
+    );
+  }, text4);
+  const body2 = byTitle(fold3(msg.bodyText ?? ""));
+  const caseless = !/[A-Z]/.test(body2.replace(/\bI\b/g, "").replace(/\n[^\n]*$/, ""));
+  const lowerOnly = new Set(
+    candidates.filter(
+      (c) => !COMMON_WORD_NAMES.has(c.name.toLowerCase()) && !wordRe(escapeRe4(c.name), "").test(fold3(msg.bodyText ?? "")) && wordRe(escapeRe4(c.name.toLowerCase()), "").test(fold3(msg.bodyText ?? ""))
+    ).map((c) => c.person.id)
+  );
+  const mentions2 = (text4, c, anyCase) => {
+    const re = wordRe(escapeRe4(c.name), anyCase || lowerOnly.has(c.person.id) ? "gi" : "g");
+    const found = [];
+    for (let m = re.exec(text4); m; m = re.exec(text4)) found.push(m.index);
+    return found;
+  };
+  const anchoredAt = (before, after) => {
+    if (/^'s\b/.test(after)) return AFTER_NAME.some((re) => re.test(after));
+    const meetHere = /\bmeet\s+[\p{L}\s'-]*$/u.test(before);
+    const heads = [before];
+    for (const re of [
+      /(?<![\p{L}'-])([\p{L}'-]+)\s+(?:and|&)\s+$/u,
+      /(?<![\p{L}'-])([\p{L}'-]+)\s+[\p{L}'-]+\s+(?:and|&)\s+$/u
+    ]) {
+      const listed = re.exec(before);
+      if (listed && (isCandidateWord(listed[1]) || isStudentWord(listed[1])))
+        heads.push(before.slice(0, listed.index));
+    }
+    return heads.some((h) => BEFORE_NAME.some((re) => re.test(h))) && !(meetHere && MEETING_AFTER.test(after)) || AROUND_NAME.some(([b, a]) => b.test(before) && a.test(after)) || AFTER_NAME.some((re) => re.test(after));
+  };
+  let adminSentence = false;
+  const mark = (c, score) => {
+    c.score = Math.max(c.score, score);
+    if (score >= STRONG) c.strong = true;
+    if (score >= STRONG && adminSentence) c.admin = true;
+    else if (score >= STRONG) c.plainStrong = true;
+  };
+  const rawSubject = byTitle(fold3(msg.subject ?? ""));
+  const isReplySubject = REPLY_PREFIX.test(rawSubject);
+  const subject = rawSubject.replace(REPLY_PREFIX, "").replace(FORWARD_PREFIX, "").trim();
+  const subjectLower = subject.toLowerCase();
+  const introTo = /\bintro(?:duction)?\s+to\s+([\p{L}'-]+)/u.exec(subjectLower);
+  const subjectIntro = SUBJECT_INTRO.test(subjectLower) && !/\b(?:thanks|thank\s+you)\b/.test(subjectLower) && // "Connecting" over "Having trouble connecting to the Zoom?" is about a link, not people
+  !(!/\b(?:intro(?:duction)?s?|introducing)\b/.test(subjectLower) && TECH_CONNECT.test(fold3(msg.bodyText ?? "").toLowerCase())) && // "Intro to Systems": "intro to" counts only before a person
+  (!introTo || isCandidateWord(introTo[1]) || isStudentWord(introTo[1]));
+  const pairNames = /* @__PURE__ */ new Set();
+  for (const m of subject.matchAll(SUBJECT_PAIR)) {
+    const pair = [m[1], m[2]];
+    if (pair.every((w) => isStudentWord(w) || isCandidateWord(w)) && pair.some(isCandidateWord))
+      for (const w of pair) pairNames.add(w.toLowerCase());
+  }
+  let genericCue = !isReplySubject && (subjectIntro || pairNames.size > 0);
+  let bccCue = false;
+  let offerCue = false;
+  let unnamedThanks = false;
+  let bareThanks = false;
+  const studentDesc = studentAlt ? studentDescription(studentAlt) : void 0;
+  const mentioned = /* @__PURE__ */ new Set();
+  let studentAddressed = false;
+  const spokenTo = /* @__PURE__ */ new Set();
+  const tellsAbout = /* @__PURE__ */ new Set();
+  const described = /* @__PURE__ */ new Set();
+  let namedBefore = [];
+  for (const sentence2 of sentencesOf2(body2)) {
+    const clauses2 = clausesOf(sentence2);
+    const starts = [];
+    clauses2.reduce((from2, cl) => {
+      const at2 = Math.max(from2, sentence2.indexOf(cl, from2));
+      starts.push(at2);
+      return at2 + cl.length;
+    }, 0);
+    const lowerSentence = sentence2.toLowerCase();
+    adminSentence = ADMIN_PURPOSE.test(lowerSentence);
+    const kinds = clauses2.map((cl) => {
+      const l = cl.toLowerCase();
+      if (BCC.test(l)) return "bcc";
+      if (OFFER_QUESTION.test(l) || OFFER_UNNAMED.test(l)) return "offer";
+      if (INTRO_THANKS.some((re) => re.test(l))) return "thanks";
+      if (BARE_THANKS.test(l)) return "bare";
+      return "plain";
+    });
+    if (kinds.includes("bcc")) bccCue = true;
+    if (kinds.includes("offer")) offerCue = true;
+    const introThanks = kinds.some((k) => k === "thanks" || k === "bcc");
+    const thank = (c) => {
+      c.thanked = true;
+      if (introThanks) c.introThanked = true;
+    };
+    const loose = clauses2.map(
+      (cl) => new RegExp(
+        `\\b${THANKS}\\b|^\\s*(?:of\\s+course|absolutely|sure\\s+thing|with\\s+pleasure|my\\s+pleasure|happy\\s+to\\s+help|glad\\s+to\\s+help|anything\\s+for\\s+you|happy\\s+to|glad\\s+to)\\s*[!.]*\\s*$|\\b(?:ofc|of\\s+course|legend)\\b|\\b(?:you(?:'re|\\s+are)|ur|u\\s+r)\\s+(?:too\\s+kind|so\\s+kind|the\\s+best|a\\s+(?:gem|star|legend))|\\byou\\s+rock\\b|\\b(?:that(?:'s|\\s+is)|how)\\s+(?:very\\s+|so\\s+)?kind\\b|^\\s*(?:so|very|too|how)\\s+kind\\s+of\\s+you\\b|\\bcheers\\s+for\\b|\\bmuch\\s+obliged\\b`
+      ).test(cl.toLowerCase())
+    );
+    const vocative = clauses2.map((cl) => {
+      const words7 = cl.replace(/[!.?]+/g, " ").split(/\s+/).filter(Boolean);
+      return words7.length > 0 && words7.length <= 5 && words7.every((w) => GREETING_WORDS.has(w.toLowerCase()) || isStudentWord(w) || isCandidateWord(w)) && words7.some((w) => isStudentWord(w) || isCandidateWord(w));
+    });
+    let aimed = false;
+    let introducing = false;
+    clauses2.forEach((cl, i) => {
+      if (kinds[i] !== "plain") return;
+      const l = cl.toLowerCase();
+      if (GENERIC_CUES.some((re) => re.test(l)) || studentDesc?.test(cl)) introducing = genericCue = true;
+      if (new RegExp(
+        `\\b(?:connect|introduc|put|flag|send|pass|forward|refer|point)\\w*\\s+(?:him|her|them${studentAlt ? `|${studentAlt.toLowerCase()}` : ""})\\s*(?:\\([^)]*\\)\\s*)?,?\\s*(?:(?:with|to|in\\s+touch\\s+with)\\s+you\\b|on\\s+your\\s+radar|your\\s+way|for\\s+you\\b)`
+      ).test(lowerSentence))
+        aimed = true;
+      if (studentAlt) {
+        const s = wordRe(studentAlt, "gi");
+        for (let m = s.exec(cl); m; m = s.exec(cl)) {
+          const before = l.slice(0, m.index);
+          const after = l.slice(m.index + m[0].length);
+          if (BEFORE_NAME.some((re) => re.test(before)) && !MEETING_AFTER.test(after)) aimed = true;
+        }
+        if (new RegExp(`^\\s*(?:${studentAlt})\\s+(?:meet|this\\s+is)\\s`, "i").test(cl)) aimed = true;
+        if (new RegExp(`^\\s*[\\p{L}'-]+\\s+(?:meet|this\\s+is)\\s+(?:${studentAlt})\\b`, "iu").test(cl))
+          aimed = true;
+      }
+      if (/(?:^|\bplease\s+)meet\s+(?:you\s+(?:two|both)|each\s+other)\b/.test(l)) aimed = true;
+      if (/\bintroduc(?:e|es|ing)\s+(?:my|our)\s/.test(l) && !INTRODUCES_THING.test(l)) aimed = true;
+    });
+    if (aimed) introducing = genericCue = true;
+    const addressed = [];
+    for (const c of candidates) {
+      clauses2.forEach((cl, i) => {
+        const at2 = mentions2(cl, c, caseless || kinds[i] !== "plain" || vocative[i]);
+        if (!at2.length) return;
+        if (loose[i] || vocative[i] && loose.some(Boolean)) c.looseThanked = true;
+        if (kinds[i] === "offer") return;
+        if (kinds[i] !== "plain") {
+          thank(c);
+          return;
+        }
+        if (vocative[i] && (THANKING.has(kinds[i + 1] ?? "plain") || THANKING.has(kinds[i - 1] ?? "plain"))) {
+          thank(c);
+          return;
+        }
+        if (vocative[i]) {
+          addressed.push(c);
+          spokenTo.add(c.person.id);
+          const rest = sentence2.slice(starts[i] + cl.length).replace(/^[\s,:;\u2013\u2014-]+/, "");
+          if (studentAlt && new RegExp(
+            `^(?:${studentAlt})(?:\\s*\\([^)]*\\))?\\s+(?:is|'s|(?:has|had)\\s+(?:been|built|done|worked|written|published|interned|spent|led|run|shipped|started|a|an|some|lots|real|great|strong)|was|wants|would|built|asked|just|recently|did|loves|reached|graduated|studies|interned|spent|made|wrote|hopes|plans|ran|led|won)\\b`,
+            "i"
+          ).test(rest))
+            tellsAbout.add(c.person.id);
+        }
+        mentioned.add(c.person.id);
+        const l = cl.toLowerCase();
+        const offset = starts[i];
+        for (const idx of at2) {
+          const before = l.slice(0, idx);
+          const after = lowerSentence.slice(offset + idx + c.name.length);
+          const meetHere = /\bmeet\s+[\p{L}\s'-]*$/u.test(before);
+          const anchored = anchoredAt(before, after);
+          if (DESCRIBED.test(after)) described.add(c.person.id);
+          if (!anchored) continue;
+          introducing = true;
+          mark(c, STRONG);
+          if (!meetHere && (SCHEDULER_ROLE2.test(lowerSentence) || SCHEDULER_TASK.test(lowerSentence) && !/\byou\s+(?:two|both)\b/.test(lowerSentence)))
+            c.scheduler = true;
+        }
+        if (aimed) mark(c, STRONG);
+      });
+      const n = escapeRe4(c.name.toLowerCase());
+      if (new RegExp(
+        `\\b${n}\\s*,?\\s*\\(?\\s*(?:my|our)\\s+(?:ea|assistant|executive\\s+assistant|chief\\s+of\\s+staff|scheduler|coordinator)\\b|\\b(?:my|our)\\s+(?:ea|assistant|executive\\s+assistant|chief\\s+of\\s+staff|scheduler)\\s+${n}\\b|\\b${n}\\b[^.]{0,30}\\bwho\\s+(?:manages|runs|handles|keeps)\\s+my\\s+(?:calendar|schedule|diary)`
+      ).test(lowerSentence))
+        c.scheduler = true;
+    }
+    if (kinds.includes("bare") && !namesStudent(sentence2)) bareThanks = true;
+    if (clauses2.some((cl, i) => vocative[i] && kinds[i] === "plain" && namesStudent(cl)))
+      studentAddressed = true;
+    const namedHere = candidates.filter((c) => !c.thanked && mentions2(sentence2, c, caseless).length);
+    const named = namedHere.length ? namedHere : namedBefore;
+    if (namedHere.length || !/^\s*(?:he|she|they)\b/i.test(sentence2)) namedBefore = namedHere;
+    if (named.length === 1 && !addressed.includes(named[0]) && clauses2.some(
+      (cl, i) => kinds[i] === "plain" && /\b(?:(?:asked|told)\s+(?:him|her|them)\s+to\s+(?:jump\s+in|chime\s+in|weigh\s+in|help|join|reach\s+out|get\s+in\s+touch)|(?:loop(?:s|ed|ing)?|bring(?:s|ing)?|brought|pull(?:s|ed|ing)?)\s+(?:him|her|them)\s+in(?!\s+on\b)|(?:loop(?:s|ed|ing)?\s+in|cc(?:'?(?:ed|d|ing))?|cc-ing|add(?:s|ed|ing)?|copy(?:ing)?|copied)\s+(?:him|her|them)\b(?!\s+to\s+(?:the|this|our|my|your|a)\s+(?!thread|email|chain|conversation|note)[\p{L}]))/u.test(
+        cl.toLowerCase()
+      )
+    )) {
+      introducing = true;
+      mark(named[0], STRONG);
+      if (SCHEDULER_ROLE2.test(lowerSentence)) named[0].scheduler = true;
+    }
+    const strongHere = candidates.filter((c) => c.strong && mentions2(sentence2, c, caseless).length);
+    const namedNow = candidates.filter((c) => !c.thanked && mentions2(sentence2, c, caseless).length);
+    for (const c of namedNow) {
+      if (c.strong) continue;
+      const listed = clauses2.some(
+        (cl, i) => kinds[i] === "plain" && new RegExp(`^\\s*(?:and|&)\\s+${escapeRe4(c.name)}\\b`, caseless ? "i" : "").test(cl)
+      );
+      if (listed && strongHere.length) {
+        mark(c, STRONG);
+        introducing = true;
+      }
+    }
+    if (namedNow.length === 1 && new RegExp(`,\\s*${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`).test(lowerSentence)) {
+      mark(namedNow[0], STRONG);
+      introducing = true;
+    }
+    if (kinds.some((k) => THANKING.has(k)) && !introducing) for (const c of addressed) thank(c);
+    if (vocative.every(Boolean) && namesStudent(sentence2)) {
+      for (const c of addressed)
+        if (!c.thanked) {
+          mark(c, STRONG);
+          genericCue = true;
+        }
+    }
+    if (kinds.includes("thanks") && !candidates.some((c) => mentions2(sentence2, c, true).length) && !namesStudent(sentence2))
+      unnamedThanks = true;
+  }
+  adminSentence = false;
+  const swaps = [
+    /(?:^|[\s.!;])([\p{L}][\p{L}'-]*)\s*(?:,|[-–—]{1,2})\s*([\p{L}][\p{L}'-]*)\s*[.;!]\s*\2\s*(?:,|[-–—]{1,2})\s*\1(?=\s*[.;!]|\s*$)/gimu,
+    /(?:^|[\s.!;])([\p{L}][\p{L}'-]*),?\s+this\s+is\s+([\p{L}][\p{L}'-]*)\s*[,.;]\s*\2,?\s+this\s+is\s+\1\b/gimu
+  ];
+  for (const re of swaps)
+    for (const m of body2.matchAll(re))
+      for (const c of candidates)
+        if ([m[1], m[2]].some((w) => w.toLowerCase() === c.name.toLowerCase())) {
+          mark(c, STRONG);
+          mentioned.add(c.person.id);
+          genericCue = true;
+        }
+  if (!isReplySubject) {
+    for (const c of candidates)
+      for (const idx of mentions2(subjectLower, c, true))
+        if (anchoredAt(subjectLower.slice(0, idx), subjectLower.slice(idx + c.name.length))) {
+          mark(c, STRONG);
+          mentioned.add(c.person.id);
+        }
+  }
+  if (!isReplySubject) {
+    for (const c of candidates)
+      if (pairNames.has(c.name.toLowerCase()) || subjectIntro && mentions2(subject, c, true).length) {
+        mark(c, STRONG);
+        mentioned.add(c.person.id);
+      }
+  }
+  if (!isReplySubject && studentAddressed && !WORK_SPLIT.test(body2.toLowerCase())) {
+    for (const c of candidates)
+      if (spokenTo.has(c.person.id) && described.has(c.person.id) && !c.thanked) mark(c, GENERIC);
+  }
+  const others = candidates.length + [...to, ...cc].filter(
+    (e) => !mine.has(e) && e !== from && !candidates.some((c) => c.person.emails.some((x) => lower2(x) === e))
+  ).length;
+  const workSplit = WORK_SPLIT.test(body2.toLowerCase());
+  if (inbound && !isReplySubject && others <= 2 && !ARRANGES_MEETING.test(body2.toLowerCase()) && !workSplit)
+    for (const c of candidates) {
+      if (c.thanked || c.looseThanked || c.scheduler || !mentioned.has(c.person.id)) continue;
+      const counter = notPresenting(escapeRe4(c.name.toLowerCase()));
+      const where = sentencesOf2(body2).filter((x) => mentions2(x, c, caseless).length);
+      const role = roleDescribed(escapeRe4(c.name));
+      if (where.length && !where.some((x) => counter.test(x.toLowerCase())) && where.some((x) => role.test(caseless ? x.replace(/^./, (ch) => ch.toUpperCase()) : x)))
+        mark(c, GENERIC);
+    }
+  if (inbound && !isReplySubject && !workSplit) {
+    for (const c of candidates)
+      if (tellsAbout.has(c.person.id) && !c.thanked && !c.looseThanked && !c.scheduler) mark(c, GENERIC);
+  }
+  const toOthers = to.filter((e) => !mine.has(e) && e !== from);
+  const asksForTime = /\b(?:would\s+you|could\s+you|can\s+you|any\s+chance|might\s+you|open\s+to|spare|make\s+time|take\s+a\s+call|have\s+time|up\s+for)\b/i.test(
+    body2
+  );
+  if (inbound && !isReplySubject && studentOn === "cc" && namesStudent(body2)) {
+    for (const c of candidates)
+      if ((spokenTo.has(c.person.id) || toOthers.length === 1 && (asksForTime || !!studentDesc?.test(body2))) && to.some((e) => c.person.emails.some((x) => lower2(x) === e)) && !c.thanked && !c.looseThanked && !c.scheduler)
+        mark(c, GENERIC);
+  }
+  if (genericCue) {
+    for (const c of candidates) if (mentioned.has(c.person.id)) mark(c, GENERIC);
+  }
+  const lowerBody = body2.toLowerCase();
+  const possible = [];
+  if (inbound && !ctx.prior && others <= 3) {
+    const bodySentences = sentencesOf2(body2);
+    const presentingWords = POSSIBLE_PRESENTING.test(lowerBody) || POSSIBLE_PRESENTING.test(subjectLower);
+    for (const c of candidates) {
+      if (c.scheduler || c.admin || c.thanked || c.looseThanked) continue;
+      const inSubject = !isReplySubject && mentions2(subject, c, true).length > 0;
+      if (!mentioned.has(c.person.id) && !inSubject) continue;
+      const at2 = bodySentences.flatMap((x, i) => mentions2(x, c, caseless).length ? [i] : []);
+      const where = at2.map((i) => bodySentences[i]);
+      const after = at2.map((i) => bodySentences[i + 1] ?? "").filter((x) => x && !candidates.some((o) => o !== c && mentions2(x, o, caseless).length));
+      const next = after.filter((x) => /^\s*(?:he|she|they)\b/i.test(x));
+      const cues = [];
+      let score = 0;
+      const add2 = (n2, cue) => {
+        score += n2;
+        cues.push(`${n2 > 0 ? "+" : ""}${n2} ${cue}`);
+      };
+      add2(1, "named");
+      if (!isReplySubject) add2(1, "a new thread");
+      const role = roleDescribed(escapeRe4(c.name));
+      const n = escapeRe4(c.name.toLowerCase());
+      if (where.some((x) => role.test(caseless ? x.replace(/^./, (ch) => ch.toUpperCase()) : x)) || where.some((x) => new RegExp(`\\b${n}\\b[^.!?]{0,40}?\\b${POSSIBLE_ROLE}`, "iu").test(x)) || next.some((x) => new RegExp(`^\\s*(?:he|she|they)\\b[^.!?]{0,30}?\\b${POSSIBLE_ROLE}`, "iu").test(x)))
+        add2(1, "says who they are");
+      if ([...where, ...after].some((x) => POSSIBLE_TALK.test(x.toLowerCase()))) add2(1, "someone to talk to");
+      if (presentingWords) add2(1, "presenting words");
+      if (studentDesc?.test(body2) || tellsAbout.has(c.person.id) || bodySentences.some((x) => namesStudent(x) && POSSIBLE_PRESENTING.test(x.toLowerCase())))
+        add2(1, "presents the student");
+      if (POSSIBLE_WHEN_WHERE.test(lowerBody)) add2(-1, "a time or a place");
+      const counter = POSSIBLE_COUNTER(n);
+      if (where.some((x) => counter.test(x.toLowerCase()))) add2(-2, "acts with the sender or on the work");
+      if (ARRANGES_MEETING.test(lowerBody)) add2(-1, "arranges a meeting");
+      if (/\b(?:have|had|already)\s+(?:already\s+)?met\b/.test(lowerBody)) add2(-2, "they have met");
+      if (workSplit) add2(-2, "shared work");
+      if (ADMIN_PURPOSE.test(lowerBody)) add2(-2, "an administrative copy");
+      if (offerCue) add2(-2, "an offer to introduce later");
+      if (POSSIBLE_LOGISTICS.test(lowerBody)) add2(-1, "logistics");
+      possible.push({ personId: c.person.id, score, cues });
+    }
+  }
+  const prior = ctx.prior;
+  const excluded = (c) => c.scheduler || c.admin && !c.plainStrong || c.thanked && !c.strong || !!prior && (prior.introducerId === c.person.id || prior.introducedIds.includes(c.person.id));
+  const thankedIds = candidates.filter((c) => c.thanked).map((c) => c.person.id);
+  const introThankedIds = candidates.filter((c) => c.introThanked).map((c) => c.person.id);
+  const schedulerIds = candidates.filter((c) => c.scheduler).map((c) => c.person.id);
+  const introduced = inbound ? candidates.filter((c) => !excluded(c) && c.score >= THRESHOLD).map((c) => c.person.id) : [];
+  if (introduced.length)
+    return out("introduction", "introducing cues name them", {
+      introducerId: msg.fromPersonId,
+      introducedIds: introduced,
+      studentOn,
+      thankedIds,
+      introThankedIds,
+      schedulerIds,
+      possible
+    });
+  const requestThread = INTRO_REQUEST.test(lowerBody);
+  const answersIntroSubject = !requestThread && isReplySubject && (subjectIntro || pairNames.size > 0 || /<>|\bintro(?:duction)?s?\b|\bopt-?in\b/i.test(subject));
+  const replyReason = prior ? "the thread already holds an introduction" : candidates.some((c) => c.introThanked) || isReplySubject && thankedIds.length ? "thanks the introducer" : bccCue ? "moves the introducer to bcc" : unnamedThanks ? "thanks for the introduction" : isReplySubject && bareThanks ? "a reply that opens with thanks" : isReplySubject && /\be-?meet(?:ing)?\b|\bmeet(?:ing)?\s+you\s+(?:over|via|by)\s+e-?mail\b|\bvirtually\s+meet|\bmeet(?:ing)?\s+you\s+virtually\b/i.test(
+    body2
+  ) ? 'a reply to people just introduced ("nice to e-meet")' : (
+    // a reply-all with no subject line at all reads like one with "Re:"
+    (isReplySubject || !subject) && candidates.some((c) => c.looseThanked) && ARRANGES_TIME.test(body2) ? "thanks someone on the thread and arranges the call" : isReplySubject && candidates.some((c) => spokenTo.has(c.person.id) && !c.scheduler) && studentAddressed && ARRANGES_TIME.test(body2) ? "speaks to the person on the thread, then to the student with a time" : answersIntroSubject ? "answers an introduction subject" : void 0
+  );
+  if (replyReason)
+    return out("intro_reply", replyReason, {
+      studentOn,
+      thankedIds,
+      introThankedIds,
+      schedulerIds,
+      possible
+    });
+  return out("none", schedulerIds.length ? "an assistant brought in to schedule" : "no introducing cue", {
+    studentOn,
+    thankedIds,
+    introThankedIds,
+    schedulerIds,
+    possible
+  });
+}
+function detectIntroduction(msg, people, userEmails, ctx = {}) {
+  const r = readIntroduction(msg, people, userEmails, ctx);
+  if (r.kind !== "introduction" || !msg.fromPersonId) return void 0;
+  return {
+    introducerId: msg.fromPersonId,
+    introducedIds: r.introducedIds,
+    messageId: msg.id,
+    at: msg.sentAt
+  };
+}
+
+// supabase/functions/_shared/gmail.ts
+var GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
+var GMAIL_UNITS = {
+  list: 5,
+  get: 20,
+  thread: 40,
+  history: 2,
+  profile: 1,
+  watch: 100,
+  sendAs: 1
 };
+var METADATA_HEADERS = [
+  "From",
+  "To",
+  "Cc",
+  "Date",
+  "Subject",
+  "Message-ID",
+  "In-Reply-To",
+  "References",
+  "List-Unsubscribe",
+  "Auto-Submitted",
+  "Precedence"
+];
+function gmailApi(client, userId) {
+  const get = (path, units) => client.request(userId, { url: `${GMAIL_BASE}${path}`, units });
+  return {
+    list: (q, o = {}) => get(`/messages${qs({ q, maxResults: o.maxResults ?? 500, pageToken: o.pageToken })}`, GMAIL_UNITS.list),
+    metadata: (id) => get(
+      `/messages/${encodeURIComponent(id)}${qs({ format: "metadata", metadataHeaders: METADATA_HEADERS })}`,
+      GMAIL_UNITS.get
+    ),
+    thread: (id) => get(`/threads/${encodeURIComponent(id)}${qs({ format: "full" })}`, GMAIL_UNITS.thread),
+    history: (startHistoryId, pageToken) => get(
+      `/history${qs({ startHistoryId, historyTypes: "messageAdded", maxResults: 500, pageToken })}`,
+      GMAIL_UNITS.history
+    ),
+    profile: () => get("/profile", GMAIL_UNITS.profile),
+    watch: (topicName) => client.request(userId, {
+      url: `${GMAIL_BASE}/watch`,
+      method: "POST",
+      body: { topicName, labelIds: ["INBOX", "SENT"], labelFilterBehavior: "include" },
+      units: GMAIL_UNITS.watch
+    }),
+    sendAs: async () => (await get("/settings/sendAs", GMAIL_UNITS.sendAs)).sendAs ?? []
+  };
+}
+function headerMap(part2) {
+  const out = {};
+  for (const h of part2?.headers ?? []) {
+    const k = h.name.toLowerCase();
+    if (!(k in out)) out[k] = h.value;
+  }
+  return out;
+}
+function decodeBody(data) {
+  if (!data) return "";
+  try {
+    const bin = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
+    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch {
+    return "";
+  }
+}
+function findBody(part2) {
+  const out = {};
+  const walk = (p2) => {
+    if (!p2 || p2.filename && p2.body?.attachmentId) return;
+    const mime = (p2.mimeType ?? "").toLowerCase();
+    if (mime === "text/plain" && out.text === void 0 && p2.body?.data) out.text = decodeBody(p2.body.data);
+    else if (mime === "text/html" && out.html === void 0 && p2.body?.data)
+      out.html = decodeBody(p2.body.data);
+    for (const c of p2.parts ?? []) walk(c);
+  };
+  walk(part2);
+  return out;
+}
+
+// supabase/functions/_shared/ingest/fillBodies.ts
+var FILL_JOB = "sync.gmail.fill_bodies";
+var FILL_THREADS_MAX = 10;
+var IN_FLIGHT = 3;
+function mailText(m) {
+  const { text: text4, html } = findBody(m.payload);
+  return text4 ?? (html !== void 0 ? htmlToText(html) : void 0);
+}
+function storedBody(m) {
+  const body2 = mailText(m);
+  return body2 !== void 0 ? stripQuotedReply(body2) : null;
+}
+async function threadsToFill(db2, userId, threadIds) {
+  if (!threadIds.length) return [];
+  const rows = await db2.sql`
+    select t.id, t.external_id from orbit.threads t
+     where t.user_id = ${userId}::uuid and t.id = any(${threadIds}::uuid[]) and t.provider = 'gmail' and t.is_networking
+       and exists (select 1 from orbit.messages m
+                    where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)`;
+  return rows.map((r) => ({ id: r.id, externalId: r.external_id }));
+}
+async function fillThreadBodies(db2, api, userId, threads) {
+  const out = { filled: 0, read: 0, messageIds: [] };
+  let next = 0;
+  let failed;
+  const worker = async () => {
+    while (!failed && next < threads.length) {
+      const t = threads[next++];
+      try {
+        await fillOne(t);
+      } catch (e) {
+        failed ??= { e };
+      }
+    }
+  };
+  async function fillOne(t) {
+    let full;
+    try {
+      full = await api.thread(t.externalId);
+    } catch (e) {
+      if (e instanceof GoogleApiError && e.status === 404) return;
+      throw e;
+    }
+    out.read++;
+    for (const m of full.messages ?? []) {
+      const body2 = storedBody(m);
+      if (body2 === null) continue;
+      const [row] = await db2.sql`
+        update orbit.messages m set body_text = ${body2}, snippet = coalesce(m.snippet, ${m.snippet ?? null}),
+               updated_at = now()
+         where m.user_id = ${userId}::uuid and m.thread_id = ${t.id}::uuid and m.provider = 'gmail'
+           and m.external_id = ${m.id} and m.body_text is null
+           and exists (select 1 from orbit.threads th where th.id = m.thread_id and th.is_networking)
+        returning m.id`;
+      if (!row) continue;
+      out.filled++;
+      out.messageIds.push(row.id);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, threads.length) }, worker));
+  if (failed) throw failed.e;
+  return out;
+}
+var FILL_WINDOW_DAYS = 180;
+var FILL_BATCH = 20;
+async function nextThreadsToFill(db2, userId, now, after, limit2 = FILL_BATCH) {
+  const since = new Date(now.getTime() - FILL_WINDOW_DAYS * 864e5).toISOString();
+  const rows = await db2.sql`
+    select t.id, t.external_id, coalesce(t.last_at, t.created_at)::text as at from orbit.threads t
+     where t.user_id = ${userId}::uuid and t.provider = 'gmail' and t.is_networking
+       and coalesce(t.last_at, t.created_at) > ${since}::timestamptz
+       and (${after?.at ?? null}::timestamptz is null
+            or (coalesce(t.last_at, t.created_at), t.id) < (${after?.at ?? null}::timestamptz, ${after?.id ?? null}::uuid))
+       and exists (select 1 from orbit.messages m
+                    where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)
+     order by coalesce(t.last_at, t.created_at) desc, t.id desc
+     limit ${limit2}`;
+  return rows.map((r) => ({ id: r.id, externalId: r.external_id, at: r.at }));
+}
+
+// supabase/functions/_shared/social/keys.ts
+var identityKind = (p2) => `${p2}_id`;
+var sourceAccount = (p2, id) => `${p2}:${id}`;
+var factSource = (p2, id) => `social:${p2}:${id}`;
+var platformName = (p2) => p2 === "instagram" ? "Instagram" : "X";
+
+// supabase/functions/_shared/social/evidence.ts
+var FOLLOWS_MANY = 2e3;
+var FOLLOWED_BY_MANY = 1e4;
+var count2 = (n) => Math.round(n).toLocaleString("en-US");
+var PROOF_LINE = {
+  own_links: "Their own page links to this account",
+  links_back: "The account links to their LinkedIn",
+  contact: "The account shows an email or phone you have for them",
+  address_book: "Your contacts list this handle on their card"
+};
+function sharedLink(a, c) {
+  const theirs = new Set((c?.links ?? []).map(normalizeLink).filter((l) => !!l));
+  for (const l of a.links ?? []) {
+    const n = normalizeLink(l);
+    if (n && theirs.has(n)) return n;
+  }
+  return void 0;
+}
+function askLines(a, c, signals) {
+  const out = { for: [], against: [] };
+  const p2 = c?.person;
+  const where = platformName(a.platform);
+  if (signals.proof) out.for.push(PROOF_LINE[signals.proof]);
+  const accountName = (a.name ?? "").trim();
+  const personName = p2 ? (p2.displayName || `${p2.firstName ?? ""} ${p2.lastName ?? ""}`).trim() : "";
+  const name = typeof signals.name === "number" ? signals.name : accountName && personName ? compareNames(accountName, personName).score : void 0;
+  if (name !== void 0 && accountName) {
+    if (name >= 0.95) out.for.push(`The name on the account is ${accountName}`);
+    else if (name >= 0.75) out.for.push(`A close name on the account: ${accountName}`);
+    else out.against.push(`The name on the account is ${accountName}`);
+  }
+  if (signals.handle) out.for.push(`The handle @${a.username} spells their name`);
+  const org = p2?.currentOrganizationRaw?.trim();
+  if (signals.employer_role_small) out.for.push(`Their bio names ${org || "their employer"} and their role`);
+  else if (signals.employer) out.for.push(`Their bio names ${org || "their employer"}`);
+  const school = p2?.school?.trim();
+  if (signals.school_year) out.for.push(`Their bio names ${school || "their school"} and their class year`);
+  else if (signals.school) out.for.push(`Their bio names ${school || "their school"}`);
+  if (signals.same_link) {
+    const l = sharedLink(a, c);
+    out.for.push(l ? `Both link to ${l}` : "Both link to the same page");
+  }
+  if (signals.same_picture) out.for.push("The same profile picture");
+  if (signals.place) {
+    const city = p2?.location?.split(",")[0]?.trim();
+    out.for.push(city ? `Their bio names ${city}` : "Their bio names the same city");
+  }
+  if (signals.rare_name) out.for.push("An uncommon last name, and it matches");
+  if (signals.neighbours) {
+    const n = c?.sharedNeighbours ?? signals.neighbours;
+    out.for.push(
+      n === 1 ? "One person you know is tied to both" : `${count2(n)} people you know are tied to both`
+    );
+  }
+  if (signals.public_figure) out.against.push("The account looks like a public figure");
+  if (signals.other_handle) {
+    const other = c?.otherHandles?.[0];
+    out.against.push(
+      other ? `They already have another ${where} account attached, @${other}` : `They already have another ${where} account attached`
+    );
+  }
+  if (typeof a.following === "number" && a.following >= FOLLOWS_MANY)
+    out.against.push(`The account follows ${count2(a.following)} people`);
+  if (typeof a.followers === "number" && a.followers >= FOLLOWED_BY_MANY && !signals.public_figure)
+    out.against.push(`The account has ${count2(a.followers)} followers`);
+  if (a.defaultPicture) out.against.push("The account has no profile picture");
+  if (a.isPrivate) out.against.push("The account is private, so Orbit saw only its profile");
+  return out;
+}
 
 // packages/core/src/graph/socialLookup.ts
 var MAX_LIST_READ = 2e3;
@@ -24632,82 +25853,6 @@ async function touchLinks(db2, userId, platform) {
   await db2.sql`
     update orbit.social_links set refreshed_at = clock_timestamp()
      where user_id = ${userId}::uuid and platform = ${platform}`;
-}
-
-// supabase/functions/_shared/social/keys.ts
-var identityKind = (p2) => `${p2}_id`;
-var sourceAccount = (p2, id) => `${p2}:${id}`;
-var factSource = (p2, id) => `social:${p2}:${id}`;
-var platformName = (p2) => p2 === "instagram" ? "Instagram" : "X";
-
-// supabase/functions/_shared/social/evidence.ts
-var FOLLOWS_MANY = 2e3;
-var FOLLOWED_BY_MANY = 1e4;
-var count2 = (n) => Math.round(n).toLocaleString("en-US");
-var PROOF_LINE = {
-  own_links: "Their own page links to this account",
-  links_back: "The account links to their LinkedIn",
-  contact: "The account shows an email or phone you have for them",
-  address_book: "Your contacts list this handle on their card"
-};
-function sharedLink(a, c) {
-  const theirs = new Set((c?.links ?? []).map(normalizeLink).filter((l) => !!l));
-  for (const l of a.links ?? []) {
-    const n = normalizeLink(l);
-    if (n && theirs.has(n)) return n;
-  }
-  return void 0;
-}
-function askLines(a, c, signals) {
-  const out = { for: [], against: [] };
-  const p2 = c?.person;
-  const where = platformName(a.platform);
-  if (signals.proof) out.for.push(PROOF_LINE[signals.proof]);
-  const accountName = (a.name ?? "").trim();
-  const personName = p2 ? (p2.displayName || `${p2.firstName ?? ""} ${p2.lastName ?? ""}`).trim() : "";
-  const name = typeof signals.name === "number" ? signals.name : accountName && personName ? compareNames(accountName, personName).score : void 0;
-  if (name !== void 0 && accountName) {
-    if (name >= 0.95) out.for.push(`The name on the account is ${accountName}`);
-    else if (name >= 0.75) out.for.push(`A close name on the account: ${accountName}`);
-    else out.against.push(`The name on the account is ${accountName}`);
-  }
-  if (signals.handle) out.for.push(`The handle @${a.username} spells their name`);
-  const org = p2?.currentOrganizationRaw?.trim();
-  if (signals.employer_role_small) out.for.push(`Their bio names ${org || "their employer"} and their role`);
-  else if (signals.employer) out.for.push(`Their bio names ${org || "their employer"}`);
-  const school = p2?.school?.trim();
-  if (signals.school_year) out.for.push(`Their bio names ${school || "their school"} and their class year`);
-  else if (signals.school) out.for.push(`Their bio names ${school || "their school"}`);
-  if (signals.same_link) {
-    const l = sharedLink(a, c);
-    out.for.push(l ? `Both link to ${l}` : "Both link to the same page");
-  }
-  if (signals.same_picture) out.for.push("The same profile picture");
-  if (signals.place) {
-    const city = p2?.location?.split(",")[0]?.trim();
-    out.for.push(city ? `Their bio names ${city}` : "Their bio names the same city");
-  }
-  if (signals.rare_name) out.for.push("An uncommon last name, and it matches");
-  if (signals.neighbours) {
-    const n = c?.sharedNeighbours ?? signals.neighbours;
-    out.for.push(
-      n === 1 ? "One person you know is tied to both" : `${count2(n)} people you know are tied to both`
-    );
-  }
-  if (signals.public_figure) out.against.push("The account looks like a public figure");
-  if (signals.other_handle) {
-    const other = c?.otherHandles?.[0];
-    out.against.push(
-      other ? `They already have another ${where} account attached, @${other}` : `They already have another ${where} account attached`
-    );
-  }
-  if (typeof a.following === "number" && a.following >= FOLLOWS_MANY)
-    out.against.push(`The account follows ${count2(a.following)} people`);
-  if (typeof a.followers === "number" && a.followers >= FOLLOWED_BY_MANY && !signals.public_figure)
-    out.against.push(`The account has ${count2(a.followers)} followers`);
-  if (a.defaultPicture) out.against.push("The account has no profile picture");
-  if (a.isPrivate) out.against.push("The account is private, so Orbit saw only its profile");
-  return out;
 }
 
 // packages/core/src/graph/orgSize.ts
@@ -25485,21 +26630,21 @@ function inferTies(input) {
     arr2.push(m);
     msgsByThread.set(m.threadId, arr2);
   }
-  const bump = (map, a, b, at, thread) => {
+  const bump = (map, a, b, at2, thread) => {
     if (a === b || !ids.has(a) || !ids.has(b)) return;
     const [x, y] = pairKey(a, b);
     const k = `${x}|${y}`;
     const c = map.get(k) ?? { n: 0, threads: /* @__PURE__ */ new Set() };
     if (thread) {
       if (c.threads.has(thread)) {
-        c.last = maxIso(c.last, at);
+        c.last = maxIso(c.last, at2);
         return;
       }
       c.threads.add(thread);
     }
     c.n++;
-    c.first = minIso(c.first, at);
-    c.last = maxIso(c.last, at);
+    c.first = minIso(c.first, at2);
+    c.last = maxIso(c.last, at2);
     map.set(k, c);
   };
   const exchange = /* @__PURE__ */ new Map();
@@ -25681,9 +26826,9 @@ function inferTies(input) {
 function decayedTieWeight(t, now = /* @__PURE__ */ new Date()) {
   const halfLife = TIE_HALF_LIFE_YEARS[t.kind];
   if (!halfLife || !t.lastSeenAt) return t.weight;
-  const at = new Date(t.lastSeenAt).getTime();
-  if (Number.isNaN(at)) return t.weight;
-  const years = Math.max(0, now.getTime() - at) / YEAR;
+  const at2 = new Date(t.lastSeenAt).getTime();
+  if (Number.isNaN(at2)) return t.weight;
+  const years = Math.max(0, now.getTime() - at2) / YEAR;
   return t.weight * 0.5 ** (years / halfLife);
 }
 var zeroCounts = () => ({ comments: 0, replies: 0, reposts: 0, reactions: 0 });
@@ -25812,7 +26957,7 @@ function pairEvidenceTies(input) {
     );
   }
   for (const r of input.recommendations ?? []) {
-    const at = r.year ? `${r.year}-07-01T00:00:00.000Z` : void 0;
+    const at2 = r.year ? `${r.year}-07-01T00:00:00.000Z` : void 0;
     put(
       {
         kind: "linkedin_recommendation",
@@ -25826,8 +26971,8 @@ function pairEvidenceTies(input) {
           ...r.caption ? { caption: r.caption.slice(0, 80) } : {},
           text: "Recommended on LinkedIn"
         },
-        firstSeenAt: at,
-        lastSeenAt: at
+        firstSeenAt: at2,
+        lastSeenAt: at2
       },
       r.authorId,
       r.subjectId
@@ -26269,6 +27414,1491 @@ async function attachAccount(db2, userId, a) {
   });
 }
 
+// supabase/functions/_shared/ingest/people.ts
+var CORE_SOURCE = {
+  gmail: "gmail",
+  calendar: "calendar",
+  contacts: "gmail",
+  linkedin: "linkedin_csv"
+};
+function isHandle(name, email) {
+  const t = (name ?? "").trim();
+  if (!t || /\s/.test(t)) return false;
+  if (t.includes("@")) return true;
+  if (/^[\p{L}\d]+(?:[._][\p{L}\d]+)+$/u.test(t)) return true;
+  if (!email) return false;
+  const squash = (x) => x.toLowerCase().replace(/[._+-]/g, "");
+  return squash(t) === squash(emailLocalPart(email.toLowerCase()).replace(/\+.*$/, ""));
+}
+function notAPerson(email, name) {
+  if (!email?.includes("@")) return false;
+  return isRoleAddress(email) || isAtsSender(email) || isAutomatedSender(email, {}, [], name) || !!name && isRoleName(name);
+}
+function slugOf(i) {
+  if (i.linkedinSlug) return i.linkedinSlug.toLowerCase();
+  return linkedInSlug(i.linkedinUrl) ?? void 0;
+}
+function urlOf(i) {
+  const fromUrl = normalizeLinkedInUrl(i.linkedinUrl);
+  if (fromUrl) return linkedInProfileUrl(fromUrl, i.linkedinMemberId);
+  if (isLinkedInMemberId(i.linkedinSlug)) return `https://www.linkedin.com/in/${i.linkedinSlug}`;
+  const slug = slugOf(i);
+  return slug ? `https://www.linkedin.com/in/${slug}` : void 0;
+}
+function nameOf(i) {
+  if (i.firstName || i.lastName) return nameFromParts(i.firstName, i.lastName);
+  if (!i.name || isHandle(i.name, i.email)) return parseName("");
+  return parseName(i.name);
+}
+async function upsertOrganization(db2, userId, name, known) {
+  const norm3 = normalizeCompany(name);
+  if (!name || !norm3) return null;
+  const cached2 = known?.get(norm3);
+  if (cached2) return cached2;
+  const [have] = await db2.sql`
+    select id from orbit.organizations where user_id = ${userId}::uuid and name_norm = ${norm3}`;
+  const [row] = have ? [have] : await db2.sql`
+        insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm3})
+        on conflict (user_id, name_norm) do update set name = orbit.organizations.name
+        returning id`;
+  if (row?.id) known?.set(norm3, row.id);
+  return row?.id ?? null;
+}
+var peopleLockKey = (userId) => `orbit.people:${userId}`;
+async function resolvePeople(db2, userId, input, opts) {
+  const result = { byKey: /* @__PURE__ */ new Map(), created: /* @__PURE__ */ new Set(), merged: /* @__PURE__ */ new Map() };
+  const create = opts.create ?? true;
+  const items = [];
+  const seenKey = /* @__PURE__ */ new Set();
+  for (const raw of input) {
+    if (seenKey.has(raw.key)) continue;
+    seenKey.add(raw.key);
+    items.push(raw);
+  }
+  if (!items.length) return result;
+  return db2.begin(async (tx) => {
+    await tx.sql`select pg_advisory_xact_lock(hashtextextended(${peopleLockKey(userId)}, 0))`;
+    return resolveLocked(tx, userId, items, { now: opts.now, create }, result);
+  });
+}
+async function resolveLocked(db2, userId, items, opts, result) {
+  const { create } = opts;
+  const emails = [...new Set(items.filter((i) => i.email).map((i) => normalizeEmail(i.email)))];
+  const members = [...new Set(items.map((i) => i.linkedinMemberId).filter((x) => !!x))];
+  const slugs = [...new Set(items.map(slugOf).filter((x) => !!x))];
+  const attendees = [...new Set(items.map((i) => i.unipileAttendeeId).filter((x) => !!x))];
+  const hits2 = await db2.sql`
+    select pi.kind, pi.value_norm as value, coalesce(p.merged_into, p.id) as person_id, true as stored
+      from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
+     where pi.user_id = ${userId}::uuid and p.deleted_at is null
+       and ((pi.kind = 'email' and pi.value_norm = any(${emails}::text[]))
+         or (pi.kind = 'linkedin_member' and pi.value_norm = any(${members}::text[]))
+         or (pi.kind = 'linkedin_slug' and pi.value_norm = any(${slugs}::text[]))
+         or (pi.kind = 'unipile_attendee' and pi.value_norm = any(${attendees}::text[])))
+    union all
+    select 'email', p.primary_email, coalesce(p.merged_into, p.id), false from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.primary_email = any(${emails}::text[])
+    union all
+    select 'linkedin_member', p.linkedin_member_id, coalesce(p.merged_into, p.id), false from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.linkedin_member_id = any(${members}::text[])
+    union all
+    select 'linkedin_slug', p.linkedin_slug, coalesce(p.merged_into, p.id), false from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.linkedin_slug = any(${slugs}::text[])`;
+  const byIdentity = new Map(hits2.map((h) => [`${h.kind}:${h.value}`, h.person_id]));
+  const identities = new Set(hits2.filter((h) => h.stored).map((h) => `${h.kind}:${h.value}`));
+  const found = (i) => i.linkedinMemberId && byIdentity.get(`linkedin_member:${i.linkedinMemberId}`) || i.email && byIdentity.get(`email:${normalizeEmail(i.email)}`) || slugOf(i) && byIdentity.get(`linkedin_slug:${slugOf(i)}`) || void 0;
+  const misses = [];
+  const known = [];
+  for (const i of items) {
+    const pid = found(i);
+    if (pid) known.push({ item: i, personId: pid });
+    else if (!(i.email && notAPerson(i.email, i.name) && !i.linkedinMemberId && !slugOf(i))) misses.push(i);
+  }
+  const names = /* @__PURE__ */ new Set();
+  const lasts = /* @__PURE__ */ new Set();
+  const domains = /* @__PURE__ */ new Set();
+  for (const i of [...misses, ...known.filter((k) => k.item.email).map((k) => k.item)]) {
+    const n = nameOf(i);
+    if (n.normalized) names.add(n.normalized);
+    if (n.last) lasts.add(n.last.toLowerCase());
+    if (i.email) {
+      const d = emailDomain(normalizeEmail(i.email));
+      if (d && !isPersonalEmailDomain(d)) domains.add(d);
+    }
+  }
+  const knownIds2 = [...new Set(known.map((k) => k.personId))];
+  const rows = misses.length || knownIds2.length ? await db2.query(
+    `select ${PERSON_COLUMNS} from orbit.people p
+          where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
+            and (p.name_norm = any($2::text[]) or lower(p.last_name) = any($3::text[]) or p.id = any($5::uuid[])
+              or exists (select 1 from orbit.person_identities pi where pi.person_id = p.id and pi.kind = 'email'
+                           and split_part(pi.value_norm, '@', 2) = any($4::text[])))
+          limit 5000`,
+    [userId, [...names], [...lasts], [...domains], knownIds2]
+  ) : [];
+  const ids = rows.map((r) => r.id);
+  const idRows = ids.length ? await db2.sql`
+        select person_id, kind, value_norm from orbit.person_identities
+         where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[])` : [];
+  const idsBy = /* @__PURE__ */ new Map();
+  for (const r of idRows) {
+    const arr2 = idsBy.get(r.person_id) ?? [];
+    arr2.push(r);
+    idsBy.set(r.person_id, arr2);
+  }
+  const people = rows.map((r) => toPerson(r, idsBy.get(r.id)));
+  const dnm = await db2.sql`
+    select person_a, person_b from orbit.do_not_merge where user_id = ${userId}::uuid`;
+  const orgs = await db2.sql`
+    select id, domains from orbit.organizations
+     where user_id = ${userId}::uuid and cardinality(domains) > 0`;
+  const ctx = {
+    db: db2,
+    userId,
+    now: opts.now,
+    people,
+    doNotMerge: new Set(dnm.map((d) => doNotMergeKey(d.person_a, d.person_b))),
+    orgDomains: new Map(orgs.map((o) => [o.id, o.domains])),
+    result,
+    identities,
+    orgIds: /* @__PURE__ */ new Map()
+  };
+  for (const k of known) {
+    result.byKey.set(k.item.key, k.personId);
+    await attach(ctx, k.personId, k.item);
+    const n = nameOf(k.item);
+    if (!k.item.email || !n.full) continue;
+    const d = resolveIdentity(
+      { email: k.item.email, displayName: n.full, source: CORE_SOURCE[k.item.source] },
+      { people: ctx.people, doNotMerge: ctx.doNotMerge, orgDomains: ctx.orgDomains }
+    );
+    if (d.kind === "match" && d.personId === k.personId)
+      for (const other of d.mergeWith ?? []) await absorb(ctx, k.personId, other);
+  }
+  for (const i of misses) {
+    const again = ctx.people.find(
+      (p2) => i.email && p2.emails.includes(normalizeEmail(i.email)) || i.linkedinMemberId && p2.linkedinMemberId === i.linkedinMemberId
+    );
+    if (again) {
+      result.byKey.set(i.key, again.id);
+      await attach(ctx, again.id, i);
+      continue;
+    }
+    const n = nameOf(i);
+    const inc = {
+      email: i.email,
+      linkedinUrl: urlOf(i),
+      displayName: n.full || void 0,
+      firstName: i.firstName,
+      lastName: i.lastName,
+      companyRaw: i.companyRaw,
+      title: i.title,
+      source: CORE_SOURCE[i.source]
+    };
+    const d = resolveIdentity(inc, {
+      people: ctx.people,
+      doNotMerge: ctx.doNotMerge,
+      orgDomains: ctx.orgDomains
+    });
+    if (d.kind === "role") continue;
+    if (d.kind === "match" || d.kind === "probable") {
+      result.byKey.set(i.key, d.personId);
+      await attach(ctx, d.personId, i);
+      if (d.kind === "match") for (const other of d.mergeWith ?? []) await absorb(ctx, d.personId, other);
+      continue;
+    }
+    if (!create) continue;
+    const pid = await createPerson(ctx, i);
+    result.byKey.set(i.key, pid);
+    if (d.kind === "suggest") await suggestMerge(db2, userId, d.personId, pid, d.score, d.features);
+  }
+  return result;
+}
+async function absorb(ctx, survivor, loser) {
+  const merged = await mergePeople(ctx.db, ctx.userId, survivor, loser).catch((e) => {
+    if (e instanceof SocialMergeRefused) return false;
+    throw e;
+  });
+  if (!merged) return;
+  ctx.result.merged.set(loser, survivor);
+  const gone = ctx.people.find((p2) => p2.id === loser);
+  const kept = ctx.people.find((p2) => p2.id === survivor);
+  if (gone && kept) {
+    kept.linkedinMemberId ??= gone.linkedinMemberId;
+    kept.linkedinSlug ??= gone.linkedinSlug;
+    kept.linkedinUrl ??= gone.linkedinUrl;
+    kept.currentOrganizationRaw ??= gone.currentOrganizationRaw;
+  }
+  ctx.people = ctx.people.filter((p2) => p2.id !== loser);
+  for (const [k, v] of ctx.result.byKey) if (v === loser) ctx.result.byKey.set(k, survivor);
+}
+async function insertIdentities(ctx, personId, i) {
+  const src = i.identitySource ?? i.source;
+  const at2 = i.identityAt ?? ctx.now.toISOString();
+  const rows = [];
+  if (i.email?.includes("@")) rows.push(["email", normalizeEmail(i.email), i.email.trim()]);
+  if (i.linkedinMemberId) rows.push(["linkedin_member", i.linkedinMemberId, i.linkedinMemberId]);
+  const slug = slugOf(i);
+  if (slug) rows.push(["linkedin_slug", slug, urlOf(i) ?? slug]);
+  if (i.unipileAttendeeId) rows.push(["unipile_attendee", i.unipileAttendeeId, i.unipileAttendeeId]);
+  for (const [kind, norm3, raw] of rows) {
+    if (ctx.identities.has(`${kind}:${norm3}`)) continue;
+    await ctx.db.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, created_at)
+      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm3}, ${raw}, ${src}, ${at2}::timestamptz)
+      on conflict (user_id, kind, value_norm) do nothing`;
+    ctx.identities.add(`${kind}:${norm3}`);
+  }
+}
+var REPLACEABLE_PHOTO = "^https?://([a-z0-9-]+\\.)*(licdn\\.com|gravatar\\.com)/";
+function linkedInPhotoExpiry(url) {
+  if (!url) return 0;
+  try {
+    const u2 = new URL(url);
+    if (u2.hostname !== "licdn.com" && !u2.hostname.endsWith(".licdn.com")) return 0;
+    const e = Number(u2.searchParams.get("e"));
+    return Number.isFinite(e) && e > 0 ? Math.floor(e) : 0;
+  } catch {
+    return 0;
+  }
+}
+async function attach(ctx, personId, i) {
+  await insertIdentities(ctx, personId, i);
+  const p2 = ctx.people.find((x) => x.id === personId);
+  const n = nameOf(i);
+  const rename = !!p2 && !!n.full && isPlaceholderName(p2);
+  const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
+  const slug = slugOf(i) ?? null;
+  const email = i.email ? normalizeEmail(i.email) : null;
+  await ctx.db.sql`
+    update orbit.people set
+      display_name = case when ${rename}::boolean then ${n.full} else display_name end,
+      first_name = case when ${rename}::boolean then ${n.first || null} else first_name end,
+      last_name = case when ${rename}::boolean then ${n.last || null} else last_name end,
+      name_norm = case when ${rename}::boolean then ${n.normalized || null} else name_norm end,
+      primary_email = case
+        when ${email}::text is not null
+             and (primary_email is null or email_confidence in ('pattern', 'guess', 'invalid'))
+          then ${email}
+        else primary_email end,
+      email_confidence = case
+        when ${email}::text is not null and email_confidence in ('pattern', 'guess', 'invalid') then null
+        else email_confidence end,
+      linkedin_member_id = coalesce(linkedin_member_id, ${i.linkedinMemberId ?? null}),
+      linkedin_slug = coalesce(linkedin_slug, ${slug}),
+      linkedin_url = coalesce(linkedin_url, ${urlOf(i) ?? null}),
+      headline = coalesce(headline, ${i.headline ?? null}),
+      title = coalesce(title, ${i.title ?? null}),
+      org_id = coalesce(org_id, ${orgId}::uuid),
+      org_raw = coalesce(org_raw, ${orgId ? i.companyRaw.trim() : null}),
+      location = coalesce(location, ${i.location ?? null}),
+      photo_url = case
+        when ${i.photoUrl ?? null}::text is null then photo_url
+        when photo_url is null then ${i.photoUrl ?? null}::text
+        -- LinkedIn's picture links expire after a few weeks: a newer one replaces an older one (or a Gravatar), so
+        -- every pass over the connections keeps the photos working; a photo from anywhere else is kept
+        when ${linkedInPhotoExpiry(i.photoUrl)}::bigint > 0 and photo_url ~* ${REPLACEABLE_PHOTO}
+             and coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0) < ${linkedInPhotoExpiry(i.photoUrl)}::bigint
+          then ${i.photoUrl ?? null}::text
+        else photo_url end,
+      sources = case when ${i.source} = any(sources) then sources else sources || ${[i.source]}::text[] end,
+      first_seen_at = least(first_seen_at, ${i.seenAt ?? null}::timestamptz),
+      linkedin_connected_on = coalesce(linkedin_connected_on, ${i.connectedAt ?? null}::timestamptz)
+    where id = ${personId}::uuid and user_id = ${ctx.userId}::uuid and not is_self`;
+  if (p2) {
+    if (i.email && !p2.emails.includes(normalizeEmail(i.email))) p2.emails.push(normalizeEmail(i.email));
+    if (rename) {
+      p2.displayName = n.full;
+      p2.firstName = n.first;
+      p2.lastName = n.last;
+      p2.nameNormalized = n.normalized;
+    }
+    p2.linkedinMemberId ??= i.linkedinMemberId;
+    p2.linkedinSlug ??= slug ?? void 0;
+  }
+}
+async function createPerson(ctx, i) {
+  const n = nameOf(i);
+  const email = i.email ? normalizeEmail(i.email) : void 0;
+  const handle = i.email ? emailLocalPart(i.email.trim().toLowerCase().replace(/^.*</, "").replace(/>.*$/, "")).replace(
+    /\+.*$/,
+    ""
+  ) : "";
+  const display = n.full || handle || slugOf(i) || "Unknown";
+  const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
+  const slug = slugOf(i) ?? null;
+  const [row] = await ctx.db.sql`
+    insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, primary_email, headline, title,
+                              org_id, org_raw, location, photo_url, linkedin_url, linkedin_slug, linkedin_member_id,
+                              relationship_type, sources, first_seen_at, linkedin_connected_on)
+    values (${ctx.userId}::uuid, ${display}, ${n.first || null}, ${n.last || null},
+            ${n.normalized || display.toLowerCase()}, ${email ?? null}, ${i.headline ?? null}, ${i.title ?? null},
+            ${orgId}::uuid, ${orgId ? i.companyRaw.trim() : null}, ${i.location ?? null}, ${i.photoUrl ?? null},
+            ${urlOf(i) ?? null}, ${slug}, ${i.linkedinMemberId ?? null},
+            ${/recruit/i.test(i.title ?? "") ? "recruiter" : null}, ${[i.source]}::text[],
+            ${i.seenAt ?? ctx.now.toISOString()}::timestamptz, ${i.connectedAt ?? null}::timestamptz)
+    returning *`;
+  const id = row.id;
+  await insertIdentities(ctx, id, i);
+  ctx.people.push(toPerson({ ...row, id }, email ? [{ kind: "email", value_norm: email }] : []));
+  ctx.result.created.add(id);
+  return id;
+}
+async function suggestMerge(db2, userId, a, b, score, features) {
+  const open = await db2.sql`
+    select 1 from orbit.merge_suggestions
+     where user_id = ${userId}::uuid and status = 'open'
+       and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
+  if (open.length) return;
+  await db2.sql`
+    insert into orbit.merge_suggestions (user_id, person_a, person_b, score, features)
+    values (${userId}::uuid, ${a}::uuid, ${b}::uuid, ${score}::real, ${features}::jsonb)`;
+}
+var dedupeArray = (col) => `array(select distinct x from unnest(array_replace(${col}, $2::uuid, $3::uuid)) x)`;
+async function mergePeople(db2, userId, survivor, loser, o = {}) {
+  if (survivor === loser) return false;
+  const picked = !!o.pickedByStudent;
+  if (!picked) await refuseSocialMerge(db2, userId, [survivor, loser]);
+  const [a, b] = survivor < loser ? [survivor, loser] : [loser, survivor];
+  const blocked = picked ? [] : await db2.sql`
+    select 1 from orbit.do_not_merge where user_id = ${userId}::uuid
+       and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
+  if (blocked.length) return false;
+  return db2.begin(async (tx) => {
+    const p2 = [userId, loser, survivor];
+    await tx.query(
+      `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
+      p2
+    );
+    await tx.query(
+      `update orbit.people s set
+         primary_email = coalesce(s.primary_email, l.primary_email), headline = coalesce(s.headline, l.headline),
+         title = coalesce(s.title, l.title), org_id = coalesce(s.org_id, l.org_id), org_raw = coalesce(s.org_raw, l.org_raw),
+         location = coalesce(s.location, l.location), school = coalesce(s.school, l.school),
+         photo_url = coalesce(s.photo_url, l.photo_url), linkedin_url = coalesce(s.linkedin_url, l.linkedin_url),
+         linkedin_slug = coalesce(s.linkedin_slug, l.linkedin_slug),
+         linkedin_member_id = coalesce(s.linkedin_member_id, l.linkedin_member_id),
+         sources = array(select distinct x from unnest(s.sources || l.sources) x),
+         first_seen_at = least(s.first_seen_at, l.first_seen_at),
+         last_interaction_at = greatest(s.last_interaction_at, l.last_interaction_at),
+         do_not_contact = s.do_not_contact or l.do_not_contact
+        from orbit.people l
+       where s.id = $3::uuid and l.id = $2::uuid and s.user_id = $1::uuid and l.user_id = $1::uuid`,
+      p2
+    );
+    await tx.query(
+      `update orbit.people set merged_into = $3::uuid, primary_email = null, linkedin_member_id = null,
+         linkedin_slug = null where id = $2::uuid and user_id = $1::uuid`,
+      p2
+    );
+    await tx.query(
+      `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid`,
+      p2
+    );
+    await tx.query(
+      `update orbit.messages set to_person_ids = ${dedupeArray("to_person_ids")},
+         cc_person_ids = ${dedupeArray("cc_person_ids")}
+       where user_id = $1::uuid and ($2::uuid = any(to_person_ids) or $2::uuid = any(cc_person_ids))`,
+      p2
+    );
+    await tx.query(
+      `update orbit.threads set participant_person_ids = ${dedupeArray("participant_person_ids")}
+        where user_id = $1::uuid and $2::uuid = any(participant_person_ids)`,
+      p2
+    );
+    await tx.query(
+      `update orbit.calendar_events set attendee_person_ids = ${dedupeArray("attendee_person_ids")}
+        where user_id = $1::uuid and $2::uuid = any(attendee_person_ids)`,
+      p2
+    );
+    await tx.query(
+      `update orbit.notes set person_ids = ${dedupeArray("person_ids")}
+        where user_id = $1::uuid and $2::uuid = any(person_ids)`,
+      p2
+    );
+    for (const table of ["affiliations", "chats", "drafts", "facts", "recommendations", "memories"])
+      await tx.query(
+        `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
+        p2
+      );
+    await tx.query(
+      `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
+         and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)`,
+      p2
+    );
+    await tx.query(
+      `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
+      p2
+    );
+    await tx.query(
+      `update orbit.intro_requests set target_person_id = case when target_person_id = $2::uuid then $3::uuid else target_person_id end,
+         introducer_person_id = case when introducer_person_id = $2::uuid then $3::uuid else introducer_person_id end
+       where user_id = $1::uuid and $2::uuid in (target_person_id, introducer_person_id)`,
+      p2
+    );
+    await tx.query(
+      `insert into orbit.tie_labels (user_id, person_id, closeness, created_at)
+       select user_id, $3::uuid, closeness, created_at from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid
+       on conflict (user_id, person_id) do nothing`,
+      p2
+    );
+    await tx.query(
+      `delete from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid`,
+      p2.slice(0, 2)
+    );
+    await tx.query(
+      `delete from orbit.tie_scores where user_id = $1::uuid and person_id = $2::uuid`,
+      p2.slice(0, 2)
+    );
+    await tx.query(
+      `delete from orbit.ties where user_id = $1::uuid and (a_person_id = $2::uuid or b_person_id = $2::uuid)`,
+      p2.slice(0, 2)
+    );
+    await tx.query(
+      `update orbit.merge_suggestions set status = 'merged', decided_at = now()
+        where user_id = $1::uuid and status = 'open'
+          and ((person_a = $2::uuid and person_b = $3::uuid) or (person_a = $3::uuid and person_b = $2::uuid))`,
+      p2
+    );
+    await tx.query(
+      `update orbit.merge_suggestions m
+          set person_a = case when m.person_a = $2::uuid then $3::uuid else m.person_a end,
+              person_b = case when m.person_b = $2::uuid then $3::uuid else m.person_b end
+        where m.user_id = $1::uuid and m.status = 'open'
+          and (m.person_a = $2::uuid or m.person_b = $2::uuid)
+          and not exists (
+            select 1 from orbit.merge_suggestions o
+             where o.user_id = m.user_id and o.status = 'open' and o.id <> m.id
+               and $3::uuid in (o.person_a, o.person_b)
+               and (case when m.person_a = $2::uuid then m.person_b else m.person_a end) in (o.person_a, o.person_b))`,
+      p2.slice(0, 3)
+    );
+    await tx.query(
+      `delete from orbit.merge_suggestions where user_id = $1::uuid and status = 'open'
+          and (person_a = $2::uuid or person_b = $2::uuid)`,
+      p2.slice(0, 2)
+    );
+    if (picked) await moveSocialRows(tx, p2);
+    await tx.query(
+      `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+       values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
+               jsonb_build_object('merged', $2::text) || case when $4::text = 'user' then '{"undoable": false}'::jsonb else '{}'::jsonb end)`,
+      [...p2, picked ? "user" : "system"]
+    );
+    return true;
+  });
+}
+async function moveSocialRows(tx, p2) {
+  await tx.query(
+    `update orbit.people s set
+       listed = s.listed or l.listed,
+       source_account = case when s.source_account is not null and l.source_account is null then null
+                             else s.source_account end
+      from orbit.people l
+     where s.id = $3::uuid and l.id = $2::uuid and s.user_id = $1::uuid and l.user_id = $1::uuid`,
+    p2
+  );
+  await tx.query(
+    `update orbit.social_links set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
+    p2
+  );
+  await tx.query(
+    `update orbit.social_match_asks k set person_id = $3::uuid
+      where k.user_id = $1::uuid and k.person_id = $2::uuid
+        and not exists (select 1 from orbit.social_match_asks x where x.user_id = $1::uuid and x.platform = k.platform
+                          and x.account_id = k.account_id and x.person_id = $3::uuid)`,
+    p2
+  );
+  await tx.query(
+    `delete from orbit.social_match_asks where user_id = $1::uuid and person_id = $2::uuid`,
+    p2.slice(0, 2)
+  );
+  await tx.query(
+    `update orbit.social_lookups set target_person_id = $3::uuid where user_id = $1::uuid and target_person_id = $2::uuid`,
+    p2
+  );
+  await tx.query(
+    `insert into orbit.social_not_same (user_id, platform, account_id, person_id)
+     select user_id, platform, account_id, $3::uuid from orbit.social_not_same where user_id = $1::uuid and person_id = $2::uuid
+     on conflict do nothing`,
+    p2
+  );
+  await tx.query(
+    `delete from orbit.social_not_same where user_id = $1::uuid and person_id = $2::uuid`,
+    p2.slice(0, 2)
+  );
+  await tx.query(
+    `insert into orbit.text_days (user_id, person_id, day, in_count, out_count, group_size, words)
+     select user_id, $3::uuid, day, in_count, out_count, group_size, words from orbit.text_days
+      where user_id = $1::uuid and person_id = $2::uuid
+     on conflict (user_id, person_id, day) do update set
+       in_count = orbit.text_days.in_count + excluded.in_count,
+       out_count = orbit.text_days.out_count + excluded.out_count,
+       group_size = least(orbit.text_days.group_size, excluded.group_size),
+       words = orbit.text_days.words or excluded.words`,
+    p2
+  );
+  await tx.query(
+    `delete from orbit.text_days where user_id = $1::uuid and person_id = $2::uuid`,
+    p2.slice(0, 2)
+  );
+}
+var SETTLE_PER_RUN = 200;
+async function settleSamePeople(db2, userId) {
+  const survivors = /* @__PURE__ */ new Set();
+  const fold7 = async (survivor, loser) => {
+    try {
+      const merged = await mergePeople(db2, userId, survivor, loser);
+      if (merged) survivors.add(survivor);
+      return merged;
+    } catch (e) {
+      if (e instanceof SocialMergeRefused) return false;
+      throw e;
+    }
+  };
+  const doubles = await db2.sql`
+    select array_agg(p.id order by p.created_at, p.id) as ids,
+           (select pi.person_id from orbit.person_identities pi
+             where pi.user_id = ${userId}::uuid and pi.kind = 'linkedin_member'
+               and pi.value_norm = p.linkedin_member_id limit 1) as owner
+      from orbit.people p
+     where p.user_id = ${userId}::uuid and p.linkedin_member_id is not null and p.deleted_at is null
+       and p.merged_into is null and not p.is_self
+     group by p.linkedin_member_id having count(*) > 1
+     limit ${SETTLE_PER_RUN}`;
+  let sameProfile = 0;
+  for (const d of doubles) {
+    const keep2 = d.owner && d.ids.includes(d.owner) ? d.owner : d.ids[0];
+    for (const id of d.ids) if (id !== keep2 && await fold7(keep2, id)) sameProfile++;
+  }
+  const open = await db2.sql`
+    select person_a, person_b from orbit.merge_suggestions
+     where user_id = ${userId}::uuid and status = 'open' order by score desc limit ${SETTLE_PER_RUN}`;
+  if (!open.length) return { sameProfile, assumed: 0, survivors: [...survivors] };
+  const rows = await db2.query(
+    `select ${PERSON_COLUMNS} from orbit.people p
+      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self`,
+    [userId]
+  );
+  const asked = [...new Set(open.flatMap((o) => [o.person_a, o.person_b]))];
+  const idRows = await db2.sql`
+    select person_id, kind, value_norm from orbit.person_identities
+     where user_id = ${userId}::uuid and person_id = any(${asked}::uuid[])`;
+  const idsBy = /* @__PURE__ */ new Map();
+  for (const r of idRows) idsBy.set(r.person_id, [...idsBy.get(r.person_id) ?? [], r]);
+  let people = rows.map((r) => toPerson(r, idsBy.get(r.id)));
+  const dnm = await db2.sql`
+    select person_a, person_b from orbit.do_not_merge where user_id = ${userId}::uuid`;
+  const orgs = await db2.sql`
+    select id, domains from orbit.organizations where user_id = ${userId}::uuid and cardinality(domains) > 0`;
+  const doNotMerge = new Set(dnm.map((d) => doNotMergeKey(d.person_a, d.person_b)));
+  const orgDomains = new Map(orgs.map((o) => [o.id, o.domains]));
+  let assumed = 0;
+  for (const o of open) {
+    const a = people.find((p2) => p2.id === o.person_a);
+    const b = people.find((p2) => p2.id === o.person_b);
+    if (!a || !b) continue;
+    if (!assumeSamePair(a, b, { people, doNotMerge, orgDomains })) continue;
+    const linked = (p2) => !!(p2.linkedinMemberId || p2.linkedinSlug);
+    const keep2 = linked(a) === linked(b) ? a.createdAt <= b.createdAt ? a : b : linked(a) ? a : b;
+    const lose = keep2 === a ? b : a;
+    if (!await fold7(keep2.id, lose.id)) continue;
+    assumed++;
+    people = people.filter((p2) => p2.id !== lose.id);
+  }
+  return { sameProfile, assumed, survivors: [...survivors] };
+}
+
+// supabase/functions/_shared/ingest/ties.ts
+var INTERACTION_KINDS = [
+  "email_exchange",
+  "email_cc",
+  "email_cothread",
+  "meeting_coattendee"
+];
+var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company", "same_city"];
+var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
+var TIE_GROUPS = [
+  { name: "interaction", kinds: INTERACTION_KINDS },
+  { name: "employment", kinds: ["co_tenure", "same_current_company"] },
+  { name: "education", kinds: ["same_school_cohort"] },
+  { name: "same_city", kinds: ["same_city"] }
+];
+var TIE_PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
+  p.primary_email, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at, p.merged_into,
+  p.deleted_at`;
+var GROUP_MAX2 = 8;
+var SAME_CITY_MAX = 60;
+function sameCityTies(people) {
+  const byCity = /* @__PURE__ */ new Map();
+  for (const p2 of people) {
+    const city = (p2.location ?? "").toLowerCase().split(",")[0].replace(/\s+/g, " ").trim();
+    if (!city || city.length < 2) continue;
+    const arr2 = byCity.get(city) ?? [];
+    arr2.push(p2.id);
+    byCity.set(city, arr2);
+  }
+  const out = [];
+  for (const [city, ids] of byCity) {
+    if (ids.length > SAME_CITY_MAX) continue;
+    const sorted = [...ids].sort();
+    for (let i = 0; i < sorted.length; i++)
+      for (let j = i + 1; j < sorted.length; j++)
+        out.push({
+          a: sorted[i],
+          b: sorted[j],
+          kind: "same_city",
+          weight: 0.05,
+          confidence: 0.1,
+          evidence: { city, text: "Live in the same city" }
+        });
+  }
+  return out;
+}
+async function refreshTies(db2, userId, now, scope = {}) {
+  const scoped = !!scope.personIds;
+  const focus = scope.personIds ?? [];
+  if (scoped && !focus.length) return { upserted: 0, deleted: 0 };
+  const keep2 = new Set(
+    (scope.kinds ?? (scoped ? INTERACTION_KINDS : INFERRED_KINDS)).filter((k) => INFERRED_KINDS.includes(k))
+  );
+  if (!keep2.size) return { upserted: 0, deleted: 0 };
+  const interactions = INTERACTION_KINDS.some((k) => keep2.has(k));
+  const employment = keep2.has("co_tenure") || keep2.has("same_current_company");
+  const education = keep2.has("same_school_cohort");
+  const threadRows = !interactions ? [] : await db2.sql`
+        select id, participant_person_ids, last_at, first_at from orbit.threads
+         where user_id = ${userId}::uuid and cardinality(participant_person_ids) between 2 and ${GROUP_MAX2}::int
+           and (not ${scoped}::boolean or participant_person_ids && ${focus}::uuid[])`;
+  const threads = threadRows.map((t) => ({
+    id: t.id,
+    userId,
+    externalThreadId: t.id,
+    messageCount: 0,
+    participantEmails: [],
+    participantPersonIds: t.participant_person_ids,
+    isNetworking: false,
+    lastMessageAt: iso2(t.last_at) ?? void 0,
+    firstMessageAt: iso2(t.first_at) ?? void 0
+  }));
+  const threadIds = threads.map((t) => t.id);
+  const msgRows = threadIds.length ? await db2.sql`
+        select id, thread_id, direction, from_person_id, from_addr, to_addrs, cc_addrs, sent_at,
+               is_automated or list_unsubscribe as is_automated
+          from orbit.messages where user_id = ${userId}::uuid and thread_id = any(${threadIds}::uuid[])` : [];
+  const messages = msgRows.map((m) => ({
+    id: m.id,
+    userId,
+    threadId: m.thread_id,
+    externalMessageId: m.id,
+    direction: m.direction === "out" ? "outbound" : "inbound",
+    fromEmail: m.from_addr ?? "",
+    fromPersonId: m.from_person_id ?? void 0,
+    toEmails: m.to_addrs ?? [],
+    ccEmails: m.cc_addrs ?? [],
+    sentAt: iso2(m.sent_at),
+    bodyText: "",
+    headers: {},
+    isAutomated: m.is_automated
+  }));
+  const eventRows = !interactions ? [] : await db2.sql`
+        select id, start_at, end_at, status, attendees, attendee_person_ids from orbit.calendar_events
+         where user_id = ${userId}::uuid and start_at <= ${now}::timestamptz
+           and cardinality(attendee_person_ids) >= 2 and attendee_count <= ${GROUP_MAX2}::int
+           and (not ${scoped}::boolean or attendee_person_ids && ${focus}::uuid[])`;
+  const events = eventRows.map((e) => ({
+    id: e.id,
+    userId,
+    externalEventId: e.id,
+    startAt: iso2(e.start_at),
+    endAt: iso2(e.end_at) ?? iso2(e.start_at),
+    status: e.status === "cancelled" ? "cancelled" : e.status === "tentative" ? "tentative" : "confirmed",
+    attendees: (e.attendees ?? []).map((a) => ({
+      email: a.email ?? "",
+      responseStatus: a.responseStatus,
+      self: a.self
+    })),
+    attendeePersonIds: e.attendee_person_ids
+  }));
+  const narrow = scoped && !employment && !education && !keep2.has("same_city");
+  const near = new Set(focus);
+  const addrs2 = /* @__PURE__ */ new Set();
+  if (narrow) {
+    for (const t of threadRows) for (const id of t.participant_person_ids ?? []) near.add(id);
+    for (const e of eventRows) {
+      for (const id of e.attendee_person_ids ?? []) near.add(id);
+      for (const a of e.attendees ?? []) if (a.email) addrs2.add(normalizeEmail(a.email));
+    }
+    for (const m of msgRows) {
+      if (m.from_person_id) near.add(m.from_person_id);
+      for (const a of [m.from_addr, ...m.to_addrs ?? [], ...m.cc_addrs ?? []])
+        if (a) addrs2.add(normalizeEmail(a));
+    }
+  }
+  const rows = await db2.query(
+    `select ${TIE_PERSON_COLUMNS} from orbit.people p
+      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
+        and (not $2::boolean or p.id = any($3::uuid[])
+          or exists (select 1 from orbit.person_identities pi
+                      where pi.user_id = $1::uuid and pi.person_id = p.id and pi.kind = 'email'
+                        and pi.value_norm = any($4::text[]))
+          or (p.primary_email is not null and
+              case when lower(trim(p.primary_email)) ~ '@(gmail|googlemail)\\.com$'
+                   then replace(split_part(split_part(lower(trim(p.primary_email)), '@', 1), '+', 1), '.', '')
+                        || '@gmail.com'
+                   else lower(trim(p.primary_email)) end = any($4::text[])))
+      order by p.id`,
+    [userId, narrow, [...near], [...addrs2]]
+  );
+  const loaded = rows.map((r) => r.id);
+  const idRows = !interactions ? [] : await db2.sql`
+        select pi.person_id, pi.kind, pi.value_norm from orbit.person_identities pi
+          join orbit.people p on p.id = pi.person_id
+         where pi.user_id = ${userId}::uuid and pi.kind = 'email' and not p.is_self
+           and (not ${narrow}::boolean or pi.person_id = any(${narrow ? loaded : []}::uuid[]))`;
+  const idsBy = /* @__PURE__ */ new Map();
+  for (const r of idRows) {
+    const arr2 = idsBy.get(r.person_id) ?? [];
+    arr2.push(r);
+    idsBy.set(r.person_id, arr2);
+  }
+  const people = rows.map((r) => toPerson(r, idsBy.get(r.id)));
+  const affKinds = [...employment ? ["employment"] : [], ...education ? ["education"] : []];
+  const affiliations = !affKinds.length ? [] : (await db2.sql`
+          select a.* from orbit.affiliations a join orbit.people p on p.id = a.person_id
+           where a.user_id = ${userId}::uuid and p.merged_into is null and p.deleted_at is null and not p.is_self
+           order by a.id`).map((a) => {
+    const aff = affiliationFromRow({
+      ...a,
+      start_date: day(a.start_date),
+      end_date: day(a.end_date)
+    });
+    return affKinds.includes(aff.kind) ? aff : { ...aff, nameRaw: "", organizationId: void 0 };
+  });
+  const organizations = /* @__PURE__ */ new Map();
+  if (affKinds.length)
+    for (const o of await db2.sql`
+      select id, name, name_norm, domains, size_bucket from orbit.organizations where user_id = ${userId}::uuid`)
+      organizations.set(o.id, {
+        id: o.id,
+        name: o.name,
+        nameNormalized: o.name_norm,
+        domains: o.domains,
+        sizeBucket: o.size_bucket ?? void 0
+      });
+  const inFocus = (t) => !scoped || focus.includes(t.a) || focus.includes(t.b);
+  const out = [];
+  if (interactions || affKinds.length) {
+    const forEdges = people.map(
+      (p2) => employment && education ? p2 : {
+        ...p2,
+        ...employment ? {} : { currentOrganizationRaw: void 0, currentOrganizationId: void 0 },
+        ...education ? {} : { school: void 0 }
+      }
+    );
+    const inferred = inferTies({
+      userId,
+      people: forEdges,
+      affiliations,
+      organizations,
+      threads,
+      events,
+      messages,
+      now
+    });
+    for (const t of inferred) {
+      if (!keep2.has(t.kind) || !inFocus({ a: t.aId, b: t.bId })) continue;
+      out.push({
+        a: t.aId,
+        b: t.bId,
+        kind: t.kind,
+        weight: decayedTieWeight(t, now),
+        confidence: t.confidence,
+        evidence: { ...t.evidence, source: "orbit" },
+        firstSeenAt: t.firstSeenAt,
+        lastSeenAt: t.lastSeenAt
+      });
+    }
+  }
+  if (keep2.has("same_city")) out.push(...sameCityTies(people.filter((p2) => !p2.hiddenAt)).filter(inFocus));
+  for (const part2 of chunks(out, 500)) await upsertTies(db2, userId, part2, now);
+  const upserted = out.length;
+  const kinds = [...keep2];
+  const live = out.map((t) => `${t.a}|${t.b}|${t.kind}`);
+  const gone = await db2.sql`
+    delete from orbit.ties t
+     where t.user_id = ${userId}::uuid and t.kind = any(${kinds}::text[])
+       and (not ${scoped}::boolean or t.a_person_id = any(${focus}::uuid[]) or t.b_person_id = any(${focus}::uuid[]))
+       and not (t.a_person_id::text || '|' || t.b_person_id::text || '|' || t.kind = any(${live}::text[]))
+    returning t.id`;
+  return { upserted, deleted: gone.length };
+}
+async function upsertTies(db2, userId, rows, now) {
+  const payload = rows.map((t) => {
+    const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
+    return {
+      a,
+      b,
+      kind: t.kind,
+      w: Math.min(1, Math.max(0, t.weight)),
+      c: Math.min(1, Math.max(0, t.confidence)),
+      evidence: t.evidence,
+      first: t.firstSeenAt ?? null,
+      last: t.lastSeenAt ?? null
+    };
+  }).filter((r) => r.a !== r.b);
+  if (!payload.length) return;
+  await db2.sql`
+    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                            last_seen_at)
+    select ${userId}::uuid, (r ->> 'a')::uuid, (r ->> 'b')::uuid, r ->> 'kind', (r ->> 'w')::real, (r ->> 'c')::real,
+           r -> 'evidence', coalesce((r ->> 'first')::timestamptz, ${now}::timestamptz),
+           coalesce((r ->> 'last')::timestamptz, t.last_seen_at, ${now}::timestamptz)
+      from jsonb_array_elements(${JSON.stringify(payload)}::jsonb) r
+      left join orbit.ties t
+        on t.user_id = ${userId}::uuid and t.a_person_id = (r ->> 'a')::uuid and t.b_person_id = (r ->> 'b')::uuid
+       and t.kind = r ->> 'kind'
+    on conflict (user_id, a_person_id, b_person_id, kind) do update set
+      weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
+      first_seen_at = least(orbit.ties.first_seen_at, excluded.first_seen_at),
+      last_seen_at = excluded.last_seen_at
+    where orbit.ties.weight is distinct from excluded.weight
+       or orbit.ties.confidence is distinct from excluded.confidence
+       or orbit.ties.evidence is distinct from excluded.evidence
+       or orbit.ties.last_seen_at is distinct from excluded.last_seen_at`;
+}
+async function upsertTie(db2, userId, t, now) {
+  const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
+  if (a === b) return;
+  const w = Math.min(1, Math.max(0, t.weight));
+  const c = Math.min(1, Math.max(0, t.confidence));
+  await db2.sql`
+    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                            last_seen_at)
+    values (${userId}::uuid, ${a}::uuid, ${b}::uuid, ${t.kind}, ${w}::real, ${c}::real, ${t.evidence}::jsonb,
+            coalesce(${t.firstSeenAt ?? null}::timestamptz, ${now}::timestamptz),
+            coalesce(${t.lastSeenAt ?? null}::timestamptz,
+                     (select x.last_seen_at from orbit.ties x
+                       where x.user_id = ${userId}::uuid and x.a_person_id = ${a}::uuid and x.b_person_id = ${b}::uuid
+                         and x.kind = ${t.kind}),
+                     ${now}::timestamptz))
+    on conflict (user_id, a_person_id, b_person_id, kind) do update set
+      weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
+      first_seen_at = least(orbit.ties.first_seen_at, excluded.first_seen_at),
+      last_seen_at = excluded.last_seen_at
+    where orbit.ties.weight is distinct from excluded.weight
+       or orbit.ties.confidence is distinct from excluded.confidence
+       or orbit.ties.evidence is distinct from excluded.evidence
+       or orbit.ties.last_seen_at is distinct from excluded.last_seen_at`;
+}
+async function upsertIntroTie(db2, userId, i, now) {
+  await upsertTie(
+    db2,
+    userId,
+    {
+      a: i.introducerId,
+      b: i.introducedId,
+      kind: "introduced_by",
+      weight: 0.85,
+      confidence: 0.95,
+      evidence: {
+        introducerId: i.introducerId,
+        threadIds: [i.threadId],
+        messageId: i.messageId,
+        at: i.at,
+        source: "gmail",
+        text: "Introduced you"
+      },
+      firstSeenAt: i.at,
+      lastSeenAt: i.at
+    },
+    now
+  );
+}
+
+// supabase/functions/_shared/ingest/gmail.ts
+var SKIP_LABELS = /* @__PURE__ */ new Set(["DRAFT", "SPAM", "TRASH", "CHAT"]);
+var IN_FLIGHT2 = 5;
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  let failed;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]);
+      } catch (e) {
+        failed ??= { e };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  if (failed) throw failed.e;
+  return out;
+}
+var GROUP_MAX3 = 8;
+var CLASSIFY_WINDOW_DAYS = 180;
+var DAY10 = 864e5;
+var addrs = (raw) => parseAddressList(raw).map(parseAddress).filter((a) => a.email.includes("@"));
+function parseMail(m, self) {
+  const labels = m.labelIds ?? [];
+  if (labels.some((l) => SKIP_LABELS.has(l))) return void 0;
+  const headers3 = headerMap(m.payload);
+  const fromList = addrs(headers3.from);
+  const from = fromList[0] ?? { email: "" };
+  const internal = Number(m.internalDate);
+  const date = Number.isFinite(internal) && internal > 0 ? new Date(internal) : new Date(headers3.date ?? "");
+  if (Number.isNaN(date.getTime())) return void 0;
+  const body2 = mailText(m);
+  const outbound = !!from.email && self.emails.has(normalizeEmail(from.email));
+  const subject = headers3.subject;
+  const stripped = body2 ? stripQuotedReply(body2) : "";
+  const automated = !outbound && (!from.email || isAutomatedSender(from.email, headers3, labels, from.name) || isAtsSender(from.email) || isAutoReply(headers3, subject) || !!stripped && isAutoReplyBody(stripped) || isCalendarNotice(subject, body2 ?? m.snippet ?? "", headers3));
+  return {
+    id: m.id,
+    threadId: m.threadId,
+    labels,
+    sentAt: date.toISOString(),
+    from,
+    to: addrs(headers3.to),
+    cc: addrs(headers3.cc),
+    subject,
+    rfcMessageId: headers3["message-id"]?.trim(),
+    inReplyTo: headers3["in-reply-to"]?.trim(),
+    headers: headers3,
+    snippet: m.snippet,
+    body: body2,
+    outbound,
+    automated
+  };
+}
+async function ingestGmail(d, refs) {
+  const { db: db2, userId } = d;
+  const stats = { fetched: 0, stored: 0, threads: 0, networking: 0, people: 0 };
+  const ids = [...new Set(refs.map((r) => r.id))];
+  if (!ids.length) return stats;
+  const self = await loadSelf(db2, userId);
+  const stored = new Set(
+    (await db2.sql`
+        select external_id from orbit.messages
+         where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${ids}::text[])`).map((r) => r.external_id)
+  );
+  const todo = ids.filter((id) => !stored.has(id));
+  if (!todo.length) return stats;
+  const metas = await pool(
+    todo,
+    IN_FLIGHT2,
+    (id) => d.api.metadata(id).catch((e) => {
+      if (e instanceof GoogleApiError && e.status === 404) return void 0;
+      throw e;
+    })
+  );
+  stats.fetched = metas.filter(Boolean).length;
+  const byThread = /* @__PURE__ */ new Map();
+  for (const m of metas) {
+    const p2 = m && parseMail(m, self);
+    if (!p2) continue;
+    const arr2 = byThread.get(p2.threadId) ?? [];
+    arr2.push(p2);
+    byThread.set(p2.threadId, arr2);
+  }
+  if (!byThread.size) return stats;
+  const others = (ms3) => {
+    const s = /* @__PURE__ */ new Set();
+    for (const m of ms3)
+      for (const a of [m.from, ...m.to, ...m.cc]) {
+        const e = normalizeEmail(a.email);
+        if (e.includes("@") && !self.emails.has(e)) s.add(e);
+      }
+    return s;
+  };
+  const allAddrs = [...new Set([...byThread.values()].flatMap((ms3) => [...others(ms3)]))];
+  const knownAddrs = new Set(
+    (await db2.sql`
+        select pi.value_norm as v from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
+         where pi.user_id = ${userId}::uuid and pi.kind = 'email' and pi.value_norm = any(${allAddrs}::text[])
+           and not p.is_self and p.deleted_at is null`).map((r) => r.v)
+  );
+  const threadKeys = [...byThread.keys()];
+  const existingThreads = new Map(
+    (await db2.sql`
+        select external_id, id, is_networking from orbit.threads
+         where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${threadKeys}::text[])`).map((t) => [t.external_id, t])
+  );
+  const candidates = /* @__PURE__ */ new Set();
+  for (const [tid, ms3] of byThread) {
+    const human = ms3.some((m) => !m.automated);
+    const addrsOn = others(ms3);
+    const candidate = existingThreads.get(tid)?.is_networking || human && (ms3.some((m) => m.outbound) || addrsOn.size <= GROUP_MAX3 && [...addrsOn].some((a) => knownAddrs.has(a)));
+    if (!candidate) continue;
+    candidates.add(tid);
+  }
+  const readFull = /* @__PURE__ */ new Set();
+  await pool([...candidates], IN_FLIGHT2, async (tid) => {
+    let full;
+    try {
+      full = await d.api.thread(tid);
+    } catch (e) {
+      if (e instanceof GoogleApiError && e.status === 404) return;
+      throw e;
+    }
+    const parsed2 = (full.messages ?? []).map((m) => parseMail(m, self)).filter((m) => !!m);
+    if (parsed2.length) {
+      byThread.set(tid, parsed2);
+      readFull.add(tid);
+    }
+  });
+  const items = [];
+  for (const ms3 of byThread.values())
+    for (const m of ms3) {
+      if (m.automated) continue;
+      const sig = !m.outbound && m.body ? splitSignature(stripQuotedReply(m.body), { name: m.from.name }) : void 0;
+      const add2 = (a, sender) => {
+        const e = normalizeEmail(a.email);
+        if (!e.includes("@") || self.emails.has(e)) return;
+        items.push({
+          key: e,
+          email: a.email,
+          name: a.name,
+          source: "gmail",
+          seenAt: m.sentAt,
+          ...sender && sig ? { title: sig.title, companyRaw: sig.company } : {}
+        });
+      };
+      add2(m.from, true);
+      for (const a of [...m.to, ...m.cc]) add2(a, false);
+    }
+  items.sort((a, b) => Number(!!b.title || !!b.name) - Number(!!a.title || !!a.name));
+  const resolved = await resolvePeople(db2, userId, items, { now: d.now });
+  stats.people = resolved.created.size;
+  const personOf = (a) => {
+    const e = normalizeEmail(a.email);
+    return self.emails.has(e) ? void 0 : resolved.byKey.get(e);
+  };
+  const touched = /* @__PURE__ */ new Set();
+  const changed = [];
+  const unread = [];
+  const classify = [];
+  const sent = [];
+  for (const [tid, raw] of byThread) {
+    const ms3 = [...raw].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
+    const pids = /* @__PURE__ */ new Set();
+    for (const m of ms3) for (const a of [m.from, ...m.to, ...m.cc]) if (personOf(a)) pids.add(personOf(a));
+    const existing = existingThreads.get(tid);
+    if (!pids.size && !existing) continue;
+    let category = null;
+    let networking = existing?.is_networking ?? false;
+    if (candidates.has(tid)) {
+      const tri = heuristicTriage({
+        subject: ms3[0]?.subject,
+        messages: ms3.map((m) => ({
+          fromEmail: m.from.email,
+          direction: m.outbound ? "outbound" : "inbound",
+          body: stripQuotedReply(m.body ?? m.snippet ?? ""),
+          isAutomated: m.automated
+        })),
+        userEmails: [...self.emails]
+      });
+      category = tri.category;
+      networking ||= tri.isNetworking;
+    } else if (ms3.every((m) => m.automated)) category = "automated";
+    const intros = candidates.has(tid) && pids.size >= 2 ? await findIntroductions(db2, userId, self, ms3, personOf) : [];
+    if (intros.length) networking = true;
+    const [thread] = await db2.sql`
+      insert into orbit.threads (user_id, provider, external_id, subject, category, is_networking)
+      values (${userId}::uuid, 'gmail', ${tid}, ${ms3[0]?.subject ?? null}, ${category}, ${networking})
+      on conflict (user_id, provider, external_id) do update set
+        subject = coalesce(orbit.threads.subject, excluded.subject),
+        category = coalesce(excluded.category, orbit.threads.category),
+        is_networking = orbit.threads.is_networking or excluded.is_networking
+      returning id`;
+    const threadId = thread.id;
+    stats.threads++;
+    if (networking) stats.networking++;
+    let inserted = 0;
+    for (const m of ms3) {
+      const body2 = networking && m.body !== void 0 ? stripQuotedReply(m.body) : null;
+      const toIds = m.to.map(personOf).filter((x) => !!x);
+      const ccIds = m.cc.map(personOf).filter((x) => !!x);
+      const [row] = await db2.sql`
+        insert into orbit.messages (user_id, thread_id, provider, external_id, rfc_message_id, in_reply_to, direction,
+                                    from_person_id, from_addr, to_addrs, cc_addrs, to_person_ids, cc_person_ids,
+                                    sent_at, subject, snippet, body_text, is_automated, list_unsubscribe)
+        values (${userId}::uuid, ${threadId}::uuid, 'gmail', ${m.id}, ${m.rfcMessageId ?? null},
+                ${m.inReplyTo ?? null}, ${m.outbound ? "out" : "in"},
+                ${m.outbound ? null : personOf(m.from) ?? null}::uuid, ${normalizeEmail(m.from.email) || null},
+                ${m.to.map((a) => normalizeEmail(a.email))}::text[], ${m.cc.map((a) => normalizeEmail(a.email))}::text[],
+                ${toIds}::uuid[], ${ccIds}::uuid[], ${m.sentAt}::timestamptz, ${m.subject ?? null},
+                ${networking ? m.snippet ?? null : null}, ${body2}, ${m.automated},
+                ${!!m.headers["list-unsubscribe"]})
+        on conflict (user_id, provider, external_id) do nothing
+        returning id`;
+      if (row) {
+        inserted++;
+        stats.stored++;
+        if (m.outbound && !m.automated && exemplarText(body2)) sent.push({ id: row.id, body: body2 });
+        if (networking && !m.outbound && !m.automated && d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY10)
+          classify.push({ id: row.id, externalId: m.id });
+      } else if (body2 !== null)
+        await db2.sql`
+          update orbit.messages set body_text = ${body2}, snippet = coalesce(snippet, ${m.snippet ?? null})
+           where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${m.id} and body_text is null`;
+    }
+    await recountThread(db2, threadId, self);
+    if (networking && !readFull.has(tid)) unread.push(threadId);
+    for (const i of intros) {
+      for (const introduced of i.introducedIds)
+        await upsertIntroTie(
+          db2,
+          userId,
+          {
+            introducerId: i.introducerId,
+            introducedId: introduced,
+            threadId,
+            messageId: i.messageId,
+            at: i.at
+          },
+          d.now
+        );
+      await db2.sql`
+        update orbit.intro_requests set status = 'intro_made', outcome_at = ${i.at}::timestamptz
+         where user_id = ${userId}::uuid and introducer_person_id = ${i.introducerId}::uuid
+           and target_person_id = any(${i.introducedIds}::uuid[]) and status in ('asked', 'agreed')`;
+    }
+    if (inserted) {
+      for (const p2 of pids) touched.add(p2);
+      changed.push(threadId);
+    }
+  }
+  await keepChatTimesQuietly(db2, userId, { threadIds: changed });
+  if (sent.length) await embedMessages(db2, d.embed, sent).catch(() => 0);
+  for (const c of classify)
+    await d.queue.enqueue({
+      kind: "classify.message",
+      userId,
+      payload: { messageId: c.id, ...d.history ? { history: true } : {} },
+      dedupeKey: `classify:gmail:${userId}:${c.externalId}`
+    });
+  for (let i = 0; i < unread.length; i += FILL_THREADS_MAX)
+    await d.queue.enqueue({
+      kind: FILL_JOB,
+      userId,
+      payload: { threadIds: unread.slice(i, i + FILL_THREADS_MAX) },
+      dedupeKey: `gmail-fill:${userId}:${d.jobKey}:${i}`
+    });
+  if (touched.size)
+    await d.queue.enqueue({
+      kind: "score.person",
+      userId,
+      payload: { personIds: [...touched] },
+      dedupeKey: `score.person:${userId}:${d.jobKey}`
+    });
+  return stats;
+}
+async function recountThread(db2, threadId, self) {
+  await db2.sql`
+    update orbit.threads t set
+      message_count = s.n, first_at = s.first_at, last_at = s.last_at, last_direction = s.dir,
+      participant_person_ids = coalesce(s.pids, '{}'),
+      participant_count = greatest(coalesce(s.pc, 0), cardinality(coalesce(s.pids, '{}')))
+    from (
+      select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
+             (array_agg(m.direction order by m.sent_at desc))[1] as dir,
+             (select array_agg(distinct x) from orbit.messages m2,
+                     unnest(array[m2.from_person_id] || m2.to_person_ids || m2.cc_person_ids) x
+               where m2.thread_id = ${threadId}::uuid and x is not null and x <> ${self.selfId}::uuid) as pids,
+             (select count(distinct a)::int from orbit.messages m3,
+                     unnest(array[m3.from_addr] || m3.to_addrs || m3.cc_addrs) a
+               where m3.thread_id = ${threadId}::uuid and a is not null
+                 and not (a = any(${[...self.emails]}::text[]))) as pc
+        from orbit.messages m where m.thread_id = ${threadId}::uuid
+    ) s
+    where t.id = ${threadId}::uuid`;
+}
+async function findIntroductions(db2, userId, self, ms3, personOf) {
+  const ids = [
+    ...new Set(ms3.flatMap((m) => [m.from, ...m.to, ...m.cc].map(personOf)).filter((x) => !!x))
+  ];
+  if (ids.length < 2) return [];
+  const rows = await db2.sql`
+    select p.id, p.first_name, p.last_name,
+           coalesce(array_agg(pi.value_norm) filter (where pi.kind = 'email'), '{}') as emails
+      from orbit.people p left join orbit.person_identities pi on pi.person_id = p.id
+     where p.user_id = ${userId}::uuid and p.id = any(${ids}::uuid[])
+     group by p.id`;
+  const people = rows.map((r) => ({
+    id: r.id,
+    firstName: r.first_name ?? "",
+    lastName: r.last_name ?? void 0,
+    emails: r.emails,
+    isHuman: true
+  }));
+  const out = [];
+  let prior;
+  for (const m of ms3) {
+    if (m.outbound || m.automated || m.body === void 0) continue;
+    const fromPersonId = personOf(m.from);
+    if (!fromPersonId) continue;
+    const intro2 = detectIntroduction(
+      {
+        id: m.id,
+        direction: "inbound",
+        isAutomated: false,
+        fromPersonId,
+        fromEmail: normalizeEmail(m.from.email),
+        toEmails: m.to.map((a) => normalizeEmail(a.email)),
+        ccEmails: m.cc.map((a) => normalizeEmail(a.email)),
+        subject: m.subject,
+        bodyText: stripQuotedReply(m.body),
+        sentAt: m.sentAt
+      },
+      people,
+      [...self.emails],
+      { studentNames: [self.firstName, self.fullName].filter(Boolean), prior }
+    );
+    if (!intro2?.introducedIds.length) continue;
+    prior = intro2;
+    out.push(intro2);
+  }
+  return out;
+}
+
+// supabase/functions/_shared/ingest/linkedin.ts
+var CHAT_MAX_ATTENDEES = 3;
+function relationFromUnipile(r) {
+  if (!r.member_id) return void 0;
+  return {
+    memberId: r.member_id,
+    publicIdentifier: r.public_identifier,
+    profileUrl: r.public_profile_url,
+    firstName: r.first_name,
+    lastName: r.last_name,
+    headline: r.headline,
+    photoUrl: r.profile_picture_url,
+    connectedAt: unipileTime(r.created_at)
+  };
+}
+async function ingestRelations(db2, userId, relations, now) {
+  const items = relations.map((r) => {
+    const { title, company } = parseHeadline(r.headline);
+    return {
+      key: `li:${r.memberId}`,
+      linkedinMemberId: r.memberId,
+      linkedinSlug: r.publicIdentifier ?? void 0,
+      linkedinUrl: normalizeLinkedInUrl(r.profileUrl) ?? void 0,
+      firstName: r.firstName ?? void 0,
+      lastName: r.lastName ?? void 0,
+      name: r.fullName ?? void 0,
+      headline: r.headline ?? void 0,
+      title,
+      companyRaw: company,
+      photoUrl: r.photoUrl ?? void 0,
+      source: "linkedin",
+      seenAt: r.connectedAt ?? now.toISOString(),
+      identitySource: "linkedin_relation",
+      identityAt: r.connectedAt,
+      // a relation is an accepted connection: the browser counts them as someone the student knows
+      connectedAt: r.connectedAt ?? now.toISOString()
+    };
+  });
+  const res = await resolvePeople(db2, userId, items, { now });
+  const byMember = /* @__PURE__ */ new Map();
+  const members = relations.map((r) => r.memberId);
+  await db2.sql`
+    update orbit.person_identities set source = 'linkedin_relation'
+     where user_id = ${userId}::uuid and kind = 'linkedin_member' and value_norm = any(${members}::text[])
+       and source <> 'linkedin_relation'`;
+  for (const [i, r] of relations.entries()) {
+    const pid = res.byKey.get(items[i].key);
+    if (!pid) continue;
+    byMember.set(r.memberId, pid);
+    const { title, company } = parseHeadline(r.headline);
+    if (company) await upsertCurrentEmployment(db2, userId, pid, company, title, "linkedin", now);
+  }
+  return { byMember, created: res.created.size };
+}
+async function fillRolesFromHeadlines(db2, userId, now, limit2 = 500) {
+  const rows = await db2.sql`
+    select id, headline from orbit.people
+     where user_id = ${userId}::uuid and deleted_at is null and merged_into is null and not coalesce(is_self, false)
+       and title is null and org_raw is null and headline is not null and headline <> ''
+       and coalesce(roles_from_headline_at, 'epoch'::timestamptz) < ${HEADLINE_READER_SINCE}::timestamptz
+     order by updated_at desc
+     limit ${limit2}`;
+  const filled = [];
+  for (const r of rows) {
+    const { title, company } = parseHeadline(r.headline);
+    if (company) await upsertCurrentEmployment(db2, userId, r.id, company, title, "linkedin", now);
+    else if (title)
+      await db2.sql`update orbit.people set title = ${title} where id = ${r.id}::uuid and title is null`;
+    if (title || company) filled.push(r.id);
+  }
+  if (rows.length)
+    await db2.sql`update orbit.people set roles_from_headline_at = ${now.toISOString()}::timestamptz
+                  where id = any(${rows.map((r) => r.id)}::uuid[])`;
+  return filled;
+}
+var HEADLINE_READER_SINCE = "2026-11-11T00:00:00Z";
+async function upsertCurrentEmployment(db2, userId, personId, company, title, source, now) {
+  const orgId = await upsertOrganization(db2, userId, company);
+  if (!orgId) return;
+  const current = await db2.sql`
+    select id, org_id, source from orbit.affiliations
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and kind = 'employment' and is_current`;
+  const same = current.find((a) => a.org_id === orgId);
+  if (same) {
+    if (title)
+      await db2.sql`update orbit.affiliations set title = coalesce(title, ${title}) where id = ${same.id}::uuid`;
+    return;
+  }
+  const today = now.toISOString().slice(0, 10);
+  await db2.sql`
+    update orbit.affiliations set is_current = false, end_date = coalesce(end_date, ${today}::date)
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and kind = 'employment' and is_current
+       and source = ${source}`;
+  await db2.sql`
+    insert into orbit.affiliations (user_id, person_id, org_id, org_raw, kind, title, is_current, source)
+    values (${userId}::uuid, ${personId}::uuid, ${orgId}::uuid, ${company.trim()}, 'employment', ${title ?? null},
+            true, ${source})`;
+  await db2.sql`
+    update orbit.people set org_id = ${orgId}::uuid, org_raw = ${company.trim()}, title = coalesce(${title ?? null}, title)
+     where id = ${personId}::uuid and user_id = ${userId}::uuid and not is_self`;
+}
+function isOwnMessage(m, ownIds) {
+  return m.isSender === true || m.isSender === 1 || !!m.senderId && ownIds.has(m.senderId);
+}
+async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
+  const others = chat.attendees.filter((a) => !a.isSelf && !(a.providerId && ownIds.has(a.providerId)));
+  const items = others.filter((a) => a.providerId).map((a) => ({
+    key: `li:${a.providerId}`,
+    linkedinMemberId: a.providerId,
+    unipileAttendeeId: a.attendeeId ?? void 0,
+    linkedinUrl: normalizeLinkedInUrl(a.profileUrl) ?? void 0,
+    name: a.name ?? void 0,
+    headline: a.headline ?? void 0,
+    source: "linkedin",
+    identitySource: "linkedin_chat"
+  }));
+  const res = await resolvePeople(db2, userId, items, { now });
+  const personOf = (providerId) => providerId ? res.byKey.get(`li:${providerId}`) : void 0;
+  let otherIds = [...new Set(others.map((a) => personOf(a.providerId)).filter((x) => !!x))];
+  if (!otherIds.length) {
+    const [known] = await db2.sql`
+      select participant_person_ids as ids from orbit.threads
+       where user_id = ${userId}::uuid and provider = 'linkedin' and external_id = ${chat.id}`;
+    if (known?.ids?.length === 1) otherIds = [...known.ids];
+  }
+  const wanted = [];
+  for (const m of messages) {
+    if (m.skip) continue;
+    const text4 = (m.text ?? "").trim();
+    const sentAt = unipileTime(m.timestamp ?? null);
+    if (!text4 || !sentAt) continue;
+    const own = isOwnMessage(m, ownIds);
+    const from = own ? null : personOf(m.senderId) ?? (otherIds.length === 1 ? otherIds[0] : null);
+    wanted.push({ m, text: text4, sentAt, own, from });
+  }
+  const twins = wanted.length ? await db2.sql`
+        select r.i, x.thread_id
+          from unnest(${wanted.map((w) => w.m.id)}::text[], ${wanted.map((w) => w.sentAt)}::timestamptz[],
+                      ${wanted.map((w) => w.own)}::boolean[], ${wanted.map((w) => w.from)}::uuid[],
+                      ${wanted.map((w) => w.text)}::text[], ${wanted.map((w) => w.text.slice(0, 200))}::text[])
+               with ordinality as r(id, at, own, from_id, body, snip, i)
+          join orbit.messages x
+            on x.user_id = ${userId}::uuid and x.provider = 'linkedin' and x.sent_at = r.at
+           and x.external_id <> r.id and x.direction = case when r.own then 'out' else 'in' end
+           and x.from_person_id is not distinct from r.from_id
+           and x.to_person_ids @> (case when r.own then ${otherIds}::uuid[] else '{}'::uuid[] end)
+           and x.to_person_ids <@ (case when r.own then ${otherIds}::uuid[] else '{}'::uuid[] end)
+           and (x.body_text = r.body or (x.body_text is null and x.snippet = r.snip))` : [];
+  const already = new Set(twins.map((t) => Number(t.i) - 1));
+  const fresh = wanted.filter((_, i) => !already.has(i));
+  if (!fresh.length && twins.length) {
+    const [known] = await db2.sql`
+      select id from orbit.threads
+       where user_id = ${userId}::uuid and provider = 'linkedin' and external_id = ${chat.id}`;
+    if (!known) return { threadId: twins[0].thread_id, inbound: [], inserted: 0, personIds: otherIds };
+  }
+  const [thread] = await db2.sql`
+    insert into orbit.threads (user_id, provider, external_id, category, is_networking, content_type)
+    values (${userId}::uuid, 'linkedin', ${chat.id}, 'networking', true, ${chat.contentType ?? null})
+    on conflict (user_id, provider, external_id) do update
+      set is_networking = true, content_type = coalesce(excluded.content_type, orbit.threads.content_type)
+    returning id`;
+  const threadId = thread.id;
+  const out = { threadId, inbound: [], inserted: 0, personIds: otherIds };
+  for (const { m, text: text4, sentAt, own, from } of fresh) {
+    const to = own ? otherIds : [];
+    const [row] = await db2.sql`
+      insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
+                                  sent_at, snippet, body_text)
+      values (${userId}::uuid, ${threadId}::uuid, 'linkedin', ${m.id}, ${own ? "out" : "in"}, ${from}::uuid,
+              ${to}::uuid[], ${sentAt}::timestamptz, ${text4.slice(0, 200)}, ${text4})
+      on conflict (user_id, provider, external_id) do nothing
+      returning id`;
+    if (!row) continue;
+    out.inserted++;
+    if (!own) out.inbound.push({ id: row.id, externalId: m.id, sentAt });
+  }
+  await recountThread(db2, threadId, self);
+  if (otherIds.length)
+    await db2.sql`
+      update orbit.threads set
+        participant_person_ids = array(select distinct x from unnest(participant_person_ids || ${otherIds}::uuid[]) x),
+        participant_count = greatest(participant_count,
+          cardinality(array(select distinct x from unnest(participant_person_ids || ${otherIds}::uuid[]) x)))
+       where id = ${threadId}::uuid`;
+  if (out.inserted) await keepChatTimesQuietly(db2, userId, { threadIds: [threadId] });
+  return out;
+}
+async function recordLinkedinSend(db2, userId, self, sent) {
+  const text4 = sent.text.trim();
+  const [thread] = await db2.sql`
+    insert into orbit.threads (user_id, provider, external_id, category, is_networking, participant_person_ids,
+                               participant_count, chat_id)
+    values (${userId}::uuid, 'linkedin', ${sent.chatExternalId}, 'networking', true, ${[sent.personId]}::uuid[], 1,
+            ${sent.chatId ?? null}::uuid)
+    on conflict (user_id, provider, external_id) do update set
+      is_networking = true,
+      chat_id = coalesce(orbit.threads.chat_id, excluded.chat_id),
+      participant_person_ids = array(select distinct x from unnest(orbit.threads.participant_person_ids
+                                                                   || excluded.participant_person_ids) x),
+      participant_count = greatest(orbit.threads.participant_count,
+        cardinality(array(select distinct x from unnest(orbit.threads.participant_person_ids
+                                                        || excluded.participant_person_ids) x)))
+    returning id`;
+  const threadId = thread.id;
+  await db2.sql`
+    insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
+                                sent_at, snippet, body_text)
+    values (${userId}::uuid, ${threadId}::uuid, 'linkedin', ${sent.messageId}, 'out', null, ${[sent.personId]}::uuid[],
+            ${sent.at}::timestamptz, ${text4.slice(0, 200)}, ${text4})
+    on conflict (user_id, provider, external_id) do nothing`;
+  await recountThread(db2, threadId, self);
+  await db2.sql`
+    update orbit.threads set
+      participant_person_ids = array(select distinct x from unnest(participant_person_ids || ${[sent.personId]}::uuid[]) x),
+      participant_count = greatest(participant_count, 1)
+     where id = ${threadId}::uuid and not (${sent.personId}::uuid = any(participant_person_ids))`;
+  return threadId;
+}
+
+// supabase/functions/_shared/social/adapter.ts
+var SocialSignInNeeded = class extends Error {
+  constructor(platform) {
+    super(`${platform} needs you to sign in again`);
+    this.platform = platform;
+  }
+};
+var SocialBudgetSpent = class extends Error {
+  constructor(kind, retryAt) {
+    super(`budget spent for ${kind}`);
+    this.kind = kind;
+    this.retryAt = retryAt;
+  }
+};
+
 // supabase/functions/_shared/social/x/match.ts
 var X_PRIVATE_PROOF_ALLOWED = false;
 var X_PUBLIC_PROOFS = /* @__PURE__ */ new Set(["own_links", "links_back"]);
@@ -26496,7 +29126,7 @@ async function askAbout(db2, userId, account2, personId, score, signals, candida
 }
 
 // supabase/functions/_shared/social/chats.ts
-var GROUP_MAX2 = 8;
+var GROUP_MAX4 = 8;
 var SOCIAL_CLASSIFY_PER_DAY = 20;
 var WAITING_STAGES2 = ["outreach_sent", "no_response"];
 async function inPipeline(db2, userId, personId) {
@@ -26510,7 +29140,7 @@ async function inPipeline(db2, userId, personId) {
 async function storeSocialChat(db2, userId, platform, chat, messages, o) {
   const participants = Math.max(chat.participants, chat.others.length + 1, 2);
   const oneToOne = participants === 2 && chat.others.length === 1;
-  if (participants > GROUP_MAX2)
+  if (participants > GROUP_MAX4)
     return {
       skipped: "large_group",
       oneToOne: false,
@@ -26619,6 +29249,7 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
             from orbit.messages where thread_id = ${threadId}::uuid) s
     where t.id = ${threadId}::uuid`;
   if (others.length) await listAfterExchange(db2, userId, others);
+  if (out.inserted) await keepChatTimesQuietly(db2, userId, { threadIds: [threadId] });
   return out;
 }
 async function afterInbound(db2, queue, userId, platform, stored, now) {
@@ -26887,13 +29518,13 @@ function createInstagramAdapter(o) {
       const out = [];
       for (const m of Array.isArray(r.items) ? r.items : []) {
         const id = str3(m.provider_id) ?? str3(m.id);
-        const at = unipileIso(m.timestamp);
-        if (!id || !at || bool(m.is_event) || bool(m.deleted) || bool(m.hidden)) continue;
+        const at2 = unipileIso(m.timestamp);
+        if (!id || !at2 || bool(m.is_event) || bool(m.deleted) || bool(m.hidden)) continue;
         const text4 = str3(m.text) ?? "";
         out.push({
           messageId: id,
           chatId,
-          at,
+          at: at2,
           fromStudent: bool(m.is_sender),
           senderAccountId: str3(m.sender_id) ?? "",
           text: text4,
@@ -27303,8 +29934,8 @@ function xTokens(db2, vault, cfg, userId, now = () => /* @__PURE__ */ new Date()
 }
 
 // supabase/functions/_shared/social/x/lists.ts
-var DAY10 = 864e5;
-var expiry = (now) => new Date(now.getTime() + X_KEEP_DAYS * DAY10);
+var DAY11 = 864e5;
+var expiry = (now) => new Date(now.getTime() + X_KEEP_DAYS * DAY11);
 var MAX_PAGES = 20;
 async function isXSuppressed(db2, accountId) {
   const [r] = await db2.sql`
@@ -27537,18 +30168,18 @@ function xSpend(db2, o) {
       await count3(kind, 0, 1, 0);
       return void 0;
     }
-    const at = now();
+    const at2 = now();
     const id = await db2.begin(async (tx) => {
       await tx.sql`select pg_advisory_xact_lock(hashtext(${SPEND_LOCK}))`;
       const [row] = await tx.sql`
         insert into orbit.usage_ledger (user_id, provider, operation, units, cost_usd, created_at)
-        values (${o.userId}::uuid, 'x', ${kind}, ${n}::numeric, ${cost}::numeric, ${at}::timestamptz)
+        values (${o.userId}::uuid, 'x', ${kind}, ${n}::numeric, ${cost}::numeric, ${at2}::timestamptz)
         returning id::text as id`;
       const [s] = await tx.sql`
         select coalesce(sum(cost_usd) filter (where user_id = ${o.userId}::uuid), 0)::text as student,
                coalesce(sum(cost_usd), 0)::text as orbit
           from orbit.usage_ledger
-         where provider = 'x' and created_at >= ${monthStart(at)}::timestamptz`;
+         where provider = 'x' and created_at >= ${monthStart(at2)}::timestamptz`;
       const over = Number(s.student) > o.limits.studentMonthlyUsd + 1e-9 || Number(s.orbit) > o.limits.orbitMonthlyUsd + 1e-9 || // a limit of 0 is off, even for a call priced at nothing
       o.limits.orbitMonthlyUsd <= 0 || o.limits.studentMonthlyUsd <= 0;
       if (over) {
@@ -28759,8 +31390,8 @@ function orgNames(raw) {
 function headlineOrgs(headline) {
   const h = headline ?? "";
   if (!h.trim()) return [];
-  const at = h.match(/(?:@|\bat\s)\s*([^|•·,;]+)/i)?.[1];
-  if (at) return orgNames(at);
+  const at2 = h.match(/(?:@|\bat\s)\s*([^|•·,;]+)/i)?.[1];
+  if (at2) return orgNames(at2);
   if (h.trim().split(/\s+/).length <= 2 && !/\b(engineer|manager|founder|student|product|designer|analyst|investor|researcher)\b/i.test(h))
     return orgNames(h);
   return [];
@@ -28842,8 +31473,8 @@ function isBroad(interest) {
 var candidateText = (c) => norm2([c.title, c.org, c.headline, c.location, c.about, ...c.evidence ?? []].filter(Boolean).join(" "));
 var workText = (c) => norm2([c.title, c.org, c.headline, c.about, ...c.evidence ?? []].filter(Boolean).join(" "));
 var EDU_CONTEXT = /\b(alum|alumni|alumna|alumnus|graduate|grad|class of|b\.?s\.?|b\.?a\.?|m\.?s\.?|mba|ph\.?d\.?|student|studied|studying|haas|eecs|professor|faculty|lecturer|postdoc|school of|college of|department)\b|['’]\d{2}\b/;
-var escapeRe4 = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var hasPhrase2 = (text4, phrase) => !!phrase && new RegExp(`(^|[^a-z0-9])${escapeRe4(phrase)}([^a-z0-9]|$)`).test(text4);
+var escapeRe5 = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var hasPhrase2 = (text4, phrase) => !!phrase && new RegExp(`(^|[^a-z0-9])${escapeRe5(phrase)}([^a-z0-9]|$)`).test(text4);
 function schoolIn(text4, school) {
   const names = schoolNames(school);
   const full = names.filter((n) => n.includes(" "));
@@ -29415,10 +32046,10 @@ async function fromApollo(d, c, domain, t) {
   if (!email?.includes("@") || APOLLO_LOCKED.test(email) || isRoleAddress2(email)) return void 0;
   const status = (p2?.email_status ?? "").trim().toLowerCase();
   if (/unavailable|bounced|invalid/.test(status)) return void 0;
-  const at = email.split("@")[1] ?? "";
+  const at2 = email.split("@")[1] ?? "";
   const orgs = [...c.org ? [c.org] : [], ...orgsOf(c)];
   const apolloDomain = (p2?.organization?.primary_domain ?? siteDomain(p2?.organization?.website_url ?? void 0))?.toLowerCase();
-  const theirCompany = at === domain?.toLowerCase() || orgs.some((o) => domainNamesOrg(at, o)) || !orgs.length && !domain && !!url && at === apolloDomain;
+  const theirCompany = at2 === domain?.toLowerCase() || orgs.some((o) => domainNamesOrg(at2, o)) || !orgs.length && !domain && !!url && at2 === apolloDomain;
   return { email, source: "apollo", status: status === "verified" && theirCompany ? "verified" : "guess" };
 }
 
@@ -29857,14 +32488,14 @@ async function sendDraft(s, draftId) {
        where id = ${d.id}::uuid`;
   };
   const pausedByOrbit = async (reason2) => {
-    const at = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3);
-    await settle2("approved", { error: reason2, send_at: at });
+    const at2 = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3);
+    await settle2("approved", { error: reason2, send_at: at2 });
     await s.queue.enqueue(
       {
         kind: "send.draft",
         userId,
         payload: { draftId: d.id },
-        dedupeKey: `send:${d.id}:${reason2}:${iso3(at)}`
+        dedupeKey: `send:${d.id}:${reason2}:${iso3(at2)}`
       },
       { delaySec: SWITCH_RECHECK_SEC }
     );
@@ -30097,11 +32728,11 @@ ${d.body}`)) {
       await settle2("failed", { error: "linkedin_not_connected" });
       return { status: "failed", error: "linkedin_not_connected" };
     }
-    const chatId = d.thread_external_id ?? await linkedinChatId(db2, userId, d.person_id);
-    const attendee = chatId ? null : await linkedinAttendee(db2, userId, d.person_id, person.linkedin_member_id);
+    const chatId2 = d.thread_external_id ?? await linkedinChatId(db2, userId, d.person_id);
+    const attendee = chatId2 ? null : await linkedinAttendee(db2, userId, d.person_id, person.linkedin_member_id);
     const li = await linkedinSend(s, {
       accountId: acct.external_account_id,
-      chatId,
+      chatId: chatId2,
       attendeeId: attendee,
       slug: person.linkedin_slug,
       connected: !!person.linkedin_connected_on,
@@ -30134,12 +32765,25 @@ ${d.body}`)) {
     return { status: "failed", error: out.error };
   }
   const threadId = out.chatId ?? out.threadId ?? d.thread_external_id;
+  const chatId = d.chat_id ?? await chatForSent(db2, userId, d);
   await db2.sql`
     update orbit.drafts set status = 'sent', sent_at = ${now}::timestamptz, provider_message_id = ${out.providerMessageId},
-                            thread_external_id = ${threadId ?? null}, error = null
+                            thread_external_id = ${threadId ?? null}, error = null,
+                            chat_id = coalesce(chat_id, ${chatId}::uuid)
      where id = ${d.id}::uuid`;
   await audit2(db2, userId, "user", "draft.sent", d.id, { channel: d.channel, kind: d.kind });
-  if (d.chat_id) await afterSend(db2, userId, d, now);
+  if (d.channel === "linkedin" && out.chatId)
+    await db2.begin(
+      async (tx) => recordLinkedinSend(tx, userId, await loadSelf(tx, userId), {
+        chatExternalId: out.chatId,
+        messageId: out.providerMessageId,
+        personId: d.person_id,
+        chatId,
+        text: d.body,
+        at: now.toISOString()
+      })
+    ).catch((e) => console.warn("[orbit send] linkedin record", e instanceof Error ? e.message : e));
+  if (chatId) await afterSend(db2, userId, { ...d, chat_id: chatId }, now);
   const via = d.via;
   if (d.kind === "intro_request" && via?.introRequestId)
     await db2.sql`update orbit.intro_requests set asked_at = ${now}::timestamptz where id = ${via.introRequestId}::uuid`;
@@ -30154,18 +32798,29 @@ ${d.body}`)) {
     ...guessedAddress ? { addressUnconfirmed: true } : {}
   };
 }
+async function chatForSent(db2, userId, d) {
+  const first = FIRST_TOUCH_KINDS.has(d.kind);
+  const [c] = await db2.sql`
+    select id from orbit.chats
+     where user_id = ${userId}::uuid and person_id = ${d.person_id}::uuid and archived_at is null
+       and stage <> 'archived' and (not ${first}::boolean or stage not in ('declined', 'no_response'))
+     order by (stage not in ('declined', 'no_response')) desc, (goal_id is not distinct from ${d.goal_id}::uuid) desc,
+              updated_at desc
+     limit 1`;
+  return c?.id ?? null;
+}
 async function afterSend(db2, userId, d, now) {
   const [c] = await db2.sql`
     select stage, data from orbit.chats where id = ${d.chat_id}::uuid`;
   if (!c) return;
-  const at = now.toISOString();
+  const at2 = now.toISOString();
   const data = {
     ...c.data,
-    lastOutboundAt: at,
+    lastOutboundAt: at2,
     outreachChannel: d.channel === "gmail" ? "email" : d.channel === "instagram" ? "instagram" : d.channel === "x" ? "x" : "linkedin"
   };
   if (!data.firstOutreachAt && d.kind !== "forwardable_blurb" && d.kind !== "intro_request")
-    data.firstOutreachAt = at;
+    data.firstOutreachAt = at2;
   if (d.kind === "bump") data.bumpCount = (data.bumpCount ?? 0) + 1;
   await db2.sql`update orbit.chats set data = ${data}::jsonb where id = ${d.chat_id}::uuid`;
   if (["identified", "warming"].includes(c.stage) && d.kind !== "forwardable_blurb" && d.kind !== "intro_request")
@@ -30393,7 +33048,7 @@ async function xSend(s, userId, d, now) {
 }
 
 // supabase/functions/_shared/cadence/cadence.ts
-var DAY11 = 864e5;
+var DAY12 = 864e5;
 function goalFrom(r) {
   const due = r.due_at instanceof Date ? r.due_at.toISOString().slice(0, 10) : r.due_at;
   return goalFromRow({ ...isoRow(r), due_at: due });
@@ -30412,7 +33067,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
   const draftRows = await db2.sql`
     select id, person_id, chat_id, kind, status, send_at, created_at from orbit.drafts
      where user_id = ${userId}::uuid
-       and (status in ('draft', 'approved', 'scheduled', 'sending') or created_at > ${new Date(now.getTime() - 30 * DAY11)}::timestamptz)`;
+       and (status in ('draft', 'approved', 'scheduled', 'sending') or created_at > ${new Date(now.getTime() - 30 * DAY12)}::timestamptz)`;
   const drafts = draftRows.map((d) => ({
     id: d.id,
     personId: d.person_id,
@@ -30425,15 +33080,15 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
   const msgRows = await db2.sql`
     select direction, sent_at, provider, from_person_id, to_person_ids from orbit.messages
      where user_id = ${userId}::uuid and not is_automated and provider <> all(${src.excluded.providers}::text[])
-       and sent_at > ${new Date(now.getTime() - 365 * DAY11)}::timestamptz`;
+       and sent_at > ${new Date(now.getTime() - 365 * DAY12)}::timestamptz`;
   const messages = [];
   for (const m of msgRows) {
     const channel = m.provider === "linkedin" ? "linkedin" : "email";
-    const at = iso3(m.sent_at);
+    const at2 = iso3(m.sent_at);
     if (m.direction === "in") {
-      if (m.from_person_id) messages.push({ personId: m.from_person_id, direction: "in", at, channel });
+      if (m.from_person_id) messages.push({ personId: m.from_person_id, direction: "in", at: at2, channel });
     } else
-      for (const p2 of m.to_person_ids ?? []) messages.push({ personId: p2, direction: "out", at, channel });
+      for (const p2 of m.to_person_ids ?? []) messages.push({ personId: p2, direction: "out", at: at2, channel });
   }
   const unsynced = await db2.sql`
     select d.person_id, d.sent_at, d.channel from orbit.drafts d
@@ -30456,7 +33111,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
            p.last_interaction_at, ts.score::int as score,
            d.content->'recently' as recently, d.updated_at as dossier_at,
            (select f.text from orbit.facts f where f.person_id = p.id and f.deleted_at is null
-               and f.created_at > ${new Date(now.getTime() - 30 * DAY11)}::timestamptz
+               and f.created_at > ${new Date(now.getTime() - 30 * DAY12)}::timestamptz
              order by f.created_at desc limit 1) as fact
       from orbit.people p
       left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
@@ -30466,7 +33121,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
        and (ts.score >= 60 or p.id = any(${wanted}::uuid[]))`;
   const people = /* @__PURE__ */ new Map();
   for (const p2 of peopleRows) {
-    const fresh = p2.dossier_at && now.getTime() - new Date(p2.dossier_at).getTime() < 60 * DAY11;
+    const fresh = p2.dossier_at && now.getTime() - new Date(p2.dossier_at).getTime() < 60 * DAY12;
     const recent = fresh && Array.isArray(p2.recently) ? p2.recently[0]?.text : void 0;
     people.set(p2.id, {
       person: {
@@ -30572,7 +33227,7 @@ async function runCadence(s, userId) {
         continue;
       }
       const chat = a.chatId ? st.chatsById.get(a.chatId) : void 0;
-      if (a.kind === "bump" && pending(a.chatId, a.personId, ["bump"], 2 * DAY11)) {
+      if (a.kind === "bump" && pending(a.chatId, a.personId, ["bump"], 2 * DAY12)) {
         out.skipped++;
         continue;
       }
@@ -30580,11 +33235,11 @@ async function runCadence(s, userId) {
         out.skipped++;
         continue;
       }
-      if (a.kind === "thank_you" && pending(a.chatId, a.personId, ["thank_you"], 7 * DAY11)) {
+      if (a.kind === "thank_you" && pending(a.chatId, a.personId, ["thank_you"], 7 * DAY12)) {
         out.skipped++;
         continue;
       }
-      if (a.kind === "nurture" && pending(void 0, a.personId, ["nurture", "reengage"], 7 * DAY11)) {
+      if (a.kind === "nurture" && pending(void 0, a.personId, ["nurture", "reengage"], 7 * DAY12)) {
         out.skipped++;
         continue;
       }
@@ -31463,14 +34118,14 @@ var ABOUT_CHARS = 2e3;
 var JOB_CHARS = 500;
 var COMPANY_ABOUT_CHARS = 1500;
 var COMPANY_ABOUT_KEEP = 600;
-var fold3 = (s) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
+var fold4 = (s) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
 function quoteIn(text4, quote2) {
   const q = (quote2 ?? "").trim().replace(/^["'“”]+|["'“”]+$/g, "");
   if (q.replace(/\W/g, "").length < 3 || q.length > 220) return void 0;
-  return fold3(text4).includes(fold3(q)) ? q : void 0;
+  return fold4(text4).includes(fold4(q)) ? q : void 0;
 }
 function stageFromWords(s) {
-  const t = fold3(s ?? "");
+  const t = fold4(s ?? "");
   if (!t) return void 0;
   if (STAGES.includes(t.replace(/[\s-]+/g, "_")))
     return t.replace(/[\s-]+/g, "_");
@@ -31538,7 +34193,7 @@ function settlePersonReading(raw, text4) {
   for (const f of raw.focus ?? []) {
     const v = clean(f.value, 60);
     const q = quoteIn(text4, f.quote);
-    if (v && q && v.split(" ").length <= 8 && !focus.some((x) => fold3(x.value) === fold3(v)))
+    if (v && q && v.split(" ").length <= 8 && !focus.some((x) => fold4(x.value) === fold4(v)))
       focus.push({ value: v, quote: q });
     if (focus.length >= 4) break;
   }
@@ -32814,16 +35469,16 @@ var NICKNAMES2 = [
   ["william", "will", "bill", "billy", "liam"],
   ["zachary", "zach", "zack"]
 ];
-var escapeRe5 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var escapeRe6 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function hasPhrase3(text4, phrase) {
   const p2 = norm2(phrase);
   if (!p2) return false;
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p2)}($|[^\\p{L}\\p{N}])`, "u").test(text4);
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe6(p2)}($|[^\\p{L}\\p{N}])`, "u").test(text4);
 }
 function hasExact(raw, phrase) {
   const p2 = phrase.trim();
   if (!p2) return false;
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p2)}($|[^\\p{L}\\p{N}])`, "u").test(raw);
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe6(p2)}($|[^\\p{L}\\p{N}])`, "u").test(raw);
 }
 function companyAliases(name) {
   const k = normOrg(name);
@@ -32845,7 +35500,7 @@ function placesOf(raw, phrase, exact) {
   const hay = exact ? raw : raw.toLowerCase();
   const out = [];
   if (!p2) return out;
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe5(p2)}(?=$|[^\\p{L}\\p{N}])`, "gu");
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe6(p2)}(?=$|[^\\p{L}\\p{N}])`, "gu");
   for (let m = re.exec(hay); m; m = re.exec(hay)) out.push(m.index + m[1].length);
   return out;
 }
@@ -32885,7 +35540,7 @@ function cityOf(location) {
   const c = first.replace(/\b(greater|metropolitan|metro)\b/gi, "").replace(/\b(bay area|area|region)\b/gi, "").trim();
   return c.length >= 3 ? c : void 0;
 }
-function slugOf(url) {
+function slugOf2(url) {
   const m = /linkedin\.com\/in\/([^/?#]+)/i.exec(url ?? "");
   return m?.[1] ? decodeURIComponent(m[1]).toLowerCase() : void 0;
 }
@@ -32919,7 +35574,7 @@ function identityCard(p2) {
   ].filter(Boolean);
   const isHigh = (s) => /high school|secondary school/i.test(s);
   const schoolNames2 = [...allSchools.filter((s) => !isHigh(s)), ...allSchools.filter(isHigh)];
-  const slug = slugOf(p2.linkedinUrl) ?? p2.profile?.publicIdentifier?.toLowerCase() ?? void 0;
+  const slug = slugOf2(p2.linkedinUrl) ?? p2.profile?.publicIdentifier?.toLowerCase() ?? void 0;
   const employers = employerNames.slice(0, 3).map((e) => ({ ...e, aliases: companyAliases(e.name) }));
   return {
     fullName,
@@ -34496,313 +37151,6 @@ function outcomesRollHandler() {
   };
 }
 
-// supabase/functions/_shared/ingest/ties.ts
-var INTERACTION_KINDS = [
-  "email_exchange",
-  "email_cc",
-  "email_cothread",
-  "meeting_coattendee"
-];
-var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company", "same_city"];
-var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
-var TIE_GROUPS = [
-  { name: "interaction", kinds: INTERACTION_KINDS },
-  { name: "employment", kinds: ["co_tenure", "same_current_company"] },
-  { name: "education", kinds: ["same_school_cohort"] },
-  { name: "same_city", kinds: ["same_city"] }
-];
-var TIE_PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
-  p.primary_email, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at, p.merged_into,
-  p.deleted_at`;
-var GROUP_MAX3 = 8;
-var SAME_CITY_MAX = 60;
-function sameCityTies(people) {
-  const byCity = /* @__PURE__ */ new Map();
-  for (const p2 of people) {
-    const city = (p2.location ?? "").toLowerCase().split(",")[0].replace(/\s+/g, " ").trim();
-    if (!city || city.length < 2) continue;
-    const arr2 = byCity.get(city) ?? [];
-    arr2.push(p2.id);
-    byCity.set(city, arr2);
-  }
-  const out = [];
-  for (const [city, ids] of byCity) {
-    if (ids.length > SAME_CITY_MAX) continue;
-    const sorted = [...ids].sort();
-    for (let i = 0; i < sorted.length; i++)
-      for (let j = i + 1; j < sorted.length; j++)
-        out.push({
-          a: sorted[i],
-          b: sorted[j],
-          kind: "same_city",
-          weight: 0.05,
-          confidence: 0.1,
-          evidence: { city, text: "Live in the same city" }
-        });
-  }
-  return out;
-}
-async function refreshTies(db2, userId, now, scope = {}) {
-  const scoped = !!scope.personIds;
-  const focus = scope.personIds ?? [];
-  if (scoped && !focus.length) return { upserted: 0, deleted: 0 };
-  const keep2 = new Set(
-    (scope.kinds ?? (scoped ? INTERACTION_KINDS : INFERRED_KINDS)).filter((k) => INFERRED_KINDS.includes(k))
-  );
-  if (!keep2.size) return { upserted: 0, deleted: 0 };
-  const interactions = INTERACTION_KINDS.some((k) => keep2.has(k));
-  const employment = keep2.has("co_tenure") || keep2.has("same_current_company");
-  const education = keep2.has("same_school_cohort");
-  const threadRows = !interactions ? [] : await db2.sql`
-        select id, participant_person_ids, last_at, first_at from orbit.threads
-         where user_id = ${userId}::uuid and cardinality(participant_person_ids) between 2 and ${GROUP_MAX3}::int
-           and (not ${scoped}::boolean or participant_person_ids && ${focus}::uuid[])`;
-  const threads = threadRows.map((t) => ({
-    id: t.id,
-    userId,
-    externalThreadId: t.id,
-    messageCount: 0,
-    participantEmails: [],
-    participantPersonIds: t.participant_person_ids,
-    isNetworking: false,
-    lastMessageAt: iso2(t.last_at) ?? void 0,
-    firstMessageAt: iso2(t.first_at) ?? void 0
-  }));
-  const threadIds = threads.map((t) => t.id);
-  const msgRows = threadIds.length ? await db2.sql`
-        select id, thread_id, direction, from_person_id, from_addr, to_addrs, cc_addrs, sent_at,
-               is_automated or list_unsubscribe as is_automated
-          from orbit.messages where user_id = ${userId}::uuid and thread_id = any(${threadIds}::uuid[])` : [];
-  const messages = msgRows.map((m) => ({
-    id: m.id,
-    userId,
-    threadId: m.thread_id,
-    externalMessageId: m.id,
-    direction: m.direction === "out" ? "outbound" : "inbound",
-    fromEmail: m.from_addr ?? "",
-    fromPersonId: m.from_person_id ?? void 0,
-    toEmails: m.to_addrs ?? [],
-    ccEmails: m.cc_addrs ?? [],
-    sentAt: iso2(m.sent_at),
-    bodyText: "",
-    headers: {},
-    isAutomated: m.is_automated
-  }));
-  const eventRows = !interactions ? [] : await db2.sql`
-        select id, start_at, end_at, status, attendees, attendee_person_ids from orbit.calendar_events
-         where user_id = ${userId}::uuid and start_at <= ${now}::timestamptz
-           and cardinality(attendee_person_ids) >= 2 and attendee_count <= ${GROUP_MAX3}::int
-           and (not ${scoped}::boolean or attendee_person_ids && ${focus}::uuid[])`;
-  const events = eventRows.map((e) => ({
-    id: e.id,
-    userId,
-    externalEventId: e.id,
-    startAt: iso2(e.start_at),
-    endAt: iso2(e.end_at) ?? iso2(e.start_at),
-    status: e.status === "cancelled" ? "cancelled" : e.status === "tentative" ? "tentative" : "confirmed",
-    attendees: (e.attendees ?? []).map((a) => ({
-      email: a.email ?? "",
-      responseStatus: a.responseStatus,
-      self: a.self
-    })),
-    attendeePersonIds: e.attendee_person_ids
-  }));
-  const narrow = scoped && !employment && !education && !keep2.has("same_city");
-  const near = new Set(focus);
-  const addrs2 = /* @__PURE__ */ new Set();
-  if (narrow) {
-    for (const t of threadRows) for (const id of t.participant_person_ids ?? []) near.add(id);
-    for (const e of eventRows) {
-      for (const id of e.attendee_person_ids ?? []) near.add(id);
-      for (const a of e.attendees ?? []) if (a.email) addrs2.add(normalizeEmail(a.email));
-    }
-    for (const m of msgRows) {
-      if (m.from_person_id) near.add(m.from_person_id);
-      for (const a of [m.from_addr, ...m.to_addrs ?? [], ...m.cc_addrs ?? []])
-        if (a) addrs2.add(normalizeEmail(a));
-    }
-  }
-  const rows = await db2.query(
-    `select ${TIE_PERSON_COLUMNS} from orbit.people p
-      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
-        and (not $2::boolean or p.id = any($3::uuid[])
-          or exists (select 1 from orbit.person_identities pi
-                      where pi.user_id = $1::uuid and pi.person_id = p.id and pi.kind = 'email'
-                        and pi.value_norm = any($4::text[]))
-          or (p.primary_email is not null and
-              case when lower(trim(p.primary_email)) ~ '@(gmail|googlemail)\\.com$'
-                   then replace(split_part(split_part(lower(trim(p.primary_email)), '@', 1), '+', 1), '.', '')
-                        || '@gmail.com'
-                   else lower(trim(p.primary_email)) end = any($4::text[])))
-      order by p.id`,
-    [userId, narrow, [...near], [...addrs2]]
-  );
-  const loaded = rows.map((r) => r.id);
-  const idRows = !interactions ? [] : await db2.sql`
-        select pi.person_id, pi.kind, pi.value_norm from orbit.person_identities pi
-          join orbit.people p on p.id = pi.person_id
-         where pi.user_id = ${userId}::uuid and pi.kind = 'email' and not p.is_self
-           and (not ${narrow}::boolean or pi.person_id = any(${narrow ? loaded : []}::uuid[]))`;
-  const idsBy = /* @__PURE__ */ new Map();
-  for (const r of idRows) {
-    const arr2 = idsBy.get(r.person_id) ?? [];
-    arr2.push(r);
-    idsBy.set(r.person_id, arr2);
-  }
-  const people = rows.map((r) => toPerson(r, idsBy.get(r.id)));
-  const affKinds = [...employment ? ["employment"] : [], ...education ? ["education"] : []];
-  const affiliations = !affKinds.length ? [] : (await db2.sql`
-          select a.* from orbit.affiliations a join orbit.people p on p.id = a.person_id
-           where a.user_id = ${userId}::uuid and p.merged_into is null and p.deleted_at is null and not p.is_self
-           order by a.id`).map((a) => {
-    const aff = affiliationFromRow({
-      ...a,
-      start_date: day(a.start_date),
-      end_date: day(a.end_date)
-    });
-    return affKinds.includes(aff.kind) ? aff : { ...aff, nameRaw: "", organizationId: void 0 };
-  });
-  const organizations = /* @__PURE__ */ new Map();
-  if (affKinds.length)
-    for (const o of await db2.sql`
-      select id, name, name_norm, domains, size_bucket from orbit.organizations where user_id = ${userId}::uuid`)
-      organizations.set(o.id, {
-        id: o.id,
-        name: o.name,
-        nameNormalized: o.name_norm,
-        domains: o.domains,
-        sizeBucket: o.size_bucket ?? void 0
-      });
-  const inFocus = (t) => !scoped || focus.includes(t.a) || focus.includes(t.b);
-  const out = [];
-  if (interactions || affKinds.length) {
-    const forEdges = people.map(
-      (p2) => employment && education ? p2 : {
-        ...p2,
-        ...employment ? {} : { currentOrganizationRaw: void 0, currentOrganizationId: void 0 },
-        ...education ? {} : { school: void 0 }
-      }
-    );
-    const inferred = inferTies({
-      userId,
-      people: forEdges,
-      affiliations,
-      organizations,
-      threads,
-      events,
-      messages,
-      now
-    });
-    for (const t of inferred) {
-      if (!keep2.has(t.kind) || !inFocus({ a: t.aId, b: t.bId })) continue;
-      out.push({
-        a: t.aId,
-        b: t.bId,
-        kind: t.kind,
-        weight: decayedTieWeight(t, now),
-        confidence: t.confidence,
-        evidence: { ...t.evidence, source: "orbit" },
-        firstSeenAt: t.firstSeenAt,
-        lastSeenAt: t.lastSeenAt
-      });
-    }
-  }
-  if (keep2.has("same_city")) out.push(...sameCityTies(people.filter((p2) => !p2.hiddenAt)).filter(inFocus));
-  for (const part2 of chunks(out, 500)) await upsertTies(db2, userId, part2, now);
-  const upserted = out.length;
-  const kinds = [...keep2];
-  const live = out.map((t) => `${t.a}|${t.b}|${t.kind}`);
-  const gone = await db2.sql`
-    delete from orbit.ties t
-     where t.user_id = ${userId}::uuid and t.kind = any(${kinds}::text[])
-       and (not ${scoped}::boolean or t.a_person_id = any(${focus}::uuid[]) or t.b_person_id = any(${focus}::uuid[]))
-       and not (t.a_person_id::text || '|' || t.b_person_id::text || '|' || t.kind = any(${live}::text[]))
-    returning t.id`;
-  return { upserted, deleted: gone.length };
-}
-async function upsertTies(db2, userId, rows, now) {
-  const payload = rows.map((t) => {
-    const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
-    return {
-      a,
-      b,
-      kind: t.kind,
-      w: Math.min(1, Math.max(0, t.weight)),
-      c: Math.min(1, Math.max(0, t.confidence)),
-      evidence: t.evidence,
-      first: t.firstSeenAt ?? null,
-      last: t.lastSeenAt ?? null
-    };
-  }).filter((r) => r.a !== r.b);
-  if (!payload.length) return;
-  await db2.sql`
-    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
-                            last_seen_at)
-    select ${userId}::uuid, (r ->> 'a')::uuid, (r ->> 'b')::uuid, r ->> 'kind', (r ->> 'w')::real, (r ->> 'c')::real,
-           r -> 'evidence', coalesce((r ->> 'first')::timestamptz, ${now}::timestamptz),
-           coalesce((r ->> 'last')::timestamptz, t.last_seen_at, ${now}::timestamptz)
-      from jsonb_array_elements(${JSON.stringify(payload)}::jsonb) r
-      left join orbit.ties t
-        on t.user_id = ${userId}::uuid and t.a_person_id = (r ->> 'a')::uuid and t.b_person_id = (r ->> 'b')::uuid
-       and t.kind = r ->> 'kind'
-    on conflict (user_id, a_person_id, b_person_id, kind) do update set
-      weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
-      first_seen_at = least(orbit.ties.first_seen_at, excluded.first_seen_at),
-      last_seen_at = excluded.last_seen_at
-    where orbit.ties.weight is distinct from excluded.weight
-       or orbit.ties.confidence is distinct from excluded.confidence
-       or orbit.ties.evidence is distinct from excluded.evidence
-       or orbit.ties.last_seen_at is distinct from excluded.last_seen_at`;
-}
-async function upsertTie(db2, userId, t, now) {
-  const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
-  if (a === b) return;
-  const w = Math.min(1, Math.max(0, t.weight));
-  const c = Math.min(1, Math.max(0, t.confidence));
-  await db2.sql`
-    insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
-                            last_seen_at)
-    values (${userId}::uuid, ${a}::uuid, ${b}::uuid, ${t.kind}, ${w}::real, ${c}::real, ${t.evidence}::jsonb,
-            coalesce(${t.firstSeenAt ?? null}::timestamptz, ${now}::timestamptz),
-            coalesce(${t.lastSeenAt ?? null}::timestamptz,
-                     (select x.last_seen_at from orbit.ties x
-                       where x.user_id = ${userId}::uuid and x.a_person_id = ${a}::uuid and x.b_person_id = ${b}::uuid
-                         and x.kind = ${t.kind}),
-                     ${now}::timestamptz))
-    on conflict (user_id, a_person_id, b_person_id, kind) do update set
-      weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
-      first_seen_at = least(orbit.ties.first_seen_at, excluded.first_seen_at),
-      last_seen_at = excluded.last_seen_at
-    where orbit.ties.weight is distinct from excluded.weight
-       or orbit.ties.confidence is distinct from excluded.confidence
-       or orbit.ties.evidence is distinct from excluded.evidence
-       or orbit.ties.last_seen_at is distinct from excluded.last_seen_at`;
-}
-async function upsertIntroTie(db2, userId, i, now) {
-  await upsertTie(
-    db2,
-    userId,
-    {
-      a: i.introducerId,
-      b: i.introducedId,
-      kind: "introduced_by",
-      weight: 0.85,
-      confidence: 0.95,
-      evidence: {
-        introducerId: i.introducerId,
-        threadIds: [i.threadId],
-        messageId: i.messageId,
-        at: i.at,
-        source: "gmail",
-        text: "Introduced you"
-      },
-      firstSeenAt: i.at,
-      lastSeenAt: i.at
-    },
-    now
-  );
-}
-
 // supabase/functions/_shared/ratelimit.ts
 function sqlTake(db2) {
   return async (bs) => {
@@ -35308,28 +37656,6 @@ function sendDraftHandler(config) {
 // supabase/functions/_shared/sourcing/run.ts
 import Anthropic2 from "npm:@anthropic-ai/sdk@0.133.0";
 
-// packages/core/src/linkedin/headline.ts
-var PARTS = /\s+[|·•]\s+|\s+[–—-]\s+/;
-var AT = /^(.+?)\s+(?:at|@)\s*(.+)$|^(.+?)\s*@\s*(.+)$/i;
-var LEAD_OF = /^((?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|cmo|president|chair(?:man|woman|person)?|managing (?:director|partner)|general partner|partner|owner|principal)(?:\s*(?:&|and|,|\/)\s*(?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|president|chair))*)\s+of\s+(.+)$/i;
-var SENTENCE = /(?<!\b(?:Sr|Jr|Snr|Dr|Mr|Mrs|Ms|St|Prof|Mgr|Asst|Assoc|Eng|Gen|Corp|Co|Inc|Ltd|No|vs|prev|Prev|ex|Ex|approx|U\.S|e\.g|i\.e))\.\s+(?=\p{Lu})/u;
-var NOT_NOW2 = /^(?:former(?:ly)?|ex[\s-]|ex$|previously|prev\.?|past|retired|incoming|future|soon[\s-]to[\s-]be|aspiring|seeking|looking\s+for|open\s+to)\b/i;
-function roleFromHeadline(headline) {
-  const first = headline?.trim().split(PARTS)[0]?.split(SENTENCE)[0]?.trim();
-  if (!first) return {};
-  if (NOT_NOW2.test(first)) return { notCurrent: true };
-  const lead = LEAD_OF.exec(first);
-  if (lead) {
-    const org2 = lead[2].split(/\s*[,;]\s+/)[0].replace(/[.,;!]+$/, "").trim();
-    if (org2 && org2.length <= 60) return { title: lead[1].trim(), org: org2 };
-  }
-  const m = AT.exec(first);
-  if (!m) return { title: first.length <= 80 ? first : void 0 };
-  const title = (m[1] ?? m[3]).trim().replace(/[,;]$/, "");
-  const org = (m[2] ?? m[4]).trim().split(/\s*[,;]\s+|\s+\/\s+/)[0].replace(/\s*\(.*\)$/, "").replace(/[.,;!]+$/, "").trim();
-  return { title: title || void 0, org: org || void 0 };
-}
-
 // packages/core/src/recommend/quality.ts
 var PICTO = /\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu;
 function unnamedProfile(name) {
@@ -35441,16 +37767,16 @@ var MEETING_MAX_PEOPLE = 4;
 var ENGAGEMENT_MIN = 3;
 var CLOSE_LABEL = 4;
 var ADJACENT_MONTHS = 6;
-var DAY12 = 864e5;
-var YEAR2 = 365.25 * DAY12;
+var DAY13 = 864e5;
+var YEAR2 = 365.25 * DAY13;
 var ms = (iso5) => {
   if (!iso5) return void 0;
   const t = Date.parse(iso5);
   return Number.isNaN(t) ? void 0 : t;
 };
 var newest = (...xs) => xs.filter((x) => !!x && ms(x) !== void 0).sort((a, b) => ms(b) - ms(a))[0];
-function recency(at, now) {
-  const t = ms(at);
+function recency(at2, now) {
+  const t = ms(at2);
   if (t === void 0) return 0.85;
   const age = (now.getTime() - t) / YEAR2;
   return age <= 1 ? 1 : age <= 3 ? 0.85 : 0.7;
@@ -35532,7 +37858,7 @@ function connectorEvidence(h, extra = {}) {
   for (const m of h.messages) {
     if (m.automated || m.threadParticipants > CONVERSATION_MAX_PEOPLE || m.words === false) continue;
     const t = ms(m.at);
-    if (t === void 0 || t > now.getTime() + DAY12) continue;
+    if (t === void 0 || t > now.getTime() + DAY13) continue;
     const ch = CHANNEL[m.channel];
     const c = out[ch] ??= { in: 0, out: 0 };
     if (m.direction === "in") c.in++;
@@ -35631,7 +37957,7 @@ function contactStints(affiliations, current) {
     out.push({ org, ...current?.orgId ? { orgId: current.orgId } : {}, current: true });
   return out;
 }
-var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY12;
+var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY13;
 function stintsMeet(a, b, nowMs) {
   if (a.current && b.current) return { when: "now" };
   const bounds = (s) => {
@@ -35643,14 +37969,14 @@ function stintsMeet(a, b, nowMs) {
   const y = bounds(b);
   const lo = Math.max(x.start ?? Number.NEGATIVE_INFINITY, y.start ?? Number.NEGATIVE_INFINITY);
   const hi = Math.min(x.end ?? Number.POSITIVE_INFINITY, y.end ?? Number.POSITIVE_INFINITY);
-  const at = Number.isFinite(hi) && hi < nowMs ? new Date(hi).toISOString() : void 0;
+  const at2 = Number.isFinite(hi) && hi < nowMs ? new Date(hi).toISOString() : void 0;
   if (x.known && y.known) {
-    if (lo <= hi) return { when: "overlap", at };
-    if (lo - hi <= ADJACENT_MS) return { when: "adjacent", at };
+    if (lo <= hi) return { when: "overlap", at: at2 };
+    if (lo - hi <= ADJACENT_MS) return { when: "adjacent", at: at2 };
     return void 0;
   }
   if (lo - hi > ADJACENT_MS) return void 0;
-  return { when: "undated", ...at ? { at } : {} };
+  return { when: "undated", ...at2 ? { at: at2 } : {} };
 }
 
 // packages/core/src/scoring/rapport.ts
@@ -35845,7 +38171,7 @@ for (const table of [FUNCTION_CLASSES]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/scoring/tieScore.ts
 var TIE_MODEL_VERSION = "tie-v2";
-var DAY13 = 864e5;
+var DAY14 = 864e5;
 var YEAR_DAYS = 365;
 var TIE_FEATURES = [
   "log_days_last",
@@ -36016,7 +38342,7 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   const t = now.getTime();
   const when3 = (iso5) => {
     const x = ms2(iso5);
-    if (x === void 0 || x > t + DAY13) return void 0;
+    if (x === void 0 || x > t + DAY14) return void 0;
     return Math.min(x, t);
   };
   const chat = chatDays(h);
@@ -36048,9 +38374,9 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   if (connectedAt !== void 0) seen(connectedAt);
   const never = messages.length === 0 && meetings.length === 0;
   const lastRef = lastTwoWay ?? lastAny;
-  const daysLast = lastRef === void 0 ? void 0 : (t - lastRef) / DAY13;
-  const daysFirst = firstAny === void 0 ? void 0 : (t - firstAny) / DAY13;
-  const decay = (x) => 0.5 ** ((t - x) / DAY13 / YEAR_DAYS);
+  const daysLast = lastRef === void 0 ? void 0 : (t - lastRef) / DAY14;
+  const daysFirst = firstAny === void 0 ? void 0 : (t - firstAny) / DAY14;
+  const decay = (x) => 0.5 ** ((t - x) / DAY14 / YEAR_DAYS);
   let outD = 0;
   let inD = 0;
   let outCount = 0;
@@ -36073,7 +38399,7 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   let meetingSum = 0;
   let meetingCount = 0;
   for (const m of meetings) {
-    if (t - m.t > 2 * YEAR_DAYS * DAY13) continue;
+    if (t - m.t > 2 * YEAR_DAYS * DAY14) continue;
     meetingSum += meetingWeight(m.attendees);
     meetingCount++;
   }
@@ -36201,8 +38527,8 @@ function scoreTie(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGH
   let labelled = false;
   const label3 = history.label;
   if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0) {
-    const at = ms2(label3.at) ?? 0;
-    const newer2 = history.messages.some((m) => !m.automated && (ms2(m.at) ?? 0) > at) || history.meetings.some((m) => (ms2(m.at) ?? 0) > at);
+    const at2 = ms2(label3.at) ?? 0;
+    const newer2 = history.messages.some((m) => !m.automated && (ms2(m.at) ?? 0) > at2) || history.meetings.some((m) => (ms2(m.at) ?? 0) > at2);
     if (!newer2) {
       score = TIE_LABEL_MIDPOINTS[label3.closeness];
       labelled = true;
@@ -36223,7 +38549,7 @@ function scoreTie(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGH
   };
 }
 function anyMeeting(h, now) {
-  const t = now.getTime() + DAY13;
+  const t = now.getTime() + DAY14;
   return h.meetings.some((m) => m.attendees <= 8 && (ms2(m.at) ?? Number.POSITIVE_INFINITY) <= t);
 }
 var SHARE_MASKED_FEATURES = [
@@ -36653,7 +38979,7 @@ function kShortestPaths(g, source, target, k = 3, maxHops = 3) {
 // packages/core/src/graph/route.ts
 var USER_NODE = "user";
 var sigmoid4 = (x) => 1 / (1 + Math.exp(-x));
-var DAY14 = 864e5;
+var DAY15 = 864e5;
 function pAsk(f) {
   return sigmoid4(
     -2 + 4 * Math.max(0, Math.min(100, f.score)) / 100 + 0.8 * Math.max(0, Math.min(1, f.reciprocity ?? 0)) + (f.introducedUserBefore ? 0.6 : 0) + (f.sharesGoalTargetOrg ? 0.3 : 0) - (f.askedRecently ? 0.7 : 0) - (f.owesReply ? 0.5 : 0)
@@ -36740,7 +39066,7 @@ function usable2(p2, now) {
   if (!p2 || p2.hidden) return false;
   if (p2.declinedIntroAt) {
     const t = new Date(p2.declinedIntroAt).getTime();
-    if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY14) return false;
+    if (!Number.isNaN(t) && now.getTime() - t < 90 * DAY15) return false;
   }
   return true;
 }
@@ -36756,7 +39082,7 @@ function strongestSupport(pair, now) {
   return [...pair.ties].filter((t) => SUPPORT_ONLY_TIE_KINDS.has(t.kind)).sort((x, y) => strength(y, now) - strength(x, now))[0];
 }
 function pairIsOld(pair, now) {
-  const cutoff = now.getTime() - OLD_EVIDENCE_YEARS * 365.25 * DAY14;
+  const cutoff = now.getTime() - OLD_EVIDENCE_YEARS * 365.25 * DAY15;
   let newest2 = pair.lastSeenAt ? new Date(pair.lastSeenAt).getTime() : Number.NaN;
   for (const t of pair.ties) {
     const ev = t.evidence;
@@ -36942,7 +39268,7 @@ function rankWarmPaths(input) {
         hops.push({ fromId: from, toId: to, p: a, kind: "strength" });
         p2 *= a;
         const last = input.people.get(to)?.lastContactAt;
-        if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY14) old = true;
+        if (last && now.getTime() - new Date(last).getTime() > OLD_EVIDENCE_YEARS * 365.25 * DAY15) old = true;
         continue;
       }
       const pair = pairs.get(pk(from, to));
@@ -37246,7 +39572,7 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
       select person_id, day, in_count, out_count, group_size, words from orbit.text_days
        where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[]) and (in_count > 0 or out_count > 0)`;
     for (const d of days) {
-      const at = `${day(d.day)}T12:00:00.000Z`;
+      const at2 = `${day(d.day)}T12:00:00.000Z`;
       for (const [direction, n] of [
         ["in", d.in_count],
         ["out", d.out_count]
@@ -37257,7 +39583,7 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
             from_person_id: direction === "in" ? d.person_id : null,
             to_person_ids: direction === "out" ? [d.person_id] : [],
             direction,
-            sent_at: at,
+            sent_at: at2,
             provider: "imessage",
             thread_id: `text:${d.person_id}`,
             automated: false,
@@ -37686,7 +40012,7 @@ async function runConnectorBuild(db2, queue, userId, payload, now, sources) {
 var EXTERNAL_CACHE_MS = 30 * 864e5;
 
 // supabase/functions/_shared/paths/find.ts
-var DAY15 = 864e5;
+var DAY16 = 864e5;
 var TIE_KIND_SET = new Set(TIE_KINDS);
 var personColumns = (hidden) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
        o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
@@ -37727,7 +40053,7 @@ async function graphContext(db2, userId, now, src = NO_SOURCES) {
         join orbit.messages m on m.thread_id = t.id and m.sent_at = t.last_at
        where t.user_id = ${userId}::uuid and t.last_direction = 'in' and t.is_networking
          and t.provider <> all(${src.excluded.providers}::text[])
-         and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY15)}::timestamptz`,
+         and m.from_person_id is not null and t.last_at > ${new Date(now.getTime() - 30 * DAY16)}::timestamptz`,
     db2.sql`
       select a_person_id, b_person_id from orbit.blocked_pairs where user_id = ${userId}::uuid`,
     hiddenPeople(db2, userId, src)
@@ -37755,7 +40081,7 @@ function graphPerson(r, c, now) {
     score: r.score ?? 0,
     reciprocity: num3(r.reciprocity),
     sharesGoalTargetOrg: !!org && c.targetOrgs.has(org.toLowerCase().trim()),
-    askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY15),
+    askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY16),
     introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
     owesReply: c.owes.has(r.id),
     lastContactAt: iso3(r.last_interaction_at) ?? void 0,
@@ -38243,11 +40569,11 @@ var NOT_A_HEADLINE = /^(?:about|experience|education|skills|activity|\.\.\.|…)
 function headlineFrom(text4, name, location) {
   if (!text4) return void 0;
   const lines = text4.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  const at = lines.findIndex(
+  const at2 = lines.findIndex(
     (l) => /^#\s+\S/.test(l) && (!name || norm2(l.replace(/^#\s+/, "")) === norm2(name))
   );
-  if (at < 0) return void 0;
-  const next = lines[at + 1];
+  if (at2 < 0) return void 0;
+  const next = lines[at2 + 1];
   if (!next || next.startsWith("#") || NOT_A_HEADLINE.test(next)) return void 0;
   if (location && norm2(next).startsWith(norm2(location).slice(0, 12))) return void 0;
   const h = plain2(next);
@@ -38386,10 +40712,10 @@ function webAsk(goal, opts = {}) {
   let place = (goal.school ?? goal.orgs?.[0] ?? "").trim();
   let subject = (goal.topic ?? goal.keywords?.join(" ") ?? "").trim();
   if (!place) {
-    const at = text4.match(
+    const at2 = text4.match(
       /\b(?:at|@|from)\s+((?:the\s+)?[\w.&'-]+(?:\s+[\w.&'-]+){0,4}?)(?=\s+(?:for|about|on|who|doing|working|in|studying|researching)\b|[,.;]|$)/i
     );
-    if (at?.[1]) place = at[1].replace(/^the\s+/i, "").trim();
+    if (at2?.[1]) place = at2[1].replace(/^the\s+/i, "").trim();
   }
   let assumedPlace = false;
   if (!place && opts.fallbackPlace?.trim()) {
@@ -38397,7 +40723,7 @@ function webAsk(goal, opts = {}) {
     assumedPlace = true;
   }
   if (!place && !opts.broad) return void 0;
-  subject = (place ? subject.replace(new RegExp(`\\b(?:at|@|from)\\s+${escapeRe6(place)}\\b`, "i"), " ").replace(new RegExp(`\\b${escapeRe6(place)}\\b`, "i"), " ") : subject).replace(ROLE_WORDS, " ").replace(
+  subject = (place ? subject.replace(new RegExp(`\\b(?:at|@|from)\\s+${escapeRe7(place)}\\b`, "i"), " ").replace(new RegExp(`\\b${escapeRe7(place)}\\b`, "i"), " ") : subject).replace(ROLE_WORDS, " ").replace(
     /\b(?:i can|i could|i should|reach out to|write to|talk to|to|contact|email|cold email|source|find|some|a few|new|me|who)\b/gi,
     " "
   ).replace(/\s+/g, " ").trim().replace(/^(?:for|about|on|in|into|doing|working on|studying|researching)\s+/i, "").replace(/\s+(?:for|about|on|in|at)$/i, "").trim();
@@ -38411,7 +40737,7 @@ function webAsk(goal, opts = {}) {
     ...place ? {} : { broad: true }
   };
 }
-var escapeRe6 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var escapeRe7 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var ACADEMIC_ROLE2 = /professor|faculty|pi\b|investigator|postdoc|phd|researcher|scientist/;
 function isAcademic(ask) {
   if (ask.role && ACADEMIC_ROLE2.test(ask.role)) return true;
@@ -39338,14 +41664,14 @@ async function linkedInCall(ctx, relax, q, opts = {}) {
       const p2 = linkedInPerson(item);
       if (!p2.name) continue;
       const h = p2.headline ?? "";
-      const at = h.match(/^(.+?)\s+(?:at|@)\s+(.+)$/i);
+      const at2 = h.match(/^(.+?)\s+(?:at|@)\s+(.+)$/i);
       out.push({
         key: `c${++ctx.seq}`,
         entity: "person",
         name: p2.name,
         ...splitName(p2.name),
-        title: at?.[1]?.trim(),
-        org: at?.[2]?.trim(),
+        title: at2?.[1]?.trim(),
+        org: at2?.[2]?.trim(),
         headline: p2.headline,
         location: p2.location,
         linkedinUrl: p2.linkedinUrl,
@@ -40233,16 +42559,16 @@ function isWorkingDay(key2) {
 }
 var addDays2 = (key2, n) => new Date(Date.parse(`${key2}T00:00:00Z`) + n * DAY_MS2).toISOString().slice(0, 10);
 function workingDayAfter(key2, n) {
-  let at = key2;
+  let at2 = key2;
   if (n === 0) {
-    while (!isWorkingDay(at)) at = addDays2(at, 1);
-    return at;
+    while (!isWorkingDay(at2)) at2 = addDays2(at2, 1);
+    return at2;
   }
   for (let added = 0; added < n; ) {
-    at = addDays2(at, 1);
-    if (isWorkingDay(at)) added++;
+    at2 = addDays2(at2, 1);
+    if (isWorkingDay(at2)) added++;
   }
-  return at;
+  return at2;
 }
 function inWorkingHours(now, tz) {
   const key2 = wallKey(now, tz);
@@ -40266,11 +42592,11 @@ function nextWorkingDaySlot(now, tz, random = Math.random) {
   const key2 = workingDayAfter(wallKey(now, tz), 1);
   return slotOn(key2, tz, random);
 }
-function whenWorking(at, tz, random = Math.random) {
-  if (inWorkingHours(at, tz)) return at;
-  const key2 = wallKey(at, tz);
-  const today = slotOn(key2, tz, random, at.getTime());
-  return today ?? nextWorkingDaySlot(at, tz, random);
+function whenWorking(at2, tz, random = Math.random) {
+  if (inWorkingHours(at2, tz)) return at2;
+  const key2 = wallKey(at2, tz);
+  const today = slotOn(key2, tz, random, at2.getTime());
+  return today ?? nextWorkingDaySlot(at2, tz, random);
 }
 function retrySlot(now, tz, random = Math.random) {
   const { min, max } = WARMUP_AUTO_CAPS.retryAfterMinutes;
@@ -40816,604 +43142,9 @@ function calendarApi(client, userId) {
   };
 }
 
-// supabase/functions/_shared/ingest/people.ts
-var CORE_SOURCE = {
-  gmail: "gmail",
-  calendar: "calendar",
-  contacts: "gmail",
-  linkedin: "linkedin_csv"
-};
-function isHandle(name, email) {
-  const t = (name ?? "").trim();
-  if (!t || /\s/.test(t)) return false;
-  if (t.includes("@")) return true;
-  if (/^[\p{L}\d]+(?:[._][\p{L}\d]+)+$/u.test(t)) return true;
-  if (!email) return false;
-  const squash = (x) => x.toLowerCase().replace(/[._+-]/g, "");
-  return squash(t) === squash(emailLocalPart(email.toLowerCase()).replace(/\+.*$/, ""));
-}
-function notAPerson(email, name) {
-  if (!email?.includes("@")) return false;
-  return isRoleAddress(email) || isAtsSender(email) || isAutomatedSender(email, {}, [], name) || !!name && isRoleName(name);
-}
-function slugOf2(i) {
-  if (i.linkedinSlug) return i.linkedinSlug.toLowerCase();
-  return linkedInSlug(i.linkedinUrl) ?? void 0;
-}
-function urlOf(i) {
-  const fromUrl = normalizeLinkedInUrl(i.linkedinUrl);
-  if (fromUrl) return linkedInProfileUrl(fromUrl, i.linkedinMemberId);
-  if (isLinkedInMemberId(i.linkedinSlug)) return `https://www.linkedin.com/in/${i.linkedinSlug}`;
-  const slug = slugOf2(i);
-  return slug ? `https://www.linkedin.com/in/${slug}` : void 0;
-}
-function nameOf(i) {
-  if (i.firstName || i.lastName) return nameFromParts(i.firstName, i.lastName);
-  if (!i.name || isHandle(i.name, i.email)) return parseName("");
-  return parseName(i.name);
-}
-async function upsertOrganization(db2, userId, name, known) {
-  const norm3 = normalizeCompany(name);
-  if (!name || !norm3) return null;
-  const cached2 = known?.get(norm3);
-  if (cached2) return cached2;
-  const [have] = await db2.sql`
-    select id from orbit.organizations where user_id = ${userId}::uuid and name_norm = ${norm3}`;
-  const [row] = have ? [have] : await db2.sql`
-        insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm3})
-        on conflict (user_id, name_norm) do update set name = orbit.organizations.name
-        returning id`;
-  if (row?.id) known?.set(norm3, row.id);
-  return row?.id ?? null;
-}
-var peopleLockKey = (userId) => `orbit.people:${userId}`;
-async function resolvePeople(db2, userId, input, opts) {
-  const result = { byKey: /* @__PURE__ */ new Map(), created: /* @__PURE__ */ new Set(), merged: /* @__PURE__ */ new Map() };
-  const create = opts.create ?? true;
-  const items = [];
-  const seenKey = /* @__PURE__ */ new Set();
-  for (const raw of input) {
-    if (seenKey.has(raw.key)) continue;
-    seenKey.add(raw.key);
-    items.push(raw);
-  }
-  if (!items.length) return result;
-  return db2.begin(async (tx) => {
-    await tx.sql`select pg_advisory_xact_lock(hashtextextended(${peopleLockKey(userId)}, 0))`;
-    return resolveLocked(tx, userId, items, { now: opts.now, create }, result);
-  });
-}
-async function resolveLocked(db2, userId, items, opts, result) {
-  const { create } = opts;
-  const emails = [...new Set(items.filter((i) => i.email).map((i) => normalizeEmail(i.email)))];
-  const members = [...new Set(items.map((i) => i.linkedinMemberId).filter((x) => !!x))];
-  const slugs = [...new Set(items.map(slugOf2).filter((x) => !!x))];
-  const attendees = [...new Set(items.map((i) => i.unipileAttendeeId).filter((x) => !!x))];
-  const hits2 = await db2.sql`
-    select pi.kind, pi.value_norm as value, coalesce(p.merged_into, p.id) as person_id, true as stored
-      from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
-     where pi.user_id = ${userId}::uuid and p.deleted_at is null
-       and ((pi.kind = 'email' and pi.value_norm = any(${emails}::text[]))
-         or (pi.kind = 'linkedin_member' and pi.value_norm = any(${members}::text[]))
-         or (pi.kind = 'linkedin_slug' and pi.value_norm = any(${slugs}::text[]))
-         or (pi.kind = 'unipile_attendee' and pi.value_norm = any(${attendees}::text[])))
-    union all
-    select 'email', p.primary_email, coalesce(p.merged_into, p.id), false from orbit.people p
-     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.primary_email = any(${emails}::text[])
-    union all
-    select 'linkedin_member', p.linkedin_member_id, coalesce(p.merged_into, p.id), false from orbit.people p
-     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.linkedin_member_id = any(${members}::text[])
-    union all
-    select 'linkedin_slug', p.linkedin_slug, coalesce(p.merged_into, p.id), false from orbit.people p
-     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.linkedin_slug = any(${slugs}::text[])`;
-  const byIdentity = new Map(hits2.map((h) => [`${h.kind}:${h.value}`, h.person_id]));
-  const identities = new Set(hits2.filter((h) => h.stored).map((h) => `${h.kind}:${h.value}`));
-  const found = (i) => i.linkedinMemberId && byIdentity.get(`linkedin_member:${i.linkedinMemberId}`) || i.email && byIdentity.get(`email:${normalizeEmail(i.email)}`) || slugOf2(i) && byIdentity.get(`linkedin_slug:${slugOf2(i)}`) || void 0;
-  const misses = [];
-  const known = [];
-  for (const i of items) {
-    const pid = found(i);
-    if (pid) known.push({ item: i, personId: pid });
-    else if (!(i.email && notAPerson(i.email, i.name) && !i.linkedinMemberId && !slugOf2(i))) misses.push(i);
-  }
-  const names = /* @__PURE__ */ new Set();
-  const lasts = /* @__PURE__ */ new Set();
-  const domains = /* @__PURE__ */ new Set();
-  for (const i of [...misses, ...known.filter((k) => k.item.email).map((k) => k.item)]) {
-    const n = nameOf(i);
-    if (n.normalized) names.add(n.normalized);
-    if (n.last) lasts.add(n.last.toLowerCase());
-    if (i.email) {
-      const d = emailDomain(normalizeEmail(i.email));
-      if (d && !isPersonalEmailDomain(d)) domains.add(d);
-    }
-  }
-  const knownIds2 = [...new Set(known.map((k) => k.personId))];
-  const rows = misses.length || knownIds2.length ? await db2.query(
-    `select ${PERSON_COLUMNS} from orbit.people p
-          where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
-            and (p.name_norm = any($2::text[]) or lower(p.last_name) = any($3::text[]) or p.id = any($5::uuid[])
-              or exists (select 1 from orbit.person_identities pi where pi.person_id = p.id and pi.kind = 'email'
-                           and split_part(pi.value_norm, '@', 2) = any($4::text[])))
-          limit 5000`,
-    [userId, [...names], [...lasts], [...domains], knownIds2]
-  ) : [];
-  const ids = rows.map((r) => r.id);
-  const idRows = ids.length ? await db2.sql`
-        select person_id, kind, value_norm from orbit.person_identities
-         where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[])` : [];
-  const idsBy = /* @__PURE__ */ new Map();
-  for (const r of idRows) {
-    const arr2 = idsBy.get(r.person_id) ?? [];
-    arr2.push(r);
-    idsBy.set(r.person_id, arr2);
-  }
-  const people = rows.map((r) => toPerson(r, idsBy.get(r.id)));
-  const dnm = await db2.sql`
-    select person_a, person_b from orbit.do_not_merge where user_id = ${userId}::uuid`;
-  const orgs = await db2.sql`
-    select id, domains from orbit.organizations
-     where user_id = ${userId}::uuid and cardinality(domains) > 0`;
-  const ctx = {
-    db: db2,
-    userId,
-    now: opts.now,
-    people,
-    doNotMerge: new Set(dnm.map((d) => doNotMergeKey(d.person_a, d.person_b))),
-    orgDomains: new Map(orgs.map((o) => [o.id, o.domains])),
-    result,
-    identities,
-    orgIds: /* @__PURE__ */ new Map()
-  };
-  for (const k of known) {
-    result.byKey.set(k.item.key, k.personId);
-    await attach(ctx, k.personId, k.item);
-    const n = nameOf(k.item);
-    if (!k.item.email || !n.full) continue;
-    const d = resolveIdentity(
-      { email: k.item.email, displayName: n.full, source: CORE_SOURCE[k.item.source] },
-      { people: ctx.people, doNotMerge: ctx.doNotMerge, orgDomains: ctx.orgDomains }
-    );
-    if (d.kind === "match" && d.personId === k.personId)
-      for (const other of d.mergeWith ?? []) await absorb(ctx, k.personId, other);
-  }
-  for (const i of misses) {
-    const again = ctx.people.find(
-      (p2) => i.email && p2.emails.includes(normalizeEmail(i.email)) || i.linkedinMemberId && p2.linkedinMemberId === i.linkedinMemberId
-    );
-    if (again) {
-      result.byKey.set(i.key, again.id);
-      await attach(ctx, again.id, i);
-      continue;
-    }
-    const n = nameOf(i);
-    const inc = {
-      email: i.email,
-      linkedinUrl: urlOf(i),
-      displayName: n.full || void 0,
-      firstName: i.firstName,
-      lastName: i.lastName,
-      companyRaw: i.companyRaw,
-      title: i.title,
-      source: CORE_SOURCE[i.source]
-    };
-    const d = resolveIdentity(inc, {
-      people: ctx.people,
-      doNotMerge: ctx.doNotMerge,
-      orgDomains: ctx.orgDomains
-    });
-    if (d.kind === "role") continue;
-    if (d.kind === "match" || d.kind === "probable") {
-      result.byKey.set(i.key, d.personId);
-      await attach(ctx, d.personId, i);
-      if (d.kind === "match") for (const other of d.mergeWith ?? []) await absorb(ctx, d.personId, other);
-      continue;
-    }
-    if (!create) continue;
-    const pid = await createPerson2(ctx, i);
-    result.byKey.set(i.key, pid);
-    if (d.kind === "suggest") await suggestMerge(db2, userId, d.personId, pid, d.score, d.features);
-  }
-  return result;
-}
-async function absorb(ctx, survivor, loser) {
-  const merged = await mergePeople(ctx.db, ctx.userId, survivor, loser).catch((e) => {
-    if (e instanceof SocialMergeRefused) return false;
-    throw e;
-  });
-  if (!merged) return;
-  ctx.result.merged.set(loser, survivor);
-  const gone = ctx.people.find((p2) => p2.id === loser);
-  const kept = ctx.people.find((p2) => p2.id === survivor);
-  if (gone && kept) {
-    kept.linkedinMemberId ??= gone.linkedinMemberId;
-    kept.linkedinSlug ??= gone.linkedinSlug;
-    kept.linkedinUrl ??= gone.linkedinUrl;
-    kept.currentOrganizationRaw ??= gone.currentOrganizationRaw;
-  }
-  ctx.people = ctx.people.filter((p2) => p2.id !== loser);
-  for (const [k, v] of ctx.result.byKey) if (v === loser) ctx.result.byKey.set(k, survivor);
-}
-async function insertIdentities(ctx, personId, i) {
-  const src = i.identitySource ?? i.source;
-  const at = i.identityAt ?? ctx.now.toISOString();
-  const rows = [];
-  if (i.email?.includes("@")) rows.push(["email", normalizeEmail(i.email), i.email.trim()]);
-  if (i.linkedinMemberId) rows.push(["linkedin_member", i.linkedinMemberId, i.linkedinMemberId]);
-  const slug = slugOf2(i);
-  if (slug) rows.push(["linkedin_slug", slug, urlOf(i) ?? slug]);
-  if (i.unipileAttendeeId) rows.push(["unipile_attendee", i.unipileAttendeeId, i.unipileAttendeeId]);
-  for (const [kind, norm3, raw] of rows) {
-    if (ctx.identities.has(`${kind}:${norm3}`)) continue;
-    await ctx.db.sql`
-      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, created_at)
-      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm3}, ${raw}, ${src}, ${at}::timestamptz)
-      on conflict (user_id, kind, value_norm) do nothing`;
-    ctx.identities.add(`${kind}:${norm3}`);
-  }
-}
-var REPLACEABLE_PHOTO = "^https?://([a-z0-9-]+\\.)*(licdn\\.com|gravatar\\.com)/";
-function linkedInPhotoExpiry(url) {
-  if (!url) return 0;
-  try {
-    const u2 = new URL(url);
-    if (u2.hostname !== "licdn.com" && !u2.hostname.endsWith(".licdn.com")) return 0;
-    const e = Number(u2.searchParams.get("e"));
-    return Number.isFinite(e) && e > 0 ? Math.floor(e) : 0;
-  } catch {
-    return 0;
-  }
-}
-async function attach(ctx, personId, i) {
-  await insertIdentities(ctx, personId, i);
-  const p2 = ctx.people.find((x) => x.id === personId);
-  const n = nameOf(i);
-  const rename = !!p2 && !!n.full && isPlaceholderName(p2);
-  const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
-  const slug = slugOf2(i) ?? null;
-  const email = i.email ? normalizeEmail(i.email) : null;
-  await ctx.db.sql`
-    update orbit.people set
-      display_name = case when ${rename}::boolean then ${n.full} else display_name end,
-      first_name = case when ${rename}::boolean then ${n.first || null} else first_name end,
-      last_name = case when ${rename}::boolean then ${n.last || null} else last_name end,
-      name_norm = case when ${rename}::boolean then ${n.normalized || null} else name_norm end,
-      primary_email = case
-        when ${email}::text is not null
-             and (primary_email is null or email_confidence in ('pattern', 'guess', 'invalid'))
-          then ${email}
-        else primary_email end,
-      email_confidence = case
-        when ${email}::text is not null and email_confidence in ('pattern', 'guess', 'invalid') then null
-        else email_confidence end,
-      linkedin_member_id = coalesce(linkedin_member_id, ${i.linkedinMemberId ?? null}),
-      linkedin_slug = coalesce(linkedin_slug, ${slug}),
-      linkedin_url = coalesce(linkedin_url, ${urlOf(i) ?? null}),
-      headline = coalesce(headline, ${i.headline ?? null}),
-      title = coalesce(title, ${i.title ?? null}),
-      org_id = coalesce(org_id, ${orgId}::uuid),
-      org_raw = coalesce(org_raw, ${orgId ? i.companyRaw.trim() : null}),
-      location = coalesce(location, ${i.location ?? null}),
-      photo_url = case
-        when ${i.photoUrl ?? null}::text is null then photo_url
-        when photo_url is null then ${i.photoUrl ?? null}::text
-        -- LinkedIn's picture links expire after a few weeks: a newer one replaces an older one (or a Gravatar), so
-        -- every pass over the connections keeps the photos working; a photo from anywhere else is kept
-        when ${linkedInPhotoExpiry(i.photoUrl)}::bigint > 0 and photo_url ~* ${REPLACEABLE_PHOTO}
-             and coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0) < ${linkedInPhotoExpiry(i.photoUrl)}::bigint
-          then ${i.photoUrl ?? null}::text
-        else photo_url end,
-      sources = case when ${i.source} = any(sources) then sources else sources || ${[i.source]}::text[] end,
-      first_seen_at = least(first_seen_at, ${i.seenAt ?? null}::timestamptz),
-      linkedin_connected_on = coalesce(linkedin_connected_on, ${i.connectedAt ?? null}::timestamptz)
-    where id = ${personId}::uuid and user_id = ${ctx.userId}::uuid and not is_self`;
-  if (p2) {
-    if (i.email && !p2.emails.includes(normalizeEmail(i.email))) p2.emails.push(normalizeEmail(i.email));
-    if (rename) {
-      p2.displayName = n.full;
-      p2.firstName = n.first;
-      p2.lastName = n.last;
-      p2.nameNormalized = n.normalized;
-    }
-    p2.linkedinMemberId ??= i.linkedinMemberId;
-    p2.linkedinSlug ??= slug ?? void 0;
-  }
-}
-async function createPerson2(ctx, i) {
-  const n = nameOf(i);
-  const email = i.email ? normalizeEmail(i.email) : void 0;
-  const handle = i.email ? emailLocalPart(i.email.trim().toLowerCase().replace(/^.*</, "").replace(/>.*$/, "")).replace(
-    /\+.*$/,
-    ""
-  ) : "";
-  const display = n.full || handle || slugOf2(i) || "Unknown";
-  const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
-  const slug = slugOf2(i) ?? null;
-  const [row] = await ctx.db.sql`
-    insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, primary_email, headline, title,
-                              org_id, org_raw, location, photo_url, linkedin_url, linkedin_slug, linkedin_member_id,
-                              relationship_type, sources, first_seen_at, linkedin_connected_on)
-    values (${ctx.userId}::uuid, ${display}, ${n.first || null}, ${n.last || null},
-            ${n.normalized || display.toLowerCase()}, ${email ?? null}, ${i.headline ?? null}, ${i.title ?? null},
-            ${orgId}::uuid, ${orgId ? i.companyRaw.trim() : null}, ${i.location ?? null}, ${i.photoUrl ?? null},
-            ${urlOf(i) ?? null}, ${slug}, ${i.linkedinMemberId ?? null},
-            ${/recruit/i.test(i.title ?? "") ? "recruiter" : null}, ${[i.source]}::text[],
-            ${i.seenAt ?? ctx.now.toISOString()}::timestamptz, ${i.connectedAt ?? null}::timestamptz)
-    returning *`;
-  const id = row.id;
-  await insertIdentities(ctx, id, i);
-  ctx.people.push(toPerson({ ...row, id }, email ? [{ kind: "email", value_norm: email }] : []));
-  ctx.result.created.add(id);
-  return id;
-}
-async function suggestMerge(db2, userId, a, b, score, features) {
-  const open = await db2.sql`
-    select 1 from orbit.merge_suggestions
-     where user_id = ${userId}::uuid and status = 'open'
-       and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
-  if (open.length) return;
-  await db2.sql`
-    insert into orbit.merge_suggestions (user_id, person_a, person_b, score, features)
-    values (${userId}::uuid, ${a}::uuid, ${b}::uuid, ${score}::real, ${features}::jsonb)`;
-}
-var dedupeArray = (col) => `array(select distinct x from unnest(array_replace(${col}, $2::uuid, $3::uuid)) x)`;
-async function mergePeople(db2, userId, survivor, loser, o = {}) {
-  if (survivor === loser) return false;
-  const picked = !!o.pickedByStudent;
-  if (!picked) await refuseSocialMerge(db2, userId, [survivor, loser]);
-  const [a, b] = survivor < loser ? [survivor, loser] : [loser, survivor];
-  const blocked = picked ? [] : await db2.sql`
-    select 1 from orbit.do_not_merge where user_id = ${userId}::uuid
-       and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
-  if (blocked.length) return false;
-  return db2.begin(async (tx) => {
-    const p2 = [userId, loser, survivor];
-    await tx.query(
-      `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p2
-    );
-    await tx.query(
-      `update orbit.people s set
-         primary_email = coalesce(s.primary_email, l.primary_email), headline = coalesce(s.headline, l.headline),
-         title = coalesce(s.title, l.title), org_id = coalesce(s.org_id, l.org_id), org_raw = coalesce(s.org_raw, l.org_raw),
-         location = coalesce(s.location, l.location), school = coalesce(s.school, l.school),
-         photo_url = coalesce(s.photo_url, l.photo_url), linkedin_url = coalesce(s.linkedin_url, l.linkedin_url),
-         linkedin_slug = coalesce(s.linkedin_slug, l.linkedin_slug),
-         linkedin_member_id = coalesce(s.linkedin_member_id, l.linkedin_member_id),
-         sources = array(select distinct x from unnest(s.sources || l.sources) x),
-         first_seen_at = least(s.first_seen_at, l.first_seen_at),
-         last_interaction_at = greatest(s.last_interaction_at, l.last_interaction_at),
-         do_not_contact = s.do_not_contact or l.do_not_contact
-        from orbit.people l
-       where s.id = $3::uuid and l.id = $2::uuid and s.user_id = $1::uuid and l.user_id = $1::uuid`,
-      p2
-    );
-    await tx.query(
-      `update orbit.people set merged_into = $3::uuid, primary_email = null, linkedin_member_id = null,
-         linkedin_slug = null where id = $2::uuid and user_id = $1::uuid`,
-      p2
-    );
-    await tx.query(
-      `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid`,
-      p2
-    );
-    await tx.query(
-      `update orbit.messages set to_person_ids = ${dedupeArray("to_person_ids")},
-         cc_person_ids = ${dedupeArray("cc_person_ids")}
-       where user_id = $1::uuid and ($2::uuid = any(to_person_ids) or $2::uuid = any(cc_person_ids))`,
-      p2
-    );
-    await tx.query(
-      `update orbit.threads set participant_person_ids = ${dedupeArray("participant_person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(participant_person_ids)`,
-      p2
-    );
-    await tx.query(
-      `update orbit.calendar_events set attendee_person_ids = ${dedupeArray("attendee_person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(attendee_person_ids)`,
-      p2
-    );
-    await tx.query(
-      `update orbit.notes set person_ids = ${dedupeArray("person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(person_ids)`,
-      p2
-    );
-    for (const table of ["affiliations", "chats", "drafts", "facts", "recommendations", "memories"])
-      await tx.query(
-        `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-        p2
-      );
-    await tx.query(
-      `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
-         and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)`,
-      p2
-    );
-    await tx.query(
-      `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p2
-    );
-    await tx.query(
-      `update orbit.intro_requests set target_person_id = case when target_person_id = $2::uuid then $3::uuid else target_person_id end,
-         introducer_person_id = case when introducer_person_id = $2::uuid then $3::uuid else introducer_person_id end
-       where user_id = $1::uuid and $2::uuid in (target_person_id, introducer_person_id)`,
-      p2
-    );
-    await tx.query(
-      `insert into orbit.tie_labels (user_id, person_id, closeness, created_at)
-       select user_id, $3::uuid, closeness, created_at from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid
-       on conflict (user_id, person_id) do nothing`,
-      p2
-    );
-    await tx.query(
-      `delete from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid`,
-      p2.slice(0, 2)
-    );
-    await tx.query(
-      `delete from orbit.tie_scores where user_id = $1::uuid and person_id = $2::uuid`,
-      p2.slice(0, 2)
-    );
-    await tx.query(
-      `delete from orbit.ties where user_id = $1::uuid and (a_person_id = $2::uuid or b_person_id = $2::uuid)`,
-      p2.slice(0, 2)
-    );
-    await tx.query(
-      `update orbit.merge_suggestions set status = 'merged', decided_at = now()
-        where user_id = $1::uuid and status = 'open'
-          and ((person_a = $2::uuid and person_b = $3::uuid) or (person_a = $3::uuid and person_b = $2::uuid))`,
-      p2
-    );
-    await tx.query(
-      `update orbit.merge_suggestions m
-          set person_a = case when m.person_a = $2::uuid then $3::uuid else m.person_a end,
-              person_b = case when m.person_b = $2::uuid then $3::uuid else m.person_b end
-        where m.user_id = $1::uuid and m.status = 'open'
-          and (m.person_a = $2::uuid or m.person_b = $2::uuid)
-          and not exists (
-            select 1 from orbit.merge_suggestions o
-             where o.user_id = m.user_id and o.status = 'open' and o.id <> m.id
-               and $3::uuid in (o.person_a, o.person_b)
-               and (case when m.person_a = $2::uuid then m.person_b else m.person_a end) in (o.person_a, o.person_b))`,
-      p2.slice(0, 3)
-    );
-    await tx.query(
-      `delete from orbit.merge_suggestions where user_id = $1::uuid and status = 'open'
-          and (person_a = $2::uuid or person_b = $2::uuid)`,
-      p2.slice(0, 2)
-    );
-    if (picked) await moveSocialRows(tx, p2);
-    await tx.query(
-      `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-       values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
-               jsonb_build_object('merged', $2::text) || case when $4::text = 'user' then '{"undoable": false}'::jsonb else '{}'::jsonb end)`,
-      [...p2, picked ? "user" : "system"]
-    );
-    return true;
-  });
-}
-async function moveSocialRows(tx, p2) {
-  await tx.query(
-    `update orbit.people s set
-       listed = s.listed or l.listed,
-       source_account = case when s.source_account is not null and l.source_account is null then null
-                             else s.source_account end
-      from orbit.people l
-     where s.id = $3::uuid and l.id = $2::uuid and s.user_id = $1::uuid and l.user_id = $1::uuid`,
-    p2
-  );
-  await tx.query(
-    `update orbit.social_links set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-    p2
-  );
-  await tx.query(
-    `update orbit.social_match_asks k set person_id = $3::uuid
-      where k.user_id = $1::uuid and k.person_id = $2::uuid
-        and not exists (select 1 from orbit.social_match_asks x where x.user_id = $1::uuid and x.platform = k.platform
-                          and x.account_id = k.account_id and x.person_id = $3::uuid)`,
-    p2
-  );
-  await tx.query(
-    `delete from orbit.social_match_asks where user_id = $1::uuid and person_id = $2::uuid`,
-    p2.slice(0, 2)
-  );
-  await tx.query(
-    `update orbit.social_lookups set target_person_id = $3::uuid where user_id = $1::uuid and target_person_id = $2::uuid`,
-    p2
-  );
-  await tx.query(
-    `insert into orbit.social_not_same (user_id, platform, account_id, person_id)
-     select user_id, platform, account_id, $3::uuid from orbit.social_not_same where user_id = $1::uuid and person_id = $2::uuid
-     on conflict do nothing`,
-    p2
-  );
-  await tx.query(
-    `delete from orbit.social_not_same where user_id = $1::uuid and person_id = $2::uuid`,
-    p2.slice(0, 2)
-  );
-  await tx.query(
-    `insert into orbit.text_days (user_id, person_id, day, in_count, out_count, group_size, words)
-     select user_id, $3::uuid, day, in_count, out_count, group_size, words from orbit.text_days
-      where user_id = $1::uuid and person_id = $2::uuid
-     on conflict (user_id, person_id, day) do update set
-       in_count = orbit.text_days.in_count + excluded.in_count,
-       out_count = orbit.text_days.out_count + excluded.out_count,
-       group_size = least(orbit.text_days.group_size, excluded.group_size),
-       words = orbit.text_days.words or excluded.words`,
-    p2
-  );
-  await tx.query(
-    `delete from orbit.text_days where user_id = $1::uuid and person_id = $2::uuid`,
-    p2.slice(0, 2)
-  );
-}
-var SETTLE_PER_RUN = 200;
-async function settleSamePeople(db2, userId) {
-  const survivors = /* @__PURE__ */ new Set();
-  const fold7 = async (survivor, loser) => {
-    try {
-      const merged = await mergePeople(db2, userId, survivor, loser);
-      if (merged) survivors.add(survivor);
-      return merged;
-    } catch (e) {
-      if (e instanceof SocialMergeRefused) return false;
-      throw e;
-    }
-  };
-  const doubles = await db2.sql`
-    select array_agg(p.id order by p.created_at, p.id) as ids,
-           (select pi.person_id from orbit.person_identities pi
-             where pi.user_id = ${userId}::uuid and pi.kind = 'linkedin_member'
-               and pi.value_norm = p.linkedin_member_id limit 1) as owner
-      from orbit.people p
-     where p.user_id = ${userId}::uuid and p.linkedin_member_id is not null and p.deleted_at is null
-       and p.merged_into is null and not p.is_self
-     group by p.linkedin_member_id having count(*) > 1
-     limit ${SETTLE_PER_RUN}`;
-  let sameProfile = 0;
-  for (const d of doubles) {
-    const keep2 = d.owner && d.ids.includes(d.owner) ? d.owner : d.ids[0];
-    for (const id of d.ids) if (id !== keep2 && await fold7(keep2, id)) sameProfile++;
-  }
-  const open = await db2.sql`
-    select person_a, person_b from orbit.merge_suggestions
-     where user_id = ${userId}::uuid and status = 'open' order by score desc limit ${SETTLE_PER_RUN}`;
-  if (!open.length) return { sameProfile, assumed: 0, survivors: [...survivors] };
-  const rows = await db2.query(
-    `select ${PERSON_COLUMNS} from orbit.people p
-      where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self`,
-    [userId]
-  );
-  const asked = [...new Set(open.flatMap((o) => [o.person_a, o.person_b]))];
-  const idRows = await db2.sql`
-    select person_id, kind, value_norm from orbit.person_identities
-     where user_id = ${userId}::uuid and person_id = any(${asked}::uuid[])`;
-  const idsBy = /* @__PURE__ */ new Map();
-  for (const r of idRows) idsBy.set(r.person_id, [...idsBy.get(r.person_id) ?? [], r]);
-  let people = rows.map((r) => toPerson(r, idsBy.get(r.id)));
-  const dnm = await db2.sql`
-    select person_a, person_b from orbit.do_not_merge where user_id = ${userId}::uuid`;
-  const orgs = await db2.sql`
-    select id, domains from orbit.organizations where user_id = ${userId}::uuid and cardinality(domains) > 0`;
-  const doNotMerge = new Set(dnm.map((d) => doNotMergeKey(d.person_a, d.person_b)));
-  const orgDomains = new Map(orgs.map((o) => [o.id, o.domains]));
-  let assumed = 0;
-  for (const o of open) {
-    const a = people.find((p2) => p2.id === o.person_a);
-    const b = people.find((p2) => p2.id === o.person_b);
-    if (!a || !b) continue;
-    if (!assumeSamePair(a, b, { people, doNotMerge, orgDomains })) continue;
-    const linked = (p2) => !!(p2.linkedinMemberId || p2.linkedinSlug);
-    const keep2 = linked(a) === linked(b) ? a.createdAt <= b.createdAt ? a : b : linked(a) ? a : b;
-    const lose = keep2 === a ? b : a;
-    if (!await fold7(keep2.id, lose.id)) continue;
-    assumed++;
-    people = people.filter((p2) => p2.id !== lose.id);
-  }
-  return { sameProfile, assumed, survivors: [...survivors] };
-}
-
 // supabase/functions/_shared/ingest/calendar.ts
 var MEETING_MAX = 8;
-function when(t) {
+function when2(t) {
   if (!t) return void 0;
   const raw = t.dateTime ?? (t.date ? `${t.date}T00:00:00Z` : void 0);
   if (!raw) return void 0;
@@ -41440,9 +43171,9 @@ async function ingestEvents(d, events) {
       out.cancelled += rows.length;
       continue;
     }
-    const startAt = when(e.start);
+    const startAt = when2(e.start);
     if (!startAt) continue;
-    live.push({ ...e, startAt, endAt: when(e.end) ?? startAt });
+    live.push({ ...e, startAt, endAt: when2(e.end) ?? startAt });
   }
   const items = [];
   const lookupOnly = [];
@@ -41521,7 +43252,7 @@ async function ingestEvents(d, events) {
 }
 
 // supabase/functions/orbit-worker/handlers/calendar.ts
-var DAY16 = 864e5;
+var DAY17 = 864e5;
 var PAGES_MAX = 20;
 function calendarHandlers(deps) {
   const google = googleFor(deps);
@@ -41549,8 +43280,8 @@ function calendarHandlers(deps) {
           try {
             page2 = await api.events(
               syncToken ? { syncToken, pageToken } : {
-                timeMin: new Date(now.getTime() - 730 * DAY16).toISOString(),
-                timeMax: new Date(now.getTime() + 90 * DAY16).toISOString(),
+                timeMin: new Date(now.getTime() - 730 * DAY17).toISOString(),
+                timeMax: new Date(now.getTime() + 90 * DAY17).toISOString(),
                 pageToken
               }
             );
@@ -41957,6 +43688,7 @@ function classifyHandlers(deps, agents = { env: {} }) {
       if (!id) return;
       const r = await classifyMessage(ctx.db, userId, id, { now: ctx.now(), claude: deps.claude });
       if (!r.replyClass) return;
+      await moveOnReply(ctx.db, userId, id, r.replyClass, ctx.now());
       const { personId } = await readRapport(ctx.db, userId, id, { claude: deps.claude, llm: r.rapport });
       if (personId)
         await ctx.queue.enqueue({
@@ -42130,1192 +43862,6 @@ function friendHandlers(deps = {}) {
   };
 }
 
-// supabase/functions/_shared/gmail.ts
-var GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
-var GMAIL_UNITS = {
-  list: 5,
-  get: 20,
-  thread: 40,
-  history: 2,
-  profile: 1,
-  watch: 100,
-  sendAs: 1
-};
-var METADATA_HEADERS = [
-  "From",
-  "To",
-  "Cc",
-  "Date",
-  "Subject",
-  "Message-ID",
-  "In-Reply-To",
-  "References",
-  "List-Unsubscribe",
-  "Auto-Submitted",
-  "Precedence"
-];
-function gmailApi(client, userId) {
-  const get = (path, units) => client.request(userId, { url: `${GMAIL_BASE}${path}`, units });
-  return {
-    list: (q, o = {}) => get(`/messages${qs({ q, maxResults: o.maxResults ?? 500, pageToken: o.pageToken })}`, GMAIL_UNITS.list),
-    metadata: (id) => get(
-      `/messages/${encodeURIComponent(id)}${qs({ format: "metadata", metadataHeaders: METADATA_HEADERS })}`,
-      GMAIL_UNITS.get
-    ),
-    thread: (id) => get(`/threads/${encodeURIComponent(id)}${qs({ format: "full" })}`, GMAIL_UNITS.thread),
-    history: (startHistoryId, pageToken) => get(
-      `/history${qs({ startHistoryId, historyTypes: "messageAdded", maxResults: 500, pageToken })}`,
-      GMAIL_UNITS.history
-    ),
-    profile: () => get("/profile", GMAIL_UNITS.profile),
-    watch: (topicName) => client.request(userId, {
-      url: `${GMAIL_BASE}/watch`,
-      method: "POST",
-      body: { topicName, labelIds: ["INBOX", "SENT"], labelFilterBehavior: "include" },
-      units: GMAIL_UNITS.watch
-    }),
-    sendAs: async () => (await get("/settings/sendAs", GMAIL_UNITS.sendAs)).sendAs ?? []
-  };
-}
-function headerMap(part2) {
-  const out = {};
-  for (const h of part2?.headers ?? []) {
-    const k = h.name.toLowerCase();
-    if (!(k in out)) out[k] = h.value;
-  }
-  return out;
-}
-function decodeBody(data) {
-  if (!data) return "";
-  try {
-    const bin = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
-    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-  } catch {
-    return "";
-  }
-}
-function findBody(part2) {
-  const out = {};
-  const walk = (p2) => {
-    if (!p2 || p2.filename && p2.body?.attachmentId) return;
-    const mime = (p2.mimeType ?? "").toLowerCase();
-    if (mime === "text/plain" && out.text === void 0 && p2.body?.data) out.text = decodeBody(p2.body.data);
-    else if (mime === "text/html" && out.html === void 0 && p2.body?.data)
-      out.html = decodeBody(p2.body.data);
-    for (const c of p2.parts ?? []) walk(c);
-  };
-  walk(part2);
-  return out;
-}
-
-// supabase/functions/_shared/ingest/fillBodies.ts
-var FILL_JOB = "sync.gmail.fill_bodies";
-var FILL_THREADS_MAX = 10;
-var IN_FLIGHT = 3;
-function mailText(m) {
-  const { text: text4, html } = findBody(m.payload);
-  return text4 ?? (html !== void 0 ? htmlToText(html) : void 0);
-}
-function storedBody(m) {
-  const body2 = mailText(m);
-  return body2 !== void 0 ? stripQuotedReply(body2) : null;
-}
-async function threadsToFill(db2, userId, threadIds) {
-  if (!threadIds.length) return [];
-  const rows = await db2.sql`
-    select t.id, t.external_id from orbit.threads t
-     where t.user_id = ${userId}::uuid and t.id = any(${threadIds}::uuid[]) and t.provider = 'gmail' and t.is_networking
-       and exists (select 1 from orbit.messages m
-                    where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)`;
-  return rows.map((r) => ({ id: r.id, externalId: r.external_id }));
-}
-async function fillThreadBodies(db2, api, userId, threads) {
-  const out = { filled: 0, read: 0, messageIds: [] };
-  let next = 0;
-  let failed;
-  const worker = async () => {
-    while (!failed && next < threads.length) {
-      const t = threads[next++];
-      try {
-        await fillOne(t);
-      } catch (e) {
-        failed ??= { e };
-      }
-    }
-  };
-  async function fillOne(t) {
-    let full;
-    try {
-      full = await api.thread(t.externalId);
-    } catch (e) {
-      if (e instanceof GoogleApiError && e.status === 404) return;
-      throw e;
-    }
-    out.read++;
-    for (const m of full.messages ?? []) {
-      const body2 = storedBody(m);
-      if (body2 === null) continue;
-      const [row] = await db2.sql`
-        update orbit.messages m set body_text = ${body2}, snippet = coalesce(m.snippet, ${m.snippet ?? null}),
-               updated_at = now()
-         where m.user_id = ${userId}::uuid and m.thread_id = ${t.id}::uuid and m.provider = 'gmail'
-           and m.external_id = ${m.id} and m.body_text is null
-           and exists (select 1 from orbit.threads th where th.id = m.thread_id and th.is_networking)
-        returning m.id`;
-      if (!row) continue;
-      out.filled++;
-      out.messageIds.push(row.id);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, threads.length) }, worker));
-  if (failed) throw failed.e;
-  return out;
-}
-var FILL_WINDOW_DAYS = 180;
-var FILL_BATCH = 20;
-async function nextThreadsToFill(db2, userId, now, after, limit2 = FILL_BATCH) {
-  const since = new Date(now.getTime() - FILL_WINDOW_DAYS * 864e5).toISOString();
-  const rows = await db2.sql`
-    select t.id, t.external_id, coalesce(t.last_at, t.created_at)::text as at from orbit.threads t
-     where t.user_id = ${userId}::uuid and t.provider = 'gmail' and t.is_networking
-       and coalesce(t.last_at, t.created_at) > ${since}::timestamptz
-       and (${after?.at ?? null}::timestamptz is null
-            or (coalesce(t.last_at, t.created_at), t.id) < (${after?.at ?? null}::timestamptz, ${after?.id ?? null}::uuid))
-       and exists (select 1 from orbit.messages m
-                    where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)
-     order by coalesce(t.last_at, t.created_at) desc, t.id desc
-     limit ${limit2}`;
-  return rows.map((r) => ({ id: r.id, externalId: r.external_id, at: r.at }));
-}
-
-// packages/core/src/pipeline/introductions.ts
-var STRONG = 3;
-var GENERIC = 2;
-var THRESHOLD = 2;
-var fold4 = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'");
-var escapeRe7 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var wordRe = (alt, flags) => new RegExp(`(?<![\\p{L}\\p{N}'])(?:${alt})(?![\\p{L}\\p{N}])`, `${flags}u`);
-var sentencesOf2 = (text4) => text4.split(/(?<!\b(?:Co|Inc|Ltd|Corp|Dr|Prof|Mr|Ms|Mrs|Jr|Sr|St|vs|etc|e\.g|i\.e))(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
-var CLAUSE_SPLIT = /\s*(?:[,;:()]|\s-{1,2}\s|[–—]+)\s*/;
-var clausesOf = (sentence2) => sentence2.split(CLAUSE_SPLIT).filter((c) => c.trim());
-var DESC = "(?:(?:my|our|his|her|their)\\s+)?(?:(?:old|former|good|dear|great|close|wonderful)\\s+)?(?:(?:friend|colleague|teammate|coworker|co-worker|advisor|adviser|mentor|manager|boss|partner|classmate|roommate|cofounder|co-founder|student)\\s+)?(?:(?:professor|prof\\.?|dr\\.?|mr\\.?|ms\\.?|mrs\\.?)\\s+)?";
-var MODAL = "(?:should|must|need\\s+to|have\\s+to|ought\\s+to|gotta|have\\s+got\\s+to|'ve\\s+got\\s+to|will\\s+want\\s+to|'ll\\s+want\\s+to|might\\s+want\\s+to|may\\s+want\\s+to|really\\s+should|definitely\\s+should|would\\s+enjoy|'d\\s+enjoy|will\\s+enjoy|'ll\\s+enjoy|'ll\\s+love|will\\s+love)(?:\\s+(?:really|definitely|absolutely|totally|honestly|probably|also))?";
-var CC_STATE = "(?:cc'?d|cc'?ed|cced|copied|on\\s+cc|in\\s+cc|on\\s+(?:this|the)\\s+(?:thread|email|chain)|added(?:\\s+here)?|included|looped\\s+in|on\\s+here|reading\\s+along(?:\\s+on\\s+cc)?)";
-var STUDENT_WORD = "(?:student|junior|sophomore|senior|freshman|undergrad|mentee|candidate|kid)\\b(?!\\s+(?:engineer|manager|associate|analyst|vp|director|designer|partner|scientist|consultant|developer|researcher|lead|banker|trader|recruiter|product|software|data))";
-var BEFORE_NAME = [
-  // "Meet Sam", "please meet Sam", "you should meet Sam", "I'd like you to meet Sam", "I wanted you to meet my
-  // former colleague Sam"
-  new RegExp(
-    `(?:^\\s*(?:(?:and|also|so|now|hi|hey)\\s+)*(?:please\\s+)?|\\bplease\\s+(?:also\\s+)?|\\byou(?:\\s+(?:two|both|all|guys))?\\s+${MODAL}\\s+(?:to\\s+)?(?:also\\s+)?|\\b(?:like|love|want|wanted|get|getting|invite|encourage|asked?)\\s+(?:for\\s+)?you(?:\\s+(?:two|both))?\\s+to\\s+(?:also\\s+)?)(?:meet|get\\s+to\\s+know)\\s+${DESC}$`
-  ),
-  // "introducing you to Sam", "I'd like to introduce Sam", "an introduction to José", "making an intro to Olu"
-  new RegExp(`\\b(?:introduc(?:e|es|ed|ing)|presenting)\\s+(?:you\\s+(?:both\\s+|two\\s+)?to\\s+)?${DESC}$`),
-  new RegExp(`\\bintro(?:duction)?s?\\s+(?:to|for|with)\\s+${DESC}$`),
-  // "connecting you with Kai", "putting you in touch with Marcus", "you have been matched with José"
-  new RegExp(
-    `\\b(?:connect(?:s|ed|ing)?|put(?:ting)?\\s+(?:you\\s+)?in\\s+touch|match(?:ed)?|hook(?:s|ed|ing)?\\s+(?:you\\s+)?up)\\s+(?:you\\s+(?:both\\s+|two\\s+)?)?(?:with|to)\\s+${DESC}$`
-  ),
-  // "you should talk to Ana", "I'd also suggest you talk to David", "for McKinsey questions talk to Siobhan"
-  new RegExp(
-    `(?:^\\s*(?:(?:and|also|so|definitely|honestly|really)\\s+)*|\\b(?:you|u)\\s+(?:${MODAL}|could|can)\\s+(?:also\\s+)?|\\b(?:suggest|recommend)\\s+(?:that\\s+)?(?:you\\s+)?(?:also\\s+)?|\\bquestions?\\s+|\\bworth\\s+|\\b(?:out\\s+of|from|enjoy|benefit\\s+from|value\\s+in)\\s+)(?:talk(?:ing)?|speak(?:ing)?|chat(?:ting)?|connect(?:ing)?|get(?:ting)?\\s+in\\s+touch)\\s+(?:to|with)\\s+${DESC}$`
-  ),
-  // "looping in Ana", "cc'ing Rui", "I've cc'd Olu", "adding Nadia", "copying eli"
-  new RegExp(
-    `\\b(?:loop(?:s|ed|ing)?\\s+in|add(?:s|ed|ing)?|bring(?:s|ing)?\\s+in|cc(?:'?(?:s|ed|d|ing))?|cc-ing|copy(?:ing)?|copied)\\s+(?:in\\s+)?${DESC}$`
-  ),
-  // "pointing you to Ana", "handing you over to Priya", "I'd refer you to Kofi"
-  new RegExp(
-    `\\b(?:point(?:s|ed|ing)?|send(?:s|ing)?|sent|pass(?:es|ed|ing)?|hand(?:s|ed|ing)?|refer(?:s|red|ring)?|direct(?:s|ed|ing)?)\\s+(?:you|u|this(?:\\s+one)?|it)\\s+(?:along\\s+|over\\s+|on\\s+|off\\s+)?(?:to|toward|towards)\\s+${DESC}$`
-  ),
-  // "you're gonna love eli", "you will like Sam"
-  new RegExp(
-    `\\b(?:you're|you\\s+are|ur|you'll|you\\s+will|u\\s+will|u'll)\\s+(?:gonna\\s+|going\\s+to\\s+|really\\s+)?(?:love|like|enjoy)\\s+(?:meeting\\s+|talking\\s+to\\s+)?${DESC}$`
-  ),
-  // "the person you want for rates questions is Marcus", "the one to ask about fraud is Ana"
-  new RegExp(
-    `\\b(?:person|one|guy|people|folks)\\s+(?:you\\s+(?:want|need|should\\s+(?:talk\\s+to|ask|meet))|to\\s+(?:ask|talk\\s+to|speak\\s+(?:to|with)))\\b[^.!?]{0,40}?\\s(?:is|are)\\s+${DESC}$`
-  ),
-  // "+Marcus"
-  /^\s*\+\s*$/,
-  // "Alex, this is Mark", "here is Sam"
-  new RegExp(`^\\s*(?:(?:and|also)\\s+)?(?:this\\s+is|here\\s+is|here's)\\s+${DESC}$`)
-];
-var AROUND_NAME = [
-  [
-    new RegExp(
-      `\\b(?:loop(?:s|ed|ing)?|bring(?:s|ing)?|brought|add(?:s|ed|ing)?|pull(?:s|ed|ing)?)\\s+${DESC}$`
-    ),
-    /^\s+(?:in|into|here)\b(?!\s+on\s+(?:your|the|our|my)\b)/
-  ],
-  // "Alex, say hello to Kenji"; not "say hi to Kenji for me"
-  [
-    /(?:^|\byou\s+should\s+|\bplease\s+|,\s*)\s*say\s+(?:hi|hello|hey)\s+to\s+$/,
-    /^(?!(?:\s+[\p{L}'-]+)?\s+(?:for|when|if|at|from|tomorrow|tonight|on)\b)/u
-  ],
-  // "I thought you and Nadia should meet", "you and Kai would get along"
-  [
-    /\byou\s+(?:and|&)\s+$/,
-    /^(?:\s+[\p{L}'-]+)?\s+(?:should|must|need\s+to|have\s+to|ought\s+to|would|'d|will|'ll|could)\s+(?:really\s+|definitely\s+|totally\s+|also\s+|absolutely\s+)?(?:meet|talk|connect|chat|speak|get\s+(?:to\s+know|along|together|coffee)|know\s+each\s+other|hit\s+it\s+off|compare\s+notes)\b(?!\s+(?:(?:up\s+)?(?:at|in|outside|by)\s+(?:the|our|a|an|\d|reception)|tomorrow|tonight|today|on\s+(?:mon|tue|wed|thu|fri|sat|sun)))/u
-  ],
-  [
-    new RegExp(`\\b(?:asked|told)\\s+${DESC}$`),
-    /^\s+(?:to\s+(?:help|chat|talk|connect|meet|speak|share|join|jump\s+in|chime\s+in|weigh\s+in|get\s+in\s+touch|reach\s+out|email|contact|write|call)|about\s+you|you(?:'d|\s+would|\s+might)\b)/
-  ]
-];
-var AFTER_NAME = [
-  // "Kai (cc'd)", "Mei Lin (cc)", "Grace (copied)", "talk to Siobhan, cc'd here", "Sam's on cc now",
-  // "(David) is copied"; not "Nadia is cc'd for the paperwork"
-  new RegExp(
-    `^\\)?(?:\\s+[\\p{L}'-]+)?(?:\\s+(?:and|&)\\s+[\\p{L}'-]+)?\\s*(?:\\(\\s*(?:also\\s+)?(?:cc|${CC_STATE})(?:\\s+here)?\\s*\\)|,\\s*(?:who\\s+(?:is|'s)\\s+)?${CC_STATE}(?:\\s+here)?\\b|(?:\\s+is|'s|\\s+has\\s+been)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now))?)(?!\\s*,?\\s*(?:and|&)\\s+(?:i|me|myself)\\s+(?:both\\s+|also\\s+|really\\s+|just\\s+)*(?:enjoyed|loved|liked|appreciated|saw|read|reviewed|watched|attended|noticed|heard|judged|interviewed|will|'ll|are|am|would|'d|can|could|look|wanted|want|need|have\\s+(?:reviewed|read|seen|been\\s+(?:reviewing|reading|looking))|were\\s+(?:so\\s+|really\\s+|both\\s+)*(?:impressed|thrilled|blown|delighted|excited|happy|glad|sorry))\\b)(?!\\s*(?:for|so|since|because|as|in\\s+case|to\\s+(?!share|help|answer|talk|chat|walk|tell|explain|give|offer|introduce|connect|meet))\\b)(?!\\s*(?:and\\s+)?(?:will|can|'ll|is\\s+going\\s+to|would)\\s+(?:send|forward|process|handle|share\\s+the|book|schedule|set\\s+up|confirm|add\\s+you|coordinate|bring|walk\\s+you|run\\s+the|track|file)\\b)(?!\\s*(?:and\\s+)?(?:has|have|had|already|just)\\s+(?:already\\s+)?(?:submitted|sent|signed|approved|confirmed|filed|shared|forwarded|reviewed|booked|scheduled|processed)\\b)`,
-    "u"
-  ),
-  // "you will find Ana on cc", "dana is on here too", "Siobhan's email is on this thread"
-  /^(?:\s+[\p{L}'-]+)?(?:'s\s+(?:email|address)\s+is|\s+is|'s)?\s+(?:also\s+|now\s+)?(?:on\s+cc|on\s+here|reading\s+along|on\s+(?:this|the)\s+(?:thread|email|chain))(?:\s+(?:too|now|as\s+well))?\s*(?:[,.!;]|and\b|$)/u,
-  // "Sam said yes", "Kai is happy to talk to you", "José agreed to a conversation", "Ana said she would be glad",
-  // "I spoke to Marcus and he's happy to chat"
-  /^(?:\s+[\p{L}'-]+)?(?:,?\s+and\s+(?:he|she|they))?\s*(?:(?:is|'s|would\s+be|will\s+be|said\s+(?:she|he|they)(?:'d|\s+would)\s+be|is\s+more\s+than)\s+(?:(?:very|really|super|more\s+than|so)\s+)?(?:happy|glad|keen|willing|open|delighted|excited|game)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer|hop|grab)|said\s+yes|agreed\s+to\s+(?:a\s+)?(?:chat|call|talk|conversation|connect|meet|help|speak)|is\s+expecting|knows\s+you\s+(?:might|will|may)|offered\s+to\s+(?:talk|chat|help|speak|meet)|was\s+kind\s+enough\s+to)/u,
-  // "Rui is your person", "Ana is the best person to ask"
-  /^(?:\s+[\p{L}'-]+)?\s*(?:is|'s|would\s+be|will\s+be)\s+(?:your|the\s+(?:right|best|perfect|ideal)|the|a\s+(?:great|good|perfect))\s+(?:person|guy|contact|go-to|one|resource|expert|egg|sounding\s+board)\s*(?:to\s+(?:ask|talk|speak|contact|reach|email)|for\b|i\s+(?:mentioned|told)|$|[,.!;])/u,
-  // "Siobhan is at McKinsey and offered to share her experience"
-  /^[^.!?]{0,60}?\b(?:has\s+(?:kindly\s+)?)?(?:offered|agreed|volunteered)\s+to\s+(?:talk|chat|help|speak|meet|share|answer|walk|run|do|give|be\s+your)/u,
-  // "Rui runs the platform team and is now cc'd", "Marcus has been at Goldman for six years and is on this thread"
-  new RegExp(
-    `^[^.!?]{0,70}?\\band\\s+(?:is|'s|are)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:[.!,;]|$)`,
-    "u"
-  ),
-  // "Sam and Rui are both at Contoso and would be glad to talk", "Mark is our design lead and happy to chat"
-  /^[^.!?]{0,60}?\b(?:(?:would|'d|will|'ll)\s+be|is|are|and)\s+(?:very\s+|more\s+than\s+|really\s+|super\s+)?(?:happy|glad|keen|delighted|willing)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer)/u,
-  // "Tom is the person I mentioned", "Olu is the friend I mentioned"
-  /^(?:\s+[\p{L}'-]+)?\s*(?:\([^)]*\)\s*)?(?:is|was)\s+the\s+(?:[\p{L}'-]+\s+){0,3}?(?:i|we)\s+(?:mentioned|told\s+you\s+about|spoke\s+(?:about|of)|was\s+telling\s+you\s+about)/u
-];
-var MEETING_AFTER = /^(?:\s+[\p{L}'-]+)?\s*(?:(?:and|&)\s+[\p{L}\s]{0,30}?)?(?:at\s+(?:the|our|a|an|\d|reception)|in\s+(?:the|our|front)\b|outside\b|downstairs\b|by\s+the\b|on\s+(?:mon|tue|wed|thu|fri|sat|sun)|tomorrow|tonight|today|this\s+(?:week|morning|afternoon|evening|weekend)|next\s+(?:week|month)|in\s+person|for\s+(?:coffee|lunch|dinner|drinks|breakfast)|after\s+class)/u;
-var GENERIC_CUES = [
-  /\bintroduc(?:e|es|ed|ing)\s+(?:you|y'all|both\s+of\s+you|you\s+both|you\s+two|the\s+two\s+of\s+you|each\s+other)\b(?!rsel)/,
-  /\b(?:make|makes|making|made|do|doing)\s+(?:an?\s+|the\s+|this\s+)?(?:quick\s+|brief\s+|virtual\s+|warm\s+|e-?mail\s+)?intro(?:duction)?s?\b/,
-  /\b(?:quick|brief|virtual|warm|e-?mail|double\s+opt-?in)\s+intro(?:duction)?s?\b/,
-  /\bconnect(?:ing)?\s+(?:you\s+(?:two|both|all|here|as\s+promised)\b|the\s+two\s+of\s+you|you\s*$)/,
-  /\bput(?:ting)?\s+you\s+(?:two\s+|both\s+)?in\s+touch\b/,
-  /\byou\s+(?:two|both|all)\s+(?:should|need\s+to|must|have\s+to|gotta|ought\s+to|will|'ll|would|can|could|might)\s+(?:really\s+|definitely\s+|totally\s+|also\s+)?[\p{L}]+/u,
-  /\blet\s+you\s+(?:two|both)\b/,
-  /\bfor\s+you\s+(?:two|both)\s+to\b/,
-  /\b(?:he|she|they)\b[^.!?]{0,60}?\b(?:offered|agreed|volunteered)\s+to\s+(?:talk|chat|help|speak|meet|share|answer|be\s+your)/,
-  /\b(?:he|she|they)\s+(?:said\s+(?:he|she|they)\s+)?(?:would|'d|will|'ll)\s+love\s+to\s+(?:hear|chat|talk|meet|help|connect)\b/,
-  // "He founded Adeyemi & Co. and is copied here", "He is copied on this email"
-  new RegExp(
-    `\\b(?:he|she|they)\\b[^.!?]{0,60}?\\b(?:is|are|'s|'re|has\\s+been)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:and\\b|[,.!:;]|$)`
-  ),
-  /\b(?:person|name|contact)s?\s+for\s+your\s+list\b/,
-  /\bput(?:ting)?\b[^.!?]{0,40}?\bon\s+(?:this|the\s+same|a|one)\s+(?:thread|email|chain)\b/,
-  new RegExp(`\\b(?:he|she|they)\\b[^.!?]{0,60},\\s*${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`),
-  /\b[\p{L}'-]+\s+and\s+you\s+(?:need|should|have|ought)\s+to\s+(?:talk|meet|connect|chat)\b/u,
-  /\b(?:find|see)\s+(?:him|her|them)\s+(?:on\s+cc|copied|cc'?d|here|on\s+(?:this|the)\s+(?:thread|email))\b/,
-  /\b(?:copied|cc'?d|cc'?ing|looped\s+in|added|adding|introducing|meet)\s+(?:two|three|a\s+few|some|a\s+couple\s+of)\s+(?:friends|people|colleagues|folks|contacts|names)\b/,
-  new RegExp(`^\\s*(?:and\\s+)?(?:is|are)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`),
-  /\b(?:you\s+(?:and|&)\s+[\p{L}'-]+|you\s+(?:two|both))\s+(?:would|will|'d|'ll|should)\s+(?:really\s+)?(?:get\s+along|hit\s+it\s+off|click|have\s+(?:a\s+lot|plenty|lots)\s+to\s+(?:talk|discuss))/u,
-  // "he'd be happy to talk", "said she'd make time for you"
-  /\b(?:he|she|they)(?:'d|\s+would|'s|\s+is|\s+are|'re)\s+(?:be\s+)?(?:very\s+|more\s+than\s+|really\s+)?(?:happy|glad|keen|willing|open|delighted)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer)|\b(?:he|she|they)(?:'d|\s+would|'ll|\s+will)\s+(?:make|find)\s+(?:some\s+)?time\b/,
-  /\bover\s+to\s+you\s+(?:two|both)\b/,
-  /\btake\s+it\s+from\s+here\b/,
-  /\b(?:i'?ll|i\s+will|let\s+me)\s+(?:now\s+)?(?:step\s+back|bow\s+out|get\s+out\s+of\s+the\s+way|drop\s+off(?:\s+(?:the|this)\s+thread)?)\b/,
-  /\b(?:should|ought\s+to)\s+know\s+each\s+other\b/,
-  /\b(?:people|folks|friends|contacts|someone|somebody|a\s+person|a\s+friend|a\s+colleague)\s+(?:to\s+meet|you\s+should\s+(?:meet|talk\s+to|know|speak\s+(?:to|with))|worth\s+(?:meeting|knowing|talking\s+to)|to\s+(?:know|talk\s+to))\b/,
-  /\bexpecting\s+(?:your|you\b|to\s+hear)/,
-  new RegExp(
-    `\\b(?:both|they|he|she)(?:\\s+(?:are|is|have\\s+been|has\\s+been)|'re|'s)?\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:and\\b(?!\\s+(?:will|can|'ll))|[,.!:;]|$)`
-  ),
-  new RegExp(
-    `\\b(?:he|she|they)\\s+(?:is|'s|are)\\s+(?:a|an)\\s+(?:[\\p{L}'&-]+\\s+){0,4}?${STUDENT_WORD}`,
-    "u"
-  ),
-  /\b(?:he|she|they)\s+knows?\s+you\s+(?:might|will|may)\b/,
-  /\bhere\s+is\s+the\s+(?:student|junior|sophomore|senior|freshman|candidate|mentee)\b/,
-  /\b(?:the|a|my|our)\s+(?:[\p{L}'-]+\s+){0,3}?(?:student|junior|sophomore|senior|freshman|undergrad|mentee|candidate|kid)(?:\s+(?:founder|engineer|researcher|designer|developer|builder))?\s+(?:i|we)\s+(?:mentioned|told\s+you\s+about|mentor|spoke\s+(?:about|of))\b/u
-];
-var studentDescription = (student) => new RegExp(
-  `(?<![\\p{L}])(?:${student})(?:\\s*\\([^)]*\\))?\\s+(?:is|'s)\\s+(?:a|an|the|my|our)\\s+(?:[\\p{L}'&-]+\\s+){0,4}?${STUDENT_WORD}`,
-  "iu"
-);
-var THANKS = "(?:thanks|thank\\s+(?:you|u|ya)|thanku|thx|thnx|ty|tysm|many\\s+thanks|much\\s+appreciated|appreciate[ds]?|grateful|gracias|merci|danke|grazie|obrigad[oa])";
-var INTRO_OBJECT = "(?:intro(?:duction)?s?\\b(?!\\s+to\\s+(?:the|our|my|a|an|this|that|your)\\b|\\s+(?:request|ask|offer)s?\\b)|introducing\\s+(?:us|me)|presentacion|connection|connecting\\s+(?:us|me)|loop(?:ing)?\\s+me\\s+in|the\\s+cc|cc'?ing\\s+me|thinking\\s+of\\s+me|putting\\s+us\\s+in\\s+touch|(?:the\\s+)?match|pairing|referral|setting\\s+(?:this|it|us)\\s+up|making\\s+this\\s+happen)";
-var INTRO_THANKS = [
-  /\b(?:for|on|re|about)\s+the\s+(?:kind\s+|warm\s+|quick\s+|lovely\s+)?intro(?:duction)?\b(?!\s+to\s+(?:the|our|my|a|an|this|that|your)\b|\s+(?:request|ask|offer)s?\b)/,
-  new RegExp(`\\b${THANKS}\\b[^.!?]{0,40}?\\b${INTRO_OBJECT}`),
-  /\b(?:great|lovely|wonderful|perfect|fantastic|awesome|amazing|kind|nice|thoughtful|generous)\s+(?:intro(?:duction)?|connection)\b/,
-  /\b(?:connected|introduced)\s+us\b|\bput\s+us\s+in\s+touch\b|\bany\s+friend\s+of\b/
-];
-var BARE_THANKS = new RegExp(
-  `^\\s*(?:(?:and|haha|lol|oh|ah|aw+|wow|omg|ok|okay)\\s+)*${THANKS}(?:\\s+(?:so\\s+much|again|a\\s+lot|a\\s+ton|a\\s+million|both|as\\s+always|as\\s+ever|once\\s+again))?(?:\\s+[\\p{L}'-]+)?\\s*[!.]*\\s*$`,
-  "u"
-);
-var BCC = /\b(?:mov(?:e|ed|es|ing)\s+(?:[\p{L}'-]+\s+){0,2}?to\s+bcc|to\s+bcc\b|bcc'?(?:ing|ed|d)\b|in\s+bcc\b|on\s+bcc\b)|^\s*bcc'?d?\s*$/u;
-var INTRO_REQUEST = /\bintro(?:duction)?\s+(?:request|ask)s?\b|\brequest(?:ing|ed)?\s+(?:for\s+)?(?:an?\s+)?intro(?:duction)?\b|\bask(?:ed|ing)?\s+(?:me\s+)?for\s+(?:an?\s+)?intro(?:duction)?\b/;
-var INTRODUCES_THING = /\bintroduc(?:e|es|ed|ing)\s+(?:you\s+to\s+)?(?:my|our|the|a|an|this|these|some)\s+(?:[\p{L}'-]+\s+){0,3}?(?:schedule|calendar|process|program|programme|policy|policies|tool|tools|system|platform|newsletter|series|sessions?|hours|format|portal|app|feature|course|class|workshop|events?|initiative|guidelines?|rules?|website|site|handbook|sheet|form|way|plan|version|update|changes?|curriculum|syllabus|office|space|lab|club|group\s+chat|channel|podcast|blog|survey|deadline|timeline|structure|rotation|cohort)\b/u;
-var TECH_CONNECT = /\b(?:connect(?:s|ed|ing)?|log(?:ging)?\s+in)\s+(?:to|with|into)\s+(?:the\s+|a\s+|your\s+|our\s+)?(?:zoom|vpn|wi-?fi|wireless|network|internet|portal|drive|shared\s+drive|server|call|meeting|link|webinar|platform|app|system|database|printer|account|teams|slack|stream|room|projector|display|screen|bluetooth|hotspot|guest\s+network)\b|\b(?:trouble|problems?|issues?|difficulty|difficulties)\s+(?:connecting|with\s+(?:the\s+|your\s+)?connection)\b/;
-var SCHEDULER_ROLE2 = /\b(?:ea|executive\s+assistant|assistant|chief\s+of\s+staff|scheduler|coordinator|who\s+(?:manages|runs|handles|keeps)\s+my\s+(?:calendar|schedule|diary))\b/;
-var SCHEDULER_TASK = /\bto\s+(?:help\s+)?(?:set\s+up|find|schedule|book|coordinate|arrange|lock\s+in|nail\s+down|grab|get)\s+(?:a\s+|some\s+)?(?:time|times|slot|slots|\d+\s*(?:min(?:ute)?s?)|call|meeting|chat)\b|\bfor\s+scheduling\b|\bto\s+schedule\b|\b(?:find|book|grab|schedule|set\s+up|get|hold)\s+us\s+(?:a\s+|some\s+)?(?:time|slot|\d+\s*(?:min(?:ute)?s?)|call|meeting|room)\b|\bfind\s+(?:a\s+)?(?:slot|time)\s+for\s+us\b/;
-var OFFER_QUESTION = /\b(?:would\s+you\s+like\s+(?:me\s+)?to|(?:do\s+you\s+)?want\s+me\s+to|shall\s+i|should\s+i|would\s+it\s+help\s+if\s+i)\s+(?:\w+\s+){0,2}?(?:introduc|connect|put\s+you|make\s+(?:an?\s+)?intro|intro)/;
-var OFFER_UNNAMED = /\b(?:introduc(?:e|ing)|connect(?:ing)?|put(?:ting)?\s+you\s+in\s+touch|intro(?:duction)?s?)\s+(?:you\s+)?(?:to|with)\s+(?:someone|somebody|anyone|anybody|a\s+few|a\s+couple|a\s+handful|some|several|other|more|people|folks|others)\b/;
-var ADMIN_PURPOSE = new RegExp(
-  [
-    "\\bfor\\s+(?:the\\s+|your\\s+|any\\s+)?(?:paperwork|visibility|awareness|context|reference|records?|onboarding|logistics|forms?|offer\\s+letter|background\\s+check|benefits|payroll|reimbursements?|expenses?|invoices?|badges?|compliance|approval|sign-?off|fyi)\\b",
-    "\\bfor\\s+(?:the\\s+|your\\s+|any\\s+)?(?:contract|paperwork|legal|visa|tax|payroll|benefits|housing|relocation|logistics|travel|billing|grading)\\s+questions?\\b",
-    "\\bfyi\\b|\\bkeep(?:ing)?\\s+(?:[\\p{L}'-]+\\s+){1,2}in\\s+the\\s+loop\\b",
-    // "so he's in the loop on the judging schedule", "to keep her posted", "so he's aware of the regrade"
-    "\\bso\\s+(?:that\\s+)?(?:he|she|they)(?:'s|'re|\\s+is|\\s+are|\\s+stays?|\\s+can\\s+stay)\\s+(?:also\\s+)?(?:in\\s+the\\s+loop|aware|informed|up\\s+to\\s+speed|in\\s+the\\s+know|across|posted)\\b",
-    "\\bkeep(?:s|ing)?\\s+(?:him|her|them|[\\p{L}'-]+)\\s+(?:posted|informed|updated|in\\s+the\\s+know|up\\s+to\\s+speed|aware)\\b",
-    "\\bso\\s+(?:that\\s+)?(?:he|she|they)\\s+(?:sees?|can\\s+see|gets?|hears?|is\\s+aware)\\b",
-    "\\bsince\\s+(?:he|she|they)(?:'s|'re|\\s+is|\\s+are)\\s+(?:coordinating|organizing|organising|handling|managing|approving|processing|in\\s+charge\\s+of)\\b",
-    "\\b(?:who|that)\\s+(?:handles|processes|manages|coordinates|owns|approves|will\\s+(?:handle|process|send|issue|book|update|file|approve)|can\\s+(?:process|issue|update|file|approve))\\s+(?:(?:our|the|your|all|any)\\s+)?(?:[\\p{L}-]+\\s+){0,2}?(?:applications?|paperwork|onboarding|logistics|forms?|badges?|payroll|benefits|reimbursements?|scheduling|travel|contracts?|i-9|invoices?|expenses?|grades?|access|laptop|accounts?)\\b",
-    "\\bfrom\\s+(?:(?:our|the)\\s+)?(?:hr|human\\s+resources|people\\s+ops|payroll|legal|facilities|benefits|it\\s+(?:team|department|office))\\b|\\b(?:on|in)\\s+(?:our|the)\\s+(?:hr|human\\s+resources|people\\s+ops|payroll|legal|facilities|benefits|it)\\s+(?:team|department|office)\\b",
-    "\\bto\\s+(?:process|sort\\s+out|issue|file|approve|finalize|finalise|update\\s+your)\\b",
-    "\\bso\\s+(?:he|she|they)\\s+(?:has|have|knows|can\\s+(?:update|process|send|issue|book|file|approve|add|track|confirm))\\b",
-    "\\b(?:has|have|holds|needs)\\s+your\\s+(?:[\\p{L}-]+\\s+){0,2}?(?:forms?|paperwork|receipts?|availability|address|documents?|contract|badge|invoices?|expenses?|details)\\b",
-    "\\b(?:cc'?d|copied|looped\\s+in|on\\s+cc|included)\\s+(?:as|since\\s+(?:he|she|they))\\s+(?:the\\s+|our\\s+)?(?:[\\p{L}-]+\\s+)?coordinat\\w*",
-    "\\bfor\\s+your\\s+(?:it\\s+)?(?:setup|set-up|laptop|access|accounts?|equipment)\\b",
-    "\\bquestions?\\s+about\\s+(?:the\\s+|your\\s+)?(?:deadlines?|dates?|logistics|paperwork|forms?|timing|start\\s+dates?|application\\s+(?:process|portal)|reimbursements?|housing|relocation|visas?)\\b"
-  ].join("|"),
-  "u"
-);
-var SUBJECT_INTRO = /\b(?:intro(?:duction)?s?|introducing|connecting)\b(?!\s+(?:call|chat|deck|meeting|session|class|course|video|slides|program|reading|to\s+(?:the|our|my|a|an|this|that|your)\b))/;
-var SUBJECT_PAIR = /([\p{L}][\p{L}'-]*)(?:\s+[\p{L}][\p{L}'-]*)?(?:\s*\([^)]*\))?\s*(?:<>|<->|\/\/|\/|\bx\b|\+|&)\s*([\p{L}][\p{L}'-]*)/gu;
-var REPLY_PREFIX = /^\s*(?:(?:re|aw|sv|antw|r)\s*:\s*)+/i;
-var FORWARD_PREFIX = /^\s*(?:(?:fwd?|wg|tr)\s*:\s*)+/i;
-var DESCRIBED = /^(?:\s+[\p{L}'-]+)?\s+(?:(?:is|'s|was)\s+(?:now\s+|also\s+)?(?:a|an|the|on|in|at|my|our|one)\b|(?:runs|leads|heads|manages|works|worked|did|went|started|founded|built|covers|trades|invests|owns|spent|joined|moved|made|switched)\b)/u;
-var notPresenting = (n) => new RegExp(
-  [
-    `\\b${n}\\s+(?:and|&)\\s+(?:i|me|myself)\\b|\\b(?:i|me)\\s+(?:and|&)\\s+${n}\\b|\\bwith\\s+${n}\\b`,
-    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:will|would|'ll|might|may|can|could)\\s+(?!(?:also\\s+)?be\\s+(?:a\\s+|the\\s+)?(?:great|good|helpful|useful|happy|glad|perfect|right|best|wonderful|fantastic)\\b)`,
-    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:says|said(?!\\s+(?:yes|(?:he|she|they)(?:'d|\\s+would)))|mentioned|enjoyed|loved|liked|took|looked|reviewed|read|submitted|presented|wrote|sent|asked|ran|hosted|recommended|organized|organised)\\b`,
-    `\\b${n}\\s+(?:is|'s)\\s+(?:joining|coming|presenting|organizing|hosting|running|speaking|judging|my\\s+(?:manager|boss|coordinator))\\b`,
-    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:is|'s|has\\s+been)\\s+(?:${CC_STATE})(?:\\s+here)?\\s+(?:for|so|since|to|because|as|in\\s+case)\\b`,
-    `\\bmeet(?:ing)?\\s+${n}\\b`,
-    `^\\s*(?:hi\\s+|hey\\s+)?${n}\\s*,[^.!]*\\?\\s*$|^\\s*${n}\\s*,\\s*(?:please|could\\s+you|can\\s+you|would\\s+you)\\b`
-  ].join("|"),
-  "u"
-);
-var ARRANGES_MEETING = /\blet'?s\s+meet\b|\bmeet\s+(?:you|u|me|us|up|there)\b|\b(?:great|nice|lovely|good|pleasure|fun)\s+(?:to\s+)?meet(?:ing)?\b|\bcome\s+(?:meet|say)\b|\bjoin\s+(?:us|you)\b|\bsee\s+you\s+(?:there|then)\b|\b(?:want|like)\s+to\s+meet\b|\bcan\s+we\s+meet\b/;
-var WORK_SPLIT = /\byou\s+(?:own|take|handle|have)\s+the\b|\b(?:paired|partnered|teamed\s+up)\b|\b(?:proposals?|drafts?|reports?)\s+(?:are|is)\s+due\b|\b(?:course|teaching)\s+staff\b|\bgraders?\b/;
-var roleDescribed = (n) => new RegExp(
-  `\\b${n}\\)?(?:\\s+[\\p{L}'-]+)?(?:\\s*\\([^)]*\\))?\\s*(?:(?:is|'s)\\s+(?:now\\s+|also\\s+)?(?:a|an|our|my|their)\\s+(?:[\\p{L}'&-]+\\s+){0,4}?(?:engineer|scientist|analyst|associate|partner|vp|director|manager|designer|founder|investor|angel|lead|head|recruiter|banker|trader|consultant|professor|researcher|alum|alumna|alumnus|friend|colleague|mentor|pm|developer|architect|principal)\\b|(?:is|'s)\\s+(?:now\\s+)?(?:at\\s+\\p{Lu}|on\\s+the\\s+[\\p{L}\\s-]{0,30}?team\\b|in\\s+(?:restructuring|analytics|banking|consulting|product|design|engineering|recruiting|growth|sales|trading)\\b)|\\s(?:runs|leads|heads|manages|works\\s+(?:at|on|in)|covers|trades|invests|owns|sits\\s+on|does\\s+[\\p{L}-]+\\s+at)\\b)`,
-  "iu"
-);
-var POSSIBLE_TALK = /\b(?:talk(?:ing)?\s+(?:to|with)|chat(?:ting)?\s+(?:to|with)|speak(?:ing)?\s+(?:to|with)|ask\s+(?:him|her|them)|questions|advice|help\s+you|happy\s+to\s+help|glad\s+to\s+help|learn\s+from|hear\s+from|get\s+in\s+touch|reach\s+out|write\s+to|knows?\b|insights?|perspective|went\s+through|did\s+the\s+same|same\s+(?:path|program|rotation|switch|jump)|(?:great|good|right|best)\s+(?:person|resource|contact)|generous\s+with|worth\s+(?:a\s+)?(?:chat|call|talking|conversation)|mentor(?:s|ed|ing)?|loves?\s+helping|happy\s+to|glad\s+to|say\s+(?:hi|hello)|(?:plenty|lots|a\s+lot)\s+to\s+talk\s+about)/;
-var POSSIBLE_PRESENTING = /\b(?:meet|e-?meet|introduc\w*|intros?|connect(?:ing)?|loop(?:ing|ed)?\s+in|cc'?(?:d|ed|ing)?|copy(?:ing)?|copied|adding|added|bring(?:ing)?\s+in|put(?:ting)?\s+you|in\s+touch|over\s+to\s+you|take\s+it\s+from\s+here|each\s+other|you\s+(?:two|both))\b/;
-var POSSIBLE_ROLE = "(?:who\\s+(?:runs|leads|heads|works|worked|did|went|is|was|has|knows|built|started|founded|joined|spent|covers|manages)|(?:is|'s|was)\\s+(?:now\\s+)?(?:a|an|at|on|in|the|my|our|one)\\b|(?:runs|ran|leads|led|heads|manages|works|worked|did|went|started|founded|built|covers|trades|invests|joined|spent|switched|graduated|studied|interned|taught|mentors))";
-var POSSIBLE_COUNTER = (n) => new RegExp(
-  [
-    `\\b${n}(?:\\s+[\\p{L}'-]+)?(?:\\s*\\([^)]*\\))?\\s+(?:and|&)\\s+(?:i|me|myself)\\b|\\b(?:i|me)\\s+(?:and|&)\\s+${n}\\b`,
-    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:will|'ll|is\\s+going\\s+to|is|'s)\\s+(?:send|forward|share|bring|book|schedule|set\\s+up|confirm|handle|process|run|host|give|giving|present|presenting|join|joining|cover|covering|lead|leading|organize|organizing|putting\\s+together|teach|teaching|judge|judging|sit\\s+in|sitting\\s+in)\\b`,
-    `\\b${n}(?:\\s+[\\p{L}'-]+)?\\s+(?:says|mentioned|enjoyed|loved|liked|took|looked|reviewed|read|submitted|presented|wrote|sent|asked|hosted|recommended|organized|organised|moved|approved|set\\s+up|made|gave|shared|forwarded|booked|signed|added\\s+you|demoed|needs|wants|has\\s+(?:already|your))\\b`,
-    `\\b(?:see|saw|seeing|thank|thanks|congratulate)\\s+(?:you\\s+and\\s+)?${n}\\b|\\b${n}\\s+(?:let\\s+me\\s+know|told\\s+me)\\b`,
-    `\\b${n}(?:\\s+[\\p{L}'-]+)?(?:\\s*\\([^)]*\\))?\\s+(?:submitted|judged|posted|approved|went\\s+through\\s+your|(?:is|'s)\\s+(?:my|our)\\s+(?:manager|boss|coordinator|ta|assistant)|(?:is|'s)\\s+running|would\\s+know\\s+better)\\b`,
-    `\\b${n}'s\\s+(?:talk|lecture|class|session|presentation|team\\s+(?:dinner|offsite|event)|birthday|party|wedding)\\b`
-  ].join("|"),
-  "u"
-);
-var POSSIBLE_WHEN_WHERE = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b(?:front\s+desk|reception|lobby|room\s+\w+|open\s+house|day\s+one|tomorrow|tonight|tmrw)\b/;
-var POSSIBLE_LOGISTICS = /\b(?:attach(?:ed|ing)?|agenda|invite|invitation|deadline|forms?|room|badge|receipts?|slides|packet|syllabus|grades?|assignment|rsvp|parking|zoom\s+link|dial-in|panel|superday|offer\s+letter|reimburse\w*|paperwork|signature|survey|portal|sign\s+up|recording|reservation|dinner|lunch|party|congrats|congratulations|thanks\s+for\s+coming|moved\s+our)\b/;
-var ARRANGES_TIME = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:mon|tue|wed|thu|thurs|fri)\b|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b(?:calendly|calendar|a few times|a couple (?:of )?times|some times|times that work|what times|what works|when works|free\s+(?:next|this|on|at))\b/i;
-var COMMON_WORD_NAMES = /* @__PURE__ */ new Set([
-  "will",
-  "mark",
-  "grace",
-  "may",
-  "june",
-  "april",
-  "rose",
-  "hope",
-  "faith",
-  "joy",
-  "pat",
-  "bill",
-  "art",
-  "sunny",
-  "summer",
-  "dawn",
-  "rich",
-  "sky",
-  "drew",
-  "chase",
-  "max",
-  "gene"
-]);
-var GREETING_WORDS = /* @__PURE__ */ new Set([
-  "hi",
-  "hey",
-  "hello",
-  "dear",
-  "and",
-  "&",
-  "both",
-  "all",
-  "yo",
-  "good",
-  "morning"
-]);
-var THANKING = /* @__PURE__ */ new Set(["thanks", "bare", "bcc"]);
-function readIntroduction(msg, people, userEmails, ctx = {}) {
-  const out = (kind, reason2, extra = {}) => ({
-    kind,
-    introducedIds: [],
-    thankedIds: [],
-    introThankedIds: [],
-    schedulerIds: [],
-    possible: [],
-    reason: reason2,
-    ...extra
-  });
-  const lower2 = (e) => e.trim().toLowerCase();
-  const mine = new Set(userEmails.map(lower2));
-  const to = msg.toEmails.map(lower2);
-  const cc = msg.ccEmails.map(lower2);
-  const studentOn = to.some((e) => mine.has(e)) ? "to" : cc.some((e) => mine.has(e)) ? "cc" : void 0;
-  const inbound = msg.direction === "inbound";
-  if (msg.isAutomated) return out("none", "machine mail");
-  if (inbound && !studentOn) return out("none", "student not on the message");
-  const sender = msg.fromPersonId ? people.find((p2) => p2.id === msg.fromPersonId) : void 0;
-  if (inbound && (!msg.fromPersonId || sender && !sender.isHuman)) return out("none", "not from a person");
-  const from = lower2(msg.fromEmail);
-  const candidates = [];
-  for (const e of [...to, ...cc]) {
-    if (mine.has(e) || e === from) continue;
-    const p2 = people.find((x) => x.emails.some((y) => lower2(y) === e));
-    if (!p2?.isHuman || p2.id === msg.fromPersonId || candidates.some((c) => c.person.id === p2.id)) continue;
-    const first = fold4(p2.firstName.trim());
-    if (first.length < 2) continue;
-    candidates.push({
-      person: p2,
-      name: first[0].toUpperCase() + first.slice(1),
-      score: 0,
-      strong: false,
-      thanked: false,
-      introThanked: false,
-      looseThanked: false,
-      scheduler: false,
-      admin: false,
-      plainStrong: false
-    });
-  }
-  const isCandidateWord = (w) => candidates.some((c) => c.name.toLowerCase() === w.toLowerCase());
-  const students = (ctx.studentNames ?? []).map((n) => fold4(n.trim())).filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
-  const studentAlt = students.length ? students.map(escapeRe7).join("|") : void 0;
-  const isStudentWord = (w) => !!studentAlt && new RegExp(`^(?:${studentAlt})$`, "i").test(w);
-  const namesStudent = (text4) => !!studentAlt && wordRe(studentAlt, "i").test(text4);
-  const byTitle = (text4) => candidates.reduce((t, c) => {
-    const last = fold4(c.person.lastName?.trim() ?? "");
-    return last.length < 2 ? t : t.replace(
-      new RegExp(
-        `\\b(?:professor|prof\\.?|dr\\.?|mr\\.?|ms\\.?|mrs\\.?)\\s+${escapeRe7(last)}\\b`,
-        "gi"
-      ),
-      c.name
-    );
-  }, text4);
-  const body2 = byTitle(fold4(msg.bodyText ?? ""));
-  const caseless = !/[A-Z]/.test(body2.replace(/\bI\b/g, "").replace(/\n[^\n]*$/, ""));
-  const lowerOnly = new Set(
-    candidates.filter(
-      (c) => !COMMON_WORD_NAMES.has(c.name.toLowerCase()) && !wordRe(escapeRe7(c.name), "").test(fold4(msg.bodyText ?? "")) && wordRe(escapeRe7(c.name.toLowerCase()), "").test(fold4(msg.bodyText ?? ""))
-    ).map((c) => c.person.id)
-  );
-  const mentions2 = (text4, c, anyCase) => {
-    const re = wordRe(escapeRe7(c.name), anyCase || lowerOnly.has(c.person.id) ? "gi" : "g");
-    const found = [];
-    for (let m = re.exec(text4); m; m = re.exec(text4)) found.push(m.index);
-    return found;
-  };
-  const anchoredAt = (before, after) => {
-    if (/^'s\b/.test(after)) return AFTER_NAME.some((re) => re.test(after));
-    const meetHere = /\bmeet\s+[\p{L}\s'-]*$/u.test(before);
-    const heads = [before];
-    for (const re of [
-      /(?<![\p{L}'-])([\p{L}'-]+)\s+(?:and|&)\s+$/u,
-      /(?<![\p{L}'-])([\p{L}'-]+)\s+[\p{L}'-]+\s+(?:and|&)\s+$/u
-    ]) {
-      const listed = re.exec(before);
-      if (listed && (isCandidateWord(listed[1]) || isStudentWord(listed[1])))
-        heads.push(before.slice(0, listed.index));
-    }
-    return heads.some((h) => BEFORE_NAME.some((re) => re.test(h))) && !(meetHere && MEETING_AFTER.test(after)) || AROUND_NAME.some(([b, a]) => b.test(before) && a.test(after)) || AFTER_NAME.some((re) => re.test(after));
-  };
-  let adminSentence = false;
-  const mark = (c, score) => {
-    c.score = Math.max(c.score, score);
-    if (score >= STRONG) c.strong = true;
-    if (score >= STRONG && adminSentence) c.admin = true;
-    else if (score >= STRONG) c.plainStrong = true;
-  };
-  const rawSubject = byTitle(fold4(msg.subject ?? ""));
-  const isReplySubject = REPLY_PREFIX.test(rawSubject);
-  const subject = rawSubject.replace(REPLY_PREFIX, "").replace(FORWARD_PREFIX, "").trim();
-  const subjectLower = subject.toLowerCase();
-  const introTo = /\bintro(?:duction)?\s+to\s+([\p{L}'-]+)/u.exec(subjectLower);
-  const subjectIntro = SUBJECT_INTRO.test(subjectLower) && !/\b(?:thanks|thank\s+you)\b/.test(subjectLower) && // "Connecting" over "Having trouble connecting to the Zoom?" is about a link, not people
-  !(!/\b(?:intro(?:duction)?s?|introducing)\b/.test(subjectLower) && TECH_CONNECT.test(fold4(msg.bodyText ?? "").toLowerCase())) && // "Intro to Systems": "intro to" counts only before a person
-  (!introTo || isCandidateWord(introTo[1]) || isStudentWord(introTo[1]));
-  const pairNames = /* @__PURE__ */ new Set();
-  for (const m of subject.matchAll(SUBJECT_PAIR)) {
-    const pair = [m[1], m[2]];
-    if (pair.every((w) => isStudentWord(w) || isCandidateWord(w)) && pair.some(isCandidateWord))
-      for (const w of pair) pairNames.add(w.toLowerCase());
-  }
-  let genericCue = !isReplySubject && (subjectIntro || pairNames.size > 0);
-  let bccCue = false;
-  let offerCue = false;
-  let unnamedThanks = false;
-  let bareThanks = false;
-  const studentDesc = studentAlt ? studentDescription(studentAlt) : void 0;
-  const mentioned = /* @__PURE__ */ new Set();
-  let studentAddressed = false;
-  const spokenTo = /* @__PURE__ */ new Set();
-  const tellsAbout = /* @__PURE__ */ new Set();
-  const described = /* @__PURE__ */ new Set();
-  let namedBefore = [];
-  for (const sentence2 of sentencesOf2(body2)) {
-    const clauses2 = clausesOf(sentence2);
-    const starts = [];
-    clauses2.reduce((from2, cl) => {
-      const at = Math.max(from2, sentence2.indexOf(cl, from2));
-      starts.push(at);
-      return at + cl.length;
-    }, 0);
-    const lowerSentence = sentence2.toLowerCase();
-    adminSentence = ADMIN_PURPOSE.test(lowerSentence);
-    const kinds = clauses2.map((cl) => {
-      const l = cl.toLowerCase();
-      if (BCC.test(l)) return "bcc";
-      if (OFFER_QUESTION.test(l) || OFFER_UNNAMED.test(l)) return "offer";
-      if (INTRO_THANKS.some((re) => re.test(l))) return "thanks";
-      if (BARE_THANKS.test(l)) return "bare";
-      return "plain";
-    });
-    if (kinds.includes("bcc")) bccCue = true;
-    if (kinds.includes("offer")) offerCue = true;
-    const introThanks = kinds.some((k) => k === "thanks" || k === "bcc");
-    const thank = (c) => {
-      c.thanked = true;
-      if (introThanks) c.introThanked = true;
-    };
-    const loose = clauses2.map(
-      (cl) => new RegExp(
-        `\\b${THANKS}\\b|^\\s*(?:of\\s+course|absolutely|sure\\s+thing|with\\s+pleasure|my\\s+pleasure|happy\\s+to\\s+help|glad\\s+to\\s+help|anything\\s+for\\s+you|happy\\s+to|glad\\s+to)\\s*[!.]*\\s*$|\\b(?:ofc|of\\s+course|legend)\\b|\\b(?:you(?:'re|\\s+are)|ur|u\\s+r)\\s+(?:too\\s+kind|so\\s+kind|the\\s+best|a\\s+(?:gem|star|legend))|\\byou\\s+rock\\b|\\b(?:that(?:'s|\\s+is)|how)\\s+(?:very\\s+|so\\s+)?kind\\b|^\\s*(?:so|very|too|how)\\s+kind\\s+of\\s+you\\b|\\bcheers\\s+for\\b|\\bmuch\\s+obliged\\b`
-      ).test(cl.toLowerCase())
-    );
-    const vocative = clauses2.map((cl) => {
-      const words7 = cl.replace(/[!.?]+/g, " ").split(/\s+/).filter(Boolean);
-      return words7.length > 0 && words7.length <= 5 && words7.every((w) => GREETING_WORDS.has(w.toLowerCase()) || isStudentWord(w) || isCandidateWord(w)) && words7.some((w) => isStudentWord(w) || isCandidateWord(w));
-    });
-    let aimed = false;
-    let introducing = false;
-    clauses2.forEach((cl, i) => {
-      if (kinds[i] !== "plain") return;
-      const l = cl.toLowerCase();
-      if (GENERIC_CUES.some((re) => re.test(l)) || studentDesc?.test(cl)) introducing = genericCue = true;
-      if (new RegExp(
-        `\\b(?:connect|introduc|put|flag|send|pass|forward|refer|point)\\w*\\s+(?:him|her|them${studentAlt ? `|${studentAlt.toLowerCase()}` : ""})\\s*(?:\\([^)]*\\)\\s*)?,?\\s*(?:(?:with|to|in\\s+touch\\s+with)\\s+you\\b|on\\s+your\\s+radar|your\\s+way|for\\s+you\\b)`
-      ).test(lowerSentence))
-        aimed = true;
-      if (studentAlt) {
-        const s = wordRe(studentAlt, "gi");
-        for (let m = s.exec(cl); m; m = s.exec(cl)) {
-          const before = l.slice(0, m.index);
-          const after = l.slice(m.index + m[0].length);
-          if (BEFORE_NAME.some((re) => re.test(before)) && !MEETING_AFTER.test(after)) aimed = true;
-        }
-        if (new RegExp(`^\\s*(?:${studentAlt})\\s+(?:meet|this\\s+is)\\s`, "i").test(cl)) aimed = true;
-        if (new RegExp(`^\\s*[\\p{L}'-]+\\s+(?:meet|this\\s+is)\\s+(?:${studentAlt})\\b`, "iu").test(cl))
-          aimed = true;
-      }
-      if (/(?:^|\bplease\s+)meet\s+(?:you\s+(?:two|both)|each\s+other)\b/.test(l)) aimed = true;
-      if (/\bintroduc(?:e|es|ing)\s+(?:my|our)\s/.test(l) && !INTRODUCES_THING.test(l)) aimed = true;
-    });
-    if (aimed) introducing = genericCue = true;
-    const addressed = [];
-    for (const c of candidates) {
-      clauses2.forEach((cl, i) => {
-        const at = mentions2(cl, c, caseless || kinds[i] !== "plain" || vocative[i]);
-        if (!at.length) return;
-        if (loose[i] || vocative[i] && loose.some(Boolean)) c.looseThanked = true;
-        if (kinds[i] === "offer") return;
-        if (kinds[i] !== "plain") {
-          thank(c);
-          return;
-        }
-        if (vocative[i] && (THANKING.has(kinds[i + 1] ?? "plain") || THANKING.has(kinds[i - 1] ?? "plain"))) {
-          thank(c);
-          return;
-        }
-        if (vocative[i]) {
-          addressed.push(c);
-          spokenTo.add(c.person.id);
-          const rest = sentence2.slice(starts[i] + cl.length).replace(/^[\s,:;\u2013\u2014-]+/, "");
-          if (studentAlt && new RegExp(
-            `^(?:${studentAlt})(?:\\s*\\([^)]*\\))?\\s+(?:is|'s|(?:has|had)\\s+(?:been|built|done|worked|written|published|interned|spent|led|run|shipped|started|a|an|some|lots|real|great|strong)|was|wants|would|built|asked|just|recently|did|loves|reached|graduated|studies|interned|spent|made|wrote|hopes|plans|ran|led|won)\\b`,
-            "i"
-          ).test(rest))
-            tellsAbout.add(c.person.id);
-        }
-        mentioned.add(c.person.id);
-        const l = cl.toLowerCase();
-        const offset = starts[i];
-        for (const idx of at) {
-          const before = l.slice(0, idx);
-          const after = lowerSentence.slice(offset + idx + c.name.length);
-          const meetHere = /\bmeet\s+[\p{L}\s'-]*$/u.test(before);
-          const anchored = anchoredAt(before, after);
-          if (DESCRIBED.test(after)) described.add(c.person.id);
-          if (!anchored) continue;
-          introducing = true;
-          mark(c, STRONG);
-          if (!meetHere && (SCHEDULER_ROLE2.test(lowerSentence) || SCHEDULER_TASK.test(lowerSentence) && !/\byou\s+(?:two|both)\b/.test(lowerSentence)))
-            c.scheduler = true;
-        }
-        if (aimed) mark(c, STRONG);
-      });
-      const n = escapeRe7(c.name.toLowerCase());
-      if (new RegExp(
-        `\\b${n}\\s*,?\\s*\\(?\\s*(?:my|our)\\s+(?:ea|assistant|executive\\s+assistant|chief\\s+of\\s+staff|scheduler|coordinator)\\b|\\b(?:my|our)\\s+(?:ea|assistant|executive\\s+assistant|chief\\s+of\\s+staff|scheduler)\\s+${n}\\b|\\b${n}\\b[^.]{0,30}\\bwho\\s+(?:manages|runs|handles|keeps)\\s+my\\s+(?:calendar|schedule|diary)`
-      ).test(lowerSentence))
-        c.scheduler = true;
-    }
-    if (kinds.includes("bare") && !namesStudent(sentence2)) bareThanks = true;
-    if (clauses2.some((cl, i) => vocative[i] && kinds[i] === "plain" && namesStudent(cl)))
-      studentAddressed = true;
-    const namedHere = candidates.filter((c) => !c.thanked && mentions2(sentence2, c, caseless).length);
-    const named = namedHere.length ? namedHere : namedBefore;
-    if (namedHere.length || !/^\s*(?:he|she|they)\b/i.test(sentence2)) namedBefore = namedHere;
-    if (named.length === 1 && !addressed.includes(named[0]) && clauses2.some(
-      (cl, i) => kinds[i] === "plain" && /\b(?:(?:asked|told)\s+(?:him|her|them)\s+to\s+(?:jump\s+in|chime\s+in|weigh\s+in|help|join|reach\s+out|get\s+in\s+touch)|(?:loop(?:s|ed|ing)?|bring(?:s|ing)?|brought|pull(?:s|ed|ing)?)\s+(?:him|her|them)\s+in(?!\s+on\b)|(?:loop(?:s|ed|ing)?\s+in|cc(?:'?(?:ed|d|ing))?|cc-ing|add(?:s|ed|ing)?|copy(?:ing)?|copied)\s+(?:him|her|them)\b(?!\s+to\s+(?:the|this|our|my|your|a)\s+(?!thread|email|chain|conversation|note)[\p{L}]))/u.test(
-        cl.toLowerCase()
-      )
-    )) {
-      introducing = true;
-      mark(named[0], STRONG);
-      if (SCHEDULER_ROLE2.test(lowerSentence)) named[0].scheduler = true;
-    }
-    const strongHere = candidates.filter((c) => c.strong && mentions2(sentence2, c, caseless).length);
-    const namedNow = candidates.filter((c) => !c.thanked && mentions2(sentence2, c, caseless).length);
-    for (const c of namedNow) {
-      if (c.strong) continue;
-      const listed = clauses2.some(
-        (cl, i) => kinds[i] === "plain" && new RegExp(`^\\s*(?:and|&)\\s+${escapeRe7(c.name)}\\b`, caseless ? "i" : "").test(cl)
-      );
-      if (listed && strongHere.length) {
-        mark(c, STRONG);
-        introducing = true;
-      }
-    }
-    if (namedNow.length === 1 && new RegExp(`,\\s*${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`).test(lowerSentence)) {
-      mark(namedNow[0], STRONG);
-      introducing = true;
-    }
-    if (kinds.some((k) => THANKING.has(k)) && !introducing) for (const c of addressed) thank(c);
-    if (vocative.every(Boolean) && namesStudent(sentence2)) {
-      for (const c of addressed)
-        if (!c.thanked) {
-          mark(c, STRONG);
-          genericCue = true;
-        }
-    }
-    if (kinds.includes("thanks") && !candidates.some((c) => mentions2(sentence2, c, true).length) && !namesStudent(sentence2))
-      unnamedThanks = true;
-  }
-  adminSentence = false;
-  const swaps = [
-    /(?:^|[\s.!;])([\p{L}][\p{L}'-]*)\s*(?:,|[-–—]{1,2})\s*([\p{L}][\p{L}'-]*)\s*[.;!]\s*\2\s*(?:,|[-–—]{1,2})\s*\1(?=\s*[.;!]|\s*$)/gimu,
-    /(?:^|[\s.!;])([\p{L}][\p{L}'-]*),?\s+this\s+is\s+([\p{L}][\p{L}'-]*)\s*[,.;]\s*\2,?\s+this\s+is\s+\1\b/gimu
-  ];
-  for (const re of swaps)
-    for (const m of body2.matchAll(re))
-      for (const c of candidates)
-        if ([m[1], m[2]].some((w) => w.toLowerCase() === c.name.toLowerCase())) {
-          mark(c, STRONG);
-          mentioned.add(c.person.id);
-          genericCue = true;
-        }
-  if (!isReplySubject) {
-    for (const c of candidates)
-      for (const idx of mentions2(subjectLower, c, true))
-        if (anchoredAt(subjectLower.slice(0, idx), subjectLower.slice(idx + c.name.length))) {
-          mark(c, STRONG);
-          mentioned.add(c.person.id);
-        }
-  }
-  if (!isReplySubject) {
-    for (const c of candidates)
-      if (pairNames.has(c.name.toLowerCase()) || subjectIntro && mentions2(subject, c, true).length) {
-        mark(c, STRONG);
-        mentioned.add(c.person.id);
-      }
-  }
-  if (!isReplySubject && studentAddressed && !WORK_SPLIT.test(body2.toLowerCase())) {
-    for (const c of candidates)
-      if (spokenTo.has(c.person.id) && described.has(c.person.id) && !c.thanked) mark(c, GENERIC);
-  }
-  const others = candidates.length + [...to, ...cc].filter(
-    (e) => !mine.has(e) && e !== from && !candidates.some((c) => c.person.emails.some((x) => lower2(x) === e))
-  ).length;
-  const workSplit = WORK_SPLIT.test(body2.toLowerCase());
-  if (inbound && !isReplySubject && others <= 2 && !ARRANGES_MEETING.test(body2.toLowerCase()) && !workSplit)
-    for (const c of candidates) {
-      if (c.thanked || c.looseThanked || c.scheduler || !mentioned.has(c.person.id)) continue;
-      const counter = notPresenting(escapeRe7(c.name.toLowerCase()));
-      const where = sentencesOf2(body2).filter((x) => mentions2(x, c, caseless).length);
-      const role = roleDescribed(escapeRe7(c.name));
-      if (where.length && !where.some((x) => counter.test(x.toLowerCase())) && where.some((x) => role.test(caseless ? x.replace(/^./, (ch) => ch.toUpperCase()) : x)))
-        mark(c, GENERIC);
-    }
-  if (inbound && !isReplySubject && !workSplit) {
-    for (const c of candidates)
-      if (tellsAbout.has(c.person.id) && !c.thanked && !c.looseThanked && !c.scheduler) mark(c, GENERIC);
-  }
-  const toOthers = to.filter((e) => !mine.has(e) && e !== from);
-  const asksForTime = /\b(?:would\s+you|could\s+you|can\s+you|any\s+chance|might\s+you|open\s+to|spare|make\s+time|take\s+a\s+call|have\s+time|up\s+for)\b/i.test(
-    body2
-  );
-  if (inbound && !isReplySubject && studentOn === "cc" && namesStudent(body2)) {
-    for (const c of candidates)
-      if ((spokenTo.has(c.person.id) || toOthers.length === 1 && (asksForTime || !!studentDesc?.test(body2))) && to.some((e) => c.person.emails.some((x) => lower2(x) === e)) && !c.thanked && !c.looseThanked && !c.scheduler)
-        mark(c, GENERIC);
-  }
-  if (genericCue) {
-    for (const c of candidates) if (mentioned.has(c.person.id)) mark(c, GENERIC);
-  }
-  const lowerBody = body2.toLowerCase();
-  const possible = [];
-  if (inbound && !ctx.prior && others <= 3) {
-    const bodySentences = sentencesOf2(body2);
-    const presentingWords = POSSIBLE_PRESENTING.test(lowerBody) || POSSIBLE_PRESENTING.test(subjectLower);
-    for (const c of candidates) {
-      if (c.scheduler || c.admin || c.thanked || c.looseThanked) continue;
-      const inSubject = !isReplySubject && mentions2(subject, c, true).length > 0;
-      if (!mentioned.has(c.person.id) && !inSubject) continue;
-      const at = bodySentences.flatMap((x, i) => mentions2(x, c, caseless).length ? [i] : []);
-      const where = at.map((i) => bodySentences[i]);
-      const after = at.map((i) => bodySentences[i + 1] ?? "").filter((x) => x && !candidates.some((o) => o !== c && mentions2(x, o, caseless).length));
-      const next = after.filter((x) => /^\s*(?:he|she|they)\b/i.test(x));
-      const cues = [];
-      let score = 0;
-      const add2 = (n2, cue) => {
-        score += n2;
-        cues.push(`${n2 > 0 ? "+" : ""}${n2} ${cue}`);
-      };
-      add2(1, "named");
-      if (!isReplySubject) add2(1, "a new thread");
-      const role = roleDescribed(escapeRe7(c.name));
-      const n = escapeRe7(c.name.toLowerCase());
-      if (where.some((x) => role.test(caseless ? x.replace(/^./, (ch) => ch.toUpperCase()) : x)) || where.some((x) => new RegExp(`\\b${n}\\b[^.!?]{0,40}?\\b${POSSIBLE_ROLE}`, "iu").test(x)) || next.some((x) => new RegExp(`^\\s*(?:he|she|they)\\b[^.!?]{0,30}?\\b${POSSIBLE_ROLE}`, "iu").test(x)))
-        add2(1, "says who they are");
-      if ([...where, ...after].some((x) => POSSIBLE_TALK.test(x.toLowerCase()))) add2(1, "someone to talk to");
-      if (presentingWords) add2(1, "presenting words");
-      if (studentDesc?.test(body2) || tellsAbout.has(c.person.id) || bodySentences.some((x) => namesStudent(x) && POSSIBLE_PRESENTING.test(x.toLowerCase())))
-        add2(1, "presents the student");
-      if (POSSIBLE_WHEN_WHERE.test(lowerBody)) add2(-1, "a time or a place");
-      const counter = POSSIBLE_COUNTER(n);
-      if (where.some((x) => counter.test(x.toLowerCase()))) add2(-2, "acts with the sender or on the work");
-      if (ARRANGES_MEETING.test(lowerBody)) add2(-1, "arranges a meeting");
-      if (/\b(?:have|had|already)\s+(?:already\s+)?met\b/.test(lowerBody)) add2(-2, "they have met");
-      if (workSplit) add2(-2, "shared work");
-      if (ADMIN_PURPOSE.test(lowerBody)) add2(-2, "an administrative copy");
-      if (offerCue) add2(-2, "an offer to introduce later");
-      if (POSSIBLE_LOGISTICS.test(lowerBody)) add2(-1, "logistics");
-      possible.push({ personId: c.person.id, score, cues });
-    }
-  }
-  const prior = ctx.prior;
-  const excluded = (c) => c.scheduler || c.admin && !c.plainStrong || c.thanked && !c.strong || !!prior && (prior.introducerId === c.person.id || prior.introducedIds.includes(c.person.id));
-  const thankedIds = candidates.filter((c) => c.thanked).map((c) => c.person.id);
-  const introThankedIds = candidates.filter((c) => c.introThanked).map((c) => c.person.id);
-  const schedulerIds = candidates.filter((c) => c.scheduler).map((c) => c.person.id);
-  const introduced = inbound ? candidates.filter((c) => !excluded(c) && c.score >= THRESHOLD).map((c) => c.person.id) : [];
-  if (introduced.length)
-    return out("introduction", "introducing cues name them", {
-      introducerId: msg.fromPersonId,
-      introducedIds: introduced,
-      studentOn,
-      thankedIds,
-      introThankedIds,
-      schedulerIds,
-      possible
-    });
-  const requestThread = INTRO_REQUEST.test(lowerBody);
-  const answersIntroSubject = !requestThread && isReplySubject && (subjectIntro || pairNames.size > 0 || /<>|\bintro(?:duction)?s?\b|\bopt-?in\b/i.test(subject));
-  const replyReason = prior ? "the thread already holds an introduction" : candidates.some((c) => c.introThanked) || isReplySubject && thankedIds.length ? "thanks the introducer" : bccCue ? "moves the introducer to bcc" : unnamedThanks ? "thanks for the introduction" : isReplySubject && bareThanks ? "a reply that opens with thanks" : isReplySubject && /\be-?meet(?:ing)?\b|\bmeet(?:ing)?\s+you\s+(?:over|via|by)\s+e-?mail\b|\bvirtually\s+meet|\bmeet(?:ing)?\s+you\s+virtually\b/i.test(
-    body2
-  ) ? 'a reply to people just introduced ("nice to e-meet")' : (
-    // a reply-all with no subject line at all reads like one with "Re:"
-    (isReplySubject || !subject) && candidates.some((c) => c.looseThanked) && ARRANGES_TIME.test(body2) ? "thanks someone on the thread and arranges the call" : isReplySubject && candidates.some((c) => spokenTo.has(c.person.id) && !c.scheduler) && studentAddressed && ARRANGES_TIME.test(body2) ? "speaks to the person on the thread, then to the student with a time" : answersIntroSubject ? "answers an introduction subject" : void 0
-  );
-  if (replyReason)
-    return out("intro_reply", replyReason, {
-      studentOn,
-      thankedIds,
-      introThankedIds,
-      schedulerIds,
-      possible
-    });
-  return out("none", schedulerIds.length ? "an assistant brought in to schedule" : "no introducing cue", {
-    studentOn,
-    thankedIds,
-    introThankedIds,
-    schedulerIds,
-    possible
-  });
-}
-function detectIntroduction(msg, people, userEmails, ctx = {}) {
-  const r = readIntroduction(msg, people, userEmails, ctx);
-  if (r.kind !== "introduction" || !msg.fromPersonId) return void 0;
-  return {
-    introducerId: msg.fromPersonId,
-    introducedIds: r.introducedIds,
-    messageId: msg.id,
-    at: msg.sentAt
-  };
-}
-
-// supabase/functions/_shared/ingest/gmail.ts
-var SKIP_LABELS = /* @__PURE__ */ new Set(["DRAFT", "SPAM", "TRASH", "CHAT"]);
-var IN_FLIGHT2 = 5;
-async function pool(items, n, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  let failed;
-  const worker = async () => {
-    while (!failed && next < items.length) {
-      const i = next++;
-      try {
-        out[i] = await fn(items[i]);
-      } catch (e) {
-        failed ??= { e };
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
-  if (failed) throw failed.e;
-  return out;
-}
-var GROUP_MAX4 = 8;
-var CLASSIFY_WINDOW_DAYS = 180;
-var DAY17 = 864e5;
-var addrs = (raw) => parseAddressList(raw).map(parseAddress).filter((a) => a.email.includes("@"));
-function parseMail(m, self) {
-  const labels = m.labelIds ?? [];
-  if (labels.some((l) => SKIP_LABELS.has(l))) return void 0;
-  const headers3 = headerMap(m.payload);
-  const fromList = addrs(headers3.from);
-  const from = fromList[0] ?? { email: "" };
-  const internal = Number(m.internalDate);
-  const date = Number.isFinite(internal) && internal > 0 ? new Date(internal) : new Date(headers3.date ?? "");
-  if (Number.isNaN(date.getTime())) return void 0;
-  const body2 = mailText(m);
-  const outbound = !!from.email && self.emails.has(normalizeEmail(from.email));
-  const subject = headers3.subject;
-  const stripped = body2 ? stripQuotedReply(body2) : "";
-  const automated = !outbound && (!from.email || isAutomatedSender(from.email, headers3, labels, from.name) || isAtsSender(from.email) || isAutoReply(headers3, subject) || !!stripped && isAutoReplyBody(stripped) || isCalendarNotice(subject, body2 ?? m.snippet ?? "", headers3));
-  return {
-    id: m.id,
-    threadId: m.threadId,
-    labels,
-    sentAt: date.toISOString(),
-    from,
-    to: addrs(headers3.to),
-    cc: addrs(headers3.cc),
-    subject,
-    rfcMessageId: headers3["message-id"]?.trim(),
-    inReplyTo: headers3["in-reply-to"]?.trim(),
-    headers: headers3,
-    snippet: m.snippet,
-    body: body2,
-    outbound,
-    automated
-  };
-}
-async function ingestGmail(d, refs) {
-  const { db: db2, userId } = d;
-  const stats = { fetched: 0, stored: 0, threads: 0, networking: 0, people: 0 };
-  const ids = [...new Set(refs.map((r) => r.id))];
-  if (!ids.length) return stats;
-  const self = await loadSelf(db2, userId);
-  const stored = new Set(
-    (await db2.sql`
-        select external_id from orbit.messages
-         where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${ids}::text[])`).map((r) => r.external_id)
-  );
-  const todo = ids.filter((id) => !stored.has(id));
-  if (!todo.length) return stats;
-  const metas = await pool(
-    todo,
-    IN_FLIGHT2,
-    (id) => d.api.metadata(id).catch((e) => {
-      if (e instanceof GoogleApiError && e.status === 404) return void 0;
-      throw e;
-    })
-  );
-  stats.fetched = metas.filter(Boolean).length;
-  const byThread = /* @__PURE__ */ new Map();
-  for (const m of metas) {
-    const p2 = m && parseMail(m, self);
-    if (!p2) continue;
-    const arr2 = byThread.get(p2.threadId) ?? [];
-    arr2.push(p2);
-    byThread.set(p2.threadId, arr2);
-  }
-  if (!byThread.size) return stats;
-  const others = (ms3) => {
-    const s = /* @__PURE__ */ new Set();
-    for (const m of ms3)
-      for (const a of [m.from, ...m.to, ...m.cc]) {
-        const e = normalizeEmail(a.email);
-        if (e.includes("@") && !self.emails.has(e)) s.add(e);
-      }
-    return s;
-  };
-  const allAddrs = [...new Set([...byThread.values()].flatMap((ms3) => [...others(ms3)]))];
-  const knownAddrs = new Set(
-    (await db2.sql`
-        select pi.value_norm as v from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
-         where pi.user_id = ${userId}::uuid and pi.kind = 'email' and pi.value_norm = any(${allAddrs}::text[])
-           and not p.is_self and p.deleted_at is null`).map((r) => r.v)
-  );
-  const threadKeys = [...byThread.keys()];
-  const existingThreads = new Map(
-    (await db2.sql`
-        select external_id, id, is_networking from orbit.threads
-         where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${threadKeys}::text[])`).map((t) => [t.external_id, t])
-  );
-  const candidates = /* @__PURE__ */ new Set();
-  for (const [tid, ms3] of byThread) {
-    const human = ms3.some((m) => !m.automated);
-    const addrsOn = others(ms3);
-    const candidate = existingThreads.get(tid)?.is_networking || human && (ms3.some((m) => m.outbound) || addrsOn.size <= GROUP_MAX4 && [...addrsOn].some((a) => knownAddrs.has(a)));
-    if (!candidate) continue;
-    candidates.add(tid);
-  }
-  const readFull = /* @__PURE__ */ new Set();
-  await pool([...candidates], IN_FLIGHT2, async (tid) => {
-    let full;
-    try {
-      full = await d.api.thread(tid);
-    } catch (e) {
-      if (e instanceof GoogleApiError && e.status === 404) return;
-      throw e;
-    }
-    const parsed2 = (full.messages ?? []).map((m) => parseMail(m, self)).filter((m) => !!m);
-    if (parsed2.length) {
-      byThread.set(tid, parsed2);
-      readFull.add(tid);
-    }
-  });
-  const items = [];
-  for (const ms3 of byThread.values())
-    for (const m of ms3) {
-      if (m.automated) continue;
-      const sig = !m.outbound && m.body ? splitSignature(stripQuotedReply(m.body), { name: m.from.name }) : void 0;
-      const add2 = (a, sender) => {
-        const e = normalizeEmail(a.email);
-        if (!e.includes("@") || self.emails.has(e)) return;
-        items.push({
-          key: e,
-          email: a.email,
-          name: a.name,
-          source: "gmail",
-          seenAt: m.sentAt,
-          ...sender && sig ? { title: sig.title, companyRaw: sig.company } : {}
-        });
-      };
-      add2(m.from, true);
-      for (const a of [...m.to, ...m.cc]) add2(a, false);
-    }
-  items.sort((a, b) => Number(!!b.title || !!b.name) - Number(!!a.title || !!a.name));
-  const resolved = await resolvePeople(db2, userId, items, { now: d.now });
-  stats.people = resolved.created.size;
-  const personOf = (a) => {
-    const e = normalizeEmail(a.email);
-    return self.emails.has(e) ? void 0 : resolved.byKey.get(e);
-  };
-  const touched = /* @__PURE__ */ new Set();
-  const unread = [];
-  const classify = [];
-  const sent = [];
-  for (const [tid, raw] of byThread) {
-    const ms3 = [...raw].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
-    const pids = /* @__PURE__ */ new Set();
-    for (const m of ms3) for (const a of [m.from, ...m.to, ...m.cc]) if (personOf(a)) pids.add(personOf(a));
-    const existing = existingThreads.get(tid);
-    if (!pids.size && !existing) continue;
-    let category = null;
-    let networking = existing?.is_networking ?? false;
-    if (candidates.has(tid)) {
-      const tri = heuristicTriage({
-        subject: ms3[0]?.subject,
-        messages: ms3.map((m) => ({
-          fromEmail: m.from.email,
-          direction: m.outbound ? "outbound" : "inbound",
-          body: stripQuotedReply(m.body ?? m.snippet ?? ""),
-          isAutomated: m.automated
-        })),
-        userEmails: [...self.emails]
-      });
-      category = tri.category;
-      networking ||= tri.isNetworking;
-    } else if (ms3.every((m) => m.automated)) category = "automated";
-    const intros = candidates.has(tid) && pids.size >= 2 ? await findIntroductions(db2, userId, self, ms3, personOf) : [];
-    if (intros.length) networking = true;
-    const [thread] = await db2.sql`
-      insert into orbit.threads (user_id, provider, external_id, subject, category, is_networking)
-      values (${userId}::uuid, 'gmail', ${tid}, ${ms3[0]?.subject ?? null}, ${category}, ${networking})
-      on conflict (user_id, provider, external_id) do update set
-        subject = coalesce(orbit.threads.subject, excluded.subject),
-        category = coalesce(excluded.category, orbit.threads.category),
-        is_networking = orbit.threads.is_networking or excluded.is_networking
-      returning id`;
-    const threadId = thread.id;
-    stats.threads++;
-    if (networking) stats.networking++;
-    let inserted = 0;
-    for (const m of ms3) {
-      const body2 = networking && m.body !== void 0 ? stripQuotedReply(m.body) : null;
-      const toIds = m.to.map(personOf).filter((x) => !!x);
-      const ccIds = m.cc.map(personOf).filter((x) => !!x);
-      const [row] = await db2.sql`
-        insert into orbit.messages (user_id, thread_id, provider, external_id, rfc_message_id, in_reply_to, direction,
-                                    from_person_id, from_addr, to_addrs, cc_addrs, to_person_ids, cc_person_ids,
-                                    sent_at, subject, snippet, body_text, is_automated, list_unsubscribe)
-        values (${userId}::uuid, ${threadId}::uuid, 'gmail', ${m.id}, ${m.rfcMessageId ?? null},
-                ${m.inReplyTo ?? null}, ${m.outbound ? "out" : "in"},
-                ${m.outbound ? null : personOf(m.from) ?? null}::uuid, ${normalizeEmail(m.from.email) || null},
-                ${m.to.map((a) => normalizeEmail(a.email))}::text[], ${m.cc.map((a) => normalizeEmail(a.email))}::text[],
-                ${toIds}::uuid[], ${ccIds}::uuid[], ${m.sentAt}::timestamptz, ${m.subject ?? null},
-                ${networking ? m.snippet ?? null : null}, ${body2}, ${m.automated},
-                ${!!m.headers["list-unsubscribe"]})
-        on conflict (user_id, provider, external_id) do nothing
-        returning id`;
-      if (row) {
-        inserted++;
-        stats.stored++;
-        if (m.outbound && !m.automated && exemplarText(body2)) sent.push({ id: row.id, body: body2 });
-        if (networking && !m.outbound && !m.automated && d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY17)
-          classify.push({ id: row.id, externalId: m.id });
-      } else if (body2 !== null)
-        await db2.sql`
-          update orbit.messages set body_text = ${body2}, snippet = coalesce(snippet, ${m.snippet ?? null})
-           where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${m.id} and body_text is null`;
-    }
-    await recountThread(db2, threadId, self);
-    if (networking && !readFull.has(tid)) unread.push(threadId);
-    for (const i of intros) {
-      for (const introduced of i.introducedIds)
-        await upsertIntroTie(
-          db2,
-          userId,
-          {
-            introducerId: i.introducerId,
-            introducedId: introduced,
-            threadId,
-            messageId: i.messageId,
-            at: i.at
-          },
-          d.now
-        );
-      await db2.sql`
-        update orbit.intro_requests set status = 'intro_made', outcome_at = ${i.at}::timestamptz
-         where user_id = ${userId}::uuid and introducer_person_id = ${i.introducerId}::uuid
-           and target_person_id = any(${i.introducedIds}::uuid[]) and status in ('asked', 'agreed')`;
-    }
-    if (inserted) for (const p2 of pids) touched.add(p2);
-  }
-  if (sent.length) await embedMessages(db2, d.embed, sent).catch(() => 0);
-  for (const c of classify)
-    await d.queue.enqueue({
-      kind: "classify.message",
-      userId,
-      payload: { messageId: c.id, ...d.history ? { history: true } : {} },
-      dedupeKey: `classify:gmail:${userId}:${c.externalId}`
-    });
-  for (let i = 0; i < unread.length; i += FILL_THREADS_MAX)
-    await d.queue.enqueue({
-      kind: FILL_JOB,
-      userId,
-      payload: { threadIds: unread.slice(i, i + FILL_THREADS_MAX) },
-      dedupeKey: `gmail-fill:${userId}:${d.jobKey}:${i}`
-    });
-  if (touched.size)
-    await d.queue.enqueue({
-      kind: "score.person",
-      userId,
-      payload: { personIds: [...touched] },
-      dedupeKey: `score.person:${userId}:${d.jobKey}`
-    });
-  return stats;
-}
-async function recountThread(db2, threadId, self) {
-  await db2.sql`
-    update orbit.threads t set
-      message_count = s.n, first_at = s.first_at, last_at = s.last_at, last_direction = s.dir,
-      participant_person_ids = coalesce(s.pids, '{}'),
-      participant_count = greatest(coalesce(s.pc, 0), cardinality(coalesce(s.pids, '{}')))
-    from (
-      select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
-             (array_agg(m.direction order by m.sent_at desc))[1] as dir,
-             (select array_agg(distinct x) from orbit.messages m2,
-                     unnest(array[m2.from_person_id] || m2.to_person_ids || m2.cc_person_ids) x
-               where m2.thread_id = ${threadId}::uuid and x is not null and x <> ${self.selfId}::uuid) as pids,
-             (select count(distinct a)::int from orbit.messages m3,
-                     unnest(array[m3.from_addr] || m3.to_addrs || m3.cc_addrs) a
-               where m3.thread_id = ${threadId}::uuid and a is not null
-                 and not (a = any(${[...self.emails]}::text[]))) as pc
-        from orbit.messages m where m.thread_id = ${threadId}::uuid
-    ) s
-    where t.id = ${threadId}::uuid`;
-}
-async function findIntroductions(db2, userId, self, ms3, personOf) {
-  const ids = [
-    ...new Set(ms3.flatMap((m) => [m.from, ...m.to, ...m.cc].map(personOf)).filter((x) => !!x))
-  ];
-  if (ids.length < 2) return [];
-  const rows = await db2.sql`
-    select p.id, p.first_name, p.last_name,
-           coalesce(array_agg(pi.value_norm) filter (where pi.kind = 'email'), '{}') as emails
-      from orbit.people p left join orbit.person_identities pi on pi.person_id = p.id
-     where p.user_id = ${userId}::uuid and p.id = any(${ids}::uuid[])
-     group by p.id`;
-  const people = rows.map((r) => ({
-    id: r.id,
-    firstName: r.first_name ?? "",
-    lastName: r.last_name ?? void 0,
-    emails: r.emails,
-    isHuman: true
-  }));
-  const out = [];
-  let prior;
-  for (const m of ms3) {
-    if (m.outbound || m.automated || m.body === void 0) continue;
-    const fromPersonId = personOf(m.from);
-    if (!fromPersonId) continue;
-    const intro2 = detectIntroduction(
-      {
-        id: m.id,
-        direction: "inbound",
-        isAutomated: false,
-        fromPersonId,
-        fromEmail: normalizeEmail(m.from.email),
-        toEmails: m.to.map((a) => normalizeEmail(a.email)),
-        ccEmails: m.cc.map((a) => normalizeEmail(a.email)),
-        subject: m.subject,
-        bodyText: stripQuotedReply(m.body),
-        sentAt: m.sentAt
-      },
-      people,
-      [...self.emails],
-      { studentNames: [self.firstName, self.fullName].filter(Boolean), prior }
-    );
-    if (!intro2?.introducedIds.length) continue;
-    prior = intro2;
-    out.push(intro2);
-  }
-  return out;
-}
-
 // supabase/functions/orbit-worker/handlers/gmail.ts
 var PAGE_SIZE = 250;
 var DEEP_CAP = 5e4;
@@ -43327,8 +43873,8 @@ var FILL_STALE_MS = 60 * 6e4;
 function bodyFillDue(state, now) {
   if (!state) return true;
   if (state.phase === "complete") return false;
-  const at = Date.parse(state.at);
-  return !Number.isFinite(at) || now.getTime() - at > FILL_STALE_MS;
+  const at2 = Date.parse(state.at);
+  return !Number.isFinite(at2) || now.getTime() - at2 > FILL_STALE_MS;
 }
 var GMAIL_SCOPE = /gmail\.readonly$/;
 async function account(job, ctx) {
@@ -43618,373 +44164,19 @@ function gmailHandlers(deps) {
   };
 }
 
-// supabase/functions/_shared/providers/unipileSync.ts
-var when2 = z.union([z.string(), z.number()]).nullish();
-var unipileMeSchema = z.looseObject({
-  provider_id: z.string().nullish(),
-  public_identifier: z.string().nullish(),
-  first_name: z.string().nullish(),
-  last_name: z.string().nullish()
-});
-var unipileRelationSchema = z.looseObject({
-  member_id: z.string().nullish(),
-  member_urn: z.string().nullish(),
-  public_identifier: z.string().nullish(),
-  public_profile_url: z.string().nullish(),
-  first_name: z.string().nullish(),
-  last_name: z.string().nullish(),
-  headline: z.string().nullish(),
-  profile_picture_url: z.string().nullish(),
-  created_at: when2
-});
-var unipileChatSchema = z.looseObject({
-  id: z.string(),
-  type: z.union([z.number(), z.string()]).nullish(),
-  name: z.string().nullish(),
-  attendee_provider_id: z.string().nullish(),
-  timestamp: when2,
-  content_type: z.string().nullish()
-});
-var unipileAttendeeSchema = z.looseObject({
-  id: z.string().nullish(),
-  provider_id: z.string().nullish(),
-  name: z.string().nullish(),
-  is_self: z.union([z.number(), z.boolean()]).nullish(),
-  profile_url: z.string().nullish(),
-  picture_url: z.string().nullish(),
-  specifics: z.looseObject({ occupation: z.string().nullish(), location: z.string().nullish() }).nullish()
-});
-var unipileMessageSchema = z.looseObject({
-  id: z.string(),
-  chat_id: z.string().nullish(),
-  sender_id: z.string().nullish(),
-  sender_attendee_id: z.string().nullish(),
-  text: z.string().nullish(),
-  timestamp: when2,
-  is_sender: z.union([z.number(), z.boolean()]).nullish(),
-  is_event: z.union([z.number(), z.boolean()]).nullish(),
-  hidden: z.union([z.number(), z.boolean()]).nullish(),
-  deleted: z.union([z.number(), z.boolean()]).nullish()
-});
-var page = (item) => z.looseObject({ items: z.array(item).default([]), cursor: z.string().nullish() });
-var unipileSearchItemSchema2 = z.looseObject({
-  id: z.string().nullish(),
-  name: z.string().nullish(),
-  headline: z.string().nullish(),
-  location: z.string().nullish(),
-  public_profile_url: z.string().nullish(),
-  profile_url: z.string().nullish(),
-  profile_picture_url: z.string().nullish(),
-  network_distance: z.union([z.string(), z.number()]).nullish(),
-  shared_connections_count: z.number().nullish()
-});
-var RELATIONS_LIMIT = 50;
-var CHATS_LIMIT = 250;
-var MESSAGES_LIMIT = 100;
-function createUnipileSync(opts) {
-  const configured2 = !!opts.apiKey && !!opts.baseUrl;
-  const base2 = trimBase(opts.baseUrl ?? "");
-  const headers3 = () => ({ "X-API-KEY": opts.apiKey ?? "" });
-  const no2 = () => unconfigured2("unipile", "API key or base URL");
-  const get = (path, schema2) => requestJson(opts, { provider: "unipile", url: `${base2}${path}`, headers: headers3(), schema: schema2 });
-  return {
-    configured: configured2,
-    async me(accountId) {
-      if (!configured2) return no2();
-      return get(`/api/v1/users/me${query({ account_id: accountId })}`, unipileMeSchema);
-    },
-    async relations(accountId, cursor) {
-      if (!configured2) return no2();
-      return get(
-        `/api/v1/users/relations${query({ account_id: accountId, limit: RELATIONS_LIMIT, cursor: cursor ?? void 0 })}`,
-        page(unipileRelationSchema)
-      );
-    },
-    async chats(accountId, o) {
-      if (!configured2) return no2();
-      return get(
-        `/api/v1/chats${query({ account_id: accountId, limit: CHATS_LIMIT, after: o.after, cursor: o.cursor ?? void 0 })}`,
-        page(unipileChatSchema)
-      );
-    },
-    async attendees(chatId) {
-      if (!configured2) return no2();
-      const r = await get(
-        `/api/v1/chats/${encodeURIComponent(chatId)}/attendees`,
-        page(unipileAttendeeSchema)
-      );
-      return r.ok ? { ok: true, value: r.value.items } : r;
-    },
-    async messages(chatId) {
-      if (!configured2) return no2();
-      const r = await get(
-        `/api/v1/chats/${encodeURIComponent(chatId)}/messages${query({ limit: MESSAGES_LIMIT })}`,
-        page(unipileMessageSchema)
-      );
-      return r.ok ? { ok: true, value: r.value.items } : r;
-    },
-    async hostedLink(b) {
-      if (!configured2) return no2();
-      return requestJson(opts, {
-        provider: "unipile",
-        url: `${base2}/api/v1/hosted/accounts/link`,
-        method: "POST",
-        headers: headers3(),
-        body: {
-          type: "create",
-          providers: [b.provider ?? "LINKEDIN"],
-          api_url: base2,
-          expiresOn: b.expiresOn,
-          name: b.name,
-          notify_url: b.notifyUrl,
-          success_redirect_url: b.successRedirectUrl,
-          ...b.failureRedirectUrl ? { failure_redirect_url: b.failureRedirectUrl } : {}
-        },
-        schema: z.looseObject({ url: z.string() })
-      });
-    },
-    async searchPeople(accountId, keywords, o = {}) {
-      if (!configured2) return no2();
-      const advanced = Object.fromEntries(
-        ["company", "title", "school"].map((k) => [k, o[k]?.trim()]).filter(([, v]) => !!v)
-      );
-      const r = await requestJson(opts, {
-        provider: "unipile",
-        url: `${base2}/api/v1/linkedin/search${query({ account_id: accountId, limit: o.limit ?? 10, cursor: o.cursor })}`,
-        method: "POST",
-        headers: headers3(),
-        body: {
-          api: "classic",
-          category: "people",
-          ...keywords.trim() ? { keywords } : {},
-          ...Object.keys(advanced).length ? { advanced_keywords: advanced } : {},
-          network_distance: o.distance?.length ? o.distance : [1, 2, 3]
-        },
-        schema: page(unipileSearchItemSchema2)
-      });
-      if (!r.ok) return r;
-      const degree = (d) => {
-        const m = /(\d)/.exec(String(d ?? ""));
-        return m ? Number(m[1]) : void 0;
-      };
-      return {
-        ok: true,
-        value: {
-          people: r.value.items.filter((p2) => !!p2.id && !!p2.name?.trim()).map((p2) => ({
-            memberId: p2.id,
-            name: p2.name.trim(),
-            headline: p2.headline?.trim() || void 0,
-            location: p2.location?.trim() || void 0,
-            profileUrl: p2.public_profile_url || p2.profile_url || void 0,
-            pictureUrl: p2.profile_picture_url || void 0,
-            distance: degree(p2.network_distance),
-            mutualCount: typeof p2.shared_connections_count === "number" && p2.shared_connections_count >= 0 ? p2.shared_connections_count : void 0
-          })),
-          cursor: r.value.cursor || void 0
-        }
-      };
-    }
-  };
-}
-function unipileTime(v) {
-  if (v === null || v === void 0 || v === "") return void 0;
-  const d = typeof v === "number" ? new Date(v) : /^\d+$/.test(v) ? new Date(Number(v)) : new Date(v);
-  return Number.isNaN(d.getTime()) ? void 0 : d.toISOString();
-}
-function parseHeadline(headline) {
-  const r = roleFromHeadline(headline ?? void 0);
-  return { title: r.title, company: r.org };
-}
-
-// supabase/functions/_shared/ingest/linkedin.ts
-var CHAT_MAX_ATTENDEES = 3;
-function relationFromUnipile(r) {
-  if (!r.member_id) return void 0;
-  return {
-    memberId: r.member_id,
-    publicIdentifier: r.public_identifier,
-    profileUrl: r.public_profile_url,
-    firstName: r.first_name,
-    lastName: r.last_name,
-    headline: r.headline,
-    photoUrl: r.profile_picture_url,
-    connectedAt: unipileTime(r.created_at)
-  };
-}
-async function ingestRelations(db2, userId, relations, now) {
-  const items = relations.map((r) => {
-    const { title, company } = parseHeadline(r.headline);
-    return {
-      key: `li:${r.memberId}`,
-      linkedinMemberId: r.memberId,
-      linkedinSlug: r.publicIdentifier ?? void 0,
-      linkedinUrl: normalizeLinkedInUrl(r.profileUrl) ?? void 0,
-      firstName: r.firstName ?? void 0,
-      lastName: r.lastName ?? void 0,
-      name: r.fullName ?? void 0,
-      headline: r.headline ?? void 0,
-      title,
-      companyRaw: company,
-      photoUrl: r.photoUrl ?? void 0,
-      source: "linkedin",
-      seenAt: r.connectedAt ?? now.toISOString(),
-      identitySource: "linkedin_relation",
-      identityAt: r.connectedAt,
-      // a relation is an accepted connection: the browser counts them as someone the student knows
-      connectedAt: r.connectedAt ?? now.toISOString()
-    };
-  });
-  const res = await resolvePeople(db2, userId, items, { now });
-  const byMember = /* @__PURE__ */ new Map();
-  const members = relations.map((r) => r.memberId);
-  await db2.sql`
-    update orbit.person_identities set source = 'linkedin_relation'
-     where user_id = ${userId}::uuid and kind = 'linkedin_member' and value_norm = any(${members}::text[])
-       and source <> 'linkedin_relation'`;
-  for (const [i, r] of relations.entries()) {
-    const pid = res.byKey.get(items[i].key);
-    if (!pid) continue;
-    byMember.set(r.memberId, pid);
-    const { title, company } = parseHeadline(r.headline);
-    if (company) await upsertCurrentEmployment(db2, userId, pid, company, title, "linkedin", now);
-  }
-  return { byMember, created: res.created.size };
-}
-async function fillRolesFromHeadlines(db2, userId, now, limit2 = 500) {
-  const rows = await db2.sql`
-    select id, headline from orbit.people
-     where user_id = ${userId}::uuid and deleted_at is null and merged_into is null and not coalesce(is_self, false)
-       and title is null and org_raw is null and headline is not null and headline <> ''
-       and coalesce(roles_from_headline_at, 'epoch'::timestamptz) < ${HEADLINE_READER_SINCE}::timestamptz
-     order by updated_at desc
-     limit ${limit2}`;
-  const filled = [];
-  for (const r of rows) {
-    const { title, company } = parseHeadline(r.headline);
-    if (company) await upsertCurrentEmployment(db2, userId, r.id, company, title, "linkedin", now);
-    else if (title)
-      await db2.sql`update orbit.people set title = ${title} where id = ${r.id}::uuid and title is null`;
-    if (title || company) filled.push(r.id);
-  }
-  if (rows.length)
-    await db2.sql`update orbit.people set roles_from_headline_at = ${now.toISOString()}::timestamptz
-                  where id = any(${rows.map((r) => r.id)}::uuid[])`;
-  return filled;
-}
-var HEADLINE_READER_SINCE = "2026-11-11T00:00:00Z";
-async function upsertCurrentEmployment(db2, userId, personId, company, title, source, now) {
-  const orgId = await upsertOrganization(db2, userId, company);
-  if (!orgId) return;
-  const current = await db2.sql`
-    select id, org_id, source from orbit.affiliations
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and kind = 'employment' and is_current`;
-  const same = current.find((a) => a.org_id === orgId);
-  if (same) {
-    if (title)
-      await db2.sql`update orbit.affiliations set title = coalesce(title, ${title}) where id = ${same.id}::uuid`;
-    return;
-  }
-  const today = now.toISOString().slice(0, 10);
-  await db2.sql`
-    update orbit.affiliations set is_current = false, end_date = coalesce(end_date, ${today}::date)
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and kind = 'employment' and is_current
-       and source = ${source}`;
-  await db2.sql`
-    insert into orbit.affiliations (user_id, person_id, org_id, org_raw, kind, title, is_current, source)
-    values (${userId}::uuid, ${personId}::uuid, ${orgId}::uuid, ${company.trim()}, 'employment', ${title ?? null},
-            true, ${source})`;
-  await db2.sql`
-    update orbit.people set org_id = ${orgId}::uuid, org_raw = ${company.trim()}, title = coalesce(${title ?? null}, title)
-     where id = ${personId}::uuid and user_id = ${userId}::uuid and not is_self`;
-}
-function isOwnMessage(m, ownIds) {
-  return m.isSender === true || m.isSender === 1 || !!m.senderId && ownIds.has(m.senderId);
-}
-async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
-  const others = chat.attendees.filter((a) => !a.isSelf && !(a.providerId && ownIds.has(a.providerId)));
-  const items = others.filter((a) => a.providerId).map((a) => ({
-    key: `li:${a.providerId}`,
-    linkedinMemberId: a.providerId,
-    unipileAttendeeId: a.attendeeId ?? void 0,
-    linkedinUrl: normalizeLinkedInUrl(a.profileUrl) ?? void 0,
-    name: a.name ?? void 0,
-    headline: a.headline ?? void 0,
-    source: "linkedin",
-    identitySource: "linkedin_chat"
-  }));
-  const res = await resolvePeople(db2, userId, items, { now });
-  const personOf = (providerId) => providerId ? res.byKey.get(`li:${providerId}`) : void 0;
-  const otherIds = [...new Set(others.map((a) => personOf(a.providerId)).filter((x) => !!x))];
-  const wanted = [];
-  for (const m of messages) {
-    if (m.skip) continue;
-    const text4 = (m.text ?? "").trim();
-    const sentAt = unipileTime(m.timestamp ?? null);
-    if (!text4 || !sentAt) continue;
-    const own = isOwnMessage(m, ownIds);
-    const from = own ? null : personOf(m.senderId) ?? (otherIds.length === 1 ? otherIds[0] : null);
-    wanted.push({ m, text: text4, sentAt, own, from });
-  }
-  const twins = wanted.length ? await db2.sql`
-        select r.i, x.thread_id
-          from unnest(${wanted.map((w) => w.m.id)}::text[], ${wanted.map((w) => w.sentAt)}::timestamptz[],
-                      ${wanted.map((w) => w.own)}::boolean[], ${wanted.map((w) => w.from)}::uuid[],
-                      ${wanted.map((w) => w.text)}::text[], ${wanted.map((w) => w.text.slice(0, 200))}::text[])
-               with ordinality as r(id, at, own, from_id, body, snip, i)
-          join orbit.messages x
-            on x.user_id = ${userId}::uuid and x.provider = 'linkedin' and x.sent_at = r.at
-           and x.external_id <> r.id and x.direction = case when r.own then 'out' else 'in' end
-           and x.from_person_id is not distinct from r.from_id
-           and x.to_person_ids @> (case when r.own then ${otherIds}::uuid[] else '{}'::uuid[] end)
-           and x.to_person_ids <@ (case when r.own then ${otherIds}::uuid[] else '{}'::uuid[] end)
-           and (x.body_text = r.body or (x.body_text is null and x.snippet = r.snip))` : [];
-  const already = new Set(twins.map((t) => Number(t.i) - 1));
-  const fresh = wanted.filter((_, i) => !already.has(i));
-  if (!fresh.length && twins.length) {
-    const [known] = await db2.sql`
-      select id from orbit.threads
-       where user_id = ${userId}::uuid and provider = 'linkedin' and external_id = ${chat.id}`;
-    if (!known) return { threadId: twins[0].thread_id, inbound: [], inserted: 0, personIds: otherIds };
-  }
-  const [thread] = await db2.sql`
-    insert into orbit.threads (user_id, provider, external_id, category, is_networking, content_type)
-    values (${userId}::uuid, 'linkedin', ${chat.id}, 'networking', true, ${chat.contentType ?? null})
-    on conflict (user_id, provider, external_id) do update
-      set is_networking = true, content_type = coalesce(excluded.content_type, orbit.threads.content_type)
-    returning id`;
-  const threadId = thread.id;
-  const out = { threadId, inbound: [], inserted: 0, personIds: otherIds };
-  for (const { m, text: text4, sentAt, own, from } of fresh) {
-    const to = own ? otherIds : [];
-    const [row] = await db2.sql`
-      insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
-                                  sent_at, snippet, body_text)
-      values (${userId}::uuid, ${threadId}::uuid, 'linkedin', ${m.id}, ${own ? "out" : "in"}, ${from}::uuid,
-              ${to}::uuid[], ${sentAt}::timestamptz, ${text4.slice(0, 200)}, ${text4})
-      on conflict (user_id, provider, external_id) do nothing
-      returning id`;
-    if (!row) continue;
-    out.inserted++;
-    if (!own) out.inbound.push({ id: row.id, externalId: m.id, sentAt });
-  }
-  await recountThread(db2, threadId, self);
-  if (otherIds.length)
-    await db2.sql`
-      update orbit.threads set
-        participant_person_ids = array(select distinct x from unnest(participant_person_ids || ${otherIds}::uuid[]) x),
-        participant_count = greatest(participant_count,
-          cardinality(array(select distinct x from unnest(participant_person_ids || ${otherIds}::uuid[]) x)))
-       where id = ${threadId}::uuid`;
-  return out;
-}
-
 // supabase/functions/orbit-worker/handlers/linkedin.ts
 var REQUESTS_PER_JOB = 60;
 var JOB_BUDGET_MS = 6e4;
 var RELATION_PAGES_PER_JOB = 2;
 var CHATS_PER_JOB = 4;
 var FRESH_FOR_MS = 7 * 864e5;
+var CHATS_OVERLAP_MS = 30 * 6e4;
 var DAY19 = 864e5;
+function chatsWatermark(state) {
+  const since = state.chatsSince ?? [state.syncedAt, state.recentAt].filter((d) => !!d).sort().at(-1);
+  return new Date(Date.parse(since) - CHATS_OVERLAP_MS).toISOString();
+}
+var chatUnreadable = (e) => e.kind === "invalid" || e.kind === "http" && !!e.status && e.status >= 400 && e.status < 500 && ![401, 403, 429].includes(e.status);
 var str6 = (v) => typeof v === "string" && v ? v : void 0;
 function linkedinHandlers(deps) {
   const sleep = deps.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3)));
@@ -44037,7 +44229,14 @@ function linkedinHandlers(deps) {
       const fresh = state.stage === "done" && !!state.syncedAt && now.getTime() - Date.parse(state.syncedAt) < FRESH_FOR_MS;
       const firstPass = !state.syncedAt;
       if (state.stage === "done" || !state.stage)
-        state = { ...state, stage: "relations", cursor: null, short: false, chatsAfter: void 0 };
+        state = {
+          ...state,
+          stage: "relations",
+          cursor: null,
+          short: false,
+          chatsAfter: void 0,
+          chatsFrom: null
+        };
       let requests = 0;
       let pages = 0;
       let chatsDone = 0;
@@ -44097,7 +44296,7 @@ function linkedinHandlers(deps) {
             continue;
           }
           if (fresh) {
-            const since = [state.syncedAt, state.recentAt].filter((d) => !!d).sort().at(-1);
+            const since = chatsWatermark(state);
             state = {
               ...state,
               stage: "chats",
@@ -44127,6 +44326,10 @@ function linkedinHandlers(deps) {
           continue;
         }
         const after = state.short && state.chatsAfter ? state.chatsAfter : new Date(now.getTime() - 730 * DAY19).toISOString();
+        if (!state.chatsFrom) {
+          state = { ...state, chatsFrom: now.toISOString() };
+          await save2({ chatsFrom: state.chatsFrom });
+        }
         const page2 = await call(() => unipile.chats(accountId, { after, cursor: state.chatsCursor }));
         if (!page2.ok) throw new Error(`unipile chats ${page2.status ?? page2.kind}`);
         const chats = page2.value.items;
@@ -44141,7 +44344,13 @@ function linkedinHandlers(deps) {
           if (state.floor && chatAt && chatAt <= state.floor) continue;
           chatsDone++;
           const att = await call(() => unipile.attendees(chat.id));
-          if (!att.ok) throw new Error(`unipile attendees ${att.status ?? att.kind}`);
+          if (!att.ok) {
+            if (chatUnreadable(att)) {
+              console.warn("[orbit sync.linkedin] a chat passed over", `attendees ${att.status ?? att.kind}`);
+              continue;
+            }
+            throw new Error(`unipile attendees ${att.status ?? att.kind}`);
+          }
           const attendees = att.value.map((a) => ({
             providerId: a.provider_id,
             attendeeId: a.id,
@@ -44156,11 +44365,20 @@ function linkedinHandlers(deps) {
           );
           if (count3 > CHAT_MAX_ATTENDEES) continue;
           const msgs = await call(() => unipile.messages(chat.id));
-          if (!msgs.ok) throw new Error(`unipile messages ${msgs.status ?? msgs.kind}`);
+          if (!msgs.ok) {
+            if (chatUnreadable(msgs)) {
+              console.warn(
+                "[orbit sync.linkedin] a chat passed over",
+                `messages ${msgs.status ?? msgs.kind}`
+              );
+              continue;
+            }
+            throw new Error(`unipile messages ${msgs.status ?? msgs.kind}`);
+          }
           const floor = state.floor;
           const kept = floor ? msgs.value.filter((m) => {
-            const at = unipileTime(m.timestamp);
-            return !at || at > floor;
+            const at2 = unipileTime(m.timestamp);
+            return !at2 || at2 > floor;
           }) : msgs.value;
           if (!kept.length) continue;
           const stored = await storeChat(
@@ -44200,6 +44418,7 @@ function linkedinHandlers(deps) {
           await save2({ chatsCursor: page2.value.cursor, chatIndex: 0 });
         } else if (state.short) {
           const resumed = !!state.resume;
+          const chatsSince = state.chatsFrom ?? now.toISOString();
           state = { ...state, stage: "done", chatsCursor: null, chatIndex: 0, short: false, resume: false };
           await save2({
             stage: "done",
@@ -44207,13 +44426,23 @@ function linkedinHandlers(deps) {
             chatIndex: 0,
             short: false,
             recentAt: now.toISOString(),
+            chatsSince,
+            chatsFrom: null,
             ...resumed ? { resume: false, syncedAt: now.toISOString() } : {}
           });
           finished = true;
           shortPass = true;
         } else {
+          const chatsSince = state.chatsFrom ?? now.toISOString();
           state = { ...state, stage: "done", chatsCursor: null, chatIndex: 0 };
-          await save2({ stage: "done", chatsCursor: null, chatIndex: 0, syncedAt: now.toISOString() });
+          await save2({
+            stage: "done",
+            chatsCursor: null,
+            chatIndex: 0,
+            syncedAt: now.toISOString(),
+            chatsSince,
+            chatsFrom: null
+          });
           finished = true;
         }
       }
@@ -44367,42 +44596,42 @@ function siteOf(raw) {
 }
 var onSite = (host, domain) => host === domain || host.endsWith(`.${domain}`);
 async function getPage(net, url, domain) {
-  let at = url;
+  let at2 = url;
   for (let hop = 0; hop < 4; hop++) {
     let res;
     try {
-      res = await net.fetch(at, {
+      res = await net.fetch(at2, {
         headers: { "user-agent": POSTING_USER_AGENT, accept: "text/html,application/xhtml+xml" },
         redirect: "manual",
         signal: AbortSignal.timeout(net.timeoutMs ?? DEFAULT_TIMEOUT_MS2)
       });
     } catch {
-      return { status: 0, url: at };
+      return { status: 0, url: at2 };
     }
     const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
     if (next) {
       await res.body?.cancel().catch(() => void 0);
-      const to = new URL(next, at).toString();
+      const to = new URL(next, at2).toString();
       const board = boardOfUrl(to);
       if (board?.token) return { status: res.status, board, url: to };
       if (postingUrlProblem(to) || !onSite(new URL(to).hostname.toLowerCase().replace(/^www\./, ""), domain))
         return { status: res.status, url: to };
-      at = to;
+      at2 = to;
       continue;
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => void 0);
-      return { status: res.status, url: at };
+      return { status: res.status, url: at2 };
     }
     const type = res.headers.get("content-type") ?? "";
     if (type && !/html|text/i.test(type)) {
       await res.body?.cancel().catch(() => void 0);
-      return { status: res.status, url: at };
+      return { status: res.status, url: at2 };
     }
     const text4 = await res.text().catch(() => "");
-    return { status: res.status, html: text4.slice(0, PAGE_MAX_BYTES), url: at };
+    return { status: res.status, html: text4.slice(0, PAGE_MAX_BYTES), url: at2 };
   }
-  return { status: 0, url: at };
+  return { status: 0, url: at2 };
 }
 function careersLinkIn(html, base2) {
   for (const m of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]{0,200}?)<\/a>/gi)) {
@@ -45007,9 +45236,9 @@ function rankOf(c, ctx) {
   if (!ctx.places.length && !ctx.remote) r += W.anyPlace;
   else if (placeIn(c.places, ctx.places) || ctx.remote && c.remote === "remote") r += W.place;
   if (ctx.warm.has(c.companyKey)) r += W.warm;
-  const at = Date.parse(c.postedAt ?? c.firstSeenAt ?? "");
-  if (Number.isFinite(at)) {
-    const days = Math.max(0, (ctx.now.getTime() - at) / 864e5);
+  const at2 = Date.parse(c.postedAt ?? c.firstSeenAt ?? "");
+  if (Number.isFinite(at2)) {
+    const days = Math.max(0, (ctx.now.getTime() - at2) / 864e5);
     r += W.recency * Math.max(0, 1 - days / W.recencyDays);
   }
   return Math.round(r * 1e3) / 1e3;
@@ -45901,7 +46130,7 @@ var DOES = /^(?:what you(?:['’]ll| will) (?:do|be doing|work on|own)|(?:key |c
 var OTHER2 = /^(?:about (?:us|the company|[A-Z][\w.&-]*)$|who we are|benefits|perks|compensation|salary|pay\b|base pay|total rewards|what we offer|why (?:join|work)|our (?:commitment|values|culture|mission|benefits|company)|equal (?:employment )?opportunity|eeo|compliance|life at|how to apply|to apply|application|referral|other notices|privacy|legal|diversity|accommodations?|working at|additional information|zone \d|a world[- ]changing company|location|notice|disclaimer)/i;
 function sections(text4) {
   const out = { asks: [], nice: [], does: [], other: [] };
-  let at = "does";
+  let at2 = "does";
   let headed = false;
   for (const line of text4.split("\n")) {
     const t = line.trim();
@@ -45910,12 +46139,12 @@ function sections(text4) {
     if (short2) {
       const next = ASKS.test(t) ? NICE.test(t) ? "nice" : "asks" : DOES.test(t) ? "does" : OTHER2.test(t) ? "other" : void 0;
       if (next) {
-        at = next;
+        at2 = next;
         if (next === "asks" || next === "nice") headed = true;
         continue;
       }
     }
-    out[at].push(t);
+    out[at2].push(t);
   }
   return {
     asks: out.asks.join("\n"),
@@ -45943,13 +46172,13 @@ ${job.team ?? ""}`;
       if (k === own || !o.title && TITLE_ONLY.has(k) || o.passing === false && IN_PASSING.has(k))
         continue;
       seen.set(k, (seen.get(k) ?? 0) + 1);
-      const at = o.choices ? line : 0;
-      const set = byLine.get(at) ?? /* @__PURE__ */ new Set();
+      const at2 = o.choices ? line : 0;
+      const set = byLine.get(at2) ?? /* @__PURE__ */ new Set();
       set.add(k);
-      byLine.set(at, set);
+      byLine.set(at2, set);
     }
-    for (const [at, named] of byLine) {
-      const keys = o.choices && named.size > 1 && CHOICE.test(lines[at] ?? "") ? [[...named].sort().join("|")] : [...named];
+    for (const [at2, named] of byLine) {
+      const keys = o.choices && named.size > 1 && CHOICE.test(lines[at2] ?? "") ? [[...named].sort().join("|")] : [...named];
       for (const k of keys) if ((skills.get(k) ?? 0) < weight) skills.set(k, weight);
     }
   };
@@ -46878,18 +47107,18 @@ async function readSimplifyPart(db2, net, now, run) {
     return { list: list3, kept: 0, done: false, harvested: 0, error: got.reason };
   }
   const listings = got.value.listings;
-  let at = await counted(db2, now, `simplify_${list3}_at`);
-  const harvested = at === 0 ? await harvestBoards(db2, listings, now) : 0;
+  let at2 = await counted(db2, now, `simplify_${list3}_at`);
+  const harvested = at2 === 0 ? await harvestBoards(db2, listings, now) : 0;
   let kept = 0;
-  const stop = at + SIMPLIFY_PER_TICK;
-  while (at < listings.length && at < stop && run.clock() < run.deadline) {
-    const part2 = listings.slice(at, at + SIMPLIFY_PART);
+  const stop = at2 + SIMPLIFY_PER_TICK;
+  while (at2 < listings.length && at2 < stop && run.clock() < run.deadline) {
+    const part2 = listings.slice(at2, at2 + SIMPLIFY_PART);
     const r = await keepListings(db2, part2, { now });
     kept += r.added + r.updated;
-    at += part2.length;
-    await setMark(db2, now, `simplify_${list3}_at`, at);
+    at2 += part2.length;
+    await setMark(db2, now, `simplify_${list3}_at`, at2);
   }
-  const done2 = at >= listings.length;
+  const done2 = at2 >= listings.length;
   if (done2) {
     await setMark(db2, now, `simplify_${list3}_done`, 1);
     await count(db2, now, "simplify_listings", listings.length);
@@ -46999,10 +47228,10 @@ function deadlineDay(raw) {
   if (!raw) return void 0;
   const day2 = /^(\d{4}-\d{2}-\d{2})/.exec(raw.trim())?.[1];
   if (day2 && !Number.isNaN(Date.parse(day2))) return day2;
-  const at = new Date(raw);
-  if (Number.isNaN(at.getTime())) return void 0;
+  const at2 = new Date(raw);
+  if (Number.isNaN(at2.getTime())) return void 0;
   const two = (n) => String(n).padStart(2, "0");
-  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  return `${at2.getFullYear()}-${two(at2.getMonth() + 1)}-${two(at2.getDate())}`;
 }
 function jobOf2(r) {
   const job = {
@@ -47145,8 +47374,8 @@ function rankByEstimate(rows, p2, warm, now, idf) {
   return rows.map((row, i) => {
     const estimate = estimateFit(jobOf2(row), row.features, p2, { idf });
     const f = free.get(row.id);
-    const at = Date.parse(iso3(row.posted_at ?? row.first_seen_at) ?? "");
-    const days = Number.isFinite(at) ? Math.max(0, (now.getTime() - at) / 864e5) : Infinity;
+    const at2 = Date.parse(iso3(row.posted_at ?? row.first_seen_at) ?? "");
+    const days = Number.isFinite(at2) ? Math.max(0, (now.getTime() - at2) / 864e5) : Infinity;
     const rank2 = estimate.score + (f && warm.has(f.companyKey) ? LIST_BONUS.warm : 0) + LIST_BONUS.recency * Math.max(0, 1 - days / RANK_WEIGHTS.recencyDays) + (f?.rank ?? 0) / 100;
     return { id: row.id, rank: Math.round(rank2 * 1e3) / 1e3, estimate, row, i };
   }).sort((a, b) => b.rank - a.rank || a.i - b.i).map(({ i: _i, ...r }) => r);
@@ -48124,8 +48353,8 @@ var LOOKUP_RULES = 2;
 function rowSettled(r, now) {
   if (!r) return false;
   if (r.status === "found" && r.logoUrl) return true;
-  const at = Date.parse(r.checkedAt);
-  return (r.rules ?? 1) >= LOOKUP_RULES && now.getTime() - at < COMPANY_RETRY_MS;
+  const at2 = Date.parse(r.checkedAt);
+  return (r.rules ?? 1) >= LOOKUP_RULES && now.getTime() - at2 < COMPANY_RETRY_MS;
 }
 var answerOf = (r) => ({
   status: r.status,
@@ -50009,7 +50238,7 @@ async function runSocialSync(db2, queue, adapters, userId, o) {
           calls++;
           const page3 = await a.chats(state.chatsCursor ?? void 0);
           await save2({
-            chatQueue: page3.items.filter((c) => c.participants <= GROUP_MAX2),
+            chatQueue: page3.items.filter((c) => c.participants <= GROUP_MAX4),
             chatsCursor: page3.cursor ?? null,
             chatsListed: !page3.cursor
           });
@@ -50327,13 +50556,13 @@ function socialHandlers(deps) {
     return { userId, account: account2 };
   }
   const later = async (ctx, job, ms3, tag) => {
-    const at = new Date(ctx.now().getTime() + ms3);
+    const at2 = new Date(ctx.now().getTime() + ms3);
     await ctx.queue.enqueue(
       {
         kind: job.kind,
         userId: job.userId,
         payload: job.payload,
-        dedupeKey: `${job.kind}:${job.userId}:${tag}:${job.msgId}:${at.toISOString()}`
+        dedupeKey: `${job.kind}:${job.userId}:${tag}:${job.msgId}:${at2.toISOString()}`
       },
       { delaySec: Math.max(1, Math.ceil(ms3 / 1e3)) }
     );

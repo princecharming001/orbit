@@ -1,5 +1,13 @@
-import type { Brief, CalendarEvent, CoffeeChat, OutboundMessage, Person, Suggestion } from '@orbit/core';
-import { keptOutOfSuggestions } from '@orbit/core';
+import type {
+  Brief,
+  CalendarEvent,
+  CoffeeChat,
+  EmailMessage,
+  OutboundMessage,
+  Person,
+  Suggestion,
+} from '@orbit/core';
+import { FIRST_TOUCH_KINDS, keptOutOfSuggestions } from '@orbit/core';
 import { db } from '../db/schema';
 import { briefSummaryText, isMessageSuggestion } from './brief';
 
@@ -247,9 +255,12 @@ const MOVED_ON: CoffeeChat['stage'][] = [
 export const REPLY_RATE_MIN_SENT = 3;
 
 /**
- * Today's "This week" numbers: first messages sent since Monday against the weekly goal, the reply rate over the
- * last 30 days (a reply by email, or a chat that moved on), chats done and people in orbit.
+ * A first message: what the weekly target and the reply rate count. A draft Orbit writes on the server is
+ * `first_touch` or `warm_first_touch` as often as `outreach` (core FIRST_TOUCH_KINDS); counting `outreach` alone left
+ * those out of both.
  */
+export const isFirstMessage = (o: Pick<OutboundMessage, 'kind'>): boolean => FIRST_TOUCH_KINDS.has(o.kind);
+
 /** First messages sent since Monday: what the weekly target counts. */
 export function firstsThisWeek<T extends Pick<OutboundMessage, 'status' | 'kind' | 'sentAt'>>(
   outbound: T[],
@@ -259,16 +270,101 @@ export function firstsThisWeek<T extends Pick<OutboundMessage, 'status' | 'kind'
   weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7));
   weekStart.setHours(0, 0, 0, 0);
   return outbound.filter(
-    (o) => o.status === 'sent' && o.kind === 'outreach' && !!o.sentAt && new Date(o.sentAt) >= weekStart,
+    (o) => o.status === 'sent' && isFirstMessage(o) && !!o.sentAt && new Date(o.sentAt) >= weekStart,
   );
 }
 
+/** A message from them that answers something: not an automated one, not an out-of-office. */
+const isAnswer = (m: Pick<EmailMessage, 'direction' | 'isAutomated' | 'signal' | 'replyClass'>) =>
+  m.direction === 'inbound' &&
+  !m.isAutomated &&
+  m.signal !== 'out_of_office' &&
+  m.replyClass !== 'out_of_office';
+
+/**
+ * The messages people sent the student since `since` that answer something, from the messages this browser holds
+ * (the server's, pulled down, on an account). One read of the sentAt index.
+ */
+export function answersSince(userId: string, since: Date): Promise<EmailMessage[]> {
+  return db.messages
+    .where('sentAt')
+    .aboveOrEqual(since.toISOString())
+    .filter((m) => m.userId === userId && !!m.fromPersonId && isAnswer(m))
+    .toArray();
+}
+
+/**
+ * The newest of those messages from each person: the reply rate's fallback for a chat whose lastInboundAt is not set
+ * (the server did not keep it before), or a person the student wrote to who has no chat at all.
+ */
+export function newestByPerson(
+  answers: Pick<EmailMessage, 'fromPersonId' | 'sentAt'>[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of answers) {
+    if (!m.fromPersonId) continue;
+    const had = out.get(m.fromPersonId);
+    if (!had || new Date(m.sentAt).getTime() > new Date(had).getTime()) out.set(m.fromPersonId, m.sentAt);
+  }
+  return out;
+}
+
+/** `newestByPerson` over what came since `since`. */
+export async function newestRepliesByPerson(userId: string, since: Date): Promise<Map<string, string>> {
+  return newestByPerson(await answersSince(userId, since));
+}
+
+/**
+ * The people who wrote back between `from` and `to`, among `answers` (`answersSince`): a message from them after
+ * something the student sent them, a message sent from Orbit or the student's own earlier message in the same
+ * conversation. The morning's "Replies, last day" adds them to the chats with a reply: someone the student asked for
+ * an intro has no chat, and on an account the chat's lastInboundAt was not kept. A conversation is read only for a
+ * message with no send from Orbit before it.
+ */
+export async function wroteBack(
+  answers: Pick<EmailMessage, 'fromPersonId' | 'sentAt' | 'threadId'>[],
+  from: Date,
+  to: Date,
+  outbound: Pick<OutboundMessage, 'personId' | 'status' | 'sentAt'>[],
+): Promise<Set<string>> {
+  const firstSent = new Map<string, number>();
+  for (const o of outbound) {
+    if (o.status !== 'sent' || !o.sentAt) continue;
+    const t = new Date(o.sentAt).getTime();
+    if (t < (firstSent.get(o.personId) ?? Number.POSITIVE_INFINITY)) firstSent.set(o.personId, t);
+  }
+  const out = new Set<string>();
+  for (const m of answers) {
+    const pid = m.fromPersonId;
+    const t = new Date(m.sentAt).getTime();
+    if (!pid || out.has(pid) || t < from.getTime() || t > to.getTime()) continue;
+    if ((firstSent.get(pid) ?? Number.POSITIVE_INFINITY) < t) {
+      out.add(pid);
+      continue;
+    }
+    const earlier = await db.messages
+      .where('threadId')
+      .equals(m.threadId)
+      .filter((x) => x.direction === 'outbound' && new Date(x.sentAt).getTime() < t)
+      .first();
+    if (earlier) out.add(pid);
+  }
+  return out;
+}
+
+/**
+ * Today's "This week" numbers: first messages sent since Monday against the weekly goal, the reply rate over the
+ * last 30 days (a reply on the chat, a message from them after it, or a chat that moved on), chats done and people in
+ * orbit. `replies`: the newest message from each person (`newestRepliesByPerson`), so a first message counts as
+ * answered when the chat's reply time is not set, or the person has no chat.
+ */
 export function weekStats(
   outbound: Pick<OutboundMessage, 'status' | 'kind' | 'sentAt' | 'personId'>[],
   chats: Pick<CoffeeChat, 'personId' | 'lastInboundAt' | 'stage' | 'completedAt'>[],
   people: Pick<Person, 'isHuman' | 'hiddenAt'>[],
   weeklyTarget: number,
   now: Date,
+  replies?: ReadonlyMap<string, string>,
 ): {
   sentThisWeek: number;
   weeklyTarget: number;
@@ -278,16 +374,16 @@ export function weekStats(
   completed: number;
   peopleInOrbit: number;
 } {
-  const firsts = outbound.filter((o) => o.status === 'sent' && o.kind === 'outreach' && !!o.sentAt);
+  const firsts = outbound.filter((o) => o.status === 'sent' && isFirstMessage(o) && !!o.sentAt);
   const sentThisWeek = firstsThisWeek(outbound, now).length;
   const sent30 = firsts.filter((o) => now.getTime() - new Date(o.sentAt!).getTime() < 30 * DAY);
-  const replied30 = sent30.filter((o) =>
-    chats.some(
-      (c) =>
-        c.personId === o.personId &&
-        ((c.lastInboundAt && o.sentAt && c.lastInboundAt > o.sentAt) || MOVED_ON.includes(c.stage)),
-    ),
-  ).length;
+  const replied30 = sent30.filter((o) => {
+    const after = (at: string | undefined) => !!at && new Date(at).getTime() > new Date(o.sentAt!).getTime();
+    return (
+      after(replies?.get(o.personId)) ||
+      chats.some((c) => c.personId === o.personId && (after(c.lastInboundAt) || MOVED_ON.includes(c.stage)))
+    );
+  }).length;
   return {
     sentThisWeek,
     weeklyTarget,

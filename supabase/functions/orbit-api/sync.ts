@@ -20,6 +20,7 @@ import { z } from 'zod/v4';
 import { base64url, fromBase64url, isUuid } from '../_shared/crypto.ts';
 import type { Db, Row } from '../_shared/db.ts';
 import { badRequest, json, readJson } from '../_shared/http.ts';
+import { keepChatTimesQuietly } from '../_shared/ingest/chatTimes.ts';
 import { QUEUES } from '../_shared/queue.ts';
 import { NO_SOURCES, type SourcesInUse, sourcesFor } from '../_shared/sources/states.ts';
 import { pushDraftEdit, recordDraftEdit } from '../_shared/voice/voice.ts';
@@ -467,6 +468,18 @@ export const PUSH: Record<string, PushSpec> = {
       stageEnteredAt: f('stage_entered_at', 'timestamptz', tsS),
       data: lenient(f('data', 'jsonb', obj(64_000))),
       archivedAt: f('archived_at', 'timestamptz', tsS.nullable()),
+    },
+    // a chat the app opened as the student wrote to someone: the messages to them sent from Orbit just before (a
+    // draft the student wrote is kept without a chat) count on it, and so does what is stored with them, so a reply
+    // is measured against it (ingest/chatTimes.ts)
+    afterInsert: async (db, userId, id) => {
+      await db.sql`
+        update orbit.drafts d set chat_id = c.id
+          from orbit.chats c
+         where c.id = ${id}::uuid and c.user_id = ${userId}::uuid and d.user_id = c.user_id
+           and d.person_id = c.person_id and d.chat_id is null and d.status not in ('discarded', 'cancelled')
+           and coalesce(d.sent_at, d.created_at) >= c.created_at - interval '14 days'`;
+      await keepChatTimesQuietly(db, userId, { chatIds: [id] });
     },
   },
   stage_events: {
