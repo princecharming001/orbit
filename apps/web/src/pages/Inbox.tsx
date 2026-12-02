@@ -14,21 +14,22 @@ import { runApproval } from '../components/approve';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
 import { MessageRow, useOpenRows } from '../components/DraftMessage';
 import { DraftsSplit } from '../components/DraftsSplit';
+import { NextActionStrip } from '../components/NextActionStrip';
 import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
 import { RepliesChecked } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
-import { SuggestionStrip } from '../components/SuggestionStrip';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { openWeekReview } from '../components/WeekReview';
 import { db } from '../db/schema';
 import { ensureDrafts, generateBrief, isMessageSuggestion, revalidatePending } from '../engine/brief';
 import { unsnoozeSuggestion } from '../engine/drafts';
 import { moveChat } from '../engine/move';
+import { useNextActions } from '../engine/nextActions';
 import { wentQuiet } from '../engine/pipeline';
 import { isScheduled } from '../engine/queue';
 import { lastTouch } from '../engine/search';
-import { draftLists, notYetWritten, startedDrafts, todayCards } from '../engine/today';
+import { draftLists, startedDrafts, todayCards } from '../engine/today';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { openWarmUpPlan } from '../state/warmUpPlan';
@@ -215,15 +216,9 @@ export function InboxPage() {
   const own = (s: Suggestion) => s.kind === 'needs_you';
   const otherCards = cards.filter((s) => !isMessageSuggestion(s.kind) && !own(s));
   const otherMore = more.filter((s) => !isMessageSuggestion(s.kind) && !own(s));
-  // someone added by hand and not written to yet: the next step is to write to them
+  // the exact next actions no card covers (someone added by hand, a thank-you or a follow-up that is due), as tiles;
   // the ones put away from the strip (its X) stay away
-  const skipped = useLiveQuery(async () => {
-    const row = userId ? await db.kv.get(TO_WRITE_SKIP(userId)) : undefined;
-    return new Set((row?.value as string[] | undefined) ?? []);
-  }, [userId]);
-  const toWrite = notYetWritten(people, chats, outbound, suggestions, now)
-    .filter((p) => !skipped?.has(p.id))
-    .slice(0, 10);
+  const actions = useNextActions(userId) ?? [];
   const undrafted = pending
     .filter((s) => !s.outboundMessageId)
     .map((s) => s.id)
@@ -324,7 +319,7 @@ export function InboxPage() {
       toast.push({ text: 'Updated from your latest email, calendar and notes.' });
     });
   };
-  const nothingToSend = !pending.length && !messages.length && !toWrite.length && !otherCards.length;
+  const nothingToSend = !pending.length && !messages.length && !actions.length && !otherCards.length;
   // still reading: the page shows its shape (tabs and cards), never "No drafts right now"
   if (suggestionsQ === undefined || outboundQ === undefined || peopleQ === undefined || chatsQ === undefined)
     return (
@@ -402,9 +397,7 @@ export function InboxPage() {
           {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
               says it twice, so it shows once there is a second tab to choose */}
           {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
-          {shown === 'pending' && toWrite.length > 0 && userId && (
-            <ToWrite people={toWrite} userId={userId} />
-          )}
+          {shown === 'pending' && actions.length > 0 && <NextActionStrip actions={actions} byId={byId} />}
           {shown === 'pending' &&
             split &&
             (pending.length > 0 || messages.length > 0 || otherCards.length + otherMore.length > 0) && (
@@ -766,58 +759,6 @@ function ComingUp({
         </Link>
       )}
     </Card>
-  );
-}
-
-/** Where the people put away from the "People you added" strip are kept. */
-const TO_WRITE_SKIP = (userId: string) => `drafts:toWrite:skip:${userId}`;
-
-async function skipToWrite(userId: string, ids: string[]): Promise<void> {
-  const row = await db.kv.get(TO_WRITE_SKIP(userId));
-  const kept = new Set((row?.value as string[] | undefined) ?? []);
-  for (const id of ids) kept.add(id);
-  await db.kv.put({ key: TO_WRITE_SKIP(userId), value: [...kept].slice(-500) });
-}
-
-/** Undo for a skip: these people are back in the "People you added" strip. */
-async function unskipToWrite(userId: string, ids: string[]): Promise<void> {
-  const row = await db.kv.get(TO_WRITE_SKIP(userId));
-  const gone = new Set(ids);
-  await db.kv.put({
-    key: TO_WRITE_SKIP(userId),
-    value: ((row?.value as string[] | undefined) ?? []).filter((id) => !gone.has(id)),
-  });
-}
-
-/**
- * People the student added by hand and has not written to, as a strip of small cards (SuggestionStrip): the check opens
- * the first message on their page, the X puts them away in one click, with Undo.
- */
-function ToWrite({ people, userId }: { people: Person[]; userId: string }) {
-  const toast = useToast();
-  const nav = useNavigate();
-  /** Put someone away from the strip, and say so with Undo. */
-  const skip = async (p: Person) => {
-    await skipToWrite(userId, [p.id]);
-    toast.push({
-      text: `Not now for ${p.firstName}. They are still in People.`,
-      action: { label: 'Undo', onClick: () => void unskipToWrite(userId, [p.id]) },
-      ttl: 7000,
-    });
-  };
-  return (
-    <SuggestionStrip
-      label="People you added"
-      testId="drafts-to-write"
-      items={people.map((p) => ({
-        person: p,
-        line: [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ') || undefined,
-        doLabel: `Write to ${p.firstName}`,
-        onDo: () => nav(`/people/${p.id}?draft=outreach`),
-        dismissLabel: `Not now for ${p.displayName}`,
-        onDismiss: () => void skip(p),
-      }))}
-    />
   );
 }
 

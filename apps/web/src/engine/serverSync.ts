@@ -29,7 +29,7 @@ import type {
 } from '@orbit/core';
 import { chatToRow, linkedInProfileUrl, normalizeCompany, noteToRow, stageEventToRow } from '@orbit/core';
 import Dexie, { type Table, type Transaction } from 'dexie';
-import { db, type OutboxRow, type TieLabelRow } from '../db/schema';
+import { type ActionDismissalRow, db, type OutboxRow, type TieLabelRow } from '../db/schema';
 import { buildId, reportError } from '../errorReport';
 import {
   accountUser,
@@ -78,6 +78,8 @@ export const PULL_TARGETS: { table: string; dexie: string }[] = [
   { table: 'social_lookups', dexie: 'socialLookups' },
   // the automated LinkedIn warm-ups Orbit runs, each with its steps (engine/warmupMirror.ts copies them onto chats)
   { table: 'warmups', dexie: 'warmups' },
+  // the next actions put away from the suggestion strip on Drafts (engine/nextActions.ts)
+  { table: 'action_dismissals', dexie: 'actionDismissals' },
 ];
 const DEXIE_OF = new Map(PULL_TARGETS.map((t) => [t.table, t.dexie]));
 
@@ -93,6 +95,7 @@ const PUSH_ORDER = [
   'drafts',
   'draft_edits',
   'memories',
+  'action_dismissals',
 ];
 
 const CURSOR_KEY = 'serverSync.cursor';
@@ -743,6 +746,8 @@ const OUTBOX_SOURCES: { dexie: string; table: string; key?: 'personId' | 'resume
   { dexie: 'resumeFacets', table: 'uploads', key: 'resumeId', owned: false },
   // plan 29 §B2.4: each edit the student made before a send, for the server's distillation
   { dexie: 'draftEdits', table: 'draft_edits' },
+  // a next action put away from the suggestion strip, and its Undo (deletedAt)
+  { dexie: 'actionDismissals', table: 'action_dismissals' },
 ];
 
 /** Whether a write to this row should go to the server: account mode, signed in, and the student's own row. */
@@ -1041,6 +1046,23 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
       if (!l || !isUuid(entry.id)) return undefined;
       return { table: 'tie_labels', op: 'upsert', id: sid, row: { closeness: l.closeness } };
     }
+    case 'action_dismissals': {
+      const d = (await db.actionDismissals.get(entry.id)) as ActionDismissalRow | undefined;
+      if (!d) return undefined;
+      return {
+        table: 'action_dismissals',
+        op: 'upsert',
+        id: sid,
+        row: {
+          actionKey: d.actionKey,
+          kind: d.kind,
+          // a person only this browser knows (the demo's ids) is left off; the dismissal still holds by its key
+          personId: ref(d.personId),
+          dismissedAt: d.dismissedAt,
+          deletedAt: d.deletedAt ?? null,
+        },
+      };
+    }
     default:
       return undefined;
   }
@@ -1101,6 +1123,10 @@ async function refsOf(e: Pick<OutboxRow, 'table' | 'id' | 'op'>): Promise<[strin
     // a closeness rating is keyed by its person
     case 'tie_labels':
       return [['people', e.id]];
+    case 'action_dismissals': {
+      const d = await db.actionDismissals.get(e.id);
+      return d?.personId ? [['people', d.personId]] : [];
+    }
     default:
       return [];
   }
@@ -1391,6 +1417,10 @@ export async function describeChange(e: Pick<OutboxRow, 'table' | 'id' | 'op'>):
     }
     case 'tie_labels':
       return about('how close you are', 'to', await nameOf(e.id));
+    case 'action_dismissals': {
+      const d = await db.actionDismissals.get(e.id);
+      return about('a suggestion you put away', 'for', await nameOf(d?.personId));
+    }
     case 'uploads':
       return 'your resume';
     case 'goals':
