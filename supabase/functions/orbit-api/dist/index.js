@@ -515,11 +515,11 @@ async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date())
       resetsAt: windowEnd("month", now).toISOString()
     };
   let globalRows;
-  for (const cap of CAPS) {
-    if (cap.provider !== spend.provider) continue;
-    if (cap.operation && cap.operation !== spend.operation) continue;
+  for (const cap2 of CAPS) {
+    if (cap2.provider !== spend.provider) continue;
+    if (cap2.operation && cap2.operation !== spend.operation) continue;
     let source2 = rows;
-    if (cap.scope === "global") {
+    if (cap2.scope === "global") {
       globalRows ??= await db2.sql`
         select provider, operation,
                coalesce(sum(units) filter (where created_at >= ${day3}::timestamptz), 0)::text as day_units,
@@ -531,20 +531,20 @@ async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date())
          group by provider, operation`;
       source2 = globalRows;
     }
-    const field = cap.window === "month" ? cap.measure === "units" ? "month_units" : "month_usd" : cap.measure === "units" ? "day_units" : "day_usd";
-    let used = source2.filter((r) => r.provider === cap.provider && (!cap.operation || r.operation === cap.operation)).reduce((s, r) => s + Number(r[field]), 0);
-    if (cap.includeChat) used += await chatSpend(db2, userId, cap.window, now);
-    const add4 = cap.measure === "units" ? spend.units ?? 1 : spend.costUsd ?? 0;
-    const over = used + add4 > cap.limit || used >= cap.limit && add4 === 0;
-    if (over && cap.ownerExempt && await isOwner(db2, userId)) continue;
+    const field = cap2.window === "month" ? cap2.measure === "units" ? "month_units" : "month_usd" : cap2.measure === "units" ? "day_units" : "day_usd";
+    let used = source2.filter((r) => r.provider === cap2.provider && (!cap2.operation || r.operation === cap2.operation)).reduce((s, r) => s + Number(r[field]), 0);
+    if (cap2.includeChat) used += await chatSpend(db2, userId, cap2.window, now);
+    const add4 = cap2.measure === "units" ? spend.units ?? 1 : spend.costUsd ?? 0;
+    const over = used + add4 > cap2.limit || used >= cap2.limit && add4 === 0;
+    if (over && cap2.ownerExempt && await isOwner(db2, userId)) continue;
     if (over)
       return {
         ok: false,
         reason: "budget_exceeded",
-        cap: cap.id,
-        limit: cap.limit,
+        cap: cap2.id,
+        limit: cap2.limit,
         used: round(used),
-        resetsAt: windowEnd(cap.window, now).toISOString()
+        resetsAt: windowEnd(cap2.window, now).toISOString()
       };
   }
   return { ok: true };
@@ -4368,8 +4368,8 @@ var RECRUITER_TITLE = new RegExp(
   "i"
 );
 function maxBumpsFor(sector, settingsMax) {
-  const cap = sector === "finance" || sector === "consulting" ? 2 : 1;
-  return Math.max(0, Math.min(settingsMax, cap));
+  const cap2 = sector === "finance" || sector === "consulting" ? 2 : 1;
+  return Math.max(0, Math.min(settingsMax, cap2));
 }
 var BANK_ORG = /\b(goldman|morgan stanley|jpmorgan|j\.p\. morgan|bank of america|bofa|citi|barclays|ubs|credit suisse|deutsche bank|evercore|lazard|moelis|pjt|centerview|jefferies|rbc|wells fargo|houlihan|guggenheim|perella|rothschild)\b/i;
 var PE_ORG = /\b(blackstone|kkr|apollo|carlyle|tpg|bain capital)\b/i;
@@ -17837,15 +17837,15 @@ ${d.body}`)) {
     }
   }
   const zone = validZone(u2.timezone) ?? "America/New_York";
-  const cap = await capReached(db2, userId, d, now, u2);
-  if (cap && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap);
-  if (cap) {
+  const cap2 = await capReached(db2, userId, d, now, u2);
+  if (cap2 && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap2);
+  if (cap2) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
     );
-    await settle(isTap(d.channel) ? "draft" : "approved", { error: cap, send_at: next });
-    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap, until: iso(next) });
-    return { status: "held", reason: cap };
+    await settle(isTap(d.channel) ? "draft" : "approved", { error: cap2, send_at: next });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap2, until: iso(next) });
+    return { status: "held", reason: cap2 };
   }
   if (paced) {
     const wait = await pacedWait(s, userId, d, person2, now, zone);
@@ -18062,24 +18062,24 @@ async function capReached(db2, userId, d, now, u2) {
       select count(*)::int as n from orbit.drafts
        where user_id = ${userId}::uuid and channel = 'linkedin' and status = 'sent'
          and sent_at >= ${dayStart2}::timestamptz`;
-    const cap2 = ownCap(u2.settings, "daily_send_cap_linkedin", SEND_CAPS.linkedinPerDay);
-    return (r2?.n ?? 0) + inFlight >= cap2 ? "linkedin_daily_cap" : null;
+    const cap3 = ownCap(u2.settings, "daily_send_cap_linkedin", SEND_CAPS.linkedinPerDay);
+    return (r2?.n ?? 0) + inFlight >= cap3 ? "linkedin_daily_cap" : null;
   }
   if (d.channel === "instagram") {
     const [r2] = await db2.sql`
       select count(*)::int as n from orbit.drafts
        where user_id = ${userId}::uuid and channel = 'instagram' and status = 'sent'
          and sent_at >= ${dayStart2}::timestamptz`;
-    const cap2 = ownCap(u2.settings, "daily_send_cap_instagram", INSTAGRAM_PER_DAY);
-    return (r2?.n ?? 0) + inFlight >= cap2 ? "instagram_daily_cap" : null;
+    const cap3 = ownCap(u2.settings, "daily_send_cap_instagram", INSTAGRAM_PER_DAY);
+    return (r2?.n ?? 0) + inFlight >= cap3 ? "instagram_daily_cap" : null;
   }
   if (d.channel === "x") {
     const [r2] = await db2.sql`
       select count(*)::int as n from orbit.drafts
        where user_id = ${userId}::uuid and channel = 'x' and status = 'sent'
          and sent_at >= ${dayStart2}::timestamptz`;
-    const cap2 = ownCap(u2.settings, "daily_send_cap_x", X_PER_DAY);
-    return (r2?.n ?? 0) + inFlight >= cap2 ? "x_daily_cap" : null;
+    const cap3 = ownCap(u2.settings, "daily_send_cap_x", X_PER_DAY);
+    return (r2?.n ?? 0) + inFlight >= cap3 ? "x_daily_cap" : null;
   }
   if (await salesFirstTouch(db2, d)) {
     const [r2] = await db2.sql`
@@ -18094,8 +18094,8 @@ async function capReached(db2, userId, d, now, u2) {
        and dr.sent_at >= ${dayStart2}::timestamptz
        and not (dr.kind in ('first_touch', 'warm_first_touch', 'outreach')
                 and exists (select 1 from orbit.goals g where g.id = dr.goal_id and g.kind = 'sales'))`;
-  const cap = ownCap(u2.settings, "daily_send_cap_gmail", SEND_CAPS.gmailPerDay);
-  return (r?.n ?? 0) + inFlight >= cap ? "gmail_daily_cap" : null;
+  const cap2 = ownCap(u2.settings, "daily_send_cap_gmail", SEND_CAPS.gmailPerDay);
+  return (r?.n ?? 0) + inFlight >= cap2 ? "gmail_daily_cap" : null;
 }
 async function resumePausedSends(db2, queue, now) {
   const rows = await db2.sql`
@@ -18123,8 +18123,8 @@ async function inviteCapReached(db2, userId, now) {
   return null;
 }
 async function pacedInviteCapReached(db2, userId, now, zone) {
-  const cap = await inviteCapReached(db2, userId, now);
-  if (cap) return cap;
+  const cap2 = await inviteCapReached(db2, userId, now);
+  if (cap2) return cap2;
   const dayStart2 = zonedTime2(new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(now), 0, 0, zone);
   const [r] = await db2.sql`
     select count(*)::int as n from orbit.audit_log
@@ -23446,6 +23446,170 @@ function rankCompanyTargets(input) {
   return chosen;
 }
 
+// packages/core/src/graph/closeTo.ts
+var CLOSE_TO_YOU_KNOW = 12;
+var CLOSE_TO_MIN = 0.15;
+var CLOSE_TO_LIMIT = 8;
+var strength2 = (t, now) => decayedTieWeight(t, now) * t.confidence;
+function topTie(pair, now) {
+  const sorted2 = [...pair.ties].sort((x, y) => strength2(y, now) - strength2(x, now));
+  return sorted2.find((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)) ?? sorted2[0];
+}
+var cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+function closeReason(fromId, tie, toName) {
+  if (!tie) return `Knows ${toName}`;
+  const ev = tie.evidence;
+  const org = typeof ev.orgName === "string" ? ev.orgName : void 0;
+  switch (tie.kind) {
+    case "co_tenure": {
+      if (ev.apart) return `Also worked at ${org ?? "the same company"}, at another time`;
+      const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
+      const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
+      const when2 = from === void 0 ? "" : ev.ongoing ? `, since ${from}` : to && to !== from ? `, ${from} to ${to}` : `, ${from}`;
+      return `Worked with ${toName}${org ? ` at ${org}` : ""}${when2}`;
+    }
+    case "same_current_company":
+      return `Works with ${toName}${org ? ` at ${org}` : ""}`;
+    case "same_school_cohort": {
+      const school = typeof ev.school === "string" ? ev.school : "school";
+      const year = typeof ev.year === "number" ? `, around ${ev.year}` : "";
+      return `At ${school} with ${toName}${year}`;
+    }
+    case "linkedin_mutual":
+      return `Connected to ${toName} on LinkedIn`;
+    case "instagram_mutual":
+      return `Follows ${toName} on Instagram, and back`;
+    case "x_mutual":
+      return `Follows ${toName} on X, and back`;
+    case "student_says_close":
+      return `Close to ${toName}, you said`;
+    case "village_path":
+      return `Knows ${toName}, via Village`;
+    case "common_contacts": {
+      const n = typeof ev.n === "number" ? ev.n : 0;
+      return n === 1 ? `A contact in common with ${toName}` : `${n} contacts in common with ${toName}`;
+    }
+    case "meeting_coattendee":
+      return cap(hopEvidence(fromId, tie, toName).replace(/ \((.+)\)$/, ", $1"));
+    default:
+      return cap(hopEvidence(fromId, tie, toName));
+  }
+}
+function closestTo(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const min = input.min ?? CLOSE_TO_MIN;
+  const out = [];
+  for (const pair of input.pairs.values()) {
+    if (pair.aId !== input.targetId && pair.bId !== input.targetId) continue;
+    const other = pair.aId === input.targetId ? pair.bId : pair.aId;
+    if (other === input.targetId || input.exclude?.has(other)) continue;
+    const person2 = input.people.get(other);
+    if (!person2 || person2.hidden) continue;
+    if (input.blocked?.has(pairKeyOf(other, input.targetId))) continue;
+    const know = pKnowDirected(pair, other, input.targetId);
+    if (know < min) continue;
+    const tie = topTie(pair, now);
+    if (!tie) continue;
+    const yourTie = Math.max(0, Math.round(person2.score));
+    out.push({
+      personId: other,
+      know,
+      band: hopBand(know),
+      kind: tie.kind,
+      reason: closeReason(other, tie, input.targetName),
+      yourTie,
+      youKnow: yourTie >= CLOSE_TO_YOU_KNOW
+    });
+  }
+  return out.sort(
+    (a, b) => b.know - a.know || Number(b.youKnow) - Number(a.youKnow) || b.yourTie - a.yourTie || a.personId.localeCompare(b.personId)
+  ).slice(0, input.limit ?? CLOSE_TO_LIMIT);
+}
+
+// supabase/functions/_shared/paths/closeTo.ts
+var KINDS2 = new Set(TIE_KINDS);
+async function closeToTarget(db2, userId, targetId, opts = {}) {
+  const now = opts.now ?? /* @__PURE__ */ new Date();
+  const src = opts.sources ?? NO_SOURCES;
+  const [target] = await db2.sql`
+    select id, display_name, first_name from orbit.people
+     where user_id = ${userId}::uuid and id = ${targetId}::uuid and deleted_at is null and merged_into is null
+       and not is_self`;
+  if (!target) throw new HttpError(404, "not_found", "no such person");
+  const off = new Set(src.excluded.tieKinds);
+  const [rows, blockedRows, hidden] = await Promise.all([
+    db2.sql`
+      select a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at, last_seen_at
+        from orbit.ties
+       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
+    db2.sql`
+      select a_person_id, b_person_id from orbit.blocked_pairs
+       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
+    hiddenPeople(db2, userId, src)
+  ]);
+  const ties = rows.filter((t) => KINDS2.has(t.kind) && !off.has(t.kind)).filter((t) => !hidden.has(t.a_person_id) && !hidden.has(t.b_person_id)).map((t) => ({
+    id: `${t.a_person_id}|${t.b_person_id}|${t.kind}`,
+    userId,
+    aId: t.a_person_id,
+    bId: t.b_person_id,
+    kind: t.kind,
+    weight: num(t.weight),
+    confidence: num(t.confidence),
+    evidence: t.evidence ?? {},
+    firstSeenAt: iso(t.first_seen_at) ?? void 0,
+    lastSeenAt: iso(t.last_seen_at) ?? void 0
+  }));
+  const others = [...new Set(ties.map((t) => t.aId === targetId ? t.bId : t.aId))].filter(
+    (id) => id !== targetId
+  );
+  if (!others.length) return { people: [] };
+  const people = await db2.sql`
+    select p.id, p.display_name, p.first_name, p.title, coalesce(o.name, p.org_raw) as org_name, p.photo_url,
+           p.linkedin_url, ts.score::int as score, p.linkedin_connected_on::text as linkedin_connected_on,
+           (p.is_self or p.hidden_at is not null or p.do_not_contact
+             or coalesce(p.cold_pitch->>'verdict' = 'pitch', false)) as hidden
+      from orbit.people p
+      left join orbit.organizations o on o.id = p.org_id
+      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
+     where p.user_id = ${userId}::uuid and p.id = any(${others}::uuid[]) and p.deleted_at is null
+       and p.merged_into is null`;
+  const byId = new Map(people.map((p2) => [p2.id, p2]));
+  const standing = new Map(
+    people.map((p2) => [
+      p2.id,
+      {
+        // a LinkedIn connection is at least that close to the student, as the routes count it
+        score: Math.max(p2.score ?? 0, p2.linkedin_connected_on ? 12 : 0),
+        hidden: p2.hidden
+      }
+    ])
+  );
+  const entries = closestTo({
+    pairs: combineTies(ties, now),
+    targetId,
+    targetName: target.first_name || target.display_name.split(/\s+/)[0],
+    people: standing,
+    exclude: new Set(opts.exclude ?? []),
+    blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
+    now,
+    limit: opts.limit ?? CLOSE_TO_LIMIT
+  });
+  return {
+    people: entries.map((e) => {
+      const p2 = byId.get(e.personId);
+      return {
+        ...e,
+        displayName: p2.display_name,
+        firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
+        ...p2.title ? { title: p2.title } : {},
+        ...p2.org_name ? { org: p2.org_name } : {},
+        ...p2.photo_url ? { photoUrl: p2.photo_url } : {},
+        ...p2.linkedin_url ? { linkedinUrl: p2.linkedin_url } : {}
+      };
+    })
+  };
+}
+
 // packages/core/src/recommend/wantToMeet.ts
 var ROLES = [
   [/\b(co-?)?founders?\b/, "Founder"],
@@ -26048,7 +26212,7 @@ function bestReach(g, personId, goal, now) {
 }
 
 // supabase/functions/_shared/paths/outcomes.ts
-var KINDS2 = /* @__PURE__ */ new Set([...TIE_KINDS, "strength"]);
+var KINDS3 = /* @__PURE__ */ new Set([...TIE_KINDS, "strength"]);
 var MAX_HOPS = 6;
 var clamp012 = (n) => typeof n === "number" && Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
 function introHopFeatures(path, pathScore) {
@@ -26060,7 +26224,7 @@ function introHopFeatures(path, pathScore) {
     const o = h;
     if (typeof o.fromId !== "string" || typeof o.toId !== "string") continue;
     const p2 = clamp012(o.p);
-    const kind = typeof o.kind === "string" && KINDS2.has(o.kind) ? o.kind : "unknown";
+    const kind = typeof o.kind === "string" && KINDS3.has(o.kind) ? o.kind : "unknown";
     out.hops.push({
       fromId: o.fromId.slice(0, 64),
       toId: o.toId.slice(0, 64),
@@ -26078,6 +26242,16 @@ async function find(ctx) {
   const target = b.target;
   if (!target || typeof target !== "object" || Array.isArray(target)) throw badRequest("target is required");
   return json(200, await findPaths(ctx.services(), ctx.userId, { target, goalId: optUuid(b, "goalId") }));
+}
+async function closeTo(ctx) {
+  const b = await body(ctx);
+  const targetId = uuid(b, "targetPersonId");
+  if (b.exclude !== void 0 && !Array.isArray(b.exclude))
+    throw badRequest("exclude is a list of person ids");
+  const exclude = (b.exclude ?? []).filter((x) => typeof x === "string" && UUID.test(x)).slice(0, 50);
+  const s = ctx.services();
+  const sources = await sourcesFor(ctx.db, ctx.userId, offeredOf(s.env));
+  return json(200, await closeToTarget(ctx.db, ctx.userId, targetId, { exclude, now: ctx.now(), sources }));
 }
 async function ask2(ctx) {
   const b = await body(ctx);
@@ -26186,6 +26360,7 @@ async function unclose(ctx) {
 }
 var pathRoutes = {
   "/paths/find": { method: "POST", auth: true, run: find },
+  "/paths/close-to": { method: "POST", auth: true, run: closeTo },
   "/intros/ask": { method: "POST", auth: true, run: ask2 },
   "/pairs/block": { method: "POST", auth: true, run: block3 },
   "/pairs/unblock": { method: "POST", auth: true, run: unblock },
@@ -42455,7 +42630,7 @@ async function runFacetLookup(db2, deps2, userId, accountId, kind, value, now) {
 }
 
 // supabase/functions/orbit-api/routes/search.ts
-var KINDS3 = /* @__PURE__ */ new Set(["place", "school", "company", "past_company"]);
+var KINDS4 = /* @__PURE__ */ new Set(["place", "school", "company", "past_company"]);
 var MAX_FACETS = 400;
 function since(ctx, b) {
   const raw = ctx.url.searchParams.get("since") ?? b?.since;
@@ -42509,7 +42684,7 @@ async function writeFacets(ctx, b) {
     if (!f2 || typeof f2 !== "object") throw badRequest("each facet is an object");
     const x = f2;
     if (typeof x.personId !== "string" || !isUuid(x.personId)) throw badRequest("personId is a person id");
-    if (typeof x.kind !== "string" || !KINDS3.has(x.kind))
+    if (typeof x.kind !== "string" || !KINDS4.has(x.kind))
       throw badRequest("kind is place, school, company or past_company");
     if (typeof x.value !== "string" || !x.value.trim() || x.value.length > 160)
       throw badRequest("value names it");
@@ -45983,8 +46158,8 @@ async function connectSourced(s, userId, who) {
   if (acct?.status !== "active" || !acct.external_account_id)
     return saved("linkedin_not_active", acct && NOT_ACTIVE[acct.status] || void 0);
   if (!await actionOn(db2, "sends")) return saved("unavailable", SENDS_PAUSED_CONNECT_TEXT);
-  const cap = await inviteCapReached(db2, userId, now);
-  if (cap) return saved(codeOf(cap));
+  const cap2 = await inviteCapReached(db2, userId, now);
+  if (cap2) return saved(codeOf(cap2));
   const [claim] = await db2.sql`
     insert into orbit.linkedin_connects (user_id, target, person_id, status, created_at)
     values (${userId}::uuid, ${target}, ${p2.id}::uuid, 'sending', ${now}::timestamptz)

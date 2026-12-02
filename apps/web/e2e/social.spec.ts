@@ -67,11 +67,16 @@ test.describe('Instagram and X on the demo', () => {
     await expect(routes.getByTestId('route-platform').first()).toContainText('on Instagram');
     await page.screenshot({ path: 'test-results/social-routes.png' });
 
-    // the Map's "People who know" list says it too
+    // the Map says it too: on a route, or in the list of who is close to her
     await page.goto(`map?reach=${TARGET}`);
-    await expect(page.getByTestId('social-bridge').first()).toContainText('from Instagram', {
-      timeout: 30_000,
-    });
+    await expect(
+      page
+        .getByTestId('reach-path')
+        .getByTestId('reach-hop-name')
+        .and(page.locator('[title*="Instagram"]'))
+        .or(page.getByTestId('reach-mutual-closeness').filter({ hasText: 'on Instagram' }))
+        .first(),
+    ).toBeAttached({ timeout: 30_000 });
 
     // a wrong match: "Not their account", after a question
     const wrong = await page.evaluate(async () => {

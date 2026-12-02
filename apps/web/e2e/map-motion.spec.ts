@@ -626,7 +626,7 @@ test.describe('Map motion', () => {
     await search(page, 'Maya Chen');
     await expect(page.getByTestId('reach-path').first()).toBeVisible();
     await stepAndMeasure(page, ids, 30, moves);
-    await page.getByTestId('reach-path').nth(1).click();
+    await page.getByTestId('reach-path').nth(1).locator('[data-route-pick]').click();
     await stepAndMeasure(page, ids, 12, moves);
     await search(page, 'Stripe');
     await expect(page.getByTestId('map-legend-line')).toHaveText(/at Stripe/);
@@ -704,7 +704,7 @@ test.describe('Map motion', () => {
     // another route: the old one retracts and the new one draws
     const routes = page.getByTestId('reach-path');
     expect(await routes.count()).toBeGreaterThan(1);
-    await routes.nth(1).click();
+    await routes.nth(1).locator('[data-route-pick]').click();
     await expect(mapCanvas(page)).not.toHaveAttribute('data-path', first);
     await mapSettled(page);
     snap = await mapSnapshot(page);
@@ -737,7 +737,7 @@ test.describe('Map motion', () => {
     // a route picked lower in the panel, and the keyboard on the canvas, leave the page where it is
     await search(page, 'Felix Garcia');
     await expect(page.getByTestId('reach-path').nth(2)).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId('reach-path').nth(2).click();
+    await page.getByTestId('reach-path').nth(2).locator('[data-route-pick]').click();
     await mapCanvas(page).focus();
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowDown');
@@ -760,7 +760,7 @@ test.describe('Map motion', () => {
     await pauseClock(page);
     for (const pick of [1, 0]) {
       const before = (await mapSnapshot(page)).path.join('>');
-      await page.getByTestId('reach-path').nth(pick).click();
+      await page.getByTestId('reach-path').nth(pick).locator('[data-route-pick]').click();
       await expect.poll(async () => (await mapSnapshot(page)).path.join('>')).not.toBe(before);
       const frames: string[] = [];
       let done = -1;
@@ -805,9 +805,10 @@ test.describe('Map motion', () => {
     await expect(note).toContainText(/routes through people you know come first/);
     const last = routes.last();
     await expect(last).toContainText('1 hop');
-    await expect(last).toContainText('Cold tie');
+    // the meter says it is a cold note in a word
+    await expect(last.getByTestId('reach-path-score')).toHaveAttribute('data-word', 'Cold');
     await expect(note).toContainText(`Route ${await routes.count()}`);
-    await last.click();
+    await last.locator('[data-route-pick]').click();
     await expect(page.getByTestId('map-legend-line')).toHaveText(/only slightly/);
     await expect(page.getByRole('button', { name: 'Write to Felix directly' })).toBeVisible();
     // the company panel says why it lists a route to someone it also lists as there now
@@ -875,7 +876,7 @@ test.describe('Map motion', () => {
       await search(page, name);
       await expect(page.getByTestId('reach-path').first()).toBeVisible({ timeout: 15_000 });
       const threeHops = page.getByTestId('reach-path').filter({ hasText: '3 hops' });
-      if (await threeHops.count()) await threeHops.first().click();
+      if (await threeHops.count()) await threeHops.first().locator('[data-route-pick]').click();
       await mapSettled(page);
       path = (await mapSnapshot(page)).path;
       if (path.length >= 4) break;

@@ -36,7 +36,7 @@ async function firstHops(page: Page): Promise<string[]> {
   for (let i = 0; i < (await routes.count()); i++) {
     const hops = routes.nth(i).getByTestId('reach-hop');
     if ((await hops.count()) < 2) continue;
-    out.push((await hops.first().locator('span.font-medium').first().innerText()).trim());
+    out.push((await hops.first().getByTestId('reach-hop-name').innerText()).trim());
   }
   return out;
 }

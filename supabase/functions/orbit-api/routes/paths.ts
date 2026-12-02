@@ -2,6 +2,10 @@
  * Warm paths and introductions (§4):
  *   POST /paths/find {target, goalId?}   → ranked paths (each with a stable id and its nodes' names), or a direct tie,
  *                                          or {fallback: 'cold'}; Unipile mutuals and Village introducers included
+ *   POST /paths/close-to {targetPersonId, exclude?}
+ *                                        → the people the target knows best, whether or not the student knows them,
+ *                                          each with one short reason (core closestTo); `exclude` is who the routes
+ *                                          already show
  *   POST /intros/ask {introducerPersonId, targetPersonId, goalId?, pathScore, path}
  *                                        → an intro_request draft and a forwardable blurb (never sent here), and the
  *                                          orbit.intro_requests row their outcome is tracked on, with the path's hop
@@ -20,17 +24,33 @@ import { loadPerson } from '../../_shared/compose/context.ts';
 import type { Db } from '../../_shared/db.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { upsertTie } from '../../_shared/ingest/ties.ts';
+import { closeToTarget } from '../../_shared/paths/closeTo.ts';
 import { findPaths } from '../../_shared/paths/find.ts';
 import { deleteTies } from '../../_shared/paths/hopJob.ts';
 import { introHopFeatures } from '../../_shared/paths/outcomes.ts';
+import { offeredOf, sourcesFor } from '../../_shared/sources/states.ts';
 import type { Ctx, Route } from '../api.ts';
-import { body, optUuid, uuid } from './body.ts';
+import { body, optUuid, UUID, uuid } from './body.ts';
 
 async function find(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
   const target = b.target as PathsFindRequest['target'] | undefined;
   if (!target || typeof target !== 'object' || Array.isArray(target)) throw badRequest('target is required');
   return json(200, await findPaths(ctx.services(), ctx.userId!, { target, goalId: optUuid(b, 'goalId') }));
+}
+
+async function closeTo(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const targetId = uuid(b, 'targetPersonId');
+  if (b.exclude !== undefined && !Array.isArray(b.exclude))
+    throw badRequest('exclude is a list of person ids');
+  // the routes' people: ids only, and at most a route card's worth (three routes of three hops, and a few more)
+  const exclude = ((b.exclude as unknown[] | undefined) ?? [])
+    .filter((x): x is string => typeof x === 'string' && UUID.test(x))
+    .slice(0, 50);
+  const s = ctx.services();
+  const sources = await sourcesFor(ctx.db, ctx.userId!, offeredOf(s.env));
+  return json(200, await closeToTarget(ctx.db, ctx.userId!, targetId, { exclude, now: ctx.now(), sources }));
 }
 
 async function ask(ctx: Ctx): Promise<Response> {
@@ -153,6 +173,7 @@ async function unclose(ctx: Ctx): Promise<Response> {
 
 export const pathRoutes: Record<string, Route> = {
   '/paths/find': { method: 'POST', auth: true, run: find },
+  '/paths/close-to': { method: 'POST', auth: true, run: closeTo },
   '/intros/ask': { method: 'POST', auth: true, run: ask },
   '/pairs/block': { method: 'POST', auth: true, run: block },
   '/pairs/unblock': { method: 'POST', auth: true, run: unblock },
