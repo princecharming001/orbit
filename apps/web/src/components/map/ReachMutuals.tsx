@@ -19,20 +19,11 @@ import { subscribeHopEvidence } from '../../engine/hopEvidence';
 import type { MutualsResult } from '../../engine/linkedinLive';
 import { pairNotesFor, subscribePairNotes } from '../../engine/pairNotes';
 import { useShowReasoning } from '../../state/showReasoning';
-import {
-  Avatar,
-  Button,
-  cx,
-  LinkedInMark,
-  type StateAction,
-  StateCard,
-  type StateTone,
-  Working,
-} from '../../ui';
+import { Avatar, Button, cx, type StateAction, StateCard, type StateTone, Working } from '../../ui';
 import { PairNoteMenu } from './PairNoteMenu';
 import { useClosenessKey } from './useCloseness';
 
-const SHOWN = 5;
+const SHOWN = 6;
 const LIMIT = 12;
 const TAP = 'pointer-coarse:min-h-11';
 const NONE: readonly string[] = [];
@@ -308,44 +299,45 @@ export function ReachMutuals({
       <div className="label-mono mb-1" data-testid="reach-mutuals-title">
         Close to {first}
       </div>
-      <ul className="divide-y divide-line/70">
+      {/* option B: a grid of small cards, two across on a wide screen and one on a phone */}
+      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {(all ? shown : shown.slice(0, SHOWN)).map((r) => {
           const person = known?.get(r.personId);
           // from orbit-api the row carries the person's name and photo, for someone not in this browser yet
-          const view = r as CloseToEntry & { displayName?: string; photoUrl?: string; linkedinUrl?: string };
+          const view = r as CloseToEntry & { displayName?: string; photoUrl?: string };
           const name = person?.displayName ?? view.displayName ?? '…';
           const mFirst = person?.firstName || name.split(' ')[0] || name;
-          const url = person?.linkedinUrl ?? view.linkedinUrl;
           const canAsk = r.youKnow && (!pool || pool.has(r.personId));
           return (
             <li
               key={r.personId}
-              className="flex items-center gap-3 py-2.5 text-[13px] min-w-0"
+              className="min-w-0 flex flex-col border border-line rounded-[10px] p-2.5 text-[12.5px]"
               data-testid="reach-mutual"
               data-you-know={r.youKnow ? 'true' : undefined}
             >
-              <Avatar name={name} src={person?.photoUrl ?? view.photoUrl} id={r.personId} size={32} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Link to={`/people/${r.personId}`} className="font-medium hover:underline truncate">
-                    {name}
-                  </Link>
-                  {url && /linkedin\.com/i.test(url) && <LinkedInMark url={url} name={name} />}
-                </div>
-                <div
-                  className="mt-0.5 text-[12px] leading-[1.35] text-ink-3 line-clamp-2"
-                  // how well the target knows them, behind the words
-                  title={`How well ${first} knows them: ${Math.round(r.know * 100)} of 100`}
-                  data-testid="reach-mutual-closeness"
+              <div className="flex items-center gap-2 min-w-0">
+                <Avatar name={name} src={person?.photoUrl ?? view.photoUrl} id={r.personId} size={24} />
+                <Link
+                  to={`/people/${r.personId}`}
+                  className="font-medium hover:underline truncate"
+                  title={name}
                 >
-                  {r.reason}
-                </div>
+                  {name}
+                </Link>
+              </div>
+              <div
+                className="mt-1.5 text-[12px] leading-[1.35] text-ink-3 line-clamp-2"
+                // how well the target knows them, behind the words
+                title={`How well ${first} knows them: ${Math.round(r.know * 100)} of 100`}
+                data-testid="reach-mutual-closeness"
+              >
+                {r.reason}
               </div>
               {canAsk && (
                 <Button
                   size="sm"
                   variant="secondary"
-                  className={cx('shrink-0 self-center', TAP)}
+                  className={cx('mt-2 self-start', TAP)}
                   onClick={() => onAsk(r.personId, Math.max(r.yourTie, 12) / 100)}
                   loading={isAsking?.(r.personId)}
                   aria-label={`Ask ${mFirst} for an intro`}
@@ -358,10 +350,11 @@ export function ReachMutuals({
               {/* someone the student knows who is not a close tie: marked, so the way in shows, but not offered */}
               {!canAsk && r.youKnow && (
                 <span
-                  className="shrink-0 text-[11.5px] text-ink-3"
+                  className="mt-1.5 inline-flex items-center gap-1.5 text-[11.5px] text-ink-2"
                   title={`Your tie: ${r.yourTie} of 100`}
                   data-testid="reach-mutual-known"
                 >
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent/70" aria-hidden />
                   {TIE_BAND_LABELS[tieBand(r.yourTie)]} tie
                 </span>
               )}

@@ -1,31 +1,35 @@
 /**
- * One route on the Map (option A, "a face and a meter"): the person the student asks, with their photo, how close the
- * student is to them in a word, and the route's strength as a quiet meter; then each next person on the way, with a
- * small photo and how well the two know each other; then the route's one action. Numbers behind the words are on
- * hover. Names link to profiles. The whole card picks the route on the map; the meter is its keyboard control.
+ * One route on the Map (option B, "chain and ring"): the people in order as chips, "You › Harris › Naomi", each with
+ * their photo (initials where Orbit has none) and a name that links to their profile, and the route's strength as a
+ * small ring with the number inside. The picked route opens to one line ("Your strong tie. Connected to Naomi.") and
+ * its one action; the others stay one line each and open on a click. Numbers behind the words are on hover. The ring
+ * is the keyboard control that picks the route.
  */
-import type { Person } from '@orbit/core';
+import type { Person, ReachHop } from '@orbit/core';
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { userTieWeight, type WarmReachPath } from '../../engine/graph';
 import { Avatar, cx } from '../../ui';
-import { StrengthMeter } from './StrengthMeter';
+import { StrengthRing, strengthWord } from './StrengthRing';
 
-/** How well two people on a route know each other, in the card's words (plan 21 §3.7). */
-const HOP_WORDS = {
-  close: 'close',
-  know: 'know each other',
-  connected: 'connected',
-  unclear: 'unclear',
+/** How well the person you ask knows the next one, as the start of a sentence about them (plan 21 §3.7). */
+const FIRST_WORDS = {
+  close: 'Close to',
+  know: 'Knows',
+  connected: 'Connected to',
+  unclear: 'May know',
+} as const;
+/** The same, for a later pair on the route: "Priya is connected to Naomi." */
+const LATER_WORDS = {
+  close: 'is close to',
+  know: 'knows',
+  connected: 'is connected to',
+  unclear: 'may know',
 } as const;
 
-/** The student's tie to someone, in a word: "Your strong tie". */
-function yourTie(p: Person): { words: string; score: number } {
-  const score = Math.round(userTieWeight(p) * 100);
-  return { words: `Your ${TIE_BAND_LABELS[tieBand(score)].toLowerCase()} tie`, score };
-}
+const firstOf = (p: Person | undefined) => p?.firstName || p?.displayName || '…';
 
 export function RouteCard({
   path,
@@ -41,6 +45,7 @@ export function RouteCard({
 }: {
   path: WarmReachPath;
   index: number;
+  /** the picked route: open, with its line and its action */
   selected: boolean;
   onSelect: () => void;
   target: Person;
@@ -48,7 +53,7 @@ export function RouteCard({
   named: (id: string) => Person | undefined;
   /** the same introducer in Village's warm intros: said on the route, never listed twice */
   village?: { warmthWord: string };
-  /** explanations on: each hop's evidence in words under it */
+  /** explanations on: each hop's evidence in words under the line */
   reasons: boolean;
   /** Orbit is still reading LinkedIn for this pair */
   reading: (from?: Person, to?: Person) => boolean;
@@ -56,133 +61,141 @@ export function RouteCard({
 }) {
   const head = path.hops[0]!;
   const first = named(head.toId);
-  const name = first?.displayName ?? '…';
-  const tie = first ? yourTie(first) : undefined;
-  const rest = path.hops.slice(1);
   const hops = path.hops.length;
+  const tieScore = first ? Math.round(userTieWeight(first) * 100) : 0;
+  const caption = `Route ${index + 1} · ${hops} ${hops === 1 ? 'hop' : 'hops'}`;
+  const checking = path.hops.slice(1).some((h) => reading(named(h.fromId), named(h.toId)));
   return (
-    // the meter is the keyboard control for picking the route; the card is the mouse's larger target
+    // the ring is the keyboard control for picking the route; the card is the mouse's larger target
     <div
       className={cx(
-        'border rounded-[12px] p-3 transition-colors cursor-pointer',
-        selected ? 'border-accent/60 bg-accent-soft/30' : 'border-line hover:bg-canvas-2',
+        'border rounded-[12px] transition-colors',
+        selected
+          ? 'border-accent/55 bg-accent-soft/35 p-3'
+          : 'border-line px-3 py-2.5 cursor-pointer hover:bg-canvas-2',
       )}
       onClick={(e) => {
-        // a name, the action and the meter do their own thing
+        // a name, the action and the ring do their own thing
         if ((e.target as HTMLElement).closest('a,button')) return;
         onSelect();
       }}
       data-testid="reach-path"
       data-selected={selected ? 'true' : undefined}
     >
-      <div className="flex items-center gap-3" data-testid="reach-hop">
-        <Avatar name={name} src={first?.photoUrl} id={first?.id ?? head.toId} size={36} />
-        <div className="min-w-0 flex-1">
-          {first ? (
-            <Link
-              to={`/people/${first.id}`}
-              className="block font-medium text-[13.5px] leading-tight truncate hover:underline"
-              title={head.text}
-              data-testid="reach-hop-name"
-            >
-              {name}
-            </Link>
-          ) : (
-            <span className="block font-medium text-[13.5px] leading-tight" data-testid="reach-hop-name">
-              {name}
-            </span>
-          )}
-          {tie && (
-            <span
-              className="block mt-0.5 text-[12px] text-ink-3 truncate"
-              title={`Your tie: ${tie.score} of 100`}
-              data-testid="reach-hop-tie"
-            >
-              {tie.words}
-            </span>
-          )}
-          {reasons && <span className="block text-[12px] text-ink-3">{head.text}</span>}
-        </div>
+      <span className="sr-only">{caption}</span>
+      <div className="flex items-center gap-3">
+        <ol className="min-w-0 flex-1 flex items-center flex-wrap gap-x-1.5 gap-y-1 text-[12.5px]">
+          <li className="inline-flex items-center h-[22px] px-2 rounded-full bg-ink text-white text-[11px] font-medium">
+            You
+          </li>
+          {path.hops.map((h, k) => {
+            const p = named(h.toId);
+            return (
+              <li key={k} className="inline-flex items-center gap-1.5 min-w-0" data-testid="reach-hop">
+                <ChevronRight size={13} className="text-ink-3 shrink-0" aria-hidden />
+                <Avatar name={p?.displayName ?? '…'} src={p?.photoUrl} id={p?.id ?? h.toId} size={22} />
+                {p ? (
+                  <Link
+                    to={`/people/${p.id}`}
+                    className="text-ink hover:underline truncate"
+                    title={`${p.displayName}: ${h.text}`}
+                    data-name={p.displayName}
+                    data-testid="reach-hop-name"
+                  >
+                    {firstOf(p)}
+                  </Link>
+                ) : (
+                  <span className="text-ink" data-testid="reach-hop-name">
+                    …
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
         <button
           type="button"
           data-route-pick
           onClick={onSelect}
           aria-pressed={selected}
-          aria-label={`Route ${index + 1}: ${hops} ${hops === 1 ? 'hop' : 'hops'}, strength ${Math.round(path.score * 100)} of 100. Show it on the map`}
-          className="self-start -mr-1 -mt-0.5 px-1 py-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          aria-expanded={selected}
+          aria-label={`${caption}, ${strengthWord(path).toLowerCase()}, ${Math.round(
+            Math.max(0, Math.min(1, path.score)) * 100,
+          )} of 100. Show it on the map`}
+          className="shrink-0 self-start rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
         >
-          <StrengthMeter
-            path={path}
-            testId={path.weak && hops > 1 ? 'reach-path-weak' : 'reach-path-score'}
-          />
+          <StrengthRing path={path} testId={path.weak && hops > 1 ? 'reach-path-weak' : 'reach-path-score'} />
         </button>
       </div>
-      {rest.length > 0 && (
-        <ol className="mt-2 ml-[18px] pl-[27px] border-l border-line space-y-1.5">
-          {rest.map((h, k) => {
-            const to = named(h.toId);
-            const from = named(h.fromId);
-            const checking = reading(from, to);
-            return (
-              <li key={k} className="flex items-center gap-2 text-[12.5px] min-w-0" data-testid="reach-hop">
-                <ChevronRight size={12} className="-ml-[22px] text-ink-3 shrink-0" aria-hidden />
-                <Avatar name={to?.displayName ?? '…'} src={to?.photoUrl} id={to?.id ?? h.toId} size={20} />
-                <span className="min-w-0">
-                  {to ? (
-                    <Link
-                      to={`/people/${to.id}`}
-                      className="font-medium hover:underline"
-                      title={h.text}
-                      data-testid="reach-hop-name"
-                    >
-                      {to.displayName}
-                    </Link>
-                  ) : (
-                    <span className="font-medium">…</span>
-                  )}
-                  {h.band && (
-                    <span
-                      className="text-ink-3"
-                      title={`How well they know each other: ${Math.round(h.weight * 100)} of 100`}
-                      data-testid="reach-hop-band"
-                    >
-                      {' · '}
-                      {HOP_WORDS[h.band]}
-                      {h.fading ? ', quiet lately' : ''}
-                    </span>
-                  )}
-                  {checking && (
-                    <span className="text-ink-3" data-testid="reach-hop-checking">
-                      {' · '}Checking…
-                    </span>
-                  )}
-                  {reasons && <span className="block text-[12px] text-ink-3">{h.text}</span>}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-      {path.weak && hops > 1 && reasons && (
-        <p className="mt-1.5 text-[12px] text-ink-3">
-          You know {first?.firstName ?? 'them'} only slightly, but LinkedIn says {first?.firstName ?? 'they'}{' '}
-          knows {target.firstName}: a weaker route, and a real one.
-        </p>
-      )}
-      <div className="mt-3 flex items-center justify-between gap-2">
-        {action}
-        <span className="text-[11.5px] text-ink-3 whitespace-nowrap">
-          Route {index + 1} · {hops} {hops === 1 ? 'hop' : 'hops'}
-          {village && (
-            <span
-              title={`Village, a warm-intro service, says ${first?.firstName ?? 'they'} and ${target.firstName} are ${village.warmthWord}`}
-              data-testid="reach-village"
-            >
-              {' · '}Village
-            </span>
-          )}
+      {village && !selected && (
+        <span className="sr-only" data-testid="reach-village">
+          Village says {village.warmthWord}
         </span>
-      </div>
+      )}
+      {selected && (
+        <>
+          <p className="mt-2 text-[12.5px] text-ink-2 leading-[1.45]" data-testid="reach-path-why">
+            {first && (
+              <span title={`Your tie: ${tieScore} of 100`} data-testid="reach-hop-tie">
+                Your {TIE_BAND_LABELS[tieBand(tieScore)].toLowerCase()} tie.
+              </span>
+            )}
+            {path.hops.slice(1).map((h, k) => (
+              <HopWords key={k} hop={h} k={k + 1} named={named} />
+            ))}
+            {village && <span data-testid="reach-village"> Village says {village.warmthWord}.</span>}
+            {checking && (
+              <span className="text-ink-3" data-testid="reach-hop-checking">
+                {' '}
+                Checking…
+              </span>
+            )}
+          </p>
+          {reasons && (
+            <ul className="mt-1 space-y-0.5 text-[12px] text-ink-3">
+              {path.hops.map((h, k) => (
+                <li key={k}>{h.text}</li>
+              ))}
+            </ul>
+          )}
+          {path.weak && hops > 1 && reasons && (
+            <p className="mt-1.5 text-[12px] text-ink-3">
+              You know {firstOf(first)} only slightly, but LinkedIn says {firstOf(first)} knows{' '}
+              {target.firstName}: a weaker route, and a real one.
+            </p>
+          )}
+          <div className="mt-2.5">{action}</div>
+        </>
+      )}
     </div>
+  );
+}
+
+/** One later hop in words: "Connected to Naomi." after the person you ask, "Priya is close to Naomi." further on. */
+function HopWords({
+  hop,
+  k,
+  named,
+}: {
+  hop: ReachHop;
+  k: number;
+  named: (id: string) => Person | undefined;
+}) {
+  if (!hop.band) return null;
+  const to = firstOf(named(hop.toId));
+  const words =
+    k === 1
+      ? `${FIRST_WORDS[hop.band]} ${to}`
+      : `${firstOf(named(hop.fromId))} ${LATER_WORDS[hop.band]} ${to}`;
+  return (
+    <span
+      title={`How well they know each other: ${Math.round(hop.weight * 100)} of 100`}
+      data-testid="reach-hop-band"
+      data-band={hop.band}
+    >
+      {' '}
+      {words}
+      {hop.fading ? ', quiet lately' : ''}.
+    </span>
   );
 }
