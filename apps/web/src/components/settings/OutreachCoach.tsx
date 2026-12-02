@@ -17,7 +17,7 @@ import {
   STYLE_SOURCE_WORDS,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, X } from 'lucide-react';
+import { Check, ChevronDown, X } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { db } from '../../db/schema';
 import { applyCoachFeedback, claudeSampleFor, coachSampleUser, sentForCoach } from '../../engine/coach';
@@ -34,9 +34,15 @@ import {
 } from '../../engine/style';
 import { llmEnabled, toLlmError } from '../../integrations/anthropic';
 import { Button, cx, relDate, Tabs, Textarea, useToast } from '../../ui';
+import { SectionHead } from './kit';
 
 const BY_WORDS: Record<StyleTuningEntry['by'], string> = { you: 'You', coach: 'Coach', claude: 'Claude' };
 const LOG_PREVIEW = 6;
+
+/** The few changes most asked for, as one-tap chips; anything else is typed. */
+const CHIPS = FEEDBACK_CHIPS.filter((c) =>
+  (['Shorter', 'More casual', 'Get to the ask faster', 'Different greeting'] as string[]).includes(c),
+);
 
 function provenance(card: StyleCard): string {
   const learned = card.builtFromCount > 0;
@@ -153,185 +159,207 @@ export function OutreachCoach({ user }: { user: User }) {
       : false;
 
   return (
-    <div className="max-w-[720px] min-w-0" data-testid="outreach-coach">
-      {/* what it is, where the style came from */}
-      <section className="pb-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h2 className="text-[15px] font-medium">Outreach coach</h2>
-          <span className="text-[12px] text-ink-3" data-testid="coach-provenance">
-            {provenance(card)}
-          </span>
-        </div>
-      </section>
-
-      <Tabs
-        variant="line"
-        value={type}
-        onChange={(t) => setType(t)}
-        items={COACH_TYPES.map((t) => ({ value: t.id, label: t.label, count: counts[t.id] || undefined }))}
-      />
-      {info.blurb && <p className="-mt-2 mb-3 text-[12.5px] text-ink-3">{info.blurb}</p>}
-
-      {/* the sample */}
-      <section className="border-y border-line-2" data-testid="coach-sample">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-line-2 py-2.5 text-[12px] text-ink-3">
-          <span className="min-w-0 truncate">
-            To {COACH_SAMPLE_RECIPIENT.name}, {COACH_SAMPLE_RECIPIENT.title} at {COACH_SAMPLE_RECIPIENT.org}
-          </span>
-          <span className={cx('tabular shrink-0', overLimit && 'text-warn')} data-testid="coach-sample-size">
-            {info.maxChars ? `${shown.chars} / ${info.maxChars} characters` : `${shown.words} words`}
-          </span>
-        </div>
-        {shown.subject && (
-          <div className="border-b border-line-2 py-2 text-[13px]">
-            <span className="text-ink-3">Subject </span>
-            <span className="font-medium" data-testid="coach-sample-subject">
-              {shown.subject}
+    <div className="min-w-0 space-y-12" data-testid="outreach-coach">
+      <section>
+        <SectionHead
+          title="Outreach coach"
+          aside={
+            <span className="text-[12.5px] text-ink-3" data-testid="coach-provenance">
+              {provenance(card)}
             </span>
-          </div>
-        )}
-        <pre
-          className="whitespace-pre-wrap break-words py-3.5 font-sans text-[14px] leading-[1.7] text-ink"
-          data-testid="coach-sample-body"
-        >
-          {shown.body}
-        </pre>
-        {claudeOn && (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-2 py-2 text-[12px] text-ink-3">
-            {shown === sample ? (
-              <button
-                type="button"
-                className="text-accent hover:underline disabled:opacity-50"
-                onClick={rewrite}
-                disabled={writing}
-                data-testid="coach-sample-claude"
-              >
-                {writing ? 'Writing…' : 'Write it with Claude'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="text-accent hover:underline"
-                onClick={() => setClaude(undefined)}
-              >
-                Show the template
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* feedback */}
-      <section className="pt-6" data-testid="coach-feedback">
-        <form onSubmit={submit}>
-          <label htmlFor="coach-feedback" className="text-[13.5px] font-medium">
-            Tell your coach what to change
-          </label>
-          <Textarea
-            id="coach-feedback"
-            rows={2}
-            className="mt-2"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void say(text);
-              }
-            }}
-            placeholder={`e.g. shorter, and never say "I hope this email finds you well"`}
-            data-testid="coach-feedback-input"
+          }
+        />
+        <div className="mt-3">
+          <Tabs
+            variant="line"
+            value={type}
+            onChange={(t) => setType(t)}
+            items={COACH_TYPES.map((t) => ({
+              value: t.id,
+              label: t.label,
+              count: counts[t.id] || undefined,
+            }))}
           />
-          <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-              {FEEDBACK_CHIPS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => void say(c)}
-                  disabled={busy}
-                  className="h-7 rounded-full border border-line px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink disabled:opacity-50"
-                  data-testid={`coach-chip-${c.toLowerCase().replace(/[^a-z]+/g, '-')}`}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-            <Button
-              size="sm"
-              variant="primary"
-              type="submit"
-              disabled={!text.trim() || busy}
-              data-testid="coach-apply"
+        </div>
+        {info.blurb && <p className="-mt-2 mb-3 text-[12.5px] text-ink-3">{info.blurb}</p>}
+
+        {/* the sample, as a preview: one tinted block, so it reads apart from the controls around it */}
+        <section className="rounded-[10px] bg-canvas-2/70 px-4" data-testid="coach-sample">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-line-2 py-2.5 text-[12px] text-ink-3">
+            <span className="min-w-0 truncate">
+              Preview · to {COACH_SAMPLE_RECIPIENT.name}, {COACH_SAMPLE_RECIPIENT.title} at{' '}
+              {COACH_SAMPLE_RECIPIENT.org}
+            </span>
+            <span
+              className={cx('tabular shrink-0', overLimit && 'text-warn')}
+              data-testid="coach-sample-size"
             >
-              {busy ? 'Tuning…' : 'Apply'}
-            </Button>
+              {info.maxChars ? `${shown.chars} / ${info.maxChars} characters` : `${shown.words} words`}
+            </span>
           </div>
-        </form>
-        <ExampleMessages user={user} samples={profile?.samples ?? []} onLearn={learn} learning={learning} />
+          {shown.subject && (
+            <div className="border-b border-line-2 py-2 text-[13px]">
+              <span className="text-ink-3">Subject </span>
+              <span className="font-medium" data-testid="coach-sample-subject">
+                {shown.subject}
+              </span>
+            </div>
+          )}
+          <pre
+            className="whitespace-pre-wrap break-words py-3 font-sans text-[13.5px] leading-[1.65] text-ink"
+            data-testid="coach-sample-body"
+          >
+            {shown.body}
+          </pre>
+          {claudeOn && (
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-2 py-2 text-[12px] text-ink-3">
+              {shown === sample ? (
+                <button
+                  type="button"
+                  className="text-accent hover:underline disabled:opacity-50"
+                  onClick={rewrite}
+                  disabled={writing}
+                  data-testid="coach-sample-claude"
+                >
+                  {writing ? 'Writing…' : 'Write it with Claude'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="text-accent hover:underline"
+                  onClick={() => setClaude(undefined)}
+                >
+                  Show the template
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* feedback */}
+        <section className="pt-6" data-testid="coach-feedback">
+          <form onSubmit={submit}>
+            <label htmlFor="coach-feedback" className="text-[14px] text-ink">
+              Tell your coach what to change
+            </label>
+            <Textarea
+              id="coach-feedback"
+              rows={2}
+              className="mt-1"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void say(text);
+                }
+              }}
+              placeholder={`e.g. shorter, and never say "I hope this email finds you well"`}
+              data-testid="coach-feedback-input"
+            />
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                {CHIPS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => void say(c)}
+                    disabled={busy}
+                    className="h-7 rounded-full border border-line px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink disabled:opacity-50"
+                    data-testid={`coach-chip-${c.toLowerCase().replace(/[^a-z]+/g, '-')}`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                type="submit"
+                disabled={!text.trim() || busy}
+                data-testid="coach-apply"
+              >
+                {busy ? 'Tuning…' : 'Apply'}
+              </Button>
+            </div>
+          </form>
+          <ExampleMessages user={user} samples={profile?.samples ?? []} onLearn={learn} learning={learning} />
+        </section>
+
+        {/* the tuning log */}
+        <TuningLog user={user} log={log} />
       </section>
 
-      {/* the tuning log */}
-      <TuningLog user={user} log={log} />
-
-      {/* the review */}
-      <section className="mt-6 border-t border-line-2 pt-6" data-testid="coach-review">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h2 className="text-[15px] font-medium">Coach’s review</h2>
-          {review.basis === 'sent' && (
-            <span className="text-[12.5px] text-ink-2 tabular" data-testid="coach-reply-rate">
-              {review.sent} {noun(type, review.sent)} sent · {review.replied} replied
-              {review.replyRate !== undefined && ` (${Math.round(review.replyRate * 100)}%)`}
-            </span>
-          )}
-        </div>
-
+      {/* the review: its own group, one line until opened */}
+      <section data-testid="coach-review">
+        <SectionHead
+          title="Coach’s review"
+          aside={
+            review.basis === 'sent' ? (
+              <span className="text-[12.5px] text-ink-3 tabular" data-testid="coach-reply-rate">
+                {review.sent} {noun(type, review.sent)} sent · {review.replied} replied
+                {review.replyRate !== undefined && ` (${Math.round(review.replyRate * 100)}%)`}
+              </span>
+            ) : undefined
+          }
+        />
         {review.findings.length === 0 ? (
-          <p className="mt-4 flex items-start gap-2 text-[13px] text-ink-2" data-testid="coach-all-good">
+          <p className="mt-2 flex items-start gap-2 text-[13.5px] text-ink-2" data-testid="coach-all-good">
             <Check size={15} className="mt-0.5 shrink-0 text-good" />
             Nothing to fix.
           </p>
         ) : (
-          <ul className="mt-3 divide-y divide-line-2">
-            {review.findings.map((f) => (
-              <FindingRow
-                key={f.id}
-                f={f}
-                total={review.basis === 'sent' ? review.sent : 0}
-                done={!!f.fix && !applyStyleChange(card, f.fix.change, user.firstName)}
-                onFix={() => fix(f)}
+          <details className="group/review mt-2" data-testid="coach-findings">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13.5px] text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+              {review.findings.length === 1
+                ? 'One thing to change'
+                : `${review.findings.length} things to change`}
+              <ChevronDown
+                size={14}
+                className="transition-transform group-open/review:rotate-180"
+                aria-hidden
               />
-            ))}
-          </ul>
+            </summary>
+            <ul className="mt-2 divide-y divide-line-2">
+              {review.findings.map((f) => (
+                <FindingRow
+                  key={f.id}
+                  f={f}
+                  total={review.basis === 'sent' ? review.sent : 0}
+                  done={!!f.fix && !applyStyleChange(card, f.fix.change, user.firstName)}
+                  onFix={() => fix(f)}
+                />
+              ))}
+            </ul>
+            {review.strengths.length > 0 && (
+              <p className="mt-3 text-[12.5px] text-ink-3">
+                Working: {review.strengths.map((s) => s.toLowerCase()).join(', ')}.
+              </p>
+            )}
+          </details>
         )}
-        {review.strengths.length > 0 && review.findings.length > 0 && (
-          <p className="mt-3 text-[12.5px] text-ink-3">
-            Working: {review.strengths.map((s) => s.toLowerCase()).join(', ')}.
-          </p>
-        )}
-      </section>
-
-      {/* start over */}
-      <section className="mt-6 border-t border-line-2 pt-4 text-[12px] text-ink-3">
-        <span className="mr-1">Start over from</span>
-        {(['warm', 'direct', 'formal'] as const).map((p) => (
-          <button
-            key={p}
-            type="button"
-            className="h-7 rounded-full px-2.5 capitalize hover:bg-canvas-2 hover:text-ink"
-            onClick={async () => {
-              if (
-                (card.custom || card.builtFromCount > 0) &&
-                !confirm(`Start over from the ${p} style? Your "never say" list and notes stay.`)
-              )
-                return;
-              await applyStylePreset(user, p);
-            }}
-            data-testid={`coach-preset-${p}`}
-          >
-            {p}
-          </button>
-        ))}
+        {/* start over: rarely wanted, one quiet line */}
+        <div className="mt-4 text-[12.5px] text-ink-3">
+          <span className="mr-1">Start over from</span>
+          {(['warm', 'direct', 'formal'] as const).map((p) => (
+            <button
+              key={p}
+              type="button"
+              className="h-7 rounded-full px-2 capitalize hover:bg-canvas-2 hover:text-ink"
+              onClick={async () => {
+                if (
+                  (card.custom || card.builtFromCount > 0) &&
+                  !confirm(`Start over from the ${p} style? Your "never say" list and notes stay.`)
+                )
+                  return;
+                await applyStylePreset(user, p);
+              }}
+              data-testid={`coach-preset-${p}`}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
       </section>
     </div>
   );
@@ -389,8 +417,8 @@ function TuningLog({ user, log }: { user: User; log: StyleTuningEntry[] }) {
   if (!log.length) return null;
   const shown = all ? log : log.slice(0, LOG_PREVIEW);
   return (
-    <section className="mt-6 border-t border-line-2 pt-5" data-testid="coach-log">
-      <h3 className="text-[13.5px] font-medium">Tuning log</h3>
+    <section className="mt-6" data-testid="coach-log">
+      <h3 className="text-[13px] text-ink-3">Tuning log</h3>
       <ul className="mt-2 divide-y divide-line-2">
         {shown.map((e) => (
           <li
@@ -458,7 +486,7 @@ function ExampleMessages({
   }, [open]);
   return (
     <div className="mt-3 text-[12.5px] text-ink-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <button
           type="button"
           className="hover:text-ink"
@@ -467,8 +495,9 @@ function ExampleMessages({
         >
           {open
             ? 'Close examples'
-            : `+ Paste a message you wrote${samples.length ? ` (${samples.length})` : ''}`}
+            : `Paste a message you wrote${samples.length ? ` (${samples.length})` : ''}`}
         </button>
+        <span aria-hidden>·</span>
         <button
           type="button"
           className="hover:text-ink disabled:opacity-50"

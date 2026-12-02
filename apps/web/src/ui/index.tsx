@@ -806,13 +806,21 @@ export function Tabs<T extends string>({
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/** Dialog keyboard behaviour: Escape closes, Tab stays inside, focus moves in on open and back out on close. */
+/** The dialogs open now, the newest last: only the one on top answers the keyboard. */
+const openDialogs: object[] = [];
+
+/**
+ * Dialog keyboard behaviour: Escape closes, Tab stays inside, focus moves in on open and back out on close. A dialog
+ * opened from another (a confirm over a side panel) takes the keys while it is up, so Escape closes it alone.
+ */
 export function useDialog(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
+    const me = {};
+    openDialogs.push(me);
     const previous = document.activeElement as HTMLElement | null;
     const node = ref.current;
     const items = () => (node ? [...node.querySelectorAll<HTMLElement>(FOCUSABLE)] : []);
@@ -820,6 +828,7 @@ export function useDialog(open: boolean, onClose: () => void) {
     const auto = node?.querySelector<HTMLElement>('[autofocus], [data-autofocus]');
     (auto ?? items()[1] ?? items()[0] ?? node)?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if (openDialogs[openDialogs.length - 1] !== me) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         closeRef.current();
@@ -842,6 +851,7 @@ export function useDialog(open: boolean, onClose: () => void) {
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
+      openDialogs.splice(openDialogs.indexOf(me), 1);
       if (previous && document.contains(previous)) previous.focus();
     };
   }, [open]);

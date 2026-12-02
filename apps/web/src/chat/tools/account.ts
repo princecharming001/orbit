@@ -74,7 +74,7 @@ export const saveResumeTool = defineTool({
       'import',
       out,
       out,
-      `Saved ${resume.filename} and read ${plural(facets.length, 'line')} from it.${unticked ? ` ${plural(unticked, 'line')} Orbit could not read well ${unticked === 1 ? 'is' : 'are'} unticked until you fix or confirm ${unticked === 1 ? 'it' : 'them'}.` : ''}${proposal ? ` It says ${describeResumeProfile(proposal)}, which your profile does not; use it from Settings, Memory, or say so here.` : ''}`,
+      `Saved ${resume.filename} and read ${plural(facets.length, 'line')} from it.${unticked ? ` ${plural(unticked, 'line')} Orbit could not read well ${unticked === 1 ? 'is' : 'are'} unticked until you fix or confirm ${unticked === 1 ? 'it' : 'them'}.` : ''}${proposal ? ` It says ${describeResumeProfile(proposal)}, which your profile does not; use it from Settings, Profile, or say so here.` : ''}`,
       '/settings/integrations',
     );
   },

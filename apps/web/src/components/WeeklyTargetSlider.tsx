@@ -90,19 +90,24 @@ const INK = '#0a0a0a';
 const WARN = 'var(--color-warn, #9a5b00)';
 const TRACK = 'var(--color-line, #e7e5e1)';
 
-/** First messages a week, from 1 to 350, on one slider, with where the student's limits stand on it. */
+/**
+ * First messages a week, from 1 to 350, on one slider, with where the student's limits stand on it. `plain` (Settings)
+ * shows the number alone, and one short line only when the pace runs past the daily limits.
+ */
 export function WeeklyTargetSlider({
   value,
   onChange,
   id,
   testId,
   limits,
+  plain,
 }: {
   value: number;
   onChange: (value: number) => void;
   id?: string;
   testId?: string;
   limits?: WeeklyLimits;
+  plain?: boolean;
 }) {
   const last = WEEKLY_TARGET_STEPS.length - 1;
   const index = stepIndexFor(value);
@@ -117,6 +122,7 @@ export function WeeklyTargetSlider({
     ? `linear-gradient(to right, ${INK} ${capPct}%, ${WARN} ${capPct}%, ${WARN} ${pct}%, ${TRACK} ${pct}%)`
     : `linear-gradient(to right, ${INK} ${pct}%, ${TRACK} ${pct}%)`;
   const notes = limitNotes(value, limits);
+  const capNote = over ? `More than your daily limits allow, about ${limits!.perWeek} a week.` : undefined;
   return (
     <div>
       <div className="flex items-baseline justify-between gap-3 mb-2">
@@ -126,9 +132,11 @@ export function WeeklyTargetSlider({
         >
           {value} a week
         </span>
-        <span className={cx('text-[12.5px] transition-colors', over ? 'text-warn' : 'text-ink-3')}>
-          {paceLabel(value)} · {perDay(value)}
-        </span>
+        {!plain && (
+          <span className={cx('text-[12.5px] transition-colors', over ? 'text-warn' : 'text-ink-3')}>
+            {paceLabel(value)} · {perDay(value)}
+          </span>
+        )}
       </div>
       <div className="relative">
         <input
@@ -160,11 +168,22 @@ export function WeeklyTargetSlider({
           />
         )}
       </div>
-      <div className="mt-1.5 flex justify-between text-[11px] text-ink-3 tabular-nums" aria-hidden>
-        <span>1</span>
-        <span>{WEEKLY_TARGET_MAX}</span>
-      </div>
-      {notes.length > 0 && (
+      {!plain && (
+        <div className="mt-1.5 flex justify-between text-[11px] text-ink-3 tabular-nums" aria-hidden>
+          <span>1</span>
+          <span>{WEEKLY_TARGET_MAX}</span>
+        </div>
+      )}
+      {plain && capNote && (
+        <p
+          className="mt-2.5 text-[12.5px] text-warn fade-up"
+          aria-live="polite"
+          data-testid={testId ? `${testId}-notes` : undefined}
+        >
+          {capNote}
+        </p>
+      )}
+      {!plain && notes.length > 0 && (
         <ul
           className="mt-2.5 space-y-1.5"
           aria-live="polite"

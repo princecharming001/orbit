@@ -1,13 +1,8 @@
-import type { MemoryItem } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Brain, Download, LogOut, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { type ReactNode, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { deleteAccount, exportAccount, signOutHere } from '../../engine/accountMode';
-import { activeGoals } from '../../engine/goals';
-import { forget, listMemories, MEMORY_KIND_LABELS, memoryOnServer } from '../../engine/memory';
-import { localMemories, toMemoryItem } from '../../engine/memoryLocal';
 import { outreachSettings, setPostalAddress } from '../../engine/outreach';
 import {
   acceptResumeProposal,
@@ -17,7 +12,8 @@ import {
 } from '../../engine/resume';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
-import { Button, Input, relDate, Spinner, Textarea, useToast, useWorking } from '../../ui';
+import { Button, Input, Modal, Spinner, Textarea, useToast, useWorking } from '../../ui';
+import { TextAction } from '../settings/Connector';
 import { SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../settings/kit';
 
 function download(json: string, name: string) {
@@ -33,65 +29,12 @@ function download(json: string, name: string) {
   }
 }
 
-/**
- * An account kept in this browser (never signed in to an Orbit account): Google may well be connected here already,
- * so nothing asks for it again. An Orbit account is a separate, server-side account, and signing in to it from here
- * would hide everything kept in this browser, so these sections say plainly what runs where instead.
- */
-function BrowserAccount() {
-  const { user } = useSession();
-  return (
-    <>
-      <SettingsHeader title="Account" description="Who you are signed in as." />
-      <SettingsCard data-testid="settings-browser-account">
-        <SettingsRow
-          label={<AccountIdentity email={user?.email} />}
-          description={
-            <>
-              Kept in this browser. Download or delete it under{' '}
-              <Link to="/settings/privacy" className="underline underline-offset-2 hover:text-ink">
-                Data &amp; privacy
-              </Link>
-              .
-            </>
-          }
-        />
-      </SettingsCard>
-    </>
-  );
-}
-
-/** The signed-in address with a round initial, the way the account row starts. */
-function AccountIdentity({ email }: { email?: string }) {
-  return (
-    <span className="flex items-center gap-3">
-      <span
-        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[13px] font-semibold text-accent uppercase"
-        aria-hidden
-      >
-        {(email ?? '?')[0]}
-      </span>
-      <span className="min-w-0 truncate font-medium" data-testid="settings-account-email">
-        {email}
-      </span>
-    </span>
-  );
-}
-
 /** The postal address commercial email carries (kept in this browser, so it works with any account). */
-function PostalAddressCard({ userId, sales, initial }: { userId: string; sales: boolean; initial?: string }) {
+function PostalAddressCard({ userId, initial }: { userId: string; initial?: string }) {
   const [postal, setPostal] = useState(initial ?? '');
   return (
-    <SettingsCard
-      title="Postal address"
-      description="Sales email must carry your postal address by law. Orbit adds it for you."
-      aside={
-        <span className="text-[12px] text-ink-3">
-          {sales ? 'Required for sales email' : 'For sales email'}
-        </span>
-      }
-    >
-      <div className="p-5">
+    <SettingsCard title="Postal address" description="Added to sales email, as the law asks.">
+      <div className="py-3">
         <label htmlFor="settings-postal" className="sr-only">
           Postal address
         </label>
@@ -109,17 +52,21 @@ function PostalAddressCard({ userId, sales, initial }: { userId: string; sales: 
   );
 }
 
-/** Settings, Account: who is signed in, sign out, download everything, delete the account. */
-export function AccountSection() {
+/**
+ * Settings, Account, signed in to an Orbit account: who is signed in with Sign out, Download my data, the postal
+ * address, and at the foot a quiet Delete account that asks in a dialog (type DELETE) before it removes everything.
+ * `more` and `policy` are the page's fold on what leaves the browser and its policy line.
+ */
+export function AccountSection({ more, policy }: { more?: ReactNode; policy?: ReactNode } = {}) {
   const account = useAccount();
   const { signOut } = useSession();
   const nav = useNavigate();
   const toast = useToast();
   const [signingOut, setSigningOut] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [confirmText, setConfirmText] = useState('');
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
-  if (!account.signedIn) return <BrowserAccount />;
   const doExport = async () => {
     setBusy('export');
     setError(undefined);
@@ -149,17 +96,20 @@ export function AccountSection() {
       setBusy(undefined);
     }
   };
+  const closeDelete = () => {
+    setDeleting(false);
+    setConfirmText('');
+  };
   return (
     <div data-testid="settings-account">
-      <SettingsHeader title="Account" description="Your Orbit account, and everything it keeps for you." />
+      <SettingsHeader title="Account" />
       <SettingsStack>
         <SettingsCard>
           <SettingsRow
-            label={<AccountIdentity email={account.user?.email} />}
-            description="Signing out stops syncing on this device. What is already here stays until you delete it."
+            label={<span data-testid="settings-account-email">{account.user?.email}</span>}
             control={
-              <Button
-                loading={signingOut}
+              <TextAction
+                disabled={signingOut}
                 onClick={async () => {
                   setSigningOut(true);
                   try {
@@ -169,183 +119,95 @@ export function AccountSection() {
                     setSigningOut(false);
                   }
                 }}
-                data-testid="settings-sign-out"
+                testId="settings-sign-out"
               >
-                {!signingOut && <LogOut size={14} />} Sign out
-              </Button>
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </TextAction>
             }
           />
           <SettingsRow
-            label="Download your data"
-            description="Everything Orbit keeps for you, in one file. Keep it private."
-            control={
-              <Button onClick={doExport} disabled={!!busy} data-testid="settings-account-export">
-                {busy === 'export' ? <Spinner /> : <Download size={14} />} Download my data
-              </Button>
+            label={
+              <TextAction onClick={doExport} disabled={!!busy} testId="settings-account-export">
+                {busy === 'export' ? 'Gathering your data…' : 'Download my data'}
+              </TextAction>
             }
           />
         </SettingsCard>
-        <SettingsCard title="Danger zone" tone="danger">
-          <SettingsRow
-            label="Delete my account"
-            description="Removes everything Orbit keeps and unlinks Gmail and LinkedIn. It cannot be undone. Type DELETE to confirm."
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-                placeholder="DELETE"
-                aria-label="Type DELETE to confirm"
-                className="w-40 h-9"
-                data-testid="settings-delete-confirm"
-              />
-              <Button
-                variant="danger"
-                disabled={confirmText !== 'DELETE' || !!busy}
-                onClick={doDelete}
-                data-testid="settings-delete-account"
-              >
-                {busy === 'delete' ? <Spinner /> : <Trash2 size={14} />} Delete my account
-              </Button>
-            </div>
-          </SettingsRow>
-        </SettingsCard>
-        {error ? (
+        <PostalAddress />
+        {more}
+        {error && !deleting ? (
           <p className="text-[13px] text-bad" role="alert">
             {error}
           </p>
         ) : null}
+        <div className="space-y-3" id="danger-zone">
+          <TextAction tone="bad" onClick={() => setDeleting(true)} testId="settings-delete-open">
+            Delete account
+          </TextAction>
+          {policy}
+        </div>
       </SettingsStack>
+      <Modal open={deleting} onClose={closeDelete} title="Delete your account?" width={440}>
+        <form
+          className="space-y-4 text-[13.5px] text-ink-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (confirmText === 'DELETE' && !busy) void doDelete();
+          }}
+          data-testid="settings-delete-dialog"
+        >
+          <p>
+            It removes everything Orbit keeps for you and unlinks Gmail and LinkedIn, and it cannot be undone.
+          </p>
+          <div>
+            <label htmlFor="settings-delete-confirm" className="text-[12.5px] text-ink-3">
+              Type DELETE to confirm
+            </label>
+            <Input
+              id="settings-delete-confirm"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="DELETE"
+              autoComplete="off"
+              className="mt-1"
+              data-testid="settings-delete-confirm"
+            />
+          </div>
+          {error && (
+            <p className="text-[13px] text-bad" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={closeDelete}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              disabled={confirmText !== 'DELETE' || !!busy}
+              data-testid="settings-delete-account"
+            >
+              {busy === 'delete' ? <Spinner /> : null} Delete
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
 
-/** The postal address card on its own, for the account's page: shown to students with a sales goal, or one saved. */
+/** The postal address on the account's page, saved in this browser. */
 export function PostalAddress() {
   const { user } = useSession();
   const settings = useLiveQuery(() => (user ? outreachSettings(user.id) : undefined), [user?.id]);
-  const goals = useLiveQuery(() => (user ? activeGoals(user.id) : []), [user?.id]) ?? [];
   if (!user || !settings) return null;
-  return (
-    <PostalAddressCard
-      userId={user.id}
-      sales={goals.some((g) => g.kind === 'sales')}
-      initial={settings.postalAddress}
-    />
-  );
-}
-
-/** Settings, Memory: what Orbit remembers from your chats, each with a delete; and what your resume says. */
-export function MemorySection() {
-  const { user } = useSession();
-  const account = useAccount();
-  const toast = useToast();
-  const [deleting, setDeleting] = useState<string>();
-  const onServer = !!user && memoryOnServer(user);
-  const [serverItems, setServerItems] = useState<MemoryItem[]>();
-  const [error, setError] = useState<string>();
-  const load = useCallback(async () => {
-    if (!user || !memoryOnServer(user)) return;
-    const r = await listMemories(user);
-    if (r.ok) setServerItems(r.memories);
-    else setError(r.message);
-  }, [user]);
-  useEffect(() => {
-    if (account.signedIn) void load();
-  }, [load, account.signedIn]);
-  // in this browser the list follows the chat as it remembers things
-  const localItems = useLiveQuery(
-    async () => (user && !onServer ? (await localMemories(user.id)).map(toMemoryItem) : undefined),
-    [user?.id, onServer],
-  );
-  const items = onServer ? serverItems : localItems;
-  const people = useLiveQuery(async () => {
-    const ids = [...new Set((items ?? []).map((m) => m.personId).filter((x): x is string => !!x))];
-    const rows = ids.length ? await db.people.bulkGet(ids) : [];
-    return new Map(rows.filter((p) => !!p).map((p) => [p!.id, p!.displayName]));
-  }, [items]);
-  if (!user) return null;
-  return (
-    <>
-      <SettingsHeader
-        title="Memory"
-        description={`Things you told Orbit that it keeps for later chats, like how you like to meet or the roles you are going for.${onServer ? '' : ' Kept in this browser only.'}`}
-      />
-      <SettingsStack>
-        <ResumeProfileOffer userId={user.id} />
-        <SettingsCard
-          title="What Orbit remembers"
-          description="Delete anything you'd rather it forgot."
-          aside={
-            items?.length ? <span className="text-[12px] text-ink-3">{items.length} saved</span> : undefined
-          }
-          data-testid="settings-memory"
-        >
-          {error ? (
-            <p className="px-5 py-4 text-[13px] text-bad" role="alert">
-              {error}
-            </p>
-          ) : !items ? (
-            <div className="px-5 py-4">
-              <Spinner />
-            </div>
-          ) : !items.length ? (
-            <div className="px-5 py-8 text-center" data-testid="memory-empty">
-              <Brain size={20} strokeWidth={1.5} className="mx-auto text-ink-3" aria-hidden />
-              <p className="mt-2 text-[13.5px] font-medium">Nothing yet</p>
-              <p className="mt-1 text-[12.5px] text-ink-3 max-w-sm mx-auto">
-                Tell the chat something like "I prefer morning calls" or "I'm targeting PM internships in New
-                York" and it shows up here.
-              </p>
-            </div>
-          ) : (
-            items.map((m) => (
-              <div key={m.id} className="group px-5 py-3 flex items-start gap-3" data-testid="memory-item">
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] text-ink">{m.text}</div>
-                  <div className="mt-0.5 text-[12px] text-ink-3">
-                    {MEMORY_KIND_LABELS[m.kind] ?? 'Note'}
-                    {m.personId && people?.get(m.personId) ? ` · ${people.get(m.personId)}` : ''} ·{' '}
-                    {relDate(m.lastSeenAt ?? m.createdAt)}
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-ink-3 hover:text-bad hover:bg-bad-soft"
-                  aria-label={`Delete: ${m.text}`}
-                  loading={deleting === m.id}
-                  disabled={!!deleting}
-                  onClick={async () => {
-                    setDeleting(m.id);
-                    try {
-                      const r = await forget(user, m.id);
-                      if (!r.ok) {
-                        toast.push({ text: r.message, tone: 'bad' });
-                        return;
-                      }
-                      setServerItems((xs) => xs?.filter((x) => x.id !== m.id));
-                      toast.push({ text: 'Deleted from memory.' });
-                    } finally {
-                      setDeleting(undefined);
-                    }
-                  }}
-                  data-testid="memory-delete"
-                >
-                  {deleting !== m.id && <Trash2 size={14} />}
-                </Button>
-              </div>
-            ))
-          )}
-        </SettingsCard>
-      </SettingsStack>
-    </>
-  );
+  return <PostalAddressCard userId={user.id} initial={settings.postalAddress} />;
 }
 
 /**
- * Your resume names a school, majors or a graduation year your profile does not: use them, or say no. Orbit never
- * changes the profile on its own, and never offers an employer as the school.
+ * Your resume names a school, majors or a graduation year your profile does not: use them, or say no. One row under
+ * the resume on Profile. Orbit never changes the profile on its own, and never offers an employer as the school.
  */
 export function ResumeProfileOffer({ userId }: { userId: string }) {
   const toast = useToast();
@@ -357,39 +219,37 @@ export function ResumeProfileOffer({ userId }: { userId: string }) {
   }, [userId]);
   if (!offer) return null;
   return (
-    <SettingsCard
+    <div
+      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3.5"
       data-testid="resume-profile-offer"
-      footer={
-        <>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void dismissResumeProposal(userId)}
-            data-testid="resume-profile-dismiss"
-          >
-            Keep my profile
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            loading={working.busy === 'accept'}
-            onClick={() =>
-              working.run('accept', 'Updating your profile…', async () => {
-                await acceptResumeProposal(userId);
-                toast.push({ text: 'Profile updated from your resume.', tone: 'good' });
-              })
-            }
-            data-testid="resume-profile-accept"
-          >
-            Use it
-          </Button>
-        </>
-      }
     >
-      <SettingsRow
-        label="From your resume"
-        description={`Your resume says ${describeResumeProfile(offer)}. Use that in your profile? Drafts introduce you with it.`}
-      />
-    </SettingsCard>
+      <p className="min-w-0 flex-1 text-[13.5px] text-ink-2">
+        Your resume says {describeResumeProfile(offer)}. Use that in your profile?
+      </p>
+      <div className="flex shrink-0 gap-2">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void dismissResumeProposal(userId)}
+          data-testid="resume-profile-dismiss"
+        >
+          Keep my profile
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          loading={working.busy === 'accept'}
+          onClick={() =>
+            working.run('accept', 'Updating your profile…', async () => {
+              await acceptResumeProposal(userId);
+              toast.push({ text: 'Profile updated from your resume.', tone: 'good' });
+            })
+          }
+          data-testid="resume-profile-accept"
+        >
+          Use it
+        </Button>
+      </div>
+    </div>
   );
 }

@@ -5,48 +5,54 @@ import {
   OWN_WORDS_QUESTIONS,
   ownWordsOf,
   parseCurrentJob,
-  TARGET_STATUS_LABELS,
   yearLabel,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  AudioLines,
   Blocks,
-  Brain,
   Check,
   ChevronDown,
-  CircleUserRound,
-  Download,
   FileText,
+  Link2,
   type LucideIcon,
   PenLine,
-  Plus,
-  Rocket,
   ShieldCheck,
   Target,
   Telescope,
-  Trash2,
   Upload,
   UserRound,
   Users,
+  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { settingById } from '../chat/settingsMap';
-import { AccountSection, MemorySection, PostalAddress } from '../components/account/AccountSettings';
+import { AccountSection, ResumeProfileOffer } from '../components/account/AccountSettings';
 import { SettingsBackLink } from '../components/BackLink';
 import { MeetingLinkRow, MeetRow, ZoomRow } from '../components/CallAppRows';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { LinkedInLiveCard } from '../components/ConnectorCards';
-import { AppMark, IntegrationRow, RowGroup, RowStatus } from '../components/IntegrationRow';
-import { LinkedInImportButton } from '../components/LinkedInImport';
+import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow';
 import { openMorningBrief } from '../components/MorningBrief';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
 import { ResumeFacetList } from '../components/ResumeFacets';
 import { INSTAGRAM_PRIVACY, InstagramRow, X_PRIVACY, XRow } from '../components/SocialRows';
 import {
+  ConnectorPanels,
+  ConnectorRow,
+  PanelBody,
+  PanelRow,
+  PanelSection,
+  TextAction,
+  useConnectorPanel,
+  useConnectorReport,
+  useConnectorReports,
+} from '../components/settings/Connector';
+import {
   CardFields,
+  FLAT_ROWS,
+  SectionHead,
   SettingsCard,
   SettingsHeader,
   SettingsRow,
@@ -67,12 +73,11 @@ import {
   suggestFrom,
 } from '../data/options';
 import { schoolDomainFor, suggestSchools } from '../data/schools';
-import { db } from '../db/schema';
+import { db, type IntegrationAccount } from '../db/schema';
 import { deleteAllData, exportAllData, exportFilename } from '../engine/account';
 import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
 import { demoResetPrompt, loadDemo } from '../engine/demo';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
-import { liveLinkedInAvailable } from '../engine/linkedinLive';
 import { setMorningBrief } from '../engine/morning';
 import { saveOwnWords } from '../engine/ownWords';
 import { saveResume } from '../engine/resume';
@@ -89,12 +94,8 @@ import {
   removeTargetCompany,
   restoreTargetCompany,
   saveGoals,
-  setHideMarketers,
   setReadReplyTone,
   setSchedulingLink,
-  setTargetDeadline,
-  setTargetPriority,
-  setTargetStatus,
   splitList,
   updateLimits,
   updateProfile,
@@ -114,6 +115,7 @@ import {
   todaysLlmUsage,
   writePrefs,
 } from '../integrations/prefs';
+import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
 import {
   Button,
@@ -136,18 +138,18 @@ import {
 import { ChipsField } from '../ui/ChipsField';
 import { Suggest } from '../ui/Suggest';
 import { CostsSection } from './settings/Costs';
-import { LaunchSection, useIsOwner } from './settings/Launch';
 import { VoiceSection } from './settings/Voice';
 
 /** The section with the LinkedIn import, the resume and the Claude key (its route keeps the older name). */
 const INTEGRATIONS_LABEL = 'Integrations';
 
 /**
- * Six sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
- * going for and at what pace, what is connected, how they write, their data); everything else is a default. Goals
+ * Five sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
+ * going for and at what pace, what is connected, how they write, their account); everything else is a default. Goals
  * holds the pace (first messages a week, the daily limits, follow-ups) and the morning brief; Integrations holds the
- * LinkedIn warm-ups with LinkedIn; Writing holds the coach and what Orbit learned of their voice; the account sits
- * with its data. Orbit never sends on its own, so there is nothing to set about it.
+ * LinkedIn warm-ups in LinkedIn's panel; Writing holds the coach and what Orbit learned of their voice. What Orbit
+ * remembers from chats works behind the scenes and is not a page here. Orbit never sends on its own, so there is
+ * nothing to set about it.
  */
 const BASE_SECTIONS = [
   ['profile', 'Profile'],
@@ -155,7 +157,6 @@ const BASE_SECTIONS = [
   ['integrations', INTEGRATIONS_LABEL],
   ['style', 'Writing style'],
   ['privacy', 'Data & privacy'],
-  ['memory', 'Memory'],
 ] as const;
 
 const SECTION_ICONS: Record<string, LucideIcon> = {
@@ -163,24 +164,12 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   goals: Target,
   integrations: Blocks,
   style: PenLine,
-  voice: AudioLines,
   privacy: ShieldCheck,
-  account: CircleUserRound,
-  memory: Brain,
-  launch: Rocket,
 };
 
-/** Plan 43: the owner's switch for the optional sources, in the menu for the owner's account only. */
-const LAUNCH_SECTION = ['launch', 'Launch'] as const;
-
-function sections(owner = false): readonly (readonly [string, string])[] {
+function sections(): readonly (readonly [string, string])[] {
   if (!isAccountMode()) return BASE_SECTIONS;
-  return [
-    ...BASE_SECTIONS.map(([k, l]) =>
-      k === 'privacy' ? ([k, 'Account and data'] as const) : ([k, l] as const),
-    ),
-    ...(owner ? [LAUNCH_SECTION] : []),
-  ];
+  return BASE_SECTIONS.map(([k, l]) => (k === 'privacy' ? ([k, 'Account'] as const) : ([k, l] as const)));
 }
 
 const SECTION_ALIASES: Record<string, string> = {
@@ -204,6 +193,11 @@ const SECTION_ALIASES: Record<string, string> = {
   warmups: 'integrations',
   linkedin: 'integrations',
   google: 'integrations',
+  connectors: 'integrations',
+  // pages that are gone: what Orbit remembers works behind the scenes, and the owner's launch switches moved off
+  // Settings; their old addresses open the profile
+  memory: 'profile',
+  launch: 'profile',
 };
 
 /**
@@ -261,8 +255,7 @@ export function SettingsPage() {
   const { search, hash } = useLocation();
   // a link to a setting in a section that was folded into another lands on it all the same
   useSettingFocus(SECTION_ALIASES[section] ?? section);
-  const owner = useIsOwner();
-  const SECTIONS = sections(owner);
+  const SECTIONS = sections();
   // back from Instagram's, X's or Zoom's sign-in (/settings?x=connected): the rows that say how it went are under
   // Integrations
   if (section !== 'integrations' && /[?&](x|instagram|zoom)=/.test(search))
@@ -342,8 +335,6 @@ export function SettingsPage() {
             {section === 'integrations' && <Integrations />}
             {section === 'style' && <StyleCoach />}
             {section === 'privacy' && <Privacy />}
-            {section === 'memory' && <MemorySection />}
-            {section === 'launch' && <LaunchSection />}
             {hidden && <CostsSection />}
           </div>
         </div>
@@ -405,7 +396,11 @@ function useAutosave<T>(
   return !valid ? 'held' : json === savedJson ? 'saved' : 'saving';
 }
 
-/** How an autosaving section stands. `quiet`: a second one on the page says nothing once saved (screen readers still hear it). */
+/**
+ * How an autosaving section stands: a word while it saves, and a short line when it cannot ("Add your name to
+ * save."). Once saved it shows nothing; screen readers still hear that changes save as they are made. `quiet`: a
+ * second one on the page says only "Saved" to them.
+ */
 function SaveState({
   state,
   held,
@@ -418,9 +413,9 @@ function SaveState({
   return (
     <p
       className={cx(
-        'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] transition-colors',
-        state === 'held' ? 'bg-warn-soft text-warn' : 'bg-canvas-2 text-ink-3',
-        quiet && state === 'saved' && 'sr-only',
+        'inline-flex h-7 items-center gap-1.5 text-[12.5px]',
+        state === 'held' ? 'text-warn' : 'text-ink-3',
+        state === 'saved' && 'sr-only',
       )}
       aria-live="polite"
       data-testid="autosave"
@@ -435,9 +430,7 @@ function SaveState({
       ) : quiet ? (
         'Saved'
       ) : (
-        <>
-          <Check size={13} className="text-good" /> Changes save as you make them
-        </>
+        'Changes save as you make them'
       )}
     </p>
   );
@@ -483,11 +476,7 @@ function Profile() {
   if (f.graduationYear && !years.includes(f.graduationYear)) years.unshift(f.graduationYear);
   return (
     <>
-      <SettingsHeader
-        title="Profile"
-        description="Who you are, as every draft and intro introduces you."
-        aside={<SaveState state={state} held="Add your name to save." />}
-      />
+      <SettingsHeader title="Profile" aside={<SaveState state={state} held="Add your name to save." />} />
       <SettingsStack>
         <SettingsCard title="You">
           <CardFields>
@@ -640,7 +629,10 @@ function Profile() {
   );
 }
 
-/** The resume lives with the rest of who you are: drafts, intros and Roles all read it from here. */
+/**
+ * The resume lives with the rest of who you are: drafts, intros and Roles all read it from here. When it names a
+ * school, majors or a year the profile does not, the offer to use them sits with it.
+ */
 function ResumeSection({ user }: { user: User }) {
   const resume = useLiveQuery(
     async () =>
@@ -653,6 +645,7 @@ function ResumeSection({ user }: { user: User }) {
   return (
     <SettingsCard title="Resume" id="resume">
       <ResumeRow user={user} resume={resume} />
+      <ResumeProfileOffer userId={user.id} />
     </SettingsCard>
   );
 }
@@ -703,7 +696,7 @@ function Goals() {
   if (!goals)
     return (
       <>
-        <SettingsHeader title="Goals" description="Your pace, and the brief that starts your day." />
+        <SettingsHeader title="Goals" />
         <SettingsStack>
           <PaceAndLimits />
           <MorningBrief />
@@ -755,11 +748,7 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
   );
   return (
     <>
-      <SettingsHeader
-        title="Goals"
-        description="What you are recruiting for. Orbit picks people and writes drafts around it."
-        aside={<SaveState state={state} />}
-      />
+      <SettingsHeader title="Goals" aside={<SaveState state={state} />} />
       <SettingsStack>
         <SettingsCard title="What you're going for">
           <CardFields>
@@ -823,17 +812,12 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
             </div>
           </CardFields>
         </SettingsCard>
-        <OwnWordsSection goals={goals} />
         <SettingsCard
           id="target-companies"
           title="Target companies"
-          description={
-            tcs.length
-              ? `${tcs.length} ${tcs.length === 1 ? 'company' : 'companies'} you're aiming for.`
-              : 'Discover and drafts lean toward the companies you add here.'
-          }
+          description={tcs.length ? `${tcs.length} ${tcs.length === 1 ? 'company' : 'companies'}` : undefined}
         >
-          <div className="flex items-end gap-3 pb-2">
+          <div className="flex items-end gap-3 py-2">
             <Suggest
               className="flex-1 min-w-0"
               value={company}
@@ -857,35 +841,22 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
                   addCompany();
               }}
             />
-            <Button variant="primary" onClick={() => void addCompany()} disabled={!company.trim()}>
-              <Plus size={14} /> Add
-            </Button>
+            <TextAction onClick={() => void addCompany()} disabled={!company.trim()}>
+              Add
+            </TextAction>
           </div>
-          {tcs.length > 0 && (
-            <div
-              className="hidden @[40rem]:grid grid-cols-[minmax(0,1fr)_128px_136px_148px_32px] gap-3 px-5 py-2 text-[11.5px] font-medium text-ink-3"
-              aria-hidden
-            >
-              <span>Company</span>
-              <span>Priority</span>
-              <span>Application</span>
-              <span>Deadline</span>
-              <span />
-            </div>
-          )}
+          {/* a plain list: priority, application status and deadline are kept, and set from the chat if ever */}
           {tcs.map((t) => (
             <div
               key={t.id}
-              className="grid grid-cols-[minmax(0,1fr)_32px] @[40rem]:grid-cols-[minmax(0,1fr)_128px_136px_148px_32px] items-center gap-x-3 gap-y-2 px-5 py-2.5 text-[13.5px]"
+              className="flex items-center gap-3 py-2.5 text-[14px]"
               data-testid="settings-target-row"
             >
-              <span className="font-medium min-w-0 inline-flex items-center gap-2.5">
-                <CompanyLogo name={t.nameRaw} size={22} decorative />
-                <span className="truncate">{t.nameRaw}</span>
-              </span>
+              <CompanyLogo name={t.nameRaw} size={22} decorative />
+              <span className="min-w-0 flex-1 truncate">{t.nameRaw}</span>
               <button
                 type="button"
-                className="@[40rem]:order-last justify-self-end text-ink-3 hover:text-bad hover:bg-bad-soft h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-bad-soft hover:text-bad focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                 onClick={async () => {
                   const removed = await removeTargetCompany(t.id);
                   toast.push({
@@ -900,50 +871,20 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
                 aria-label={`Remove ${t.nameRaw}`}
                 title={`Remove ${t.nameRaw} from your targets`}
               >
-                <Trash2 size={14} />
+                <X size={14} />
               </button>
-              <div className="col-span-2 @[40rem]:col-span-1 @[40rem]:contents grid grid-cols-3 gap-2">
-                <Select
-                  value={t.priority}
-                  onChange={(e) => setTargetPriority(t.id, Number(e.target.value) as 1 | 2 | 3)}
-                  className="h-8 w-full text-[12.5px]"
-                  aria-label={`Priority for ${t.nameRaw}`}
-                >
-                  <option value={1}>Top priority</option>
-                  <option value={2}>Normal</option>
-                  <option value={3}>Low</option>
-                </Select>
-                <Select
-                  value={t.status}
-                  onChange={(e) => setTargetStatus(t.id, e.target.value as never)}
-                  className="h-8 w-full text-[12.5px]"
-                  aria-label={`Application status for ${t.nameRaw}`}
-                >
-                  {Object.entries(TARGET_STATUS_LABELS).map(([k, l]) => (
-                    <option key={k} value={k}>
-                      {l}
-                    </option>
-                  ))}
-                </Select>
-                <Input
-                  type="date"
-                  value={t.deadline ?? ''}
-                  onChange={(e) => setTargetDeadline(t.id, e.target.value || undefined)}
-                  className={cx('h-8 w-full text-[12.5px] px-2', !t.deadline && 'text-ink-3')}
-                  aria-label={`Application deadline for ${t.nameRaw}`}
-                />
-              </div>
             </div>
           ))}
         </SettingsCard>
         <PaceAndLimits />
         <MorningBrief />
+        <OwnWordsSection goals={goals} />
       </SettingsStack>
     </>
   );
 }
 
-/** The order the written answers are shown in Settings: the same questions as setup (plan 24). */
+/** The order the written answers are shown in Settings: the same questions as setup (plan 24); the first three show. */
 const OWN_WORDS_ORDER: OwnWordsKey[] = [
   'aim',
   'success',
@@ -953,6 +894,7 @@ const OWN_WORDS_ORDER: OwnWordsKey[] = [
   'networkingHard',
   'neverDo',
 ];
+const OWN_WORDS_SHOWN = 3;
 
 /**
  * Your goals, in your own words (plan 24): every written answer from setup, editable here, saved as it is typed. In
@@ -973,41 +915,51 @@ function OwnWordsSection({ goals }: { goals: UserGoals }) {
       currentJob: parseCurrentJob(v.currentJob),
     }),
   );
+  const ownWord = (k: OwnWordsKey) => {
+    const q = OWN_WORDS_QUESTIONS[k];
+    return (
+      <div key={k}>
+        <Label htmlFor={`goals-${k}`}>{q.label}</Label>
+        <Textarea
+          id={`goals-${k}`}
+          rows={2}
+          value={f[k]}
+          maxLength={OWN_WORDS_MAX}
+          placeholder={q.placeholder}
+          onChange={(e) => setF((cur) => ({ ...cur, [k]: e.target.value }))}
+          data-testid={`goals-${k}`}
+        />
+      </div>
+    );
+  };
   return (
     <SettingsCard
       title="In your own words"
-      description="Drafts borrow these lines, so write them the way you would say them."
       aside={<SaveState state={state} quiet />}
       data-testid="settings-own-words"
     >
-      <div className="space-y-5 p-5">
-        {OWN_WORDS_ORDER.map((k) => {
-          const q = OWN_WORDS_QUESTIONS[k];
-          return (
-            <div key={k}>
-              <Label htmlFor={`goals-${k}`}>{q.label}</Label>
-              <Textarea
-                id={`goals-${k}`}
-                rows={2}
-                value={f[k]}
-                maxLength={OWN_WORDS_MAX}
-                placeholder={q.placeholder}
-                onChange={(e) => setF((cur) => ({ ...cur, [k]: e.target.value }))}
-                data-testid={`goals-${k}`}
+      <div className="space-y-5 py-4">
+        {OWN_WORDS_ORDER.slice(0, OWN_WORDS_SHOWN).map((k) => ownWord(k))}
+        {/* the rest are answered less often: one quiet fold, opened by a link to any of them */}
+        <details className="group/words" data-testid="settings-own-words-more">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13.5px] text-ink-3 hover:text-ink [&::-webkit-details-marker]:hidden">
+            More questions
+            <ChevronDown size={14} className="transition-transform group-open/words:rotate-180" aria-hidden />
+          </summary>
+          <div className="mt-4 space-y-5">
+            {OWN_WORDS_ORDER.slice(OWN_WORDS_SHOWN).map((k) => ownWord(k))}
+            <div>
+              <Label htmlFor="goals-currentJob">A job you're going for now</Label>
+              <Input
+                id="goals-currentJob"
+                value={f.currentJob}
+                placeholder="https://jobs.lever.co/acme/123, or Stripe, PM intern"
+                onChange={(e) => setF((cur) => ({ ...cur, currentJob: e.target.value }))}
+                data-testid="goals-currentJob"
               />
             </div>
-          );
-        })}
-        <div>
-          <Label htmlFor="goals-currentJob">A job you're going for now</Label>
-          <Input
-            id="goals-currentJob"
-            value={f.currentJob}
-            placeholder="https://jobs.lever.co/acme/123, or Stripe, PM intern"
-            onChange={(e) => setF((cur) => ({ ...cur, currentJob: e.target.value }))}
-            data-testid="goals-currentJob"
-          />
-        </div>
+          </div>
+        </details>
       </div>
     </SettingsCard>
   );
@@ -1015,11 +967,12 @@ function OwnWordsSection({ goals }: { goals: UserGoals }) {
 
 /**
  * Google for an Orbit account: the server holds the connection, so the row says what the server says (asked again when
- * Settings opens): connected with the address and the last sync, or signed out by Google with Sign in again, which
- * signs in with Google once more and puts the server's access back.
+ * Settings opens): connected, or signed out by Google; its panel has the address, the last sync and Sign in again,
+ * which signs in with Google once more and puts the server's access back.
  */
 function GoogleAccountRow() {
   const [status, setStatus] = useState(() => syncStatusNow());
+  const panel = useConnectorPanel('google');
   useEffect(() => subscribeSyncStatus(setStatus), []);
   useEffect(() => {
     void refreshSyncStatus().catch(() => undefined);
@@ -1027,61 +980,72 @@ function GoogleAccountRow() {
   const g = googleStatus(status);
   // the same answer the reply line on People and Drafts gives (engine/checkReplies replySources)
   const signedOut = googleSignedOut(status);
+  useConnectorReport('google', {
+    name: 'Google',
+    connected: !signedOut,
+    lastSyncedAt: g?.lastSyncedAt ?? undefined,
+  });
   return (
-    <IntegrationRow
+    <ConnectorRow
       testId="google-via-account"
       mark={<AppMark logo="google.com">G</AppMark>}
       name="Google"
-      status={
-        signedOut ? (
-          <RowStatus tone="bad" testId="google-via-account-status">
-            {g?.status === 'error' ? 'The last sync did not go through' : 'Signed out by Google'}
-            {g?.lastSyncedAt ? ` · synced ${relDate(g.lastSyncedAt)}` : ''}
-          </RowStatus>
-        ) : (
-          <RowStatus tone={g ? 'good' : 'muted'} testId="google-via-account-status">
-            <Check size={12} /> Connected
-            {g?.email ? ` as ${g.email}` : ''}
-            {g?.lastSyncedAt ? ` · synced ${relDate(g.lastSyncedAt)}` : ''}
-          </RowStatus>
-        )
-      }
-      line={signedOut ? 'Sign in again to keep mail and calendar syncing' : undefined}
-      actions={
-        signedOut ? (
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => startGoogleSignIn()}
-            data-testid="google-via-account-signin"
-          >
-            Sign in again
-          </Button>
-        ) : undefined
-      }
-    />
+      line={GOOGLE_LINE}
+      panel={panel}
+      state={signedOut ? { tone: 'warn', label: 'Signed out' } : { tone: 'good', label: 'Connected' }}
+    >
+      <PanelBody
+        line="Gmail and Google Calendar, connected when you signed in to Orbit."
+        status={
+          signedOut ? (
+            <RowStatus tone="bad" testId="google-via-account-status">
+              {g?.status === 'error' ? 'The last sync did not go through' : 'Signed out by Google'}
+              {g?.lastSyncedAt ? ` · synced ${relDate(g.lastSyncedAt)}` : ''}
+            </RowStatus>
+          ) : (
+            <RowStatus tone={g ? 'good' : 'muted'} testId="google-via-account-status">
+              <Check size={12} /> Connected
+              {g?.email ? ` as ${g.email}` : ''}
+              {g?.lastSyncedAt ? ` · synced ${relDate(g.lastSyncedAt)}` : ''}
+            </RowStatus>
+          )
+        }
+        actions={
+          signedOut ? (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => startGoogleSignIn()}
+              data-testid="google-via-account-signin"
+            >
+              Sign in again
+            </Button>
+          ) : undefined
+        }
+      >
+        {signedOut && (
+          <p className="text-[12.5px] text-ink-3">Sign in again to keep mail and calendar syncing.</p>
+        )}
+        <ReplyToneRow />
+      </PanelBody>
+    </ConnectorRow>
   );
 }
 
-function Integrations() {
-  const user = useSession().user!;
+const GOOGLE_LINE = 'Gmail and Calendar: who you write to and meet.';
+
+/**
+ * Google in this browser: Connect signs in with Google's own window and reads the mail and calendar here. A build
+ * without Orbit's client keeps a developer's own client ID in the panel.
+ */
+function GoogleLocalRow({ user, google }: { user: User; google?: IntegrationAccount }) {
   const toast = useToast();
-  const accountsQ = useLiveQuery(() => db.integrations.where('userId').equals(user.id).toArray(), [user.id]);
-  const accounts = accountsQ ?? [];
-  const google = accounts.find((a) => a.provider === 'google');
-  const li = accounts.find((a) => a.provider === 'linkedin_csv');
-  const resume = useLiveQuery(
-    async () =>
-      // "on file" once it is read too: the lines and the profile offer are written before parsedAt
-      (await db.resumes.where('userId').equals(user.id).toArray())
-        .filter((r) => r.isCurrent && r.parsedAt)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0],
-    [user.id],
-  );
+  const panel = useConnectorPanel('google');
   const [clientId, setClientId] = useState(googleClientId() ?? '');
   const [busy, setBusy] = useState<string>();
   const token = currentGoogleToken();
   const builtIn = !!envGoogleClientId();
+  useConnectorReport('google', { name: 'Google', connected: !!google, lastSyncedAt: google?.lastSyncedAt });
   const connect = async () => {
     try {
       setBusy('Waiting for Google…');
@@ -1103,159 +1067,285 @@ function Integrations() {
       setBusy(undefined);
     }
   };
-  // an Orbit account connected Google at sign-in: the browser's own Google sign-in is not needed
-  const viaAccount = isServerUser(user.id);
-  const googleOffered = builtIn || !!google;
+  const offered = builtIn || !!google;
+  return (
+    <ConnectorRow
+      testId="settings-google"
+      mark={<AppMark logo="google.com">G</AppMark>}
+      name="Google"
+      line={GOOGLE_LINE}
+      panel={panel}
+      state={
+        google
+          ? token
+            ? { tone: 'good', label: 'Connected' }
+            : { tone: 'warn', label: 'Signed out' }
+          : undefined
+      }
+      busy={busy}
+      // the switch was off until a client ID was there: without one, Connect opens the panel that takes it
+      onConnect={clientId.trim() ? () => void connect() : panel.show}
+      unavailable={offered ? undefined : 'Not available'}
+    >
+      <PanelBody
+        line="Orbit reads your Gmail and Google Calendar in this browser, to see who you write to and meet."
+        status={
+          google ? (
+            <RowStatus tone={token ? 'good' : 'muted'} testId="settings-google-status">
+              <Check size={12} /> Connected
+              {google.externalAccountId ? ` as ${google.externalAccountId}` : ''} · synced{' '}
+              {google.lastSyncedAt ? relDate(google.lastSyncedAt) : 'never'}
+              {!token && ' · signed out, reconnect to sync'}
+            </RowStatus>
+          ) : offered ? undefined : (
+            <RowStatus tone="muted" testId="google-unavailable">
+              Not part of this version of Orbit.
+            </RowStatus>
+          )
+        }
+        actions={
+          offered ? (
+            <Button
+              size="sm"
+              variant={google ? 'secondary' : 'primary'}
+              onClick={() => void connect()}
+              disabled={!!busy || !clientId.trim()}
+              data-testid="settings-google-sync"
+            >
+              {busy ? (
+                <>
+                  <Spinner /> {busy}
+                </>
+              ) : google ? (
+                token ? (
+                  'Sync now'
+                ) : (
+                  'Sign in again'
+                )
+              ) : (
+                'Connect Google'
+              )}
+            </Button>
+          ) : undefined
+        }
+        foot={
+          google ? (
+            <TextAction
+              tone="bad"
+              onClick={async () => {
+                await disconnectGoogleAccount(user.id);
+                toast.push({
+                  text: 'Disconnected. Imported mail stays until you delete your data.',
+                });
+              }}
+              testId="settings-google-disconnect"
+            >
+              Disconnect
+            </TextAction>
+          ) : undefined
+        }
+      >
+        {!builtIn && (
+          <details className="text-[12.5px]">
+            <summary className="w-fit cursor-pointer text-ink-3">
+              For developers: your own Google Cloud project
+            </summary>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Input
+                id="settings-client-id"
+                aria-label="OAuth client ID"
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+                placeholder="…apps.googleusercontent.com"
+                className="min-w-0 flex-1"
+              />
+              {!google && (
+                <Button size="sm" onClick={() => void connect()} disabled={!!busy || !clientId.trim()}>
+                  Connect
+                </Button>
+              )}
+            </div>
+          </details>
+        )}
+        <ReplyToneRow />
+      </PanelBody>
+    </ConnectorRow>
+  );
+}
+
+/**
+ * Reading the tone of replies (warm or short ones change how close someone shows), in Google's panel: on unless the
+ * student turned it off, and the privacy policy points here.
+ */
+function ReplyToneRow() {
+  const { user, settings } = useLimitSettings();
+  if (!settings) return null;
+  return (
+    <PanelRow
+      label="Read the tone of replies"
+      control={
+        <Switch
+          checked={settings.readReplyTone !== false}
+          onChange={(on) => void setReadReplyTone(user.id, on)}
+          label="Read the tone of replies"
+          data-testid="settings-reply-tone"
+        />
+      }
+    />
+  );
+}
+
+/** The apps under Sources (the count line counts these) and under More sources (any connected opens the fold). */
+const SOURCE_IDS = ['google', 'linkedin', 'instagram', 'x', 'texts'];
+const MORE_IDS = ['fathom', 'granola', 'fireflies', 'wispr', 'zoom', 'meet', 'calcom', 'calendly'];
+
+/**
+ * Integrations, the way a connectors page reads: Sources (Google, LinkedIn, and Instagram, X and Texts where this
+ * Orbit offers them) with how many are connected; the meeting notetakers, call apps and booking apps folded under
+ * More sources, open whenever one of them is connected; Orbit's AI last; and when something synced, when. A link to
+ * a setting kept in an app's panel (`#warm-ups`, `#booking-link`, `#claude`) opens that panel.
+ */
+function Integrations() {
+  const user = useSession().user!;
+  const { hash } = useLocation();
+  const [open, setOpen] = useState<string>();
+  useEffect(() => {
+    const spot = settingById(decodeURIComponent(hash.replace(/^#/, '')));
+    if (spot?.section === 'integrations') setOpen(spot.panel);
+  }, [hash]);
+  const accountsQ = useLiveQuery(() => db.integrations.where('userId').equals(user.id).toArray(), [user.id]);
   // until the accounts are read, a connected service would show as off: the rows show their shape instead
-  const header = <SettingsHeader title="Integrations" />;
   if (accountsQ === undefined)
     return (
       <>
-        {header}
+        <SettingsHeader title="Integrations" />
         <SkeletonRows rows={6} avatar={36} divided testId="integrations-loading" />
       </>
     );
   return (
-    <div className="pb-10">
-      {header}
-      <RowGroup title="Network">
-        {viaAccount ? (
-          <GoogleAccountRow />
-        ) : (
-          <IntegrationRow
-            mark={<AppMark logo="google.com">G</AppMark>}
-            name="Google"
-            status={
-              google ? (
-                <RowStatus tone={token ? 'good' : 'muted'}>
-                  <Check size={12} /> Connected
-                  {google.externalAccountId ? ` as ${google.externalAccountId}` : ''} · synced{' '}
-                  {google.lastSyncedAt ? relDate(google.lastSyncedAt) : 'never'}
-                  {!token && ' · signed out, reconnect to sync'}
-                </RowStatus>
-              ) : undefined
-            }
-            line={
-              googleOffered ? undefined : (
-                <span data-testid="google-unavailable">Not part of this version of Orbit.</span>
-              )
-            }
-            actions={
-              googleOffered ? (
-                <>
-                  {google && (
-                    <Button size="sm" variant="ghost" onClick={connect} disabled={!!busy}>
-                      {busy ? (
-                        <>
-                          <Spinner /> {busy}
-                        </>
-                      ) : (
-                        'Sync now'
-                      )}
-                    </Button>
-                  )}
-                  <Switch
-                    checked={!!google}
-                    label="Google"
-                    busy={!!busy && !google}
-                    disabled={!google && !clientId.trim()}
-                    title={google ? 'Disconnect Google' : 'Connect Google'}
-                    onChange={async (on) => {
-                      if (on) return connect();
-                      await disconnectGoogleAccount(user.id);
-                      toast.push({
-                        text: 'Disconnected. Imported mail stays until you delete your data.',
-                      });
-                    }}
-                    data-testid="settings-google-switch"
-                  />
-                </>
-              ) : undefined
-            }
+    <ConnectorPanels open={open} onOpen={setOpen}>
+      <IntegrationsList user={user} google={accountsQ.find((a) => a.provider === 'google')} />
+    </ConnectorPanels>
+  );
+}
+
+function IntegrationsList({ user, google }: { user: User; google?: IntegrationAccount }) {
+  const reports = useConnectorReports();
+  const count = (ids: string[]) => ids.filter((id) => reports[id]?.connected).length;
+  const sources = count(SOURCE_IDS);
+  const moreOn = count(MORE_IDS) > 0;
+  const [more, setMore] = useState(false);
+  // a connected app is never hidden: the fold opens itself when one under it is connected
+  useEffect(() => {
+    if (moreOn) setMore(true);
+  }, [moreOn]);
+  const last = Object.values(reports)
+    .filter((r) => r.connected && r.lastSyncedAt)
+    .sort((a, b) => b.lastSyncedAt!.localeCompare(a.lastSyncedAt!))[0];
+  const scheduling = (
+    <PanelSection title="Links in your messages">
+      <BookingLinkRow user={user} />
+      <MeetingLinkRow user={user} />
+    </PanelSection>
+  );
+  return (
+    <div className="pb-10" data-testid="settings-integrations">
+      <SettingsHeader title="Integrations" />
+      <SettingsStack className="pb-0">
+        <SettingsCard
+          title="Sources"
+          description={
+            <span data-testid="settings-sources-count">
+              {sources
+                ? `${sources} ${sources === 1 ? 'source' : 'sources'} connected`
+                : 'No sources connected'}
+            </span>
+          }
+          data-testid="settings-sources"
+        >
+          {isServerUser(user.id) ? <GoogleAccountRow /> : <GoogleLocalRow user={user} google={google} />}
+          <LinkedInLiveCard user={user} settings={<LinkedInWarmUps />} />
+          {/* plan 43 §4, §5, §6: Instagram, X and texts, each only when this Orbit offers it */}
+          <InstagramRow user={user} />
+          <XRow user={user} />
+          <TextsRow user={user} />
+        </SettingsCard>
+        <details
+          open={more}
+          onToggle={(e) => setMore(e.currentTarget.open)}
+          className="group/more"
+          data-testid="settings-more-sources"
+        >
+          <summary
+            className="inline-flex cursor-pointer list-none items-center gap-1 text-[14px] text-ink-3 hover:text-ink [&::-webkit-details-marker]:hidden"
+            data-testid="settings-more-sources-toggle"
           >
-            {!builtIn && (
-              <details className="text-[12.5px]">
-                <summary className="cursor-pointer text-ink-3 w-fit">
-                  For developers: your own Google Cloud project
-                </summary>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <Input
-                    id="settings-client-id"
-                    aria-label="OAuth client ID"
-                    value={clientId}
-                    onChange={(e) => setClientId(e.target.value)}
-                    placeholder="…apps.googleusercontent.com"
-                    className="flex-1 min-w-0"
-                  />
-                  {!google && (
-                    <Button size="sm" onClick={connect} disabled={!!busy || !clientId.trim()}>
-                      Connect
-                    </Button>
-                  )}
-                </div>
-              </details>
-            )}
-          </IntegrationRow>
+            More sources
+            <ChevronDown size={15} className="transition-transform group-open/more:rotate-180" aria-hidden />
+          </summary>
+          <div className={cx(FLAT_ROWS, 'mt-2')}>
+            <FathomRow user={user} />
+            <MeetingAppRow user={user} app="granola" />
+            <MeetingAppRow user={user} app="fireflies" />
+            <MeetingAppRow user={user} app="wispr" />
+            <ZoomRow user={user} settings={scheduling} />
+            <MeetRow user={user} settings={scheduling} />
+            <CalcomRow user={user} settings={scheduling} />
+            <CalendlyRow user={user} settings={scheduling} />
+            <LinksRow user={user} />
+          </div>
+        </details>
+        <SettingsCard title="AI">
+          <ClaudeCard />
+          <ResearchCard />
+        </SettingsCard>
+        {/* one real thing to say, or nothing: the last sync of anything connected */}
+        {last?.lastSyncedAt && (
+          <section data-testid="settings-recent">
+            <SectionHead
+              title="Recent activity"
+              description={
+                <span data-testid="settings-recent-activity">
+                  {last.name} synced {relDate(last.lastSyncedAt)}.
+                </span>
+              }
+            />
+          </section>
         )}
-        <LinkedInLiveCard user={user} />
-        {/* plan 43 §4, §5, §6: Instagram, X and texts, each only when this Orbit offers it */}
-        <InstagramRow user={user} />
-        <XRow user={user} />
-        <TextsRow user={user} />
-        {/* the file upload only for a build without live LinkedIn; with it, LinkedIn connects through its sign-in */}
-        {!liveLinkedInAvailable(user) && (
-          <IntegrationRow
-            mark={
-              <AppMark logo="linkedin.com" badge="CSV">
-                csv
-              </AppMark>
-            }
-            name="LinkedIn export"
-            status={
-              li ? (
-                <RowStatus>
-                  <Check size={12} /> {String((li.syncState as { rows?: number }).rows ?? 0)} connections
-                  {li.lastSyncedAt ? ` · imported ${relDate(li.lastSyncedAt)}` : ''}
-                </RowStatus>
-              ) : undefined
-            }
-            line={
-              <>
-                Upload Connections.csv{' '}
-                <details className="inline">
-                  <summary className="inline cursor-pointer underline underline-offset-2 hover:text-ink">
-                    How?
-                  </summary>
-                  <span className="block mt-1">
-                    On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections.
-                  </span>
-                </details>
-              </>
-            }
-            actions={<LinkedInImportButton label="Upload" testId="settings-linkedin" />}
-          />
-        )}
-      </RowGroup>
-      <LinkedInWarmUps />
-      <RowGroup title="Meeting notes">
-        <FathomRow user={user} />
-        <MeetingAppRow user={user} app="granola" />
-        <MeetingAppRow user={user} app="fireflies" />
-        <MeetingAppRow user={user} app="wispr" />
-        <ZoomRow user={user} />
-        <MeetRow user={user} />
-      </RowGroup>
-      <RowGroup title="Scheduling">
-        <CalcomRow user={user} />
-        <CalendlyRow user={user} />
-        <BookingLinkRow user={user} />
-        <MeetingLinkRow user={user} />
-      </RowGroup>
-      <RowGroup title="AI">
-        <ClaudeCard />
-        <ResearchCard />
-      </RowGroup>
+      </SettingsStack>
     </div>
+  );
+}
+
+/** The booking link drafts add and the call link on invites: settings, not an app, in one quiet row. */
+function LinksRow({ user }: { user: User }) {
+  const panel = useConnectorPanel('links');
+  const settings = useLiveQuery(() => db.settings.get(user.id), [user.id]);
+  const call = { meet: 'Google Meet', zoom: 'Zoom', none: 'no call link' }[settings?.meetingLink ?? 'meet'];
+  return (
+    <ConnectorRow
+      testId="settings-links"
+      mark={
+        <AppMark>
+          <Link2 size={16} aria-hidden />
+        </AppMark>
+      }
+      name="Booking and call links"
+      line={
+        settings?.schedulingLink
+          ? `${settings.schedulingLink.replace(/^https?:\/\//, '')} in drafts, ${call} on invites`
+          : `What drafts and invites link to. Invites get ${call}.`
+      }
+      panel={panel}
+      manage
+    >
+      <PanelBody>
+        <div className="divide-y divide-line-2">
+          <BookingLinkRow user={user} />
+          <MeetingLinkRow user={user} />
+        </div>
+      </PanelBody>
+    </ConnectorRow>
   );
 }
 
@@ -1360,10 +1450,11 @@ function ResumeRow({ user, resume }: { user: User; resume?: Resume }) {
 
 /**
  * Deep research (docs/plan/20): how many people the student researched this month and what it cost. The About tab
- * shows only the count left; the dollars live here.
+ * shows only the count left; the dollars live in its panel.
  */
 function ResearchCard() {
   const { user } = useSession();
+  const panel = useConnectorPanel('research');
   const spend = useLiveQuery(() => (user ? researchSpend(user.id) : undefined), [user?.id]);
   const [left, setLeft] = useState<Allowance>();
   useEffect(() => {
@@ -1374,32 +1465,41 @@ function ResearchCard() {
   }, [user?.id, spend?.runs]);
   if (!user) return null;
   return (
-    <IntegrationRow
+    <ConnectorRow
+      testId="settings-research"
       mark={
         <AppMark>
           <Telescope size={16} strokeWidth={1.75} />
         </AppMark>
       }
       name="Deep research"
-      status={<RowStatus>{left ? `${left.left} of ${left.limit} left this month` : 'Built in'}</RowStatus>}
-      line={
-        spend?.briefs ? (
-          <span data-testid="research-spend">
+      line="Reads up on someone before you write."
+      panel={panel}
+      state={{ tone: 'good', label: left ? `${left.left} left` : 'Built in' }}
+    >
+      <PanelBody
+        status={<RowStatus>{left ? `${left.left} of ${left.limit} left this month` : 'Built in'}</RowStatus>}
+      >
+        {spend?.briefs ? (
+          <p data-testid="research-spend">
             {spend.briefs} {spend.briefs === 1 ? 'person' : 'people'} researched, ${spend.usd.toFixed(2)} this
             month
-          </span>
-        ) : undefined
-      }
-    />
+          </p>
+        ) : (
+          <p className="text-ink-3">Nobody researched yet this month.</p>
+        )}
+      </PanelBody>
+    </ConnectorRow>
   );
 }
 
 /**
- * Claude is built in: the row says so with today's use, and its one switch shows Orbit's reasoning. A key saved by an
- * older build can be dropped for the built-in one.
+ * Claude is built in: the row says so, and its panel has today's use and the one switch, which shows Orbit's
+ * reasoning. A key saved by an older build can be dropped for the built-in one.
  */
 function ClaudeCard() {
   const tz = useSession().user?.timezone;
+  const panel = useConnectorPanel('claude');
   const [prefs, setPrefs] = useState(readPrefs);
   // Stay in step with changes made by Claude calls and by Orbit open in another tab.
   useEffect(() => subscribePrefs(setPrefs), []);
@@ -1407,45 +1507,54 @@ function ClaudeCard() {
   const reqCap = dailyLlmCaps(prefs).requests;
   const keySaved = !!prefs.anthropicApiKey;
   return (
-    <IntegrationRow
+    <ConnectorRow
+      testId="settings-claude"
       mark={<AppMark logo="claude.ai">AI</AppMark>}
       name="Claude"
-      status={
-        <RowStatus testId="ai-chat-row">
-          <Check size={12} />{' '}
-          {keySaved ? `Key saved. ${usage.requests} of ${reqCap}` : `Built in. ${usage.requests}`}{' '}
-          {usage.requests === 1 && !keySaved ? 'request' : 'requests'} today
-        </RowStatus>
-      }
-      actions={
-        <>
-          {keySaved && (
+      line="Writes your drafts and answers in the chat."
+      panel={panel}
+      state={{ tone: 'good', label: keySaved ? 'Your key' : 'Built in' }}
+    >
+      <PanelBody
+        status={
+          <RowStatus testId="ai-chat-row">
+            <Check size={12} />{' '}
+            {keySaved ? `Key saved. ${usage.requests} of ${reqCap}` : `Built in. ${usage.requests}`}{' '}
+            {usage.requests === 1 && !keySaved ? 'request' : 'requests'} today
+          </RowStatus>
+        }
+        actions={
+          keySaved ? (
             <Button
               size="sm"
-              variant="ghost"
               onClick={() => setPrefs(writePrefs({ anthropicApiKey: undefined }))}
               data-testid="ai-remove-key"
             >
               Use built-in
             </Button>
-          )}
-          <span className="text-[12.5px] text-ink-2">Show reasoning</span>
-          <Switch
-            checked={!!prefs.showReasoning}
-            label="Show Orbit's reasoning"
-            onChange={(on) => setPrefs(writePrefs({ showReasoning: on }))}
-            data-testid="ai-reasoning-switch"
-          />
-        </>
-      }
-    >
-      {prefs.lastLlmError && (
-        <p className="text-[12px] text-bad" data-testid="ai-last-error">
-          Last problem, {fmtFailureTime(prefs.lastLlmError.at, tz)}: {prefs.lastLlmError.message} Orbit used
-          its templates instead.
-        </p>
-      )}
-    </IntegrationRow>
+          ) : undefined
+        }
+      >
+        <PanelRow
+          label="Show reasoning"
+          description="Orbit's thinking, under its answers in the chat."
+          control={
+            <Switch
+              checked={!!prefs.showReasoning}
+              label="Show Orbit's reasoning"
+              onChange={(on) => setPrefs(writePrefs({ showReasoning: on }))}
+              data-testid="ai-reasoning-switch"
+            />
+          }
+        />
+        {prefs.lastLlmError && (
+          <p className="text-[12.5px] text-bad" data-testid="ai-last-error">
+            Last problem, {fmtFailureTime(prefs.lastLlmError.at, tz)}: {prefs.lastLlmError.message} Orbit used
+            its templates instead.
+          </p>
+        )}
+      </PanelBody>
+    </ConnectorRow>
   );
 }
 
@@ -1454,13 +1563,10 @@ function StyleCoach() {
   const user = useSession().user!;
   return (
     <div className="pb-10">
-      <SettingsHeader
-        title="Writing style"
-        description="How your drafts sound. Tell the coach what to change and every draft after follows it."
-      />
+      <SettingsHeader title="Writing style" />
       <OutreachCoach user={user} />
       {/* what Orbit learned of the student's voice sits with the coach: one place for how drafts sound */}
-      <div className="mt-8">
+      <div className="mt-12">
         <VoiceSection embedded />
       </div>
     </div>
@@ -1484,18 +1590,18 @@ function useLimitSettings() {
 }
 
 /**
- * LinkedIn warm-ups, with LinkedIn in Integrations: whether a stranger is warmed up before the message, and whether
- * Orbit runs the steps the student approved (the warm-up they start with one tap).
+ * LinkedIn warm-ups, in LinkedIn's panel: whether a stranger is warmed up before the message, and whether Orbit runs
+ * the steps the student approved (the warm-up they start with one tap).
  */
 function LinkedInWarmUps() {
   const { user, settings, upd } = useLimitSettings();
   if (!settings) return null;
   return (
-    <section className="mt-10">
-      <SettingsCard title="LinkedIn warm-ups" data-testid="settings-warmups">
-        <SettingsRow
-          label="Warm up before messaging strangers on LinkedIn"
-          description="A few days of small steps on LinkedIn before the message: a profile view, a like, one comment."
+    <PanelSection title="Warm-ups" testId="settings-warmups">
+      <div className="divide-y divide-line-2">
+        <PanelRow
+          label="Warm up before messaging strangers"
+          description="A profile view, a like and one comment over a few days, before the message."
           control={
             <Switch
               checked={settings.warmUpEnabled}
@@ -1505,9 +1611,9 @@ function LinkedInWarmUps() {
           }
         />
         {settings.warmUpEnabled && (isServerUser(user.id) || usesMockConnectors(user.id)) && (
-          <SettingsRow
+          <PanelRow
             label="Run warm-ups for me"
-            description="Orbit does the steps from your LinkedIn after you approve the plan and the comment. It needs LinkedIn connected. Off, Orbit reminds you and you do each step yourself."
+            description="Orbit does the steps you approved, from your LinkedIn. Off, it reminds you to do each one."
             control={
               <Switch
                 checked={settings.warmUpAuto !== false}
@@ -1518,8 +1624,8 @@ function LinkedInWarmUps() {
             }
           />
         )}
-      </SettingsCard>
-    </section>
+      </div>
+    </PanelSection>
   );
 }
 
@@ -1527,16 +1633,14 @@ function LinkedInWarmUps() {
 function MorningBrief() {
   const { user, settings } = useLimitSettings();
   if (!settings) return null;
-  const setSavedAt = (_: number) => undefined;
   return (
     <SettingsCard title="Morning brief" data-testid="settings-morning">
       <SettingsRow
         label="Show it once a day"
-        description="What to decide today, when you first open Orbit."
         control={
           <Switch
             checked={settings.morningBrief !== false}
-            onChange={(on) => void setMorningBrief(user.id, on).then(() => setSavedAt(Date.now()))}
+            onChange={(on) => void setMorningBrief(user.id, on)}
             label="Show the morning brief once a day"
             data-testid="settings-morning-on"
           />
@@ -1545,9 +1649,9 @@ function MorningBrief() {
       <SettingsRow
         label="Today's brief"
         control={
-          <Button size="sm" onClick={openMorningBrief} data-testid="settings-morning-show">
+          <TextAction onClick={openMorningBrief} testId="settings-morning-show">
             Show it now
-          </Button>
+          </TextAction>
         }
       />
     </SettingsCard>
@@ -1560,35 +1664,29 @@ function MorningBrief() {
  */
 const LIMIT_FIELD = 'w-24! h-9! text-right tabular-nums';
 
-/** The numbers Orbit works to. They have sensible defaults; most students never change them. */
+/**
+ * The numbers Orbit works to: first messages a week on the slider (one line only when it runs past the daily
+ * limits), then the three limits. They have sensible defaults; most students never change them.
+ */
 function PaceAndLimits() {
   const { user, settings, upd } = useLimitSettings();
   const limits = useWeeklyLimits(user.id);
   if (!settings) return null;
   return (
-    <SettingsCard
-      id="pace"
-      title="Pace and limits"
-      description="How many people Orbit drafts for, and how many messages you can send in a day. The defaults keep your accounts in good standing."
-      data-testid="limits-advanced"
-    >
-      <SettingsRow
-        stack
-        label="First messages a week"
-        description="Orbit drafts this many first messages, spread over your sending days."
-      >
+    <SettingsCard id="pace" title="Pace and limits" data-testid="limits-advanced">
+      <SettingsRow stack label="First messages a week">
         <WeeklyTargetSlider
           id="lim-week"
           value={settings.weeklyOutreachTarget}
           onChange={(v) => upd({ weeklyOutreachTarget: v })}
           testId="settings-weekly"
           limits={limits}
+          plain
         />
       </SettingsRow>
       <SettingsRow
         htmlFor="lim-gmail"
         label="Emails per day"
-        description="At most, across everyone."
         control={
           <Input
             id="lim-gmail"
@@ -1604,7 +1702,6 @@ function PaceAndLimits() {
       <SettingsRow
         htmlFor="lim-li"
         label="LinkedIn messages per day"
-        description="At most, across everyone."
         control={
           <Input
             id="lim-li"
@@ -1620,7 +1717,6 @@ function PaceAndLimits() {
       <SettingsRow
         htmlFor="lim-bumps"
         label="Follow-ups without a reply"
-        description="None, one or two."
         control={
           <Input
             id="lim-bumps"
@@ -1634,41 +1730,6 @@ function PaceAndLimits() {
               })
             }
             className={LIMIT_FIELD}
-          />
-        }
-      />
-    </SettingsCard>
-  );
-}
-
-/** Two switches about the people Orbit keeps: how closeness is read, and who is set aside. */
-function PeopleSwitches() {
-  const { user, settings } = useLimitSettings();
-  if (!settings) return null;
-  const setSavedAt = (_: number) => undefined;
-  return (
-    <SettingsCard title="Your people" data-testid="settings-people">
-      <SettingsRow
-        label="Read the tone of replies"
-        description="Warm or short replies change how close someone shows. Only you see it."
-        control={
-          <Switch
-            checked={settings.readReplyTone !== false}
-            onChange={(on) => void setReadReplyTone(user.id, on).then(() => setSavedAt(Date.now()))}
-            label="Read the tone of replies"
-            data-testid="settings-reply-tone"
-          />
-        }
-      />
-      <SettingsRow
-        label="Set aside people who only pitch you"
-        description="Someone who only ever wrote to sell you something, and whom you never answered, is kept out of your people, searches and suggestions. They are listed under People, Hidden, where you can bring anyone back."
-        control={
-          <Switch
-            checked={settings.hideMarketers !== false}
-            onChange={(on) => void setHideMarketers(user.id, on).then(() => setSavedAt(Date.now()))}
-            label="Set aside people who only pitch you"
-            data-testid="settings-hide-marketers"
           />
         }
       />
@@ -1690,8 +1751,14 @@ function useSources(userId: string): { google: boolean; demo: boolean } {
   };
 }
 
+/**
+ * Account (or, kept in this browser, Data & privacy): only what a student needs here. Who is signed in and Sign out,
+ * Download my data, and at the foot a quiet way to delete. What leaves the browser, and the policy, are one fold and
+ * one line below.
+ */
 function Privacy() {
   const { user, signOut } = useSession();
+  const account = useAccount();
   const nav = useNavigate();
   const toast = useToast();
   const sources = useSources(user?.id ?? '');
@@ -1700,7 +1767,6 @@ function Privacy() {
   const x = useSocialOffered(user?.id, 'x');
   const working = useWorking();
   if (!user) return null;
-  const exportAll = () => working.run('export', 'Gathering your data…', downloadAll);
   const downloadAll = async () => {
     const out = await exportAllData();
     const blob = new Blob([JSON.stringify(out, null, 1)], {
@@ -1738,151 +1804,138 @@ function Privacy() {
       'only with an account, and only the friends you accept: who you know and how well, never your messages',
     ],
   ];
-  // with an Orbit account, the account's own page (sign out, download, delete) comes first and is the one copy
-  const account = isAccountMode();
+  // signed in to an Orbit account: the account's own page (sign out, download, delete) is the one copy
+  const signedIn = isAccountMode() && account.signedIn;
+  const fold = (
+    <details className="group/leaves" data-testid="privacy-details">
+      <summary
+        className="inline-flex cursor-pointer list-none items-center gap-1 text-[14px] text-ink-3 hover:text-ink [&::-webkit-details-marker]:hidden"
+        data-testid="privacy-details-toggle"
+      >
+        What leaves this browser
+        <ChevronDown size={15} className="transition-transform group-open/leaves:rotate-180" aria-hidden />
+      </summary>
+      <ul className="mt-2 divide-y divide-line-2" data-testid="privacy-leaves">
+        {leaves.map(([name, what, logo]) => (
+          // on a phone what leaves goes under the name, instead of a column a few words wide beside it
+          <li key={name} className="flex items-start @2xl:items-center gap-3 py-3 text-[13.5px]">
+            <AppMark logo={logo}>{logo ? name[0] : <Users size={15} aria-hidden />}</AppMark>
+            <div className="min-w-0 flex-1 @2xl:flex @2xl:items-center @2xl:gap-3">
+              <span className="block font-medium @2xl:w-32 @2xl:shrink-0">{name}</span>
+              <span className="block text-ink-3 text-[12.5px] min-w-0">{what}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 space-y-2 text-[12.5px] text-ink-3">
+        {!signedIn && (
+          <p data-testid="export-contents">
+            Download my data gives one file with everything Orbit keeps:{' '}
+            {sources.google || sources.demo ? 'email text and headers, calendar events, ' : ''}
+            people, notes, facts, drafts and what you sent. It does not include your Anthropic key.
+          </p>
+        )}
+        <p data-testid="privacy-friends">
+          Your Claude key is kept apart, and only Orbit's own code
+          {sources.google ? " and Google's sign-in" : ''} runs on this page. Friends see who you share and how
+          well you know them, never anything from Gmail or Calendar, contact details, notes or messages. Stop
+          sharing at any time and it takes effect at once.
+        </p>
+      </div>
+    </details>
+  );
+  const policy = (
+    <p className="text-[12.5px] text-ink-3">
+      <a
+        href={`${import.meta.env.BASE_URL}privacy/`}
+        target="_blank"
+        rel="noreferrer"
+        className="underline-offset-2 hover:text-ink hover:underline"
+        data-testid="settings-privacy-policy"
+      >
+        Privacy policy
+      </a>
+      <span aria-hidden> · </span>
+      <a
+        href={`${import.meta.env.BASE_URL}terms/`}
+        target="_blank"
+        rel="noreferrer"
+        className="underline-offset-2 hover:text-ink hover:underline"
+      >
+        Terms
+      </a>
+    </p>
+  );
+  if (signedIn) return <AccountSection more={fold} policy={policy} />;
   return (
     <>
-      {account ? (
-        <AccountSection />
-      ) : (
-        <SettingsHeader
-          title="Data & privacy"
-          description="Your people, notes, drafts and settings stay in this browser, not on a server."
-        />
-      )}
-      <SettingsStack className={account ? 'mt-6' : undefined}>
-        <PeopleSwitches />
-        <SettingsCard
-          title="What leaves this browser"
-          description="Only for the connections you use."
-          footer={
-            <p className="mr-auto text-[12px] text-ink-3" data-testid="privacy-friends">
-              Your Claude key is kept apart, and only Orbit's own code
-              {sources.google ? " and Google's sign-in" : ''} runs on this page. Friends see who you share and
-              how well you know them, never anything from Gmail or Calendar, contact details, notes or
-              messages. Stop sharing at any time and it takes effect at once.
-            </p>
-          }
-        >
-          <ul className="divide-y divide-line-2" data-testid="privacy-leaves">
-            {leaves.map(([name, what, logo]) => (
-              // on a phone what leaves goes under the name, instead of a column a few words wide beside it
-              <li key={name} className="flex items-start @2xl:items-center gap-3 px-5 py-3 text-[13.5px]">
-                <AppMark logo={logo}>{logo ? name[0] : <Users size={15} aria-hidden />}</AppMark>
-                <div className="min-w-0 flex-1 @2xl:flex @2xl:items-center @2xl:gap-3">
-                  <span className="block font-medium @2xl:w-32 @2xl:shrink-0">{name}</span>
-                  <span className="block text-ink-3 text-[12.5px] min-w-0">{what}</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </SettingsCard>
-        <SettingsCard
-          title="Your data"
-          description={
-            <span>
-              How Orbit handles your data is set out in the{' '}
-              <a
-                href={`${import.meta.env.BASE_URL}privacy/`}
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2 hover:text-ink"
-                data-testid="settings-privacy-policy"
-              >
-                privacy policy
-              </a>{' '}
-              and the{' '}
-              <a
-                href={`${import.meta.env.BASE_URL}terms/`}
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2 hover:text-ink"
-              >
-                terms
-              </a>
-              .
-            </span>
-          }
-        >
-          {!account && (
+      <SettingsHeader title={isAccountMode() ? 'Account' : 'Data & privacy'} />
+      <SettingsStack>
+        <SettingsCard>
+          {isAccountMode() && (
             <SettingsRow
-              label="Download a copy"
-              description={
-                <span data-testid="export-contents">
-                  One file with everything Orbit keeps:{' '}
-                  {sources.google || sources.demo ? 'email text and headers, calendar events, ' : ''}
-                  people, notes, facts, drafts and what you sent. It does not include your Anthropic key.
-                </span>
-              }
-              control={
-                <Button onClick={exportAll} loading={working.busy === 'export'} disabled={!!working.busy}>
-                  {working.busy !== 'export' && <Download size={14} />} Download all my data
-                </Button>
-              }
+              label={<span data-testid="settings-account-email">{user.email}</span>}
+              control={<span className="text-[13px] text-ink-3">Kept in this browser</span>}
             />
           )}
+          <SettingsRow
+            label={
+              <TextAction
+                onClick={() => void working.run('export', 'Gathering your data…', downloadAll)}
+                disabled={!!working.busy}
+                testId="settings-export"
+              >
+                {working.busy === 'export' ? 'Gathering your data…' : 'Download my data'}
+              </TextAction>
+            }
+          />
         </SettingsCard>
-        {!account && (
-          <SettingsCard id="danger-zone" title="Danger zone" tone="danger">
-            <DemoResetRow />
-            <SettingsRow
-              label="Delete all data"
-              description="Everything Orbit keeps in this browser. This cannot be undone."
-              control={
-                <Button
-                  variant="ghost"
-                  className="text-bad hover:bg-bad-soft hover:text-bad border border-bad/25"
-                  loading={working.busy === 'delete'}
-                  disabled={!!working.busy}
-                  onClick={() => {
-                    if (!confirm('Delete all Orbit data from this browser? This cannot be undone.')) return;
-                    void working.run('delete', 'Deleting your data…', async () => {
-                      await deleteAllData();
-                      await signOut();
-                      nav('/');
-                    });
-                  }}
-                >
-                  {working.busy !== 'delete' && <Trash2 size={14} />} Delete all data
-                </Button>
-              }
-            />
-          </SettingsCard>
-        )}
-        {account && <PostalAddress />}
+        {fold}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1" id="danger-zone">
+          <DemoResetRow />
+          <TextAction
+            tone="bad"
+            disabled={!!working.busy}
+            onClick={() => {
+              if (!confirm('Delete all Orbit data from this browser? This cannot be undone.')) return;
+              void working.run('delete', 'Deleting your data…', async () => {
+                await deleteAllData();
+                await signOut();
+                nav('/');
+              });
+            }}
+            testId="settings-delete-data"
+          >
+            {working.busy === 'delete' ? 'Deleting…' : 'Delete all data'}
+          </TextAction>
+        </div>
+        {policy}
       </SettingsStack>
     </>
   );
 }
 
-/** Replace everything with the demo: under Data & privacy, since it deletes what the student entered. */
+/** Replace everything with the demo: at the foot of Data & privacy, since it deletes what the student entered. */
 function DemoResetRow() {
   const user = useSession().user!;
   const [busy, setBusy] = useState(false);
   return (
-    <SettingsRow
-      label="Reset to demo"
-      description="Swap in a sample network. What you added is deleted."
-      control={
-        <Button
-          variant="ghost"
-          className="text-bad hover:bg-bad-soft hover:text-bad border border-bad/25"
-          disabled={busy}
-          onClick={async () => {
-            const prompt =
-              demoResetPrompt(user) ??
-              'Reload the demo from scratch? Changes you made to the demo data are lost.';
-            if (!confirm(prompt)) return;
-            setBusy(true);
-            await loadDemo({ reset: true });
-            location.assign(`${import.meta.env.BASE_URL}today`);
-          }}
-          data-testid="settings-reset-demo"
-        >
-          {busy ? 'Loading demo…' : 'Reset to demo'}
-        </Button>
-      }
-    />
+    <TextAction
+      tone="quiet"
+      disabled={busy}
+      onClick={async () => {
+        const prompt =
+          demoResetPrompt(user) ??
+          'Reload the demo from scratch? Changes you made to the demo data are lost.';
+        if (!confirm(prompt)) return;
+        setBusy(true);
+        await loadDemo({ reset: true });
+        location.assign(`${import.meta.env.BASE_URL}today`);
+      }}
+      testId="settings-reset-demo"
+    >
+      {busy ? 'Loading demo…' : 'Reset to demo'}
+    </TextAction>
   );
 }
 

@@ -203,7 +203,11 @@ describe('router: the networking agent', () => {
   it('asks instead of guessing: an unknown goal kind, a pause without a date, a forget without a name', () => {
     expect(routeUtterance('track a goal of getting better', ctx())).toMatchObject({ kind: 'text' });
     expect((routeUtterance('pause outreach', ctx()) as { text: string }).text).toMatch(/Until when/);
-    expect(routeUtterance('forget that', ctx())).toMatchObject({ kind: 'text', href: '/settings/memory' });
+    // what Orbit remembers has no Settings page: the chat itself lists it and forgets a line
+    expect(routeUtterance('forget that', ctx())).toMatchObject({
+      kind: 'text',
+      text: expect.stringMatching(/what I remember/),
+    });
     expect(routeUtterance('archive my fundraising goal', ctx())).toMatchObject({ tool: 'list_goals' });
   });
 
