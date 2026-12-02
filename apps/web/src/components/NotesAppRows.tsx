@@ -7,7 +7,7 @@
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { db } from '../db/schema';
 import { signInClients } from '../engine/appSignIn';
 import {
@@ -39,9 +39,17 @@ import {
 } from '../engine/meetingApps';
 import { setSchedulingLink } from '../engine/settings';
 import { usesMockConnectors } from '../integrations/connectorsMock';
-import { Button, Input, relDate, Spinner, Switch, useToast } from '../ui';
-import { AppMark, IntegrationRow, RowStatus } from './IntegrationRow';
+import { Button, Input, relDate, Spinner, useToast } from '../ui';
+import { AppMark, RowStatus } from './IntegrationRow';
 import { SchedulingLinkField } from './SchedulingLinkField';
+import {
+  ConnectorRow,
+  type ConnectorState,
+  PanelBody,
+  TextAction,
+  useConnectorPanel,
+  useConnectorReport,
+} from './settings/Connector';
 
 /** This copy of Orbit can sign in to the app (its OAuth client is set), so Connect opens the app's own sign-in. */
 function useCanSignIn(app: 'calcom' | 'fathom' | 'calendly', userId: string): boolean {
@@ -60,7 +68,7 @@ function useCanSignIn(app: 'calcom' | 'fathom' | 'calendly', userId: string): bo
 export const FATHOM_KEY_URL = 'https://fathom.video/customize#api-access-header';
 export const CALCOM_KEY_URL = 'https://app.cal.com/settings/developer/api-keys';
 
-/** A key field that opens under a row when the student presses Connect. */
+/** A key field that opens in an app's panel when the student presses Connect. */
 function KeyField({
   id,
   label,
@@ -142,19 +150,37 @@ function importedText(name: string, r: { imported: number; switchedOff?: string[
   );
 }
 
+/** Where a meeting app stands on its row: connected (amber when the last sync failed), or its key or sign-in lapsed. */
+function notesState(
+  s: { connected: boolean; needsKey?: boolean; error?: string },
+  lapsed: string,
+): ConnectorState | undefined {
+  if (s.connected)
+    return s.error ? { tone: 'warn', label: 'Sync failed' } : { tone: 'good', label: 'Connected' };
+  return s.needsKey ? { tone: 'warn', label: lapsed } : undefined;
+}
+
 export function FathomRow({ user }: { user: User }) {
   const toast = useToast();
   const status = useLiveQuery(() => fathomStatus(user), [user.id]);
+  const panel = useConnectorPanel('fathom');
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const canSignIn = useCanSignIn('fathom', user.id);
+  useConnectorReport(
+    'fathom',
+    status ? { name: 'Fathom', connected: status.connected, lastSyncedAt: status.lastSyncedAt } : undefined,
+  );
   if (!status) return null;
   const done = (r: Awaited<ReturnType<typeof connectFathom>>) => {
     if (r.ok) {
       setAsking(false);
       toast.push({ text: importedText('Fathom', r), tone: 'good' });
-    } else setError(r.message);
+    } else {
+      setError(r.message);
+      panel.show();
+    }
   };
   const connect = async (key = '') => {
     setError(undefined);
@@ -183,8 +209,15 @@ export function FathomRow({ user }: { user: User }) {
       setBusy(undefined);
     }
   };
+  // what the switch did: the demo connects straight away, Fathom's own sign-in when Orbit has it, else the key field
+  const start = () => {
+    if (usesMockConnectors(user.id)) return void connect();
+    if (canSignIn) return void signIn();
+    setAsking(true);
+    panel.show();
+  };
   return (
-    <IntegrationRow
+    <ConnectorRow
       testId="settings-fathom"
       mark={
         <AppMark logo="fathom.ai" dark>
@@ -192,112 +225,128 @@ export function FathomRow({ user }: { user: User }) {
         </AppMark>
       }
       name="Fathom"
-      status={
-        status.connected ? (
-          <RowStatus testId="settings-fathom-status">
-            <Check size={12} /> Connected · {status.meetings} meeting{status.meetings === 1 ? '' : 's'}
-            {status.lastSyncedAt ? ` · synced ${relDate(status.lastSyncedAt)}` : ''}
-          </RowStatus>
-        ) : status.needsKey ? (
-          <RowStatus tone="bad">Key no longer works</RowStatus>
-        ) : undefined
-      }
-      line={status.available ? undefined : 'Not available yet'}
-      actions={
-        !status.available ? undefined : (
-          <>
-            {status.connected && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={sync}
-                disabled={!!busy}
-                data-testid="settings-fathom-sync"
-              >
-                {busy ? (
-                  <>
-                    <Spinner /> {busy}
-                  </>
-                ) : (
-                  'Sync now'
-                )}
-              </Button>
-            )}
-            {/* on asks for the key in place (the demo connects straight away); off disconnects */}
-            <Switch
-              checked={status.connected || asking}
-              label="Fathom"
-              busy={!!busy && !status.connected}
-              title={status.connected ? 'Disconnect Fathom' : 'Connect Fathom'}
-              onChange={(on) => {
-                if (status.connected) return void disconnectFathom(user);
-                if (!on) return setAsking(false);
-                if (usesMockConnectors(user.id)) return void connect();
-                // Fathom's own sign-in when Orbit has it, else the key field
-                if (canSignIn) return void signIn();
-                setAsking(true);
-              }}
-              data-testid={status.connected ? 'settings-fathom-disconnect' : 'settings-fathom-connect'}
-            />
-          </>
-        )
-      }
+      line="Notes from recorded calls, filed on each person."
+      panel={panel}
+      state={notesState(status, 'Key expired')}
+      busy={busy}
+      unavailable={status.available ? undefined : 'Not available yet'}
+      onConnect={start}
     >
-      {canSignIn && !status.connected && !asking && (
-        <button
-          type="button"
-          className="text-[12px] text-ink-3 underline underline-offset-2 hover:text-ink"
-          onClick={() => setAsking(true)}
-          data-testid="settings-fathom-use-key"
-        >
-          Use an API key instead
-        </button>
-      )}
-      {asking && !status.connected && (
-        <KeyField
-          id="fathom-key"
-          label="Fathom API key"
-          placeholder="Fathom API key"
-          submitLabel="Connect and import"
-          busy={busy}
-          testId="settings-fathom"
-          onSubmit={(k) => connect(k)}
-          onCancel={() => setAsking(false)}
-          hint={
-            <>
-              In Fathom: Settings, API Access.{' '}
-              <a
-                href={FATHOM_KEY_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2"
-              >
-                Open Fathom
-              </a>
-            </>
-          }
-        />
-      )}
-      {error && (
-        <p className="text-[12.5px] text-bad" role="alert" data-testid="settings-fathom-error">
-          {error}
-        </p>
-      )}
-      {status.connected && status.error && !error && (
-        <p className="text-[12.5px] text-bad">The last sync did not go through: {status.error}</p>
-      )}
-    </IntegrationRow>
+      <PanelBody
+        status={
+          status.connected ? (
+            <RowStatus testId="settings-fathom-status">
+              <Check size={12} /> Connected · {status.meetings} meeting{status.meetings === 1 ? '' : 's'}
+              {status.lastSyncedAt ? ` · synced ${relDate(status.lastSyncedAt)}` : ''}
+            </RowStatus>
+          ) : status.needsKey ? (
+            <RowStatus tone="bad">Key no longer works</RowStatus>
+          ) : !status.available ? (
+            <RowStatus tone="muted">Not available yet</RowStatus>
+          ) : undefined
+        }
+        actions={
+          !status.available ? undefined : status.connected ? (
+            <Button size="sm" onClick={sync} disabled={!!busy} data-testid="settings-fathom-sync">
+              {busy ? (
+                <>
+                  <Spinner /> {busy}
+                </>
+              ) : (
+                'Sync now'
+              )}
+            </Button>
+          ) : asking ? undefined : (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={start}
+              loading={!!busy}
+              data-testid="settings-fathom-panel-connect"
+            >
+              Connect Fathom
+            </Button>
+          )
+        }
+        foot={
+          status.connected ? (
+            <TextAction
+              tone="bad"
+              onClick={() => void disconnectFathom(user)}
+              testId="settings-fathom-disconnect"
+            >
+              Disconnect
+            </TextAction>
+          ) : undefined
+        }
+      >
+        {canSignIn && !status.connected && !asking && (
+          <button
+            type="button"
+            className="text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-ink"
+            onClick={() => setAsking(true)}
+            data-testid="settings-fathom-use-key"
+          >
+            Use an API key instead
+          </button>
+        )}
+        {asking && !status.connected && (
+          <KeyField
+            id="fathom-key"
+            label="Fathom API key"
+            placeholder="Fathom API key"
+            submitLabel="Connect and import"
+            busy={busy}
+            testId="settings-fathom"
+            onSubmit={(k) => connect(k)}
+            onCancel={() => setAsking(false)}
+            hint={
+              <>
+                In Fathom: Settings, API Access.{' '}
+                <a
+                  href={FATHOM_KEY_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-2"
+                >
+                  Open Fathom
+                </a>
+              </>
+            }
+          />
+        )}
+        {error && (
+          <p className="text-[12.5px] text-bad" role="alert" data-testid="settings-fathom-error">
+            {error}
+          </p>
+        )}
+        {status.connected && status.error && !error && (
+          <p className="text-[12.5px] text-bad">The last sync did not go through: {status.error}</p>
+        )}
+      </PanelBody>
+    </ConnectorRow>
   );
 }
+
+const NOTES_LINE: Record<MeetingApp, string> = {
+  granola: 'Your Granola notes, filed on each person.',
+  fireflies: 'Call transcripts, filed on each person.',
+  wispr: 'Your Wispr Flow notes, filed on each person.',
+};
 
 /** Granola, Fireflies or Wispr Flow: a meeting notetaker that is not Fathom. */
 export function MeetingAppRow({ user, app }: { user: User; app: MeetingApp }) {
   const toast = useToast();
   const meta = MEETING_APP_META[app];
   const status = useLiveQuery(() => meetingAppStatus(user, app), [user.id, app]);
+  const panel = useConnectorPanel(app);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
+  useConnectorReport(
+    app,
+    status ? { name: meta.name, connected: status.connected, lastSyncedAt: status.lastSyncedAt } : undefined,
+  );
   if (!status) return null;
   const testId = `settings-${app}`;
   const run = async (label: string, work: () => ReturnType<typeof syncMeetingApp>) => {
@@ -308,7 +357,10 @@ export function MeetingAppRow({ user, app }: { user: User; app: MeetingApp }) {
       if (r.ok) {
         setAsking(false);
         toast.push({ text: importedText(meta.name, r), tone: 'good' });
-      } else setError(r.message);
+      } else {
+        setError(r.message);
+        panel.show();
+      }
     } finally {
       setBusy(undefined);
     }
@@ -318,95 +370,115 @@ export function MeetingAppRow({ user, app }: { user: User; app: MeetingApp }) {
       meta.connect === 'sign_in' && !usesMockConnectors(user.id) ? `Waiting for ${meta.name}…` : 'Importing…',
       () => connectMeetingApp(user, app, key),
     );
+  // the app's sign-in, or the key field in the panel (the demo connects straight away)
+  const start = () => {
+    if (usesMockConnectors(user.id) || meta.connect === 'sign_in') return void connect();
+    setAsking(true);
+    panel.show();
+  };
   return (
-    <IntegrationRow
+    <ConnectorRow
       testId={testId}
       mark={<AppMark logo={meta.logo}>{meta.name[0]}</AppMark>}
       name={meta.name}
-      status={
-        status.connected ? (
-          <RowStatus testId={`${testId}-status`}>
-            <Check size={12} /> Connected · {status.meetings} meeting{status.meetings === 1 ? '' : 's'}
-            {status.lastSyncedAt ? ` · synced ${relDate(status.lastSyncedAt)}` : ''}
-          </RowStatus>
-        ) : status.needsKey ? (
-          <RowStatus tone="bad">{meta.connect === 'key' ? 'Key no longer works' : 'Sign in again'}</RowStatus>
-        ) : undefined
-      }
-      line={status.available ? undefined : 'Not available yet'}
-      actions={
-        !status.available ? undefined : (
-          <>
-            {status.connected && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => run('Syncing…', () => syncMeetingApp(user, app))}
-                disabled={!!busy}
-                data-testid={`${testId}-sync`}
-              >
-                {busy ? (
-                  <>
-                    <Spinner /> {busy}
-                  </>
-                ) : (
-                  'Sync now'
-                )}
-              </Button>
-            )}
-            {/* on: the app's sign-in, or the key field (the demo connects straight away); off disconnects */}
-            <Switch
-              checked={status.connected || asking}
-              label={meta.name}
-              busy={!!busy && !status.connected}
-              title={status.connected ? `Disconnect ${meta.name}` : `Connect ${meta.name}`}
-              onChange={(on) => {
-                if (status.connected) return void disconnectMeetingApp(user, app);
-                if (!on) return setAsking(false);
-                if (usesMockConnectors(user.id) || meta.connect === 'sign_in') return void connect();
-                setAsking(true);
-              }}
-              data-testid={status.connected ? `${testId}-disconnect` : `${testId}-connect`}
-            />
-          </>
-        )
-      }
+      line={NOTES_LINE[app]}
+      panel={panel}
+      state={notesState(status, meta.connect === 'key' ? 'Key expired' : 'Signed out')}
+      busy={busy}
+      unavailable={status.available ? undefined : 'Not available yet'}
+      onConnect={start}
     >
-      {asking && !status.connected && (
-        <KeyField
-          id={`${app}-key`}
-          label={`${meta.name} API key`}
-          placeholder={`${meta.name} API key`}
-          submitLabel="Connect and import"
-          busy={busy}
-          testId={testId}
-          onSubmit={(k) => connect(k)}
-          onCancel={() => setAsking(false)}
-          hint={
-            <>
-              In Fireflies: Settings, Developer settings, API key.{' '}
-              <a
-                href={FIREFLIES_KEY_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2"
-              >
-                Open Fireflies
-              </a>
-              . Kept in this browser only. Fireflies must be joining your calls for notes to arrive.
-            </>
-          }
-        />
-      )}
-      {error && (
-        <p className="text-[12.5px] text-bad" role="alert" data-testid={`${testId}-error`}>
-          {error}
-        </p>
-      )}
-      {status.connected && status.error && !error && (
-        <p className="text-[12.5px] text-bad">The last sync did not go through: {status.error}</p>
-      )}
-    </IntegrationRow>
+      <PanelBody
+        status={
+          status.connected ? (
+            <RowStatus testId={`${testId}-status`}>
+              <Check size={12} /> Connected · {status.meetings} meeting{status.meetings === 1 ? '' : 's'}
+              {status.lastSyncedAt ? ` · synced ${relDate(status.lastSyncedAt)}` : ''}
+            </RowStatus>
+          ) : status.needsKey ? (
+            <RowStatus tone="bad">
+              {meta.connect === 'key' ? 'Key no longer works' : 'Sign in again'}
+            </RowStatus>
+          ) : !status.available ? (
+            <RowStatus tone="muted">Not available yet</RowStatus>
+          ) : undefined
+        }
+        actions={
+          !status.available ? undefined : status.connected ? (
+            <Button
+              size="sm"
+              onClick={() => run('Syncing…', () => syncMeetingApp(user, app))}
+              disabled={!!busy}
+              data-testid={`${testId}-sync`}
+            >
+              {busy ? (
+                <>
+                  <Spinner /> {busy}
+                </>
+              ) : (
+                'Sync now'
+              )}
+            </Button>
+          ) : asking ? undefined : (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={start}
+              loading={!!busy}
+              data-testid={`${testId}-panel-connect`}
+            >
+              Connect {meta.name}
+            </Button>
+          )
+        }
+        foot={
+          status.connected ? (
+            <TextAction
+              tone="bad"
+              onClick={() => void disconnectMeetingApp(user, app)}
+              testId={`${testId}-disconnect`}
+            >
+              Disconnect
+            </TextAction>
+          ) : undefined
+        }
+      >
+        {asking && !status.connected && (
+          <KeyField
+            id={`${app}-key`}
+            label={`${meta.name} API key`}
+            placeholder={`${meta.name} API key`}
+            submitLabel="Connect and import"
+            busy={busy}
+            testId={testId}
+            onSubmit={(k) => connect(k)}
+            onCancel={() => setAsking(false)}
+            hint={
+              <>
+                In Fireflies: Settings, Developer settings, API key.{' '}
+                <a
+                  href={FIREFLIES_KEY_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-2"
+                >
+                  Open Fireflies
+                </a>
+                . Kept in this browser only. Fireflies must be joining your calls for notes to arrive.
+              </>
+            }
+          />
+        )}
+        {error && (
+          <p className="text-[12.5px] text-bad" role="alert" data-testid={`${testId}-error`}>
+            {error}
+          </p>
+        )}
+        {status.connected && status.error && !error && (
+          <p className="text-[12.5px] text-bad">The last sync did not go through: {status.error}</p>
+        )}
+      </PanelBody>
+    </ConnectorRow>
   );
 }
 
@@ -486,15 +558,17 @@ function BookingPageField({
 /**
  * Cal.com or Calendly: connect with the booking link alone (the public event types, no key), by signing in to the
  * app when Orbit's client for it is set, or, for Cal.com, with an API key. The event types fill the "Link in
- * drafts" picker below the rows.
+ * drafts" picker, which sits in the same panel (`settings`).
  */
-export function SchedulingRow({ user, app }: { user: User; app: SchedApp }) {
+export function SchedulingRow({ user, app, settings }: { user: User; app: SchedApp; settings?: ReactNode }) {
   const toast = useToast();
   const status = useLiveQuery(() => schedStatus(user, app), [user.id, app]);
+  const panel = useConnectorPanel(app);
   const [asking, setAsking] = useState<'page' | 'key'>();
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const canSignIn = useCanSignIn(app, user.id);
+  useConnectorReport(app, status ? { name: SCHED_NAME[app], connected: status.connected } : undefined);
   if (!status) return null;
   const name = SCHED_NAME[app];
   const { host, logo, initials } = SCHED_LINK[app];
@@ -504,12 +578,15 @@ export function SchedulingRow({ user, app }: { user: User; app: SchedApp }) {
       const n = r.eventTypes.length;
       toast.push({
         text: n
-          ? `${name} connected: ${n} event type${n === 1 ? '' : 's'}. Pick the one drafts offer just below.`
+          ? `${name} connected: ${n} event type${n === 1 ? '' : 's'}. Pick the one drafts offer under Manage.`
           : `${name} connected. Drafts offer your booking page.`,
         tone: 'good',
         ttl: 7000,
       });
-    } else setError(r.message);
+    } else {
+      setError(r.message);
+      panel.show();
+    }
   };
   const run = async (label: string, go: () => Promise<CalResult>) => {
     setError(undefined);
@@ -530,146 +607,165 @@ export function SchedulingRow({ user, app }: { user: User; app: SchedApp }) {
       setBusy(undefined);
     }
   };
+  // what the switch did: the demo connects at once, the app's own sign-in when Orbit has it, else the booking link
+  const start = () => {
+    if (usesMockConnectors(user.id))
+      return void run('Connecting…', () => connectSchedulingLink(user, app, ''));
+    if (canSignIn) return void run(`Waiting for ${name}…`, () => connectSchedSignedIn(user, app));
+    setAsking('page');
+    panel.show();
+  };
   const n = status.eventTypes.length;
   return (
-    <IntegrationRow
+    <ConnectorRow
       testId={`settings-${app}`}
       mark={<AppMark logo={logo}>{initials}</AppMark>}
       name={name}
-      status={
-        status.connected ? (
-          <RowStatus testId={`settings-${app}-status`}>
-            <Check size={12} /> Connected{status.username ? ` · ${host}/${status.username}` : ''}
-            {n ? ` · ${n} event type${n === 1 ? '' : 's'}` : ''}
-          </RowStatus>
-        ) : status.needsKey ? (
-          <RowStatus tone="bad">Needs you to connect again</RowStatus>
-        ) : undefined
+      line="Your booking page, so drafts can offer times."
+      panel={panel}
+      state={
+        status.connected
+          ? { tone: 'good', label: 'Connected' }
+          : status.needsKey
+            ? { tone: 'warn', label: 'Reconnect' }
+            : undefined
       }
-      line={status.available ? undefined : 'Not available yet'}
-      actions={
-        !status.available ? undefined : (
-          <>
-            {status.connected && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={refresh}
-                disabled={!!busy}
-                data-testid={`settings-${app}-refresh`}
-              >
-                {busy ? <Spinner /> : 'Refresh'}
-              </Button>
-            )}
-            <Switch
-              checked={status.connected || !!asking}
-              label={name}
-              busy={!!busy && !status.connected}
-              title={status.connected ? `Disconnect ${name}` : `Connect ${name}`}
-              onChange={(on) => {
-                if (status.connected) return void disconnectScheduling(user, app);
-                if (!on) return setAsking(undefined);
-                if (usesMockConnectors(user.id))
-                  return void run('Connecting…', () => connectSchedulingLink(user, app, ''));
-                // the app's own sign-in when Orbit has it, else the booking link
-                if (canSignIn) return void run(`Waiting for ${name}…`, () => connectSchedSignedIn(user, app));
-                setAsking('page');
-              }}
-              data-testid={status.connected ? `settings-${app}-disconnect` : `settings-${app}-connect`}
-            />
-          </>
-        )
-      }
+      busy={busy}
+      unavailable={status.available ? undefined : 'Not available yet'}
+      onConnect={start}
     >
-      {canSignIn && !status.connected && !asking && (
-        <button
-          type="button"
-          className="text-[12px] text-ink-3 underline underline-offset-2 hover:text-ink"
-          onClick={() => setAsking('page')}
-          data-testid={`settings-${app}-use-link`}
-        >
-          Use your booking link instead
-        </button>
-      )}
-      {asking === 'page' && !status.connected && (
-        <BookingPageField
-          app={app}
-          busy={busy}
-          onSubmit={(page) => void run('Reading…', () => connectSchedulingLink(user, app, page))}
-          onCancel={() => setAsking(undefined)}
-          extra={
-            app === 'calcom' ? (
-              <button
-                type="button"
-                className="underline underline-offset-2 hover:text-ink"
-                onClick={() => setAsking('key')}
-                data-testid="settings-calcom-use-key"
-              >
-                Hidden event types too? Use an API key.
-              </button>
-            ) : undefined
-          }
-        />
-      )}
-      {asking === 'key' && app === 'calcom' && !status.connected && (
-        <KeyField
-          id="calcom-key"
-          label="Cal.com API key"
-          placeholder="cal_live_…"
-          submitLabel="Connect"
-          busy={busy}
-          testId="settings-calcom"
-          onSubmit={(k) => void run('Connecting…', () => connectCalcom(user, k))}
-          onCancel={() => setAsking('page')}
-          hint={
-            <>
-              In Cal.com: Settings, Developer, API keys, New.{' '}
-              <a
-                href={CALCOM_KEY_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2"
-              >
-                Open Cal.com
-              </a>
-              . Kept in this browser only.
-            </>
-          }
-        />
-      )}
-      {error && (
-        <p className="text-[12.5px] text-bad" role="alert" data-testid={`settings-${app}-error`}>
-          {error}
-        </p>
-      )}
-    </IntegrationRow>
+      <PanelBody
+        status={
+          status.connected ? (
+            <RowStatus testId={`settings-${app}-status`}>
+              <Check size={12} /> Connected{status.username ? ` · ${host}/${status.username}` : ''}
+              {n ? ` · ${n} event type${n === 1 ? '' : 's'}` : ''}
+            </RowStatus>
+          ) : status.needsKey ? (
+            <RowStatus tone="bad">Needs you to connect again</RowStatus>
+          ) : !status.available ? (
+            <RowStatus tone="muted">Not available yet</RowStatus>
+          ) : undefined
+        }
+        actions={
+          !status.available ? undefined : status.connected ? (
+            <Button size="sm" onClick={refresh} disabled={!!busy} data-testid={`settings-${app}-refresh`}>
+              {busy ? <Spinner /> : 'Refresh'}
+            </Button>
+          ) : asking ? undefined : (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={start}
+              loading={!!busy}
+              data-testid={`settings-${app}-panel-connect`}
+            >
+              Connect {name}
+            </Button>
+          )
+        }
+        foot={
+          status.connected ? (
+            <TextAction
+              tone="bad"
+              onClick={() => void disconnectScheduling(user, app)}
+              testId={`settings-${app}-disconnect`}
+            >
+              Disconnect
+            </TextAction>
+          ) : undefined
+        }
+      >
+        {canSignIn && !status.connected && !asking && (
+          <button
+            type="button"
+            className="text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-ink"
+            onClick={() => setAsking('page')}
+            data-testid={`settings-${app}-use-link`}
+          >
+            Use your booking link instead
+          </button>
+        )}
+        {asking === 'page' && !status.connected && (
+          <BookingPageField
+            app={app}
+            busy={busy}
+            onSubmit={(page) => void run('Reading…', () => connectSchedulingLink(user, app, page))}
+            onCancel={() => setAsking(undefined)}
+            extra={
+              app === 'calcom' ? (
+                <button
+                  type="button"
+                  className="underline underline-offset-2 hover:text-ink"
+                  onClick={() => setAsking('key')}
+                  data-testid="settings-calcom-use-key"
+                >
+                  Hidden event types too? Use an API key.
+                </button>
+              ) : undefined
+            }
+          />
+        )}
+        {asking === 'key' && app === 'calcom' && !status.connected && (
+          <KeyField
+            id="calcom-key"
+            label="Cal.com API key"
+            placeholder="cal_live_…"
+            submitLabel="Connect"
+            busy={busy}
+            testId="settings-calcom"
+            onSubmit={(k) => void run('Connecting…', () => connectCalcom(user, k))}
+            onCancel={() => setAsking('page')}
+            hint={
+              <>
+                In Cal.com: Settings, Developer, API keys, New.{' '}
+                <a
+                  href={CALCOM_KEY_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-2"
+                >
+                  Open Cal.com
+                </a>
+                . Kept in this browser only.
+              </>
+            }
+          />
+        )}
+        {error && (
+          <p className="text-[12.5px] text-bad" role="alert" data-testid={`settings-${app}-error`}>
+            {error}
+          </p>
+        )}
+        {settings}
+      </PanelBody>
+    </ConnectorRow>
   );
 }
 
-export const CalcomRow = ({ user }: { user: User }) => <SchedulingRow user={user} app="calcom" />;
-export const CalendlyRow = ({ user }: { user: User }) => <SchedulingRow user={user} app="calendly" />;
+export const CalcomRow = ({ user, settings }: { user: User; settings?: ReactNode }) => (
+  <SchedulingRow user={user} app="calcom" settings={settings} />
+);
+export const CalendlyRow = ({ user, settings }: { user: User; settings?: ReactNode }) => (
+  <SchedulingRow user={user} app="calendly" settings={settings} />
+);
 
 /** The one link drafts add when proposing times: picked from the connected apps' event types, or typed in. */
 export function BookingLinkRow({ user }: { user: User }) {
   const settings = useLiveQuery(() => db.settings.get(user.id), [user.id]);
   if (!settings) return null;
   return (
-    <div
-      className="flex flex-wrap items-baseline gap-x-6 gap-y-1.5 py-3.5"
-      data-testid="settings-booking-link"
-    >
-      <div className="w-full sm:w-40 shrink-0">
+    <div className="space-y-1.5 py-3" data-testid="settings-booking-link">
+      <div>
         <div className="text-[13.5px] font-medium text-ink">Link in drafts</div>
-        <div className="text-[12px] text-ink-3">Added when you propose times</div>
+        <div className="text-[12.5px] text-ink-3">Added when you propose times</div>
       </div>
-      <div className="min-w-0 flex-1 max-w-xl">
-        <SchedulingLinkField
-          user={user}
-          compact
-          value={settings.schedulingLink}
-          onChange={(link) => void setSchedulingLink(user.id, link)}
-        />
-      </div>
+      <SchedulingLinkField
+        user={user}
+        compact
+        value={settings.schedulingLink}
+        onChange={(link) => void setSchedulingLink(user.id, link)}
+      />
     </div>
   );
 }

@@ -84,8 +84,9 @@ test.describe('security', () => {
     await page.evaluate(() =>
       localStorage.setItem('orbit.prefs.v1', JSON.stringify({ anthropicApiKey: 'sk-ant-e2e' })),
     );
-    await page.goto('settings/integrations');
-    await expect(page.getByText('Key saved.')).toBeVisible();
+    // Claude's panel holds the key and today's use; its address opens it
+    await page.goto('settings/integrations#claude');
+    await expect(page.getByText(/Key saved\./)).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('orbit.prefs.v1'))).toBeNull();
     // nothing to set: no key field, no per-feature switches, no limits
     await expect(page.getByLabel('Anthropic API key')).toHaveCount(0);
@@ -93,7 +94,7 @@ test.describe('security', () => {
     await expect(page.getByTestId('ai-chat-row')).toContainText(/\d+ requests? today/);
     // the old key can be dropped for the built-in Claude
     await page.getByTestId('ai-remove-key').click();
-    await expect(page.getByText('Built in.')).toBeVisible();
+    await expect(page.getByText(/Built in\./)).toBeVisible();
 
     await page.goto('settings/privacy');
     // the demo has sample emails, so the download lists them

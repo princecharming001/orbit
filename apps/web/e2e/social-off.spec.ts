@@ -95,12 +95,12 @@ test('nothing offered: no row, privacy line, card or Launch; offering Instagram 
   api.state.sources.offered = ['instagram'];
   await page.goto('settings/integrations');
   await expect(page.getByTestId('settings-instagram')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('settings-instagram-status')).toHaveText('Not connected');
+  await expect(page.getByTestId('settings-instagram-connect')).toBeVisible();
   await expect(page.getByTestId('settings-x')).toHaveCount(0);
   await expect(page.getByTestId('settings-texts')).toHaveCount(0);
 });
 
-test('the owner sees Launch, and offering a source takes one switch', async ({ page }) => {
+test('the owner has no Launch tab either: its old address opens the profile', async ({ page }) => {
   test.setTimeout(120_000);
   const api = await withFakeApi(page);
   api.state.isOwner = true;
@@ -109,13 +109,7 @@ test('the owner sees Launch, and offering a source takes one switch', async ({ p
   await page.getByTestId('landing-login').click();
   await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
   await page.goto('settings/launch');
-  await expect(page.getByTestId('settings-launch')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('launch-x-ready')).toContainText('Needs the X app client ID');
-  await expect(page.getByTestId('launch-x-switch')).toBeDisabled();
-  await page.getByTestId('launch-instagram-switch').click();
-  await expect(page.getByTestId('launch-instagram-switch')).toHaveAttribute('aria-checked', 'true');
-  expect(api.state.sources.offered).toContain('instagram');
-  await page.screenshot({ path: 'test-results/social-launch.png', fullPage: true });
-  await page.goto('settings/integrations');
-  await expect(page.getByTestId('settings-instagram')).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveURL(/\/settings\/profile/, { timeout: 20_000 });
+  await expect(page.getByTestId('settings-launch')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Launch' })).toHaveCount(0);
 });

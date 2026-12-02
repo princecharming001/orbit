@@ -11,9 +11,11 @@ export interface SettingSpot {
   /** what the card calls it: "Resume", "Writing style" */
   label: string;
   /** the Settings section it is in (the address is /settings/<section>#<id>) */
-  section: 'profile' | 'goals' | 'integrations' | 'style' | 'voice' | 'privacy' | 'memory';
+  section: 'profile' | 'goals' | 'integrations' | 'style' | 'voice' | 'privacy';
   /** the element to scroll to and light up; none for a section that is the whole answer */
   target?: string;
+  /** Integrations: the app's side panel the setting is kept in, opened first so the spot is on the page */
+  panel?: string;
   /** one line on what can be changed there */
   what: string;
   words: RegExp;
@@ -26,7 +28,6 @@ export const SECTION_NAMES: Record<SettingSpot['section'], string> = {
   style: 'Writing style',
   voice: 'Voice',
   privacy: 'Data & privacy',
-  memory: 'Memory',
 };
 
 const row = (id: string) => `[data-testid="settings-${id}"]`;
@@ -64,6 +65,7 @@ export const SETTINGS: SettingSpot[] = [
     label: 'Booking link in drafts',
     section: 'integrations',
     target: row('booking-link'),
+    panel: 'links',
     what: 'Pick the link drafts add when you propose times.',
     words: /\b(booking|scheduling|calendar) (link|page)\b/i,
   },
@@ -128,16 +130,25 @@ export const SETTINGS: SettingSpot[] = [
     id: 'google',
     label: 'Google',
     section: 'integrations',
-    target:
-      '[data-testid="settings-google-switch"], [data-testid="google-via-account"], [data-testid="google-unavailable"]',
+    target: '[data-testid="settings-google"], [data-testid="google-via-account"]',
     what: 'Connect Gmail and Google Calendar.',
     words: /\b(google|gmail)\b/i,
+  },
+  {
+    id: 'reply-tone',
+    label: 'Reading the tone of replies',
+    section: 'integrations',
+    target: '[data-testid="settings-reply-tone"]',
+    panel: 'google',
+    what: 'Whether the tone of replies counts toward how close someone shows. Turn it off here.',
+    words: /\b(tone of (the |their )?repl(y|ies)|reply tone|read(ing)? (the )?tone)\b/i,
   },
   {
     id: 'claude',
     label: 'Claude',
     section: 'integrations',
     target: '[data-testid="ai-chat-row"]',
+    panel: 'claude',
     what: "Orbit's AI: your own key, and whether to show its reasoning.",
     words: /\b(api key|claude key|anthropic|ai settings?|show (its )?reasoning)\b/i,
   },
@@ -206,6 +217,7 @@ export const SETTINGS: SettingSpot[] = [
     label: 'LinkedIn warm-ups',
     section: 'integrations',
     target: row('warmups'),
+    panel: 'linkedin',
     what: 'Whether Orbit warms up a stranger on LinkedIn before your message, and does the steps you approved.',
     words: /\b(linkedin )?warm-?ups?\b/i,
   },
@@ -302,13 +314,6 @@ export const SETTINGS: SettingSpot[] = [
     words: /\bmy (name|email address)\b/i,
   },
   // data
-  {
-    id: 'memory',
-    label: 'Memory',
-    section: 'memory',
-    what: 'What Orbit remembers about you. Read it, or delete any line.',
-    words: /\b(memory|what (you|orbit) remembers?|forget (things|what))\b/i,
-  },
   {
     id: 'delete-data',
     label: 'Delete your data',

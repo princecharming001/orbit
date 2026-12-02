@@ -1481,7 +1481,6 @@ export const rememberTool = defineTool({
       { memory: r.memory },
       { memoryId: r.memory.id, deduped: r.deduped },
       r.deduped ? 'Already in memory; refreshed it.' : 'Saved to memory.',
-      '/settings/memory',
     );
   },
   toModel,
@@ -1503,12 +1502,11 @@ export const recallTool = defineTool({
     if (!r.ok) throw new Error(r.message);
     return list(
       'From memory',
-      r.memories.map((m) => ({ text: m.text, href: '/settings/memory' })),
+      r.memories.map((m) => ({ text: m.text })),
       { memories: r.memories.map((m) => ({ id: m.id, kind: m.kind, text: m.text, personId: m.personId })) },
       r.memories.length
         ? `${plural(r.memories.length, 'memory', 'memories')} found.`
         : 'Nothing in memory about that.',
-      '/settings/memory',
     );
   },
   toModel,
@@ -1586,7 +1584,6 @@ export const forgetTool = defineTool({
       { deleted: n },
       { deleted: n },
       n ? `Deleted ${plural(n, 'memory', 'memories')}.` : 'There was nothing in memory about that.',
-      '/settings/memory',
     );
   },
   toModel,

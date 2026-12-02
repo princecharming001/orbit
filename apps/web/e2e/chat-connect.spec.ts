@@ -82,19 +82,23 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     const card = page.getByTestId('settings-linkedin-live');
     await expect(card).toContainText('LinkedIn');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-status')).toContainText(
+    // the row says Connected; where it stands in full, Sync now and Disconnect are under Manage
+    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
+      timeout: 30_000,
+    });
+    await card.getByTestId('settings-linkedin-live-manage').click();
+    const panel = page.getByTestId('settings-linkedin-live-panel');
+    await expect(panel.getByTestId('settings-linkedin-live-status')).toContainText(
       /Connected · \d+ connections · last synced/,
-      {
-        timeout: 30_000,
-      },
     );
-    await card.getByTestId('settings-linkedin-live-sync').click();
+    await panel.getByTestId('settings-linkedin-live-sync').click();
     await expect(page.getByTestId('toasts')).toContainText('LinkedIn synced: 0 new', { timeout: 30_000 });
-    await card.getByTestId('settings-linkedin-live-disconnect').click();
+    await panel.getByTestId('settings-linkedin-live-disconnect').click();
     const confirm = page.getByTestId('settings-linkedin-live-confirm');
     await expect(confirm).toContainText('Everyone already in Orbit stays');
     await page.getByTestId('settings-linkedin-live-confirm-disconnect').click();
-    await expect(card.getByTestId('settings-linkedin-live-status')).toHaveCount(0);
+    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(card.getByTestId('settings-linkedin-live-connect')).toBeVisible();
     // the people stay (the list shows everyone; the board only people with a chat)
     await page.goto('people?view=list');

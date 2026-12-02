@@ -2,6 +2,23 @@ import { deflateRawSync } from 'node:zlib';
 import { expect, type Page, type TestInfo, test } from '@playwright/test';
 import { briefWritten, clippedLabels, injectPeople, prepDeckTo, skipQuestions } from './helpers';
 
+/** What Orbit remembers in this browser, as the chat recalls it (Settings no longer lists it). */
+async function memoryTexts(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const open = indexedDB.open('orbit');
+    const idb: IDBDatabase = await new Promise((res, rej) => {
+      open.onsuccess = () => res(open.result);
+      open.onerror = () => rej(open.error);
+    });
+    const rows: { text: string }[] = await new Promise((res) => {
+      const r = idb.transaction('memories').objectStore('memories').getAll();
+      r.onsuccess = () => res(r.result as { text: string }[]);
+    });
+    idb.close();
+    return rows.map((m) => m.text);
+  });
+}
+
 async function prep(page: Page) {
   // The demo is laid out on business days relative to "now" (a Monday chat is not "tomorrow" on a Friday), so pin
   // the browser to a Tuesday morning; the clock keeps running from there.
@@ -434,7 +451,7 @@ test.describe('Orbit demo flow', () => {
     await loadDemo(page);
     await page.goto('settings/privacy');
     const dl = page.waitForEvent('download');
-    await page.getByRole('button', { name: /download all my data/i }).click();
+    await page.getByRole('button', { name: /download my data/i }).click();
     expect((await dl).suggestedFilename()).toMatch(/orbit-export/);
     page.on('dialog', (d) => d.accept());
     await page.getByRole('button', { name: /delete all data/i }).click();
@@ -555,7 +572,7 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await page.goto('settings/integrations');
     const card = page.getByTestId('settings-linkedin-live');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-status')).toContainText(/Connected/, {
+    await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
       timeout: 60_000,
     });
     await page.goto('map?reach=1');
@@ -654,7 +671,7 @@ test.describe('Map search through LinkedIn: every result, and a pasted profile',
     await page.goto('settings/integrations');
     const card = page.getByTestId('settings-linkedin-live');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-status')).toContainText(/Connected/, {
+    await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
       timeout: 60_000,
     });
     await page.goto('map?reach=1');
@@ -1913,6 +1930,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(page.locator('body')).toContainText(/does not connect to your email or calendar/i);
     await loadDemo(page);
     await page.goto('settings/integrations');
+    // the row says Not available; its panel says why
+    await expect(page.getByTestId('settings-google')).toContainText('Not available');
+    await page.getByTestId('settings-google-open').click();
     const google = page.getByTestId('google-unavailable');
     await expect(google).toContainText(/not part of this version/i);
     // the demo's replies are simulated, so the board says when it last looked rather than "cannot see your inbox"
@@ -3027,7 +3047,7 @@ test.describe('Morning brief', () => {
     await page.goto('settings/integrations');
     const card = page.getByTestId('settings-linkedin-live');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-status')).toContainText(/Connected/, {
+    await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
       timeout: 60_000,
     });
     // the day's messages go to people the student is connected with on LinkedIn
@@ -3335,7 +3355,7 @@ test.describe('Morning brief', () => {
 });
 
 test.describe('Chat memory (plan 17 §G)', () => {
-  test('a goal said in chat is remembered under Settings, Memory, reaches Goals, and can be deleted', async ({
+  test('a goal said in chat is remembered behind the scenes and reaches Goals', async ({
     page,
   }) => {
     test.setTimeout(150_000);
@@ -3357,24 +3377,19 @@ test.describe('Chat memory (plan 17 §G)', () => {
     await expect(page.getByTestId('turn-assistant').last()).toContainText('Added to your goals', {
       timeout: 30_000,
     });
-    await page.goto('settings/memory');
-    const item = page.getByTestId('memory-item');
-    await expect(item).toHaveCount(1);
-    await expect(item).toContainText('Targeting product manager internships at fintech startups in New York');
-    await expect(item).toContainText('About a goal');
+    // remembered behind the scenes (no Settings page lists it)
+    await expect
+      .poll(() => memoryTexts(page))
+      .toEqual([
+        expect.stringContaining('Targeting product manager internships at fintech startups in New York'),
+      ]);
     await page.goto('settings/goals');
     await expect(page.getByTestId('goals-industries')).toContainText(/Fintech/);
     await expect(page.getByTestId('goals-locations')).toContainText(/New York City/);
     await expect(page.getByTestId('goals-roles')).toContainText(/Product Manager/);
-    // deleting it in Settings, Memory removes it for good
-    await page.goto('settings/memory');
-    await page.getByTestId('memory-delete').click();
-    await expect(page.getByTestId('memory-empty')).toBeVisible();
-    await page.reload();
-    await expect(page.getByTestId('memory-empty')).toBeVisible();
   });
 
-  test('Settings, Memory offers the school and year from a two-column resume, never the employer', async ({
+  test('Settings, Profile offers the school and year from a two-column resume, never the employer', async ({
     page,
   }) => {
     await newStudent(page);
@@ -3387,7 +3402,6 @@ test.describe('Chat memory (plan 17 §G)', () => {
       ),
     });
     await expect(page.getByTestId('resume-file-name')).toContainText('resume.txt', { timeout: 15_000 });
-    await page.goto('settings/memory');
     const offer = page.getByTestId('resume-profile-offer');
     await expect(offer).toContainText('school Michigan State University');
     await expect(offer).toContainText('major Economics');
@@ -3467,25 +3481,27 @@ test.describe('Meeting notes: pick one app', () => {
     await page.setViewportSize({ width: 1280, height: 1000 });
     await loadDemo(page);
     await page.goto('settings/integrations');
+    // the notetakers sit under More sources
+    await page.getByTestId('settings-more-sources-toggle').click();
     await page.getByTestId('settings-fathom-connect').click();
-    await expect(page.getByTestId('settings-fathom-status')).toContainText(/Connected/);
+    await expect(page.getByTestId('settings-fathom-state')).toHaveText('Connected');
     await page.getByTestId('settings-granola-connect').click();
-    await expect(page.getByTestId('settings-granola-status')).toContainText(/Connected/);
+    await expect(page.getByTestId('settings-granola-state')).toHaveText('Connected');
     // Fathom went off (the toast saying so is gone after a few seconds, so the rows are what count)
-    await expect(page.getByTestId('settings-fathom-status')).toHaveCount(0);
+    await expect(page.getByTestId('settings-fathom-state')).toHaveCount(0);
     await expect(page.getByTestId('settings-fathom-connect')).toBeVisible();
     await expect(page.getByTestId('settings-wispr-connect')).toBeVisible();
     if (process.env.ORBIT_SHOT_DIR)
       await page
-        .getByTestId('settings-granola')
-        .locator('xpath=ancestor::section[1]')
+        .getByTestId('settings-more-sources')
         .screenshot({ path: `${process.env.ORBIT_SHOT_DIR}/meeting-apps.png` });
     // a real student's Fireflies asks for the key; the sample student connects straight away
     await page.getByTestId('settings-fireflies-connect').click();
-    await expect(page.getByTestId('settings-fireflies-status')).toContainText(/Connected/);
-    await expect(page.getByTestId('settings-granola-status')).toHaveCount(0);
+    await expect(page.getByTestId('settings-fireflies-state')).toHaveText('Connected');
+    await expect(page.getByTestId('settings-granola-state')).toHaveCount(0);
     await expect(page.getByTestId('settings-granola-connect')).toBeVisible();
   });
+
 });
 
 test.describe('People board: drag a card to another stage', () => {
@@ -3543,7 +3559,7 @@ test.describe('LinkedIn profiles fill in people (plan 17 E)', () => {
     await page.goto('settings/integrations');
     const card = page.getByTestId('settings-linkedin-live');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-status')).toContainText(/Connected/, {
+    await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
       timeout: 30_000,
     });
     // someone the sync just added: their connection row said "Product Manager"; their profile says more

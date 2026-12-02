@@ -573,8 +573,7 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
     if (m)
       return {
         kind: 'text',
-        text: 'You can see and delete what Orbit remembers under Settings, Memory.',
-        href: '/settings/memory',
+        text: 'Ask me what I remember, then say which one to forget.',
       };
   }
   return undefined;

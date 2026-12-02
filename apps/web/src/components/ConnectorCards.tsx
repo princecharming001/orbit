@@ -5,7 +5,8 @@
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { db } from '../db/schema';
 import {
   checkLinkedInAccount,
   connectLinkedInLive,
@@ -23,10 +24,28 @@ import { checkVillage, subscribeVillageHealth, villageHealth, villageRefused } f
 import { useStatusMark } from '../state/account';
 import { Button, Modal, relDate, Spinner, Switch, useToast } from '../ui';
 import { AppMark, IntegrationRow, RowStatus } from './IntegrationRow';
+import { LinkedInImportButton } from './LinkedInImport';
+import {
+  ConnectorRow,
+  type ConnectorState,
+  PanelBody,
+  TextAction,
+  useConnectorPanel,
+  useConnectorReport,
+} from './settings/Connector';
 
-export function LinkedInLiveCard({ user }: { user: User }) {
+export function LinkedInLiveCard({ user, settings }: { user: User; settings?: ReactNode }) {
   const toast = useToast();
   const status = useLiveQuery(() => linkedInLiveStatus(user), [user.id]);
+  // without live LinkedIn in this build, the connections come from LinkedIn's export file instead
+  const csv = useLiveQuery(
+    async () =>
+      (await db.integrations.where('userId').equals(user.id).toArray()).find(
+        (a) => a.provider === 'linkedin_csv',
+      ) ?? null,
+    [user.id],
+  );
+  const panel = useConnectorPanel('linkedin');
   const [busy, setBusy] = useState<string>();
   const [soon, setSoon] = useState(false);
   const [error, setError] = useState<string>();
@@ -46,6 +65,15 @@ export function LinkedInLiveCard({ user }: { user: User }) {
     if (prev && prev.user === user.id && (prev.mark === undefined || prev.mark === mark)) return;
     void refreshLinkedInFromServer(user).catch(() => false);
   }, [user.id, mark]);
+  const csvRows = csv ? Number((csv.syncState as { rows?: number }).rows ?? 0) : 0;
+  useConnectorReport(
+    'linkedin',
+    status && csv !== undefined
+      ? status.available
+        ? { name: 'LinkedIn', connected: status.connected, lastSyncedAt: status.lastSyncedAt }
+        : { name: 'LinkedIn', connected: !!csv, lastSyncedAt: csv?.lastSyncedAt }
+      : undefined,
+  );
   if (!status) return null;
   const connect = async () => {
     setError(undefined);
@@ -59,8 +87,12 @@ export function LinkedInLiveCard({ user }: { user: User }) {
           text: `LinkedIn connected: ${r.added} new, ${r.rows} in all.`,
           tone: 'good',
         });
-      else if (r.reason === 'unconfigured') setSoon(true);
-      else setError(r.message);
+      else {
+        // what went wrong is said in the panel
+        if (r.reason === 'unconfigured') setSoon(true);
+        else setError(r.message);
+        panel.show();
+      }
     } finally {
       setBusy(undefined);
     }
@@ -100,9 +132,56 @@ export function LinkedInLiveCard({ user }: { user: User }) {
       setBusy(undefined);
     }
   };
+  const working = busy && busy !== 'disconnect' ? busy : undefined;
+  const failed = error ?? (status.connected ? status.error : undefined);
+  const state: ConnectorState | undefined = !status.available
+    ? csv
+      ? { tone: 'good', label: 'Imported' }
+      : undefined
+    : status.connected
+      ? status.signedOut
+        ? { tone: 'warn', label: 'Signed out' }
+        : status.error
+          ? { tone: 'warn', label: 'Sync failed' }
+          : { tone: 'good', label: 'Connected' }
+      : status.parked
+        ? { tone: 'warn', label: 'Paused' }
+        : undefined;
+  let where: ReactNode;
+  if (status.connected)
+    where = status.signedOut ? (
+      <RowStatus tone="bad" testId="settings-linkedin-live-status">
+        Signed out by LinkedIn · last synced {status.lastSyncedAt ? relDate(status.lastSyncedAt) : 'never'}
+      </RowStatus>
+    ) : (
+      <RowStatus tone={status.error ? 'bad' : 'good'} testId="settings-linkedin-live-status">
+        <Check size={12} /> Connected
+        {status.rows !== undefined ? ` · ${status.rows} connections` : ''} · last synced{' '}
+        {status.lastSyncedAt ? relDate(status.lastSyncedAt) : 'never'}
+        {status.error && ' · the last sync did not go through'}
+      </RowStatus>
+    );
+  else if (working)
+    where = (
+      <RowStatus testId="settings-linkedin-live-status">
+        <Spinner /> {working}
+      </RowStatus>
+    );
+  else if (status.parked)
+    where = (
+      <RowStatus tone="muted" testId="settings-linkedin-live-status">
+        {LINKEDIN_PARKED}
+      </RowStatus>
+    );
+  else if (!status.available)
+    where = (
+      <RowStatus tone="muted" testId="settings-linkedin-live-unavailable">
+        Live LinkedIn is not part of this version of Orbit yet. Upload your connections instead.
+      </RowStatus>
+    );
   return (
     <>
-      <IntegrationRow
+      <ConnectorRow
         testId="settings-linkedin-live"
         mark={
           <AppMark logo="linkedin.com" tone="linkedin">
@@ -110,114 +189,118 @@ export function LinkedInLiveCard({ user }: { user: User }) {
           </AppMark>
         }
         name="LinkedIn"
-        status={
-          status.connected ? (
-            status.signedOut ? (
-              <RowStatus tone="bad" testId="settings-linkedin-live-status">
-                Signed out by LinkedIn · last synced{' '}
-                {status.lastSyncedAt ? relDate(status.lastSyncedAt) : 'never'}
-              </RowStatus>
-            ) : (
-              <RowStatus tone={status.error ? 'bad' : 'good'} testId="settings-linkedin-live-status">
-                <Check size={12} /> Connected
-                {status.rows !== undefined ? ` · ${status.rows} connections` : ''} · last synced{' '}
-                {status.lastSyncedAt ? relDate(status.lastSyncedAt) : 'never'}
-                {status.error && ' · the last sync did not go through'}
-              </RowStatus>
-            )
-          ) : busy ? (
-            <RowStatus testId="settings-linkedin-live-status">
-              <Spinner /> {busy}
-            </RowStatus>
-          ) : status.parked ? (
-            <RowStatus tone="muted" testId="settings-linkedin-live-status">
-              {LINKEDIN_PARKED}
-            </RowStatus>
-          ) : undefined
-        }
-        line={
-          status.available ? undefined : (
-            <span data-testid="settings-linkedin-live-unavailable">
-              Not part of this version of Orbit yet.
-            </span>
-          )
-        }
-        actions={
-          !status.available ? undefined : (
-            <>
-              {status.signedOut && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={connect}
-                  disabled={!!busy}
-                  data-testid="settings-linkedin-live-signin"
-                >
-                  {busy ? (
-                    <>
-                      <Spinner /> {busy}
-                    </>
-                  ) : (
-                    'Sign in again'
-                  )}
-                </Button>
-              )}
-              {status.connected && !status.signedOut && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={sync}
-                  disabled={!!busy}
-                  data-testid="settings-linkedin-live-sync"
-                >
-                  {busy ? (
-                    <>
-                      <Spinner /> {busy}
-                    </>
-                  ) : (
-                    'Sync now'
-                  )}
-                </Button>
-              )}
-              {status.parked && !status.connected && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={connect}
-                  disabled={!!busy}
-                  data-testid="settings-linkedin-live-reconnect"
-                >
-                  Reconnect LinkedIn
-                </Button>
-              )}
-              {(status.connected || !soon) && !(status.parked && !status.connected) && (
-                <Switch
-                  checked={status.connected}
-                  label="LinkedIn"
-                  busy={!!busy && !status.connected}
-                  disabled={!!busy && status.connected}
-                  title={status.connected ? 'Disconnect LinkedIn' : 'Connect LinkedIn'}
-                  onChange={(on) => (on ? connect() : setConfirming(true))}
-                  data-testid={
-                    status.connected ? 'settings-linkedin-live-disconnect' : 'settings-linkedin-live-connect'
-                  }
-                />
-              )}
-            </>
-          )
-        }
+        line="Your connections, so Orbit knows who you know."
+        panel={panel}
+        state={state}
+        busy={working}
+        // without live LinkedIn the export file is the way in, and its upload is in the panel
+        onConnect={!status.available ? panel.show : soon ? undefined : connect}
+        unavailable={status.available && soon ? 'Not ready yet' : undefined}
       >
-        {soon && (
-          <p className="text-[12.5px] text-ink-2" role="status" data-testid="settings-linkedin-live-soon">
-            {LIVE_SOON}
-          </p>
-        )}
-        {(error ?? (status.connected ? status.error : undefined)) && (
-          <p className="text-[12.5px] text-bad" role="alert" data-testid="settings-linkedin-live-error">
-            {error ?? status.error}
-          </p>
-        )}
-      </IntegrationRow>
+        <PanelBody
+          line="Orbit reads your first-degree connections and your LinkedIn messages, so it knows who you know and how well."
+          status={where}
+          actions={
+            !status.available ? undefined : (
+              <>
+                {status.signedOut && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={connect}
+                    disabled={!!busy}
+                    data-testid="settings-linkedin-live-signin"
+                  >
+                    {working ? (
+                      <>
+                        <Spinner /> {working}
+                      </>
+                    ) : (
+                      'Sign in again'
+                    )}
+                  </Button>
+                )}
+                {status.connected && !status.signedOut && (
+                  <Button
+                    size="sm"
+                    onClick={sync}
+                    disabled={!!busy}
+                    data-testid="settings-linkedin-live-sync"
+                  >
+                    {working ? (
+                      <>
+                        <Spinner /> {working}
+                      </>
+                    ) : (
+                      'Sync now'
+                    )}
+                  </Button>
+                )}
+                {status.parked && !status.connected && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={connect}
+                    disabled={!!busy}
+                    data-testid="settings-linkedin-live-reconnect"
+                  >
+                    Reconnect LinkedIn
+                  </Button>
+                )}
+                {!status.connected && !status.parked && !soon && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={connect}
+                    loading={!!working}
+                    data-testid="settings-linkedin-live-panel-connect"
+                  >
+                    Connect LinkedIn
+                  </Button>
+                )}
+              </>
+            )
+          }
+          foot={
+            status.connected ? (
+              <TextAction
+                tone="bad"
+                onClick={() => setConfirming(true)}
+                disabled={!!busy}
+                testId="settings-linkedin-live-disconnect"
+              >
+                Disconnect
+              </TextAction>
+            ) : undefined
+          }
+        >
+          {soon && (
+            <p className="text-[12.5px] text-ink-2" role="status" data-testid="settings-linkedin-live-soon">
+              {LIVE_SOON}
+            </p>
+          )}
+          {failed && (
+            <p className="text-[12.5px] text-bad" role="alert" data-testid="settings-linkedin-live-error">
+              {failed}
+            </p>
+          )}
+          {!status.available && (
+            <div className="space-y-2" data-testid="settings-linkedin-export">
+              {csv && (
+                <RowStatus>
+                  <Check size={12} /> {csvRows} connections
+                  {csv.lastSyncedAt ? ` · imported ${relDate(csv.lastSyncedAt)}` : ''}
+                </RowStatus>
+              )}
+              <LinkedInImportButton label="Upload Connections.csv" testId="settings-linkedin" />
+              <p className="text-[12.5px] text-ink-3">
+                On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections.
+              </p>
+            </div>
+          )}
+          {settings}
+        </PanelBody>
+      </ConnectorRow>
       <Modal open={confirming} onClose={() => setConfirming(false)} title="Disconnect LinkedIn?" width={440}>
         <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="settings-linkedin-live-confirm">
           <p>

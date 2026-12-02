@@ -20,8 +20,7 @@ async function connectInstagram(page: Page) {
   await page.goto('settings/integrations');
   const row = page.getByTestId('settings-instagram');
   await expect(row).toBeVisible();
-  await expect(page.getByTestId('settings-instagram-status')).toHaveText('Not connected');
-  await page.getByTestId('settings-instagram-switch').click();
+  await page.getByTestId('settings-instagram-connect').click();
   await expect(page.getByTestId('instagram-risk')).toContainText('Instagram does not allow automation');
   await page.getByTestId('instagram-connect').click();
   // reading step by step, then up to date
@@ -31,6 +30,8 @@ async function connectInstagram(page: Page) {
   });
   // the friends' switch is off by default
   await expect(page.getByTestId('settings-instagram-share-switch')).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('settings-instagram-state')).toHaveText('Connected');
 }
 
 test.describe('Instagram and X on the demo', () => {
@@ -97,7 +98,8 @@ test.describe('Instagram and X on the demo', () => {
 
     // Off: the path through Instagram goes, the handle is hidden
     await page.goto('settings/integrations');
-    await page.getByTestId('settings-instagram-switch').click();
+    await page.getByTestId('settings-instagram-manage').click();
+    await page.getByTestId('settings-instagram-turn-off').click();
     await expect(page.getByTestId('settings-instagram-status')).toHaveText(
       'Off · kept, left out of closeness and paths',
     );
@@ -118,7 +120,7 @@ test.describe('Instagram and X on the demo', () => {
   test('X: what Orbit stores first, then a check that shows its price before reading', async ({ page }) => {
     await loadDemo(page);
     await connectInstagram(page);
-    await page.getByTestId('settings-x-switch').click();
+    await page.getByTestId('settings-x-connect').click();
     await expect(page.getByTestId('x-consent-lines')).toContainText('Your last 30 days of X messages');
     await expect(page.getByTestId('x-connect')).toBeDisabled();
     await page.getByTestId('x-consent-agree').check();
@@ -138,9 +140,10 @@ test.describe('Instagram and X on the demo', () => {
       timeout: 20_000,
     });
     await page.goto('settings/integrations');
+    await page.getByTestId('settings-x-manage').click();
     await expect(page.getByTestId('settings-x-status')).toContainText('$4 of $15 this month');
     // X has no friends' switch: its data is never shared
-    await expect(page.getByTestId('settings-x').getByRole('switch')).toHaveCount(1);
+    await expect(page.getByTestId('settings-x-panel').getByRole('switch')).toHaveCount(0);
   });
 
   test('the same-person question shows on the person page and Yes attaches it', async ({ page }) => {

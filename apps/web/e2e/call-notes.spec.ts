@@ -56,6 +56,7 @@ test.describe('Notes from the call', () => {
       await loadDemo(page);
       const ev = await chatJustHeldOn(page, app.url);
       await page.goto('settings/integrations');
+      await page.getByTestId('settings-more-sources-toggle').click();
       const row = page.getByTestId(`settings-${app.key}`);
       await expect(row).toBeVisible();
       await expect(row.getByTestId(`settings-${app.key}-line`)).toHaveText(
@@ -64,9 +65,13 @@ test.describe('Notes from the call', () => {
           : 'Notes come in when your Google account records a transcript.',
       );
       await row.getByTestId(`settings-${app.key}-connect`).click();
-      await expect(row.getByTestId(`settings-${app.key}-status`)).toContainText('Connected');
-      await expect(row.getByTestId(`settings-${app.key}-status`)).toContainText('1 call');
-      expect(await row.innerText()).not.toMatch(/[–—!]/);
+      await expect(row.getByTestId(`settings-${app.key}-state`)).toHaveText('Connected');
+      await row.getByTestId(`settings-${app.key}-manage`).click();
+      const panel = page.getByTestId(`settings-${app.key}-panel`);
+      await expect(panel.getByTestId(`settings-${app.key}-status`)).toContainText('Connected');
+      await expect(panel.getByTestId(`settings-${app.key}-status`)).toContainText('1 call');
+      expect(await panel.innerText()).not.toMatch(/[–—!]/);
+      await page.keyboard.press('Escape');
       const notes = await notesFor(page, ev.id);
       expect(notes.map((n) => n.source)).toEqual([app.source]);
       expect(notes[0]!.rawText).toContain('Transcript:');
@@ -87,8 +92,9 @@ test.describe('Notes from the call', () => {
     test.setTimeout(120_000);
     await loadDemo(page);
     await page.goto('settings/integrations');
+    await page.getByTestId('settings-more-sources-toggle').click();
     await page.getByTestId('settings-zoom-connect').click();
-    await expect(page.getByTestId('settings-zoom-status')).toContainText('Connected');
+    await expect(page.getByTestId('settings-zoom-state')).toHaveText('Connected');
     const ev = await chatJustHeldOn(page, 'https://us02web.zoom.us/j/85012345678?pwd=demo');
     expect(await notesFor(page, ev.id)).toHaveLength(0);
     await page.goto('chats');
@@ -102,7 +108,8 @@ test.describe('Notes from the call', () => {
   test('the call link on invites: Google Meet by default, and the choice is kept', async ({ page }) => {
     test.setTimeout(120_000);
     await loadDemo(page);
-    await page.goto('settings/integrations');
+    // the call link is a setting kept in the links panel; its address opens it
+    await page.goto('settings/integrations#booking-link');
     const pick = page.getByTestId('settings-meeting-link');
     await expect(pick).toBeVisible();
     await expect(pick.getByTestId('settings-meeting-link-meet')).toHaveAttribute('aria-checked', 'true');
@@ -111,11 +118,13 @@ test.describe('Notes from the call', () => {
     await expect(pick.getByTestId('settings-meeting-link-hint')).toBeVisible();
     await page.reload();
     await expect(page.getByTestId('settings-meeting-link-zoom')).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('settings-more-sources-toggle').click();
     await page.getByTestId('settings-zoom-connect').click();
-    await expect(page.getByTestId('settings-meeting-link-hint')).toHaveCount(0);
-    await page.goto('chats');
-    await page.goto('settings/integrations');
+    await expect(page.getByTestId('settings-zoom-state')).toHaveText('Connected');
+    await page.getByTestId('settings-links-manage').click();
     await expect(page.getByTestId('settings-meeting-link-zoom')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('settings-meeting-link-hint')).toHaveCount(0);
     expect(await page.getByTestId('settings-meeting-link').innerText()).not.toMatch(/[–—!]/);
   });
 });

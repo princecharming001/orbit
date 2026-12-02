@@ -1014,7 +1014,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       await page.getByTestId('settings-postal').fill('20 Elm St, Ithaca, NY 14850');
       await page.getByTestId('settings-postal').blur();
       await expect.poll(() => api.state.profile.postalAddress).toBe('20 Elm St, Ithaca, NY 14850');
-      await page.goto('settings/integrations');
+      // the booking link is kept in the links panel; its address opens it
+      await page.goto('settings/integrations#booking-link');
       await page.locator('#lim-sched').fill('https://cal.com/maya/20min');
       await expect.poll(() => api.state.profile.schedulingLink).toBe('https://cal.com/maya/20min');
       // what the server holds comes back after a reload too
@@ -1027,6 +1028,8 @@ test.describe('account mode (mocked orbit-api)', () => {
     }) => {
       const api = await signedIn(page);
       await page.goto('settings/integrations');
+      await expect(page.getByTestId('google-via-account-state')).toHaveText('Connected');
+      await page.getByTestId('google-via-account-manage').click();
       await expect(page.getByTestId('google-via-account-status')).toContainText(
         'Connected as maya@cornell.edu',
       );
@@ -1036,6 +1039,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByText(/cannot see your inbox/i)).toHaveCount(0);
       api.state.status.google.status = 'needs_reauth';
       await page.goto('settings/integrations');
+      await expect(page.getByTestId('google-via-account-state')).toHaveText('Signed out');
+      await page.getByTestId('google-via-account-manage').click();
       await expect(page.getByTestId('google-via-account-status')).toContainText('Signed out by Google');
       await expect(page.getByTestId('google-via-account-signin')).toBeVisible();
       // and both say so once Google signed the account out
@@ -1080,36 +1085,18 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect.poll(goals).toContain('fundraising: Raise a pre-seed round');
     });
 
-    test('Settings, Memory: list and delete; Account shows who is signed in', async ({ page }) => {
-      const api = await signedIn(page);
-      api.state.memories = [
-        {
-          id: 'mem_1',
-          kind: 'preference',
-          text: 'Prefers morning calls',
-          personId: null,
-          importance: 0.6,
-          createdAt: '2026-10-01T10:00:00.000Z',
-          lastSeenAt: '2026-10-01T10:00:00.000Z',
-        },
-        {
-          id: 'mem_2',
-          kind: 'person_fact',
-          text: 'Priya prefers LinkedIn',
-          personId: P1,
-          importance: 0.5,
-          createdAt: '2026-10-02T10:00:00.000Z',
-          lastSeenAt: '2026-10-02T10:00:00.000Z',
-        },
-      ];
+    test('Settings has no Memory page; Account shows who is signed in, and delete asks in a dialog', async ({
+      page,
+    }) => {
+      await signedIn(page);
+      // what Orbit remembers works behind the scenes: its old address opens the profile
       await page.goto('settings/memory');
-      await expect(page.getByTestId('memory-item')).toHaveCount(2);
-      await expect(page.getByTestId('memory-item').nth(1)).toContainText('Priya Shah');
-      await page.getByTestId('memory-delete').first().click();
-      await expect(page.getByTestId('memory-item')).toHaveCount(1);
-      expect(api.state.memories.map((m) => m.id)).toEqual(['mem_2']);
+      await expect(page).toHaveURL(/\/settings\/profile/);
+      await expect(page.getByTestId('memory-item')).toHaveCount(0);
       await page.goto('settings/account');
       await expect(page.getByTestId('settings-account-email')).toHaveText('maya@cornell.edu');
+      await expect(page.getByTestId('settings-delete-dialog')).toHaveCount(0);
+      await page.getByTestId('settings-delete-open').click();
       await expect(page.getByTestId('settings-delete-account')).toBeDisabled();
       await page.getByTestId('settings-delete-confirm').fill('DELETE');
       await expect(page.getByTestId('settings-delete-account')).toBeEnabled();

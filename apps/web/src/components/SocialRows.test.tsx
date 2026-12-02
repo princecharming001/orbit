@@ -175,8 +175,10 @@ describe('the Instagram row', () => {
       return { closed: false, close() {} } as unknown as Window;
     }) as typeof window.open);
     await mount(<InstagramRow user={user} />);
+    expect(q('settings-instagram-state')).toBeNull();
+    await click('settings-instagram-open');
     expect(text('settings-instagram-status')).toBe('Not connected');
-    await click('settings-instagram-switch');
+    await click('settings-instagram-panel-connect');
     expect(text('instagram-risk')).toMatch(/Instagram does not allow automation/);
     expect(text('instagram-risk')).toMatch(/never sends a message without your tap/);
     // Unipile's hosted sign-in opens; the server finishes the link and turns the source on
@@ -199,8 +201,9 @@ describe('the Instagram row', () => {
     expect(q('settings-instagram-share-switch')?.getAttribute('aria-checked')).toBe('false');
     await click('settings-instagram-share-switch');
     expect(bodies('/sources/instagram').at(-1)).toEqual({ state: 'on', shareFollows: true });
+    expect(text('settings-instagram-state')).toBe('Connected');
     // Off: kept, left out
-    await click('settings-instagram-switch');
+    await click('settings-instagram-turn-off');
     expect(text('settings-instagram-status')).toBe('Off · kept, left out of closeness and paths');
     expect(api.state.sources.states.instagram).toBe('off');
     // Removed, after a question
@@ -222,6 +225,8 @@ describe('the Instagram row', () => {
     api.state.instagram.status = 'different_account';
     api.state.instagram.pending = 'sam.second';
     await mount(<InstagramRow user={user} />);
+    expect(text('settings-instagram-state')).toBe('Needs you');
+    await click('settings-instagram-manage');
     expect(text('settings-instagram-different')).toMatch(
       /This is a different Instagram account. Replace the old one, or keep it\?/,
     );
@@ -238,6 +243,7 @@ describe('the Instagram row', () => {
     api.state.instagram.username = 'sam.lee';
     api.state.instagram.pending = 'sam.second';
     await mount(<InstagramRow user={user} />);
+    await click('settings-instagram-manage');
     await click('settings-instagram-keep');
     expect(bodies('/instagram/connect/keep')).toEqual([{}]);
     expect(bodies('/instagram/connect/start')).toEqual([]);
@@ -251,6 +257,8 @@ describe('the Instagram row', () => {
     api.state.instagram.status = 'needs_reauth';
     api.state.instagram.username = 'sam.lee';
     await mount(<InstagramRow user={user} />);
+    expect(text('settings-instagram-state')).toBe('Signed out');
+    await click('settings-instagram-manage');
     expect(text('settings-instagram-status')).toMatch(/Sign in again/);
     expect(q('settings-instagram-reauth')).not.toBeNull();
   });
@@ -260,8 +268,9 @@ describe('the X row', () => {
   it('needs the consent before the sign-in, then shows the spend', async () => {
     await offer('x');
     await mount(<XRow user={user} />);
+    await click('settings-x-open');
     expect(text('settings-x-status')).toBe('Not connected');
-    await click('settings-x-switch');
+    await click('settings-x-panel-connect');
     expect(text('x-consent-lines')).toMatch(/Who you follow on X, and who follows you back/);
     expect(text('x-consent-lines')).toMatch(/Your last 30 days of X messages/);
     expect(text('x-consent-lines')).toMatch(/Nothing you post/);
@@ -283,6 +292,8 @@ describe('the X row', () => {
     api.state.sources.states.x = 'on';
     await loadSources(user.id);
     await mount(<XRow user={user} />);
+    expect(text('settings-x-state')).toBe('Connected');
+    await click('settings-x-manage');
     expect(text('settings-x-status')).toBe('On · @samlee · $4 of $15 this month');
     expect(q('settings-instagram-share-switch')).toBeNull();
   });

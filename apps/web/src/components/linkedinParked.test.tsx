@@ -37,13 +37,15 @@ describe('a parked LinkedIn link in Settings', () => {
     const root = createRoot(host);
     await act(async () => root.render(<LinkedInLiveCard user={user} />));
     for (let i = 0; i < 15; i++) await act(() => new Promise((r) => setTimeout(r, 5)));
-    expect(host.querySelector('[data-testid="settings-linkedin-live-status"]')?.textContent).toBe(
-      LINKEDIN_PARKED,
-    );
-    expect(host.querySelector('[data-testid="settings-linkedin-live-reconnect"]')?.textContent).toBe(
-      'Reconnect LinkedIn',
-    );
+    // the row says it is paused; its panel says why, with Reconnect LinkedIn in place of Connect
+    expect(host.querySelector('[data-testid="settings-linkedin-live-state"]')?.textContent).toBe('Paused');
     expect(host.querySelector('[data-testid="settings-linkedin-live-connect"]')).toBeNull();
+    await act(async () =>
+      host.querySelector<HTMLElement>('[data-testid="settings-linkedin-live-manage"]')!.click(),
+    );
+    const $ = (id: string) => document.querySelector(`[data-testid="${id}"]`);
+    expect($('settings-linkedin-live-status')?.textContent).toBe(LINKEDIN_PARKED);
+    expect($('settings-linkedin-live-reconnect')?.textContent).toBe('Reconnect LinkedIn');
     act(() => root.unmount());
     host.remove();
 

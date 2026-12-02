@@ -13,7 +13,7 @@
  *
  * - Memory: a turn whose message is at least 20 characters and states something (not only a question or a request)
  *   sends the last two student turns and the replies after them to /memory/extract, which keeps what is worth
- *   remembering (Settings, Memory lists it).
+ *   remembering (the chat recalls it when asked).
  * - Goals: a turn whose message mentions plans (the §1.6 keywords) and also states something (the memory test above:
  *   a plain question about jobs is not a plan) sends the last six turns to /goals/infer, at most once per
  *   conversation every ten minutes (plan 35 A4: PLAN_WORDS alone matched most turns of a recruiting app). The

@@ -59,7 +59,9 @@ test('the old Settings addresses land on Goals, which holds the pace and the bri
   // a link from the chat to a pace setting keeps its spot
   await page.goto('settings/limits#sending-limits');
   await expect(page).toHaveURL(/\/settings\/goals#sending-limits$/);
-  await page.goto('settings/integrations');
+  // warm-ups live in LinkedIn's panel; their address opens it
+  await page.goto('settings/integrations#warm-ups');
+  await expect(page.getByTestId('settings-linkedin-live-panel')).toBeVisible();
   await expect(page.getByTestId('settings-warmups')).toBeVisible();
   await expect(page.getByTestId('settings-warmup-auto')).toBeVisible();
 });

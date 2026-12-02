@@ -1,11 +1,11 @@
 /**
- * Instagram and X in Settings, Integrations, under Network (plan 43 §3.1, §4, §5), and the setup the onboarding steps
+ * Instagram and X in Settings, Integrations, under Sources (plan 43 §3.1, §4, §5), and the setup the onboarding steps
  * and the chat's setup cards use too. Shown only when this Orbit offers the source (engine/sources.ts) and the student
  * has an Orbit account (or is the sample student).
  *
- * Each row has one switch and the four states of plan 43 §3.1, as the Texts row does: Not connected, On (what is
- * being read, step by step), Off (kept, left out of closeness and paths) and Removed ("Remove what Orbit took"
- * deletes it). Instagram says plainly what the risk is before the student signs in, asks before a different account
+ * Each row has Connect, or where it stands and Manage, and its panel holds the four states of plan 43 §3.1, as the
+ * Texts row does: Not connected, On (what is being read, step by step), Off (kept, left out of closeness and paths)
+ * and Removed ("Remove what Orbit took" deletes it). Instagram says plainly what the risk is before the student signs in, asks before a different account
  * replaces the old one, and has the friends' switch, off by default. X shows what Orbit stores before the sign-in and
  * what it has spent this month; it has no friends' switch, because X data is never shared.
  */
@@ -32,7 +32,16 @@ import {
 } from '../engine/social';
 import { loadSources, useSources } from '../engine/sources';
 import { Button, Modal, Spinner, Switch, useToast } from '../ui';
-import { AppMark, IntegrationRow, RowStatus } from './IntegrationRow';
+import { AppMark, RowStatus } from './IntegrationRow';
+import {
+  ConnectorRow,
+  type ConnectorState,
+  PanelBody,
+  PanelNote,
+  TextAction,
+  useConnectorPanel,
+  useConnectorReport,
+} from './settings/Connector';
 
 const usd = (n: number) => `$${n < 10 && n % 1 ? n.toFixed(2) : Math.round(n)}`;
 
@@ -96,7 +105,7 @@ function RemoveLink({
   return (
     <button
       type="button"
-      className="text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-bad"
+      className="inline-flex h-8 items-center text-[13.5px] font-medium text-bad underline-offset-4 hover:underline disabled:opacity-50"
       onClick={onClick}
       disabled={disabled}
       data-testid={testId}
@@ -171,6 +180,7 @@ export function InstagramRow({ user }: { user: User }) {
   const state = useSocialState(user.id, 'instagram');
   const status = useSocialStatus(user.id, 'instagram');
   const share = useShareFollows(user.id);
+  const panel = useConnectorPanel('instagram');
   const [setup, setSetup] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
@@ -199,7 +209,6 @@ export function InstagramRow({ user }: { user: User }) {
     params.delete('instagram');
     setParams(params, { replace: true });
   }, [offered, back]);
-  if (!offered) return null;
   const st = status?.status;
   // until the first status read lands, the switch the student set is what the row shows
   const connected = st
@@ -207,6 +216,8 @@ export function InstagramRow({ user }: { user: User }) {
     : state === 'on' || state === 'off';
   const on = state === 'on' && connected;
   const off = state === 'off';
+  useConnectorReport('instagram', offered ? { name: 'Instagram', connected: on } : undefined);
+  if (!offered) return null;
   const run = async (label: string, fn: () => Promise<{ ok: boolean; message?: string }>, done?: string) => {
     setError(undefined);
     setBusy(label);
@@ -218,6 +229,7 @@ export function InstagramRow({ user }: { user: User }) {
       setBusy(undefined);
     }
   };
+  // on: back on when it was only turned off, else the setup (the risk note and the sign-in) in the panel
   const switchTo = (next: boolean) => {
     if (next && (state === 'off' || state === 'on') && connected)
       return run(
@@ -227,6 +239,7 @@ export function InstagramRow({ user }: { user: User }) {
       );
     if (next) {
       setSetup(true);
+      panel.show();
       return;
     }
     return run(
@@ -281,9 +294,21 @@ export function InstagramRow({ user }: { user: User }) {
         {state === 'removed' ? 'Removed · nothing from Instagram is kept' : 'Not connected'}
       </RowStatus>
     );
+  const rowState: ConnectorState | undefined =
+    st === 'different_account'
+      ? { tone: 'warn', label: 'Needs you' }
+      : on && st === 'needs_reauth'
+        ? { tone: 'warn', label: 'Signed out' }
+        : on && st === 'parked'
+          ? { tone: 'warn', label: 'Paused' }
+          : on
+            ? { tone: 'good', label: 'Connected' }
+            : off
+              ? { tone: 'off', label: 'Off' }
+              : undefined;
   return (
     <>
-      <IntegrationRow
+      <ConnectorRow
         testId="settings-instagram"
         mark={
           <AppMark logo="instagram.com">
@@ -291,124 +316,157 @@ export function InstagramRow({ user }: { user: User }) {
           </AppMark>
         }
         name="Instagram"
-        status={line}
-        line={<span data-testid="settings-instagram-privacy">{INSTAGRAM_PRIVACY}</span>}
-        actions={
-          <>
-            {(st === 'needs_reauth' || st === 'parked') && state === 'on' && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!!busy}
-                onClick={() =>
-                  run(
-                    'Waiting for Instagram',
-                    () => connectInstagram(user.id),
-                    'Signed in to Instagram again.',
-                  )
-                }
-                data-testid="settings-instagram-reauth"
-              >
-                Sign in again
-              </Button>
-            )}
-            <Switch
-              checked={on}
-              label="Instagram"
-              busy={!!busy}
-              title={on ? 'Turn Instagram off' : 'Turn Instagram on'}
-              onChange={(next) => void switchTo(next)}
-              data-testid="settings-instagram-switch"
-            />
-          </>
-        }
+        line="Follows and chats, to find warmer ways in."
+        panel={panel}
+        state={rowState}
+        busy={busy}
+        onConnect={() => void switchTo(true)}
       >
-        {st === 'different_account' && (
-          <div className="text-[13px] text-ink-2" data-testid="settings-instagram-different">
-            <p>This is a different Instagram account. Replace the old one, or keep it?</p>
-            <p className="mt-1 text-[12.5px] text-ink-3">
-              Orbit removes what came from the old account, then reads the new one.
-            </p>
-            <div className="mt-2 flex gap-2">
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={!!busy}
-                onClick={() =>
-                  run(
-                    'Replacing',
-                    () => connectInstagram(user.id, { replace: true }),
-                    'Replaced. Orbit is reading the new account.',
-                  )
-                }
-                data-testid="settings-instagram-replace"
-              >
-                Replace the old one
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!!busy}
-                onClick={() =>
-                  run(
-                    'Keeping',
-                    () => keepOldInstagram(user.id),
-                    'Kept the old account. The new one was let go.',
-                  )
-                }
-                data-testid="settings-instagram-keep"
-              >
-                Keep the old one
-              </Button>
-            </div>
-          </div>
-        )}
-        {setup && !on && (
-          <InstagramSetup
-            user={user}
-            onCancel={() => setSetup(false)}
-            onDone={(s) => {
-              setSetup(false);
-              if (s !== 'different_account')
-                toast.push({ text: 'Instagram is connected. Orbit is reading it now.', tone: 'good' });
-            }}
-          />
-        )}
-        {(on || off) && !setup && (
-          <div className="space-y-2">
-            {on && (
-              <label
-                className="flex items-start justify-between gap-3 text-[13px] text-ink-2"
-                data-testid="settings-instagram-share"
-              >
-                <span className="min-w-0">
-                  Let my Orbit friends find paths through who I follow on Instagram
-                  <span className="block text-[12.5px] text-ink-3">
-                    Only friends you accepted, and only to find a way in. Off unless you turn it on.
-                  </span>
-                </span>
-                <Switch
-                  checked={share}
-                  label="Let my Orbit friends find paths through who I follow on Instagram"
-                  busy={busy === 'Saving'}
-                  onChange={(next) => void run('Saving', () => setShareFollows(user.id, next))}
-                  data-testid="settings-instagram-share-switch"
+        <PanelBody
+          status={line}
+          actions={
+            <>
+              {(st === 'needs_reauth' || st === 'parked') && state === 'on' && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!!busy}
+                  onClick={() =>
+                    run(
+                      'Waiting for Instagram',
+                      () => connectInstagram(user.id),
+                      'Signed in to Instagram again.',
+                    )
+                  }
+                  data-testid="settings-instagram-reauth"
+                >
+                  Sign in again
+                </Button>
+              )}
+              {off && connected && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!!busy}
+                  onClick={() => void switchTo(true)}
+                  data-testid="settings-instagram-turn-on"
+                >
+                  Turn on
+                </Button>
+              )}
+            </>
+          }
+          foot={
+            (on || off) && !setup ? (
+              <>
+                {on && (
+                  <TextAction
+                    onClick={() => void switchTo(false)}
+                    disabled={!!busy}
+                    testId="settings-instagram-turn-off"
+                  >
+                    Turn off
+                  </TextAction>
+                )}
+                <RemoveLink
+                  onClick={() => setConfirming(true)}
+                  disabled={!!busy}
+                  testId="settings-instagram-remove"
                 />
-              </label>
-            )}
-            <RemoveLink
-              onClick={() => setConfirming(true)}
+              </>
+            ) : undefined
+          }
+        >
+          {st === 'different_account' && (
+            <div className="text-[13px] text-ink-2" data-testid="settings-instagram-different">
+              <p>This is a different Instagram account. Replace the old one, or keep it?</p>
+              <p className="mt-1 text-[12.5px] text-ink-3">
+                Orbit removes what came from the old account, then reads the new one.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!!busy}
+                  onClick={() =>
+                    run(
+                      'Replacing',
+                      () => connectInstagram(user.id, { replace: true }),
+                      'Replaced. Orbit is reading the new account.',
+                    )
+                  }
+                  data-testid="settings-instagram-replace"
+                >
+                  Replace the old one
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!!busy}
+                  onClick={() =>
+                    run(
+                      'Keeping',
+                      () => keepOldInstagram(user.id),
+                      'Kept the old account. The new one was let go.',
+                    )
+                  }
+                  data-testid="settings-instagram-keep"
+                >
+                  Keep the old one
+                </Button>
+              </div>
+            </div>
+          )}
+          {!on && !off && !setup && st !== 'different_account' && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => void switchTo(true)}
               disabled={!!busy}
-              testId="settings-instagram-remove"
+              data-testid="settings-instagram-panel-connect"
+            >
+              Connect Instagram
+            </Button>
+          )}
+          {setup && !on && (
+            <InstagramSetup
+              user={user}
+              onCancel={() => setSetup(false)}
+              onDone={(s) => {
+                setSetup(false);
+                if (s !== 'different_account')
+                  toast.push({ text: 'Instagram is connected. Orbit is reading it now.', tone: 'good' });
+              }}
             />
-          </div>
-        )}
-        {error && (
-          <p className="mt-2 text-[12.5px] text-bad" role="alert" data-testid="settings-instagram-error">
-            {error}
-          </p>
-        )}
-      </IntegrationRow>
+          )}
+          {on && !setup && (
+            <label
+              className="flex items-start justify-between gap-3 text-[13px] text-ink-2"
+              data-testid="settings-instagram-share"
+            >
+              <span className="min-w-0">
+                Let my Orbit friends find paths through who I follow on Instagram
+                <span className="block text-[12.5px] text-ink-3">
+                  Only friends you accepted, and only to find a way in. Off unless you turn it on.
+                </span>
+              </span>
+              <Switch
+                checked={share}
+                label="Let my Orbit friends find paths through who I follow on Instagram"
+                busy={busy === 'Saving'}
+                onChange={(next) => void run('Saving', () => setShareFollows(user.id, next))}
+                data-testid="settings-instagram-share-switch"
+              />
+            </label>
+          )}
+          {error && (
+            <p className="text-[12.5px] text-bad" role="alert" data-testid="settings-instagram-error">
+              {error}
+            </p>
+          )}
+          <PanelNote testId="settings-instagram-privacy">{INSTAGRAM_PRIVACY}</PanelNote>
+        </PanelBody>
+      </ConnectorRow>
       <RemoveConfirm
         open={confirming}
         name="Instagram"
@@ -503,6 +561,7 @@ export function XRow({ user }: { user: User }) {
   const offered = useSocialOffered(user.id, 'x');
   const state = useSocialState(user.id, 'x');
   const status = useSocialStatus(user.id, 'x');
+  const panel = useConnectorPanel('x');
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
@@ -525,11 +584,12 @@ export function XRow({ user }: { user: User }) {
     params.delete('x');
     setParams(params, { replace: true });
   }, [offered, back]);
-  if (!offered) return null;
   const st = status?.status;
   const connected = st ? st === 'active' || st === 'needs_reauth' : state === 'on' || state === 'off';
   const on = state === 'on' && connected;
   const off = state === 'off';
+  useConnectorReport('x', offered ? { name: 'X', connected: on } : undefined);
+  if (!offered) return null;
   const run = async (label: string, fn: () => Promise<{ ok: boolean; message?: string }>, done?: string) => {
     setError(undefined);
     setBusy(label);
@@ -541,11 +601,13 @@ export function XRow({ user }: { user: User }) {
       setBusy(undefined);
     }
   };
+  // on: back on when it was only turned off, else what Orbit stores and the sign-in, in the panel
   const switchTo = (next: boolean) => {
     if (next && state === 'off' && connected)
       return run('Turning on', () => switchSocial(user.id, 'x', 'on'), 'X is on. It counts in paths again.');
     if (next) {
       setConsent(true);
+      panel.show();
       return;
     }
     return run(
@@ -587,9 +649,17 @@ export function XRow({ user }: { user: User }) {
         {state === 'removed' ? 'Removed · nothing from X is kept' : 'Not connected'}
       </RowStatus>
     );
+  const rowState: ConnectorState | undefined =
+    on && st === 'needs_reauth'
+      ? { tone: 'warn', label: 'Signed out' }
+      : on
+        ? { tone: 'good', label: 'Connected' }
+        : off
+          ? { tone: 'off', label: 'Off' }
+          : undefined;
   return (
     <>
-      <IntegrationRow
+      <ConnectorRow
         testId="settings-x"
         mark={
           <AppMark logo="x.com">
@@ -597,51 +667,90 @@ export function XRow({ user }: { user: User }) {
           </AppMark>
         }
         name="X"
-        status={line}
-        line={<span data-testid="settings-x-privacy">{X_PRIVACY}</span>}
-        actions={
-          <>
-            {on && st === 'needs_reauth' && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!!busy}
-                onClick={() => setConsent(true)}
-                data-testid="settings-x-reauth"
-              >
-                Sign in again
-              </Button>
-            )}
-            <Switch
-              checked={on}
-              label="X"
-              busy={!!busy}
-              title={on ? 'Turn X off' : 'Turn X on'}
-              onChange={(next) => void switchTo(next)}
-              data-testid="settings-x-switch"
-            />
-          </>
-        }
+        line="Follows and messages, to find warmer ways in."
+        panel={panel}
+        state={rowState}
+        busy={busy}
+        onConnect={() => void switchTo(true)}
       >
-        {consent && (!on || st === 'needs_reauth') && (
-          <XConsent
-            user={user}
-            onCancel={() => setConsent(false)}
-            onDone={() => {
-              setConsent(false);
-              toast.push({ text: 'X is connected.', tone: 'good' });
-            }}
-          />
-        )}
-        {(on || off) && !consent && (
-          <RemoveLink onClick={() => setConfirming(true)} disabled={!!busy} testId="settings-x-remove" />
-        )}
-        {error && (
-          <p className="mt-2 text-[12.5px] text-bad" role="alert" data-testid="settings-x-error">
-            {error}
-          </p>
-        )}
-      </IntegrationRow>
+        <PanelBody
+          status={line}
+          actions={
+            <>
+              {on && st === 'needs_reauth' && !consent && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!!busy}
+                  onClick={() => setConsent(true)}
+                  data-testid="settings-x-reauth"
+                >
+                  Sign in again
+                </Button>
+              )}
+              {off && connected && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!!busy}
+                  onClick={() => void switchTo(true)}
+                  data-testid="settings-x-turn-on"
+                >
+                  Turn on
+                </Button>
+              )}
+              {!on && !off && !consent && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!!busy}
+                  onClick={() => void switchTo(true)}
+                  data-testid="settings-x-panel-connect"
+                >
+                  Connect X
+                </Button>
+              )}
+            </>
+          }
+          foot={
+            (on || off) && !consent ? (
+              <>
+                {on && (
+                  <TextAction
+                    onClick={() => void switchTo(false)}
+                    disabled={!!busy}
+                    testId="settings-x-turn-off"
+                  >
+                    Turn off
+                  </TextAction>
+                )}
+                <RemoveLink
+                  onClick={() => setConfirming(true)}
+                  disabled={!!busy}
+                  testId="settings-x-remove"
+                />
+              </>
+            ) : undefined
+          }
+        >
+          {consent && (!on || st === 'needs_reauth') && (
+            <XConsent
+              user={user}
+              onCancel={() => setConsent(false)}
+              onDone={() => {
+                setConsent(false);
+                toast.push({ text: 'X is connected.', tone: 'good' });
+              }}
+            />
+          )}
+          {error && (
+            <p className="text-[12.5px] text-bad" role="alert" data-testid="settings-x-error">
+              {error}
+            </p>
+          )}
+          <PanelNote testId="settings-x-privacy">{X_PRIVACY}</PanelNote>
+        </PanelBody>
+      </ConnectorRow>
       <RemoveConfirm
         open={confirming}
         name="X"

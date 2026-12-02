@@ -1,8 +1,8 @@
 /**
- * Texts from the Mac's Messages (plan 43 §6): the row in Settings, Integrations, under Network, and the setup the
+ * Texts from the Mac's Messages (plan 43 §6): the row in Settings, Integrations, under Sources, and the setup the
  * onboarding step uses too. Shown only on a Mac, and only when this Orbit offers Texts.
  *
- * The row has one switch and the four states of plan 43 §3.1: Not connected, On (people, conversations, the last
+ * The row has Connect, or where it stands and Manage; its panel holds the four states of plan 43 §3.1: Not connected, On (people, conversations, the last
  * update and Update), Off (everything kept, hidden from closeness and paths) and Removed ("Remove what Orbit took"
  * deletes it). Turning it on the first time opens the setup: where the Messages folder is, picking it (or the files),
  * then the exported contacts file.
@@ -31,8 +31,17 @@ import {
   readSavedFolder,
 } from '../integrations/messagesFolder';
 import { isServerUser } from '../integrations/orbitApi';
-import { Button, Modal, relDate, Spinner, Switch, useToast } from '../ui';
-import { AppMark, IntegrationRow, RowStatus } from './IntegrationRow';
+import { Button, Modal, relDate, Spinner, useToast } from '../ui';
+import { AppMark, RowStatus } from './IntegrationRow';
+import {
+  ConnectorRow,
+  type ConnectorState,
+  PanelBody,
+  PanelNote,
+  TextAction,
+  useConnectorPanel,
+  useConnectorReport,
+} from './settings/Connector';
 
 /** Texts are shown to this student: on a Mac, when the owner offers them. Undefined while the answer loads. */
 export function useTextsOffered(userId: string | undefined): boolean | undefined {
@@ -63,10 +72,21 @@ export function TextsRow({ user }: { user: User }) {
     async () => ({ folder: await hasSavedFolder(user.id), contacts: await hasSavedContacts(user.id) }),
     [user.id],
   );
+  const panel = useConnectorPanel('texts');
   const [setup, setSetup] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
+  useConnectorReport(
+    'texts',
+    offered && status
+      ? {
+          name: 'Texts',
+          connected: status.state === 'on' && status.imported,
+          lastSyncedAt: status.lastSyncedAt,
+        }
+      : undefined,
+  );
   if (!offered || !status) return null;
   const signedIn = isServerUser(user.id);
   const { state } = status;
@@ -74,9 +94,10 @@ export function TextsRow({ user }: { user: User }) {
   const off = state === 'off' && status.imported;
   const switchTo = async (next: boolean) => {
     setError(undefined);
-    // nothing kept yet: on starts with the setup
+    // nothing kept yet: on starts with the setup, in the panel
     if (next && !status.imported) {
       setSetup(true);
+      panel.show();
       return;
     }
     setBusy(next ? 'Turning on' : 'Turning off');
@@ -129,9 +150,16 @@ export function TextsRow({ user }: { user: User }) {
       setBusy(undefined);
     }
   };
+  const rowState: ConnectorState | undefined = on
+    ? status.error
+      ? { tone: 'warn', label: 'Not sent' }
+      : { tone: 'good', label: 'Connected' }
+    : off
+      ? { tone: 'off', label: 'Off' }
+      : undefined;
   return (
     <>
-      <IntegrationRow
+      <ConnectorRow
         testId="settings-texts"
         mark={
           <AppMark>
@@ -139,80 +167,110 @@ export function TextsRow({ user }: { user: User }) {
           </AppMark>
         }
         name="Texts"
-        status={
-          busy ? (
-            <RowStatus tone="muted" testId="settings-texts-status">
-              <Spinner /> {busy}
-            </RowStatus>
-          ) : on ? (
-            <RowStatus tone={status.error ? 'bad' : 'good'} testId="settings-texts-status">
-              <Check size={12} /> On · {importSummary(status)}
-              {status.lastSyncedAt ? ` · updated ${relDate(status.lastSyncedAt)}` : ''}
-              {status.error ? " · not sent to Orbit's server" : ''}
-            </RowStatus>
-          ) : off ? (
-            <RowStatus tone="muted" testId="settings-texts-status">
-              Off · kept, left out of closeness and paths
-            </RowStatus>
-          ) : (
-            <RowStatus tone="muted" testId="settings-texts-status">
-              {state === 'removed' ? 'Removed · nothing from your texts is kept' : 'Not connected'}
-            </RowStatus>
-          )
-        }
-        line={<span data-testid="settings-texts-privacy">{textsPrivacyLine(signedIn)}</span>}
-        actions={
-          <>
-            {on && !setup && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={update}
-                disabled={!!busy}
-                data-testid="settings-texts-update"
-              >
-                Update
-              </Button>
-            )}
-            <Switch
-              checked={on}
-              label="Texts"
-              busy={!!busy}
-              title={on ? 'Turn texts off' : 'Turn texts on'}
-              onChange={(next) => void switchTo(next)}
-              data-testid="settings-texts-switch"
-            />
-          </>
-        }
+        line="Who you text, so Orbit sees who you are close to."
+        panel={panel}
+        state={rowState}
+        busy={busy}
+        onConnect={() => void switchTo(true)}
       >
-        {setup && (
-          <TextsSetup
-            user={user}
-            contactsKept={!!saved?.contacts}
-            onDone={(r) => {
-              setSetup(false);
-              toast.push({ text: `Texts imported: ${importSummary(r)}.`, tone: 'good' });
-            }}
-            onCancel={() => setSetup(false)}
-          />
-        )}
-        {(on || off) && !setup && (
-          <button
-            type="button"
-            className="text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-bad"
-            onClick={() => setConfirming(true)}
-            disabled={!!busy}
-            data-testid="settings-texts-remove"
-          >
-            Remove what Orbit took
-          </button>
-        )}
-        {error && (
-          <p className="mt-2 text-[12.5px] text-bad" role="alert" data-testid="settings-texts-error">
-            {error}
-          </p>
-        )}
-      </IntegrationRow>
+        <PanelBody
+          status={
+            busy ? (
+              <RowStatus tone="muted" testId="settings-texts-status">
+                <Spinner /> {busy}
+              </RowStatus>
+            ) : on ? (
+              <RowStatus tone={status.error ? 'bad' : 'good'} testId="settings-texts-status">
+                <Check size={12} /> On · {importSummary(status)}
+                {status.lastSyncedAt ? ` · updated ${relDate(status.lastSyncedAt)}` : ''}
+                {status.error ? " · not sent to Orbit's server" : ''}
+              </RowStatus>
+            ) : off ? (
+              <RowStatus tone="muted" testId="settings-texts-status">
+                Off · kept, left out of closeness and paths
+              </RowStatus>
+            ) : (
+              <RowStatus tone="muted" testId="settings-texts-status">
+                {state === 'removed' ? 'Removed · nothing from your texts is kept' : 'Not connected'}
+              </RowStatus>
+            )
+          }
+          actions={
+            setup ? undefined : (
+              <>
+                {on && (
+                  <Button size="sm" onClick={update} disabled={!!busy} data-testid="settings-texts-update">
+                    Update
+                  </Button>
+                )}
+                {off && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => void switchTo(true)}
+                    disabled={!!busy}
+                    data-testid="settings-texts-turn-on"
+                  >
+                    Turn on
+                  </Button>
+                )}
+                {!on && !off && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => void switchTo(true)}
+                    disabled={!!busy}
+                    data-testid="settings-texts-panel-connect"
+                  >
+                    Set up texts
+                  </Button>
+                )}
+              </>
+            )
+          }
+          foot={
+            (on || off) && !setup ? (
+              <>
+                {on && (
+                  <TextAction
+                    onClick={() => void switchTo(false)}
+                    disabled={!!busy}
+                    testId="settings-texts-turn-off"
+                  >
+                    Turn off
+                  </TextAction>
+                )}
+                <TextAction
+                  tone="bad"
+                  onClick={() => setConfirming(true)}
+                  disabled={!!busy}
+                  testId="settings-texts-remove"
+                >
+                  Remove what Orbit took
+                </TextAction>
+              </>
+            ) : undefined
+          }
+        >
+          {setup && (
+            <TextsSetup
+              user={user}
+              contactsKept={!!saved?.contacts}
+              onDone={(r) => {
+                setSetup(false);
+                toast.push({ text: `Texts imported: ${importSummary(r)}.`, tone: 'good' });
+              }}
+              onCancel={() => setSetup(false)}
+            />
+          )}
+          {error && (
+            <p className="text-[12.5px] text-bad" role="alert" data-testid="settings-texts-error">
+              {error}
+            </p>
+          )}
+          <PanelNote testId="settings-texts-privacy">{textsPrivacyLine(signedIn)}</PanelNote>
+        </PanelBody>
+      </ConnectorRow>
       <Modal open={confirming} onClose={() => setConfirming(false)} title="Remove your texts?" width={440}>
         <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="settings-texts-confirm">
           <p>

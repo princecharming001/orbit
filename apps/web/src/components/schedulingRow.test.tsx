@@ -104,7 +104,7 @@ describe('Settings, Scheduling: Cal.com and Calendly rows', () => {
     const field = q('[data-testid="settings-calendly-page"]') as HTMLInputElement;
     expect(field).not.toBeNull();
     // the hint says no key is needed; Calendly offers no API key path
-    expect(q('[data-testid="settings-calendly"]')!.textContent).toMatch(/no key\s+needed/);
+    expect(q('[data-testid="settings-calendly-panel"]')!.textContent).toMatch(/no key\s+needed/);
     expect(q('[data-testid="settings-calcom-use-key"]')).toBeNull();
     await type(field, 'https://calendly.com/sam-o');
     await act(async () => q('[data-testid="settings-calendly-page-save"]')!.click());
@@ -139,7 +139,11 @@ describe('Settings, Scheduling: Cal.com and Calendly rows', () => {
   it('with sign-in set up, the row offers the booking link as the quieter way in', async () => {
     live(() => ({ ok: true, calcom: 'cal_client', fathom: null, calendly: 'cly_client' }));
     await mount();
+    await act(async () => q('[data-testid="settings-calcom-open"]')!.click());
+    await settle();
     expect(q('[data-testid="settings-calcom-use-link"]')).not.toBeNull();
+    await act(async () => q('[data-testid="settings-calendly-open"]')!.click());
+    await settle();
     expect(q('[data-testid="settings-calendly-use-link"]')).not.toBeNull();
     await act(async () => q('[data-testid="settings-calendly-use-link"]')!.click());
     await settle();

@@ -1,6 +1,6 @@
 /**
  * Long-term memory (plan 16 §10, plan 17 §G): durable things the student told Orbit, which the chat can recall and
- * the student can see and delete (Settings, Memory). Signed in to an Orbit account they live on the server; otherwise
+ * the student can ask about and have forgotten in the chat. Signed in to an Orbit account they live on the server; otherwise
  * in this browser (engine/memoryLocal.ts), with the same calls and the same shapes.
  */
 import type { ChatTurn, MemoryItem, MemoryKind, User } from '@orbit/core';
