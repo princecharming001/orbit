@@ -36,8 +36,13 @@ import { useFeature } from '../engine/features';
 import { useRolePlaces } from '../engine/rolePlaces';
 import {
   actOnMatch,
+  atCompany,
   bestStretches,
+  type CompanyFetch,
   capPerCompany,
+  companyKeyOfName,
+  companyNamed,
+  companyRoles,
   DEFAULT_FILTERS,
   FEW_ROLES,
   filterMatches,
@@ -46,6 +51,7 @@ import {
   keptProfile,
   keptSearch,
   liftedCompanies,
+  matchesQuery,
   moreAtCompanies,
   moreForFilters,
   narrows,
@@ -54,6 +60,8 @@ import {
   pathOf,
   pathsFor,
   placeOptions,
+  postingFor,
+  postingUrlKey,
   proposedProfile,
   type RoleFilters,
   type RoleIntro,
@@ -62,10 +70,12 @@ import {
   readClosely,
   readWhen,
   refreshMatches,
+  roleAtLink,
   roleOpened,
   rolesMode,
   runSearch,
   savedMatches,
+  scorePosting,
   searchRunning,
   sortMatches,
   syncProfile,
@@ -76,9 +86,10 @@ import {
 } from '../engine/roles';
 import { introsFor } from '../engine/rolesWayIn';
 import { planForPosting } from '../engine/targetPlan';
+import { isJobLink } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { Button, Drawer, EmptyState, PageHeader, SkeletonRows, Tabs, useToast, useWorking } from '../ui';
+import { Button, cx, Drawer, EmptyState, PageHeader, SkeletonRows, Tabs, useToast, useWorking } from '../ui';
 
 type View = 'roles' | 'saved' | 'applied' | 'companies';
 
@@ -272,17 +283,176 @@ function RolesBody({ user }: { user: User }) {
     [table, paths, targets, watchList, place.filters.minFit],
   );
 
+  // ---- plan 48: what the search box names: a posting's link, or a company ----
+  const query = place.filters.query.trim();
+  const inForYou = place.view === 'roles';
+  // a job link pasted in the box: the role it names among theirs, else the posting read and scored now
+  const link = inForYou && isJobLink(query) && postingUrlKey(query) ? query : undefined;
+  const linkKey = link ? postingUrlKey(link) : undefined;
+  const everyMatch = useMemo(() => (rows ?? []).map((r) => r.match), [rows]);
+  const [linkRead, setLinkRead] = useState<{
+    key: string;
+    phase: 'reading' | 'done' | 'problem' | 'offline';
+    id?: string;
+  }>();
+  const linked = useMemo(() => {
+    if (!link) return undefined;
+    const at = roleAtLink(everyMatch, link);
+    // known: theirs before the link was pasted, not the posting read for it just now
+    if (at) return { match: at, known: !(linkRead?.key === linkKey && linkRead?.phase === 'done') };
+    const readId = linkRead?.key === linkKey ? linkRead?.id : undefined;
+    const read = readId ? everyMatch.find((m) => m.id === readId) : undefined;
+    return read ? { match: read, known: false } : undefined;
+  }, [link, linkKey, everyMatch, linkRead]);
+  const linkAt = useRef<string | undefined>(undefined);
+  linkAt.current = linkKey;
+  useEffect(() => {
+    if (!link || !linkKey || linked) return;
+    if (linkRead?.key === linkKey && linkRead.phase !== 'offline') return;
+    if (!online) {
+      setLinkRead({ key: linkKey, phase: 'offline' });
+      return;
+    }
+    // a link typed a letter at a time is read once it stops changing
+    const timer = setTimeout(() => {
+      setLinkRead({ key: linkKey, phase: 'reading' });
+      void scorePosting(user, { url: link }).then((r) => {
+        if (linkAt.current !== linkKey) return;
+        setLinkRead(
+          r.ok
+            ? { key: linkKey, phase: 'done', id: r.match.id }
+            : { key: linkKey, phase: r.offline ? 'offline' : 'problem' },
+        );
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+    // by the link's key and whether the role is found, not each render's objects
+  }, [linkKey, !!linked, online]);
+  // a role already theirs opens at once (a role read just now is listed, and opens with a tap)
+  const linkOpened = useRef<string | undefined>(undefined);
+  const linkedId = linked?.known ? linked.match.id : undefined;
+  useEffect(() => {
+    if (!linkKey || !linkedId || linkOpened.current === linkKey) return;
+    linkOpened.current = linkKey;
+    const m = everyMatch.find((x) => x.id === linkedId);
+    if (m && params.get('role') !== m.id) open(m);
+  }, [linkKey, linkedId]);
+
+  // a company: a role's, a target's, one watched, one in their network, or one with its own careers site
+  const orgHere = useLiveQuery(
+    async () =>
+      !link && query.length >= 2
+        ? ((await db.organizations.where('nameNormalized').equals(companyKeyOfName(query)).first())?.name ??
+          null)
+        : null,
+    [link, query],
+  );
+  const named = link ? undefined : companyNamed(query, [...companies, ...(orgHere ? [orgHere] : [])]);
+  // words that may be a company: one to three of them, and no role listed has them anywhere
+  const guess =
+    !link &&
+    !named &&
+    inForYou &&
+    query.length >= 3 &&
+    query.split(/\s+/).length <= 3 &&
+    /^[\p{L}\p{N} .&'-]+$/u.test(query) &&
+    table.length > 0 &&
+    !table.some((m) => matchesQuery(m, query))
+      ? query
+      : undefined;
+  const asking = named ?? guess;
+  const askKey = asking ? `${companyKeyOfName(asking)}|${named ? 'k' : 'g'}` : undefined;
+  const [co, setCo] = useState<{
+    key: string;
+    phase: 'asking' | 'fetching' | 'done';
+    result?: CompanyFetch;
+  }>();
+  const askAt = useRef<string | undefined>(undefined);
+  askAt.current = askKey;
+  useEffect(() => {
+    if (!asking || !askKey || !inForYou || !kept) return;
+    if (co?.key === askKey && (co.phase !== 'done' || co.result?.ok || !online)) return;
+    if (!online) {
+      setCo({ key: askKey, phase: 'done', result: { ok: false, offline: true, message: '' } });
+      return;
+    }
+    const timer = setTimeout(() => {
+      setCo({ key: askKey, phase: 'asking' });
+      void companyRoles(user, asking, {
+        guess: !named,
+        onFetching: () => askAt.current === askKey && setCo({ key: askKey, phase: 'fetching' }),
+      }).then((result) => {
+        if (askAt.current === askKey) setCo({ key: askKey, phase: 'done', result });
+      });
+      // words that may not be a company wait for the typing to stop a little longer: each look is one of the day's
+    }, named ? 500 : 900);
+    return () => clearTimeout(timer);
+  }, [askKey, inForYou, online, !!kept]);
+  const coHere = co?.key === askKey ? co : undefined;
+  const coFound = coHere?.result?.ok ? coHere.result : undefined;
+  // the company the list keeps to: one Orbit knows, or words the server found a company for
+  const company = named ?? (coFound?.known && guess ? coFound.company : undefined);
+  const companyRows = useMemo(() => {
+    if (!company) return [];
+    const ids = new Set(coFound?.ids ?? []);
+    // every role at the company, whatever its fit: they asked for it by name
+    return sortMatches(
+      filterMatches(
+        table.filter((m) => atCompany(m, company) || ids.has(m.id)),
+        { ...place.filters, query: '', minFit: 0 },
+        kinds,
+        ways,
+      ),
+      place.filters.sort,
+      paths,
+      intros,
+    );
+  }, [company, coFound, table, place.filters, kinds, ways, paths, intros]);
+  const shownName = coFound?.company ?? company ?? asking;
+  const searchLine = link
+    ? linked
+      ? { text: 'The role at that link', kind: 'link' }
+      : linkRead?.key === linkKey && linkRead?.phase === 'offline'
+        ? { text: 'You are offline. Orbit reads the link when you are back online.', kind: 'offline' }
+        : linkRead?.key === linkKey && linkRead?.phase === 'problem'
+          ? { text: "That link did not open as a job posting. Try the posting's own page.", kind: 'problem' }
+          : { text: 'Reading the posting…', kind: 'reading' }
+    : asking && coHere && (coHere.phase === 'fetching' || (coHere.phase === 'asking' && named))
+      ? { text: `Fetching open roles at ${shownName}…`, kind: 'fetching' }
+      : company && coHere?.phase === 'done' && !companyRows.length
+        ? coHere.result && !coHere.result.ok && coHere.result.offline
+          ? {
+              text: `You are offline. Orbit looks for roles at ${shownName} when you are back online.`,
+              kind: 'offline',
+            }
+          : coFound?.capped && !coFound.ids.length
+            ? {
+                text: `Orbit has looked up as many companies as it can for you today. It looks for ${shownName} again tomorrow.`,
+                kind: 'capped',
+              }
+            : coFound && !coFound.ids.length
+              ? coFound.open > 0
+                ? { text: `No open roles at ${shownName} fit your level right now.`, kind: 'none' }
+                : { text: `No open roles found at ${shownName} right now.`, kind: 'none' }
+              : undefined
+        : undefined;
+
   // the cards the open tab lists
-  const listed =
-    place.view === 'saved'
-      ? sortMatches(savedOnly, 'newest')
-      : place.view === 'applied'
-        ? sortMatches(applied, 'newest')
-        : filtered.length
-          ? capped.rows
-          : stretches.length && fitFloor(place.filters.minFit) >= 50
-            ? stretches
-            : [];
+  const listed = link
+    ? linked
+      ? [linked.match]
+      : []
+    : company && inForYou
+      ? companyRows
+      : place.view === 'saved'
+        ? sortMatches(savedOnly, 'newest')
+        : place.view === 'applied'
+          ? sortMatches(applied, 'newest')
+          : filtered.length
+            ? capped.rows
+            : stretches.length && fitFloor(place.filters.minFit) >= 50
+              ? stretches
+              : [];
 
   // the role open beside the list: from the address (a chat card's row, a link), a click here, or on a wide screen
   // the first one listed
@@ -334,10 +504,17 @@ function RolesBody({ user }: { user: User }) {
     return () => clearTimeout(timer);
     // by the role's id and whether it is read, not each render's object
   }, [openedId, openedEstimate, run.phase, online, user]);
+  // a role read before its posting's own lists came with it: they are asked for as it opens (free, no new read)
+  const openedBare = !!opened && !opened.posting && !openedEstimate;
+  useEffect(() => {
+    if (opened && openedBare && online) void postingFor(user, opened);
+  }, [openedId, openedBare, online, user]);
 
   // the filters leave few roles: more that pass them are asked for (free, each with its estimate)
   const few =
     place.view === 'roles' &&
+    !link &&
+    !asking &&
     !!search?.done &&
     run.phase !== 'running' &&
     online &&
@@ -466,7 +643,8 @@ function RolesBody({ user }: { user: User }) {
   );
   const forYou = <Button onClick={() => set({ view: 'roles' })}>See roles for you</Button>;
   const empty =
-    place.view === 'saved' ? (
+    // a link or a company searched for: its own line above says what there is
+    link || (company && inForYou) ? null : place.view === 'saved' ? (
       <RolesEmpty
         icon={<Bookmark size={18} aria-hidden />}
         title="Nothing saved yet"
@@ -505,7 +683,7 @@ function RolesBody({ user }: { user: User }) {
     ) : null;
   // under the list, quietly: the companies with more roles than the two shown
   const moreRows =
-    place.view === 'roles' && moreAt.length > 0 && filtered.length > 0 ? (
+    place.view === 'roles' && !link && !company && moreAt.length > 0 && filtered.length > 0 ? (
       <ul
         className="divide-y divide-line-2 border-t border-line-2"
         aria-label="More roles at these companies"
@@ -670,7 +848,19 @@ function RolesBody({ user }: { user: User }) {
               </span>
             </div>
           )}
+          {place.view === 'roles' && searchLine && (
+            <p
+              className={cx('mb-3 text-[13px]', searchLine.kind === 'link' ? 'text-ink-3' : 'text-ink-2')}
+              aria-live="polite"
+              data-testid="roles-search-line"
+              data-kind={searchLine.kind}
+            >
+              {searchLine.text}
+            </p>
+          )}
           {place.view === 'roles' &&
+            !link &&
+            !company &&
             stretches.length > 0 &&
             !filtered.length &&
             fitFloor(place.filters.minFit) >= 50 && (

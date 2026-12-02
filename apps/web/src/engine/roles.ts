@@ -31,6 +31,7 @@ import {
   levelsFor,
   type MatchStatus,
   normalizeCompany,
+  ownCareers,
   type PostingInfo,
   type ProfileLevel,
   type ProfileLines,
@@ -114,6 +115,9 @@ export function resetRolesForTests(): void {
   asked.clear();
   reading.clear();
   tried.clear();
+  companiesAsked.clear();
+  postingAsked.clear();
+  companyPollMs = undefined;
 }
 
 const OFF: ApiFailure = {
@@ -948,15 +952,196 @@ export async function watchCompany(
 export async function scorePosting(
   user: Pick<User, 'id'>,
   input: { url?: string; text?: string },
-): Promise<{ ok: true; match: RoleMatch } | { ok: false; message: string }> {
+): Promise<{ ok: true; match: RoleMatch } | { ok: false; message: string; offline?: boolean }> {
   const r = await rolesCall(user.id, '/roles/score', input);
-  if (!r.ok) return { ok: false, message: r.message };
+  if (!r.ok) return { ok: false, message: r.message, ...(r.reason === 'network' ? { offline: true } : {}) };
   if (!r.value.match) return { ok: false, message: r.value.problem ?? 'Orbit could not score that posting.' };
   await keepMatches(user.id, [r.value.match], PASTED);
   void audit(user.id, 'roles.scored', {
     metadata: { company: r.value.match.job.companyName, score: r.value.match.fit?.score },
   });
   return { ok: true, match: r.value.match };
+}
+
+// ---- plan 48: a job link in the search box --------------------------------------------------------------------------
+
+/** What a link carries for whoever shared it, not for the posting: left out when two links are compared. */
+const TRACKING =
+  /^(utm_.*|gh_src|gclid|fbclid|msclkid|dclid|yclid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok|igshid|li_fat_id|ref|ref_?src|referrer|refid|trk|trkinfo|trackingid|src|source|lever-source(\[\])?|lever-origin|ashby_source|ebp|recommendedflavor|alternatechannel|lipi|campaign|medium)$/i;
+
+/**
+ * A posting's link in one form, for finding the role it names among the student's: the host without "www", the path
+ * without a trailing slash or "/apply", and the query without what tracks who shared it (`utm_source`, Greenhouse's
+ * `gh_src`, LinkedIn's `refId` and `trackingId`). A LinkedIn job is its number, whichever of its links it came by.
+ * Undefined when it is not a web address.
+ */
+export function postingUrlKey(raw: string): string | undefined {
+  const t = raw.trim();
+  if (!t || /\s/.test(t)) return undefined;
+  let u: URL;
+  try {
+    u = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`);
+  } catch {
+    return undefined;
+  }
+  if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return undefined;
+  const host = u.hostname
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .replace(/^job-boards\./, 'boards.');
+  let path = u.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // a malformed escape: the path as written
+  }
+  if (/(^|\.)linkedin\.com$/.test(host)) {
+    const id =
+      /\/jobs\/view\/(?:[^/]*?-)?(\d{6,})/.exec(path)?.[1] ?? u.searchParams.get('currentJobId') ?? undefined;
+    if (id) return `linkedin.com/jobs/view/${id}`;
+  }
+  path = path
+    .replace(/\/(apply|application)\/?$/i, '')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+  const params = [...u.searchParams.entries()]
+    .filter(([k]) => !TRACKING.test(k))
+    .map(([k, v]) => `${k.toLowerCase()}=${v}`)
+    .sort();
+  return `${host}${path}${params.length ? `?${params.join('&')}` : ''}`;
+}
+
+/** The role a posting's link names among the given ones: its listing's link or where it applies, compared by key. */
+export function roleAtLink(matches: RoleMatch[], url: string): RoleMatch | undefined {
+  const key = postingUrlKey(url);
+  if (!key) return undefined;
+  const at = (m: RoleMatch) => [m.job.url, m.job.applyUrl].some((u) => !!u && postingUrlKey(u) === key);
+  // one the student can act on before one they hid
+  return matches.find((m) => at(m) && m.status !== 'dismissed') ?? matches.find(at);
+}
+
+// ---- plan 48: a company's roles, found when the search names it -------------------------------------------------------
+
+/** A company key for a name, as the server keeps one ("Stripe, Inc." and "stripe" are "stripe"). */
+export const companyKeyOfName = (name: string) => normalizeCompany(name) || name.trim().toLowerCase();
+
+/**
+ * The company the search box names, when it names one Orbit knows: the whole query is a company's name (a role's, a
+ * target's, one watched, one the student's network works at, or a company with its own careers site). Undefined for
+ * a title, a skill or words that are not a company Orbit knows.
+ */
+export function companyNamed(query: string, known: Iterable<string>): string | undefined {
+  const q = query.trim();
+  if (!q || q.length < 2 || /^https?:|\//i.test(q) || q.split(/\s+/).length > 4) return undefined;
+  const key = companyKeyOfName(q);
+  if (!key) return undefined;
+  for (const name of known) if (name && companyKeyOfName(name) === key) return name;
+  return ownCareers(q)?.name;
+}
+
+/** Whether a role is at the company named (by key: "Jane Street" is "Jane Street Capital" only when both say so). */
+export const atCompany = (m: RoleMatch, company: string) =>
+  companyKeyOfName(m.job.companyName) === companyKeyOfName(company);
+
+/** How long to wait before asking again while a company's roles are looked for, and how many times at most. */
+export const COMPANY_POLL_MS = 2500;
+const COMPANY_POLLS = 16;
+let companyPollMs: number | undefined;
+/** Test hook: ask again sooner. */
+export function setCompanyPollForTests(ms: number | undefined): void {
+  companyPollMs = ms;
+}
+
+export type CompanyFetch =
+  | {
+      ok: true;
+      company: string;
+      known: boolean;
+      /** the roles at the company now kept, by id */
+      ids: string[];
+      /** open roles there at any level */
+      open: number;
+      capped?: boolean;
+    }
+  | { ok: false; offline?: boolean; message: string };
+
+/** companies asked about this visit, by student: answered once, then from the kept rows */
+const companiesAsked = new Map<string, Promise<CompanyFetch>>();
+
+/**
+ * One company's open roles for the student, from the pool or looked for on demand (POST /roles/company): asked again
+ * while the server is still looking, each answer's rows kept under the search so the list shows them. `guess`: the
+ * words may not be a company; the server takes only a board that names itself so. Asked once a visit per company.
+ */
+export function companyRoles(
+  user: Pick<User, 'id'>,
+  company: string,
+  o: { guess?: boolean; onFetching?: () => void } = {},
+): Promise<CompanyFetch> {
+  const key = `${user.id}|${companyKeyOfName(company)}|${o.guess ? 'g' : 'k'}`;
+  const had = companiesAsked.get(key);
+  if (had) return had;
+  const p = tracked(companyNow(user, company, o)).then((r) => {
+    // a failure is asked again on the next search for it
+    if (!r.ok) companiesAsked.delete(key);
+    return r;
+  });
+  companiesAsked.set(key, p);
+  return p;
+}
+
+async function companyNow(
+  user: Pick<User, 'id'>,
+  company: string,
+  o: { guess?: boolean; onFetching?: () => void },
+): Promise<CompanyFetch> {
+  for (let i = 0; i < COMPANY_POLLS; i++) {
+    const r = await rolesCall(user.id, '/roles/company', { company, ...(o.guess ? { guess: true } : {}) });
+    if (!r.ok) return { ok: false, message: r.message, ...(r.reason === 'network' ? { offline: true } : {}) };
+    const v = r.value;
+    const search = await keptSearch(user.id);
+    const under = v.searchId ?? search?.searchId;
+    if (v.matches.length)
+      await keepMatches(user.id, v.matches, under ? moreOf(under) : undefined, { known: 'stay' });
+    if (v.state === 'ready') {
+      if (v.matches.length || v.via)
+        void audit(user.id, 'roles.company', {
+          metadata: { company: v.company, found: v.matches.length, via: v.via ?? 'pool' },
+        });
+      return {
+        ok: true,
+        company: v.company,
+        known: v.known,
+        ids: v.matches.map((m) => m.id),
+        open: v.open,
+        ...(v.capped ? { capped: true } : {}),
+      };
+    }
+    o.onFetching?.();
+    await new Promise((res) => setTimeout(res, companyPollMs ?? COMPANY_POLL_MS));
+  }
+  return { ok: false, message: 'Orbit is still looking. Search again in a minute.' };
+}
+
+/** read rows opened this visit whose posting's own lists were asked for */
+const postingAsked = new Set<string>();
+
+/**
+ * The open role's posting lists (plan 48), for a role read closely before its lists came with it: asked for once a
+ * visit (free: `/roles/score` with the id answers a read role as it is, with its lists).
+ */
+export function postingFor(user: Pick<User, 'id'>, match: RoleMatch): Promise<RoleMatch | undefined> {
+  const key = rowId(user.id, match.id);
+  if (match.posting || onlyEstimated(match) || postingAsked.has(key)) return Promise.resolve(undefined);
+  postingAsked.add(key);
+  return tracked(
+    (async () => {
+      const r = await rolesCall(user.id, '/roles/score', { matchId: match.id });
+      if (!r.ok || !r.value.match?.posting) return undefined;
+      await keepMatches(user.id, [r.value.match], undefined, { known: 'stay' });
+      return r.value.match;
+    })(),
+  );
 }
 
 // ---- plan 47: a close read when a role is opened, and more roles for a filter ---------------------------------------

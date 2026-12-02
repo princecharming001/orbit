@@ -11,6 +11,9 @@
  *   /roles/score    {url? | text?, title?, company?} → {match} or {problem} (no profile yet is a problem, not an error);
  *                   {matchId} → one listed role that only has an estimate, read closely now
  *   /roles/act      {matchId, status, dismissReason?} → {match} | {watch: {companyName, on}} → {watching}
+ *   /roles/company  {company, guess?} → RolesCompanyResponse (plan 48): the student's roles at one company by name; one
+ *                   with nothing in the pool is looked for on demand (its board by name, or its own careers site), a
+ *                   few looks a day per student and one a few hours per company. `fetching`: ask again
  *
  * Every route answers 404 `not_offered` while the feature is not offered (the owner's Launch switch or ORBIT_FEATURES)
  * to anyone but the owner, who can always try it.
@@ -26,7 +29,7 @@ import { featureOffered } from '../../_shared/features.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { loadProfile, readProfile, saveProfile } from '../../_shared/roles/profile.ts';
 import type { RolesDeps } from '../../_shared/roles/score.ts';
-import { act, list, more, readOne, scoreOne, startSearch } from '../../_shared/roles/search.ts';
+import { act, companyRoles, list, more, readOne, scoreOne, startSearch } from '../../_shared/roles/search.ts';
 import { roleSources } from '../../_shared/roles/sources.ts';
 import type { Ctx, Route } from '../api.ts';
 import { isOwner } from './admin.ts';
@@ -186,6 +189,19 @@ async function score(ctx: Ctx): Promise<Response> {
   return json(200, await scoreOne(ctx.services(), deps(ctx), ctx.userId!, req));
 }
 
+async function companyRoute(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  if (typeof b.company !== 'string' || !b.company.trim()) throw badRequest('company is required');
+  if (b.company.length > 120) throw badRequest('company is too long');
+  return json(
+    200,
+    await companyRoles(ctx.services(), deps(ctx), ctx.userId!, {
+      company: b.company,
+      guess: b.guess === true,
+    }),
+  );
+}
+
 async function actRoute(ctx: Ctx): Promise<Response> {
   return json(200, await act(ctx.services(), ctx.userId!, await body(ctx)));
 }
@@ -197,4 +213,5 @@ export const rolesRoutes: Record<string, Route> = {
   '/roles/list': { method: 'POST', auth: true, run: gated(listRoute) },
   '/roles/score': { method: 'POST', auth: true, run: gated(score) },
   '/roles/act': { method: 'POST', auth: true, run: gated(actRoute) },
+  '/roles/company': { method: 'POST', auth: true, run: gated(companyRoute) },
 };

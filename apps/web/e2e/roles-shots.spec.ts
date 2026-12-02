@@ -111,10 +111,11 @@ for (const width of [1280, 390]) {
       await expect(panel.getByTestId('role-panel-known').first()).toBeVisible({ timeout: 20_000 });
       await page.waitForTimeout(800);
       await shot(page, `pane-${width}`);
-      // the header is the title, the company and Apply
+      // the header is the title, the company, where it is and what it pays, and Apply alone (plan 48)
       await expect(panel.getByTestId('role-panel-title')).toBeVisible();
       await expect(panel.getByTestId('role-panel-company')).toBeVisible();
-      await expect(panel.getByTestId('role-apply-where')).toHaveText(/^Applies on /);
+      await expect(panel.getByTestId('role-panel-facts')).toBeVisible();
+      await expect(panel.getByTestId('role-apply-where')).toHaveCount(0);
       // the sections, in the order a student decides in
       const order = await sections(panel);
       expect(order.slice(0, 2)).toEqual(['Your way in', 'Why this score']);

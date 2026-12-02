@@ -86,7 +86,6 @@ import { memoryTake } from '../../functions/_shared/ratelimit.ts';
 import { upsertBoard } from '../../functions/_shared/roles/boards.ts';
 import { keepListings } from '../../functions/_shared/roles/intake.ts';
 import { LINKEDIN_ONLY_NOTE } from '../../functions/_shared/roles/profile.ts';
-import { NOT_READ_NOTE } from '../../functions/_shared/roles/score.ts';
 import { NO_PROFILE } from '../../functions/_shared/roles/search.ts';
 import type { AgentEnv } from '../../functions/_shared/services.ts';
 import { createLoginCode } from '../../functions/_shared/session.ts';
@@ -533,9 +532,10 @@ function checkAnswers(a: FitAnswers, what: string) {
     text(s.name, `${what} skill.name`);
     expect(['must', 'nice'], what).toContain(s.need);
     expect(['work', 'project', 'listed', 'none'], what).toContain(s.answer);
-    // the posting's own words for the requirement are always there; the student's when the answer rests on a line
+    // the posting's own words for the requirement are always there; plan 48: the answers are read in code, so a
+    // student's line is quoted only on a row read by the model before
     text(s.posting, `${what} skill.posting`);
-    if (s.answer === 'work' || s.answer === 'project') text(s.you, `${what} skill.you (${s.answer})`);
+    if (s.you !== undefined) text(s.you, `${what} skill.you (${s.answer})`);
     if (s.answer === 'none') expect(s.you, what).toBeUndefined();
   }
   only(a.experience, ['answer', 'you', 'posting'], `${what} experience`);
@@ -570,11 +570,25 @@ const MATCH_KEYS = [
   'dismissReason',
   'readAt',
   'roughFit',
+  'posting',
 ];
+
+/** The posting's own lists (plan 48), as the open role shows them: each line as the posting writes it. */
+function checkPosting(p: NonNullable<RoleMatch['posting']>, what: string) {
+  only(p, ['ask', 'nice', 'work', 'intro', 'full'], `${what} posting`);
+  for (const l of [...p.ask, ...p.nice]) {
+    only(l, ['text', 'met'], `${what} posting line`);
+    text(l.text, `${what} posting line`);
+    if (l.met !== undefined) expect(l.met, what).toBe(true);
+  }
+  for (const w of p.work) text(w, `${what} posting work`);
+  for (const t of [...p.ask, ...p.nice].map((l) => l.text).concat(p.work)) expect(t, what).not.toMatch(/—/);
+}
 
 /** One match as it crossed the wire, against the shared types and what the browser's table and panel read. */
 function checkMatch(m: RoleMatch, what: string) {
   only(m, MATCH_KEYS, what);
+  if (m.posting) checkPosting(m.posting, what);
   expect(m.id, what).toMatch(UUID);
   checkJob(m.job, what);
   expect(['to_read', 'read', 'failed', 'gone'], what).toContain(m.state);
@@ -1040,34 +1054,16 @@ describe('a search, read behind the answer as production reads it', () => {
       ['Kafka', 'nice', 'none'],
     ]);
     expect(nimbus.fit).toMatchObject({ score: 80, band: 'strong', caps: [] });
-    // quotes: the student's own job line, the posting's own words
+    // plan 48: each answer read in code, with the posting's own words; no line is quoted back at the student
     const quarry = table.find((m) => m.job.companyName === 'Quarry')!;
     expect(quarry.answers!.skills).toEqual([
-      {
-        name: 'Python',
-        need: 'must',
-        answer: 'work',
-        you: 'Built a churn model in Python and SQL for the finance team.',
-        posting: 'Must have Python.',
-      },
-      {
-        name: 'SQL',
-        need: 'must',
-        answer: 'work',
-        you: 'Built a churn model in Python and SQL for the finance team.',
-        posting: 'Must have SQL.',
-      },
+      { name: 'Python', need: 'must', answer: 'work', posting: 'Must have Python.' },
+      { name: 'SQL', need: 'must', answer: 'work', posting: 'Must have SQL.' },
       { name: 'Git', need: 'must', answer: 'none', posting: 'Must have Git.' },
       // React is in a project line: shown in a project, never in work
-      {
-        name: 'React',
-        need: 'nice',
-        answer: 'project',
-        you: 'Project: Course planner. A React app that plans courses.',
-        posting: 'Nice to have React.',
-      },
+      { name: 'React', need: 'nice', answer: 'project', posting: 'Nice to have React.' },
     ]);
-    expect(quotesOf(quarry).you).toContain('Built a churn model in Python and SQL for the finance team.');
+    expect(quotesOf(quarry).posting).toContain('Must have Python.');
     // a role that asks for nothing they have is out of reach, and the least fit shown hides it; sorting puts it last
     const beta = table.find((m) => m.job.companyName === 'Beta')!;
     expect(beta.fit!.band).toBe('out');
@@ -1076,9 +1072,9 @@ describe('a search, read behind the answer as production reads it', () => {
     // more than one band on one page
     expect(new Set(table.map((m) => m.fit!.band)).size).toBeGreaterThan(1);
 
-    // the requirements were read once per text (twelve roles share one), the answers two roles a call
-    expect(s.modelCalls('requirements')).toBeLessThanOrEqual(16);
-    expect(s.modelCalls('score')).toBe(8);
+    // plan 48: each posting's lists are read by rule, and every student's answers in code: no model call at all
+    expect(s.modelCalls('requirements')).toBe(1);
+    expect(s.modelCalls('score')).toBe(0);
 
     // the list, free: the same rows, nothing marked as taken down
     s.wire.length = 0;
@@ -1091,12 +1087,12 @@ describe('a search, read behind the answer as production reads it', () => {
     expect(s.calls('/roles/list')).toHaveLength(2);
     const again = tableMatches(await keptMatches(user.id), await keptSearch(user.id));
     expect(again.map((m) => m.id).sort()).toEqual(table.map((m) => m.id).sort());
-    expect(s.claude.requests.length).toBe(s.modelCalls('profile') + s.modelCalls('requirements') + 8);
+    expect(s.claude.requests.length).toBe(s.modelCalls('profile') + s.modelCalls('requirements'));
 
     // asking for the search again is free too: the same one, as it stands
     expect((await runSearch(user)).ok).toBe(true);
     expect((await keptSearch(user.id))!.searchId).toBe(first.searchId);
-    expect(s.modelCalls('score')).toBe(8);
+    expect(s.modelCalls('score')).toBe(0);
   });
 
   it('save, dismiss with a reason, applied, watch: each kept, each answered as the browser reads it', async () => {
@@ -1293,7 +1289,7 @@ describe('a posting scored now', () => {
 // ---- the model off --------------------------------------------------------------------------------------------------------
 
 describe('the model unavailable', () => {
-  it('every role comes ranked by what Orbit can read without it: an estimate, a note, and they stay listed', async () => {
+  it('every role is read and scored all the same: plan 48 reads a student against a posting in code', async () => {
     await seedRoles();
     // the profile is built while the model answers; then it is gone
     server();
@@ -1302,48 +1298,21 @@ describe('the model unavailable', () => {
     const s = server({ env: noModel });
     const out = await runSearch(user);
     expect(out).toEqual({ ok: true });
-    const seen = checkWire(s.wire);
-    // the search itself says it is over for now: nothing more is asked
-    expect(seen).toEqual({ '/roles/search': 1 });
-    const first = s.calls('/roles/search')[0]!.json as RolesSearchResponse;
-    expect(first).toMatchObject({ listed: 16, read: 0, done: true, note: NOT_READ_NOTE });
-    expect(first.matches).toHaveLength(16);
-    expect(first.matches.every((m) => m.state === 'to_read' && m.fit?.estimated && m.roughFit)).toBe(true);
-    const search = (await keptSearch(user.id))!;
-    expect(search).toMatchObject({ done: true, note: NOT_READ_NOTE });
-    // the browser lists them, each with its estimate; the least fit shown treats an estimate as a score
-    const table = tableMatches(await keptMatches(user.id), search);
-    expect(table).toHaveLength(16);
-    expect(table.every((m) => m.fit?.estimated === true && !m.answers && m.roughFit)).toBe(true);
-    const shown = filterMatches(table, DEFAULT_FILTERS);
-    expect(shown.length).toBeGreaterThanOrEqual(14);
-    expect(shown.every((m) => m.fit!.score >= 50)).toBe(true);
-    // the role that names their skills is above the one that asks for nothing they have, which is hidden
-    const sorted = sortMatches(table, 'fit');
-    expect(sorted.at(-1)!.job.companyName).toBe('Beta');
-    expect(shown.map((m) => m.job.companyName)).not.toContain('Beta');
-    expect(sorted[0]!.roughFit).toMatchObject({ level: true, place: true });
-    // saving one keeps it listed and still not read closely
-    const one = await actOnMatch(user, table[0]!, 'saved');
-    expect(one).toMatchObject({ ok: true, match: { status: 'saved', state: 'to_read' } });
-    if (one.ok) expect(one.match.roughFit).toBeDefined();
-    // the next visit brings the list up to date: they are still there, none read as taken down
-    expect(await refreshMatches(user)).toEqual({ ok: true });
-    const later = tableMatches(await keptMatches(user.id), await keptSearch(user.id));
-    expect(later).toHaveLength(16);
-    expect(later.every((m) => m.state === 'to_read' && m.roughFit && m.fit?.estimated)).toBe(true);
+    await Promise.all(s.background);
     checkWire(s.wire);
-    // the model is back: the same search carries on and reads them
-    const back = server();
+    const first = s.calls('/roles/search')[0]!.json as RolesSearchResponse;
+    // the search is not over because the model is off: it reads on
+    expect(first).toMatchObject({ listed: 16, read: 0, done: false });
+    expect(first.note).toBeUndefined();
+    // the loop carries on until every role is read, and none of it was a model call
     expect((await runSearch(user)).ok).toBe(true);
-    await Promise.all(back.background);
+    await Promise.all(s.background);
     const done = (await keptSearch(user.id))!;
-    expect(done).toMatchObject({ done: true, read: 16, searchId: search.searchId });
+    expect(done).toMatchObject({ done: true, read: 16 });
     const read = tableMatches(await keptMatches(user.id), done);
     expect(read).toHaveLength(16);
-    expect(read.every((m) => m.fit && !m.fit.estimated && !m.roughFit)).toBe(true);
-    expect(read.find((m) => m.id === table[0]!.id)!.status).toBe('saved');
-    checkWire(back.wire);
+    expect(read.every((m) => m.state === 'read' && m.fit && !m.fit.estimated && !m.roughFit)).toBe(true);
+    checkWire(s.wire);
   });
 });
 

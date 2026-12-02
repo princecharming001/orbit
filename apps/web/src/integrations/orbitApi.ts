@@ -92,6 +92,8 @@ import type {
   ResearchPersonResponse,
   RolesActRequest,
   RolesActResponse,
+  RolesCompanyRequest,
+  RolesCompanyResponse,
   RolesListRequest,
   RolesListResponse,
   RolesMoreRequest,
@@ -364,6 +366,8 @@ export interface ApiRoutes {
   '/roles/more': [RolesMoreRequest, RolesMoreResponse];
   '/roles/list': [RolesListRequest, RolesListResponse];
   '/roles/score': [RolesScoreRequest, RolesScoreResponse];
+  // plan 48: one company's open roles, by name, looked for on demand when Orbit has none (`fetching`: ask again)
+  '/roles/company': [RolesCompanyRequest, RolesCompanyResponse];
   '/roles/act': [RolesActRequest, RolesActResponse];
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];

@@ -205,13 +205,16 @@ async function closeUnseen(db: Db, boardId: string, now: Date, complete: boolean
   return closed.length;
 }
 
-/** Read one board (already claimed) and keep what it lists. Never throws for the board's own failures. */
+/**
+ * Read one board (already claimed) and keep what it lists. Never throws for the board's own failures. `read`: what a
+ * caller already read of the board (a board found on demand by probing its name, plan 48), kept as if read here.
+ */
 export async function readBoard(
   db: Db,
   net: ReaderNet,
   b: BoardRow,
   now: Date,
-  o: { workdayPages?: number } = {},
+  o: { workdayPages?: number; read?: BoardRead } = {},
 ): Promise<BoardOutcome> {
   const out: BoardOutcome = {
     boardId: b.id,
@@ -225,7 +228,7 @@ export async function readBoard(
     bytes: 0,
     requests: 0,
   };
-  const read = await readBoardListings(net, b, o);
+  const read = o.read ?? (await readBoardListings(net, b, o));
   out.requests = read.requests ?? 0;
   if (!read.ok) {
     out.error = read.reason;

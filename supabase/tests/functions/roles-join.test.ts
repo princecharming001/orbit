@@ -447,10 +447,7 @@ describe('the real sources into the real search', () => {
       ['SQL', 'must', 'work'],
       ['Go', 'nice', 'project'],
     ]);
-    expect(scored.answers!.skills[0]).toMatchObject({
-      you: 'Built a churn model in Python and SQL for the finance team.',
-      posting: 'Must have Python.',
-    });
+    expect(scored.answers!.skills[0]).toMatchObject({ posting: 'Must have Python.' });
     expect(scored.fit).toMatchObject({ score: 83, band: 'strong', caps: [] });
     expect(scored.fit!.parts).toMatchObject({ level: 1 });
     // the data role asks for more: statistics, which the student has from a course (so not shown in work), and
@@ -461,7 +458,10 @@ describe('the real sources into the real search', () => {
       ['Statistics', 'project'],
       ['Spark', 'none'],
     ]);
-    expect(ds[0]!.fit!.score).toBeLessThan(scored.fit!.score);
+    // plan 48: read in code, the skills part is lower for the role that asks for Spark; the experience is read from
+    // the student's own job (a data internship), so it fits the data role best
+    expect(ds[0]!.fit!.parts.skills!).toBeLessThan(scored.fit!.parts.skills!);
+    expect(ds[0]!.answers!.experience.answer).toBe('same');
     // a role whose page Orbit cannot read is scored on its listing, and cannot be a strong fit on paper
     const thin = titled(first, 'Intern Software Engineer')[0]!;
     expect(thin.fit!.caps.map((c) => c.kind)).toContain('thin');
@@ -469,15 +469,18 @@ describe('the real sources into the real search', () => {
     expect(['stretch', 'out']).toContain(thin.fit!.band);
     // a role that does not sponsor is never capped for a student who was not asked
     expect(thin.fit!.caps.map((c) => c.kind)).not.toContain('sponsorship');
-    // requirements were read once for each role that has a text, kept on the role, and never for one with none
-    const [reqs] = await t.db.sql<{ kept: number; without: number }>`
+    // requirements were kept for each role that has a text, never for one with none; plan 48: read by rule from the
+    // posting's lists, and by the model only for a posting with none, once each
+    const [reqs] = await t.db.sql<{ kept: number; bare: number; without: number }>`
       select count(*) filter (where requirements_hash is not null and requirements_hash = text_hash)::int as kept,
+             count(*) filter (where text is not null and jsonb_array_length(sections->'ask')
+                                + jsonb_array_length(sections->'nice') = 0)::int as bare,
              count(*) filter (where text is null and requirements is not null)::int as without
         from orbit_private.jobs`;
     const read = claude.requests.filter((r) => kind(r) === 'requirements').length;
-    expect(read).toBe(reqs!.kept);
+    expect(read).toBe(reqs!.bare);
+    expect(reqs!.kept).toBeGreaterThan(read);
     expect(reqs!.without).toBe(0);
-    expect(read).toBeLessThanOrEqual(first.length + 1);
   });
 
   it('asked again, nothing is fetched or read twice; a role its board stops listing leaves the list and stays in Saved', async () => {
