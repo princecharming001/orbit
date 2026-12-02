@@ -589,24 +589,27 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await expect(page.getByTestId('toasts')).toContainText('Added Kenji to your pipeline, under To contact.');
     await expect(page.getByTestId('reach-in-pipeline')).toBeVisible();
     expect(await onPipeline()).toBe(1);
-    // plan 21: past the student's own tie, each hop says in a word how well the two know each other (the number on
-    // hover)
-    await expect(route.getByTestId('reach-hop-band').first()).toHaveText(
-      /^ · (close|know each other|connected|unclear)(, quiet lately)?$/,
-    );
-    await expect(route.getByTestId('reach-hop-band').first()).toHaveAttribute('title', /\d+ of 100/);
-    // the route's strength out of 100 as a quiet meter: a word and one number, never a coloured badge
-    const meter = route.getByTestId('reach-path-score');
-    await expect(meter).toHaveAttribute('data-word', /^(Strong|Possible|Long shot)$/);
-    await expect(meter).toHaveAttribute('data-score', /^\d+$/);
-    await expect(meter).toHaveText(
-      new RegExp(`^(Strong|Possible|Long shot)\\s*${await meter.getAttribute('data-score')}$`),
-    );
-    // the person to ask leads the card with their photo, and how close the student is to them in a word
-    await expect(route.getByTestId('reach-hop-tie').first()).toHaveText(/^Your \w+ tie$/);
+    // the picked route opens to one line: the student's tie to the person they ask, then how well each next pair
+    // knows each other, in words (the numbers on hover)
+    await expect(route).toHaveAttribute('data-selected', 'true');
+    await expect(route.getByTestId('reach-hop-tie')).toHaveText(/^Your \w+ tie\.$/);
+    const band = route.getByTestId('reach-hop-band').first();
+    await expect(band).toHaveAttribute('data-band', /^(close|know|connected|unclear)$/);
+    await expect(band).toHaveText(/^ ?(Close to|Knows|Connected to|May know) Kenji(, quiet lately)?\.$/);
+    await expect(band).toHaveAttribute('title', /\d+ of 100/);
+    // the route's strength out of 100 as a small ring with the number inside, never a coloured badge
+    const ring = route.getByTestId('reach-path-score');
+    await expect(ring).toHaveAttribute('data-word', /^(Strong|Possible|Long shot)$/);
+    const score = await ring.getAttribute('data-score');
+    expect(score).toMatch(/^\d+$/);
+    await expect(ring).toHaveText(score!);
+    await expect(ring.locator('svg circle')).toHaveCount(2);
+    // the route as the people in order: You, then each person with their photo and a name that opens their profile
+    await expect(route.locator('ol > li').first()).toHaveText('You');
     await expect(
       route.getByTestId('reach-hop').first().locator('img, span.rounded-full').first(),
     ).toBeVisible();
+    await expect(route.getByTestId('reach-hop-name').first()).toHaveAttribute('href', /\/people\//);
     await expect(page.getByText(/no route to \S+ yet/i)).toHaveCount(0);
     // under the routes: the people closest to Kenji, each with a reason, and never someone a route already shows
     const panel = page.getByTestId('reach-mutuals');
@@ -615,9 +618,10 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     const rows = panel.getByTestId('reach-mutual');
     await expect(rows.first()).toBeVisible();
     const onRoutes = new Set(
-      (await page.getByTestId('reach-path').getByTestId('reach-hop-name').allInnerTexts()).map((t) =>
-        t.trim(),
-      ),
+      await page
+        .getByTestId('reach-path')
+        .getByTestId('reach-hop-name')
+        .evaluateAll((els) => els.map((e) => e.getAttribute('data-name') ?? '')),
     );
     const listed = (await rows.locator('a.font-medium').allInnerTexts()).map((t) => t.trim());
     expect(listed.length).toBeGreaterThan(0);
