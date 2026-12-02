@@ -44,7 +44,6 @@ import {
   declineFriend,
   endFriendship,
   FRIENDS_EMPTY,
-  FRIENDS_SUBTITLE,
   friendsAvailable,
   inviteFriend,
   inviteLink,
@@ -427,7 +426,7 @@ export function FriendsPage() {
   const searching = query.length >= 2;
   return (
     <>
-      <PageHeader title="Friends" subtitle={FRIENDS_SUBTITLE} />
+      <PageHeader title="Friends" />
       {code && (
         <Card className="mb-6" data-testid="friends-join">
           <p className="text-[14px]">
