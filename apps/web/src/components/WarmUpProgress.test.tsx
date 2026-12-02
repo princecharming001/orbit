@@ -2,7 +2,7 @@ import { type CoffeeChat, WARMUP_STEP_NOTE_WORDS } from '@orbit/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ProgressStep, WarmUpProgress, warmUpProgressSteps } from './WarmUpProgress';
+import { filledSteps, type ProgressStep, WarmUpProgress, warmUpProgressSteps } from './WarmUpProgress';
 
 /**
  * The warm-up's segmented bar: one segment and one node per step; a node names its step, its day and where it stands,
@@ -211,6 +211,54 @@ describe('the bar on screen', () => {
     expect(tooltip()?.textContent).toBe('Like their post · today');
     await act(async () => nodes[1]!.blur());
     expect(tooltip()).toBeNull();
+  });
+
+  it('skipped steps the warm-up went past read as complete: a warmed-up plan is full up to the first message', async () => {
+    // the view ran, the like and the comment were skipped (no post), the first message is next: no grey gap
+    const over = running({ status: 'done' }, [
+      action({ kind: 'view_profile', dueAt: MON, doneAt: MON }),
+      action({ kind: 'react_post', dueAt: WED, skippedAt: WED, autoNote: WARMUP_STEP_NOTE_WORDS.post_gone }),
+      action({
+        kind: 'comment_post',
+        dueAt: THU,
+        skippedAt: THU,
+        autoNote: WARMUP_STEP_NOTE_WORDS.post_gone,
+      }),
+    ]);
+    const steps = warmUpProgressSteps({ plan: over, firstName: 'Sean', now: NOW, tz: TZ, chat: {} });
+    expect(steps.map((s) => s.state)).toEqual(['done', 'skipped', 'skipped', 'next']);
+    expect(filledSteps(steps)).toEqual([true, true, true, false]);
+    const host = await render(steps);
+    const segs = [...host.querySelectorAll<HTMLElement>('[data-testid="warmup-bar-segment"]')];
+    const nodes = [...host.querySelectorAll<HTMLElement>('[data-testid="warmup-bar-node"]')];
+    // every segment is filled, the one into the first message too; only its node is an open ring
+    expect(segs.map((s) => s.dataset.filled === 'true')).toEqual([true, true, true, true]);
+    expect(segs.every((s) => s.className.includes('bg-accent'))).toBe(true);
+    expect(nodes.map((n) => n.dataset.filled === 'true')).toEqual([true, true, true, false]);
+    expect(nodes[3]!.dataset.state).toBe('next');
+    // the skipped ones still say why, and the bar counts them as passed
+    expect(nodes[1]!.getAttribute('aria-label')).toBe('Skipped: the post is gone');
+    expect(host.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
+      'Warm-up steps, 3 of 4 done',
+    );
+  });
+
+  it('a skipped step still ahead stays light, and nothing fills before the first step is done', () => {
+    const ahead = running({ commentDraft: undefined }, [action({ kind: 'view_profile', dueAt: WED })]);
+    const steps = warmUpProgressSteps({ plan: ahead, firstName: 'Sean', now: NOW, tz: TZ, chat: {} });
+    expect(steps.map((s) => s.state)).toEqual(['next', 'skipped', 'skipped', 'later']);
+    expect(filledSteps(steps)).toEqual([false, false, false, false]);
+    // a skip between done steps is passed
+    const manual = running({}, [
+      action({ kind: 'view_profile', dueAt: MON, doneAt: MON }),
+      action({ kind: 'react_post', dueAt: WED, skippedAt: WED }),
+      action({ kind: 'comment_post', dueAt: THU, doneAt: THU }),
+    ]);
+    expect(filledSteps(warmUpProgressSteps({ plan: manual, firstName: 'Sean', now: NOW, tz: TZ }))).toEqual([
+      true,
+      true,
+      true,
+    ]);
   });
 
   it('a click or tap on a node opens the plan', async () => {

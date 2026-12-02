@@ -18,6 +18,7 @@ import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
 import { RepliesChecked } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
+import { SuggestionStrip } from '../components/SuggestionStrip';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { openWeekReview } from '../components/WeekReview';
 import { db } from '../db/schema';
@@ -49,7 +50,6 @@ import {
   useWorking,
   Working,
 } from '../ui';
-import { RowMenu } from '../ui/RowMenu';
 
 const IN_FLIGHT: OutboundMessage['status'][] = ['queued', 'sending', 'handed_off', 'failed'];
 
@@ -216,14 +216,14 @@ export function InboxPage() {
   const otherCards = cards.filter((s) => !isMessageSuggestion(s.kind) && !own(s));
   const otherMore = more.filter((s) => !isMessageSuggestion(s.kind) && !own(s));
   // someone added by hand and not written to yet: the next step is to write to them
-  // the ones put away from the card (its menu: Not now, Hide this card) stay away
+  // the ones put away from the strip (its X) stay away
   const skipped = useLiveQuery(async () => {
     const row = userId ? await db.kv.get(TO_WRITE_SKIP(userId)) : undefined;
     return new Set((row?.value as string[] | undefined) ?? []);
   }, [userId]);
   const toWrite = notYetWritten(people, chats, outbound, suggestions, now)
     .filter((p) => !skipped?.has(p.id))
-    .slice(0, 3);
+    .slice(0, 10);
   const undrafted = pending
     .filter((s) => !s.outboundMessageId)
     .map((s) => s.id)
@@ -769,7 +769,7 @@ function ComingUp({
   );
 }
 
-/** Where the people put away from the "write to the people you added" card are kept. */
+/** Where the people put away from the "People you added" strip are kept. */
 const TO_WRITE_SKIP = (userId: string) => `drafts:toWrite:skip:${userId}`;
 
 async function skipToWrite(userId: string, ids: string[]): Promise<void> {
@@ -779,7 +779,7 @@ async function skipToWrite(userId: string, ids: string[]): Promise<void> {
   await db.kv.put({ key: TO_WRITE_SKIP(userId), value: [...kept].slice(-500) });
 }
 
-/** Undo for a skip: these people are back under "write to the people you added". */
+/** Undo for a skip: these people are back in the "People you added" strip. */
 async function unskipToWrite(userId: string, ids: string[]): Promise<void> {
   const row = await db.kv.get(TO_WRITE_SKIP(userId));
   const gone = new Set(ids);
@@ -790,73 +790,34 @@ async function unskipToWrite(userId: string, ids: string[]): Promise<void> {
 }
 
 /**
- * People the student added by hand and has not written to: a button opens the first message on their page. Each row
- * and the card itself have a three-dot menu to put them away.
+ * People the student added by hand and has not written to, as a strip of small cards (SuggestionStrip): the check opens
+ * the first message on their page, the X puts them away in one click, with Undo.
  */
 function ToWrite({ people, userId }: { people: Person[]; userId: string }) {
   const toast = useToast();
-  /** Put people away from this card, and say so with Undo: there was no way back before. */
-  const skip = async (who: Person[], text: string) => {
-    const ids = who.map((p) => p.id);
-    await skipToWrite(userId, ids);
+  const nav = useNavigate();
+  /** Put someone away from the strip, and say so with Undo. */
+  const skip = async (p: Person) => {
+    await skipToWrite(userId, [p.id]);
     toast.push({
-      text,
-      action: { label: 'Undo', onClick: () => void unskipToWrite(userId, ids) },
+      text: `Not now for ${p.firstName}. They are still in People.`,
+      action: { label: 'Undo', onClick: () => void unskipToWrite(userId, [p.id]) },
       ttl: 7000,
     });
   };
   return (
-    <div
-      className="mb-5 bg-canvas border border-line rounded-[var(--radius-card)] p-4 shadow-[var(--shadow-card)]"
-      data-testid="drafts-to-write"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <p className="font-medium">Next: write to the people you added</p>
-        <RowMenu
-          label="More for this card"
-          className="-my-1.5 -mr-1.5"
-          items={[
-            {
-              label: 'Hide this card',
-              onSelect: () => void skip(people, 'Card hidden. These people are still in People.'),
-              testId: 'drafts-to-write-hide',
-            },
-          ]}
-          testId="drafts-to-write-menu"
-        />
-      </div>
-      <ul className="mt-3 space-y-2">
-        {people.map((p) => (
-          <li key={p.id} className="flex flex-wrap items-center gap-3" data-testid="drafts-to-write-row">
-            <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
-            <div className="min-w-0 flex-1">
-              <Link to={`/people/${p.id}`} className="text-[13.5px] font-medium hover:underline">
-                {p.displayName}
-              </Link>
-              <div className="text-[12px] text-ink-3 truncate">
-                {[p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ')}
-              </div>
-            </div>
-            <Link to={`/people/${p.id}?draft=outreach`}>
-              <Button size="sm" variant="primary" data-testid="drafts-write">
-                Write to {p.firstName}
-              </Button>
-            </Link>
-            <RowMenu
-              label={`More for ${p.displayName}`}
-              items={[
-                {
-                  label: 'Not now',
-                  onSelect: () => void skip([p], `Not now for ${p.firstName}. They are still in People.`),
-                  testId: 'drafts-to-write-skip',
-                },
-              ]}
-              testId="drafts-to-write-row-menu"
-            />
-          </li>
-        ))}
-      </ul>
-    </div>
+    <SuggestionStrip
+      label="People you added"
+      testId="drafts-to-write"
+      items={people.map((p) => ({
+        person: p,
+        line: [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ') || undefined,
+        doLabel: `Write to ${p.firstName}`,
+        onDo: () => nav(`/people/${p.id}?draft=outreach`),
+        dismissLabel: `Not now for ${p.displayName}`,
+        onDismiss: () => void skip(p),
+      }))}
+    />
   );
 }
 

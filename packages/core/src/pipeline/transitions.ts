@@ -17,20 +17,20 @@ export const ACTIVE_STAGES: ChatStage[] = [
 export const CLOSED_STAGES: ChatStage[] = ['declined', 'no_response', 'archived'];
 export const STAGE_ORDER: ChatStage[] = [...ACTIVE_STAGES, ...CLOSED_STAGES];
 
-/** What each stage means, in one plain sentence (the Pipeline legend). */
+/** What each stage means, in a few plain words that fit one line of the People page's legend. */
 export const STAGE_HELP: Record<ChatStage, string> = {
-  identified: 'Someone you plan to write to. Nothing sent yet.',
-  warming: 'A few small LinkedIn steps come first, so your name is familiar when you write.',
-  outreach_sent: 'You sent the first message and are waiting for a reply.',
+  identified: 'You plan to write. Nothing sent yet.',
+  warming: 'Small LinkedIn steps before you write.',
+  outreach_sent: 'Sent. Waiting for a reply.',
   replied: 'They wrote back.',
-  scheduling: 'You are finding a time to talk.',
+  scheduling: 'Finding a time to talk.',
   scheduled: 'A time is on the calendar.',
-  completed: 'You had the chat. A thank-you is next.',
-  followed_up: 'You sent the thank-you or follow-up after the chat.',
-  nurturing: 'An occasional check-in keeps the relationship warm.',
+  completed: 'You talked. A thank-you is next.',
+  followed_up: 'Thank-you sent after the chat.',
+  nurturing: 'A check-in now and then.',
   declined: 'They said no, or not now.',
   no_response: 'No reply after your follow-ups.',
-  archived: 'Put away. It no longer shows on the board.',
+  archived: 'Put away. Off the board.',
 };
 
 export const STAGE_LABELS: Record<ChatStage, string> = {
