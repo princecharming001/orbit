@@ -1,24 +1,23 @@
 /**
- * Map, Reach: "People who know {first}", the target's LinkedIn mutuals (the student's own connections LinkedIn says
- * are connected to them), closest to the student first, each with how close the student is to them and an "Ask
- * {mutual} for an intro" that drafts the request (the same intro draft flow as the routes). Shown whether or not a
- * route clears the bar, so someone in the student's second degree is never a dead end. Says plainly when LinkedIn is
- * not connected, is still looking, found no one, or failed (with a retry): each of those is one composed state (the
- * shared `StateCard`), and when no route was found either it is the panel's whole answer ("No route to Peter yet").
- * The sample student's come from the demo.
+ * Map, Reach: "Close to {first}", under the routes. The people the target knows best, whether or not the student
+ * knows them (worked together and when, the same school, email, LinkedIn, follows), each with one short reason, and a
+ * mark on the ones the student knows, who can be asked for an intro. Who the routes already show is never listed
+ * again. When there is no one to list it says plainly why (LinkedIn not connected, still looking, no one, failed with a
+ * retry): each of those is one composed state (the shared `StateCard`), and when no route was found either it is the
+ * panel's whole answer ("No route to Peter yet"). The target's LinkedIn mutuals count as people who know them.
  */
-import type { Person, User } from '@orbit/core';
+import type { CloseToEntry, Person, User } from '@orbit/core';
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Clock, type LucideIcon, UserSearch, Waypoints } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
+import { closeToTarget } from '../../engine/closeTo';
 import { targetMutuals } from '../../engine/externalRoutes';
-import { buildReachGraph, type MutualStanding, mutualStandings, userTieWeight } from '../../engine/graph';
 import { subscribeHopEvidence } from '../../engine/hopEvidence';
-import type { MutualsResult, MutualView } from '../../engine/linkedinLive';
-import { subscribePairNotes } from '../../engine/pairNotes';
+import type { MutualsResult } from '../../engine/linkedinLive';
+import { pairNotesFor, subscribePairNotes } from '../../engine/pairNotes';
 import { useShowReasoning } from '../../state/showReasoning';
 import {
   Avatar,
@@ -30,12 +29,13 @@ import {
   type StateTone,
   Working,
 } from '../../ui';
-import { SocialBridgeList } from '../SocialPeople';
 import { PairNoteMenu } from './PairNoteMenu';
 import { useClosenessKey } from './useCloseness';
 
 const SHOWN = 5;
+const LIMIT = 12;
 const TAP = 'pointer-coarse:min-h-11';
+const NONE: readonly string[] = [];
 
 /**
  * The target's mutuals: undefined while LinkedIn is asked; `retry` asks again after a failure. While a retry runs the
@@ -76,78 +76,70 @@ export function withoutRetryWords(message: string): string {
   return /[.?]$/.test(said) ? said : `${said}.`;
 }
 
-interface Row {
-  m: MutualView;
-  person?: Person;
-  /** the student's tie to them, 0–100; -1 for someone not in Orbit */
-  score: number;
-  /** plan 21: how good a way in they are, from both halves of the hop */
-  standing?: MutualStanding;
-}
-
-/** How well a mutual knows the target, in the row's words (plan 21 §3.7). */
-const knowWords = (band: MutualStanding['band'], first: string) =>
-  band === 'close'
-    ? `close to ${first}`
-    : band === 'know'
-      ? `knows ${first}`
-      : band === 'connected'
-        ? `connected to ${first}`
-        : `unclear with ${first}`;
-
 /**
- * Each mutual's standing (plan 21 §3.7): how close the student is to them and how well they know the target, from
- * the same graph the routes rank on. Recomputed when LinkedIn reads land or the student says something about a pair.
- * `notes` counts the student's own changes, so the list re-sorts for those and keeps its order otherwise.
+ * The people closest to the target, whether or not the student knows them (core closestTo, from orbit-api when signed
+ * in), leaving out who the routes already show. Recomputed when LinkedIn's mutuals land, when new hop evidence is read
+ * (after a pause), when the student says something about a pair, and when the student's closeness to someone listed
+ * changes. Undefined until the first answer.
  */
-function useStandings(
+function useCloseTo(
   userId: string,
   targetId: string,
-  ids: string[],
-): { standing?: Map<string, MutualStanding>; notes: number } {
-  const [state, setState] = useState<{ standing?: Map<string, MutualStanding>; notes: number }>({ notes: 0 });
-  const key = ids.join('|');
-  // the student's closeness to a mutual changing (a reply read, plan 27) re-ranks the list too: only a change after
-  // the first value, so the first ranking is never restarted
-  const closeness = useClosenessKey(ids);
-  const rerun = useRef<(() => void) | undefined>(undefined);
-  const lastCloseness = useRef<string | undefined>(undefined);
+  exclude: readonly string[],
+  mutualIds: readonly string[],
+): CloseToEntry[] | undefined {
+  const [state, setState] = useState<{ key: string; rows: CloseToEntry[] }>();
+  const key = `${userId}:${targetId}:${[...exclude].sort().join(',')}:${[...mutualIds].sort().join(',')}`;
+  const closeness = useClosenessKey(state?.key === key ? state.rows.map((r) => r.personId) : NONE);
   useEffect(() => {
-    if (closeness === undefined) return;
-    const same = (a?: string, b?: string) => a?.split('#')[0] === b?.split('#')[0];
-    if (
-      lastCloseness.current !== undefined &&
-      same(lastCloseness.current, closeness) &&
-      lastCloseness.current !== closeness
-    )
-      rerun.current?.();
-    lastCloseness.current = closeness;
-  }, [closeness]);
-  useEffect(() => {
-    if (!ids.length) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const run = async (theirs: boolean) => {
-      const { g } = await buildReachGraph(userId);
-      if (live)
-        setState((s) => ({ standing: mutualStandings(g, targetId, ids), notes: s.notes + (theirs ? 1 : 0) }));
+    const run = async () => {
+      const rows = await closeToTarget(userId, targetId, { exclude, mutualIds, limit: LIMIT }).catch(
+        () => [] as CloseToEntry[],
+      );
+      if (live) setState({ key, rows });
     };
-    void run(false);
-    rerun.current = () => void run(false);
+    void run();
     const offE = subscribeHopEvidence(() => {
       clearTimeout(timer);
-      timer = setTimeout(() => void run(false), 1500);
+      timer = setTimeout(() => void run(), 1500);
     });
-    const offN = subscribePairNotes(() => void run(true));
+    const offN = subscribePairNotes(() => void run());
     return () => {
       live = false;
-      rerun.current = undefined;
       clearTimeout(timer);
       offE();
       offN();
     };
-  }, [userId, targetId, key]);
-  return state;
+    // exclude and mutualIds are read through the key; only a change in closeness (not the first read) runs it again
+  }, [key, closeness?.split('#')[1]]);
+  return state?.key === key ? state.rows : undefined;
+}
+
+/** The people the student said do not really know the target: left out of the list, with a way to take it back. */
+function useBlocked(userId: string, targetId: string): string[] {
+  const [ids, setIds] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    const run = async () => {
+      const { blocked } = await pairNotesFor(userId);
+      const out: string[] = [];
+      for (const k of blocked) {
+        const [a, b] = k.split('|');
+        if (a === targetId && b) out.push(b);
+        else if (b === targetId && a) out.push(a);
+      }
+      if (live) setIds(out);
+    };
+    void run();
+    const off = subscribePairNotes(() => void run());
+    return () => {
+      live = false;
+      off();
+    };
+  }, [userId, targetId]);
+  return ids;
 }
 
 export function ReachMutuals({
@@ -158,17 +150,15 @@ export function ReachMutuals({
   noRoute,
   onDirect,
   pool,
-  onShowAll,
+  exclude = NONE,
 }: {
   user: User;
   target: Person;
   /**
-   * The Map's "Close ties": only these people (the stored warm-connector pool) are listed to ask; the others are
-   * counted under the list, with a way to show all connections. Undefined lists everyone LinkedIn names.
+   * The Map's "Close ties": only these people (the stored warm-connector pool) are offered to ask. Undefined offers
+   * everyone the student knows.
    */
   pool?: ReadonlySet<string>;
-  /** switch the Map to all connections */
-  onShowAll?: () => void;
   /** draft an intro request from this person to the target */
   onAsk: (personId: string, score: number) => void;
   /** the request through this person is being drafted: their button spins */
@@ -177,80 +167,30 @@ export function ReachMutuals({
   noRoute?: boolean;
   /** write to the target yourself (the panel's own "Write to them directly"), offered when there is no route */
   onDirect?: () => void;
+  /** the people the routes above already show: never listed again */
+  exclude?: readonly string[];
 }) {
   const reasons = useShowReasoning();
   const { result, retry, retrying } = useTargetMutuals(user, target);
   const [all, setAll] = useState(false);
-  const ids = useMemo(
+  const mutualIds = useMemo(
     () => (result?.mutuals ?? []).map((m) => m.personId).filter((id): id is string => !!id),
     [result],
   );
+  const rows = useCloseTo(user.id, target.id, exclude, mutualIds);
+  const ids = (rows ?? []).map((r) => r.personId);
   const known = useLiveQuery(
     async () => new Map((await db.people.bulkGet(ids)).filter((p): p is Person => !!p).map((p) => [p.id, p])),
     [ids.join('|')],
   );
-  const first = target.firstName || target.displayName;
-  const { standing, notes } = useStandings(user.id, target.id, ids);
-  // the order is set when the list (or the student's word on a pair) changes; LinkedIn reads that land while the
-  // student reads it update the words, and the order on the next open, so rows never jump under their hand
-  const order = useRef<{ key: string; ids: string[] }>({ key: '', ids: [] });
+  const blocked = useBlocked(user.id, target.id);
+  const blockedPeople = useLiveQuery(
+    async () => (await db.people.bulkGet(blocked)).filter((p): p is Person => !!p),
+    [blocked.join('|')],
+  );
   const [showBlocked, setShowBlocked] = useState(false);
-  const { rows, outside, blocked } = useMemo(() => {
-    const all = (result?.mutuals ?? []).map((m): Row => {
-      const person = m.personId ? known?.get(m.personId) : undefined;
-      // a mutual is one of the student's LinkedIn connections, so at least that close
-      const score = person ? Math.max(Math.round(userTieWeight(person) * 100), 12) : -1;
-      return { m, person, score, standing: person ? standing?.get(person.id) : undefined };
-    });
-    const rowKey = (r: Row) => `${r.m.name}:${r.m.memberId ?? r.m.personId ?? ''}`;
-    const value = (r: Row) => (r.standing ? r.standing.ask * r.standing.know : -1);
-    const stamp = `${all.map(rowKey).join('|')}#${notes}#${standing ? 1 : 0}`;
-    if (order.current.key !== stamp) {
-      const sorted = [...all].sort(
-        (a, b) => value(b) - value(a) || b.score - a.score || a.m.name.localeCompare(b.m.name),
-      );
-      order.current = { key: stamp, ids: sorted.map(rowKey) };
-    }
-    const pos = new Map(order.current.ids.map((k, i) => [k, i]));
-    const sorted = [...all].sort((a, b) => (pos.get(rowKey(a)) ?? 0) - (pos.get(rowKey(b)) ?? 0));
-    const open = sorted.filter((r) => !r.standing?.blocked);
-    // close ties only: someone outside the pool is not offered to ask, only counted
-    const inPool = (r: Row) => !pool || (!!r.person && pool.has(r.person.id));
-    return {
-      rows: open.filter(inPool),
-      outside: open.filter((r) => !inPool(r)).length,
-      blocked: sorted.filter((r) => r.standing?.blocked),
-    };
-  }, [result, known, standing, notes, pool]);
+  const first = target.firstName || target.displayName;
 
-  const heading = (
-    <div className="text-[12px] uppercase tracking-wide text-ink-3 mb-1.5">
-      People who know {first}
-      {result?.ok && rows.length > 0 ? ` · ${rows.length}` : ''}
-    </div>
-  );
-  // plan 43 §3.7: who follows them on Instagram or X, with core's words and the platform named, under the LinkedIn rows
-  const social = (
-    <div className="mt-1.5">
-      <SocialBridgeList user={user} target={target}>
-        {(_b, p) =>
-          pool && !pool.has(p.id) ? null : (
-            <Button
-              size="sm"
-              variant="secondary"
-              className={cx('mt-1', TAP)}
-              onClick={() => onAsk(p.id, Math.max(userTieWeight(p), 0.12))}
-              loading={isAsking?.(p.id)}
-              aria-label={`Ask ${p.firstName} for an intro`}
-              data-testid="reach-social-ask"
-            >
-              Ask for intro
-            </Button>
-          )
-        }
-      </SocialBridgeList>
-    </div>
-  );
   // writing to them yourself: the way forward when no one can introduce you. The main action when the state has no
   // other, the quiet second one next to a retry or a connect.
   const direct: StateAction | undefined =
@@ -281,89 +221,76 @@ export function ReachMutuals({
         busy={retrying}
         testId={s.testId}
       />
-      {social}
     </div>
   );
 
-  if (!result)
-    return (
-      <div data-testid="reach-mutuals" aria-busy="true">
-        {!noRoute && heading}
-        <p className="flex items-center gap-2 text-[13px] text-ink-2" data-testid="reach-mutuals-loading">
-          <Working className="text-ink-3" />
-          Looking up who you know who knows {first}…
-        </p>
-      </div>
-    );
-  if (!result.ok) {
-    // said for an Orbit account too (its server says whether LinkedIn is linked): a link that dropped is told plainly,
-    // never an empty panel that reads as "no one knows them"
-    if (result.reason === 'not_connected')
+  const shown = rows ?? [];
+  if (!shown.length) {
+    if (!result || !rows)
+      return (
+        <div data-testid="reach-mutuals" aria-busy="true">
+          <p className="flex items-center gap-2 text-[13px] text-ink-2" data-testid="reach-mutuals-loading">
+            <Working className="text-ink-3" />
+            Looking up who is close to {first}…
+          </p>
+        </div>
+      );
+    if (!result.ok) {
+      // said for an Orbit account too (its server says whether LinkedIn is linked): a link that dropped is told
+      // plainly, never an empty panel that reads as "no one knows them"
+      if (result.reason === 'not_connected')
+        return state({
+          tone: 'locked',
+          title: 'LinkedIn is not connected',
+          body: `Connect LinkedIn to see which of your connections know ${first}.`,
+          testId: 'reach-mutuals-connect',
+          action: { label: 'Connect LinkedIn', to: '/settings/integrations' },
+        });
+      if (result.reason === 'no_member_id')
+        return state({
+          tone: 'empty',
+          icon: UserSearch,
+          title: `Orbit cannot see who knows ${first}`,
+          body:
+            target.linkedinUrl || target.linkedinSlug
+              ? `LinkedIn could not match ${first}'s profile yet, so Orbit cannot list who you both know.`
+              : `Orbit does not have ${first}'s LinkedIn profile, so it cannot look up who you both know.`,
+          testId: 'reach-mutuals-no-profile',
+        });
+      if (result.reason === 'unconfigured')
+        return state({
+          tone: 'locked',
+          title: 'LinkedIn lookups are not on yet',
+          body: result.message,
+          testId: 'reach-mutuals-unconfigured',
+        });
+      // today's reads are used up: when they come back, and no Try again that cannot work
+      if (result.reason === 'limit')
+        return state({
+          tone: 'limit',
+          title: 'LinkedIn is done for today',
+          body: result.message,
+          testId: 'reach-mutuals-limit',
+        });
+      // not checked yet (other students' accounts looked them up lately): "later", never "no one"
+      if (result.reason === 'busy')
+        return state({
+          tone: 'empty',
+          icon: Clock,
+          title: `Not checked for ${first} yet`,
+          body: result.message,
+          testId: 'reach-mutuals-later',
+        });
       return state({
-        tone: 'locked',
-        title: 'LinkedIn is not connected',
-        body: `Connect LinkedIn to see which of your connections know ${first}.`,
-        testId: 'reach-mutuals-connect',
-        action: { label: 'Connect LinkedIn', to: '/settings/integrations' },
+        tone: 'problem',
+        title: `Could not check who knows ${first}`,
+        body: withoutRetryWords(result.message),
+        testId: 'reach-mutuals-error',
+        action: { label: 'Try again', onClick: retry, loading: retrying, testId: 'reach-mutuals-retry' },
       });
-    if (result.reason === 'no_member_id')
-      return state({
-        tone: 'empty',
-        icon: UserSearch,
-        title: `Orbit cannot see who knows ${first}`,
-        body:
-          target.linkedinUrl || target.linkedinSlug
-            ? `LinkedIn could not match ${first}'s profile yet, so Orbit cannot list who you both know.`
-            : `Orbit does not have ${first}'s LinkedIn profile, so it cannot look up who you both know.`,
-        testId: 'reach-mutuals-no-profile',
-      });
-    if (result.reason === 'unconfigured')
-      return state({
-        tone: 'locked',
-        title: 'LinkedIn lookups are not on yet',
-        body: result.message,
-        testId: 'reach-mutuals-unconfigured',
-      });
-    // today's reads are used up: when they come back, and no Try again that cannot work
-    if (result.reason === 'limit')
-      return state({
-        tone: 'limit',
-        title: 'LinkedIn is done for today',
-        body: result.message,
-        testId: 'reach-mutuals-limit',
-      });
-    // not checked yet (other students' accounts looked them up lately): "later", never "no one"
-    if (result.reason === 'busy')
-      return state({
-        tone: 'empty',
-        icon: Clock,
-        title: `Not checked for ${first} yet`,
-        body: result.message,
-        testId: 'reach-mutuals-later',
-      });
-    return state({
-      tone: 'problem',
-      title: `Could not check who knows ${first}`,
-      body: withoutRetryWords(result.message),
-      testId: 'reach-mutuals-error',
-      action: { label: 'Try again', onClick: retry, loading: retrying, testId: 'reach-mutuals-retry' },
-    });
-  }
-  // everyone who knows them is a connection only: the Map's close ties have no one to ask
-  const showAll =
-    outside > 0 && onShowAll
-      ? { label: 'Show all connections', onClick: onShowAll, testId: 'reach-mutuals-show-all' }
-      : undefined;
-  if (!rows.length && !blocked.length && outside > 0)
-    return state({
-      tone: 'empty',
-      icon: Waypoints,
-      title: `No close tie knows ${first}`,
-      body: `${outside} of your connections ${outside === 1 ? 'knows' : 'know'} ${first}, but you have not been in touch with ${outside === 1 ? 'them' : 'any of them'}.`,
-      testId: 'reach-mutuals-outside',
-      action: showAll,
-    });
-  if (!rows.length && !blocked.length)
+    }
+    // LinkedIn named people, and every one of them is on a route above already: nothing more to say
+    if (mutualIds.length > 0) return null;
     return state({
       tone: 'empty',
       icon: Waypoints,
@@ -374,130 +301,116 @@ export function ReachMutuals({
           : `None of your LinkedIn connections is connected to ${first}.`,
       testId: 'reach-mutuals-none',
     });
+  }
+
   return (
     <div data-testid="reach-mutuals">
-      {heading}
+      <div className="label-mono mb-1" data-testid="reach-mutuals-title">
+        Close to {first}
+      </div>
       <ul className="divide-y divide-line/70">
-        {(all ? rows : rows.slice(0, SHOWN)).map(({ m, person, score, standing }) => {
-          const name = person?.displayName ?? m.name;
+        {(all ? shown : shown.slice(0, SHOWN)).map((r) => {
+          const person = known?.get(r.personId);
+          // from orbit-api the row carries the person's name and photo, for someone not in this browser yet
+          const view = r as CloseToEntry & { displayName?: string; photoUrl?: string; linkedinUrl?: string };
+          const name = person?.displayName ?? view.displayName ?? '…';
           const mFirst = person?.firstName || name.split(' ')[0] || name;
-          const url = m.url ?? person?.linkedinUrl;
+          const url = person?.linkedinUrl ?? view.linkedinUrl;
+          const canAsk = r.youKnow && (!pool || pool.has(r.personId));
           return (
             <li
-              key={`${m.name}:${m.memberId ?? m.personId ?? ''}`}
+              key={r.personId}
               className="flex items-center gap-3 py-2.5 text-[13px] min-w-0"
               data-testid="reach-mutual"
+              data-you-know={r.youKnow ? 'true' : undefined}
             >
-              <Avatar name={name} src={m.pictureUrl ?? person?.photoUrl} id={person?.id ?? name} size={32} />
+              <Avatar name={name} src={person?.photoUrl ?? view.photoUrl} id={r.personId} size={32} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  {person ? (
-                    <Link to={`/people/${person.id}`} className="font-medium hover:underline truncate">
-                      {name}
-                    </Link>
-                  ) : (
-                    <span className="font-medium truncate">{name}</span>
-                  )}
+                  <Link to={`/people/${r.personId}`} className="font-medium hover:underline truncate">
+                    {name}
+                  </Link>
                   {url && /linkedin\.com/i.test(url) && <LinkedInMark url={url} name={name} />}
                 </div>
                 <div
                   className="mt-0.5 text-[12px] leading-[1.35] text-ink-3 line-clamp-2"
-                  // the scores behind the words, on hover
-                  title={
-                    person
-                      ? `Your tie: ${score} of 100${standing ? ` · how well they know ${first}: ${Math.round(standing.know * 100)} of 100` : ''}`
-                      : undefined
-                  }
+                  // how well the target knows them, behind the words
+                  title={`How well ${first} knows them: ${Math.round(r.know * 100)} of 100`}
                   data-testid="reach-mutual-closeness"
                 >
-                  {person
-                    ? `${TIE_BAND_LABELS[tieBand(score)]} tie${standing ? ` · ${knowWords(standing.band, first)}` : ''}`
-                    : 'Not in your Orbit yet'}
+                  {r.reason}
                 </div>
-                {person && standing && reasons && (
-                  <div className="text-[12px] text-ink-3" data-testid="reach-mutual-evidence">
-                    {mFirst} {standing.phrase}
-                  </div>
-                )}
               </div>
-              {person && (
+              {canAsk && (
                 <Button
                   size="sm"
                   variant="secondary"
                   className={cx('shrink-0 self-center', TAP)}
-                  onClick={() => onAsk(person.id, score / 100)}
-                  loading={isAsking?.(person.id)}
+                  onClick={() => onAsk(r.personId, Math.max(r.yourTie, 12) / 100)}
+                  loading={isAsking?.(r.personId)}
                   aria-label={`Ask ${mFirst} for an intro`}
                   title={`Ask ${mFirst} for an intro to ${first}`}
                   data-testid="reach-mutual-ask"
                 >
-                  Ask for intro
+                  Ask
                 </Button>
+              )}
+              {/* someone the student knows who is not a close tie: marked, so the way in shows, but not offered */}
+              {!canAsk && r.youKnow && (
+                <span
+                  className="shrink-0 text-[11.5px] text-ink-3"
+                  title={`Your tie: ${r.yourTie} of 100`}
+                  data-testid="reach-mutual-known"
+                >
+                  {TIE_BAND_LABELS[tieBand(r.yourTie)]} tie
+                </span>
               )}
             </li>
           );
         })}
       </ul>
-      {outside > 0 && (
-        <p className="mt-2 text-[12px] text-ink-3" data-testid="reach-mutuals-outside-line">
-          {outside} more {outside === 1 ? 'connection knows' : 'connections know'} {first}.{' '}
-          {onShowAll && (
-            <button
-              type="button"
-              className={cx('font-medium text-ink-2 hover:text-ink hover:underline', TAP)}
-              onClick={onShowAll}
-              data-testid="reach-mutuals-show-all"
-            >
-              Show all connections
-            </button>
-          )}
-        </p>
-      )}
-      {rows.length > SHOWN && (
+      {shown.length > SHOWN && (
         <button
           type="button"
-          className={cx('mt-2.5 text-[12px] font-medium text-ink-2 hover:text-ink hover:underline', TAP)}
+          className={cx('mt-2 text-[12px] font-medium text-ink-2 hover:text-ink hover:underline', TAP)}
           onClick={() => setAll((v) => !v)}
           data-testid="reach-mutuals-more"
         >
-          {all ? 'Show fewer' : `Show all ${rows.length}`}
+          {all ? 'Show fewer' : `Show all ${shown.length}`}
         </button>
       )}
-      {blocked.length > 0 && (
+      {(blockedPeople?.length ?? 0) > 0 && (
         <div className="mt-1.5 text-[12px] text-ink-3" data-testid="reach-mutuals-blocked">
           <button
             type="button"
             className={cx('underline underline-offset-4 hover:text-ink', TAP)}
             onClick={() => setShowBlocked((v) => !v)}
           >
-            {showBlocked ? 'Hide' : `${blocked.length} hidden: you said they don’t really know ${first}`}
+            {showBlocked
+              ? 'Hide'
+              : `${blockedPeople!.length} hidden: you said they don’t really know ${first}`}
           </button>
           {showBlocked && (
             <ul className="mt-1 space-y-1">
-              {blocked.map(({ m, person }) =>
-                person ? (
-                  <li key={person.id}>
-                    <PairNoteMenu
-                      userId={user.id}
-                      aId={person.id}
-                      bId={target.id}
-                      aName={person.firstName || person.displayName}
-                      bName={first}
-                    />
-                  </li>
-                ) : (
-                  <li key={m.name}>{m.name}</li>
-                ),
-              )}
+              {blockedPeople!.map((p) => (
+                <li key={p.id}>
+                  <PairNoteMenu
+                    userId={user.id}
+                    aId={p.id}
+                    bId={target.id}
+                    aName={p.firstName || p.displayName}
+                    bName={first}
+                  />
+                </li>
+              ))}
             </ul>
           )}
         </div>
       )}
-      {social}
       {reasons && (
         <p className="mt-1.5 text-[12px] text-ink-3">
-          {result.source === 'demo' ? 'Sample connections from the demo.' : 'From your LinkedIn.'} Best way in
-          first: how close you are to them, and how well they know {first}.
+          The people {first} knows best, from work, school, email, LinkedIn and follows. You need not know
+          them.
         </p>
       )}
     </div>

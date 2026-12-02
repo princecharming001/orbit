@@ -17,6 +17,8 @@ import type {
 import {
   addEdge,
   bestPathsFrom,
+  type CloseToEntry,
+  closestTo,
   combinedPairWeights,
   contactedStage,
   DIRECT_TIE_SCORE,
@@ -601,6 +603,53 @@ export function mutualStandings(
     });
   }
   return out;
+}
+
+/**
+ * "Close to {target}" (the Map, under the routes): the people the target knows best, whether or not the student knows
+ * them, from the same pairs the routes rank on (core closestTo). `mutualIds` are the target's LinkedIn mutuals, each a
+ * LinkedIn connection of the target's whatever else is known; `exclude` is who the routes already show.
+ */
+export function closeToIn(
+  g: WeightedGraph,
+  targetId: string,
+  opts: { exclude?: ReadonlySet<string>; mutualIds?: readonly string[]; limit?: number } = {},
+): CloseToEntry[] {
+  const ctx = contexts.get(g);
+  if (!ctx) return [];
+  const target = ctx.people.get(targetId);
+  const mutualTies: Tie[] = (opts.mutualIds ?? [])
+    .filter((id) => id !== targetId && ctx.people.has(id))
+    .filter((id) => !ctx.pairs.get(pairKeyOf(id, targetId))?.kinds.includes('linkedin_mutual'))
+    .map((id) => {
+      const [a, b] = pairKeyOf(id, targetId).split('|') as [string, string];
+      return {
+        id: `${a}|${b}|linkedin_mutual`,
+        userId: '',
+        aId: a,
+        bId: b,
+        kind: 'linkedin_mutual',
+        weight: HOP_WEIGHTS.mutual,
+        confidence: TIE_CONFIDENCE.linkedin_mutual,
+        evidence: { source: 'unipile' },
+      };
+    });
+  const pairs = mutualTies.length ? mergeTies(ctx.pairs, mutualTies, ctx.now) : ctx.pairs;
+  return closestTo({
+    pairs,
+    targetId,
+    targetName: target?.firstName || target?.displayName || 'them',
+    people: new Map(
+      [...ctx.people.values()].map((p) => [
+        p.id,
+        { score: ctx.routePeople.get(p.id)?.score ?? 0, hidden: !!p.hiddenAt || !!p.doNotContact },
+      ]),
+    ),
+    exclude: opts.exclude,
+    blocked: ctx.blocked,
+    now: ctx.now,
+    limit: opts.limit,
+  });
 }
 
 /** v2 bands in the v1 words: high is a strong route, medium possible, low a long shot. */

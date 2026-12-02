@@ -9,6 +9,7 @@
 
 import type { ReplyFunnel } from '../email/funnel';
 import type { ReplyClass } from '../email/replyClass';
+import type { CloseToEntry } from '../graph/closeTo';
 import type { WarmPath } from '../graph/route';
 import type { OwnWords } from '../ownWords';
 import type { TieBand } from '../scoring/tieScore';
@@ -370,6 +371,26 @@ export interface PathsFindResponse {
    * `retryAt` asks again. Absent when they were checked, kept, or not asked.
    */
   mutualsPending?: { retryAt?: string };
+}
+/**
+ * POST /paths/close-to: the people the target knows best, whether or not the student knows them (the Map's "Close to
+ * {target}"), each with one short reason and whether the student knows them. `exclude` holds the people the routes
+ * already show, so no one is listed twice.
+ */
+export interface CloseToRequest {
+  targetPersonId: string;
+  exclude?: string[];
+}
+export interface CloseToView extends CloseToEntry {
+  displayName: string;
+  firstName: string;
+  title?: string;
+  org?: string;
+  photoUrl?: string;
+  linkedinUrl?: string;
+}
+export interface CloseToResponse {
+  people: CloseToView[];
 }
 /** POST /intros/ask: drafts the intro request and the forwardable blurb (never sends) */
 export interface IntroAskRequest {
@@ -1161,6 +1182,7 @@ export const API_ROUTES = [
   '/source/add',
   '/source/connect',
   '/paths/find',
+  '/paths/close-to',
   '/intros/ask',
   '/drafts/compose',
   '/drafts/approve',

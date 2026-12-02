@@ -33,14 +33,17 @@ test.describe('the company page', () => {
     // every number has its why on hover
     for (const s of await page.locator('[data-testid="company-stats"] > div').all())
       expect(await s.getAttribute('title')).toBeTruthy();
-    // the first row's badge is the badge the Map shows for the same route
+    // the first row's badge is the strength the Map's meter shows for the same route
     const row = page.getByTestId('company-person').first();
     const id = await row.getAttribute('data-person-id');
     const badge = (await row.getByTestId('route-badge').innerText()).trim();
+    const score = /(\d+)$/.exec(badge)?.[1];
+    expect(score).toBeTruthy();
     await page.goto(`map?reach=${id}`);
     await expect(page.getByTestId('reach-path').first()).toBeVisible({ timeout: 20_000 });
-    const onMap = (await page.getByTestId('reach-path-score').allInnerTexts()).map((t) => t.trim());
-    expect(onMap).toContain(badge);
+    const meters = page.getByTestId('reach-path').locator('[data-score]');
+    const onMap = await meters.evaluateAll((els) => els.map((e) => e.getAttribute('data-score')));
+    expect(onMap).toContain(score);
     // no dash anywhere on the page
     await openStripe(page);
     expect(await page.getByTestId('company-page').innerText()).not.toMatch(/[–—]/);

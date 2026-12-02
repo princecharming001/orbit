@@ -20,6 +20,8 @@ import type {
   BookResponse,
   CallNotesRequest,
   CallNotesResponse,
+  CloseToRequest,
+  CloseToResponse,
   CompanyFactsResponse,
   DraftApproveRequest,
   DraftComposeRequest,
@@ -455,6 +457,7 @@ export interface ApiRoutes {
   '/source/connect': [SourceConnectRequest, SourceConnectResponse];
   '/source/email': [SourceEmailRequest, SourceEmailResponse];
   '/paths/find': [PathsFindRequest, PathsFindResponse];
+  '/paths/close-to': [CloseToRequest, CloseToResponse];
   '/intros/ask': [IntroAskRequest, IntroAskResponse];
   '/drafts/compose': [DraftComposeRequest, DraftResponse];
   '/drafts/approve': [DraftApproveRequest, DraftResponse];

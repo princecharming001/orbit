@@ -19,8 +19,6 @@ import {
   orbitGroupKey,
   STAGE_LABELS,
   storedConnector,
-  TIE_BAND_LABELS,
-  tieBand,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Building2, X } from 'lucide-react';
@@ -37,7 +35,7 @@ import { LensList } from '../components/map/LensList';
 import { MapPersonCard } from '../components/map/MapPersonCard';
 import { ReachMutuals } from '../components/map/ReachMutuals';
 import { ReachSearch } from '../components/map/ReachSearch';
-import { RouteBadge } from '../components/map/RouteBadge';
+import { RouteCard } from '../components/map/RouteCard';
 import { useClosenessKey } from '../components/map/useCloseness';
 import { WarmPoolToggle } from '../components/map/WarmPoolToggle';
 import { type CardPlace, OrbitMap, useCoarsePointer } from '../components/OrbitMap';
@@ -66,7 +64,6 @@ import {
   reachCompany,
   reachPersonIn,
   targetCompanyMatcher,
-  userTieWeight,
   WARMER_ROUTES_WHY,
   type WarmReachPath,
 } from '../engine/graph';
@@ -116,12 +113,6 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** Someone the search can offer: a person with a real name, not hidden. */
 const named = (p: Person) => p.isHuman && !p.hiddenAt && hasRealName(p);
 
-/** The student's tie to someone on a route, as on their card: "warm tie · 48". */
-function tieWords(p: Person): string {
-  const s = Math.round(userTieWeight(p) * 100);
-  return `${TIE_BAND_LABELS[tieBand(s)].toLowerCase()} tie · ${s}`;
-}
-
 /** With close ties only: the routes all connections would add, the ones that start with someone outside the pool. */
 function outsidePool(g: WeightedGraph, targetId: string, candidates: ExternalCandidate[]): number {
   const pool = connectorsIn(g);
@@ -129,14 +120,6 @@ function outsidePool(g: WeightedGraph, targetId: string, candidates: ExternalCan
     (r) => r.hops.length > 1 && !pool.has(r.hops[0]!.toId),
   ).length;
 }
-
-/** How well two people on a route know each other, in the route card's words (plan 21 §3.7). */
-const HOP_WORDS = {
-  close: 'close',
-  know: 'know each other',
-  connected: 'connected',
-  unclear: 'unclear',
-} as const;
 
 export function MapPage() {
   const { userId, user } = useSession();
@@ -1495,100 +1478,30 @@ export function MapPage() {
                   // the same introducer in Village's warm intros: said on the route, never listed twice
                   const village = p.hops.length > 1 ? villageFor(p.hops[0]!.toId) : undefined;
                   const selected = i === pathIdx;
+                  // the person searched for need not be someone the student knows yet: their name is known from the
+                  // search, so a hop to them never waits on a placeholder
+                  const named = (id: string) =>
+                    byId.get(id) ?? peopleById.get(id) ?? (id === target.id ? target : undefined);
                   return (
-                    <div
+                    <RouteCard
                       key={i}
-                      className={cx(
-                        'border rounded-[12px] transition-colors',
-                        selected ? 'border-accent bg-accent-soft/40' : 'border-line hover:bg-canvas-2',
-                      )}
-                      data-testid="reach-path"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setPathIdx(i)}
-                        aria-pressed={selected}
-                        className="w-full text-left p-3 pb-2 rounded-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] font-medium">
-                            Route {i + 1} · {p.hops.length} hop{p.hops.length > 1 ? 's' : ''}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            {village && (
-                              <Chip className="h-5" data-testid="reach-village">
-                                Village · {village.warmthWord}
-                              </Chip>
-                            )}
-                            {/* the route's strength out of 100: the chance the intro happens, every hop counted */}
-                            <RouteBadge
-                              path={p}
-                              className="h-5"
-                              testId={p.weak && !isColdDirect(p) ? 'reach-path-weak' : 'reach-path-score'}
-                            />
-                          </span>
-                        </div>
-                        <ol className="mt-2 space-y-1.5 text-[13px]">
-                          {p.hops.map((h, k) => {
-                            // the person searched for need not be someone the student knows yet: their name is known
-                            // from the search, so a hop to them never waits on a placeholder
-                            const named = (id: string) =>
-                              byId.get(id) ?? peopleById.get(id) ?? (id === target.id ? target : undefined);
-                            const to = named(h.toId);
-                            const from = named(h.fromId);
-                            // plan 21: past the student's own tie, how well the two know each other, and whether
-                            // Orbit is still reading LinkedIn for it
-                            const reading = [from?.linkedinMemberId, to?.linkedinMemberId].some((m) => {
-                              const st = checkState(m);
-                              return st === 'queued' || st === 'reading';
-                            });
-                            return (
-                              <li key={k} className="flex items-start gap-2" data-testid="reach-hop">
-                                <span className="text-ink-3 tabular w-4">{k + 1}.</span>
-                                <span>
-                                  <span className="font-medium" title={h.text}>
-                                    {to?.displayName ?? '…'}
-                                  </span>
-                                  {/* the student's own tie to the first person, with its score */}
-                                  {k === 0 && to && (
-                                    <span className="text-ink-3" data-testid="reach-hop-tie">
-                                      {' · '}your {tieWords(to)}
-                                    </span>
-                                  )}
-                                  {/* past it, how well the two know each other, out of 100 */}
-                                  {k > 0 && h.band && (
-                                    <span className="text-ink-3" data-testid="reach-hop-band">
-                                      {' · '}
-                                      {HOP_WORDS[h.band]} · {Math.round(h.weight * 100)}
-                                      {h.fading ? ', quiet lately' : ''}
-                                    </span>
-                                  )}
-                                  {k > 0 && reading && (
-                                    <span className="text-ink-3" data-testid="reach-hop-checking">
-                                      {' · '}Checking…
-                                    </span>
-                                  )}
-                                  {reasons && (
-                                    <>
-                                      <br />
-                                      <span className="text-ink-3">{h.text}</span>
-                                    </>
-                                  )}
-                                </span>
-                              </li>
-                            );
-                          })}
-                        </ol>
-                        {p.weak && reasons && (
-                          <p className="mt-1.5 text-[12px] text-ink-3">
-                            You know {first?.firstName ?? 'them'} only slightly, but LinkedIn says{' '}
-                            {first?.firstName ?? 'they'} knows {target.firstName}: a weaker route, and a real
-                            one.
-                          </p>
-                        )}
-                      </button>
-                      <div className="px-3 pb-3">
-                        {p.hops.length > 1 ? (
+                      path={p}
+                      index={i}
+                      selected={selected}
+                      onSelect={() => setPathIdx(i)}
+                      target={target}
+                      named={named}
+                      village={village}
+                      reasons={reasons}
+                      // plan 21: whether Orbit is still reading LinkedIn for a pair past the student's own tie
+                      reading={(from, to) =>
+                        [from?.linkedinMemberId, to?.linkedinMemberId].some((m) => {
+                          const st = checkState(m);
+                          return st === 'queued' || st === 'reading';
+                        })
+                      }
+                      action={
+                        p.hops.length > 1 ? (
                           <Button
                             size="sm"
                             variant={selected ? 'primary' : 'secondary'}
@@ -1613,9 +1526,9 @@ export function MapPage() {
                           >
                             Write to {target.firstName} directly
                           </Button>
-                        )}
-                      </div>
-                    </div>
+                        )
+                      }
+                    />
                   );
                 })}
                 {pool === 'close' && moreRoutes > 0 && (
@@ -1649,25 +1562,12 @@ export function MapPage() {
                               Route {(paths?.length ?? 0) + j + 1} · {steps.length} hop
                               {steps.length > 1 ? 's' : ''}
                             </span>
-                            <span className="flex items-center gap-1">
-                              <Chip
-                                className="h-5"
-                                title="Found by Village, a warm-intro service that knows connections your own email and LinkedIn do not show"
-                              >
-                                Village
-                              </Chip>
-                              <Chip
-                                className="h-5"
-                                tone={
-                                  w.warmthWord === 'warm'
-                                    ? 'good'
-                                    : w.warmthWord === 'good'
-                                      ? 'accent'
-                                      : 'neutral'
-                                }
-                              >
-                                {w.warmthWord}
-                              </Chip>
+                            {/* quiet words like the routes' meter, never coloured badges */}
+                            <span
+                              className="text-[11.5px] text-ink-3"
+                              title="Found by Village, a warm-intro service that knows connections your own email and LinkedIn do not show"
+                            >
+                              Village · {w.warmthWord}
                             </span>
                           </div>
                           <ol className="mt-2 space-y-1.5 text-[13px]">
@@ -1729,8 +1629,8 @@ export function MapPage() {
                     {coldDirect.hops[0]!.text}, a faint tie, so the routes through people you know come first.
                   </p>
                 )}
-                {/* the target's LinkedIn mutuals, whether or not a route clears the bar, and for someone the student
-                  knows too: they asked for a way in */}
+                {/* the people closest to the target, whether or not the student knows them, past who the routes
+                  show: whether or not a route clears the bar, and for someone the student knows too */}
                 {user && (
                   <ReachMutuals
                     user={user}
@@ -1742,7 +1642,11 @@ export function MapPage() {
                     noRoute={paths?.length === 0 && extraIntros.length === 0}
                     onDirect={() => nav(`/people/${target.id}?draft=outreach`)}
                     pool={pool === 'close' ? poolIds : undefined}
-                    onShowAll={() => setPool('all')}
+                    // who the routes and Village's extra routes already show is never listed again under them
+                    exclude={[
+                      ...routePeople,
+                      ...extraIntros.flatMap((w) => (w.introducer.personId ? [w.introducer.personId] : [])),
+                    ]}
                   />
                 )}
                 {/* plan 29 §A5: friends on Orbit who know them, each a route the friend forwards */}

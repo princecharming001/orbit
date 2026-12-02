@@ -589,35 +589,43 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await expect(page.getByTestId('toasts')).toContainText('Added Kenji to your pipeline, under To contact.');
     await expect(page.getByTestId('reach-in-pipeline')).toBeVisible();
     expect(await onPipeline()).toBe(1);
-    // plan 21: past the student's own tie, each hop says how well the two know each other
+    // plan 21: past the student's own tie, each hop says in a word how well the two know each other (the number on
+    // hover)
     await expect(route.getByTestId('reach-hop-band').first()).toHaveText(
-      /^ · (close|know each other|connected|unclear) · \d+/,
+      /^ · (close|know each other|connected|unclear)(, quiet lately)?$/,
     );
-    // scores: the route's strength out of 100, and the student's own tie to the first person
-    await expect(route.getByTestId('reach-path-score')).toHaveText(
-      /^(Strong route|Possible route|Long shot) · \d+$/,
+    await expect(route.getByTestId('reach-hop-band').first()).toHaveAttribute('title', /\d+ of 100/);
+    // the route's strength out of 100 as a quiet meter: a word and one number, never a coloured badge
+    const meter = route.getByTestId('reach-path-score');
+    await expect(meter).toHaveAttribute('data-word', /^(Strong|Possible|Long shot)$/);
+    await expect(meter).toHaveAttribute('data-score', /^\d+$/);
+    await expect(meter).toHaveText(
+      new RegExp(`^(Strong|Possible|Long shot)\\s*${await meter.getAttribute('data-score')}$`),
     );
-    await expect(route.getByTestId('reach-hop-tie').first()).toHaveText(/^ · your \w+ tie · \d+$/);
+    // the person to ask leads the card with their photo, and how close the student is to them in a word
+    await expect(route.getByTestId('reach-hop-tie').first()).toHaveText(/^Your \w+ tie$/);
+    await expect(
+      route.getByTestId('reach-hop').first().locator('img, span.rounded-full').first(),
+    ).toBeVisible();
     await expect(page.getByText(/no route to \S+ yet/i)).toHaveCount(0);
-    // the panel: who knows him, closest to the student first, each with how close and an intro to ask for
+    // under the routes: the people closest to Kenji, each with a reason, and never someone a route already shows
     const panel = page.getByTestId('reach-mutuals');
-    await expect(panel).toContainText('People who know Kenji');
+    await expect(panel.getByTestId('reach-mutuals-title')).toHaveText('Close to Kenji');
+    await expect(panel).not.toContainText('People who know');
     const rows = panel.getByTestId('reach-mutual');
     await expect(rows.first()).toBeVisible();
-    expect(await rows.count()).toBeGreaterThan(1);
-    // plan 21: the best way in first — how close the student is to them and how well they know Kenji — so a row
-    // never puts someone who knows Kenji less well above someone who knows him better
-    const KNOW = ['unclear with', 'connected to', 'knows', 'close to'];
-    const bandsNow = async () =>
-      (await panel.getByTestId('reach-mutual-closeness').allInnerTexts()).map((t) =>
-        KNOW.indexOf(/· (unclear with|connected to|knows|close to) Kenji$/.exec(t)?.[1] ?? ''),
-      );
-    // each row's standing is read a moment after the list shows: wait until every row has one
-    await expect.poll(async () => (await bandsNow()).every((b) => b >= 0), { timeout: 15_000 }).toBe(true);
-    const bands = await bandsNow();
-    expect(bands).toEqual([...bands].sort((a, b) => b - a));
+    const onRoutes = new Set(
+      (await page.getByTestId('reach-path').getByTestId('reach-hop-name').allInnerTexts()).map((t) =>
+        t.trim(),
+      ),
+    );
+    const listed = (await rows.locator('a.font-medium').allInnerTexts()).map((t) => t.trim());
+    expect(listed.length).toBeGreaterThan(0);
+    for (const name of listed) expect(onRoutes.has(name), `${name} is listed once`).toBe(false);
+    for (const reason of await panel.getByTestId('reach-mutual-closeness').allInnerTexts())
+      expect(reason.trim()).toMatch(/Kenji/);
     // where the list came from is an explanation: hidden unless the student turned explanations on
-    await expect(panel).not.toContainText('Sample connections from the demo.');
+    await expect(panel).not.toContainText('You need not know them.');
     await panel.scrollIntoViewIfNeeded();
     await test.info().attach('reach-mutuals', {
       body: await page.screenshot(),
@@ -630,14 +638,17 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
       });
       await page.screenshot({ path: process.env.REACH_SHOT });
     }
-    // plan 21: each row says how close the student is to them and how well they know Kenji
-    await expect(panel.getByTestId('reach-mutual-closeness').first()).toContainText(/^\w+ tie · /);
     // a route card is the route and its ask: no "Not right?" under it, and every hop named (never a placeholder)
-    await route.click();
+    // the meter is the card's control for showing the route on the map (names on it open profiles)
+    await route.locator('[data-route-pick]').click();
+    await expect(route.locator('[data-route-pick]')).toHaveAttribute('aria-pressed', 'true');
     await expect(route.getByTestId('pair-note-open')).toHaveCount(0);
     for (const hop of await route.getByTestId('reach-hop').allInnerTexts()) expect(hop).not.toMatch(/…/);
-    // asking one of them goes through the same intro draft as a route, opened over the map, ready to send
-    await rows.first().getByTestId('reach-mutual-ask').click();
+    // asking someone on the list goes through the same intro draft as a route, opened over the map, ready to send;
+    // with no close tie on the list, the route's own ask does
+    const ask = panel.getByTestId('reach-mutual-ask').first();
+    if (await ask.count()) await ask.click();
+    else await route.getByTestId('reach-path-action').click();
     await expect(page.getByTestId('next-panel')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('next-panel-title')).toHaveText(/^Ask \w+ for an intro$/);
     await expect(page).toHaveURL(/\/map\?.*next=/);
