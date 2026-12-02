@@ -894,7 +894,7 @@ export const scheduleSendsTool = defineTool({
   name: 'schedule_sends',
   kind: 'risky',
   description:
-    'Call this when the student wants to schedule their email drafts over time instead of sending them one by one ("spread my emails over the week so they do not look like spam", "send Daniel\'s at 9 tomorrow"). Orbit plans a time for each: the recipient\'s Tuesday to Thursday morning (8:00 to 10:30 their time, never a holiday), a different 25 to 70 minute gap between sends, at most a few a day under their limits. Each one is checked again when its time comes and held back if they replied. Email only: LinkedIn messages always wait for the student\'s own tap. Needs Gmail with send permission and the student\'s approval of the plan.',
+    'Call this when the student wants to schedule their email drafts over time instead of sending them one by one ("spread my emails over the week so they do not look like spam", "send Daniel\'s at 9 tomorrow"). Orbit plans a time for each: the recipient\'s Tuesday to Thursday morning (8:00 to 10:30 their time, never a holiday), a different 25 to 70 minute gap between sends, at most a few a day under their limits. Each one is checked again when its time comes and held back if they replied. Email only: a LinkedIn message goes on the student\'s own tap, or paced one at a time from Send to many (People, Select, Write to them). Needs Gmail with send permission and the student\'s approval of the plan.',
   input: scheduleInput,
   capabilities: ['draft_schedule'],
   progress: 'Planning the sends',

@@ -86,6 +86,9 @@ export function linkedinSendError(code: string | null | undefined, length?: numb
   if (code === 'linkedin_invite_weekly_cap')
     return 'You have sent as many connection requests as Orbit allows in a week. Try again in a few days.';
   if (code === 'do_not_contact') return 'They asked not to be contacted, so Orbit does not send this.';
+  // a message Send to many's one click paced, stopped right before it went
+  if (code === 'cold_pitch') return 'They only pitched you something, so Orbit did not send this.';
+  if (code === 'hidden') return 'You hid them since, so Orbit did not send this.';
   if (code === 'minor') return 'Their profile reads as someone under 18, so Orbit does not send this.';
   if (code === 'unanswered_limit')
     return 'You have written to them three times without an answer, so Orbit does not send another.';

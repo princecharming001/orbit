@@ -19085,7 +19085,7 @@ function checkSend(d, ctx) {
 var SEND_CAPS = {
   /** emails a day */
   gmailPerDay: 15,
-  /** LinkedIn messages a day (every one a tap) */
+  /** LinkedIn messages a day (each one the student's tap, or their one click in Send to many, paced) */
   linkedinPerDay: 10,
   /** a sales goal's first touches by email a day: commercial email, with the postal address and the opt-out (§7.7) */
   gmailSalesFirstTouchesPerDay: 30,
@@ -24325,6 +24325,117 @@ ${p2.slots.slice(0, 3).map((x) => `- ${x.label}`).join("\n")}`;
     promptVersion: "template-v2",
     variant: null
   };
+}
+
+// packages/core/src/compose/window.ts
+function zonedParts2(d, tz) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    weekday: "short"
+  }).formatToParts(d);
+  const get = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
+  return {
+    key: `${get("year")}-${get("month")}-${get("day")}`,
+    hour: Number(get("hour")) % 24,
+    minute: Number(get("minute")),
+    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"))
+  };
+}
+function offsetMs3(d, tz) {
+  const p2 = zonedParts2(d, tz);
+  const [y, m, day2] = p2.key.split("-").map(Number);
+  return Date.UTC(y, m - 1, day2, p2.hour, p2.minute) - Math.floor(d.getTime() / 6e4) * 6e4;
+}
+function zonedInstant(key2, hour, minute, tz) {
+  const [y, m, d] = key2.split("-").map(Number);
+  const naive = Date.UTC(y, m - 1, d, hour, minute);
+  let t = naive - offsetMs3(new Date(naive), tz);
+  t = naive - offsetMs3(new Date(t), tz);
+  return new Date(t);
+}
+var addDaysKey2 = (key2, n) => new Date(Date.parse(`${key2}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+// packages/core/src/safety/linkedinPace.ts
+var LINKEDIN_PACE = {
+  /** seconds between two messages: a random point in this range */
+  gapSec: { min: 45, max: 120 },
+  /** after this many messages in a row, a longer pause */
+  run: 10,
+  /** the longer pause, in seconds */
+  breakSec: { min: 5 * 60, max: 10 * 60 },
+  /** the student's daytime, in their own time zone */
+  day: { start: { hour: 9, minute: 0 }, end: { hour: 20, minute: 0 } },
+  /** jitter on the morning's first send, in seconds, so a day never starts on the minute */
+  morningJitterSec: 12 * 60,
+  /** connection requests with a note a day, paced: their own day, lower than the messages' */
+  invitesPerDay: 5,
+  /** how long the student's one click approves the messages it listed */
+  approvalDays: 14
+};
+var SEC = 1e3;
+var DAY_MS = 864e5;
+var paceDay = (d, zone) => zonedParts2(d, zone).key;
+function paceGapMs(random = Math.random) {
+  const { min, max } = LINKEDIN_PACE.gapSec;
+  return Math.round((min + random() * (max - min)) * SEC);
+}
+function paceBreakMs(random = Math.random) {
+  const { min, max } = LINKEDIN_PACE.breakSec;
+  return Math.round((min + random() * (max - min)) * SEC);
+}
+function bounds(key2, zone) {
+  const { start, end } = LINKEDIN_PACE.day;
+  return {
+    start: zonedInstant(key2, start.hour, start.minute, zone).getTime(),
+    end: zonedInstant(key2, end.hour, end.minute, zone).getTime()
+  };
+}
+function morningOf(key2, zone, random) {
+  const b = bounds(key2, zone);
+  const jitter = Math.floor(random() * LINKEDIN_PACE.morningJitterSec) * SEC;
+  return new Date(Math.min(b.start + jitter, b.end - 60 * SEC));
+}
+function nextPaceDaytime(from, zone, random = Math.random) {
+  const key2 = paceDay(from, zone);
+  const b = bounds(key2, zone);
+  if (from.getTime() >= b.start && from.getTime() < b.end) return from;
+  if (from.getTime() < b.start) return morningOf(key2, zone, random);
+  return morningOf(addDaysKey2(key2, 1), zone, random);
+}
+function nextPaceMorning(from, zone, random = Math.random) {
+  return morningOf(addDaysKey2(paceDay(from, zone), 1), zone, random);
+}
+function paceRunLength(recent) {
+  const sorted = [...recent].sort((a, b) => b.getTime() - a.getTime());
+  if (!sorted.length) return 0;
+  let n = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i - 1].getTime() - sorted[i].getTime() >= LINKEDIN_PACE.breakSec.min * SEC) break;
+    n++;
+  }
+  return n;
+}
+function pacedSlot(opts) {
+  const random = opts.random ?? Math.random;
+  const recent = [...opts.recent ?? []].sort((a, b) => b.getTime() - a.getTime());
+  let at2 = opts.now;
+  const last = recent[0];
+  if (last) {
+    const pause = paceRunLength(recent) >= LINKEDIN_PACE.run;
+    const need = (pause ? LINKEDIN_PACE.breakSec.min : LINKEDIN_PACE.gapSec.min) * SEC;
+    if (at2.getTime() - last.getTime() < need)
+      at2 = new Date(last.getTime() + (pause ? paceBreakMs(random) : paceGapMs(random)));
+  }
+  return nextPaceDaytime(at2, opts.zone, random);
+}
+function pacedApprovalHolds(clickedAt, now) {
+  return now.getTime() - clickedAt.getTime() <= LINKEDIN_PACE.approvalDays * DAY_MS;
 }
 
 // packages/core/src/linkedin/headline.ts
@@ -32428,6 +32539,12 @@ async function linkedinSend(s, p2) {
 
 // supabase/functions/_shared/sending/send.ts
 var LINKEDIN_CONFIRM_MS = 15 * 6e4;
+var PACED_CLICK_SKEW_MS = 10 * 6e4;
+var PACED_ROLL_CODES = /* @__PURE__ */ new Set([
+  "linkedin_daily_cap",
+  "linkedin_invite_daily_cap",
+  "linkedin_invite_weekly_cap"
+]);
 var INSTAGRAM_PER_DAY = 10;
 var X_PER_DAY = 10;
 var TAP_CHANNELS = /* @__PURE__ */ new Set(["linkedin", "instagram", "x"]);
@@ -32500,6 +32617,15 @@ async function sendDraft(s, draftId) {
       { delaySec: SWITCH_RECHECK_SEC }
     );
     if (d.error !== reason2) await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
+    return { status: "held", reason: reason2 };
+  };
+  const pacedLater = async (at2, reason2) => {
+    await settle2("approved", { send_at: at2 });
+    await s.queue.enqueue(
+      { kind: "send.draft", userId, payload: { draftId: d.id }, dedupeKey: `send:${d.id}:paced:${iso3(at2)}` },
+      { delaySec: Math.max(1, Math.ceil((at2.getTime() - now.getTime()) / 1e3)) }
+    );
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2, until: iso3(at2), paced: true });
     return { status: "held", reason: reason2 };
   };
   if (d.channel === "imessage") {
@@ -32578,11 +32704,12 @@ ${d.body}`)) {
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "not_approved", was: "agent_approval" });
     return { status: "held", reason: "not_approved" };
   }
+  const paced = d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash && now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS
     );
-    if (!fresh) {
+    if (!fresh && !paced) {
       const reason2 = `${d.channel}_needs_fresh_approval`;
       await settle2("draft", { error: reason2 });
       await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
@@ -32626,7 +32753,17 @@ ${d.body}`)) {
     await settle2("draft", { error: "needs_postal_address" });
     return { status: "held", reason: "needs_postal_address" };
   }
+  if (paced) {
+    const stop = await pacedStop(db2, userId, d);
+    if (stop) {
+      await settle2("cancelled", { cancel_reason: stop });
+      await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: stop, paced: true });
+      return { status: "cancelled", reason: stop };
+    }
+  }
+  const zone = validZone(u2.timezone) ?? "America/New_York";
   const cap = await capReached(db2, userId, d, now, u2);
+  if (cap && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap);
   if (cap) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
@@ -32634,6 +32771,10 @@ ${d.body}`)) {
     await settle2(isTap(d.channel) ? "draft" : "approved", { error: cap, send_at: next });
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap, until: iso3(next) });
     return { status: "held", reason: cap };
+  }
+  if (paced) {
+    const wait = await pacedWait(s, userId, d, person, now, zone);
+    if (wait) return pacedLater(wait.at, wait.reason);
   }
   let out;
   let guessedAddress = false;
@@ -32737,9 +32878,12 @@ ${d.body}`)) {
       slug: person.linkedin_slug,
       connected: !!person.linkedin_connected_on,
       text: d.body,
-      // connection requests have their own day and week (the cap table), counted as they go
-      beforeInvite: () => inviteCapReached(db2, userId, now)
+      // connection requests have their own day and week (the cap table), counted as they go; a paced one also its own
+      // lower day
+      beforeInvite: () => paced ? pacedInviteCapReached(db2, userId, now, zone) : inviteCapReached(db2, userId, now)
     });
+    if (paced && !li.ok && PACED_ROLL_CODES.has(li.error))
+      return pacedLater(nextPaceMorning(now, zone, s.random), li.error);
     if (li.ok && li.invited) await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso3(now) });
     if (li.ok && li.memberId && !person.linkedin_member_id)
       await db2.sql`
@@ -32922,6 +33066,69 @@ async function inviteCapReached(db2, userId, now) {
        and created_at >= ${new Date(now.getTime() - 7 * 864e5)}::timestamptz`;
   if ((r?.day ?? 0) >= SEND_CAPS.linkedinInvitesPerDay) return "linkedin_invite_daily_cap";
   if ((r?.week ?? 0) >= SEND_CAPS.linkedinInvitesPerWeek) return "linkedin_invite_weekly_cap";
+  return null;
+}
+async function pacedInviteCapReached(db2, userId, now, zone) {
+  const cap = await inviteCapReached(db2, userId, now);
+  if (cap) return cap;
+  const dayStart2 = zonedTime2(new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(now), 0, 0, zone);
+  const [r] = await db2.sql`
+    select count(*)::int as n from orbit.audit_log
+     where user_id = ${userId}::uuid and action = 'linkedin.invite' and created_at >= ${dayStart2}::timestamptz`;
+  return (r?.n ?? 0) >= LINKEDIN_PACE.invitesPerDay ? "linkedin_invite_daily_cap" : null;
+}
+function pacedApprovalOf(approvals, hash, now) {
+  const last = [...approvals].filter((a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
+  if (last?.details?.paced !== true) return void 0;
+  const clickedAt = new Date(last.details.clicked_at ?? last.created_at);
+  if (Number.isNaN(clickedAt.getTime()) || !pacedApprovalHolds(clickedAt, now)) return void 0;
+  return { clickedAt };
+}
+async function pacedStop(db2, userId, d) {
+  const since = d.created_at;
+  const [p2] = await db2.sql`
+    select hidden_at is not null as hidden, coalesce(cold_pitch->>'verdict' = 'pitch', false) as pitch
+      from orbit.people where id = ${d.person_id}::uuid and user_id = ${userId}::uuid`;
+  if (p2?.pitch) return "cold_pitch";
+  if (p2?.hidden) return "hidden";
+  const [r] = await db2.sql`
+    select exists (select 1 from orbit.chats c
+                    where c.user_id = ${userId}::uuid and c.person_id = ${d.person_id}::uuid
+                      and (c.data->>'lastInboundAt') is not null
+                      and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
+        or exists (select 1 from orbit.threads t
+                    where t.user_id = ${userId}::uuid and ${d.person_id}::uuid = any(t.participant_person_ids)
+                      and coalesce(t.participant_count, 2) <= 2
+                      and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as replied`;
+  return r?.replied ? "replied" : null;
+}
+async function pacedWait(s, userId, d, person, now, zone) {
+  const db2 = s.db;
+  const recent = await db2.sql`
+    select case when o.status = 'sending' then ${now}::timestamptz else o.sent_at end as at
+      from orbit.drafts o, orbit.drafts me
+     where me.id = ${d.id}::uuid and o.user_id = ${userId}::uuid and o.channel = 'linkedin' and o.id <> me.id
+       and ((o.status = 'sent' and o.sent_at >= ${new Date(now.getTime() - 6 * 36e5)}::timestamptz)
+            or (o.status = 'sending' and (o.updated_at, o.id) < (me.updated_at, me.id)))`;
+  const slot = pacedSlot({ now, zone, recent: recent.map((r) => new Date(r.at)), random: s.random });
+  if (slot.getTime() > now.getTime() + 1e3) return { at: slot, reason: "linkedin_paced" };
+  if (s.targetTake && person.linkedin_slug && !person.linkedin_member_id) {
+    const chat = d.thread_external_id ?? await linkedinChatId(db2, userId, d.person_id);
+    const attendee = chat ? null : await linkedinAttendee(db2, userId, d.person_id, null);
+    if (!chat && !attendee) {
+      const [acct] = await db2.sql`
+        select external_account_id from orbit.integration_accounts
+         where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
+      if (acct?.external_account_id) {
+        const v = await s.targetTake(acct.external_account_id, person.linkedin_slug, "send");
+        if (!v.allowed) {
+          const retry = v.retryAt ? Date.parse(v.retryAt) : Number.NaN;
+          const at2 = Number.isFinite(retry) && retry > now.getTime() ? retry : now.getTime() + 20 * 6e4;
+          return { at: nextPaceDaytime(new Date(at2), zone, s.random), reason: "linkedin_busy" };
+        }
+      }
+    }
+  }
   return null;
 }
 async function threadSubject(db2, userId, threadExternalId) {
@@ -37960,13 +38167,13 @@ function contactStints(affiliations, current) {
 var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY13;
 function stintsMeet(a, b, nowMs) {
   if (a.current && b.current) return { when: "now" };
-  const bounds = (s) => {
+  const bounds2 = (s) => {
     const start = ms(s.start);
     const end = s.current ? nowMs : ms(s.end);
     return { start, end, known: start !== void 0 && end !== void 0 };
   };
-  const x = bounds(a);
-  const y = bounds(b);
+  const x = bounds2(a);
+  const y = bounds2(b);
   const lo = Math.max(x.start ?? Number.NEGATIVE_INFINITY, y.start ?? Number.NEGATIVE_INFINITY);
   const hi = Math.min(x.end ?? Number.POSITIVE_INFINITY, y.end ?? Number.POSITIVE_INFINITY);
   const at2 = Number.isFinite(hi) && hi < nowMs ? new Date(hi).toISOString() : void 0;
@@ -41127,12 +41334,12 @@ function askedChecks(goal) {
   const fromFilters = goal.peopleOnly ? filterChecks(goal.filters).map((f) => ({ text: f.text, need: f.need, filter: f.key })) : [];
   return [...fromFilters, ...goal.checks ?? []];
 }
-var DAY_MS = 864e5;
+var DAY_MS2 = 864e5;
 var SOURCING_CACHE_TTL = {
-  exa: 7 * DAY_MS,
-  apollo: 7 * DAY_MS,
-  scholar: 30 * DAY_MS,
-  searchParameters: 30 * DAY_MS
+  exa: 7 * DAY_MS2,
+  apollo: 7 * DAY_MS2,
+  scholar: 30 * DAY_MS2,
+  searchParameters: 30 * DAY_MS2
 };
 async function cachedCall(ctx, kind, req, ttlMs, call) {
   const cache4 = ctx.deps.cache;
@@ -42551,13 +42758,13 @@ var WARMUP_AUTO_CAPS = {
    */
   previewsPerDay: 25
 };
-var DAY_MS2 = 864e5;
+var DAY_MS3 = 864e5;
 var MIN_MS = 6e4;
 function isWorkingDay(key2) {
   const wd = (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
   return wd !== 0 && wd !== 6 && !usHolidays(Number(key2.slice(0, 4))).has(key2);
 }
-var addDays2 = (key2, n) => new Date(Date.parse(`${key2}T00:00:00Z`) + n * DAY_MS2).toISOString().slice(0, 10);
+var addDays2 = (key2, n) => new Date(Date.parse(`${key2}T00:00:00Z`) + n * DAY_MS3).toISOString().slice(0, 10);
 function workingDayAfter(key2, n) {
   let at2 = key2;
   if (n === 0) {
@@ -50767,7 +50974,7 @@ var X_DM_FIRST_DAYS = 30;
 var X_DM_FIRST_MAX = 100;
 var X_DM_RUN_MAX = 100;
 var HOUR_MS = 36e5;
-var DAY_MS3 = 24 * HOUR_MS;
+var DAY_MS4 = 24 * HOUR_MS;
 var SLACK_MS = 5 * 6e4;
 async function xWaitingOnReply(db2, userId, now = /* @__PURE__ */ new Date()) {
   const [r] = await db2.sql`
@@ -50781,13 +50988,13 @@ async function xWaitingOnReply(db2, userId, now = /* @__PURE__ */ new Date()) {
     ) or exists (
       select 1 from orbit.drafts d
        where d.user_id = ${userId}::uuid and d.channel = 'x' and d.status = 'sent' and d.replied_at is null
-         and d.sent_at > ${new Date(now.getTime() - X_DM_FIRST_DAYS * DAY_MS3)}::timestamptz
+         and d.sent_at > ${new Date(now.getTime() - X_DM_FIRST_DAYS * DAY_MS4)}::timestamptz
     ) as waiting`;
   return !!r?.waiting;
 }
 function xDmsNextAt(lastReadAt, waiting) {
   if (!lastReadAt) return /* @__PURE__ */ new Date(0);
-  return new Date(Date.parse(lastReadAt) + (waiting ? HOUR_MS : DAY_MS3) - SLACK_MS);
+  return new Date(Date.parse(lastReadAt) + (waiting ? HOUR_MS : DAY_MS4) - SLACK_MS);
 }
 async function xDmsDue(db2, userId, cfg, now = /* @__PURE__ */ new Date()) {
   if (!await xOfferedNow(db2, cfg)) return false;
@@ -50808,7 +51015,7 @@ async function pollXDms(db2, userId, deps) {
   try {
     if (first) {
       const page2 = await deps.adapter.dmEvents({ maxResults: X_DM_FIRST_MAX });
-      const since = now().getTime() - X_DM_FIRST_DAYS * DAY_MS3;
+      const since = now().getTime() - X_DM_FIRST_DAYS * DAY_MS4;
       for (const e of page2.events) if (!e.created_at || Date.parse(e.created_at) >= since) picked.push(e);
     } else {
       let page2 = await deps.adapter.dmEvents({ maxResults: 1 });

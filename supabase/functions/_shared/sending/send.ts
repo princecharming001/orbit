@@ -3,7 +3,13 @@
  *
  * Approve: the user's approval binds the exact words (messageHash in the audit log). A draft with [ASK USER: …]
  * cannot be approved; LinkedIn needs `confirm: true` from a tap, recorded as a fresh approval that the send checks
- * is at most 15 minutes old; nothing on LinkedIn is ever scheduled or auto-sent.
+ * is at most 15 minutes old. The one exception is Send to many's one click (`paced`): the student approves every
+ * LinkedIn message listed with one press, each with the time Orbit paced it for (core safety/linkedinPace.ts), and the
+ * confirmation is recorded as theirs with the time of the click. Such a message waits for its time and is checked
+ * again right before it goes: still the words approved, no reply since, not do-not-contact, a cold pitch or hidden,
+ * a gap after the last LinkedIn send, the run's pause, the student's daytime, the day's limits (what does not fit goes
+ * the next morning, as does a connection request over its own lower day) and the swarm limit for a profile lookup.
+ * Nothing on LinkedIn is ever sent on Orbit's own.
  *
  * Approve: the student sends, so an approval without a time goes out at once (after the undo window the app asks
  * for), and one with a time the student set waits for it. Orbit never sends on its own (AUTO_SENDS_ALLOWED in core):
@@ -42,6 +48,13 @@
 import { FIRST_TOUCH_KINDS } from '@orbit/core/drafts/compose';
 import { placeholderIn } from '@orbit/core/drafts/validate';
 import { cancelIfReplied } from '@orbit/core/pipeline/cadence';
+import {
+  LINKEDIN_PACE,
+  nextPaceDaytime,
+  nextPaceMorning,
+  pacedApprovalHolds,
+  pacedSlot,
+} from '@orbit/core/safety/linkedinPace';
 import { checkSend, messageHash, type SafetyViolation, SEND_CAPS } from '@orbit/core/safety/rules';
 import type { DraftApproveRequest, ServerDraft } from '@orbit/core/server/api';
 import type { CoffeeChat } from '@orbit/core/types';
@@ -85,8 +98,16 @@ import {
   type SendOutcome,
 } from './transport.ts';
 
-/** A LinkedIn send needs the user's tap on that message within this window. */
+/** A LinkedIn send needs the user's tap on that message within this window (a paced one: its own, longer). */
 export const LINKEDIN_CONFIRM_MS = 15 * 60_000;
+/** How far behind the server's clock a paced approval's click time may be and still be believed. */
+export const PACED_CLICK_SKEW_MS = 10 * 60_000;
+/** The codes that hold a paced message for the next morning instead of failing it: the day's limits. */
+const PACED_ROLL_CODES: ReadonlySet<string> = new Set([
+  'linkedin_daily_cap',
+  'linkedin_invite_daily_cap',
+  'linkedin_invite_weekly_cap',
+]);
 /** Instagram messages a day, every one a tap (plan 43 §4). */
 export const INSTAGRAM_PER_DAY = 10;
 /** X messages a day, every one a tap (plan 43 §5). */
@@ -200,6 +221,12 @@ export async function approveDraft(
       'needs_confirmation',
       `every ${channelName(d.channel)} message needs your tap to send`,
     );
+  // Send to many's one click: only LinkedIn, always with the press (`confirm`) and the time it was paced for
+  const paced = req.paced === true;
+  if (paced && d.channel !== 'linkedin')
+    throw new HttpError(409, 'not_paced', 'only LinkedIn messages are paced');
+  if (paced && typeof req.sendAt !== 'string')
+    throw new HttpError(400, 'bad_request', 'a paced message needs the time it goes (sendAt)');
   if ((await salesFirstTouch(db, d)) && !(await postalAddress(db, userId)))
     throw new HttpError(
       409,
@@ -212,10 +239,12 @@ export async function approveDraft(
   // Level 0 always, whatever an older assist or autopilot setting left stored on the student or the goal.
   const level = 0;
   let sendAt: Date;
-  if (isTap(d.channel)) sendAt = now;
+  if (isTap(d.channel) && !paced) sendAt = now;
   else if (req.sendAt) {
     const t = new Date(req.sendAt);
     if (Number.isNaN(t.getTime())) throw new HttpError(400, 'bad_request', 'sendAt must be an ISO time');
+    if (paced && t.getTime() - now.getTime() > LINKEDIN_PACE.approvalDays * 86_400_000)
+      throw new HttpError(400, 'bad_request', 'a paced message goes within two weeks of the click');
     sendAt = t.getTime() < now.getTime() ? now : t;
   } else {
     const undoSec = Math.max(0, Math.min(60, Math.floor(Number(req.undoSec) || 0)));
@@ -230,13 +259,20 @@ export async function approveDraft(
   if (!row) return toServerDraft((await draftById(db, d.id))!);
   await recordDraftEdit(db, row).catch(() => false);
   const hash = hashOf(row);
+  // the student's own click, with its time: what lets a paced message pass the send's check for their approval
+  const clicked = paced ? { paced: true, clicked_at: iso(clickTime(req.clickedAt, now)) } : {};
   await audit(db, userId, 'user', 'draft.approve', row.id, {
     hash,
     send_at: iso(sendAt),
     channel: row.channel,
     level,
+    ...clicked,
   });
-  if (isTap(row.channel)) await audit(db, userId, 'user', 'draft.confirm', row.id, { hash });
+  if (isTap(row.channel))
+    await audit(db, userId, 'user', 'draft.confirm', row.id, {
+      hash,
+      ...(paced ? { ...clicked, send_at: iso(sendAt) } : {}),
+    });
 
   if (sendAt.getTime() <= now.getTime()) {
     try {
@@ -266,6 +302,14 @@ export async function approveDraft(
     );
   }
   return toServerDraft((await draftById(db, row.id))!);
+}
+
+/** The time of the student's click: theirs when it is a time just before now, else the server's own. */
+function clickTime(said: unknown, now: Date): Date {
+  const t = typeof said === 'string' ? Date.parse(said) : Number.NaN;
+  return Number.isFinite(t) && t <= now.getTime() + 5_000 && now.getTime() - t <= PACED_CLICK_SKEW_MS
+    ? new Date(Math.min(t, now.getTime()))
+    : now;
 }
 
 /** `generated_by` on a draft the student wrote themselves in the app: their words, never Orbit's. */
@@ -466,6 +510,19 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     if (d.error !== reason) await audit(db, userId, 'system', 'draft.hold', d.id, { reason });
     return { status: 'held' as const, reason };
   };
+  /**
+   * A paced LinkedIn message that may not go just now (the gap after the last one, the run's pause, the daytime, the
+   * day's limits, the swarm limit): still approved by the student, due at `at`, with its own job for that time.
+   */
+  const pacedLater = async (at: Date, reason: string) => {
+    await settle('approved', { send_at: at });
+    await s.queue.enqueue(
+      { kind: 'send.draft', userId, payload: { draftId: d.id }, dedupeKey: `send:${d.id}:paced:${iso(at)}` },
+      { delaySec: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1000)) },
+    );
+    await audit(db, userId, 'system', 'draft.hold', d.id, { reason, until: iso(at), paced: true });
+    return { status: 'held' as const, reason };
+  };
 
   // a draft that goes by Messages is never sent by the server (plan 43 §6): it waits for the student's handoff
   if ((d.channel as string) === 'imessage') {
@@ -546,12 +603,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   }
 
   // 2. who approved these exact words
-  const approvals = await db.sql<{
-    actor: string;
-    action: string;
-    details: { hash?: string };
-    created_at: Date;
-  }>`
+  const approvals = await db.sql<Approval>`
     select actor, action, details, created_at from orbit.audit_log
      where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${d.id}
        and action in ('draft.approve', 'draft.confirm', 'draft.auto_approve', 'draft.send_unconfirmed')
@@ -574,6 +626,8 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     await audit(db, userId, 'system', 'draft.hold', d.id, { reason: 'not_approved', was: 'agent_approval' });
     return { status: 'held', reason: 'not_approved' };
   }
+  // Send to many's one click: the student's own confirmation of these exact words, paced, made at most two weeks ago
+  const paced = d.channel === 'linkedin' ? pacedApprovalOf(approvals, hash, now) : undefined;
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) =>
@@ -582,7 +636,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
         a.details?.hash === hash &&
         now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS,
     );
-    if (!fresh) {
+    if (!fresh && !paced) {
       const reason = `${d.channel}_needs_fresh_approval`;
       await settle('draft', { error: reason });
       await audit(db, userId, 'system', 'draft.hold', d.id, { reason });
@@ -629,8 +683,21 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     await settle('draft', { error: 'needs_postal_address' });
     return { status: 'held', reason: 'needs_postal_address' };
   }
+  // 3b. a paced message, right before it goes: they wrote back since, or they are now hidden or a cold pitch
+  // (do-not-contact is one of the hard rules above). A message the student cancelled was never claimed.
+  if (paced) {
+    const stop = await pacedStop(db, userId, d);
+    if (stop) {
+      await settle('cancelled', { cancel_reason: stop });
+      await audit(db, userId, 'system', 'draft.cancel', d.id, { reason: stop, paced: true });
+      return { status: 'cancelled', reason: stop };
+    }
+  }
+  const zone = validZone(u.timezone) ?? 'America/New_York';
   // 4. caps (the table in core, or the student's own lower limit)
   const cap = await capReached(db, userId, d, now, u);
+  // a paced message over the day's limit goes the next morning, still approved
+  if (cap && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap);
   if (cap) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 86_400_000), u.timezone, d.channel, s.random).notBefore,
@@ -638,6 +705,12 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     await settle(isTap(d.channel) ? 'draft' : 'approved', { error: cap, send_at: next });
     await audit(db, userId, 'system', 'draft.hold', d.id, { reason: cap, until: iso(next) });
     return { status: 'held', reason: cap };
+  }
+  // 4b. a paced message keeps its pace: a gap after the last LinkedIn send, the run's pause, the student's daytime,
+  // and the swarm limit before a profile lookup
+  if (paced) {
+    const wait = await pacedWait(s, userId, d, person, now, zone);
+    if (wait) return pacedLater(wait.at, wait.reason);
   }
 
   // 5. send
@@ -761,9 +834,14 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       slug: person.linkedin_slug,
       connected: !!person.linkedin_connected_on,
       text: d.body,
-      // connection requests have their own day and week (the cap table), counted as they go
-      beforeInvite: () => inviteCapReached(db, userId, now),
+      // connection requests have their own day and week (the cap table), counted as they go; a paced one also its own
+      // lower day
+      beforeInvite: () =>
+        paced ? pacedInviteCapReached(db, userId, now, zone) : inviteCapReached(db, userId, now),
     });
+    // a paced connection request over its day goes the next morning, still approved
+    if (paced && !li.ok && PACED_ROLL_CODES.has(li.error))
+      return pacedLater(nextPaceMorning(now, zone, s.random), li.error);
     if (li.ok && li.invited) await audit(db, userId, 'user', 'linkedin.invite', d.id, { at: iso(now) });
     // the member LinkedIn resolved is kept, so the next message needs no lookup
     if (li.ok && li.memberId && !person.linkedin_member_id)
@@ -1025,6 +1103,118 @@ export async function inviteCapReached(db: Db, userId: string, now: Date): Promi
        and created_at >= ${new Date(now.getTime() - 7 * 86_400_000)}::timestamptz`;
   if ((r?.day ?? 0) >= SEND_CAPS.linkedinInvitesPerDay) return 'linkedin_invite_daily_cap';
   if ((r?.week ?? 0) >= SEND_CAPS.linkedinInvitesPerWeek) return 'linkedin_invite_weekly_cap';
+  return null;
+}
+
+/**
+ * A paced day of connection requests: the cap table's day and week, and the paced day's own lower number, counted in
+ * the student's own day the way the plan counts it.
+ */
+async function pacedInviteCapReached(
+  db: Db,
+  userId: string,
+  now: Date,
+  zone: string,
+): Promise<string | null> {
+  const cap = await inviteCapReached(db, userId, now);
+  if (cap) return cap;
+  const dayStart = zonedTime(new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(now), 0, 0, zone);
+  const [r] = await db.sql<{ n: number }>`
+    select count(*)::int as n from orbit.audit_log
+     where user_id = ${userId}::uuid and action = 'linkedin.invite' and created_at >= ${dayStart}::timestamptz`;
+  return (r?.n ?? 0) >= LINKEDIN_PACE.invitesPerDay ? 'linkedin_invite_daily_cap' : null;
+}
+
+type Approval = {
+  actor: string;
+  action: string;
+  details: { hash?: string; paced?: boolean; clicked_at?: string };
+  created_at: Date;
+};
+
+/**
+ * The student's paced approval of these words (Send to many's one click), when it is the newest confirmation of them
+ * and still holds: their own (`user`), never Orbit's, with the time of the click. A tap on Send since is a tap.
+ */
+export function pacedApprovalOf(
+  approvals: Approval[],
+  hash: string,
+  now: Date,
+): { clickedAt: Date } | undefined {
+  const last = [...approvals]
+    .filter((a) => a.action === 'draft.confirm' && a.actor === 'user' && a.details?.hash === hash)
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
+  if (last?.details?.paced !== true) return undefined;
+  const clickedAt = new Date(last.details.clicked_at ?? last.created_at);
+  if (Number.isNaN(clickedAt.getTime()) || !pacedApprovalHolds(clickedAt, now)) return undefined;
+  return { clickedAt };
+}
+
+/**
+ * Why a paced message stops right before it goes, if it does: they wrote back since it was written (their chat says
+ * so, or a one-to-one thread with them ends on their message), or they are now hidden or flagged as a cold pitch.
+ * Only reads: how a send records its chat and `lastInboundAt` is the send path's own business.
+ */
+async function pacedStop(db: Db, userId: string, d: DraftRow): Promise<string | null> {
+  const since = d.created_at;
+  const [p] = await db.sql<{ hidden: boolean; pitch: boolean }>`
+    select hidden_at is not null as hidden, coalesce(cold_pitch->>'verdict' = 'pitch', false) as pitch
+      from orbit.people where id = ${d.person_id}::uuid and user_id = ${userId}::uuid`;
+  if (p?.pitch) return 'cold_pitch';
+  if (p?.hidden) return 'hidden';
+  const [r] = await db.sql<{ replied: boolean }>`
+    select exists (select 1 from orbit.chats c
+                    where c.user_id = ${userId}::uuid and c.person_id = ${d.person_id}::uuid
+                      and (c.data->>'lastInboundAt') is not null
+                      and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
+        or exists (select 1 from orbit.threads t
+                    where t.user_id = ${userId}::uuid and ${d.person_id}::uuid = any(t.participant_person_ids)
+                      and coalesce(t.participant_count, 2) <= 2
+                      and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as replied`;
+  return r?.replied ? 'replied' : null;
+}
+
+/**
+ * When a paced message must wait, and why: the gap after the student's last LinkedIn send, the pause after a run,
+ * their daytime (`linkedin_paced`), or the swarm limit on the profile lookup a first message needs (`linkedin_busy`).
+ * Null when it may go now.
+ */
+async function pacedWait(
+  s: Services,
+  userId: string,
+  d: DraftRow,
+  person: { linkedin_slug: string | null; linkedin_member_id: string | null },
+  now: Date,
+  zone: string,
+): Promise<{ at: Date; reason: string } | null> {
+  const db = s.db;
+  // the LinkedIn sends just before this one: sent in the last hours, or claimed earlier by another worker
+  const recent = await db.sql<{ at: Date }>`
+    select case when o.status = 'sending' then ${now}::timestamptz else o.sent_at end as at
+      from orbit.drafts o, orbit.drafts me
+     where me.id = ${d.id}::uuid and o.user_id = ${userId}::uuid and o.channel = 'linkedin' and o.id <> me.id
+       and ((o.status = 'sent' and o.sent_at >= ${new Date(now.getTime() - 6 * 3_600_000)}::timestamptz)
+            or (o.status = 'sending' and (o.updated_at, o.id) < (me.updated_at, me.id)))`;
+  const slot = pacedSlot({ now, zone, recent: recent.map((r) => new Date(r.at)), random: s.random });
+  if (slot.getTime() > now.getTime() + 1000) return { at: slot, reason: 'linkedin_paced' };
+  // a first message to someone Orbit knows only by their profile address looks them up: the swarm limit asks first
+  if (s.targetTake && person.linkedin_slug && !person.linkedin_member_id) {
+    const chat = d.thread_external_id ?? (await linkedinChatId(db, userId, d.person_id));
+    const attendee = chat ? null : await linkedinAttendee(db, userId, d.person_id, null);
+    if (!chat && !attendee) {
+      const [acct] = await db.sql<{ external_account_id: string | null }>`
+        select external_account_id from orbit.integration_accounts
+         where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
+      if (acct?.external_account_id) {
+        const v = await s.targetTake(acct.external_account_id, person.linkedin_slug, 'send');
+        if (!v.allowed) {
+          const retry = v.retryAt ? Date.parse(v.retryAt) : Number.NaN;
+          const at = Number.isFinite(retry) && retry > now.getTime() ? retry : now.getTime() + 20 * 60_000;
+          return { at: nextPaceDaytime(new Date(at), zone, s.random), reason: 'linkedin_busy' };
+        }
+      }
+    }
+  }
   return null;
 }
 

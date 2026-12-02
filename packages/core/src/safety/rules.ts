@@ -285,7 +285,7 @@ export function sendAllowed(violations: SafetyViolation[]): boolean {
 export const SEND_CAPS = {
   /** emails a day */
   gmailPerDay: 15,
-  /** LinkedIn messages a day (every one a tap) */
+  /** LinkedIn messages a day (each one the student's tap, or their one click in Send to many, paced) */
   linkedinPerDay: 10,
   /** a sales goal's first touches by email a day: commercial email, with the postal address and the opt-out (§7.7) */
   gmailSalesFirstTouchesPerDay: 30,

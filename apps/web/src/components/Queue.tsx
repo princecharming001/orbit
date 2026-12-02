@@ -1,7 +1,7 @@
 /**
- * Drafts, Scheduled (plan 38 §C): one line with how many emails wait and Cancel all, then the emails by day with the
- * time each one goes, and on each row Send now, Move to the next day and Cancel. A day says the daily limit only when
- * it has reached it.
+ * Drafts, Scheduled (plan 38 §C): one line with how many emails and LinkedIn messages wait and Cancel all, then the
+ * messages by day with the time each one goes, and on each row Send now, Move to the next day and Cancel. The LinkedIn
+ * ones are those Send to many's one click paced, one at a time. A day says the daily limit only when it has reached it.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { draftKindLabel } from '@orbit/core';
@@ -10,9 +10,10 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dailyEmailCap } from '../engine/batch';
 import { clockTime } from '../engine/batchTime';
+import { dailyLinkedInCap } from '../engine/linkedinPace';
 import { cancelSend, moveToNextDay, queueDays, sendNow } from '../engine/queue';
 import { lastTouch } from '../engine/search';
-import { Avatar, Button, EmptyState, useToast } from '../ui';
+import { Avatar, Button, ChannelMark, EmptyState, useToast } from '../ui';
 import { PersonCompanyLogo } from './CompanyLogo';
 
 const TAP = 'pointer-coarse:min-h-11';
@@ -29,17 +30,27 @@ export function Queue({
   const toast = useToast();
   const [busy, setBusy] = useState<string>();
   const [cap, setCap] = useState(15);
+  const [liCap, setLiCap] = useState(10);
   useEffect(() => {
     void dailyEmailCap(user.id).then(setCap);
+    void dailyLinkedInCap(user.id).then(setLiCap);
   }, [user.id]);
   const days = queueDays(rows);
   const total = days.reduce((n, d) => n + d.rows.length, 0);
+  const linkedIn = days.reduce((n, d) => n + d.rows.filter((o) => o.channel === 'linkedin').length, 0);
+  const emails = total - linkedIn;
+  const counted = [
+    emails ? `${emails} ${emails === 1 ? 'email' : 'emails'}` : '',
+    linkedIn ? `${linkedIn} LinkedIn ${linkedIn === 1 ? 'message' : 'messages'}` : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
   if (!total)
     return (
       <EmptyState
         icon={CalendarClock}
         title="Nothing scheduled"
-        body="Pick people on People and choose Write to them, and the emails wait here with the time each one goes."
+        body="Pick people on People and choose Write to them, and the messages wait here with the time each one goes."
         action={
           <Link to="/people?view=list">
             <Button variant="secondary">Pick people</Button>
@@ -75,10 +86,10 @@ export function Queue({
         <p
           className="text-[13.5px] font-medium"
           // how the queue behaves is on hover, not a standing second line
-          title="Each one is checked again at its time and held back if they replied. Each goes in its recipient's working hours."
+          title="Each one is checked again at its time and held back if they replied. Each email goes in its recipient's working hours; LinkedIn messages go one at a time, a minute or two apart, in your daytime."
           data-testid="queue-next"
         >
-          {total} {total === 1 ? 'email' : 'emails'} scheduled
+          {counted} scheduled
         </p>
         <Button
           size="sm"
@@ -96,7 +107,8 @@ export function Queue({
           <section key={d.key} data-testid="queue-day">
             <div className="mb-2 flex items-baseline gap-2">
               <h3 className="text-[13.5px] font-semibold">{d.label}</h3>
-              {d.rows.length >= cap && (
+              {(d.rows.filter((o) => o.channel !== 'linkedin').length >= cap ||
+                d.rows.filter((o) => o.channel === 'linkedin').length >= liCap) && (
                 <span className="text-[12px] text-ink-3" data-testid="queue-day-full">
                   Daily limit reached
                 </span>
@@ -127,6 +139,7 @@ export function Queue({
                           {p?.displayName ?? 'Someone'}
                         </Link>
                         {p && <PersonCompanyLogo person={p} size={13} />}
+                        {o.channel === 'linkedin' && <ChannelMark channel="linkedin" size={13} />}
                         <span className="text-[12px] text-ink-3 truncate">
                           {draftKindLabel(o.kind, p && lastTouch(p))}
                         </span>

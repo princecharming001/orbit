@@ -65,6 +65,7 @@ export * from './resume/parse';
 export * from './resume/profile';
 export * from './resume/schools';
 export * from './roles/index';
+export * from './safety/linkedinPace';
 export * from './safety/rules';
 export * from './scoring/known';
 export * from './scoring/rapport';

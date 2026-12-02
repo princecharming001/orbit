@@ -470,6 +470,10 @@ export interface BatchRow {
   pace: 'steady' | 'faster' | 'gentle';
   /** when it was scheduled; unset while the student is still reviewing */
   scheduledAt?: string;
+  /** the LinkedIn messages the student approved with one click, paced one at a time (engine/linkedinPace.ts) */
+  pacedIds?: string[];
+  /** when they clicked */
+  pacedAt?: string;
   /** the student's own words, when they wrote one message for everyone */
   template?: { subject: string; body: string };
 }

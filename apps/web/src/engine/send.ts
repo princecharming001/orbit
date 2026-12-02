@@ -13,12 +13,18 @@ import type {
 import {
   declineReengage,
   FIRST_TOUCH_KINDS,
+  isColdPitch,
   LINKEDIN_NOTE_MAX,
+  LINKEDIN_PACE,
   linkedinMessageUrl,
   linkedinProfileUrl,
   MESSAGE_KIND_LABELS,
   maxBumpsFor,
   newId,
+  nextPaceMorning,
+  paceDay,
+  pacedApprovalHolds,
+  pacedSlot,
   reengageDueAt,
   SEND_CAPS,
   sectorOf,
@@ -810,6 +816,83 @@ async function sendLinkedInOnServer(
   return { ok: false, error };
 }
 
+/**
+ * An account's LinkedIn message approved with Send to many's one click: the server keeps it approved for `sendAt` and
+ * sends it then (the first one, due now, goes at once). The click is the confirmation, sent with its time. A message
+ * written in this browser goes up first and stays the row the student sees, marked approved for its time.
+ */
+async function pacedOnServer(
+  user: User,
+  msg: OutboundMessage,
+  serverId: string,
+  body: string,
+  sendAt: Date,
+  clickedAt: Date,
+  now: Date,
+): Promise<ApproveResult> {
+  const sync = await import('./serverSync');
+  const mine = serverId !== msg.id;
+  if (mine) {
+    await sync.rememberAlias(serverId, msg.id);
+    await sync.pushOutbox().catch(() => undefined);
+  } else await sync.flushQueue().catch(() => undefined);
+  const personId = sync.serverIdOf(msg.personId);
+  const r = await callApi('/drafts/approve', {
+    draftId: serverId,
+    body,
+    confirm: true,
+    paced: true,
+    sendAt: sendAt.toISOString(),
+    clickedAt: clickedAt.toISOString(),
+    ...(personId ? { write: { personId, kind: msg.kind, channel: 'linkedin' as const } } : {}),
+  });
+  if (!r.ok) {
+    const block: LinkedInBlock | undefined =
+      r.code === 'not_found' ? 'unavailable' : r.code === 'person_not_found' ? 'not_saved' : undefined;
+    const error =
+      r.code === 'do_not_contact'
+        ? linkedinSendError('do_not_contact')
+        : block
+          ? LINKEDIN_BLOCKS[block].text
+          : r.message;
+    return { ok: false, error, ...(block ? { linkedin: block } : {}) };
+  }
+  const d = r.value.draft;
+  const approval = {
+    bodyFinal: body,
+    bodyFinalHash: await sha256Hex(body),
+    approvedAt: clickedAt.toISOString(),
+  };
+  await audit(user.id, 'message.approved', {
+    objectTable: 'outbound',
+    objectId: msg.id,
+    metadata: { channel: msg.channel, kind: msg.kind, sendAt: d.sendAt, server: true, paced: true },
+  });
+  if (!mine) await sync.keepServerDraft(d, user.id);
+  if (d.status === 'sent') {
+    if (mine)
+      await finalizeSent(user, { ...msg, ...approval }, { via: 'orbit_server' }, now).catch(() =>
+        db.outbound.update(msg.id, { status: 'sent', sentAt: now.toISOString(), sendAt: undefined }),
+      );
+    return { ok: true, status: 'sent' };
+  }
+  if (d.status === 'approved' || d.status === 'scheduled' || d.status === 'sending') {
+    const at = d.sendAt ?? sendAt.toISOString();
+    if (mine)
+      await transition(msg.id, ['draft', 'failed', 'cancelled'], {
+        ...approval,
+        status: 'approved',
+        sendAt: at,
+        queuedAt: at,
+        error: undefined,
+      });
+    return { ok: true, status: 'scheduled', sendAt: at };
+  }
+  const error = linkedinSendError(d.error ?? d.cancelReason, body.length);
+  if (mine) await db.outbound.update(msg.id, { error });
+  return { ok: false, error };
+}
+
 /** Atomically move a message from one of `from` to `changes.status`; undefined when it was not in `from`. */
 async function transition(
   id: string,
@@ -917,6 +1000,11 @@ export async function approveAndSend(
     via?: 'copy' | 'handoff';
     /** a planned send: at this time instead, checked as if it went out then (its day's limits, cooldowns) */
     scheduleAt?: Date;
+    /**
+     * Send to many's one click on LinkedIn: the student approved this message with the others at `clickedAt`, for the
+     * time Orbit paced it for (`scheduleAt`). The only way a LinkedIn message gets a time.
+     */
+    paced?: { clickedAt: Date };
   } = {},
 ): Promise<ApproveResult> {
   const msg = await db.outbound.get(messageId);
@@ -926,6 +1014,14 @@ export async function approveAndSend(
   const person = await db.people.get(msg.personId);
   if (!person) return { ok: false, error: 'Person not found' };
   if (!bodyFinal.trim()) return { ok: false, error: 'The message is empty.' };
+  // a LinkedIn message gets a time only from Send to many's one click, never otherwise
+  const paced = msg.channel === 'linkedin' && opts.scheduleAt && !opts.via ? opts.paced : undefined;
+  if (msg.channel === 'linkedin' && opts.scheduleAt && !paced)
+    return {
+      ok: false,
+      error:
+        'Orbit plans a time for a LinkedIn message only when you send several at once from Send to many.',
+    };
   const issues = await reviewDraft(user, msg, bodyFinal, subject);
   const blocking = issues.filter((i) => i.blocking);
   if (blocking.length) return { ok: false, error: blocking[0]!.text, issues };
@@ -977,9 +1073,24 @@ export async function approveAndSend(
       if (viaServer) return viaServer;
     }
   }
+  // Send to many's one click on an account: the server holds this LinkedIn message for the time Orbit paced it for and
+  // sends it then from the student's own LinkedIn, checking it again right before it goes
+  if (paced && opts.scheduleAt && isServerUser(user.id)) {
+    const way = await linkedInSendWay(user, person, msg.id, { now: true });
+    if (!way.inApp || !way.serverId)
+      return {
+        ok: false,
+        error: (!way.inApp && way.text) || LINKEDIN_BLOCKS.unavailable.text,
+        linkedin: (!way.inApp && way.reason) || 'unavailable',
+      };
+    const r = await pacedOnServer(user, msg, way.serverId, bodyFinal, opts.scheduleAt, paced.clickedAt, now);
+    // an intro ask goes alone, and the note to forward waits as a second message for its own tap
+    if (r.ok && note) await queueNoteMessage(user, msg, note, now);
+    return r;
+  }
   // An account's LinkedIn message: Orbit sends it itself, from the server, on this tap, or says why it cannot. It is
-  // never switched to LinkedIn without the student picking that (`via: 'handoff'`), and never sent at a planned time:
-  // every LinkedIn send is the student's own tap on Send for that message.
+  // never switched to LinkedIn without the student picking that (`via: 'handoff'`), and never sent at a time Orbit
+  // planned unless the student approved it with Send to many's one click (above).
   if (msg.channel === 'linkedin' && isServerUser(user.id) && !opts.via && !opts.scheduleAt) {
     const way = await linkedInSendWay(user, person, msg.id, { now: true });
     if (!way.inApp || !way.serverId)
@@ -1079,7 +1190,7 @@ export async function approveAndSend(
       error:
         msg.channel === 'gmail'
           ? 'A planned email goes out through Gmail. Connect Google with permission to send first.'
-          : 'LinkedIn messages go only on your tap, so Orbit does not plan a time for them.',
+          : 'Orbit sends LinkedIn messages itself only with your LinkedIn connected. Connect it in Settings, Integrations.',
     };
   if (direct && opts.scheduleAt) {
     if (msg.channel === 'gmail' && !msg.toEmail)
@@ -1088,6 +1199,7 @@ export async function approveAndSend(
     const sendAt = opts.scheduleAt.toISOString();
     const claimed = await transition(msg.id, ['draft', 'failed', 'cancelled'], {
       ...approval,
+      ...(paced ? { approvedAt: paced.clickedAt.toISOString() } : {}),
       status: 'queued',
       queuedAt: sendAt,
       sendAt,
@@ -1097,7 +1209,14 @@ export async function approveAndSend(
     await audit(user.id, 'message.approved', {
       objectTable: 'outbound',
       objectId: msg.id,
-      metadata: { channel: msg.channel, kind: msg.kind, hash, sendAt, autopilot: true },
+      metadata: {
+        channel: msg.channel,
+        kind: msg.kind,
+        hash,
+        sendAt,
+        autopilot: true,
+        ...(paced ? { paced: true, clickedAt: paced.clickedAt.toISOString() } : {}),
+      },
     });
     return { ok: true, status: 'queued', sendAt };
   }
@@ -1476,6 +1595,14 @@ export async function sendDueQueued(
           });
           continue;
         }
+        // Send to many's one click on LinkedIn: one at a time at the pace, checked again right before it goes
+        if (o.channel === 'linkedin') {
+          const r = await duePacedLinkedIn(user, o, now, cursor);
+          if (!r || r === 'moved') continue;
+          if (r.ok) cursor = now;
+          out.push(r);
+          continue;
+        }
         // missed while Orbit was closed: the next slot, never a burst
         if (late > STALE_QUEUE_MS) {
           // each one moved goes a gap after the one before it, in the recipient's window
@@ -1553,6 +1680,118 @@ export async function sendDueQueued(
   } finally {
     draining = undefined;
   }
+}
+
+/** The student's LinkedIn sends just before `now` (the last few hours, and any under way), newest first. */
+async function recentLinkedInSends(userId: string, now: Date): Promise<Date[]> {
+  const since = now.getTime() - 6 * HOUR;
+  const rows = await db.outbound
+    .where('status')
+    .anyOf('sent', 'sending')
+    .filter(
+      (o) =>
+        o.userId === userId &&
+        o.channel === 'linkedin' &&
+        (o.status === 'sending' || (!!o.sentAt && Date.parse(o.sentAt) >= since)),
+    )
+    .toArray();
+  return rows
+    .map((o) => (o.status === 'sending' ? now : new Date(o.sentAt!)))
+    .sort((a, b) => b.getTime() - a.getTime());
+}
+
+/** Connection requests sent from this browser today: LinkedIn sends to someone who is not a connection. */
+async function invitesToday(userId: string, now: Date, zone: string): Promise<number> {
+  const today = paceDay(now, zone);
+  const rows = await db.outbound
+    .where('status')
+    .equals('sent')
+    .filter(
+      (o) =>
+        o.userId === userId &&
+        o.channel === 'linkedin' &&
+        !!o.sentAt &&
+        paceDay(new Date(o.sentAt), zone) === today,
+    )
+    .toArray();
+  const people = await db.people.bulkGet([...new Set(rows.map((o) => o.personId))]);
+  const notConnected = new Set(people.filter((p) => p && !p.linkedinConnectedOn).map((p) => p!.id));
+  return rows.filter((o) => notConnected.has(o.personId)).length;
+}
+
+/**
+ * Why a paced LinkedIn message stops right before it goes, if it does: hidden, do-not-contact, a cold pitch, or they
+ * wrote back since it was written.
+ */
+async function pacedStopHere(o: OutboundMessage): Promise<string | undefined> {
+  const person = await db.people.get(o.personId);
+  if (!person || person.hiddenAt) return 'this person is hidden.';
+  if (person.doNotContact) return `${person.firstName} asked not to be contacted.`;
+  if (isColdPitch(person)) return `${person.firstName} only pitched you something, so Orbit left it.`;
+  const chats = await db.chats.where('personId').equals(o.personId).toArray();
+  if (chats.some((c) => !!c.lastInboundAt && c.lastInboundAt > o.createdAt))
+    return `${person.firstName} wrote back since. Read their message first.`;
+  return undefined;
+}
+
+/**
+ * One paced LinkedIn message whose time came, in this browser (an account's wait on the server): stopped if something
+ * changed, moved when it would break the pace (a gap after the last LinkedIn send, the run's pause, the student's
+ * daytime) or the day's limits (the next morning), otherwise claimed and sent. `cursor`: the last send of this run.
+ */
+async function duePacedLinkedIn(
+  user: User,
+  o: OutboundMessage,
+  now: Date,
+  cursor: Date | undefined,
+): Promise<'moved' | { id: string; ok: boolean; error?: string } | undefined> {
+  const zone = user.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
+  const move = async (at: Date) => {
+    const iso = at.toISOString();
+    await transition(o.id, ['queued'], { status: 'queued', sendAt: iso, queuedAt: iso });
+    return 'moved' as const;
+  };
+  const hold = async (why: string) => {
+    const m = await transition(o.id, ['queued'], {
+      status: 'draft',
+      sendAt: undefined,
+      queuedAt: undefined,
+      autopilot: undefined,
+      error: `Held back at its time: ${why}`,
+    });
+    if (!m) return undefined;
+    await notify(user.id, 'system', 'A scheduled message was held back', m.error ?? '');
+    return { id: o.id, ok: false, error: m.error };
+  };
+  // the one click holds for two weeks; past that it waits for a new press
+  if (o.approvedAt && !pacedApprovalHolds(new Date(o.approvedAt), now))
+    return hold('it waited more than two weeks. Send it again if it still fits.');
+  const stop = await pacedStopHere(o);
+  if (stop) return hold(stop);
+  const recent = await recentLinkedInSends(user.id, now);
+  if (cursor) recent.unshift(cursor);
+  const slot = pacedSlot({ now, zone, recent });
+  if (slot.getTime() > now.getTime() + 1000) return move(slot);
+  const still = await checkSendAllowed(user.id, o.personId, o.channel, o.kind, now, {
+    chatId: o.chatId,
+    excludeMessageId: o.id,
+    goalId: o.goalId,
+  });
+  if (!still.allowed) {
+    if (still.code === 'daily_cap') return move(nextPaceMorning(now, zone));
+    return hold(still.reason ?? 'it is not a good time to send it');
+  }
+  const person = await db.people.get(o.personId);
+  if (
+    person &&
+    (await connectionNoteFor(o, person)) &&
+    (await invitesToday(user.id, now, zone)) >= LINKEDIN_PACE.invitesPerDay
+  )
+    return move(nextPaceMorning(now, zone));
+  const claimed = await transition(o.id, ['queued'], { status: 'sending' });
+  if (!claimed) return undefined;
+  const r = await deliver(user, claimed, now);
+  return r.ok ? { id: o.id, ok: true } : { id: o.id, ok: false, error: r.error };
 }
 
 /** Send a claimed (`sending`) message through the Gmail API. */
