@@ -3,7 +3,7 @@
  * over the last 30 days (people written to first, of them who replied, and who booked a call). Read from this
  * browser's events, messages and chats; an account's come down with each pull.
  */
-import type { CalendarEvent, OutboundMessage } from '@orbit/core';
+import type { CalendarEvent, CoffeeChat, OutboundMessage } from '@orbit/core';
 import { db } from '../db/schema';
 
 const DAY = 86_400_000;
@@ -124,24 +124,59 @@ export interface OutreachFunnel {
   booked: number;
 }
 
-const FIRST: OutboundMessage['kind'][] = ['outreach', 'bump', 'intro_request'];
+/** What opens a conversation, or asks for one: a first message of any kind, a bump, an intro asked of a friend. */
+const FIRST: OutboundMessage['kind'][] = [
+  'outreach',
+  'first_touch',
+  'warm_first_touch',
+  'bump',
+  'intro_request',
+];
 
-/** Of the people the student wrote to first in the last `days` days: how many replied, how many booked a call. */
+/** Stages that mean the person answered, when the reply itself is not in this browser. */
+const ANSWERED: CoffeeChat['stage'][] = ['replied', 'scheduling', 'scheduled', 'completed', 'followed_up'];
+
+const time = (at: string | undefined): number => (at ? Date.parse(at) : Number.NaN);
+
+/**
+ * Of the people the student wrote to first in the last `days` days: how many replied, how many booked a call.
+ *
+ * A reply is the person writing back on any channel after the student's first message in the window: a message from
+ * them (Gmail or LinkedIn, not automated, not an out-of-office), the chat's reply time, or the chat moving on to
+ * replied or later after it. The messages are read as well as the chat because not every first message has a chat:
+ * an intro asked of a friend on LinkedIn has none, and that reply was left out ("Replied 0" with a reply in). A call
+ * booked with them counts as a reply too, so booked is never more than replied. Times are compared as instants, since
+ * the server's and the browser's are not always written the same way.
+ */
 export async function outreachFunnel(userId: string, now = new Date(), days = 30): Promise<OutreachFunnel> {
-  const since = new Date(now.getTime() - days * DAY).toISOString();
+  const since = now.getTime() - days * DAY;
   const sent = await db.outbound
     .where('userId')
     .equals(userId)
-    .filter((o) => o.status === 'sent' && !!o.sentAt && o.sentAt >= since && FIRST.includes(o.kind))
+    .filter((o) => o.status === 'sent' && time(o.sentAt) >= since && FIRST.includes(o.kind))
     .toArray();
-  const firstAt = new Map<string, string>();
+  const firstAt = new Map<string, number>();
   for (const o of sent) {
-    const prev = firstAt.get(o.personId);
-    if (!prev || o.sentAt! < prev) firstAt.set(o.personId, o.sentAt!);
+    const t = time(o.sentAt);
+    if (t < (firstAt.get(o.personId) ?? Number.POSITIVE_INFINITY)) firstAt.set(o.personId, t);
   }
   if (!firstAt.size) return { wrote: 0, replied: 0, booked: 0 };
   const ids = [...firstAt.keys()];
-  const chats = await db.chats.where('personId').anyOf(ids).toArray();
+  const after = (id: string, at: string | undefined) => time(at) > firstAt.get(id)!;
+  const chats = (await db.chats.where('personId').anyOf(ids).toArray()).filter((c) => c.userId === userId);
+  const wroteBack = new Set(
+    (await db.messages.where('fromPersonId').anyOf(ids).toArray())
+      .filter(
+        (m) =>
+          m.userId === userId &&
+          m.direction === 'inbound' &&
+          !m.isAutomated &&
+          m.signal !== 'out_of_office' &&
+          m.replyClass !== 'out_of_office' &&
+          after(m.fromPersonId!, m.sentAt),
+      )
+      .map((m) => m.fromPersonId!),
+  );
   const events = await db.events
     .where('userId')
     .equals(userId)
@@ -150,9 +185,16 @@ export async function outreachFunnel(userId: string, now = new Date(), days = 30
   let replied = 0;
   let booked = 0;
   for (const id of ids) {
-    const at = firstAt.get(id)!;
-    const answered = chats.some((c) => c.personId === id && !!c.lastInboundAt && c.lastInboundAt > at);
-    const call = events.some((e) => e.attendeePersonIds.includes(id) && (e.inviteSentAt ?? e.startAt) >= at);
+    const answered =
+      wroteBack.has(id) ||
+      chats.some(
+        (c) =>
+          c.personId === id &&
+          (after(id, c.lastInboundAt) || (ANSWERED.includes(c.stage) && after(id, c.stageEnteredAt))),
+      );
+    const call = events.some(
+      (e) => e.attendeePersonIds.includes(id) && time(e.inviteSentAt ?? e.startAt) >= firstAt.get(id)!,
+    );
     if (answered || call) replied++;
     if (call) booked++;
   }
