@@ -4,8 +4,8 @@ import { withFakeApi } from './fakeApi';
 import { loadDemo } from './helpers';
 
 /**
- * Plan 38: Send to many. Pick people on People, read the messages, and press one button; the pace and what happens on
- * a reply wait under More. The queue under Drafts shows every email by day with Send now, Next day and Cancel; a
+ * Plan 38: Send to many. Pick people on People, read the messages, and press one button; the pace for the emails waits
+ * under More, and nothing else does. The queue under Drafts shows every email by day with Send now, Next day and Cancel; a
  * group's funnel and the reply switch are kept; the Chats page opens on the week's calls. In the demo, and on the fake
  * account where the server writes and holds each email, and holds each LinkedIn message the one click paced for its
  * own time after a calm pop-up (the fake server: nothing is sent anywhere).
@@ -25,9 +25,7 @@ async function pickRecruitersOrEveryone(page: Page, n?: number) {
 }
 
 test.describe('Send to many, in the demo (plan 38)', () => {
-  test('select people, read the messages, a plan by day under the limit, schedule, and the queue', async ({
-    page,
-  }) => {
+  test('select people, read the messages, the pace under More, schedule, and the queue', async ({ page }) => {
     test.setTimeout(180_000);
     await loadDemo(page);
     await pickRecruitersOrEveryone(page, 6);
@@ -39,14 +37,19 @@ test.describe('Send to many, in the demo (plan 38)', () => {
       'data-channel',
       'gmail',
     );
-    // the plan waits under More: days, none over the pace's number, and a summary that says when the last one goes
+    // the pace waits under More, Steady picked; it is all the fold holds (no start day, no day plan, no reply choices)
     await page.getByTestId('send-many-more').click();
-    const days = page.getByTestId('send-many-day');
-    await expect(days.first()).toBeVisible();
-    await expect(page.getByTestId('send-many-summary')).toContainText(/at most 8 a day/);
-    // Gentle caps a day at 4
+    const fold = page.getByTestId('send-many-when');
+    await expect(fold).toBeVisible();
+    await expect(page.getByTestId('send-many-pace-steady')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('send-many-pace-steady')).toHaveText('Steady, up to 8 a day, weekdays');
+    await expect(fold.getByRole('button')).toHaveCount(3);
+    await expect(fold.locator('input, textarea, [role="switch"]')).toHaveCount(0);
+    for (const id of ['send-many-start', 'send-many-plan', 'send-many-summary', 'send-many-replies'])
+      await expect(page.getByTestId(id)).toHaveCount(0);
     await page.getByTestId('send-many-pace-gentle').click();
-    await expect(page.getByTestId('send-many-summary')).toContainText(/at most 4 a day/);
+    await expect(page.getByTestId('send-many-pace-gentle')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('send-many-pace-steady')).toHaveAttribute('aria-pressed', 'false');
     await page.getByTestId('send-many-pace-steady').click();
     // a message opens to be read and changed in place
     await page
@@ -114,16 +117,12 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     await expect(row).toContainText('a quick question about');
   });
 
-  test('a group funnel: the booking link reply and the follow-up are kept with the batch', async ({
+  test('a group funnel: three times offered and the follow-up left to Orbit, kept with the batch', async ({
     page,
   }) => {
     test.setTimeout(180_000);
     await loadDemo(page);
     await pickRecruitersOrEveryone(page, 2);
-    await page.getByTestId('send-many-more').click();
-    await page.getByTestId('send-many-interested-link').click();
-    await expect(page.getByTestId('send-many-link-reply')).toHaveValue(/\{link\}/);
-    await page.getByTestId('send-many-follow-up').fill('Hi {first}, floating this back up.');
     await expect(page.getByTestId('send-many-schedule')).toBeEnabled({ timeout: 60_000 });
     await page.getByTestId('send-many-schedule').click();
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
@@ -139,7 +138,8 @@ test.describe('Send to many, in the demo (plan 38)', () => {
         });
       return rows.flatMap((r) => r.replyFunnels ?? []);
     });
-    expect(kept.at(-1)).toMatchObject({ interested: 'link', followUp: 'Hi {first}, floating this back up.' });
+    expect(kept.at(-1)).toMatchObject({ interested: 'slots' });
+    expect(kept.at(-1)!.followUp).toBeUndefined();
     expect(kept.at(-1)!.personIds.length).toBeGreaterThan(0);
   });
 

@@ -11,14 +11,14 @@
  * morning. With more than one LinkedIn message a small pop-up says so first, with when the first and the last go; its
  * "Send them" is the student's approval of every one listed. An account's messages wait on the server, so the tab can
  * close; a line after the press says how many went and when the next goes. Nothing goes that the student did not
- * approve. The pace, the start day and what happens when they reply wait under More, where the defaults are right for
- * most. People Orbit cannot reach are one quiet line at the bottom.
+ * approve. The pace for the emails waits under More, where the default is right for most; the start is now, one person
+ * per company a day, and an interested reply gets three times offered (the group's funnel, kept with the batch).
+ * People Orbit cannot reach are one quiet line at the bottom.
  *
  * Opened from Find people's pick menu (`?batch=id&via=linkedin|email`), People (Select), a company page, the chat's
  * drafts card, or Drafts: `?people=a,b`, `?drafts=x,y`, `?batch=id`.
  */
-import type { FunnelInterested, OutboundMessage, Person, User } from '@orbit/core';
-import { LINK_REPLY } from '@orbit/core';
+import type { OutboundMessage, Person, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -27,7 +27,6 @@ import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
 import { PacedProgress } from '../components/PacedProgress';
 import { PacedSendDialog } from '../components/PacedSendDialog';
-import { SchedulingLinkField } from '../components/SchedulingLinkField';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
 import {
@@ -47,11 +46,10 @@ import {
   stateWords,
 } from '../engine/batch';
 import { FIELD_LABELS, fieldsIn, nearTwins, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
-import { BATCH_PACES, type BatchPace, clockTime, perDayFor, planDays } from '../engine/batchTime';
+import { BATCH_PACES, type BatchPace, perDayFor, planDays } from '../engine/batchTime';
 import { setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
 import { type PacedPlanItem, paceLinkedIn, planLinkedInFor, studentZone } from '../engine/linkedinPace';
-import { setSchedulingLink } from '../engine/settings';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
 import {
@@ -62,7 +60,6 @@ import {
   Input,
   PageHeader,
   Skeleton,
-  Switch,
   Textarea,
   useToast,
   Working,
@@ -134,7 +131,7 @@ function Pill({
 }
 
 export function SendManyPage() {
-  const { user, settings } = useSession();
+  const { user } = useSession();
   const toast = useToast();
   const [params] = useSearchParams();
   const via: BatchVia = params.get('via') === 'email' ? 'email' : 'linkedin';
@@ -145,14 +142,9 @@ export function SendManyPage() {
   const [mode, setMode] = useState<'orbit' | 'own'>('orbit');
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
   const [pace, setPace] = useState<BatchPace>('steady');
-  const [startDate, setStartDate] = useState('');
-  const [spread, setSpread] = useState(true);
   const [plan, setPlan] = useState<PlannedSend[]>([]);
   const [cap, setCap] = useState(15);
   const [canSend, setCanSend] = useState<boolean>();
-  const [interested, setInterested] = useState<FunnelInterested>('slots');
-  const [ownReply, setOwnReply] = useState('');
-  const [followUp, setFollowUp] = useState('');
   const [more, setMore] = useState(false);
   const [editing, setEditing] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -288,16 +280,13 @@ export function SendManyPage() {
     if (!user || outcomes) return;
     let live = true;
     const t = setTimeout(() => {
-      const start = startDate ? new Date(`${startDate}T00:00:00`) : undefined;
-      void planForBatch(user, goEmails, pace, { start, oneCompanyADay: spread }).then(
-        (p) => live && setPlan(p),
-      );
+      void planForBatch(user, goEmails, pace, { oneCompanyADay: true }).then((p) => live && setPlan(p));
     }, 150);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [goKey, pace, startDate, spread, userId, !!outcomes]);
+  }, [goKey, pace, userId, !!outcomes]);
 
   const days = useMemo(() => planDays(plan.map((p) => p.at)), [plan]);
   const twins = useMemo(
@@ -321,14 +310,13 @@ export function SendManyPage() {
   /** The first press: the reply settings kept, the emails planned, and the first LinkedIn message sent. */
   const firstPress = async (): Promise<Outcome[]> => {
     if (!batch) return [];
-    // the group's funnel and the reply switch go first, so a fast reply already finds them
+    // the group's funnel goes first, so a fast reply already finds it: three times offered to an interested reply,
+    // and the follow-up left for Orbit to write
     await saveFunnel(user.id, {
       id: batch.id,
       name: batch.name,
       personIds: [...new Set(goable.map((d) => d.personId))],
-      interested,
-      reply: interested === 'own' ? ownReply : interested === 'link' ? ownReply || undefined : undefined,
-      followUp: followUp.trim() || undefined,
+      interested: 'slots',
       createdAt: batch.createdAt,
     });
     // a name that only counted who was picked now counts who it goes to
@@ -341,12 +329,7 @@ export function SendManyPage() {
     // works them out now, so an email is never left out of the plan for being quick
     const planned = new Set(plan.map((p) => p.draftId));
     const current = goEmails.length === planned.size && goEmails.every((d) => planned.has(d.id));
-    const times = current
-      ? plan
-      : await planForBatch(user, goEmails, pace, {
-          start: startDate ? new Date(`${startDate}T00:00:00`) : undefined,
-          oneCompanyADay: spread,
-        });
+    const times = current ? plan : await planForBatch(user, goEmails, pace, { oneCompanyADay: true });
     if (!times.length) return [];
     return (await scheduleBatch(user, batch.id, times)).map((o) => ({ ...o, channel: 'gmail' as const }));
   };
@@ -427,7 +410,6 @@ export function SendManyPage() {
     return <Done user={user} batch={batch} out={outcomes ?? []} rows={rows ?? []} before={before} />;
 
   const perDay = perDayFor(pace, cap);
-  const last = days[days.length - 1];
   const total = goEmails.length + goLinkedIn.length;
   const started = !!outcomes;
   const label = total <= 1 ? 'Send' : `Send all ${total}`;
@@ -559,29 +541,7 @@ export function SendManyPage() {
               {twins} of these read nearly the same. A line about each person keeps them out of spam.
             </p>
           )}
-          {more && !started && (
-            <MorePanel
-              user={user}
-              settings={settings}
-              pace={pace}
-              setPace={setPace}
-              cap={cap}
-              startDate={startDate}
-              setStartDate={setStartDate}
-              spread={spread}
-              setSpread={setSpread}
-              plan={plan}
-              days={days}
-              perDay={perDay}
-              lastLabel={last?.label}
-              interested={interested}
-              setInterested={setInterested}
-              ownReply={ownReply}
-              setOwnReply={setOwnReply}
-              followUp={followUp}
-              setFollowUp={setFollowUp}
-            />
-          )}
+          {more && !started && <MorePanel pace={pace} setPace={setPace} cap={cap} />}
           {aside.length > 0 && (
             <details className="mt-5 group" data-testid="send-many-aside">
               <summary className="cursor-pointer list-none inline-flex items-center gap-1.5 text-[12.5px] text-ink-3 hover:text-ink">
@@ -651,151 +611,19 @@ export function SendManyPage() {
   );
 }
 
-/** The rarely needed: the pace, the start day, the day plan, and what happens when they reply. */
-function MorePanel(p: {
-  user: { id: string; timezone?: string };
-  settings?: { schedulingLink?: string } | null;
-  pace: BatchPace;
-  setPace: (p: BatchPace) => void;
-  cap: number;
-  startDate: string;
-  setStartDate: (d: string) => void;
-  spread: boolean;
-  setSpread: (v: boolean) => void;
-  plan: PlannedSend[];
-  days: ReturnType<typeof planDays>;
-  perDay: number;
-  lastLabel?: string;
-  interested: FunnelInterested;
-  setInterested: (i: FunnelInterested) => void;
-  ownReply: string;
-  setOwnReply: (t: string) => void;
-  followUp: string;
-  setFollowUp: (t: string) => void;
-}) {
+/** The rarely needed: the pace for the emails. */
+function MorePanel(p: { pace: BatchPace; setPace: (p: BatchPace) => void; cap: number }) {
   return (
-    <div
-      className="mt-3 space-y-5 rounded-[10px] bg-canvas-2/60 p-4 text-[13px]"
-      data-testid="send-many-when"
-    >
-      <div>
-        <div className="mb-2 font-medium">Pace for the emails</div>
-        <div className="flex flex-wrap gap-1.5">
-          {(Object.keys(BATCH_PACES) as BatchPace[]).map((k) => (
-            <Pill key={k} on={p.pace === k} onClick={() => p.setPace(k)} testId={`send-many-pace-${k}`}>
-              {k === 'faster'
-                ? `Faster, up to ${p.cap} a day`
-                : `${BATCH_PACES[k].title}, ${BATCH_PACES[k].line.charAt(0).toLowerCase()}${BATCH_PACES[k].line.slice(1)}`}
-            </Pill>
-          ))}
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-          <label className="inline-flex items-center gap-2">
-            <span className="text-ink-2">Start</span>
-            <Input
-              type="date"
-              value={p.startDate}
-              min={new Date().toISOString().slice(0, 10)}
-              onChange={(e) => p.setStartDate(e.target.value)}
-              className="h-8 w-[10.5rem]"
-              aria-label="Start on"
-              data-testid="send-many-start"
-            />
-          </label>
-          <label className="inline-flex items-center gap-2">
-            <Switch checked={p.spread} onChange={p.setSpread} label="One person per company a day" />
-            <span className="text-ink-2">One person per company a day</span>
-          </label>
-        </div>
-        {p.plan.length > 0 && (
-          <div className="mt-3" data-testid="send-many-plan">
-            <ul className="space-y-1">
-              {p.days.map((d) => (
-                <li key={d.key} className="flex items-center gap-3 text-[12.5px]" data-testid="send-many-day">
-                  <span className="w-[6.5rem] shrink-0 font-medium">{d.label}</span>
-                  <span className="tabular text-ink-2">
-                    {d.count} {d.count === 1 ? 'email' : 'emails'}
-                  </span>
-                  <span className="tabular text-ink-3">
-                    {clockTime(d.first)}
-                    {d.count > 1 ? ` to ${clockTime(d.last)}` : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-[12.5px] text-ink-3" data-testid="send-many-summary">
-              {p.plan.length} {p.plan.length === 1 ? 'email' : 'emails'} over {p.days.length}{' '}
-              {p.days.length === 1 ? 'day' : 'days'}, at most {p.perDay} a day. The last one goes{' '}
-              {p.lastLabel}. Each goes in the person's own morning or early afternoon, never on a holiday.
-              {!isServerUser(p.user.id) && ' Orbit sends from this browser, so keep it open at those times.'}
-            </p>
-          </div>
-        )}
-      </div>
-      <div data-testid="send-many-replies">
-        <div className="mb-2 font-medium">When someone is interested</div>
-        <div className="flex flex-wrap gap-1.5">
-          <Pill
-            on={p.interested === 'slots'}
-            onClick={() => p.setInterested('slots')}
-            testId="send-many-interested-slots"
-          >
-            Offer three times
+    <div className="mt-3 rounded-[10px] bg-canvas-2/60 p-4 text-[13px]" data-testid="send-many-when">
+      <div className="mb-2 font-medium">Pace for the emails</div>
+      <div className="flex flex-wrap gap-1.5">
+        {(Object.keys(BATCH_PACES) as BatchPace[]).map((k) => (
+          <Pill key={k} on={p.pace === k} onClick={() => p.setPace(k)} testId={`send-many-pace-${k}`}>
+            {k === 'faster'
+              ? `Faster, up to ${p.cap} a day`
+              : `${BATCH_PACES[k].title}, ${BATCH_PACES[k].line.charAt(0).toLowerCase()}${BATCH_PACES[k].line.slice(1)}`}
           </Pill>
-          <Pill
-            on={p.interested === 'link'}
-            onClick={() => p.setInterested('link')}
-            testId="send-many-interested-link"
-          >
-            Send my booking link
-          </Pill>
-          <Pill
-            on={p.interested === 'own'}
-            onClick={() => p.setInterested('own')}
-            testId="send-many-interested-own"
-          >
-            My own reply
-          </Pill>
-        </div>
-        {p.interested === 'link' && (
-          <div className="mt-3 max-w-xl space-y-3">
-            {!p.settings?.schedulingLink && (
-              <SchedulingLinkField
-                user={p.user}
-                value={p.settings?.schedulingLink}
-                onChange={(link) => void setSchedulingLink(p.user.id, link)}
-              />
-            )}
-            <Textarea
-              rows={5}
-              value={p.ownReply || LINK_REPLY}
-              onChange={(e) => p.setOwnReply(e.target.value)}
-              aria-label="The reply with your booking link"
-              data-testid="send-many-link-reply"
-            />
-          </div>
-        )}
-        {p.interested === 'own' && (
-          <Textarea
-            rows={4}
-            className="mt-3 max-w-xl"
-            value={p.ownReply}
-            onChange={(e) => p.setOwnReply(e.target.value)}
-            placeholder="Hi {first}, thank you so much. Could I send you my resume for the {company} role first?"
-            aria-label="Your reply when someone is interested"
-            data-testid="send-many-own-reply"
-          />
-        )}
-        <div className="mt-4 mb-1 font-medium">When they do not answer</div>
-        <Textarea
-          rows={2}
-          className="max-w-xl"
-          value={p.followUp}
-          onChange={(e) => p.setFollowUp(e.target.value)}
-          placeholder="Orbit drafts one follow-up a few days later. Write your own here, or leave it to Orbit."
-          aria-label="Your follow-up"
-          data-testid="send-many-follow-up"
-        />
+        ))}
       </div>
     </div>
   );
