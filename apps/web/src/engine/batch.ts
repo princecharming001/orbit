@@ -5,9 +5,10 @@
  *
  * Who can go: someone Orbit can reach, who did not ask not to be contacted, and to whom a message fits now. Each
  * person's way is picked for them: LinkedIn when they have a profile there and Orbit can send from the student's
- * LinkedIn, else email when they have an address (the pick menu's Email puts the address first). LinkedIn is never
- * scheduled: each LinkedIn message goes on its own tap, and only email is planned across days. An address Orbit built
- * or guessed can go, marked as not confirmed; one a verifier refused steps aside like no address at all.
+ * LinkedIn, else email when they have an address (the pick menu's Email puts the address first). Email is planned
+ * across days; the LinkedIn messages go with the same press, paced one at a time a minute or two apart in the
+ * student's daytime under LinkedIn's daily limits (engine/linkedinPace.ts), after a pop-up that says so. An address
+ * Orbit built or guessed can go, marked as not confirmed; one a verifier refused steps aside like no address at all.
  * An account's drafts are written on the server (`/drafts/compose`, which also looks for a missing address) and held
  * there until their time, so they go with the tab closed; elsewhere they wait in this browser's outbox.
  */
@@ -32,8 +33,8 @@ export type BatchVia = 'linkedin' | 'email';
 /** Where one person stands for a batch. */
 export type RecipientState =
   /**
-   * `channel: 'linkedin'`: the message goes on LinkedIn, on its own tap. Otherwise by email; `unconfirmed`: the address
-   * is one Orbit built or guessed and nothing has confirmed it
+   * `channel: 'linkedin'`: the message goes on LinkedIn, paced with the others (or on the tap, when it is the only
+   * one). Otherwise by email; `unconfirmed`: the address is one Orbit built or guessed and nothing has confirmed it
    */
   | { state: 'ready'; unconfirmed?: true; channel?: 'linkedin' }
   /** no way to reach them: no address, and no LinkedIn Orbit can send on (`linkedInOff`: they have one, it is off) */
@@ -79,7 +80,7 @@ export async function recipientState(
 
 /**
  * Whether Orbit can send LinkedIn messages from the student's own LinkedIn here: an account's LinkedIn active on the
- * server, or LinkedIn connected live in this browser (the demo's sample one too). Each still goes on its own tap.
+ * server, or LinkedIn connected live in this browser (the demo's sample one too).
  */
 export async function linkedInBatchReady(user: Pick<User, 'id'>): Promise<boolean> {
   if (isServerUser(user.id)) {

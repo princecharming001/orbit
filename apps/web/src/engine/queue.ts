@@ -1,26 +1,33 @@
 /**
- * The queue (plan 38 §C): every email that is going out at a set time the student set (a batch they scheduled, a
- * time they picked, an account's email the server holds for that time), by day, with Send now, Move to the next day and Cancel. A move is
- * a new time in the same hours of the recipient's next working day; the server never sends a held email before its
- * time, so moving one later is safe.
+ * The queue (plan 38 §C): every message that is going out at a set time the student set (a batch they scheduled, a
+ * time they picked, an account's email the server holds for that time, the LinkedIn messages Send to many's one click
+ * paced), by day, with Send now, Move to the next day and Cancel. A move is a new time in the same hours of the
+ * recipient's next working day (a LinkedIn message: the same time in the student's next day, inside their daytime);
+ * the server never sends a held message before its time, so moving one later is safe. Moving or sending a LinkedIn
+ * message now is the student's own press again, so it goes up as their paced approval.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
+import { nextPaceDaytime } from '@orbit/core';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { nextBatchOpen, seeded, studentDay } from './batchTime';
+import { studentZone } from './linkedinPace';
 import { cancelScheduled } from './scheduledSends';
 import { undoQueued } from './send';
 import { personZone } from './timezone';
 
 /** Whether a row is waiting for its time: queued here with a time, or held by the server for one. */
 export function isScheduled(
-  o: Pick<OutboundMessage, 'status' | 'sendAt' | 'autopilot'>,
+  o: Pick<OutboundMessage, 'status' | 'sendAt' | 'autopilot'> & Partial<Pick<OutboundMessage, 'channel'>>,
   now = Date.now(),
 ): boolean {
   if (!o.sendAt) return false;
   if (o.status === 'queued') return !!o.autopilot;
+  if (o.status !== 'approved') return false;
+  // a LinkedIn message the server holds waits for its paced time, however near
+  if (o.channel === 'linkedin') return Date.parse(o.sendAt) > now;
   // an account's email approved on the server: the undo window's few seconds are not "scheduled"
-  return o.status === 'approved' && Date.parse(o.sendAt) - now > 90_000;
+  return Date.parse(o.sendAt) - now > 90_000;
 }
 
 export interface QueueDay {
@@ -61,7 +68,12 @@ async function setServerTime(user: User, o: OutboundMessage, at: Date): Promise<
   const sync = await import('./serverSync');
   const id = sync.serverIdOf(o.id);
   if (!id) return false;
-  const r = await callApi('/drafts/approve', { draftId: id, sendAt: at.toISOString() });
+  const r = await callApi('/drafts/approve', {
+    draftId: id,
+    sendAt: at.toISOString(),
+    // a LinkedIn message's new time is the student's own press, paced like the click that approved it
+    ...(o.channel === 'linkedin' ? { confirm: true, paced: true, clickedAt: new Date().toISOString() } : {}),
+  });
   if (!r.ok) return false;
   await sync.keepServerDraft(r.value.draft, user.id);
   return true;
@@ -80,8 +92,13 @@ export async function sendNow(user: User, o: OutboundMessage, now = new Date()):
   return setTime(user, o, new Date(now.getTime() + 5_000));
 }
 
-/** The same kind of time on the recipient's next working day. */
+/** The same kind of time on the recipient's next working day; a LinkedIn message, the student's next day. */
 export async function moveToNextDay(user: User, o: OutboundMessage): Promise<Date | undefined> {
+  if (o.channel === 'linkedin') {
+    const from = new Date(o.sendAt!);
+    const at = nextPaceDaytime(new Date(from.getTime() + 86_400_000), studentZone(user));
+    return (await setTime(user, o, at)) ? at : undefined;
+  }
   const person: Person | undefined = await db.people.get(o.personId);
   const zone = (person && personZone(person)) || user.timezone || 'America/New_York';
   const from = new Date(o.sendAt!);

@@ -454,7 +454,10 @@ export interface DraftComposeRequest {
 export interface DraftResponse {
   draft: ServerDraft;
 }
-/** POST /drafts/approve: `sendAt` absent = next send window (§7.3); LinkedIn needs `confirm: true` from a tap */
+/**
+ * POST /drafts/approve: `sendAt` absent = next send window (§7.3); LinkedIn needs `confirm: true` from a tap, and goes
+ * at once unless it is `paced` (Send to many's one click), when it waits for its `sendAt`
+ */
 export interface DraftApproveRequest {
   draftId: string;
   sendAt?: string;
@@ -476,6 +479,14 @@ export interface DraftApproveRequest {
    * already holds the draft.
    */
   write?: DraftWrite;
+  /**
+   * A LinkedIn message the student approved with Send to many's one click (with `confirm` and `sendAt`): the server
+   * holds it for `sendAt` and sends it then, paced after the others (core safety/linkedinPace.ts), checking it again
+   * right before it goes. The approval is the student's own, recorded with the time of the click.
+   */
+  paced?: boolean;
+  /** when the student clicked, for a paced approval (the server's own time when it is missing or not believable) */
+  clickedAt?: string;
 }
 /** Who a message the student wrote in the app is for and what kind it is (POST /drafts/approve `write`). */
 export interface DraftWrite {

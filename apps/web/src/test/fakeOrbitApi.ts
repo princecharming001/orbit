@@ -1929,8 +1929,16 @@ export function createFakeOrbitApi(
           typeof body.sendAt === 'string'
             ? body.sendAt
             : iso(Date.now() + Math.max(0, Math.min(60, Number(body.undoSec) || 0)) * 1000);
-        // LinkedIn goes on the tap, at once, or fails with the reason (the server's sendDraft)
+        // LinkedIn goes on the tap, at once, or fails with the reason (the server's sendDraft). Send to many's one click
+        // (`paced`) holds each for its time; the one due at the click goes now. Nothing is sent anywhere: this is a fake
         if (d.channel === 'linkedin') {
+          if (body.paced === true && typeof body.sendAt === 'string') {
+            const click = typeof body.clickedAt === 'string' ? Date.parse(body.clickedAt) : Date.now();
+            if (Date.parse(body.sendAt) - click > 5_000) {
+              Object.assign(d, { status: 'approved', sendAt: body.sendAt, error: null });
+              return json(200, { draft: d });
+            }
+          }
           const now = iso(Date.now());
           if (state.linkedin.sendError)
             Object.assign(d, { status: 'failed', error: state.linkedin.sendError });

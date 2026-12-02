@@ -2,8 +2,9 @@
  * Scheduled sends in the browser (plan 29 §B2.1, local mode and the demo): the student approves a set of email drafts
  * with the times Orbit planned for them, and they go out over the coming days, spaced the way a person writes: each
  * in its recipient's morning send window (core's `nextSendWindow`, the same one the server uses), a different gap
- * each time, never more in a day than the student's daily limits. Email only: a LinkedIn message always waits for the
- * student's own tap. Each message is approved like any other (the text is bound and checked), then waits in the
+ * each time, never more in a day than the student's daily limits. Email only: a LinkedIn message gets a time only from
+ * Send to many's one click, paced one at a time (engine/linkedinPace.ts, and the outbox in send.ts), never from this
+ * plan. Each message is approved like any other (the text is bound and checked), then waits in the
  * outbox with its own time. When its time comes it is checked again (a reply since, a cooldown, a hidden person) and
  * sent, or put back as a draft with the reason. If Orbit was closed, the ones it missed are spread out again instead
  * of going all at once.
@@ -16,8 +17,9 @@ import { approveAndSend, googleSendActive } from './send';
 import { PLANNED_PER_DAY, planSpread } from './sendSpread';
 import { personZone } from './timezone';
 
-/** The one reason a LinkedIn draft is never scheduled, said the same way everywhere. */
-export const LINKEDIN_WAITS = 'LinkedIn messages always wait for your own tap.';
+/** The one reason a LinkedIn draft is never in this plan (Send to many's one click paces them), said the same way. */
+export const LINKEDIN_WAITS =
+  'LinkedIn messages go on your own tap, or one at a time from Send to many with one click.';
 
 /** A planned send of this message can go out from Orbit: Gmail with send permission, or the demo. Never LinkedIn. */
 export async function canPlanSend(user: User, msg: OutboundMessage): Promise<boolean> {

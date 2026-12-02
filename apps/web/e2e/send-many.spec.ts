@@ -7,7 +7,8 @@ import { loadDemo } from './helpers';
  * Plan 38: Send to many. Pick people on People, read the messages, and press one button; the pace and what happens on
  * a reply wait under More. The queue under Drafts shows every email by day with Send now, Next day and Cancel; a
  * group's funnel and the reply switch are kept; the Chats page opens on the week's calls. In the demo, and on the fake
- * account where the server writes and holds each email, and sends each LinkedIn message on its own tap.
+ * account where the server writes and holds each email, and holds each LinkedIn message the one click paced for its
+ * own time after a calm pop-up (the fake server: nothing is sent anywhere).
  */
 
 async function pickRecruitersOrEveryone(page: Page, n?: number) {
@@ -251,7 +252,7 @@ test.describe('Send to many, on an account (plan 38)', () => {
 });
 
 test.describe('Send to many, LinkedIn and email together (an account)', () => {
-  test('each person goes the way Orbit can reach them; LinkedIn goes one tap at a time and is never planned', async ({
+  test('one click: the email scheduled as before, the LinkedIn messages paced after a calm pop-up, never a real send', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -259,6 +260,8 @@ test.describe('Send to many, LinkedIn and email together (an account)', () => {
     api.state.status.google.scopes = ['https://www.googleapis.com/auth/gmail.send'];
     api.state.linkedin.status = 'active';
     api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
+    // the student's day is the browser's: the page's clock reads Tuesday 10:00 there, inside their daytime
+    api.state.user.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const at = '2026-10-01T12:00:00.000Z';
     const who = [
       { name: 'Priya Shah', email: 'priya@stripe.com' },
@@ -275,7 +278,13 @@ test.describe('Send to many, LinkedIn and email together (an account)', () => {
           currentTitle: 'Engineer',
           userId: api.state.user.id,
           ...(p.email ? { primaryEmail: p.email, emails: [p.email] } : { emails: [] }),
-          ...(p.slug ? { linkedinSlug: p.slug, linkedinUrl: `https://www.linkedin.com/in/${p.slug}` } : {}),
+          ...(p.slug
+            ? {
+                linkedinSlug: p.slug,
+                linkedinUrl: `https://www.linkedin.com/in/${p.slug}`,
+                linkedinConnectedOn: '2025-02-01',
+              }
+            : {}),
           sources: ['gmail'],
           tieScore: 20,
           tieBand: 'weak',
@@ -306,25 +315,70 @@ test.describe('Send to many, LinkedIn and email together (an account)', () => {
     const send = page.getByTestId('send-many-schedule');
     await expect(send).toHaveText('Send all 3', { timeout: 60_000 });
     await expect(send).toBeEnabled({ timeout: 60_000 });
-    await expect(page.getByTestId('send-many-pace-line')).toHaveText('LinkedIn messages go one tap each.');
-    // x leaves someone out, and nothing is approved until the button
-    expect(api.calls.filter((c) => c.route === '/drafts/approve')).toHaveLength(0);
-    // the first press: the email planned for its time, and one LinkedIn message sent on this tap
+    await expect(page.getByTestId('send-many-pace-line')).toHaveText(
+      'LinkedIn messages go one at a time, a minute or two apart.',
+    );
+    const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
+
+    // the one click: a small pop-up first, with the count, the reason and the real estimate
     await send.click();
-    await expect(send).toHaveText(/^Send to (Sam|Noor) on LinkedIn$/, { timeout: 30_000 });
-    await expect(page.getByTestId('send-many-pace-line')).toHaveText('1 more on LinkedIn, one tap each.');
-    let approved = api.calls.filter((c) => c.route === '/drafts/approve');
-    expect(approved).toHaveLength(2);
-    // the second press sends the last one
+    const dialog = page.getByRole('dialog', { name: 'Sending 2 LinkedIn messages' });
+    await expect(dialog).toBeVisible();
+    const lines = dialog.getByTestId('paced-line');
+    await expect(lines.nth(0)).toHaveText(
+      'Orbit sends them one at a time, a minute or two apart, so they read like you wrote each one. Sending them all at once can look automated to LinkedIn.',
+    );
+    await expect(lines.nth(1)).toHaveText(/^The first goes now; the last about \d+ minutes? from now\.$/);
+    await expect(dialog).toContainText('You can close this tab.');
+    await expect(dialog.getByTestId('paced-day')).toHaveCount(1);
+    // calm: no dash, no exclamation mark
+    expect(await dialog.innerText()).not.toMatch(/[—–!]/);
+    // Not now changes nothing
+    await dialog.getByTestId('paced-not-now').click();
+    await expect(dialog).toHaveCount(0);
+    expect(approvals()).toHaveLength(0);
+
+    // Send them: the email planned for its time, and both LinkedIn messages approved for their paced times
     await send.click();
+    await page.getByTestId('paced-send').click();
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('send-many-done')).toContainText('1 email scheduled, 2 sent on LinkedIn');
-    approved = api.calls.filter((c) => c.route === '/drafts/approve');
+    await expect(page.getByTestId('send-many-done')).toContainText(
+      '1 email scheduled, 2 LinkedIn messages on their way',
+    );
+    // the progress line: the first went at the click, the next a minute or two later
+    await expect(page.getByTestId('paced-progress')).toHaveText(
+      /^1 of 2 sent\. Next in about \d+ minutes?\.$/,
+    );
+    const approved = approvals();
     expect(approved).toHaveLength(3);
-    // each LinkedIn message is a tap of its own, never a planned time; the email has its time
     const linkedIn = approved.filter((c) => c.body.confirm === true);
     expect(linkedIn).toHaveLength(2);
-    for (const c of linkedIn) expect(c.body.sendAt).toBeUndefined();
-    expect(approved.filter((c) => c.body.sendAt)).toHaveLength(1);
+    // each one the student's own paced approval, with the time of the click and its own time
+    for (const c of linkedIn) {
+      expect(c.body.paced).toBe(true);
+      expect(typeof c.body.clickedAt).toBe('string');
+      expect(typeof c.body.sendAt).toBe('string');
+    }
+    const times = linkedIn.map((c) => Date.parse(String(c.body.sendAt))).sort((a, b) => a - b);
+    // the first at the click, the second a random 45 to 120 seconds after it
+    expect(times[0]! - Date.parse(String(linkedIn[0]!.body.clickedAt))).toBeLessThan(5_000);
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(45_000);
+    expect(times[1]! - times[0]!).toBeLessThanOrEqual(120_000);
+    // the email went as before: a planned time, no confirmation
+    expect(approved.filter((c) => c.body.confirm !== true && c.body.sendAt)).toHaveLength(1);
+
+    // the waiting LinkedIn message is under Drafts, Scheduled next to the email, with Send now, Next day and Cancel
+    await page.getByTestId('send-many-see-queue').click();
+    await expect(page.getByTestId('queue-next')).toHaveText('1 email and 1 LinkedIn message scheduled');
+    const items = page.getByTestId('scheduled-item');
+    await expect(items).toHaveCount(2);
+    const li = items.filter({ has: page.locator('[data-channel="linkedin"]') });
+    await expect(li).toHaveCount(1);
+    await expect(li.getByTestId('scheduled-send-now')).toBeVisible();
+    await expect(li.getByTestId('scheduled-move')).toBeVisible();
+    // Cancel asks the server to stop it
+    await li.getByTestId('scheduled-cancel').click();
+    await expect.poll(() => api.calls.filter((c) => c.route === '/drafts/cancel').length).toBe(1);
+    await expect(page.getByTestId('queue-next')).toHaveText('1 email scheduled');
   });
 });

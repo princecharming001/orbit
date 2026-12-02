@@ -558,9 +558,10 @@ function ownDraftAfterServer(
     return { ...rest, status: 'sent', sentAt: server.sentAt ?? new Date().toISOString() };
   }
   const email = mine.channel === 'gmail';
-  // an email waits on the server for its undo window or its planned time: the row here says so, with the time it
-  // goes and the words it goes with, so Undo and "sending at" read as they do for an email the server wrote
-  if (email && server.status === 'approved' && mine.status !== 'sent') {
+  // an email waits on the server for its undo window or its planned time (a LinkedIn message for the time Send to
+  // many's one click paced it for): the row here says so, with the time it goes and the words it goes with, so Undo
+  // and "sending at" read as they do for one the server wrote
+  if ((email || mine.channel === 'linkedin') && server.status === 'approved' && mine.status !== 'sent') {
     const { error: _e, ...rest } = mine;
     const words = typeof server.bodyDraft === 'string' ? server.bodyDraft : mine.bodyFinal;
     return {
