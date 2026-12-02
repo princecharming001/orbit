@@ -4,8 +4,9 @@ import { withFakeApi } from './fakeApi';
 /**
  * The shipped default (plan 43, the owner's instruction): an Orbit account on a server that offers nothing optional.
  * No Instagram, X or Texts row in Settings, no step in setup, nothing on a person's page or in the privacy list, no
- * Launch section for a student; and once the owner offers Instagram, it shows up for the same student with nothing
- * rebuilt. A Mac browser, so Texts would show if it were offered.
+ * Launch section in Settings (for anyone: the owner offers a source from the server); and once the owner offers
+ * Instagram, it shows up for the same student with nothing rebuilt. A Mac browser, so Texts would show if it were
+ * offered.
  */
 test.use({
   userAgent:
@@ -79,6 +80,7 @@ test('nothing offered: no row, privacy line, card or Launch; offering Instagram 
   // a student has no Launch section
   await expect(page.getByRole('link', { name: 'Launch' })).toHaveCount(0);
   await page.goto('settings/privacy');
+  await page.getByTestId('privacy-details-toggle').click();
   const leaves = page.getByTestId('privacy-leaves');
   await expect(leaves).toBeVisible();
   await expect(leaves).not.toContainText('Instagram');
@@ -95,12 +97,14 @@ test('nothing offered: no row, privacy line, card or Launch; offering Instagram 
   api.state.sources.offered = ['instagram'];
   await page.goto('settings/integrations');
   await expect(page.getByTestId('settings-instagram')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('settings-instagram-status')).toHaveText('Not connected');
+  await expect(page.getByTestId('settings-instagram-connect')).toHaveText('Connect');
   await expect(page.getByTestId('settings-x')).toHaveCount(0);
   await expect(page.getByTestId('settings-texts')).toHaveCount(0);
 });
 
-test('the owner sees Launch, and offering a source takes one switch', async ({ page }) => {
+test('the owner has no Launch section either: its old address opens Profile, and an offer from the server shows', async ({
+  page,
+}) => {
   test.setTimeout(120_000);
   const api = await withFakeApi(page);
   api.state.isOwner = true;
@@ -109,13 +113,11 @@ test('the owner sees Launch, and offering a source takes one switch', async ({ p
   await page.getByTestId('landing-login').click();
   await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
   await page.goto('settings/launch');
-  await expect(page.getByTestId('settings-launch')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('launch-x-ready')).toContainText('Needs the X app client ID');
-  await expect(page.getByTestId('launch-x-switch')).toBeDisabled();
-  await page.getByTestId('launch-instagram-switch').click();
-  await expect(page.getByTestId('launch-instagram-switch')).toHaveAttribute('aria-checked', 'true');
-  expect(api.state.sources.offered).toContain('instagram');
-  await page.screenshot({ path: 'test-results/social-launch.png', fullPage: true });
+  await expect(page).toHaveURL(/\/settings\/profile$/, { timeout: 20_000 });
+  await expect(page.getByTestId('settings-launch')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Launch' })).toHaveCount(0);
+  // the owner offers Instagram on the server (its /admin routes are unchanged): the row shows, nothing rebuilt
+  api.state.sources.offered = ['instagram'];
   await page.goto('settings/integrations');
   await expect(page.getByTestId('settings-instagram')).toBeVisible({ timeout: 20_000 });
 });

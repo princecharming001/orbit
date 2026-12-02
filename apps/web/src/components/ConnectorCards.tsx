@@ -190,6 +190,7 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
         }
         name="LinkedIn"
         line="Your connections, so Orbit knows who you know."
+        panelLine="Orbit reads your first-degree connections and your LinkedIn messages, so it knows who you know and how well."
         panel={panel}
         state={state}
         busy={working}
@@ -198,7 +199,6 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
         unavailable={status.available && soon ? 'Not ready yet' : undefined}
       >
         <PanelBody
-          line="Orbit reads your first-degree connections and your LinkedIn messages, so it knows who you know and how well."
           status={where}
           actions={
             !status.available ? undefined : (

@@ -99,8 +99,8 @@ export function SectionHead({
 }
 
 /**
- * One setting: what it is (and a short note) on the left, its control on the right. `stack` puts the control under
- * the words, full width (a text box, a slider); on a phone every row stacks when the control would not fit.
+ * One setting: what it is (and a short note) on the left, its control on the right, on a phone too (the words wrap,
+ * the control keeps its place). `stack` puts the control under the words, full width (a text box, a slider).
  */
 export function SettingsRow({
   label,
@@ -122,13 +122,8 @@ export function SettingsRow({
   const Name = htmlFor ? 'label' : 'div';
   return (
     <div className="px-5 py-3.5" data-testid={testId}>
-      <div
-        className={cx(
-          'flex gap-x-6 gap-y-3',
-          stack ? 'flex-col' : 'flex-col @[34rem]:flex-row @[34rem]:items-center @[34rem]:justify-between',
-        )}
-      >
-        <div className="min-w-0 @[34rem]:max-w-[60%]">
+      <div className={cx('flex gap-x-6 gap-y-3', stack ? 'flex-col' : 'items-center justify-between')}>
+        <div className={cx('min-w-0', !stack && 'flex-1 @[34rem]:max-w-[60%]')}>
           <Name htmlFor={htmlFor} className="block text-[14px] text-ink">
             {label}
           </Name>

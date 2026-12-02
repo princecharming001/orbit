@@ -255,8 +255,9 @@ test.describe('Orbit runs the LinkedIn warm-up', () => {
   test('"Run warm-ups for me" off brings back the reminders', async ({ page }) => {
     test.setTimeout(120_000);
     const api = await signedIn(page);
-    // the switch sits with LinkedIn, in Integrations
+    // the switch sits in LinkedIn's panel, in Integrations
     await page.goto('settings/integrations');
+    await page.getByTestId('settings-linkedin-live-open').click();
     const toggle = page.getByTestId('settings-warmup-auto');
     await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 30_000 });
     await toggle.click();
@@ -281,8 +282,8 @@ test.describe('Orbit runs the LinkedIn warm-up', () => {
   }) => {
     test.setTimeout(180_000);
     const api = await signedIn(page);
-    // a warm-up the student does by hand (the setting was off when it began)
-    await page.goto('settings/integrations');
+    // a warm-up the student does by hand (the setting was off when it began); a link to it opens LinkedIn's panel
+    await page.goto('settings/integrations#warm-ups');
     const toggle = page.getByTestId('settings-warmup-auto');
     await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 30_000 });
     await toggle.click();
@@ -293,6 +294,7 @@ test.describe('Orbit runs the LinkedIn warm-up', () => {
     await expect(page).toHaveURL(/\/inbox\?person=/, { timeout: 20_000 });
     // Orbit may run warm-ups again
     await page.goto('settings/integrations');
+    await page.getByTestId('settings-linkedin-live-open').click();
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await expect.poll(() => api.state.profile.warmUpAuto, { timeout: 20_000 }).toBeUndefined();
@@ -362,7 +364,7 @@ test.describe('The demo simulates the run, so it can be tried', () => {
     await page.goto('settings/integrations');
     const li = page.getByTestId('settings-linkedin-live');
     await li.getByTestId('settings-linkedin-live-connect').click();
-    await expect(li.getByTestId('settings-linkedin-live-status')).toContainText(/Connected/, {
+    await expect(li.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
       timeout: 30_000,
     });
     await page.goto(personUrl);

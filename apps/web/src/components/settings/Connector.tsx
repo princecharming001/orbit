@@ -184,6 +184,7 @@ export function ConnectorRow({
   manage,
   panel,
   panelTitle,
+  panelLine,
   children,
 }: {
   testId: string;
@@ -200,6 +201,8 @@ export function ConnectorRow({
   panel: PanelControl;
   /** the panel's heading, when it is not the name */
   panelTitle?: string;
+  /** the line at the top of the panel; the row's own line when it is plain words */
+  panelLine?: ReactNode;
   /** what the panel holds */
   children: ReactNode;
 }) {
@@ -269,6 +272,9 @@ export function ConnectorRow({
         }
         testId={`${testId}-panel`}
       >
+        {(panelLine ?? (typeof line === 'string' ? line : undefined)) && (
+          <p className="mb-4 text-[13.5px] leading-[1.5] text-ink-2">{panelLine ?? line}</p>
+        )}
         {children}
       </Drawer>
     </>

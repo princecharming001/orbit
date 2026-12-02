@@ -82,19 +82,26 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     const card = page.getByTestId('settings-linkedin-live');
     await expect(card).toContainText('LinkedIn');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-status')).toContainText(
+    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
+      timeout: 30_000,
+    });
+    // Manage opens LinkedIn's panel: where it stands in full, Sync now and Disconnect
+    await card.getByTestId('settings-linkedin-live-manage').click();
+    const panel = page.getByTestId('settings-linkedin-live-panel');
+    await expect(panel.getByTestId('settings-linkedin-live-status')).toContainText(
       /Connected · \d+ connections · last synced/,
-      {
-        timeout: 30_000,
-      },
     );
-    await card.getByTestId('settings-linkedin-live-sync').click();
+    await panel.getByTestId('settings-linkedin-live-sync').click();
     await expect(page.getByTestId('toasts')).toContainText('LinkedIn synced: 0 new', { timeout: 30_000 });
-    await card.getByTestId('settings-linkedin-live-disconnect').click();
+    await panel.getByTestId('settings-linkedin-live-disconnect').click();
     const confirm = page.getByTestId('settings-linkedin-live-confirm');
     await expect(confirm).toContainText('Everyone already in Orbit stays');
     await page.getByTestId('settings-linkedin-live-confirm-disconnect').click();
-    await expect(card.getByTestId('settings-linkedin-live-status')).toHaveCount(0);
+    // the confirm closes and the panel stays: LinkedIn is not connected any more
+    await expect(panel.getByTestId('settings-linkedin-live-status')).toHaveCount(0);
+    await expect(panel.getByTestId('settings-linkedin-live-panel-connect')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveCount(0);
     await expect(card.getByTestId('settings-linkedin-live-connect')).toBeVisible();
     // the people stay (the list shows everyone; the board only people with a chat)
     await page.goto('people?view=list');
@@ -103,6 +110,7 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     await page.goto('settings/integrations');
     await expect(page.getByTestId('settings-warm-intros-status')).toHaveCount(0);
     await page.goto('settings/privacy');
+    await page.getByTestId('privacy-details-toggle').click();
     await expect(page.getByTestId('privacy-leaves')).toContainText(
       /LinkedIn\s*through Unipile, if you connect it live/,
     );

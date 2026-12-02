@@ -789,7 +789,7 @@ test.describe('Map motion', () => {
     await expect(routes.first()).toBeVisible({ timeout: 15_000 });
     // the grey explanation is off by default; Settings turns it on
     await expect(page.getByTestId('reach-cold-note')).toHaveCount(0);
-    await page.goto('settings/integrations');
+    await page.goto('settings/integrations#claude');
     await page.getByTestId('ai-reasoning-switch').click();
     await expect(page.getByTestId('ai-reasoning-switch')).toHaveAttribute('aria-checked', 'true');
     // back to the map inside the app: a page load can come before the switch is written to the browser's storage

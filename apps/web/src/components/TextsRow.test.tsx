@@ -124,13 +124,14 @@ describe('the Texts row', () => {
     expect(q('settings-texts')).toBeNull();
   });
 
-  it('goes through Not connected, On, Off and Removed with one switch', async () => {
+  it('goes through Not connected, On, Off and Removed from its row and panel', async () => {
     await mount();
-    // not connected: the switch opens the setup, nothing is on yet
+    // not connected: the row offers Connect, which opens the setup in the panel; nothing is on yet
+    expect(q('settings-texts-connect')?.textContent).toBe('Connect');
+    expect(q('settings-texts-state')).toBeNull();
+    await click('settings-texts-connect');
     expect(statusText()).toBe('Not connected');
     expect(q('settings-texts-privacy')?.textContent).toMatch(/The words never leave it/);
-    expect(q('settings-texts-switch')?.getAttribute('aria-checked')).toBe('false');
-    await click('settings-texts-switch');
     expect(q('texts-setup')).not.toBeNull();
     expect(q('texts-setup')?.textContent).toMatch(/Cmd-Shift-G/);
     expect(q('texts-setup')?.textContent).toMatch(/Full Disk Access/);
@@ -142,19 +143,21 @@ describe('the Texts row', () => {
     });
     unmount!();
     await mount();
+    expect(q('settings-texts-state')?.textContent).toBe('Connected');
+    await click('settings-texts-manage');
     expect(statusText()).toMatch(/^On · 1 person, 1 conversation · updated /);
-    expect(q('settings-texts-switch')?.getAttribute('aria-checked')).toBe('true');
     expect(q('settings-texts-update')).not.toBeNull();
     const ana = (await db.people.where('userId').equals(user.id).first())!;
     expect(ana.strength).toBeGreaterThan(0);
     // off: kept and hidden from closeness
-    await click('settings-texts-switch');
+    await click('settings-texts-turn-off');
     expect(statusText()).toBe('Off · kept, left out of closeness and paths');
+    expect(q('settings-texts-state')?.textContent).toBe('Off');
     expect(q('settings-texts-update')).toBeNull();
     expect((await db.people.get(ana.id))!.strength).toBe(0);
     expect(await db.textThreads.count()).toBe(1);
     // on again, with no setup: what was kept comes back
-    await click('settings-texts-switch');
+    await click('settings-texts-turn-on');
     expect(statusText()).toMatch(/^On · 1 person/);
     expect((await db.people.get(ana.id))!.strength).toBe(ana.strength);
     // removed: what Orbit took is deleted
@@ -162,7 +165,8 @@ describe('the Texts row', () => {
     expect(document.querySelector('[data-testid="settings-texts-confirm"]')).not.toBeNull();
     await click('settings-texts-confirm-remove');
     expect(statusText()).toBe('Removed · nothing from your texts is kept');
-    expect(q('settings-texts-switch')?.getAttribute('aria-checked')).toBe('false');
+    expect(q('settings-texts-state')).toBeNull();
+    expect(q('settings-texts-connect')).not.toBeNull();
     expect(await db.textThreads.count()).toBe(0);
     expect(await db.touchpoints.filter((t) => t.refTable === 'texts').count()).toBe(0);
   });

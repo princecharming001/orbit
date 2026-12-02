@@ -104,11 +104,13 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
   await page.goto('settings/integrations');
   const row = page.getByTestId('settings-texts');
   await expect(row).toBeVisible();
+  await expect(page.getByTestId('settings-texts-connect')).toHaveText('Connect');
+
+  // Connect opens the setup in the panel: where it stands, what leaves, where the folder is, then the files
+  await page.getByTestId('settings-texts-connect').click();
+  const panel = page.getByTestId('settings-texts-panel');
   await expect(page.getByTestId('settings-texts-status')).toHaveText('Not connected');
   await expect(page.getByTestId('settings-texts-privacy')).toContainText('The words never leave it');
-
-  // the switch opens the setup: where the folder is, then the files
-  await page.getByTestId('settings-texts-switch').click();
   const setup = page.getByTestId('texts-setup');
   await expect(setup).toContainText('Cmd-Shift-G');
   await expect(setup).toContainText('Full Disk Access');
@@ -118,7 +120,7 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
     { name: 'chat.db-shm', mimeType: 'application/octet-stream', buffer: Buffer.alloc(32) },
   ]);
   await expect(page.getByTestId('texts-picked')).toContainText('chat.db');
-  await row.screenshot({ path: 'test-results/texts-setup.png' });
+  await panel.screenshot({ path: 'test-results/texts-setup.png' });
   await page.getByTestId('texts-contacts').setInputFiles({
     name: 'contacts.vcf',
     mimeType: 'text/vcard',
@@ -128,8 +130,8 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
   await expect(page.getByTestId('settings-texts-status')).toContainText('On · 2 people, 2 conversations', {
     timeout: 30_000,
   });
-  await expect(page.getByTestId('settings-texts-switch')).toHaveAttribute('aria-checked', 'true');
-  await row.screenshot({ path: 'test-results/texts-settings-on.png' });
+  await expect(page.getByTestId('settings-texts-state')).toHaveText('Connected');
+  await panel.screenshot({ path: 'test-results/texts-settings-on.png' });
 
   const strengthOf = async (id: string) => (await readPeople(page)).find((p) => p.id === id)?.strength;
   await expect.poll(() => strengthOf(known.id)).toBeGreaterThan(known.strength);
@@ -147,7 +149,8 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
 
   // off: closeness goes back to what it was, the texts are kept and hidden
   await page.goto('settings/integrations');
-  await page.getByTestId('settings-texts-switch').click();
+  await page.getByTestId('settings-texts-manage').click();
+  await page.getByTestId('settings-texts-turn-off').click();
   await expect(page.getByTestId('settings-texts-status')).toHaveText(
     'Off · kept, left out of closeness and paths',
   );
@@ -159,7 +162,9 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
 
   // on again: the same scores, no setup
   await page.goto('settings/integrations');
-  await page.getByTestId('settings-texts-switch').click();
+  await expect(page.getByTestId('settings-texts-state')).toHaveText('Off');
+  await page.getByTestId('settings-texts-manage').click();
+  await page.getByTestId('settings-texts-turn-on').click();
   await expect(page.getByTestId('settings-texts-status')).toContainText('On · 2 people');
   await expect.poll(() => strengthOf(known.id)).toBe(on);
 
@@ -171,7 +176,9 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
   );
   await expect.poll(async () => (await readPeople(page)).some((p) => p.id === tobi.id)).toBe(false);
   await expect.poll(() => strengthOf(known.id)).toBe(known.strength);
-  await page.getByTestId('settings-texts').screenshot({ path: 'test-results/texts-settings-removed.png' });
+  await page
+    .getByTestId('settings-texts-panel')
+    .screenshot({ path: 'test-results/texts-settings-removed.png' });
 });
 
 test('not on a Mac, the Texts row is not shown', async ({ browser }) => {

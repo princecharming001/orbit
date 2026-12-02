@@ -122,7 +122,9 @@ test.describe('Research', () => {
 
     // Settings has the dollars; the About tab only the count
     await page.goto('settings/integrations');
+    await page.getByTestId('settings-research-manage').click();
     await expect(page.getByTestId('research-spend')).toContainText('1 person researched, $0.00');
+    await page.keyboard.press('Escape');
 
     // a brief can be deleted, and the facts it wrote go with it
     await page.goto('people/p5?tab=facts');

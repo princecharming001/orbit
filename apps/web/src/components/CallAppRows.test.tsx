@@ -69,13 +69,17 @@ describe('Settings: Zoom and Google Meet rows', () => {
     expect(q('[data-testid="settings-meet-line"]')!.textContent).toBe(MEET_ROW_LINE);
     expect(MEET_ROW_LINE).toBe('Notes come in when your Google account records a transcript.');
     await click(q('[data-testid="settings-zoom-connect"]'));
+    // the row says it in a word; Manage opens the panel with where it stands in full, Check now and Turn off
+    expect(q('[data-testid="settings-zoom-state"]')!.textContent).toBe('Connected');
+    await click(q('[data-testid="settings-zoom-manage"]'));
     expect(q('[data-testid="settings-zoom-status"]')!.textContent).toMatch(/Connected · 0 calls · checked/);
     expect(q('[data-testid="settings-zoom-disconnect"]')).toBeTruthy();
     expect(q('[data-testid="settings-zoom-sync"]')).toBeTruthy();
     await click(q('[data-testid="settings-meet-connect"]'));
-    expect(q('[data-testid="settings-meet-status"]')!.textContent).toMatch(/Connected/);
+    expect(q('[data-testid="settings-meet-state"]')!.textContent).toBe('Connected');
     await click(q('[data-testid="settings-zoom-disconnect"]'));
     expect(q('[data-testid="settings-zoom-status"]')).toBeNull();
+    expect(q('[data-testid="settings-zoom-state"]')).toBeNull();
     expect(q('[data-testid="settings-zoom-connect"]')).toBeTruthy();
     plain(document.body.textContent ?? '');
   });
@@ -125,6 +129,8 @@ describe('Settings: Zoom and Google Meet rows', () => {
     api.state.callApps.zoom.status = 'needs_reauth';
     await mount(user);
     await settle();
+    expect(q('[data-testid="settings-zoom-state"]')!.textContent).toBe('Signed out');
+    await click(q('[data-testid="settings-zoom-manage"]'));
     expect(q('[data-testid="settings-zoom-status"]')!.textContent).toBe(
       'Zoom signed Orbit out. Sign in again.',
     );

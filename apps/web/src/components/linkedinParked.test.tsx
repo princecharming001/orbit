@@ -12,7 +12,7 @@ import { LinkedInLiveCard } from './ConnectorCards';
 
 /**
  * Plan 35 E5: a LinkedIn link Orbit's server parked while the student was away shows as paused, with Reconnect
- * LinkedIn in place of the switch, and turns back to connected once the server says the account is active again.
+ * LinkedIn in its panel in place of Connect, and turns back to connected once the server says the account is active again.
  */
 describe('a parked LinkedIn link in Settings', () => {
   let api: FakeOrbitApi;
@@ -37,13 +37,18 @@ describe('a parked LinkedIn link in Settings', () => {
     const root = createRoot(host);
     await act(async () => root.render(<LinkedInLiveCard user={user} />));
     for (let i = 0; i < 15; i++) await act(() => new Promise((r) => setTimeout(r, 5)));
-    expect(host.querySelector('[data-testid="settings-linkedin-live-status"]')?.textContent).toBe(
+    // the row says it is paused and offers Manage, not Connect; the panel says why and has Reconnect LinkedIn
+    expect(host.querySelector('[data-testid="settings-linkedin-live-state"]')?.textContent).toBe('Paused');
+    expect(host.querySelector('[data-testid="settings-linkedin-live-connect"]')).toBeNull();
+    await act(async () =>
+      host.querySelector<HTMLElement>('[data-testid="settings-linkedin-live-manage"]')!.click(),
+    );
+    expect(document.querySelector('[data-testid="settings-linkedin-live-status"]')?.textContent).toBe(
       LINKEDIN_PARKED,
     );
-    expect(host.querySelector('[data-testid="settings-linkedin-live-reconnect"]')?.textContent).toBe(
+    expect(document.querySelector('[data-testid="settings-linkedin-live-reconnect"]')?.textContent).toBe(
       'Reconnect LinkedIn',
     );
-    expect(host.querySelector('[data-testid="settings-linkedin-live-connect"]')).toBeNull();
     act(() => root.unmount());
     host.remove();
 

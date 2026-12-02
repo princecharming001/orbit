@@ -200,6 +200,9 @@ const SECTION_ALIASES: Record<string, string> = {
   launch: 'profile',
 };
 
+/** An old address that named one setting opens at it: the warm-ups open in LinkedIn's panel. */
+const ALIAS_SPOT: Record<string, string> = { 'warm-ups': 'warm-ups', warmups: 'warm-ups' };
+
 /**
  * A link from the chat lands on one setting (`/settings/profile#resume`): once that spot is on the page it is
  * scrolled into the middle and lit for a moment, and a field takes the cursor, so the student never hunts for it.
@@ -266,7 +269,7 @@ export function SettingsPage() {
     // the words a student might guess ("writing", "tone") go to the section that has them
     return (
       <Navigate
-        to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash || (SECTION_ALIASES[section] === 'goals' ? '#sending-limits' : '')}`}
+        to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash || (ALIAS_SPOT[section] ? `#${ALIAS_SPOT[section]}` : SECTION_ALIASES[section] === 'goals' ? '#sending-limits' : '')}`}
         replace
       />
     );
@@ -992,10 +995,10 @@ function GoogleAccountRow() {
       name="Google"
       line={GOOGLE_LINE}
       panel={panel}
+      panelLine="Gmail and Google Calendar, connected when you signed in to Orbit."
       state={signedOut ? { tone: 'warn', label: 'Signed out' } : { tone: 'good', label: 'Connected' }}
     >
       <PanelBody
-        line="Gmail and Google Calendar, connected when you signed in to Orbit."
         status={
           signedOut ? (
             <RowStatus tone="bad" testId="google-via-account-status">
@@ -1074,6 +1077,7 @@ function GoogleLocalRow({ user, google }: { user: User; google?: IntegrationAcco
       mark={<AppMark logo="google.com">G</AppMark>}
       name="Google"
       line={GOOGLE_LINE}
+      panelLine="Orbit reads your Gmail and Google Calendar in this browser, to see who you write to and meet."
       panel={panel}
       state={
         google
@@ -1088,7 +1092,6 @@ function GoogleLocalRow({ user, google }: { user: User; google?: IntegrationAcco
       unavailable={offered ? undefined : 'Not available'}
     >
       <PanelBody
-        line="Orbit reads your Gmail and Google Calendar in this browser, to see who you write to and meet."
         status={
           google ? (
             <RowStatus tone={token ? 'good' : 'muted'} testId="settings-google-status">
