@@ -67,10 +67,11 @@ export function buildIntroNote(
   return lines.join(' ');
 }
 
-/** The note as the student last saved it, or the first version Orbit writes for them. */
+/**
+ * The note Orbit writes from the student's profile, resume and goals, fresh each time so it never goes stale. There is
+ * no setting for it: the student reads and edits it on each ask, where it is used.
+ */
 export async function introNoteBase(user: User, now = new Date()): Promise<{ text: string; saved: boolean }> {
-  const s = await db.settings.get(user.id);
-  if (s?.introNote?.text.trim()) return { text: s.introNote.text.trim(), saved: true };
   const [facets, goals] = await Promise.all([currentResumeFacets(user.id), db.goals.get(user.id)]);
   return { text: buildIntroNote(user, facets, goals, now), saved: false };
 }
@@ -175,12 +176,6 @@ const NEVER: Record<string, string> = {
   legal: 'Leave out legal matters: it travels beyond you.',
   immigration: 'Leave out visa status: it travels beyond you.',
 };
-
-/** Save the student's own version; an empty one goes back to the version Orbit writes. */
-export async function saveIntroNote(userId: string, text: string, now = new Date()): Promise<void> {
-  const t = text.trim().replace(/\s+/g, ' ');
-  await db.settings.update(userId, { introNote: t ? { text: t, editedAt: now.toISOString() } : undefined });
-}
 
 // own keys only: a word like "constructor" or "toString" in someone's data must not find a built-in
 for (const table of [NEVER]) Object.setPrototypeOf(table, null);

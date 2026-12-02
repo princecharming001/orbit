@@ -13,7 +13,6 @@ import {
   INTRO_NOTE_MAX_WORDS,
   introNoteBase,
   noteForAsk,
-  saveIntroNote,
 } from './introNote';
 import { approveAndSend, NOTE_RULE, pendingNoteFor, withNote, withoutNote } from './send';
 
@@ -153,15 +152,16 @@ describe('the ask and its note', () => {
     expect(ask.forwardNote).toBeUndefined();
   });
 
-  it('every ask reuses the note the student saved, rebuilt from it', async () => {
-    await saveIntroNote(user.id, 'Ravi Jain is a junior at Michigan who builds payments tools.', NOW);
-    expect((await introNoteBase(user)).text).toBe(
-      'Ravi Jain is a junior at Michigan who builds payments tools.',
-    );
+  it('every ask writes the note fresh from the profile: an old saved version is not used', async () => {
+    await db.settings.update(user.id, {
+      introNote: { text: 'An old note the student once saved.', editedAt: NOW.toISOString() },
+    });
+    const base = await introNoteBase(user);
+    expect(base.saved).toBe(false);
+    expect(base.text).toMatch(/^Ravi Jain is /);
+    expect(base.text).not.toContain('An old note');
     const r = (await requestIntro(user, KENJI.id, PRIYA.id, { path: { score: 0.5 }, now: NOW }))!;
-    expect((await db.outbound.get(r.draft!.id))!.bodyDraft).toMatch(
-      /"Ravi Jain is a junior at Michigan who builds payments tools\. Ravi would love 15 minutes with Priya/,
-    );
+    expect((await db.outbound.get(r.draft!.id))!.bodyDraft).not.toContain('An old note');
   });
 
   it('by email it goes as the one message the student read, nothing added', async () => {

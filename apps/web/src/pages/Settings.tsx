@@ -72,7 +72,6 @@ import { deleteAllData, exportAllData, exportFilename } from '../engine/account'
 import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
 import { demoResetPrompt, loadDemo } from '../engine/demo';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
-import { checkIntroNote, introNoteBase, saveIntroNote } from '../engine/introNote';
 import { liveLinkedInAvailable } from '../engine/linkedinLive';
 import { setMorningBrief } from '../engine/morning';
 import { saveOwnWords } from '../engine/ownWords';
@@ -636,7 +635,6 @@ function Profile() {
           </CardFields>
         </SettingsCard>
         <ResumeSection user={user} />
-        <IntroNoteSection />
       </SettingsStack>
     </>
   );
@@ -655,56 +653,6 @@ function ResumeSection({ user }: { user: User }) {
   return (
     <SettingsCard title="Resume" id="resume">
       <ResumeRow user={user} resume={resume} />
-    </SettingsCard>
-  );
-}
-
-/**
- * "Your three lines" (plan 23 §4.3): the note an introducer can forward, about the student in the third person. Every
- * intro ask reuses it, with a last line written for that ask. Empty goes back to the version Orbit writes.
- */
-function IntroNoteSection() {
-  const user = useSession().user!;
-  const base = useLiveQuery(() => introNoteBase(user), [user.id]);
-  const [text, setText] = useState<string>();
-  useEffect(() => {
-    if (base && text === undefined) setText(base.text);
-  }, [base]);
-  const state = useAutosave(
-    text ?? '',
-    (v) => (base && v !== base.text ? saveIntroNote(user.id, v) : Promise.resolve()),
-    text !== undefined,
-  );
-  const problems = text ? checkIntroNote(text, user) : [];
-  return (
-    <SettingsCard
-      id="intro-note"
-      title="Your three lines"
-      description="The note someone forwards when you ask them for an intro. Each ask adds one last line about why that person."
-      aside={
-        <span className="text-[12px] text-ink-3" aria-live="polite" data-testid="intro-note-saved">
-          {state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : ''}
-        </span>
-      }
-    >
-      <div className="p-5">
-        <label htmlFor="intro-note-input" className="sr-only">
-          Your three lines
-        </label>
-        <Textarea
-          id="intro-note-input"
-          value={text ?? ''}
-          onChange={(e) => setText(e.target.value)}
-          rows={4}
-          className="w-full"
-          data-testid="settings-intro-note"
-        />
-        {problems.length > 0 && (
-          <p className="text-[12.5px] text-warn mt-1.5" data-testid="settings-intro-note-problem">
-            {problems[0]}
-          </p>
-        )}
-      </div>
     </SettingsCard>
   );
 }
