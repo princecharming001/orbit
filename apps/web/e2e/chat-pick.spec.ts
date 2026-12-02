@@ -47,8 +47,8 @@ test.describe('Picking people on a card', () => {
     const rows = card.getByTestId('routes-many-person');
     await expect(rows).toHaveCount(2);
     for (const name of names) await expect(card).toContainText(name.split(' ')[0]!);
-    // each person offers the step to take
-    await expect(rows.first().getByTestId('next-step').first()).toBeVisible();
+    // each person offers the one step to take
+    await expect(rows.first().getByTestId('routes-primary')).toBeVisible();
     // save is not add: they are in People, and finding routes put nobody on the pipeline
     await page.goto('people?view=list');
     for (const name of names) await expect(page.getByRole('link', { name }).first()).toBeVisible();

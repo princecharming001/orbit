@@ -56,6 +56,7 @@ export function ChatHome() {
       retry: actions.retry.bind(actions),
       send: actions.send,
       runStep: actions.runStep,
+      sendDraft: actions.sendDraft.bind(actions),
     }),
     [actions],
   );

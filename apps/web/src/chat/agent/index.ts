@@ -566,17 +566,19 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
       return env;
     },
 
-    async approve(actionId, edited) {
+    async approve(actionId, edited, opts) {
       const action = await store.getAction(actionId);
       const gone = (summary: string): ResultEnvelope => ({ kind: 'error', data: undefined, summary });
       if (!action) return gone('That approval is no longer available.');
       // a draft card's own Approve: ask send_draft for a confirmation first, then approve that one with the text
       // as edited in the card, so the send goes through the same confirmation and approval path as the model's
-      // (never a confirmation that already ran: approving that again must not send twice)
-      const draftId =
-        action.status === 'done' && !action.id.startsWith('conf_') && action.toolName !== 'send_draft'
-          ? draftIdOf(action.envelope)
-          : undefined;
+      // (never a confirmation that already ran: approving that again must not send twice). A card holding several
+      // drafts names the one to send, and it must be one of that card's own.
+      const sendable =
+        action.status === 'done' && !action.id.startsWith('conf_') && action.toolName !== 'send_draft';
+      if (sendable && opts?.draftId && !draftIdsOf(action.envelope).includes(opts.draftId))
+        return gone('That draft is not on this card.');
+      const draftId = sendable ? (opts?.draftId ?? draftIdOf(action.envelope)) : undefined;
       if (draftId && deps.registry.has('send_draft')) {
         const askId = newId('run');
         const ask = await deps.execute(
@@ -662,6 +664,20 @@ export function draftIdOf(env: ResultEnvelope | undefined): string | undefined {
     | undefined;
   const id = d?.forModel?.id ?? d?.ui?.draft?.id ?? d?.ui?.id ?? d?.draft?.id ?? d?.id;
   return typeof id === 'string' ? id : undefined;
+}
+
+/** Every draft id a done tool result holds: one draft, or the drafts create_drafts wrote. */
+export function draftIdsOf(env: ResultEnvelope | undefined): string[] {
+  const one = draftIdOf(env);
+  if (one) return [one];
+  if (env?.kind !== 'drafts') return [];
+  const d = env.data as { ui?: { drafts?: unknown }; drafts?: unknown } | undefined;
+  const rows = Array.isArray(d?.ui?.drafts) ? d.ui.drafts : Array.isArray(d?.drafts) ? d.drafts : [];
+  return rows.flatMap((r: unknown) => {
+    const o = (r ?? {}) as { id?: unknown; draft?: { id?: unknown } };
+    const id = o.draft?.id ?? o.id;
+    return typeof id === 'string' ? [id] : [];
+  });
 }
 
 /** The file's text; some runtimes (and jsdom) have no `File.text()`. */

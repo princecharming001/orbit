@@ -304,6 +304,8 @@ export interface RouteView {
   platforms: ('instagram' | 'x')[];
   /** the route rests on a follow and nothing else: a weaker route */
   weak?: boolean;
+  /** a direct route to someone the student knows only slightly */
+  cold?: boolean;
 }
 
 /** Which platform a hop rests on, from its kind or, for older answers, its words. */
@@ -363,6 +365,10 @@ export function readRoutes(d: unknown): {
   routes: RouteView[];
   stories: string[];
   warmIntros: WarmIntro[];
+  /** the student knows them themselves (the server's word on it), so no introduction is needed */
+  direct?: { band?: string; text?: string };
+  /** the lookup failed for this person */
+  failed?: boolean;
 } {
   const o = obj(unpack(d));
   const people = obj(o.people);
@@ -395,6 +401,7 @@ export function readRoutes(d: unknown): {
         text: hops.map((h) => str(h.how) ?? str(h.text)).filter(present),
         platforms: [...new Set(hops.map(hopPlatform).filter(present))],
         ...(r.weak === true ? { weak: true } : {}),
+        ...(r.cold === true ? { cold: true } : {}),
       };
     })
     .filter(present);
@@ -406,6 +413,10 @@ export function readRoutes(d: unknown): {
       .map((s) => str(obj(s).text))
       .filter(present),
     warmIntros,
+    ...(o.direct && typeof o.direct === 'object'
+      ? { direct: { band: str(obj(o.direct).band), text: str(obj(o.direct).text) } }
+      : {}),
+    ...(o.failed === true ? { failed: true } : {}),
   };
 }
 

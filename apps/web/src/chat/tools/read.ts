@@ -103,6 +103,7 @@ import { sharedClaudeAvailable } from '../../integrations/shared-claude';
 import { stepAddress } from '../../pages/onboardingSteps';
 import { z } from '../../zod';
 import { clarifyResult, resolutionTerm } from '../clarify';
+import { publishPartial } from '../partials';
 import { SECTION_NAMES, SETTING_IDS, settingById, settingHref } from '../settingsMap';
 import type { ResultEnvelope, ToolContext } from '../types';
 import {
@@ -1198,17 +1199,43 @@ export async function routesToPerson(ctx: ToolContext, personId: string): Promis
 export async function routesToMany(ctx: ToolContext, ids: string[]): Promise<ResultEnvelope> {
   const unique = [...new Set(ids)].slice(0, 10);
   if (unique.length === 1) return routesToPerson(ctx, unique[0]!);
-  const envs: ResultEnvelope[] = [];
-  // one after another: each lookup builds the graph, and the student is waiting on all of them together
-  for (const id of unique) envs.push(await routesToPerson(ctx, id));
+  const envs: ResultEnvelope[] = new Array(unique.length);
+  // a few at a time, each person shown the moment their routes are back (the panel is already open on them); an
+  // answer that fails for one person says so on that person, and the rest still come back
+  let next = 0;
+  const worker = async () => {
+    while (next < unique.length) {
+      const i = next++;
+      const id = unique[i]!;
+      let env: ResultEnvelope;
+      try {
+        env = await routesToPerson(ctx, id);
+      } catch (e) {
+        const person = await db.people.get(id);
+        if (!person) throw e;
+        env = ok(
+          'routes',
+          { target: personRef(person), routes: [], failed: true },
+          { target: personRef(person), routes: [], failed: true },
+          `Could not look up the routes to ${person.displayName} just now.`,
+          `/people/${person.id}`,
+        );
+      }
+      envs[i] = env;
+      publishPartial(ctx.toolUseId, i, env);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, unique.length) }, worker));
   const line = (e: ResultEnvelope) => {
     const ui = (
       e.data as Packed<{
         target?: { name?: string };
         routes?: { firstHop?: string; bandLabel?: string; hops?: unknown[] }[];
+        failed?: boolean;
       }>
     ).ui;
     const name = ui.target?.name ?? 'someone';
+    if (ui.failed) return `${name}: could not be looked up just now`;
     const best = ui.routes?.[0];
     // one hop is the student's own tie: they know this person, no introduction needed
     if (best && (best.hops?.length ?? 0) <= 1) return `${name}: you know them, write directly`;
@@ -1249,7 +1276,7 @@ function serverRoutes(ctx: ToolContext, target: Person, res: PathsFindResponse) 
   if (res.direct && !res.paths.length)
     return ok(
       'routes',
-      { target: personRef(target), routes: [] },
+      { target: personRef(target), routes: [], direct: { band: res.direct.band, text: res.direct.text } },
       {
         target: personRef(target),
         direct: { score: res.direct.score, band: res.direct.band, text: res.direct.text },
@@ -1275,7 +1302,11 @@ function serverRoutes(ctx: ToolContext, target: Person, res: PathsFindResponse) 
   const bestFriend = viaFriend.get(best.id);
   return ok(
     'routes',
-    { target: personRef(target), routes },
+    {
+      target: personRef(target),
+      routes,
+      ...(res.direct ? { direct: { band: res.direct.band, text: res.direct.text } } : {}),
+    },
     {
       target: personRef(target),
       routes: routes.map((r) => {

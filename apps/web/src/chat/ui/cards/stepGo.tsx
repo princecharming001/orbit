@@ -14,8 +14,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useContext, useRef, useState } from 'react';
 import { db } from '../../../db/schema';
 import { usePanel } from '../../panel/PanelProvider';
-import { rememberPanelResult, resultHref } from '../../panel/results';
-import { type StepRun, tapActionId } from '../../types';
+import { rememberPanelPending, rememberPanelResult, resultHref } from '../../panel/results';
+import { clearPartials } from '../../partials';
+import { type ResultEnvelope, type StepRun, tapActionId } from '../../types';
 import { ChoicesContext } from './Choices';
 import { type NextStep, StepRunnerContext } from './parts';
 
@@ -85,13 +86,33 @@ export function useStepGo(step: NextStep, send: (text: string) => Promise<void> 
       if (mode === 'panel') openResult();
       return;
     }
-    if (state === 'running') return;
+    // still running: the panel already shows it working, so the tap only brings it back
+    if (state === 'running') {
+      if (mode === 'panel') openResult();
+      return;
+    }
     busy.current = true;
     setLocal('running');
     setError(undefined);
+    // the panel opens at once on the run, naming who it is about, and fills in as the answer comes back
+    if (mode === 'panel') {
+      rememberPanelPending(id!, {
+        toolName: run!.tool,
+        input: run!.input,
+        title: run!.done,
+        names: run!.names,
+      });
+      openResult();
+    }
+    const settle = (env: ResultEnvelope) => {
+      if (mode !== 'panel') return;
+      rememberPanelResult(id!, { toolName: run!.tool, envelope: env, title: run!.done });
+      clearPartials(id!);
+    };
     void runner.run!({ label: step.label, run: run! })
       .then((env) => {
         if (env.kind === 'error') {
+          settle(env);
           setLocal('failed');
           setError(env.summary);
           return;
@@ -101,15 +122,14 @@ export function useStepGo(step: NextStep, send: (text: string) => Promise<void> 
           setError('That needs your approval in a message.');
           return;
         }
-        if (mode === 'panel') {
-          rememberPanelResult(id!, { toolName: run!.tool, envelope: env, title: run!.done });
-          panel!.open(resultHref(id!), { focus: true });
-        }
+        settle(env);
         setLocal('done');
       })
       .catch((e: unknown) => {
+        const summary = e instanceof Error ? e.message : 'That did not go through.';
+        settle({ kind: 'error', data: { detail: summary }, summary });
         setLocal('failed');
-        setError(e instanceof Error ? e.message : 'That did not go through.');
+        setError(summary);
       })
       .finally(() => {
         busy.current = false;
