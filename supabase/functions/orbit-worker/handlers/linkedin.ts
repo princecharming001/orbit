@@ -13,7 +13,12 @@
  * more than the count: filing a page of relations is a minute or more, and a worker run that overstays is killed
  * without a trace, so a job that only counted requests was killed on every attempt and dead-lettered). A full pass
  * that ended in the last 7 days is not walked again (plan 34 A7): a sync asked for then reads one page of the newest
- * relations and only the chats with activity since the last pass, full or short.
+ * relations and only the chats with activity since the last pass, full or short. "Since" is when that pass began
+ * listing chats (`chatsSince`), less CHATS_OVERLAP_MS, not when it ended: a pass of several jobs lists the chats
+ * again in each, newest first, so a chat that became active meanwhile sat above the place the job resumed at, and
+ * ending the next window at the pass's end skipped it for good (and so did a message Unipile listed a few minutes
+ * after its own timestamp). Reading the overlap again stores nothing twice. One chat LinkedIn will not show (a 4xx
+ * other than 401, 403 or 429 on its attendees or messages) is passed over instead of failing every job at it.
  * New inbound messages of the last 180 days are classified (on the first pass as history: listed, never answered by a
  * draft); the people touched are re-scored, and score.user runs when a full pass ends.
  */
@@ -49,6 +54,8 @@ export const CHATS_PER_JOB = 4;
  * re-walked 7,500 relations and two years of chats: 192 jobs and 3 hours of worker time on 2026-11-08.
  */
 export const FRESH_FOR_MS = 7 * 86_400_000;
+/** A short pass lists chats back this far before the last pass began listing them (see the file comment). */
+export const CHATS_OVERLAP_MS = 30 * 60_000;
 const DAY = 86_400_000;
 
 interface LinkedinState {
@@ -71,7 +78,32 @@ interface LinkedinState {
   resume?: boolean;
   /** messages at or before this were stored under an earlier Unipile account's ids and are never stored again */
   floor?: string;
+  /** when this pass began listing chats */
+  chatsFrom?: string | null;
+  /** when the last finished pass began listing chats: the next short pass lists back to here (less the overlap) */
+  chatsSince?: string;
 }
+
+/** How far back a short pass lists chats: to when the last pass began listing them, less CHATS_OVERLAP_MS. */
+export function chatsWatermark(state: Pick<LinkedinState, 'chatsSince' | 'syncedAt' | 'recentAt'>): string {
+  // a pass that ended before passes kept chatsSince: its end, as before
+  const since =
+    state.chatsSince ??
+    [state.syncedAt, state.recentAt]
+      .filter((d): d is string => !!d)
+      .sort()
+      .at(-1)!;
+  return new Date(Date.parse(since) - CHATS_OVERLAP_MS).toISOString();
+}
+
+/** A chat LinkedIn will not show (gone, or not this account's to read): passed over, not a reason to stop the pass. */
+const chatUnreadable = (e: { kind: string; status?: number }) =>
+  e.kind === 'invalid' ||
+  (e.kind === 'http' &&
+    !!e.status &&
+    e.status >= 400 &&
+    e.status < 500 &&
+    ![401, 403, 429].includes(e.status));
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 
@@ -134,7 +166,14 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
       // no full pass has ended yet: what this one reads is the user's history, from before Orbit
       const firstPass = !state.syncedAt;
       if (state.stage === 'done' || !state.stage)
-        state = { ...state, stage: 'relations', cursor: null, short: false, chatsAfter: undefined };
+        state = {
+          ...state,
+          stage: 'relations',
+          cursor: null,
+          short: false,
+          chatsAfter: undefined,
+          chatsFrom: null,
+        };
       let requests = 0;
       let pages = 0;
       let chatsDone = 0;
@@ -207,11 +246,8 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           }
           if (fresh) {
             // the last full pass stands (its end time keeps the next sync short too); chats are read only back to
-            // the last pass of either kind
-            const since = [state.syncedAt, state.recentAt]
-              .filter((d): d is string => !!d)
-              .sort()
-              .at(-1)!;
+            // when the last pass of either kind began listing them
+            const since = chatsWatermark(state);
             state = {
               ...state,
               stage: 'chats',
@@ -247,6 +283,12 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           state.short && state.chatsAfter
             ? state.chatsAfter
             : new Date(now.getTime() - 730 * DAY).toISOString();
+        // the next pass lists chats back to here: anything newer than this job may sit above where a later job of
+        // this pass resumes
+        if (!state.chatsFrom) {
+          state = { ...state, chatsFrom: now.toISOString() };
+          await save({ chatsFrom: state.chatsFrom });
+        }
         const page = await call(() => unipile.chats(accountId, { after, cursor: state.chatsCursor }));
         if (!page.ok) throw new Error(`unipile chats ${page.status ?? page.kind}`);
         const chats = page.value.items;
@@ -262,7 +304,13 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           if (state.floor && chatAt && chatAt <= state.floor) continue;
           chatsDone++;
           const att = await call(() => unipile.attendees(chat.id));
-          if (!att.ok) throw new Error(`unipile attendees ${att.status ?? att.kind}`);
+          if (!att.ok) {
+            if (chatUnreadable(att)) {
+              console.warn('[orbit sync.linkedin] a chat passed over', `attendees ${att.status ?? att.kind}`);
+              continue;
+            }
+            throw new Error(`unipile attendees ${att.status ?? att.kind}`);
+          }
           const attendees: ChatAttendeeInput[] = att.value.map((a) => ({
             providerId: a.provider_id,
             attendeeId: a.id,
@@ -278,7 +326,16 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           );
           if (count > CHAT_MAX_ATTENDEES) continue;
           const msgs = await call(() => unipile.messages(chat.id));
-          if (!msgs.ok) throw new Error(`unipile messages ${msgs.status ?? msgs.kind}`);
+          if (!msgs.ok) {
+            if (chatUnreadable(msgs)) {
+              console.warn(
+                '[orbit sync.linkedin] a chat passed over',
+                `messages ${msgs.status ?? msgs.kind}`,
+              );
+              continue;
+            }
+            throw new Error(`unipile messages ${msgs.status ?? msgs.kind}`);
+          }
           const floor = state.floor;
           const kept = floor
             ? msgs.value.filter((m) => {
@@ -326,6 +383,7 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           // a short pass ends without a full rebuild: syncedAt stays, so a full walk still comes once a week. A resumed
           // link's pass brought everything since the last finished one, so it counts as that full pass.
           const resumed = !!state.resume;
+          const chatsSince = state.chatsFrom ?? now.toISOString();
           state = { ...state, stage: 'done', chatsCursor: null, chatIndex: 0, short: false, resume: false };
           await save({
             stage: 'done',
@@ -333,13 +391,23 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
             chatIndex: 0,
             short: false,
             recentAt: now.toISOString(),
+            chatsSince,
+            chatsFrom: null,
             ...(resumed ? { resume: false, syncedAt: now.toISOString() } : {}),
           });
           finished = true;
           shortPass = true;
         } else {
+          const chatsSince = state.chatsFrom ?? now.toISOString();
           state = { ...state, stage: 'done', chatsCursor: null, chatIndex: 0 };
-          await save({ stage: 'done', chatsCursor: null, chatIndex: 0, syncedAt: now.toISOString() });
+          await save({
+            stage: 'done',
+            chatsCursor: null,
+            chatIndex: 0,
+            syncedAt: now.toISOString(),
+            chatsSince,
+            chatsFrom: null,
+          });
           finished = true;
         }
       }

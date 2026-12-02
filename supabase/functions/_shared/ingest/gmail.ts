@@ -40,6 +40,7 @@ import { GoogleApiError } from '../googleApi.ts';
 import type { Queue } from '../queue.ts';
 import type { Embed } from '../services.ts';
 import { embedMessages, exemplarText } from '../voice/voice.ts';
+import { keepChatTimesQuietly } from './chatTimes.ts';
 import { FILL_JOB, FILL_THREADS_MAX, mailText } from './fillBodies.ts';
 import { type Incoming, resolvePeople } from './people.ts';
 import { upsertIntroTie } from './ties.ts';
@@ -296,6 +297,8 @@ export async function ingestGmail(
   };
 
   const touched = new Set<string>();
+  // threads that got a message: their people's chats get their reply and send times (chatTimes.ts)
+  const changed: string[] = [];
   // networking threads stored without a full read: their text is read later (sync.gmail.fill_bodies)
   const unread: string[] = [];
   const classify: { id: string; externalId: string }[] = [];
@@ -398,8 +401,12 @@ export async function ingestGmail(
          where user_id = ${userId}::uuid and introducer_person_id = ${i.introducerId}::uuid
            and target_person_id = any(${i.introducedIds}::uuid[]) and status in ('asked', 'agreed')`;
     }
-    if (inserted) for (const p of pids) touched.add(p);
+    if (inserted) {
+      for (const p of pids) touched.add(p);
+      changed.push(threadId);
+    }
   }
+  await keepChatTimesQuietly(db, userId, { threadIds: changed });
 
   // the student's own words, for the exemplars: best effort, never in the way of the ingest
   if (sent.length) await embedMessages(db, d.embed, sent).catch(() => 0);

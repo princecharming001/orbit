@@ -9,6 +9,7 @@ import type {
   ActionItem,
   CalendarEvent,
   ChatStage,
+  CoffeeChat,
   EmailThread,
   FeedbackEvent,
   MergeSuggestion,
@@ -37,7 +38,16 @@ import { isMessageSuggestion } from './brief';
 import { loadPointContext, whySignalsFor } from './personPoints';
 import { introducerIdFor } from './recommend';
 import { type PersonSnapshot, restorePerson, snapshotPerson } from './send';
-import { draftLists, firstsThisWeek, notYetWritten, todayCards, weekStats } from './today';
+import {
+  answersSince,
+  draftLists,
+  firstsThisWeek,
+  newestByPerson,
+  notYetWritten,
+  todayCards,
+  weekStats,
+  wroteBack,
+} from './today';
 
 /** At most this many decisions; the rest wait in Drafts, and the overview and the last slide say how many. */
 export const MORNING_MAX_DECISIONS = 6;
@@ -230,26 +240,49 @@ export function paceFor(
   return { pace, line: paceLine(pace, nextSendingDay(now, tz, quietDays)) };
 }
 
+/** Stages of a chat that is still going: a meeting with its person is that chat's coffee chat. */
+const LIVE_CHAT = (c: Pick<CoffeeChat, 'stage' | 'archivedAt'>) =>
+  !c.archivedAt && !['declined', 'no_response', 'archived'].includes(c.stage);
+
+/**
+ * A coffee chat on the calendar. The browser's own calendar reader marks one (`isCoffeeChat`); an account's events
+ * come from the server, which does not, so they never counted under "Chats today". For those: an event linked to a
+ * chat (a call Orbit booked), or a small meeting with someone the student has a live chat with, as the local reader
+ * decides it.
+ */
+export function isChatEvent(
+  e: Pick<CalendarEvent, 'isCoffeeChat' | 'chatId' | 'attendeePersonIds'>,
+  chats: Pick<CoffeeChat, 'personId' | 'stage' | 'archivedAt'>[],
+): boolean {
+  if (e.isCoffeeChat || e.chatId) return true;
+  if (e.isCoffeeChat === false || !e.attendeePersonIds.length || e.attendeePersonIds.length > 3) return false;
+  return chats.some((c) => LIVE_CHAT(c) && e.attendeePersonIds.includes(c.personId));
+}
+
 export async function morningDeck(
   user: Pick<User, 'id' | 'firstName' | 'timezone' | 'onboardingCompletedAt'> &
     Partial<Pick<User, 'school' | 'graduationYear' | 'majors' | 'currentCity' | 'homeCity'>>,
   now = new Date(),
 ): Promise<MorningDeck> {
-  const [settings, suggestions, outbound, chats, people, briefs, events, recs, goals] = await Promise.all([
-    db.settings.get(user.id),
-    db.suggestions.where('userId').equals(user.id).toArray(),
-    db.outbound.where('userId').equals(user.id).toArray(),
-    db.chats.where('userId').equals(user.id).toArray(),
-    db.people.where('userId').equals(user.id).toArray(),
-    db.briefs.where('userId').equals(user.id).toArray(),
-    db.events.where('userId').equals(user.id).toArray(),
-    db.recommendations
-      .where('userId')
-      .equals(user.id)
-      .filter((r) => r.status === 'new')
-      .toArray(),
-    db.goals.get(user.id),
-  ]);
+  const [settings, suggestions, outbound, chats, people, briefs, events, recs, goals, answers] =
+    await Promise.all([
+      db.settings.get(user.id),
+      db.suggestions.where('userId').equals(user.id).toArray(),
+      db.outbound.where('userId').equals(user.id).toArray(),
+      db.chats.where('userId').equals(user.id).toArray(),
+      db.people.where('userId').equals(user.id).toArray(),
+      db.briefs.where('userId').equals(user.id).toArray(),
+      db.events.where('userId').equals(user.id).toArray(),
+      db.recommendations
+        .where('userId')
+        .equals(user.id)
+        .filter((r) => r.status === 'new')
+        .toArray(),
+      db.goals.get(user.id),
+      // what people wrote the student this month: a reply the chat does not show yet (its lastInboundAt unset on an
+      // account, or no chat at all) counts from these
+      answersSince(user.id, new Date(now.getTime() - 30 * 86_400_000)),
+    ]);
   const byId = new Map(people.map((p) => [p.id, p]));
   // hidden people and cold pitches are never in the deck
   const visible = (id?: string) => !id || (byId.has(id) && !keptOutOfSuggestions(byId.get(id)));
@@ -288,23 +321,34 @@ export async function morningDeck(
     for (const id of [s.personId, s.payload.otherPersonId, s.payload.introducerId])
       if (typeof id === 'string' && byId.has(id)) deckPeople[id] = byId.get(id)!;
 
-  const week = weekStats(outbound, chats, people, settings?.weeklyOutreachTarget ?? 4, now);
+  const week = weekStats(
+    outbound,
+    chats,
+    people,
+    settings?.weeklyOutreachTarget ?? 4,
+    now,
+    newestByPerson(answers),
+  );
   const paced = paceFor(user, settings, firstsThisWeek(outbound, now), now);
   const dayAgo = now.getTime() - 86_400_000;
-  const replies = chats.filter(
+  const wrote = await wroteBack(answers, new Date(dayAgo), now, outbound);
+  const repliedChats = chats.filter(
     (c) =>
       c.lastInboundAt &&
       new Date(c.lastInboundAt).getTime() >= dayAgo &&
       new Date(c.lastInboundAt).getTime() <= now.getTime() &&
       visible(c.personId),
-  ).length;
+  );
+  const counted = new Set(repliedChats.map((c) => c.personId));
+  const replies =
+    repliedChats.length + [...wrote].filter((id) => !counted.has(id) && byId.has(id) && visible(id)).length;
   const sameDay = (iso: string) => localDay(new Date(iso)) === localDay(now);
   const todays: CalendarEvent[] = events
     // coffee chats only: a class or a team meeting on the calendar is not a chat to prep for
     .filter(
       (e) =>
         e.status !== 'cancelled' &&
-        e.isCoffeeChat &&
+        isChatEvent(e, chats) &&
         sameDay(e.startAt) &&
         e.attendeePersonIds.some((id) => byId.has(id) && visible(id)),
     )

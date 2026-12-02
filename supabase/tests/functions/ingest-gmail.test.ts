@@ -351,6 +351,44 @@ describe('incremental sync', () => {
     expect(a!.s.gmail.historyId).toBe('5001');
   });
 
+  it('a reply to the student keeps the chat reply time and moves the chat that waited on it to replied', async () => {
+    // on an account nothing set a chat's lastInboundAt, so the morning brief counted no replies at all
+    const u = await connectedUser(t.db);
+    const env = setup();
+    env.google.add(...fixtureMailbox().filter((m) => m.id === 'm-priya-1'));
+    await startBackfill(u);
+    await drain(t, env.handlers, env.time.now);
+    const [priya] = await t.db.sql<{ id: string }>`
+      select p.id from orbit.people p join orbit.person_identities i on i.person_id = p.id
+       where p.user_id = ${u}::uuid and i.kind = 'email' and i.value_norm = 'priya.patel@figma.com'`;
+    const sent = ago(14);
+    const [chat] = await t.db.sql<{ id: string }>`
+      insert into orbit.chats (user_id, person_id, stage, stage_entered_at, data, created_at)
+      values (${u}::uuid, ${priya!.id}::uuid, 'outreach_sent', ${sent}::timestamptz,
+              ${{ source: 'manual', goalTags: [], bumpCount: 0, priority: 2, firstOutreachAt: sent, lastOutboundAt: sent }}::jsonb,
+              ${ago(15)}::timestamptz)
+      returning id`;
+    const reply = fixtureMailbox().find((m) => m.id === 'm-priya-2')!;
+    env.google.add(reply);
+    env.google.history.push({ id: '5001', messages: ['m-priya-2'] });
+    env.google.historyId = 5001;
+    await t.db
+      .sql`select orbit.enqueue('orbit_sync', ${{ kind: 'sync.gmail.incremental', userId: u, payload: { reason: 'poll' } }}::jsonb, 0)`;
+    await drain(t, env.handlers, env.time.now);
+    const [c] = await t.db.sql<{ stage: string; data: { lastInboundAt?: string; lastOutboundAt?: string } }>`
+      select stage, data from orbit.chats where id = ${chat!.id}::uuid`;
+    expect(c!.data.lastInboundAt).toBe(new Date(reply.at).toISOString());
+    expect(c!.data.lastOutboundAt).toBe(new Date(sent).toISOString());
+    expect(c!.stage).toBe('replied');
+    const [moved] = await t.db.sql<{ reason: string }>`
+      select reason from orbit.stage_events where chat_id = ${chat!.id}::uuid and to_stage = 'replied'`;
+    expect(moved!.reason).toMatch(/^gmail_reply:/);
+    // the thread is the draft-less outreach's: the reply time came from the messages, the stage from the classifier
+    const [m] = await t.db.sql<{ reply_class: string | null }>`
+      select reply_class from orbit.messages where user_id = ${u}::uuid and external_id = 'm-priya-2'`;
+    expect(m!.reply_class).not.toBeNull();
+  });
+
   it('a 404 from history.list runs a 30-day recovery and resets the history id (§12.8 test 2)', async () => {
     const u = await connectedUser(t.db);
     const env = setup();

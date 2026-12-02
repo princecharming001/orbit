@@ -18,6 +18,7 @@
  */
 import { accountKind, type SocialPlatform } from '@orbit/core/entity/social';
 import type { Db } from '../db.ts';
+import { keepChatTimesQuietly } from '../ingest/chatTimes.ts';
 import { type Queue, sqlQueue } from '../queue.ts';
 import { moveChat } from '../slots/slots.ts';
 import type { SocialChat, SocialMessage } from './adapter.ts';
@@ -185,6 +186,8 @@ export async function storeSocialChat(
             from orbit.messages where thread_id = ${threadId}::uuid) s
     where t.id = ${threadId}::uuid`;
   if (others.length) await listAfterExchange(db, userId, others);
+  // the people's chats get their reply and send times; the stage moves in afterInbound
+  if (out.inserted) await keepChatTimesQuietly(db, userId, { threadIds: [threadId] });
   return out;
 }
 

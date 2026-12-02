@@ -272,6 +272,13 @@ export class FakeUnipile {
   relations: Record<string, unknown>[] = [];
   chats: FakeChat[] = [];
   relationsPageSize = 1000;
+  /**
+   * List chats as Unipile does: only those with a message after `after`, newest first. Off, every chat is listed in
+   * the order given (what most tests want).
+   */
+  listByActivity = false;
+  /** chats whose attendees LinkedIn will not show (404) */
+  unreadable = new Set<string>();
 
   fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -288,18 +295,26 @@ export class FakeUnipile {
           : null;
       return json(200, { object: 'UserRelationsList', items, cursor: next });
     }
-    if (u.pathname === '/api/v1/chats')
+    if (u.pathname === '/api/v1/chats') {
+      const latest = (c: FakeChat) => c.messages.at(-1)?.timestamp ?? '';
+      const after = p.get('after') ?? '';
+      const listed = this.listByActivity
+        ? this.chats.filter((c) => latest(c) > after).sort((a, b) => latest(b).localeCompare(latest(a)))
+        : this.chats;
       return json(200, {
         object: 'ChatList',
-        items: this.chats.map((c) => ({
+        items: listed.map((c) => ({
           id: c.id,
           type: c.attendees.length <= 2 ? 0 : 1,
           timestamp: c.messages.at(-1)?.timestamp,
         })),
         cursor: null,
       });
+    }
     const att = /^\/api\/v1\/chats\/([^/]+)\/attendees$/.exec(u.pathname);
     if (att) {
+      if (this.unreadable.has(decodeURIComponent(att[1]!)))
+        return json(404, { type: 'errors/resource_not_found' });
       const c = this.chats.find((x) => x.id === decodeURIComponent(att[1]!));
       return json(200, { items: c?.attendees ?? [] });
     }

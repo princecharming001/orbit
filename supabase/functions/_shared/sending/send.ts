@@ -52,6 +52,8 @@ import { nextSendWindow } from '../compose/window.ts';
 import { base64url } from '../crypto.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
+import { recordLinkedinSend } from '../ingest/linkedin.ts';
+import { loadSelf } from '../ingest/util.ts';
 import { iso } from '../rows.ts';
 import type { Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
@@ -792,12 +794,30 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
 
   // 6. record
   const threadId = out.chatId ?? out.threadId ?? d.thread_external_id;
+  // the person's chat, for a draft kept without one (the student's own words): the send counts on it
+  const chatId = d.chat_id ?? (await chatForSent(db, userId, d));
   await db.sql`
     update orbit.drafts set status = 'sent', sent_at = ${now}::timestamptz, provider_message_id = ${out.providerMessageId},
-                            thread_external_id = ${threadId ?? null}, error = null
+                            thread_external_id = ${threadId ?? null}, error = null,
+                            chat_id = coalesce(chat_id, ${chatId}::uuid)
      where id = ${d.id}::uuid`;
   await audit(db, userId, 'user', 'draft.sent', d.id, { channel: d.channel, kind: d.kind });
-  if (d.chat_id) await afterSend(db, userId, d, now);
+  // a LinkedIn chat is stored as it is sent, so their answer has a thread and a person to land on. It went out
+  // whatever happens here: a failure is logged, never a reason to call the send failed
+  if (d.channel === 'linkedin' && out.chatId)
+    await db
+      .begin(async (tx) =>
+        recordLinkedinSend(tx, userId, await loadSelf(tx, userId), {
+          chatExternalId: out.chatId!,
+          messageId: out.providerMessageId,
+          personId: d.person_id,
+          chatId,
+          text: d.body,
+          at: now.toISOString(),
+        }),
+      )
+      .catch((e) => console.warn('[orbit send] linkedin record', e instanceof Error ? e.message : e));
+  if (chatId) await afterSend(db, userId, { ...d, chat_id: chatId }, now);
   const via = d.via as { introRequestId?: string; friendAskId?: string } | null;
   if (d.kind === 'intro_request' && via?.introRequestId)
     await db.sql`update orbit.intro_requests set asked_at = ${now}::timestamptz where id = ${via.introRequestId}::uuid`;
@@ -812,6 +832,25 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     providerMessageId: out.providerMessageId,
     ...(guessedAddress ? { addressUnconfirmed: true as const } : {}),
   };
+}
+
+/**
+ * The chat a sent message counts on, for a draft that has none: a message the student wrote themselves is kept without
+ * one (`keepWrittenDraft`), so it never moved its chat (no last outbound, no "outreach sent", nothing for a reply to be
+ * measured against). The person's live chat (not declined, silent or archived), and for anything but a first message
+ * any open one; the draft's goal first, then the latest, as the browser picks it. None: the browser opens one with
+ * the send, and its push links the draft (orbit-api sync.ts).
+ */
+async function chatForSent(db: Db, userId: string, d: DraftRow): Promise<string | null> {
+  const first = FIRST_TOUCH_KINDS.has(d.kind as never);
+  const [c] = await db.sql<{ id: string }>`
+    select id from orbit.chats
+     where user_id = ${userId}::uuid and person_id = ${d.person_id}::uuid and archived_at is null
+       and stage <> 'archived' and (not ${first}::boolean or stage not in ('declined', 'no_response'))
+     order by (stage not in ('declined', 'no_response')) desc, (goal_id is not distinct from ${d.goal_id}::uuid) desc,
+              updated_at desc
+     limit 1`;
+  return c?.id ?? null;
 }
 
 /** The chat after a send: last outbound, first outreach, bump count, and outreach_sent for a first message. */

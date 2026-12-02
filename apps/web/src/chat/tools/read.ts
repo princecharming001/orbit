@@ -86,6 +86,7 @@ import {
 import { inUseNow } from '../../engine/sources';
 import {
   draftLists,
+  newestRepliesByPerson,
   notYetWritten,
   SUGGESTION_KIND_LABELS,
   startedDrafts,
@@ -322,7 +323,8 @@ export const getTodayBrief = defineTool({
             : undefined,
         };
       });
-    const week = weekStats(outbound, chats, people, settings?.weeklyOutreachTarget ?? 4, now);
+    const replies = await newestRepliesByPerson(userId, new Date(now.getTime() - 30 * 86_400_000));
+    const week = weekStats(outbound, chats, people, settings?.weeklyOutreachTarget ?? 4, now, replies);
     const problems = integrations
       .filter((i) => i.status === 'needs_reauth' || i.status === 'error')
       .map((i) => ({ provider: i.provider, error: i.lastError, href: '/settings/integrations' }));

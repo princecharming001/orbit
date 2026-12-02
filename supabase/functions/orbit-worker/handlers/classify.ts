@@ -1,8 +1,9 @@
 /**
  * classify.message {messageId, history?} — or {provider, messageId: <provider's id>} from older webhook payloads — runs
- * the reply classifier of ingest/classify.ts on one stored inbound message (§8.3), then, unless the message was read
- * from the user's history (`history`: a backfill, from before Orbit, where only an unsubscribe still counts), the
- * reply's next step
+ * the reply classifier of ingest/classify.ts on one stored inbound message (§8.3), moves the chat that waits on the
+ * sender to replied (ingest/chatTimes.ts moveOnReply: not for an auto-reply, a decline or an unsubscribe), then,
+ * unless the message was read from the user's history (`history`: a backfill, from before Orbit, where only an
+ * unsubscribe still counts), the reply's next step
  * (replies.ts `maybeAutoReply`, §8.4): unsubscribe closes the person's chats and cancels their drafts, a question
  * raises Needs you, and nothing is ever approved or sent: every draft waits for the student's press. A message that is
  * not stored (yet) or not an inbound human message ends the job quietly. Then how
@@ -12,6 +13,7 @@
  * rapport.backfill {} — a year of the user's stored replies without a reading get one, then everyone is rescored.
  */
 import { isUuid } from '../../_shared/crypto.ts';
+import { moveOnReply } from '../../_shared/ingest/chatTimes.ts';
 import { classifyMessage } from '../../_shared/ingest/classify.ts';
 import { backfillRapport, readRapport } from '../../_shared/ingest/rapport.ts';
 import { maybeAutoReply } from '../../_shared/replies/replies.ts';
@@ -42,6 +44,8 @@ export function classifyHandlers(
       if (!id) return;
       const r = await classifyMessage(ctx.db, userId, id, { now: ctx.now(), claude: deps.claude });
       if (!r.replyClass) return;
+      // their answer to the student's outreach: the chat waiting on them moves to replied (a decline closes it below)
+      await moveOnReply(ctx.db, userId, id, r.replyClass, ctx.now());
       const { personId } = await readRapport(ctx.db, userId, id, { claude: deps.claude, llm: r.rapport });
       // one rescoring per person per hour, not one per classified message: score.person is a heavy job (one a
       // worker tick), and a key per message queued one for every reply of a busy thread

@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mergePeople, resolvePeople } from '../../functions/_shared/ingest/people.ts';
 import { makeWebhookHandler } from '../../functions/orbit-webhooks/webhooks.ts';
+import { CHATS_OVERLAP_MS } from '../../functions/orbit-worker/handlers/linkedin.ts';
 import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
 import { FakeUnipile, virtualTime } from '../helpers/fakeApis.ts';
 import { clearQueues, connectedUser, drain, jobRuns } from '../helpers/ingest.ts';
@@ -310,7 +311,7 @@ describe('sync.linkedin', () => {
     const linkedinState = async () =>
       (
         await t.db.sql<{
-          s: { linkedin: { stage: string; syncedAt: string; recentAt?: string } };
+          s: { linkedin: { stage: string; syncedAt: string; recentAt?: string; chatsSince?: string } };
         }>`select sync_state as s from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'linkedin'`
       )[0]!.s.linkedin;
     const chatsAfter = (calls: string[]) =>
@@ -328,8 +329,11 @@ describe('sync.linkedin', () => {
       await drain(t, env.handlers, env.time.now);
       const calls = env.unipile.calls.slice(before);
       expect(calls.filter((c) => c.includes('/users/relations'))).toHaveLength(1);
-      // chats are listed once, only back to the end of the last pass, full or short
-      expect(chatsAfter(calls)).toEqual([[full.syncedAt, full.recentAt ?? ''].sort().at(-1)]);
+      // chats are listed once, only back to when the last pass began listing them, with half an hour's overlap
+      expect(full.chatsSince).toBeTruthy();
+      expect(chatsAfter(calls)).toEqual([
+        new Date(Date.parse(full.chatsSince!) - CHATS_OVERLAP_MS).toISOString(),
+      ]);
       const a = await linkedinState();
       expect(a.stage).toBe('done');
       expect(a.recentAt).toBeTruthy();
@@ -347,7 +351,9 @@ describe('sync.linkedin', () => {
       await drain(t, env.handlers, env.time.now);
       const calls = env.unipile.calls.slice(before);
       expect(calls.filter((c) => c.includes('/users/relations'))).toHaveLength(1);
-      expect(chatsAfter(calls)).toEqual([prev.recentAt]);
+      expect(chatsAfter(calls)).toEqual([
+        new Date(Date.parse(prev.chatsSince!) - CHATS_OVERLAP_MS).toISOString(),
+      ]);
       // a short pass re-scores the people it touched, never the whole network
       expect(await rebuilds()).toBe(rebuildsBefore);
     });
@@ -419,6 +425,71 @@ describe('sync.linkedin', () => {
       const [n] = await t.db.sql<{ n: number }>`
         select count(*)::int as n from orbit.people where user_id = ${u}::uuid and linkedin_connected_on is not null`;
       expect(n!.n).toBe(6);
+    });
+  });
+
+  describe('new chats are not missed', () => {
+    const self = { id: 'att-me', provider_id: 'ACoMaya', name: 'Maya Chen', is_self: 1 };
+    const chatAt = (id: string, name: string, at: string) => ({
+      id,
+      attendees: [self, { id: `att-${id}`, provider_id: `ACo${name}`, name: `${name} Lane` }],
+      messages: [{ id: `msg-${id}`, sender_id: `ACo${name}`, text: `Hi Maya, ${name} here.`, timestamp: at }],
+    });
+    const stored = async (u: string, externalId: string) =>
+      (
+        await t.db
+          .sql`select 1 from orbit.messages where user_id = ${u}::uuid and external_id = ${externalId}`
+      ).length > 0;
+
+    it('a chat that became active while a pass was spread over several jobs is read by the next pass', async () => {
+      // a short pass with more chats than one job files lists them again in each job, newest first: a chat that became
+      // active between two jobs sat above the place the second resumed at, and the next pass, which listed only what
+      // was newer than the end of this one, never saw it
+      const u = await connectedUser(t.db, { linkedinAccount: 'acc-gap' });
+      const env = setup();
+      env.unipile.listByActivity = true;
+      await sync(u, { mode: 'sync' });
+      await drain(t, env.handlers, env.time.now);
+      env.time.advance(2 * 3_600_000);
+      const recent = (min: number) => new Date(env.time.now().getTime() - min * 60_000).toISOString();
+      env.unipile.chats = ['Ada', 'Ben', 'Cal', 'Dee', 'Eve'].map((n, i) =>
+        chatAt(`chat-${n}`, n, recent(50 - i)),
+      );
+      let added = false;
+      await sync(u, { mode: 'sync' });
+      await drain(t, env.handlers, env.time.now, {
+        onTick: async () => {
+          const [a] = await t.db.sql<{ s: { linkedin: { chatIndex?: number } } }>`
+            select sync_state as s from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'linkedin'`;
+          if (added || !a!.s.linkedin.chatIndex) return;
+          // the first job handed on part-way through the chats: Fay writes now
+          env.unipile.chats.push(chatAt('chat-Fay', 'Fay', recent(0)));
+          added = true;
+        },
+      });
+      expect(added, 'the pass handed on part-way').toBe(true);
+      for (const n of ['Ada', 'Ben', 'Cal', 'Dee', 'Eve'])
+        expect(await stored(u, `msg-chat-${n}`), n).toBe(true);
+      env.time.advance(3_600_000);
+      await sync(u, { mode: 'sync' });
+      await drain(t, env.handlers, env.time.now);
+      expect(await stored(u, 'msg-chat-Fay')).toBe(true);
+    });
+
+    it('a chat LinkedIn will not show is passed over, and the rest of the pass carries on', async () => {
+      const u = await connectedUser(t.db, { linkedinAccount: 'acc-gone' });
+      const env = setup();
+      env.unipile.chats = [chatAt('chat-gone', 'Gil', ago(1)), chatAt('chat-here', 'Hal', ago(1))];
+      env.unipile.unreadable.add('chat-gone');
+      await sync(u, { mode: 'sync' });
+      await drain(t, env.handlers, env.time.now);
+      const runs = (await jobRuns(t.db, u)).filter((r) => r.kind === 'sync.linkedin');
+      expect(runs.every((r) => r.status === 'ok')).toBe(true);
+      expect(await stored(u, 'msg-chat-here')).toBe(true);
+      expect(await stored(u, 'msg-chat-gone')).toBe(false);
+      const [a] = await t.db.sql<{ s: { linkedin: { stage: string } } }>`
+        select sync_state as s from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'linkedin'`;
+      expect(a!.s.linkedin.stage).toBe('done');
     });
   });
 });

@@ -1,8 +1,11 @@
 /**
  * An account's LinkedIn message sent from Orbit on the student's tap: into the chat they have, a new chat with a
- * connection, or a connection request with the message as its note when LinkedIn will not open a chat.
+ * connection, or a connection request with the message as its note when LinkedIn will not open a chat. What went is
+ * tracked at once (the chat as a thread with the person, the message, the draft on the person's chat), and their answer,
+ * read by the sync, lands on it and moves the chat to replied.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
 import {
   addPerson,
   addThread,
@@ -15,6 +18,8 @@ import {
   signedInUser,
   UNIPILE,
 } from '../helpers/agents.ts';
+import { FakeUnipile, virtualTime } from '../helpers/fakeApis.ts';
+import { clearQueues, drain, jobRuns } from '../helpers/ingest.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
 let t: TestDb;
@@ -320,5 +325,237 @@ describe('LinkedIn sent from Orbit', () => {
     });
     expect(next.body.draft).toMatchObject({ status: 'failed', error: 'linkedin_invite_daily_cap' });
     expect(s.unipile().filter((c) => c.url.endsWith('/users/invite'))).toHaveLength(invitesBefore);
+  });
+});
+
+// ---- tracked: a message Orbit sends on LinkedIn is stored at once, and their answer lands on it ----------------------
+
+describe('a LinkedIn message sent from Orbit is tracked', () => {
+  const LOU_REPLY = 'Thanks for reaching out, happy to chat next week.';
+  /** A chat the app opened for them before the student wrote: the student's own words are kept without it. */
+  const openChat = async (userId: string, personId: string, stage = 'warming') => {
+    const [c] = await t.db.sql<{ id: string }>`
+      insert into orbit.chats (user_id, person_id, stage, stage_entered_at, data)
+      values (${userId}::uuid, ${personId}::uuid, ${stage}, now() - interval '2 days',
+              ${{ source: 'manual', goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
+      returning id`;
+    return c!.id;
+  };
+  const chatRow = async (id: string) =>
+    (
+      await t.db.sql<{ stage: string; data: Record<string, unknown> }>`
+        select stage, data from orbit.chats where id = ${id}::uuid`
+    )[0]!;
+
+  it('stores the chat as a thread with the person on it, the message outbound, and links the draft and chat', async () => {
+    const s = await setup(
+      (c) =>
+        c.method === 'GET' && c.url.includes('/api/v1/users/loulink')
+          ? jsonRes(200, { provider_id: 'ACoAALou' })
+          : c.url.endsWith('/api/v1/chats')
+            ? jsonRes(201, { object: 'ChatStarted', message_id: 'm-first', chat_id: 'chat-first' })
+            : undefined,
+      { linkedinUrl: 'https://www.linkedin.com/in/loulink' },
+    );
+    const chatId = await openChat(s.userId, s.personId);
+    const id = crypto.randomUUID();
+    const r = await s.call<Sent>('/drafts/approve', s.token, {
+      draftId: id,
+      body: OWN_WORDS,
+      confirm: true,
+      write: { personId: s.personId, kind: 'outreach', channel: 'linkedin' },
+    });
+    expect(r.body.draft.status).toBe('sent');
+    const [d] = await t.db.sql<{ chat_id: string | null; thread_external_id: string; sent_at: Date }>`
+      select chat_id, thread_external_id, sent_at from orbit.drafts where id = ${id}::uuid`;
+    expect(d).toMatchObject({ chat_id: chatId, thread_external_id: 'chat-first' });
+    const threads = await t.db.sql<{
+      id: string;
+      participant_person_ids: string[];
+      chat_id: string | null;
+      is_networking: boolean;
+      message_count: number;
+      last_direction: string;
+    }>`
+      select id, participant_person_ids, chat_id, is_networking, message_count, last_direction from orbit.threads
+       where user_id = ${s.userId}::uuid and provider = 'linkedin' and external_id = 'chat-first'`;
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({
+      participant_person_ids: [s.personId],
+      chat_id: chatId,
+      is_networking: true,
+      message_count: 1,
+      last_direction: 'out',
+    });
+    const msgs = await t.db.sql<{
+      external_id: string;
+      direction: string;
+      to_person_ids: string[];
+      body_text: string;
+    }>`
+      select external_id, direction, to_person_ids, body_text from orbit.messages
+       where thread_id = ${threads[0]!.id}::uuid`;
+    expect(msgs).toEqual([
+      { external_id: 'm-first', direction: 'out', to_person_ids: [s.personId], body_text: OWN_WORDS },
+    ]);
+    // the chat counts the send: out of warming, with its first and last outbound times
+    const c = await chatRow(chatId);
+    expect(c.stage).toBe('outreach_sent');
+    expect(c.data).toMatchObject({
+      lastOutboundAt: new Date(d!.sent_at).toISOString(),
+      firstOutreachAt: new Date(d!.sent_at).toISOString(),
+      outreachChannel: 'linkedin',
+    });
+  });
+
+  it('their reply, read by the LinkedIn sync, lands in that thread, sets the reply time and moves the chat to replied', async () => {
+    const s = await setup(
+      (c) =>
+        c.url.endsWith('/api/v1/chats')
+          ? jsonRes(201, { object: 'ChatStarted', message_id: 'm-hello', chat_id: 'chat-hello' })
+          : undefined,
+      { memberId: 'ACoAALou' },
+    );
+    const chatId = await openChat(s.userId, s.personId);
+    const id = crypto.randomUUID();
+    const sent = await s.call<Sent>('/drafts/approve', s.token, {
+      draftId: id,
+      body: OWN_WORDS,
+      confirm: true,
+      write: { personId: s.personId, kind: 'outreach', channel: 'linkedin' },
+    });
+    expect(sent.body.draft.status).toBe('sent');
+    const [d] = await t.db.sql<{ sent_at: Date }>`select sent_at from orbit.drafts where id = ${id}::uuid`;
+    const sentAt = new Date(d!.sent_at).getTime();
+    const replyAt = new Date(sentAt + 3_600_000).toISOString();
+
+    // an hour later Lou answers on LinkedIn; the hourly sync reads it through a fake Unipile (no webhook)
+    await clearQueues(t);
+    const unipile = new FakeUnipile();
+    unipile.chats = [
+      {
+        id: 'chat-hello',
+        attendees: [
+          { id: 'att-me', provider_id: 'ACoMaya', name: 'Sam Rivera', is_self: 1 },
+          { id: 'att-lou', provider_id: 'ACoAALou', name: 'Lou Link' },
+        ],
+        messages: [
+          {
+            id: 'm-hello',
+            sender_id: 'ACoMaya',
+            text: OWN_WORDS,
+            timestamp: new Date(sentAt).toISOString(),
+            is_sender: 1,
+          },
+          { id: 'm-lou-reply', sender_id: 'ACoAALou', text: LOU_REPLY, timestamp: replyAt, is_sender: 0 },
+        ],
+      },
+    ];
+    // a full pass ended a day ago: this hour's sync is a short one
+    const passEnded = new Date(sentAt - 86_400_000).toISOString();
+    await t.db.sql`
+      update orbit.integration_accounts
+         set sync_state = ${{ linkedin: { stage: 'done', syncedAt: passEnded, chatsSince: passEnded, selfMemberId: 'ACoMaya' } }}::jsonb
+       where user_id = ${s.userId}::uuid and provider = 'linkedin'`;
+    const time = virtualTime(sentAt + 3_700_000);
+    const handlers = defaultHandlers({
+      fetch: unipile.fetch,
+      unipile: { apiKey: 'unipile-placeholder', baseUrl: 'https://api.unipile.test' },
+      clock: time.clock,
+      sleep: time.sleep,
+      random: () => 0,
+    });
+    await t.db
+      .sql`select orbit.enqueue('orbit_sync', ${{ kind: 'sync.linkedin', userId: s.userId, payload: { mode: 'sync', reason: 'poll' } }}::jsonb, 0)`;
+    await drain(t, handlers, () => new Date(sentAt + 3_700_000));
+    expect(
+      (await jobRuns(t.db, s.userId)).find((r) => r.kind === 'sync.linkedin')?.status,
+      'the sync ran',
+    ).toBe('ok');
+
+    // one thread, the student's message once (the sync's copy has the same id), and the answer from Lou
+    const msgs = await t.db.sql<{ external_id: string; direction: string; from_person_id: string | null }>`
+      select m.external_id, m.direction, m.from_person_id from orbit.messages m
+        join orbit.threads t on t.id = m.thread_id
+       where m.user_id = ${s.userId}::uuid and t.external_id = 'chat-hello' order by m.sent_at`;
+    expect(msgs).toEqual([
+      { external_id: 'm-hello', direction: 'out', from_person_id: null },
+      { external_id: 'm-lou-reply', direction: 'in', from_person_id: s.personId },
+    ]);
+    const c = await chatRow(chatId);
+    expect(c.data.lastInboundAt).toBe(replyAt);
+    expect(c.stage).toBe('replied');
+    const [moved] = await t.db.sql<{ from_stage: string; reason: string }>`
+      select from_stage, reason from orbit.stage_events where chat_id = ${chatId}::uuid and to_stage = 'replied'`;
+    expect(moved!.from_stage).toBe('outreach_sent');
+    expect(moved!.reason).toMatch(/^linkedin_reply:/);
+  });
+
+  it('a connection request links the draft and moves the chat; there is no conversation to store until they write', async () => {
+    const s = await setup(
+      (c) =>
+        c.url.endsWith('/api/v1/chats')
+          ? jsonRes(422, { detail: 'recipient cannot be reached' })
+          : c.url.endsWith('/api/v1/users/invite')
+            ? jsonRes(201, { invitation_id: 'inv-tracked' })
+            : undefined,
+      { memberId: 'ACoAALou' },
+    );
+    const chatId = await openChat(s.userId, s.personId, 'identified');
+    const id = crypto.randomUUID();
+    const r = await s.call<Sent>('/drafts/approve', s.token, {
+      draftId: id,
+      body: OWN_WORDS,
+      confirm: true,
+      write: { personId: s.personId, kind: 'outreach', channel: 'linkedin' },
+    });
+    expect(r.body.draft.status).toBe('sent');
+    const [d] = await t.db.sql<{ chat_id: string | null; thread_external_id: string | null }>`
+      select chat_id, thread_external_id from orbit.drafts where id = ${id}::uuid`;
+    expect(d).toEqual({ chat_id: chatId, thread_external_id: null });
+    expect((await chatRow(chatId)).stage).toBe('outreach_sent');
+    expect(
+      await t.db.sql`select 1 from orbit.threads where user_id = ${s.userId}::uuid and provider = 'linkedin'`,
+    ).toHaveLength(0);
+  });
+
+  it('a chat the app opens after the send, pushed up, takes the draft', async () => {
+    const s = await setup(
+      (c) =>
+        c.url.endsWith('/api/v1/chats')
+          ? jsonRes(201, { object: 'ChatStarted', message_id: 'm-push', chat_id: 'chat-push' })
+          : undefined,
+      { memberId: 'ACoAALou' },
+    );
+    const id = crypto.randomUUID();
+    const r = await s.call<Sent>('/drafts/approve', s.token, {
+      draftId: id,
+      body: OWN_WORDS,
+      confirm: true,
+      write: { personId: s.personId, kind: 'outreach', channel: 'linkedin' },
+    });
+    expect(r.body.draft.status).toBe('sent');
+    const chatId = crypto.randomUUID();
+    const pushed = await s.call<{ results: { ok: boolean }[] }>('/sync/push', s.token, {
+      changes: [
+        {
+          table: 'chats',
+          op: 'upsert',
+          id: chatId,
+          row: {
+            personId: s.personId,
+            stage: 'outreach_sent',
+            stageEnteredAt: new Date().toISOString(),
+            data: { source: 'manual', goalTags: [], bumpCount: 0, priority: 2 },
+          },
+        },
+      ],
+    });
+    expect(pushed.body.results[0]!.ok).toBe(true);
+    const [d] = await t.db.sql<{ chat_id: string | null; sent_at: Date }>`
+      select chat_id, sent_at from orbit.drafts where id = ${id}::uuid`;
+    expect(d!.chat_id).toBe(chatId);
+    // and what is stored with them counts on it at once
+    expect((await chatRow(chatId)).data.lastOutboundAt).toBe(new Date(d!.sent_at).toISOString());
   });
 });
