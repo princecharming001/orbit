@@ -35,6 +35,8 @@ import type {
   RoleMatch,
   RoleProfile,
   RolesActResponse,
+  RolesCompanyRequest,
+  RolesCompanyResponse,
   RolesCoverage,
   RolesHeld,
   RolesListFilter,
@@ -61,6 +63,7 @@ import {
   rankByEstimate,
   warmCompanies,
 } from './candidates.ts';
+import { claimLook, companyKnown, lookForCompany, lookKept } from './company.ts';
 import { loadIdf, rolePlacesReady } from './features.ts';
 import { confirmedProfile, plain, type StoredProfile } from './profile.ts';
 import {
@@ -78,6 +81,7 @@ import {
   readsToday,
   refit,
   roughFitOf,
+  withSections,
 } from './score.ts';
 
 export const SEARCHES_PER_DAY = 3;
@@ -289,18 +293,19 @@ async function respond(
       { evidenceHash: stored.evidenceHash, profile: stored.profile },
     );
     // the roles not read closely come too, each with its estimate, so every listed role has a number from the first
-    // answer on. When the search is over for now (nothing left to read, or the model is off) the line says so.
-    const over = done || !s.claude.configured || !!extra.over;
+    // answer on. When the search is over for now (nothing left to read, or it stopped) the line says so. Plan 48:
+    // reading needs no model, so the model being off no longer ends a search.
+    const over = done || !!extra.over;
     const rough = await restOf(s.db, userId, search.id, stored, { texts: over });
     matches = [...matches, ...rough];
-    if (rough.length && (!s.claude.configured || extra.over)) note ??= NOT_READ_NOTE;
+    if (rough.length && extra.over) note ??= NOT_READ_NOTE;
   }
   return {
     searchId: search.id,
     matches,
     listed: c.listed,
     read: c.read,
-    done: done || !s.claude.configured || !!extra.over,
+    done: done || !!extra.over,
     coverage: await coverageOf(s.db, !!search.sources?.linkedin),
     ...(note ? { note } : {}),
     ...(search.sources?.held?.length ? { held: search.sources.held } : {}),
@@ -393,7 +398,7 @@ export async function more(
   const coverage = await coverageOf(s.db, !!search.sources?.linkedin);
   const now = s.now();
   const used = await readsToday(s.db, userId, now);
-  if (used >= READS_PER_DAY || !s.claude.configured) {
+  if (used >= READS_PER_DAY) {
     const rough = await restOf(s.db, userId, searchId, stored);
     const c = await counts(s.db, searchId, stored.evidenceHash);
     return {
@@ -403,7 +408,7 @@ export async function more(
       read: c.read,
       done: true,
       coverage,
-      note: used >= READS_PER_DAY ? LIMIT_NOTE : NOT_READ_NOTE,
+      note: LIMIT_NOTE,
       ...(search.sources?.held?.length ? { held: search.sources.held } : {}),
     };
   }
@@ -565,9 +570,10 @@ async function listMore(
 }
 
 /**
- * POST /roles/score with `matchId`: one listed role that only has an estimate, read closely now because the student
- * opened it. The estimate stays when the day's close reads are used, the model is off, the role has closed, or the
- * search is reading it just now.
+ * POST /roles/score with `matchId`: one listed role the student opened. A role that only has an estimate is read
+ * closely now (in code, plan 48); one already read comes as it is. Either way with the posting's own lists, each line
+ * marked when the student's profile shows it. The estimate stays when the day's close reads are used, the role has
+ * closed, or the search is reading it just now.
  */
 export async function readOne(
   s: Services,
@@ -587,17 +593,19 @@ export async function readOne(
   const [jr] = row ? await jobsById(s.db, [row.job_id]) : [];
   if (!row || !jr) throw new HttpError(404, 'not_found', 'no such role');
   const current = { evidenceHash: stored.evidenceHash, profile: stored.profile };
+  await withSections(s.db, [jr]);
   const asListed = async () =>
     matchOf(row!, jobOf(jr), current, {
       features: jr.features,
       requirements: jr.requirements,
       idf: await idfOf(s.db),
+      sections: jr.sections,
     });
   if (row.state === 'read' && row.evidence_hash === stored.evidenceHash) return { match: await asListed() };
   const now = s.now();
-  if (jr.closed_at || !s.claude.configured || (await readsToday(s.db, userId, now)) >= READS_PER_DAY)
+  if (jr.closed_at || (await readsToday(s.db, userId, now)) >= READS_PER_DAY)
     return { match: await asListed() };
-  // a row for an older profile, or one the model left out: this profile's row to read
+  // a row for an older profile, or one left out of a read: this profile's row to read
   if (row.evidence_hash !== stored.evidenceHash || row.state !== 'to_read') {
     await listMatches(
       s.db,
@@ -660,16 +668,123 @@ export async function scoreOne(
     [userId, job.id],
   );
   if (!row) return { problem: 'Orbit could not keep this posting. Paste its text.' };
-  if (row.state === 'read' && row.evidence_hash === stored.evidenceHash)
-    return { match: matchOf(row, job, { evidenceHash: stored.evidenceHash, profile: stored.profile }) };
-  if (!s.claude.configured || (await readsToday(s.db, userId, s.now())) >= READS_PER_DAY)
-    return { match: matchOf(row, job, { evidenceHash: stored.evidenceHash, profile: stored.profile }) };
+  const current = { evidenceHash: stored.evidenceHash, profile: stored.profile };
+  if (
+    (row.state === 'read' && row.evidence_hash === stored.evidenceHash) ||
+    (await readsToday(s.db, userId, s.now())) >= READS_PER_DAY
+  ) {
+    const [jr] = await withSections(s.db, await jobsById(s.db, [job.id]));
+    return { match: matchOf(row, job, current, { sections: jr?.sections }) };
+  }
   const out = await readRows(s, deps, userId, stored, [row]);
+  return { match: out.read[0] ?? out.unread[0] ?? matchOf(row, job, current) };
+}
+
+// ---- plan 48: one company's roles, by name ---------------------------------------------------------------------------
+
+/** Roles of one company a student's search for it lists at most. */
+export const COMPANY_LIST_SIZE = 40;
+
+/**
+ * The student's roles at one company: every open role there at the levels they search, any kind and any place (they
+ * asked for the company by name), ranked by the fit estimated from each listing, listed as their rows in no search.
+ * No model call; opening one reads it closely.
+ */
+async function listCompany(
+  s: Services,
+  userId: string,
+  stored: StoredProfile,
+  key: string,
+): Promise<RoleMatch[]> {
+  const base = stored.profile;
+  const laid: RoleProfile = {
+    ...base,
+    kinds: [],
+    wants: { ...base.wants, places: [], notPlaces: [], remote: false, companies: [key] },
+  };
+  const rows = await filterRoles(s.db, userId, laid);
+  const listed = rankByEstimate(
+    rows,
+    base,
+    await warmCompanies(s.db, userId),
+    s.now(),
+    await idfOf(s.db),
+  ).slice(0, COMPANY_LIST_SIZE);
+  if (!listed.length) return [];
+  await listMatches(s.db, userId, null, listed, stored.evidenceHash);
+  const got = await s.db.query<MatchRow>(
+    `select ${MATCH_COLUMNS} from orbit.role_matches m
+      where m.user_id = $1::uuid and m.job_id = any($2::uuid[]) and m.status <> 'dismissed'`,
+    [userId, listed.map((r) => r.id)],
+  );
+  const order = new Map(listed.map((r, i) => [r.id, i]));
+  got.sort((a, b) => (order.get(a.job_id) ?? 0) - (order.get(b.job_id) ?? 0));
+  return withJobs(
+    s.db,
+    got.map((row) => ({ row })),
+    { evidenceHash: stored.evidenceHash, profile: stored.profile },
+  );
+}
+
+/**
+ * POST /roles/company (plan 48): one company's open roles for the student, by the name they searched for. What the
+ * pool has is listed at once. A company with nothing in the pool is looked for on demand (company.ts: its board by
+ * name, its careers page, or its own careers site), unless it was looked for lately or the student's looks for the day
+ * are used; in production the look runs after the answer (`fetching`), and the browser asks again.
+ */
+export async function companyRoles(
+  s: Services,
+  deps: RolesDeps,
+  userId: string,
+  req: RolesCompanyRequest,
+): Promise<RolesCompanyResponse> {
+  rolePlacesReady();
+  const stored = await needProfile(s.db, userId);
+  const typed = plain(req.company ?? '', 120);
+  if (typed.length < 2 || !normalizeCompany(typed).trim()) throw badRequest('company is required');
+  const now = s.now();
+  let c = await companyKnown(s.db, userId, typed);
+  let capped = false;
+  const fetching = (): RolesCompanyResponse => ({
+    company: c.name,
+    state: 'fetching',
+    known: c.known,
+    matches: [],
+    open: 0,
+  });
+  if (!c.open) {
+    const kept = await lookKept(s.db, c.key, now);
+    if (kept?.state === 'fetching') return fetching();
+    if (!kept) {
+      const claim = await claimLook(s.db, userId, c, now);
+      if (claim === 'taken') return fetching();
+      if (claim === 'capped') capped = true;
+      else {
+        // words Orbit does not know as a company take only a board that names itself so
+        const look = lookForCompany(s, deps.sources, c, stored.profile, userId, {
+          guess: req.guess === true && !c.known,
+        });
+        if (deps.background) {
+          deps.background(look.catch(() => undefined));
+          return fetching();
+        }
+        await look;
+        c = await companyKnown(s.db, userId, typed);
+      }
+    }
+  }
+  const look = await lookKept(s.db, c.key, now);
+  const matches = await listCompany(s, userId, stored, c.key);
+  const latest = await latestSearch(s.db, userId);
   return {
-    match:
-      out.read[0] ??
-      out.unread[0] ??
-      matchOf(row, job, { evidenceHash: stored.evidenceHash, profile: stored.profile }),
+    company: c.name,
+    state: 'ready',
+    known: c.known || matches.length > 0,
+    matches,
+    open: c.open,
+    ...(latest && latest.status !== 'dropped' ? { searchId: latest.id } : {}),
+    ...(capped ? { capped: true } : {}),
+    ...(look?.state === 'found' && (look.via === 'board' || look.via === 'web') ? { via: look.via } : {}),
   };
 }
 
@@ -759,11 +874,6 @@ export async function topup(
        where user_id = ${userId}::uuid and job_id = any(${ranked.map((r) => r.id)}::uuid[])`
   ).map((r) => r.id);
   const claimed = await claimRows(s.db, userId, { ids, n: TOPUP_SIZE, now });
-  if (!s.claude.configured) {
-    await s.db
-      .sql`update orbit.role_matches set read_at = null where id = any(${ids}::uuid[]) and state = 'to_read'`;
-    return { listed: ranked.length, read: 0, note: NOT_READ_NOTE };
-  }
   const out = await readRows(s, deps, userId, stored, claimed);
   return { listed: ranked.length, read: out.read.length, ...(out.note ? { note: out.note } : {}) };
 }

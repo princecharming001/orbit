@@ -1,5 +1,6 @@
 /**
- * Plan 45 §4.1: what sits above the roles. A search box (title, company, team, place, a skill the posting names),
+ * Plan 45 §4.1: what sits above the roles. A search box (title, company, team, place, a skill the posting names; plan
+ * 48: a posting's link, or a company's name, which finds its roles even when Orbit has none of them yet),
  * then one row of filters: the kind of role, the level, a place, the way in (anyone, someone they know, someone or
  * an intro, no way in yet), the least fit, remote and visa; the order sits at the end. The page keeps them while the
  * student is away (state/viewState).
@@ -70,7 +71,7 @@ export function RoleFiltersBar({
           <input
             value={filters.query}
             onChange={(e) => set({ query: e.target.value })}
-            placeholder="Search title, company or skill"
+            placeholder="Search title, company or skill, or paste a job link"
             aria-label="Search roles"
             className="h-full w-full rounded-[10px] bg-transparent pl-9 pr-9 text-[14px] outline-none placeholder:text-[#a59f97]"
             data-testid="roles-search"

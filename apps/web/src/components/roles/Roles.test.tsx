@@ -41,9 +41,10 @@ import {
   keptSearch,
   resetRolesForTests,
   rolesSettledForTests,
+  setCompanyPollForTests,
   tableMatches,
 } from '../../engine/roles';
-import { SAMPLE_JOBS, SAMPLE_MORE } from '../../engine/rolesSample';
+import { SAMPLE_JOBS, SAMPLE_MORE, type SampleJob } from '../../engine/rolesSample';
 import { createRolesSim, NOT_READ_NOTE } from '../../engine/rolesSim';
 import { forgetIntros } from '../../engine/rolesWayIn';
 import { refreshAccount, setOrbitApiFetchForTests } from '../../integrations/orbitApi';
@@ -601,12 +602,17 @@ describe('one role, opened', () => {
     const stripe = $$('role-row').find((r) => r.textContent?.includes('Stripe'))!;
     await click($('role-title', stripe));
     await until(() => $('role-panel'));
-    // the header: the title, the company, and Apply with where it goes; nothing else
+    // the header: the title, the company, where it is and what it pays as the card says them, when it was posted,
+    // and Apply alone (no line beside it)
     expect($('role-panel-title')!.textContent).toBe('Software Engineer Intern');
     expect($('role-panel-company')!.textContent).toBe('Stripe');
-    expect($('role-panel-facts')).toBeNull();
+    expect($('role-panel-facts')!.textContent).toBe(
+      `${$('role-facts', stripe)!.textContent} · ${$('role-time', stripe)!.textContent}`,
+    );
+    expect($('role-panel-facts')!.textContent).toBe('New York +1 · $52 to $58/hr · Posted 3 days ago');
     expect($('role-panel-open-posting')!.textContent).toBe('Apply ');
-    expect($('role-apply-where')!.textContent).toBe('Applies on Stripe careers, on Greenhouse');
+    expect($('role-apply-where')).toBeNull();
+    expect($('role-panel')!.textContent).not.toContain('Applies on');
     // then the way in, why this score, and what the job is, in that order
     expect(
       [...$('role-panel')!.querySelectorAll('section')].map((x) => x.getAttribute('aria-label')),
@@ -618,14 +624,23 @@ describe('one role, opened', () => {
     );
     expect($('role-find-connect')!.textContent).toBe('Connect LinkedIn and Orbit finds people at Stripe.');
     expect($('role-way-in')).toBeNull();
-    // why this score: the must-haves only, each met or not, in plain words
-    const reqs = $$('role-panel-req');
-    expect(reqs.map((r) => [r.textContent, r.dataset.have])).toEqual([
-      ['You have Go', 'have'],
-      ['You have SQL', 'have'],
+    // why this score (plan 48): one line of fact, then the posting's own lines as it writes them, each checked when
+    // the student's profile shows it; nothing written about the student by a model
+    expect($('role-panel-reason')!.textContent).toBe('Matches 3 of 3 listed requirements');
+    const lines = (id: string) =>
+      $$('role-panel-line', $(id)!).map((l) => [
+        l.textContent!.replace('Your profile shows this: ', ''),
+        l.dataset.met,
+      ]);
+    expect(lines('role-panel-ask')).toEqual([
+      ['Experience with Go, Java or Ruby', 'met'],
+      ['Comfortable writing SQL', 'met'],
+      ['Pursuing a BS in Computer Science or a related field, graduating 2027 or 2028', 'met'],
     ]);
-    // the nice-to-haves the posting names are not in the list
-    expect($('role-panel-reqs')!.textContent).not.toMatch(/Distributed systems|Payments/);
+    expect(lines('role-panel-nice')).toEqual([
+      ['Coursework in distributed systems is a plus', undefined],
+      ['Interest in payments and financial infrastructure', undefined],
+    ]);
     expect($('role-fit', $('role-panel-fit')!)!.title).toContain('not a chance of an offer');
     // the parts of the score are one click away, closed until asked for
     expect($$('role-panel-part')).toHaveLength(0);
@@ -638,7 +653,13 @@ describe('one role, opened', () => {
       'education',
       'level',
     ]);
-    expect($$('role-panel-part')[0]!.textContent).toContain('the posting asks for');
+    // one slim bar a part: its name and its share, and no words under it
+    for (const part of $$('role-panel-part')) {
+      expect(part.textContent).toMatch(
+        /^(Skills|Experience|Education|Level|Your goals)(\d{1,3}%|Not asked)$/,
+      );
+      expect(part.querySelector('p')).toBeNull();
+    }
     await click($('role-breakdown-toggle'));
     expect($$('role-panel-part')).toHaveLength(0);
     // what you would do, in the posting's own two or three lines
@@ -650,18 +671,18 @@ describe('one role, opened', () => {
     // no dealbreaker applies to this student here, and nothing applied to yet: no such sections
     expect($('role-panel-dealbreakers')).toBeNull();
     expect($('role-panel-after')).toBeNull();
-    // what the pane leaves out: the reason, gaps, quotes, chips for level, team and term, sponsorship, the company card
+    // what the pane leaves out: gaps, quotes of the student, chips for level, team and term, sponsorship, the company
+    // card, and any line telling the student what is not on their resume
     expect($('role-panel-gaps')).toBeNull();
-    expect($('role-panel-reason')).toBeNull();
     const pane = $('role-panel')!.textContent!;
     for (const gone of [
       'Internship',
       'Summer 2027',
       'Payments infrastructure',
       'is asked for and not on your',
-      'Nice to have',
+      'is not on your',
+      'You have ',
       'sponsor',
-      'Posted',
       'applicants',
       'Benefits',
       'Similar roles',
@@ -1354,10 +1375,13 @@ describe('plan 47: a number on every card, two a company, and a long list for a 
     const more = Number(/^\d+/.exec(row.textContent!)![0]);
     const before = companies().filter((c) => c === 'Stripe').length;
     await type($('roles-search') as HTMLInputElement, 'stripe');
-    await until(() => companies().length === before + more, 8000);
+    // plan 48: a company named in the search box lists every one of its roles at the student's level, whatever the
+    // fit, and only that company's
+    await until(() => companies().length >= before + more, 8000);
     expect(companies().every((c) => c === 'Stripe')).toBe(true);
     expect(companies().length).toBeGreaterThan(2);
     expect($('roles-more-at')).toBeNull();
+    expect(calls('/roles/company').map((c) => c.body)).toEqual([{ company: 'Stripe' }]);
     // save three of them: Saved lists all three
     for (const r of $$('role-row').slice(0, 3)) await click($('role-save', r));
     await click(document.querySelectorAll('[role="tab"]')[1]!);
@@ -1414,5 +1438,213 @@ describe('plan 47: a number on every card, two a company, and a long list for a 
     const ring = $('role-fit', $$('role-row').find((r) => r.dataset.id === id)!)!;
     expect(ring.title).toContain('Fit on paper');
     expect(ring.getAttribute('aria-label')).toMatch(/^Fit \d+ out of 100, /);
+  });
+});
+
+// ---- plan 48 --------------------------------------------------------------------------------------------------------
+
+/** A role elsewhere whose posting names Google as a skill: what a search for "google" must never list as Google's. */
+const BASK: SampleJob = {
+  id: 'j_bask_growth_eng',
+  company: 'Bask Health',
+  title: 'Software Engineer Intern, Growth',
+  family: 'engineering',
+  level: 'intern',
+  places: ['New York, NY'],
+  remote: 'on_site',
+  url: 'https://boards.greenhouse.io/baskhealth/jobs/5550001',
+  source: 'greenhouse',
+  postedDaysAgo: 2,
+  skills: [
+    { name: 'Google Analytics', need: 'must', quote: 'Experience with Google Analytics' },
+    { name: 'SQL', need: 'must', quote: 'Comfortable writing SQL' },
+  ],
+};
+
+describe('plan 48: the search box takes a job link or a company', () => {
+  const calls = (route: string) => api.state.roleCalls.filter((c) => c.route === route);
+  const search = (text: string) => type($('roles-search') as HTMLInputElement, text);
+  const line = () => $('roles-search-line')?.textContent ?? '';
+  const companies = () => $$('role-company').map((c) => c.textContent ?? '');
+
+  it('the placeholder says a job link may be pasted', async () => {
+    await buildAndSearch();
+    expect(($('roles-search') as HTMLInputElement).placeholder).toBe(
+      'Search title, company or skill, or paste a job link',
+    );
+  });
+
+  it('a pasted link to a role already theirs finds it, its tracking and trailing slash ignored, alone and opened', async () => {
+    await buildAndSearch();
+    await search('https://boards.greenhouse.io/stripe/jobs/6120000/?utm_source=linkedin&gh_src=a1b2c3');
+    await until(() => line() === 'The role at that link' && $$('role-row').length === 1);
+    expect(titles()).toEqual(['Software Engineer Intern']);
+    expect(companies()).toEqual(['Stripe']);
+    expect($('roles-search-line')!.dataset.kind).toBe('link');
+    // opened at once: the pane is the role's
+    await until(() => $('role-panel-title')?.textContent === 'Software Engineer Intern');
+    expect(where).toMatch(/[?&]role=/);
+    // found among theirs: nothing was read for it
+    expect(calls('/roles/score').filter((c) => c.body.url)).toHaveLength(0);
+    // the filters never hide the role at the link
+    await choose($('roles-min-fit'), '80');
+    expect($$('role-row')).toHaveLength(1);
+  });
+
+  it('a link Orbit has not seen is read and scored: "Reading the posting…", then the role with its number', async () => {
+    await buildAndSearch();
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    heldAnswers.add(() => release());
+    setOrbitApiFetchForTests(async (input, init) => {
+      if (String(input).endsWith('/roles/score') && String(init?.body ?? '').includes('"url"')) await held;
+      return api.fetch(input, init);
+    });
+    const link = 'https://boards.greenhouse.io/acme-robotics/jobs/4242?utm_campaign=fall';
+    await search(link);
+    await until(() => line() === 'Reading the posting…');
+    expect($$('role-row')).toHaveLength(0);
+    release();
+    await until(() => line() === 'The role at that link' && $$('role-row').length === 1);
+    expect(companies()).toEqual(['Acme Robotics']);
+    expect(Number($('role-fit', $$('role-row')[0]!)!.dataset.score)).toBeGreaterThanOrEqual(0);
+    expect(
+      calls('/roles/score')
+        .filter((c) => c.body.url)
+        .map((c) => c.body),
+    ).toEqual([{ url: link }]);
+    // it can be saved like any role
+    await click($('role-save', $$('role-row')[0]!));
+    await untilAsync(async () =>
+      (await keptMatches(user.id)).some(
+        (r) => r.match.job.companyName === 'Acme Robotics' && r.match.status === 'saved',
+      ),
+    );
+  });
+
+  it('a link that does not open as a posting: one calm line, and the normal search still works', async () => {
+    await buildAndSearch();
+    await search('https://www.example.com/about-us');
+    await until(() => line() === "That link did not open as a job posting. Try the posting's own page.");
+    expect($$('role-row')).toHaveLength(0);
+    expect($('roles-filtered-empty')).toBeNull();
+    expect(line()).not.toMatch(/[—!]/);
+    await search('react');
+    await until(() => $$('role-row').length > 0 && !$('roles-search-line'));
+  });
+
+  it('a company: the line while Orbit fetches its roles, then its roles only, never a role elsewhere that names it', async () => {
+    api.state.roles = createRolesSim({ step: 4, jobs: [...SAMPLE_JOBS, BASK] });
+    setCompanyPollForTests(20);
+    await buildAndSearch();
+    await choose($('roles-min-fit'), '0');
+    // ordinary words still find a skill a posting names
+    await search('analytics');
+    await until(() => companies().includes('Bask Health'));
+    // Google is a company (one with its own careers site): its roles are fetched, and only its roles are listed
+    await search('google');
+    await until(() => line() === 'Fetching open roles at Google…');
+    expect(companies()).not.toContain('Bask Health');
+    await until(() => $$('role-row').length > 0 && !$('roles-search-line'), 8000);
+    expect(new Set(companies())).toEqual(new Set(['Google']));
+    expect(calls('/roles/company').map((c) => c.body)).toEqual([
+      { company: 'Google' },
+      { company: 'Google' },
+    ]);
+    // the roles are kept: back to the list, then searched again, they are there at once with no new look
+    await search('');
+    await search('Google');
+    await until(() => companies().length > 0 && companies().every((c) => c === 'Google'));
+    expect(calls('/roles/company')).toHaveLength(2);
+  }, 20_000);
+
+  it('a company with no open roles says so plainly, and lists no other company', async () => {
+    api.state.roles = createRolesSim({ step: 4, jobs: [...SAMPLE_JOBS, BASK], fetchable: [] });
+    setCompanyPollForTests(20);
+    await buildAndSearch();
+    await choose($('roles-min-fit'), '0');
+    await search('google');
+    await until(() => line() === 'No open roles found at Google right now.', 8000);
+    expect($$('role-row')).toHaveLength(0);
+    expect($('roles-filtered-empty')).toBeNull();
+  }, 20_000);
+
+  it('words no role has and a board that says it is that company: its roles are found', async () => {
+    setCompanyPollForTests(20);
+    await buildAndSearch();
+    await search('duolingo');
+    await until(() => companies().length > 0 && companies().every((c) => c === 'Duolingo'), 8000);
+    expect(calls('/roles/company').map((c) => c.body)).toEqual([
+      { company: 'duolingo', guess: true },
+      { company: 'duolingo', guess: true },
+    ]);
+  }, 20_000);
+});
+
+describe('plan 48: the open role shows the posting as it says it', () => {
+  it('a role with neither a place nor pay has no line under the company', async () => {
+    const plain: SampleJob = {
+      ...BASK,
+      id: 'j_plain',
+      company: 'Plain Co',
+      places: [],
+      remote: undefined,
+      skills: [],
+    };
+    api.state.roles = createRolesSim({ step: 4, jobs: [...SAMPLE_JOBS, plain] });
+    await buildAndSearch();
+    await choose($('roles-min-fit'), '0');
+    const row = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Plain Co')!;
+    expect($('role-facts', row)).toBeNull();
+    await click($('role-title', row));
+    await until(() => $('role-panel-title'));
+    expect($('role-panel-facts')).toBeNull();
+  });
+
+  it('a posting with no lists: its first paragraph and Show full posting; the work after four lines is Show all', async () => {
+    await buildAndSearch();
+    const row = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Stripe')!;
+    const id = row.dataset.id!;
+    const kept = (await db.roleMatches.get(`${user.id}:${id}`))!;
+    await db.roleMatches.put({
+      ...kept,
+      match: {
+        ...kept.match,
+        posting: {
+          ask: [],
+          nice: [],
+          work: ['One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.'],
+          intro: 'Stripe builds the payments rails. This internship works on the ledger.',
+          full: 'Stripe builds the payments rails. This internship works on the ledger.\nYou will ship code.',
+        },
+      },
+    });
+    await click($('role-title', row));
+    await until(() => $('role-panel-intro'));
+    expect($('role-panel-intro')!.textContent).toContain('This internship works on the ledger.');
+    expect($('role-panel-ask')).toBeNull();
+    expect($('role-panel-reason')).toBeNull();
+    await click($('role-panel-full-toggle'));
+    expect($('role-panel-full')!.textContent).toContain('You will ship code.');
+    const work = () => [...$('role-panel-work')!.querySelectorAll('li')].map((l) => l.textContent);
+    expect(work()).toEqual(['One.', 'Two.', 'Three.', 'Four.']);
+    await click($('role-panel-work-more'));
+    expect(work()).toHaveLength(6);
+  });
+
+  it('the breakdown: a slim bar a part, and a part the posting does not ask about is "Not asked" on an empty track', async () => {
+    await buildAndSearch();
+    await choose($('roles-min-fit'), '0');
+    const noSchool = SAMPLE_JOBS.find((j) => !j.education && !j.caps?.length && j.level === 'intern')!;
+    const row = $$('role-row').find((r) => r.dataset.id === `rm_${noSchool.id}`)!;
+    await click($('role-title', row));
+    await until(() => $('role-breakdown-toggle'));
+    await click($('role-breakdown-toggle'));
+    const edu = $$('role-panel-part').find((p) => p.dataset.part === 'education')!;
+    expect(edu.textContent).toBe('EducationNot asked');
+    expect(edu.querySelector('.border-dashed')).not.toBeNull();
+    for (const p of $$('role-panel-part')) expect(p.querySelector('p')).toBeNull();
   });
 });

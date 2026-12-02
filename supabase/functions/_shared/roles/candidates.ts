@@ -27,6 +27,7 @@ import type {
   Job,
   JobLevel,
   JobRequirement,
+  PostingSections,
   ProfileLevel,
   RoleProfile,
   RolesHeld,
@@ -83,12 +84,14 @@ export type JobRow = {
   features?: unknown;
   /** the requirements the close read found, when the role has been read once for anyone */
   requirements?: JobRequirement[] | null;
+  /** the posting's sections read by rule (plan 48), once its text has been read; only where the query asks for them */
+  sections?: PostingSections | null;
 };
 
 export const JOB_COLUMNS = `j.id::text as id, j.source, j.external_id, j.company_key, j.company_name, j.company_domain,
   j.company_logo_url, j.title, j.title_key, j.team, j.family, j.level, j.employment, j.places, j.countries, j.remote,
   j.term, j.pay, j.sponsorship, j.degrees, j.url, j.apply_url, j.posted_at, j.first_seen_at, j.closed_at,
-  j.meta->>'deadline' as deadline, j.features, j.requirements`;
+  j.meta->>'deadline' as deadline, j.features, j.requirements, j.sections`;
 
 /** A source's deadline as a day (YYYY-MM-DD); nothing when it is not a date. */
 export function deadlineDay(raw: string | null | undefined): string | undefined {

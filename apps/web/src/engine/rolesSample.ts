@@ -679,6 +679,84 @@ export const SAMPLE_MORE: SampleJob[] = MORE_COMPANIES.flatMap(([company, domain
   }),
 );
 
+/**
+ * Plan 48: roles at companies no search lists, found only when the student searches for the company by name (the
+ * server looks for its board, or for a company with its own careers site, its current postings). Google's are on its
+ * own careers site; Duolingo's on its board.
+ */
+export const SAMPLE_FETCHABLE: SampleJob[] = [
+  {
+    id: 'j_fetch_google_swe_intern',
+    company: 'Google',
+    domain: 'google.com',
+    title: 'Software Engineering Intern, BS, Summer 2027',
+    family: 'engineering',
+    level: 'intern',
+    places: ['Mountain View, CA', 'New York, NY'],
+    remote: 'on_site',
+    term: 'Summer 2027',
+    url: 'https://www.google.com/about/careers/applications/jobs/results/1234567890-software-engineering-intern-bs-summer-2027',
+    source: 'posting',
+    postedDaysAgo: 4,
+    skills: [
+      {
+        name: 'Python',
+        need: 'must',
+        quote: 'Experience in software development in one or more of Java, C++, Python or Go',
+      },
+      { name: 'SQL', need: 'nice', quote: 'Experience with databases and SQL' },
+    ],
+    education: {
+      field: 'Computer Science',
+      quote: 'Currently pursuing a Bachelor’s degree in Computer Science or a related technical field',
+    },
+    experienceQuote: 'Build and ship code with a host team over 12 to 14 weeks',
+    pay: { min: 45, max: 50, currency: 'USD', per: 'hour' },
+    work: [
+      'Work on a real project with a host team of Google engineers.',
+      'Write, test and review code that ships to users.',
+    ],
+  },
+  {
+    id: 'j_fetch_google_data_intern',
+    company: 'Google',
+    domain: 'google.com',
+    title: 'Data Analyst Intern, Summer 2027',
+    family: 'data_ml',
+    level: 'intern',
+    places: ['New York, NY'],
+    remote: 'on_site',
+    term: 'Summer 2027',
+    url: 'https://www.google.com/about/careers/applications/jobs/results/2234567890-data-analyst-intern-summer-2027',
+    source: 'posting',
+    postedDaysAgo: 9,
+    skills: [
+      { name: 'SQL', need: 'must', quote: 'Experience with SQL' },
+      { name: 'Python', need: 'nice', quote: 'Experience with Python or R' },
+    ],
+    experienceQuote: 'Answer product questions with data',
+  },
+  {
+    id: 'j_fetch_duolingo_swe_intern',
+    company: 'Duolingo',
+    domain: 'duolingo.com',
+    title: 'Software Engineer Intern',
+    family: 'engineering',
+    level: 'intern',
+    places: ['Pittsburgh, PA'],
+    remote: 'on_site',
+    term: 'Summer 2027',
+    url: gh('duolingo', 7_400_001),
+    source: 'greenhouse',
+    postedDaysAgo: 6,
+    skills: [
+      { name: 'Python', need: 'must', quote: 'Experience with Python or Java' },
+      { name: 'React', need: 'nice', quote: 'React is a plus' },
+    ],
+    experienceQuote: 'You have built software in an internship or a project',
+  },
+];
+
 export const SKILL_WORDS = [
   'Go',
   'Python',

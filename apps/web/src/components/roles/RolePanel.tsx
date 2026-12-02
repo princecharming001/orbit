@@ -2,11 +2,15 @@
  * One role, open beside the list (or as a full-height sheet on a phone), with only what a student needs to decide and
  * act, in the order they do it:
  *
- *   1. the header: the title, the company, and Apply (on a phone Apply is a bar at the foot instead)
+ *   1. the header: the title, the company, where it is and what it pays (as the card says them), and Apply (on a
+ *      phone Apply is a bar at the foot instead)
  *   2. Your way in: the people, each with one action that writes the message right here. With no way in, Orbit looks
  *      on LinkedIn by itself as the pane opens and lists who it found (useRolePeople); Search again is the one button
- *   3. Why this score: the posting's must-haves, met or not, and the parts of the score behind See the breakdown
- *   4. What you'd do: two or three lines on the work, from the same read that scored it
+ *   3. Why this score: the ring and one line of fact ("Matches 4 of 6 listed requirements"), then the posting's own
+ *      lists in its own words (plan 48): what it asks for and what is nice to have, a quiet check on each line the
+ *      student's profile shows; a posting with no lists shows its first paragraph. The parts of the score are slim
+ *      bars behind See the breakdown
+ *   4. What you'd do: the posting's own lines on the work, the first four and Show all
  *   5. Dealbreakers, only when one applies to this student
  *   6. After applying: the status and a one-line note, once they said they applied
  *
@@ -17,6 +21,8 @@ import {
   type DismissReason,
   type MatchStatus,
   normalizeCompany,
+  type PostingLine,
+  postingReason,
   type RoleMatch,
   type User,
 } from '@orbit/core';
@@ -34,11 +40,11 @@ import {
   DISMISS_REASONS,
   dealbreakersOf,
   ESTIMATED_WORDS,
-  mustHaves,
   partWords,
   type RoleIntro,
   type RolePath,
   saveAppliedNote,
+  timeSignal,
 } from '../../engine/roles';
 import {
   addRoleTarget,
@@ -59,7 +65,7 @@ import { RowMenu } from '../../ui/RowMenu';
 import { CompanyLogo } from '../CompanyLogo';
 import { MessagePane } from '../DraftMessage';
 import { useStartWarmUp } from '../StartWarmUp';
-import { FitRing } from './RoleCards';
+import { FitRing, factsOf } from './RoleCards';
 import { companyHref } from './RolesTable';
 import { useRolePeople } from './useRolePeople';
 
@@ -111,7 +117,13 @@ export function RolePanel({
   const saved = match.status !== 'new' && match.status !== 'dismissed';
   const acted = match.status === 'applied' || match.status === 'interviewing';
   const closed = !!j.closedAt || match.state === 'gone';
-  const work = match.answers?.dayToDay ?? [];
+  // the posting's own lines on the work; a role read before plan 48 has the read's own two or three
+  const work = match.posting?.work.length ? match.posting.work : (match.answers?.dayToDay ?? []);
+  const [allWork, setAllWork] = useState(false);
+  // where it is and what it pays, as the card says them, and when it was posted
+  const facts = factsOf(match);
+  const when = closed ? undefined : timeSignal(j);
+  const factsLine = facts.length ? [...facts, ...(when ? [when.text] : [])].join(' · ') : '';
   const breakers = dealbreakersOf(match);
   const pad = sheet ? 'px-5' : 'px-8';
   const step = <ApplyStep match={match} closed={closed} wide={sheet} onStatus={onStatus} />;
@@ -146,6 +158,11 @@ export function RolePanel({
             >
               {j.companyName}
             </Link>
+            {factsLine && (
+              <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3" data-testid="role-panel-facts">
+                {factsLine}
+              </p>
+            )}
           </div>
           <div className="-mr-2 -mt-1 flex shrink-0 items-center">
             <button
@@ -214,13 +231,24 @@ export function RolePanel({
         {work.length > 0 && (
           <Section title="What you'd do" testId="role-panel-work">
             <ul className="space-y-2 text-ink-2">
-              {work.map((w) => (
+              {(allWork ? work : work.slice(0, WORK_SHOWN)).map((w) => (
                 <li key={w} className="flex gap-3">
                   <span className="mt-[10px] h-[4px] w-[4px] shrink-0 rounded-full bg-line" aria-hidden />
                   {w}
                 </li>
               ))}
             </ul>
+            {work.length > WORK_SHOWN && (
+              <button
+                type="button"
+                onClick={() => setAllWork((v) => !v)}
+                aria-expanded={allWork}
+                className="-ml-1.5 mt-2 inline-flex h-7 items-center rounded-[6px] px-1.5 text-[13px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
+                data-testid="role-panel-work-more"
+              >
+                {allWork ? 'Show fewer' : 'Show all'}
+              </button>
+            )}
           </Section>
         )}
 
@@ -382,9 +410,6 @@ function ApplyStep({
       >
         Apply <ExternalLink size={13} aria-hidden />
       </a>
-      <span className={cx('text-[12.5px] text-ink-3', wide && 'text-center')} data-testid="role-apply-where">
-        Applies on {apply.words}
-      </span>
     </div>
   );
 }
@@ -443,68 +468,106 @@ function AfterApplying({
   );
 }
 
+/** Lines of the work shown before Show all. */
+const WORK_SHOWN = 4;
+
+/** One list of the posting's own lines, each with a quiet check when the student's profile shows it. */
+function PostingList({ title, lines, testId }: { title: string; lines: PostingLine[]; testId: string }) {
+  return (
+    <div className="mt-5" data-testid={testId}>
+      <h4 className="mb-2 text-[13px] font-medium">{title}</h4>
+      <ul className="space-y-2">
+        {lines.map((l) => (
+          <li
+            key={l.text}
+            className="flex items-start gap-2.5"
+            data-testid="role-panel-line"
+            data-met={l.met ? 'met' : undefined}
+          >
+            <span className="flex h-[21px] w-[14px] shrink-0 items-center justify-center" aria-hidden>
+              {l.met ? (
+                <Check size={14} strokeWidth={2.5} className="text-accent" />
+              ) : (
+                <span className="h-[4px] w-[4px] rounded-full bg-line" />
+              )}
+            </span>
+            <span className={cx('min-w-0', l.met ? 'text-ink' : 'text-ink-2')}>
+              {l.met && <span className="sr-only">Your profile shows this: </span>}
+              {l.text}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /**
- * Why the score is what it is: the ring with its band, then the posting's must-haves, each met or not in plain
- * words. The parts of the score are one click away, closed until asked for.
+ * Why the score is what it is (plan 48): the ring with its band and one line of fact, then the posting's own lists in
+ * its own words, each line checked when the student's profile shows it (matched in code, no model). A posting with no
+ * lists shows its first paragraph, the rest a click away. The parts of the score are slim bars, closed until asked for.
  */
 function WhyScore({ match, sources }: { match: RoleMatch; sources?: ('resume' | 'linkedin')[] }) {
   const f = match.fit;
   const [open, setOpen] = useState(false);
-  const musts = mustHaves(match);
+  const [full, setFull] = useState(false);
+  const p = match.posting;
   const thin = f?.caps.find((c) => c.kind === 'thin');
   const parts = partWords(match, sources);
-  const doc = (sources ?? ['resume']).includes('resume') ? 'resume' : 'profile';
+  const reason = postingReason(p);
+  const lists = !!p && p.ask.length + p.nice.length > 0;
   return (
     <div>
       <div className="flex items-center gap-3">
         <FitRing match={match} size={44} />
         <div className="min-w-0">
           <p className="font-medium">{f ? BAND_WORDS[f.band] : 'Not scored yet'}</p>
-          {f?.estimated && (
+          {f?.estimated ? (
             <p className="text-[13px] text-ink-3" data-testid="role-panel-estimated">
               {ESTIMATED_WORDS}
             </p>
+          ) : (
+            reason && (
+              <p className="text-[13px] text-ink-3" data-testid="role-panel-reason">
+                {reason}
+              </p>
+            )
           )}
         </div>
       </div>
-      {musts.length > 0 ? (
-        <ul className="mt-4 space-y-2.5" data-testid="role-panel-reqs">
-          {musts.map((s) => (
-            <li
-              key={s.name}
-              className="flex items-start gap-3"
-              data-testid="role-panel-req"
-              data-have={s.met ? 'have' : 'missing'}
+      {p && lists ? (
+        <>
+          {p.ask.length > 0 && (
+            <PostingList title="What they ask for" lines={p.ask} testId="role-panel-ask" />
+          )}
+          {p.nice.length > 0 && <PostingList title="Nice to have" lines={p.nice} testId="role-panel-nice" />}
+        </>
+      ) : p && (p.intro || p.full) ? (
+        <div className="mt-4 text-ink-2" data-testid="role-panel-intro">
+          {full && p.full ? (
+            <p className="whitespace-pre-line" data-testid="role-panel-full">
+              {p.full}
+            </p>
+          ) : (
+            <p>{p.intro ?? p.full?.split('\n')[0]}</p>
+          )}
+          {p.full && (
+            <button
+              type="button"
+              onClick={() => setFull((v) => !v)}
+              aria-expanded={full}
+              className="-ml-1.5 mt-2 inline-flex h-7 items-center rounded-[6px] px-1.5 text-[13px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
+              data-testid="role-panel-full-toggle"
             >
-              <span
-                className={cx(
-                  'mt-[2px] flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full',
-                  !s.met
-                    ? 'border border-line'
-                    : s.listedOnly
-                      ? 'border border-accent text-accent'
-                      : 'bg-accent text-white',
-                )}
-                aria-hidden
-              >
-                {s.met && <Check size={11} strokeWidth={3} />}
-              </span>
-              <span className={cx('min-w-0', !s.met && 'text-ink-2')}>
-                {!s.met
-                  ? `${s.name} is not on your ${doc}`
-                  : s.listedOnly
-                    ? `${s.name} is listed, not shown in your work`
-                    : `You have ${s.name}`}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        thin && (
-          <p className="mt-3 text-ink-2" data-testid="role-panel-thin">
-            {thin.label}, so there is little to check you against.
-          </p>
-        )
+              {full ? 'Show less' : 'Show full posting'}
+            </button>
+          )}
+        </div>
+      ) : null}
+      {thin && (
+        <p className="mt-3 text-ink-2" data-testid="role-panel-thin">
+          {thin.label}, so there is little to check you against.
+        </p>
       )}
       {parts.length > 0 && (
         <>
@@ -512,33 +575,45 @@ function WhyScore({ match, sources }: { match: RoleMatch; sources?: ('resume' | 
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
-            className="-ml-1.5 mt-3 inline-flex h-7 items-center gap-1 rounded-[6px] px-1.5 text-[13px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
+            className="-ml-1.5 mt-4 inline-flex h-7 items-center gap-1 rounded-[6px] px-1.5 text-[13px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
             data-testid="role-breakdown-toggle"
           >
             {open ? 'Hide the breakdown' : 'See the breakdown'}
             <ChevronDown size={14} className={cx('transition-transform', open && 'rotate-180')} aria-hidden />
           </button>
           {open && (
-            <ul className="role-in mt-3 space-y-3" data-testid="role-panel-parts">
-              {parts.map((p) => (
-                <li key={p.part} data-testid="role-panel-part" data-part={p.part}>
-                  <div className="flex items-baseline justify-between gap-3 text-[13px]">
-                    <span className="font-medium">{p.name}</span>
-                    <span className="tabular-nums text-ink-3">
-                      {p.value === undefined ? 'Not asked' : `${Math.round(p.value * 100)}%`}
+            <ul className="role-in mt-2 space-y-2" data-testid="role-panel-parts">
+              {parts.map((x) => {
+                const pct = x.value === undefined ? undefined : Math.round(x.value * 100);
+                return (
+                  <li
+                    key={x.part}
+                    className="grid grid-cols-[5.75rem_minmax(0,1fr)_4.25rem] items-center gap-3 text-[13px] leading-[18px]"
+                    data-testid="role-panel-part"
+                    data-part={x.part}
+                  >
+                    <span className="truncate text-ink-2">{x.name}</span>
+                    <span
+                      className={cx(
+                        'block h-[5px] overflow-hidden rounded-full',
+                        pct === undefined ? 'border border-dashed border-line' : 'bg-line-2',
+                      )}
+                      aria-hidden
+                    >
+                      {pct !== undefined && (
+                        <span
+                          className="block h-full rounded-full bg-accent"
+                          // one colour, lighter for a lower part: never a traffic light
+                          style={{ width: `${pct}%`, opacity: 0.45 + 0.55 * (x.value ?? 0) }}
+                        />
+                      )}
                     </span>
-                  </div>
-                  <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-line-2" aria-hidden>
-                    {p.value !== undefined && (
-                      <span
-                        className="block h-full rounded-full bg-accent"
-                        style={{ width: `${Math.round(p.value * 100)}%` }}
-                      />
-                    )}
-                  </span>
-                  <p className="mt-1.5 text-[12.5px] leading-[18px] text-ink-3">{p.words}</p>
-                </li>
-              ))}
+                    <span className="text-right tabular-nums text-ink-3" data-testid="role-panel-part-value">
+                      {pct === undefined ? 'Not asked' : `${pct}%`}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </>

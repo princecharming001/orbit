@@ -337,6 +337,41 @@ export interface RoleMatch {
    * plan 47 it also carries `fit` with `estimated: true`, so every listed role has a number.
    */
   roughFit?: { skills: number; level: boolean; place: boolean };
+  /**
+   * Plan 48: the posting's own words as it says them, once its text has been read: what it asks for and what is nice
+   * to have, each line with `met` when the student's profile shows it (matched in code, no model), and what the person
+   * will do. A posting with no such sections has its first paragraph (`intro`) and its text (`full`) instead.
+   */
+  posting?: PostingContent;
+}
+
+/** One line of a posting's list, as the posting writes it, and whether the student's profile shows it. */
+export interface PostingLine {
+  text: string;
+  met?: boolean;
+}
+
+/** What the open role shows of the posting itself (plan 48). */
+export interface PostingContent {
+  ask: PostingLine[];
+  nice: PostingLine[];
+  work: string[];
+  intro?: string;
+  full?: string;
+}
+
+/**
+ * Plan 48: a posting's sections read from its text by rule, once per text and shared by every student: the lines it
+ * asks for, the ones it calls nice to have, what the person will do, and its first paragraph. `full` keeps the text
+ * of a posting with no sections, for "Show full posting".
+ */
+export interface PostingSections {
+  v: 1;
+  ask: string[];
+  nice: string[];
+  work: string[];
+  intro?: string;
+  full?: string;
 }
 
 // ---- the API (all POST) --------------------------------------------------------------------------------------------
@@ -465,4 +500,33 @@ export type RolesActRequest =
 export interface RolesActResponse {
   match?: RoleMatch;
   watching?: string[];
+}
+
+/**
+ * POST /roles/company (plan 48): the open roles at one company the student searched for by name. Roles already in
+ * Orbit's pool are listed at once; a company not in the pool is looked for on demand (its board on Greenhouse, Lever,
+ * Ashby, SmartRecruiters or Workable by its name, or for a company with its own careers site, a web search of that
+ * site), at most a few times a day per student and once a few hours per company. `fetching` says to ask again in a
+ * few seconds. `guess`: the words may not be a company at all; only a board that names itself so is taken.
+ */
+export interface RolesCompanyRequest {
+  company: string;
+  guess?: boolean;
+}
+export interface RolesCompanyResponse {
+  /** the company's name as Orbit knows it */
+  company: string;
+  state: 'fetching' | 'ready';
+  /** whether Orbit knows these words as a company (a board, roles in the pool, a known careers site) */
+  known: boolean;
+  /** the student's roles at the company, each with its estimate, best first */
+  matches: RoleMatch[];
+  /** open roles at the company in the pool, at any level */
+  open: number;
+  /** the search the rows belong with */
+  searchId?: string;
+  /** the day's lookups for this student are used: only what the pool has is listed */
+  capped?: boolean;
+  /** where new roles came from this time */
+  via?: 'board' | 'web';
 }

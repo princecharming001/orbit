@@ -948,3 +948,43 @@ export function estimateAll<T extends EstimateJob>(
     estimateFit(j.job, asJobFeatures(j.features), profile, { requirements: j.requirements, idf: o.idf }),
   );
 }
+
+// ---- plan 48: one line of a posting against the student, in code ----------------------------------------------------------
+
+/**
+ * How well the student shows one thing a posting asks for, 0 to 1, as the estimate reads it: a skill by its name (in
+ * a job line 1, a project or course 0.75, the skills list 0.35, and the skills a name implies), else a kind of work by
+ * the words of their lines. Alternatives ("Python or R") count when any one is shown.
+ */
+export function profileCreditOf(profile: RoleProfile, name: string): number {
+  return creditFor(digestOf(profile), name);
+}
+
+/** The words of the student's job lines, and of their projects and courses, one form each (`workWords`). */
+export function profileWordsOf(profile: RoleProfile): {
+  work: ReadonlySet<string>;
+  project: ReadonlySet<string>;
+} {
+  const d = digestOf(profile);
+  return { work: d.workWords, project: d.projectWords };
+}
+
+/**
+ * Whether the student's degree and field fit a line about study: a degree at least the one asked (one they are still
+ * working toward counts), and the field named, or one of its group when the line says "or related". A line that names
+ * no field asks only for the degree.
+ */
+export function studyFits(profile: RoleProfile, line: string): boolean {
+  const d = digestOf(profile);
+  const studying = profile.level === 'student' || profile.level === 'new_grad';
+  const asked = degreeAsked(line);
+  const have = profile.degree ? DEGREE_RANK[profile.degree] : studying ? DEGREE_RANK.bachelor : -1;
+  if (asked && DEGREE_RANK[asked] > have) return false;
+  const fields = fieldsNamedIn(line);
+  if (!fields.length) return have >= 0;
+  if (!d.field) return false;
+  if (fields.includes(d.field)) return true;
+  return /\b(?:related|similar|equivalent|quantitative|technical)\b/i.test(line)
+    ? fields.some((k) => FIELD_GROUP.get(k) === d.fieldGroup)
+    : false;
+}

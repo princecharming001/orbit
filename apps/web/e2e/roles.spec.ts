@@ -285,7 +285,9 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     const pane = page.getByTestId('roles-open');
     await expect(pane.getByTestId('role-panel-title')).toHaveText(/Stripe|Intern|Engineer/);
     await expect(pane.getByTestId('role-panel-known')).toContainText('Dana Whitfield');
-    await expect(pane.getByTestId('role-apply-where')).toHaveText('Applies on Stripe careers, on Greenhouse');
+    // Apply stands alone: no line beside it (plan 48)
+    await expect(pane.getByTestId('role-panel-open-posting')).toBeVisible();
+    await expect(pane.getByTestId('role-apply-where')).toHaveCount(0);
     await expect(pane.getByTestId('role-ask-referral')).toHaveText('Ask Dana to refer you');
     // someone they know is there: Orbit does not search LinkedIn by itself
     await expect(pane.getByTestId('role-find-looking')).toHaveCount(0);
@@ -422,7 +424,8 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     await expect(panel.getByTestId('role-panel-part')).toHaveCount(0);
     await panel.getByTestId('role-breakdown-toggle').click();
     await expect(panel.getByTestId('role-panel-part')).toHaveCount(4);
-    await expect(panel.getByTestId('role-panel-req').first()).toBeVisible();
+    // the posting's own lines, each checked when the profile shows it (plan 48)
+    await expect(panel.getByTestId('role-panel-line').first()).toBeVisible();
     // no way in at Stripe: Orbit looks on LinkedIn by itself, with no click; this account has none connected
     await expect(panel.getByTestId('role-find-connect')).toHaveText(
       'Connect LinkedIn and Orbit finds people at Stripe.',
@@ -663,5 +666,40 @@ test.describe('Find people, in the open role', () => {
     await expect(page).toHaveURL(/\/roles/);
     await pane.getByTestId('role-panel-way-in').scrollIntoViewIfNeeded();
     await page.screenshot({ path: 'test-results/roles-find-inline-draft.png' });
+  });
+});
+
+test.describe('Roles: a job link or a company in the search box (plan 48)', () => {
+  test('a pasted link finds its role, tracking ignored; a company is fetched and only its roles are listed', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const api = await signedIn(page, { step: 20 });
+    await seedResume(page);
+    await page.goto('roles');
+    await findRoles(page);
+    const box = page.getByTestId('roles-search');
+    await expect(box).toHaveAttribute('placeholder', 'Search title, company or skill, or paste a job link');
+    // the link to a role already listed, as a share would send it
+    await box.fill(`${LINK}/?utm_source=linkedin&gh_src=a1b2c3`);
+    await expect(page.getByTestId('roles-search-line')).toHaveText('The role at that link');
+    await expect(page.getByTestId('role-row')).toHaveCount(1);
+    await expect(page.getByTestId('role-panel-title')).toHaveText('Software Engineer Intern');
+    // the pane: where it is and what it pays as the card says them, the posting's own lines, Apply alone
+    await expect(page.getByTestId('role-panel-facts')).toHaveText(/^New York \+1 · \$52 to \$58\/hr/);
+    await expect(page.getByTestId('role-panel-ask')).toContainText('Comfortable writing SQL');
+    await expect(page.getByTestId('role-apply-where')).toHaveCount(0);
+    expect(api.state.roleCalls.filter((c) => c.route === '/roles/score' && c.body.url)).toHaveLength(0);
+    // a company with its own careers site: its roles are fetched, and only its roles are listed
+    await box.fill('google');
+    await expect(page.getByTestId('role-company').first()).toHaveText('Google', { timeout: 30_000 });
+    for (const c of await page.getByTestId('role-company').allInnerTexts()) expect(c).toBe('Google');
+    // a link that is no posting: one calm line
+    await box.fill('https://www.example.com/about');
+    await expect(page.getByTestId('roles-search-line')).toHaveText(
+      "That link did not open as a job posting. Try the posting's own page.",
+    );
+    await expect(page.getByTestId('role-row')).toHaveCount(0);
+    expect(await page.getByTestId('roles-page').innerText()).not.toMatch(/[—!]/);
   });
 });

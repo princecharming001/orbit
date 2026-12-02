@@ -37,8 +37,11 @@ import {
   type JobRequirement,
   levelAnswerOf,
   levelsFor,
+  lineMet,
   type MatchStatus,
   normalizeCompany,
+  ownCareers,
+  type PostingContent,
   type ProfileLines,
   placeIn,
   profileLevelOf,
@@ -46,6 +49,7 @@ import {
   type RoleMatch,
   type RoleProfile,
   type RolesActRequest,
+  type RolesCompanyRequest,
   type RolesCoverage,
   type RolesHeld,
   type RolesListFilter,
@@ -60,7 +64,14 @@ import {
   yearMonth,
 } from '@orbit/core';
 import { buildPlaceIndex, type TitleFamily } from '@orbit/core/search';
-import { SAMPLE_COVERAGE, SAMPLE_JOBS, type SampleJob, SKILL_WORDS, workOf } from './rolesSample';
+import {
+  SAMPLE_COVERAGE,
+  SAMPLE_FETCHABLE,
+  SAMPLE_JOBS,
+  type SampleJob,
+  SKILL_WORDS,
+  workOf,
+} from './rolesSample';
 
 /** What the server says when it could not read roles closely (supabase/functions/_shared/roles/score.ts). */
 export const NOT_READ_NOTE =
@@ -422,6 +433,24 @@ export function postingText(s: SampleJob): string {
   ].join('\n');
 }
 
+/**
+ * Plan 48: what the open role shows of a sample posting, as the server reads a posting's lists: what it asks for,
+ * what is nice to have and the work, each line marked when the student's profile shows it (core `lineMet`, no model).
+ */
+export function postingOf(s: SampleJob, p: RoleProfile): PostingContent {
+  const mark = (text: string) => (lineMet(p, text) ? { text, met: true } : { text });
+  const ask = [
+    ...s.skills.filter((r) => r.need === 'must').map((r) => r.quote),
+    ...(s.education ? [s.education.quote] : []),
+    ...(s.caps ?? []).flatMap((c) => (c.quote ? [c.quote] : [])),
+  ];
+  return {
+    ask: [...new Set(ask)].map(mark),
+    nice: [...new Set(s.skills.filter((r) => r.need === 'nice').map((r) => r.quote))].map(mark),
+    work: workOf(s),
+  };
+}
+
 /** The score of one sample posting's answers: the server's formula, thin when the posting asks for little. */
 function fitFor(answers: FitAnswers, s: SampleJob) {
   return fitOf(answers, { requirements: s.skills.length });
@@ -443,6 +472,11 @@ export interface RolesSimState {
   loose?: string[];
   /** test switches: the model cannot be reached; postings taken down */
   modelOff?: boolean;
+  /** plan 48: companies whose roles were looked for on demand (company keys), and the ones being looked for */
+  fetched?: string[];
+  fetching?: string[];
+  /** how many companies the student looked for today */
+  lookups?: number;
   closed: string[];
   searches: number;
 }
@@ -484,6 +518,10 @@ export function createRolesSim(
     jobs?: SampleJob[];
     /** the wider sample: roles beyond the ones a search lists, which a filter or "2 more at X" reaches (none by default) */
     more?: SampleJob[];
+    /** plan 48: roles found only when the student searches for their company by name (SAMPLE_FETCHABLE by default) */
+    fetchable?: SampleJob[];
+    /** company lookups a day per student (the server allows a few) */
+    lookupsPerDay?: number;
     load?: () => Promise<RolesSimState | undefined>;
     save?: (s: RolesSimState) => Promise<void>;
   } = {},
@@ -492,7 +530,9 @@ export function createRolesSim(
   const step = opts.step ?? 10;
   const jobs = opts.jobs ?? SAMPLE_JOBS;
   const wider = opts.more ?? [];
-  const everyJob = (id: string) => jobs.find((j) => j.id === id) ?? wider.find((j) => j.id === id);
+  const fetchable = opts.fetchable ?? SAMPLE_FETCHABLE;
+  const everyJob = (id: string) =>
+    jobs.find((j) => j.id === id) ?? wider.find((j) => j.id === id) ?? fetchable.find((j) => j.id === id);
   let state: RolesSimState | undefined;
   const get = async (): Promise<RolesSimState> => {
     state ??= { ...emptyState(), ...((await opts.load?.()) ?? {}) };
@@ -553,6 +593,7 @@ export function createRolesSim(
       status: had?.status ?? 'new',
       dismissReason: had?.dismissReason,
       readAt: now().toISOString(),
+      posting: postingOf(s, p),
     };
   };
 
@@ -960,6 +1001,65 @@ export function createRolesSim(
           keepLoose(m.id);
           await put();
           return okv({ match: m });
+        }
+        case '/roles/company': {
+          // plan 48: one company's roles by name, from the sample, or looked for on demand (the first ask answers that
+          // the look is under way, as the server does when it reads behind the answer)
+          const req = body as unknown as RolesCompanyRequest;
+          if (!st.profile) return fail(409, 'no_profile', 'Build your profile first.');
+          const name = String(req.company ?? '').trim();
+          const key = normalizeCompany(name) || name.toLowerCase();
+          if (!key) return fail(400, 'bad_request', 'company is required');
+          const atKey = (x: SampleJob) => (normalizeCompany(x.company) || x.company.toLowerCase()) === key;
+          const pool = [...jobs, ...wider.filter((w) => !jobs.some((j) => j.id === w.id))].filter(atKey);
+          // a guess is taken only from a board that names itself so, never from a web search
+          const there = fetchable.filter((x) => atKey(x) && (!req.guess || x.source !== 'posting'));
+          const known = pool.length > 0 || there.length > 0 || !!ownCareers(name);
+          let via: 'board' | 'web' | undefined;
+          let capped = false;
+          if (!pool.length && there.length && !(st.fetched ?? []).includes(key)) {
+            if ((st.fetching ?? []).includes(key)) {
+              st.fetching = (st.fetching ?? []).filter((k) => k !== key);
+              st.fetched = [...(st.fetched ?? []), key];
+              via = there[0]!.source === 'posting' ? 'web' : 'board';
+            } else if ((st.lookups ?? 0) >= (opts.lookupsPerDay ?? 12)) capped = true;
+            else {
+              st.lookups = (st.lookups ?? 0) + 1;
+              st.fetching = [...(st.fetching ?? []), key];
+              await put();
+              return okv({ company: there[0]!.company, state: 'fetching', known, matches: [], open: 0 });
+            }
+          }
+          const found = [...pool, ...((st.fetched ?? []).includes(key) ? there : [])].filter(
+            (x) => !st.closed.includes(x.id),
+          );
+          // at the student's levels, any kind and any place: they asked for the company
+          const p = st.profile;
+          const levels = new Set(p.wants.levels.length ? p.wants.levels : levelsFor(p.level));
+          const matches = found
+            .filter(
+              (x) => (!x.level || levels.has(x.level)) && st.matches[`rm_${x.id}`]?.status !== 'dismissed',
+            )
+            .map((x) => {
+              const had = st.matches[`rm_${x.id}`];
+              return had?.state === 'read' ? had : rough(p, x, st, had?.rank ?? 0);
+            })
+            .sort((a, b) => (b.fit?.score ?? 0) - (a.fit?.score ?? 0));
+          for (const m of matches) {
+            st.matches[m.id] = m;
+            if (!st.search?.order.includes(m.job.id)) st.loose = [...new Set([...(st.loose ?? []), m.id])];
+          }
+          await put();
+          return okv({
+            company: found[0]?.company ?? ownCareers(name)?.name ?? name,
+            state: 'ready',
+            known,
+            matches,
+            open: found.length,
+            ...(st.search ? { searchId: st.search.id } : {}),
+            ...(capped ? { capped: true } : {}),
+            ...(via ? { via } : {}),
+          });
         }
         case '/roles/act': {
           const req = body as RolesActRequest;
