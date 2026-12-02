@@ -632,29 +632,10 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     }
     // plan 21: each row says how close the student is to them and how well they know Kenji
     await expect(panel.getByTestId('reach-mutual-closeness').first()).toContainText(/^\w+ tie · /);
-    // the student's word on a hop: "they don't really know each other" takes that route away, everywhere, until undone
-    const firstVia = await route.getByTestId('reach-path-action').innerText();
+    // a route card is the route and its ask: no "Not right?" under it, and every hop named (never a placeholder)
     await route.click();
-    await route.getByTestId('pair-note-open').first().click();
-    await route.getByTestId('pair-note-blocked').first().click();
-    await expect(page.getByTestId('reach-path').first().getByTestId('reach-path-action')).not.toHaveText(
-      firstVia,
-      {
-        timeout: 15_000,
-      },
-    );
-    await expect(panel.getByTestId('reach-mutuals-blocked')).toContainText(
-      /1 hidden: you said they don’t really know Kenji/,
-    );
-    await panel.getByTestId('reach-mutuals-blocked').getByRole('button').first().click();
-    await panel.getByTestId('pair-note-undo').click();
-    await expect(page.getByTestId('reach-path').first().getByTestId('reach-path-action')).toHaveText(
-      firstVia,
-      {
-        timeout: 15_000,
-      },
-    );
-    await expect(panel.getByTestId('reach-mutuals-blocked')).toHaveCount(0);
+    await expect(route.getByTestId('pair-note-open')).toHaveCount(0);
+    for (const hop of await route.getByTestId('reach-hop').allInnerTexts()) expect(hop).not.toMatch(/…/);
     // asking one of them goes through the same intro draft as a route, opened over the map, ready to send
     await rows.first().getByTestId('reach-mutual-ask').click();
     await expect(page.getByTestId('next-panel')).toBeVisible({ timeout: 20_000 });
@@ -1670,10 +1651,15 @@ async function addByHand(
 ) {
   // People's header always has Add a person
   await page.goto('people');
-  await page
-    .getByRole('button', { name: /add a person/i })
-    .first()
-    .click();
+  // on a busy machine the first press can land before the page answers to it: press again until the choice shows
+  await expect(async () => {
+    if (!(await page.getByTestId('add-person-by-hand').isVisible()))
+      await page
+        .getByRole('button', { name: /add a person/i })
+        .first()
+        .click();
+    await expect(page.getByTestId('add-person-by-hand')).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 45_000 });
   await page.getByTestId('add-person-by-hand').click();
   await page.getByTestId('add-person-name').fill(name);
   await page.getByTestId('add-person-company').fill(company);

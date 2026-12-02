@@ -406,8 +406,8 @@ const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 
 /**
  * The list, as an agenda: the day stands in a column at the left, said once for all its calls (a number with its
- * weekday, or Today, Tomorrow, Yesterday), then the time with how long the call runs, the person, and what to do
- * about it. A call that is over offers a note instead of a link to join. Months are named where they change, so a
+ * weekday, or Today, Tomorrow, Yesterday), then the person, the time with how long the call runs at the right, and
+ * what to do about it. A call that is over offers a note instead of a link to join. Months are named where they change, so a
  * long run of days reads as a calendar and not as a column of headings.
  */
 function CallList({
@@ -469,7 +469,7 @@ function CallList({
                   )}
                   <div
                     className={cx(
-                      'group grid grid-cols-[64px_auto_minmax(0,1fr)_auto] sm:grid-cols-[64px_132px_minmax(0,1fr)_auto] items-center gap-x-3 px-3 py-2.5 transition-colors hover:bg-canvas-2/50',
+                      'group grid grid-cols-[64px_minmax(0,1fr)_auto] sm:grid-cols-[64px_minmax(0,1fr)_auto_auto] items-center gap-x-4 px-3 py-2.5 transition-colors hover:bg-canvas-2/50',
                       // one rule between days; calls on the same day sit together
                       first && !newMonth && 'border-t border-line-2',
                     )}
@@ -496,17 +496,6 @@ function CallList({
                           </span>
                         ))}
                     </div>
-                    {/* one line, as a calendar writes it: "2:40 AM · 20 min" (the length drops off on a phone) */}
-                    <div
-                      className={cx(
-                        'whitespace-nowrap text-[13px] tabular',
-                        past ? 'text-ink-3' : 'text-ink-2',
-                      )}
-                      data-testid="chats-list-time"
-                    >
-                      {at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
-                      {length && <span className="hidden text-ink-3 sm:inline"> · {length}</span>}
-                    </div>
                     <div className="flex min-w-0 items-center gap-2.5">
                       {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />}
                       <span className="min-w-0">
@@ -526,7 +515,26 @@ function CallList({
                             <span className="truncate">{role}</span>
                           </span>
                         )}
+                        {/* on a phone the time sits under the person, so the name keeps its width */}
+                        <span
+                          className="block truncate text-[12px] tabular text-ink-3 sm:hidden"
+                          data-testid="chats-list-time-phone"
+                        >
+                          {at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                          {length && ` · ${length}`}
+                        </span>
                       </span>
+                    </div>
+                    {/* at the right, after the person: "2:40 AM · 20 min" as a calendar writes it (on a phone, under the name) */}
+                    <div
+                      className={cx(
+                        'hidden whitespace-nowrap text-right text-[13px] tabular sm:block',
+                        past ? 'text-ink-3' : 'text-ink-2',
+                      )}
+                      data-testid="chats-list-time"
+                    >
+                      {at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                      {length && <span className="text-ink-3"> · {length}</span>}
                     </div>
                     <div className="flex items-center gap-1">
                       {!past && c.conferenceUrl && (
