@@ -104,8 +104,9 @@ export function useConnectorReport(id: string, r: ConnectorReport | undefined) {
   const key = r ? `${r.name}|${r.connected}|${r.lastSyncedAt ?? ''}` : '';
   const latest = useRef(r);
   latest.current = r;
+  // an app that stops being offered (or is still loading) takes its report back
   useEffect(() => {
-    if (latest.current) ctx?.report(id, latest.current);
+    ctx?.report(id, latest.current);
   }, [key]);
   useEffect(() => () => ctx?.report(id, undefined), []);
 }
