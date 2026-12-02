@@ -265,6 +265,8 @@ export async function clippedLabels(page: Page, cards: string, maxChars = 40): P
           if (text.length > maxChars) continue;
           const r = el.getBoundingClientRect();
           if (!r.width) continue;
+          // text kept for screen readers only (sr-only: a 1px box that clips by design) is not a label anyone sees
+          if (r.width <= 1 && r.height <= 1) continue;
           if (el.scrollWidth > el.clientWidth + 1 || r.right > box.right + 1)
             found.push(`${card.dataset.testid ?? card.tagName}: ${text}`);
         }

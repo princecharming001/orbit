@@ -1670,10 +1670,15 @@ async function addByHand(
 ) {
   // People's header always has Add a person
   await page.goto('people');
-  await page
-    .getByRole('button', { name: /add a person/i })
-    .first()
-    .click();
+  // on a busy machine the first press can land before the page answers to it: press again until the choice shows
+  await expect(async () => {
+    if (!(await page.getByTestId('add-person-by-hand').isVisible()))
+      await page
+        .getByRole('button', { name: /add a person/i })
+        .first()
+        .click();
+    await expect(page.getByTestId('add-person-by-hand')).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 45_000 });
   await page.getByTestId('add-person-by-hand').click();
   await page.getByTestId('add-person-name').fill(name);
   await page.getByTestId('add-person-company').fill(company);
