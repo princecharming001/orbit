@@ -41,6 +41,7 @@ import {
 import { blockingQuestions, bookCall, draftReply, listReplies } from '../../engine/replies';
 import { dossierView, getDossier, localDossier } from '../../engine/research';
 import { addSourced, candidateLine, emailNote, tierChip } from '../../engine/sourcing';
+import { taglineOf } from '../../engine/tagline';
 import { mockSourcedPeople, mockSourcingFits, usesMockConnectors } from '../../integrations/connectorsMock';
 import { callApi, isAccountMode, isServerUser } from '../../integrations/orbitApi';
 import { z } from '../../zod';
@@ -820,6 +821,9 @@ function peopleTable(
   const rows = res.rows.slice(0, TABLE_ROWS);
   const line = (r: (typeof rows)[number]) =>
     [r.name, [r.title, r.company].filter(Boolean).join(' at ')].filter(Boolean).join(', ');
+  // who they say they are: the line under their name, and what the model names them by
+  const tagline = (r: (typeof rows)[number]) =>
+    taglineOf({ headline: r.headline, title: r.title, company: r.company });
   for (const r of rows) if (r.recommendationId) rememberSourced(r.recommendationId, line(r));
   const top = rows.slice(0, 10);
   const mine = rows.filter((r) => r.personId).length;
@@ -843,7 +847,7 @@ function peopleTable(
         href: r.personId ? `/people/${r.personId}` : r.url,
         person: {
           name: r.name,
-          role: [r.title, r.company].filter(Boolean).join(' at ') || undefined,
+          role: tagline(r),
           email: r.email,
           emailConfidence: r.email ? (r.emailConfidence ?? 'page') : undefined,
           why: r.evidence,
@@ -857,7 +861,7 @@ function peopleTable(
     {
       results: top.map((r) => ({
         ...(r.personId ? { knownPersonId: r.personId } : { recommendationId: r.recommendationId }),
-        who: wrapped(ctx, 'sourced', line(r), 200),
+        who: wrapped(ctx, 'sourced', [r.name, tagline(r)].filter(Boolean).join(', '), 200),
         location: r.location,
         match: r.match,
         path: r.path ? wrapped(ctx, 'sourced', r.path.note ?? r.path.label, 160) : undefined,
@@ -872,7 +876,7 @@ function peopleTable(
       more: Math.max(0, res.rows.length - top.length),
       notes: res.notes.slice(0, 3),
       howToAnswer:
-        'The student sees these people in a table with the path to each, how well they match and an answer for each criterion, so do not list them again. Someone with a knownPersonId is someone the student knows; everyone else is new to them: say how many of each in one clause, then name the top two or three with their firm and why each fits. A criterion answered "likely" or "unknown" is not confirmed: never state it as fact.',
+        'The student sees these people in a table with the path to each, how well they match and an answer for each criterion, so do not list them again. Someone with a knownPersonId is someone the student knows; everyone else is new to them: say how many of each in one clause, then name the top two or three, each with what their line in who says they do. Never repeat for each person what all of them share (the school, company, place or kind of work the student asked for). A criterion answered "likely" or "unknown" is not confirmed: never state it as fact.',
     },
     `${said}${res.outsideMessage ? ` ${res.outsideMessage}` : ''}`,
     '/discover?tab=find',
@@ -912,7 +916,7 @@ function sourcedList(
       href: c.knownPersonId ? `/people/${c.knownPersonId}` : c.url,
       person: {
         name: c.name,
-        role: [c.title, c.org].filter(Boolean).join(' at ') || undefined,
+        role: taglineOf({ headline: c.headline, title: c.title, company: c.org }),
         email: c.email,
         emailConfidence: c.email ? (c.emailConfidence ?? 'page') : undefined,
         why: c.why ?? c.evidence?.[0] ?? c.reasons[0],
@@ -925,6 +929,7 @@ function sourcedList(
       results: top.map((c) => ({
         recommendationId: c.id,
         who: wrapped(ctx, 'sourced', candidateLine(c), 200),
+        headline: wrapped(ctx, 'sourced', c.headline, 160),
         location: c.location,
         tier: c.tier,
         why: c.why ? wrapped(ctx, 'sourced', c.why, 200) : undefined,
@@ -938,7 +943,7 @@ function sourcedList(
       })),
       more: Math.max(0, results.length - top.length),
       howToAnswer:
-        'Someone with a knownPersonId is someone the student knows; everyone else is new to them: say so in one clause, then name the top two or three with their firm and why each fits.',
+        'Someone with a knownPersonId is someone the student knows; everyone else is new to them: say so in one clause, then name the top two or three with their firm and what sets each apart. Never repeat for each person a reason all of them share (the school, company, place or kind of work the student asked for).',
     },
     `${results.length ? `Found ${plural(results.length, 'person', 'people')}. None are in your People until you pick them` : 'No one matched yet'}.${note ? ` ${note}` : ''}${quiet ? ` ${quiet}` : ''}`,
     '/discover?tab=find',

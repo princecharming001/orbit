@@ -118,6 +118,21 @@ describe('the people Orbit found at a company', () => {
     expect(h.opts.at(-1)).toEqual({ enabled: true, search: false });
   });
 
+  it('a row says who they are in their own headline, not only the role read from it', async () => {
+    await show(
+      base({
+        people: [
+          find({ headline: 'Software Engineer at Bask Health | ex-Epic | Cornell 22' }),
+          find({ memberId: 'm2', name: 'Kai Chen' }),
+        ],
+      }),
+    );
+    expect($$('company-people-line').map((l) => l.textContent)).toEqual([
+      'Software Engineer at Bask Health | ex-Epic | Cornell 22',
+      'Software Engineer',
+    ]);
+  });
+
   it('budget used: says tomorrow', async () => {
     await show(base({ status: 'budget' }));
     expect($('company-people-budget')?.textContent).toContain("Orbit has used today's LinkedIn searches.");

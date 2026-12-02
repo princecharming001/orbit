@@ -75,6 +75,7 @@ export function personOf(x: unknown): Person | undefined {
     lastName: rest.join(' '),
     currentTitle: str(o.title),
     currentOrganizationRaw: str(o.company),
+    headline: str(o.headline),
     strength: num(o.closeness) ?? 0,
   } as unknown as Person;
 }

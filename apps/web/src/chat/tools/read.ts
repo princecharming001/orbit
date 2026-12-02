@@ -642,10 +642,23 @@ export const searchPeople = defineTool({
       : q
         ? `Nobody named or at "${q}" is in Orbit yet.`
         : 'Nobody is in Orbit yet.';
+    // the line under each name on the card is who they say they are (their headline); the model reads it marked as
+    // their own words
+    const headlines = list.map((p) => p.headline?.replace(/\s+/g, ' ').trim() || undefined);
     return ok(
       'people',
-      { people: rows, query: q, filter, nameQuery },
-      { people: rows, ambiguous: rows.length > 1 && nameQuery },
+      {
+        people: rows.map((r, i) => (headlines[i] ? { ...r, headline: headlines[i] } : r)),
+        query: q,
+        filter,
+        nameQuery,
+      },
+      {
+        people: rows.map((r, i) =>
+          headlines[i] ? { ...r, headline: wrapped(ctx, 'linkedin', headlines[i], 160) } : r,
+        ),
+        ambiguous: rows.length > 1 && nameQuery,
+      },
       summary,
       '/people?view=list',
     );

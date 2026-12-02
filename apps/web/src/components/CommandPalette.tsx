@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
 import { featureOn } from '../engine/features';
 import { rankPeople } from '../engine/search';
+import { taglineOf } from '../engine/tagline';
 import { useSession } from '../state/session';
 import { Avatar, cx, Modal } from '../ui';
 
@@ -48,7 +49,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         kind: 'person' as const,
         id: p.id,
         label: p.displayName,
-        sub: [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · '),
+        sub:
+          taglineOf({ headline: p.headline }) ??
+          [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · '),
         to: `/people/${p.id}`,
         person: p,
       })),
