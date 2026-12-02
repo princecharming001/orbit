@@ -16,8 +16,52 @@ export interface PanelResult {
   title?: string;
 }
 
+/**
+ * A button's run still going: the panel opens at once on it and shows who it is about while the tool works, so the
+ * student sees something happening (each person named, filled in as their part comes back).
+ */
+export interface PanelPending {
+  toolName: string;
+  input: Record<string, unknown>;
+  title?: string;
+  /** who the run is about, in the order asked, for the rows shown while it works */
+  names?: string[];
+}
+
 const RESULT_PATH = '/result/';
 const cache = new Map<string, PanelResult>();
+const pending = new Map<string, PanelPending>();
+const listeners = new Map<string, Set<() => void>>();
+
+function notify(id: string) {
+  for (const fn of listeners.get(id) ?? []) fn();
+}
+
+/** Called when the result (or the run) behind an address changes. */
+export function subscribePanelResult(id: string, fn: () => void): () => void {
+  let set = listeners.get(id);
+  if (!set) {
+    set = new Set();
+    listeners.set(id, set);
+  }
+  set.add(fn);
+  return () => {
+    set!.delete(fn);
+    if (!set!.size) listeners.delete(id);
+  };
+}
+
+/** The run behind an address started: the panel can open on it before it finishes. */
+export function rememberPanelPending(id: string, run: PanelPending): void {
+  cache.delete(id);
+  pending.set(id, run);
+  notify(id);
+}
+
+/** The run still going behind an address, if any. */
+export function panelPendingNow(id: string): PanelPending | undefined {
+  return cache.has(id) ? undefined : pending.get(id);
+}
 
 /** The panel address of a result. */
 export const resultHref = (id: string) => `${RESULT_PATH}${encodeURIComponent(id)}`;
@@ -34,6 +78,8 @@ export function resultIdOf(path: string): string | undefined {
 
 export function rememberPanelResult(id: string, result: PanelResult): void {
   cache.set(id, result);
+  pending.delete(id);
+  notify(id);
 }
 
 /** What this tab ran, at once (no lookup). */
@@ -52,4 +98,6 @@ export async function loadPanelResult(id: string): Promise<PanelResult | null> {
 
 export function resetPanelResultsForTests(): void {
   cache.clear();
+  pending.clear();
+  listeners.clear();
 }

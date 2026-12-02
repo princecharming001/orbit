@@ -380,7 +380,7 @@ export function StepRow({ step, send }: { step: NextStep; send: (text: string) =
             STEP_ROW,
             'group/step hover:bg-canvas-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60',
           )}
-          disabled={g.blocked || g.state === 'running'}
+          disabled={g.blocked || (g.state === 'running' && g.mode !== 'panel')}
           aria-busy={g.state === 'running'}
           title={g.mode === 'panel' || g.mode === 'open' ? 'Opens beside the chat' : step.message}
           data-testid="next-step"
@@ -431,7 +431,7 @@ export function StepPill({ step, send }: { step: NextStep; send: (text: string) 
             ? 'border border-line bg-canvas text-ink hover:bg-canvas-2'
             : 'border border-ink bg-ink text-canvas hover:opacity-90',
         )}
-        disabled={g.blocked || g.state === 'running'}
+        disabled={g.blocked || (g.state === 'running' && g.mode !== 'panel')}
         aria-busy={g.state === 'running'}
         title={g.mode === 'panel' || g.mode === 'open' ? 'Opens beside the chat' : step.message}
         data-testid="selection-step"

@@ -1,0 +1,404 @@
+/**
+ * Drafts to send, written out in full where the student is (the "3 drafts" panel, a draft written inside a routes
+ * card): who it goes to and how, the subject for a new email, the whole message in a box that grows with it, and Send.
+ * "Send all 3 now" sends each one at once, one after another, with no spacing and no schedule.
+ *
+ * Every send is the student's own click, and goes through send_draft's confirmation and approval like a draft card's
+ * own Send (CardActions.sendDraft), so the daily limits, cooldowns and the LinkedIn rules hold the same. The drafts
+ * already live in Drafts: one not sent simply stays there, with the edits made here.
+ */
+import type { OutboundMessage } from '@orbit/core';
+import { CHANNEL_LABELS, MESSAGE_KIND_LABELS } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Check, Loader2, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { OutboxStatus } from '../../../components/DraftEditor';
+import { db } from '../../../db/schema';
+import { discardDraft, restoreDraft, setDraftText } from '../../../engine/drafts';
+import { draftEnvelope, withoutNote } from '../../../engine/send';
+import { Avatar, Button, cx } from '../../../ui';
+import type { CardActions } from './ResultCard';
+
+/** The statuses a draft can still be sent from. */
+const OPEN = new Set(['draft', 'failed', 'cancelled']);
+
+export interface DraftText {
+  body: string;
+  subject: string;
+}
+
+/** What happened when Send was pressed: still going, or the reason it did not go. */
+export interface SendState {
+  state: 'sending' | 'failed';
+  error?: string;
+}
+
+/** The text a draft opens with: what the student last saved, without the note an intro ask carries apart. */
+export function textOf(d: OutboundMessage): DraftText {
+  return { body: withoutNote(d.bodyFinal ?? d.bodyDraft, d.forwardNote), subject: d.subject ?? '' };
+}
+
+/** An email carries a subject (a reply goes out under its thread's, whatever is passed). */
+const hasSubject = (d: OutboundMessage) => d.channel === 'gmail';
+
+/** The drafts as stored now, in the order given (a sent or removed one keeps its place). */
+function useLiveDrafts(ids: string[]): OutboundMessage[] | undefined {
+  const key = ids.join(',');
+  return useLiveQuery(
+    async () => (await db.outbound.bulkGet(ids)).filter((d): d is OutboundMessage => !!d),
+    [key],
+  );
+}
+
+/** A box that grows with its text, so the whole message reads without scrolling inside it. */
+function GrowingText({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  useLayoutEffect(() => {
+    void value;
+    const el = document.getElementById(id) as HTMLTextAreaElement | null;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [value, id]);
+  return (
+    <textarea
+      id={id}
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      rows={3}
+      onChange={(e) => onChange(e.target.value)}
+      className="block w-full resize-none overflow-hidden rounded-[6px] border border-line bg-canvas px-3 py-2 text-[13.5px] leading-[1.55] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:opacity-60"
+      data-testid="send-list-body"
+    />
+  );
+}
+
+/** Edits are kept as they are typed, so a draft left unsent is in Drafts as the student last wrote it. */
+function useSaveEdits(draft: OutboundMessage | undefined, text: DraftText | undefined) {
+  const latest = useRef({ draft, text });
+  latest.current = { draft, text };
+  useEffect(() => {
+    if (!draft || !text || draft.status !== 'draft') return;
+    const t = setTimeout(() => void setDraftText(draft.id, { body: text.body, subject: text.subject }), 400);
+    return () => clearTimeout(t);
+  }, [draft, text]);
+  useEffect(
+    () => () => {
+      const { draft: d, text: t } = latest.current;
+      if (d?.status === 'draft' && t) void setDraftText(d.id, { body: t.body, subject: t.subject });
+    },
+    [],
+  );
+}
+
+/**
+ * One draft, written out: the person (their name opens their profile) and how it goes, the subject for a new email,
+ * the message, and Send. Once it went, the status in its place.
+ */
+export function DraftItem({
+  draft,
+  text,
+  onText,
+  send,
+  onSend,
+  onRemove,
+  locked,
+  primary,
+}: {
+  draft: OutboundMessage;
+  text: DraftText;
+  onText: (t: DraftText) => void;
+  send?: SendState;
+  onSend: () => void;
+  /** a quiet remove: the draft is dropped (and can be brought back) */
+  onRemove?: () => void;
+  /** another send is going: the editor waits */
+  locked?: boolean;
+  /** Send is the one thing to do here (a single draft), so it is the main button */
+  primary?: boolean;
+}) {
+  const person = useLiveQuery(() => db.people.get(draft.personId), [draft.personId]);
+  // how it goes out, as the editor works it out: a reply in its thread keeps the thread's subject
+  const envelope = useLiveQuery(
+    async () => (draft.channel === 'gmail' ? draftEnvelope(draft) : undefined),
+    [draft.id, draft.channel, draft.externalThreadId],
+  );
+  useSaveEdits(draft, text);
+  const name = person?.displayName ?? draft.toEmail ?? 'Someone';
+  const open = OPEN.has(draft.status) && draft.status !== 'cancelled';
+  const sending = send?.state === 'sending';
+  const how = [CHANNEL_LABELS[draft.channel], MESSAGE_KIND_LABELS[draft.kind]].filter(Boolean).join(' · ');
+  return (
+    <li className="py-3 first:pt-0 last:pb-0 min-w-0" data-testid="send-list-item" data-status={draft.status}>
+      <div className="flex items-center gap-2.5 min-w-0">
+        <Link to={`/people/${draft.personId}`} tabIndex={-1} aria-hidden className="shrink-0">
+          <Avatar name={name} src={person?.photoUrl} id={draft.personId} size={28} />
+        </Link>
+        <div className="min-w-0 flex-1">
+          <Link
+            to={`/people/${draft.personId}`}
+            className="block truncate font-medium text-[14px] leading-tight hover:underline underline-offset-2"
+            data-testid="send-list-to"
+          >
+            {name}
+          </Link>
+          <div className="truncate text-[12px] text-ink-3">
+            {how}
+            {draft.channel === 'gmail' && draft.toEmail ? ` · ${draft.toEmail}` : ''}
+          </div>
+        </div>
+        {open && onRemove && !sending && (
+          <button
+            type="button"
+            onClick={onRemove}
+            className="shrink-0 -mr-1 inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            aria-label={`Remove the draft to ${name}`}
+            title="Remove"
+            data-testid="send-list-remove"
+          >
+            <X size={14} aria-hidden />
+          </button>
+        )}
+      </div>
+      {open ? (
+        <div className="mt-2 space-y-2">
+          {envelope?.threaded && envelope.subject && (
+            <p className="truncate text-[12.5px] text-ink-3" data-testid="send-list-thread">
+              In the thread: {envelope.subject}
+            </p>
+          )}
+          {envelope && !envelope.threaded && (
+            <input
+              type="text"
+              aria-label="Subject"
+              placeholder="Subject"
+              value={text.subject}
+              disabled={sending || locked}
+              onChange={(e) => onText({ ...text, subject: e.target.value })}
+              className="block w-full h-9 rounded-[6px] border border-line bg-canvas px-3 text-[13.5px] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:opacity-60"
+              data-testid="send-list-subject"
+            />
+          )}
+          <GrowingText
+            value={text.body}
+            label={`Message to ${name}`}
+            disabled={sending || locked}
+            onChange={(body) => onText({ ...text, body })}
+          />
+          {draft.needsInput?.length ? (
+            <p className="text-[12.5px] text-warn">Still needs: {draft.needsInput.join(', ')}</p>
+          ) : null}
+          <div className="flex items-start gap-3">
+            <p
+              className="min-w-0 flex-1 text-[12.5px] text-bad"
+              data-testid="send-list-error"
+              aria-live="polite"
+            >
+              {send?.state === 'failed' && send.error ? `Not sent. ${send.error}` : ''}
+            </p>
+            <Button
+              size="sm"
+              variant={primary ? 'primary' : 'secondary'}
+              onClick={onSend}
+              loading={sending}
+              disabled={locked || !text.body.trim()}
+              data-testid="send-list-send"
+            >
+              Send
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <SentLine draft={draft} />
+      )}
+    </li>
+  );
+}
+
+/** What happened to a draft once Send was pressed: sent, on its way (with Undo), or waiting to be sent by hand. */
+function SentLine({ draft }: { draft: OutboundMessage }) {
+  if (draft.status === 'cancelled') return <p className="mt-1.5 text-[12.5px] text-ink-3">Discarded</p>;
+  if (draft.status === 'sent' || draft.status === 'sending' || draft.status === 'approved')
+    return (
+      <p
+        className="mt-1.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-good"
+        data-testid="send-list-sent"
+      >
+        <Check size={13} strokeWidth={3} aria-hidden />
+        {draft.status === 'sent' ? 'Sent' : 'Sending'}
+      </p>
+    );
+  return (
+    <div className="mt-1.5" data-testid="send-list-status">
+      <OutboxStatus draft={draft} compact />
+    </div>
+  );
+}
+
+/** Sends drafts through the card's own send, one at a time, and keeps what happened to each. */
+export function useDraftSender(origin: string, actions: CardActions) {
+  const [states, setStates] = useState<Record<string, SendState>>({});
+  const [busy, setBusy] = useState(false);
+  const set = (id: string, s: SendState | undefined) =>
+    setStates((cur) => {
+      const next = { ...cur };
+      if (s) next[id] = s;
+      else delete next[id];
+      return next;
+    });
+  /** one draft: resolves true when it went (or is on its way) */
+  const sendOne = async (draft: OutboundMessage, text: DraftText): Promise<boolean> => {
+    if (!actions.sendDraft) {
+      set(draft.id, { state: 'failed', error: 'Open it in Drafts to send it.' });
+      return false;
+    }
+    set(draft.id, { state: 'sending' });
+    try {
+      const error = await actions.sendDraft(origin, draft.id, {
+        body: text.body,
+        ...(hasSubject(draft) ? { subject: text.subject || undefined } : {}),
+      });
+      set(draft.id, error ? { state: 'failed', error } : undefined);
+      return !error;
+    } catch (e) {
+      set(draft.id, { state: 'failed', error: e instanceof Error ? e.message : 'That did not go through.' });
+      return false;
+    }
+  };
+  const run = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    setBusy(true);
+    try {
+      return await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { states, busy, sendOne, run };
+}
+
+/**
+ * The drafts create_drafts wrote, all written out to read and change, each with its own Send, and one button that
+ * sends them all now. Nothing moves to another page; what is not sent stays in Drafts.
+ */
+export function SendList({
+  ids,
+  origin,
+  actions,
+}: {
+  ids: string[];
+  /** the run that wrote them, which the sends name */
+  origin: string;
+  actions: CardActions;
+}) {
+  const drafts = useLiveDrafts(ids);
+  const [texts, setTexts] = useState<Record<string, DraftText>>({});
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [done, setDone] = useState<{ sent: number; failed: number; byHand: number }>();
+  const sender = useDraftSender(origin, actions);
+  if (!drafts) return null;
+  const textFor = (d: OutboundMessage) => texts[d.id] ?? textOf(d);
+  const shown = drafts.filter((d) => !removed.includes(d.id));
+  const sendable = shown.filter((d) => d.status === 'draft' || d.status === 'failed');
+  const sendAll = () =>
+    sender.run(async () => {
+      let sent = 0;
+      let failed = 0;
+      let byHand = 0;
+      // one after another, at once: no spacing, no schedule. A limit that stops one says so on that draft.
+      for (const d of sendable) {
+        if (!(await sender.sendOne(d, textFor(d)))) failed++;
+        // a send Orbit could not make itself opened the mail app (or LinkedIn) for the student to send it there
+        else if ((await db.outbound.get(d.id))?.status === 'handed_off') byHand++;
+        else sent++;
+      }
+      setDone({ sent, failed, byHand });
+    });
+  const remove = async (d: OutboundMessage) => {
+    setRemoved((r) => [...r, d.id]);
+    await discardDraft(d.id);
+  };
+  const undoRemove = async (id: string) => {
+    await restoreDraft(id);
+    setRemoved((r) => r.filter((x) => x !== id));
+  };
+  const sendingNow = Object.values(sender.states).some((x) => x.state === 'sending');
+  return (
+    <div data-testid="send-list">
+      {(sendable.length > 1 || sender.busy || done) && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {(sendable.length > 1 || sender.busy) && (
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => void sendAll()}
+              disabled={sender.busy || sendable.length === 0}
+              data-testid="send-list-send-all"
+            >
+              {sender.busy && sendingNow && <Loader2 size={14} className="animate-spin" aria-hidden />}
+              {sender.busy ? 'Sending' : `Send all ${sendable.length} now`}
+            </Button>
+          )}
+          {done && !sender.busy && (
+            <p
+              className={cx('text-[12.5px]', done.failed || done.byHand ? 'text-ink-2' : 'text-good')}
+              data-testid="send-list-done"
+              aria-live="polite"
+            >
+              {[
+                done.sent ? `Sent ${done.sent}.` : '',
+                done.byHand
+                  ? `${done.byHand === 1 ? 'One is' : `${done.byHand} are`} ready to send where ${done.byHand === 1 ? 'it' : 'they'} opened; mark ${done.byHand === 1 ? 'it' : 'each'} sent once ${done.byHand === 1 ? 'it is' : 'they are'}.`
+                  : '',
+                done.failed
+                  ? `${done.failed} not sent, the reason is under ${done.failed === 1 ? 'it' : 'each'}. Unsent drafts stay in Drafts.`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            </p>
+          )}
+        </div>
+      )}
+      {shown.length > 0 && (
+        <ul className="divide-y divide-line-2">
+          {shown.map((d) => (
+            <DraftItem
+              key={d.id}
+              draft={d}
+              text={textFor(d)}
+              onText={(t) => setTexts((cur) => ({ ...cur, [d.id]: t }))}
+              send={sender.states[d.id]}
+              onSend={() => void sender.run(() => sender.sendOne(d, textFor(d)))}
+              onRemove={() => void remove(d)}
+              locked={sender.busy && sender.states[d.id]?.state !== 'sending'}
+            />
+          ))}
+        </ul>
+      )}
+      {removed.length > 0 && (
+        <p className="mt-2 text-[12.5px] text-ink-3" data-testid="send-list-removed">
+          Removed {removed.length === 1 ? 'one draft' : `${removed.length} drafts`}.{' '}
+          <button
+            type="button"
+            className="underline underline-offset-2 hover:text-ink"
+            onClick={() => void Promise.all(removed.map(undoRemove))}
+          >
+            Undo
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}

@@ -23,6 +23,33 @@ async function ask(page: Page, text: string) {
 }
 
 const panel = (page: Page) => page.getByTestId('panel');
+
+/** Drafts to three people, and the card's button that opens them all in full beside the chat. */
+async function followUpEach(page: Page) {
+  await ask(page, 'Draft a message to each of: Hannah Brooks, Lena Novak and Maya Chen');
+  const card = page.getByTestId('result-drafts').last();
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  const step = card.getByTestId('drafts-review-send');
+  await expect(step).toBeVisible();
+  return step;
+}
+
+/** A LinkedIn search for mentors (the demo's live LinkedIn), with its first two people picked. */
+async function pickTwo(page: Page) {
+  await ask(page, 'Connect my LinkedIn.');
+  const widget = page.getByTestId('setup-linkedin');
+  await widget.getByTestId('linkedin-live-connect').click();
+  await expect(widget.getByTestId('linkedin-live-connected')).toContainText('Synced live', {
+    timeout: 20_000,
+  });
+  await ask(page, 'find me mentors at Stripe');
+  const list = page.getByTestId('result-list').last();
+  await expect(list).toBeVisible({ timeout: 20_000 });
+  const boxes = list.getByTestId('pick-person');
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  return list;
+}
 const turns = (page: Page) => page.getByTestId('turn-user');
 
 async function shot(page: Page, name: string) {
@@ -96,58 +123,109 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     });
   });
 
-  test('picked people: routes to each open beside the chat, and their asks open in the same panel', async ({
+  test('picked people: routes to each open beside the chat at once, and the draft is written right there', async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
     await home(page);
-    await ask(page, 'Connect my LinkedIn.');
-    const widget = page.getByTestId('setup-linkedin');
-    await widget.getByTestId('linkedin-live-connect').click();
-    await expect(widget.getByTestId('linkedin-live-connected')).toContainText('Synced live', {
-      timeout: 20_000,
-    });
-    await ask(page, 'find me mentors at Stripe');
-    const list = page.getByTestId('result-list').last();
-    await expect(list).toBeVisible({ timeout: 20_000 });
-    const boxes = list.getByTestId('pick-person');
-    await boxes.nth(0).check();
-    await boxes.nth(1).check();
+    const list = await pickTwo(page);
     const before = await turns(page).count();
     const routes = list.getByTestId('selection-step').filter({ hasText: 'Add and find routes' });
     await expect(routes).toHaveAttribute('data-mode', 'panel');
     await routes.click();
+    // the panel opens at once on the run: each person named while their routes are looked up
     const result = panel(page).getByTestId('panel-result');
-    await expect(result).toHaveAttribute('data-kind', 'routes_many', { timeout: 30_000 });
-    await expect(result.getByTestId('routes-many-person')).toHaveCount(2);
+    await expect(result).toHaveAttribute('data-kind', 'routes_many', { timeout: 10_000 });
+    await shot(page, 'routes-loading');
+    await expect(result.getByTestId('routes-many-person')).toHaveCount(2, { timeout: 30_000 });
+    await expect(result).not.toHaveAttribute('data-pending', 'true');
     expect(await turns(page).count()).toBe(before);
     // the pill says what it did, and opens it again
     await expect(
       list.getByTestId('selection-step').filter({ hasText: /^Added, routes to 2 people/ }),
     ).toBeVisible();
+    // each person once, the way in said plainly, one clear button; no "Next steps" header
+    const first = result.getByTestId('routes-many-person').first();
+    await expect(first.getByTestId('routes-person-name')).toHaveCount(1);
+    await expect(first.getByTestId('routes-primary')).toBeVisible();
+    await expect(result).not.toContainText(/next steps/i);
     await shot(page, 'routes-many');
-    // a step on the card in the panel opens in the panel too, and Back returns to the routes
-    const write = result.locator('[data-testid="next-step"][data-mode="panel"]').first();
-    await write.click();
-    await expect(panel(page).getByTestId('panel-result')).toHaveAttribute('data-kind', /draft|text/, {
-      timeout: 20_000,
-    });
+    // the draft is written under the person, in the same panel, ready to change and send
+    await first.getByTestId('routes-primary').click();
+    const inline = first.getByTestId('routes-draft');
+    await expect(inline).toBeVisible({ timeout: 20_000 });
+    await expect(result).toHaveAttribute('data-kind', 'routes_many');
     expect(await turns(page).count()).toBe(before);
-    await shot(page, 'routes-many-then-draft');
-    // the intro ask is one message: the note to forward is inside it, with no second box beside it
-    const draft = panel(page).getByTestId('panel-result');
-    if ((await draft.getAttribute('data-kind')) === 'draft') {
-      await expect(draft.getByTestId('forward-note')).toHaveCount(0);
-      // sending from the panel goes through the same approval as in the thread
-      const send = draft.getByRole('button', { name: /^(Open email to|Send to) / });
+    const body = inline.getByTestId('send-list-body');
+    if (await body.count()) {
+      await expect(body).not.toHaveValue('');
+      await shot(page, 'routes-many-then-draft');
+      const send = inline.getByTestId('send-list-send');
       if (await send.isEnabled()) {
         await send.click();
-        await expect(draft.getByTestId('result-outcome')).toBeVisible({ timeout: 20_000 });
+        await expect(
+          inline.locator(
+            '[data-testid="send-list-sent"], [data-testid="send-list-status"], [data-testid="send-list-error"]:not(:empty)',
+          ),
+        ).toBeVisible({ timeout: 20_000 });
         expect(await turns(page).count()).toBe(before);
         await shot(page, 'sent-from-panel');
       }
     }
-    await page.getByTestId('panel-back').click();
-    await expect(panel(page).getByTestId('panel-result')).toHaveAttribute('data-kind', 'routes_many');
+  });
+
+  test('drafts to several people open in full beside the chat, and Send all sends them now', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await home(page);
+    const write = await followUpEach(page);
+    const before = await turns(page).count();
+    await write.click();
+    const result = panel(page).getByTestId('panel-result');
+    await expect(result).toHaveAttribute('data-kind', 'drafts', { timeout: 10_000 });
+    const items = result.getByTestId('send-list-item');
+    await expect(items.first()).toBeVisible({ timeout: 30_000 });
+    const n = await items.count();
+    // every draft written out to change; nothing sends anyone to the Drafts page or Send to many
+    await expect(result.getByTestId('send-list-body')).toHaveCount(n);
+    await expect(result).not.toContainText(/Review and schedule/);
+    await expect(result.locator('a[href*="/send"]')).toHaveCount(0);
+    expect(await turns(page).count()).toBe(before);
+    await shot(page, 'drafts');
+    if (n > 1) {
+      const all = result.getByTestId('send-list-send-all');
+      await expect(all).toHaveText(`Send all ${n} now`);
+      await all.click();
+      await expect(result.getByTestId('send-list-done')).toBeVisible({ timeout: 30_000 });
+      await shot(page, 'drafts-sent');
+    }
+    // still beside the chat, and still no new message in the thread
+    await expect(result).toHaveAttribute('data-kind', 'drafts');
+    expect(await turns(page).count()).toBe(before);
+  });
+
+  test('on a phone: the routes and the drafts read cleanly at 390 wide', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await home(page);
+    const list = await pickTwo(page);
+    await list.getByTestId('selection-step').filter({ hasText: 'Add and find routes' }).click();
+    const result = panel(page).getByTestId('panel-result');
+    await expect(result.getByTestId('routes-many-person')).toHaveCount(2, { timeout: 30_000 });
+    // nothing runs off the side
+    const wide = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(await wide()).toBeLessThanOrEqual(1);
+    await shot(page, 'phone-routes');
+    await result.getByTestId('routes-many-person').first().getByTestId('routes-primary').click();
+    await expect(result.getByTestId('routes-draft').first()).toBeVisible({ timeout: 20_000 });
+    expect(await wide()).toBeLessThanOrEqual(1);
+    await shot(page, 'phone-routes-draft');
+    await page.getByTestId('panel-close').click();
+    await (await followUpEach(page)).click();
+    const drafts = panel(page).getByTestId('panel-result');
+    await expect(drafts.getByTestId('send-list-item').first()).toBeVisible({ timeout: 30_000 });
+    expect(await wide()).toBeLessThanOrEqual(1);
+    await shot(page, 'phone-drafts');
   });
 
   test('without a panel to show it (a phone-sized screen still has one): the step never sends a message', async ({

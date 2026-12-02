@@ -30,6 +30,7 @@ import {
 import { Fragment as Frag, type ReactNode, useContext, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { copyText } from '../../../components/approve';
+import { InPanel } from '../../../components/BackLink';
 import { CompanyLogo, LogoText } from '../../../components/CompanyLogo';
 import { CompanyPeopleFound } from '../../../components/CompanyPeopleFound';
 import {
@@ -50,6 +51,8 @@ import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
 import { readClarify } from '../../clarify';
+import { usePanel } from '../../panel/PanelProvider';
+import { rememberPanelResult, resultHref } from '../../panel/results';
 import type { ResultEnvelope, StepRun } from '../../types';
 import { Markdown } from '../Markdown';
 import type { ToolBlock } from '../threadStore';
@@ -84,6 +87,8 @@ import {
   useFold,
 } from './parts';
 import { RolesCard } from './RolesCard';
+import { RoutesPlan, readSlots, StrengthBars } from './RoutesPlan';
+import { SendList } from './SendList';
 import { SetupCard } from './Setup';
 import {
   type PersonView,
@@ -107,7 +112,6 @@ import {
   readPipeline,
   readPrep,
   readRoutes,
-  readRoutesMany,
   readSettings,
   readSetup,
   readSkipped,
@@ -119,9 +123,10 @@ import {
   type WarmIntro,
 } from './shapes';
 import { useStepGo } from './stepGo';
-import { cardSteps, rowsFrom } from './steps';
+import { cardSteps } from './steps';
 
 export { GlassCard, hrefLabel, OpenInApp } from './parts';
+export { StrengthBars } from './RoutesPlan';
 
 export interface CardActions {
   approve: (toolUseId: string, edited?: { body: string; subject?: string }) => Promise<string | undefined>;
@@ -130,6 +135,16 @@ export interface CardActions {
   send: (text: string) => Promise<void> | void;
   /** runs a card button in place, without a turn (plan 37 §4); absent where a card cannot act (a preview) */
   runStep?: (origin: string, step: { label: string; run: StepRun }) => Promise<ResultEnvelope>;
+  /**
+   * Sends one draft a card holds (several drafts at once, or one written under a person on a routes card): `origin`
+   * is the run that wrote it. The same send_draft confirmation and approval as a draft card's own Send; resolves to
+   * the reason it did not go.
+   */
+  sendDraft?: (
+    origin: string,
+    draftId: string,
+    edited?: { body: string; subject?: string },
+  ) => Promise<string | undefined>;
 }
 
 /** The draft a block shows in an editor (a draft card, or a send waiting for approval), for DraftOwnersContext. */
@@ -213,7 +228,7 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
     case 'draft':
       return <DraftCard block={block} env={env} actions={actions} />;
     case 'drafts':
-      return <DraftsCard env={env} actions={actions} />;
+      return <DraftsCard env={env} block={block} actions={actions} />;
     case 'pipeline':
       return <PipelineCard env={env} actions={actions} />;
     case 'routes':
@@ -442,10 +457,30 @@ function useLiveDraft(draftId: string | undefined, given?: OutboundMessage): Out
 
 const OPEN_DRAFT = new Set(['draft', 'failed', 'cancelled']);
 
-function DraftsCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
+/** The names a drafts card is still writing to, while the panel is open on the run. */
+function readWaiting(d: unknown): string[] {
+  const w = (unpack(d) as { waiting?: unknown } | undefined)?.waiting;
+  return Array.isArray(w) ? w.filter((x): x is string => typeof x === 'string') : [];
+}
+
+function DraftsCard({
+  env,
+  block,
+  actions,
+}: {
+  env: ResultEnvelope;
+  block: ToolBlock;
+  actions: CardActions;
+}) {
   const drafts = readDrafts(env.data);
   const skipped = readSkipped(env.data);
+  const waiting = readWaiting(env.data);
+  const inPanel = useContext(InPanel);
   const fold = useFold(drafts);
+  // in the chat the list stays short until the student opens it to read and send; beside the chat it is open
+  const [open, setOpen] = useState(false);
+  const panel = usePanel();
+  if (waiting.length) return <DraftsWaiting names={waiting} />;
   if (!drafts.length && !skipped.length) return <Summary env={env} />;
   // create_drafts: a title that counts what it wrote; list_drafts: its own summary
   const made = skipped.length > 0 || /^Drafted /.test(env.summary);
@@ -455,6 +490,21 @@ function DraftsCard({ env, actions }: { env: ResultEnvelope; actions: CardAction
       : 'No drafts written'
     : firstSentence(env.summary);
   const steps = cardSteps('create_drafts', env);
+  const skippedLine = skipped.length > 0 && (
+    <p className="mt-2 text-[12.5px] text-ink-3" data-testid="drafts-skipped">
+      Skipped {skipped.map((s) => `${s.name} (${s.why})`).join(', ')}.
+    </p>
+  );
+  // what create_drafts wrote: every draft in full, to change and send from here (one by one, or all now)
+  if (made && drafts.length && (inPanel || open))
+    return (
+      <GlassCard kind="drafts">
+        {!inPanel && <CardHead title={title} />}
+        <SendList ids={drafts.map((d) => d.id)} origin={block.toolUseId} actions={actions} />
+        {skippedLine}
+        <NextSteps steps={steps} send={actions.send} />
+      </GlassCard>
+    );
   return (
     <GlassCard kind="drafts">
       <CardHead title={title} href={env.href} />
@@ -479,25 +529,54 @@ function DraftsCard({ env, actions }: { env: ResultEnvelope; actions: CardAction
         ))}
       </ul>
       {fold.more}
-      {skipped.length > 0 && (
-        <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="drafts-skipped">
-          Skipped {skipped.map((s) => `${s.name} (${s.why})`).join(', ')}.
-        </p>
-      )}
-      {/* plan 38: several drafts at once go on to Send to many, where they are read once and spaced out */}
-      {made && drafts.filter((d) => !d.status || d.status === 'draft').length >= 2 && (
-        <Link
-          to={`/send?drafts=${drafts
-            .filter((d) => !d.status || d.status === 'draft')
-            .map((d) => d.id)
-            .join(',')}`}
-          className="mt-2 inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] bg-accent text-[#fdfcfc] text-[13px] font-medium hover:bg-accent-2"
-          data-testid="drafts-schedule-all"
+      {skippedLine}
+      {made && drafts.some((d) => !d.status || d.status === 'draft') && (
+        // read every one in full and send them from here: nothing moves to another page
+        <Button
+          variant="primary"
+          size="sm"
+          className="mt-2"
+          onClick={() => {
+            // beside the chat when there is a panel (the same card, every draft in full); else right here
+            if (!panel) return setOpen(true);
+            rememberPanelResult(block.toolUseId, {
+              toolName: block.toolName,
+              envelope: env,
+              title: `${drafts.length} drafts`,
+            });
+            panel.open(resultHref(block.toolUseId), { focus: true });
+          }}
+          data-testid="drafts-review-send"
         >
-          Review and schedule all
-        </Link>
+          Review and send
+        </Button>
       )}
       <NextSteps steps={steps} send={actions.send} />
+    </GlassCard>
+  );
+}
+
+/** Drafts still being written: each person named, the message drawn quietly until it is there. */
+function DraftsWaiting({ names }: { names: string[] }) {
+  return (
+    <GlassCard kind="drafts">
+      <ul className="divide-y divide-line-2" data-testid="drafts-waiting" aria-busy="true">
+        {names.map((n) => (
+          <li key={n} className="py-3 first:pt-0 last:pb-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Avatar name={n} id={n} size={28} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium text-[14px] leading-tight">{n}</div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-ink-3">
+                  <Loader2 size={11} className="animate-spin" aria-hidden />
+                  Writing
+                </div>
+              </div>
+            </div>
+            <div className="mt-2 h-20 rounded-[6px] bg-line-2 animate-pulse" aria-hidden />
+          </li>
+        ))}
+      </ul>
     </GlassCard>
   );
 }
@@ -725,6 +804,21 @@ function _RouteMeter({ score }: { score: number }) {
 }
 
 function RoutesCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
+  const inPanel = useContext(InPanel);
+  const entry = readRoutes(env.data);
+  const candidates = readPeople(env.data);
+  // beside the chat, one person's routes read like several people's: the way in plainly, and the draft right there
+  if (inPanel && entry.to && !entry.stories.length && !candidates.length)
+    return (
+      <GlassCard kind="routes">
+        <RoutesPlan slots={[{ entry }]} actions={actions} />
+      </GlassCard>
+    );
+  return <RoutesList env={env} actions={actions} />;
+}
+
+/** The routes to one person in the chat: each way in as a row with its own ask. */
+function RoutesList({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
   const { to, routes, stories, warmIntros } = readRoutes(env.data);
   const candidates = readPeople(env.data);
   const sorted = [...routes].sort((a, b) => b.score - a.score);
@@ -818,22 +912,6 @@ function RouteChecks({ to }: { to: Pick<Person, 'id' | 'firstName' | 'displayNam
         </Frag>
       ))}
     </div>
-  );
-}
-
-/** How strong a way in is, as three bars (and its word for a screen reader). */
-export function StrengthBars({ score, label }: { score: number; label: string }) {
-  const lit = score >= 0.67 ? 3 : score >= 0.34 ? 2 : 1;
-  return (
-    <span className="inline-flex shrink-0 items-end gap-[3px]" role="img" aria-label={label} title={label}>
-      {[8, 12, 16].map((h, i) => (
-        <span
-          key={h}
-          className={cx('w-[4px] rounded-[1px]', i < lit ? 'bg-accent' : 'bg-line')}
-          style={{ height: h }}
-        />
-      ))}
-    </span>
   );
 }
 
@@ -965,58 +1043,20 @@ function RouteAsk({
 }
 
 /**
- * Routes to several people at once (the people picked on a list): one block per person with the best way in, the
- * number of other routes, and the step to take, so nobody has to be asked about one at a time.
+ * Routes to several people at once (the people picked on a list): RoutesPlan, a block per person with the best way
+ * in and the one button to press, the draft written right under them. In the side panel the panel's title heads it.
  */
 function RoutesManyCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const entries = readRoutesMany(env.data);
-  if (!entries.length) return <Summary env={env} />;
+  const slots = readSlots(env.data);
+  const inPanel = useContext(InPanel);
+  if (!slots.length) return <Summary env={env} />;
   return (
     <GlassCard kind="routes_many">
-      <CardHead title={`Routes to ${entries.length} people`} href={env.href} />
-      <ol className="divide-y divide-line-2" data-testid="routes-many">
-        {entries.map(({ to, routes, warmIntros }) => {
-          const { rows, rest } = rowsFrom(routes, warmIntros);
-          const best = rows[0];
-          const intro = best && best.r.names.length > 1 ? best.r.names[0] : undefined;
-          const steps = [
-            intro && to ? askForIntro(intro, to.displayName, best?.r.hops[0]?.id, to.id) : undefined,
-            to ? writeTo(to.displayName, undefined, to.id) : undefined,
-          ].filter((s): s is NextStep => !!s);
-          return (
-            <li key={to!.id} className="py-2 first:pt-0 last:pb-0" data-testid="routes-many-person">
-              <div className="flex items-center gap-2 min-w-0">
-                <Avatar name={to!.displayName} src={to!.photoUrl} id={to!.id} size={22} />
-                <Link to={`/people/${to!.id}`} className="font-medium hover:underline truncate">
-                  {to!.displayName}
-                </Link>
-                {to!.linkedinUrl && <LinkedInMark url={to!.linkedinUrl} name={to!.displayName} />}
-                {to!.currentOrganizationRaw && (
-                  <span className="text-[12.5px] text-ink-3 truncate">· {to!.currentOrganizationRaw}</span>
-                )}
-              </div>
-              {best ? (
-                <ol className="mt-1">
-                  <RouteRow r={best.r} warm={best.w} />
-                </ol>
-              ) : rest[0] ? (
-                <ul className="mt-1">
-                  <WarmIntroRow w={rest[0]} />
-                </ul>
-              ) : (
-                <p className="mt-1 text-[12.5px] text-ink-3">No route through people you know yet.</p>
-              )}
-              {rows.length + rest.length > 1 && (
-                <p className="text-[12px] text-ink-3 mt-0.5">
-                  {rows.length + rest.length - 1} more {rows.length + rest.length - 1 === 1 ? 'way' : 'ways'}{' '}
-                  in on the map
-                </p>
-              )}
-              <NextSteps steps={steps} send={actions.send} />
-            </li>
-          );
-        })}
-      </ol>
+      <RoutesPlan
+        slots={slots}
+        actions={actions}
+        head={inPanel ? undefined : <CardHead title={`Warm routes to ${slots.length} people`} />}
+      />
     </GlassCard>
   );
 }

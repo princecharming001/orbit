@@ -682,6 +682,21 @@ export function threadActions(engine: ChatEngine) {
       }));
       return undefined;
     },
+    /**
+     * Send one of the drafts a card holds (several drafts at once, or one written inside a routes card): `origin` is
+     * the run that wrote it, and the send goes through send_draft's confirmation like a draft card's own Send.
+     * Resolves to the reason it did not go, or undefined once it went (or is on its way).
+     */
+    async sendDraft(
+      origin: string,
+      draftId: string,
+      edited?: { body: string; subject?: string },
+    ): Promise<string | undefined> {
+      const result = await engine.approve(origin, edited, { draftId });
+      if (result.kind === 'error') return result.summary;
+      set((s) => ({ historyVersion: s.historyVersion + 1 }));
+      return undefined;
+    },
     async cancel(toolUseId: string) {
       const block = findTool(toolUseId);
       if (!block) return;

@@ -140,6 +140,8 @@ export interface StepRun {
    * to someone), so the tap adds nothing to the thread. Without it the button only says it is done.
    */
   show?: 'panel';
+  /** who the run is about, by name, so the panel can name each one while the tool works (never part of the id) */
+  names?: string[];
 }
 
 /**
@@ -336,8 +338,16 @@ export interface ChatEngine {
     origin: string,
     step: { label: string; run: StepRun },
   ): Promise<ResultEnvelope>;
-  /** Approve a pending confirmation; for send_draft pass the edited text from the card */
-  approve(actionId: string, edited?: { body: string; subject?: string }): Promise<ResultEnvelope>;
+  /**
+   * Approve a pending confirmation; for send_draft pass the edited text from the card. `draftId` sends one of the
+   * drafts a done card holds (several drafts at once, a draft written inside a routes card): the same send_draft
+   * confirmation and approval as a draft card's own Send.
+   */
+  approve(
+    actionId: string,
+    edited?: { body: string; subject?: string },
+    opts?: { draftId?: string },
+  ): Promise<ResultEnvelope>;
   cancel(actionId: string): Promise<void>;
   /** attachments from the "+" menu: the engine routes by kind */
   attach(

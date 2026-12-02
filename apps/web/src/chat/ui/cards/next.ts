@@ -11,11 +11,12 @@ import type { NextStep } from './parts';
  * adds nothing to the thread. Built only when the card knows who it is about by id; by name alone, the step is the
  * message, as before.
  */
-const inPanel = (tool: string, input: Record<string, unknown>, done: string): StepRun => ({
+const inPanel = (tool: string, input: Record<string, unknown>, done: string, names?: string[]): StepRun => ({
   tool,
   input,
   done,
   show: 'panel',
+  ...(names?.length ? { names } : {}),
 });
 
 /** How a kind of message is said in a request the router understands ("Draft a thank you to ..."). */
@@ -108,6 +109,7 @@ export function writeToEach(names: string[], kind?: string, personIds?: string[]
             'create_drafts',
             { personIds: ids, ...(kind && KIND_PHRASE[kind] ? { kind } : {}) },
             `${ids.length} drafts`,
+            list,
           ),
         }
       : {}),
@@ -146,14 +148,14 @@ export function routesToEach(names: string[], personIds?: string[]): NextStep | 
       label: 'Find warm routes',
       message: `Who can introduce me to ${list[0]}`,
       ...(ids?.[0]
-        ? { run: inPanel('find_routes', { personId: ids[0] }, `Routes to ${firstOf(list[0]!)}`) }
+        ? { run: inPanel('find_routes', { personId: ids[0] }, `Routes to ${firstOf(list[0]!)}`, list) }
         : {}),
     };
   return {
     label: 'Find warm routes',
     message: `Find warm routes to each of: ${nameList(list)}`,
     ...(ids && ids.length === list.length
-      ? { run: inPanel('find_routes', { personIds: ids }, `Routes to ${ids.length} people`) }
+      ? { run: inPanel('find_routes', { personIds: ids }, `Routes to ${ids.length} people`, list) }
       : {}),
   };
 }
@@ -207,6 +209,7 @@ export function addPicked(rows: Picked[], then?: 'routes' | 'drafts'): NextStep 
         then === 'routes'
           ? `Added, routes to ${n === 1 ? firstOf(list[0]!.name) : `${n} people`}`
           : `Added, ${n === 1 ? 'a draft' : `${n} drafts`}`,
+        list.map((r) => r.name),
       ),
     };
   if (then && ids.length === n)
