@@ -35,7 +35,6 @@ import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { LensList } from '../components/map/LensList';
 import { MapPersonCard } from '../components/map/MapPersonCard';
-import { PairNoteMenu } from '../components/map/PairNoteMenu';
 import { ReachMutuals } from '../components/map/ReachMutuals';
 import { ReachSearch } from '../components/map/ReachSearch';
 import { RouteBadge } from '../components/map/RouteBadge';
@@ -1531,8 +1530,12 @@ export function MapPage() {
                         </div>
                         <ol className="mt-2 space-y-1.5 text-[13px]">
                           {p.hops.map((h, k) => {
-                            const to = byId.get(h.toId);
-                            const from = byId.get(h.fromId);
+                            // the person searched for need not be someone the student knows yet: their name is known
+                            // from the search, so a hop to them never waits on a placeholder
+                            const named = (id: string) =>
+                              byId.get(id) ?? peopleById.get(id) ?? (id === target.id ? target : undefined);
+                            const to = named(h.toId);
+                            const from = named(h.fromId);
                             // plan 21: past the student's own tie, how well the two know each other, and whether
                             // Orbit is still reading LinkedIn for it
                             const reading = [from?.linkedinMemberId, to?.linkedinMemberId].some((m) => {
@@ -1584,23 +1587,6 @@ export function MapPage() {
                           </p>
                         )}
                       </button>
-                      {/* each route carries its own next step */}
-                      {user && selected && p.hops.length > 1 && (
-                        <div className="px-3 pb-1.5 space-y-1">
-                          {p.hops.slice(1).map((h) => (
-                            <PairNoteMenu
-                              key={`${h.fromId}>${h.toId}`}
-                              userId={user.id}
-                              aId={h.fromId}
-                              bId={h.toId}
-                              aName={byId.get(h.fromId)?.firstName ?? 'They'}
-                              bName={byId.get(h.toId)?.firstName ?? 'them'}
-                              className="block"
-                              named={p.hops.length > 2}
-                            />
-                          ))}
-                        </div>
-                      )}
                       <div className="px-3 pb-3">
                         {p.hops.length > 1 ? (
                           <Button
