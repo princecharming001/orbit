@@ -16,7 +16,7 @@ import { chatTimeLabel } from '../ScheduleChat';
 import { useStartWarmUp } from '../StartWarmUp';
 import { useAutoWarmUp } from '../WarmUpCard';
 import { WarmUpProgress, warmUpProgressSteps } from '../WarmUpProgress';
-import { NextStepPill } from './NextStep';
+import { NextStepPill, WriteFirstButton } from './NextStep';
 import { daysLabel, STAGE_COLOR, wentQuiet } from './shared';
 
 export type ChatRow = { chat: CoffeeChat; person: Person };
@@ -376,13 +376,20 @@ function BoardCard({
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] text-ink-3">
         <CardWhen chat={chat} meetingAt={meetingAt} onSetTime={() => setTime(chat)} />
-        {/* a warm-up says where it stands on its own line below: no second pill for its step */}
-        {next && !(next.kind === 'warm_up_engage' && chat.warmUp && stage === 'warming') && (
-          <NextLink s={next} />
-        )}
+        {/* a warm-up says where it stands on its own line below: no second pill for its step; a first message is a
+          button at the card's foot instead */}
+        {next &&
+          next.kind !== 'new_outreach' &&
+          !(next.kind === 'warm_up_engage' && chat.warmUp && stage === 'warming') && <NextLink s={next} />}
       </div>
       {chat.warmUp && stage === 'warming' && (
         <WarmUpLine chat={chat} warmUp={chat.warmUp} person={person} canAuto={canAuto} />
+      )}
+      {/* the first message is the card's action: a button at its foot, on the right, under where the warm-up stands */}
+      {next?.kind === 'new_outreach' && (
+        <div className="mt-2.5 flex justify-end">
+          <WriteFirstButton s={next} name={person.displayName} />
+        </div>
       )}
       {/* Move to: a quiet menu in the corner, shown on hover (always on touch); dragging the card does the same */}
       <div className="absolute top-2 right-2 z-10 h-7 w-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-within:ring-2 focus-within:ring-accent/40 @3xl:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
@@ -624,7 +631,7 @@ function WarmUpLine({
       : new Date(next.dueAt).toLocaleDateString('en-US', { weekday: 'short' })
     : undefined;
   // one short line: what it is and how far along; the plan (a click away) has the rest
-  // done: the card's next step (the first message) shows as its pill above
+  // done: the card's next step (the first message) is the button at the card's foot
   const words = over
     ? 'Warmed up'
     : running

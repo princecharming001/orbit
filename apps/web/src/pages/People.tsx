@@ -324,23 +324,28 @@ export function People() {
               />
             </summary>
             {/* the stages in the order a chat moves through them, down the first column then the second: one aligned
-              row each (dot, name, what it means), on the page itself, no grey box */}
+              row each (dot, name, what it means), on the page itself, no grey box. The dot sits on the name's line;
+              the names share one width, so every description starts at the same place. On a phone the description
+              goes under its name. */}
             <dl
-              className="mt-2 grid gap-x-10 border-y border-line-2 py-3 @[40rem]:grid-flow-col @[40rem]:grid-cols-2"
+              className="mt-2 grid gap-x-8 gap-y-2 border-y border-line-2 px-3 py-3 @[40rem]:grid-flow-col @[40rem]:grid-cols-2 @[40rem]:gap-y-1.5"
               style={{ gridTemplateRows: `repeat(${Math.ceil(STAGE_ORDER.length / 2)}, auto)` }}
+              data-testid="stage-legend-list"
             >
               {STAGE_ORDER.map((st) => (
                 <div
                   key={st}
-                  className="grid grid-cols-[8px_9.5rem_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 leading-snug"
+                  className="grid grid-cols-[8px_minmax(0,1fr)] gap-x-2.5 leading-snug @[40rem]:grid-cols-[8px_8.5rem_minmax(0,1fr)]"
+                  data-testid="stage-legend-row"
                 >
-                  <span
-                    className="h-2 w-2 self-center rounded-full"
-                    style={{ background: STAGE_COLOR[st] }}
-                    aria-hidden
-                  />
+                  {/* as tall as one line, so the dot is centred on the first line whatever wraps */}
+                  <span className="flex h-[1.375em] items-center" aria-hidden>
+                    <span className="h-2 w-2 rounded-full" style={{ background: STAGE_COLOR[st] }} />
+                  </span>
                   <dt className="font-medium whitespace-nowrap">{STAGE_LABELS[st]}</dt>
-                  <dd className="min-w-0 text-ink-2">{STAGE_HELP[st]}</dd>
+                  <dd className="col-start-2 min-w-0 text-ink-2 @[40rem]:col-start-auto @[40rem]:whitespace-nowrap">
+                    {STAGE_HELP[st]}
+                  </dd>
                 </div>
               ))}
             </dl>

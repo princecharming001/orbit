@@ -1619,7 +1619,8 @@ test.describe('Setup without Google', () => {
     await expect(page.getByTestId('fact-conflict')).toHaveCount(2);
     await page.getByRole('button', { name: 'Delete fact: She grew up in Chicago' }).click();
     await expect(page.getByTestId('fact-conflict')).toHaveCount(0);
-    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByTestId('toasts')).toContainText('Not now for Daniel');
+    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
     await expect(page.getByRole('button', { name: 'Delete fact: She grew up in Chicago' })).toBeVisible();
     await expect(page.getByTestId('fact-conflict')).toHaveCount(2);
   });
@@ -1782,7 +1783,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(page.getByText('Coming up').locator('..').getByText(name)).toBeVisible();
   });
 
-  test('the next-step card puts people away: Not now on one, Hide this card for all, and it stays put', async ({
+  test('the people you added are a strip of small cards: an X puts one away in one click, with Undo, and it stays put', async ({
     page,
   }) => {
     await newStudent(page);
@@ -1791,15 +1792,23 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     });
     await addByHand(page, 'Rhea Kapoor', 'Ramp', { linkedin: 'https://www.linkedin.com/in/rhea-kapoor-r' });
     await openDrafts(page);
-    const next = page.getByTestId('drafts-to-write');
-    await expect(next.getByTestId('drafts-to-write-row')).toHaveCount(2);
-    const daniel = next.getByTestId('drafts-to-write-row').filter({ hasText: 'Daniel Kim' });
-    await daniel.getByTestId('drafts-to-write-row-menu').click();
-    await page.getByTestId('drafts-to-write-skip').click();
-    await expect(next.getByTestId('drafts-to-write-row')).toHaveCount(1);
-    await expect(next).not.toContainText('Daniel Kim');
-    await next.getByTestId('drafts-to-write-menu').click();
-    await page.getByTestId('drafts-to-write-hide').click();
+    const strip = page.getByTestId('drafts-to-write');
+    const cards = strip.getByTestId('strip-card');
+    await expect(cards).toHaveCount(2);
+    // a quiet label, no menus: each card has its X and its check
+    await expect(strip.getByRole('heading', { name: 'People you added' })).toBeVisible();
+    await expect(strip.getByRole('button', { name: /^more/i })).toHaveCount(0);
+    const daniel = cards.filter({ hasText: 'Daniel Kim' });
+    await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName('Write to Daniel');
+    await daniel.getByTestId('strip-dismiss').click();
+    await expect(cards).toHaveCount(1);
+    await expect(strip).not.toContainText('Daniel Kim');
+    await expect(page.getByTestId('toasts')).toContainText('Not now for Daniel');
+    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
+    await expect(cards).toHaveCount(2);
+    await daniel.getByTestId('strip-dismiss').click();
+    await expect(cards).toHaveCount(1);
+    await cards.filter({ hasText: 'Rhea Kapoor' }).getByTestId('strip-dismiss').click();
     await expect(page.getByTestId('drafts-to-write')).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole('tab', { name: /^to send/i })).toBeVisible();
@@ -1817,14 +1826,14 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await openDrafts(page);
     const next = page.getByTestId('drafts-to-write');
     await expect(next).toContainText('Daniel Kim');
-    await expect(next.getByTestId('drafts-write')).toHaveText(/^Write to Daniel$/);
+    await expect(next.getByTestId('strip-do')).toHaveAccessibleName('Write to Daniel');
     // he is on the Pipeline at To contact (so Discover, which leaves out people already there, does not list him)
     await page.goto('pipeline');
     await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: 'Daniel Kim' })).toHaveCount(
       1,
     );
     await openDrafts(page);
-    await page.getByTestId('drafts-write').click();
+    await page.getByTestId('drafts-to-write').getByTestId('strip-do').click();
     await expect(page.getByTestId('warmup-choice')).toBeVisible();
     await page.getByTestId('warmup-skip').click();
     const box = page.getByLabel('Message body');

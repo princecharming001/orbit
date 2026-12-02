@@ -1,12 +1,12 @@
 import type { OutboundStatus, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check } from 'lucide-react';
+import { Check, PenLine } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { nextStepPhrase, SUGGESTION_KIND_LABELS } from '../../engine/today';
 import { useSession } from '../../state/session';
-import { Drawer, useLastToastAt } from '../../ui';
+import { Button, cx, Drawer, useLastToastAt } from '../../ui';
 import { NeedsYouCard } from '../NeedsYouCard';
 import { SuggestionCard } from '../SuggestionCard';
 
@@ -44,28 +44,67 @@ export function useOpenNextStep(): (suggestionId: string) => void {
  * right here, in a panel over the page (NextStepPanel, which the page renders once), with the same card Drafts shows.
  */
 export function NextStepPill({ s }: { s: Suggestion }) {
-  const [params, setParams] = useSearchParams();
+  const { open, expanded } = useStepButton(s);
   return (
     <button
       type="button"
-      onClick={(e) => {
-        // the card or the row it sits on opens the person on a click of its own: this click is not that one
-        e.stopPropagation();
-        // some browsers do not focus a clicked button: the panel hands focus back to this pill when it closes
-        e.currentTarget.focus();
-        const next = new URLSearchParams(params);
-        next.set(NEXT_PARAM, s.id);
-        setParams(next, { state: OPENED_HERE });
-      }}
+      onClick={open}
       className="relative z-10 inline-flex items-center gap-1 rounded-full bg-accent-soft text-accent px-2 h-6 text-[12px] font-medium whitespace-nowrap cursor-pointer hover:bg-accent hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
       title="Do this here"
       aria-haspopup="dialog"
-      aria-expanded={params.get(NEXT_PARAM) === s.id}
+      aria-expanded={expanded}
       data-testid="chat-next"
     >
       {SUGGESTION_KIND_LABELS[s.kind].label}
     </button>
   );
+}
+
+/**
+ * A first message as the card's action: a real button with a pen ("Write first message"), at the foot of a board
+ * card, rather than a chip that reads like a label. It opens the step in the same panel the pill does.
+ */
+export function WriteFirstButton({
+  s,
+  name,
+  className,
+}: {
+  s: Suggestion;
+  name: string;
+  className?: string;
+}) {
+  const { open, expanded } = useStepButton(s);
+  return (
+    <Button
+      size="sm"
+      variant="secondary"
+      onClick={open}
+      className={cx('relative z-10', className)}
+      aria-label={`Write the first message to ${name}`}
+      aria-haspopup="dialog"
+      aria-expanded={expanded}
+      data-testid="chat-next"
+      data-kind={s.kind}
+    >
+      <PenLine size={14} className="text-accent" aria-hidden />
+      Write first message
+    </Button>
+  );
+}
+
+/** A click that opens this step in the panel over the page, and whether it is the one open now. */
+function useStepButton(s: Suggestion) {
+  const [params, setParams] = useSearchParams();
+  const open = (e: React.MouseEvent<HTMLButtonElement>) => {
+    // the card or the row it sits on opens the person on a click of its own: this click is not that one
+    e.stopPropagation();
+    // some browsers do not focus a clicked button: the panel hands focus back to this button when it closes
+    e.currentTarget.focus();
+    const next = new URLSearchParams(params);
+    next.set(NEXT_PARAM, s.id);
+    setParams(next, { state: OPENED_HERE });
+  };
+  return { open, expanded: params.get(NEXT_PARAM) === s.id };
 }
 
 /** What the panel says for a moment when its step was dealt with and nothing else on the page said so. */

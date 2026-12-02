@@ -1,6 +1,8 @@
 /**
  * A warm-up's progress as a thin segmented bar: one segment per step, with a small node where each step falls. Done
- * steps are filled, the next step has a ring, later steps are light. Hovering or focusing a node names the step with
+ * steps are filled, the next step has a ring, later steps are light. A step skipped on the way (no post to like, a
+ * comment left out) reads as passed once a later step is done or next, so the bar is full up to where the warm-up
+ * stands, with no grey gap; the line up to the next step is filled too. Hovering or focusing a node names the step with
  * its day and where it stands ("Viewed Sean's profile · Mon", "Comment on that post · waiting for your OK"); a click
  * or a tap on it opens the plan (`onOpen`), as a tap anywhere on the bar does where the bar sits on a card.
  *
@@ -133,6 +135,18 @@ export function warmUpProgressSteps(o: {
   return out;
 }
 
+/**
+ * Which steps the bar draws filled: the done ones, and a skipped one that the warm-up has gone past (a later step is
+ * done or next). A skipped step still to come stays light; its words still say it was skipped.
+ */
+export function filledSteps(steps: ProgressStep[]): boolean[] {
+  let reached = -1;
+  steps.forEach((s, i) => {
+    if (s.state === 'done' || s.state === 'next') reached = i;
+  });
+  return steps.map((s, i) => s.state === 'done' || (s.state === 'skipped' && i < reached));
+}
+
 export function WarmUpProgress({
   steps,
   auto,
@@ -147,7 +161,8 @@ export function WarmUpProgress({
   className?: string;
 }) {
   if (!steps.length) return null;
-  const done = steps.filter((s) => s.state === 'done').length;
+  const filled = filledSteps(steps);
+  const done = filled.filter(Boolean).length;
   return (
     <div
       className={cx('relative z-20 flex items-center h-[7px]', className)}
@@ -155,16 +170,22 @@ export function WarmUpProgress({
       aria-label={`Warm-up steps, ${done} of ${steps.length} done`}
       data-testid="warmup-bar"
     >
-      {steps.map((s) => (
+      {steps.map((s, i) => (
         <Fragment key={s.key}>
           <span
             className={cx(
               'h-[3px] min-w-[6px] flex-1 rounded-full mr-[3px]',
-              s.state === 'done' ? (auto ? 'bg-accent' : 'bg-ink-3') : 'bg-line-2',
+              // the line up to the next step is filled once the step before it is: the bar reads "you are here"
+              filled[i] || (s.state === 'next' && i > 0 && filled[i - 1])
+                ? auto
+                  ? 'bg-accent'
+                  : 'bg-ink-3'
+                : 'bg-line-2',
             )}
             aria-hidden
             data-testid="warmup-bar-segment"
             data-state={s.state}
+            data-filled={filled[i] || (s.state === 'next' && i > 0 && filled[i - 1]) || undefined}
           />
           <Tooltip text={s.text} className="inline-flex shrink-0 -my-[8.5px] -ml-[8.5px] -mr-[5.5px]">
             <button
@@ -179,11 +200,12 @@ export function WarmUpProgress({
               }}
               data-testid="warmup-bar-node"
               data-state={s.state}
+              data-filled={filled[i] || undefined}
             >
               <span
                 className={cx(
                   'block size-[7px] rounded-full transition-transform group-hover/node:scale-125 group-focus-visible/node:scale-125',
-                  s.state === 'done'
+                  filled[i]
                     ? auto
                       ? 'bg-accent'
                       : 'bg-ink-3'
