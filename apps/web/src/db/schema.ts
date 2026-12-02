@@ -96,6 +96,22 @@ export interface KV {
 }
 
 /** The student's own closeness rating of a person, 1 ("barely know") to 5 ("very close") (plan 16 §3.5). */
+/**
+ * A next action the student put away from the suggestion strip (core suggestions/nextAction.ts), under the action's
+ * key. Undo sets `deletedAt`. Synced to the account (orbit.action_dismissals) through /sync/push and /sync/pull.
+ */
+export interface ActionDismissalRow {
+  id: string;
+  userId: string;
+  personId?: string;
+  actionKey: string;
+  kind: import('@orbit/core').NextActionKind;
+  dismissedAt: string;
+  deletedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface TieLabelRow {
   personId: string;
   userId: string;
@@ -515,6 +531,7 @@ export class OrbitDB extends Dexie {
   chatActions!: EntityTable<ChatAction, 'id'>;
   userGoals!: EntityTable<Goal, 'id'>;
   tieLabels!: EntityTable<TieLabelRow, 'personId'>;
+  actionDismissals!: EntityTable<ActionDismissalRow, 'id'>;
   tieScores!: EntityTable<TieScoreRow, 'personId'>;
   dossiers!: EntityTable<Dossier, 'id'>;
   personIdentities!: EntityTable<PersonIdentityRow, 'id'>;
@@ -749,6 +766,10 @@ export class OrbitDB extends Dexie {
     // its steps; the chat's own warm-up plan mirrors the run (engine/warmupMirror.ts)
     this.version(21).stores({
       warmups: 'id, userId, personId, status',
+    });
+    // the suggestion strip's dismissals (engine/nextActions.ts)
+    this.version(22).stores({
+      actionDismissals: 'id, userId, actionKey, personId',
     });
   }
 }

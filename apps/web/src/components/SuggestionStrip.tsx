@@ -1,26 +1,37 @@
 /**
- * A short row of suggested people, as small cards in a strip that scrolls sideways and snaps: each card has the
- * person's photo, their name (a link to their page), one short line, an X that puts the suggestion away in one click
- * and a check that does it. A quiet label above, and on a wide screen two round arrows that page the strip while
+ * A short row of suggested next actions, as small tiles in a strip that scrolls sideways and snaps (option 5 of
+ * docs/suggestion-options.html, "tinted tiles", the owner's pick): soft grey tiles with no border, the person's photo,
+ * their name (a link to their page) and one line on top, then the exact action ("Email Isa about product roles at
+ * Stealth Startup"), and at the foot why now on the left, a ringed X that puts it away in one click and a green check
+ * that does it on the right. A quiet label above, and on a wide screen two round arrows that page the strip while
  * there is more to see. No menus and no big header.
  *
- * Self-contained, so its look can be swapped in one place (docs/suggestion-options.html, option 1: compact row
- * cards).
+ * Self-contained, so its look can be swapped in one place.
  */
 import type { Person } from '@orbit/core';
 import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar, cx } from '../ui';
 
 export interface StripItem {
+  /** one tile per key */
+  key: string;
   person: Person;
-  /** one short line under the name ("Cadence · Stealth Startup") */
+  /** one short line under the name ("Product Manager · Stealth Startup") */
   line?: string;
-  /** what the check does, said to a screen reader and on hover ("Write to Isa") */
-  doLabel: string;
+  /** the exact action, with the person in it ("LinkedIn connection request to Lena") */
+  action: string;
+  /** a small mark for the action's kind, before its words */
+  icon?: ReactNode;
+  /** why now, at the foot on the left ("Added today", "No reply in 6 business days") */
+  note?: string;
+  /** what the check does, said to a screen reader and on hover; the action's words by default */
+  doLabel?: string;
   onDo: () => void;
-  /** what the X does ("Not now for Isa Jailani") */
+  /** the check is working (an intro ask being drafted) */
+  busy?: boolean;
+  /** what the X does ("Not now: Email Isa ...") */
   dismissLabel: string;
   onDismiss: () => void;
 }
@@ -76,27 +87,45 @@ export function SuggestionStrip({
       >
         {items.map((it) => (
           <div
-            key={it.person.id}
-            className="pop-in flex w-[296px] max-w-[86%] shrink-0 snap-start items-center gap-2.5 rounded-[10px] border border-line bg-canvas py-2.5 pl-3 pr-2.5 shadow-[var(--shadow-card)]"
+            key={it.key}
+            className="pop-in flex w-[288px] max-w-[86%] shrink-0 snap-start flex-col gap-2.5 rounded-[12px] bg-canvas-2 p-3"
             data-testid="strip-card"
           >
-            <Avatar name={it.person.displayName} src={it.person.photoUrl} id={it.person.id} size={36} />
-            <div className="min-w-0 flex-1">
-              <Link
-                to={`/people/${it.person.id}`}
-                className="block truncate text-[13.5px] font-medium hover:underline"
-              >
-                {it.person.displayName}
-              </Link>
-              {it.line && <div className="truncate text-[12px] text-ink-3">{it.line}</div>}
+            <div className="flex items-center gap-2.5">
+              <Avatar name={it.person.displayName} src={it.person.photoUrl} id={it.person.id} size={34} />
+              <div className="min-w-0 flex-1">
+                <Link
+                  to={`/people/${it.person.id}`}
+                  className="block truncate text-[13.5px] font-medium hover:underline"
+                >
+                  {it.person.displayName}
+                </Link>
+                {it.line && <div className="truncate text-[12px] text-ink-3">{it.line}</div>}
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <IconButton label={it.dismissLabel} onClick={it.onDismiss} testId="strip-dismiss">
-                <X size={15} aria-hidden />
-              </IconButton>
-              <IconButton label={it.doLabel} onClick={it.onDo} primary testId="strip-do">
-                <Check size={15} strokeWidth={2.25} aria-hidden />
-              </IconButton>
+            <p
+              className="flex min-h-[2.75em] items-start gap-1.5 text-[13px] leading-snug"
+              data-testid="strip-action"
+            >
+              {it.icon && <span className="mt-[2px] shrink-0 text-accent">{it.icon}</span>}
+              <span className="line-clamp-2">{it.action}</span>
+            </p>
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-[12px] text-ink-2">{it.note}</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <IconButton label={it.dismissLabel} onClick={it.onDismiss} testId="strip-dismiss">
+                  <X size={14} aria-hidden />
+                </IconButton>
+                <IconButton
+                  label={it.doLabel ?? it.action}
+                  onClick={it.onDo}
+                  primary
+                  busy={it.busy}
+                  testId="strip-do"
+                >
+                  <Check size={14} strokeWidth={2.25} aria-hidden />
+                </IconButton>
+              </div>
             </div>
           </div>
         ))}
@@ -109,26 +138,30 @@ function IconButton({
   label,
   onClick,
   primary,
+  busy,
   testId,
   children,
 }: {
   label: string;
   onClick: () => void;
   primary?: boolean;
+  busy?: boolean;
   testId?: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={busy}
+      aria-busy={busy || undefined}
       aria-label={label}
       title={label}
       className={cx(
-        'inline-grid size-8 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-1',
+        'inline-grid size-8 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-1 disabled:cursor-progress',
         primary
           ? 'bg-accent text-[#fdfcfc] shadow-[var(--shadow-pill)] hover:bg-accent-2'
-          : 'text-ink-3 hover:bg-canvas-2 hover:text-ink',
+          : 'border border-line bg-canvas text-ink-3 shadow-[var(--shadow-pill)] hover:bg-canvas hover:text-ink',
       )}
       data-testid={testId}
     >
@@ -146,7 +179,7 @@ function ArrowButton({
   label: string;
   disabled: boolean;
   onClick: () => void;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <button

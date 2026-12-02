@@ -1,0 +1,122 @@
+/**
+ * The suggestion strip's actions in the browser: core's nextActions (suggestions/nextAction.ts) over what this browser
+ * holds, the student's dismissals (actionDismissals, synced to the account through /sync/push and /sync/pull), and
+ * what the check does for each kind. Nothing here sends: the check opens the message to review, or the intro ask's
+ * card in Drafts.
+ */
+import { type NextAction, newId, nextActions, type User } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { type ActionDismissalRow, db } from '../db/schema';
+import { requestIntro } from './drafts';
+
+/** Where the people put away from the old "write to the people you added" card were kept: still honoured. */
+export const TO_WRITE_SKIP = (userId: string) => `drafts:toWrite:skip:${userId}`;
+
+/** The keys of the actions the student put away (and not taken back). */
+export async function dismissedKeys(userId: string): Promise<Set<string>> {
+  const [rows, legacy] = await Promise.all([
+    db.actionDismissals.where('userId').equals(userId).toArray(),
+    db.kv.get(TO_WRITE_SKIP(userId)),
+  ]);
+  const keys = new Set(rows.filter((r) => !r.deletedAt).map((r) => r.actionKey));
+  for (const id of (legacy?.value as string[] | undefined) ?? []) keys.add(`first:${id}`);
+  return keys;
+}
+
+/** Every action worth a tile for this student now, read live from the database. */
+export async function loadNextActions(userId: string, now = new Date()): Promise<NextAction[]> {
+  const [
+    people,
+    chats,
+    suggestions,
+    outbound,
+    recommendations,
+    goals,
+    recruiting,
+    settings,
+    user,
+    dismissed,
+  ] = await Promise.all([
+    db.people.where('userId').equals(userId).toArray(),
+    db.chats.where('userId').equals(userId).toArray(),
+    db.suggestions.where('userId').equals(userId).toArray(),
+    db.outbound.where('userId').equals(userId).toArray(),
+    db.recommendations.where('userId').equals(userId).toArray(),
+    db.userGoals.where('userId').equals(userId).toArray(),
+    db.goals.get(userId),
+    db.settings.get(userId),
+    db.users.get(userId),
+    dismissedKeys(userId),
+  ]);
+  const subjects = new Map<string, string>();
+  const threadIds = chats.filter((c) => c.stage === 'outreach_sent' && c.threadId).map((c) => c.threadId!);
+  if (threadIds.length) {
+    const threads = await db.threads.bulkGet(threadIds);
+    for (const c of chats) {
+      const t = c.threadId ? threads[threadIds.indexOf(c.threadId)] : undefined;
+      if (t?.subject) subjects.set(c.id, t.subject);
+    }
+  }
+  return nextActions({
+    now,
+    tz: user?.timezone,
+    people,
+    chats,
+    suggestions,
+    outbound,
+    recommendations,
+    goals,
+    recruiting,
+    settings,
+    subjects,
+    dismissed,
+  });
+}
+
+export function useNextActions(userId: string | undefined): NextAction[] | undefined {
+  return useLiveQuery(async () => (userId ? loadNextActions(userId) : []), [userId]);
+}
+
+/** Put one action away; returns the row's id, for Undo. */
+export async function dismissAction(userId: string, a: NextAction, now = new Date()): Promise<string> {
+  const row: ActionDismissalRow = {
+    id: newId('dis'),
+    userId,
+    personId: a.personId,
+    actionKey: a.key,
+    kind: a.kind,
+    dismissedAt: now.toISOString(),
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  };
+  await db.actionDismissals.add(row);
+  return row.id;
+}
+
+/** Undo: the action is back on the strip (on every device, through the sync). */
+export async function undoDismissAction(id: string, now = new Date()): Promise<void> {
+  await db.actionDismissals.update(id, { deletedAt: now.toISOString(), updatedAt: now.toISOString() });
+}
+
+/**
+ * Where the check goes for an action: the person's page with that message opening in the composer (on the action's
+ * channel), or, for an intro ask, the ask drafted as a card and opened in Drafts.
+ */
+export async function actionTarget(user: User, a: NextAction): Promise<string> {
+  const channel = a.channel === 'email' ? 'gmail' : 'linkedin';
+  switch (a.kind) {
+    case 'intro_ask': {
+      if (a.viaPersonId) {
+        const r = await requestIntro(user, a.viaPersonId, a.personId);
+        if (r) return `/inbox?card=${r.suggestion.id}`;
+      }
+      return `/people/${a.personId}`;
+    }
+    case 'follow_up':
+      return `/people/${a.personId}?draft=bump&channel=${channel}`;
+    case 'thank_you':
+      return `/people/${a.personId}?draft=thank_you&channel=${channel}`;
+    default:
+      return `/people/${a.personId}?draft=outreach&channel=${channel}`;
+  }
+}

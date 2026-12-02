@@ -296,6 +296,15 @@ export const PULL_TABLES: PullTable[] = [
     extra: WARMUP_STEPS_SQL,
     map: (r) => ({ ...warmupRunFrom(r) }),
   },
+  // the suggestion strip's next actions the student put away (core suggestions/nextAction.ts); Undo sets deleted_at,
+  // which reaches the browser as a deletion
+  {
+    table: 'action_dismissals',
+    key: 'id',
+    cursor: 'updated_at',
+    deletedWhen: 't.deleted_at is not null',
+    omit: ['deleted_at'],
+  },
 ];
 
 export const PULL_BY_NAME = new Map(PULL_TABLES.map((t) => [t.table, t]));

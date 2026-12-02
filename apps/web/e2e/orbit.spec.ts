@@ -1793,7 +1793,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(page.getByText('Coming up').locator('..').getByText(name)).toBeVisible();
   });
 
-  test('the people you added are a strip of small cards: an X puts one away in one click, with Undo, and it stays put', async ({
+  test('the next steps are a strip of tiles that each say the exact action: an X puts one away in one click, with Undo, and it stays put', async ({
     page,
   }) => {
     await newStudent(page);
@@ -1805,15 +1805,20 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     const strip = page.getByTestId('drafts-to-write');
     const cards = strip.getByTestId('strip-card');
     await expect(cards).toHaveCount(2);
-    // a quiet label, no menus: each card has its X and its check
-    await expect(strip.getByRole('heading', { name: 'People you added' })).toBeVisible();
+    // a quiet label, no menus: each tile says the exact action (LinkedIn only and not connected: a connection
+    // request), with its X and its check
+    await expect(strip.getByRole('heading', { name: 'Next steps' })).toBeVisible();
     await expect(strip.getByRole('button', { name: /^more/i })).toHaveCount(0);
     const daniel = cards.filter({ hasText: 'Daniel Kim' });
-    await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName('Write to Daniel');
+    await expect(daniel.getByTestId('strip-action')).toHaveText('LinkedIn connection request to Daniel');
+    await expect(daniel).toContainText('Added today');
+    await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName(
+      'LinkedIn connection request to Daniel',
+    );
     await daniel.getByTestId('strip-dismiss').click();
     await expect(cards).toHaveCount(1);
     await expect(strip).not.toContainText('Daniel Kim');
-    await expect(page.getByTestId('toasts')).toContainText('Not now for Daniel');
+    await expect(page.getByTestId('toasts')).toContainText('Put away for now. Daniel is still in People.');
     await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
     await expect(cards).toHaveCount(2);
     await daniel.getByTestId('strip-dismiss').click();
@@ -1823,6 +1828,25 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await page.reload();
     await expect(page.getByRole('tab', { name: /^to send/i })).toBeVisible();
     await expect(page.getByTestId('drafts-to-write')).toHaveCount(0);
+  });
+
+  test('a next step with an email address says what the email is about, and its check opens that email to review', async ({
+    page,
+  }) => {
+    await newStudent(page);
+    await addByHand(page, 'Maya Chen', 'Ramp', { email: 'maya.chen@ramp.com' });
+    await openDrafts(page);
+    const tile = page
+      .getByTestId('drafts-to-write')
+      .getByTestId('strip-card')
+      .filter({ hasText: 'Maya Chen' });
+    await expect(tile.getByTestId('strip-action')).toHaveText(/^Email Maya about .*Ramp$/);
+    await tile.getByTestId('strip-do').click();
+    // her page, with the email open in the composer: nothing went out
+    await expect(page).toHaveURL(/\/people\//, { timeout: 20_000 });
+    await expect(page.getByLabel('Message body')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByLabel('Subject')).toBeVisible();
+    await expect(page.getByTestId('toasts')).not.toContainText(/sent/i);
   });
 
   test('a first message started on a person page survives leaving it, and is findable on Drafts', async ({
@@ -1836,7 +1860,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await openDrafts(page);
     const next = page.getByTestId('drafts-to-write');
     await expect(next).toContainText('Daniel Kim');
-    await expect(next.getByTestId('strip-do')).toHaveAccessibleName('Write to Daniel');
+    await expect(next.getByTestId('strip-do')).toHaveAccessibleName('LinkedIn connection request to Daniel');
     // he is on the Pipeline at To contact (so Discover, which leaves out people already there, does not list him)
     await page.goto('pipeline');
     await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: 'Daniel Kim' })).toHaveCount(

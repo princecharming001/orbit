@@ -22314,6 +22314,15 @@ var PULL_TABLES = [
     omit: WARMUP_PRIVATE_COLUMNS,
     extra: WARMUP_STEPS_SQL,
     map: (r) => ({ ...warmupRunFrom(r) })
+  },
+  // the suggestion strip's next actions the student put away (core suggestions/nextAction.ts); Undo sets deleted_at,
+  // which reaches the browser as a deletion
+  {
+    table: "action_dismissals",
+    key: "id",
+    cursor: "updated_at",
+    deletedWhen: "t.deleted_at is not null",
+    omit: ["deleted_at"]
   }
 ];
 var PULL_BY_NAME = new Map(PULL_TABLES.map((t) => [t.table, t]));
@@ -47184,7 +47193,26 @@ var PUSH = {
   drafts: { table: "drafts", write: "update", key: "id", fields: {} },
   // an edit the browser recorded as it sent (plan 29 §B2.4): handled by pushDraftEdit, one row per draft
   draft_edits: { table: "draft_edits", write: "upsert", key: "id", fields: {} },
-  memories: { table: "memories", write: "none", del: "hard", key: "id", fields: {} }
+  memories: { table: "memories", write: "none", del: "hard", key: "id", fields: {} },
+  // a next action put away from the suggestion strip (core suggestions/nextAction.ts); Undo sets deletedAt
+  action_dismissals: {
+    table: "action_dismissals",
+    write: "upsert",
+    key: "id",
+    required: ["actionKey", "kind"],
+    fields: { deletedAt: f("deleted_at", "timestamptz", tsS.nullable()) },
+    insertOnly: {
+      actionKey: f("action_key", "text", z10.string().trim().min(1).max(300)),
+      kind: f(
+        "kind",
+        "text",
+        z10.enum(["email", "linkedin_connect", "linkedin_message", "follow_up", "intro_ask", "thank_you"])
+      ),
+      // the person it was for: theirs, or left out (a person only the browser knows yet) rather than refusing the row
+      personId: lenient(f("person_id", "uuid", uuidS.nullable(), "people")),
+      dismissedAt: f("dismissed_at", "timestamptz", tsS)
+    }
+  }
 };
 var ChangeError = class extends Error {
   constructor(code, message) {

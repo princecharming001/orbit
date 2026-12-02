@@ -636,6 +636,25 @@ export const PUSH: Record<string, PushSpec> = {
   // an edit the browser recorded as it sent (plan 29 §B2.4): handled by pushDraftEdit, one row per draft
   draft_edits: { table: 'draft_edits', write: 'upsert', key: 'id', fields: {} },
   memories: { table: 'memories', write: 'none', del: 'hard', key: 'id', fields: {} },
+  // a next action put away from the suggestion strip (core suggestions/nextAction.ts); Undo sets deletedAt
+  action_dismissals: {
+    table: 'action_dismissals',
+    write: 'upsert',
+    key: 'id',
+    required: ['actionKey', 'kind'],
+    fields: { deletedAt: f('deleted_at', 'timestamptz', tsS.nullable()) },
+    insertOnly: {
+      actionKey: f('action_key', 'text', z.string().trim().min(1).max(300)),
+      kind: f(
+        'kind',
+        'text',
+        z.enum(['email', 'linkedin_connect', 'linkedin_message', 'follow_up', 'intro_ask', 'thank_you']),
+      ),
+      // the person it was for: theirs, or left out (a person only the browser knows yet) rather than refusing the row
+      personId: lenient(f('person_id', 'uuid', uuidS.nullable(), 'people')),
+      dismissedAt: f('dismissed_at', 'timestamptz', tsS),
+    },
+  },
 };
 
 class ChangeError extends Error {

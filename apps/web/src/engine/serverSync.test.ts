@@ -535,6 +535,56 @@ describe('push', () => {
     });
   });
 
+  it('pushes a next action put away from the strip, and its Undo, under a uuid; a pulled one and its deletion land', async () => {
+    const id = newId('dis');
+    await db.actionDismissals.add({
+      id,
+      userId: user.id,
+      personId: P1,
+      actionKey: `first:${P1}`,
+      kind: 'email',
+      dismissedAt: at,
+      createdAt: at,
+      updatedAt: at,
+    });
+    await pushOutbox();
+    const sid = serverIdOf(id)!;
+    expect(api.state.pushed.at(-1)).toEqual({
+      table: 'action_dismissals',
+      op: 'upsert',
+      id: sid,
+      row: { actionKey: `first:${P1}`, kind: 'email', personId: P1, dismissedAt: at, deletedAt: null },
+    });
+    await db.actionDismissals.update(id, { deletedAt: at });
+    await pushOutbox();
+    expect(api.state.pushed.at(-1)).toMatchObject({
+      table: 'action_dismissals',
+      id: sid,
+      row: { deletedAt: at },
+    });
+    // one made on another device comes down, and so does its Undo
+    const other = '0b8f6a0e-1111-4c2e-8d1a-0000000000d1';
+    api.state.pages.push({
+      changes: {
+        action_dismissals: [
+          {
+            id: other,
+            userId: user.id,
+            personId: P1,
+            actionKey: 'thank_you:c1',
+            kind: 'thank_you',
+            dismissedAt: at,
+          },
+        ],
+      },
+    });
+    await pullNow(user.id);
+    expect(await db.actionDismissals.get(other)).toMatchObject({ actionKey: 'thank_you:c1' });
+    api.state.pages.push({ changes: {}, deleted: { action_dismissals: [other] } });
+    await pullNow(user.id);
+    expect(await db.actionDismissals.get(other)).toBeUndefined();
+  });
+
   it('keeps a change the server refuses for good, flagged, and keeps one that failed for now', async () => {
     await db.tieLabels.put({ personId: P1, userId: user.id, closeness: 4, updatedAt: at });
     api.state.rejectPush.set(P1, 'not_found');

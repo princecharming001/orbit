@@ -457,12 +457,17 @@ export function PersonPage() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantOpen, drafts.length]);
+  // the way it goes, when a link says (a suggestion's check: "LinkedIn connection request to Lena" opens on LinkedIn)
+  const wantChannel = params.get('channel');
   useEffect(() => {
     if (person && user && wantDraft && !draftId && !busy) {
-      compose(wantDraft);
+      compose(wantDraft, {
+        channel: wantChannel === 'gmail' || wantChannel === 'linkedin' ? wantChannel : undefined,
+      });
       setParams(
         (p) => {
           p.delete('draft');
+          p.delete('channel');
           return p;
         },
         { replace: true },
@@ -488,7 +493,7 @@ export function PersonPage() {
   /** `key` names the clicked button, so it alone spins (`drafting.busy`). */
   const compose = async (
     kind: MessageKind,
-    opts: { skipWarmUp?: boolean; confirmed?: boolean } = {},
+    opts: { skipWarmUp?: boolean; confirmed?: boolean; channel?: 'gmail' | 'linkedin' } = {},
     key = `compose:${kind}`,
   ) => {
     // a draft the page already has is reopened without a round trip; the engine reads the database for the rest
