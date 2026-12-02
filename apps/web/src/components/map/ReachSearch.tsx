@@ -9,6 +9,7 @@ import {
   lookUpLinkedInPeople,
   mergeFoundPages,
 } from '../../engine/linkedinSearch';
+import { taglineOf } from '../../engine/tagline';
 import { linkedInProfileLink } from '../../integrations/postings';
 import { Avatar, cx, Spinner, Working } from '../../ui';
 import { ProfileLinkNote, useProfileLink } from '../ProfileLink';
@@ -189,7 +190,11 @@ export function ReachSearch({
       if (profile.status === 'found') return [{ kind: 'linkedin', f: profile.found }];
       if (profile.status !== 'person') return [];
       const p = profile.person;
-      const sub = [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' at ') || p.headline;
+      const sub = taglineOf({
+        headline: p.headline,
+        title: p.currentTitle,
+        company: p.currentOrganizationRaw,
+      });
       return [
         {
           kind: 'network',
@@ -298,7 +303,11 @@ export function ReachSearch({
                 </p>
               ) : null;
             const name = r.kind === 'network' ? r.c.label : r.f.name;
-            const sub = r.kind === 'network' ? r.c.sub : r.f.headline;
+            // who they say they are, as LinkedIn finds below show it; a company keeps its own line
+            const sub =
+              r.kind === 'network'
+                ? ((r.person ? taglineOf({ headline: r.person.headline }) : undefined) ?? r.c.sub)
+                : r.f.headline;
             return (
               <div key={r.kind === 'network' ? `${r.c.kind}-${r.c.id}` : r.f.id}>
                 {head}

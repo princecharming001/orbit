@@ -296,7 +296,14 @@ type Outcome = SearchOutcome;
 export interface TableRow {
   person: Pick<
     Person,
-    'id' | 'displayName' | 'currentTitle' | 'currentOrganizationRaw' | 'photoUrl' | 'linkedinUrl'
+    | 'id'
+    | 'displayName'
+    | 'currentTitle'
+    | 'currentOrganizationRaw'
+    | 'photoUrl'
+    | 'linkedinUrl'
+    | 'headline'
+    | 'school'
   >;
   band: string;
   evidence?: string;
@@ -319,6 +326,9 @@ async function toTableRows(list: Outcome['rows']): Promise<TableRow[]> {
         currentOrganizationRaw: r.company,
         photoUrl: p?.photoUrl,
         linkedinUrl: p?.linkedinUrl,
+        // the line under their name: who they say they are, not the match every row shares
+        headline: p?.headline,
+        school: p?.school,
       },
       band: r.band,
       evidence: r.evidence,
@@ -361,6 +371,8 @@ async function fallbackSections(l: Ladder | undefined): Promise<FallbackSection[
         currentOrganizationRaw: x.company,
         photoUrl: byId.get(x.personId)?.photoUrl,
         linkedinUrl: byId.get(x.personId)?.linkedinUrl,
+        headline: byId.get(x.personId)?.headline,
+        school: byId.get(x.personId)?.school,
       },
       band: r.tier,
       evidence: x.why,
@@ -541,7 +553,7 @@ export function forModel(d: TableData) {
     replyStyle: d.nameRead
       ? `${NAME_READ_STYLE}${found ? '' : NAME_READ_NONE} Reply line: "${d.nameRead}"`
       : found
-        ? 'The card already lists everyone. Answer in one or two short sentences: how many match, then name the two or three the student is closest to or talked with most recently, with their company. Write names exactly as given. Do not mention people who could not be checked.'
+        ? MATCH_STYLE
         : NO_MATCH_STYLE,
     notes: d.notes,
     relaxed: d.relaxed,
@@ -558,6 +570,7 @@ export function forModel(d: TableData) {
             name: r.person.displayName,
             title: r.person.currentTitle,
             company: r.person.currentOrganizationRaw,
+            headline: clipLine(r.person.headline),
             why: r.evidence,
             warmth: r.warmth,
           })),
@@ -571,6 +584,7 @@ export function forModel(d: TableData) {
       name: r.person.displayName,
       title: r.person.currentTitle,
       company: r.person.currentOrganizationRaw,
+      headline: clipLine(r.person.headline),
       band: r.band,
       evidence: r.evidence,
       missing: r.missing,
@@ -580,6 +594,19 @@ export function forModel(d: TableData) {
     shownToStudent: d.rows.length,
   };
 }
+
+/** A headline as the model reads it: one line, never a paragraph. */
+const clipLine = (s: string | undefined) => {
+  const t = s?.replace(/\s+/g, ' ').trim();
+  return t ? (t.length > 140 ? `${t.slice(0, 139)}…` : t) : undefined;
+};
+
+/**
+ * How to word an answer with matches: who, by what sets each apart. Every row met the ask, so saying it again for
+ * each ("went to Washington High School") tells the student nothing; their headline does.
+ */
+const MATCH_STYLE =
+  "The card already lists everyone, each with their headline. Answer in one or two short sentences: how many match, then name the two or three the student is closest to or talked with most recently, each with what their headline says they do (else their role and company). Never repeat for each person what every match shares (the school, company, place or trait the student asked for), and never read out a row's evidence. Write names exactly as given. Do not mention people who could not be checked.";
 
 /** How to word an answer about who someone is, read from names: the reply line, and nothing around it. */
 const NAME_READ_STYLE =

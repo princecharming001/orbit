@@ -45,6 +45,7 @@ import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
+import { taglineOf } from '../../../engine/tagline';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
@@ -1595,8 +1596,12 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
                   <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
                   <span className="relative min-w-0 flex-1 pointer-events-none">
                     <span className="text-[14px] font-medium">{p.displayName}</span>
-                    {(p.currentTitle || p.headline) && (
-                      <span className="text-[13px] text-ink-3"> {p.currentTitle || p.headline}</span>
+                    {/* who they say they are: everyone here works at the company, so the company is not the news */}
+                    {(p.headline || p.currentTitle) && (
+                      <span className="text-[13px] text-ink-3" data-testid="company-known-line">
+                        {' '}
+                        {taglineOf({ headline: p.headline, title: p.currentTitle })}
+                      </span>
                     )}
                   </span>
                   <span className="relative pointer-events-none">

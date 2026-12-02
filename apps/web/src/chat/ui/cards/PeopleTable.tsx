@@ -5,6 +5,7 @@
  */
 import type { Person } from '@orbit/core';
 import { useEffect, useState } from 'react';
+import { taglineOf } from '../../../engine/tagline';
 import { isAccountMode as accountMode, callApi } from '../../../integrations/orbitApi';
 import { cx } from '../../../ui';
 import type { ResultEnvelope } from '../../types';
@@ -15,7 +16,14 @@ import { BatchTag, Dot, NameTag, PeopleFooter, PeopleShell, PersonLine, splitBat
 interface TableRow {
   person: Pick<
     Person,
-    'id' | 'displayName' | 'currentTitle' | 'currentOrganizationRaw' | 'photoUrl' | 'linkedinUrl'
+    | 'id'
+    | 'displayName'
+    | 'currentTitle'
+    | 'currentOrganizationRaw'
+    | 'photoUrl'
+    | 'linkedinUrl'
+    | 'headline'
+    | 'school'
   >;
   /** a match band, or for a fallback section its tier (related, former, intro, connector) */
   band: string;
@@ -69,23 +77,41 @@ type Filter = 'all' | 'strong' | 'likely';
 
 export { splitBatch };
 
+/**
+ * The line under a match's name: their headline, else their job and company, else their school. Never the evidence
+ * alone: every match met the same ask, so "LinkedIn: went to Washington High School" on each row says nothing. A
+ * fallback row (`why`: not a match, a related field or someone to ask) says why it is there instead.
+ */
+export function rowLine(r: TableRow, why = false): { text?: string; batch?: string; hover?: string } {
+  const p = r.person;
+  const tagline = taglineOf(
+    { headline: p.headline, title: p.currentTitle, company: p.currentOrganizationRaw, school: p.school },
+    r.evidence,
+  );
+  const line = splitBatch(why ? (r.evidence ?? tagline) : tagline);
+  // a YC batch read in the evidence ("Founder at Acme (YC W24)") stays a tag beside the headline
+  const batch = line.batch ?? splitBatch(r.evidence).batch;
+  return { text: line.text, batch, hover: why ? undefined : r.evidence };
+}
+
 function Row({
   r,
+  why,
   picking,
   picked,
   onPick,
   onNotAMatch,
 }: {
   r: TableRow;
+  /** a fallback row: the line says why they are listed */
+  why?: boolean;
   picking: boolean;
   picked: boolean;
   onPick?: (on: boolean) => void;
   onNotAMatch: () => void;
 }) {
   const p = r.person;
-  const { text, batch } = splitBatch(
-    r.evidence ?? [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' at '),
-  );
+  const { text, batch, hover } = rowLine(r, why);
   const warm = WARM_WORD[r.warmth];
   const confirmedByYc = /\(\s*YC lists /i.test(r.evidence ?? '');
   return (
@@ -99,7 +125,11 @@ function Row({
           {batch && (
             <BatchTag batch={batch} title={confirmedByYc ? "Listed as a founder on YC's page" : undefined} />
           )}
-          {text && <span className="truncate">{text}</span>}
+          {text && (
+            <span className="truncate" title={hover} data-testid="people-table-line">
+              {text}
+            </span>
+          )}
           {r.lastTalk && (
             <span className="hidden shrink-0 @md:inline">
               <Dot />
@@ -262,6 +292,7 @@ export function PeopleTableCard({
                   <li key={r.person.id} className="list-none">
                     <Row
                       r={r}
+                      why
                       picking={false}
                       picked={false}
                       onNotAMatch={() => setHidden((h) => new Set(h).add(r.person.id))}

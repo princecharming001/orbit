@@ -121,4 +121,39 @@ describe('tool results stay small (plan 35 A3)', () => {
     expect(out.rows).toHaveLength(SEARCH_MODEL_ROWS);
     expect(out.shownToStudent).toBe(25);
   });
+
+  it('search_network: the model names people by their headline, never by the match every row shares', () => {
+    const d = {
+      setId: 'set_2',
+      counts: { strong: 2, likely: 0, unknown: 0 },
+      notes: [],
+      unknownBy: [],
+      remaining: 0,
+      rows: [
+        {
+          person: {
+            id: 'p_1',
+            displayName: 'Arjun Patel',
+            headline: `SWE Intern at Stripe | ${'CS at Cornell '.repeat(20)}`,
+          },
+          band: 'strong',
+          evidence: 'LinkedIn: went to Washington High School',
+          warmth: 'close',
+        },
+        {
+          person: { id: 'p_2', displayName: 'Dev Shah', currentTitle: 'Analyst' },
+          band: 'strong',
+          evidence: 'LinkedIn: went to Washington High School',
+          warmth: 'warm',
+        },
+      ],
+    } as unknown as Parameters<typeof forModel>[0];
+    const out = forModel(d);
+    expect(out.rows[0]!.headline).toMatch(/^SWE Intern at Stripe \| CS at Cornell/);
+    // one line, never a paragraph
+    expect(out.rows[0]!.headline!.length).toBeLessThanOrEqual(140);
+    expect(out.rows[1]!.headline).toBeUndefined();
+    expect(out.replyStyle).toMatch(/headline/);
+    expect(out.replyStyle).toMatch(/Never repeat for each person what every match shares/);
+  });
 });

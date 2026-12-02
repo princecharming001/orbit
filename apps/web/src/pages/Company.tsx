@@ -26,6 +26,7 @@ import {
   reachCompany,
 } from '../engine/graph';
 import { setTargetStatus } from '../engine/settings';
+import { taglineOf } from '../engine/tagline';
 import { planForPosting } from '../engine/targetPlan';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
@@ -436,9 +437,11 @@ function CompanyBody({
                     key={c.person.id}
                     person={c.person}
                     testId="company-person"
+                    // who they say they are, else their title (and school for an alum): never the company again
                     sub={
-                      [c.person.currentTitle, c.alum && schoolLine(c)].filter(Boolean).join(' · ') ||
-                      undefined
+                      taglineOf({ headline: c.person.headline }) ??
+                      ([c.person.currentTitle, c.alum && schoolLine(c)].filter(Boolean).join(' · ') ||
+                        undefined)
                     }
                     line={c.route.line}
                     badge={<RouteBadge path={c.route.path} />}
@@ -470,7 +473,11 @@ function CompanyBody({
               <PersonRow
                 key={f.person.id}
                 person={f.person}
-                sub={[f.person.currentTitle, f.person.currentOrganizationRaw].filter(Boolean).join(' at ')}
+                sub={taglineOf({
+                  headline: f.person.headline,
+                  title: f.person.currentTitle,
+                  company: f.person.currentOrganizationRaw,
+                })}
                 line={f.endedAt ? `left ${f.endedAt.slice(0, 4)}` : 'worked there before'}
               />
             ))}

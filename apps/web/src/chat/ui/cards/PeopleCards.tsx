@@ -8,6 +8,7 @@ import { Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { carryFindPeople, FindPeople, type FindSeed } from '../../../components/account/FindPeople';
 import { PersonCompanyLogo } from '../../../components/CompanyLogo';
+import { sharedByAll, taglineOf } from '../../../engine/tagline';
 import { useSession } from '../../../state/session';
 import { Avatar, cx, PickCircle } from '../../../ui';
 import type { ResultEnvelope } from '../../types';
@@ -116,6 +117,7 @@ export function FoundPeopleCard({
   const fold = useRowFold(items);
   const pickable = items.filter((it) => !!it.id);
   const canPick = pickable.length > 1;
+  const whyShared = sharedByAll(items.map((it) => it.person?.why));
   const chosen = pickable.filter((it) => picked.has(it.id!));
   // someone found in a search goes by name alone; the id finds them for add_sourced
   const rows: Picked[] = chosen.map((it) =>
@@ -139,6 +141,8 @@ export function FoundPeopleCard({
       <ul className="px-1.5 pb-1.5" data-testid="list-rows">
         {fold.shown.map((it, i) => {
           const p = it.person!;
+          // a reason every row gives ("Invests in climate companies") is the ask again, not a reason: left off
+          const why = whyShared ? undefined : p.why;
           const close = (p.tier ?? 9) <= 2 || !!it.known;
           const to = it.known ? `/map?reach=${encodeURIComponent(it.known)}` : undefined;
           const out = to ? undefined : (p.url ?? p.linkedinUrl);
@@ -155,15 +159,15 @@ export function FoundPeopleCard({
                   p.email ? (
                     <>
                       <EmailLine email={p.email} sureness={p.emailConfidence} />
-                      {p.why && (
+                      {why && (
                         <span className="hidden min-w-0 items-center @md:inline-flex">
                           <Dot />
-                          <span className="truncate">{p.why}</span>
+                          <span className="truncate">{why}</span>
                         </span>
                       )}
                     </>
                   ) : (
-                    p.why && <span className="truncate">{p.why}</span>
+                    why && <span className="truncate">{why}</span>
                   )
                 }
                 to={to}
@@ -218,6 +222,8 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
   const pickedSteps = [routesToEach(names, ids), writeToEach(names, undefined, ids)].filter(
     (s): s is NextStep => !!s,
   );
+  // the line under each name: a reason only when the rows give different ones, else who they say they are
+  const whyShared = sharedByAll(people.map((p) => p.why));
   const title =
     query && nameQuery && people.length > 1
       ? `Which "${query}"?`
@@ -235,7 +241,7 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
           <PersonTile
             key={person.id}
             person={person}
-            line={why}
+            line={(whyShared ? undefined : why) ?? personLine(person)}
             tag={stage}
             pick={
               canPick
@@ -262,6 +268,11 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
       />
     </PeopleShell>
   );
+}
+
+/** A tile's line: their headline, else their title (the company has a line of its own under it). */
+function personLine(p: Person): string | undefined {
+  return taglineOf({ headline: p.headline, title: p.currentTitle });
 }
 
 /** How close the student is to someone, 0 to 100: the tie score, else the strength. */
@@ -363,7 +374,9 @@ export function PersonTile({
         </span>
       </div>
       <div className="mt-3 text-[14.5px] font-medium leading-snug truncate">{person.displayName}</div>
-      <div className="text-[13px] text-ink-3 truncate">{line ?? person.currentTitle ?? ''}</div>
+      <div className="text-[13px] text-ink-3 truncate" title={line} data-testid="known-person-line">
+        {line ?? person.currentTitle ?? ''}
+      </div>
       {person.currentOrganizationRaw && (
         <div className="mt-1.5 flex items-center gap-1.5 text-[13px] text-ink-2 min-w-0">
           <PersonCompanyLogo person={person} size={15} />

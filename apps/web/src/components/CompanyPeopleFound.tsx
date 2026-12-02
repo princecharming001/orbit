@@ -9,6 +9,7 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { addCompanyFind, type CompanyFind, startFromCompanyFind } from '../engine/companyFinds';
+import { taglineOf } from '../engine/tagline';
 import { type CompanyPeople, useCompanyPeople } from '../state/companyPeople';
 import { useSession } from '../state/session';
 import { Avatar, Button, ButtonLink, cx, SkeletonRows, useToast, useWorking } from '../ui';
@@ -276,7 +277,10 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
                       </span>
                     )}
                   </div>
-                  <div className="text-[12.5px] text-ink-3 truncate">{f.title ?? f.headline}</div>
+                  {/* who they say they are: the whole headline, not only the role read from it */}
+                  <div className="text-[12.5px] text-ink-3 truncate" data-testid="company-people-line">
+                    {taglineOf({ headline: f.headline, title: f.title })}
+                  </div>
                   {f.through && (
                     <div className="text-[12.5px] text-ink-2 mt-0.5" data-testid="company-people-through">
                       Through {viaFirst}
