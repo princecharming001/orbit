@@ -57,7 +57,7 @@ async function connectLinkedIn(page: Page) {
   await page.goto('settings/integrations');
   const card = page.getByTestId('settings-linkedin-live');
   await card.getByTestId('settings-linkedin-live-connect').click();
-  await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
+  await expect(card.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
     timeout: 60_000,
   });
 }

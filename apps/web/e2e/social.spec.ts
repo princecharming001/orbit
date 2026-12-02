@@ -20,7 +20,9 @@ async function connectInstagram(page: Page) {
   await page.goto('settings/integrations');
   const row = page.getByTestId('settings-instagram');
   await expect(row).toBeVisible();
+  // Connect opens Instagram's panel with the risk said first
   await page.getByTestId('settings-instagram-connect').click();
+  await expect(page.getByTestId('settings-instagram-status')).toHaveText('Not connected');
   await expect(page.getByTestId('instagram-risk')).toContainText('Instagram does not allow automation');
   await page.getByTestId('instagram-connect').click();
   // reading step by step, then up to date

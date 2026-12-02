@@ -104,7 +104,9 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
   await page.goto('settings/integrations');
   const row = page.getByTestId('settings-texts');
   await expect(row).toBeVisible();
-  // Connect opens the panel with the setup: where the folder is, then the files
+  await expect(page.getByTestId('settings-texts-connect')).toHaveText('Connect');
+
+  // Connect opens the setup in the panel: where it stands, what leaves, where the folder is, then the files
   await page.getByTestId('settings-texts-connect').click();
   const panel = page.getByTestId('settings-texts-panel');
   await expect(page.getByTestId('settings-texts-status')).toHaveText('Not connected');
@@ -128,9 +130,8 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
   await expect(page.getByTestId('settings-texts-status')).toContainText('On · 2 people, 2 conversations', {
     timeout: 30_000,
   });
-  await panel.screenshot({ path: 'test-results/texts-settings-on.png' });
-  await page.keyboard.press('Escape');
   await expect(page.getByTestId('settings-texts-state')).toHaveText('Connected');
+  await panel.screenshot({ path: 'test-results/texts-settings-on.png' });
 
   const strengthOf = async (id: string) => (await readPeople(page)).find((p) => p.id === id)?.strength;
   await expect.poll(() => strengthOf(known.id)).toBeGreaterThan(known.strength);
@@ -161,6 +162,7 @@ test('texts on the demo: import, see them, switch off and on, remove', async ({ 
 
   // on again: the same scores, no setup
   await page.goto('settings/integrations');
+  await expect(page.getByTestId('settings-texts-state')).toHaveText('Off');
   await page.getByTestId('settings-texts-manage').click();
   await page.getByTestId('settings-texts-turn-on').click();
   await expect(page.getByTestId('settings-texts-status')).toContainText('On · 2 people');

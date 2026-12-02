@@ -131,6 +131,7 @@ export function CallAppRow({ user, app, settings }: { user: User; app: CallApp; 
       mark={<AppMark logo={meta.logo}>{meta.name[0]}</AppMark>}
       name={meta.name}
       line={<span data-testid={`${testId}-line`}>{LINE[app]}</span>}
+      panelLine={LINE[app]}
       panel={panel}
       state={
         status.connected

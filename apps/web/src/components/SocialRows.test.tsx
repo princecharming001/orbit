@@ -175,10 +175,11 @@ describe('the Instagram row', () => {
       return { closed: false, close() {} } as unknown as Window;
     }) as typeof window.open);
     await mount(<InstagramRow user={user} />);
-    expect(q('settings-instagram-state')).toBeNull();
+    // the row offers Connect; its panel (the name opens it) says where it stands in full
+    expect(text('settings-instagram-connect')).toBe('Connect');
     await click('settings-instagram-open');
     expect(text('settings-instagram-status')).toBe('Not connected');
-    await click('settings-instagram-panel-connect');
+    await click('settings-instagram-connect');
     expect(text('instagram-risk')).toMatch(/Instagram does not allow automation/);
     expect(text('instagram-risk')).toMatch(/never sends a message without your tap/);
     // Unipile's hosted sign-in opens; the server finishes the link and turns the source on
@@ -196,15 +197,16 @@ describe('the Instagram row', () => {
     await connecting;
     await settle(40);
     expect(opened).toEqual([api.state.instagram.url]);
+    expect(text('settings-instagram-state')).toBe('Connected');
     expect(text('settings-instagram-status')).toBe('On · @sam.lee · Reading who you follow');
     // the friends' switch is off until the student turns it on
     expect(q('settings-instagram-share-switch')?.getAttribute('aria-checked')).toBe('false');
     await click('settings-instagram-share-switch');
     expect(bodies('/sources/instagram').at(-1)).toEqual({ state: 'on', shareFollows: true });
-    expect(text('settings-instagram-state')).toBe('Connected');
     // Off: kept, left out
     await click('settings-instagram-turn-off');
     expect(text('settings-instagram-status')).toBe('Off · kept, left out of closeness and paths');
+    expect(text('settings-instagram-state')).toBe('Off');
     expect(api.state.sources.states.instagram).toBe('off');
     // Removed, after a question
     await click('settings-instagram-remove');
@@ -270,7 +272,7 @@ describe('the X row', () => {
     await mount(<XRow user={user} />);
     await click('settings-x-open');
     expect(text('settings-x-status')).toBe('Not connected');
-    await click('settings-x-panel-connect');
+    await click('settings-x-connect');
     expect(text('x-consent-lines')).toMatch(/Who you follow on X, and who follows you back/);
     expect(text('x-consent-lines')).toMatch(/Your last 30 days of X messages/);
     expect(text('x-consent-lines')).toMatch(/Nothing you post/);

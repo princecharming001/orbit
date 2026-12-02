@@ -1014,7 +1014,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       await page.getByTestId('settings-postal').fill('20 Elm St, Ithaca, NY 14850');
       await page.getByTestId('settings-postal').blur();
       await expect.poll(() => api.state.profile.postalAddress).toBe('20 Elm St, Ithaca, NY 14850');
-      // the booking link is kept in the links panel; its address opens it
+      // the booking link is a setting in its own panel; a link to it opens the panel
       await page.goto('settings/integrations#booking-link');
       await page.locator('#lim-sched').fill('https://cal.com/maya/20min');
       await expect.poll(() => api.state.profile.schedulingLink).toBe('https://cal.com/maya/20min');
@@ -1033,6 +1033,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByTestId('google-via-account-status')).toContainText(
         'Connected as maya@cornell.edu',
       );
+      // reading the tone of replies is on by default, and its switch is in Google's panel
+      await expect(page.getByTestId('settings-reply-tone')).toHaveAttribute('aria-checked', 'true');
       // People's line reads the same connection: Google connected, so replies are checked, never "cannot see"
       await page.goto('people?view=board');
       await expect(page.getByTestId('replies-checked')).toBeVisible({ timeout: 20_000 });
@@ -1085,18 +1087,36 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect.poll(goals).toContain('fundraising: Raise a pre-seed round');
     });
 
-    test('Settings has no Memory page; Account shows who is signed in, and delete asks in a dialog', async ({
-      page,
-    }) => {
-      await signedIn(page);
-      // what Orbit remembers works behind the scenes: its old address opens the profile
+    test('no Memory page; Account shows who is signed in, and delete asks in a dialog', async ({ page }) => {
+      const api = await signedIn(page);
+      api.state.memories = [
+        {
+          id: 'mem_1',
+          kind: 'preference',
+          text: 'Prefers morning calls',
+          personId: null,
+          importance: 0.6,
+          createdAt: '2026-10-01T10:00:00.000Z',
+          lastSeenAt: '2026-10-01T10:00:00.000Z',
+        },
+      ];
+      // what Orbit remembers works behind the scenes: the old address opens Profile, and nothing is deleted
       await page.goto('settings/memory');
-      await expect(page).toHaveURL(/\/settings\/profile/);
+      await expect(page).toHaveURL(/\/settings\/profile$/);
       await expect(page.getByTestId('memory-item')).toHaveCount(0);
+      expect(api.state.memories.map((m) => m.id)).toEqual(['mem_1']);
       await page.goto('settings/account');
+      await expect(page.getByRole('heading', { name: 'Account', level: 2 })).toBeVisible();
       await expect(page.getByTestId('settings-account-email')).toHaveText('maya@cornell.edu');
-      await expect(page.getByTestId('settings-delete-dialog')).toHaveCount(0);
+      await expect(page.getByTestId('settings-sign-out')).toHaveText('Sign out');
+      await expect(page.getByTestId('settings-account-export')).toHaveText('Download my data');
+      // the reading switches are not on this page any more
+      await expect(page.getByTestId('settings-hide-marketers')).toHaveCount(0);
+      await expect(page.getByTestId('settings-reply-tone')).toHaveCount(0);
+      // no field until the student asks to delete; then the dialog asks for DELETE
+      await expect(page.getByTestId('settings-delete-confirm')).toHaveCount(0);
       await page.getByTestId('settings-delete-open').click();
+      await expect(page.getByTestId('settings-delete-dialog')).toContainText('cannot be undone');
       await expect(page.getByTestId('settings-delete-account')).toBeDisabled();
       await page.getByTestId('settings-delete-confirm').fill('DELETE');
       await expect(page.getByTestId('settings-delete-account')).toBeEnabled();

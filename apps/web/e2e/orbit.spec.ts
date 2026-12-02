@@ -2,23 +2,6 @@ import { deflateRawSync } from 'node:zlib';
 import { expect, type Page, type TestInfo, test } from '@playwright/test';
 import { briefWritten, clippedLabels, injectPeople, prepDeckTo, skipQuestions } from './helpers';
 
-/** What Orbit remembers in this browser, as the chat recalls it (Settings no longer lists it). */
-async function memoryTexts(page: Page): Promise<string[]> {
-  return page.evaluate(async () => {
-    const open = indexedDB.open('orbit');
-    const idb: IDBDatabase = await new Promise((res, rej) => {
-      open.onsuccess = () => res(open.result);
-      open.onerror = () => rej(open.error);
-    });
-    const rows: { text: string }[] = await new Promise((res) => {
-      const r = idb.transaction('memories').objectStore('memories').getAll();
-      r.onsuccess = () => res(r.result as { text: string }[]);
-    });
-    idb.close();
-    return rows.map((m) => m.text);
-  });
-}
-
 async function prep(page: Page) {
   // The demo is laid out on business days relative to "now" (a Monday chat is not "tomorrow" on a Friday), so pin
   // the browser to a Tuesday morning; the clock keeps running from there.
@@ -451,7 +434,7 @@ test.describe('Orbit demo flow', () => {
     await loadDemo(page);
     await page.goto('settings/privacy');
     const dl = page.waitForEvent('download');
-    await page.getByRole('button', { name: /download my data/i }).click();
+    await page.getByRole('button', { name: /^download my data$/i }).click();
     expect((await dl).suggestedFilename()).toMatch(/orbit-export/);
     page.on('dialog', (d) => d.accept());
     await page.getByRole('button', { name: /delete all data/i }).click();
@@ -572,7 +555,7 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await page.goto('settings/integrations');
     const card = page.getByTestId('settings-linkedin-live');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
+    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
       timeout: 60_000,
     });
     await page.goto('map?reach=1');
@@ -671,7 +654,7 @@ test.describe('Map search through LinkedIn: every result, and a pasted profile',
     await page.goto('settings/integrations');
     const card = page.getByTestId('settings-linkedin-live');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
+    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
       timeout: 60_000,
     });
     await page.goto('map?reach=1');
@@ -1930,11 +1913,12 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(page.locator('body')).toContainText(/does not connect to your email or calendar/i);
     await loadDemo(page);
     await page.goto('settings/integrations');
-    // the row says Not available; its panel says why
+    // the Google row says it in two words; its panel says why
     await expect(page.getByTestId('settings-google')).toContainText('Not available');
     await page.getByTestId('settings-google-open').click();
     const google = page.getByTestId('google-unavailable');
     await expect(google).toContainText(/not part of this version/i);
+    await page.getByTestId('settings-google-panel-close').click();
     // the demo's replies are simulated, so the board says when it last looked rather than "cannot see your inbox"
     await page.goto('people');
     await expect(page.getByTestId('replies-checked')).toBeVisible();
@@ -3047,7 +3031,7 @@ test.describe('Morning brief', () => {
     await page.goto('settings/integrations');
     const card = page.getByTestId('settings-linkedin-live');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
+    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
       timeout: 60_000,
     });
     // the day's messages go to people the student is connected with on LinkedIn
@@ -3355,9 +3339,7 @@ test.describe('Morning brief', () => {
 });
 
 test.describe('Chat memory (plan 17 §G)', () => {
-  test('a goal said in chat is remembered behind the scenes and reaches Goals', async ({
-    page,
-  }) => {
+  test('a goal said in chat is remembered behind the scenes and reaches Goals', async ({ page }) => {
     test.setTimeout(150_000);
     await newStudent(page);
     await page
@@ -3377,12 +3359,25 @@ test.describe('Chat memory (plan 17 §G)', () => {
     await expect(page.getByTestId('turn-assistant').last()).toContainText('Added to your goals', {
       timeout: 30_000,
     });
-    // remembered behind the scenes (no Settings page lists it)
+    // what Orbit remembers has no Settings page now: it works behind the scenes, and the old address opens Profile
+    await page.goto('settings/memory');
+    await expect(page).toHaveURL(/\/settings\/profile$/);
+    await expect(page.getByTestId('memory-item')).toHaveCount(0);
+    // kept in this browser as a goal detail, for later chats
+    const remembered = () =>
+      page.evaluate(async () => {
+        const db = (
+          window as unknown as {
+            __orbitDb: {
+              memories: { toArray(): Promise<{ kind: string; text: string; deletedAt?: string }[]> };
+            };
+          }
+        ).__orbitDb;
+        return (await db.memories.toArray()).filter((m) => !m.deletedAt).map((m) => `${m.kind}: ${m.text}`);
+      });
     await expect
-      .poll(() => memoryTexts(page))
-      .toEqual([
-        expect.stringContaining('Targeting product manager internships at fintech startups in New York'),
-      ]);
+      .poll(remembered)
+      .toEqual(['goal_detail: Targeting product manager internships at fintech startups in New York']);
     await page.goto('settings/goals');
     await expect(page.getByTestId('goals-industries')).toContainText(/Fintech/);
     await expect(page.getByTestId('goals-locations')).toContainText(/New York City/);
@@ -3402,6 +3397,7 @@ test.describe('Chat memory (plan 17 §G)', () => {
       ),
     });
     await expect(page.getByTestId('resume-file-name')).toContainText('resume.txt', { timeout: 15_000 });
+    // the offer sits under the resume, on Profile
     const offer = page.getByTestId('resume-profile-offer');
     await expect(offer).toContainText('school Michigan State University');
     await expect(offer).toContainText('major Economics');
@@ -3481,7 +3477,7 @@ test.describe('Meeting notes: pick one app', () => {
     await page.setViewportSize({ width: 1280, height: 1000 });
     await loadDemo(page);
     await page.goto('settings/integrations');
-    // the notetakers sit under More sources
+    // the notetakers are under More sources, folded while none is connected
     await page.getByTestId('settings-more-sources-toggle').click();
     await page.getByTestId('settings-fathom-connect').click();
     await expect(page.getByTestId('settings-fathom-state')).toHaveText('Connected');
@@ -3491,6 +3487,10 @@ test.describe('Meeting notes: pick one app', () => {
     await expect(page.getByTestId('settings-fathom-state')).toHaveCount(0);
     await expect(page.getByTestId('settings-fathom-connect')).toBeVisible();
     await expect(page.getByTestId('settings-wispr-connect')).toBeVisible();
+    // Manage says where Granola stands in full
+    await page.getByTestId('settings-granola-manage').click();
+    await expect(page.getByTestId('settings-granola-status')).toContainText(/Connected · \d+ meetings?/);
+    await page.keyboard.press('Escape');
     if (process.env.ORBIT_SHOT_DIR)
       await page
         .getByTestId('settings-more-sources')
@@ -3501,7 +3501,6 @@ test.describe('Meeting notes: pick one app', () => {
     await expect(page.getByTestId('settings-granola-state')).toHaveCount(0);
     await expect(page.getByTestId('settings-granola-connect')).toBeVisible();
   });
-
 });
 
 test.describe('People board: drag a card to another stage', () => {
@@ -3559,7 +3558,7 @@ test.describe('LinkedIn profiles fill in people (plan 17 E)', () => {
     await page.goto('settings/integrations');
     const card = page.getByTestId('settings-linkedin-live');
     await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-state')).toContainText(/Connected/, {
+    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
       timeout: 30_000,
     });
     // someone the sync just added: their connection row said "Product Manager"; their profile says more
