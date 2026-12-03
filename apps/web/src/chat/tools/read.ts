@@ -2173,7 +2173,6 @@ export const getUsage = defineTool({
     const usage = todaysLlmUsage(prefs, ctx.now);
     const view = {
       keySaved: hasLlm(),
-      keyRejected: keyRejected(prefs),
       model: MODEL,
       features: llmFeatures(prefs),
       today: { requests: usage.requests, tokens: usage.inputTokens + usage.outputTokens },
@@ -2185,7 +2184,8 @@ export const getUsage = defineTool({
         ? { at: fmtWhen(prefs.lastLlmError.at, ctx), message: prefs.lastLlmError.message }
         : undefined,
     };
-    const summary = view.keyRejected
+    // said in words, not as a field: the card lists every field it is given
+    const summary = keyRejected(prefs)
       ? 'The saved key was turned down by Anthropic, so Orbit is not using it. Remove it or paste a new one.'
       : view.keySaved
         ? `Today: ${view.today.requests} of ${view.caps.requestsPerDay} requests and ${view.today.tokens.toLocaleString('en-US')} of ${view.caps.tokensPerDay.toLocaleString('en-US')} tokens.`

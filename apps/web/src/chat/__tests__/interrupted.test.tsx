@@ -391,12 +391,13 @@ describe('the thread on screen', () => {
     expect(stub.calls).toHaveLength(1);
   });
 
-  it('Retry on an answer that finished still asks again, as a new message', async () => {
+  it('Retry on an answer that finished asks again in its place: the question is drawn once (CH-24)', async () => {
     const actions = threadActions(engine);
     fake.push({ text: 'Hi Sam.' }, { text: 'Hello again.' });
     await actions.send('hello');
     await actions.retry(lastTurn().id);
-    expect(getThread().turns.map((t) => t.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(getThread().turns.map((t) => t.role)).toEqual(['user', 'assistant']);
+    expect(texts(lastTurn())).toEqual(['Hello again.']);
   });
 });
 
