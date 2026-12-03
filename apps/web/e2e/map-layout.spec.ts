@@ -1,0 +1,130 @@
+import { expect, type Page, test } from '@playwright/test';
+import { loadDemo, mapCanvas, mapSettled } from './helpers';
+
+/** The Map's layout at a phone's width and at 1024 (audit MP-13, MP-19, MP-20). */
+
+async function openMap(page: Page) {
+  await page.goto('map');
+  await expect(mapCanvas(page)).toBeVisible();
+  await mapSettled(page);
+}
+
+async function search(page: Page, q: string) {
+  await page.getByTestId('reach-input').fill(q);
+  await page.getByTestId('reach-input').press('Enter');
+}
+
+const noXScroll = (page: Page, w: number) =>
+  page.evaluate(() => document.documentElement.scrollWidth).then((sw) => expect(sw).toBeLessThanOrEqual(w));
+
+test.describe('Map at 390 px', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the search is on the first screen, above the map, and the controls are thumb-sized', async ({
+    page,
+  }) => {
+    await loadDemo(page);
+    await openMap(page);
+    const input = page.getByTestId('reach-input');
+    await expect(input).toBeInViewport();
+    const box = (await input.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(844);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    // the search sits above the map, not under it
+    const map = (await mapCanvas(page).boundingBox())!;
+    expect(box.y).toBeLessThan(map.y);
+    await noXScroll(page, 390);
+    // every control in the header is at least 44 px each way
+    for (const id of ['map-help', 'map-filter-all', 'map-filter-targets', 'map-pool-close']) {
+      const el = page.getByTestId(id);
+      if (!(await el.count())) continue;
+      await el.first().scrollIntoViewIfNeeded();
+      const b = (await el.first().boundingBox())!;
+      expect(b.height, id).toBeGreaterThanOrEqual(43.5);
+      expect(b.width, id).toBeGreaterThanOrEqual(43.5);
+    }
+  });
+
+  test('the lenses are one row to swipe, not rows that push the search down', async ({ page }) => {
+    await loadDemo(page);
+    await openMap(page);
+    const tops = await page
+      .locator('[role="group"][aria-label="Show"] button')
+      .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    expect(new Set(tops).size).toBe(1);
+  });
+
+  test('with a route open the map stays at the top while the routes scroll, with a way back', async ({
+    page,
+  }) => {
+    await loadDemo(page);
+    await openMap(page);
+    await search(page, 'Felix Garcia');
+    await expect(page.getByTestId('reach-path').first()).toBeVisible({ timeout: 15_000 });
+    const exit = page.getByTestId('reach-exit');
+    await expect(exit).toBeVisible();
+    const b = (await exit.boundingBox())!;
+    expect(b.width).toBeGreaterThanOrEqual(43.5);
+    expect(b.height).toBeGreaterThanOrEqual(43.5);
+    // scroll the page down to the routes
+    await page.evaluate(() => document.querySelector('main')?.scrollTo({ top: 600 }));
+    await page.waitForTimeout(300);
+    await expect(exit).toBeInViewport();
+    await expect(mapCanvas(page)).toBeInViewport({ ratio: 0.6 });
+    // picking another route from down there never leaves the student looking at the wrong map
+    const routes = page.getByTestId('reach-path');
+    if ((await routes.count()) > 1) {
+      await routes.nth(1).locator('[data-route-pick]').click();
+      await expect(mapCanvas(page)).toBeInViewport({ ratio: 0.6 });
+      await expect(page.getByTestId('map-legend-line')).toContainText(/Route 2/);
+    }
+    // the way back goes home
+    await exit.click();
+    await expect(page.getByTestId('reach-path')).toHaveCount(0);
+    await expect(page.getByTestId('reach-input')).toBeVisible();
+    await noXScroll(page, 390);
+  });
+
+  test('a company with no one known fits the phone, with the search box still reachable', async ({
+    page,
+  }) => {
+    await loadDemo(page);
+    await openMap(page);
+    await search(page, 'Airbnb');
+    const card = page.getByTestId('map-no-match');
+    await expect(card).toBeVisible();
+    await card.scrollIntoViewIfNeeded();
+    const b = (await card.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(390);
+    for (const id of ['map-no-match-target', 'map-no-match-alumni']) {
+      const el = page.getByTestId(id);
+      expect((await el.boundingBox())!.height, id).toBeGreaterThanOrEqual(43.5);
+    }
+    await noXScroll(page, 390);
+  });
+});
+
+test.describe('Map at 1024 px', () => {
+  test.use({ viewport: { width: 1024, height: 768 } });
+
+  test('the map and the panel sit side by side, the panel about 320 wide', async ({ page }) => {
+    await loadDemo(page);
+    await openMap(page);
+    const map = (await mapCanvas(page).boundingBox())!;
+    const panel = (await page.getByTestId('map-panel').boundingBox())!;
+    expect(panel.x).toBeGreaterThanOrEqual(map.x + map.width - 2);
+    expect(panel.width).toBeGreaterThanOrEqual(300);
+    expect(panel.width).toBeLessThanOrEqual(340);
+    // two columns: they start at the same height
+    expect(Math.abs(panel.y - map.y)).toBeLessThan(8);
+    await noXScroll(page, 1024);
+    // and the same with a route open
+    await search(page, 'Felix Garcia');
+    await expect(page.getByTestId('reach-path').first()).toBeVisible({ timeout: 15_000 });
+    const map2 = (await mapCanvas(page).boundingBox())!;
+    const panel2 = (await page.getByTestId('map-panel').boundingBox())!;
+    expect(panel2.x).toBeGreaterThanOrEqual(map2.x + map2.width - 2);
+    expect(Math.abs(panel2.width - panel.width)).toBeLessThan(4);
+  });
+});

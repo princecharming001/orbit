@@ -23,22 +23,39 @@ export interface MapAsk {
   reading: string;
 }
 
-const FAMILY_WORDS_OF = (f: TitleFamily) => (FAMILY_LABELS[f] ?? f.replace(/_/g, ' ')).toLowerCase();
+/** A family as a person would say it ("recruiting", not "recruiting and people"). */
+const SAID: Partial<Record<TitleFamily, string>> = { people_recruiting: 'recruiting' };
+const FAMILY_WORDS_OF = (f: TitleFamily) =>
+  SAID[f] ?? (FAMILY_LABELS[f] ?? f.replace(/_/g, ' ')).toLowerCase();
 
 /** The words a reading is said in, from what the spec asks. */
 export function readingOf(spec: QuerySpec): string {
-  const parts: string[] = [];
+  // "Cornell alumni, engineering at Stripe in New York": who they are, what they do and where
+  const who: string[] = [];
+  for (const s of spec.schools ?? []) who.push(`${s.names.join(' or ')} alumni`);
+  if (spec.relationship?.alumOfMySchool) who.push('alumni of your school');
+  const what: string[] = [];
   for (const p of spec.positions ?? []) {
-    if (p.role?.founder) parts.push('founders');
-    for (const f of p.role?.families ?? []) parts.push(FAMILY_WORDS_OF(f));
-    if (p.company?.names?.length) parts.push(`at ${p.company.names.join(' or ')}`);
-    if (p.company?.yc) parts.push('YC');
+    const role = [p.role?.founder ? 'founders' : '', ...(p.role?.families ?? []).map(FAMILY_WORDS_OF)]
+      .filter(Boolean)
+      .join(' or ');
+    const at = p.company?.names?.length ? `at ${p.company.names.join(' or ')}` : '';
+    // a company with no role: "people at Stripe"
+    what.push(
+      [role || (at && !who.length ? 'people' : ''), at, p.company?.yc ? 'YC' : ''].filter(Boolean).join(' '),
+    );
   }
-  for (const s of spec.schools ?? []) parts.push(`${s.names.join(' or ')} alumni`);
-  if (spec.relationship?.alumOfMySchool) parts.push('alumni of your school');
-  for (const pl of spec.places ?? []) parts.push(`in ${pl.names.join(' or ')}`);
-  if (spec.keywords?.terms.length) parts.push(spec.keywords.terms.join(', '));
-  return parts.join(', ');
+  let out = who.join(', ');
+  for (const w of what.filter(Boolean))
+    out = out ? (w.startsWith('at ') ? `${out} ${w}` : `${out}, ${w}`) : w;
+  for (const pl of spec.places ?? []) out = [out, `in ${pl.names.join(' or ')}`].filter(Boolean).join(' ');
+  // words people must say about themselves: "astronaut at Stripe" reads as "astronaut at Stripe"
+  const words = spec.keywords?.terms.map((w) => w.replace(/"/g, '')).join(', ');
+  if (words) {
+    const stripe = out.match(/^(people )?(at .*)$/);
+    out = stripe ? `${words} ${stripe[2]}` : [out, words].filter(Boolean).join(', ');
+  }
+  return out;
 }
 
 /** The squashed form two company names are compared in: letters and digits only, one space between words. */
@@ -63,6 +80,29 @@ function companyNamedIn(text: string, known: readonly string[]): string | undefi
   return best;
 }
 
+/** Words before "at Stripe" that name no role and narrow nothing: "people at Stripe", "who works at Stripe". */
+const FILLER = new Set(
+  'a an the all any every everyone anyone anybody people person persons folks staff team teams employee employees who whom that works work worked working working are is do does i know my me our contacts connections friends others other some someone'.split(
+    ' ',
+  ),
+);
+
+/**
+ * A word the rules do not know before "at Stripe" ("astronaut at Stripe") is a word the people must say about
+ * themselves, so the search finds nobody rather than listing everyone at Stripe.
+ */
+function unreadWordsBeforeAt(t: string, spec: QuerySpec): string[] {
+  const at = t.search(/\s+at\s+/i);
+  if (at <= 0) return [];
+  if (spec.positions?.some((p) => p.role?.families?.length || p.role?.founder)) return [];
+  if (spec.schools?.length || spec.relationship?.alumOfMySchool || spec.keywords?.terms.length) return [];
+  return t
+    .slice(0, at)
+    .toLowerCase()
+    .split(/[^a-z0-9+#&.-]+/)
+    .filter((w) => w.length > 1 && !FILLER.has(w) && !/^(alum|alums|alumni|alumnae)$/.test(w));
+}
+
 /**
  * Whether `text` reads as a search for people ("software engineer at Stripe", "Cornell alumni at Figma", "product
  * manager", "recruiter"), and as which. Undefined for a name, a company, a link or anything the rules cannot read.
@@ -85,6 +125,9 @@ export function parseMapQuery(text: string, companies: readonly string[] = []): 
     const [first, ...rest] = spec.positions ?? [];
     spec.positions = [{ ...first, company: { ...first?.company, names: [named] } }, ...rest];
   }
+  const unread = unreadWordsBeforeAt(t, spec);
+  // quoted: the search engine keeps an unquoted word as a ranking hint when the sentence also names a company
+  if (unread.length) spec.keywords = { terms: [`"${unread.join(' ')}"`], need: 'must' };
   const reading = readingOf(spec);
   if (!reading) return undefined;
   return { spec, reading };

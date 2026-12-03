@@ -44,7 +44,7 @@ describe('parseMapQuery', () => {
     const ask = parseMapQuery('software engineer at Stripe');
     expect(ask?.spec.positions?.[0]?.role?.families).toContain('engineering');
     expect(ask?.spec.positions?.[0]?.company?.names).toEqual(['Stripe']);
-    expect(ask?.reading).toBe('engineering, at Stripe');
+    expect(ask?.reading).toBe('engineering at Stripe');
   });
 
   it('reads a school and a company', () => {
@@ -69,8 +69,18 @@ describe('parseMapQuery', () => {
   it('finds a company named without "at", from the student own companies or well-known ones', () => {
     expect(parseMapQuery('Stripe engineers')?.spec.positions?.[0]?.company?.names).toEqual(['Stripe']);
     expect(parseMapQuery('Acme Robotics designers', ['Acme Robotics'])?.reading).toBe(
-      'design, at Acme Robotics',
+      'design at Acme Robotics',
     );
+  });
+
+  it('a word it does not know before "at" must be said by the people, not dropped', () => {
+    const ask = parseMapQuery('astronaut at Stripe');
+    expect(ask?.reading).toBe('astronaut at Stripe');
+    expect(ask?.spec.keywords).toEqual({ terms: ['"astronaut"'], need: 'must' });
+    // filler words and known roles add nothing
+    expect(parseMapQuery('people at Stripe')?.spec.keywords).toBeUndefined();
+    expect(parseMapQuery('who works at Stripe')?.spec.keywords).toBeUndefined();
+    expect(parseMapQuery('engineer at Stripe')?.spec.keywords).toBeUndefined();
   });
 
   it('leaves names, companies and links to the name search', () => {
@@ -86,7 +96,10 @@ describe('parseMapQuery', () => {
   });
 
   it('says how it read a search', () => {
-    expect(readingOf(parseMapQuery('founders at Google')!.spec)).toBe('founders, at Google');
+    expect(readingOf(parseMapQuery('founders at Google')!.spec)).toBe('founders at Google');
+    expect(parseMapQuery('Cornell alumni at Figma')?.reading).toBe('Cornell alumni at Figma');
+    expect(parseMapQuery('recruiter')?.reading).toBe('recruiting');
+    expect(parseMapQuery('everyone at Stripe')?.reading).toBe('people at Stripe');
   });
 });
 
@@ -190,5 +203,11 @@ describe('findMapPeople', () => {
   it('lists no one when no one matches', async () => {
     const found = await findMapPeople(USER, parseMapQuery('founders at Airbnb')!);
     expect(found.ids).toEqual([]);
+  });
+
+  it('a word no one says about themselves narrows to no one, not to everyone at the company', async () => {
+    expect((await findMapPeople(USER, parseMapQuery('engineer at Stripe')!)).ids.length).toBeGreaterThan(0);
+    expect((await findMapPeople(USER, parseMapQuery('people at Stripe')!)).ids.length).toBeGreaterThan(0);
+    expect((await findMapPeople(USER, parseMapQuery('astronaut at Stripe')!)).ids).toEqual([]);
   });
 });
