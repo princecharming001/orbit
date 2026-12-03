@@ -352,6 +352,7 @@ export const MODEL_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
 export const CORE_TOOLS: ReadonlySet<string> = new Set([
   'add_person',
   'create_draft',
+  'draft_to_matching',
   'find_people',
   'find_routes',
   'get_person',

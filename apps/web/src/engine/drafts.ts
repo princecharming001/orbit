@@ -220,6 +220,45 @@ export async function composeDraft(
   return { kind: 'draft', draft, reopened: false };
 }
 
+/** Kinds that read the same wherever they are sent: one of these, untouched, can move to the channel asked for. */
+const MOVABLE_KINDS: ReadonlySet<MessageKind> = new Set(['outreach', 'bump', 'nurture', 'thank_you', 'schedule']);
+
+/**
+ * Rewrite a started draft for the channel the student asked for ("draft LinkedIn messages" while an email to the same
+ * person was already started). Only a draft Orbit wrote and the student has not changed moves: their own words stay
+ * where they wrote them. The same draft is kept (its id, its card), written again the way a fresh one on that channel
+ * would be. Undefined when it cannot move: edited, no way to reach them there, or the thread calls for the other
+ * channel (an introduction made by email is answered by email).
+ */
+export async function moveDraftToChannel(
+  user: User,
+  draftId: string,
+  channel: 'gmail' | 'linkedin',
+): Promise<OutboundMessage | undefined> {
+  const cur = await db.outbound.get(draftId);
+  if (!cur || cur.userId !== user.id || cur.status !== 'draft') return undefined;
+  if (cur.channel === channel) return cur;
+  if (cur.bodyFinal || cur.forwardNote || !MOVABLE_KINDS.has(cur.kind)) return undefined;
+  const person = await db.people.get(cur.personId);
+  if (!person) return undefined;
+  if (channel === 'gmail' ? !person.primaryEmail : !person.linkedinUrl && !person.linkedinSlug)
+    return undefined;
+  const fresh = await draftMessage(user, cur.personId, cur.kind, channel, cur.chatId ?? null);
+  await db.outbound.delete(fresh.id);
+  if (fresh.channel !== channel || fresh.kind !== cur.kind) return undefined;
+  const next: OutboundMessage = {
+    ...fresh,
+    id: cur.id,
+    suggestionId: cur.suggestionId,
+    createdAt: cur.createdAt,
+  };
+  await db.outbound.put(next);
+  // a card's draft is rewritten from the card: it keeps the channel the student asked for
+  const card = cur.suggestionId ? await db.suggestions.get(cur.suggestionId) : undefined;
+  if (card) await db.suggestions.update(card.id, { payload: { ...card.payload, channel } });
+  return next;
+}
+
 // ---------- intro requests from the Map ----------
 
 /**

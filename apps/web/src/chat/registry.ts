@@ -11,6 +11,7 @@ import { type AnyTool, err, plain, reasonOf, toModel } from './tools/_shared';
 import { accountTools } from './tools/account';
 import { connectorTools } from './tools/connectors';
 import { conversationTools } from './tools/conversation';
+import { draftMatchingTools } from './tools/draftMatching';
 import { draftTools } from './tools/drafts';
 import { friendTools } from './tools/friends';
 import { goalFirstTools } from './tools/goalFirst';
@@ -35,6 +36,7 @@ const all: AnyTool[] = [
   ...pipelineTools,
   ...peopleTools,
   ...draftTools,
+  ...draftMatchingTools,
   ...noteTools,
   ...settingsTools,
   ...accountTools,

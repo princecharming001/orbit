@@ -480,8 +480,9 @@ function DraftsCard({
   const waiting = readWaiting(env.data);
   const inPanel = useContext(InPanel);
   const fold = useFold(drafts);
-  // in the chat the list stays short until the student opens it to read and send; beside the chat it is open
-  const [open, setOpen] = useState(false);
+  // in the chat the list stays short until the student opens it to read and send; beside the chat it is open. A
+  // result that is the answer itself (draft_to_matching: "draft messages to the bankers I know") comes open
+  const [open, setOpen] = useState(() => !!(unpack(env.data) as { open?: unknown } | undefined)?.open);
   const panel = usePanel();
   if (waiting.length) return <DraftsWaiting names={waiting} />;
   if (!drafts.length && !skipped.length) return <Summary env={env} />;

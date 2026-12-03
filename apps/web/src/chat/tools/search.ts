@@ -25,6 +25,7 @@ import { z } from '../../zod';
 import { clarifyResult } from '../clarify';
 import type { ResultEnvelope, ToolContext } from '../types';
 import { defineTool, err, ok } from './_shared';
+import { readDraftAsk } from '../agent/draftAsk';
 import { searchPeople } from './read';
 
 /**
@@ -433,7 +434,7 @@ const ROLE_NOUN: Partial<Record<string, string>> = {
 };
 
 /** Who the ask was for, said back: the kind of person and where ("founders", " at Berkeley"). */
-function askedFor(spec: QuerySpec): { noun: string; where: string } {
+export function askedFor(spec: QuerySpec): { noun: string; where: string } {
   const pos = (spec.positions ?? []).filter((p) => !p.negate);
   const role = pos.find((p) => p.role)?.role;
   const family = role?.families?.find((f) => ROLE_NOUN[f]);
@@ -687,7 +688,7 @@ const flat = z
   })
   .strict();
 
-type FlatSearch = z.infer<typeof flat>;
+export type FlatSearch = z.infer<typeof flat>;
 
 const some = (xs: string[] | undefined) => (xs ?? []).map((x) => x.trim()).filter(Boolean);
 
@@ -735,7 +736,7 @@ export function specOfFlat(f: FlatSearch): QuerySpec {
 }
 
 /** Each company the spec names, settled: the one the student meant, or a question when it fits several. */
-async function resolveCompanyNames(
+export async function resolveCompanyNames(
   spec: QuerySpec,
   ctx: ToolContext,
 ): Promise<{ spec: QuerySpec } | { clarify: ResultEnvelope }> {
@@ -764,6 +765,100 @@ async function resolveCompanyNames(
   return { spec: { ...spec, positions } };
 }
 
+/** Words that say the student asked about a school or the people who went to one. */
+const SCHOOL_SAID =
+  /\b(alum(?:s|ni|na|nus)?|grads?|graduates?|classmates?|schools?|college|university|uni|campus|went to|studied at|class of|alma mater)\b/i;
+
+const SCHOOL_FILLER = new Set(['university', 'college', 'school', 'institute', 'state', 'the', 'and', 'for']);
+
+/** Whether the student's words name this school: any word of its name that is not filler ("Berkeley", "Cornell"). */
+function namesSchool(said: string, school: string): boolean {
+  const lower = said.toLowerCase();
+  return school
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !SCHOOL_FILLER.has(w))
+    .some((w) => new RegExp(`\\b${w}\\b`).test(lower));
+}
+
+/**
+ * The model's filters without a school the student never asked for. The model knows where the student studies (the
+ * context says it) and tends to add it to a search for anyone ("bankers I know" became bankers from their school, and
+ * then nobody matched). A school stays only when the student's own words, in this message or earlier in the chat,
+ * mention alumni or a school, or name it.
+ */
+export function withoutUnstatedSchool(f: FlatSearch, said: string | undefined): FlatSearch {
+  if (!said?.trim() || f.refine) return f;
+  const about = SCHOOL_SAID.test(said);
+  const schools = (f.schools ?? []).filter((s) => about || namesSchool(said, s));
+  const own = !!(f.alumOfMySchool || f.mySchoolLevel);
+  if (schools.length === (f.schools ?? []).length && (!own || about)) return f;
+  const { schools: _s, alumOfMySchool: _a, mySchoolLevel: _l, ...rest } = f;
+  return {
+    ...rest,
+    ...(schools.length ? { schools } : {}),
+    ...(own && about
+      ? {
+          ...(f.alumOfMySchool ? { alumOfMySchool: true } : {}),
+          ...(f.mySchoolLevel ? { mySchoolLevel: f.mySchoolLevel } : {}),
+        }
+      : {}),
+  };
+}
+
+/** What the student typed in this chat, this message and the ones before it (saved chats only), newest last. */
+export async function studentWordsInChat(ctx: Pick<ToolContext, 'conversationId' | 'said'>): Promise<string> {
+  const rows = await db.chatMessages
+    .where('conversationId')
+    .equals(ctx.conversationId)
+    .toArray()
+    .catch(() => []);
+  const earlier = rows
+    .filter((r) => r.role === 'user' && !r.meta && Array.isArray(r.content))
+    .slice(-8)
+    .flatMap((r) => r.content as { type?: string; text?: unknown }[])
+    .map((b) =>
+      b.type === 'text' && typeof b.text === 'string' && !b.text.startsWith('[Orbit]') ? b.text : '',
+    );
+  return [...earlier, ctx.said ?? ''].filter(Boolean).join(' ');
+}
+
+/**
+ * The searches of the turn under way, by conversation and the student's message: a second search that only repeats
+ * the first, or narrows it to nobody, adds no card under the matches the first one showed.
+ */
+interface TurnSearch {
+  hash: string;
+  jobs: string;
+  found: number;
+  at: number;
+}
+const turnSearches = new Map<string, TurnSearch[]>();
+/** A turn is over in minutes: the same words typed again later are a new ask. */
+const TURN_MS = 120_000;
+const TURNS_KEPT = 30;
+
+function searchesOfTurn(ctx: ToolContext): TurnSearch[] | undefined {
+  if (ctx.caller !== 'llm' || !ctx.said) return undefined;
+  const key = `${ctx.conversationId}|${ctx.said}`;
+  let list = turnSearches.get(key);
+  if (!list) {
+    list = [];
+    turnSearches.set(key, list);
+    if (turnSearches.size > TURNS_KEPT) turnSearches.delete(turnSearches.keys().next().value as string);
+  }
+  return list;
+}
+
+/** Test hook. */
+export function resetTurnSearchesForTests(): void {
+  turnSearches.clear();
+}
+
+/** What a draft request gets from a search tool: the way to the one tool that answers it. */
+export const DRAFT_ASK_REDIRECT =
+  'The student asked for drafts, not a list of people. Call draft_to_matching once with these filters: it searches, picks the people and writes the drafts in one step. Show no search.';
+
 async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnvelope> {
   // switched off (engine/flags): the plain name, company and title search, on the words the spec names
   if (!(await flagOn('networkSearch'))) {
@@ -789,6 +884,23 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
   });
   if (!out.ok) return err(out.message);
   const found = out.set.result.counts.strong + out.set.result.counts.likely;
+  // the same turn already ran this search, or one this only narrows: its card stands, and no second one goes under it
+  const turn = searchesOfTurn(ctx);
+  const jobs = JSON.stringify(out.set.spec.positions ?? []);
+  const recent = (turn ?? []).filter((t) => ctx.now.getTime() - t.at < TURN_MS);
+  const before = recent.find((t) => t.hash === out.set.askHash);
+  const narrowed = !found && recent.find((t) => t.found > 0 && t.jobs === jobs && t.jobs !== "[]");
+  turn?.push({ hash: out.set.askHash, jobs, found, at: ctx.now.getTime() });
+  if (before)
+    return err(
+      before.found
+        ? 'That is the search already shown above. Do not search again: answer from it.'
+        : 'That search already ran this turn and found nobody. Do not run it again.',
+    );
+  if (narrowed)
+    return err(
+      'Nobody fits that narrower ask. The people above already answer the question: answer from them, and show no second list.',
+    );
   // the people who pass every filter (the job, the school), whatever their names read as
   const passed = out.set.result.rows.filter((r) =>
     r.checks
@@ -821,7 +933,13 @@ export const searchNetwork = defineTool({
   input: flat,
   capabilities: ['network_search'],
   progress: 'Checking your network',
-  execute: (input, ctx) => runSearch(specOfFlat(input), ctx),
+  async execute(input, ctx) {
+    if (ctx.caller !== 'llm') return runSearch(specOfFlat(input), ctx);
+    // a request for drafts ("draft messages to the bankers I know") is one draft_to_matching call: no list is shown
+    if (ctx.said && readDraftAsk(ctx.said)) return err(DRAFT_ASK_REDIRECT);
+    // never a criterion the student did not state: their own school is not part of "bankers I know"
+    return runSearch(specOfFlat(withoutUnstatedSchool(input, await studentWordsInChat(ctx))), ctx);
+  },
   toModel: (data: unknown) => (data as { forModel: unknown }).forModel,
 });
 

@@ -1,5 +1,5 @@
 /** Drafts: create, edit, redraft, discard, send (through the same approval as the editor), undo, confirm. */
-import type { MessageKind, OutboundMessage } from '@orbit/core';
+import type { MessageKind, OutboundMessage, Person } from '@orbit/core';
 import { CHANNEL_LABELS, MESSAGE_KIND_LABELS, relTime, WHY_THEM_GAP } from '@orbit/core';
 import { runApproval } from '../../components/approve';
 import { db } from '../../db/schema';
@@ -7,6 +7,7 @@ import { type DraftInputs, regenerateDraft } from '../../engine/brief';
 import {
   composeDraft,
   discardDraft,
+  moveDraftToChannel,
   nextMessageKind,
   requestIntro,
   resetDraftToSuggested,
@@ -20,6 +21,7 @@ import {
   approveAndSend,
   checkSendAllowed,
   confirmHandoff,
+  connectionNoteFor,
   draftEnvelope,
   googleSendActive,
   handoffLink,
@@ -53,7 +55,7 @@ import {
   wrapped,
 } from './_shared';
 
-const KINDS = Object.keys(MESSAGE_KIND_LABELS) as [MessageKind, ...MessageKind[]];
+export const KINDS = Object.keys(MESSAGE_KIND_LABELS) as [MessageKind, ...MessageKind[]];
 
 const inputsSchema = {
   connection: z
@@ -84,7 +86,104 @@ function pickInputs(input: Record<string, unknown>): DraftInputs {
   return out;
 }
 
-async function draftOut(ctx: ToolContext, d: OutboundMessage) {
+/** The channel the student named ("LinkedIn messages", "emails"): every drafting tool takes it and keeps to it. */
+export const channelInput = z
+  .enum(['linkedin', 'email'])
+  .optional()
+  .describe(
+    'The channel the student named ("LinkedIn message", "DM": linkedin; "email": email). Leave out when they named none.',
+  );
+export type AskedChannel = 'linkedin' | 'email';
+
+/** The asked channel as a draft stores it. */
+export const storedChannel = (c: AskedChannel | undefined): 'gmail' | 'linkedin' | undefined =>
+  c === 'email' ? 'gmail' : c;
+
+/** Why someone cannot be written to on a channel, in a few words; undefined when they can. */
+export function unreachableOn(
+  person: Pick<Person, 'primaryEmail' | 'linkedinUrl' | 'linkedinSlug'>,
+  channel: 'gmail' | 'linkedin',
+): string | undefined {
+  if (channel === 'gmail') return person.primaryEmail ? undefined : 'no email on file';
+  return person.linkedinUrl || person.linkedinSlug ? undefined : 'no LinkedIn profile on file';
+}
+
+/**
+ * The draft on the channel the student asked for. One already started elsewhere moves there when it is still Orbit's
+ * own text; one the student edited, or one whose thread is by email, stays, and `note` says so in a few words. A
+ * LinkedIn message to someone who is not a connection yet goes as a connection note, which `note` says too: the
+ * channel is never switched without a word.
+ */
+export async function onAskedChannel(
+  ctx: Pick<ToolContext, 'user'>,
+  person: Person,
+  draft: OutboundMessage,
+  asked: 'gmail' | 'linkedin' | undefined,
+): Promise<{ draft: OutboundMessage; note?: string }> {
+  let d = draft;
+  if (asked && d.channel !== asked) d = (await moveDraftToChannel(ctx.user, d.id, asked)) ?? d;
+  if (asked && d.channel !== asked)
+    return {
+      draft: d,
+      note: `${CHANNEL_LABELS[d.channel].toLowerCase()}, not ${CHANNEL_LABELS[asked]}: ${
+        d.bodyFinal ? 'a draft you edited was already started there' : 'the thread with them is there'
+      }`,
+    };
+  if (d.channel === 'linkedin' && (await connectionNoteFor(d, person)))
+    return { draft: d, note: 'a connection note, you are not connected yet' };
+  return { draft: d };
+}
+
+/** One person's draft, or the few words on why there is none. */
+export type DraftedOne =
+  | { draft: OutboundMessage; reopened: boolean; note?: string }
+  | { skipped: string };
+
+/**
+ * One draft for one person, the way a batch writes it: the kind from where the chat stands unless one is given (a
+ * first message to someone never written to, a follow-up to an unanswered note, a reply to someone who answered), on
+ * the channel asked for. Nobody hidden, nobody who asked not to be contacted, and nobody written to in the last few
+ * days: those are named with the reason instead.
+ */
+export async function draftFor(
+  ctx: ToolContext,
+  person: Person,
+  opts: {
+    kind?: MessageKind;
+    channel?: 'gmail' | 'linkedin';
+    /** the student asked for the drafts themselves: a cold LinkedIn contact gets the message, not the warm-up choice */
+    writeNow?: boolean;
+  } = {},
+): Promise<DraftedOne> {
+  if (person.hiddenAt) return { skipped: 'hidden' };
+  if (person.doNotContact) return { skipped: 'asked not to be contacted' };
+  const cannot = opts.channel ? unreachableOn(person, opts.channel) : undefined;
+  if (cannot) return { skipped: cannot };
+  let kind = opts.kind;
+  if (!kind) {
+    const next = await nextMessageKind(ctx.user, person.id, ctx.now);
+    if ('wait' in next) {
+      const until = next.wait.until ? fmtDay(next.wait.until, ctx) : undefined;
+      return {
+        skipped: until
+          ? `you wrote ${relTime(next.wait.since, ctx.now)}, a message fits from ${until}`
+          : `you wrote ${relTime(next.wait.since, ctx.now)}`,
+      };
+    }
+    kind = next.kind;
+  }
+  const r = await composeDraft(ctx.user, person.id, kind, {
+    ...(opts.channel ? { channel: opts.channel } : {}),
+    ...(opts.writeNow ? { confirmed: true, skipWarmUp: true } : {}),
+  });
+  if (r.kind === 'warmup_choice') return { skipped: 'LinkedIn only: warm up first, or write now?' };
+  if (r.kind === 'warmup_started') return { skipped: 'warm-up started' };
+  if (r.kind !== 'draft') return { skipped: 'not found' };
+  const on = await onAskedChannel(ctx, person, r.draft, opts.channel);
+  return { draft: on.draft, reopened: r.reopened, ...(on.note ? { note: on.note } : {}) };
+}
+
+export async function draftOut(ctx: ToolContext, d: OutboundMessage) {
   const person = await db.people.get(d.personId);
   const body = d.bodyFinal ?? d.bodyDraft;
   return {
@@ -101,7 +200,7 @@ export const createDraft = defineTool({
   name: 'create_draft',
   kind: 'write',
   description:
-    'Call this when the student asks to write to someone, draft a message, follow up, send a thank-you, ask for a referral or an intro, or start a first message. Leave kind out and Orbit picks it from where the chat stands (and says when a message should wait). A draft already started for that kind is reopened, never duplicated. For a cold LinkedIn-only stranger the answer is a warm-up choice; only its button starts one. To write now, call again with warmUp skip. For an intro request give targetPersonId (the person to be introduced to) and the connector as personId. Pass the lines only the student can supply (connection, update, role, target) when they gave them. When the result says the draft still needs a line, ask the student for it and call redraft_with_inputs. Nothing is sent: that is send_draft.',
+    'Call this when the student asks to write to someone, draft a message, follow up, send a thank-you, ask for a referral or an intro, or start a first message. Leave kind out and Orbit picks it from where the chat stands (and says when a message should wait). A draft already started for that kind is reopened, never duplicated. For a cold LinkedIn-only stranger the answer is a warm-up choice; only its button starts one. To write now, call again with warmUp skip. For an intro request give targetPersonId (the person to be introduced to) and the connector as personId. Pass the channel they named (a LinkedIn message is never written as an email). Pass the lines only the student can supply (connection, update, role, target) when they gave them. When the result says the draft still needs a line, ask the student for it and call redraft_with_inputs. Nothing is sent: that is send_draft.',
   input: z.object({
     personId: z
       .string()
@@ -122,6 +221,7 @@ export const createDraft = defineTool({
       .describe(
         'Cold LinkedIn-only contact: skip writes the first message now; start only shows the choice again.',
       ),
+    channel: channelInput,
     ...inputsSchema,
   }),
   capabilities: [
@@ -143,6 +243,12 @@ export const createDraft = defineTool({
     if (person.hiddenAt)
       throw new Error(`${person.displayName} is hidden. Show them again before writing to them.`);
     const inputs = pickInputs(input);
+    const channel = storedChannel(input.channel);
+    const cannot = channel ? unreachableOn(person, channel) : undefined;
+    if (cannot)
+      throw new Error(
+        `${person.firstName} has ${cannot}, so this cannot go as ${channel === 'gmail' ? 'an email' : 'a LinkedIn message'}. Say the other channel, or add it on their page.`,
+      );
     if (input.kind === 'intro_request' && input.targetPersonId) {
       const target = await requirePerson(ctx, input.targetPersonId);
       const r = await requestIntro(ctx.user, person.id, target.id, { now: ctx.now });
@@ -217,6 +323,7 @@ export const createDraft = defineTool({
     const r = await composeDraft(ctx.user, person.id, kind, {
       confirmed: !!asked,
       skipWarmUp: asked === 'skip',
+      ...(channel ? { channel } : {}),
     });
     if (r.kind === 'no_person') throw new Error('Orbit has no such person.');
     if (r.kind === 'warmup_choice') {
@@ -251,7 +358,9 @@ export const createDraft = defineTool({
         `/inbox?person=${person.id}`,
       );
     }
-    let draft = r.draft;
+    // the channel they named holds: a draft started elsewhere moves, or the result says in a few words why not
+    const on = await onAskedChannel(ctx, person, r.draft, channel);
+    let draft = on.draft;
     if (Object.keys(inputs).length && draft.status === 'draft') {
       const re = await regenerateDraft(ctx.user, draft.id, inputs, ctx.now);
       if (re) draft = re;
@@ -269,12 +378,13 @@ export const createDraft = defineTool({
     const needs = draft.needsInput?.length
       ? ` It still needs a line only you can give: ${draft.needsInput.join(', ')}.`
       : '';
+    const how = on.note ? ` It is ${on.note}.` : '';
     return autoOpen(
       ok(
         'draft',
         out,
         out,
-        `${r.reopened ? 'Reopened the' : 'Drafted a'} ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} to ${person.firstName} (${CHANNEL_LABELS[draft.channel]}).${kindNote}${needs} Nothing is sent until approved.`,
+        `${r.reopened ? 'Reopened the' : 'Drafted a'} ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} to ${person.firstName} (${CHANNEL_LABELS[draft.channel]}).${kindNote}${how}${needs} Nothing is sent until approved.`,
         `/people/${person.id}`,
       ),
     );
@@ -286,7 +396,7 @@ export const createDrafts = defineTool({
   name: 'create_drafts',
   kind: 'write',
   description:
-    'Call this when the student asks to write to several people at once ("draft a message to each of them", "follow up with everyone who went quiet"), with their personIds (from search_people or a list just shown). Leave kind out and Orbit picks each message from where that chat stands. Hidden people, people a message should wait for, and LinkedIn-only strangers who first need the warm-up choice are skipped and named; ask about those one at a time with create_draft. A draft already started is reopened, never duplicated. Nothing is sent: each one waits for send_draft.',
+    'Call this when the student asks to write to several people at once ("draft a message to each of them", "follow up with everyone who went quiet"), with their personIds (from search_people or a list just shown). Leave kind out and Orbit picks each message from where that chat stands. Pass the channel they named. Hidden people, people a message should wait for, and LinkedIn-only strangers who first need the warm-up choice are skipped and named; ask about those one at a time with create_draft. A draft already started is reopened, never duplicated. Nothing is sent: each one waits for send_draft.',
   input: z.object({
     personIds: z
       .array(z.string().min(1))
@@ -297,48 +407,26 @@ export const createDrafts = defineTool({
       .enum(KINDS)
       .optional()
       .describe('One kind for all of them; leave out to let Orbit pick per person from the chat stage.'),
+    channel: channelInput,
   }),
   capabilities: ['draft_start_message', 'person_write_to'],
   progress: 'Writing the drafts',
   async execute(input, ctx) {
-    const drafted: { draft: OutboundMessage; reopened: boolean }[] = [];
+    const drafted: { draft: OutboundMessage; reopened: boolean; note?: string }[] = [];
     const skipped: { person: ReturnType<typeof personRef>; why: string }[] = [];
+    const channel = storedChannel(input.channel);
     for (const id of [...new Set(input.personIds)]) {
       const person = await requirePerson(ctx, id);
-      if (person.hiddenAt) {
-        skipped.push({ person: personRef(person), why: 'hidden' });
-        continue;
-      }
-      let kind = input.kind;
-      if (!kind) {
-        const next = await nextMessageKind(ctx.user, person.id, ctx.now);
-        if ('wait' in next) {
-          const until = next.wait.until ? fmtDay(next.wait.until, ctx) : undefined;
-          skipped.push({
-            person: personRef(person),
-            why: until ? `a message fits from ${until}` : 'you wrote recently',
-          });
-          continue;
-        }
-        kind = next.kind;
-      }
-      const r = await composeDraft(ctx.user, person.id, kind);
-      if (r.kind === 'warmup_choice') {
-        skipped.push({ person: personRef(person), why: 'LinkedIn only: warm up first, or write now?' });
-        continue;
-      }
-      if (r.kind === 'warmup_started') {
-        skipped.push({ person: personRef(person), why: 'warm-up started' });
-        continue;
-      }
-      if (r.kind !== 'draft') {
-        skipped.push({ person: personRef(person), why: 'not found' });
-        continue;
-      }
-      drafted.push({ draft: r.draft, reopened: r.reopened });
+      const one = await draftFor(ctx, person, { kind: input.kind, ...(channel ? { channel } : {}) });
+      if ('skipped' in one) skipped.push({ person: personRef(person), why: one.skipped });
+      else drafted.push(one);
     }
     const rows = await Promise.all(
-      drafted.map(async ({ draft, reopened }) => ({ ...(await draftOut(ctx, draft)), reopened })),
+      drafted.map(async ({ draft, reopened, note }) => ({
+        ...(await draftOut(ctx, draft)),
+        reopened,
+        ...(note ? { note } : {}),
+      })),
     );
     const names = (xs: { person?: string }[]) => xs.map((x) => x.person ?? 'someone');
     const list = (xs: string[]) =>

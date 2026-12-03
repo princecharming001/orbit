@@ -22,6 +22,7 @@ import { tapActionId } from '../types';
 import { recordToolAction } from './actions';
 import { acceptLearnedOffer, learnAfterTurn, takeLearnedOffer } from './afterTurn';
 import { chipsFor, resolveChip, setupChipsFor } from './chips';
+import { readDraftAsk } from './draftAsk';
 // the client and the loop carry the Anthropic SDK: loaded on the first turn that talks to Claude, not with the page
 import type { ChatClient } from './client';
 import { type Effort, type EffortChoice, isPureSmallTalk, JUDGEMENT_TOOLS, pickEffort } from './effort';
@@ -137,7 +138,10 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
     const toolUseId = newId('run');
     // what the assistant says comes first, then the card or the choices under it
     if (lead) onEvent({ type: 'text', delta: lead });
-    onEvent({ type: 'tool_start', toolUseId, toolName: tool, progress: spec?.progress });
+    // a tool whose result carries its own one line ("3 LinkedIn drafts for the bankers you know") says it first and
+    // shows the card under it, so its card starts once the line is known
+    const lineFirst = LINE_FIRST_TOOLS.has(tool);
+    if (!lineFirst) onEvent({ type: 'tool_start', toolUseId, toolName: tool, progress: spec?.progress });
     let env: ResultEnvelope;
     try {
       env = await deps.execute(tool, input, toolContext(conversation.id, caller, { toolUseId }));
@@ -150,7 +154,12 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
     }
     // a row of choices or a setup widget speaks for itself: its summary is for the model, not for the thread
     const quiet = !!lead && (env.kind === 'choices' || env.kind === 'setup');
-    const text = (quiet ? [lead] : [lead, env.summary]).filter(Boolean).join(' ');
+    const line = lineFirst ? lineOf(env) : undefined;
+    if (lineFirst) {
+      if (line) onEvent({ type: 'text', delta: lead ? ` ${line}` : line });
+      onEvent({ type: 'tool_start', toolUseId, toolName: tool, progress: spec?.progress });
+    }
+    const text = (quiet ? [lead] : [lead, line ?? env.summary]).filter(Boolean).join(' ');
     const row = await store.append(
       conversation.id,
       {
@@ -172,6 +181,16 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
     if (env.kind === 'needs_confirmation' && env.confirmationId) liveInputs.set(env.confirmationId, input);
     onEvent({ type: 'tool_result', toolUseId, envelope: env });
     if (finish) onEvent({ type: 'done', stopReason: 'end_turn', messageId: row.id });
+  };
+
+  /** A draft-to-the-people-who-fit ask this engine can answer itself: the tool's input, read from the words. */
+  const draftAskOf = (text: string): Record<string, unknown> | undefined => {
+    const spec = deps.registry.get('draft_to_matching');
+    if (!spec) return undefined;
+    const ask = readDraftAsk(routedText(text));
+    if (!ask?.confident) return undefined;
+    const parsed = spec.input.strict().safeParse(ask.input);
+    return parsed.success ? (parsed.data as Record<string, unknown>) : undefined;
   };
 
   const sayText = async (
@@ -428,6 +447,20 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
       // it runs as asked, the same way with or without the model, and never guesses at the ids
       const picked =
         /\[rec [^\]\s]+\]/.test(trimmed) && /^add (?:them |these |those )?to people\b/i.test(trimmed);
+      // "draft LinkedIn messages to the bankers I know": when the description reads into filters, the answer is the
+      // drafts and nothing else, the same with or without the model (no search card, no narration; draftAsk.ts)
+      const drafts = !picked && draftAskOf(trimmed);
+      if (drafts) {
+        await store.append(
+          conversation.id,
+          { role: 'user', content: [{ type: 'text', text: trimmed }] },
+          clock(),
+        );
+        await runToolDirect(conversation, 'draft_to_matching', drafts, 'router', watch);
+        if (finished && !signal?.aborted)
+          void learnAfterTurn({ user: getUser(), conversationId: conversation.id, store, onEvent });
+        return;
+      }
       const clientAsk = chatMode() === 'router' || picked ? undefined : getClient();
       // the loop carries the SDK: its chunk loads while the client and the level are worked out, not after
       const loopAsk = clientAsk ? import('./loop') : undefined;
@@ -758,6 +791,15 @@ export async function attachInput(
   if (keys.has('mimeType') && file.type) input.mimeType = file.type;
   if (keys.has('title') && kind === 'note') input.title = file.name.replace(/\.[a-z0-9]+$/i, '');
   return input;
+}
+
+/** Tools run from the router whose result holds the one line to say above the card (`data.ui.line`). */
+const LINE_FIRST_TOOLS: ReadonlySet<string> = new Set(['draft_to_matching']);
+
+/** The one line a result carries for the thread, when it has one. */
+function lineOf(env: ResultEnvelope): string | undefined {
+  const d = env.data as { ui?: { line?: unknown } } | undefined;
+  return typeof d?.ui?.line === 'string' && d.ui.line.trim() ? d.ui.line : undefined;
 }
 
 /** The student's own words in a stored row (never Orbit's note after them, a tool's results or a context row). */

@@ -49,6 +49,17 @@ export const CAPABILITIES: readonly Capability[] = [
     ],
   },
   {
+    id: 'draft_to_matching',
+    area: 'Drafts and sending',
+    title: 'Draft messages to the people who fit a description (the best few, on the channel named)',
+    kind: 'write',
+    utterances: [
+      'draft LinkedIn messages to the bankers I know',
+      'write notes to the PMs I know',
+      'message the 3 closest people in consulting',
+    ],
+  },
+  {
     id: 'hint_dismiss',
     area: 'Shell and navigation',
     title: 'Close a first-run hint for good',
