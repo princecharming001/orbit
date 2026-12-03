@@ -50,6 +50,15 @@ describe('a person row with null lists (SH-37)', () => {
     expect(all.find((p) => p.id === 'good')!.emails).toEqual(['a@b.co']);
   });
 
+  it('reading adds no key: a field the row does not have stays absent, so sync pushes what is stored', async () => {
+    const bare = row('bare');
+    delete (bare as unknown as Record<string, unknown>).tags;
+    await db.people.add(bare);
+    const read = (await db.people.get('bare'))! as unknown as Record<string, unknown>;
+    expect('tags' in read).toBe(false);
+    expect(Object.keys(read).sort()).toEqual(Object.keys(bare).sort());
+  });
+
   it('a person with no name reads as an empty name, and a search over everyone still works', async () => {
     await db.people.bulkAdd([row('good'), row('bad', { displayName: null, emails: null })]);
     const all = await db.people.where('userId').equals(U).toArray();

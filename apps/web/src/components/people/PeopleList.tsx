@@ -230,7 +230,7 @@ export function PeopleList({
           <Table data-testid="people-table" className="table-fixed [&_td]:overflow-hidden">
             <thead>
               <tr>
-                <Th className="w-[20%]">
+                <Th className="w-[19%]">
                   <span className="flex items-center gap-3">
                     {selection && (
                       <Check
@@ -244,17 +244,18 @@ export function PeopleList({
                     Name
                   </span>
                 </Th>
-                <Th className="w-[28%]">Title · Company</Th>
+                <Th className="w-[26%]">Title · Company</Th>
                 {/* on a laptop the table keeps to the width it has: how you know them shows from a wide screen up */}
                 <Th wrap className="hidden @6xl:table-cell w-[12%]">
                   How you know them
                 </Th>
-                <Th className="w-[8%]">Closeness</Th>
-                <Th className="w-[17%]">Stage</Th>
+                <Th className="w-[9%]">Closeness</Th>
+                {/* "First message sent" in its box needs about 175px, which is 20% of the narrowest table (896px) */}
+                <Th className="w-[20%]">Stage</Th>
                 <Th wrap className="w-[12%]">
                   Last touch
                 </Th>
-                <Th className="w-[15%]">Next</Th>
+                <Th className="w-[14%]">Next</Th>
               </tr>
             </thead>
             <tbody>

@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { loadDemo } from './helpers';
+import { clippedLabels, loadDemo } from './helpers';
 
 /**
  * Small things from the pipeline QA audit that only show in a real browser: where the People controls sit, which
@@ -61,6 +61,34 @@ test.describe('Pipeline QA fixes', () => {
     await expect(page.getByTestId('show-closed')).toBeVisible();
     await page.goto('people?view=companies');
     await expect(page.getByTestId('show-closed')).toBeVisible();
+  });
+
+  test('People list: every stage is whole, from the narrowest table to a wide screen, and Closeness is not run into Stage (PP-19)', async ({
+    page,
+  }) => {
+    await loadDemo(page);
+    // 1224 is the narrowest page that still draws the table (its box is 896px); 1536 adds How you know them
+    for (const width of [1224, 1280, 1440, 1536]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('people?view=list');
+      await expect(page.getByTestId('list-stage').first()).toBeAttached();
+      await expect(page.getByTestId('people-table')).toBeVisible();
+      expect(
+        await clippedLabels(page, '[data-select-box]:has([data-testid="list-stage"])'),
+        `Stage, ${width}px`,
+      ).toEqual([]);
+      const heads = await page.locator('[data-testid="people-table"] thead th').evaluateAll((ths) =>
+        ths.map((th) => {
+          const r = th.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(th);
+          const t = text.getBoundingClientRect();
+          return { name: (th.textContent ?? '').trim(), over: Math.round(t.right - r.right) };
+        }),
+      );
+      // a heading's words end inside its own column
+      for (const h of heads) expect(h.over, `${h.name}, ${width}px`).toBeLessThanOrEqual(0);
+    }
   });
 
   test('a person page: Escape closes More, and a 300-character word does not make the page scroll sideways (PP-22, PP-18)', async ({

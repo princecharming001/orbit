@@ -411,8 +411,6 @@ describe('push', () => {
 
   it('leaves out what the server would refuse about a new person', async () => {
     const localId = newId('p');
-    // a person as the app writes one: the three lists are always there (a store row without them reads as empty
-    // lists, db/peopleReading.test.ts), so the row carries tags: [] either way
     await db.people.add({
       ...(personRow(localId, 'Sam Lee') as unknown as Person),
       firstName: 'Sam',
@@ -421,12 +419,7 @@ describe('push', () => {
       currentTitle: 'x'.repeat(301),
     });
     await pushOutbox();
-    expect(api.state.pushed[0]!.row).toEqual({
-      displayName: 'Sam Lee',
-      firstName: 'Sam',
-      lastName: 'Lee',
-      tags: [],
-    });
+    expect(api.state.pushed[0]!.row).toEqual({ displayName: 'Sam Lee', firstName: 'Sam', lastName: 'Lee' });
   });
 
   it('pushes a resume as an upload, with the facets read from it', async () => {
