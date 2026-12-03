@@ -780,10 +780,22 @@ export function isNonPerson(p: Person, acted?: ReadonlySet<string>): boolean {
  */
 export async function suggestDuplicateMerges(userId: string, now = new Date()): Promise<number> {
   const { people, orgDomains } = await loadPeopleCache(userId);
-  // "the same person?" is only ever asked about people: never about an organisation, an event or a system
+  const visible = people.filter((p) => !p.hiddenAt);
+  const found = findDuplicatePairs(visible, { orgDomains, doNotMerge: await loadDoNotMerge(userId) });
+  if (!found.length) return 0;
+  // "the same person?" is only ever asked about people: never about an organisation, an event or a system. Only the
+  // few people in a likely pair are read for that (the rule is not cheap, and this runs after every import)
   const acted = await peopleActedOn(userId);
-  const visible = people.filter((p) => !p.hiddenAt && !isNonPerson(p, acted));
-  const pairs = findDuplicatePairs(visible, { orgDomains, doNotMerge: await loadDoNotMerge(userId) });
+  const verdicts = new Map<string, boolean>();
+  const nonPerson = (p: Person) => {
+    let v = verdicts.get(p.id);
+    if (v === undefined) {
+      v = isNonPerson(p, acted);
+      verdicts.set(p.id, v);
+    }
+    return v;
+  };
+  const pairs = found.filter(({ a, b }) => !nonPerson(a) && !nonPerson(b));
   if (!pairs.length) return 0;
   // read again and written in one step: two imports finishing together would otherwise both ask about the same pair
   return db.transaction('rw', db.merges, async () => {

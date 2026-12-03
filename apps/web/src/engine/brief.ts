@@ -1594,7 +1594,8 @@ export async function retireTwoProfileMerges(userId: string, now = new Date()): 
     .filter((m) => m.status === 'pending')
     .toArray();
   let closed = 0;
-  const acted = await peopleActedOn(userId);
+  // read only when a question is open: it is three whole tables, and this runs every time the app opens
+  const acted = open.length ? await peopleActedOn(userId) : new Set<string>();
   // one question per pair: older versions (or two imports at once) could ask about the same two people twice
   const firstFor = new Map<string, string>();
   for (const m of [...open].sort((x, y) => x.createdAt.localeCompare(y.createdAt))) {
