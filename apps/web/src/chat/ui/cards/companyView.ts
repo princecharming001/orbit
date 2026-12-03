@@ -23,6 +23,8 @@ export function companyView(
   people: Person[],
   via: { target: Person; through: string }[],
   warm: WarmIntro[],
+  /** the company the card is for: a route to a company ends on it, and the person it reaches is the hop before */
+  company?: string,
 ): CompanyView {
   const known: Person[] = [];
   const knownIds = new Set<string>();
@@ -46,15 +48,21 @@ export function companyView(
   const shownPairs = new Set(
     reached.flatMap((r) => r.throughs.map((t) => `${key(t)}>${key(r.target.displayName)}`)),
   );
+  const reachedNames = new Set(reached.map((r) => key(r.target.displayName)));
+  const co = company ? key(company) : undefined;
   const seenIntro = new Set<string>();
   const added = warm.filter((w) => {
     const who = key(w.introducer);
     // the intro is to someone drawn above, as a contact or as a person reached
     if (w.targetId && (knownIds.has(w.targetId) || byTarget.has(w.targetId))) return false;
-    // the introducer works there and is a contact already: that is a direct tie, not an intro
-    if ((w.introducerId && knownIds.has(w.introducerId)) || knownNames.has(who)) return false;
-    // the route is one of the people reached, drawn above
     const hops = w.hops.map(key);
+    // the person the route reaches: its last hop, or the one before when it ends on the company. An introducer who
+    // works there is that person ("You, Maya, Stripe"): a direct tie the card draws already, not an intro. A route
+    // through a contact to someone else there ("You, Maya, Priya, Stripe") adds Priya, and stays.
+    const chain = hops.filter((h) => h !== 'you');
+    const end = chain.at(-1) === co ? chain.at(-2) : chain.at(-1);
+    if (end && (knownNames.has(end) || reachedNames.has(end))) return false;
+    // the route is one of the people reached, drawn above
     if (hops.some((h) => shownPairs.has(`${who}>${h}`))) return false;
     // the same introducer twice with the same hops
     const k = `${who}:${hops.join('>')}`;

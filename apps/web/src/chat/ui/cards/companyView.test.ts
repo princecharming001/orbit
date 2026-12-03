@@ -35,10 +35,28 @@ describe('the people on a company card, each once (CH-15)', () => {
         }),
         intro({ introducer: 'Maya Chen', hops: ['You', 'Maya Chen', 'Stripe'] }),
       ],
+      'Stripe',
     );
     expect(v.known.map((p) => p.displayName)).toEqual(['Maya Chen', 'Amara Adeyemi']);
     expect(v.warm).toEqual([]);
     expect(v.waysIn).toBe(0);
+  });
+
+  it('keeps a route through a contact to someone else there: it adds a person', () => {
+    const v = companyView(
+      [maya],
+      [],
+      [
+        intro({
+          introducer: 'Maya Chen',
+          introducerId: 'p-maya',
+          hops: ['You', 'Maya Chen', 'Priya Ahmed', 'Stripe'],
+        }),
+      ],
+      'Stripe',
+    );
+    expect(v.warm.map((w) => w.hops.at(-2))).toEqual(['Priya Ahmed']);
+    expect(v.waysIn).toBe(1);
   });
 
   it('shows someone the student knows once, under the closer tie, not again as reached through a friend', () => {

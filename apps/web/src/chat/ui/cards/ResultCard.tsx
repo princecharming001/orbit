@@ -1637,7 +1637,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
     reached,
     warm,
     waysIn,
-  } = useMemo(() => companyView(peopleSaid, viaSaid, readWarmIntros(env.data)), [env.data]);
+  } = useMemo(() => companyView(peopleSaid, viaSaid, readWarmIntros(env.data), name), [env.data]);
   // the targets as they are now: "Add to targets" tapped on this card turns the chip to Target at once (plan 37 §4)
   const {
     organizationId,
