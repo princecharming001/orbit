@@ -204,7 +204,12 @@ export function PeopleList({
           {people.map((p) => {
             const c = chatFor(p.id);
             return (
-              <li key={p.id} className={selection ? 'flex items-start gap-1 pl-3' : undefined}>
+              <li
+                key={p.id}
+                className={
+                  selection ? 'flex items-start gap-1 pl-3' : p.hiddenAt ? 'flex items-center' : undefined
+                }
+              >
                 {selection && (
                   <span className="pt-4">
                     <Check
@@ -243,11 +248,7 @@ export function PeopleList({
                       )}
                     </span>
                     {p.currentTitle || p.currentOrganizationRaw ? (
-                      <LogoText
-                        person={p}
-                        className="text-[12.5px] text-ink-2"
-                        wrap
-                      >
+                      <LogoText person={p} className="text-[12.5px] text-ink-2" wrap>
                         <span
                           className="line-clamp-1 [overflow-wrap:anywhere]"
                           title={[p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' at ')}
@@ -258,10 +259,7 @@ export function PeopleList({
                     ) : (
                       p.headline && (
                         // no title read yet: their LinkedIn headline says what they do
-                        <span
-                          className="block text-[12.5px] text-ink-2 line-clamp-1"
-                          title={p.headline}
-                        >
+                        <span className="block text-[12.5px] text-ink-2 line-clamp-1" title={p.headline}>
                           {p.headline}
                         </span>
                       )
@@ -277,6 +275,18 @@ export function PeopleList({
                     </span>
                   </span>
                 </Link>
+                {/* someone hidden comes back in one tap, beside the row and not inside its link */}
+                {p.hiddenAt && (
+                  <button
+                    type="button"
+                    onClick={() => void unhidePerson(p.id)}
+                    className="mr-2 h-11 shrink-0 rounded-md px-3 text-[13px] font-medium text-ink-2 underline decoration-line underline-offset-4 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                    aria-label={`Bring back ${p.displayName}`}
+                    data-testid="list-bring-back"
+                  >
+                    Bring back
+                  </button>
+                )}
               </li>
             );
           })}
@@ -446,7 +456,17 @@ export function PeopleList({
                       <StrengthDots v={p.strength} />
                     </Td>
                     <Td>
-                      {c ? (
+                      {p.hiddenAt ? (
+                        // someone hidden comes back in one tap; Orbit never sets them aside again
+                        <button
+                          type="button"
+                          onClick={() => void unhidePerson(p.id)}
+                          className="text-[12.5px] font-medium text-ink-2 underline decoration-line underline-offset-4 hover:text-ink"
+                          data-testid="list-bring-back"
+                        >
+                          Bring back
+                        </button>
+                      ) : c ? (
                         <Select
                           value={c.stage}
                           onChange={(e) => move(c, e.target.value as ChatStage)}
@@ -460,16 +480,6 @@ export function PeopleList({
                             </option>
                           ))}
                         </Select>
-                      ) : p.hiddenAt ? (
-                        // someone hidden comes back in one tap; Orbit never sets them aside again
-                        <button
-                          type="button"
-                          onClick={() => void unhidePerson(p.id)}
-                          className="text-[12.5px] font-medium text-ink-2 underline decoration-line underline-offset-4 hover:text-ink"
-                          data-testid="list-bring-back"
-                        >
-                          Bring back
-                        </button>
                       ) : (
                         <Link
                           to={`/people/${p.id}?draft=outreach`}
