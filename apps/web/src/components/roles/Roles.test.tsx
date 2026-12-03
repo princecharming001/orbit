@@ -1316,6 +1316,59 @@ describe('in the chat', () => {
     await until(() => !$('result-roles', host));
   });
 
+  // CH-23: the chat card's rows had a tick box and nothing to do with a tick
+  it('ticking roles on the chat card offers Save and Not for me for the ones ticked', async () => {
+    await buildAndSearch();
+    const rows = tableMatches(await keptMatches(user.id), await keptSearch(user.id));
+    act(() => root.unmount());
+    root = createRoot(host);
+    const env = {
+      kind: 'roles' as const,
+      summary: 'Found roles',
+      href: '/roles',
+      data: { ui: { query: 'What roles fit me?', matches: rows.slice(0, 5) }, forModel: {} },
+    };
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <RolesCard env={env} />
+        </MemoryRouter>,
+      );
+    });
+    await until(() => $('roles-card-table', host));
+    // nothing ticked: no bar
+    expect($('roles-selection-bar', host)).toBeNull();
+    const ids = $$('role-row', host).map((r) => r.dataset.id!);
+    const ticks = () => $$('role-pick', host);
+    await click(ticks()[0]!);
+    await click(ticks()[1]!);
+    await until(() => $('roles-selection-bar', host));
+    expect($('selection-count', host)!.textContent).toBe('2 picked');
+    // All ticks every row, then None clears them
+    await click($('selection-all', host));
+    expect($('selection-count', host)!.textContent).toBe('5 picked');
+    await click($('selection-all', host));
+    expect($('roles-selection-bar', host)).toBeNull();
+    // two ticked: Save keeps both, and clears the ticks
+    await click(ticks()[0]!);
+    await click(ticks()[1]!);
+    await click($('roles-save-picked', host));
+    await until(
+      () =>
+        api.state.roles.state().matches[ids[0]!]?.status === 'saved' &&
+        api.state.roles.state().matches[ids[1]!]?.status === 'saved',
+    );
+    expect(api.state.roles.state().matches[ids[2]!]?.status).not.toBe('saved');
+    await until(() => !$('roles-selection-bar', host));
+    // one ticked: Not for me takes it off the card
+    await click(ticks()[2]!);
+    await click($('roles-dismiss-picked', host));
+    await until(() => api.state.roles.state().matches[ids[2]!]?.status === 'dismissed');
+    await until(() => $$('role-row', host).length === 4);
+    expect($$('role-row', host).map((r) => r.dataset.id)).not.toContain(ids[2]);
+    expect($('roles-selection-bar', host)).toBeNull();
+  });
+
   it('the posting card gains the fit score and its reason', async () => {
     await buildAndSearch();
     act(() => root.unmount());

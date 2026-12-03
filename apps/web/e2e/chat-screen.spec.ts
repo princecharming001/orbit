@@ -164,6 +164,55 @@ test.describe('a company card (CH-15)', () => {
   });
 });
 
+test.describe('Roles in the chat (CH-23)', () => {
+  test('rows the student ticks get Save and Not for me', async ({ page }) => {
+    test.setTimeout(180_000);
+    await loadDemo(page);
+    // the roles the chat lists are the ones Roles found
+    await page.goto('roles');
+    await page.getByTestId('profile-read').click();
+    await expect(page.getByTestId('roles-profile')).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId('profile-find').click();
+    await expect(page.getByTestId('role-row').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('roles-reading')).toHaveCount(0, { timeout: 60_000 });
+    await page.goto('');
+    await expect(page.getByTestId('greeting')).toBeVisible();
+    await ask(page, 'What roles fit me?');
+    const card = page.getByTestId('result-roles');
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0, { timeout: 30_000 });
+    const rows = card.getByTestId('role-row');
+    const count = await rows.count();
+    expect(count).toBeGreaterThan(2);
+    // a tick used to do nothing at all
+    await expect(card.getByTestId('roles-selection-bar')).toHaveCount(0);
+    const ids = await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-id')));
+    await card.getByTestId('role-pick').nth(0).click();
+    await card.getByTestId('role-pick').nth(1).click();
+    const bar = card.getByTestId('roles-selection-bar');
+    await expect(bar).toBeVisible();
+    await expect(bar.getByTestId('selection-count')).toHaveText('2 picked');
+    await shot(page, 'ch23-after-ticked-1280');
+    await bar.getByTestId('roles-save-picked').click();
+    await expect(bar).toHaveCount(0);
+    for (const id of ids.slice(0, 2))
+      await expect(card.locator(`[data-id="${id}"]`).getByTestId('role-save')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    await expect(card.locator(`[data-id="${ids[2]}"]`).getByTestId('role-save')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    // Not for me takes the ticked role off the card
+    await card.getByTestId('role-pick').nth(2).click();
+    await card.getByTestId('roles-dismiss-picked').click();
+    await expect(rows).toHaveCount(count - 1);
+    await expect(card.locator(`[data-id="${ids[2]}"]`)).toHaveCount(0);
+    await shot(page, 'ch23-after-saved-1280');
+  });
+});
+
 test.describe('Retry and Copy (CH-24)', () => {
   test('Retry asks again in the answer place, and Copy takes the whole answer', async ({ page }) => {
     test.setTimeout(120_000);

@@ -63,6 +63,19 @@ export function RolesCard({
       setBusy(undefined);
     }
   };
+  // the picked rows still on screen (a role saved or hidden since may be gone)
+  const chosen = rows.filter((r) => picked.has(r.id));
+  const actOnPicked = async (status: RoleMatch['status']) => {
+    // saving skips the ones already saved; hiding takes them off the list
+    const todo = chosen.filter((m) => (status === 'saved' ? m.status !== 'saved' : true));
+    setBusy('picked');
+    try {
+      for (const m of todo) await actOnMatch({ id: userId }, m, status);
+    } finally {
+      setBusy(undefined);
+      setPicked(new Set());
+    }
+  };
   const pick = (id: string, isOn: boolean, range: boolean) => {
     const from = range && anchor.current ? rows.findIndex((r) => r.id === anchor.current) : -1;
     const to = rows.findIndex((r) => r.id === id);
@@ -77,10 +90,55 @@ export function RolesCard({
   };
   return (
     <div className="rounded-[14px] border border-line bg-canvas p-3 @container" data-testid="result-roles">
-      <div className="mb-2 flex items-center justify-between gap-3 px-1">
-        <span className="min-w-0 truncate text-[13px] text-ink-3" title={data.query}>
-          {data.stretch ? `${data.query}: nothing fits 6 or more yet, these are the closest` : data.query}
-        </span>
+      <div className="mb-2 flex min-h-8 items-center justify-between gap-3 px-1">
+        {chosen.length > 0 ? (
+          // the rows ticked below, and what to do with them: the same Save and Not for me each row has. In the card's
+          // top line, where it is seen however long the list is.
+          <div
+            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px]"
+            role="group"
+            aria-label="Picked roles"
+            data-testid="roles-selection-bar"
+          >
+            <span className="text-ink-3" data-testid="selection-count">
+              {chosen.length} picked
+            </span>
+            <button
+              type="button"
+              className="text-ink-3 underline underline-offset-2 hover:text-ink"
+              onClick={() =>
+                setPicked(chosen.length === rows.length ? new Set() : new Set(rows.map((r) => r.id)))
+              }
+              data-testid="selection-all"
+            >
+              {chosen.length === rows.length ? 'None' : 'All'}
+            </button>
+            <span className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                className="inline-flex items-center min-h-7 px-2.5 py-1 rounded-[6px] border border-ink bg-ink text-canvas text-[12.5px] font-medium leading-tight hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 disabled:pointer-events-none"
+                disabled={busy === 'picked'}
+                onClick={() => void actOnPicked('saved')}
+                data-testid="roles-save-picked"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className="inline-flex items-center min-h-7 px-2.5 py-1 rounded-[6px] border border-line bg-canvas text-ink text-[12.5px] font-medium leading-tight hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 disabled:pointer-events-none"
+                disabled={busy === 'picked'}
+                onClick={() => void actOnPicked('dismissed')}
+                data-testid="roles-dismiss-picked"
+              >
+                Not for me
+              </button>
+            </span>
+          </div>
+        ) : (
+          <span className="min-w-0 truncate text-[13px] text-ink-3" title={data.query}>
+            {data.stretch ? `${data.query}: nothing fits 6 or more yet, these are the closest` : data.query}
+          </span>
+        )}
         <OpenInApp href={env.href ?? '/roles'} label="Roles" className="shrink-0 -mr-1.5" />
       </div>
       {rows.length ? (
