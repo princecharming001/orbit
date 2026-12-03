@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { connectionsText, importLinkedInExport } from '../engine/linkedin';
 import { useSession } from '../state/session';
 import { cx, Spinner, useToast } from '../ui';
+import { fileImportLine, importProgressLine } from './onboarding/fileImportLine';
 
 const VARIANTS = {
   primary: 'bg-accent text-white hover:bg-accent-2',
@@ -35,10 +36,10 @@ export function LinkedInImportButton({
   const onFile = async (f: File) => {
     setBusy('Importing…');
     try {
-      const r = await importLinkedInExport(user, await connectionsText(f), (d, t) =>
-        setBusy(`Importing ${d} of ${t}…`),
+      const r = await importLinkedInExport(user, await connectionsText(f), (d, t, phase) =>
+        setBusy(importProgressLine(d, t, phase)),
       );
-      const added = `${r.imported} ${r.imported === 1 ? 'person' : 'people'} added, ${r.updated} updated.`;
+      const added = fileImportLine(r);
       if (r.imported + r.updated === 0)
         toast.push({
           text: 'Orbit found nobody in that file. Upload Connections.csv from the LinkedIn export.',

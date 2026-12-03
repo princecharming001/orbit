@@ -36,13 +36,29 @@ import { db, type TextThread } from '../db/schema';
 export async function upsertOrganization(
   nameRaw: string | undefined,
   extra: Partial<Organization> = {},
+  /** every organization by normalised name (`PeopleCache.orgs`): a company is found without asking the database */
+  known?: Map<string, Organization>,
 ): Promise<Organization | undefined> {
   const norm = normalizeCompany(nameRaw);
   if (!norm) return undefined;
+  const hit = known?.get(norm);
+  if (hit) {
+    // a row keyed before the normalisation learned "& Company" / aliases is keyed again
+    if (hit.nameNormalized !== norm) {
+      await db.organizations.update(hit.id, { nameNormalized: norm });
+      hit.nameNormalized = norm;
+    }
+    return hit;
+  }
+  // one made since the map was read (another part of the app) is found by its key
   const existing = await db.organizations.where('nameNormalized').equals(norm).first();
-  if (existing) return existing;
-  // rows keyed before the normalisation learned "& Company" / aliases: match on the name and re-key them
-  const legacy = (await db.organizations.toArray()).find((o) => normalizeCompany(o.name) === norm);
+  if (existing) {
+    known?.set(norm, existing);
+    return existing;
+  }
+  // rows keyed before the normalisation learned "& Company" / aliases: match on the name and re-key them (the map,
+  // when there is one, already holds those under their names)
+  const legacy = known ? undefined : (await db.organizations.toArray()).find((o) => normalizeCompany(o.name) === norm);
   if (legacy) {
     await db.organizations.update(legacy.id, { nameNormalized: norm });
     return { ...legacy, nameNormalized: norm };
@@ -55,6 +71,7 @@ export async function upsertOrganization(
     ...extra,
   };
   await db.organizations.add(org);
+  known?.set(norm, org);
   return org;
 }
 
@@ -110,6 +127,8 @@ export function mayOverwrite(
 export interface PeopleCache {
   people: Person[];
   orgDomains: Map<string, string[]>;
+  /** every organization by its normalised name, so a long import never asks the database for a company it knows */
+  orgs?: Map<string, Organization>;
   /** pairs the student said are two people (a rejected "Possible duplicate"): never merged or suggested again */
   doNotMerge?: Set<string>;
 }
@@ -119,7 +138,16 @@ export async function loadPeopleCache(userId: string): Promise<PeopleCache> {
     db.organizations.toArray(),
     loadDoNotMerge(userId),
   ]);
-  return { people, orgDomains: new Map(orgs.map((o) => [o.id, o.domains])), doNotMerge };
+  const byName = new Map<string, Organization>();
+  for (const o of orgs) {
+    if (o.nameNormalized && !byName.has(o.nameNormalized)) byName.set(o.nameNormalized, o);
+  }
+  // rows keyed before the normalisation learned "& Company" / aliases are found by their name, and keyed again on use
+  for (const o of orgs) {
+    const key = normalizeCompany(o.name);
+    if (key && !byName.has(key)) byName.set(key, o);
+  }
+  return { people, orgDomains: new Map(orgs.map((o) => [o.id, o.domains])), orgs: byName, doNotMerge };
 }
 
 /**
@@ -197,7 +225,7 @@ export async function upsertPerson(
   const name = incomingName(inp);
   const title = inp.title ?? inp.position;
   const phones = [...new Set((inp.phones ?? []).filter(Boolean))];
-  const org = inp.companyRaw ? await upsertOrganization(inp.companyRaw) : undefined;
+  const org = inp.companyRaw ? await upsertOrganization(inp.companyRaw, {}, c.orgs) : undefined;
   let target: Person | undefined;
   if (decision.kind === 'match' || decision.kind === 'probable')
     target = people.find((p) => p.id === decision.personId);
@@ -1097,6 +1125,9 @@ export async function repairHeadlineCompanies(userId: string): Promise<number> {
     .toArray();
   let fixed = 0;
   for (const p of people) {
+    // a headline Orbit wrote itself from the title and the company ("Associate at Smith, Jones & Co", from a LinkedIn
+    // file) is not a misreading: the company is whatever the file said, commas and all
+    if (p.headline === `${p.currentTitle} at ${p.currentOrganizationRaw}`) continue;
     const parts = p.headline!.split(/\s+at\s+/i);
     const misread = parts.length > 1 ? parts.slice(1).join(' at ').trim().toLowerCase() : undefined;
     if (!misread || misread !== p.currentOrganizationRaw!.trim().toLowerCase()) continue;

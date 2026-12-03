@@ -1,9 +1,19 @@
-const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** What a LinkedIn file import did, in one sentence ("1 person added, 3 rows skipped."). */
+/**
+ * What a LinkedIn file import did, in one sentence ("8 added, 1 skipped (no name)."). The number of people added is
+ * the number of people the student will find in People, never the number of rows in the file.
+ */
 export function fileImportLine(r: { imported: number; updated: number; skipped: number }): string {
-  const parts = [`${counted(r.imported, 'person', 'people')} added`];
-  if (r.updated) parts.push(`${r.updated} updated`);
-  if (r.skipped) parts.push(`${counted(r.skipped, 'row', 'rows')} skipped`);
+  const parts = [`${r.imported} added`];
+  if (r.updated) parts.push(`${r.updated} already in Orbit`);
+  if (r.skipped) parts.push(`${r.skipped} skipped (no name)`);
   return `${parts.join(', ')}.`;
+}
+
+/**
+ * The line shown while a file is being read: how far it got, and a reason to leave the tab alone. After the last
+ * person is in, Orbit still works out how close everyone is, which takes a moment.
+ */
+export function importProgressLine(done: number, total: number, phase?: 'adding' | 'finishing'): string {
+  if (phase === 'finishing' || done >= total) return 'Almost done. Keep this tab open.';
+  return `Adding ${done} of ${total}. Keep this tab open.`;
 }

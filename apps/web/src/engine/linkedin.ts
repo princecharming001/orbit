@@ -19,7 +19,7 @@ import { freshPhoto } from './photos';
 export async function importConnectionsCsv(
   user: User,
   csvText: string,
-  onProgress?: (done: number, total: number) => void,
+  onProgress?: ImportProgress,
 ): Promise<{ imported: number; updated: number; skipped: number }> {
   const { rows, skipped } = parseConnectionsCsv(csvText);
   const { imported, updated } = await importConnectionRows(user, rows, onProgress);
@@ -29,21 +29,21 @@ export async function importConnectionsCsv(
 /**
  * The shared import path for LinkedIn connections, from the CSV export or a live sync: upsert each person (a
  * re-import never duplicates), notice job changes, record the connection date, then recompute closeness, the graph
- * and duplicate suggestions. Returns the person id each row landed on, in row order.
+ * and duplicate suggestions. Returns the person id each row landed on, in row order, and how many different people the
+ * rows were: `imported` of them new, `updated` already known.
  */
 async function importConnectionRows(
   user: User,
   rows: LinkedInConnectionRow[],
-  onProgress?: (done: number, total: number) => void,
+  onProgress?: ImportProgress,
   /** `finish: false` leaves closeness, the graph and duplicates to the caller (a live sync does them once) */
   opts: { finish?: boolean } = {},
 ): Promise<{ imported: number; updated: number; personIds: string[] }> {
   const personIds: string[] = [];
-  let imported = 0;
-  let updated = 0;
-  let i = 0;
+  // counted by person, not by row: a person who is in the file twice is one person, and added once
+  const createdIds = new Set<string>();
   const cache = await loadPeopleCache(user.id);
-  for (const r of rows) {
+  const addRow = async (r: LinkedInConnectionRow) => {
     const { person, created } = await upsertPerson(
       {
         userId: user.id,
@@ -63,8 +63,7 @@ async function importConnectionRows(
       cache,
     );
     personIds.push(person.id);
-    if (created) imported++;
-    else updated++;
+    if (created) createdIds.add(person.id);
     if (r.company) {
       const existing = await db.affiliations
         .where('personId')
@@ -133,16 +132,36 @@ async function importConnectionRows(
         summary: 'Connected on LinkedIn',
         weight: 0.2,
       });
-    i++;
-    if (i % 25 === 0) onProgress?.(i, rows.length);
+  };
+  // A few dozen people go in per database transaction, not one write at a time: every write of its own waits for the
+  // browser to commit it, which made a big file take half a minute. The page hears how far it got after each batch,
+  // and the browser gets a moment to draw it.
+  for (let at = 0; at < rows.length; at += IMPORT_BATCH) {
+    await db.transaction('rw', db.tables, async () => {
+      for (const r of rows.slice(at, at + IMPORT_BATCH)) await addRow(r);
+    });
+    const done = Math.min(rows.length, at + IMPORT_BATCH);
+    onProgress?.(done, rows.length, 'adding');
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
   if (opts.finish !== false) {
+    onProgress?.(rows.length, rows.length, 'finishing');
     await recomputeAllStrengths(user.id);
     await recomputeEdges(user.id);
     await suggestDuplicateMerges(user.id);
   }
-  return { imported, updated, personIds };
+  const imported = createdIds.size;
+  return { imported, updated: new Set(personIds).size - imported, personIds };
 }
+
+/** How many connections go into the database in one transaction. */
+const IMPORT_BATCH = 50;
+
+/**
+ * How an import is going: people added so far out of the total, then 'finishing' once all are in and Orbit is working
+ * out how close they are. (`onProgress` of the older two-number form still works.)
+ */
+export type ImportProgress = (done: number, total: number, phase?: 'adding' | 'finishing') => void;
 
 /**
  * Import connections pulled live from Unipile (see integrations/unipile.ts, or the sample student's mock). They go
@@ -336,7 +355,7 @@ export async function dropEmptyLinkedInImports(userId: string): Promise<number> 
 export async function importLinkedInExport(
   user: User,
   csvText: string,
-  onProgress?: (done: number, total: number) => void,
+  onProgress?: ImportProgress,
 ): Promise<{ imported: number; updated: number; skipped: number; recommended: number }> {
   const r = await importConnectionsCsv(user, csvText, onProgress);
   const existing = await db.integrations

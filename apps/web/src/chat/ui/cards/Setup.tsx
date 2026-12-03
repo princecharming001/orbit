@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { InstagramSetup, XConsent } from '../../../components/SocialRows';
 import { TextsSetup } from '../../../components/TextsRow';
 import { connectAndSyncGoogle, markGoogleNeedsReauth } from '../../../engine/integrations';
+import { importProgressLine } from '../../../components/onboarding/fileImportLine';
 import { connectionsText, importLinkedInExport } from '../../../engine/linkedin';
 import { connectLinkedInLive, LIVE_SOON, syncLinkedInLive } from '../../../engine/linkedinLive';
 import { saveResume } from '../../../engine/resume';
@@ -322,7 +323,9 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
       setBusy('Reading the file…');
       try {
         const csv = await connectionsText(file);
-        const r = await importLinkedInExport(user, csv, (d, t) => setBusy(`Importing ${d} of ${t}…`));
+        const r = await importLinkedInExport(user, csv, (d, t, phase) =>
+          setBusy(importProgressLine(d, t, phase)),
+        );
         if (r.imported + r.updated === 0)
           setError(
             'Orbit found nobody in that file. Upload Connections.csv from the LinkedIn export, or the whole ZIP.',

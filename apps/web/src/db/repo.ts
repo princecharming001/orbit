@@ -419,9 +419,7 @@ export async function recomputeAllStrengths(userId: string, now = new Date()): P
       },
     };
   });
-  await db.transaction('rw', db.people, async () => {
-    for (const u of updates) await db.people.update(u.id, u.changes);
-  });
+  await db.people.bulkUpdate(updates.map((u) => ({ key: u.id, changes: u.changes })));
   // the whole pool was built just now, under this rule
   await db.kv.put({ key: poolKey(userId), value: CONNECTOR_RULE_VERSION });
 }
