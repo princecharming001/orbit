@@ -65,7 +65,18 @@ function draw(people: Person[], loading = false) {
   host ??= document.createElement('div');
   document.body.append(host);
   root ??= createRoot(host);
-  act(() => root!.render(<OrbitMap people={people} orgs={[]} loading={loading} />));
+  act(() =>
+    root!.render(
+      <OrbitMap
+        people={people}
+        orgs={new Map()}
+        stages={new Map()}
+        pending={new Set()}
+        loading={loading}
+        onSelect={() => {}}
+      />,
+    ),
+  );
 }
 
 const line = () => host!.querySelector<HTMLElement>('[data-testid="map-placing"]');
