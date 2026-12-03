@@ -95,8 +95,8 @@ test.describe('Chat home on the real engine (no key)', () => {
     await expect(chips.first()).toHaveText(/^Find people at \S/);
     await expect(chips).toHaveText([
       /^Find people at \S/,
-      'Bring in my LinkedIn',
-      'Add someone I met',
+      'Import your LinkedIn connections',
+      'Add your first person',
       'What can you do?',
     ]);
     // no company named either: the three starters alone, as before
@@ -108,8 +108,13 @@ test.describe('Chat home on the real engine (no key)', () => {
     await page.goto('');
     await expect(page.getByTestId('greeting')).toHaveText(/Hey Alex, what.s on your mind today\?/);
     await expect(chips).toHaveCount(3);
-    await expect(chips).toHaveText(['Bring in my LinkedIn', 'Add someone I met', 'What can you do?']);
+    await expect(chips).toHaveText([
+      'Import your LinkedIn connections',
+      'Add your first person',
+      'What can you do?',
+    ]);
     await expect(page.getByTestId('home-status')).toHaveCount(0);
+    await expect(page.getByTestId('home-empty')).toHaveText('Nobody is here yet. Start with one of these.');
     // "What can you do?" is a plain message: a short answer pointing at LinkedIn, no numbered list
     await page.getByTestId('chip-what-can-you-do').click();
     await expect(page.getByTestId('turn-user').last()).toHaveText('What can you do?');
@@ -119,7 +124,7 @@ test.describe('Chat home on the real engine (no key)', () => {
     // the short answer is the prose; the LinkedIn drop-zone widget carries its own how-to text
     const prose = await turn.getByTestId('md').first().innerText();
     expect(prose.trim().split(/\s+/).length).toBeLessThan(60);
-    // "Add someone I met" asks one question
+    // "Add your first person" sends "Add someone I met", which asks one question
     await ask(page, 'Add someone I met');
     await expect(lastTurn(page)).toContainText(/Who did you meet\?/, { timeout: 20_000 });
   });

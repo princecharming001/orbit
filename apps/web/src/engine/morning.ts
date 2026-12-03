@@ -150,6 +150,19 @@ export function morningDue(
   return now.getTime() >= at.getTime();
 }
 
+/**
+ * There is someone to talk about. An account with nobody in it has nothing to brief on, so the morning brief does not
+ * open by itself there (it is a page of zeros); Settings can still open it.
+ */
+export async function hasPeopleToBrief(userId: string): Promise<boolean> {
+  const first = await db.people
+    .where('userId')
+    .equals(userId)
+    .filter((p) => p.isHuman && !p.hiddenAt)
+    .first();
+  return !!first;
+}
+
 /** Today's debrief was seen (finished or closed): it does not come back until tomorrow. */
 export async function markMorningSeen(userId: string, now = new Date()): Promise<void> {
   await db.settings.update(userId, { morningSeenOn: localDay(now) });

@@ -4,7 +4,13 @@ import { Link } from 'react-router-dom';
 import { ActivityLine } from '../../components/ActivityLine';
 import { CurrentJobPlan } from '../../components/CurrentJobPlan';
 import { NextChatLine } from '../../components/NextChatLine';
-import { firstStepId, useFirstTarget, withFirstStep } from '../../components/onboarding/firstStep';
+import {
+  EMPTY_HOME_LINE,
+  firstRunChips,
+  firstStepId,
+  useFirstTarget,
+  withFirstStep,
+} from '../../components/onboarding/firstStep';
 import { ReadinessBanner } from '../../components/sync/ReadinessChip';
 import { isAccountMode } from '../../integrations/orbitApi';
 import { subscribePrefs } from '../../integrations/prefs';
@@ -39,10 +45,15 @@ export function ChatHome() {
   // with nobody in it yet, the chip for the company they named in setup comes first, filled: do this one first
   const firstTarget = useFirstTarget(user?.id);
   const chips = status.ready
-    ? withFirstStep(homeChips(engine.chips(), status.empty), status.empty, firstTarget)
+    ? firstRunChips(
+        withFirstStep(homeChips(engine.chips(), status.empty), status.empty, firstTarget),
+        status.empty,
+      )
     : [];
   const primaryChip = firstStepId(chips, status.empty && !status.demo);
   const statusLine = homeStatusLine(status);
+  // nobody in the account yet (and not the sample student): one line that says what to do first
+  const emptyLine = status.ready && status.empty && !status.demo ? EMPTY_HOME_LINE : undefined;
   const showStrip =
     status.ready &&
     !status.demo &&
@@ -195,6 +206,14 @@ export function ChatHome() {
               data-testid="home-status"
             >
               {statusLine}
+            </p>
+          )}
+          {!thread.temporary && emptyLine && (
+            <p
+              className="text-center text-[14px] text-ink-3 -mt-3 mb-5 sm:-mt-4 sm:mb-6"
+              data-testid="home-empty"
+            >
+              {emptyLine}
             </p>
           )}
           {!thread.temporary && <NextChatLine />}

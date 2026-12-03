@@ -15,6 +15,15 @@ const DAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const DAY_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const weekdayOf = (key: string) => new Date(`${key}T00:00:00Z`).getUTCDay();
 
+/**
+ * The week setup ended in has fewer working days left, so its count is a share of the student's goal ("0 of 1"
+ * while Settings says 4 a week). Say so in one line, so the two numbers do not look like a mistake.
+ */
+export function shortWeek(pace: Pick<WeekPace, 'target'>, goal: number | undefined): string | undefined {
+  if (!goal || pace.target <= 0 || pace.target >= goal) return undefined;
+  return `Your goal is ${goal} a week. This first week is shorter.`;
+}
+
 /** Fills to its value a beat after it shows, so the week's progress reads as movement; still for reduced motion. */
 function useGrown(): boolean {
   const [grown, setGrown] = useState(false);
@@ -30,7 +39,16 @@ function useGrown(): boolean {
  * (the tick on the bar), which days carry messages (the dots under it: grey gone by, today green, open to come), and
  * what today needs, in one line.
  */
-export function WeekPaceCard({ pace, line }: { pace: WeekPace; line: string }) {
+export function WeekPaceCard({
+  pace,
+  line,
+  goal,
+}: {
+  pace: WeekPace;
+  line: string;
+  /** the student's own weekly target (Settings, Goals): the card's count is cut below it in the week setup ended */
+  goal?: number;
+}) {
   const grown = useGrown();
   const target = pace.target;
   const pct = target ? Math.min(1, pace.sent / target) : 0;
@@ -44,8 +62,13 @@ export function WeekPaceCard({ pace, line }: { pace: WeekPace; line: string }) {
           <div className="text-[12px] text-ink-3">First messages this week</div>
           <div className="text-[22px] leading-tight tracking-[-0.02em] tabular mt-0.5">
             {pace.sent}
-            {target > 0 && <span className="text-[14px] text-ink-3"> / {target}</span>}
+            {target > 0 && <span className="text-[14px] text-ink-3"> of {target}</span>}
           </div>
+          {shortWeek(pace, goal) && (
+            <div className="text-[12px] text-ink-3 mt-0.5" data-testid="morning-pace-short">
+              {shortWeek(pace, goal)}
+            </div>
+          )}
         </div>
         <span
           className={cx(

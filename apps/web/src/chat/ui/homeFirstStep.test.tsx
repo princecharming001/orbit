@@ -2,7 +2,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findPeopleChip, firstStepId, withFirstStep } from '../../components/onboarding/firstStep';
+import {
+  EMPTY_HOME_LINE,
+  findPeopleChip,
+  firstRunChips,
+  firstStepId,
+  withFirstStep,
+} from '../../components/onboarding/firstStep';
 import { setCurrentUserId } from '../../db/repo';
 import { db } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
@@ -78,7 +84,7 @@ describe('the first screen after setup: one thing to do first', () => {
     expect(first[0]!.dataset.testid).toBe('chip-find-people');
     expect(first[0]!.textContent).toBe('Find people at Goldman Sachs');
     // the LinkedIn import stays as the second step, in plain words
-    expect($('[data-testid="chip-linkedin"]')?.textContent).toBe('Bring in my LinkedIn');
+    expect($('[data-testid="chip-linkedin"]')?.textContent).toBe('Import your LinkedIn connections');
     expect($('[data-testid="linkedin-chip-hint"]')?.textContent).toMatch(/on a computer/);
     expect($('[data-testid="linkedin-chip-hint"]')?.textContent).toMatch(/about\s+ten minutes/);
     await act(async () => first[0]!.click());
@@ -95,7 +101,7 @@ describe('the first screen after setup: one thing to do first', () => {
     await mount();
     expect(primaries()).toHaveLength(1);
     expect(primaries()[0]!.dataset.testid).toBe('chip-add-person');
-    expect(primaries()[0]!.textContent).toBe('Add someone I met');
+    expect(primaries()[0]!.textContent).toBe('Add your first person');
   });
 
   it('is not there once the account has people: the everyday chips are all plain', async () => {
@@ -109,6 +115,20 @@ describe('the first screen after setup: one thing to do first', () => {
 
 describe('first step chips', () => {
   const starters = starterChips(CHIPS);
+
+  it('say what the two ways in do on an empty account, and are left alone otherwise', () => {
+    const labelled = firstRunChips(starters, true);
+    expect(labelled.map((c) => c.label)).toEqual([
+      'Import your LinkedIn connections',
+      'Add your first person',
+      'What can you do?',
+    ]);
+    // the ids, tools and messages are the chips' own: only the words change
+    expect(labelled.map((c) => c.id)).toEqual(starters.map((c) => c.id));
+    expect(labelled[1]!.message).toBe('Add someone I met');
+    expect(firstRunChips(starters, false)).toEqual(starters);
+    expect(labelled.map((c) => c.label).join(' ') + EMPTY_HOME_LINE).not.toMatch(/[—!]/);
+  });
 
   it('put the company chip first for an empty account only', () => {
     expect(withFirstStep(starters, true, 'Stripe')[0]!.id).toBe('find-people');
