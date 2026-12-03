@@ -70,6 +70,8 @@ jobs:
           # dist/.well-known is part of the site, and hidden files are left out unless asked for
           include-hidden-files: true
           if-no-files-found: error
+          # a re-run of this job replaces its build rather than failing on the name
+          overwrite: true
           retention-days: 1
       # The browser Playwright downloads (about 280 MB) is kept between runs, under the Playwright version: a new
       # version downloads its own browser once.

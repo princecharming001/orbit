@@ -20,8 +20,11 @@ export default defineConfig({
     baseURL: `http://localhost:${port}${process.env.ORBIT_BASE ?? '/orbit/'}`,
     headless: true,
     viewport: { width: 1280, height: 800 },
-    // a failure keeps what led to it, so a red CI run can be read rather than re-run
-    trace: 'retain-on-failure',
+    // A failure keeps what led to it, so a red CI run can be read rather than re-run: every step with the page as it
+    // stood, the console and the network. The film strip of screen captures is left out: recording it beside the rest
+    // made the tests about a third slower (measured on a sample, three times), and the page at each step plus the
+    // screenshot of the failure show the same thing. `screenshots: true` brings it back.
+    trace: { mode: 'retain-on-failure', screenshots: false },
     screenshot: 'only-on-failure',
   },
   webServer: {

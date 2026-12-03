@@ -17,7 +17,9 @@ import { expect, type Page, test } from '@playwright/test';
  *
  * The copy belongs to one build of the app and one moment (the demo's dates are laid out around "now"), so the file
  * is named for both: another build or another pinned time gets its own copy, and a run on the same build uses the copy
- * the run before it made. Set E2E_FRESH_DEMO=1 to build the demo in every test, as before.
+ * the run before it made. A copy made by other code can therefore never stand in for this code's demo: a change to the
+ * app that breaks the demo breaks the build of the copy, and every test that needs it fails with the reason. Set
+ * E2E_FRESH_DEMO=1 to build the demo in every test, as before.
  */
 
 /** The Tuesday morning the tests pin the browser to (helpers.ts prep). */
@@ -237,15 +239,19 @@ async function restoreStorage(json: string): Promise<void> {
 const loaded = new Map<string, string>();
 let build: string | undefined;
 
-/** Names the build of the app the server is serving: its index page lists the hashed files it is made of. */
+/**
+ * Names what a saved copy is made from, so a copy is never used for anything else: the build of the app the server is
+ * serving (its index page lists the hashed files it is made of), and the two files that decide how the demo is built
+ * and saved (this one and helpers.ts). A change to any of them gets a copy of its own.
+ */
 async function buildId(page: Page): Promise<string> {
   if (build) return build;
   const res = await page.request.get('');
   if (!res.ok()) throw new Error(`the app's index page answered ${res.status()}`);
-  build = createHash('sha256')
-    .update(await res.text())
-    .digest('hex')
-    .slice(0, 16);
+  const hash = createHash('sha256').update(await res.text());
+  const dir = test.info().project.testDir;
+  for (const f of ['demoSnapshot.ts', 'helpers.ts']) hash.update(fs.readFileSync(path.join(dir, f)));
+  build = hash.digest('hex').slice(0, 16);
   return build;
 }
 
