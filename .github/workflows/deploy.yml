@@ -20,7 +20,7 @@ concurrency:
 # Every job runs on Ubuntu 24.04, not ubuntu-latest: once ubuntu-latest moved to 26.04, Playwright 1.56 could not
 # install Chromium there and every end-to-end job failed before a test ran. Move up together with Playwright.
 jobs:
-  # lint, types, unit tests and the committed Edge Function bundles: one machine, alongside the browser tests
+  # lint, types, the committed Edge Function bundles and every package's unit tests but the two long suites (below)
   checks:
     runs-on: ubuntu-24.04
     steps:
@@ -39,7 +39,29 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=all supabase/functions)"
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      # every package's tests except the two suites the unit job runs: a package added later is tested here
+      - run: pnpm -r --filter '!@orbit/web' --filter '!@orbit/supabase-tests' test
+
+  # The two long unit suites, each on a machine of its own. On the checks machine they ran one after the other (the
+  # server suite waits for the web suite, whose timed checks need the processor to themselves) and took 24 minutes,
+  # 16 for the web suite and 8 for the server suite: as long as the slowest browser shard, so every release waited
+  # for them. Side by side the wait is the web suite alone, and each still has its machine to itself.
+  unit:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['@orbit/web', '@orbit/supabase-tests']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Unit tests (${{ matrix.suite }})
+        run: pnpm --filter ${{ matrix.suite }} test
 
   # The build the browser tests run against, made once and handed to every machine that tests it (it used to be made
   # five times, once per machine). The same job downloads the test browser once, so the machines below find it saved.
@@ -178,7 +200,7 @@ jobs:
 
   # the site, built once every check has passed
   build:
-    needs: [checks, e2e]
+    needs: [checks, unit, e2e]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
