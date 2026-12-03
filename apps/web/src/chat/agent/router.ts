@@ -15,10 +15,10 @@ import {
   companyIn,
   looksLikeName,
   nearCompany,
+  STATE_QUESTION,
   sharedName,
   shortVersion,
   splitCompanies,
-  STATE_QUESTION,
   usableCompany,
 } from './routerAsks';
 import { followUp, pronounChoices, resolveReferences } from './routerFollowUp';
@@ -2106,7 +2106,7 @@ function didYouMean(
     .slice(0, 3)
     .map((x) => ({ label: x.label, message: x.message }));
   const typed = company ?? '{company}';
-  const english = /[^\u0000-\u024f\u2000-\u206f\s\p{N}\p{P}]/u.test(text)
+  const english = /[^ -\u024f\u2000-\u206f\s\p{N}\p{P}]/u.test(text)
     ? ' I can only follow English here.'
     : '';
   return withTool(

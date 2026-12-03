@@ -11,7 +11,6 @@ import { CLOSENESS_LABELS, type Closeness, explainScore, rateCloseness } from '.
 import { resolveCompanyRef } from '../../engine/companyRef';
 import { allowanceLine, readAllowance, researchMode } from '../../engine/deepResearch';
 import { askFriendForIntro, friendRouteOf } from '../../engine/friends';
-import { reachCompany } from '../../engine/graph';
 import {
   archiveGoal,
   GOAL_KIND_LABELS,
@@ -22,6 +21,7 @@ import {
   refreshGoals,
   saveGoal,
 } from '../../engine/goals';
+import { reachCompany } from '../../engine/graph';
 import {
   addLinkedInFound,
   LINKEDIN_FOUND_PREFIX,

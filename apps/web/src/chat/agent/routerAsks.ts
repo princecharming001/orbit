@@ -1,4 +1,4 @@
-import { rankPerson, type MatchablePerson } from './people-match';
+import { type MatchablePerson, rankPerson } from './people-match';
 
 /**
  * Small readings the no-key router uses to tell what a message is NOT: a name, a company, a place. They exist so that a
@@ -37,7 +37,7 @@ export function looksLikeName(rest: string): boolean {
 /** The company a message names, cleaned of the brackets, quotes and stars a slip leaves around it. */
 export function cleanTarget(raw: string): string {
   return raw
-    .replace(/^[\s"'“‘(\[{*<]+/, '')
+    .replace(/^[\s"'“‘([{*<]+/, '')
     .replace(/[\s"'”’)\]}*>]+$/, '')
     .trim();
 }

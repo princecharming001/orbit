@@ -6,11 +6,11 @@
  * words.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CAPABILITIES } from '../capabilities';
 import { clearPrefs } from '../../integrations/prefs';
 import type { MatchablePerson } from '../agent/people-match';
 import { type RouterContext, type RouterIntent, routeUtterance } from '../agent/router';
 import type { ThreadContext } from '../agent/routerThread';
+import { CAPABILITIES } from '../capabilities';
 import { registry } from '../registry';
 import { Session } from './sim/offline/runner';
 
