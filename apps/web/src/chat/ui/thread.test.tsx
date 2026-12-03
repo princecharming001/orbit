@@ -16,6 +16,7 @@ import { plainError } from './cards/ResultCard';
 import { dayLabel, inReadingOrder, plainMessage, Thread, type TurnPiece, turnLayout } from './Thread';
 import {
   type AssistantTurn,
+  anyTurnRunning,
   applyEvent,
   type Block,
   getThread,
@@ -146,8 +147,11 @@ describe('the chat thread', () => {
     expect(getThread().conversation).toBeUndefined();
     expect(getThread().running).toBe(false);
     expect(isRunning(first.id)).toBe(true);
+    // the page's other work waits for an answer in any chat, the open one or not (CH-30)
+    expect(anyTurnRunning()).toBe(true);
     await sent;
     expect(isRunning(first.id)).toBe(false);
+    expect(anyTurnRunning()).toBe(false);
     await a.open(first.id);
     const answer = getThread().turns.find((t) => t.role === 'assistant');
     expect(answer && answer.role === 'assistant' && answer.status).not.toBe('stopped');

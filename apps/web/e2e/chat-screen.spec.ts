@@ -403,6 +403,42 @@ test.describe('the side panel and its sheet (CH-34)', () => {
   });
 });
 
+test.describe('the first answer (CH-30)', () => {
+  test('the other pages download between answers, not while one is being worked out', async ({ page }) => {
+    test.setTimeout(150_000);
+    // the browser's idle moments come a second apart, so the downloads spread over the test instead of ending first
+    await page.addInitScript(() => {
+      (window as unknown as { requestIdleCallback: unknown }).requestIdleCallback = (
+        cb: (d: object) => void,
+      ) => window.setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1000);
+    });
+    const downloads: string[] = [];
+    page.on('request', (r) => {
+      const m =
+        /\/assets\/(People|Person|Inbox|Discover|Settings|Chats|Company|Friends|MapPage|NotesNew|Roles)[-\w]*\.js/.exec(
+          r.url(),
+        );
+      if (m) downloads.push(m[1]!);
+    });
+    await loadDemo(page, { clock: false, query: '?fakeEngine=1' });
+    await composer(page).fill('Run the slow tool please');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('turn-working')).toBeVisible();
+    // one may already be on its way when the question is sent; then none for as long as the answer takes
+    await page.waitForTimeout(300);
+    const during = downloads.length;
+    expect(during, 'the downloads were not all done before the question').toBeLessThan(6);
+    await page.waitForTimeout(4_500);
+    expect(downloads.length).toBe(during);
+    await page.evaluate(() =>
+      (window as unknown as { __fakeChat: { release: () => void } }).__fakeChat.release(),
+    );
+    await expect(page.getByText('These are the people who fit what you asked for.')).toBeVisible();
+    // and they carry on once it is done
+    await expect.poll(() => downloads.length, { timeout: 20_000 }).toBeGreaterThan(during);
+  });
+});
+
 test.describe('Retry and Copy (CH-24)', () => {
   test('Retry asks again in the answer place, and Copy takes the whole answer', async ({ page }) => {
     test.setTimeout(120_000);

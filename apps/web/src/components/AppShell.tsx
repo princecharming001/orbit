@@ -26,7 +26,7 @@ import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 're
 import { useChatEngine } from '../chat/engineContext';
 import type { ChatConversation } from '../chat/types';
 import { withoutRefs } from '../chat/ui/cards/next';
-import { isRunning, threadActions, useThread } from '../chat/ui/threadStore';
+import { anyTurnRunning, isRunning, threadActions, useThread } from '../chat/ui/threadStore';
 import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
 import { DEMO_USER_ID } from '../engine/demo';
@@ -305,8 +305,9 @@ export function AppShell() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  // every page downloads while the app sits idle, so moving between them never waits on the network
-  useEffect(() => preloadPages(), []);
+  // every page downloads while the app sits idle, so moving between them never waits on the network (and never while
+  // an answer is being worked out: the first answer after opening Orbit took twice as long for the pages' code)
+  useEffect(() => preloadPages(anyTurnRunning), []);
   useEffect(() => {
     if (user?.onboardingCompletedAt) dailyMaintenance(user).catch(console.error);
   }, [user?.id, user?.onboardingCompletedAt]);

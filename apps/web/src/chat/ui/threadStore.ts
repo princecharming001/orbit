@@ -145,6 +145,11 @@ export function isRunning(conversationId: string | undefined): boolean {
   return !!conversationId && live.has(conversationId);
 }
 
+/** Whether any chat is working out an answer right now: what else the page does can wait for it. */
+export function anyTurnRunning(): boolean {
+  return live.size > 0;
+}
+
 const autoOpenListeners = new Set<(href: string) => void>();
 /** Called with the in-app route when a live tool result asks to be shown in the side panel (never for stored history). */
 export function subscribeAutoOpen(l: (href: string) => void): () => void {
