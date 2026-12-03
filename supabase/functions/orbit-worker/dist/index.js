@@ -49066,9 +49066,9 @@ async function setAsideNonPeople(db2, userId, now) {
                where pi.person_id = p.id and pi.kind = 'email') as emails,
              (select count(*) from orbit.messages m
                where m.user_id = p.user_id and m.direction = 'in' and m.from_person_id = p.id)::int as inbound,
-             (select count(*) from orbit.messages o
-               where o.user_id = p.user_id and o.direction = 'out'
-                 and (p.id = any(o.to_person_ids) or p.id = any(o.cc_person_ids)))::int as outbound,
+             exists (select 1 from orbit.messages o
+                      where o.user_id = p.user_id and o.direction = 'out'
+                        and (p.id = any(o.to_person_ids) or p.id = any(o.cc_person_ids))) as wrote,
              (cardinality(p.tags) > 0 or coalesce(p.notes, '') <> ''
                or p.cold_pitch->>'by' = 'student'
                or exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id)
@@ -49095,7 +49095,7 @@ async function setAsideNonPeople(db2, userId, now) {
           // the server's own source names: 'contacts' and 'linkedin' are the student's doing or a profile
           sources: r.sources
         },
-        { inbound: r.inbound, outbound: r.outbound, acted: r.acted }
+        { inbound: r.inbound, outbound: r.wrote ? 1 : 0, acted: r.acted }
       );
       if (v.notPerson && !r.set_aside) ids.push(r.id);
       if (!v.notPerson && r.set_aside) back.push(r.id);
