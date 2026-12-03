@@ -527,7 +527,7 @@ function summaryOf(d: TableData): string {
   // a filter on the student's own contact is said in the answer too, so it is never a guess whether it was applied
   const s = [countsLine(d), d.applied].filter(Boolean).join(' ');
   // the search ran without a reader (the no-key router), so what it was to read was left out: said first, never refused
-  return d.skipped.length
+  return d.skipped?.length
     ? `Nothing was checked for who they are (${whoTraits(d.skipped)}): reading that from a name needs the AI, which is off right now. ${s} This lists everyone who fits the rest.`
     : s;
 }
@@ -590,7 +590,7 @@ export function forModel(d: TableData) {
     judgeFailed: d.judgeFailed || undefined,
     profilesReadNow: d.profilesRead || undefined,
     noAiCheck: d.judgeUnavailable || undefined,
-    notCheckedForWho: d.skipped.length ? d.skipped : undefined,
+    notCheckedForWho: d.skipped?.length ? d.skipped : undefined,
     rows: d.rows.slice(0, SEARCH_MODEL_ROWS).map((r) => ({
       personId: r.person.id,
       name: r.person.displayName,
