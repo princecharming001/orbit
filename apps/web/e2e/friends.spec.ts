@@ -118,6 +118,10 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
       /^Ana sees \d+ (person|people): name, title, company, school and how well you know them\. Nothing else\.$/,
     );
     await expect(panel.getByTestId('share-preview-row').first()).toBeVisible();
+    // and each of them can be kept out of what friends see, from the row itself
+    await expect(panel.getByTestId('share-preview-hide').first()).toHaveAccessibleName(
+      /^Hide .+ from friends$/,
+    );
     expect(previews().at(-1)).toEqual({ friendshipId: 'fr_ana', limit: 50 });
     // never an address in what a friend sees
     await expect(panel).not.toContainText('@');
