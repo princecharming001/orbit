@@ -106,11 +106,12 @@ test.describe('the plan from a job link', () => {
     await page.getByTestId('discover-search').press('Enter');
     await expect(page.getByTestId('target-plan')).toBeVisible({ timeout: 10_000 });
     await page.goto('people?view=companies');
+    // the company's name in its row is the link to its page
     await page
-      .getByRole('button', { name: /Stripe/ })
+      .getByTestId('company-link')
+      .filter({ hasText: /^Stripe$/ })
       .first()
       .click();
-    await page.getByRole('link', { name: 'Open Stripe' }).click();
     await expect(page.getByTestId('company-page').getByRole('group', { name: 'Application' })).toBeVisible();
     await expect(page.getByTestId('company-plan-card').getByTestId('target-plan')).toBeVisible();
   });

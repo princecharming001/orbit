@@ -3,11 +3,12 @@ import { loadDemo } from './helpers';
 
 async function openStripe(page: Page) {
   await page.goto('people?view=companies');
+  // the company's name in its row is the link to its page
   await page
-    .getByRole('button', { name: /Stripe/ })
+    .getByTestId('company-link')
+    .filter({ hasText: /^Stripe$/ })
     .first()
     .click();
-  await page.getByRole('link', { name: 'Open Stripe' }).click();
   await expect(page.getByTestId('company-page')).toBeVisible();
   await expect(page.getByTestId('company-person').first()).toBeVisible({ timeout: 20_000 });
 }
