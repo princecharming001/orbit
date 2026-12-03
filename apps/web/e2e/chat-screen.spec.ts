@@ -95,7 +95,7 @@ test.describe('the phone has a history and a New chat (CH-10)', () => {
     await home(page);
     await expect(page.getByTestId('mobile-history')).toBeVisible();
     await expect(page.getByTestId('mobile-new-chat')).toBeVisible();
-    await ask(page, 'who went quiet');
+    await ask(page, 'who has gone quiet on me');
     await expect(page.getByTestId('result-pipeline')).toBeVisible({ timeout: 60_000 });
     // the Chat tab goes back to this chat; it does not end it
     await page.getByTestId('tab-bar').getByRole('link', { name: 'People' }).click();
