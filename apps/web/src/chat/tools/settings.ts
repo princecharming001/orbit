@@ -453,13 +453,15 @@ export const updateSettings = defineTool({
         const out = {
           goals: { ...goals, functions: goals.targetFunctions.map((f) => FUNCTION_LABELS[f] ?? f) },
           unknownFunctions: unknown,
+          // for the model's reply when something typed is not one of them; the sentence below does not list them
+          knownFunctions: unknown?.length ? Object.values(FUNCTION_LABELS) : undefined,
         };
         const changed = Object.keys(GOAL_WORDS).filter((k) => input[k as keyof typeof input] !== undefined);
         return ok(
           'settings',
           { ...out, changes: [] },
           out,
-          `Updated your ${andList(changed.map((k) => GOAL_WORDS[k]!))}.${unknown?.length ? ` Orbit kept "${unknown.join('", "')}" as typed; the known kinds of work are ${Object.values(FUNCTION_LABELS).join(', ')}.` : ''}${input.ambition ? ' Your weekly goal follows the pace.' : ''}`,
+          `Updated your ${andList(changed.map((k) => GOAL_WORDS[k]!))}.${unknown?.length ? ` "${unknown.join('", "')}" ${unknown.length === 1 ? 'is' : 'are'} not in Orbit's list, so ${unknown.length === 1 ? 'it is' : 'they are'} saved as typed.` : ''}${input.ambition ? ' Your weekly goal follows the pace.' : ''}`,
           '/settings/goals',
         );
       }
