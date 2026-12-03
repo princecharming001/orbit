@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { DEMO_TIME, restoreDemo, savedDemoOn } from './demoSnapshot';
 
 export { DEMO_TIME, restoreDemo };
@@ -22,6 +22,9 @@ export async function prep(page: Page, opts: { clock?: boolean } = {}) {
     if (m.type() === 'error') console.log('CONSOLE', m.text().slice(0, 300));
   });
 }
+
+/** What a test that builds the demo itself is given on top of its own time limit. */
+const REAL_LOAD_ALLOWANCE = 60_000;
 
 /**
  * The demo account, open on the chat home.
@@ -47,6 +50,10 @@ export async function loadDemo(
 export async function openDemo(page: Page, opts: { timeout?: number; fresh?: boolean; query?: string } = {}) {
   const greeting = page.getByTestId('greeting');
   if (opts.fresh || !savedDemoOn()) {
+    // The real load takes most of a minute on a shared CI machine, which is most of what a test is given. The test
+    // gets that minute on top of its own time, so a slow machine does not fail it before it has begun.
+    const info = test.info();
+    if (info.timeout) info.setTimeout(info.timeout + REAL_LOAD_ALLOWANCE);
     await page.goto(opts.query ?? '');
     const timeout = opts.timeout ?? 90_000;
     // on a busy machine a click can land before the page answers to it: while the landing page is still there, the

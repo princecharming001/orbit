@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { type FakeOrbitApi, fakeFriend, withFriend } from '../src/test/fakeOrbitApi';
 import { withFakeApi } from './fakeApi';
+import { openDemo } from './helpers';
 
 /**
  * Friends (plan 29 Part A, A7 acceptance): two Orbit users pool their networks against the fake orbit-api. The fake
@@ -176,12 +177,8 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
   test('local mode: the tab is one paragraph and the sign-in', async ({ page }) => {
     // an account-capable build, nobody signed in: the demo student opens Friends
     await withFakeApi(page);
-    await page.goto('');
-    await page
-      .getByRole('button', { name: /^try the demo$/i })
-      .first()
-      .click();
-    await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
+    // no fake clock in this spec, so the demo is built, not put back
+    await openDemo(page, { fresh: true });
     await page.goto('friends');
     await expect(page.getByTestId('friends-needs-account')).toContainText('Friends pool their networks');
     await expect(page.getByTestId('ob-google-signin')).toBeVisible();

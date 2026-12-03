@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { openDemo } from './helpers';
 
 declare global {
   interface Window {
@@ -29,13 +30,8 @@ async function prep(page: Page) {
 
 async function loadDemo(page: Page) {
   await prep(page);
-  await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  // the demo lands on the chat, its home
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
+  // no fake clock here (the page runs as a visitor's does), so the demo is built, not put back
+  await openDemo(page, { fresh: true });
 }
 
 test.describe('security', () => {

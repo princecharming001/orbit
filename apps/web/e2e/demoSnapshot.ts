@@ -312,7 +312,7 @@ async function demoSnapshot(page: Page, time: string): Promise<string> {
   if (!fs.existsSync(file)) {
     // building (or waiting for the worker that is) takes longer than a test is given
     const info = test.info();
-    info.setTimeout(info.timeout + BUILD_TIMEOUT + 60_000);
+    if (info.timeout) info.setTimeout(info.timeout + BUILD_TIMEOUT + 60_000);
     fs.mkdirSync(DIR, { recursive: true });
     const lock = `${file}.lock`;
     // a build that failed in this run fails every test that needs it at once, with its reason, rather than one slow
@@ -371,6 +371,13 @@ export async function restoreDemo(page: Page, time = DEMO_TIME): Promise<void> {
     r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Orbit</title>' }),
   );
   await page.goto(blank);
+  // the saved demo's "tomorrow" is the day after `time`: on any other clock the app would open on stale dates
+  const clock = await page.evaluate(() => Date.now());
+  if (Math.abs(clock - Date.parse(time)) > 10 * 60_000)
+    throw new Error(
+      `The saved demo is for ${time}, and this page's clock reads ${new Date(clock).toISOString()}. ` +
+        'Pin the clock first (prep, or page.clock.install with DEMO_TIME), or load the demo with fresh: true.',
+    );
   await page.evaluate(restoreStorage, json);
   await page.unroute(`**/${blank}`);
 }

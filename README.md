@@ -19,6 +19,8 @@ pnpm --filter @orbit/web build && pnpm e2e   # Playwright end-to-end
 
 The build and the e2e preview default to the `/orbit/` base path (`ORBIT_BASE` overrides both); `E2E_PORT` runs the e2e preview on its own port.
 
+The e2e tests build the demo account once and put a saved copy of it back in every test after (`apps/web/e2e/demoSnapshot.ts`): the copy is kept in the system's temp folder per build of the app, so a second run on the same build starts at once. `loadDemo(page, { fresh: true })` does the real "Try the demo" load in one test, and `E2E_FRESH_DEMO=1` does it in every test. A unit test (`apps/web/src/engine/startupWork.test.ts`) fails when building the demo or opening the app starts to cost markedly more work, long before the browser tests slow down; its header says what to do when it does.
+
 ## Layout
 
 - `packages/core` — pure domain logic (entity resolution, closeness, graph and Reach paths, orbit layout, stage machine, email signals, note extraction, drafting + validator, LinkedIn warm-up, suggestion rules, recommendations, parsers, demo seed) with unit tests.

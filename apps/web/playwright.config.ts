@@ -2,6 +2,16 @@ import { defineConfig } from '@playwright/test';
 
 // E2E_PORT lets several checkouts run the suite at once without sharing a preview server.
 const port = Number(process.env.E2E_PORT ?? 4173);
+// The two benches that run the real model (the gallery and the chat quality bench) only run when given their shim or
+// key, and skip all 70 of their tests without. On CI a skipped test still counts toward a machine's share of the
+// tests (--shard splits by count), which left two of the four machines with half the work of the others: there, the
+// benches that cannot run are left out of the list.
+const benches = process.env.CI
+  ? [
+      ...(process.env.GALLERY_SHIM ? [] : [/gallery\.spec\.ts/]),
+      ...(process.env.ORBIT_E2E_ANTHROPIC_KEY ? [] : [/chat-live\.spec\.ts/]),
+    ]
+  : [];
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
@@ -22,7 +32,7 @@ export default defineConfig({
   },
   reporter: [['list']],
   projects: [
-    { name: 'app', testIgnore: /map-perf\.spec\.ts/ },
+    { name: 'app', testIgnore: [/map-perf\.spec\.ts/, ...benches] },
     // frame times only mean something on a quiet machine: they run after everything else, on their own
     { name: 'perf', testMatch: /map-perf\.spec\.ts/, dependencies: ['app'] },
   ],
