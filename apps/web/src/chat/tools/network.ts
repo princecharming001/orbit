@@ -3,7 +3,7 @@
  * dossiers, finding new people, asking for an introduction, replies and booking, memory, a pause and what is due. Goals, explain_score, rate_closeness and memory work in local mode too (memory is then kept in this
  * browser); the rest need an Orbit account and say so in plain words (never an error) when there is none.
  */
-import type { Goal, GoalKind, MemoryKind, ReplyClass, SourcedCandidate } from '@orbit/core';
+import type { Goal, GoalKind, MemoryKind, Person, ReplyClass, SourcedCandidate } from '@orbit/core';
 import { GOAL_KINDS, newId, REPLY_CLASSES } from '@orbit/core';
 import { db } from '../../db/schema';
 import { calendarInvitesAvailable, callLinkName, sendCalendarInvite } from '../../engine/calendarInvite';
@@ -53,6 +53,7 @@ import {
   clip,
   defineTool,
   err,
+  fmtWhen,
   OPEN_PAUSE_UNTIL,
   ok,
   openEndedPause,
@@ -64,6 +65,7 @@ import {
 } from './_shared';
 import { createDrafts } from './drafts';
 import { repliesEnvelope } from './inbox';
+import { withoutLeadingThat } from './notes';
 import { routesToMany } from './read';
 
 const KINDS = GOAL_KINDS as unknown as [GoalKind, ...GoalKind[]];
@@ -1465,6 +1467,9 @@ export const listDueTool = defineTool({
 
 // ---------- memory ----------
 
+/** What is left of "remember that ..." when nothing follows the "that": there is nothing to keep. */
+const EMPTY_MEMORY = /^(?:that|this|it|something|stuff|things?|please|pls|ok|okay)\s*[.!?]*$/i;
+
 export const rememberTool = defineTool({
   name: 'remember',
   kind: 'write',
@@ -1479,7 +1484,15 @@ export const rememberTool = defineTool({
   progress: 'Saving to memory',
   async execute(input, ctx) {
     if (input.personId) await requirePerson(ctx, input.personId);
-    const r = await remember(ctx.user, input);
+    // "remember that" with nothing after it saves nothing; "remember that I hate Monday meetings" keeps what follows
+    if (EMPTY_MEMORY.test(input.text.trim()))
+      return ok(
+        'text',
+        { saved: false },
+        { saved: false },
+        'What should I remember? Say it like: remember that I prefer morning calls.',
+      );
+    const r = await remember(ctx.user, { ...input, text: withoutLeadingThat(input.text) });
     if (!r.ok) throw new Error(r.message);
     return ok(
       'text',
@@ -1490,6 +1503,57 @@ export const rememberTool = defineTool({
   },
   toModel,
 });
+
+/** The facts and notes saved on a person's page: the person asked about by id, or named in the question. */
+async function aboutPerson(
+  ctx: ToolContext,
+  input: { query: string; personId?: string },
+): Promise<{
+  person?: Person;
+  facts: { id: string; type: string; text: string }[];
+  notes: { when?: string; text: string }[];
+}> {
+  let person = input.personId ? await db.people.get(input.personId) : undefined;
+  if (!person) {
+    const q = ` ${input.query.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ')} `;
+    const hits = (await db.people.where('userId').equals(ctx.user.id).toArray()).filter(
+      (p) =>
+        p.isHuman &&
+        !p.hiddenAt &&
+        p.displayName.includes(' ') &&
+        q.includes(` ${p.displayName.toLowerCase()} `),
+    );
+    if (hits.length === 1) person = hits[0];
+  }
+  if (!person || person.userId !== ctx.user.id) return { facts: [], notes: [] };
+  const [facts, notes] = await Promise.all([
+    db.facts
+      .where('personId')
+      .equals(person.id)
+      .filter((f) => !f.deletedAt)
+      .toArray(),
+    db.notes
+      .where('userId')
+      .equals(ctx.user.id)
+      .filter((n) => n.personIds.includes(person.id))
+      .toArray(),
+  ]);
+  const byNewest = <T extends { createdAt: string }>(a: T, b: T) => b.createdAt.localeCompare(a.createdAt);
+  return {
+    person,
+    facts: facts
+      .sort(byNewest)
+      .slice(0, 8)
+      .map((f) => ({ id: f.id, type: f.type, text: f.text })),
+    notes: notes
+      .sort(byNewest)
+      .slice(0, 3)
+      .map((n) => ({
+        when: fmtWhen(n.occurredAt, ctx),
+        text: clip(n.summary ?? n.rawText, 240) ?? '',
+      })),
+  };
+}
 
 export const recallTool = defineTool({
   name: 'recall',
@@ -1505,13 +1569,37 @@ export const recallTool = defineTool({
   async execute(input, ctx) {
     const r = await searchMemories(ctx.user, input.query, { personId: input.personId, limit: 8 });
     if (!r.ok) throw new Error(r.message);
+    // what Orbit knows about a person is more than the memories kept about them: the facts and notes on their page too
+    const about = await aboutPerson(ctx, input);
+    const total = r.memories.length + about.facts.length + about.notes.length;
     return list(
-      'From memory',
-      r.memories.map((m) => ({ text: m.text })),
-      { memories: r.memories.map((m) => ({ id: m.id, kind: m.kind, text: m.text, personId: m.personId })) },
-      r.memories.length
-        ? `${plural(r.memories.length, 'memory', 'memories')} found.`
-        : 'Nothing in memory about that.',
+      about.person ? `What you know about ${about.person.firstName}` : 'From memory',
+      [
+        ...r.memories.map((m) => ({ text: m.text })),
+        ...about.facts.map((f) => ({
+          text: f.text,
+          chip: f.type.replace(/_/g, ' '),
+          href: about.person ? `/people/${about.person.id}?tab=facts` : undefined,
+        })),
+        ...about.notes.map((n) => ({
+          text: n.text,
+          chip: 'Note',
+          sub: n.when,
+          href: about.person ? `/people/${about.person.id}` : undefined,
+        })),
+      ],
+      {
+        memories: r.memories.map((m) => ({ id: m.id, kind: m.kind, text: m.text, personId: m.personId })),
+        facts: about.facts.map((f) => ({ id: f.id, type: f.type, text: wrapped(ctx, 'fact', f.text, 200) })),
+        notes: about.notes.map((n) => ({ when: n.when, text: wrapped(ctx, 'note', n.text, 240) })),
+      },
+      total
+        ? about.person
+          ? `Here is what you know about ${about.person.firstName}.`
+          : `${plural(total, 'memory', 'memories')} found.`
+        : about.person
+          ? `Nothing saved about ${about.person.firstName} yet. Tell me something, like: note about ${about.person.firstName}: likes jazz.`
+          : 'Nothing in memory about that.',
     );
   },
   toModel,

@@ -35,6 +35,7 @@ import { routerContextFor } from './routerContext';
 import { threadContextFor } from './routerThread';
 import { isStrayKey, STRAY_KEY_LINE } from './smallTalk';
 import { ChatStore, conversationNonce, toolResultsOf } from './store';
+import { nothingSaved, SAVES_FROM_CHAT } from './temporary';
 
 export { chatMode, chatModeNote } from './mode';
 export { ChatStore } from './store';
@@ -63,8 +64,17 @@ const MODEL_CHANGED =
   'This chat was started on a different model, so it cannot continue. Start a new chat; your earlier chats stay in the list.';
 
 /** The engine the UI talks to: one object that fronts the Claude loop, the no-key router, chips and approvals. */
-export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
-  const store = deps.store ?? new ChatStore();
+export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
+  const store = rawDeps.store ?? new ChatStore();
+  // a temporary chat saves nothing: the tools that would write memory, notes or facts say so and write none
+  const deps: ChatEngineDeps = {
+    ...rawDeps,
+    store,
+    execute: (name, input, ctx) =>
+      SAVES_FROM_CHAT.has(name) && store.isTemporary(ctx.conversationId)
+        ? Promise.resolve(nothingSaved())
+        : rawDeps.execute(name, input, ctx),
+  };
   const clock = deps.now ?? (() => new Date());
   // a File does not survive every storage round trip, so an attachment waiting for approval keeps its live input here
   const liveInputs = new Map<string, unknown>();

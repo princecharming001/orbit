@@ -490,6 +490,9 @@ export function readNote(d: unknown): {
   unmatched: boolean;
   /** the thank-you Orbit drafted from the note, when there is one */
   thankYouDraftId?: string;
+  noteId?: string;
+  /** the note only mentions the person and a chat is open: the card asks whether they talked */
+  askTalked: boolean;
 } {
   const o = obj(unpack(d));
   const note = obj(o.note).rawText !== undefined ? (o.note as MeetingNote) : undefined;
@@ -498,6 +501,8 @@ export function readNote(d: unknown): {
     promises: strings(o.promises),
     unmatched: o.matchStatus === 'unmatched',
     thankYouDraftId: str(obj(o.thankYou).draftId),
+    noteId: str(o.noteId),
+    askTalked: o.askTalked === true,
     note,
     person: personOf(o.person) ?? personOf(arr(o.people)[0]),
     facts: strings(o.facts),

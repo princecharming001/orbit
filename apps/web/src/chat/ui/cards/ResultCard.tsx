@@ -1490,9 +1490,6 @@ function NoteCard({ env, actions }: { env: ResultEnvelope; actions: CardActions 
         chip={n.when ? <span className="text-[12.5px] text-ink-3 shrink-0">{n.when}</span> : undefined}
         href={env.href}
       />
-      {n.unmatched && (
-        <p className="text-[12.5px] text-warn mb-1">Saved, but Orbit is not sure who this was with.</p>
-      )}
       <p className="text-[13px] text-ink-2 line-clamp-3 whitespace-pre-line">
         {n.summary ?? n.note?.rawText ?? env.summary}
       </p>

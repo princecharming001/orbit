@@ -161,6 +161,32 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
     case 'note': {
       const n = readNote(d);
       if (n.notes.length || n.candidates.length) return [];
+      // Orbit guessed who the note is about: one tap files it
+      if (n.unmatched && n.person && n.noteId)
+        return [
+          {
+            label: `Yes, about ${n.person.firstName}`,
+            message: `Yes, that note was about ${n.person.displayName}`,
+            run: {
+              tool: 'rematch_note',
+              input: { noteId: n.noteId, personId: n.person.id },
+              done: 'Filed',
+            },
+          },
+        ];
+      // a note that only mentions someone: did they talk?
+      if (n.askTalked && n.person && n.noteId)
+        return [
+          {
+            label: `We talked`,
+            message: `Yes, ${n.person.displayName} and I talked`,
+            run: {
+              tool: 'rematch_note',
+              input: { noteId: n.noteId, personId: n.person.id, talked: true },
+              done: 'Chat moved on',
+            },
+          },
+        ];
       if (n.person && n.thankYouDraftId)
         return [
           {

@@ -7,7 +7,7 @@ import { NextChatLine } from '../../components/NextChatLine';
 import { ReadinessBanner } from '../../components/sync/ReadinessChip';
 import { isAccountMode } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
-import { cx } from '../../ui';
+import { cx, useToast } from '../../ui';
 import { chipRows, homeChips } from '../agent/chips';
 import { useChatEngine } from '../engineContext';
 import { Composer } from './Composer';
@@ -28,6 +28,7 @@ export function ChatHome() {
   const { user } = useSession();
   const engine = useChatEngine();
   const thread = useThread();
+  const toast = useToast();
   const actions = useMemo(() => threadActions(engine), [engine]);
   const status = useHomeStatus();
   const [stripDismissed, dismissStrip] = useConnectStripDismissed(user?.id);
@@ -111,7 +112,17 @@ export function ChatHome() {
         thread.temporary ? 'bg-ink! border-ink! text-white hover:bg-ink-2!' : 'text-ink-2',
       )}
       aria-pressed={thread.temporary}
-      onClick={() => actions.setTemporary(!thread.temporary)}
+      onClick={() => {
+        const was = actions.setTemporary(!thread.temporary);
+        // a chat that was on screen is not simply dropped: say so, and give it back with one tap
+        if (was.turns.length)
+          toast.push({
+            text: was.temporary
+              ? 'Started a new chat. The temporary one is still here if you want it back.'
+              : 'Started a new temporary chat. Your other chat is in History.',
+            ...(was.temporary ? { action: { label: 'Go back', onClick: () => actions.goBack(was) } } : {}),
+          });
+      }}
       title={
         thread.temporary
           ? 'Temporary chat on: this chat is not saved. Click to turn it off'
