@@ -123,3 +123,29 @@ test.describe('the phone has a history and a New chat (CH-10)', () => {
     await expect(page.getByTestId('mobile-history')).toBeFocused();
   });
 });
+
+test.describe('Retry and Copy (CH-24)', () => {
+  test('Retry asks again in the answer place, and Copy takes the whole answer', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await home(page);
+    await ask(page, 'who do I know at Stripe');
+    const answer = page.getByTestId('turn-assistant').last();
+    await expect(answer.getByTestId('result-company')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    await answer.hover();
+    await answer.getByRole('button', { name: 'Copy' }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    // the people the card lists are in it, not only its headline
+    expect(copied.split('\n').length).toBeGreaterThan(3);
+    expect(copied).toContain('Maya Chen');
+    await shot(page, 'ch24-after-copy-1280');
+    // Retry replaces the answer; the question is drawn once
+    await answer.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    await expect(page.getByTestId('turn-user')).toHaveCount(1);
+    await expect(page.getByTestId('turn-assistant')).toHaveCount(1);
+    await expect(page.getByTestId('result-company')).toBeVisible();
+    await shot(page, 'ch24-after-retry-1280');
+  });
+});

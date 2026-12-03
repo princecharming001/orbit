@@ -631,6 +631,14 @@ export function threadActions(engine: ChatEngine) {
         failedTurn?.role === 'assistant' &&
         after.every((t) => t.role === 'note') &&
         (failedTurn.status === 'error' || failedTurn.status === 'stopped' || after.length > 0);
+      // an answer that finished and is the newest thing in the chat: asked again in its place, so the question is not
+      // shown twice (the engine still stores it again, as a new message)
+      if (c && !unfinished && failedTurn?.role === 'assistant' && after.length === 0 && !live.has(c.id))
+        return turn(
+          prev.text,
+          (cid, on, signal) => engine.send(cid, prev.text, on, signal),
+          before.slice(0, i),
+        );
       if (!c || !unfinished || !engine.resume || live.has(c.id)) return this.send(prev.text);
       let stored: Turn[];
       try {

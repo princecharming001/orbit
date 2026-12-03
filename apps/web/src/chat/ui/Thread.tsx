@@ -28,6 +28,7 @@ import { withoutRefs } from './cards/next';
 import { DraftOwnersContext, TurnPersonCardsContext } from './cards/parts';
 import { type CardActions, editingDraftId, ResultCard } from './cards/ResultCard';
 import { readDraft, readPerson } from './cards/shapes';
+import { answerAsText } from './answerText';
 import { Markdown } from './Markdown';
 import { cardNames, type NamedPerson, namedPeople } from './names';
 import type { AssistantTurn, Block, ErrorKind, ToolBlock, Turn, WebBlock } from './threadStore';
@@ -459,11 +460,10 @@ function Assistant({
         >
           <IconButton
             label="Copy"
+            // the whole answer, as it reads on screen: the words and each card's people, drafts or chats
             onClick={async () =>
               toast.push({
-                text: (await copyText(
-                  text || turn.blocks.map((b) => (b.type === 'tool' ? b.envelope?.summary : '')).join(' '),
-                ))
+                text: (await copyText(answerAsText(turn.blocks) || text))
                   ? 'Copied.'
                   : 'Select the text and copy it.',
               })
@@ -471,9 +471,12 @@ function Assistant({
           >
             <Copy size={14} aria-hidden />
           </IconButton>
-          <IconButton label="Retry" onClick={() => actions.retry(turn.id)} disabled={running}>
-            <RefreshCw size={14} aria-hidden />
-          </IconButton>
+          {/* only the newest answer can be asked again in its place: an older one would have to move the whole chat */}
+          {last && (
+            <IconButton label="Retry" onClick={() => actions.retry(turn.id)} disabled={running}>
+              <RefreshCw size={14} aria-hidden />
+            </IconButton>
+          )}
           <TurnRating turn={turn} conversation={conversation} ordinal={ordinal} question={askText} />
         </div>
       )}
