@@ -191,7 +191,7 @@ const route: Resolver = async (userId) => {
   };
 };
 
-const NOTE_HOW = 'Or use the + button to attach a notes file.';
+const NOTE_HOW = 'Or use the + button, then Add a note.';
 
 /** The person from the most recent chat that already happened, so the note page opens on them. */
 const addNote: Resolver = async (userId, now) => {

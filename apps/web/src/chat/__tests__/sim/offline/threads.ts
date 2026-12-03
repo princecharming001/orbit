@@ -298,12 +298,13 @@ export const THREADS: Thread[] = [
     { say: 'write to Noah', expect: { tool: 'create_draft' } },
     { say: 'warm up Noah first', expect: { tool: 'create_draft' } },
   ]),
-  T('demo-move-scheduling', 'demo', 'pipeline', 'move Hannah to scheduling then prep', [
+  // CH-21: a move carries Undo first; with no time set there is no Prep to offer yet
+  T('demo-move-scheduling', 'demo', 'pipeline', 'move Hannah to scheduled, then take it back', [
     {
       say: 'move Hannah to scheduled',
       expect: { tool: 'move_pipeline_stage', stage: ['Hannah Brooks', 'scheduled'] },
     },
-    { tap: 0, expect: { tool: 'get_person' } },
+    { tap: /^Undo/, expect: { tool: 'undo_stage_move' } },
   ]),
   T('demo-recs-write', 'demo', 'discover', 'recommendations, write to the second', [
     { say: 'show my recommendations', expect: { tool: 'list_recommendations' } },
@@ -331,7 +332,8 @@ export const THREADS: Thread[] = [
   ]),
   T('demo-caleb-replied', 'demo', 'pipeline', 'Caleb wrote back, draft a scheduling note', [
     { say: 'Caleb wrote back', expect: { tool: 'move_pipeline_stage', stage: ['Caleb Weber', 'replied'] } },
-    { tap: 0, expect: { tool: 'create_draft' } },
+    // the first next step is Undo (CH-21); the second is the scheduling note
+    { tap: 1, expect: { tool: 'create_draft' } },
   ]),
   // plan 37: a name two companies share asks which one; a name several people share asks too, and the answer works
   T('demo-which-company', 'demo', 'routes', 'a company name that fits two companies asks which', [

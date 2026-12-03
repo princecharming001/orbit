@@ -61,6 +61,29 @@ describe('loaded demo', () => {
     expect(d.bodyDraft).toMatch(/one concrete project story/);
   });
 
+  it('keeps the demo resume as a file, and every demo draft that says it is attached carries it (PP-14)', async () => {
+    const files = await db.files.where('userId').equals(user.id).toArray();
+    const resume = files.find((f) => f.kind === 'resume');
+    expect(resume?.mimeType).toBe('application/pdf');
+    // a real PDF: the header, a cross-reference table and the end marker
+    const text = new TextDecoder().decode(resume!.bytes);
+    expect(text.startsWith('%PDF-1.4')).toBe(true);
+    expect(text).toContain('startxref');
+    expect(text.trimEnd().endsWith('%%EOF')).toBe(true);
+    const drafts = await db.outbound
+      .where('userId')
+      .equals(user.id)
+      .filter((m) => m.status === 'draft' && m.channel === 'gmail')
+      .toArray();
+    const promising = drafts.filter((m) => /\battached\b/i.test(m.bodyFinal ?? m.bodyDraft));
+    expect(promising.length).toBeGreaterThan(0);
+    for (const m of promising)
+      expect(
+        m.attachments?.map((a) => a.id),
+        m.id,
+      ).toEqual([resume!.id]);
+  });
+
   it('opens with a brief that exercises the whole season, including a referral ask', async () => {
     const brief = (await db.briefs.where('userId').equals(user.id).toArray())[0]!;
     const sugg = await pending();

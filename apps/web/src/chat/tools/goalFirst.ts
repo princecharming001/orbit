@@ -3,7 +3,7 @@
  * week_review (engine/weekReview.ts).
  */
 import { db } from '../../db/schema';
-import { afterText, type ChatRow, clockOf, upcomingChats } from '../../engine/chatsView';
+import { afterText, type ChatRow, clockOf, dayKey, dayLabel, upcomingChats } from '../../engine/chatsView';
 import { companyFindsForTurn, planPathsWeak } from '../../engine/companyFinds';
 import { connectedNotetaker } from '../../engine/notesCheck';
 import { upsertOrganization } from '../../engine/people';
@@ -116,14 +116,15 @@ function rowOut(r: ChatRow, tz: string) {
     name: r.person.displayName,
     at: r.startAt ? clockOf(r.startAt, tz) : undefined,
     minutes: r.minutes,
-    join: r.joinUrl,
+    // a call that is over has nothing to join
+    join: r.after ? undefined : r.joinUrl,
     ...(r.otherJoinUrls?.length ? { alsoOnCalendarWith: r.otherJoinUrls } : {}),
     after: r.after ? afterText(r.after) : undefined,
   };
 }
 
 /** A chat as the chats card draws it: the face, when, and what came back or what is next. */
-function chatCardRow(r: ChatRow, tz: string, when: string, href: string) {
+function chatCardRow(r: ChatRow, tz: string, when: string, href: string, now: Date) {
   return {
     personId: r.person.id,
     name: r.person.displayName,
@@ -131,8 +132,11 @@ function chatCardRow(r: ChatRow, tz: string, when: string, href: string) {
     role: [r.person.currentTitle, r.person.currentOrganizationRaw].filter(Boolean).join(' at ') || undefined,
     when,
     time: r.startAt ? clockOf(r.startAt, tz) : undefined,
+    // a chat that already happened is not under a day heading: its time says which day it was
+    day: r.after && r.startAt ? dayLabel(dayKey(r.startAt, tz), now, tz) : undefined,
     minutes: r.minutes,
-    join: r.joinUrl,
+    // a call that is over has nothing to join
+    join: r.after ? undefined : r.joinUrl,
     after: r.after
       ? afterText(r.after)
           .split(' · ')
@@ -196,11 +200,11 @@ export const listUpcomingChats = defineTool({
       ? `${n ? `${n} ${n === 1 ? 'chat' : 'chats'} coming up${v.todayCount ? `, ${v.todayCount} today` : ''}` : 'No chats coming up'}${v.justHappened.length ? `; ${v.justHappened.length} just happened` : ''}${v.noTime.length ? `; ${v.noTime.length} with no time yet` : ''}.`
       : 'No chats booked. When someone agrees to talk, it shows up in Chats.';
     const chatCard = [
-      ...v.justHappened.map((r) => chatCardRow(r, tz, 'Just happened', `/people/${r.person.id}`)),
+      ...v.justHappened.map((r) => chatCardRow(r, tz, 'Just happened', `/people/${r.person.id}`, ctx.now)),
       ...v.days.flatMap((d) =>
-        d.rows.map((r) => chatCardRow(r, tz, d.label, `/people/${r.person.id}?tab=facts&prep=1`)),
+        d.rows.map((r) => chatCardRow(r, tz, d.label, `/people/${r.person.id}?tab=facts&prep=1`, ctx.now)),
       ),
-      ...v.noTime.map((r) => chatCardRow(r, tz, 'No time yet', `/people/${r.person.id}`)),
+      ...v.noTime.map((r) => chatCardRow(r, tz, 'No time yet', `/people/${r.person.id}`, ctx.now)),
     ];
     return ok(
       'list',

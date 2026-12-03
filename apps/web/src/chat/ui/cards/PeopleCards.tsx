@@ -297,13 +297,18 @@ const TONE = {
   quiet: 'bg-canvas-2 text-ink-2',
 } as const;
 
-/** Signal bars and the number: how close the student is (four bars, filled by quarters). */
+/** How well the student knows someone, as a word (never a score): the same words the tile's corner uses. */
+export function knowsWord(value: number): string {
+  return value >= 60 ? 'Close' : value >= 35 ? 'Warm' : value > 0 ? 'Met once' : 'New';
+}
+
+/** Signal bars and a word: how well the student knows them (four bars, filled by quarters). */
 export function ClosenessSignal({ value }: { value: number }) {
   const lit = value >= 75 ? 4 : value >= 50 ? 3 : value >= 25 ? 2 : value > 0 ? 1 : 0;
   return (
     <span
       className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2"
-      title={`Closeness ${value} of 100`}
+      title={`How well you know them: ${knowsWord(value).toLowerCase()}`}
       data-testid="closeness-signal"
     >
       <span className="inline-flex items-end gap-[2px]" aria-hidden>
@@ -315,8 +320,7 @@ export function ClosenessSignal({ value }: { value: number }) {
           />
         ))}
       </span>
-      <span className="tabular font-medium text-ink">{value}</span>
-      <span className="text-ink-3">closeness</span>
+      <span className="font-medium text-ink">{knowsWord(value)}</span>
     </span>
   );
 }

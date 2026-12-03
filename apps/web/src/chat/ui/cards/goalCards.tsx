@@ -63,8 +63,9 @@ export function ChatsCard({
                     <div className="shrink-0 text-right">
                       <div className="text-[15px] font-semibold tabular leading-tight">{r.time}</div>
                       <div className="mt-0.5 flex items-center justify-end gap-2 text-[12px] text-ink-3">
+                        {r.day ? <span data-testid="chat-day">{r.day}</span> : null}
                         {r.minutes ? <span>{r.minutes} min</span> : null}
-                        {r.join && (
+                        {r.join && !r.after?.length && (
                           <a
                             href={r.join}
                             target="_blank"

@@ -1,5 +1,5 @@
 /**
- * Drafts to send, written out in full where the student is (the "3 drafts" panel, a draft written inside a routes
+ * Drafts to send, written out in full where the student is (the Drafts panel, a draft written inside a routes
  * card): who it goes to and how, the subject for a new email, the whole message in a box that grows with it, and Send.
  * "Send all 3 now" sends each one at once, one after another, with no spacing and no schedule.
  *
@@ -11,9 +11,10 @@ import type { OutboundMessage } from '@orbit/core';
 import { CHANNEL_LABELS, MESSAGE_KIND_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Loader2, X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { OutboxStatus } from '../../../components/DraftEditor';
+import { useFitHeight } from '../../../components/useFitHeight';
 import { db } from '../../../db/schema';
 import { discardDraft, restoreDraft, setDraftText } from '../../../engine/drafts';
 import { connectionNoteFor, draftEnvelope, withoutNote } from '../../../engine/send';
@@ -64,13 +65,8 @@ function GrowingText({
   disabled?: boolean;
 }) {
   const id = useId();
-  useLayoutEffect(() => {
-    void value;
-    const el = document.getElementById(id) as HTMLTextAreaElement | null;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight + 2}px`;
-  }, [value, id]);
+  // as tall as the message, and again when the box changes width, so the sign-off is never cut off
+  useFitHeight(id, [value]);
   return (
     <textarea
       id={id}
@@ -237,6 +233,29 @@ export function DraftItem({
   );
 }
 
+/** The row of a draft the student removed: said once, in its place, with Undo right there. */
+function RemovedRow({ draft, onUndo }: { draft: OutboundMessage; onUndo: () => void }) {
+  const person = useLiveQuery(() => db.people.get(draft.personId), [draft.personId]);
+  const name = person?.displayName ?? draft.toEmail ?? 'someone';
+  return (
+    <li className="py-3 first:pt-0 last:pb-0 text-[13px] text-ink-3" data-testid="send-list-removed">
+      Removed the draft to{' '}
+      <Link to={`/people/${draft.personId}`} className="hover:underline underline-offset-2">
+        {name}
+      </Link>
+      .{' '}
+      <button
+        type="button"
+        className="underline underline-offset-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 rounded-[4px]"
+        onClick={onUndo}
+        data-testid="send-list-undo"
+      >
+        Undo
+      </button>
+    </li>
+  );
+}
+
 /** What happened to a draft once Send was pressed: sent, on its way (with Undo), or waiting to be sent by hand. */
 function SentLine({ draft }: { draft: OutboundMessage }) {
   if (draft.status === 'cancelled') return <p className="mt-1.5 text-[12.5px] text-ink-3">Discarded</p>;
@@ -381,33 +400,26 @@ export function SendList({
           )}
         </div>
       )}
-      {shown.length > 0 && (
+      {drafts.length > 0 && (
         <ul className="divide-y divide-line-2">
-          {shown.map((d) => (
-            <DraftItem
-              key={d.id}
-              draft={d}
-              text={textFor(d)}
-              onText={(t) => setTexts((cur) => ({ ...cur, [d.id]: t }))}
-              send={sender.states[d.id]}
-              onSend={() => void sender.run(() => sender.sendOne(d, textFor(d)))}
-              onRemove={() => void remove(d)}
-              locked={sender.busy && sender.states[d.id]?.state !== 'sending'}
-            />
-          ))}
+          {drafts.map((d) =>
+            removed.includes(d.id) ? (
+              // a removed draft says so where it was, with its own Undo beside it
+              <RemovedRow key={d.id} draft={d} onUndo={() => void undoRemove(d.id)} />
+            ) : (
+              <DraftItem
+                key={d.id}
+                draft={d}
+                text={textFor(d)}
+                onText={(t) => setTexts((cur) => ({ ...cur, [d.id]: t }))}
+                send={sender.states[d.id]}
+                onSend={() => void sender.run(() => sender.sendOne(d, textFor(d)))}
+                onRemove={() => void remove(d)}
+                locked={sender.busy && sender.states[d.id]?.state !== 'sending'}
+              />
+            ),
+          )}
         </ul>
-      )}
-      {removed.length > 0 && (
-        <p className="mt-2 text-[12.5px] text-ink-3" data-testid="send-list-removed">
-          Removed {removed.length === 1 ? 'one draft' : `${removed.length} drafts`}.{' '}
-          <button
-            type="button"
-            className="underline underline-offset-2 hover:text-ink"
-            onClick={() => void Promise.all(removed.map(undoRemove))}
-          >
-            Undo
-          </button>
-        </p>
       )}
     </div>
   );
