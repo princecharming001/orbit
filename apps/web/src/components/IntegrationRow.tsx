@@ -1,5 +1,6 @@
 import { companyLogoUrl } from '@orbit/core';
 import { Children, type ReactNode, useState } from 'react';
+import { iconKnownMissing, noteIconMissing } from '../engine/logoImage';
 import { cx } from '../ui';
 import { FLAT_ROWS, SectionHead } from './settings/kit';
 
@@ -22,11 +23,13 @@ export function AppMark({
   tone?: 'plain' | 'linkedin';
 }) {
   const [failed, setFailed] = useState(false);
+  // an icon the service had none of on an earlier visit is not asked for again (kept a week, engine/logoImage)
+  const shown = !!logo && !failed && !iconKnownMissing(logo);
   return (
     <span
       className={cx(
         'relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] text-[12px] font-semibold',
-        logo && !failed
+        shown
           ? dark
             ? 'bg-ink'
             : 'border border-line bg-white'
@@ -36,7 +39,7 @@ export function AppMark({
       )}
       aria-hidden
     >
-      {logo && !failed ? (
+      {shown && logo ? (
         <img
           src={companyLogoUrl(logo)}
           alt=""
@@ -44,7 +47,10 @@ export function AppMark({
           height={18}
           className="h-[18px] w-[18px] object-contain"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={() => {
+            noteIconMissing(logo);
+            setFailed(true);
+          }}
         />
       ) : (
         children

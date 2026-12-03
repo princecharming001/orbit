@@ -1,5 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { bundledLogo, knownLogo, resetLogoCache, resolveLogo } from './logoImage';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  bundledLogo,
+  iconKnownMissing,
+  knownLogo,
+  noteIconMissing,
+  resetLogoCache,
+  resolveLogo,
+} from './logoImage';
 
 /** A fake off-screen loader: what each source answers, by a part of its address. */
 const loader =
@@ -72,5 +79,53 @@ describe('finding a logo image', () => {
     // not for a domain with its own icon
     const own = loader({ 'icons.duckduckgo.com': { width: 32, height: 32 } });
     expect(await resolveLogo('stern.nyu.edu', own)).toContain('icons.duckduckgo.com/ip3/stern.nyu.edu');
+  });
+});
+
+const DAY = 86_400_000;
+
+describe('an icon the icon service has none of (SH-07)', () => {
+  afterEach(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  });
+
+  it('is not asked for again for a week, and is asked again after that', () => {
+    const t0 = Date.now();
+    expect(iconKnownMissing('instagram.com')).toBe(false);
+    noteIconMissing('instagram.com');
+    expect(iconKnownMissing('instagram.com')).toBe(true);
+    // the same site however it was written
+    expect(iconKnownMissing('Instagram.com')).toBe(true);
+    expect(iconKnownMissing('instagram.com', t0 + 6 * DAY)).toBe(true);
+    expect(iconKnownMissing('instagram.com', t0 + 8 * DAY)).toBe(false);
+    // one site's answer is not another's
+    expect(iconKnownMissing('x.com')).toBe(false);
+  });
+
+  it('is kept in this browser, so the next visit to the page does not ask', async () => {
+    noteIconMissing('fathom.video');
+    expect(localStorage.getItem('orbit:logos:v1') ?? '').toContain('fathom.video');
+    // a new visit: nothing in memory, only what the browser kept
+    vi.resetModules();
+    const visit = await import('./logoImage');
+    expect(visit.iconKnownMissing('fathom.video')).toBe(true);
+  });
+
+  it('keeps nothing while there is no connection (that says nothing about the site)', () => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    noteIconMissing('offline-icon.io');
+    expect(iconKnownMissing('offline-icon.io')).toBe(false);
+    expect(localStorage.getItem('orbit:logos:v1') ?? '').not.toContain('offline-icon.io');
+  });
+
+  it('is apart from the lookup of the domain itself, and a lookup that finds nothing is believed for a week', async () => {
+    noteIconMissing('some-company.io');
+    // the logo lookup still looks (the icon service is one of its four sources)
+    expect(knownLogo('some-company.io')).toBeUndefined();
+    const load = loader({ 'icons.duckduckgo.com': { width: 48, height: 48 } });
+    expect(await resolveLogo('none-at-all.io', load)).toBeNull();
+    const t0 = Date.now();
+    expect(knownLogo('none-at-all.io', t0 + 6 * DAY)).toBeNull();
+    expect(knownLogo('none-at-all.io', t0 + 8 * DAY)).toBeUndefined();
   });
 });

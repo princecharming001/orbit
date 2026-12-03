@@ -1,7 +1,7 @@
 import type { RecruitingGoals, User, UserSettings } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { getCurrentUserId, setCurrentUserId } from '../db/repo';
+import { getCurrentUserId, setCurrentUserId } from '../db/currentUser';
 import { db } from '../db/schema';
 
 interface Session {

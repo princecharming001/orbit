@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Logo } from '../components/AppShell';
+import { Logo } from '../components/Logo';
 import { finishAppSignIn } from '../engine/appSignIn';
 
 /**

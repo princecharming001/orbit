@@ -2,7 +2,12 @@ import type { CoffeeChat, DemoDataset, User } from '@orbit/core';
 import { buildDemoDataset, businessDay, TOUCHPOINT_WEIGHTS } from '@orbit/core';
 import { recomputeAllStrengths, setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
-import { generateBrief, recommendationsRefresh, refreshPersonSummary } from './brief';
+import {
+  generateBrief,
+  recommendationsRefresh,
+  refreshPersonSummary,
+  withoutImmediateSuggestions,
+} from './brief';
 import { refreshColdPitches } from './coldPitch';
 import { storeLinkedInChat } from './conversation';
 import { DEMO_STUDENT_FACE, withDemoFaces } from './demoFaces';
@@ -143,21 +148,9 @@ async function confirmProposedStage(seedChat: CoffeeChat, clock: Date): Promise<
   await applyStage(chat, seedChat.stage, 'user', `confirmed:${proposal.reason}`, { now: clock });
 }
 
-export const DEMO_USER_ID = 'demo-user';
-
-/**
- * The confirmation to show before loading the demo would wipe this browser's data, or undefined when nothing would be
- * lost (no user yet, or the current user is already the demo). Every entry point that resets to the demo goes through it.
- */
-export function demoResetPrompt(
-  user: Pick<User, 'id' | 'fullName' | 'onboardingCompletedAt'> | undefined,
-): string | undefined {
-  if (!user || user.id === DEMO_USER_ID) return undefined;
-  const name = user.fullName.trim();
-  if (!user.onboardingCompletedAt)
-    return `Loading the demo discards the setup you started${name ? ` for ${name}` : ''}. Continue?`;
-  return `Loading the demo deletes ${name ? `${name}'s` : 'your'} people, chats, notes and drafts from this browser. This cannot be undone. Continue?`;
-}
+// the demo profile's id and the confirmation before it replaces someone's data: engine/demoUser.ts, apart from this
+// file so the landing page can use them without the engine
+export { DEMO_USER_ID, demoResetPrompt } from './demoUser';
 
 export async function loadDemo(
   opts: { reset?: boolean; onProgress?: (msg: string) => void; now?: Date } = {},
@@ -227,14 +220,23 @@ export async function loadDemo(
   const seen = new Set(await db.notifications.toCollection().primaryKeys());
   // what the engine notified about before the previous business day is not news today (on a Monday, Friday's is)
   const newsSince = businessDay(now, -1, 0).getTime();
-  for (const s of timeline(user, ds, now)) {
-    await s.run(new Date(s.at));
-    const fresh = (await db.notifications.toCollection().primaryKeys()).filter((id) => !seen.has(id));
-    if (s.at < newsSince) await db.notifications.bulkDelete(fresh);
-    else for (const id of fresh) seen.add(id);
-  }
-  // Suggestions the immediate rules raised along the way belonged to their moment. Today's come from the welcome
-  // brief below, computed on the final state with every note's facts in place.
+  const steps = timeline(user, ds, now);
+  const emails = steps.filter((s) => s.order === 0).length; // order 0 is the mail (see timeline)
+  let played = 0;
+  // the immediate rules are not asked after each step: every card they raise is deleted below (SH-03)
+  await withoutImmediateSuggestions(async () => {
+    for (const s of steps) {
+      await s.run(new Date(s.at));
+      const fresh = (await db.notifications.toCollection().primaryKeys()).filter((id) => !seen.has(id));
+      if (s.at < newsSince) await db.notifications.bulkDelete(fresh);
+      else for (const id of fresh) seen.add(id);
+      // a count for the long step, every five emails so the pill is not read out afresh on each one
+      if (s.order === 0 && ++played % 5 === 0 && played < emails)
+        log(`Playing back ${played} of ${emails} emails`);
+    }
+  });
+  // Suggestions raised along the way (an introduction question, for one) belonged to their moment. Today's come from
+  // the welcome brief below, computed on the final state with every note's facts in place.
   const replayed = await db.suggestions.where('userId').equals(user.id).toArray();
   await db.outbound.bulkDelete(replayed.map((s) => s.outboundMessageId).filter((id): id is string => !!id));
   await db.suggestions.bulkDelete(replayed.map((s) => s.id));

@@ -1,6 +1,6 @@
 import type { Organization, Person, User } from '@orbit/core';
 import { addEdge, MEDIUM_TIE, makeGraph } from '@orbit/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/schema';
 import { loadDemo } from './demo';
 import {
@@ -228,6 +228,29 @@ describe('with the demo network', () => {
       }
     }
     expect(checked).toBeGreaterThan(0);
+  });
+
+  it('a company opened on the Map shares the graph the Map already built, and finds the same people (MP-18)', async () => {
+    resetReachGraphForTests();
+    await buildReachGraph(user.id);
+    const read = vi.spyOn(db.people, 'where');
+    try {
+      const shared = await reachCompany(user.id, 'Stripe');
+      // no second read of everyone: the graph came from the one the Map built
+      expect(read).not.toHaveBeenCalled();
+      // a time of the caller's own still builds for that time
+      await reachCompany(user.id, 'Stripe', new Date());
+      expect(read).toHaveBeenCalled();
+      const own = await reachCompany(user.id, 'Stripe', new Date());
+      const ids = (c: typeof shared) => ({
+        direct: c.direct.map((d) => d.person.id),
+        saved: c.saved.map((d) => d.person.id),
+        twoHop: c.twoHopAll.map((t) => [t.target.id, t.path.score]),
+      });
+      expect(ids(shared)).toEqual(ids(own));
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('builds the reach graph once, shares it, and builds again after a write', async () => {

@@ -37,7 +37,7 @@ import {
   spreadApart,
   wedgeMid,
 } from './orbitGeometry';
-import { STAGE_COLOR } from './people/shared';
+import { STAGE_COLOR } from './people/stageColor';
 
 /** A dot at least this many pixels across shows a face, so the person counts as seen (engine/photoSignals). */
 const SEEN_DOT_PX = 20;

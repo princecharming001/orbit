@@ -1062,14 +1062,17 @@ function resolveOrg(orgs: Organization[], query: string): Organization | undefin
 export async function reachCompany(
   userId: string,
   orgQuery: string,
-  now = new Date(),
+  asked?: Date,
   opts: { pool?: WarmPool } = {},
 ): Promise<CompanyReach> {
+  const now = asked ?? new Date();
   const pool = opts.pool ?? 'close';
   const orgs = await db.organizations.toArray();
   const org = resolveOrg(orgs, orgQuery);
   const norm = org?.nameNormalized ?? normalizeCompany(orgQuery);
-  const { g, people } = await buildReachGraph(userId, now);
+  // a caller that names no time shares the graph the Map and the other pages already built (for a time of the caller's
+  // own, every ask reads every table and builds it again: the panel waited on that for each company opened)
+  const { g, people } = await buildReachGraph(userId, asked);
   const affs = await db.affiliations.where('userId').equals(userId).toArray();
   const affsByPerson = new Map<string, Affiliation[]>();
   for (const a of affs) {

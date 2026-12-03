@@ -34,15 +34,8 @@ import { inUseNow } from '../engine/sources';
 import { isServerUser } from '../integrations/orbitApi';
 import { db } from './schema';
 
-export const CURRENT_USER_KEY = 'currentUserId';
-
-export async function getCurrentUserId(): Promise<string | undefined> {
-  const row = await db.kv.get(CURRENT_USER_KEY);
-  return row?.value as string | undefined;
-}
-export async function setCurrentUserId(id: string): Promise<void> {
-  await db.kv.put({ key: CURRENT_USER_KEY, value: id });
-}
+// who is signed in: db/currentUser.ts, apart from this file so the first screen can ask without the rest of it
+export { CURRENT_USER_KEY, getCurrentUserId, setCurrentUserId } from './currentUser';
 
 export async function audit(userId: string, action: string, extra: Partial<AuditEntry> = {}): Promise<void> {
   await db.audit.add({
