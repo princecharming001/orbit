@@ -556,6 +556,7 @@ export async function mergePeople(userId: string, survivorId: string, mergedId: 
       db.socialLookups,
       db.socialTies,
       db.warmups,
+      db.actionDismissals,
     ],
     async () => {
       // touches: one per source item and person, so a touch both records have is kept once
@@ -590,6 +591,8 @@ export async function mergePeople(userId: string, survivorId: string, mergedId: 
       await db.socialTies.where('bId').equals(mergedId).modify({ bId: survivorId });
       // a warm-up Orbit ran or is running for them follows the chat to the survivor
       await db.warmups.where('personId').equals(mergedId).modify({ personId: survivorId });
+      // a next step the student put away on the Drafts strip stays put away for the one person they are now
+      await db.actionDismissals.where('personId').equals(mergedId).modify({ personId: survivorId });
       await db.messages.where('fromPersonId').equals(mergedId).modify({ fromPersonId: survivorId });
       // affiliations: the same employer or school on both is kept once
       const affKey = (a: { kind: string; organizationId?: string; nameRaw: string; title?: string }) =>

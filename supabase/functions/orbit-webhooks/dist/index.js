@@ -5397,7 +5397,15 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
         where user_id = $1::uuid and $2::uuid = any(person_ids)`,
       p
     );
-    for (const table of ["affiliations", "chats", "drafts", "facts", "recommendations", "memories"])
+    for (const table of [
+      "affiliations",
+      "chats",
+      "drafts",
+      "facts",
+      "recommendations",
+      "memories",
+      "action_dismissals"
+    ])
       await tx.query(
         `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
         p
