@@ -441,7 +441,7 @@ function CompanyBody({
               onClick={() => void writeToAll()}
               data-testid="company-write-all"
             >
-              Write to the {writable.length} you know
+              Write to the {writable.length} directly
             </Button>
           )}
         </div>
