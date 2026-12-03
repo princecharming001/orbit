@@ -130,7 +130,7 @@ function cardPlace(scene: OrbitScene, id: string, canvas: HTMLCanvasElement, how
         hidesNext * 40 +
         2 * scene.dotsIn(x - m, y - m, x1 + m, y1 + m, at) +
         // the company names round the orbit stay readable too (a card at the map's edge used to cover them)
-        6 * scene.labelsIn(x, y, x1, y1) +
+        20 * scene.labelsIn(x, y, x1, y1) +
         // the people the lines run to, and the lines, stay in sight
         3 * scene.tiesIn(id, x, y, x1, y1) +
         // close to the dot, and only a little further when that clears the people round it
@@ -313,6 +313,7 @@ export function OrbitMap({
         slot: (id: string) => scene.slotOf(id),
         stageColor: (id: string) => scene.stageColorOf(id),
         neighbour: (id: string, dx: number, dy: number) => scene.neighbour(id, dx, dy),
+        labelsIn: (x0: number, y0: number, x1: number, y1: number) => scene.labelsIn(x0, y0, x1, y1),
       };
     let live = true;
     document.fonts?.ready.then(() => {
