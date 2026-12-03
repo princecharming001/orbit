@@ -95,9 +95,12 @@ test.describe('The next step opens in place', () => {
     await expect(page.getByTestId('next-panel-title')).toHaveText('Find a time with Hannah');
 
     // dealt with right here: the card's own Dismiss
+    // one click removes it, with Undo; saying why is optional and comes after (PL-18)
     await panel.getByRole('button', { name: 'Dismiss' }).click();
-    await panel.getByRole('button', { name: 'Not now' }).click();
     await expect(panel).toHaveCount(0);
+    await expect(page.getByTestId('toasts')).toContainText('Removed.');
+    await page.getByTestId('toasts').getByRole('button', { name: 'Say why' }).click();
+    await page.getByTestId('toasts').getByRole('button', { name: 'Not now' }).click();
     await expect(page.getByTestId('toasts')).toContainText('This comes back to Drafts tomorrow');
     await expect(page).toHaveURL(/\/people\?view=board$/);
     // the board reads the same data: Hannah's card no longer asks for a time

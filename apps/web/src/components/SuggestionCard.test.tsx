@@ -169,19 +169,47 @@ describe('a card in Drafts', () => {
     // Dismiss is nowhere else on the card: no row of its own
     const all = [...card.querySelectorAll('button')].filter((x) => x.textContent?.trim() === 'Dismiss');
     expect(all).toHaveLength(1);
-    // asking why keeps the reasons in the same row
-    await act(async () => q('card-dismiss', row)!.click());
-    await settle();
-    expect(q('card-dismiss-why', q('card-actions', card)!)?.textContent).toContain('Not now');
   });
 
+  const toastButton = (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="toasts"] button')].find(
+      (x) => x.textContent?.trim() === label,
+    );
+  /** Dismiss is one click; the reason is said afterwards, from the toast (PL-18). */
   const pickWhy = async (card: HTMLElement, label: string) => {
     await act(async () => q('card-dismiss', card)!.click());
-    await settle();
-    const why = q('card-dismiss-why', card)!;
-    const btn = [...why.querySelectorAll('button')].find((x) => x.textContent?.trim() === label)!;
-    await act(async () => btn.click());
+    await until(() => !!toastButton('Say why'), 'the Removed toast');
+    await act(async () => toastButton('Say why')!.click());
+    await until(() => !!toastButton(label), `the ${label} choice`);
+    await act(async () => toastButton(label)!.click());
   };
+
+  it('Dismiss is one click: the card is gone with Undo, and no reasons are asked first (PL-18)', async () => {
+    const { b, s } = await firstMessage();
+    const card = await mount(b, s);
+    await act(async () => q('card-dismiss', card)!.click());
+    await until(() => !!toastButton('Undo'), 'the toast');
+    expect(q('card-dismiss-why', card)).toBeNull();
+    expect((await db.suggestions.get(s.id))!.status).toBe('dismissed');
+    expect(document.querySelector('[data-testid="toasts"]')!.textContent).toContain('Removed.');
+    // the reason is optional, and offered after
+    expect(toastButton('Say why')).toBeTruthy();
+    await act(async () => toastButton('Undo')!.click());
+    await settle();
+    expect((await db.suggestions.get(s.id))!.status).toBe('pending');
+    expect((await db.outbound.get('out-ravi'))!.status).toBe('draft');
+  });
+
+  it('saying why replaces the Removed toast: one Undo at a time (PL-23)', async () => {
+    const { b, s } = await firstMessage();
+    const card = await mount(b, s);
+    await act(async () => q('card-dismiss', card)!.click());
+    await until(() => !!toastButton('Say why'), 'the Removed toast');
+    await act(async () => toastButton('Say why')!.click());
+    await until(() => !!toastButton('Not now'), 'the choices');
+    expect(document.querySelector('[data-testid="toasts"]')!.textContent).not.toContain('Removed.');
+    expect(toastButton('Undo')).toBeUndefined();
+  });
 
   it('Not now puts the card off until tomorrow and says so, with Undo (PP-06)', async () => {
     const { b, s } = await firstMessage();

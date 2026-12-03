@@ -2332,6 +2332,22 @@ export async function snoozeSuggestion(userId: string, s: Suggestion, days: numb
 }
 
 /**
+ * "Not now" said after the card was already removed (the one-click Dismiss, then "Say why"): the card is put off until
+ * tomorrow instead, with the draft it had, never passing through "pending" so it does not flash back onto the page
+ * (audit PL-18).
+ */
+export async function snoozeDismissed(
+  userId: string,
+  s: Suggestion,
+  days: number,
+  draftWas?: OutboundStatus,
+): Promise<void> {
+  await snoozeSuggestion(userId, s, days);
+  if (s.outboundMessageId && draftWas && ['draft', 'failed'].includes(draftWas))
+    await transition(s.outboundMessageId, ['cancelled'], { status: draftWas });
+}
+
+/**
  * Put a snoozed or dismissed card back as it was (the Undo on the toast). A dismissed card's draft comes back as a
  * draft; a message already handed off or queued stays cancelled, since Orbit cannot know what happened to it.
  */

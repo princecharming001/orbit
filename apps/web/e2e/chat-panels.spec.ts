@@ -150,8 +150,8 @@ test.describe('Side panel (laptop)', () => {
     const cards = panel(page).locator('[data-testid^="suggestion-"]');
     await expect(cards.first()).toBeVisible();
     const n = await cards.count();
+    // Dismiss is one click (PL-18)
     await cards.first().getByRole('button', { name: 'Dismiss' }).click();
-    await cards.first().getByRole('button', { name: 'Not now' }).click();
     await expect(cards).toHaveCount(n - 1);
 
     // a draft opens and edits in the panel; nothing is sent

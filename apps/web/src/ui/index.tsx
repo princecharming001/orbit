@@ -1031,6 +1031,8 @@ interface ToastItem {
   action?: { label: string; onClick: () => void };
   /** a second button beside the first (Undo, then Open) */
   also?: { label: string; onClick: () => void };
+  /** more buttons after those (a short list of choices, such as why a card was removed) */
+  more?: { label: string; onClick: () => void }[];
   tone?: 'neutral' | 'good' | 'bad';
   /** something is being worked on: a spinner, and it stays up until it is dismissed or replaced */
   working?: boolean;
@@ -1206,7 +1208,7 @@ function ToastCard({ t, dismiss }: { t: ToastItem; dismiss: (id: number) => void
         </p>
         {t.action && (
           <span className="mt-1.5 flex flex-wrap gap-x-4">
-            {[t.action, ...(t.also ? [t.also] : [])].map((a) => (
+            {[t.action, ...(t.also ? [t.also] : []), ...(t.more ?? [])].map((a) => (
               <button
                 key={a.label}
                 type="button"
