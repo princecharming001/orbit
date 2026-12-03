@@ -192,6 +192,8 @@ export function reasonHolds(
  */
 export function morningHeadline(x: {
   messages: number;
+  /** of `messages`, the Send to many batches not approved yet: one item each, said as batches (PL-7) */
+  batches?: number;
   others: number;
   shown: number;
   chatsToday: number;
@@ -204,8 +206,16 @@ export function morningHeadline(x: {
   ].filter(Boolean);
   const total = x.messages + x.others;
   if (total) {
+    // a batch is one item among the messages: "6 messages and 1 batch to send", the Drafts badge's 7
+    const batches = Math.min(x.batches ?? 0, x.messages);
+    const single = x.messages - batches;
+    const toSend = !batches
+      ? plural(x.messages, 'message')
+      : single
+        ? `${plural(single, 'message')} and ${plural(batches, 'batch', 'batches')}`
+        : plural(batches, 'batch', 'batches');
     const parts = [
-      x.messages ? `${plural(x.messages, 'message')} to send` : '',
+      x.messages ? `${toSend} to send` : '',
       x.others ? `${plural(x.others, 'thing')} to decide` : '',
       ...extras,
     ].filter(Boolean);
@@ -512,6 +522,7 @@ export async function morningDeck(
     dateLabel: now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }),
     headline: morningHeadline({
       messages: messagesWaiting,
+      batches: waiting.batches.length,
       others: questionsWaiting,
       shown: decisions.length,
       chatsToday: todays.length,
