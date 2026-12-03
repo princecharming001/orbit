@@ -33,6 +33,11 @@ test.describe('Landing map', () => {
     await page.getByTestId('landing-map-draft').click();
     await expect(page.getByTestId('landing-map-draft-text')).toContainText('Hi Theo', { timeout: 10_000 });
 
+    // something that matches nothing says so, and the old answer is gone
+    await box.fill('zzzz');
+    await expect(page.getByTestId('landing-map-nomatch')).toContainText('Nothing matches');
+    await expect(page.getByTestId('landing-map-result')).toHaveCount(0);
+
     // nothing runs off the side on a phone
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
