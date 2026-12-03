@@ -36,9 +36,9 @@ import {
   rapportFromLlm,
   stepOf,
   strictSchema,
-  tzAbbr,
   VOICE_DISTILL_SYSTEM,
   voiceDistillUser,
+  withZone,
 } from '@orbit/core';
 import { draftPlaybookFor } from '../engine/draftKnowledge';
 import { z } from '../zod';
@@ -799,7 +799,13 @@ export async function llmDraft(ctx: DraftContext, template: DraftOutput): Promis
     bumpNumber: ctx.bumpNumber,
     proposedWindows: ctx.proposedWindows?.map((w) => ({
       ...w,
-      label: `${fmtWindow(w, ctx.user.timezone)} ${tzAbbr(ctx.user.timezone, new Date(w.startIso))}`,
+      // the zone in the words a student says ("Eastern"), none for UTC or a person in the student's own zone
+      label: withZone(
+        fmtWindow(w, ctx.user.timezone),
+        ctx.user.timezone,
+        new Date(w.startIso),
+        ctx.person.timezone,
+      ),
     })),
     update: ctx.update,
     news: ctx.news,

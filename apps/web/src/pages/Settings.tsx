@@ -71,6 +71,7 @@ import {
 import { LimitRow } from '../components/settings/LimitRow';
 import { OutreachCoach } from '../components/settings/OutreachCoach';
 import { PhoneSetting } from '../components/settings/PhoneSetting';
+import { isUnsetZone, ZonePicker, zoneForProfile } from '../components/settings/ZonePicker';
 import { TextsRow } from '../components/TextsRow';
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
@@ -435,6 +436,18 @@ function Profile() {
     linkedinUrl: cleanLinkedInUrl(user.linkedinUrl) ?? '',
     timezone: user.timezone,
   }));
+  // the zone follows the city until the student picks one by hand; a zone that was never set (UTC) is filled from the
+  // city, else from this browser, once (audit PL-19)
+  const zoneByHand = useRef(false);
+  useEffect(() => {
+    if (!isUnsetZone(user.timezone)) return;
+    const zone = zoneForProfile(
+      user.currentCity,
+      user.timezone,
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    if (zone) setF((cur) => (isUnsetZone(cur.timezone) ? { ...cur, timezone: zone } : cur));
+  }, [user.id]);
   // a profile link or photo LinkedIn fills in while this page is open shows up without a reload
   useEffect(() => {
     const clean = cleanLinkedInUrl(user.linkedinUrl);
@@ -469,7 +482,6 @@ function Profile() {
     },
     !nameMissing && !nameMessage,
   );
-  const zones = timeZones(f.timezone);
   const now = new Date();
   // seniors and recent graduates are here too, and so are the years a master's or a PhD runs to
   const years = gradYearChoices(now, f.degree || undefined, f.graduationYear || undefined);
@@ -594,36 +606,25 @@ function Profile() {
               <Input
                 id="profile-city"
                 value={f.currentCity}
-                onChange={(e) => setF({ ...f, currentCity: e.target.value })}
+                onChange={(e) => {
+                  // the time zone follows the city when Orbit knows it, unless it was just chosen by hand
+                  const zone = zoneByHand.current
+                    ? undefined
+                    : zoneForProfile(e.target.value, f.timezone, undefined);
+                  setF({ ...f, currentCity: e.target.value, ...(zone ? { timezone: zone } : {}) });
+                }}
               />
             </div>
             <div>
               <Label htmlFor="profile-tz">Time zone</Label>
-              <Select
+              <ZonePicker
                 id="profile-tz"
                 value={f.timezone}
-                onChange={(e) => setF({ ...f, timezone: e.target.value })}
-                className="w-full"
-              >
-                {/* the zones most students are in first, by the name people use; every other zone below */}
-                <optgroup label="United States">
-                  {COMMON_ZONES.map(([z, l]) => (
-                    <option key={z} value={z}>
-                      {l}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Other time zones">
-                  {zones
-                    .filter((z) => !COMMON_ZONES.some(([c]) => c === z))
-                    .sort((x, y) => zoneLabel(x).localeCompare(zoneLabel(y)))
-                    .map((z) => (
-                      <option key={z} value={z}>
-                        {zoneLabel(z)}
-                      </option>
-                    ))}
-                </optgroup>
-              </Select>
+                onChange={(timezone) => {
+                  zoneByHand.current = true;
+                  setF({ ...f, timezone });
+                }}
+              />
             </div>
             <PhoneSetting user={user} />
           </CardFields>
@@ -720,37 +721,6 @@ function ResumeSection({ user }: { user: User }) {
       <ResumeProfileOffer userId={user.id} />
     </SettingsCard>
   );
-}
-
-/** "London (Europe)" rather than "Europe/London": the city first, the way people look for it. */
-function zoneLabel(z: string): string {
-  const parts = z.split('/');
-  if (parts.length < 2) return z.replace(/_/g, ' ');
-  const city = parts.slice(1).reverse().join(', ').replace(/_/g, ' ');
-  return `${city} (${parts[0]!.replace(/_/g, ' ')})`;
-}
-
-/** Every time zone the browser knows, with the current one first if it is not in the list (an old "UTC"). */
-const COMMON_ZONES: [string, string][] = [
-  ['America/New_York', 'Eastern time (New York)'],
-  ['America/Chicago', 'Central time (Chicago)'],
-  ['America/Denver', 'Mountain time (Denver)'],
-  ['America/Phoenix', 'Arizona (Phoenix)'],
-  ['America/Los_Angeles', 'Pacific time (Los Angeles)'],
-  ['America/Anchorage', 'Alaska (Anchorage)'],
-  ['Pacific/Honolulu', 'Hawaii (Honolulu)'],
-];
-
-function timeZones(current: string): string[] {
-  let all: string[] = [];
-  try {
-    all =
-      (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ??
-      [];
-  } catch {}
-  if (!all.length)
-    all = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'UTC'];
-  return all.includes(current) ? all : [current, ...all];
 }
 
 const roles = listField(ROLE_OPTIONS);

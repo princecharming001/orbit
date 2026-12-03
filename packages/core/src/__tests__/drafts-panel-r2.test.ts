@@ -168,7 +168,7 @@ describe('thread state', () => {
         }),
       );
       expect(d.kind).toBe('reply');
-      expect(d.body).toMatch(/^Hi Rhea,\n\nFriday, Oct 9 at 2pm EDT works\./);
+      expect(d.body).toMatch(/^Hi Rhea,\n\nFriday, Oct 9 at 2pm Eastern works\./);
       expect(d.body).not.toMatch(/Would either of these|Monday, Oct 12/);
       expect(d.body).toMatch(/Looking forward to hearing about Notion's APM program\./);
     }

@@ -545,7 +545,7 @@ describe('other kinds', () => {
         proposedWindows: [{ startIso: '2026-10-08T14:00:00Z' }, { startIso: '2026-10-09T18:30:00Z' }],
       }),
     );
-    expect(s.body).toMatch(/Thursday, Oct 8 at 10am or Friday, Oct 9 at 2:30pm \(EDT\)/);
+    expect(s.body).toMatch(/Thursday, Oct 8 at 10am or Friday, Oct 9 at 2:30pm \(Eastern\)/);
     expect(s.body).toMatch(/send me a time/);
     const r = generateDraft(
       base({
@@ -557,7 +557,7 @@ describe('other kinds', () => {
       }),
     );
     // a time given without a zone is confirmed as given, and the invite's zone is said once (panel round 3)
-    expect(r.body).toMatch(/Thursday, Oct 8 at 2pm works\. I'll send a calendar invite for 2pm EDT/);
+    expect(r.body).toMatch(/Thursday, Oct 8 at 2pm works\. I'll send a calendar invite for 2pm Eastern/);
     expect(r.body).toMatch(/calendar invite/);
     // the resume goes with this reply, not "over today" (drafts panel round 2); the student attaches it
     expect(r.body).toMatch(/I've attached my resume|My resume is attached/);
@@ -822,7 +822,7 @@ describe('audit round 1 regressions', () => {
       }),
     );
     expect(empty.body).toMatch(
-      /Would either of these work for a quick call\? Thursday, Oct 8 at 10am or Monday, Oct 12 at 2pm \(EDT\)/,
+      /Would either of these work for a quick call\? Thursday, Oct 8 at 10am or Monday, Oct 12 at 2pm \(Eastern\)/,
     );
   });
 
@@ -939,7 +939,7 @@ describe('audit round 1 regressions', () => {
       expect(overlapsBusy(x.startIso, 30, busy)).toBe(false);
     }
     expect(local.some((l) => /AM/.test(l)) && local.some((l) => /PM/.test(l))).toBe(true);
-    // the zone label follows the window's own date (EST after Nov 1)
+    // the zone is said the same before and after Nov 1 (Eastern, not EDT then EST)
     const s = generateDraft(
       base({
         kind: 'schedule',
@@ -947,7 +947,7 @@ describe('audit round 1 regressions', () => {
         proposedWindows: [{ startIso: '2026-11-03T15:00:00Z' }],
       }),
     );
-    expect(s.body).toMatch(/Tuesday, Nov 3 at 10am \(EST\)/);
+    expect(s.body).toMatch(/Tuesday, Nov 3 at 10am \(Eastern\)/);
     expect(s.body).toMatch(/If not, send me a time/);
     // the calendar link is the fallback only when there are no windows, and windows in the past are dropped
     const link = generateDraft(
@@ -977,7 +977,7 @@ describe('audit round 1 regressions', () => {
       }),
     );
     expect(clash.body).toMatch(
-      /Thursday, Oct 8 at 2pm is tight for me, sorry\. Could you do Friday, Oct 9 at 10am or Tuesday, Oct 13 at 3pm \(EDT\) instead\?/,
+      /Thursday, Oct 8 at 2pm is tight for me, sorry\. Could you do Friday, Oct 9 at 10am or Tuesday, Oct 13 at 3pm \(Eastern\) instead\?/,
     );
     // outreach never carries a calendar link or a slot grid to a stranger
     const o = generateDraft(base({ user: { ...base().user, schedulingLink: 'https://cal.com/alex' } }));
@@ -1213,7 +1213,7 @@ describe('audit round 1, expert gaps (EG, SND, UI-10)', () => {
     expect(d.body).toMatch(/resume/);
     expect(d.needsInput).toEqual(['resume']);
     expect(d.body).toMatch(/happy to walk you through it when we talk/);
-    expect(d.body).toMatch(/Thursday, Oct 8 at 10am or Monday, Oct 12 at 2pm \(EDT\)/);
+    expect(d.body).toMatch(/Thursday, Oct 8 at 10am or Monday, Oct 12 at 2pm \(Eastern\)/);
     // resume answer, then the line taking up their question, then the times
     expect(d.body.indexOf('resume')).toBeLessThan(d.body.indexOf('walk you through'));
     expect(d.body.indexOf('walk you through')).toBeLessThan(d.body.indexOf('Thursday'));
@@ -1598,7 +1598,7 @@ describe('audit round 2 regressions', () => {
         proposedWindows: [{ startIso: '2026-10-09T14:00:00Z' }],
       }),
     );
-    expect(booked.body).toMatch(/I have us down for Thursday, Oct 8 at 11:30am EDT\./);
+    expect(booked.body).toMatch(/I have us down for Thursday, Oct 8 at 11:30am Eastern\./);
     // who sent the invite is not in the data (L39)
     expect(booked.body).not.toMatch(/invite/);
     expect(booked.body).not.toMatch(/instead|Friday|has already passed/);
@@ -1612,7 +1612,7 @@ describe('audit round 2 regressions', () => {
         chat: { upcomingAt: '2026-10-08T15:30:00Z' },
       }),
     );
-    expect(same.body).toMatch(/Thursday, Oct 8 at 11:30am EDT/);
+    expect(same.body).toMatch(/Thursday, Oct 8 at 11:30am Eastern/);
     expect(same.body).not.toMatch(/tight for me|instead/);
   });
 
