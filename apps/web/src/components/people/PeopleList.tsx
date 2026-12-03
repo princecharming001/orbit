@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { unhidePerson } from '../../engine/people';
 import { lastTouch } from '../../engine/search';
-import { Avatar, Button, Chip, LinkedInMark, PickCircle, relDate, Select } from '../../ui';
+import { Avatar, Button, Chip, cx, LinkedInMark, PickCircle, relDate, Select } from '../../ui';
 import { Clip, Table, TableBox, Td, Th, Tr } from '../../ui/table';
 import { LogoText } from '../CompanyLogo';
 import { NextLink } from './PipelineBoard';
@@ -44,28 +44,55 @@ export interface Selection {
 /** The sticky bar while people are selected: how many, write to them, clear. */
 export function SelectionBar({
   count,
+  hidden = 0,
+  note,
+  blocked,
   onWrite,
   onClear,
 }: {
   count: number;
+  /** picks a search or a filter is hiding: still counted, and said */
+  hidden?: number;
+  /** who Send to many would leave out and why ("4 left out: 3 already talking"), worked out before it opens */
+  note?: string;
+  /** nobody picked can get a message: Write to them waits */
+  blocked?: boolean;
   onWrite: () => void;
   onClear: () => void;
 }) {
   return (
     <div className="sticky bottom-4 z-20 mt-4 flex justify-center pointer-events-none">
       <div
-        className="pointer-events-auto flex items-center gap-2 rounded-full border border-line bg-canvas/95 backdrop-blur pl-4 pr-1.5 py-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.1)]"
+        className={cx(
+          'pointer-events-auto flex max-w-full flex-col gap-1 border border-line bg-canvas/95 backdrop-blur shadow-[0_8px_30px_rgba(0,0,0,0.1)]',
+          note ? 'rounded-[20px] px-4 py-2' : 'rounded-full py-1.5 pl-4 pr-1.5',
+        )}
         data-testid="people-selection-bar"
       >
-        <span className="text-[13.5px] font-medium tabular" data-testid="people-selected-count">
-          {count} selected
-        </span>
-        <Button size="sm" variant="ghost" onClick={onClear}>
-          Clear
-        </Button>
-        <Button size="sm" variant="primary" onClick={onWrite} data-testid="people-write-selected">
-          <Send size={13} aria-hidden /> Write to them
-        </Button>
+        {note && (
+          <span className="text-[12.5px] leading-snug text-ink-2" data-testid="people-selection-note">
+            {note}
+          </span>
+        )}
+        <div className={cx('flex items-center gap-2', note && 'justify-between')}>
+          <span className="text-[13.5px] font-medium tabular" data-testid="people-selected-count">
+            {count} selected{hidden ? ` (${hidden} hidden)` : ''}
+          </span>
+          <span className="flex items-center gap-2">
+            <Button size="sm" variant="ghost" onClick={onClear}>
+              Clear
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={onWrite}
+              disabled={blocked}
+              data-testid="people-write-selected"
+            >
+              <Send size={13} aria-hidden /> Write to them
+            </Button>
+          </span>
+        </div>
       </div>
     </div>
   );

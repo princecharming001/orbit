@@ -23,6 +23,7 @@ import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { openWeekReview } from '../components/WeekReview';
 import { db } from '../db/schema';
+import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
 import { ensureDrafts, generateBrief, isMessageSuggestion, revalidatePending } from '../engine/brief';
 import { unsnoozeSuggestion } from '../engine/drafts';
 import { moveChat } from '../engine/move';
@@ -787,26 +788,58 @@ function ComingUp({
 
 /** Messages written for a Send to many batch and not approved: one line each, with the way back into the batch. */
 export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
+  const { user } = useSession();
+  const toast = useToast();
+  const userId = user?.id;
+  // a batch left alone for a day with nothing approved goes by itself, so a half-built one never stays for good
+  useEffect(() => {
+    if (userId) void cleanStaleBatches(userId).catch(() => undefined);
+  }, [userId]);
+  // one click throws the batch away, with Undo; a message that was in Drafts before the batch stays there
+  const discard = async (b: WaitingBatch) => {
+    const gone = await discardBatch(b.id);
+    const n = gone?.cancelled.length ?? 0;
+    toast.push({
+      text: n ? `Discarded ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Batch discarded.',
+      action: { label: 'Undo', onClick: () => (gone ? undoDiscard(gone) : undefined) },
+      ttl: 8000,
+    });
+  };
   return (
     <ul
       className="mb-3 divide-y divide-line border border-line rounded-[var(--radius-card)]"
       data-testid="drafts-batches"
     >
-      {batches.map((b) => (
-        <li
-          key={b.id}
-          className="flex items-center gap-3 px-3 py-2.5 text-[13.5px]"
-          data-testid="drafts-batch"
-        >
-          <span className="min-w-0 flex-1">
-            <span className="font-medium">Messages to {b.name}</span>
-            <span className="text-ink-3"> · {b.unsent} not approved yet</span>
-          </span>
-          <Link to={`/send?batch=${b.id}`} className="shrink-0 font-medium text-accent hover:underline">
-            Open
-          </Link>
-        </li>
-      ))}
+      {batches.map((b) => {
+        // the number is the messages still waiting, so this line and the batch page say the same
+        const line = batchLine(b.name, b.unsent);
+        return (
+          <li
+            key={b.id}
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-[13.5px]"
+            data-testid="drafts-batch"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="font-medium">{line.title}</span>
+              <span className="text-ink-3"> · {line.more}</span>
+            </span>
+            <Link
+              to={`/send?batch=${b.id}`}
+              className="shrink-0 font-medium text-accent hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+            >
+              Open
+            </Link>
+            <button
+              type="button"
+              onClick={() => void discard(b)}
+              className="shrink-0 text-ink-3 hover:text-ink hover:underline pointer-coarse:min-h-11"
+              data-testid="drafts-batch-discard"
+            >
+              Discard
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

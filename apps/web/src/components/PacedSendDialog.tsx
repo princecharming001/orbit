@@ -18,6 +18,7 @@ export function PacedSendDialog({
   zone,
   server,
   busy,
+  note,
   onConfirm,
   onClose,
 }: {
@@ -28,6 +29,8 @@ export function PacedSendDialog({
   /** an account: the server sends them, so the tab can close */
   server: boolean;
   busy?: boolean;
+  /** one more line first: the batch is above the student's own goal for the week */
+  note?: string;
   onConfirm: () => void;
   onClose: () => void;
 }) {
@@ -35,6 +38,7 @@ export function PacedSendDialog({
   return (
     <Modal open={open} onClose={onClose} title={words.title} width={460}>
       <div className="space-y-3 text-[13.5px] leading-relaxed text-ink-2" data-testid="paced-dialog">
+        {note && <p data-testid="paced-note">{note}</p>}
         {words.lines.map((l) => (
           <p key={l} data-testid="paced-line">
             {l}

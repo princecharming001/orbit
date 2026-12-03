@@ -26,7 +26,7 @@ import { RepliesChecked } from '../components/RepliesChecked';
 import { loadSchoolIndex } from '../data/schoolMatch';
 import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
-import { createBatch } from '../engine/batch';
+import { batchReach, createBatch, leftOutLine, linkedInBatchReady } from '../engine/batch';
 import { oneCardEach } from '../engine/pipelineAdd';
 import { filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
 import { useSession } from '../state/session';
@@ -232,15 +232,53 @@ export function People() {
   const [selected, setSelected] = useViewState<Set<string>>(`people:selected:${userId ?? ''}`, new Set());
   // "Start a chat" on a row: the first message opens over the list
   const { write: writeHere } = useWriteHere(user);
+  // the people shown first, in the list's order, then the picks a search or a filter is hiding: every pick is counted
+  const shownIds = useMemo(() => new Set(list.map((p) => p.id)), [list]);
+  const pickedIds = () => [
+    ...list.map((p) => p.id).filter((id) => selected.has(id)),
+    ...[...selected].filter((id) => !shownIds.has(id)),
+  ];
+  const hiddenPicks = [...selected].filter((id) => !shownIds.has(id)).length;
+  // who among the picks can get a message from Send to many, and why the rest cannot: said here before the page opens
+  const [reach, setReach] = useState<{ ready: number; line?: string }>();
+  const linkedInReady = useRef<Promise<boolean>>(undefined);
+  const chatsKey = chats.map((c) => `${c.id}:${c.stage}:${c.updatedAt}`).join('|');
+  const pickKey = [...selected].sort().join(',');
+  useEffect(() => {
+    if (!user || !selecting || !selected.size) return setReach(undefined);
+    let live = true;
+    const t = setTimeout(() => {
+      linkedInReady.current ??= linkedInBatchReady(user).catch(() => false);
+      void linkedInReady.current
+        .then((linkedIn) => batchReach(user, [...selected], new Date(), { linkedIn }))
+        .then((r) => live && setReach({ ready: r.ready, line: leftOutLine([...r.states.values()]) }))
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [selecting, pickKey, userId, chatsKey]);
   const writeToSelected = async () => {
     if (!user || !selected.size) return;
-    const ids = list.map((p) => p.id).filter((id) => selected.has(id));
+    const ids = pickedIds();
+    linkedInReady.current ??= linkedInBatchReady(user).catch(() => false);
+    const r = await batchReach(user, ids, new Date(), { linkedIn: await linkedInReady.current });
+    // nobody can get a message: stay here, and the bar says who is left out and why
+    if (!r.ready) return setReach({ ready: 0, line: leftOutLine([...r.states.values()]) });
     const b = await createBatch(user, ids);
     // the picks became the batch: the list is back to a plain list for the next visit
     setSelecting(false);
     setSelected(new Set());
     nav(`/send?batch=${b.id}`);
   };
+  // a new filter is a new list: the picks of the last one do not carry over unseen
+  const lastFilter = useRef(filter);
+  useEffect(() => {
+    if (lastFilter.current === filter) return;
+    lastFilter.current = filter;
+    setSelected(new Set());
+  }, [filter]);
   const updateParams = (change: (p: URLSearchParams) => void) => {
     const next = new URLSearchParams(latestParams.current);
     change(next);
@@ -504,6 +542,13 @@ export function People() {
             {selecting && selected.size > 0 && (
               <SelectionBar
                 count={selected.size}
+                hidden={hiddenPicks}
+                note={
+                  reach?.ready === 0
+                    ? `Nobody here can get a message now. ${reach.line ?? ''}`.trim()
+                    : reach?.line
+                }
+                blocked={reach?.ready === 0}
                 onClear={() => setSelected(new Set())}
                 onWrite={() => void writeToSelected()}
               />
