@@ -112,6 +112,8 @@ describe('Drafts, wide list rows (NU-19)', () => {
     await vi.waitFor(() => expect(host.querySelector('[data-testid="drafts-row-preview"]')).not.toBeNull());
     const preview = host.querySelector('[data-testid="drafts-row-preview"]')!;
     expect(preview.className).toContain('line-clamp-2');
+    // `block` after `line-clamp-2` in the stylesheet replaces its display and the row shows the whole message
+    expect(preview.className.split(/\s+/)).not.toContain('block');
     expect(preview.textContent).toContain("Hi Hannah, I'm a sophomore at Lakeview Community College");
     // a row that asks for the person's attention is still one button
     expect(host.querySelectorAll('[data-testid="drafts-row"]')).toHaveLength(1);

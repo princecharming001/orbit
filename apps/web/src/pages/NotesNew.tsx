@@ -501,8 +501,8 @@ export function NotesNew() {
           </div>
         )}
         {/* one button that says who the note is saved for: the person picked, or the one person the note names. On a
-            phone it is the full width and has room under it, so the floating morning brief never covers it */}
-        <div className="flex items-center gap-3 pb-28 md:pb-0">
+            phone it is the full width, and on any screen it has room under it, so the floating morning brief never covers it */}
+        <div className="flex items-center gap-3 pb-28">
           <Button
             variant={existing && !personId ? 'secondary' : 'primary'}
             className="w-full md:w-auto md:ml-auto"

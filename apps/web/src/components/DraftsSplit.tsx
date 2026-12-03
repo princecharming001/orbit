@@ -186,7 +186,7 @@ function DraftRow({
           {/* the first two lines of the message itself, so a row says what is in it (audit NU-19) */}
           {body && (
             <span
-              className="block text-[12px] leading-snug text-ink-3 mt-0.5 line-clamp-2"
+              className="text-[12px] leading-snug text-ink-3 mt-0.5 line-clamp-2"
               data-testid="drafts-row-preview"
             >
               {body.replace(/\s+/g, ' ').trim()}
