@@ -88,7 +88,7 @@ function card(id: string, mergeId: string, a: string, b: string, text: string): 
     payload: { mergeId, otherPersonId: b },
     priorityScore: 0.25,
     createdAt: '2026-11-17T00:00:00.000Z',
-  } as Suggestion;
+  } as unknown as Suggestion;
 }
 
 const mergeCards = async () =>
@@ -145,7 +145,7 @@ describe('new mail', () => {
     expect(tab).toHaveLength(2);
     expect(tab.every((m) => m.isAutomated && !m.fromPersonId)).toBe(true);
     expect(await db.merges.count()).toBe(0);
-    await generateBrief(user, 'on_demand', NOW);
+    await generateBrief(user, 'daily', NOW);
     expect(await mergeCards()).toEqual([]);
   });
 
@@ -270,7 +270,7 @@ describe('what is already stored', () => {
 
   it('the brief never asks the question, with or without the pass', async () => {
     await legacy();
-    await generateBrief(user, 'on_demand', NOW);
+    await generateBrief(user, 'daily', NOW);
     const cards = await mergeCards();
     expect(cards.map((c) => c.reasonText)).toEqual(['Are Priya Patel and Priya Patel the same person?']);
     expect((await db.merges.get('mrg_tab'))?.status).toBe('stale');
