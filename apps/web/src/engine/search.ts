@@ -1,4 +1,11 @@
-import { interactionCount, isColdPitch, isRecruiter, normalizeCompany, type Person } from '@orbit/core';
+import {
+  interactionCount,
+  isColdPitch,
+  isRecruiter,
+  normalizeCompany,
+  type Person,
+  RELATIONSHIP_LABELS,
+} from '@orbit/core';
 
 const plain = (v: string | undefined) => (v ?? '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 
@@ -10,6 +17,26 @@ export function searchTerms(query: string): string[] {
   return real.length ? real : words.slice(0, 1);
 }
 
+/**
+ * What people shorten in a search box and what they stand for ("figma pm" is "figma" and a product manager). Both ways:
+ * typing "pm" finds a "Product Manager", and typing "product manager" finds someone whose title is just "PM".
+ */
+const SHORT: Record<string, string[]> = {
+  pm: ['product manager', 'product management', 'program manager', 'project manager'],
+  apm: ['associate product manager'],
+  swe: ['software engineer', 'software engineering'],
+  sde: ['software engineer', 'software development engineer'],
+  eng: ['engineer', 'engineering'],
+  mgr: ['manager'],
+  ib: ['investment banking', 'investment banker'],
+  vc: ['venture capital', 'venture capitalist'],
+  pe: ['private equity'],
+  ds: ['data scientist', 'data science'],
+  ml: ['machine learning'],
+  ux: ['user experience', 'design'],
+  hr: ['human resources', 'people operations'],
+};
+
 interface Hay {
   /** the name, lower case, without accents */
   name: string;
@@ -17,19 +44,48 @@ interface Hay {
   first: string;
   /** name, company and title: where a typed name or company is looked for first */
   core: string;
+  /** the words on the row's badges (Alum, Recruiter, Cold pitch, how they know them) and what a short title stands for */
+  badges: string;
   /** everything else a search can reach: headline, school, city, address */
   rest: string;
 }
 const hays = new WeakMap<Person, Hay>();
+
+/** The words a row's badges and chips say, so what the student sees is what a search finds. */
+function badgeWords(p: Person): string {
+  const w: string[] = [];
+  if (p.isAlumni) w.push('alum', 'alumni');
+  if (p.hiddenAt && p.hiddenReason === 'marketer') w.push('marketer');
+  if (p.hiddenAt && p.hiddenReason === 'not_person') w.push('not a person');
+  if (p.hiddenAt) w.push('hidden');
+  if (isColdPitch(p)) w.push('cold pitch');
+  if (p.relationshipType !== 'unknown') w.push(plain(RELATIONSHIP_LABELS[p.relationshipType]));
+  if (isRecruiter(p.currentTitle ?? p.headline ?? undefined)) w.push('recruiter');
+  return w.join(' ');
+}
+
+/** The long forms of any short title word on the person ("PM"), and the short form of any long one. */
+function titleAliases(text: string): string {
+  const out: string[] = [];
+  for (const [short, longs] of Object.entries(SHORT)) {
+    if (!longs.length) continue;
+    if (new RegExp(`(?:^|[^a-z0-9])${short}(?:$|[^a-z0-9])`).test(text)) out.push(...longs);
+    else if (longs.some((l) => text.includes(l))) out.push(short);
+  }
+  return out.join(' ');
+}
+
 function hayOf(p: Person): Hay {
   let h = hays.get(p);
   if (!h) {
     const name = plain(p.displayName);
+    const role = `${plain(p.currentTitle)} ${plain(p.headline)}`;
     h = {
       name,
       words: name.split(/\s+/),
       first: plain(p.firstName),
       core: `${name} ${plain(p.currentOrganizationRaw)} ${plain(p.currentTitle)}`,
+      badges: `${badgeWords(p)} ${titleAliases(role)}`.trim(),
       rest: `${plain(p.headline)} ${plain(p.school)} ${plain(p.location)} ${plain(p.primaryEmail)}`,
     };
     hays.set(p, h);
@@ -42,18 +98,19 @@ function hayOf(p: Person): Hay {
  * to be found somewhere on them, in any order and in any field, so "daniel stripe", "software engineer stripe" and
  * "ramp engineer" find people; the rank says how: an exact name, a name that starts with it, a word of the name that
  * starts with each word typed, then the same words anywhere in the name, then across name, company and title, then only
- * in the headline, school, city or address.
+ * in the headline, school, city or address. The words on a row's badges count too ("alum" finds the people marked
+ * Alum) and so does a short title ("figma pm" finds the Product Manager at Figma).
  */
 export function matchRank(p: Person, terms: readonly string[]): number | undefined {
   if (!terms.length) return 0;
   const h = hayOf(p);
   const typed = terms.join(' ');
-  if (!terms.every((t) => h.core.includes(t) || h.rest.includes(t))) return undefined;
+  if (!terms.every((t) => h.core.includes(t) || h.badges.includes(t) || h.rest.includes(t))) return undefined;
   if (h.name === typed || (terms.length === 1 && h.first === typed)) return 0;
   if (h.name.startsWith(typed)) return 1;
   if (terms.every((t) => h.words.some((w) => w.startsWith(t)))) return 2;
   if (terms.every((t) => h.name.includes(t))) return 3;
-  if (terms.every((t) => h.core.includes(t))) return 4;
+  if (terms.every((t) => h.core.includes(t) || h.badges.includes(t))) return 4;
   return 5;
 }
 
