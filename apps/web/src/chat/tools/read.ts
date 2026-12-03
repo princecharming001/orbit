@@ -41,6 +41,7 @@ import {
 } from '@orbit/core';
 import { keysFor, kindOfOrg } from '@orbit/core/search';
 import { db } from '../../db/schema';
+import { raiseFirstSteps } from '../../engine/brief';
 import { outreachFunnel } from '../../engine/callsWeek';
 import { localScore } from '../../engine/closeness';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
@@ -56,6 +57,8 @@ import { conversationWith } from '../../engine/conversation';
 import { DEMO_USER_ID } from '../../engine/demo';
 import { lastInboundOf, liveChatOf, nextMessageKind } from '../../engine/drafts';
 import { featureOn } from '../../engine/features';
+import { afterSendText } from '../../engine/firstStep';
+import { fitFor, rankContext, rankWays } from '../../engine/fitRank';
 import { friendRouteOf, friendRoutes } from '../../engine/friends';
 import { isGivenName } from '../../engine/given-names';
 import {
@@ -89,6 +92,7 @@ import {
 import { inUseNow } from '../../engine/sources';
 import {
   draftLists,
+  firstsThisWeek,
   newestRepliesByPerson,
   nextStepTitle,
   notYetWritten,
@@ -245,6 +249,8 @@ export const getTodayBrief = defineTool({
   async execute(input, ctx) {
     const userId = ctx.user.id;
     const now = ctx.now;
+    // asking for Today is the moment to raise the next first message (after a send, or when the brief's was put away)
+    if (!input.cardId) await raiseFirstSteps(ctx.user, now).catch(() => undefined);
     const [suggestions, briefs, events, people, outbound, chats, settings, integrations] = await Promise.all([
       userRows<Suggestion>(db.suggestions, userId),
       db.briefs.where('userId').equals(userId).toArray(),
@@ -303,9 +309,21 @@ export const getTodayBrief = defineTool({
       )
       .sort((a, b) => a.startAt.localeCompare(b.startAt));
     const visiblePeople = people.filter((p) => p.isHuman && !p.hiddenAt).length;
+    const sentFirsts = firstsThisWeek(outbound, now);
     const summary = latest
-      ? todaySummaryText(cards, events, visiblePeople, now)
+      ? todaySummaryText(cards, events, visiblePeople, now, { people: byId, next: sentFirsts.length > 0 })
       : 'Your first brief will appear here.';
+    // a first message sent in the last two days with no answer yet: what Orbit does next, said once above the card
+    const lastSent = [...sentFirsts].sort((a, b) => (b.sentAt ?? '').localeCompare(a.sentAt ?? ''))[0];
+    const lastSentTo = lastSent ? byId.get(lastSent.personId) : undefined;
+    const lastSentChat = lastSent ? chats.find((c) => c.personId === lastSent.personId) : undefined;
+    const said =
+      lastSent &&
+      lastSentTo &&
+      now.getTime() - new Date(lastSent.sentAt!).getTime() < 2 * DAY &&
+      (!lastSentChat || lastSentChat.stage === 'outreach_sent')
+        ? afterSendText(lastSentTo.displayName, lastSent.channel === 'linkedin' ? 'linkedin' : 'gmail')
+        : undefined;
     const onToday = new Set([...cards, ...more].map((x) => x.chatId).filter(Boolean));
     const quietChats = chats
       .filter(
@@ -360,6 +378,7 @@ export const getTodayBrief = defineTool({
       kindLabel: SUGGESTION_KIND_LABELS[s.kind].label,
     }));
     const ui = {
+      ...(said ? { said } : {}),
       summary,
       briefDate: latest?.briefDate,
       cards: cardsOut,
@@ -385,6 +404,7 @@ export const getTodayBrief = defineTool({
     };
     const model = {
       summary,
+      ...(said ? { justSent: said } : {}),
       briefDate: latest?.briefDate,
       cards: cardsOut,
       canWait: moreOut,

@@ -62,6 +62,7 @@ import { conversationWith, latestReply, linkedInRepliesByPerson, newer } from '.
 import { researchOpeners } from './deepResearch';
 import { draftPlaybookFor } from './draftKnowledge';
 import { withKeptResume } from './files';
+import { firstStepCount, leadText, withFirstSteps } from './firstStep';
 import { goalRegisterDraft } from './goalDrafts';
 import { bestPathStrength, buildReachGraph, reachPersonIn } from './graph';
 import {
@@ -121,6 +122,7 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     outbound,
     feedbackRows,
     touchpoints,
+    goals,
   ] = await Promise.all([
     db.users.get(userId),
     db.settings.get(userId),
@@ -134,6 +136,7 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     db.outbound.where('userId').equals(userId).toArray(),
     db.feedback.where('userId').equals(userId).toArray(),
     db.touchpoints.where('userId').equals(userId).toArray(),
+    db.goals.get(userId),
   ]);
   // the last real conversation per person (not a CC, a connection or a like)
   const lastConversationByPerson = new Map<string, string>();
@@ -229,6 +232,9 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     recentlyContacted,
     timezone: user?.timezone,
     lastConversationByPerson,
+    // what the first step (firstStep.ts) ranks the student's people against
+    goals,
+    school: user?.school,
   };
 }
 
@@ -437,10 +443,41 @@ const SCOPE_GLOBAL_KINDS = new Set<SuggestionKind>([
 export async function revalidatePending(userId: string, now = new Date()): Promise<number> {
   await refreshColdPitches(userId, now);
   const inp = await ruleInput(userId, now);
-  const retired = await revalidateSuggestions(userId, generateCandidates(inp), now);
+  const retired = await revalidateSuggestions(userId, withFirstSteps(inp, generateCandidates(inp)), now);
   await retireMovedOnConfirmations(userId, now);
   await refreshFactDrafts(userId);
   return retired;
+}
+
+/**
+ * Raise the next first message when the student opens Today: the person the rules pick (firstStep.ts), as a "First
+ * message" card with its draft, when none is open and the week's target is not met. The brief raises the first one
+ * with the day's cards; this one is for after a send (the next person) and for a student who sent or dismissed the
+ * brief's. Done on ask, never on opening the app. Returns the cards it raised.
+ */
+export async function raiseFirstSteps(user: User, now = new Date()): Promise<Suggestion[]> {
+  if (!user.onboardingCompletedAt) return [];
+  const inp = await ruleInput(user.id, now);
+  if (!firstStepCount(inp)) return [];
+  const open = await db.suggestions
+    .where('userId')
+    .equals(user.id)
+    .filter((s) => s.kind === 'new_outreach' && s.status === 'pending' && !!s.signals.firstStep)
+    .count();
+  // one at a time: the next person is offered once the one on screen is dealt with
+  if (open) return [];
+  const mine = withFirstSteps(inp, []).map((c) => ({
+    ...c,
+    priorityScore: scoreCandidate(c, inp.dismissCounts),
+  }));
+  const raised = await upsertSuggestions(user.id, mine, now);
+  await ensureDrafts(
+    user,
+    raised.filter((s) => !s.outboundMessageId).map((s) => s.id),
+    now,
+  );
+  // the cards as they are now, with their drafts
+  return (await db.suggestions.bulkGet(raised.map((s) => s.id))).filter((s): s is Suggestion => !!s);
 }
 
 /** Bring every pending, untouched fact-led draft up to date with what is now known about the person. */
@@ -2123,7 +2160,7 @@ export async function generateBrief(user: User, kind: Brief['kind'], now = new D
   // people who only pitched the student are marked first: the rules below skip them, and their cards are put away
   await refreshColdPitches(user.id, now);
   const inp = await ruleInput(user.id, now);
-  const cands = generateCandidates(inp);
+  const cands = withFirstSteps(inp, generateCandidates(inp));
   // validity pass first: nothing stale survives into (or next to) the new brief
   await revalidateSuggestions(user.id, cands, now);
   const people = inp.people;
@@ -2166,7 +2203,9 @@ export async function generateBrief(user: User, kind: Brief['kind'], now = new D
   const counts = new Map<string, number>();
   for (const s of sugg) counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
   const peopleCount = [...inp.people.values()].filter((p) => p.isHuman && !p.hiddenAt).length;
-  const summaryText = briefSummaryText(counts, upcoming.length, peopleCount);
+  const summaryText =
+    leadText([...sugg, ...todaysFirsts], inp.people, inp.outreachSentThisWeek > 0) ??
+    briefSummaryText(counts, upcoming.length, peopleCount);
   const brief: Brief = {
     id: briefId,
     userId: user.id,

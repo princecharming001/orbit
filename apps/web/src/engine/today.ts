@@ -10,6 +10,7 @@ import type {
 import { FIRST_TOUCH_KINDS, keptOutOfSuggestions } from '@orbit/core';
 import { db } from '../db/schema';
 import { briefSummaryText, isMessageSuggestion } from './brief';
+import { leadText } from './firstStep';
 
 const DAY = 86_400_000;
 
@@ -144,10 +145,15 @@ export function todayCards(
  * handled or retired.
  */
 export function todaySummaryText(
-  cards: Pick<Suggestion, 'kind'>[],
+  cards: (Pick<Suggestion, 'kind'> & Partial<Pick<Suggestion, 'personId' | 'signals'>>)[],
   events: Pick<CalendarEvent, 'startAt' | 'status' | 'isCoffeeChat'>[],
   peopleCount: number,
   now: Date,
+  /** the student's people and whether a first message went out this week: first messages alone lead with who */
+  first?: {
+    people: ReadonlyMap<string, Pick<Person, 'displayName' | 'currentTitle' | 'currentOrganizationRaw'>>;
+    next: boolean;
+  },
 ): string {
   const counts = new Map<string, number>();
   for (const s of cards) counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
@@ -160,6 +166,9 @@ export function todaySummaryText(
   ).length;
   const n = cards.length;
   const coming = upcoming ? ` ${upcoming} chat${upcoming > 1 ? 's' : ''} coming up this week.` : '';
+  // first messages alone: who to start with (or who is next), not a count
+  const lead = first ? leadText(cards, first.people, first.next) : undefined;
+  if (lead) return `${lead}${coming}`;
   // a count, not a list of every kind: the cards below already say what each one is
   if (n) return `${n} thing${n > 1 ? 's' : ''} for today, most urgent first.${coming}`;
   return briefSummaryText(counts, upcoming, peopleCount);
