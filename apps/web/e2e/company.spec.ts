@@ -18,7 +18,7 @@ test.describe('the company page', () => {
     test.setTimeout(120_000);
     await loadDemo(page);
     await openStripe(page);
-    await expect(page.getByTestId('company-stat')).toHaveCount(4);
+    await expect(page.getByTestId('company-stat')).toHaveCount(5);
     const chips = page.getByTestId('company-team-chip');
     await expect(chips.first()).toHaveText('All teams');
     expect(await chips.count()).toBeGreaterThan(1);

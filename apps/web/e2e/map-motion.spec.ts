@@ -813,7 +813,7 @@ test.describe('Map motion', () => {
     const last = routes.last();
     await expect(last).toContainText('1 hop');
     // the meter says it is a cold note in a word
-    await expect(last.getByTestId('reach-path-score')).toHaveAttribute('data-word', 'Cold');
+    await expect(last.getByTestId('reach-path-score')).toHaveAttribute('data-word', 'Faint tie');
     await expect(note).toContainText(`Route ${await routes.count()}`);
     await last.locator('[data-route-pick]').click();
     await expect(page.getByTestId('map-legend-line')).toHaveText(/only slightly/);

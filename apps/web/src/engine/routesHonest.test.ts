@@ -249,10 +249,10 @@ describe('the company plan follows the student’s goals (MP-06)', () => {
   );
 
   it('reads every target role and function as the teams a plan is for', () => {
-    expect([...fitTeams({ role: undefined }, goals)].sort()).toEqual(['engineering', 'product']);
+    expect([...fitTeams({ role: '' }, goals)].sort()).toEqual(['engineering', 'product']);
     // a posting's own role decides for a job link
     expect([...fitTeams({ role: 'Data Scientist Intern' }, goals)]).toEqual(['data']);
-    expect([...fitTeams({ role: undefined })]).toEqual([]);
+    expect([...fitTeams({ role: '' })]).toEqual([]);
   });
 
   it('never picks, or leads with, a faint tie in a function the student is not going for', () => {
