@@ -79,7 +79,7 @@ const BUDGET: Record<string, Work> = {
   // the demo opened for the first time that day: every closeness score again, and the day's brief
   firstOpen: {
     transactions: 250, // 200
-    reads: 820, // 653
+    reads: 580, // 463 (653 before the import kept every company in memory instead of asking for each)
     rowsRead: 7_500, // 5,974
     writes: 275, // 218
     storedPersonVerdict: 50, // 0
