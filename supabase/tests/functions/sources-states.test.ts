@@ -205,20 +205,21 @@ describe('the switch job', () => {
     const shared = await t.db.sql<{ display_name: string }>`
       select display_name from orbit.friend_shares where owner_user_id = ${s.userId}::uuid order by display_name`;
     // friends see listed people with something to join on; Uma is not listed, and the Instagram-only people have no
-    // join key
-    expect(shared.map((r) => r.display_name)).toEqual(['Ana Lopez', 'Ben Ortiz', 'Cara Diaz', 'Dev Shah']);
+    // join key. Ana and Dev are known from Gmail alone (Ana even rated by the student): nothing derived from Gmail
+    // is in what a friend sees, and their names are
+    expect(shared.map((r) => r.display_name)).toEqual(['Ben Ortiz', 'Cara Diaz']);
 
     // a person who becomes unlisted leaves the projection at once, and the guard refuses them
-    await t.db.sql`update orbit.people set listed = false where id = ${s.people.ana!}::uuid`;
+    await t.db.sql`update orbit.people set listed = false where id = ${s.people.ben!}::uuid`;
     expect(
       await n(
-        t.db.sql`select count(*)::int as n from orbit.friend_shares where person_id = ${s.people.ana!}::uuid`,
+        t.db.sql`select count(*)::int as n from orbit.friend_shares where person_id = ${s.people.ben!}::uuid`,
       ),
     ).toBe(0);
     await expect(
       t.db
         .sql`insert into orbit.friend_shares (owner_user_id, person_id, display_name, linkedin_slug, closeness)
-               values (${s.userId}::uuid, ${s.people.ana!}::uuid, 'Ana Lopez', 'ana', 1)`,
+               values (${s.userId}::uuid, ${s.people.ben!}::uuid, 'Ben Ortiz', 'ben', 1)`,
     ).rejects.toThrow(/not listed/);
 
     // a second switch before the first job ran: only the last one's job runs to the end

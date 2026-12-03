@@ -1,7 +1,7 @@
 /**
  * "Through friends" (plan 29 §A1, §A5): on the Map, in Reach and on a company page, the people a friend on Orbit can
- * reach for the student, drawn like a Village path with a friend badge: "Dan Lee · via Ana (friend): she knows Dan
- * well". Ask opens the Friends tab with the ask to that friend started; the friend forwards, never Orbit.
+ * reach for the student, the likeliest first: the person, and under their name how well the friend knows them ("Ana
+ * is close to Dan"), with the chance and Ask. The ask is written in place; the friend forwards, never Orbit.
  */
 import type { Person, User } from '@orbit/core';
 import { useEffect, useState } from 'react';
@@ -16,6 +16,7 @@ import { introNoteBase, noteForAsk } from '../../engine/introNote';
 import { useViewState } from '../../state/viewState';
 import { Avatar, Button, Chip, cx, Drawer, useToast } from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
+import { NameLink } from './Discover';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -119,11 +120,25 @@ export function ThroughFriends({
             data-testid="reach-friend-route"
           >
             <Avatar name={r.target.name} id={r.target.nodeId} size={22} />
-            <span className="min-w-0 flex-1 truncate">
-              <span className="font-medium">{r.target.name}</span>
-              <span className="text-ink-3">
-                {' · '}
-                {r.friend.first} (friend) {r.phrase}
+            {/* two lines: the person, then how well the friend knows them, which one line cut off in a narrow panel */}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">
+                {r.target.personId || r.target.linkedinUrl ? (
+                  // the name leads to the student's own record of them, else to their public LinkedIn profile
+                  <NameLink
+                    to={r.target.personId ? `/people/${r.target.personId}` : undefined}
+                    href={r.target.linkedinUrl}
+                    className="font-medium hover:underline underline-offset-2"
+                    testId="reach-friend-name"
+                  >
+                    {r.target.name}
+                  </NameLink>
+                ) : (
+                  <span className="font-medium">{r.target.name}</span>
+                )}
+              </span>
+              <span className="block truncate text-[12.5px] text-ink-3" data-testid="reach-friend-how">
+                {r.friend.first} {r.phrase}
               </span>
             </span>
             <FriendRouteBadge route={r} className="h-5" />

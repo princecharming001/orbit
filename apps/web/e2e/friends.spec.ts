@@ -62,12 +62,69 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
   });
 
   test("A finds a route to B's contact on the Map, drawn through the friend", async ({ page }) => {
-    await signedInWithAna(page);
+    const api = await signedInWithAna(page);
     await page.goto('map?reach=1&company=Stripe');
     const through = page.getByTestId('reach-through-friends');
     await expect(through).toContainText('Through friends: 2 people', { timeout: 20_000 });
     await expect(through).toContainText('Dan Lee');
     await expect(page.getByTestId('route-badge-friend').first()).toContainText('via Ana');
+    // the closer of the two first: Ana is close to Dan, and knows Maya well
+    await expect(through.getByTestId('reach-friend-route').first()).toContainText('Ana is close to Dan');
+    // Maya is one of the student's own people: her name opens their record of her
+    await expect(through.getByRole('link', { name: 'Maya Chen' })).toHaveAttribute(
+      'href',
+      /\/people\/p_maya_chen$/,
+    );
+    // the friends' routes alone were asked for, once: never the whole route search behind them
+    expect(api.calls.filter((c) => c.route === '/friends/routes').map((c) => c.body)).toEqual([
+      { target: { company: 'Stripe' } },
+    ]);
+    expect(api.calls.some((c) => c.route === '/paths/find')).toBe(false);
+  });
+
+  test('the row says who a friend is close to, the ask box lists who she knows best, and what she sees is one tap away', async ({
+    page,
+  }) => {
+    const api = await signedInWithAna(page);
+    await page.goto('friends');
+    const row = page.getByTestId('friend-row').first();
+    await expect(row.getByTestId('friend-line')).toHaveText(
+      /^shares 120 people · close to \d+ · 6 at your targets$/,
+    );
+    // the switch offers what it can do here: everyone, or nothing
+    await expect(row.getByTestId('friend-row-share-mode').locator('option')).toHaveText([
+      'Everyone I know',
+      'Nothing yet',
+    ]);
+    // the page asked for how many people the student shares, never for the rows
+    const previews = () => api.calls.filter((c) => c.route === '/friends/preview').map((c) => c.body);
+    expect(previews().length).toBeGreaterThan(0);
+    for (const body of previews()) expect(body).toEqual({ limit: 0 });
+    // who Ana knows best, before a word is typed
+    await row.getByTestId('friend-ask-intro').click();
+    await expect(page.getByTestId('friend-ask-closest')).toHaveText('Ana knows best');
+    const best = page.getByTestId('friend-ask-matches').locator('li');
+    await expect(best).toHaveCount(6);
+    await expect(best.first()).toContainText('close');
+    // a name is searched over everyone she shares
+    await page.getByTestId('friend-ask-target').fill('Dan Lee');
+    await expect(page.getByTestId('friend-ask-picked')).toContainText(
+      'Dan Lee, Staff Engineer, Payments at Stripe. Ana is close to Dan.',
+    );
+    // what Ana sees of the student's own people, row for row
+    await row.getByTestId('friend-row-preview').click();
+    const panel = page.getByTestId('friend-preview-panel');
+    await expect(panel.getByTestId('share-preview-summary')).toHaveText(
+      /^Ana sees \d+ (person|people): name, title, company, school and how well you know them\. Nothing else\.$/,
+    );
+    await expect(panel.getByTestId('share-preview-row').first()).toBeVisible();
+    // and each of them can be kept out of what friends see, from the row itself
+    await expect(panel.getByTestId('share-preview-hide').first()).toHaveAccessibleName(
+      /^Hide .+ from friends$/,
+    );
+    expect(previews().at(-1)).toEqual({ friendshipId: 'fr_ana', limit: 50 });
+    // never an address in what a friend sees
+    await expect(panel).not.toContainText('@');
   });
 
   test('A asks B for the intro: the ask goes to Ana with a blurb, never a note to Dan', async ({ page }) => {

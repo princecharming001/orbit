@@ -30,6 +30,8 @@ import { body, uuid } from './body.ts';
 import { nameOf, requestFriendship, userLite } from './friends.ts';
 
 export const SUGGEST_ON_ORBIT = 30;
+/** Friend requests one student may have sent and still waiting, a day (the invites' ceiling, routes/friends.ts). */
+export const REQUESTS_PER_DAY = 20;
 export const SUGGEST_TO_INVITE = 24;
 export const SEARCH_RESULTS = 20;
 /** the furthest "Show more" goes: nobody pages past this many, and a made-up number cannot ask for the table */
@@ -360,7 +362,16 @@ async function request(ctx: Ctx): Promise<Response> {
   // an id reaches the browser only in suggestions and search results, which hold only people with a tie or an exact
   // address the student typed
   const u = await userLite(db, me);
-  const friendshipId = await requestFriendship(db, u, other.id, ctx.now());
+  // the same ceiling as invites: nobody sends requests to everyone a search can find
+  const now = ctx.now();
+  const [today] = await db.sql<{ n: number }>`
+    select count(*)::int as n from orbit.friendships
+     where requested_by = ${me}::uuid and status = 'pending'
+       and created_at > ${new Date(now.getTime() - DAY_MS)}::timestamptz
+       and not (a = ${other.id}::uuid or b = ${other.id}::uuid)`;
+  if ((today?.n ?? 0) >= REQUESTS_PER_DAY)
+    throw new HttpError(429, 'rate_limited', `at most ${REQUESTS_PER_DAY} requests a day`);
+  const friendshipId = await requestFriendship(db, u, other.id, now);
   await db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${me}::uuid, 'user', 'friends.request', 'friendships', ${friendshipId}, ${{}}::jsonb)`;
