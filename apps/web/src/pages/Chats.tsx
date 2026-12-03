@@ -7,7 +7,13 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CalendarClock, ChevronDown, Video } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { WeekCalendar } from '../components/chats/WeekCalendar';
+import {
+  type CalView,
+  calendarOffsetKey,
+  calendarViewKey,
+  readView,
+  WeekCalendar,
+} from '../components/chats/WeekCalendar';
 import { StepDrawers, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { PersonRow } from '../components/PersonRow';
 import { useOpenNextStep } from '../components/people/NextStep';
@@ -26,6 +32,7 @@ import {
 import { useFlag } from '../engine/flags';
 import { checkNotes, connectedNotetaker } from '../engine/notesCheck';
 import { useSession } from '../state/session';
+import { useViewState } from '../state/viewState';
 import { Button, cx, PageHeader, SkeletonRows, StateCard } from '../ui';
 
 /** Everything the view reads, live, so a note landing or a time booked updates the page at once. */
@@ -90,6 +97,12 @@ export function ChatsPage() {
     return (await callsBetween(user.id, new Date(t - 30 * 86_400_000), new Date(t + 60 * 86_400_000))).length;
   }, [user?.id]);
   const tz = user?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // what the calendar above shows: the sections below say the same days, never a second copy of them (PP-20)
+  const [calView] = useViewState<CalView>(calendarViewKey(user?.id ?? ''), readView);
+  const [calOffset] = useViewState(calendarOffsetKey(user?.id ?? ''), 0);
+  // the list already holds these calls, and another week or month is not "this week": only the chats with no time
+  // yet belong to neither, so they stay
+  const showDays = calView !== 'list' && calOffset === 0;
   // chats that just ended: ask the notetaker now, not only on its schedule
   const justIds = useMemo(() => view?.justHappened.map((r) => r.key).join(',') ?? '', [view]);
   useEffect(() => {
@@ -121,14 +134,14 @@ export function ChatsPage() {
           testId="chats-empty"
         />
       )}
-      {view.justHappened.length > 0 && (
+      {showDays && view.justHappened.length > 0 && (
         <Group title="Just happened" testId="chats-just-happened">
           {view.justHappened.map((r) => (
             <Row key={r.key} row={r} tz={tz} past />
           ))}
         </Group>
       )}
-      {view.days.map((d) => (
+      {(showDays ? view.days : []).map((d) => (
         <Group key={d.key} title={d.label} testId="chats-day">
           {d.rows.map((r) => (
             <Row key={r.key} row={r} tz={tz} />
@@ -295,7 +308,7 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
                 className={cx('transition-transform', open && 'rotate-180')}
                 aria-hidden
               />
-              {open ? 'Less' : 'Before you talk'}
+              {open ? 'Less' : past ? 'Before you talked' : 'Before you talk'}
             </button>
             {open && (
               <ul className="mt-1 space-y-0.5 text-[12.5px] text-ink-2" data-testid="chats-lines">

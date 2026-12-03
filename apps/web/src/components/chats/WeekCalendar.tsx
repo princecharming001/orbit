@@ -16,6 +16,7 @@ import {
   callsList,
   callsMonth,
   callsWeek,
+  callsWithNotes,
   monthStart,
   outreachFunnel,
   type WeekCall,
@@ -28,9 +29,12 @@ import { PrepLink } from '../people/PrepHost';
 
 const DAY = 86_400_000;
 
-type CalView = 'week' | 'month' | 'list';
+export type CalView = 'week' | 'month' | 'list';
 const VIEW_KEY = 'orbit:chats-view';
-const readView = (): CalView => {
+/** Where the calendar keeps what it shows, so the page around it can follow (the sections below say the same days). */
+export const calendarViewKey = (userId: string) => `chats:view:${userId}`;
+export const calendarOffsetKey = (userId: string) => `chats:offset:${userId}`;
+export const readView = (): CalView => {
   try {
     const v = localStorage.getItem(VIEW_KEY);
     return v === 'month' || v === 'list' ? v : 'week';
@@ -40,7 +44,7 @@ const readView = (): CalView => {
 };
 
 export function WeekCalendar({ userId }: { userId: string }) {
-  const [view, setViewState] = useState<CalView>(readView);
+  const [view, setViewState] = useViewState<CalView>(calendarViewKey(userId), readView);
   const setView = (v: CalView) => {
     setViewState(v);
     setOffset(0);
@@ -51,7 +55,7 @@ export function WeekCalendar({ userId }: { userId: string }) {
     }
   };
   // the week or month looked at is kept while the student is away (state/viewState)
-  const [offset, setOffset] = useViewState(`chats:offset:${userId}`, 0);
+  const [offset, setOffset] = useViewState(calendarOffsetKey(userId), 0);
   const start = useMemo(() => {
     const s = weekStart(new Date());
     s.setDate(s.getDate() + offset * 7);
@@ -65,6 +69,12 @@ export function WeekCalendar({ userId }: { userId: string }) {
   );
   const list = useLiveQuery(() => (view === 'list' ? callsList(userId) : undefined), [userId, view]);
   const funnel = useLiveQuery(() => outreachFunnel(userId), [userId]);
+  // the calls of the list that already have notes
+  const noted = useLiveQuery(
+    () => (list ? callsWithNotes(userId, list.past) : new Set<string>()),
+    [userId, list],
+    new Set<string>(),
+  );
   const people = useLiveQuery(
     async () => {
       const calls: WeekCall[] = [
@@ -187,7 +197,7 @@ export function WeekCalendar({ userId }: { userId: string }) {
         </div>
       </div>
       {view === 'month' && <MonthGrid view={monthView} month={month} today={today} people={people} />}
-      {view === 'list' && <CallList list={list} people={people} />}
+      {view === 'list' && <CallList list={list} people={people} noted={noted} />}
       {view === 'week' && (
         <>
           <div className="hidden @3xl:grid grid-cols-7 border-y border-line-2 divide-x divide-line-2">
@@ -410,13 +420,20 @@ const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
  * what to do about it. A call that is over offers a note instead of a link to join. Months are named where they change, so a
  * long run of days reads as a calendar and not as a column of headings.
  */
+/** How many earlier calls the list draws, and how many more each press adds. */
+const EARLIER_PAGE = 10;
+
 function CallList({
   list,
   people,
+  noted,
 }: {
   list: Awaited<ReturnType<typeof callsList>> | undefined;
   people: Map<string, Person>;
+  /** calls that have notes in */
+  noted: Set<string>;
 }) {
+  const [earlier, setEarlier] = useState(EARLIER_PAGE);
   if (!list) return null;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -432,7 +449,9 @@ function CallList({
     empty: string,
     testId: string,
     past: boolean,
+    limit = Number.POSITIVE_INFINITY,
   ): ReactNode => {
+    const shown = calls.slice(0, limit);
     let lastDay = '';
     let lastMonth = '';
     return (
@@ -445,7 +464,7 @@ function CallList({
           <p className="border-t border-line-2 py-3 text-[13px] text-ink-3">{empty}</p>
         ) : (
           <ul className="border-t border-line-2">
-            {calls.map((c) => {
+            {shown.map((c) => {
               const p = c.personId ? people.get(c.personId) : undefined;
               const at = new Date(c.startAt);
               const key = dayKey(at);
@@ -557,10 +576,16 @@ function CallList({
                           Prep
                         </PrepLink>
                       )}
-                      {p && past && (
+                      {p && past && noted.has(c.id) && (
+                        // the row above on this page says "Notes in": this one never says "Add a note" for the same call
+                        <span className="px-2.5 text-[12.5px] text-ink-3" data-testid="chats-list-noted">
+                          Notes in
+                        </span>
+                      )}
+                      {p && past && !noted.has(c.id) && (
                         <Link
                           to={`/people/${p.id}?note=${encodeURIComponent(c.startAt)}`}
-                          className="inline-flex h-7 items-center rounded-[6px] px-2.5 text-[12.5px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
+                          className="inline-flex h-7 items-center rounded-[6px] px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
                           data-testid="chats-list-note"
                         >
                           Add a note
@@ -573,13 +598,23 @@ function CallList({
             })}
           </ul>
         )}
+        {calls.length > shown.length && (
+          <button
+            type="button"
+            className="mt-2 h-8 rounded-[6px] px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
+            onClick={() => setEarlier((n) => n + EARLIER_PAGE)}
+            data-testid="chats-list-more"
+          >
+            Show {Math.min(EARLIER_PAGE, calls.length - shown.length)} more
+          </button>
+        )}
       </section>
     );
   };
   return (
     <div data-testid="chats-list">
       {section('Coming up', list.upcoming, 'No calls coming up.', 'chats-list-upcoming', false)}
-      {section('Earlier', list.past, 'No calls in the last 30 days.', 'chats-list-past', true)}
+      {section('Earlier', list.past, 'No earlier calls.', 'chats-list-past', true, earlier)}
     </div>
   );
 }

@@ -103,7 +103,7 @@ export async function callsList(
   userId: string,
   now = new Date(),
   ahead = 90,
-  behind = 30,
+  behind = 365,
 ): Promise<{ upcoming: WeekCall[]; past: WeekCall[] }> {
   const all = await callsBetween(
     userId,
@@ -115,6 +115,35 @@ export async function callsList(
     upcoming: all.filter((c) => c.endAt >= at),
     past: all.filter((c) => c.endAt < at).reverse(),
   };
+}
+
+/** A notetaker's note counts for a call when it names the call, or the person within three hours of its start. */
+const NOTE_WINDOW_MS = 3 * 3_600_000;
+
+/** Which of these calls already have notes: the list says "Notes in" for them, never "Add a note". */
+export async function callsWithNotes(
+  userId: string,
+  calls: Pick<WeekCall, 'id' | 'startAt' | 'personId'>[],
+): Promise<Set<string>> {
+  if (!calls.length) return new Set();
+  const notes = (await db.notes.where('userId').equals(userId).toArray()).filter(
+    (n) => n.matchStatus !== 'rejected',
+  );
+  const out = new Set<string>();
+  for (const c of calls) {
+    const start = Date.parse(c.startAt);
+    if (
+      notes.some(
+        (n) =>
+          n.calendarEventId === c.id ||
+          (!!c.personId &&
+            n.personIds.includes(c.personId) &&
+            Math.abs(Date.parse(n.occurredAt) - start) <= NOTE_WINDOW_MS),
+      )
+    )
+      out.add(c.id);
+  }
+  return out;
 }
 
 export interface OutreachFunnel {
