@@ -37,6 +37,7 @@ import {
 } from '../../engine/style';
 import { llmEnabled, toLlmError } from '../../integrations/anthropic';
 import { Button, cx, relDate, Tabs, Textarea, useToast } from '../../ui';
+import { fitSample } from './exampleFit';
 import { Segmented, SettingsPanel, SettingsRow } from './kit';
 
 const LOG_PREVIEW = 6;
@@ -90,7 +91,12 @@ export function OutreachCoach({ user }: { user: User }) {
   const [claude, setClaude] = useState<{ key: string; sample: CoachSample }>();
   const [writing, setWriting] = useState(false);
   const sampleKey = `${type}:${profile?.updatedAt ?? ''}`;
-  const shown = claude?.key === sampleKey ? claude.sample : sample;
+  const claudeSample = claude?.key === sampleKey ? claude.sample : undefined;
+  const claudeShown = !!claudeSample;
+  const info = coachTypeInfo(type);
+  // the template can run a little past its channel's limit ("317 / 300 characters"): the example stays inside it
+  const fitted = useMemo(() => fitSample(sample, info), [sample, info]);
+  const shown = claudeSample ?? fitted;
   const claudeOn = llmEnabled('drafts');
 
   const [text, setText] = useState('');
@@ -149,7 +155,6 @@ export function OutreachCoach({ user }: { user: User }) {
     }
   };
 
-  const info = coachTypeInfo(type);
   const overLimit = info.maxChars
     ? shown.chars > info.maxChars
     : info.maxWords
@@ -196,7 +201,7 @@ export function OutreachCoach({ user }: { user: User }) {
             </pre>
             {claudeOn && (
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-2 py-2 text-[12px] text-ink-3">
-                {shown === sample ? (
+                {!claudeShown ? (
                   <button
                     type="button"
                     className="text-accent hover:underline disabled:opacity-50"
@@ -259,7 +264,11 @@ export function OutreachCoach({ user }: { user: User }) {
       {/* the controls, each changing the example above */}
       <SettingsPanel
         title="Change how it sounds"
-        description="Each change shows in the example."
+        description={
+          claudeOn
+            ? 'Tone and wording show in the example. Length shows in the version Claude writes.'
+            : 'Tone and wording show in the example.'
+        }
         data-testid="style-controls"
       >
         <SettingsRow
@@ -281,6 +290,7 @@ export function OutreachCoach({ user }: { user: User }) {
         />
         <SettingsRow
           label="Length"
+          description="Messages written with Claude follow this. Without Claude, Orbit keeps one length."
           data-testid="settings-length"
           control={
             <Segmented
