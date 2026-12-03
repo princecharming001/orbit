@@ -64,12 +64,14 @@ vi.mock('@orbit/core', async (importOriginal) => {
  * first. See WHEN THIS FAILS before changing one.
  */
 const BUDGET: Record<string, Work> = {
-  // "Try the demo": the season's mail, calendar and notes replayed through the engine
+  // "Try the demo": the season's mail, calendar and notes replayed through the engine. The immediate rules are not
+  // asked after each of its steps (every card they raised was deleted at the end): 11,914 transactions and 113,923
+  // rows read before (SH-03).
   buildDemo: {
-    transactions: 14_900, // 11,914
-    reads: 15_400, // 12,312
-    rowsRead: 142_000, // 113,923
-    writes: 4_300, // 3,445
+    transactions: 7_850, // 6,266
+    reads: 8_300, // 6,637
+    rowsRead: 54_000, // 43,203
+    writes: 3_900, // 3,127
     storedPersonVerdict: 50, // 0: only people in a likely duplicate pair are read (8,740 when it was everyone)
     findDuplicatePairs: 115, // 92
     tieStrength: 390, // 311

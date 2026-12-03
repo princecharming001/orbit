@@ -323,3 +323,12 @@ export function todaysLlmUsage(p: LocalPrefs = cache, now = new Date()): LlmUsag
 export function envGoogleClientId(): string | undefined {
   return (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || undefined;
 }
+
+/**
+ * The Google client id this browser signs in with: the one saved in Settings, else the one the build carries. Here, with
+ * the other settings, so a screen that only needs to know whether Google is set up (the setup steps' addresses) does
+ * not load the Gmail and Calendar code in integrations/google.ts, which calls it as `googleClientId`.
+ */
+export function configuredGoogleClientId(): string | undefined {
+  return readPrefs().googleClientId || envGoogleClientId();
+}

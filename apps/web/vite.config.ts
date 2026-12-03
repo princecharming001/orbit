@@ -45,6 +45,11 @@ export default defineConfig(({ mode }) => ({
     sourcemap: false,
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
+      // @orbit/core is a library of functions and tables with no work done on import: a module of it that nothing in a
+      // bundle uses is left out of that bundle. Without this, one import from its index file (a label, an initials
+      // helper) kept every module the index lists, about 1.5 MB, in the first download. (A module that is used keeps
+      // everything in it, so its own set-up runs.)
+      treeshake: { moduleSideEffects: (id) => !/[\\/]packages[\\/]core[\\/]src[\\/]/.test(id) },
       output: {
         // libraries that change rarely get chunks of their own, so a deploy leaves them cached
         manualChunks: (id: string) => {
@@ -52,6 +57,12 @@ export default defineConfig(({ mode }) => ({
           if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id))
             return 'react';
           if (/[\\/]node_modules[\\/]dexie[\\/]/.test(id)) return 'dexie';
+          // the big libraries the signed-in app uses and the landing page does not: each in a file of its own, so a
+          // deploy of the app's own code leaves them cached for a student who comes back
+          if (/[\\/]node_modules[\\/]zod[\\/]/.test(id)) return 'zod';
+          if (/[\\/]node_modules[\\/]libphonenumber-js[\\/]/.test(id)) return 'phone';
+          if (/[\\/]node_modules[\\/]tldts(-core)?[\\/]/.test(id)) return 'tldts';
+          if (/[\\/]node_modules[\\/]minisearch[\\/]/.test(id)) return 'minisearch';
           return undefined;
         },
       },

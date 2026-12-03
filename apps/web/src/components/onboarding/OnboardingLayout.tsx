@@ -10,7 +10,7 @@ import {
 import { Link } from 'react-router-dom';
 import type { StepStatus } from '../../pages/onboardingSteps';
 import { cx, Select } from '../../ui';
-import { Logo } from '../AppShell';
+import { Logo } from '../Logo';
 
 /**
  * The setup frame, after Tsenta: a warm white page under a hairline header (logo left, a mono step count right, and

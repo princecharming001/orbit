@@ -29,6 +29,7 @@ import { endActivity, startActivity } from './activity';
 import { adoptCompany, dropNameMatch, logosAskedAt, markLogosAsked } from './enrichment/logos';
 import { liveAccountFor } from './enrichment/sources';
 import { linkedInPaused, pauseLinkedIn, readBudget } from './enrichment/store';
+import { listeners, wanted } from './logoWant';
 import { upsertOrganization } from './people';
 import { isLinkedInPhoto, linkedInImageExpired } from './photos';
 
@@ -61,21 +62,8 @@ export function setLogoJitterForTests(fn: (() => number) | undefined): void {
   jitter = fn ?? (() => Math.random());
 }
 
-/** Company names shown without a LinkedIn logo, with when they were last shown. */
-const wanted = new Map<string, { name: string; at: number }>();
-const listeners = new Set<() => void>();
-
-/** A tile shows this company and has no LinkedIn logo for it: ask LinkedIn when the queue next runs. */
-export function wantCompanyLogo(name: string | undefined): void {
-  const key = normalizeCompany(name);
-  if (!key || !name) return;
-  const had = wanted.has(key);
-  wanted.set(key, { name: name.trim(), at: Date.now() });
-  if (!had) for (const fn of listeners) fn();
-}
-
-/** A row shows this company's logo tile (plan 35 B4's name for wantCompanyLogo). */
-export const seenCompany = wantCompanyLogo;
+// a tile asks for a logo through logoWant.ts (no engine behind it, so a page that only draws logos does not load this file)
+export { seenCompany, wantCompanyLogo } from './logoWant';
 
 /** Where company answers come from: Orbit's shared list through the proxy, or the demo's mock connector. */
 export interface CompanySource {

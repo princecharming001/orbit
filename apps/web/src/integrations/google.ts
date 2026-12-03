@@ -2,7 +2,7 @@
 // Tokens live in memory + sessionStorage (1 hour). After the first full grant, reconnecting does not show the consent
 // screen again; Google only asks when a permission is missing.
 import { htmlToText } from '@orbit/core';
-import { envGoogleClientId, readPrefs } from './prefs';
+import { configuredGoogleClientId } from './prefs';
 
 export const GMAIL_READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
@@ -107,7 +107,7 @@ declare global {
 }
 
 export function googleClientId(): string | undefined {
-  return readPrefs().googleClientId || envGoogleClientId();
+  return configuredGoogleClientId();
 }
 
 function loadToken(): TokenState | undefined {
