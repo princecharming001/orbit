@@ -10,7 +10,7 @@
  */
 import type { Friend, FriendShare, User } from '@orbit/core';
 import { useEffect, useRef, useState } from 'react';
-import { CLOSENESS_WORDS, friendShares } from '../../engine/friends';
+import { CLOSENESS_WORDS, closenessPhrase, friendShares } from '../../engine/friends';
 import { Button, Input, Textarea } from '../../ui';
 
 const TAP = 'pointer-coarse:min-h-11';
@@ -145,8 +145,8 @@ export function AskIntroBox({
         <p className="text-[12.5px] text-ink-3" data-testid="friend-ask-picked">
           {picked.displayName}
           {picked.title ? `, ${picked.title}` : ''}
-          {picked.company ? ` at ${picked.company}` : ''}: {first} {CLOSENESS_WORDS[picked.closeness]}
-          {picked.closeness === 3 ? ' to them' : ' them'}.
+          {picked.company ? ` at ${picked.company}` : ''}. {first}{' '}
+          {closenessPhrase(picked.closeness, picked.displayName.split(' ')[0] ?? 'them')}.
         </p>
       )}
       <Textarea

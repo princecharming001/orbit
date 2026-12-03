@@ -889,6 +889,8 @@ async function shares(ctx: Ctx, friendUserId: string, b: Record<string, unknown>
     ...(company ? { company } : {}),
     ...(q ? { q } : {}),
     ...(personId ? { personIds: [personId] } : {}),
+    // among people the friend knows equally well, those where the student wants to be come first
+    first: await targetNames(db, me),
     offset,
     limit: SHARES_PAGE,
   });

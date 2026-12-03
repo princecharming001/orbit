@@ -773,7 +773,10 @@ export function createFakeOrbitApi(
       const q = param('q');
       const personId = param('personId');
       const offset = /^c\d+$/.test(param('cursor')) ? Number(param('cursor').slice(1)) : 0;
-      // the server's page: narrowed by company, by words or to one person, the closest first, then by name
+      // the server's page: narrowed by company, by words or to one person; the closest first, those at the student's
+      // targets ahead of the rest, then by name
+      const wanted = new Set(state.targets.map((t) => t.toLowerCase()));
+      const atTarget = (s: FakeFriendShare) => (s.company && wanted.has(s.company.toLowerCase()) ? 0 : 1);
       const all = visibleShares(f)
         .filter(
           (s) =>
@@ -783,7 +786,12 @@ export function createFakeOrbitApi(
             (!q || [s.displayName, s.company, s.title].some((x) => x?.toLowerCase().includes(q))) &&
             (!personId || s.personId === personId),
         )
-        .sort((a, b) => b.closeness - a.closeness || a.displayName.localeCompare(b.displayName));
+        .sort(
+          (a, b) =>
+            b.closeness - a.closeness ||
+            atTarget(a) - atTarget(b) ||
+            a.displayName.localeCompare(b.displayName),
+        );
       return json(200, {
         friendUserId: f.userId,
         shares: all.slice(offset, offset + 50).map(publicShare),

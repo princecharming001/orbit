@@ -418,9 +418,16 @@ describe('friends against the fake orbit-api', () => {
     expect(words).toEqual([...words].sort((a, b) => b - a));
     expect(words[0]).toBe(3);
     // someone past the first page is found by name, by company or by title
+    const wanted = new Set(api.state.targets.map((t) => t.toLowerCase()));
+    const off = (c: string | null) => (c && wanted.has(c.toLowerCase()) ? 0 : 1);
     const all = api.state.friends[0]!.people.slice().sort(
-      (a, b) => b.closeness - a.closeness || a.displayName.localeCompare(b.displayName),
+      (a, b) =>
+        b.closeness - a.closeness ||
+        off(a.company) - off(b.company) ||
+        a.displayName.localeCompare(b.displayName),
     );
+    // among the people she is close to, the one at a company the student wants comes first
+    expect(first.value.shares[0]!.displayName).toBe('Dan Lee');
     const late = all[all.length - 1]!;
     expect(first.value.shares.map((s) => s.personId)).not.toContain(late.personId);
     const byName = await friendShares(user, ANA_USER_ID, { q: late.displayName });

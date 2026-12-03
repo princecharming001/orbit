@@ -85,11 +85,17 @@ async function show(props: {
   );
 }
 
-/** Ana's people as the server orders them: the closest first, then by name. */
-const ordered = () =>
-  api.state.friends[0]!.people.slice().sort(
-    (a, b) => b.closeness - a.closeness || a.displayName.localeCompare(b.displayName),
+/** Ana's people as the server orders them: the closest first, those at the student's targets ahead, then by name. */
+const ordered = () => {
+  const wanted = new Set(api.state.targets.map((t) => t.toLowerCase()));
+  const off = (c: string | null) => (c && wanted.has(c.toLowerCase()) ? 0 : 1);
+  return api.state.friends[0]!.people.slice().sort(
+    (a, b) =>
+      b.closeness - a.closeness ||
+      off(a.company) - off(b.company) ||
+      a.displayName.localeCompare(b.displayName),
   );
+};
 
 describe('the ask box', () => {
   it('lists who the friend knows best before anything is typed', async () => {
@@ -100,8 +106,10 @@ describe('the ask box', () => {
     expect(rows).toHaveLength(ASK_MATCHES);
     const want = ordered().slice(0, ASK_MATCHES);
     for (const [i, s] of want.entries()) expect(rows[i]!.textContent).toContain(s.displayName);
-    // each says how well Ana knows them, the closest at the top
+    // each says how well Ana knows them, the closest at the top, and among them the one at a target company first
     expect(rows[0]!.textContent).toMatch(/close$/);
+    expect(rows[0]!.textContent).toContain('Dan Lee');
+    expect(rows[0]!.textContent).toContain('Stripe');
     expect(q('friend-ask-box')!.textContent).not.toMatch(DASH_OR_BANG);
   });
 
@@ -143,6 +151,8 @@ describe('the ask box', () => {
     });
     await until(() => !!q('friend-ask-picked'));
     expect(q('friend-ask-picked')!.textContent).toContain(late.displayName);
+    // and says how well Ana knows them, as a sentence ("Ana close to them" was what it said of her closest people)
+    expect(q('friend-ask-picked')!.textContent).toMatch(/\. Ana (is close to \S+|knows \S+( well)?)\.$/);
     expect((q('friend-ask-target') as HTMLInputElement).value).toBe(late.displayName);
     const note = q('friend-ask-note') as HTMLTextAreaElement;
     await act(async () => {

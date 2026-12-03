@@ -81,10 +81,11 @@ export function FriendRow({
             >
               {friend.name}
             </NameLink>
-            {who && <span className="text-[12.5px] text-ink-3 truncate">{who}</span>}
+            {/* the school is the first thing to give way on a phone: the name and the counts are what the row is for */}
+            {who && <span className="text-[12.5px] text-ink-3 truncate max-sm:hidden">{who}</span>}
             {friend.shares === 0 && friend.myMode !== 'none' && <Chip>Shares nothing yet</Chip>}
           </div>
-          <div className="text-[13px] text-ink-3 mt-0.5 truncate" data-testid="friend-line">
+          <div className="text-[13px] text-ink-3 mt-0.5" data-testid="friend-line">
             {friendLine(friend)}
           </div>
         </div>

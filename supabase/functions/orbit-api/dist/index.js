@@ -20806,12 +20806,15 @@ async function ownerPage(db2, ownerId2, allowed, o) {
   const total = count3?.n ?? 0;
   const offset = Math.max(0, o.offset ?? 0);
   if (o.limit <= 0 || offset >= total) return { rows: [], total };
+  const first = [...new Set((o.first ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean))];
   const rows = await db2.query(
     `select ${SHARE_SELECT} from orbit.friend_shares s
       where ${where}
-      order by s.closeness desc, s.display_name, s.person_id
+      order by s.closeness desc,
+               ${first.length ? "case when lower(btrim(s.company)) = any($8::text[]) then 0 else 1 end," : ""}
+               s.display_name, s.person_id
       limit $6 offset $7`,
-    [...params, o.limit, offset]
+    [...params, o.limit, offset, ...first.length ? [first] : []]
   );
   return { rows, total };
 }
@@ -23953,6 +23956,45 @@ function decorateFriendPath(p2, layer, targetFirst) {
     reasonText: `${friend.firstName} (friend) ${phrase}${at2}.`
   };
 }
+async function friendsAsPeople(db2, userId, friends) {
+  const out = /* @__PURE__ */ new Map();
+  if (!friends.length) return out;
+  const ids = friends.map((f2) => f2.userId);
+  const rows = await db2.sql`
+    select u.id as friend, i.person_id
+      from orbit.users u
+      join orbit.person_identities i
+        on i.user_id = ${userId}::uuid and i.kind = 'email' and i.value_norm = lower(u.email)
+     where u.id = any(${ids}::uuid[])
+    union
+    select me.user_id, i.person_id
+      from orbit.people me
+      join orbit.person_identities i
+        on i.user_id = ${userId}::uuid and i.kind = 'linkedin_member' and i.value_norm = me.linkedin_member_id
+     where me.user_id = any(${ids}::uuid[]) and me.is_self and me.linkedin_member_id is not null
+    union
+    select me.user_id, i.person_id
+      from orbit.people me
+      join orbit.person_identities i
+        on i.user_id = ${userId}::uuid and i.kind = 'linkedin_slug' and i.value_norm = lower(me.linkedin_slug)
+     where me.user_id = any(${ids}::uuid[]) and me.is_self and me.linkedin_slug is not null`;
+  for (const r of rows) out.set(r.person_id, friendNode(r.friend));
+  return out;
+}
+async function oneRoutePerHuman(db2, userId, layer, paths) {
+  if (!paths.some((p2) => isFriendNode(p2.firstHopId)) || paths.every((p2) => isFriendNode(p2.firstHopId)))
+    return paths;
+  const same = await friendsAsPeople(db2, userId, layer.friends);
+  if (!same.size) return paths;
+  const human = (p2) => `${same.get(p2.firstHopId) ?? p2.firstHopId}>${p2.nodes[p2.nodes.length - 1]}`;
+  const best = /* @__PURE__ */ new Map();
+  for (const p2 of paths) {
+    if (p2.nodes.length !== 3) continue;
+    const cur = best.get(human(p2));
+    if (!cur || p2.p > cur.p || p2.p === cur.p && isFriendNode(p2.firstHopId)) best.set(human(p2), p2);
+  }
+  return paths.filter((p2) => p2.nodes.length !== 3 || best.get(human(p2)) === p2);
+}
 async function resolvePersonRef(db2, userId, p2) {
   const url = cleanLinkedInUrl(p2.linkedinUrl);
   const slug = linkedInSlugOf(url);
@@ -24167,7 +24209,16 @@ async function findPaths(s, userId, req) {
       chosen.map((x) => x.target.id).filter((id) => !id.includes(":"))
     );
     const paths2 = [];
+    const kept = new Set(
+      await oneRoutePerHuman(
+        db2,
+        userId,
+        layer2,
+        chosen.map((x) => x.path)
+      )
+    );
     for (const x of chosen) {
+      if (!kept.has(x.path)) continue;
       const p2 = decorateFriendPath(x.path, layer2, x.target.name ?? "them");
       paths2.push({ ...p2, id: await pathId(userId, p2.nodes), names: namesOf(g2, p2.nodes) });
     }
@@ -24234,7 +24285,7 @@ async function findPaths(s, userId, req) {
   let r = rank2();
   if (await withFullEvidence(db2, g, r.paths)) r = rank2();
   const paths = [];
-  for (const raw of r.paths) {
+  for (const raw of await oneRoutePerHuman(db2, userId, layer, r.paths)) {
     const p2 = decorateFriendPath(raw, layer, target.name);
     paths.push({ ...p2, id: await pathId(userId, p2.nodes), names: namesOf(g, p2.nodes) });
   }
@@ -25048,6 +25099,8 @@ async function shares(ctx, friendUserId, b = {}) {
     ...company ? { company } : {},
     ...q ? { q } : {},
     ...personId ? { personIds: [personId] } : {},
+    // among people the friend knows equally well, those where the student wants to be come first
+    first: await targetNames(db2, me2),
     offset,
     limit: SHARES_PAGE
   });

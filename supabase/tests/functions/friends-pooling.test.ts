@@ -289,6 +289,44 @@ describe('adding a friend: a sure way in to the people they are close to', () =>
   });
 });
 
+describe('one way in a human', () => {
+  it("a friend who is also one of the student's own people is listed once as the way in, by the likelier route", async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const a = await signedInUser(t, { firstName: 'Maya' });
+    const b = await signedInUser(t, { firstName: 'Ana' });
+    // Maya has Ana among her own people (by Ana's address), and her records show Ana is a LinkedIn mutual of Tess
+    const anaAsPerson = await addPerson(t, a.userId, { name: 'Ana Rivera', email: b.email, score: 45 });
+    const tess = await addPerson(t, a.userId, {
+      name: 'Tess Twice',
+      org: 'Onceco',
+      linkedinUrl: 'https://www.linkedin.com/in/tess-twice',
+    });
+    const [lo, hi] = anaAsPerson < tess ? [anaAsPerson, tess] : [tess, anaAsPerson];
+    await t.db.sql`
+      insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, last_seen_at)
+      values (${a.userId}::uuid, ${lo}::uuid, ${hi}::uuid, 'linkedin_mutual', 0.3, 0.95, '{}'::jsonb, now())`;
+    // Ana herself shares Tess, as someone she knows well
+    const theirs = await addPerson(t, b.userId, {
+      name: 'Tess Twice',
+      org: 'Onceco',
+      linkedinUrl: 'https://www.linkedin.com/in/tess-twice',
+      score: 50,
+    });
+    await t.db
+      .sql`update orbit.tie_scores set share_score = 50 where user_id = ${b.userId}::uuid and person_id = ${theirs}::uuid`;
+    // before they are friends: Ana the contact is the way in
+    const before = await call<{ paths: Path[] }>('/paths/find', a.token, { target: { personId: tess } });
+    expect(before.body.paths.map((p) => p.firstHopId)).toEqual([anaAsPerson]);
+    await friends(a.token, b.token, b.email, call);
+    await refreshFriendShares(t.db, b.userId, NOW);
+    // friends: Ana once, as the friend who knows Tess well, not a second time as a LinkedIn mutual
+    const r = await call<{ paths: Path[] }>('/paths/find', a.token, { target: { personId: tess } });
+    expect(r.body.paths.map((p) => p.firstHopId)).toEqual([`friend:${b.userId}`]);
+    expect(r.body.paths[0]!.hops[1]!.phrase).toBe('knows Tess well');
+    expect(r.body.paths[0]!.p).toBeGreaterThan(before.body.paths[0]!.p);
+  });
+});
+
 describe('what a friend is never shown', () => {
   it('nobody known only from Gmail or Calendar, nobody only looked up, no cold pitch; the database refuses Google-only rows too', async () => {
     const b = await signedInUser(t, { firstName: 'Ana' });
@@ -693,6 +731,13 @@ describe('who may read a pool', () => {
     const page = await call<Page>('/friends/preview', b.token, { limit: 30 });
     expect(page.body.shares).toHaveLength(30);
     expect(page.body.nextCursor).toBe('c30');
+    // among people a friend knows equally well, the ones where the student wants to be come first
+    await call('/goals/upsert', a.token, {
+      goal: { kind: 'recruiting', title: 'Design roles', targets: { organizations: ['Lastco'] } },
+    });
+    const wanted = await call<Page>('/friends/shares', a.token, { friendUserId: b.userId });
+    expect(wanted.body.shares[0]!.displayName).toBe('Zoe Zimmer');
+    expect(wanted.body.shares).toHaveLength(50);
   });
 
   it("friend requests have the invites' daily ceiling", async () => {

@@ -385,13 +385,16 @@ export interface SharesPageQuery {
   q?: string;
   /** only these people */
   personIds?: readonly string[];
+  /** company names that come first among people known equally well (the viewer's target companies) */
+  first?: readonly string[];
   offset?: number;
   limit: number;
 }
 
 /**
  * One page of what a friend lets the viewer see, cut in the database: the people the friend is closest to first (who
- * they can really introduce), then by name. `total` is every match. Checks nothing: call after friend_visible.
+ * they can really introduce), those at the viewer's target companies ahead of the rest, then by name. `total` is
+ * every match. Checks nothing: call after friend_visible.
  */
 export async function sharesPage(
   db: Db,
@@ -425,12 +428,15 @@ export async function ownerPage(
   const total = count?.n ?? 0;
   const offset = Math.max(0, o.offset ?? 0);
   if (o.limit <= 0 || offset >= total) return { rows: [], total };
+  const first = [...new Set((o.first ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean))];
   const rows = await db.query<ShareRow>(
     `select ${SHARE_SELECT} from orbit.friend_shares s
       where ${where}
-      order by s.closeness desc, s.display_name, s.person_id
+      order by s.closeness desc,
+               ${first.length ? 'case when lower(btrim(s.company)) = any($8::text[]) then 0 else 1 end,' : ''}
+               s.display_name, s.person_id
       limit $6 offset $7`,
-    [...params, o.limit, offset],
+    [...params, o.limit, offset, ...(first.length ? [first] : [])],
   );
   return { rows, total };
 }

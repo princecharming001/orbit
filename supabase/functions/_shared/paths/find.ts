@@ -760,6 +760,67 @@ export function decorateFriendPath<P extends WarmPath>(p: P, layer: FriendLayer,
   };
 }
 
+/**
+ * A friend on Orbit is usually one of the student's own people too (a LinkedIn connection, someone they email): the
+ * student's person ids for these friends, by the friend's address or their own LinkedIn profile, each mapped to the
+ * friend's node. Three probes of the identities' own index; read only when a result holds a friend route.
+ */
+async function friendsAsPeople(
+  db: Db,
+  userId: string,
+  friends: SharingFriend[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!friends.length) return out;
+  const ids = friends.map((f) => f.userId);
+  const rows = await db.sql<{ friend: string; person_id: string }>`
+    select u.id as friend, i.person_id
+      from orbit.users u
+      join orbit.person_identities i
+        on i.user_id = ${userId}::uuid and i.kind = 'email' and i.value_norm = lower(u.email)
+     where u.id = any(${ids}::uuid[])
+    union
+    select me.user_id, i.person_id
+      from orbit.people me
+      join orbit.person_identities i
+        on i.user_id = ${userId}::uuid and i.kind = 'linkedin_member' and i.value_norm = me.linkedin_member_id
+     where me.user_id = any(${ids}::uuid[]) and me.is_self and me.linkedin_member_id is not null
+    union
+    select me.user_id, i.person_id
+      from orbit.people me
+      join orbit.person_identities i
+        on i.user_id = ${userId}::uuid and i.kind = 'linkedin_slug' and i.value_norm = lower(me.linkedin_slug)
+     where me.user_id = any(${ids}::uuid[]) and me.is_self and me.linkedin_slug is not null`;
+  for (const r of rows) out.set(r.person_id, friendNode(r.friend));
+  return out;
+}
+
+/**
+ * One route a human to each person: a friend who is also one of the student's own people could be listed twice as
+ * the way in to the same person, once as the friend (their own word on how well they know them) and once as the
+ * student's contact (what the student's records show between the two). The likelier of the two stays.
+ */
+export async function oneRoutePerHuman<P extends Pick<WarmPath, 'nodes' | 'p' | 'firstHopId'>>(
+  db: Db,
+  userId: string,
+  layer: FriendLayer,
+  paths: P[],
+): Promise<P[]> {
+  if (!paths.some((p) => isFriendNode(p.firstHopId)) || paths.every((p) => isFriendNode(p.firstHopId)))
+    return paths;
+  const same = await friendsAsPeople(db, userId, layer.friends);
+  if (!same.size) return paths;
+  const human = (p: P) => `${same.get(p.firstHopId) ?? p.firstHopId}>${p.nodes[p.nodes.length - 1]}`;
+  const best = new Map<string, P>();
+  for (const p of paths) {
+    // only a route that is the friend, then the person: a longer route through them is a different way in
+    if (p.nodes.length !== 3) continue;
+    const cur = best.get(human(p));
+    if (!cur || p.p > cur.p || (p.p === cur.p && isFriendNode(p.firstHopId))) best.set(human(p), p);
+  }
+  return paths.filter((p) => p.nodes.length !== 3 || best.get(human(p)) === p);
+}
+
 /** A local person for a LinkedIn member, URL or slug, or a unique exact name; null when unknown. */
 export async function resolvePersonRef(db: Db, userId: string, p: PersonRef): Promise<string | null> {
   const url = cleanLinkedInUrl(p.linkedinUrl);
@@ -1027,7 +1088,16 @@ export async function findPaths(
       chosen.map((x) => x.target.id).filter((id) => !id.includes(':')),
     );
     const paths: PathsFindResponse['paths'] = [];
+    const kept = new Set(
+      await oneRoutePerHuman(
+        db,
+        userId,
+        layer,
+        chosen.map((x) => x.path),
+      ),
+    );
     for (const x of chosen) {
+      if (!kept.has(x.path)) continue;
       const p = decorateFriendPath(x.path, layer, x.target.name ?? 'them');
       paths.push({ ...p, id: await pathId(userId, p.nodes), names: namesOf(g, p.nodes) });
     }
@@ -1102,7 +1172,7 @@ export async function findPaths(
   // the chosen routes' words need their full evidence; ranking again over the same graph gives the same routes
   if (await withFullEvidence(db, g, r.paths)) r = rank();
   const paths: PathsFindResponse['paths'] = [];
-  for (const raw of r.paths as WarmPath[]) {
+  for (const raw of await oneRoutePerHuman(db, userId, layer, r.paths as WarmPath[])) {
     const p = decorateFriendPath(raw, layer, target.name);
     paths.push({ ...p, id: await pathId(userId, p.nodes), names: namesOf(g, p.nodes) });
   }
