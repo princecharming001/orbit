@@ -48,7 +48,28 @@ export function AddPersonButton({
 const SEARCH_AFTER_MS = 450;
 const MIN_QUERY = 3;
 
-type Option = { kind: 'mine'; person: Person } | { kind: 'linkedin'; found: FoundView };
+type Option =
+  | { kind: 'mine'; person: Person }
+  | { kind: 'linkedin'; found: FoundView }
+  /** an email or a profile link typed in the box that no one has: adding it by hand, with it filled in */
+  | { kind: 'hand'; label: string };
+
+const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+/** The address typed in the box, if it is one. */
+export const typedEmail = (text: string): string | undefined => {
+  const t = text.trim();
+  return EMAIL_SHAPE.test(t) ? t : undefined;
+};
+
+/** What the by-hand form starts with, from what was typed in the search box: a name, an address or a profile link. */
+export function handSeed(text: string): { name: string; email: string; linkedinUrl: string } {
+  const t = text.trim();
+  const email = typedEmail(t);
+  if (email) return { name: '', email, linkedinUrl: '' };
+  const url = linkedInProfileLink(t);
+  if (url) return { name: '', email: '', linkedinUrl: url };
+  return { name: t, email: '', linkedinUrl: '' };
+}
 
 /**
  * Search first, LinkedIn style: typing a name or "PM at Stripe" lists who Orbit already has at once and, as typing
@@ -98,7 +119,11 @@ export function AddPersonDialog({
         (p) =>
           p.isHuman &&
           !p.hiddenAt &&
-          (p.displayName.toLowerCase().includes(t) || (p.headline ?? '').toLowerCase().includes(t)),
+          ((p.displayName ?? '').toLowerCase().includes(t) ||
+            (p.headline ?? '').toLowerCase().includes(t) ||
+            // an address typed in the box finds the person who has it (some rows have no address at all)
+            (t.includes('@') &&
+              [p.primaryEmail, ...(p.emails ?? [])].some((e) => (e ?? '').toLowerCase().includes(t)))),
       )
       .limit(4)
       .toArray()
@@ -111,7 +136,8 @@ export function AddPersonDialog({
   // LinkedIn, once typing settles
   useEffect(() => {
     const t = q.trim();
-    if (t.length < MIN_QUERY || linkedInProfileLink(t)) {
+    // an address or a profile link is not a name: LinkedIn is not asked (each search spends one of the day's few)
+    if (t.length < MIN_QUERY || linkedInProfileLink(t) || typedEmail(t)) {
       setSettled('');
       setFound(undefined);
       setLookupNote(undefined);
@@ -147,16 +173,40 @@ export function AddPersonDialog({
     };
   }, [settled, user]);
 
+  const email = typedEmail(q);
   const options: Option[] = link
     ? profile.status === 'person'
       ? [{ kind: 'mine', person: profile.person }]
       : profile.status === 'found'
         ? [{ kind: 'linkedin', found: profile.found }]
-        : []
+        : profile.status === 'failed'
+          ? // LinkedIn could not say who it is: the link is still worth keeping, by hand
+            [{ kind: 'hand', label: 'this LinkedIn profile' }]
+          : []
     : [
         ...local.map((person) => ({ kind: 'mine' as const, person })),
         ...(found ?? []).map((f) => ({ kind: 'linkedin' as const, found: f })),
+        // an address nobody has yet: adding it is one click, with the address already in the form
+        ...(email && !local.some((p) => [p.primaryEmail, ...(p.emails ?? [])].includes(email.toLowerCase()))
+          ? [{ kind: 'hand' as const, label: email }]
+          : []),
       ];
+  // who in the list is already on the pipeline: their row opens them, it does not add them again
+  const [onPipeline, setOnPipeline] = useState<ReadonlySet<string>>(new Set());
+  const mineIds = options.flatMap((o) => (o.kind === 'mine' ? [o.person.id] : [])).join(',');
+  useEffect(() => {
+    if (!mineIds) return setOnPipeline(new Set());
+    let live = true;
+    void db.chats
+      .where('personId')
+      .anyOf(mineIds.split(','))
+      .filter((c) => c.stage !== 'archived')
+      .toArray()
+      .then((cs) => live && setOnPipeline(new Set(cs.map((c) => c.personId))));
+    return () => {
+      live = false;
+    };
+  }, [mineIds]);
   useEffect(() => setActive(0), [q]);
   if (!user) return null;
 
@@ -212,7 +262,16 @@ export function AddPersonDialog({
     });
   };
   const pick = async (o: Option) => {
-    if (o.kind === 'mine') return done(o.person.id, o.person.displayName);
+    if (o.kind === 'hand') return setByHand(true);
+    if (o.kind === 'mine') {
+      // already on the pipeline: nothing to add, so the row opens their page
+      if (!onAdded && onPipeline.has(o.person.id)) {
+        onClose();
+        nav(`/people/${o.person.id}`);
+        return;
+      }
+      return done(o.person.id, o.person.displayName);
+    }
     setAdding(o.found.id);
     try {
       // matching a note to someone (`onAdded`) only needs the person: no pipeline card comes with that
@@ -277,21 +336,29 @@ export function AddPersonDialog({
             {options[0]?.kind === 'mine' && <GroupLabel>In your Orbit</GroupLabel>}
             {options.map((o, i) => {
               const row =
-                o.kind === 'mine'
+                o.kind === 'hand'
                   ? {
-                      key: o.person.id,
-                      name: o.person.displayName,
-                      line: o.person.headline ?? o.person.currentTitle,
-                      photo: o.person.photoUrl,
-                      id: o.person.id,
+                      key: 'hand',
+                      name: `Add ${o.label}`,
+                      line: 'By hand, with it filled in',
+                      photo: undefined,
+                      id: 'hand',
                     }
-                  : {
-                      key: o.found.id,
-                      name: o.found.name,
-                      line: o.found.headline,
-                      photo: o.found.pictureUrl,
-                      id: o.found.memberId,
-                    };
+                  : o.kind === 'mine'
+                    ? {
+                        key: o.person.id,
+                        name: o.person.displayName,
+                        line: o.person.headline ?? o.person.currentTitle,
+                        photo: o.person.photoUrl,
+                        id: o.person.id,
+                      }
+                    : {
+                        key: o.found.id,
+                        name: o.found.name,
+                        line: o.found.headline,
+                        photo: o.found.pictureUrl,
+                        id: o.found.memberId,
+                      };
               const firstLinkedIn = o.kind === 'linkedin' && (i === 0 || options[i - 1]!.kind === 'mine');
               return (
                 <div key={row.key}>
@@ -308,9 +375,21 @@ export function AddPersonDialog({
                       'w-full flex items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors fade-up',
                       i === active ? 'bg-canvas-2' : 'hover:bg-canvas-2',
                     )}
-                    data-testid={o.kind === 'mine' ? 'add-person-mine' : 'add-person-found'}
+                    data-testid={
+                      o.kind === 'hand'
+                        ? 'add-person-hand'
+                        : o.kind === 'mine'
+                          ? 'add-person-mine'
+                          : 'add-person-found'
+                    }
                   >
-                    <Avatar name={row.name} src={row.photo} id={row.id} size={36} />
+                    {o.kind === 'hand' ? (
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-canvas-2 text-ink-2">
+                        <UserPlus size={16} aria-hidden />
+                      </span>
+                    ) : (
+                      <Avatar name={row.name} src={row.photo} id={row.id} size={36} />
+                    )}
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[14px] font-medium text-ink truncate">{row.name}</span>
@@ -329,7 +408,13 @@ export function AddPersonDialog({
                     ) : (
                       // what the click does, said on the row: in a note's picker it only picks the person
                       <span className="shrink-0 text-[12px] text-ink-3">
-                        {onAdded ? 'Pick' : 'Add to pipeline'}
+                        {o.kind === 'hand'
+                          ? ''
+                          : onAdded
+                            ? 'Pick'
+                            : o.kind === 'mine' && onPipeline.has(o.person.id)
+                              ? 'Open'
+                              : 'Add to pipeline'}
                       </span>
                     )}
                   </button>
@@ -379,7 +464,7 @@ export function AddPersonDialog({
               key="by-hand"
               userId={user.id}
               school={user.school}
-              initialName={q}
+              seed={handSeed(q)}
               company={company}
               pipelineChoice={!onAdded}
               onCancel={onClose}
@@ -405,7 +490,7 @@ function GroupLabel({ children, linkedin }: { children: string; linkedin?: boole
 function ByHand({
   userId,
   school,
-  initialName,
+  seed,
   company,
   pipelineChoice,
   onCancel,
@@ -413,7 +498,8 @@ function ByHand({
 }: {
   userId: string;
   school?: string;
-  initialName: string;
+  /** what the search box held: a name, an address or a profile link, each in its own field */
+  seed: { name: string; email: string; linkedinUrl: string };
   company?: string;
   /** false in a note's picker, where adding only picks the person and nothing goes on the pipeline */
   pipelineChoice: boolean;
@@ -421,11 +507,11 @@ function ByHand({
   onDone: (personId: string, name: string, how: { pipeline: boolean; created: boolean }) => void;
 }) {
   const [f, setF] = useState({
-    name: initialName.trim(),
+    name: seed.name,
     company: company ?? '',
     title: '',
-    email: '',
-    linkedinUrl: '',
+    email: seed.email,
+    linkedinUrl: seed.linkedinUrl,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();

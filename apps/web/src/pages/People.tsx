@@ -245,6 +245,8 @@ export function People() {
   const stages = showClosed ? STAGE_ORDER : ACTIVE_STAGES;
   const filtering = !!s || filter !== 'all';
   const boardRows = rows.filter((r) => stages.includes(r.chat.stage));
+  // Companies follows Show closed like the board: a chat that ended is out of it until the switch is on
+  const companyRows = showClosed ? rows : rows.filter((r) => !CLOSED_STAGES.includes(r.chat.stage));
   const subtitle =
     view === 'list' ? (
       filter === 'hidden' ? (
@@ -406,23 +408,27 @@ export function People() {
               <option value="stage">By stage</option>
             </Select>
           )}
-          {/* a toggle pill, the same height as the fields beside it */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showClosed}
-            onClick={() => setShowClosed(!showClosed)}
-            className={cx(
-              'h-9 px-3.5 rounded-full text-[13px] inline-flex items-center gap-1.5 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
-              showClosed
-                ? 'bg-ink text-white border-ink'
-                : 'bg-canvas border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
-            )}
-            data-testid="show-closed"
-          >
-            {showClosed && <Check size={13} aria-hidden />}
-            Show closed
-          </button>
+          {/* a toggle pill, the same height as the fields beside it. Only where it changes something: the board's
+            columns, the companies' chats, and the list of people with a chat (Everyone lists a closed chat's person
+            either way) */}
+          {(view !== 'list' || filter === 'chats') && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showClosed}
+              onClick={() => setShowClosed(!showClosed)}
+              className={cx(
+                'h-9 px-3.5 rounded-full text-[13px] inline-flex items-center gap-1.5 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                showClosed
+                  ? 'bg-ink text-white border-ink'
+                  : 'bg-canvas border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
+              )}
+              data-testid="show-closed"
+            >
+              {showClosed && <Check size={13} aria-hidden />}
+              Show closed
+            </button>
+          )}
         </div>
       </div>
       {loading ? (
@@ -543,7 +549,11 @@ export function People() {
           }
         />
       ) : view === 'companies' ? (
-        <CompaniesView rows={rows} targetNames={targetNames} />
+        <CompaniesView
+          rows={companyRows}
+          targetNames={targetNames}
+          closedHidden={rows.length - companyRows.length}
+        />
       ) : boardRows.length ? (
         <PipelineBoard
           rows={boardRows}
