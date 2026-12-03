@@ -1915,7 +1915,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
       return copy.innerText;
     });
     expect(promises).not.toMatch(/Google/);
-    await expect(page.locator('body')).toContainText(/does not connect to your email or calendar/i);
+    await expect(page.locator('body')).toContainText(/does not sign in to your LinkedIn, email or calendar/i);
     await loadDemo(page);
     await page.goto('settings/integrations');
     // the Google row says it in two words; its panel says why
@@ -2375,7 +2375,7 @@ test.describe('Usability round 5 on a phone', () => {
       .first()
       .click();
     const progress = page.getByTestId('ob-progress');
-    await expect(progress).toBeVisible();
+    await expect(page.getByTestId('ob-welcome')).toBeVisible();
     // Welcome is before the first step, so it has no count; the thin bar is still drawn
     await expect(progress).toHaveCount(0);
     await expect(page.getByTestId('ob-progress-bar')).toBeAttached();
@@ -2397,7 +2397,18 @@ test.describe('Usability round 5 on a phone', () => {
     // adding people is optional, with a quiet Skip, and fits too
     await expect(progress).toContainText(/3 of 3 · optional/i);
     await expect(page.getByTestId('ob-skip')).toBeVisible();
-    await fits();
+    // the one action here is the upload, which spans the column too; Continue only comes once a file is in
+    await page.waitForFunction(() =>
+      document
+        .getAnimations()
+        .every(
+          (a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Number.POSITIVE_INFINITY,
+        ),
+    );
+    const upload = (await page.getByTestId('ob-linkedin').locator('xpath=..').boundingBox())!;
+    expect(upload.x).toBeGreaterThanOrEqual(15);
+    expect(upload.x + upload.width).toBeLessThanOrEqual(375);
+    expect(upload.width).toBeGreaterThan(340);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
   test("a person's tabs fit one row, and the Prep deck is a sheet that fits the phone", async ({ page }) => {
