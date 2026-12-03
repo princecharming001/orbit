@@ -64,6 +64,17 @@ test.describe('Google verification pages', () => {
   });
 });
 
+test('the privacy, terms and about pages open with or without the slash at the end', async ({ page }) => {
+  for (const name of ['privacy', 'terms', 'about']) {
+    for (const path of [name, `${name}/`]) {
+      await page.goto(path);
+      await expect(page).toHaveURL(new RegExp(`/${name}/$`));
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(page.getByTestId('not-found-page')).toHaveCount(0);
+    }
+  }
+});
+
 test('the landing page links the about page beside the privacy policy', async ({ page }) => {
   await page.goto('');
   await expect(page.getByTestId('landing-about')).toHaveAttribute('href', /about\/$/);

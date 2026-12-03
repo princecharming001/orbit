@@ -23,6 +23,7 @@ import { markActionItemDone } from '../engine/facts';
 import { answerIntroductionQuestion } from '../engine/introductions';
 import {
   decisionActions,
+  hasPeopleToBrief,
   localDay,
   type MorningAction,
   type MorningActionId,
@@ -197,17 +198,23 @@ export function MorningBrief() {
     const automated = typeof navigator !== 'undefined' && navigator.webdriver && g.__ORBIT_MORNING__ !== 'on';
     if (automated) return;
     // nothing to show while the tab is hidden: checked again as soon as it is shown
+    let live = true;
     const check = () => {
-      if (!document.hidden && morningDue(settings, new Date())) void open();
+      if (document.hidden || !userId || !morningDue(settings, new Date())) return;
+      // nobody in the account yet: there is nothing to brief on, so it stays shut until there is
+      void hasPeopleToBrief(userId).then((some) => {
+        if (live && some) void open();
+      });
     };
     check();
     const t = setInterval(check, 5 * 60_000);
     document.addEventListener('visibilitychange', check);
     return () => {
+      live = false;
       clearInterval(t);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [ready, mode, settings, open]);
+  }, [ready, mode, settings, open, userId]);
 
   // Settings or the palette ask for it: a deck waiting as a pill comes back where it was, otherwise a fresh one
   useEffect(() => {
@@ -223,13 +230,16 @@ export function MorningBrief() {
     return () => window.removeEventListener(MORNING_EVENT, onAsk);
   }, [open, mode, deck]);
 
+  // an account with nobody in it has one step: what to do first (no days to walk through, no "you're set")
   const slides: Slide[] = deck
-    ? [
-        { kind: 'overview' },
-        ...deck.decisions.map((s, n) => ({ kind: 'decide' as const, s, n })),
-        ...(deck.moves.length ? [{ kind: 'moves' as const }] : []),
-        { kind: 'done' },
-      ]
+    ? deck.peopleCount === 0
+      ? [{ kind: 'overview' }]
+      : [
+          { kind: 'overview' },
+          ...deck.decisions.map((s, n) => ({ kind: 'decide' as const, s, n })),
+          ...(deck.moves.length ? [{ kind: 'moves' as const }] : []),
+          { kind: 'done' },
+        ]
     : [];
   const go = useCallback((to: number) => setI(Math.max(0, Math.min(slides.length - 1, to))), [slides.length]);
   // the day is saved before the card goes, so leaving the page right after never loses it
@@ -290,7 +300,12 @@ export function MorningBrief() {
   if (mode === 'pill')
     return (
       <div
-        className="fixed z-40 right-3 bottom-[76px] md:bottom-5 md:right-5 h-11 pl-1 pr-1 rounded-full bg-canvas border border-line shadow-[0_12px_32px_-12px_rgba(0,0,0,0.3)] inline-flex items-center gap-0.5 text-[13px] fade-up"
+        className={cx(
+          'fixed z-40 right-3 bottom-[76px] md:bottom-5 md:right-5 h-11 pl-1 pr-1 rounded-full bg-canvas border border-line shadow-[0_12px_32px_-12px_rgba(0,0,0,0.3)] inline-flex items-center gap-0.5 text-[13px] fade-up',
+          // on a phone it would sit over a Save button or the last lines of a page: there it waits on Home only (or
+          // while it is the way back from a page the deck sent the student to)
+          pathname !== '/' && !away && 'max-md:hidden',
+        )}
         data-testid="morning-pill"
       >
         <button
@@ -416,7 +431,13 @@ export function MorningBrief() {
           )}
         </div>
       </div>
-      <footer className="px-3 md:px-4 py-3 border-t border-line-2 flex items-center gap-2 min-h-[60px]">
+      <footer
+        className={cx(
+          'px-3 md:px-4 py-3 border-t border-line-2 flex items-center gap-2 min-h-[60px]',
+          // one step only (nobody in the account yet): nothing to go back or on to
+          slides.length === 1 && 'hidden',
+        )}
+      >
         <button
           onClick={() => go(i - 1)}
           disabled={i === 0}
@@ -518,6 +539,25 @@ function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: st
 
 function Overview({ deck, onLeave }: { deck: MorningDeck; onLeave: (to?: string) => void }) {
   const { stats } = deck;
+  // nobody in the account yet: no zeros to read, just what to do first, one button each
+  if (deck.peopleCount === 0)
+    return (
+      <div data-testid="morning-overview" data-empty="true">
+        <div className="text-[12.5px] text-ink-3 mt-2">{deck.dateLabel}</div>
+        <h2 className="text-[26px] font-normal tracking-[-0.02em] leading-tight mt-0.5">{deck.greeting}</h2>
+        <p className="text-[14px] text-ink-2 mt-2" data-testid="morning-headline">
+          {deck.headline}
+        </p>
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Button variant="primary" onClick={() => onLeave('/people')} data-testid="morning-add-people">
+            Add your first person <ArrowUpRight size={14} />
+          </Button>
+          <Button onClick={() => onLeave('/settings/integrations')} data-testid="morning-import">
+            Import your LinkedIn connections <ArrowUpRight size={14} />
+          </Button>
+        </div>
+      </div>
+    );
   return (
     <div data-testid="morning-overview">
       <div className="text-[12.5px] text-ink-3 mt-2">{deck.dateLabel}</div>
@@ -534,7 +574,7 @@ function Overview({ deck, onLeave }: { deck: MorningDeck; onLeave: (to?: string)
         </p>
       ) : null}
       <div className="mt-5">
-        <WeekPaceCard pace={stats.pace} line={stats.paceLine} />
+        <WeekPaceCard pace={stats.pace} line={stats.paceLine} goal={stats.weeklyTarget} />
       </div>
       <div className="grid grid-cols-3 gap-2 mt-2">
         <Stat label="Replies, last day" value={stats.replies} />
@@ -545,13 +585,6 @@ function Overview({ deck, onLeave }: { deck: MorningDeck; onLeave: (to?: string)
           <Stat label="Reply rate" value={`${stats.replyRate}%`} sub="Last 30 days" />
         )}
       </div>
-      {deck.peopleCount === 0 && (
-        <div className="mt-5">
-          <Button variant="primary" onClick={() => onLeave('/people')} data-testid="morning-add-people">
-            Add people <ArrowUpRight size={14} />
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

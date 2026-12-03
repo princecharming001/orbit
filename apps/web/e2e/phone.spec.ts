@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { withFakeApi } from './fakeApi';
-import { prep, skipQuestions } from './helpers';
+import { prep } from './helpers';
 
 /**
  * Plan 40: setup asks for a phone number to text when Orbit is ready, with the country in the field, and Settings,
@@ -22,7 +22,6 @@ async function upToPhone(page: Page) {
   await page.getByRole('button', { name: /^continue$/i }).click();
   await page.getByTestId('ob-fn-pm').click();
   await page.getByRole('button', { name: /^continue$/i }).click();
-  await skipQuestions(page);
   await page.getByTestId('ob-skip').click(); // LinkedIn
   await expect(page).toHaveURL(/\/onboarding\/phone$/);
   return api;
@@ -91,9 +90,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await expect(row).toContainText('add a number above first');
   });
 
-  test('a browser-only setup has no phone step, and Settings says plainly that nothing is sent', async ({
-    page,
-  }) => {
+  test('a browser-only setup has no phone step, and Settings has no phone row', async ({ page }) => {
     test.setTimeout(120_000);
     await prep(page);
     await page.goto('');
@@ -116,7 +113,6 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await page.getByTestId('ob-company').fill('Goldman Sachs');
     await page.getByRole('button', { name: /^add$/i }).click();
     await page.getByRole('button', { name: /^continue$/i }).click();
-    await skipQuestions(page);
     await page.getByTestId('ob-skip').click(); // LinkedIn
     // straight to the last step: no number is asked for, and nothing promises a text or an email
     await expect(page).toHaveURL(/\/onboarding\/5$/);
@@ -125,10 +121,8 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await page.getByRole('button', { name: /open orbit/i }).click();
     await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
     await page.goto('settings/profile');
-    const row = page.getByTestId('settings-phone');
-    await expect(row.getByTestId('settings-phone-local')).toContainText('Nothing is sent from this browser');
-    await expect(row.getByTestId('phone-input')).toHaveCount(0);
-    await expect(row.getByTestId('settings-phone-email-on')).toHaveCount(0);
-    await expect(row.getByTestId('settings-phone-sms-on')).toHaveCount(0);
+    // nothing can be sent from a browser alone, so Settings does not offer a phone number or a text at all
+    await expect(page.getByTestId('settings-phone')).toHaveCount(0);
+    await expect(page.getByTestId('phone-input')).toHaveCount(0);
   });
 });

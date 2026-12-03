@@ -1,6 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
 import { withFakeApi } from './fakeApi';
-import { skipQuestions } from './helpers';
 
 /**
  * Plan 40: while the first import runs, the student can always see where it stands (the sidebar chip, its checklist,
@@ -22,7 +21,6 @@ async function signUp(page: Page) {
   await page.getByRole('button', { name: /^continue$/i }).click();
   await page.getByTestId('ob-fn-pm').click();
   await page.getByRole('button', { name: /^continue$/i }).click();
-  await skipQuestions(page);
   await page.getByTestId('ob-skip').click();
   await page.getByTestId('ob-phone-skip').click();
 }

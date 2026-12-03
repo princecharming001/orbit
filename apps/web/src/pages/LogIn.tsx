@@ -63,9 +63,15 @@ export function LogInPage() {
                     className="w-full flex items-center gap-3 rounded-[14px] border border-line bg-canvas px-3.5 py-3 text-left hover:border-ink/25 hover:shadow-[var(--shadow-card)] transition-[box-shadow,border-color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60"
                     data-testid="login-profile"
                   >
-                    <Avatar name={u.fullName || u.email} src={u.avatarUrl} id={u.id} size={36} />
+                    {/* the initials are decoration: a screen reader would read "QP Quinn Park" for one person */}
+                    <span aria-hidden="true" className="inline-flex shrink-0">
+                      <Avatar name={u.fullName || u.email} src={u.avatarUrl} id={u.id} size={36} />
+                    </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block font-medium truncate">{u.fullName || u.email}</span>
+                      {/* a long name ends in an ellipsis and is whole on hover */}
+                      <span className="block font-medium truncate" title={u.fullName || u.email}>
+                        {u.fullName || u.email}
+                      </span>
                       <span className="block text-[12.5px] text-ink-3 truncate">
                         {[u.school, u.onboardingCompletedAt ? undefined : 'setup not finished']
                           .filter(Boolean)

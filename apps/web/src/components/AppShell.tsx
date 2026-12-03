@@ -526,12 +526,14 @@ export function AppShell() {
           <button
             type="button"
             onClick={newChat}
-            className="w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2"
+            className="h-11 px-2.5 rounded-md inline-flex items-center justify-center gap-1.5 text-[13.5px] font-medium hover:bg-canvas-2"
             aria-label="New chat"
             title="New chat"
             data-testid="mobile-new-chat"
           >
             <SquarePen size={18} aria-hidden />
+            {/* the one icon button a first-time student has to guess at says what it does */}
+            <span>New chat</span>
           </button>
           <NavLink
             to="/settings"
@@ -545,7 +547,7 @@ export function AppShell() {
             title="Settings"
             data-testid="mobile-settings"
           >
-            <Settings size={18} />
+            <Settings size={18} aria-hidden />
           </NavLink>
         </header>
         <DemoBanner />
@@ -632,11 +634,13 @@ export function AppShell() {
               {user && (
                 <div className="mt-1 px-3 h-12 flex items-center gap-2.5 text-[13px] border-t border-line-2">
                   <Avatar name={user.fullName} src={user.avatarUrl} id={user.id} size={28} />
-                  <span className="truncate">{user.fullName}</span>
+                  <span className="min-w-0 truncate" title={user.fullName}>
+                    {user.fullName}
+                  </span>
                   <button
                     type="button"
                     onClick={() => void logOut()}
-                    className="ml-auto h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
+                    className="ml-auto h-8 shrink-0 whitespace-nowrap px-3 rounded-full inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
                     data-testid="drawer-log-out"
                   >
                     <LogOut size={14} aria-hidden /> Log out

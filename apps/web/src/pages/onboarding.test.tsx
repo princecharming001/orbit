@@ -12,8 +12,8 @@ import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { Onboarding } from './Onboarding';
 import {
+  countedSteps,
   OPTIONAL_STEPS,
-  QUESTION_STEPS,
   resolveStep,
   STEP,
   stepAddress,
@@ -50,56 +50,50 @@ vi.mock('../engine/linkedinLive', () => ({
 }));
 
 describe('setup steps', () => {
-  it('shows Gmail only when Google sign-in is set up', () => {
-    expect(visibleSteps(true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, 5, 6]);
-    expect(visibleSteps(false)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, 6]);
-    expect(visibleSteps(false)).not.toContain(STEP.gmail);
-    // signed in: no Gmail step (sign-in connected it) and no Rate step (a popup days later asks)
-    expect(visibleSteps(false, true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, 4.5, 6]);
+  it('is three steps between a welcome and a last screen: about you, what you want, add people', () => {
+    expect(visibleSteps(false)).toEqual([STEP.welcome, STEP.you, STEP.goals, STEP.linkedin, STEP.ready]);
+    expect(countedSteps(false)).toEqual([STEP.you, STEP.goals, STEP.linkedin]);
+    // the framing screens are not steps of the setup
+    expect(countedSteps(false)).not.toContain(STEP.welcome);
+    expect(countedSteps(false)).not.toContain(STEP.ready);
   });
 
   it('asks for a phone number only with an Orbit account: a browser-only setup has nothing to text or email with', () => {
-    expect(visibleSteps(false, false)).not.toContain(STEP.phone);
-    expect(visibleSteps(true, false)).not.toContain(STEP.phone);
-    expect(visibleSteps(false, true)).toContain(STEP.phone);
+    expect(visibleSteps(false)).not.toContain(STEP.phone);
+    expect(visibleSteps(true)).toEqual([
+      STEP.welcome,
+      STEP.you,
+      STEP.goals,
+      STEP.linkedin,
+      STEP.phone,
+      STEP.ready,
+    ]);
+    expect(countedSteps(true)).toEqual([STEP.you, STEP.goals, STEP.linkedin, STEP.phone]);
     // an address left on the Phone step moves on to the step after it
-    expect(resolveStep(STEP.phone, false, false)).toBe(STEP.ready);
-    expect(resolveStep(STEP.phone, true, false)).toBe(STEP.gmail);
-    expect(resolveStep(STEP.phone, false, true)).toBe(STEP.phone);
+    expect(resolveStep(STEP.phone, false)).toBe(STEP.ready);
+    expect(resolveStep(STEP.phone, true)).toBe(STEP.phone);
   });
 
-  it('puts an optional Texts step after LinkedIn, only when texts are shown (plan 43)', () => {
-    expect(visibleSteps(false, false, true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, STEP.texts, 6]);
-    expect(visibleSteps(false, true, true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, STEP.texts, 4.5, 6]);
-    expect(OPTIONAL_STEPS.has(STEP.texts)).toBe(true);
-    expect(stepAddress(STEP.texts)).toBe('texts');
-    expect(stepFromAddress('texts')).toBe(STEP.texts);
-    // hidden (not a Mac, or not offered): its address moves on to the next step shown
-    expect(resolveStep(STEP.texts, false)).toBe(STEP.ready);
-    expect(resolveStep(STEP.texts, false, true)).toBe(STEP.phone);
-    expect(resolveStep(STEP.texts, false, false, true)).toBe(STEP.texts);
-  });
-
-  it('puts the five written questions between Goals and LinkedIn, at word addresses', () => {
-    expect(QUESTION_STEPS).toEqual([STEP.aim, STEP.story, STEP.people, STEP.style, STEP.job]);
-    expect(QUESTION_STEPS.map(stepAddress)).toEqual(['aim', 'story', 'people', 'style', 'job']);
-    for (const s of QUESTION_STEPS) {
-      expect(s).toBeGreaterThan(STEP.goals);
-      expect(s).toBeLessThan(STEP.linkedin);
-      expect(stepFromAddress(stepAddress(s))).toBe(s);
-    }
-    // the numbered addresses are as before
+  it('keeps the addresses people have: numbers, with Phone and the older written questions as words', () => {
     expect(stepAddress(STEP.welcome)).toBe('0');
-    expect(stepAddress(STEP.gmail)).toBe('4');
-    // the old Rate step's address lands on Ready
-    expect(resolveStep(stepFromAddress('4.5'), true, true)).toBe(STEP.ready);
+    expect(stepAddress(STEP.you)).toBe('1');
+    expect(stepAddress(STEP.goals)).toBe('2');
+    expect(stepAddress(STEP.linkedin)).toBe('3');
+    expect(stepAddress(STEP.phone)).toBe('phone');
     expect(stepFromAddress('2')).toBe(STEP.goals);
     expect(stepFromAddress(undefined)).toBe(STEP.welcome);
     expect(stepFromAddress('nope')).toBeNaN();
-    // Goals is followed by the first question; someone stored past Goals in the older setup is not sent back
-    expect(resolveStep(3.1, false)).toBe(STEP.aim);
-    expect(resolveStep(4, false)).toBe(STEP.linkedin);
-    expect(stepPath(3.2, false)).toBe('/onboarding/aim');
+    // the old Rate step's address lands on Ready
+    expect(resolveStep(stepFromAddress('4.5'), true)).toBe(STEP.ready);
+    // the older written questions are part of Goals and Settings now: their addresses move on to LinkedIn
+    for (const word of ['aim', 'story', 'people', 'style', 'job'])
+      expect(resolveStep(stepFromAddress(word), false)).toBe(STEP.linkedin);
+    // texts, Instagram and X came after LinkedIn, and are in Settings now: on to what is next
+    for (const word of ['texts', 'instagram', 'x']) {
+      expect(resolveStep(stepFromAddress(word), false)).toBe(STEP.ready);
+      expect(resolveStep(stepFromAddress(word), true)).toBe(STEP.phone);
+    }
+    expect(stepPath(3.2, false)).toBe('/onboarding/3');
   });
 
   it('opens a new profile on Welcome, at /onboarding/0', () => {
@@ -115,13 +109,12 @@ describe('setup steps', () => {
     // old 2 About you, 3 Goals: the same content
     expect(resolveStep(2, true)).toBe(STEP.you);
     expect(resolveStep(3, true)).toBe(STEP.goals);
+    // the written questions (3.2 to 3.9) are part of Goals and Settings now: LinkedIn comes next
+    for (const q of [3.1, 3.2, 3.5, 3.9]) expect(resolveStep(q, false)).toBe(STEP.linkedin);
     // old 4 Resume (no longer a step): LinkedIn comes next
     expect(resolveStep(4, true)).toBe(STEP.linkedin);
-    // old 5 Google: Gmail, or Ready on a build without Google
-    expect(resolveStep(5, true)).toBe(STEP.gmail);
-    expect(resolveStep(5, false)).toBe(STEP.ready);
-    // old 6 LinkedIn, 7 meeting notes, 8 preferences, and anything past the end: Ready
-    for (const old of [6, 7, 8, 10, 99]) {
+    // old 5 Google (Gmail is in Settings now) and everything past it: Ready
+    for (const old of [5, 6, 7, 8, 10, 99]) {
       expect(resolveStep(old, true)).toBe(STEP.ready);
       expect(resolveStep(old, false)).toBe(STEP.ready);
     }
@@ -129,32 +122,50 @@ describe('setup steps', () => {
   });
 
   it('never moves a stored step backwards', () => {
-    for (const google of [true, false])
-      for (const s of [1, 2, 3, 3.2, 3.5, 3.9, 4, 5, 5.5, 6, 7, 8, 9, 10, 11]) {
-        const r = resolveStep(s, google);
-        expect(visibleSteps(google)).toContain(r);
+    for (const account of [true, false])
+      for (const s of [1, 2, 3, 3.2, 3.5, 3.9, 4, 4.2, 4.5, 5, 5.5, 6, 7, 8, 9, 10, 11]) {
+        const r = resolveStep(s, account);
+        expect(visibleSteps(account)).toContain(r);
         if (s <= STEP.ready) expect(r).toBeGreaterThanOrEqual(s);
       }
   });
 
   it('marks an optional step passed without doing it as skipped, never done', () => {
-    const steps = visibleSteps(false, true);
-    expect(stepStatuses(steps, STEP.ready, { [STEP.aim]: true, [STEP.linkedin]: false })).toEqual([
+    const steps = visibleSteps(true);
+    expect(OPTIONAL_STEPS.has(STEP.linkedin)).toBe(true);
+    expect(OPTIONAL_STEPS.has(STEP.phone)).toBe(true);
+    expect(OPTIONAL_STEPS.has(STEP.you)).toBe(false);
+    expect(stepStatuses(steps, STEP.ready, { [STEP.linkedin]: false })).toEqual([
       'done',
       'done',
       'done',
-      'done',
-      'skipped',
-      'skipped',
-      'skipped',
-      'skipped',
       'skipped',
       'skipped',
       'current',
     ]);
-    expect(stepStatuses(steps, STEP.ready, { [STEP.linkedin]: true })[8]).toBe('done');
-    expect(stepStatuses(steps, STEP.ready, { [STEP.phone]: true })[9]).toBe('done');
-    expect(stepStatuses(steps, STEP.you, {}).slice(0, 4)).toEqual(['done', 'current', 'todo', 'todo']);
+    expect(stepStatuses(steps, STEP.ready, { [STEP.linkedin]: true, [STEP.phone]: true })).toEqual([
+      'done',
+      'done',
+      'done',
+      'done',
+      'done',
+      'current',
+    ]);
+    expect(stepStatuses(countedSteps(false), STEP.you, {})).toEqual(['current', 'todo', 'todo']);
+  });
+
+  it('reads every counted step as passed on the last screen and as to do on the first', () => {
+    const counted = countedSteps(false);
+    expect(counted).not.toContain(STEP.ready);
+    expect(counted).not.toContain(STEP.welcome);
+    // the last screen is not one of the counted steps: a skipped one still reads skipped, not "to do"
+    expect(stepStatuses(counted, STEP.ready, { [STEP.linkedin]: false })).toEqual([
+      'done',
+      'done',
+      'skipped',
+    ]);
+    expect(stepStatuses(counted, STEP.ready, { [STEP.linkedin]: true })).toEqual(['done', 'done', 'done']);
+    expect(stepStatuses(counted, STEP.welcome, {})).toEqual(['todo', 'todo', 'todo']);
   });
 });
 
@@ -218,8 +229,56 @@ describe('the LinkedIn step', () => {
     const { q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
     expect(q('ob-linkedin-live')).toBeNull();
     expect(q('ob-linkedin')).not.toBeNull();
-    expect(q('ob-skip')?.textContent).toMatch(/do this later/);
+    expect(q('ob-skip')?.textContent).toBe('Skip for now');
     done();
+  });
+
+  it('is called Upload your LinkedIn connections file, gives the three export steps, and says where to come back', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
+    expect(host.querySelector('h1')?.textContent).toBe('Upload your LinkedIn connections file');
+    // the three steps to get the file (the progress list, which is for a screen reader, is another list)
+    const steps = host.querySelector('ol.list-decimal')!;
+    expect(steps.querySelectorAll('li').length).toBe(3);
+    expect(steps.textContent).toMatch(/Settings, Data privacy, Get a copy of your data/);
+    expect(q('ob-note')?.textContent).toBe(
+      'You can add your connections any time in Settings, Integrations.',
+    );
+    expect(host.textContent).not.toMatch(/[\u2014!]/);
+    done();
+  });
+
+  it('says how many people were added and how many rows had no name, and the Ready screen says the same', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
+    const csv =
+      'First Name,Last Name,URL,Email Address,Company,Position,Connected On\n' +
+      'Priya,Raman,https://www.linkedin.com/in/priya-raman-a1,,Stripe,Software Engineer,12 Mar 2026\n' +
+      'Marcus,Lee,https://www.linkedin.com/in/marcus-lee-b2,,Goldman Sachs,Analyst,02 Feb 2026\n' +
+      ',,,,Ramp,Intern,01 Jan 2026\n';
+    const input = q('ob-linkedin') as HTMLInputElement;
+    const file = new File([csv], 'Connections.csv', { type: 'text/csv' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await settle();
+    expect(q('ob-linkedin-done')?.textContent).toBe('2 added, 1 skipped (no name).');
+    expect(await db.people.count()).toBe(2);
+    expect(host.textContent).not.toMatch(/Keep this tab open/);
+    done();
+    const ready = await renderSetup('/onboarding/5', STEP.ready);
+    const user = (await db.users.toArray()).find((u) => u.onboardingStep === STEP.ready)!;
+    await db.integrations.put({
+      id: 'int_file',
+      userId: user.id,
+      provider: 'linkedin_csv',
+      status: 'active',
+      scopes: [],
+      syncState: { rows: 8, skipped: 1 },
+      connectedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await settle();
+    expect(ready.q('ob-ready-linkedin')?.textContent).toContain('8 added, 1 skipped (no name).');
+    ready.done();
   });
 
   it('makes live connect the only way in, with no export anywhere', async () => {
@@ -383,13 +442,13 @@ describe('what is typed in setup is kept (drafts)', () => {
     done();
   });
 
-  it('keeps a written answer typed and left behind by a reload, and shows it again', async () => {
-    const first = await renderSetup('/onboarding/aim', STEP.aim);
-    await act(async () => type(first.q('ob-q-aim') as HTMLTextAreaElement, 'Product roles at fintech.'));
+  it('keeps a goal typed and left behind by a reload, and shows it again', async () => {
+    const first = await renderSetup('/onboarding/2', STEP.goals);
+    await act(async () => type(first.q('ob-aim') as HTMLTextAreaElement, 'Product roles at fintech.'));
     await wait(400);
     first.done();
-    const again = await reload('/onboarding/aim');
-    expect((again.q('ob-q-aim') as HTMLTextAreaElement).value).toBe('Product roles at fintech.');
+    const again = await reload('/onboarding/2');
+    expect((again.q('ob-aim') as HTMLTextAreaElement).value).toBe('Product roles at fintech.');
     // nothing was saved for real: the draft is only a copy of the form
     expect((await db.goals.toArray())[0]?.aim).toBeUndefined();
     again.done();
@@ -477,7 +536,10 @@ describe('the email on the About you step', () => {
     // nothing is said while they are still typing
     expect(q('ob-email-error')).toBeNull();
     await act(async () => email.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
-    expect(q('ob-email-error')?.textContent).toMatch(/does not look like an email address/);
+    // it says what is wrong with this one, not just that something is
+    expect(q('ob-email-error')?.textContent).toBe(
+      'That does not look like an email address: it has two dots in a row.',
+    );
     expect(email.getAttribute('aria-invalid')).toBe('true');
     await act(async () => type(email, 'sam@umich.edu'));
     expect(q('ob-email-error')).toBeNull();
@@ -513,11 +575,26 @@ describe('setup addresses', () => {
   it('takes the Orbit logo back to the landing page, from any step of setup', async () => {
     const { host, q, done } = await renderSetup('/onboarding/0', 1);
     expect(q('ob-welcome')).not.toBeNull();
-    expect(host.querySelector('button[aria-label="Back"]')).toBeNull();
     await act(async () => q('ob-home')!.click());
     await settle();
     expect(q('landing')).not.toBeNull();
     done();
+  });
+
+  it('takes Back from Welcome to the landing page it came from, and shows no step count on Welcome or Ready', async () => {
+    const welcome = await renderSetup('/onboarding/0', 1);
+    expect(welcome.q('ob-progress')).toBeNull();
+    await act(async () => (welcome.host.querySelector('button[aria-label="Back"]') as HTMLElement).click());
+    await settle();
+    expect(welcome.q('landing')).not.toBeNull();
+    welcome.done();
+    const you = await renderSetup('/onboarding/1', STEP.you);
+    expect(you.q('ob-progress')?.textContent).toBe('Step 1 of 3');
+    you.done();
+    const ready = await renderSetup('/onboarding/5', STEP.ready);
+    expect(ready.q('ob-ready')).not.toBeNull();
+    expect(ready.q('ob-progress')).toBeNull();
+    ready.done();
   });
 
   it('moves a profile left on the older Resume step to LinkedIn', async () => {
@@ -554,12 +631,12 @@ describe('the phone step (plan 40)', () => {
 
   it('comes after LinkedIn at /onboarding/phone, optional, and every step after it moves forward', () => {
     expect(STEP.phone).toBeGreaterThan(STEP.linkedin);
-    expect(STEP.phone).toBeLessThan(STEP.gmail);
+    expect(STEP.phone).toBeLessThan(STEP.ready);
     expect(stepAddress(STEP.phone)).toBe('phone');
     expect(stepFromAddress('phone')).toBe(STEP.phone);
-    expect(resolveStep(STEP.phone, false, true)).toBe(STEP.phone);
+    expect(resolveStep(STEP.phone, true)).toBe(STEP.phone);
     // the old Rate step (a stored 5.5) still lands on Ready, never back on Phone
-    expect(resolveStep(5.5, false, true)).toBe(STEP.ready);
+    expect(resolveStep(5.5, true)).toBe(STEP.ready);
   });
 
   it('saves a whole number with its country and moves on; Continue waits for a whole one', async () => {
@@ -604,60 +681,121 @@ describe('the phone step (plan 40)', () => {
   });
 });
 
-describe('the written questions (plan 24)', () => {
+describe('what you want (the goal, the companies, the pace)', () => {
   beforeEach(async () => {
     await Promise.all(db.tables.map((t) => t.clear()));
+    localStorage.clear();
   });
+  const cont = (host: HTMLElement) =>
+    [...host.querySelectorAll('button')].find((b) => /^Continue$/.test(b.textContent ?? '')) as HTMLElement;
 
-  it('saves what is written on Continue and opens the next question', async () => {
-    const { q, done } = await renderSetup('/onboarding/aim', STEP.aim);
-    expect(q('ob-q')?.dataset.step).toBe('aim');
-    expect(q('ob-eyebrow')?.textContent).toBe('In your words · 1 of 5');
+  it('keeps the goal as the goal and makes no target company out of it', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
     await act(async () =>
-      type(q('ob-q-aim') as HTMLTextAreaElement, '  Product roles at fintech startups.  '),
+      type(q('ob-aim') as HTMLTextAreaElement, '  A summer internship at a bank or a startup  '),
     );
-    await act(async () => q('ob-q-next')!.click());
+    await act(async () => cont(host).click());
     await settle();
-    expect(q('ob-q')?.dataset.step).toBe('story');
     const [g] = await db.goals.toArray();
-    expect(g?.aim).toBe('Product roles at fintech startups.');
-    expect(g?.success).toBeUndefined();
-    done();
-  });
-
-  it('Skip goes on without asking for more, and keeps what was already typed', async () => {
-    const { q, done } = await renderSetup('/onboarding/story', STEP.story);
-    await act(async () => type(q('ob-q-story') as HTMLTextAreaElement, 'I am a junior.'));
-    await act(async () => q('ob-q-skip')!.click());
-    await settle();
-    expect(q('ob-q')?.dataset.step).toBe('people');
-    expect((await db.goals.toArray())[0]?.story).toBe('I am a junior.');
-    done();
-  });
-
-  it('Skip with nothing typed saves nothing', async () => {
-    const { q, done } = await renderSetup('/onboarding/story', STEP.story);
-    await act(async () => q('ob-q-skip')!.click());
-    await settle();
-    expect(q('ob-q')?.dataset.step).toBe('people');
-    expect((await db.goals.toArray())[0]?.story).toBeUndefined();
-    done();
-  });
-
-  it('tells the posting link from the words in the job box', async () => {
-    const { host, q, done } = await renderSetup('/onboarding/job', STEP.job);
-    await act(async () =>
-      type(q('ob-q-job') as HTMLInputElement, 'Stripe, PM intern https://jobs.lever.co/stripe/123'),
-    );
-    expect(q('ob-job-preview')?.textContent).toMatch(/Stripe, PM intern.*jobs\.lever\.co\/stripe/);
-    await act(async () => q('ob-q-next')!.click());
-    await settle();
-    expect((await db.goals.toArray())[0]?.currentJob).toEqual({
-      url: 'https://jobs.lever.co/stripe/123',
-      text: 'Stripe, PM intern',
-    });
-    // the next step is LinkedIn
+    expect(g?.aim).toBe('A summer internship at a bank or a startup');
+    expect(await db.targetCompanies.count()).toBe(0);
+    // the next step is adding people
     expect(host.querySelector('h1')?.textContent).toMatch(/LinkedIn/);
+    done();
+  });
+
+  it('refuses a pasted LinkedIn link with a plain line, and keeps Continue from saving it', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    await act(async () =>
+      type(q('ob-aim') as HTMLTextAreaElement, 'https://www.linkedin.com/in/sam-okafor-1a2b3c'),
+    );
+    expect(q('ob-aim-error')?.textContent).toBe(
+      'That looks like a LinkedIn link. Add it in Settings, Profile instead.',
+    );
+    expect((cont(host) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => type(q('ob-aim') as HTMLTextAreaElement, 'Product roles at fintech'));
+    expect(q('ob-aim-error')).toBeNull();
+    expect((cont(host) as HTMLButtonElement).disabled).toBe(false);
+    done();
+  });
+
+  it('names companies in their own labelled field, with a few to tap, and a tap adds one', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    expect(host.textContent).toContain('Companies you would love to work at');
+    const starters = [...host.querySelectorAll('[data-testid="ob-company-starter"]')].map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(starters).toEqual(['Stripe', 'JPMorgan', 'Goldman Sachs']);
+    await act(async () => (host.querySelector('[data-testid="ob-company-starter"]') as HTMLElement).click());
+    await settle();
+    expect((await db.targetCompanies.toArray()).map((t) => t.nameRaw)).toEqual(['Stripe']);
+    // the chips go once there is a company, and the company shows as a chip
+    expect(host.querySelector('[data-testid="ob-company-starter"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Remove Stripe"]')).not.toBeNull();
+    expect(q('ob-company')).not.toBeNull();
+    done();
+  });
+
+  it('starts the pace at 4 a week on a slider from 1 to 20, with one line that says what it is', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    expect(q('ob-pace-value')?.textContent).toBe('4 a week');
+    const pace = q('ob-pace') as HTMLInputElement;
+    expect(pace.min).toBe('0');
+    expect(pace.max).toBe('19');
+    expect(host.textContent).toContain('New people you will write to each week.');
+    expect(host.textContent).toContain('Settings, Goals');
+    expect(host.textContent).not.toMatch(/[—!]/);
+    await act(async () => cont(host).click());
+    await settle();
+    const u = (await db.users.toArray())[0]!;
+    expect((await db.settings.get(u.id))?.weeklyOutreachTarget).toBe(4);
+    done();
+  });
+
+  it('says where the rest of the setup went, and offers no written questions', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    expect(q('ob-note')?.textContent).toBe(
+      'Other goals, like fundraising or hiring, are in Settings, Goals.',
+    );
+    expect(host.querySelector('[data-testid="ob-q"]')).toBeNull();
+    done();
+  });
+});
+
+describe('About you: the name, the email and the resume', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    localStorage.clear();
+  });
+  const continueButton = (host: HTMLElement) =>
+    [...host.querySelectorAll('button')].find((b) =>
+      /^Continue$/.test(b.textContent ?? ''),
+    ) as HTMLButtonElement;
+
+  it('keeps a name to 60 characters, with a count once it gets long', async () => {
+    const { q, host, done } = await renderSetup('/onboarding/1', 2);
+    const name = q('ob-name') as HTMLInputElement;
+    expect(name.maxLength).toBe(60);
+    await act(async () => type(name, 'A'.repeat(45)));
+    expect(host.textContent).toContain('45 of 60');
+    done();
+  });
+
+  it('refuses a link as a name, and says so once the field is left', async () => {
+    const { q, host, done } = await renderSetup('/onboarding/1', 2);
+    const name = q('ob-name') as HTMLInputElement;
+    await act(async () => type(name, 'https://www.linkedin.com/in/sam'));
+    await act(async () => name.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(q('ob-name-error')?.textContent).toBe('That looks like a link. Type your name instead.');
+    expect(continueButton(host).disabled).toBe(true);
+    expect(host.textContent).toContain('a name, not a link');
+    done();
+  });
+
+  it('does not ask for a resume, and says where it goes', async () => {
+    const { q, host, done } = await renderSetup('/onboarding/1', 2);
+    expect(host.querySelector('input[type="file"]')).toBeNull();
+    expect(q('ob-note')?.textContent).toBe('Your resume and more about you go in Settings, Profile.');
     done();
   });
 });

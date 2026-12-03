@@ -35,6 +35,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AddPersonButton } from '../components/AddPerson';
 import { AddTargetCompany, TargetToggle } from '../components/AddTargetCompany';
 import { useAskIntro } from '../components/askIntro';
 import { UnsettledCompany } from '../components/CompanyChooser';
@@ -42,6 +43,7 @@ import { CompanyLogo, LogoText } from '../components/CompanyLogo';
 import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
+import { LinkedInImportButton } from '../components/LinkedInImport';
 import { CompanyRoutes, PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
 import { LensList } from '../components/map/LensList';
 import { MapHelpButton, MapLegend, useMapLegend } from '../components/map/MapHelp';
@@ -121,6 +123,9 @@ const FILTERS: [Filter, string][] = [
   ['recent', 'Last 90 days'],
   ['intros', 'Introductions'],
 ];
+
+/** The one line an empty map says about how it fills. */
+export const EMPTY_MAP_LINE = 'People you add show up here by city and school.';
 
 /** The side panel's width until the student drags it. */
 const PANEL_W = 320;
@@ -1145,6 +1150,8 @@ export function MapPage() {
         : undefined,
     [webMode, web, webLit, webFocus],
   );
+  // nobody on the map yet (and the network has been read): it says how it fills and offers the two ways to fill it
+  const emptyMap = !loading && visible.length === 0;
   // one line under the filters that says what the map shows, in words, whenever it changes
   const legend = (() => {
     if (webMiss && webMiss.q === typedQuery)
@@ -1204,7 +1211,7 @@ export function MapPage() {
           touch ? 'Tap' : 'Hover over'
         } a person to light up their chain.`;
       default:
-        return '';
+        return emptyMap ? EMPTY_MAP_LINE : '';
     }
   })();
   // a chain lit from the map, in words, unless the list already says exactly that
@@ -1316,7 +1323,7 @@ export function MapPage() {
                     className={cx('ml-1.5 tabular', filter === k ? 'text-white/70' : 'text-ink-3')}
                     data-testid={`map-count-${k}`}
                   >
-                    {loading || (k === 'alumni' && !schoolsReady && !!user?.school) ? (
+                    {loading || (k === 'alumni' && !schoolsReady && !!user?.school && !emptyMap) ? (
                       // the count is on its way: the chip keeps its width, so nothing moves when it lands
                       <span
                         className={cx(
@@ -1345,6 +1352,13 @@ export function MapPage() {
             </p>
           )}
           {legendHelp.open && <MapLegend onClose={legendHelp.close} />}
+          {/* on a phone the side panel is below the map, off the first screen: the two ways in are under the line */}
+          {emptyMap && filter === 'all' && !reachMode && !webMode && wide === false && (
+            <div className="mt-2 flex flex-wrap gap-2" data-testid="map-empty">
+              <AddPersonButton variant="primary" />
+              <LinkedInImportButton variant="secondary" label="Import from LinkedIn" />
+            </div>
+          )}
         </div>
       </div>
       {/* a narrow screen's search: above the map, where it is the first thing in reach */}
@@ -1467,6 +1481,13 @@ export function MapPage() {
           >
             {!reachMode && !webMode && (
               <>
+                {emptyMap && filter === 'all' && wide !== false && (
+                  // the line under the filters says how the map fills; these are the two ways to fill it
+                  <div className="flex flex-wrap gap-2" data-testid="map-empty">
+                    <AddPersonButton variant="primary" />
+                    <LinkedInImportButton variant="secondary" label="Import from LinkedIn" />
+                  </div>
+                )}
                 {targetRows && user && (
                   <Card padded>
                     <div className="font-medium text-[13px] mb-2">Target companies</div>

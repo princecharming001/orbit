@@ -4,27 +4,39 @@ import { Gauge, Users } from 'lucide-react';
 import { db } from '../db/schema';
 import { cx } from '../ui';
 
-/** The most first messages a week a student can aim for. */
-export const WEEKLY_TARGET_MAX = 350;
+/** The most first messages a week the slider offers: a first-year writing to 20 new people a week is a lot already. */
+export const WEEKLY_TARGET_MAX = 20;
 
-/**
- * The values the slider stops at: one at a time at the low end, where a student picks carefully, and in bigger
- * steps towards 350, so a 1 and a 4 are as easy to land on as a 300.
- */
-export const WEEKLY_TARGET_STEPS: number[] = (() => {
+/** What a new student starts at, until they move the slider. */
+export const WEEKLY_TARGET_DEFAULT = 4;
+
+/** Past the slider's own top, the stops an older, longer slider had (a target set before is still shown as it is). */
+const BEYOND = (() => {
   const out: number[] = [];
-  for (let v = 1; v <= 10; v++) out.push(v);
-  for (let v = 12; v <= 30; v += 2) out.push(v);
+  for (let v = 22; v <= 30; v += 2) out.push(v);
   for (let v = 35; v <= 100; v += 5) out.push(v);
-  for (let v = 110; v <= WEEKLY_TARGET_MAX; v += 10) out.push(v);
+  for (let v = 110; v <= 350; v += 10) out.push(v);
   return out;
 })();
 
+/**
+ * The values the slider stops at: every whole number from 1 to 20. A target above 20 that was set earlier (in a
+ * longer slider, or by Orbit) stretches the slider to hold it, so it is never shown as a smaller number.
+ */
+export function weeklyTargetSteps(upTo = WEEKLY_TARGET_MAX): number[] {
+  const out: number[] = [];
+  for (let v = 1; v <= WEEKLY_TARGET_MAX; v++) out.push(v);
+  for (const v of BEYOND) if (v <= upTo || out[out.length - 1]! < upTo) out.push(v);
+  return upTo > WEEKLY_TARGET_MAX ? out : out.slice(0, WEEKLY_TARGET_MAX);
+}
+
+export const WEEKLY_TARGET_STEPS: number[] = weeklyTargetSteps();
+
 /** The slider position for a stored target: the nearest stop. */
-export function stepIndexFor(value: number): number {
+export function stepIndexFor(value: number, steps: number[] = WEEKLY_TARGET_STEPS): number {
   let best = 0;
-  for (let i = 0; i < WEEKLY_TARGET_STEPS.length; i++)
-    if (Math.abs(WEEKLY_TARGET_STEPS[i]! - value) < Math.abs(WEEKLY_TARGET_STEPS[best]! - value)) best = i;
+  for (let i = 0; i < steps.length; i++)
+    if (Math.abs(steps[i]! - value) < Math.abs(steps[best]! - value)) best = i;
   return best;
 }
 
@@ -102,7 +114,7 @@ const WARN = 'var(--color-warn, #9a5b00)';
 const TRACK = 'var(--color-line, #e7e5e1)';
 
 /**
- * First messages a week, from 1 to 350, on one slider, with where the student's limits stand on it. `plain` (Settings)
+ * First messages a week, from 1 to 20, on one slider, with where the student's limits stand on it. `plain` (Settings)
  * shows the number alone, and one short line only when the pace runs past the daily limits.
  */
 export function WeeklyTargetSlider({
@@ -120,13 +132,16 @@ export function WeeklyTargetSlider({
   limits?: WeeklyLimits;
   plain?: boolean;
 }) {
-  const last = WEEKLY_TARGET_STEPS.length - 1;
-  const index = stepIndexFor(value);
+  // a target above the slider's own top (set earlier) stretches the slider so it is shown as it is
+  const steps = value > WEEKLY_TARGET_MAX ? weeklyTargetSteps(value) : WEEKLY_TARGET_STEPS;
+  const last = steps.length - 1;
+  const top = steps[last]!;
+  const index = stepIndexFor(value, steps);
   const pct = (index / last) * 100;
-  // the sending limits as a place on the track; past it the fill turns amber
+  // the sending limits as a place on the track (when they are within it); past it the fill turns amber
   const capPct =
-    limits && limits.perWeek > 0 && limits.perWeek < WEEKLY_TARGET_MAX
-      ? (stepIndexFor(limits.perWeek) / last) * 100
+    limits && limits.perWeek > 0 && limits.perWeek < top
+      ? (stepIndexFor(limits.perWeek, steps) / last) * 100
       : undefined;
   const over = capPct !== undefined && value > limits!.perWeek;
   const background = over
@@ -157,7 +172,7 @@ export function WeeklyTargetSlider({
           max={last}
           step={1}
           value={index}
-          onChange={(e) => onChange(WEEKLY_TARGET_STEPS[Number(e.target.value)] ?? value)}
+          onChange={(e) => onChange(steps[Number(e.target.value)] ?? value)}
           aria-label="First messages a week"
           aria-valuetext={`${value} a week`}
           className={cx(
@@ -182,7 +197,7 @@ export function WeeklyTargetSlider({
       {!plain && (
         <div className="mt-1.5 flex justify-between text-[11px] text-ink-3 tabular-nums" aria-hidden>
           <span>1</span>
-          <span>{WEEKLY_TARGET_MAX}</span>
+          <span>{top}</span>
         </div>
       )}
       {plain && capNote && (

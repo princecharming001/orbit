@@ -29,7 +29,7 @@ import {
   SendManyPage,
   SettingsPage,
 } from './pages/lazyPages';
-import { NotFoundPage } from './pages/NotFound';
+import { NotFoundPage, STATIC_PAGES, StaticPageRedirect } from './pages/NotFound';
 import { onboardingPath } from './pages/onboardingPath';
 import { RouteTitle } from './RouteTitle';
 import { SessionProvider, useSession } from './state/session';
@@ -119,6 +119,10 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                   <Route path="/welcome" element={<Landing />} />
                   {/* Log in: Google with Orbit accounts, the profiles saved in this browser without them */}
                   <Route path="/login" element={<LogInPage />} />
+                  {/* the plain HTML pages next to the app, written without the slash at the end */}
+                  {STATIC_PAGES.map((page) => (
+                    <Route key={page} path={`/${page}`} element={<StaticPageRedirect page={page} />} />
+                  ))}
                   {/* public: anyone can ask Orbit never to research them (docs/plan/20 §5) */}
                   <Route path="/remove-me" element={<RemoveMePage />} />
                   {/* Google sign-in comes back here in account mode (orbit-api redirects with #code or #error) */}

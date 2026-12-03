@@ -11,7 +11,7 @@ import { useSession } from './state/session';
 export const SITE_TITLE = 'Orbit';
 
 /** Pages that only pass the student on: they keep the title they have until the page they lead to is shown. */
-const PASS_THROUGH = new Set(['/today', '/pipeline', '/drafts']);
+const PASS_THROUGH = new Set(['/today', '/pipeline', '/drafts', '/privacy', '/terms', '/about']);
 
 const PAGES: [RegExp, string][] = [
   [/^\/people\/[^/]+$/, 'Person'],

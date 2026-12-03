@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { limitNotes, paceLabel, perDay } from './WeeklyTargetSlider';
+import {
+  limitNotes,
+  paceLabel,
+  perDay,
+  stepIndexFor,
+  WEEKLY_TARGET_DEFAULT,
+  WEEKLY_TARGET_MAX,
+  WEEKLY_TARGET_STEPS,
+  weeklyTargetSteps,
+} from './WeeklyTargetSlider';
 
 // the defaults: 15 emails and 10 LinkedIn messages a day, five working days
 const LIMITS = { perWeek: 125, perDay: 25 };
@@ -31,5 +40,27 @@ describe('the pace slider and the limits line say the same thing', () => {
     // 5 emails and 3 LinkedIn messages a day
     expect(perDay(60, { perWeek: 40, perDay: 8 })).toBe('at most 8 a weekday');
     expect(perDay(30, { perWeek: 40, perDay: 8 })).toBe('about 6 a weekday');
+  });
+});
+
+describe('the slider runs from 1 to 20 and starts at 4', () => {
+  it('stops on every whole number from 1 to 20', () => {
+    expect(WEEKLY_TARGET_MAX).toBe(20);
+    expect(WEEKLY_TARGET_DEFAULT).toBe(4);
+    expect(WEEKLY_TARGET_STEPS).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(stepIndexFor(4)).toBe(3);
+    expect(stepIndexFor(20)).toBe(19);
+  });
+
+  it('stretches to hold a target set earlier, so it is never shown as a smaller number', () => {
+    const steps = weeklyTargetSteps(60);
+    expect(steps.slice(0, 20)).toEqual(WEEKLY_TARGET_STEPS);
+    expect(steps.at(-1)).toBe(60);
+    expect(steps[stepIndexFor(60, steps)]).toBe(60);
+    // a value between two stops lands on the first stop at or above it
+    expect(weeklyTargetSteps(33).at(-1)).toBe(35);
+    expect(weeklyTargetSteps(350).at(-1)).toBe(350);
+    // nothing beyond what was asked for when it is within the slider
+    expect(weeklyTargetSteps(12)).toEqual(WEEKLY_TARGET_STEPS);
   });
 });

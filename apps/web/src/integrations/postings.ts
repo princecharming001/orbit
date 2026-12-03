@@ -118,8 +118,24 @@ export function linkIn(text: string): string | undefined {
 }
 
 /**
+ * Whether `name` could be a company's name and not a sentence about one: "a bank or a startup", "I want a summer
+ * internship" and "something in tech" are what a student writes about what they want, and none of them is a company.
+ */
+export function plausibleCompany(name: string): boolean {
+  const n = name.trim();
+  if (!n || n.length > 60) return false;
+  // starts the way a sentence does ("a bank", "my school", "I want...")
+  if (/^(?:a|an|my|some|something|anything|anywhere|i|i'm|we|looking|want|wanna|hoping)\b/i.test(n))
+    return false;
+  // a company is one name: two things joined by "or" are a choice
+  if (/\sor\s/i.test(n)) return false;
+  return true;
+}
+
+/**
  * What a typed line says without the server: "Software Engineer Intern at Stripe", "I'm applying to Stripe", or a
- * company name alone.
+ * company name alone. A line that is about a company without being one ("a summer internship at a bank or a startup")
+ * says nothing.
  */
 export function postingFromText(text: string): PostingInfo | undefined {
   const t = text
@@ -127,16 +143,18 @@ export function postingFromText(text: string): PostingInfo | undefined {
     .trim()
     .replace(/[.!?]+$/, '');
   if (!t || t.length > 120 || linkIn(t)) return undefined;
+  const named = (role: string, company: string): PostingInfo | undefined =>
+    plausibleCompany(company) ? { role, company } : undefined;
   const applying =
     /\b(?:applying|apply|applied)\s+(?:to|at|for)\s+(?:the\s+)?(.+?)(?:\s+(?:role|position|job))?$/i.exec(t);
   if (applying) {
     const rest = applying[1]!;
     const at = /^(.+?)\s+(?:at|@)\s+(.+)$/i.exec(rest);
-    return at ? { role: at[1]!.trim(), company: at[2]!.trim() } : { role: '', company: rest.trim() };
+    return at ? named(at[1]!.trim(), at[2]!.trim()) : named('', rest.trim());
   }
   const at = /^(.+?)\s+(?:at|@)\s+(.+)$/i.exec(t);
-  if (at && at[1]!.split(' ').length <= 8) return { role: at[1]!.trim(), company: at[2]!.trim() };
-  if (t.split(' ').length <= 5) return { role: '', company: t };
+  if (at && at[1]!.split(' ').length <= 8) return named(at[1]!.trim(), at[2]!.trim());
+  if (t.split(' ').length <= 5) return named('', t);
   return undefined;
 }
 

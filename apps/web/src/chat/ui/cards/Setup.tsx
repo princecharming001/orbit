@@ -8,6 +8,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, TriangleAlert, Upload } from 'lucide-react';
 import { type DragEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { importProgressLine } from '../../../components/onboarding/fileImportLine';
 import { InstagramSetup, XConsent } from '../../../components/SocialRows';
 import { TextsSetup } from '../../../components/TextsRow';
 import { connectAndSyncGoogle, markGoogleNeedsReauth } from '../../../engine/integrations';
@@ -322,7 +323,9 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
       setBusy('Reading the file…');
       try {
         const csv = await connectionsText(file);
-        const r = await importLinkedInExport(user, csv, (d, t) => setBusy(`Importing ${d} of ${t}…`));
+        const r = await importLinkedInExport(user, csv, (d, t, phase) =>
+          setBusy(importProgressLine(d, t, phase)),
+        );
         if (r.imported + r.updated === 0)
           setError(
             'Orbit found nobody in that file. Upload Connections.csv from the LinkedIn export, or the whole ZIP.',

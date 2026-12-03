@@ -43,7 +43,23 @@ export function withFirstStep(chips: ChipSpec[], empty: boolean, company: string
   return empty && company ? [findPeopleChip(company), ...chips] : chips;
 }
 
-/** Which chip is the first step, drawn filled: the company one, else the plain "Add someone I met". */
+/** The line under the greeting while nobody is in the account yet: what to do first, said once. */
+export const EMPTY_HOME_LINE = 'Nobody is here yet. Start with one of these.';
+
+/**
+ * On an account with nobody in it the two ways in say what they do: "Add your first person" and "Import your
+ * LinkedIn connections". Once there are people the chips are left as they are.
+ */
+export function firstRunChips(chips: ChipSpec[], empty: boolean): ChipSpec[] {
+  if (!empty) return chips;
+  const label: Record<string, string> = {
+    'add-person': 'Add your first person',
+    linkedin: 'Import your LinkedIn connections',
+  };
+  return chips.map((c) => (label[c.id] ? { ...c, label: label[c.id]! } : c));
+}
+
+/** Which chip is the first step, drawn filled: the company one, else the plain "Add your first person". */
 export function firstStepId(chips: ChipSpec[], empty: boolean): string | undefined {
   if (!empty) return undefined;
   return chips.find((c) => c.id === 'find-people')?.id ?? chips.find((c) => c.id === 'add-person')?.id;

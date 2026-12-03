@@ -25,6 +25,7 @@ import { useStatusMark } from '../state/account';
 import { Button, Modal, relDate, Spinner, Switch, useToast } from '../ui';
 import { AppMark, IntegrationRow, RowStatus } from './IntegrationRow';
 import { LinkedInImportButton } from './LinkedInImport';
+import { LINKEDIN_EXPORT_STEPS } from './onboarding/fileImportLine';
 import {
   ConnectorRow,
   type ConnectorState,
@@ -292,10 +293,18 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
                   {csv.lastSyncedAt ? ` · imported ${relDate(csv.lastSyncedAt)}` : ''}
                 </RowStatus>
               )}
-              <LinkedInImportButton label="Upload Connections.csv" testId="settings-linkedin" />
-              <p className="text-[12.5px] text-ink-3">
-                On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections.
-              </p>
+              <LinkedInImportButton
+                label="Upload your LinkedIn connections file"
+                testId="settings-linkedin"
+              />
+              <ol
+                className="list-decimal space-y-1 pl-5 text-[12.5px] leading-[1.5] text-ink-3"
+                data-testid="settings-linkedin-steps"
+              >
+                {LINKEDIN_EXPORT_STEPS.map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
+              </ol>
             </div>
           )}
           {settings}

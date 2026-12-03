@@ -82,6 +82,15 @@ async function walk(user: User, deck: MorningDeck) {
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(q(document, 'morning-backdrop')).not.toBeNull();
     expect(q(dialog, 'morning-headline')?.textContent).toBe(deck.headline);
+    if (deck.peopleCount === 0) {
+      // nobody in the account yet: one step that says what to do first, closed for the day
+      expect(q(dialog, 'morning-overview')?.getAttribute('data-empty')).toBe('true');
+      expect(q(dialog, 'morning-add-people')).not.toBeNull();
+      expect(q(dialog, 'morning-import')).not.toBeNull();
+      await click(q(dialog, 'morning-close')!);
+      expect(q(document, 'morning-brief')).toBeNull();
+      return;
+    }
     const outcomes: Record<string, MorningOutcome> = {};
     const start = where.path;
     for (let step = 0; step < 40; step++) {

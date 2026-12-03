@@ -107,16 +107,18 @@ describe('the home: gentle for an empty account, the full set once there are peo
     resetThread();
   });
 
-  it('shows three starter chips and no status line when nobody is in the account', async () => {
+  it('shows three starter chips and one line on what to do first when nobody is in the account', async () => {
     await mount();
     expect($('[data-testid="greeting"]')?.textContent).toBe('Hey Alex, what’s on your mind today?');
     expect(chipIds()).toEqual(['chip-linkedin', 'chip-add-person', 'chip-what-can-you-do']);
+    // the two ways in say what they do
     expect($$('[data-testid^="chip-"]').map((el) => el.textContent)).toEqual([
-      'Bring in my LinkedIn',
-      'Add someone I met',
+      'Import your LinkedIn connections',
+      'Add your first person',
       'What can you do?',
     ]);
     expect($('[data-testid="home-status"]')).toBeNull();
+    expect($('[data-testid="home-empty"]')?.textContent).toBe('Nobody is here yet. Start with one of these.');
     // one row
     expect($('[data-testid="chips"]')?.children).toHaveLength(1);
   });
@@ -141,6 +143,8 @@ describe('the home: gentle for an empty account, the full set once there are peo
     await mount();
     expect(chipIds()).toEqual(['chip-who-today', 'chip-thank-you', 'chip-route', 'chip-pipeline']);
     expect($('[data-testid="home-status"]')).toBeNull();
+    // the "start here" line is only for an account with nobody in it
+    expect($('[data-testid="home-empty"]')).toBeNull();
     expect($('[data-testid="chips"]')?.children).toHaveLength(1);
   });
 
