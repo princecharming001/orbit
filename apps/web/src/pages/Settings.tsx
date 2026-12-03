@@ -1713,11 +1713,13 @@ function ClaudeCard() {
       line={
         on
           ? 'Writes your drafts and answers in the chat.'
-          : claude === 'paused'
-            ? 'Paused for now. Drafts use templates.'
-            : claude === 'off'
-              ? 'Off for the chat.'
-              : 'Not set up in this copy of Orbit.'
+          : claude === 'rejected'
+            ? 'Your key was not accepted.'
+            : claude === 'paused'
+              ? 'Paused for now. Drafts use templates.'
+              : claude === 'off'
+                ? 'Off for the chat.'
+                : 'Not set up in this copy of Orbit.'
       }
       panel={panel}
       state={claudeRowState(claude)}
@@ -1743,7 +1745,7 @@ function ClaudeCard() {
               onClick={() => setPrefs(writePrefs({ anthropicApiKey: undefined }))}
               data-testid="ai-remove-key"
             >
-              Use built-in
+              {claude === 'rejected' ? 'Remove key' : 'Use built-in'}
             </Button>
           ) : undefined
         }

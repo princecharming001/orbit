@@ -252,6 +252,9 @@ function perfRecorder(): FrameRecorder | undefined {
   return r;
 }
 
+/** From this many people the first layout is put off two frames, so the line that says what is going on is painted. */
+export const PLACE_LATER_FROM = 250;
+
 export function OrbitMap({
   people,
   orgs,
@@ -287,14 +290,30 @@ export function OrbitMap({
   const coarse = useCoarsePointer();
   const reduced = useReducedMotion();
 
+  // A big network's layout takes seconds and blocks the page while it runs, so the first one waits two frames: the
+  // page and a line saying what is happening ("Placing 1,700 people...") are on screen before the thread is busy
+  // (NU-21). Small networks are placed at once, with no line.
+  const [waited, setWaited] = useState(false);
+  const placing = !loading && !waited && people.length >= PLACE_LATER_FROM;
+  useEffect(() => {
+    if (!placing) return;
+    let later = 0;
+    const frame = requestAnimationFrame(() => {
+      later = window.setTimeout(() => setWaited(true), 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(later);
+    };
+  }, [placing]);
   // Geometry is computed once per network at unit scale; the viewport only changes the draw scale. Not while the
   // network is still loading: people can arrive before their companies, and a big network's layout is costly, so
   // it is worked out once, when everything it needs is there.
   const layout: OrbitLayout = useMemo(() => {
-    const l = orbitLayout(loading ? [] : people, orgs, { previous: lastWedges });
+    const l = orbitLayout(loading || placing ? [] : people, orgs, { previous: lastWedges });
     if (l.groups.length) lastWedges = l.groups;
     return l;
-  }, [people, orgs, loading]);
+  }, [people, orgs, loading, placing]);
   const overlaps = useMemo(() => countOverlaps(layout.nodes), [layout]);
   const outsideWedges = useMemo(() => countOutsideWedges(layout), [layout]);
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
@@ -344,8 +363,8 @@ export function OrbitMap({
     [scene, rotate, coarse, reduced, personCard],
   );
   useEffect(
-    () => scene.setData({ layout, people: byId, loading, stages, pending, introducerOf }),
-    [scene, layout, byId, loading, stages, pending, introducerOf],
+    () => scene.setData({ layout, people: byId, loading: loading || placing, stages, pending, introducerOf }),
+    [scene, layout, byId, loading, placing, stages, pending, introducerOf],
   );
   useEffect(() => scene.setFilter(highlightIds, highlightGroups), [scene, highlightIds, highlightGroups]);
   useEffect(() => scene.setFocus(focus), [scene, focus]);
@@ -523,6 +542,15 @@ export function OrbitMap({
       <div className="sr-only" aria-live="polite" data-testid="map-announce">
         {said}
       </div>
+      {placing && (
+        <p
+          className="pointer-events-none absolute inset-x-0 bottom-6 text-center text-[13px] text-ink-3"
+          role="status"
+          data-testid="map-placing"
+        >
+          Placing {people.length.toLocaleString('en-US')} people...
+        </p>
+      )}
     </div>
   );
 }
