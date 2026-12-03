@@ -1,4 +1,4 @@
-import { linkedInProfileUrl, type Person, type PersonSource } from '@orbit/core';
+import type { Person, PersonSource } from '@orbit/core';
 import { Link } from 'react-router-dom';
 import { mergeEvidence } from '../engine/people';
 import { Avatar, cx, LinkedInMark } from '../ui';
@@ -25,8 +25,8 @@ function sentenceList(xs: string[]): string {
 }
 
 /**
- * A person's name that opens where the student can see who they are: their LinkedIn profile in a new tab when Orbit
- * has it, else their page in Orbit.
+ * A person's name: it always opens their page in Orbit. LinkedIn is a separate small mark beside it (LinkedInMark),
+ * never the name itself.
  */
 export function PersonNameLink({
   person,
@@ -34,26 +34,13 @@ export function PersonNameLink({
   onNavigate,
   testId,
 }: {
-  person: Pick<Person, 'id' | 'displayName' | 'linkedinUrl' | 'linkedinMemberId'>;
+  person: Pick<Person, 'id' | 'displayName'>;
   className?: string;
-  /** called before an in-app link navigates (a sheet closes itself) */
+  /** called before the link navigates (a sheet closes itself) */
   onNavigate?: () => void;
   testId?: string;
 }) {
   const cls = cx('hover:underline underline-offset-2', className);
-  if (person.linkedinUrl)
-    return (
-      <a
-        href={linkedInProfileUrl(person.linkedinUrl, person.linkedinMemberId)}
-        target="_blank"
-        rel="noreferrer noopener"
-        className={cls}
-        title={`${person.displayName} on LinkedIn`}
-        data-testid={testId}
-      >
-        {person.displayName}
-      </a>
-    );
   return (
     <Link to={`/people/${person.id}`} onClick={onNavigate} className={cls} data-testid={testId}>
       {person.displayName}
@@ -78,14 +65,6 @@ function Record({ p, onNavigate }: { p: Person; onNavigate?: () => void }) {
             testId="merge-record-name"
           />
           {p.linkedinUrl && <LinkedInMark url={p.linkedinUrl} name={p.displayName} />}
-          <Link
-            to={`/people/${p.id}`}
-            onClick={onNavigate}
-            className="ml-auto shrink-0 text-[12px] text-ink-3 hover:text-ink hover:underline"
-            data-testid="merge-record-open"
-          >
-            Open in Orbit
-          </Link>
         </div>
         {details.length > 0 && (
           <div className="text-[12.5px] text-ink-2 truncate" title={details.join(' · ')}>
