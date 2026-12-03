@@ -18,9 +18,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../components/approve';
 import { isStaleChunk } from '../../components/ErrorBoundary';
 import { WaitGame } from '../../components/waitGame/WaitGame';
+import { useSession } from '../../state/session';
 import { useShowReasoning } from '../../state/showReasoning';
 import { useOnline } from '../../state/useOnline';
 import { cx, StateCard, type StateTone, useToast } from '../../ui';
+import { feedbackContext, rateTurn, turnKeyOf, useTurnRating } from '../feedback';
 import { ChoicesContext } from './cards/Choices';
 import { withoutRefs } from './cards/next';
 import { DraftOwnersContext, TurnPersonCardsContext } from './cards/parts';
@@ -34,15 +36,25 @@ export interface ThreadActions extends CardActions {
   retry: (turnId: string) => void;
 }
 
+/** The conversation a thread belongs to, for the ratings under its answers. */
+export interface ThreadConversation {
+  id: string;
+  model?: string;
+  temporary?: boolean;
+}
+
 /** The thread: a Today divider, user bubbles on the right, assistant text and cards on the left. */
 export function Thread({
   turns,
   actions,
   running,
+  conversation,
 }: {
   turns: Turn[];
   actions: ThreadActions;
   running: boolean;
+  /** where a thumbs up or down is kept; without one the thumbs still mark the answer, for this view only */
+  conversation?: ThreadConversation;
 }) {
   // each draft's editor lives in the newest card that shows it; older cards for the same draft fold to a line
   const owners = useMemo(() => {
@@ -88,6 +100,8 @@ export function Thread({
                   turn={t}
                   actions={actions}
                   running={running}
+                  conversation={conversation}
+                  ordinal={turns.slice(0, i).filter((x) => x.role === 'assistant').length}
                   last={i === turns.length - 1}
                   laterUserText={turns.slice(i + 1).find((x) => x.role === 'user')?.text}
                   askText={
@@ -297,10 +311,15 @@ function Assistant({
   last,
   laterUserText,
   askText,
+  conversation,
+  ordinal = 0,
 }: {
   turn: AssistantTurn;
   actions: ThreadActions;
   running: boolean;
+  conversation?: ThreadConversation;
+  /** how many answers came before this one in the conversation */
+  ordinal?: number;
   /** the newest turn keeps its action row in view; older ones show it on hover or focus */
   last: boolean;
   /** the first thing the student said after this turn: tap-to-answer choices stop once there is one */
@@ -310,7 +329,6 @@ function Assistant({
 }) {
   const toast = useToast();
   const online = useOnline();
-  const [vote, setVote] = useState<'up' | 'down'>();
   // the model's notes to itself before each step stay out of the thread unless the student turned them on
   const showReasoning = useShowReasoning();
   const streaming = turn.status === 'streaming' && running;
@@ -456,23 +474,112 @@ function Assistant({
           <IconButton label="Retry" onClick={() => actions.retry(turn.id)} disabled={running}>
             <RefreshCw size={14} aria-hidden />
           </IconButton>
-          <IconButton
-            label="Good answer"
-            pressed={vote === 'up'}
-            onClick={() => setVote((v) => (v === 'up' ? undefined : 'up'))}
-          >
-            <ThumbsUp size={14} aria-hidden />
-          </IconButton>
-          <IconButton
-            label="Bad answer"
-            pressed={vote === 'down'}
-            onClick={() => setVote((v) => (v === 'down' ? undefined : 'down'))}
-          >
-            <ThumbsDown size={14} aria-hidden />
-          </IconButton>
+          <TurnRating turn={turn} conversation={conversation} ordinal={ordinal} question={askText} />
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The thumbs under an answer: a tap marks it (the icon fills), a second tap on the same one takes it back, the other
+ * switches. Each is kept with what the answer was about (chat/feedback.ts). A thumbs down offers one short, skippable
+ * line for what was off.
+ */
+function TurnRating({
+  turn,
+  conversation,
+  ordinal,
+  question,
+}: {
+  turn: AssistantTurn;
+  conversation?: ThreadConversation;
+  ordinal: number;
+  question?: string;
+}) {
+  const { user } = useSession();
+  const turnId = turnKeyOf(turn, ordinal);
+  const kept = useTurnRating(conversation?.id, turnId);
+  // the choice shows at once; the kept row takes over once read
+  const [local, setLocal] = useState<{ rating: -1 | 0 | 1 }>();
+  const [asking, setAsking] = useState(false);
+  const [comment, setComment] = useState('');
+  const [thanked, setThanked] = useState(false);
+  const rating = local?.rating ?? kept?.rating ?? 0;
+  const save = async (r: -1 | 0 | 1, line?: string) => {
+    setLocal({ rating: r });
+    if (!user || !conversation) return;
+    await rateTurn({
+      userId: user.id,
+      conversationId: conversation.id,
+      turnId,
+      rating: r,
+      ...(line !== undefined ? { comment: line } : {}),
+      context: feedbackContext(turn, {
+        question,
+        model: conversation.model,
+        temporary: conversation.temporary,
+      }),
+    }).catch(() => undefined);
+  };
+  const tap = (r: 1 | -1) => {
+    const next = rating === r ? 0 : r;
+    setThanked(false);
+    setAsking(next === -1);
+    if (next !== -1) setComment('');
+    void save(next);
+  };
+  const sendComment = () => {
+    const line = comment.trim();
+    setAsking(false);
+    if (!line) return;
+    setThanked(true);
+    void save(-1, line);
+  };
+  return (
+    <>
+      <IconButton label="Good answer" pressed={rating === 1} onClick={() => tap(1)} testId="turn-rate-up">
+        <ThumbsUp size={14} aria-hidden fill={rating === 1 ? 'currentColor' : 'none'} />
+      </IconButton>
+      <IconButton label="Bad answer" pressed={rating === -1} onClick={() => tap(-1)} testId="turn-rate-down">
+        <ThumbsDown size={14} aria-hidden fill={rating === -1 ? 'currentColor' : 'none'} />
+      </IconButton>
+      {asking && rating === -1 && (
+        <form
+          className="ml-1 flex items-center gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendComment();
+          }}
+          data-testid="turn-rate-why"
+        >
+          <input
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setAsking(false);
+            }}
+            maxLength={500}
+            placeholder="What was off? (optional)"
+            aria-label="What was off"
+            className="h-7 w-56 max-w-[50vw] rounded-[6px] border border-line bg-canvas px-2 text-[12.5px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            data-testid="turn-rate-comment"
+          />
+          <button
+            type="submit"
+            className="h-7 px-2 rounded-[6px] text-[12.5px] font-medium text-ink-2 hover:text-ink hover:bg-canvas-2"
+            data-testid="turn-rate-send"
+          >
+            {comment.trim() ? 'Send' : 'Skip'}
+          </button>
+        </form>
+      )}
+      {thanked && (
+        <span className="ml-1 text-[12.5px] text-ink-3" role="status" data-testid="turn-rate-thanks">
+          Thanks
+        </span>
+      )}
+    </>
   );
 }
 
@@ -482,12 +589,14 @@ function IconButton({
   children,
   pressed,
   disabled,
+  testId,
 }: {
   label: string;
   onClick: () => void;
   children: React.ReactNode;
   pressed?: boolean;
   disabled?: boolean;
+  testId?: string;
 }) {
   return (
     <button
@@ -501,6 +610,7 @@ function IconButton({
       aria-pressed={pressed}
       onClick={onClick}
       disabled={disabled}
+      data-testid={testId}
     >
       {children}
     </button>

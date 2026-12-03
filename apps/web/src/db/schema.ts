@@ -112,6 +112,24 @@ export interface ActionDismissalRow {
   updatedAt: string;
 }
 
+/**
+ * A thumbs up or down on one chat answer (chat/feedback.ts), with what the answer was about, so Orbit's answers can be
+ * improved. One row per conversation and turn (`id` = "<conversationId>:<turnId>"); a signed-in student's also goes to
+ * the server (POST /chat/feedback, orbit.chat_feedback), `syncedAt` set once it is there.
+ */
+export interface ChatFeedbackRow {
+  id: string;
+  userId: string;
+  conversationId: string;
+  turnId: string;
+  rating: 1 | -1;
+  comment?: string;
+  context: import('../chat/feedback').FeedbackContext;
+  createdAt: string;
+  updatedAt: string;
+  syncedAt?: string;
+}
+
 export interface TieLabelRow {
   personId: string;
   userId: string;
@@ -532,6 +550,7 @@ export class OrbitDB extends Dexie {
   userGoals!: EntityTable<Goal, 'id'>;
   tieLabels!: EntityTable<TieLabelRow, 'personId'>;
   actionDismissals!: EntityTable<ActionDismissalRow, 'id'>;
+  chatFeedback!: EntityTable<ChatFeedbackRow, 'id'>;
   tieScores!: EntityTable<TieScoreRow, 'personId'>;
   dossiers!: EntityTable<Dossier, 'id'>;
   personIdentities!: EntityTable<PersonIdentityRow, 'id'>;
@@ -770,6 +789,10 @@ export class OrbitDB extends Dexie {
     // the suggestion strip's dismissals (engine/nextActions.ts)
     this.version(22).stores({
       actionDismissals: 'id, userId, actionKey, personId',
+    });
+    // the thumbs under a chat answer (chat/feedback.ts): one rating per conversation and turn
+    this.version(23).stores({
+      chatFeedback: 'id, userId, conversationId, updatedAt',
     });
   }
 }
