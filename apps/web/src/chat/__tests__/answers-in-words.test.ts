@@ -158,6 +158,24 @@ describe('typing "send all my drafts" explains the buttons', () => {
   });
 });
 
+describe('a second part that is only a way to deliver is not a second ask', () => {
+  const drafts = [{ id: 'd1', personId: 'p1', status: 'draft', kind: 'thank_you', body: 'Hi' }];
+
+  it('"approve the thank-you and open it in my mail app" is the approval alone', () => {
+    const i = run('approve the thank-you and open it in my mail app', {
+      drafts: drafts as RouterContext['drafts'],
+    });
+    expect(i).toMatchObject({ kind: 'tool', tool: 'send_draft' });
+    expect((i as { andThen?: string[] }).andThen).toBeUndefined();
+  });
+
+  it('two real asks still run one after the other', () => {
+    const i = run('show my pipeline and show my drafts');
+    expect(i).toMatchObject({ kind: 'tool', tool: 'list_pipeline' });
+    expect((i as { andThen?: string[] }).andThen).toEqual(['show my drafts']);
+  });
+});
+
 describe('a refusal uses plain words', () => {
   it('no "Claude key" in what the router says it cannot do', () => {
     for (const say of ['should I email Marcus again', 'what is the meaning of life and my career']) {

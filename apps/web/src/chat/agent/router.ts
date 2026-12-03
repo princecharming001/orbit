@@ -783,8 +783,11 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     if (parts.length > 1) {
       const intents = parts.map((p) => routeUtterance(p, { ...ctx, thread: undefined }));
       const first = intents[0]!;
-      if (first.kind === 'tool' && intents.slice(1).some((i) => i.kind === 'tool'))
-        return { ...first, andThen: parts.slice(1).filter((_, k) => intents[k + 1]!.kind === 'tool') };
+      // a part that is only "I did not follow that" (a way to deliver, "open it in my mail app") is no second ask
+      const understood = (i: RouterIntent): i is Extract<RouterIntent, { kind: 'tool' }> =>
+        i.kind === 'tool' && !(i.tool === 'offer_choices' && NOT_FOLLOWED_LEAD.test(i.lead ?? ''));
+      if (understood(first) && intents.slice(1).some(understood))
+        return { ...first, andThen: parts.slice(1).filter((_, k) => understood(intents[k + 1]!)) };
     }
   }
 
