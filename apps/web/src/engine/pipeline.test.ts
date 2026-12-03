@@ -393,7 +393,8 @@ describe('system expiry is not a user decision (PS-5, PS-7)', () => {
     const back = (await db.suggestions.get(bump.id))!;
     expect(back.status).toBe('pending');
     expect(back.expiredReason).toBeUndefined();
-  });
+    // three briefs in a row: 2.6 s alone, over the 5 s default when other test files run beside it
+  }, 60_000);
 
   it('a card retired right after an email names its reason, so it is told apart from a decision (L40)', async () => {
     const who = { name: 'Yara Ito', email: 'yara.ito@notion.so' };
