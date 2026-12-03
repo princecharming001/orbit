@@ -47,12 +47,13 @@ import {
   pKnowDirected,
   rankCompanyTargets,
   rankWarmPaths,
-  responsePrior,
   SOURCES,
   seniorityClass,
   socialFollowWeight,
   storedConnector,
+  TIE_BAND_LABELS,
   TIE_CONFIDENCE,
+  tieBand,
   toReachPath,
   USER_NODE,
   type WeightedGraph,
@@ -501,6 +502,11 @@ export interface WarmReachPath extends ReachPath {
   via?: 'linkedin_mutual' | 'village_path' | 'friend_path';
   /** a route through a friend on Orbit (plan 29 §A5): who the friend is */
   friend?: { userId: string; name: string };
+  /**
+   * After a direct tie the student writes to first: the routes through others are "Other ways in". `first` opens
+   * the group (the panel puts its heading above it), `more` follows.
+   */
+  other?: 'first' | 'more';
 }
 
 /**
@@ -723,22 +729,26 @@ function toV2ReachPath(g: WeightedGraph, w: WarmPath, ctx?: ReachContext): WarmR
 
 /**
  * Routes to one person. A graph built from the student's records (reachGraphFrom) is ranked by plan 16 §4.2: the
- * chance the introduction happens and the best route per first hop. Two placements keep the Reach panels' v1
- * contract instead of §4.2's: someone the student knows well (a Warm tie or closer) is written to first, with the
- * other ways in after it (§4.2 would skip routing), and a fainter tie comes after the warmer routes (the panels say
- * why it is not the first suggestion), scored at the chance they answer; with no route it comes first. A bare graph
- * keeps the v1 ranking (product of hop weights). A route through someone starts with a qualified warm connector (the
- * stored pool) unless `pool: 'all'` asks for any first-degree connection, as the Map's toggle does.
+ * chance the introduction happens and the best route per first hop. The student's own tie to the person is the one
+ * number for writing to them, the same one the person page shows (a faint tie of 12 reads 12, never the chance they
+ * answer), and the routes are held to it:
+ *
+ * - A Warm tie or closer (DIRECT_TIE_SCORE, 40) is written to first, never asked for through others. The routes
+ *   through other people follow as "Other ways in" (`other`), none of them scoring above the tie the student has.
+ * - A fainter tie sits among the routes by the number it shows, so a higher number never comes after a lower one.
+ * - A route through someone reads at most ROUTE_SCORE_CAP: the chance an intro happens is never certain.
+ * - A route under ROUTE_FLOOR is left out unless the student asked for all of them (`all`, or `pool: 'all'`, the
+ *   Map's "All connections"), and no more than `k` routes through others are listed.
+ *
+ * A bare graph keeps the v1 ranking (product of hop weights). A route through someone starts with a qualified warm
+ * connector (the stored pool) unless `pool: 'all'` asks for any first-degree connection, as the Map's toggle does.
  */
-/** A tie this strong (tieBand strong or close) means the student writes to them themself, before any intro. */
-const STRONG_DIRECT_SCORE = 60;
-
 export function reachPersonIn(
   g: WeightedGraph,
   targetPersonId: string,
   k = 3,
   candidates: ExternalCandidate[] = [],
-  opts: { pool?: WarmPool } = {},
+  opts: { pool?: WarmPool; all?: boolean } = {},
 ): WarmReachPath[] {
   const ctx = contexts.get(g);
   if (!ctx) return reachPersonV1(g, targetPersonId, k);
@@ -763,32 +773,41 @@ export function reachPersonIn(
     now: ctx.now,
     limit: Math.max(k, 5),
   });
-  const routes = r.paths.map((w) => toV2ReachPath(g, w, ctx));
-  // someone the student knows well (a strong or close tie) is written to first, never asked for through others: the
-  // direct route leads and is the one open. A warmer route through a friend comes first only when the student knows
-  // them just a little (a warm tie), with writing to them directly offered after
-  if (known) {
-    const direct = toReachPath(g, [USER_NODE, targetPersonId]);
-    return Math.round(tie.weight * 100) >= STRONG_DIRECT_SCORE
-      ? [direct, ...routes.slice(0, k)]
-      : [...routes.slice(0, k), direct];
-  }
-  if (!tie || !target) return routes.slice(0, k);
-  const pReply = responsePrior(target, {
-    school: ctx.user?.school ?? '',
-    majors: ctx.user?.majors ?? [],
-    gradYear: ctx.user?.graduationYear,
-  });
-  const direct = toV2ReachPath(g, {
-    nodes: [USER_NODE, targetPersonId],
-    hops: [],
-    p: pReply,
-    band: pReply >= 0.35 ? 'high' : pReply >= 0.15 ? 'medium' : 'low',
-    firstHopId: targetPersonId,
-    otherWays: 0,
-    reasonText: '',
-  });
-  return [...routes.slice(0, k), direct];
+  // the most a route through someone may read: never certain, and under the tie the student already has
+  const ceiling = known ? Math.min(ROUTE_SCORE_CAP, tie.weight - 0.01) : ROUTE_SCORE_CAP;
+  const showAll = opts.all ?? opts.pool === 'all';
+  const routes = r.paths
+    .map((w) => toV2ReachPath(g, w, ctx))
+    .map((p) => {
+      const score = Math.min(p.score, ceiling);
+      return { ...p, score, band: routeBand(score) };
+    })
+    .filter((p) => showAll || p.score >= ROUTE_FLOOR)
+    .slice(0, k);
+  if (!tie || !target) return routes;
+  // the student's own tie, as the person page shows it: the one number for writing to them, whatever the routes say
+  const direct = toReachPath(g, [USER_NODE, targetPersonId]);
+  if (known)
+    return [
+      direct,
+      ...routes.map((p, i) => ({ ...p, other: i === 0 ? ('first' as const) : ('more' as const) })),
+    ];
+  // a fainter tie sits where its own number puts it: never a higher number after a lower one
+  const at = routes.findIndex((p) => p.score < direct.score);
+  return at < 0 ? [...routes, direct] : [...routes.slice(0, at), direct, ...routes.slice(at)];
+}
+
+/** The most a route through someone else reads (out of 100, as a fraction): an introduction is never certain. */
+export const ROUTE_SCORE_CAP = 0.9;
+/** A route under this chance is left out of the list, unless the student asks for all of them. */
+export const ROUTE_FLOOR = 0.15;
+/** Out of 100, as it reads: under 25 a route is a long shot, 25 to 49 possible, 50 and up strong. */
+export const ROUTE_LONG_SHOT = 0.25;
+export const ROUTE_STRONG = 0.5;
+
+/** The band a route through someone reads in, from the number it shows (the scale is on the badge's hover). */
+export function routeBand(score: number): ReachPath['band'] {
+  return score >= ROUTE_STRONG ? 'strong' : score >= ROUTE_LONG_SHOT ? 'possible' : 'long_shot';
 }
 
 function reachPersonV1(g: WeightedGraph, targetPersonId: string, k = 3): ReachPath[] {
@@ -905,7 +924,7 @@ export interface CompanyRoute {
   /** 0..1, as the Map's badge shows it out of 100; 0 when cold */
   score: number;
   band?: ReachPath['band'];
-  /** the route in the Map's words: "via Kenji (your tie · 52)", "You know Dana directly · your tie · 68" */
+  /** the route in the Map's words: "via Kenji (a strong tie · 52)", "You know Dana directly" (the badge has the tie) */
   line: string;
   /** the first person on a warm route, who is asked for the intro */
   via?: { id: string; name: string };
@@ -1151,10 +1170,15 @@ export async function reachCompany(
   };
 }
 
-/** The tie words the Map's route card uses for the student's own tie: "warm tie · 48". */
+/** The student's tie to someone out of 100: the one number the person page, the Map and every list show for it. */
+export function tieScoreOf(p: Person): number {
+  return Math.round(userTieWeight(p) * 100);
+}
+
+/** The tie's own word and number, as the person page says them: "a warm tie · 48", "a faint tie · 12". */
 function tieWordsOf(p: Person): string {
-  const s = Math.round(userTieWeight(p) * 100);
-  return `${s >= DIRECT_TIE_SCORE ? 'your' : 'a faint'} tie · ${s}`;
+  const s = tieScoreOf(p);
+  return `a ${TIE_BAND_LABELS[tieBand(s)].toLowerCase()} tie · ${s}`;
 }
 
 /**
@@ -1191,7 +1215,8 @@ export function companyPeople(g: WeightedGraph, here: Person[], pool: WarmPool =
         path: direct,
         score: direct.score,
         band: direct.band,
-        line: `You know ${person.firstName || person.displayName} directly · ${tieWordsOf(person)}`,
+        // the tie's word and number are the badge's: said once
+        line: `You know ${person.firstName || person.displayName} directly`,
       };
     } else {
       const best = routed.has(person.id) ? reachPersonIn(g, person.id, 1, [], { pool })[0] : undefined;
@@ -1219,7 +1244,7 @@ export function companyPeople(g: WeightedGraph, here: Person[], pool: WarmPool =
           path: best,
           score: best.score,
           band: best.band,
-          line: `You know ${person.firstName || person.displayName} only slightly · ${tieWordsOf(person)}`,
+          line: `You know ${person.firstName || person.displayName} only slightly`,
         };
       } else route = { kind: 'cold', score: 0, line: 'No one you know knows them yet' };
     }
