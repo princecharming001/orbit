@@ -1,5 +1,5 @@
 /**
- * Friends (plan 29 Part A, §A1; laid out again in the plan 37 follow-up): two Orbit users pool their networks as signal,
+ * Friends (plan 29 Part A, §A1; laid out again in the plan 37 follow-up): two Orbit users share who they know as signal,
  * never content. The main column finds friends: a search for someone on Orbit, people on Orbit the student may know
  * (Add), and people in their People worth inviting (Invite). The side column holds the invite link for a group chat
  * (Copy, and Reset link behind a question), requests waiting on the student, the ones they sent, and their friends
@@ -45,6 +45,7 @@ import {
   askFriendForIntro,
   declineFriend,
   endFriendship,
+  ensureSafeShareDefault,
   FRIENDS_EMPTY,
   friendsAvailable,
   inviteFriend,
@@ -124,6 +125,15 @@ function NeedsAccount() {
   );
 }
 
+/** The last sentence under the title: what a new friend sees, so it is said before the first Add. */
+function youShare(mode: FriendShareMode): string {
+  return mode === 'none'
+    ? 'You share no one until you choose.'
+    : mode === 'all'
+      ? 'New friends see everyone you know. Change it on their row.'
+      : 'New friends see only people at your chosen companies.';
+}
+
 export function FriendsPage() {
   const { user, settings } = useSession();
   const toast = useToast();
@@ -184,7 +194,8 @@ export function FriendsPage() {
   const [link, setLink] = useState<string>();
   const searchSeq = useRef(0);
   const tile = (id: string, state: TileState) => setTiles((t) => ({ ...t, [id]: state }));
-  const mode: FriendShareMode = preview?.mode ?? settings?.friendShareMode ?? 'all';
+  // what a new friend sees: what the student chose, and no one until they have
+  const mode: FriendShareMode = preview?.mode ?? settings?.friendShareMode ?? 'none';
   const domains = preview?.domains ?? settings?.friendShareDomains ?? [];
 
   const refresh = async () => {
@@ -192,7 +203,13 @@ export function FriendsPage() {
     const [f, p] = await Promise.all([listFriends(user), previewShares(user, undefined, { limit: 0 })]);
     if (f.ok) setPending(f.value.pending);
     else if (f.reason !== 'network') toast.push({ text: f.message, tone: 'bad' });
-    if (p.ok) setPreview({ mode: p.value.mode, domains: p.value.companyDomains, total: p.value.total });
+    // before the first friend and before any choice, a new friend sees no one
+    const safe =
+      f.ok && p.ok
+        ? await ensureSafeShareDefault(user, { friends: f.value.friends.length, serverMode: p.value.mode })
+        : undefined;
+    if (safe) setPreview({ mode: safe.mode, domains: safe.companyDomains, total: safe.shares });
+    else if (p.ok) setPreview({ mode: p.value.mode, domains: p.value.companyDomains, total: p.value.total });
     await listAsks(user);
     setLoaded(true);
   };
@@ -241,6 +258,7 @@ export function FriendsPage() {
   if (!available) return <NeedsAccount />;
 
   const invite = async (email?: string) => {
+    await ensureSafeShareDefault(user);
     const r = await inviteFriend(user, email);
     if (!r.ok) {
       toast.push({ text: r.message, tone: 'bad' });
@@ -260,6 +278,7 @@ export function FriendsPage() {
   };
   const add = async (s: FriendSuggestion) => {
     tile(s.userId, 'busy');
+    await ensureSafeShareDefault(user);
     const r = await requestFriend(user, s.userId);
     if (!r.ok) {
       tile(s.userId, 'none');
@@ -267,12 +286,15 @@ export function FriendsPage() {
     }
     tile(s.userId, 'requested');
     toast.push({
-      text: `Request sent to ${s.name.split(' ')[0]}. You pool networks once they accept.`,
+      text: `Request sent to ${s.name.split(' ')[0]}. Nothing is shared until they accept.`,
       tone: 'good',
     });
     // they show under Requested from here on
     await refresh();
   };
+  /** "You and Ana are friends on Orbit now.", and what the student shares with them, so it is never a surprise */
+  const friendsNow = (name: string) =>
+    `You and ${name} are friends on Orbit now.${mode === 'none' ? ` You share no one with ${name.split(' ')[0]} yet.` : ''}`;
   const acceptSuggested = async (s: FriendSuggestion) => {
     if (!s.friendshipId) return;
     tile(s.userId, 'busy');
@@ -282,11 +304,12 @@ export function FriendsPage() {
       return void toast.push({ text: r.message, tone: 'bad' });
     }
     tile(s.userId, 'friends');
-    toast.push({ text: `You and ${r.value.name} are friends on Orbit now.`, tone: 'good' });
+    toast.push({ text: friendsNow(r.value.name), tone: 'good' });
     await refresh();
   };
   const invitePeople = async (s: InviteSuggestion) => {
     tile(s.personId, 'busy');
+    await ensureSafeShareDefault(user);
     const r = await invitePerson(user, s.personId);
     if (!r.ok) {
       tile(s.personId, 'none');
@@ -330,7 +353,7 @@ export function FriendsPage() {
     working.run(`accept:${inv.id}`, 'Accepting…', async () => {
       const r = await acceptFriend(user, { friendshipId: inv.id }, mode, domains);
       if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
-      toast.push({ text: `You and ${r.value.name} are friends on Orbit now.`, tone: 'good' });
+      toast.push({ text: friendsNow(r.value.name), tone: 'good' });
       await refresh();
     });
   const acceptCode = () =>
@@ -342,7 +365,7 @@ export function FriendsPage() {
         setCodeError(r.message);
         return void toast.push({ text: r.message, tone: 'bad' });
       }
-      toast.push({ text: `You and ${r.value.name} are friends on Orbit now.`, tone: 'good' });
+      toast.push({ text: friendsNow(r.value.name), tone: 'good' });
       setParams({});
       await refresh();
     });
@@ -438,13 +461,12 @@ export function FriendsPage() {
       {code && !codeProblem && (
         <Card className="mb-6" data-testid="friends-join">
           <p className="text-[14px]">
-            You were invited to pool networks. Accepting shares your people the same way (
+            You were invited to be friends on Orbit.{' '}
             {mode === 'none'
-              ? 'nothing yet'
+              ? 'Accepting shares no one of yours. You choose who on their row after.'
               : mode === 'all'
-                ? 'everyone you know'
-                : 'only at your chosen companies'}
-            ). Change it any time below.
+                ? 'Accepting shares everyone you know. Change it on their row after.'
+                : 'Accepting shares only people at your chosen companies. Change it on their row after.'}
           </p>
           <Button
             variant="primary"
@@ -464,6 +486,10 @@ export function FriendsPage() {
       )}
       <div className="grid grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-[minmax(0,1fr)_300px] items-start">
         <div className="min-w-0 space-y-10">
+          <p className="text-[14px] text-ink-2 max-w-[62ch]" data-testid="friends-explain">
+            Friends see the name, title and company of each person you share, and how well you know them.
+            Never your emails or notes. {youShare(mode)}
+          </p>
           <FriendSearch onSearch={(q) => void search(q)} />
           {searching && (
             <section data-testid="friends-search-results">

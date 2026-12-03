@@ -2203,19 +2203,24 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await expect(page.getByText('Coming up').locator('..').getByText('Ethan Park')).toBeVisible();
   });
 
-  test('Discover names who could introduce you and lets you write now instead of a warm-up', async ({
-    page,
-  }) => {
+  test('Discover asks the person it names, and lets you write now instead of a warm-up', async ({ page }) => {
     await loadDemo(page);
     await page.goto('discover');
     const intro = page.getByTestId('rec-intro').first();
-    // it names who would introduce the student (the ask to them opens over the list: e2e/flow-places.spec.ts)
-    await expect(intro).toHaveText(/^Intro through \S+$/);
+    // the button asks the person the card names (the ask opens over the list: e2e/flow-places.spec.ts)
+    await expect(intro).toHaveText(/^Ask \S+ for an intro$/);
     const card = page
       .getByTestId('rec-card')
-      .filter({ has: page.getByTestId('rec-write-now') })
+      .filter({ has: page.getByTestId('rec-intro') })
       .first();
-    await expect(card).toContainText(/could introduce you|LinkedIn/);
+    // the text says who: the person on the button, the way in the button asks
+    const asked = (await intro.textContent())!.match(/^Ask (\S+) for an intro$/)![1]!;
+    await expect(card).toContainText(asked);
+    await expect(card.getByTestId('rec-write-now')).toBeVisible();
+    // no card says someone could introduce them while its button says write
+    for (const c of await page.getByTestId('rec-card').all())
+      if (!(await c.getByTestId('rec-intro').count()))
+        await expect(c).not.toContainText(/could introduce you|warmest way in/);
     await card.getByTestId('rec-write-now').click();
     // writing now opens the first message over the list, with no warm-up choice in the way
     const panel = page.getByTestId('draft-panel');

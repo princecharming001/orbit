@@ -338,7 +338,7 @@ export function RequestsSection({
             seed={i.id}
             to={i.personId ? `/people/${i.personId}` : undefined}
             href={i.linkedinUrl}
-            line="Wants to pool networks"
+            line="Wants to be friends"
             testId="friend-request"
           >
             <div className="mt-2 flex items-center gap-2">

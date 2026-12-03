@@ -1570,6 +1570,25 @@ describe('plan 48: the search box takes a job link or a company', () => {
     expect(calls('/roles/company')).toHaveLength(2);
   }, 20_000);
 
+  it('searching a company never changes For you: its count and its list are the same after, Companies too', async () => {
+    api.state.roles = createRolesSim({ step: 4, jobs: [...SAMPLE_JOBS, BASK] });
+    setCompanyPollForTests(20);
+    await buildAndSearch();
+    await choose($('roles-min-fit'), '0');
+    const tab = (i: number) => document.querySelectorAll('[role="tab"]')[i]!.textContent;
+    const before = { forYou: tab(0), companies: tab(3), rows: $$('role-row').length };
+    await search('google');
+    await until(() => $$('role-row').length > 0 && !$('roles-search-line'), 8000);
+    expect(new Set(companies())).toEqual(new Set(['Google']));
+    // what was found lists while they search, and the count of For you stays what it was
+    expect(tab(0)).toBe(before.forYou);
+    expect(tab(3)).toBe(before.companies);
+    await search('');
+    await until(() => !companies().includes('Google') && $$('role-row').length === before.rows);
+    expect(tab(0)).toBe(before.forYou);
+    expect(tab(3)).toBe(before.companies);
+  }, 20_000);
+
   it('a company with no open roles says so plainly, and lists no other company', async () => {
     api.state.roles = createRolesSim({ step: 4, jobs: [...SAMPLE_JOBS, BASK], fetchable: [] });
     setCompanyPollForTests(20);

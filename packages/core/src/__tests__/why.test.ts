@@ -572,7 +572,7 @@ describe('the summary: why this person, now, in one sentence', () => {
       firstName: 'Marcus',
       title: 'Product Designer',
       company: 'Ramp',
-      goal: { company: { name: 'Ramp', priority: 2 } },
+      goal: { company: { name: 'Ramp', priority: 2 as const } },
       now,
     };
     const bare = whyThem({ ...base, warmPath: { name: 'Lena', fullName: 'Lena Novak', id: 'p9' } });

@@ -44,6 +44,7 @@ import {
   type RoleIntro,
   type RolePath,
   saveAppliedNote,
+  tieWords,
   timeSignal,
 } from '../../engine/roles';
 import {
@@ -69,7 +70,6 @@ import { FitRing, factsOf } from './RoleCards';
 import { companyHref } from './RolesTable';
 import { useRolePeople } from './useRolePeople';
 
-const CLOSE_WORDS = ['', 'Light tie', 'Warm tie', 'Strong tie', 'Close tie'];
 const PINNED =
   'sticky top-0 z-10 pt-7 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-5 after:bg-gradient-to-b after:from-canvas after:to-transparent';
 const firstName = (name: string) => name.split(' ')[0] ?? name;
@@ -695,7 +695,7 @@ function WayIn({
       key: `k:${p.id}`,
       person: p,
       // how close they are first: it is why this person, and the part that must not be cut off
-      line: [CLOSE_WORDS[p.level], p.title].filter(Boolean).join(' · '),
+      line: [tieWords(p), p.title].filter(Boolean).join(' · '),
       action: `Ask ${firstName(p.name)} to refer you`,
       testId: 'role-panel-known',
       buttonId: 'role-ask-referral',

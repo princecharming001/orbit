@@ -4,7 +4,7 @@ import { withFakeApi } from './fakeApi';
 import { openDemo } from './helpers';
 
 /**
- * Friends (plan 29 Part A, A7 acceptance): two Orbit users pool their networks against the fake orbit-api. The fake
+ * Friends (plan 29 Part A, A7 acceptance): two Orbit users share who they know against the fake orbit-api. The fake
  * seeds Ana Okafor (120 shared people, six at the targets) through `withFriend`, with one open ask of the student
  * (Lena Novak at Ramp). Both sides run in one browser: the student is signed in, Ana's side is the fake's state.
  */
@@ -180,10 +180,38 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     // no fake clock in this spec, so the demo is built, not put back
     await openDemo(page, { fresh: true });
     await page.goto('friends');
-    await expect(page.getByTestId('friends-needs-account')).toContainText('Friends pool their networks');
+    await expect(page.getByTestId('friends-needs-account')).toContainText(
+      'Friends show each other who they know',
+    );
     await expect(page.getByTestId('ob-google-signin')).toBeVisible();
   });
 });
+
+test.describe('the first friend', () => {
+  test('the page says what a friend sees before the first Add, and Add shares no one', async ({ page }) => {
+    const api = await withFakeApi(page);
+    api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
+    await page.goto('');
+    await page.getByTestId('landing-login').click();
+    await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
+    expect(api.state.friends).toHaveLength(0);
+    await page.goto('friends');
+    // one plain paragraph above the search, with what stays private and what is shared by default
+    const explain = page.getByTestId('friends-explain');
+    await expect(explain).toBeVisible();
+    await expect(explain).toContainText('Never your emails or notes.');
+    await expect(explain).toContainText('You share no one until you choose.');
+    await expect(page.getByTestId('friends-on-orbit').getByTestId('friend-suggestion').first()).toBeVisible();
+    // the safe choice is saved before anything goes out, and never "everyone"
+    await expect.poll(() => api.state.friendShareMode).toBe('none');
+    await page.getByTestId('friend-suggestion-add').first().click();
+    await expect(page.getByTestId('toasts')).toContainText('Nothing is shared until they accept.');
+    expect(api.state.friendFinder.requests).toHaveLength(1);
+    expect(api.state.friendShareMode).toBe('none');
+    for (const text of await page.getByTestId('toasts').allInnerTexts()) expect(text).not.toMatch(/pool/i);
+  });
+});
+
 test.describe('finding friends (plan 37 follow-up, fake orbit-api)', () => {
   test('people on Orbit you may know: Add turns to Requested, an incoming one is accepted in place', async ({
     page,
