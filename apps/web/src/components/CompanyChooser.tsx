@@ -1,8 +1,9 @@
-import { normalizeCompany, type User } from '@orbit/core';
+import { companyDomain, normalizeCompany, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { db } from '../db/schema';
 import { type CompanyOption, companyOptions, pickCompany } from '../engine/companyPick';
+import { bundledLogo } from '../engine/logoImage';
 import { linkedInImageExpired } from '../engine/photos';
 import { cx, Spinner } from '../ui';
 import type { Suggestion } from '../ui/Suggest';
@@ -137,8 +138,11 @@ export function CompanyChooser({
 }
 
 /**
- * Under a target company Orbit has no logo for yet: "Which Triumph?", opening LinkedIn's list to pick the one meant.
- * Gone once the company is settled (picked, named by a position, or found plainly by name, with its logo).
+ * Under a target company Orbit cannot tell yet: "Which Triumph?", opening LinkedIn's list to pick the one meant. Only
+ * when the match is really unsure (no logo of its own, none shipped with the app for a web address Orbit knows for
+ * certain, not settled by a position or a pick) and LinkedIn lists at least one company to choose from: a link that
+ * opens an empty list is no help. Gone once the company is settled (picked, named by a position, or found plainly by
+ * name, with its logo).
  */
 export function UnsettledCompany({
   user,
@@ -156,12 +160,28 @@ export function UnsettledCompany({
       orgId ? db.organizations.get(orgId) : undefined,
       norm ? db.organizations.where('nameNormalized').equals(norm).toArray() : [],
     ]);
-    return [...(byId ? [byId] : []), ...byName].some(
-      (o) => o.linkedinCompanyExact || (!!o.logoUrl && !linkedInImageExpired(o.logoUrl)),
-    );
+    const orgs = [...(byId ? [byId] : []), ...byName];
+    if (orgs.some((o) => o.linkedinCompanyExact || (!!o.logoUrl && !linkedInImageExpired(o.logoUrl))))
+      return true;
+    // a logo the app ships for a web address it knows for certain is that company's, so it is not in doubt
+    const domain = companyDomain(name, { domains: orgs.flatMap((o) => o.domains ?? []), guess: false });
+    return !!domain && !!bundledLogo(domain);
   }, [orgId, name]);
+  // how many companies LinkedIn lists for the name (asked once per company and kept for the visit)
+  const [choices, setChoices] = useState<number>();
+  useEffect(() => {
+    if (settled !== false) return;
+    let live = true;
+    void companyOptions(user, name)
+      .then((r) => live && setChoices(r.ok ? r.options.length : 0))
+      .catch(() => live && setChoices(0));
+    return () => {
+      live = false;
+    };
+  }, [settled, user.id, name]);
   if (settled !== false) return null;
   if (open) return <CompanyChooser user={user} name={name} onDone={() => setOpen(false)} />;
+  if (!choices) return null;
   return (
     <button
       type="button"

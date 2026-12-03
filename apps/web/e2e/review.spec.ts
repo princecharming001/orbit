@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { openDemo } from './helpers';
 
 type Db = {
   __orbitDb: {
@@ -17,12 +18,8 @@ async function sundayDemo(page: Page) {
     (window as unknown as { __ORBIT_REVIEW__: string }).__ORBIT_REVIEW__ = 'on';
     window.open = () => null;
   });
-  await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
+  // the one test on this clock: the demo is built for it (a saved copy would be used once)
+  await openDemo(page, { fresh: true });
   // the student has had Orbit more than a week
   await page.evaluate(async () => {
     const db = (window as unknown as Db).__orbitDb;

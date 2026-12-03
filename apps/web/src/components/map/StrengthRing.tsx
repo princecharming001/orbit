@@ -1,26 +1,26 @@
 import type { ReachPath } from '@orbit/core';
 import { isColdDirect, type WarmReachPath } from '../../engine/graph';
 import { cx } from '../../ui';
-import { ROUTE_SCORE_WHY, routeScore } from './RouteBadge';
+import { directWhy, directWord, ROUTE_SCORE_WHY, routeScore } from './RouteBadge';
 
-const DIRECT_WHY =
-  'Your own tie to them out of 100: how well you know each other, from how much you have been in touch and how recently.';
-
-/** A route's strength in a word: the band, or what kind of route it is. Said on hover and to screen readers. */
+/**
+ * A route's strength in a word that matches its number: the tie's own word when you write to them ("Warm tie",
+ * "Faint tie", the person page's), the band through someone ("Strong route" from 50, "Possible route" from 25, "Long
+ * shot" under it). Said on hover and to screen readers.
+ */
 export function strengthWord(path: WarmReachPath | ReachPath): string {
-  if (isColdDirect(path)) return 'Cold';
-  if (path.hops.length === 1) return 'Direct';
-  if ((path as WarmReachPath).weak) return 'Weaker';
-  return path.band === 'strong' ? 'Strong' : path.band === 'possible' ? 'Possible' : 'Long shot';
+  if (path.hops.length === 1) return directWord(path);
+  if ((path as WarmReachPath).weak) return 'Weaker route';
+  return path.band === 'strong' ? 'Strong route' : path.band === 'possible' ? 'Possible route' : 'Long shot';
 }
 
 const R = 15;
 const C = 2 * Math.PI * R;
 
 /**
- * The route's strength out of 100 as a small ring with the number inside (the Map's route cards, option B): the ring
- * fills to the score in the one accent, deeper for a stronger route and grey for a cold note or a long shot. The word
- * and the why are on hover.
+ * The route's number out of 100 as a small ring with the number inside (the Map's route cards, option B): the ring
+ * fills to the score in the one accent, deeper for a stronger route and grey for a faint tie or a long shot. The
+ * word, the scale and the why are on hover.
  */
 export function StrengthRing({
   path,
@@ -35,18 +35,18 @@ export function StrengthRing({
 }) {
   const score = routeScore(path);
   const word = strengthWord(path);
-  const direct = path.hops.length === 1 && !isColdDirect(path);
-  const stroke =
-    word === 'Cold' || word === 'Long shot'
-      ? 'color-mix(in srgb, var(--color-ink-3) 55%, transparent)'
-      : word === 'Strong' || word === 'Direct'
-        ? 'var(--color-accent)'
-        : 'color-mix(in srgb, var(--color-accent) 60%, transparent)';
+  const direct = path.hops.length === 1;
+  const faint = isColdDirect(path) || word === 'Long shot';
+  const stroke = faint
+    ? 'color-mix(in srgb, var(--color-ink-3) 55%, transparent)'
+    : direct || word === 'Strong route'
+      ? 'var(--color-accent)'
+      : 'color-mix(in srgb, var(--color-accent) 60%, transparent)';
   return (
     <span
       className={cx('relative inline-flex shrink-0', className)}
       style={{ width: size, height: size }}
-      title={`${word}: ${score} of 100. ${direct ? DIRECT_WHY : ROUTE_SCORE_WHY}`}
+      title={`${word}: ${score} of 100. ${direct ? directWhy(path) : ROUTE_SCORE_WHY}`}
       data-testid={testId}
       data-score={score}
       data-word={word}

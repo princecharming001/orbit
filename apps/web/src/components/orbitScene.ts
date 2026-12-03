@@ -443,6 +443,8 @@ export class OrbitScene {
   private labels: LabelSlot[] = [];
   private labelWidth = new Map<string, number>();
   private labelsClipped = 0;
+  /** where the company labels were drawn last frame: x0, y0, x1, y1 each (CSS px in the canvas) */
+  private labelBoxes: number[] = [];
   /** sprites are rebuilt within a few milliseconds per frame, so a zoom or a resize never stalls one frame */
   private spriteBuilds = 0;
   private spriteDeadline = 0;
@@ -1867,6 +1869,15 @@ export class OrbitScene {
       if (v.x + v.pr > x0 && v.x - v.pr < x1 && v.y + v.pr > y0 && v.y - v.pr < y1)
         n += near ? 1 + 5 * Math.max(0, 1 - Math.hypot(v.x - near.x, v.y - near.y) / NEAR_CARD) : 1;
     }
+    return n;
+  }
+
+  /** How many company labels a box (CSS px in the canvas) would cover: the person card keeps off them. */
+  labelsIn(x0: number, y0: number, x1: number, y1: number): number {
+    let n = 0;
+    const b = this.labelBoxes;
+    for (let i = 0; i < b.length; i += 4)
+      if (b[i]! < x1 && b[i + 2]! > x0 && b[i + 1]! < y1 && b[i + 3]! > y0) n++;
     return n;
   }
 
@@ -3422,6 +3433,7 @@ export class OrbitScene {
     const chipOldA = this.chipOld.alpha.value(now);
     const veil = this.fanVeil.value(now);
     let clipped = 0;
+    this.labelBoxes.length = 0;
     // where the count chips are (alpha, x, y, width, height), measured in the chip's own font
     const chips: number[] = [];
     if (chipA > 0.01 || chipOldA > 0.01) {
@@ -3473,6 +3485,7 @@ export class OrbitScene {
           alpha *= 1 - ca;
       }
       if (alpha <= 0.01) continue;
+      if (alpha > 0.3) this.labelBoxes.push(x - half, y - fontPx / 2, x + half, y + fontPx / 2);
       ctx.globalAlpha = alpha;
       ctx.fillText(l.text, x, y);
     }

@@ -437,29 +437,35 @@ test.describe('Map motion', () => {
     }
   });
 
-  test('a search that finds no one says so on the page and shakes the search box', async ({ page }) => {
+  test('a search that finds no one says so once, in the panel, and shakes the search box', async ({
+    page,
+  }) => {
     await loadDemo(page);
     await openMap(page);
     await search(page, 'Zzyzx Nobody');
-    await expect(page.getByTestId('map-legend-line')).toHaveText(
-      'No one matches “Zzyzx Nobody” in your network yet.',
+    // one message in the panel: not also a toast and a different line under the chips
+    await expect(page.getByTestId('map-no-match')).toHaveCount(1);
+    await expect(page.getByTestId('map-no-match')).toContainText(
+      'No one named “Zzyzx Nobody” in your network yet',
     );
+    await expect(page.getByTestId('toasts')).not.toContainText(/no one/i);
+    await expect(page.getByTestId('map-legend-line')).not.toContainText('No one');
     await expect(page.getByTestId('reach-form')).toHaveClass(/shake-x/);
     // typing again takes the miss down (the search stays open in the panel)
     await page.getByTestId('reach-input').fill('Zzy');
-    await expect(page.getByTestId('map-legend-line')).not.toContainText('No one matches');
+    await expect(page.getByTestId('map-no-match')).toHaveCount(0);
     await expect(page.getByTestId('reach-form')).not.toHaveClass(/shake-x/);
   });
 
-  test('a search that finds someone takes down the toast an earlier miss left up', async ({ page }) => {
+  test('a search that finds someone takes down the card an earlier miss left up', async ({ page }) => {
     await loadDemo(page);
     await openMap(page);
-    const toast = page.getByTestId('toasts').getByText(/no one by that name or company/i);
     await search(page, 'Zzyzx Nobody');
-    await expect(toast).toBeVisible();
+    await expect(page.getByTestId('map-no-match')).toBeVisible();
     await search(page, 'Stripe');
     await expect(page.getByTestId('map-legend-line')).toHaveText(/Showing \d+ people at Stripe/);
-    await expect(toast).toHaveCount(0);
+    await expect(page.getByTestId('map-no-match')).toHaveCount(0);
+    await expect(page.getByTestId('toasts')).not.toContainText(/no one/i);
   });
 
   test('the company panel names the same route, with the same hops, that Reach then shows', async ({
@@ -813,7 +819,7 @@ test.describe('Map motion', () => {
     const last = routes.last();
     await expect(last).toContainText('1 hop');
     // the meter says it is a cold note in a word
-    await expect(last.getByTestId('reach-path-score')).toHaveAttribute('data-word', 'Cold');
+    await expect(last.getByTestId('reach-path-score')).toHaveAttribute('data-word', 'Faint tie');
     await expect(note).toContainText(`Route ${await routes.count()}`);
     await last.locator('[data-route-pick]').click();
     await expect(page.getByTestId('map-legend-line')).toHaveText(/only slightly/);
@@ -833,14 +839,14 @@ test.describe('Map motion', () => {
     await expect(page.getByTestId('reach-path').first()).toBeVisible({ timeout: 15_000 });
     await expect.poll(async () => (await mapSnapshot(page)).path.length).toBeGreaterThan(1);
     await search(page, 'Zzqx Corp');
-    await expect(page.getByTestId('map-legend-line')).toHaveText(/No one matches/);
+    await expect(page.getByTestId('map-no-match')).toContainText('You do not know anyone at Zzqx Corp yet');
     await expect(page.getByTestId('reach-path')).toHaveCount(0);
     await expect.poll(async () => (await mapSnapshot(page)).focus).toBe('');
     await mapSettled(page);
     expect((await mapSnapshot(page)).path).toEqual([]);
     await search(page, 'Ines');
     await expect(page.getByTestId('reach-choice').first()).toBeVisible();
-    await expect(page.getByTestId('map-legend-line')).not.toContainText('No one matches');
+    await expect(page.getByTestId('map-no-match')).toHaveCount(0);
     const ines = await page.evaluate(async () => {
       const db = (
         window as unknown as {
@@ -1562,25 +1568,25 @@ test.describe('Map motion with reduced motion', () => {
 test.describe('Map motion on a touch screen', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('a search that finds no one says so in a toast that fits the phone, above the tab bar', async ({
+  test('a search that finds no one says so in one card that fits the phone, with the search box still on screen', async ({
     page,
   }) => {
     await loadDemo(page);
     await openMap(page);
     await search(page, 'Zzyzx Nobody');
-    const toast = page.getByTestId('toasts').locator('> div').first();
-    await expect(toast).toContainText(/no one by that name or company/i);
-    const b = (await toast.boundingBox())!;
+    const card = page.getByTestId('map-no-match');
+    await expect(card).toContainText('No one named “Zzyzx Nobody” in your network yet');
+    await expect(page.getByTestId('toasts')).not.toContainText(/no one/i);
+    await card.scrollIntoViewIfNeeded();
+    const b = (await card.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(8);
     expect(b.x + b.width).toBeLessThanOrEqual(390 - 8);
-    // nothing spills out of the pill, and it clears the tab bar
-    const spills = await toast.evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+    // nothing spills out of the card
+    const spills = await card.evaluate((el) => el.scrollHeight > el.clientHeight + 1);
     expect(spills).toBe(false);
-    const bar = (await page.getByRole('navigation', { name: 'Main' }).last().boundingBox())!;
-    expect(b.y + b.height).toBeLessThanOrEqual(bar.y);
-    // it sits over the search box, so typing again takes it down
+    // typing again takes it down
     await page.getByTestId('reach-input').fill('Zzy');
-    await expect(toast).toHaveCount(0);
+    await expect(card).toHaveCount(0);
   });
 
   test('in Introductions a tapped person is never under their card, and a search replaces them', async ({

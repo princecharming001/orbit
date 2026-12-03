@@ -1,44 +1,15 @@
 import { deflateRawSync } from 'node:zlib';
 import { expect, type Page, type TestInfo, test } from '@playwright/test';
-import { briefWritten, clippedLabels, injectPeople, prepDeckTo, skipQuestions } from './helpers';
-
-async function prep(page: Page) {
-  // The demo is laid out on business days relative to "now" (a Monday chat is not "tomorrow" on a Friday), so pin
-  // the browser to a Tuesday morning; the clock keeps running from there.
-  await page.clock.install({ time: new Date('2026-10-06T10:00:00') });
-  await page.addInitScript(() => {
-    // headless Chromium closes pages on mailto: popups; the app only uses window.open for hand-offs
-    window.open = () => null;
-    // these tests were written around the demo's mail-app hand-off; the demo itself sends through Orbit
-    (window as unknown as { __ORBIT_DEMO_HANDOFF__?: boolean }).__ORBIT_DEMO_HANDOFF__ = true;
-    // the demo keeps Roles here; visitors to the live demo do not see it while it waits on the owner's account
-    (window as unknown as { __ORBIT_DEMO_FEATURES__?: string[] }).__ORBIT_DEMO_FEATURES__ = ['roles'];
-  });
-  page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
-  page.on('console', (m) => {
-    if (m.type() === 'error') console.log('CONSOLE', m.text().slice(0, 300));
-  });
-}
-
-async function loadDemo(page: Page) {
-  await prep(page);
-  await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  // the demo lands on the chat, its home
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, {
-    timeout: 90_000,
-  });
-  await expect(page).toHaveURL(/\/(orbit\/?)?$/);
-}
-
-/** Drafts, where the day's cards live: the messages to send and the other cards that need the student. */
-async function openDrafts(page: Page) {
-  await page.goto('inbox');
-  await expect(page.getByRole('heading', { name: 'Drafts', level: 1 })).toBeVisible();
-}
+import {
+  briefWritten,
+  clippedLabels,
+  injectPeople,
+  loadDemo,
+  openDrafts,
+  prep,
+  prepDeckTo,
+  skipQuestions,
+} from './helpers';
 
 /** A message just opened in the mail app or LinkedIn: a row at the top of To send, open, with "I sent it". */
 const handedOff = (page: Page) => page.getByTestId('drafts-messages');
@@ -468,10 +439,16 @@ async function checkMap(page: Page, info: TestInfo, name: string) {
   const fb = (await finder.boundingBox())!;
   expect(fb.x + fb.width).toBeLessThanOrEqual(vp.width + 1);
   // the whole panel (legend, instructions, path finder) is on screen horizontally, never cut off (UI-07)
-  const panel = (await page.getByTestId('map-panel').boundingBox())!;
-  expect(panel.x).toBeGreaterThanOrEqual(0);
-  expect(panel.x + panel.width).toBeLessThanOrEqual(vp.width + 1);
-  expect(panel.height).toBeGreaterThan(150);
+  const panel = await page.getByTestId('map-panel').boundingBox();
+  if (panel) {
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(vp.width + 1);
+    expect(panel.height).toBeGreaterThan(150);
+  } else {
+    // a phone draws no empty panel under the map: the search above it is all the panel has to show until a search
+    // gives it something
+    expect(vp.width).toBeLessThan(600);
+  }
   await info.attach(`map-${name}-${vp.width}x${vp.height}`, {
     body: await page.screenshot({ fullPage: false }),
     contentType: 'image/png',
@@ -605,7 +582,7 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await expect(route.getByTestId('reach-hop-name').last()).toHaveText('Kenji Watanabe');
     // the route's strength out of 100 as a small ring with the number inside, never a coloured badge
     const ring = route.getByTestId('reach-path-score');
-    await expect(ring).toHaveAttribute('data-word', /^(Strong|Possible|Long shot)$/);
+    await expect(ring).toHaveAttribute('data-word', /^(Strong route|Possible route|Weaker route|Long shot)$/);
     const score = await ring.getAttribute('data-score');
     expect(score).toMatch(/^\d+$/);
     await expect(ring).toHaveText(score!);

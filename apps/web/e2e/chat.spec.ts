@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { prep } from './helpers';
+import { loadDemo as sharedLoadDemo } from './helpers';
 
 /**
  * The chat home against the scripted FakeChatEngine (`?fakeEngine=1`, honoured only under automation; see
@@ -9,16 +9,7 @@ const SHOTS = process.env.CHAT_SHOTS_DIR;
 const shot = (page: Page, name: string) =>
   SHOTS ? page.screenshot({ path: `${SHOTS}/${name}.png` }) : Promise.resolve();
 
-async function loadDemo(page: Page, query = '?fakeEngine=1') {
-  await prep(page);
-  await page.goto(query);
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  // the demo lands on the chat, its home
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
-}
+const loadDemo = (page: Page, query = '?fakeEngine=1') => sharedLoadDemo(page, { query });
 
 async function home(page: Page, query?: string) {
   await loadDemo(page, query);

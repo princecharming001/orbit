@@ -1,19 +1,12 @@
 import { expect, type Page, test } from '@playwright/test';
-import { prep } from './helpers';
+import { loadDemo } from './helpers';
 
 /**
  * Tap-to-answer choices and the inline setup widgets, against the scripted FakeChatEngine (`?fakeEngine=1`; the trigger
  * phrases are listed in src/chat/testing/fakeEngine.ts). The widgets themselves run the app's real engine code.
  */
 async function home(page: Page) {
-  await prep(page);
-  await page.goto('?fakeEngine=1');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  // the demo lands on the chat, its home
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
+  await loadDemo(page, { query: '?fakeEngine=1' });
   await page.goto('');
   await expect(page.getByTestId('greeting')).toBeVisible();
 }

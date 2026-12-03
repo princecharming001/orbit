@@ -304,9 +304,10 @@ describe('evidenceFrom', () => {
 describe('routes and People who know them, weighed by every hop (plan 21 §11)', () => {
   it('ranks Jai, who trades comments with Arlan, above Noah, who is only connected — and the student can undo it', async () => {
     let { g } = await buildReachGraph(user.id, NOW);
-    let paths = reachPersonIn(g, ARLAN.id, 3, candidates);
-    // before any reading: the student's own ties decide
+    let paths = reachPersonIn(g, ARLAN.id, 3, candidates, { all: true });
+    // before any reading: the student's own ties decide (Jai's route is under the floor, so only "all" lists it)
     expect(paths.map((p) => p.hops[0]!.toId)).toEqual([NOAH.id, JAI.id]);
+    expect(reachPersonIn(g, ARLAN.id, 3, candidates).map((p) => p.hops[0]!.toId)).toEqual([NOAH.id]);
 
     await checkHops(user, ARLAN, [JAI, NOAH], { reader: linkedIn(), now: NOW });
     ({ g } = await buildReachGraph(user.id, NOW));

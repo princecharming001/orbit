@@ -18,7 +18,15 @@ test.describe('the company page', () => {
     test.setTimeout(120_000);
     await loadDemo(page);
     await openStripe(page);
-    await expect(page.getByTestId('company-stat')).toHaveCount(4);
+    await expect(page.getByTestId('company-stat')).toHaveCount(5);
+    // the bulk button counts the people written to directly, never "you know" (that tile counts every tie there)
+    const bulk = page.getByTestId('company-write-all');
+    await expect(bulk).toHaveText(/^Write to the \d+ directly$/);
+    const direct = await page
+      .getByTestId('company-person-action')
+      .filter({ hasText: /^Write to / })
+      .count();
+    expect(await bulk.innerText()).toBe(`Write to the ${direct} directly`);
     const chips = page.getByTestId('company-team-chip');
     await expect(chips.first()).toHaveText('All teams');
     expect(await chips.count()).toBeGreaterThan(1);

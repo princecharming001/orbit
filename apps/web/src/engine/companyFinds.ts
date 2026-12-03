@@ -43,7 +43,7 @@ import type { LinkedInFound } from '../integrations/unipile';
 import { startWarmUpOrOutreach } from './brief';
 import { discoverSearchesLeft, noteDiscoverLimit, takeDiscoverSearch } from './discoverFeed';
 import { budgetLeft, readBudget, spend } from './enrichment/store';
-import type { CompanyReach } from './graph';
+import { type CompanyReach, ROUTE_LONG_SHOT } from './graph';
 import {
   addLinkedInFound,
   type FoundView,
@@ -54,8 +54,8 @@ import {
 } from './linkedinSearch';
 import { orbitRunsWarmUp } from './warmupAuto';
 
-/** A way in this weak or weaker is a long shot (the badge's "Long shot", a faint first tie): the find runs anyway. */
-export const FAINT_ROUTE_SCORE = 0.15;
+/** A way in under this is a long shot (the badge's "Long shot", on the badge's scale): the find runs anyway. */
+export const FAINT_ROUTE_SCORE = ROUTE_LONG_SHOT;
 /** The student's own tie at or above this is someone they know there (DIRECT_TIE_SCORE out of 100). */
 export const KNOWN_TIE_SCORE = DIRECT_TIE_SCORE / 100;
 

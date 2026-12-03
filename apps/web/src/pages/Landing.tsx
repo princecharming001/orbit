@@ -50,6 +50,10 @@ export function Landing() {
     if (prompt && !window.confirm(prompt)) return;
     setBusy('Preparing demo…');
     const u = await loadDemo({ reset: true, onProgress: (m) => setBusy(`${m}…`) });
+    // The end-to-end tests save the demo here, as it was just built and before the app opens on it, and put that copy
+    // back in later tests instead of building it again (e2e/demoSnapshot.ts). Only under automation.
+    if (navigator.webdriver)
+      await (window as unknown as { __orbitDemoBuilt?: () => Promise<void> }).__orbitDemoBuilt?.();
     await setUserId(u.id);
     nav('/');
   };
