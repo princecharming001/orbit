@@ -37,7 +37,8 @@ import { db } from '../db/schema';
 import { isMessageSuggestion } from './brief';
 import { outreachFunnel } from './callsWeek';
 import { loadPointContext, whySignalsFor } from './personPoints';
-import { introducerIdFor } from './recommend';
+import { reachOutCandidates, reachOutWorthIt } from './reachOut';
+import { introducerIdFor, isColdRecommendation, waitingOnThem } from './recommend';
 import { type PersonSnapshot, restorePerson, snapshotPerson } from './send';
 import {
   answersSince,
@@ -452,31 +453,37 @@ export async function morningDeck(
       href: `/people/${p.id}`,
       personId: p.id,
     });
-  // Discover's best picks fill what is left, while the list is short
-  const picks = recs
-    .filter((r) => visible(r.personId) && byId.has(r.personId))
-    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
-  // each pick says why in the sentence its Discover card leads with, read from the person as Orbit knows them now
+  // Discover's best picks fill what is left, while the list is short: the same people in the same order as the cards
+  // on Discover for people already in Orbit (one rank, one set of rules: engine/reachOut.ts, audit NU-14)
+  const inChat = new Set(chats.map((c) => c.personId));
+  const picks = reachOutCandidates(
+    recs.filter((r) => visible(r.personId)),
+    byId,
+    inChat,
+  );
+  // each pick says why in the sentence its Discover card leads with, read from the person as Orbit knows them now;
+  // a few more than there is room for are read, since one without a reason to be suggested is skipped as it is there
   const room = Math.max(0, MORNING_MAX_MOVES - moves.length);
-  const pickIds = picks.slice(0, room + 4).map((r) => r.personId);
-  const pointCtx = pickIds.length
-    ? await loadPointContext({ ...user, school: user.school ?? '' }, pickIds, now, people)
+  const looked = picks.slice(0, room + 8);
+  const pointCtx = looked.length
+    ? await loadPointContext(
+        { ...user, school: user.school ?? '' },
+        looked.map((c) => c.person.id),
+        now,
+        people,
+      )
     : undefined;
-  for (const r of picks) {
+  for (const { rec: r, person: p } of looked) {
     if (moves.length >= MORNING_MAX_MOVES) break;
-    const p = byId.get(r.personId)!;
+    if (!pointCtx) break;
+    // the introducer is named only for someone Orbit would ask them about, as on Discover's card
     const introId = introducerIdFor(r);
-    const why =
-      pointCtx?.forIds.has(p.id) &&
-      whyThem(
-        whySignalsFor(
-          p,
-          r,
-          { ...pointCtx, dossier: pointCtx.dossiers.get(p.id) },
-          introId ? byId.get(introId) : undefined,
-        ),
-        { filler: false },
-      );
+    const introducer = introId && isColdRecommendation(p, r) ? byId.get(introId) : undefined;
+    const why = whyThem(
+      whySignalsFor(p, r, { ...pointCtx, dossier: pointCtx.dossiers.get(p.id) }, introducer),
+      { filler: false },
+    );
+    if (!reachOutWorthIt({ rec: r }, why, waitingOnThem(p.id, pointCtx.touchpoints, now))) continue;
     // without it, a reason saved with the recommendation, said only while it still holds (an alum label taken off
     // since), the most specific one first (a target company or an alum in the field before the role alone)
     const reason = cardReason(r.reasons.filter((x) => reasonHolds(x, p)));
