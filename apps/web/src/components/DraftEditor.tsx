@@ -377,6 +377,16 @@ export function DraftEditor({
   // an address Orbit built or guessed for them: said beside it, quietly, before anything is sent
   const toNote = isLinkedIn ? undefined : addressNote(person ?? undefined, draft.toEmail);
   const connectionNote = isConnectionNote(draft, person ?? undefined, chats ?? []);
+  // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person)
+  const whereNote = (
+    <p
+      className="mb-2 min-w-0 truncate text-[12.5px] text-ink-3"
+      title={whereLine(draft, person ?? undefined, { connectionNote })}
+      data-testid="draft-where"
+    >
+      {whereLine(draft, person ?? undefined, { connectionNote })}
+    </p>
+  );
   const needs = (draft.needsInput ?? []).filter((n): n is PromptNeed => n !== 'post' && n !== 'resume');
   // the line Orbit can stand behind (from their LinkedIn headline, else their company), already in the box
   const whyThem =
@@ -832,6 +842,7 @@ export function DraftEditor({
     const note = isLinkedIn && connectionNote;
     return (
       <div className="text-[13.5px]">
+        {draft.channel !== 'gmail' && whereNote}
         {thread && user && (
           <ThreadContext userId={user.id} personId={draft.personId} firstName={first} className="mb-2" />
         )}
@@ -926,6 +937,19 @@ export function DraftEditor({
                 )}
               </span>
             </div>
+            {envelope.threaded && envelope.subject && (
+              // a reply keeps its thread's subject: shown, not editable
+              <div className="flex items-center gap-3 px-1 py-2">
+                <span className="w-14 shrink-0 text-[12.5px] text-ink-3">Subject</span>
+                <span
+                  className="min-w-0 truncate text-[13.5px]"
+                  title={envelope.subject}
+                  data-testid="draft-subject-kept"
+                >
+                  {envelope.subject}
+                </span>
+              </div>
+            )}
             {!envelope.threaded && (
               <div className="flex items-center gap-3 px-1 py-1">
                 <label htmlFor={`subject-${draft.id}`} className="w-14 shrink-0 text-[12.5px] text-ink-3">
@@ -1076,6 +1100,8 @@ export function DraftEditor({
   }
   return (
     <div>
+      {/* a card names its person but not the channel; where the To line is shown, it says it */}
+      {!thread && whereNote}
       {needs.length > 0 && (
         <div
           className="mb-3 rounded-lg border border-warn/40 bg-warn/5 p-3 text-[13px]"
@@ -1175,6 +1201,15 @@ export function DraftEditor({
               </span>
             )}
             {user && <HistoryPeek userId={user.id} personId={draft.personId} firstName={first} />}
+          </div>
+        )}
+        {!isLinkedIn && envelope.threaded && envelope.subject && (
+          // a reply keeps its thread's subject: shown, not editable
+          <div className="flex items-center gap-3 border-b border-line-2 py-2 text-[14px]">
+            <span className="w-[62px] shrink-0 text-[13px] text-ink-3">Subject</span>
+            <span className="min-w-0 flex-1 truncate font-medium" title={envelope.subject} data-testid="draft-subject-kept">
+              {envelope.subject}
+            </span>
           </div>
         )}
         {!isLinkedIn && !envelope.threaded && (
@@ -1383,6 +1418,34 @@ function keptSendError(draft: OutboundMessage, linkedInSends: boolean): string |
   if (!kept || draft.channel !== 'linkedin' || !/^[a-z][a-z0-9_]*$/.test(kept)) return kept;
   if (kept === NOT_CONNECTED_CODE) return linkedInSends ? undefined : LINKEDIN_BLOCKS.not_connected.text;
   return linkedinSendError(kept);
+}
+
+/**
+ * Where this message goes, in one quiet line above it: "Email to lena@ramp.com", "LinkedIn message to Lena Novak".
+ * An email names the address (the name when there is none yet); the rest name the person, and a connection note says so.
+ */
+export function whereLine(
+  draft: Pick<OutboundMessage, 'channel' | 'toEmail'>,
+  person: Pick<Person, 'displayName' | 'firstName' | 'primaryEmail'> | undefined,
+  opts: { connectionNote?: boolean } = {},
+): string {
+  const name = person?.displayName || person?.firstName || 'them';
+  switch (draft.channel) {
+    case 'gmail': {
+      const address = draft.toEmail ?? person?.primaryEmail;
+      return address ? `Email to ${address}` : `Email to ${name}, no address yet`;
+    }
+    case 'linkedin':
+      return `${opts.connectionNote ? 'LinkedIn connection note' : 'LinkedIn message'} to ${name}`;
+    case 'imessage':
+      return `Text to ${name}`;
+    case 'instagram':
+      return `Instagram message to ${name}`;
+    case 'x':
+      return `X message to ${name}`;
+    default:
+      return `Message to ${name}`;
+  }
 }
 
 /** Where a message waiting for "I sent it" went: "opened in LinkedIn", "opened in your mail app", "copied for Gmail". */
