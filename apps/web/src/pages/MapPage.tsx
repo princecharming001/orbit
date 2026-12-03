@@ -19,10 +19,21 @@ import {
   orbitGroupKey,
   STAGE_LABELS,
   storedConnector,
+  TIE_BAND_LABELS,
+  tieBand,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Building2, X } from 'lucide-react';
-import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type CSSProperties,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddTargetCompany, TargetToggle } from '../components/AddTargetCompany';
 import { useAskIntro } from '../components/askIntro';
@@ -33,7 +44,9 @@ import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { CompanyRoutes, PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
 import { LensList } from '../components/map/LensList';
+import { MapHelpButton, MapLegend, useMapLegend } from '../components/map/MapHelp';
 import { MapPersonCard } from '../components/map/MapPersonCard';
+import { type MissView, NoMatch } from '../components/map/NoMatch';
 import { ReachMutuals } from '../components/map/ReachMutuals';
 import { ReachSearch } from '../components/map/ReachSearch';
 import { RouteCard } from '../components/map/RouteCard';
@@ -52,6 +65,7 @@ import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { draftMessage } from '../engine/brief';
 import { hasWarmPath, longShots } from '../engine/companyFinds';
+import { useFeature } from '../engine/features';
 import {
   buildReachGraph,
   type CompanyReach,
@@ -70,6 +84,14 @@ import {
 } from '../engine/graph';
 import { checkHops, checkState, hopEvidenceVersion, subscribeHopEvidence } from '../engine/hopEvidence';
 import { addLinkedInFound, type FoundView } from '../engine/linkedinSearch';
+import {
+  didYouMean,
+  findMapPeople,
+  type Guess,
+  type MapAsk,
+  missKind,
+  parseMapQuery,
+} from '../engine/mapSearch';
 import { subscribePairNotes } from '../engine/pairNotes';
 import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
@@ -85,6 +107,12 @@ import { Avatar, Button, Card, Chip, cx, LinkedInMark, StateCard, useToast, useW
 
 type Filter = 'all' | 'targets' | 'alumni' | 'chats' | 'recent' | 'intros';
 
+type AnswerBody =
+  | { kind: 'miss'; view: MissView }
+  /** a role or alumni search: `ids` is undefined while the network is being read */
+  | { kind: 'ask'; ask: MapAsk; ids?: string[] };
+type Answer = AnswerBody & { q: string; n: number };
+
 const FILTERS: [Filter, string][] = [
   ['all', 'Everyone'],
   ['targets', 'Target companies'],
@@ -93,6 +121,9 @@ const FILTERS: [Filter, string][] = [
   ['recent', 'Last 90 days'],
   ['intros', 'Introductions'],
 ];
+
+/** The side panel's width until the student drags it. */
+const PANEL_W = 320;
 
 /** How many people the pending-suggestion ripple marks at most: those behind the highest-priority suggestions. */
 const RIPPLE_TOP = 3;
@@ -127,20 +158,41 @@ export function MapPage() {
   const { userId, user } = useSession();
   // why a route goes through someone: hidden unless the student turned explanations on
   const reasons = useShowReasoning();
-  // the side panel's width, dragged by its edge: at least 300px, and the orbit always keeps 440px
+  // the side panel's width, dragged by its edge: at least 280px, and the orbit keeps 440px where there is room.
+  // 320 to start, so a 1024 px window (776 px of page) holds the orbit and the panel side by side
   const splitRef = useRef<HTMLDivElement>(null);
   const panel = useResizableWidth(
     'orbit:map-panel-width',
-    { initial: 380, min: 300, reserve: 440 },
+    { initial: PANEL_W, min: 280, reserve: 440 },
     splitRef,
   );
   const [params, setParams] = useSearchParams();
   const nav = useNavigate();
+  useLayoutEffect(() => {
+    const el = splitRef.current;
+    if (!el) return;
+    const measure = () => {
+      const handle = el.querySelector('[role="separator"]');
+      setWide(!!handle && getComputedStyle(handle).display !== 'none');
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const toast = useToast();
   // one slow click at a time on the map (an intro request, adding someone from LinkedIn), each with its spinner
   const working = useWorking();
   const reachParam = params.get('reach');
   const touch = useCoarsePointer();
+  // what the marks mean: open the first visit, one tap under the "?" after that
+  const legendHelp = useMapLegend();
+  // Roles is hidden in the public demo: nothing offers it there
+  const rolesOn = useFeature('roles', userId);
+  // whether the panel sits beside the map (asked of the page's own layout, so the two never disagree), and the
+  // place above the map where the search goes when it does not
+  const [wide, setWide] = useState<boolean>();
+  const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
   // the lens and the search words are kept while the student is away (state/viewState): back from a profile, the
   // map is the map they left
   const [query, setQuery] = useViewState(`map:q:${userId ?? ''}`, '');
@@ -181,19 +233,27 @@ export function MapPage() {
   const [hover, setHover] = useState<string>();
   // where the person card goes: beside the dot, or at the top or bottom of a narrow map (the map picks it)
   const [hoverPlace, setHoverPlace] = useState<CardPlace>({ at: 'bottom', y: 0 });
-  // a search that found no one: the line under the filters says so and the search box shakes once
-  const [missed, setMissed] = useState<{ q: string; n: number }>();
-  // the toast a search that found no one left up: the next search takes it down, so the screen never contradicts itself
+  // what the last search answered when it was not a person or a company: no one (one card in the panel, and the
+  // search box shakes once), or the people a role or alumni search matched (listed in the panel, lit on the map).
+  // `n` counts searches, so each miss replays the shake.
+  const [answer, setAnswer] = useState<Answer>();
+  const answerRef = useRef(answer);
+  answerRef.current = answer;
+  // a search inside the introductions view that found no one: the line under the filters says so
+  const [webMiss, setWebMiss] = useState<{ q: string; n: number }>();
+  // the toast a failed lookup left up: the next search takes it down, so the screen never contradicts itself
   const missToast = useRef(0);
-  const clearMiss = () => {
+  const clearToast = () => {
     if (missToast.current) toast.dismiss(missToast.current);
     missToast.current = 0;
   };
-  const sayMiss = (q: string, text: string, ttl: number) => {
-    setMissed((m) => ({ q: q.trim(), n: (m?.n ?? 0) + 1 }));
-    clearMiss();
-    missToast.current = toast.push({ text, ttl });
+  const clearMiss = () => {
+    clearToast();
+    setAnswer(undefined);
+    setWebMiss(undefined);
   };
+  const say = (a: AnswerBody, q: string) =>
+    setAnswer((prev) => ({ ...a, q: q.trim(), n: (prev?.n ?? 0) + 1 }) as Answer);
   /** company lists in the panel show six people until the student asks for all of them */
   const [showAll, setShowAll] = useState<string>();
   // a search inside the introductions view: a person or a company the map turns to
@@ -358,14 +418,14 @@ export function MapPage() {
     };
   }, [isTarget, schoolOf, stages]);
   const lensCounts = useMemo(() => {
-    const c = { targets: 0, alumni: schoolOf.size, chats: 0, recent: 0 };
+    // Target companies counts companies (the others count people, which their names say): "Target companies 6"
+    const c = { targets: tcs.length, alumni: schoolOf.size, chats: 0, recent: 0 };
     for (const p of visible) {
-      if (inLens.targets(p)) c.targets++;
       if (inLens.chats(p)) c.chats++;
       if (inLens.recent(p)) c.recent++;
     }
     return c;
-  }, [visible, inLens, schoolOf]);
+  }, [visible, inLens, schoolOf, tcs.length]);
   const lensPeople = useMemo(() => {
     if (filter === 'all' || filter === 'intros') return [];
     const list = visible
@@ -398,6 +458,11 @@ export function MapPage() {
         .map((p) => p.id),
     );
   }, [choices, visible, orgMap]);
+  // a role or alumni search lights the people it matched, until one is opened
+  const askIds = useMemo(
+    () => (answer?.kind === 'ask' && answer.ids?.length && !target ? new Set(answer.ids) : undefined),
+    [answer, target],
+  );
   // Target companies: their wedges are tinted, and the panel lists them so one click turns the map to it
   const targetGroups = useMemo(() => {
     if (filter !== 'targets') return undefined;
@@ -531,6 +596,7 @@ export function MapPage() {
   })();
   const reachMode = !!reachParam;
   const webMode = filter === 'intros' && !reachMode;
+  const typedQuery = query.trim();
   const suggestions = useMemo(() => {
     const q = query.trim();
     if (q.length < 1 || !peopleQ || !orgsQ) return [];
@@ -560,6 +626,20 @@ export function MapPage() {
     // people Orbit can name: an address handle or an initial is no one to reach
     return rankReachTargets(q, peopleQ.filter(named), orgsQ).slice(0, 6);
   }, [query, peopleQ, orgsQ, webMode, web, byId]);
+  // the student's own companies, so "Stripe engineers" finds the company without an "at"
+  const companyNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const o of orgs) names.add(o.name);
+    for (const p of visible) if (p.currentOrganizationRaw) names.add(p.currentOrganizationRaw);
+    return [...names];
+  }, [orgs, visible]);
+  // words that read as a search for people ("engineer at Stripe") get a row of their own above the names, unless a
+  // name or a company starts with them
+  const askRow = useMemo(() => {
+    const q = query.trim();
+    if (webMode || !q || suggestions.some((c) => c.score >= 80)) return undefined;
+    return parseMapQuery(q, companyNames);
+  }, [query, webMode, suggestions, companyNames]);
   const pickSuggestion = (c: ReachCandidate) => {
     setQuery(c.label);
     clearMiss();
@@ -577,11 +657,14 @@ export function MapPage() {
         setCompanyFocus(undefined);
         setCompany(undefined);
         setChoices(undefined);
+        setAnswer(undefined);
       }
       return;
     }
     viewReq.current++;
-    clearMiss();
+    // a role or alumni search's list stays behind the person opened from it, so Back returns to it
+    if (answerRef.current?.kind === 'ask') clearToast();
+    else clearMiss();
     let cancelled = false;
     (async () => {
       const p = await db.people.get(reachParam);
@@ -794,7 +877,7 @@ export function MapPage() {
         label:
           orgMap.get(atCompany.currentOrganizationId ?? '')?.name ?? atCompany.currentOrganizationRaw ?? q,
       });
-    sayMiss(q, 'No one by that name or company in your introductions yet.', 4000);
+    setWebMiss((m) => ({ q: q.trim(), n: (m?.n ?? 0) + 1 }));
   };
   /** A job link (or "Software Engineer Intern at Stripe"): the posting read, the plan built, shown in the panel. */
   const openJob = async (q: string) => {
@@ -850,6 +933,24 @@ export function MapPage() {
     setJob(undefined);
     void openCompany(companyParam ?? planFrom, companyParam ?? planFrom);
   }, [planParam, planFrom]);
+  /** The panel shows no route, company or earlier answer: what the last search showed is gone before a new one lands. */
+  const leaveView = () => {
+    setTarget(undefined);
+    setCompanyFocus(undefined);
+    setCompany(undefined);
+    setChoices(undefined);
+    setPaths([]);
+  };
+  /** "software engineer at Stripe", "Cornell alumni at Figma": the people in the network who match, listed and lit. */
+  const runAsk = async (q: string, ask: MapAsk, req: number) => {
+    if (!user) return;
+    leaveView();
+    if (reachParam !== '1' || params.get('company')) setParams({ reach: '1' });
+    say({ kind: 'ask', ask }, q);
+    const found = await findMapPeople(user, ask, new Set(byId.keys())).catch(() => ({ ids: [] as string[] }));
+    if (viewReq.current !== req) return;
+    say({ kind: 'ask', ask, ids: found.ids }, q);
+  };
   const runSearch = async (q: string) => {
     if (!userId || !q.trim()) return;
     setPlanFrom(undefined);
@@ -864,10 +965,19 @@ export function MapPage() {
         ? [peopleQ, orgsQ]
         : await Promise.all([db.people.where('userId').equals(userId).toArray(), db.organizations.toArray()]);
     if (viewReq.current !== req) return;
-    const cands = rankReachTargets(q, allPeople.filter(named), allOrgs);
-    if (cands.length && isUnambiguous(cands)) return choose(cands[0]!);
+    const known = allPeople.filter(named);
+    const cands = rankReachTargets(q, known, allOrgs);
+    // a name or a company that starts with the words wins; a sentence ("engineer at Stripe") is a search for people
+    const ask = cands.some((c) => c.score >= 80) ? undefined : parseMapQuery(q, companyNames);
+    if (ask) return runAsk(q, ask, req);
+    if (cands.length && isUnambiguous(cands)) {
+      // the box says who was chosen, never the first letters typed
+      setQuery(cands[0]!.label);
+      return choose(cands[0]!);
+    }
     if (cands.length) {
-      // several plausible matches ("go" could be Google or Goldman Sachs): let the student pick
+      // several plausible matches ("Priya" is five people, "go" Google or Goldman Sachs): the student picks, never
+      // the first of them
       setTarget(undefined);
       setCompanyFocus(undefined);
       setCompany(undefined);
@@ -880,18 +990,18 @@ export function MapPage() {
     const tc = norm ? tcs.find((t) => normalizeCompany(t.nameRaw) === norm) : undefined;
     if (tc) return openCompany(tc.organizationId ?? tc.nameRaw, tc.nameRaw);
     // the route or company the last search showed goes, so the map and the panel never answer an older question
-    setTarget(undefined);
-    setCompanyFocus(undefined);
-    setCompany(undefined);
-    setChoices(undefined);
-    setPaths([]);
+    leaveView();
     if (reachParam && reachParam !== '1') setParams({ reach: '1' });
-    else if (params.get('company')) setParams({ reach: '1' });
-    sayMiss(
-      q,
-      'No one by that name or company in your network yet. Add them from LinkedIn or Discover.',
-      5000,
-    );
+    else if (params.get('company') || !reachParam) setParams({ reach: '1' });
+    // one answer, in the panel: a spelling it is close to, or a company or name the student has no one at
+    const guesses = didYouMean(q, known, allOrgs);
+    say({ kind: 'miss', view: { kind: missKind(q), q: q.trim(), guesses } }, q);
+  };
+  /** "Did you mean Zara Fischer?": picked, the box says so and the search goes on with the right name. */
+  const pickGuess = (g: Guess) => {
+    setQuery(g.label);
+    clearMiss();
+    choose({ kind: g.kind, id: g.id, label: g.label, score: 100 });
   };
   /** Take a company off the targets, with an Undo that puts it back as it was. */
   // words carried over from another page's search box (Discover's "Find an intro on the Map"): searched at once,
@@ -1004,6 +1114,9 @@ export function MapPage() {
     return [n, warm];
   }, [companyKey, visible, orgMap]);
   const status = paths === undefined ? 'searching' : paths.length ? 'found' : 'none';
+  // something is answered: a route, a company, several matches, a plan, a role search. The first letter typed is not
+  // an answer, so the heading and the lenses stay where they are until there is one (no jump at the first letter)
+  const resultOpen = reachMode && !!(target || companyFocus || choices || job || answer);
   // a faint tie the student has to the target, offered after the warmer routes: the panel says why it comes last
   const coldDirect = paths?.find((p, i) => i > 0 && isColdDirect(p));
   const routeIds = current ? ['user', ...current.hops.map((h) => h.toId)].join('>') : '';
@@ -1031,10 +1144,14 @@ export function MapPage() {
   );
   // one line under the filters that says what the map shows, in words, whenever it changes
   const legend = (() => {
-    if (missed && missed.q === query.trim())
-      return `No one matches “${missed.q}” ${webMode ? 'in your introductions' : 'in your network'} yet.`;
+    if (webMiss && webMiss.q === typedQuery)
+      return `No one matches “${webMiss.q}” in your introductions yet.`;
     if (newsLine && !reachMode) return newsLine;
     if (reachMode) {
+      if (answer?.kind === 'ask' && !target)
+        return answer.ids
+          ? `Showing ${plural(answer.ids.length, 'person', 'people')} who match.`
+          : 'Looking through your network.';
       if (job?.state === 'reading') return 'Reading the posting.';
       if (job?.state === 'plan' && jobPlan)
         return `Your plan for ${jobPlan.posting.company}, lit on the map.`;
@@ -1090,6 +1207,54 @@ export function MapPage() {
   // a chain lit from the map, in words, unless the list already says exactly that
   const chainSentence = webLit ? describeIntroChain(web, webLit, nameOf) : '';
   const litSentence = stories.some((s) => s.text === chainSentence) ? '' : chainSentence;
+  // the search box, one element wherever it sits: pinned at the top of the panel beside the map, above the map on
+  // a narrow screen (the panel is then under the map, where a phone would never see it)
+  const searchBox = user && (
+    // the one search on the map, where the student acts: people and companies in their network as they type, people
+    // on LinkedIn once they pause; in the introductions view, the people in the web
+    <ReachSearch
+      className={wide === false ? 'border-b border-line px-4 pb-2 pt-3' : undefined}
+      shake={
+        webMiss && webMiss.q === typedQuery
+          ? webMiss.n
+          : answer &&
+              answer.q === typedQuery &&
+              (answer.kind === 'miss' || (answer.kind === 'ask' && answer.ids?.length === 0))
+            ? answer.n
+            : 0
+      }
+      user={user}
+      query={query}
+      onQuery={(q) => {
+        setQuery(q);
+        clearMiss();
+        if (webMode) {
+          if (!q) setWebFocus(undefined);
+          return;
+        }
+        // a search goes on in Reach, where its results have room
+        if (q.trim() && !reachMode) setParams({ reach: '1' });
+      }}
+      network={suggestions}
+      byId={peopleById}
+      onPick={pickSuggestion}
+      onPickLinkedIn={(f) => void chooseLinkedIn(f)}
+      adding={!!working.busy?.startsWith('linkedin:')}
+      onSubmit={(q) => void runSearch(q)}
+      ask={askRow}
+      compact={!!(target || companyFocus || choices || answer)}
+      // what the box takes, in few words (a longer one is cut off by the side column's box)
+      placeholder={webMode ? 'Search your introductions' : 'Name, company or role at company'}
+      hint={reachMode ? undefined : null}
+      linkedIn={!webMode}
+      autoFocus={reachMode}
+    />
+  );
+  // on a narrow screen with something open, the map stays at the top while the routes scroll under it, with a way
+  // out and the route it shows in words: choosing another route never leaves the student looking at the wrong map
+  const stuck = wide === false && !!(target || companyFocus || choices || job || answer?.kind === 'ask');
+  // a search that found no one: the map is shorter, so the answer is on the first screen and not below the fold
+  const shortStage = wide === false && !stuck && !!answer;
   return (
     <div className="flex flex-col lg:flex-1 lg:min-h-0" data-testid="map-page">
       {/* an intro request or a message started here opens over the map, and closes when it is sent */}
@@ -1097,19 +1262,37 @@ export function MapPage() {
       <div className="px-4 md:px-8 xl:px-10 pt-5 pb-3 flex flex-wrap items-center gap-2 border-b border-line bg-canvas">
         <div className="min-w-0">
           <h1 className="text-[24px] font-normal tracking-[-0.02em]">
-            {reachMode ? 'Reach' : webMode ? 'Introductions' : 'Your orbit'}
+            {resultOpen ? 'Reach' : webMode ? 'Introductions' : 'Your orbit'}
           </h1>
-          {!reachMode && !webMode && <p className="text-[12px] text-ink-3">{visible.length} people</p>}
+          {!resultOpen && !webMode && (
+            <p className="min-h-[18px] text-[12px] text-ink-3" data-testid="map-people-count">
+              {loading ? (
+                // no "0 people" while the network is still being read
+                <span
+                  className="mt-1 inline-block h-3 w-16 animate-pulse rounded bg-canvas-2 align-middle"
+                  aria-hidden
+                />
+              ) : (
+                `${visible.length} people`
+              )}
+            </p>
+          )}
         </div>
-        <div className="w-full @[40rem]:w-auto @[40rem]:ml-auto flex items-center gap-2">
-          {reachMode && (
+        <div className="ml-auto flex items-center gap-1">
+          <MapHelpButton open={legendHelp.open} onClick={legendHelp.toggle} />
+          {resultOpen && !stuck && (
             <Button variant="ghost" size="sm" className={TAP} onClick={exitReach}>
               <X size={14} /> Exit reach
             </Button>
           )}
         </div>
-        {!reachMode && (
-          <div className="w-full flex flex-wrap gap-1.5 mt-1" role="group" aria-label="Show">
+        {!resultOpen && (
+          <div
+            // on a narrow screen the lenses are one row to swipe, not three rows pushing the search and the map down
+            className="w-full flex flex-wrap gap-1.5 mt-1 @max-[44rem]:-mx-4 @max-[44rem]:w-[calc(100%+2rem)] @max-[44rem]:flex-nowrap @max-[44rem]:overflow-x-auto @max-[44rem]:px-4 @max-[44rem]:[scrollbar-width:none]"
+            role="group"
+            aria-label="Show"
+          >
             {FILTERS.map(([k, l]) => (
               <button
                 key={k}
@@ -1125,91 +1308,135 @@ export function MapPage() {
                 data-testid={`map-filter-${k}`}
               >
                 {l}
-                {k !== 'all' && k !== 'intros' && !loading && (
+                {k !== 'all' && k !== 'intros' && (
                   <span
                     className={cx('ml-1.5 tabular', filter === k ? 'text-white/70' : 'text-ink-3')}
                     data-testid={`map-count-${k}`}
                   >
-                    {k === 'alumni' && !schoolsReady ? '' : lensCounts[k]}
+                    {loading || (k === 'alumni' && !schoolsReady && !!user?.school) ? (
+                      // the count is on its way: the chip keeps its width, so nothing moves when it lands
+                      <span
+                        className={cx(
+                          'inline-block h-2.5 w-3.5 animate-pulse rounded align-middle',
+                          filter === k ? 'bg-white/30' : 'bg-canvas-2',
+                        )}
+                        aria-hidden
+                      />
+                    ) : (
+                      lensCounts[k]
+                    )}
                   </span>
                 )}
               </button>
             ))}
           </div>
         )}
-        <p
-          className={cx('w-full text-[12px] text-ink-3', legend && 'min-h-[18px] mt-0.5')}
-          aria-live="polite"
-          data-testid="map-legend-line"
-        >
-          {legend}
-        </p>
+        <div className="w-full">
+          {!stuck && (
+            <p
+              className="min-h-[18px] text-[12px] text-ink-3"
+              aria-live="polite"
+              data-testid="map-legend-line"
+            >
+              {legend}
+            </p>
+          )}
+          {legendHelp.open && <MapLegend onClose={legendHelp.close} />}
+        </div>
       </div>
+      {/* a narrow screen's search: above the map, where it is the first thing in reach */}
+      <div ref={setSearchSlot} className="@[44rem]:hidden" />
       <div
         ref={splitRef}
         // the panel's width is the student's: they drag its edge, and it stays that way next time
-        className="@4xl:flex-1 @4xl:min-h-0 grid grid-cols-1 @4xl:grid-cols-[minmax(0,1fr)_auto_var(--panel-w)]"
+        className="@[44rem]:flex-1 @[44rem]:min-h-0 grid grid-cols-1 @[44rem]:grid-cols-[minmax(0,1fr)_auto_var(--panel-w)]"
         style={{ '--panel-w': `${panel.width}px` } as CSSProperties}
       >
         <div
           className={cx(
-            'relative min-w-0 overflow-hidden @4xl:h-auto @4xl:min-h-[420px] bg-[radial-gradient(circle_at_center,_#fff_0%,_#fbfaf9_70%)]',
-            // on phones the routes sit under the canvas, so in reach mode the canvas leaves room for them
+            'relative min-w-0 flex flex-col overflow-hidden @[44rem]:min-h-[420px] bg-[radial-gradient(circle_at_center,_#fff_0%,_#fbfaf9_70%)]',
+            // beside the panel the map is as tall as the page leaves it (the whole window from 1024 px up)
+            '@[44rem]:max-lg:h-[min(72vh,640px)]',
             // a phone's orbit is as wide as the screen, so the canvas is only as tall as that orbit needs (with
-            // room for the top and bottom labels): no empty band above it pushing its bottom under the tab bar
-            reachMode
-              ? 'h-[min(48vh,420px)] min-h-[280px]'
-              : 'h-[min(72vh,560px,calc(100vw_+_60px))] min-h-[340px]',
+            // room for the top and bottom labels): no empty band above it pushing its bottom under the tab bar. With
+            // a route open it is shorter and stays at the top while the routes scroll under it
+            stuck
+              ? 'sticky top-0 z-20 h-[min(36vh,320px)] min-h-[260px] border-b border-line'
+              : shortStage
+                ? 'h-[min(30vh,260px)] min-h-[220px]'
+                : 'h-[min(72vh,560px,calc(100vw_+_60px))] min-h-[340px]',
           )}
           data-testid="orbit-stage"
         >
-          <OrbitMap
-            people={visible}
-            orgs={orgMap}
-            stages={stages}
-            pending={pendingIds}
-            loading={loading}
-            highlightIds={choiceIds ?? highlightIds}
-            highlightGroups={highlightGroups}
-            focus={focus}
-            web={webSpec}
-            connections={connections}
-            introducerOf={introducerOf}
-            onSelect={(id) => (reachMode ? setParams({ reach: id }) : nav(`/people/${id}`))}
-            onSelectCluster={openCluster}
-            personCard
-            question={webFocus}
-            onHover={(id, place) => {
-              setHover(id);
-              if (place) setHoverPlace(place);
-            }}
-          />
-          {!loading && peopleQ && <PeopleArriving have={peopleQ.length} />}
-          {hovered && (
-            // one card that follows the focus from dot to dot: it fades in when it first shows, not again with
-            // each arrow key
-            <div
-              className={cx(
-                'absolute bg-canvas border border-line rounded-[12px] p-3 shadow-[var(--shadow-card)] fade-up',
-                // the map puts the card next to the dot on a wide map and at the top or bottom of a narrow one, never
-                // over the person (on a phone the bottom only when it is clear of the tab bar); with a mouse the card
-                // lets the pointer through
-                'at' in hoverPlace ? 'left-3 right-3' : 'w-[260px]',
-                touch ? '' : 'pointer-events-none',
-              )}
-              style={'at' in hoverPlace ? { top: hoverPlace.y } : { left: hoverPlace.x, top: hoverPlace.y }}
-              data-place={'at' in hoverPlace ? hoverPlace.at : 'beside'}
-              data-testid="map-tooltip"
-            >
-              <MapPersonCard
-                person={hovered}
-                stage={stages.get(hovered.id)}
-                route={reachMode ? current : undefined}
-                nameOf={(id) => byId.get(id)?.firstName ?? 'them'}
-                touch={touch}
-              />
+          {stuck && (
+            <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-line bg-canvas pr-3">
+              <button
+                type="button"
+                onClick={exitReach}
+                aria-label="Exit reach"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-2 hover:bg-canvas-2 hover:text-ink"
+                data-testid="reach-exit"
+              >
+                <ArrowLeft size={18} aria-hidden />
+              </button>
+              <p
+                className="min-w-0 flex-1 text-[12.5px] leading-snug text-ink-2 line-clamp-2"
+                aria-live="polite"
+                data-testid="map-legend-line"
+              >
+                {legend}
+              </p>
             </div>
           )}
+          <div className="relative min-h-0 flex-1">
+            <OrbitMap
+              people={visible}
+              orgs={orgMap}
+              stages={stages}
+              pending={pendingIds}
+              loading={loading}
+              highlightIds={choiceIds ?? askIds ?? highlightIds}
+              highlightGroups={highlightGroups}
+              focus={focus}
+              web={webSpec}
+              connections={connections}
+              introducerOf={introducerOf}
+              onSelect={(id) => (reachMode ? setParams({ reach: id }) : nav(`/people/${id}`))}
+              onSelectCluster={openCluster}
+              personCard
+              question={webFocus}
+              onHover={(id, place) => {
+                setHover(id);
+                if (place) setHoverPlace(place);
+              }}
+            />
+            {!loading && peopleQ && <PeopleArriving have={peopleQ.length} />}
+            {hovered && (
+              // one card that follows the focus from dot to dot: it fades in when it first shows, not again with
+              // each arrow key
+              <div
+                className={cx(
+                  'absolute bg-canvas border border-line rounded-[12px] p-3 shadow-[var(--shadow-card)] fade-up',
+                  // the map puts the card next to the dot on a wide map and at the top or bottom of a narrow one, never
+                  // over the person (on a phone the bottom only when it is clear of the tab bar); with a mouse the card
+                  // lets the pointer through
+                  'at' in hoverPlace ? 'left-3 right-3' : 'w-[260px]',
+                  touch ? '' : 'pointer-events-none',
+                )}
+                style={'at' in hoverPlace ? { top: hoverPlace.y } : { left: hoverPlace.x, top: hoverPlace.y }}
+                data-place={'at' in hoverPlace ? hoverPlace.at : 'beside'}
+                data-testid="map-tooltip"
+              >
+                <MapPersonCard
+                  person={hovered}
+                  stage={stages.get(hovered.id)}
+                  route={reachMode ? current : undefined}
+                  nameOf={(id) => byId.get(id)?.firstName ?? 'them'}
+                  touch={touch}
+                />
+              </div>
+            )}
+          </div>
         </div>
         <ResizeHandle
           width={panel.width}
@@ -1217,43 +1444,15 @@ export function MapPage() {
           onReset={panel.reset}
           side="right"
           label="Resize the side panel"
-          className="hidden @4xl:flex"
+          className="hidden @[44rem]:flex"
         />
         <aside
-          className="min-w-0 min-h-[168px] border-t @4xl:border-t-0 @4xl:border-l border-line bg-canvas @4xl:overflow-y-auto scroll-thin p-4 space-y-3"
+          className="min-w-0 border-t @[44rem]:border-t-0 @[44rem]:border-l border-line bg-canvas @[44rem]:min-h-[168px] @[44rem]:overflow-y-auto scroll-thin p-4 space-y-3 @max-[44rem]:has-[[data-testid=map-panel-body]:empty]:hidden"
           data-testid="map-panel"
         >
-          {user && (
-            // the one search on the map, where the student acts: people and companies in their network as they type,
-            // people on LinkedIn once they pause; in the introductions view, the people in the web
-            <ReachSearch
-              shake={missed && missed.q === query.trim() ? missed.n : 0}
-              user={user}
-              query={query}
-              onQuery={(q) => {
-                setQuery(q);
-                clearMiss();
-                if (webMode) {
-                  if (!q) setWebFocus(undefined);
-                  return;
-                }
-                // a search goes on in Reach, where its results have room
-                if (q.trim() && !reachMode) setParams({ reach: '1' });
-              }}
-              network={suggestions}
-              byId={peopleById}
-              onPick={pickSuggestion}
-              onPickLinkedIn={(f) => void chooseLinkedIn(f)}
-              adding={!!working.busy?.startsWith('linkedin:')}
-              onSubmit={(q) => void runSearch(q)}
-              compact={!!(target || companyFocus || choices)}
-              // short enough for the side column's search box, which cuts a longer one off
-              placeholder={webMode ? 'Search your introductions' : 'Person, company or job link'}
-              hint={reachMode ? undefined : null}
-              linkedIn={!webMode}
-              autoFocus={reachMode}
-            />
-          )}
+          {/* beside the map the search is the first thing in the panel; on a narrow screen it is above the map */}
+          {wide && searchBox}
+          {wide === false && searchSlot && searchBox && createPortal(searchBox, searchSlot)}
           {/* who may introduce the student: close ties (the default) or anyone they are connected with */}
           {reachMode && (target || companyFocus) && <WarmPoolToggle pool={pool} onChange={setPool} />}
           {/* keyed on what the panel shows, so its cards cascade in again when the target changes; the search above
@@ -1398,6 +1597,50 @@ export function MapPage() {
                       {litSentence}
                     </p>
                   </Card>
+                )}
+              </>
+            )}
+            {/* a search that found no one, or a role or alumni search: one answer, here */}
+            {user && answer?.kind === 'miss' && !target && (
+              <NoMatch
+                view={answer.view}
+                user={user}
+                tcs={tcs}
+                roles={rolesOn}
+                onGuess={pickGuess}
+                onDropTarget={(t) => void dropTarget(t)}
+              />
+            )}
+            {user && answer?.kind === 'ask' && !target && (
+              <>
+                {answer.ids === undefined && (
+                  <p className="text-[13px] text-ink-3" data-testid="map-ask-loading" aria-busy="true">
+                    Looking through your network…
+                  </p>
+                )}
+                {answer.ids?.length === 0 && (
+                  <NoMatch
+                    view={{ kind: 'ask', q: answer.q, reading: answer.ask.reading }}
+                    user={user}
+                    tcs={tcs}
+                    roles={rolesOn}
+                    onGuess={pickGuess}
+                    onDropTarget={(t) => void dropTarget(t)}
+                  />
+                )}
+                {!!answer.ids?.length && (
+                  <div data-testid="map-ask-found">
+                    <LensList
+                      title="Matches"
+                      lead={`Read as ${answer.ask.reading}.`}
+                      people={answer.ids.map((id) => byId.get(id)).filter((p): p is Person => !!p)}
+                      note={(p) =>
+                        TIE_BAND_LABELS[p.tieBand ?? tieBand(p.tieScore ?? Math.round(p.strength * 100))]
+                      }
+                      empty=""
+                      onPick={(p) => setParams({ reach: p.id })}
+                    />
+                  </div>
                 )}
               </>
             )}
@@ -1565,11 +1808,10 @@ export function MapPage() {
                               {steps.length > 1 ? 's' : ''}
                             </span>
                             {/* quiet words like the routes' meter, never coloured badges */}
-                            <span
-                              className="text-[11.5px] text-ink-3"
-                              title="Found by Village, a warm-intro service that knows connections your own email and LinkedIn do not show"
-                            >
-                              Village · {w.warmthWord}
+                            <span className="text-[11.5px] text-ink-3" data-testid="map-warm-intro-source">
+                              {/* said in words, not in a hover title: a service that knows connections your own
+                                  email and LinkedIn do not show */}
+                              Warm-intro service · {w.warmthWord}
                             </span>
                           </div>
                           <ol className="mt-2 space-y-1.5 text-[13px]">

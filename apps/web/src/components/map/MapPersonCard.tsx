@@ -136,7 +136,7 @@ export function MapPersonCard({
         ) : null}
       </div>
       {(how.length > 0 || person.lastInteractionAt) && (
-        <div className="mt-1 text-[12px] text-ink-3 truncate">
+        <div className="mt-1 text-[12px] text-ink-3 line-clamp-2">
           {[
             ...how,
             person.lastInteractionAt ? `last talked ${lastTouchText(person.lastInteractionAt)}` : undefined,

@@ -18,9 +18,12 @@ export function LensList({
   note,
   empty,
   emptyTitle,
+  lead,
   onPick,
 }: {
   title: string;
+  /** a line between the title and the rows: how a search was read */
+  lead?: string;
   people: Person[];
   /** what puts each person in the tab ("Alum", "Replied", "Oct 3") */
   note?: (p: Person) => string | undefined;
@@ -37,6 +40,7 @@ export function LensList({
         {title}
         {people.length ? ` · ${people.length}` : ''}
       </div>
+      {lead && <p className="mb-1.5 text-[12px] text-ink-3">{lead}</p>}
       {!people.length ? (
         <StateCard
           tone="empty"

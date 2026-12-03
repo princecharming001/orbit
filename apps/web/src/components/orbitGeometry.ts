@@ -230,6 +230,48 @@ export interface LabelSlot {
   mid: number;
 }
 
+/** A company's name in at most `max` letters: whole words first ("Goldman Sachs" is "Goldman"), else cut with "…". */
+function shortLabel(label: string, max: number): string {
+  const l = label.replace(/\s+/g, ' ').trim();
+  if (l.length <= max) return l;
+  let words = '';
+  for (const w of l.split(' ')) {
+    const next = words ? `${words} ${w}` : w;
+    if (next.length > max) break;
+    words = next;
+  }
+  // "Bain &" is not a name
+  words = words.replace(/\s+(?:&|and|of|the|for)$/i, '').trim();
+  return words.length >= 4 ? words : `${l.slice(0, max - 1)}…`;
+}
+
+/**
+ * The text each company's label shows, keyed by the company's key: `shortLabel`, except that two companies whose short
+ * labels come out the same ("Synthetic Company 1" and "Synthetic Company 2" are both "Synthetic Compan…") keep the
+ * start and the end of their names, so no two labels on the map read the same.
+ */
+export function labelTexts(
+  groups: readonly { key: string; label: string }[],
+  max: number,
+): Map<string, string> {
+  const short = groups.map((g) => shortLabel(g.label, max));
+  const uses = new Map<string, number>();
+  for (const t of short) uses.set(t, (uses.get(t) ?? 0) + 1);
+  const out = new Map<string, string>();
+  for (const [i, g] of groups.entries()) {
+    const t = short[i]!;
+    const l = g.label.replace(/\s+/g, ' ').trim();
+    if ((uses.get(t) ?? 0) < 2 || l.length <= max) {
+      out.set(g.key, t);
+      continue;
+    }
+    // the end of the name tells them apart: as much of it as fits beside the start
+    const tail = Math.max(3, Math.floor(max / 2));
+    out.set(g.key, `${l.slice(0, max - tail - 1).trimEnd()}…${l.slice(-tail).trimStart()}`);
+  }
+  return out;
+}
+
 /**
  * Company labels, biggest companies first. A label is shown only when its arc is free; the test uses angles, so
  * the set of labels does not change while the orbit turns.
@@ -245,9 +287,10 @@ export function labelSlots(
   const taken: [number, number][] = [];
   const out: LabelSlot[] = [];
   const ordered = [...layout.groups].sort((a, b) => b.count - a.count);
+  const texts = labelTexts(layout.groups, max);
   for (const g of ordered) {
     if (g.count < 2 && layout.groups.length > 8) continue;
-    const text = g.label.length > max ? `${g.label.slice(0, max - 1)}…` : g.label;
+    const text = texts.get(g.key) ?? g.label;
     const half = (measure(text) + 12) / 2 / radius;
     const mid = wedgeMid(g);
     const lo = mid - half;

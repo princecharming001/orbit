@@ -180,7 +180,7 @@ export function RouteCard({
                           )}
                           {village && (
                             <span data-testid="reach-village">
-                              {first ? ' · ' : ''}Village says {village.warmthWord}
+                              {first ? ' · ' : ''}Warm-intro service says {village.warmthWord}
                             </span>
                           )}
                         </>
@@ -222,7 +222,7 @@ export function RouteCard({
         )}
         {village && !selected && (
           <span className="sr-only" data-testid="reach-village">
-            Village says {village.warmthWord}
+            Warm-intro service says {village.warmthWord}
           </span>
         )}
       </div>

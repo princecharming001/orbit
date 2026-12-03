@@ -468,10 +468,16 @@ async function checkMap(page: Page, info: TestInfo, name: string) {
   const fb = (await finder.boundingBox())!;
   expect(fb.x + fb.width).toBeLessThanOrEqual(vp.width + 1);
   // the whole panel (legend, instructions, path finder) is on screen horizontally, never cut off (UI-07)
-  const panel = (await page.getByTestId('map-panel').boundingBox())!;
-  expect(panel.x).toBeGreaterThanOrEqual(0);
-  expect(panel.x + panel.width).toBeLessThanOrEqual(vp.width + 1);
-  expect(panel.height).toBeGreaterThan(150);
+  const panel = await page.getByTestId('map-panel').boundingBox();
+  if (panel) {
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(vp.width + 1);
+    expect(panel.height).toBeGreaterThan(150);
+  } else {
+    // a phone draws no empty panel under the map: the search above it is all the panel has to show until a search
+    // gives it something
+    expect(vp.width).toBeLessThan(600);
+  }
   await info.attach(`map-${name}-${vp.width}x${vp.height}`, {
     body: await page.screenshot({ fullPage: false }),
     contentType: 'image/png',
