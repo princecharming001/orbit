@@ -1378,6 +1378,61 @@ export async function openInMessages(
 }
 
 /**
+ * The student picked another way to send Orbit's own draft (a follow-up written for email, sent on LinkedIn from the
+ * Messages tab). The same draft goes there, so it keeps its kind (a follow-up still counts as a follow-up) and its card
+ * leaves To send once it is handed off, instead of a second "Reply" being started beside it. Returns the way back, for
+ * a send that fails.
+ */
+export async function moveDraftToChannel(
+  messageId: string,
+  channel: 'gmail' | 'linkedin',
+): Promise<{ undo: () => Promise<void> } | undefined> {
+  const msg = await db.outbound.get(messageId);
+  if (!msg || msg.status !== 'draft' || msg.channel === channel) return undefined;
+  const person = await db.people.get(msg.personId);
+  const was: Partial<OutboundMessage> = {
+    channel: msg.channel,
+    subject: msg.subject,
+    externalThreadId: msg.externalThreadId,
+    inReplyToMessageId: msg.inReplyToMessageId,
+    toEmail: msg.toEmail,
+    toLinkedinUrl: msg.toLinkedinUrl,
+  };
+  if (channel === 'linkedin') {
+    // a LinkedIn message has no subject and no email thread
+    await db.outbound.update(messageId, {
+      channel,
+      subject: undefined,
+      externalThreadId: undefined,
+      inReplyToMessageId: undefined,
+      toLinkedinUrl: person?.linkedinUrl ?? msg.toLinkedinUrl,
+    });
+  } else {
+    const thread = await threadForMessage({ ...msg, channel });
+    let subject = replySubject(thread?.subject ?? msg.subject);
+    if (!thread && !subject) {
+      const threads = await db.threads
+        .where('userId')
+        .equals(msg.userId)
+        .filter(
+          (t) =>
+            t.channel !== 'linkedin' && !!t.subject && (t.participantPersonIds ?? []).includes(msg.personId),
+        )
+        .toArray();
+      const last = threads.sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? ''))[0]
+        ?.subject;
+      subject = last ? replySubject(last) : 'Following up';
+    }
+    await db.outbound.update(messageId, {
+      channel,
+      subject,
+      toEmail: person?.primaryEmail ?? msg.toEmail,
+    });
+  }
+  return { undo: async () => void (await db.outbound.update(messageId, was)) };
+}
+
+/**
  * Plan 43 §4, §5: the draft goes on Instagram or X instead. Approved like any other, on this tap and never by itself:
  * sent from Orbit while the source is connected and in use, else the platform's chat opens with the draft copied and it
  * waits as `handed_off` until the student says it went. A draft that cannot go this way keeps the channel it had.

@@ -16,7 +16,7 @@ import { type ConversationItem, conversationWith, gmailThreadUrl, textInstead } 
 import { linkedInSendWay } from '../engine/linkedinLive';
 import type { LinkedInFix } from '../engine/linkedinSendWords';
 import { canFill, fillStateOf, fillVersion, requestFill, subscribeFill } from '../engine/messageFill';
-import { dismissSuggestion, restoreSuggestion } from '../engine/send';
+import { canSendFromOrbit, dismissSuggestion, moveDraftToChannel, restoreSuggestion } from '../engine/send';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
@@ -159,6 +159,15 @@ export function Conversation({ person }: { person: Person }) {
     if (wroteOwn.current) return;
     setBody((b) => (b.trim() ? b : (usable.bodyFinal ?? usable.bodyDraft)));
   }, [usable?.id, usable?.bodyFinal, usable?.bodyDraft, filledFrom]);
+  // LinkedIn only copies the message and opens LinkedIn unless Orbit can send there itself: the button says which
+  const linkedinDirect = useLiveQuery(
+    async () =>
+      user && channel === 'linkedin'
+        ? canSendFromOrbit(user, { channel: 'linkedin', personId: person.id, id: usable?.id })
+        : false,
+    [user?.id, channel, person.id, usable?.id],
+    false,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // An account's LinkedIn message Orbit could not send itself: the draft it is kept in (the next try sends that one,
@@ -203,11 +212,14 @@ export function Conversation({ person }: { person: Person }) {
       const kept = unsent ? await db.outbound.get(unsent.draftId) : undefined;
       const again =
         kept && kept.channel === channel && ['draft', 'failed'].includes(kept.status) ? kept : undefined;
-      // Orbit's draft, edited or not, goes out as itself (the card it answers is then done); anything else as typed
-      const draft =
-        usable && usable.channel === channel
-          ? usable
-          : (again ?? (await draftTypedMessage(user, person.id, channel, text)));
+      // Orbit's draft, edited or not, goes out as itself (the card it answers is then done), on the way the student
+      // picked: a follow-up written for email and sent on LinkedIn is still that follow-up, not a second "Reply".
+      // Anything else goes as typed.
+      const way =
+        usable && usable.channel !== channel ? await moveDraftToChannel(usable.id, channel) : undefined;
+      const draft = usable
+        ? ((await db.outbound.get(usable.id)) ?? usable)
+        : (again ?? (await draftTypedMessage(user, person.id, channel, text)));
       if (!draft) return setError('Orbit could not find this person.');
       const err = await runApproval(user, draft, text, draft.subject, toast, person.firstName);
       if (!err) {
@@ -215,6 +227,8 @@ export function Conversation({ person }: { person: Person }) {
         setBody('');
         return;
       }
+      // a send that failed leaves the draft on the way it was written for, unless LinkedIn's hand-off is waiting on it
+      if (!(draft.channel === 'linkedin' && isServerUser(user.id))) await way?.undo();
       setError(err);
       if (draft.channel === 'linkedin' && isServerUser(user.id)) {
         const way = await linkedInSendWay(user, person, draft.id);
@@ -424,7 +438,8 @@ export function Conversation({ person }: { person: Person }) {
               loading={busy}
               data-testid="conversation-send"
             >
-              {!busy && <Send size={13} aria-hidden />} Send
+              {!busy && <Send size={13} aria-hidden />}{' '}
+              {channel === 'linkedin' && !linkedinDirect ? 'Copy and open LinkedIn' : 'Send'}
             </Button>
           </div>
           {error && (
@@ -454,7 +469,7 @@ export function Conversation({ person }: { person: Person }) {
                 title={`Copy this and open LinkedIn to send it to ${person.firstName} yourself`}
                 data-testid="conversation-linkedin-paste"
               >
-                Copy & open LinkedIn
+                Copy and open LinkedIn
               </Button>
             </div>
           )}

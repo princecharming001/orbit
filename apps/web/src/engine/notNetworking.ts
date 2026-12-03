@@ -99,7 +99,8 @@ export async function undoNotNetworking(user: Pick<User, 'id'>, undo: NotNetwork
       : ((await db.stageEvents.where('chatId').equals(chat.id).toArray()) as StageEventRow[])
           .filter((e) => e.actor === 'user' && e.status === 'applied' && e.toStage === 'archived')
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-    const restoreEnteredAt = undo.enteredAt ?? (moved?.fromStage === undo.from ? moved.fromEnteredAt : undefined);
+    const restoreEnteredAt =
+      undo.enteredAt ?? (moved?.fromStage === undo.from ? moved.fromEnteredAt : undefined);
     await applyStage(chat, undo.from, 'user', 'user:undo', { restoreEnteredAt });
   }
 }

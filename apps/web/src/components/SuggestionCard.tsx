@@ -18,7 +18,7 @@ import { markActionItemDone } from '../engine/facts';
 import { answerHeldMeeting } from '../engine/fathom';
 import { answerIntroductionQuestion } from '../engine/introductions';
 import { stageNoLabel } from '../engine/morning';
-import { decideMerge, mergeEvidence } from '../engine/people';
+import { decideMerge, mergeEvidence, mergeNames } from '../engine/people';
 import { whyForRecommendation } from '../engine/personPoints';
 import { currentResumeFacets, sharesOrgNow } from '../engine/resume';
 import { dismissSuggestion, restoreSuggestion } from '../engine/send';
@@ -858,14 +858,16 @@ function MergeChoice({
   onAsk: (v: boolean) => void;
   onDecide: (accept: boolean) => void;
 }) {
+  // two records with one name are told apart by their email or job
+  const names = mergeNames(a, b);
   return (
     <div className="mt-2 text-[13px]" data-testid="merge-choice">
       <MergePair a={a} b={b} />
       {asking ? (
         <div className="mt-2 rounded-lg border border-line p-3" role="alertdialog" aria-label="Confirm merge">
           <p>
-            Merge {b.displayName} into {a.displayName}? Their emails, notes and chats are combined under{' '}
-            {a.displayName}. This cannot be undone.
+            Merge {names.b} into {names.a}? Their emails, notes and chats are combined under {a.displayName}.
+            This cannot be undone.
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => onDecide(true)} data-testid="merge-confirm">

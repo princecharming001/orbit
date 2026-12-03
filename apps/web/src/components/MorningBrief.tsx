@@ -36,7 +36,7 @@ import {
   snapshotDecision,
   undoDecision,
 } from '../engine/morning';
-import { decideMerge } from '../engine/people';
+import { decideMerge, mergeNames } from '../engine/people';
 import { whyForRecommendation } from '../engine/personPoints';
 import { photoWanted } from '../engine/photoSignals';
 import { currentResumeFacets, sharesOrgNow } from '../engine/resume';
@@ -1034,8 +1034,8 @@ function Decision({
           aria-label="Confirm merge"
         >
           <p>
-            Merge {other.displayName} into {person.displayName}? Their emails, notes and chats are combined
-            under {person.displayName}. This cannot be undone.
+            Merge {mergeNames(person, other).b} into {mergeNames(person, other).a}? Their emails, notes and
+            chats are combined under {person.displayName}. This cannot be undone.
           </p>
           <div className="mt-2.5 flex flex-wrap gap-2">
             <Button
