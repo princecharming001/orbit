@@ -99,8 +99,16 @@ interface Item {
   };
 }
 
-function list<M>(title: string, items: Item[], forModel: M, summary: string, href?: string): ResultEnvelope {
-  return ok('list', { title, items }, forModel, summary, href);
+function list<M>(
+  title: string,
+  items: Item[],
+  forModel: M,
+  summary: string,
+  href?: string,
+  /** what a write just did, said once above the list */
+  said?: string,
+): ResultEnvelope {
+  return ok('list', { title, items, ...(said ? { said } : {}) }, forModel, summary, href);
 }
 
 /**
@@ -300,12 +308,22 @@ export const setGoalTool = defineTool({
       evidence: input.evidence,
     });
     const active = (await listGoals(ctx.user.id)).filter((x) => x.status === 'active');
+    // the goal as the student said it: its title, who it is aimed at, and a date as a day ("by Dec 1")
+    const aimed = [...g.targets.organizations, ...g.targets.roles].slice(0, 3);
+    const due = g.dueAt ? new Date(`${g.dueAt}T12:00:00`) : undefined;
+    const line = `${g.title}${aimed.length ? ` (${aimed.join(', ')})` : ''}${
+      due && !Number.isNaN(due.getTime())
+        ? `, by ${due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+        : ''
+    }`;
+    const said = `Added to your goals: ${line}. You have ${plural(active.length, 'active goal')}.`;
     return list(
       'Your goals',
       active.map(goalItem),
       { goal: goalRef(g), active: active.length, max: MAX_ACTIVE_GOALS },
-      `Tracking a new goal: ${goalLine(g)}. You have ${plural(active.length, 'active goal')}.`,
+      said,
       '/settings/goals',
+      said,
     );
   },
   toModel,

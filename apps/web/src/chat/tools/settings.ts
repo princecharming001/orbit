@@ -69,6 +69,20 @@ function targetView(t: TargetCompany) {
   };
 }
 
+const TARGET_STATUS_SAID: Record<TargetCompany['status'], string> = {
+  researching: 'researching',
+  applied: 'applied',
+  interviewing: 'interviewing',
+  offer: 'an offer',
+  closed: 'closed',
+};
+
+/** "2026-10-18" as "Oct 18" (never the raw date) */
+function plainDay(ymd: string): string {
+  const d = new Date(`${ymd}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? ymd : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
 export const manageTargetCompany = defineTool({
   name: 'manage_target_company',
   kind: 'write',
@@ -122,16 +136,16 @@ export const manageTargetCompany = defineTool({
     } else if (input.action === 'set_status') {
       if (!input.status) throw new Error('Give the application status.');
       await setTargetStatus(t.id, input.status, ctx.now);
-      summary = `${t.nameRaw}: ${TARGET_STATUS_LABELS[input.status]}.${input.status === 'applied' || input.status === 'interviewing' || input.status === 'offer' ? ' Orbit can suggest telling the people you know there.' : ''}`;
+      summary = `Marked ${t.nameRaw} as ${TARGET_STATUS_SAID[input.status]}.${input.status === 'applied' || input.status === 'interviewing' || input.status === 'offer' ? ' Orbit can suggest telling the people you know there.' : ''}`;
     } else {
       await setTargetDeadline(t.id, input.deadline);
       summary = input.deadline
-        ? `${t.nameRaw}'s deadline is ${input.deadline}.`
+        ? `${t.nameRaw}'s deadline is ${plainDay(input.deadline)}.`
         : `Removed the deadline for ${t.nameRaw}.`;
     }
     const fresh = (await db.targetCompanies.get(t.id))!;
     const out = { target: targetView(fresh) };
-    return ok('settings', out, out, summary, '/settings/goals');
+    return ok('settings', { ...out, changes: [] }, out, summary, '/settings/goals');
   },
   toModel,
 });
@@ -240,6 +254,43 @@ export const manageRecommendation = defineTool({
 });
 
 const SECTIONS = ['profile', 'goals', 'style', 'schedule', 'hints', 'chat'] as const;
+
+/** "a, b and c" */
+function andList(items: string[]): string {
+  return items.length < 2
+    ? (items[0] ?? '')
+    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/** What each field is called when Orbit says it changed it. */
+const PROFILE_WORDS: Record<string, string> = {
+  fullName: 'name',
+  email: 'email',
+  school: 'school',
+  schoolDomain: 'school email domain',
+  graduationYear: 'graduation year',
+  degree: 'degree',
+  majors: 'majors',
+  currentCity: 'city',
+  linkedinUrl: 'LinkedIn link',
+  timezone: 'time zone',
+};
+const GOAL_WORDS: Record<string, string> = {
+  cycleLabel: 'recruiting cycle',
+  targetFunctions: 'kinds of work',
+  targetRoles: 'roles',
+  targetIndustries: 'industries',
+  targetLocations: 'locations',
+  ambition: 'pace',
+  aim: 'aim',
+  success: 'what a win looks like',
+  story: 'story',
+  proudOf: 'what you are proud of',
+  wantToMeet: 'who you want to meet',
+  networkingHard: 'what is hard about networking',
+  neverDo: 'what Orbit must never do',
+  currentJob: 'job you are going for',
+};
 
 export const updateSettings = defineTool({
   name: 'update_settings',
@@ -371,7 +422,13 @@ export const updateSettings = defineTool({
             timezone: user.timezone,
           },
         };
-        return ok('settings', out, out, `Profile saved: ${did.join(', ')}.`, '/settings/profile');
+        return ok(
+          'settings',
+          { ...out, changes: [] },
+          out,
+          `Updated your ${andList(did.map((k) => PROFILE_WORDS[k] ?? k))}.`,
+          '/settings/profile',
+        );
       }
       case 'goals': {
         const functions = input.targetFunctions?.map((f) => functionCodeFor(f) ?? f.trim()).filter(Boolean);
@@ -397,11 +454,12 @@ export const updateSettings = defineTool({
           goals: { ...goals, functions: goals.targetFunctions.map((f) => FUNCTION_LABELS[f] ?? f) },
           unknownFunctions: unknown,
         };
+        const changed = Object.keys(GOAL_WORDS).filter((k) => input[k as keyof typeof input] !== undefined);
         return ok(
           'settings',
+          { ...out, changes: [] },
           out,
-          out,
-          `Goals saved${goals.targetFunctions.length ? `: ${goals.targetFunctions.map((f) => FUNCTION_LABELS[f] ?? f).join(', ')}` : ''}.${unknown?.length ? ` Orbit kept "${unknown.join('", "')}" as typed; the known kinds of work are ${Object.values(FUNCTION_LABELS).join(', ')}.` : ''}${input.ambition ? ' The weekly goal follows the ambition.' : ''}`,
+          `Updated your ${andList(changed.map((k) => GOAL_WORDS[k]!))}.${unknown?.length ? ` Orbit kept "${unknown.join('", "')}" as typed; the known kinds of work are ${Object.values(FUNCTION_LABELS).join(', ')}.` : ''}${input.ambition ? ' Your weekly goal follows the pace.' : ''}`,
           '/settings/goals',
         );
       }
@@ -413,22 +471,22 @@ export const updateSettings = defineTool({
               'Drafts follow the style learned from your sent mail. Say forget the learned style to pick a tone instead.',
             );
           await setTonePreset(userId, input.tonePreset);
-          did.push(`tone ${input.tonePreset}`);
+          did.push(`Your messages will sound ${input.tonePreset}.`);
         }
         if (input.forgetLearnedStyle) {
           await forgetLearnedStyle(userId);
           if (input.tonePreset) await setTonePreset(userId, input.tonePreset);
-          did.push('learned style dropped');
+          did.push('Orbit stopped using the style it learned from your sent mail.');
         }
         if (input.learnFromSentMail) {
           const r = await learnStyleFromSent(ctx.user, ctx.now);
           if (!r.ok) throw new Error(r.reason);
-          did.push(`learned from ${r.count} sent emails`);
+          did.push(`Orbit learned your style from ${r.count} sent emails.`);
         }
         if (!did.length) throw new Error('Say the tone to use, or whether to learn from sent mail.');
         const settings = await db.settings.get(userId);
         const out = { style: { tonePreset: settings?.tonePreset, learned: !!(await db.styles.get(userId)) } };
-        return ok('settings', out, out, `Writing style: ${did.join(', ')}.`, '/settings/style');
+        return ok('settings', { ...out, changes: [] }, out, did.join(' '), '/settings/style');
       }
       case 'schedule': {
         if (input.schedulingLink !== undefined) {
@@ -436,19 +494,19 @@ export const updateSettings = defineTool({
           if (link && !/^https?:\/\//i.test(link))
             throw new Error('The scheduling link should start with https://.');
           await setSchedulingLink(userId, link || undefined);
-          did.push(link ? 'scheduling link saved' : 'scheduling link removed');
+          did.push(link ? 'Your scheduling link is saved.' : 'Your scheduling link is removed.');
         }
         if (input.briefTimeLocal !== undefined) {
           if (!/^\d{2}:\d{2}$/.test(input.briefTimeLocal)) throw new Error('Give the brief time as HH:MM.');
           await savePreferences(userId, { briefTimeLocal: input.briefTimeLocal });
-          did.push(`brief at ${input.briefTimeLocal}`);
+          did.push(`Your Today list is built at ${input.briefTimeLocal}.`);
         }
         if (!did.length) throw new Error('Give the scheduling link or the brief time.');
         const settings = await db.settings.get(userId);
         const out = {
           schedule: { schedulingLink: settings?.schedulingLink, briefTimeLocal: settings?.briefTimeLocal },
         };
-        return ok('settings', out, out, `${did.join(', ')}.`, '/settings/limits');
+        return ok('settings', { ...out, changes: [] }, out, did.join(' '), '/settings/limits');
       }
       case 'chat': {
         if (input.showReasoning === undefined) throw new Error('Say whether to show or hide the reasoning.');
@@ -474,6 +532,43 @@ export const updateSettings = defineTool({
   },
   toModel,
 });
+
+/** One limit as the student would say it: what to do (to approve), and how things stand (after it is done). */
+const LIMIT_WORDS: Record<string, (v: number | boolean) => [ask: string, done: string]> = {
+  weeklyOutreachTarget: (v) => [
+    `Set your goal to ${v} first messages a week`,
+    `Your goal is ${v} first messages a week.`,
+  ],
+  perPersonCooldownHours: (v) => [
+    `Wait at least ${v} hours before writing to the same person again`,
+    `Orbit waits at least ${v} hours before writing to the same person again.`,
+  ],
+  dailySendCapGmail: (v) => [`Send at most ${v} emails a day`, `Orbit sends at most ${v} emails a day.`],
+  dailySendCapLinkedin: (v) => [
+    `Send at most ${v} LinkedIn messages a day`,
+    `Orbit sends at most ${v} LinkedIn messages a day.`,
+  ],
+  maxBumps: (v) => [
+    v === 0
+      ? 'Send no follow-ups when someone does not reply'
+      : `Send up to ${v} follow-ups when someone does not reply`,
+    v === 0 ? 'Orbit sends no follow-ups.' : `Orbit sends up to ${v} follow-ups when someone does not reply.`,
+  ],
+  warmUpEnabled: (v) => [
+    v ? 'Turn warm-ups on' : 'Turn warm-ups off',
+    v ? 'Warm-ups are on.' : 'Warm-ups are off.',
+  ],
+  warmUpDays: (v) => [`Make warm-ups last ${v} working days`, `Warm-ups last ${v} working days.`],
+  warmUpAuto: (v) => [
+    v ? 'Let Orbit run warm-ups for you' : 'Stop Orbit running warm-ups for you, so you do each step',
+    v ? 'Orbit runs warm-ups for you.' : 'You do each warm-up step yourself.',
+  ],
+  llmDailyRequestCap: (v) => [
+    `Allow at most ${v} AI requests a day`,
+    `Orbit uses at most ${v} AI requests a day.`,
+  ],
+  llmDailyTokenCap: (v) => [`Set the daily AI usage limit to ${v}`, `The daily AI usage limit is ${v}.`],
+};
 
 export const updateLimitsTool = defineTool({
   name: 'update_limits',
@@ -514,9 +609,9 @@ export const updateLimitsTool = defineTool({
   async summarizeIntent(input) {
     const parts = Object.entries(input)
       .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => `${k.replace(/([A-Z])/g, ' $1').toLowerCase()} to ${String(v)}`);
+      .map(([k, v]) => LIMIT_WORDS[k]?.(v as number | boolean)[0] ?? `${k} ${String(v)}`);
     return {
-      text: parts.length ? `Set ${parts.join(', ')}.` : 'Change your limits.',
+      text: parts.length ? `${parts.join('. ')}.` : 'Change your limits.',
       blockedReason: parts.length ? undefined : 'Nothing to change.',
     };
   },
@@ -555,11 +650,20 @@ export const updateLimitsTool = defineTool({
     const clamped = given
       .filter(([k, v]) => settings && typeof v === 'number' && settings[k as keyof typeof settings] !== v)
       .map(([k]) => k);
+    // what stands now, in a sentence each: the value Orbit kept (a request past the allowed range is cut to it)
+    const said = [
+      ...given.map(([k, v]) => {
+        const kept = clamped.includes(k) && settings ? (settings[k as keyof typeof settings] as number) : v;
+        return LIMIT_WORDS[k]?.(kept as number | boolean)[1];
+      }),
+      ...(llmDailyRequestCap !== undefined ? [LIMIT_WORDS.llmDailyRequestCap!(llmDailyRequestCap)[1]] : []),
+      ...(llmDailyTokenCap !== undefined ? [LIMIT_WORDS.llmDailyTokenCap!(llmDailyTokenCap)[1]] : []),
+    ].filter(Boolean);
     return ok(
       'settings',
+      { ...out, changes: [] },
       out,
-      out,
-      `Limits saved.${clamped.length ? ` ${clamped.join(', ')} ${clamped.length === 1 ? 'was' : 'were'} kept inside the allowed range.` : ''}`,
+      `${said.join(' ') || 'Limits saved.'}${clamped.length ? ' Orbit kept that inside what is allowed.' : ''}`,
       '/settings/limits',
     );
   },
@@ -752,6 +856,12 @@ export const advanceOnboarding = defineTool({
  * Plan 40: a phone number for "Orbit is ready" (and nothing else). Read in the student's own country when it has no
  * country code; refused with a plain line when it is not a whole number.
  */
+/** "+14155550123" as "(415) 555-0123" for a US number; any other stays with its country code. */
+function prettyPhone(e164: string): string {
+  const us = e164.match(/^\+1(\d{3})(\d{3})(\d{4})$/);
+  return us ? `(${us[1]}) ${us[2]}-${us[3]}` : e164;
+}
+
 export const savePhone = defineTool({
   name: 'save_phone',
   kind: 'write',
@@ -783,7 +893,7 @@ export const savePhone = defineTool({
       'text',
       { saved: true, phone: p.e164 },
       { saved: true, phone: p.e164, country: p.country },
-      `Saved ${p.e164}. Orbit will text it when your network is in.`,
+      `Saved your number, ${prettyPhone(p.e164)}. Orbit will text you when your network is ready.`,
       '/settings/profile#phone',
     );
   },

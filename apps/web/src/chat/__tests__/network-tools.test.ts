@@ -77,7 +77,7 @@ describe('local mode', () => {
     );
     expect(set.kind).toBe('list');
     plainSummary(set);
-    expect(set.summary).toMatch(/Tracking a new goal: Fundraising: Raise a pre-seed/);
+    expect(set.summary).toMatch(/^Added to your goals: Raise a pre-seed\./);
     const goals = await db.userGoals.toArray();
     expect(goals).toHaveLength(1);
     expect(goals[0]).toMatchObject({

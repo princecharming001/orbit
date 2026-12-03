@@ -43,7 +43,7 @@ async function addPerson(user: User, id: string, name: string, stage?: CoffeeCha
     relationshipType: 'unknown',
     strength: 0.3,
     tieScore: 30,
-    tieBand: 'weak',
+    tieBand: 'faint',
     tieExplanation: [],
     interactionCount: 1,
     sources: ['manual'],
@@ -192,7 +192,7 @@ describe('a draft that says a file is attached (CH-12, PP-14)', () => {
     );
     const env = await run('create_draft', { personId: lena.id, kind: 'reply' });
     const draft = await db.outbound.get((env.data as { ui: { id: string } }).ui.id);
-    expect(draft?.body ?? draft?.bodyDraft).toMatch(/attached/i);
+    expect(draft?.bodyDraft).toMatch(/attached/i);
     expect(draft?.attachments?.map((a) => a.name)).toEqual(['Alex_Resume.pdf']);
     expect(env.summary).toMatch(/Attached: Alex_Resume\.pdf\./);
   });

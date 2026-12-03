@@ -572,6 +572,18 @@ export function readCompany(d: unknown): {
   };
 }
 
+/** A sentence a write tool says about what it just did ("Added Priya Shah."), shown above the card it returns. */
+export function readSaid(d: unknown): string | undefined {
+  return str(obj(unpack(d)).said);
+}
+
+/** The tool call that puts a write back (`undo: { tool, input }`), when the tool gave one. */
+export function readUndo(d: unknown): { tool: string; input: Record<string, unknown> } | undefined {
+  const u = obj(obj(unpack(d)).undo);
+  const tool = str(u.tool);
+  return tool ? { tool, input: obj(u.input) } : undefined;
+}
+
 /** settings: `{ changes: { label, from?, to }[] }`, or any settings view, shown as its plain values */
 export interface SettingChange {
   label: string;

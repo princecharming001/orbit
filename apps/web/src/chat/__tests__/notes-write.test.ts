@@ -24,7 +24,7 @@ async function addPerson(user: User, id: string, name: string, stage?: CoffeeCha
     relationshipType: 'unknown',
     strength: 0.3,
     tieScore: 30,
-    tieBand: 'weak',
+    tieBand: 'faint',
     tieExplanation: [],
     interactionCount: 1,
     sources: ['manual'],

@@ -114,6 +114,7 @@ import {
   readPipeline,
   readPrep,
   readRoutes,
+  readSaid,
   readSettings,
   readSetup,
   readSkipped,
@@ -180,8 +181,20 @@ export function ResultCard({ block, actions }: { block: ToolBlock; actions: Card
     <StepRunnerContext.Provider
       value={runner ? { origin: block.toolUseId, run: (step) => runner(block.toolUseId, step) } : {}}
     >
+      <Said env={env} />
       <Envelope env={env} block={block} actions={actions} />
     </StepRunnerContext.Provider>
+  );
+}
+
+/** What a write just did, said once in a plain sentence above its card ("Added Priya Shah, analyst at Evercore."). */
+function Said({ env }: { env: ResultEnvelope }) {
+  const said = readSaid(env.data);
+  if (!said) return null;
+  return (
+    <p className="mb-2 text-[14px] text-ink" data-testid="result-said">
+      {said}
+    </p>
   );
 }
 
@@ -331,7 +344,10 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
   const { person, chat, facts, lastTouch, stageLabel, questions, summary, timeline, connections, notes } = r;
   const stage = chat ? STAGE_LABELS[chat.stage] : stageLabel;
   const last = person.lastInteractionAt ? relDate(person.lastInteractionAt) : lastTouch;
-  const role = person.currentTitle ?? person.headline ?? person.currentOrganizationRaw;
+  const role =
+    person.currentTitle && person.currentOrganizationRaw
+      ? `${person.currentTitle}, ${person.currentOrganizationRaw}`
+      : (person.currentTitle ?? person.headline ?? person.currentOrganizationRaw);
   const factFold = useFold(facts, 3);
   const timeFold = useFold(timeline, 3);
   const whoFold = useFold(connections, 4);

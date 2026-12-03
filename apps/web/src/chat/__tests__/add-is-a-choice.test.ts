@@ -102,7 +102,7 @@ describe('adding people, local mode', () => {
       makeCtx(user, { caller: 'ui', confirmation: asked.confirmationId, toolUseId: nextToolUseId() }),
     );
     expect(done.kind).toBe('person');
-    expect(done.summary).toMatch(/^Added Tom Lee\./);
+    expect(done.summary).toMatch(/^Added Tom Lee, Analyst at Stripe, to your People\./);
     expect((await othersThan('p_priya')).map((p) => p.displayName)).toEqual(['Tom Lee']);
   });
 

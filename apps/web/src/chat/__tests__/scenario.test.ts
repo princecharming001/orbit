@@ -265,7 +265,7 @@ Devin,Park,https://www.linkedin.com/in/devin-park-chat,devin@example.com,Ramp,So
     expect(after.weeklyOutreachTarget).toBe(6);
     // the cap table (plan 29 §B2.1): a request above it is clamped to the most the student may send by hand
     expect(after.dailySendCapGmail).toBe(15);
-    expect(done.summary).toMatch(/kept inside the allowed range/);
+    expect(done.summary).toMatch(/Orbit kept that inside what is allowed/);
     const settings = await run('get_settings', { section: 'limits' });
     expect(
       (model(settings) as { limits: { weeklyOutreachTarget: number } }).limits.weeklyOutreachTarget,
