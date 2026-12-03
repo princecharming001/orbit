@@ -13,7 +13,9 @@ import {
   resetDraftToSuggested,
   restoreDraft,
   setDraftText,
+  thankedOn,
 } from '../../engine/drafts';
+import { saysAttached } from '../../engine/files';
 import { linkedInSendWay } from '../../engine/linkedinLive';
 import { cancelSend, isScheduled } from '../../engine/queue';
 import { canPlanSend, LINKEDIN_WAITS, planSchedule, scheduleSends } from '../../engine/scheduledSends';
@@ -23,6 +25,7 @@ import {
   confirmHandoff,
   connectionNoteFor,
   draftEnvelope,
+  emailSendsFromOrbit,
   googleSendActive,
   handoffLink,
   type PersonSnapshot,
@@ -133,6 +136,58 @@ export async function onAskedChannel(
   return { draft: d };
 }
 
+/**
+ * A "first message" asked of someone the student is already in touch with (a call booked, an answer waiting, a
+ * meeting held) is written as what the chat calls for: never a cold intro to someone who has already replied.
+ */
+async function fitKind(
+  ctx: Pick<ToolContext, 'user' | 'now'>,
+  personId: string,
+  asked: MessageKind,
+): Promise<MessageKind> {
+  if (asked !== 'outreach') return asked;
+  const next = await nextMessageKind(ctx.user, personId, ctx.now);
+  return 'wait' in next ? asked : next.kind;
+}
+
+/** The day the student already thanked them ("Oct 3"); undefined when no thank-you went since the meeting. */
+async function thankedDay(ctx: Pick<ToolContext, 'user'>, personId: string): Promise<string | undefined> {
+  const at = await thankedOn(personId);
+  if (!at) return undefined;
+  return new Date(at).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: ctx.user.timezone || undefined,
+  });
+}
+
+/** What the draft says about a file: attached, or promised and not there (it cannot go until it is). */
+export function fileNote(
+  d: Pick<OutboundMessage, 'attachments' | 'channel' | 'bodyDraft' | 'bodyFinal'>,
+): string {
+  if (d.channel !== 'gmail' || !saysAttached(d.bodyFinal ?? d.bodyDraft)) return '';
+  return d.attachments?.length
+    ? ` Attached: ${d.attachments.map((a) => a.name).join(', ')}.`
+    : ' It says a file is attached and none is. Attach it before sending.';
+}
+
+const FILE_MISSING =
+  'The message says a file is attached and none is. Open the draft, attach it, then send it.';
+
+/**
+ * An email that says a file is attached, sent from Orbit with nothing attached: it would go out saying something
+ * untrue. Pasting the text into Gmail (the student attaches it there) and the mail-app hand-off are the student's own.
+ */
+async function promisesMissingFile(
+  ctx: Pick<ToolContext, 'user'>,
+  draft: OutboundMessage,
+  body: string,
+  via: 'copy' | 'handoff' | undefined,
+): Promise<boolean> {
+  if (via || draft.channel !== 'gmail' || draft.attachments?.length || !saysAttached(body)) return false;
+  return emailSendsFromOrbit(ctx.user, draft);
+}
+
 /** One person's draft, or the few words on why there is none. */
 export type DraftedOne = { draft: OutboundMessage; reopened: boolean; note?: string } | { skipped: string };
 
@@ -150,6 +205,8 @@ export async function draftFor(
     channel?: 'gmail' | 'linkedin';
     /** the student asked for the drafts themselves: a cold LinkedIn contact gets the message, not the warm-up choice */
     writeNow?: boolean;
+    /** the student wants a second thank-you after being told one went already */
+    again?: boolean;
   } = {},
 ): Promise<DraftedOne> {
   if (person.hiddenAt) return { skipped: 'hidden' };
@@ -168,6 +225,11 @@ export async function draftFor(
       };
     }
     kind = next.kind;
+  }
+  kind = await fitKind(ctx, person.id, kind);
+  if (kind === 'thank_you' && !opts.again) {
+    const day = await thankedDay(ctx, person.id);
+    if (day) return { skipped: `you already thanked them on ${day}` };
   }
   const r = await composeDraft(ctx.user, person.id, kind, {
     ...(opts.channel ? { channel: opts.channel } : {}),
@@ -219,6 +281,12 @@ export const createDraft = defineTool({
         'Cold LinkedIn-only contact: skip writes the first message now; start only shows the choice again.',
       ),
     channel: channelInput,
+    again: z
+      .boolean()
+      .optional()
+      .describe(
+        'Only when the student says to write a second thank-you after being told they already sent one.',
+      ),
     ...inputsSchema,
   }),
   capabilities: [
@@ -284,6 +352,16 @@ export const createDraft = defineTool({
         return ok('text', out, out, `${text} Pass a kind to write anyway.`, `/people/${person.id}`);
       }
       kind = next.kind;
+    }
+    const askedKind: MessageKind = kind;
+    kind = await fitKind(ctx, person.id, kind);
+    if (kind === 'thank_you' && !input.again) {
+      const day = await thankedDay(ctx, person.id);
+      if (day) {
+        const text = `You already thanked ${person.firstName} on ${day}. Orbit did not write a second one.`;
+        const out = { alreadyThanked: day, person: personRef(person) };
+        return ok('text', out, out, text, `/people/${person.id}`);
+      }
     }
     // Starting a warm-up opens a card on the pipeline (Warming up) and a few days of steps. That is the student's own
     // choice: the Warm up first button on the choice card, or their exact words read by the router. A model's turn
@@ -372,12 +450,13 @@ export const createDraft = defineTool({
       pickedByOrbit: !input.kind,
     };
     const kindNote =
-      draft.kind !== kind
+      draft.kind !== askedKind
         ? ` Orbit wrote a ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} instead: that is what the thread calls for.`
         : '';
-    const needs = draft.needsInput?.length
-      ? ` It still needs a line only you can give: ${draft.needsInput.join(', ')}.`
-      : '';
+    const lines = (draft.needsInput ?? []).filter((n) => n !== 'resume');
+    const needs =
+      (lines.length ? ` It still needs a line only you can give: ${lines.join(', ')}.` : '') +
+      fileNote(draft);
     const how = on.note ? ` It is ${on.note}.` : '';
     return autoOpen(
       ok(
@@ -741,6 +820,7 @@ export const sendDraft = defineTool({
         if (!allowed.allowed) blockedReason = allowed.reason;
         else if (WHY_THEM_GAP.test(body))
           blockedReason = `The "Why them" line is still missing. Add it and redraft first.`;
+        else if (await promisesMissingFile(ctx, draft, body, input.via)) blockedReason = FILE_MISSING;
         else if (linkedinBlocked) blockedReason = linkedinBlocked;
       }
     }
@@ -753,6 +833,7 @@ export const sendDraft = defineTool({
     const subject = ctx.edited?.subject ?? input.subject ?? draft.subject;
     if (WHY_THEM_GAP.test(body))
       throw new Error('The "Why them" line is still missing. Redraft with it first.');
+    if (await promisesMissingFile(ctx, draft, body, input.via)) throw new Error(FILE_MISSING);
     const notes: string[] = [];
     let error: string | undefined;
     if (input.via === 'copy') {

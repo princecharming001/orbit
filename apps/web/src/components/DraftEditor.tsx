@@ -22,6 +22,7 @@ import { defaultFollowUp, followUpFor, saveFollowUp } from '../engine/afterAccep
 import { regenerateDraft } from '../engine/brief';
 import { researchOpeners } from '../engine/deepResearch';
 import { restoreDraftText, saveDraftEdits as saveEdits } from '../engine/drafts';
+import { saysAttached } from '../engine/files';
 import { enableGmailSend } from '../engine/integrations';
 import { linkedInSendWay } from '../engine/linkedinLive';
 import { LINKEDIN_BLOCKS, linkedinSendError, NOT_CONNECTED_CODE } from '../engine/linkedinSendWords';
@@ -408,7 +409,7 @@ export function DraftEditor({
     setInputs((v) => (v.connection ? v : { ...v, connection: whyThem }));
   }, [whyThem]);
   // the message says a file is attached: Orbit attaches it when it sends, and the mail app gets it from the student
-  const mentionsFile = !isLinkedIn && /\battached\b/i.test(body);
+  const mentionsFile = !isLinkedIn && saysAttached(body);
   const fileCount = draft.attachments?.length ?? 0;
   const [attached, setAttached] = useState(false);
   const hasPlaceholder = !!placeholderIn(body);

@@ -97,6 +97,22 @@ const asAttachment = (f: StoredFile): DraftAttachment => ({
   size: f.size,
 });
 
+/** The words of an email that say a file goes with it ("I've attached my resume"). */
+export const saysAttached = (body: string): boolean => /\battached\b/i.test(body);
+
+/**
+ * A draft that says a file is attached carries the resume Orbit keeps for the student, so what it says is true when
+ * they read it. With no kept resume (only its text), or one that would pass the limits, the draft stays as it is and
+ * the editor asks for the file before anything is sent.
+ */
+export async function withKeptResume(userId: string, msg: OutboundMessage): Promise<OutboundMessage> {
+  if (msg.channel !== 'gmail' || msg.attachments?.length || !saysAttached(msg.bodyFinal ?? msg.bodyDraft))
+    return msg;
+  const kept = await resumeFile(userId);
+  if (!kept || kept.size > MAX_DRAFT_FILE_BYTES) return msg;
+  return { ...msg, attachments: [asAttachment(kept)] };
+}
+
 /** Adds a kept file to a draft; an error in words when it would pass the limits. */
 export async function attachFile(msgId: string, file: StoredFile): Promise<string | undefined> {
   const msg = await db.outbound.get(msgId);
