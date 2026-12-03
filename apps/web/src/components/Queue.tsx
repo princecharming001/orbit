@@ -134,7 +134,7 @@ export function Queue({
                       <div className="flex items-center gap-1.5 text-[13.5px] min-w-0">
                         <Link
                           to={p ? `/people/${p.id}` : '#'}
-                          className="font-medium truncate hover:underline"
+                          className="font-medium hover:underline [overflow-wrap:anywhere]"
                         >
                           {p?.displayName ?? 'Someone'}
                         </Link>
@@ -148,7 +148,7 @@ export function Queue({
                         {o.subject || (o.bodyFinal ?? o.bodyDraft)}
                       </p>
                     </div>
-                    <span className="flex items-center gap-0.5 shrink-0 opacity-100 @3xl:opacity-60 @3xl:group-hover:opacity-100 focus-within:opacity-100">
+                    <span className="flex items-center gap-0.5 shrink-0">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -162,10 +162,10 @@ export function Queue({
                           )
                         }
                         aria-label={`Send to ${p?.firstName ?? 'them'} now`}
+                        title="Send now"
                         data-testid="scheduled-send-now"
                       >
-                        <Send size={13} aria-hidden />
-                        <span className="hidden @2xl:inline">Send now</span>
+                        <Send size={14} aria-hidden />
                       </Button>
                       <Button
                         size="sm"
@@ -180,10 +180,10 @@ export function Queue({
                           )
                         }
                         aria-label={`Move ${p?.firstName ?? 'it'} to the next day`}
+                        title="Move to the next day"
                         data-testid="scheduled-move"
                       >
-                        <ArrowRight size={13} aria-hidden />
-                        <span className="hidden @2xl:inline">Next day</span>
+                        <ArrowRight size={14} aria-hidden />
                       </Button>
                       <Button
                         size="sm"
@@ -198,10 +198,10 @@ export function Queue({
                           )
                         }
                         aria-label={`Cancel the message to ${p?.firstName ?? 'them'}`}
+                        title="Cancel, it goes back to a draft"
                         data-testid="scheduled-cancel"
                       >
-                        <X size={13} aria-hidden />
-                        <span className="hidden @2xl:inline">Cancel</span>
+                        <X size={14} aria-hidden />
                       </Button>
                     </span>
                   </li>

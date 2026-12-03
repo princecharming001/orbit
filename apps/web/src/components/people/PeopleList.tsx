@@ -230,7 +230,7 @@ export function PeopleList({
           <Table data-testid="people-table" className="table-fixed [&_td]:overflow-hidden">
             <thead>
               <tr>
-                <Th className="w-[23%]">
+                <Th className="w-[20%]">
                   <span className="flex items-center gap-3">
                     {selection && (
                       <Check
@@ -244,17 +244,17 @@ export function PeopleList({
                     Name
                   </span>
                 </Th>
-                <Th className="w-[23%]">Title · Company</Th>
+                <Th className="w-[28%]">Title · Company</Th>
                 {/* on a laptop the table keeps to the width it has: how you know them shows from a wide screen up */}
                 <Th wrap className="hidden @6xl:table-cell w-[12%]">
                   How you know them
                 </Th>
-                <Th className="w-[9%]">Closeness</Th>
-                <Th className="w-[19%]">Stage</Th>
+                <Th className="w-[8%]">Closeness</Th>
+                <Th className="w-[17%]">Stage</Th>
                 <Th wrap className="w-[12%]">
                   Last touch
                 </Th>
-                <Th className="w-[14%]">Next</Th>
+                <Th className="w-[15%]">Next</Th>
               </tr>
             </thead>
             <tbody>
@@ -275,7 +275,7 @@ export function PeopleList({
                     }}
                     data-selected={selection?.selected.has(p.id) || undefined}
                   >
-                    <Td>
+                    <Td wrap className="py-1.5">
                       <span className="flex items-center gap-2 min-w-0">
                         {selection && (
                           <Check
@@ -287,7 +287,7 @@ export function PeopleList({
                         )}
                         <Link
                           to={`/people/${p.id}`}
-                          className="inline-flex min-w-0 items-center gap-2 font-medium hover:underline"
+                          className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-medium hover:underline"
                           // while picking people the name picks too: a slip onto it must not open a page and lose the picks
                           onClick={(e) => {
                             if (!selection) return;
@@ -296,7 +296,8 @@ export function PeopleList({
                           }}
                         >
                           <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={24} />
-                          <span className="min-w-0 truncate" data-testid="person-name">
+                          {/* a long name takes a second line: cut to "Keiko ..." two people look the same */}
+                          <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="person-name">
                             {p.displayName}
                           </span>
                           {/* why Orbit set them aside, said on the row: they only ever pitched the student */}
@@ -332,14 +333,16 @@ export function PeopleList({
                         ) : null}
                       </span>
                     </Td>
-                    <Td>
+                    <Td wrap className="py-1.5">
                       {p.currentTitle || p.currentOrganizationRaw ? (
                         <span
-                          className="flex min-w-0 items-center gap-1.5"
+                          className="flex min-w-0 items-start gap-1.5"
                           title={[p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ')}
                         >
                           {p.currentTitle && (
-                            <span className="min-w-0 truncate text-ink-3">{p.currentTitle}</span>
+                            <span className="min-w-0 line-clamp-2 text-ink-3 [overflow-wrap:anywhere]">
+                              {p.currentTitle}
+                            </span>
                           )}
                           {p.currentTitle && p.currentOrganizationRaw && (
                             <span className="text-ink-3" aria-hidden>
@@ -347,7 +350,7 @@ export function PeopleList({
                             </span>
                           )}
                           {p.currentOrganizationRaw && (
-                            <LogoText person={p} size={14} className="min-w-0 max-w-[60%] shrink-0">
+                            <LogoText person={p} size={14} wrap className="min-w-0 max-w-[55%] shrink-0">
                               {p.currentOrganizationRaw}
                             </LogoText>
                           )}
@@ -411,7 +414,9 @@ export function PeopleList({
                     <Td wrap className="text-ink-2 leading-snug py-1.5">
                       <LastTouch person={p} chat={c} />
                     </Td>
-                    <Td className="[&>*]:max-w-full [&>*]:truncate">{next ? <NextLink s={next} /> : null}</Td>
+                    <Td wrap className="py-1.5">
+                      {next ? <NextLink s={next} wrap /> : null}
+                    </Td>
                   </Tr>
                 );
               })}

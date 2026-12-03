@@ -355,7 +355,7 @@ function BoardCard({
       onDragStart={(e) => e.preventDefault()}
       // pops in on mount, so a card moved to another stage lands visibly in its new column
       className={cx(
-        'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] focus-within:ring-2 focus-within:ring-accent/40 transition-[box-shadow,opacity]',
+        'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent transition-[box-shadow,opacity]',
         lifted && 'opacity-40',
       )}
       // a card Orbit opened from what it read says so on hover; the person's page has "Not a networking chat"
@@ -526,8 +526,8 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
  * The next step for a chat, on a board card and in the list's Next column. It looks like a chip and is a button: it
  * opens that step in place (NextStepPanel, on the People page), no longer in Drafts. Same name and props as before.
  */
-export function NextLink({ s }: { s: Suggestion }) {
-  return <NextStepPill s={s} />;
+export function NextLink({ s, wrap }: { s: Suggestion; wrap?: boolean }) {
+  return <NextStepPill s={s} wrap={wrap} />;
 }
 
 /** "Sending in 8s…" or "Sending…" while an approved message of this chat waits in the outbox; a clock keeps it true. */

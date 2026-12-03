@@ -605,7 +605,8 @@ export function SuggestionCard({
       {/* who it is about, with what kind of card this is as a quiet label on the same row */}
       <div className="flex items-center gap-2.5 min-w-0" data-testid="card-head">
         {person ? (
-          <Link to={`/people/${person.id}`} className="shrink-0">
+          // the name beside it is the same link: this one is not a second stop and has no name of its own
+          <Link to={`/people/${person.id}`} className="shrink-0" tabIndex={-1} aria-hidden>
             <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={36} />
           </Link>
         ) : loadingPerson ? (
@@ -821,7 +822,7 @@ export function SuggestionCard({
 
 /** The small secondary buttons along a card's foot (Dismiss): quiet text until hovered, so the draft leads. */
 const CARD_SMALL_BUTTON =
-  'px-2 h-10 @[40rem]:h-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
+  'px-2 h-10 @[40rem]:h-7 rounded-md text-ink-2 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
 
 /** "Title · Company" where a long title gives way first: the company is the part that matters. */
 export function RoleLine({

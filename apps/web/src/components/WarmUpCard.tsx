@@ -332,7 +332,7 @@ export function WarmUpCard({
               target="_blank"
               rel="noreferrer"
             >
-              Their activity
+              See their activity on LinkedIn
             </a>
           )}
         </p>
