@@ -129,6 +129,8 @@ function cardPlace(scene: OrbitScene, id: string, canvas: HTMLCanvasElement, how
         (hidesYou ? 80 : 0) +
         hidesNext * 40 +
         2 * scene.dotsIn(x - m, y - m, x1 + m, y1 + m, at) +
+        // the company names round the orbit stay readable too (a card at the map's edge used to cover them)
+        6 * scene.labelsIn(x, y, x1, y1) +
         // the people the lines run to, and the lines, stay in sight
         3 * scene.tiesIn(id, x, y, x1, y1) +
         // close to the dot, and only a little further when that clears the people round it

@@ -6,6 +6,7 @@ import {
   fanSlots,
   frameBox,
   labelSlots,
+  labelTexts,
   nearestInDirection,
   openedAngle,
   orbitScale,
@@ -115,6 +116,39 @@ describe('orbit geometry', () => {
       () => 40,
     );
     expect(wrap.map((s) => s.key)).toEqual(['x']);
+  });
+
+  it('shortens a long company name at a word, and never gives two companies the same label', () => {
+    const g = (key: string, label: string) => ({ key, label });
+    // whole words first, never "Goldman Sac…" or "Bain &"
+    const words = labelTexts([g('a', 'Goldman Sachs'), g('b', 'Bain & Company'), g('c', 'Stripe')], 12);
+    expect([...words.values()]).toEqual(['Goldman', 'Bain', 'Stripe']);
+    // names that start alike keep their ends
+    const same = labelTexts(
+      ['Synthetic Company 1', 'Synthetic Company 2', 'Synthetic Company 12'].map((l, i) => g(`s${i}`, l)),
+      18,
+    );
+    const shown = [...same.values()];
+    expect(new Set(shown).size).toBe(3);
+    expect(shown.every((t) => t.length <= 18)).toBe(true);
+    expect(shown[1]).toMatch(/…/);
+    expect(shown[1]!.endsWith('y 2')).toBe(true);
+    // a name that fits is left alone
+    expect(labelTexts([g('x', 'Figma')], 12).get('x')).toBe('Figma');
+    // the slots carry those texts
+    const slots = labelSlots(
+      {
+        groups: [
+          { key: 'p', label: 'Synthetic Company 1', startAngle: 0, endAngle: 0.4, count: 5 },
+          { key: 'q', label: 'Synthetic Company 2', startAngle: 2, endAngle: 2.4, count: 5 },
+        ],
+        extent: 500,
+      },
+      1,
+      false,
+      () => 40,
+    );
+    expect(new Set(slots.map((s) => s.text)).size).toBe(2);
   });
 
   it('moves keyboard focus to the nearest dot in the arrow’s direction', () => {

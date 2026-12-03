@@ -197,6 +197,15 @@ export function didYouMean(
   return found.slice(0, limit).map(({ d: _d, tie: _t, ...g }) => g);
 }
 
+/** A company as typed, in the well-known spelling when the app knows it ("airbnb" is "Airbnb"), else with capitals. */
+export function tidyCompany(q: string): string {
+  const t = q.trim().replace(/\s+/g, ' ');
+  const n = normalizeCompany(t);
+  const known = n ? COMMON_COMPANIES.find((c) => normalizeCompany(c) === n) : undefined;
+  if (known) return known;
+  return t === t.toLowerCase() ? t.replace(/\b([a-z])/g, (m) => m.toUpperCase()) : t;
+}
+
 /** Words that mark a company's name: "Bain Capital", "Acme Labs". */
 const COMPANY_WORDS =
   /\b(inc|llc|ltd|corp|corporation|co|company|labs?|capital|group|partners|ventures|bank|technologies|systems|software|health|bio|therapeutics|university|institute|fund|holdings|studios?|networks?|consulting|advisors|associates|foundation|ai|io|hq)\b/i;

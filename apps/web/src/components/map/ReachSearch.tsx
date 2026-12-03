@@ -1,5 +1,5 @@
 import type { Person, User } from '@orbit/core';
-import { Building2, Search } from 'lucide-react';
+import { Building2, Search, Users } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ReachCandidate } from '../../engine/graph';
@@ -107,7 +107,10 @@ function useLinkedInResults(userId: string, q: string) {
   return { ready, ...state, more };
 }
 
-type Row = { kind: 'network'; c: ReachCandidate; person?: Person } | { kind: 'linkedin'; f: FoundView };
+type Row =
+  | { kind: 'network'; c: ReachCandidate; person?: Person }
+  | { kind: 'linkedin'; f: FoundView }
+  | { kind: 'ask'; reading: string };
 
 /** How far out on LinkedIn someone is, as LinkedIn marks it. */
 const degree = (d: number | undefined) => (d === 1 ? '1st' : d === 2 ? '2nd' : d === 3 ? '3rd' : undefined);
@@ -132,6 +135,8 @@ export function ReachSearch({
   linkedIn: withLinkedIn = true,
   autoFocus = true,
   adding,
+  ask,
+  className,
 }: {
   user: Pick<User, 'id'>;
   query: string;
@@ -154,6 +159,10 @@ export function ReachSearch({
   adding?: boolean;
   /** false: the box waits to be clicked (the map's own page should not open on a phone's keyboard) */
   autoFocus?: boolean;
+  /** what the words read as when they ask for people ("engineers at Stripe"): the first row, and Enter lists them */
+  ask?: { reading: string };
+  /** how the box sits where it is shown: the side panel pins it to its top, a phone puts it above the map */
+  className?: string;
 }) {
   // a pasted LinkedIn profile is the person it names, never a name to search for or a job posting
   const link = linkedInProfileLink(query);
@@ -204,16 +213,18 @@ export function ReachSearch({
       ];
     }
     return [
+      ...(ask ? [{ kind: 'ask', reading: ask.reading } as Row] : []),
       ...network.map(
         (c): Row => ({ kind: 'network', c, person: c.kind === 'person' ? byId.get(c.id) : undefined }),
       ),
       ...linkedIn.map((f): Row => ({ kind: 'linkedin', f })),
     ];
-  }, [link, profile, network, linkedIn, byId]);
+  }, [link, profile, network, linkedIn, byId, ask?.reading]);
   const pick = (r: Row) => {
     setOpen(false);
     setAt(-1);
-    if (r.kind === 'network') onPick(r.c);
+    if (r.kind === 'ask') onSubmit(query.trim());
+    else if (r.kind === 'network') onPick(r.c);
     // someone LinkedIn found whom the student already has: the person Orbit has
     else if (r.f.knownPersonId)
       onPick({ kind: 'person', id: r.f.knownPersonId, label: r.f.name, sub: r.f.headline, score: 100 });
@@ -226,11 +237,7 @@ export function ReachSearch({
   return (
     // pinned to the top of the panel, so it stays at hand while the routes below scroll
     <div
-      className={cx(
-        'sticky -top-4 z-10 -mx-4 -mt-4 space-y-3 bg-canvas px-4 pt-4 pb-2',
-        // on a phone, with a route or a company open below, the routes come first: Exit reach brings the search back
-        compact && '@max-4xl:hidden',
-      )}
+      className={cx('space-y-3 bg-canvas', className ?? 'sticky -top-4 z-10 -mx-4 -mt-4 px-4 pt-4 pb-2')}
       data-testid="reach-search"
     >
       <form
@@ -294,22 +301,28 @@ export function ReachSearch({
       )}
       {showList && (
         <div id="map-suggestions" role="listbox" aria-label="Results" data-testid="map-suggestions">
-          {rows[0]?.kind === 'network' && <p className="label-mono px-1 pb-1">In your network</p>}
           {rows.map((r, i) => {
             const head =
-              r.kind === 'linkedin' && (i === 0 || rows[i - 1]!.kind === 'network') ? (
+              r.kind === 'linkedin' && (i === 0 || rows[i - 1]!.kind !== 'linkedin') ? (
                 <p key="li-head" className="label-mono flex items-center gap-2 px-1 pt-3 pb-1">
                   On LinkedIn, pick to see how to reach them
                 </p>
+              ) : r.kind === 'network' && (i === 0 || rows[i - 1]!.kind !== 'network') ? (
+                <p key="net-head" className="label-mono px-1 pb-1 pt-1">
+                  In your network
+                </p>
               ) : null;
-            const name = r.kind === 'network' ? r.c.label : r.f.name;
+            const name =
+              r.kind === 'ask' ? `People matching “${q}”` : r.kind === 'network' ? r.c.label : r.f.name;
             // who they say they are, as LinkedIn finds below show it; a company keeps its own line
             const sub =
-              r.kind === 'network'
-                ? ((r.person ? taglineOf({ headline: r.person.headline }) : undefined) ?? r.c.sub)
-                : r.f.headline;
+              r.kind === 'ask'
+                ? `Read as ${r.reading}`
+                : r.kind === 'network'
+                  ? ((r.person ? taglineOf({ headline: r.person.headline }) : undefined) ?? r.c.sub)
+                  : r.f.headline;
             return (
-              <div key={r.kind === 'network' ? `${r.c.kind}-${r.c.id}` : r.f.id}>
+              <div key={r.kind === 'ask' ? 'ask' : r.kind === 'network' ? `${r.c.kind}-${r.c.id}` : r.f.id}>
                 {head}
                 <div
                   role="option"
@@ -321,14 +334,25 @@ export function ReachSearch({
                     e.preventDefault();
                     pick(r);
                   }}
-                  onMouseEnter={() => setAt(i)}
+                  // the pointer resting on a row only lights it: Enter picks what the arrow keys chose, never what the
+                  // mouse happens to sit over (typing "Priya" with the pointer on Priya Hassan used to open her)
                   className={cx(
                     'flex h-14 cursor-pointer items-center gap-3 rounded-[12px] px-2 transition-colors',
                     i === at ? 'bg-canvas-2' : 'hover:bg-canvas-2',
                   )}
-                  data-testid={r.kind === 'network' ? 'map-suggestion' : 'map-linkedin-result'}
+                  data-testid={
+                    r.kind === 'ask'
+                      ? 'map-ask-row'
+                      : r.kind === 'network'
+                        ? 'map-suggestion'
+                        : 'map-linkedin-result'
+                  }
                 >
-                  {r.kind === 'network' && r.c.kind === 'company' ? (
+                  {r.kind === 'ask' ? (
+                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas-2 text-ink-2">
+                      <Users size={16} />
+                    </span>
+                  ) : r.kind === 'network' && r.c.kind === 'company' ? (
                     <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas-2 text-ink-2">
                       <Building2 size={16} />
                     </span>
@@ -349,11 +373,13 @@ export function ReachSearch({
                     data-testid={r.kind === 'linkedin' ? 'map-linkedin-add' : undefined}
                   >
                     {/* picking someone from LinkedIn shows the routes to them; it adds nobody to the pipeline */}
-                    {r.kind === 'linkedin'
-                      ? (degree(r.f.distance) ?? 'LinkedIn')
-                      : r.c.kind === 'person'
-                        ? 'Person'
-                        : 'Company'}
+                    {r.kind === 'ask'
+                      ? 'People'
+                      : r.kind === 'linkedin'
+                        ? (degree(r.f.distance) ?? 'LinkedIn')
+                        : r.c.kind === 'person'
+                          ? 'Person'
+                          : 'Company'}
                   </span>
                 </div>
               </div>
@@ -392,13 +418,12 @@ export function ReachSearch({
               {li.error}
             </p>
           )}
+          {/* nothing yet: one short line, and no second instruction (Enter answers with what can be done) */}
           {!rows.length && !link && !li.loading && !(li.error && li.q === q) && (
-            <p className="px-1 text-[13px] text-ink-3">
+            <p className="px-1 text-[13px] text-ink-3" data-testid="map-suggestions-empty">
               {li.ready && q.length < LINKEDIN_MIN_CHARS
                 ? 'Keep typing to search LinkedIn.'
-                : li.ready === false
-                  ? 'No one by that name in your network. Connect LinkedIn in Settings to search everyone.'
-                  : 'No one by that name yet.'}
+                : 'No match in your network yet. Press Enter.'}
             </p>
           )}
         </div>

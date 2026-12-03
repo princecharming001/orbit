@@ -147,7 +147,10 @@ export function DraftDrawer() {
         </Link>
       }
     >
-      <MessageRow o={o} person={person ?? undefined} open onOpenChange={(open) => !open && close()} />
+      {/* a row is a list item: with no list round it the browser drew a bullet at the panel's left edge */}
+      <ul>
+        <MessageRow o={o} person={person ?? undefined} open onOpenChange={(open) => !open && close()} />
+      </ul>
     </Drawer>
   );
 }
