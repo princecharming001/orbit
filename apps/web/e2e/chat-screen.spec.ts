@@ -391,6 +391,11 @@ test.describe('the side panel and its sheet (CH-34)', () => {
       await expect(sheet).toHaveAttribute('aria-modal', 'true');
       await expect(sheet).toHaveAttribute('aria-label', /\S/);
       await shot(page, 'ch34-after-sheet-390');
+      // the Map fills in after the sheet opens (its chunk, then its data), and the controls Tab walks through change
+      // as it does: wait for it, so the walk below is the same on a slow machine as on a fast one
+      await expect(sheet.getByTestId('orbit-canvas')).toBeVisible({ timeout: 30_000 });
+      await expect(sheet.getByTestId('reach-input')).toBeVisible();
+      await expect(sheet.getByTestId('reach-path').first()).toBeVisible({ timeout: 30_000 });
       // Tab goes round inside the sheet, never out to the chat behind it
       for (let i = 0; i < 12; i++) {
         await page.keyboard.press('Tab');
@@ -399,6 +404,31 @@ test.describe('the side panel and its sheet (CH-34)', () => {
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('panel')).toHaveCount(0);
       await expect(opener).toBeFocused();
+    });
+
+    test('Escape closes the sheet from the map and from its search field, not only from a button', async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await home(page);
+      await ask(page, 'who do I know at Stripe');
+      await expect(page.getByTestId('result-company')).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+      const opener = firstPerson(page).nth(0);
+      const sheet = page.getByRole('dialog').filter({ has: page.getByTestId('panel-body') });
+      // the controls Tab can land on depend on how much of the Map has loaded; name them instead of counting Tabs.
+      // The Map stands down while the sheet (a dialog) is open, so a key these kept for themselves did nothing.
+      for (const control of ['orbit-canvas', 'reach-input']) {
+        await opener.click();
+        await expect(sheet).toBeVisible();
+        const on = sheet.getByTestId(control);
+        await expect(on).toBeVisible({ timeout: 30_000 });
+        await on.focus();
+        await expect(on).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('panel'), `Escape from ${control}`).toHaveCount(0);
+        await expect(opener).toBeFocused();
+      }
     });
   });
 });

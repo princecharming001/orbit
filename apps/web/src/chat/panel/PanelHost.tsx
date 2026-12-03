@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowUpRight, Maximize2, Minimize2, X } from 'lucide-react';
 import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { cx } from '../../ui';
+import { escapeKeptByFocus } from './escapeKey';
 import { usePanel } from './PanelProvider';
 import { PanelRouter, PanelRoutes } from './PanelRouter';
 import { isAppPage, panelKey, pathOf } from './routes';
@@ -113,20 +114,23 @@ function PanelTabButton({ id, href, active }: { id: string; href: string; active
   );
 }
 
-/** Escape closes the panel, unless something else owns the key (a field, a dialog, the map canvas). */
-function useEscapeToClose(active: boolean, close: () => void) {
+/**
+ * Escape closes the panel, unless something else owns the key: a dialog on top, a widget that took it (the event is
+ * marked handled), or where the student is typing. The side panel also leaves it to a field and the map canvas; the
+ * phone sheet, which covers the page, closes from anywhere in it but a place being written in (see escapeKey.ts).
+ */
+function useEscapeToClose(active: boolean, close: () => void, sheet: boolean) {
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (document.querySelector('[role="dialog"]:not([data-panel-sheet])')) return;
-      const el = document.activeElement as HTMLElement | null;
-      if (el?.matches('input, textarea, select, canvas, [contenteditable="true"]')) return;
+      if (escapeKeptByFocus(document.activeElement, sheet)) return;
       close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, close]);
+  }, [active, close, sheet]);
 }
 
 /**
@@ -141,7 +145,7 @@ export function PanelHost() {
   const rootRef = useRef<HTMLElement | null>(null);
   const [width, setWidth] = useState(readWidth);
   const href = panel?.href;
-  useEscapeToClose(!!href, panel?.close ?? (() => {}));
+  useEscapeToClose(!!href, panel?.close ?? (() => {}), !desktop);
   // a click opened it: move focus into the panel so a keyboard student is not left behind in the thread
   useEffect(() => {
     if (href && panel?.focusOnOpen) rootRef.current?.focus();
