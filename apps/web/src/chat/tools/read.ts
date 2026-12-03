@@ -70,6 +70,7 @@ import {
 } from '../../engine/graph';
 import { linkedInLiveStatus } from '../../engine/linkedinLive';
 import { namedPeopleLabel, previewNoteMatch } from '../../engine/notes';
+import { ownFacts } from '../../engine/ownFacts';
 import { findPathsOnServer, serverPathView } from '../../engine/paths';
 import { loadPointContext, whySignalsFor } from '../../engine/personPoints';
 import { wentQuiet } from '../../engine/pipeline';
@@ -1028,7 +1029,7 @@ export const getPerson = defineTool({
     const next = await nextMessageKind(ctx.user, person.id, ctx.now);
     out.nextMessage =
       'kind' in next ? { kind: next.kind, label: MESSAGE_KIND_LABELS[next.kind] } : { wait: next.wait };
-    const summary = `${person.displayName}${person.currentTitle ? `, ${person.currentTitle}` : ''}${person.currentOrganizationRaw ? ` at ${person.currentOrganizationRaw}` : ''}. ${chat ? `Chat stage: ${STAGE_LABELS[chat.stage]}.` : 'No chat yet.'} ${plural(facts.length, 'fact')} on record.`;
+    const summary = `${person.displayName}${person.currentTitle ? `, ${person.currentTitle}` : ''}${person.currentOrganizationRaw ? ` at ${person.currentOrganizationRaw}` : ''}. ${chat ? `Chat stage: ${STAGE_LABELS[chat.stage]}.` : 'No chat yet.'} ${plural(ownFacts(facts).length, 'fact')} on record.`;
     return ok(
       'person',
       { ...out, person, chat, facts, drafts, events },

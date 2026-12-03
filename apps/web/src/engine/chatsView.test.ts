@@ -142,6 +142,56 @@ describe('the chats view (plan 23 §4.4)', () => {
     for (const r of v.justHappened) expect(afterText(r.after!)).not.toMatch(/[–—]/);
   });
 
+  it('F-7: a note added after the first one makes the facts go up, the way the About tab does, never back to 1', () => {
+    const e = event('e_f7', new Date(NOW.getTime() - 3 * H), 30, { attendeePersonIds: [dana.id] });
+    const note = (id: string, at: string) =>
+      ({
+        id,
+        userId: 'u',
+        source: 'fathom',
+        occurredAt: e.startAt,
+        rawText: '',
+        attendees: [],
+        personIds: [dana.id],
+        calendarEventId: e.id,
+        matchStatus: 'auto',
+        createdAt: at,
+      }) as MeetingNote;
+    const fact = (id: string, over: Partial<PersonFact> = {}) =>
+      ({
+        id,
+        userId: 'u',
+        personId: dana.id,
+        type: 'background',
+        text: id,
+        sourceTable: 'notes',
+        sourceId: 'n_first',
+        confidence: 0.9,
+        createdAt: '',
+        ...over,
+      }) as PersonFact;
+    const first = [1, 2, 3, 4, 5].map((n) => fact(`a${n}`));
+    const textOf = (facts: PersonFact[], notes: MeetingNote[]) =>
+      afterText(
+        upcomingChats({ ...base, events: [e], chats: [], notes, facts, notetaker: 'Fathom' }, NOW, TZ)
+          .justHappened[0]!.after!,
+      );
+    expect(textOf(first, [note('n_first', '2026-10-20T14:00:00Z')])).toBe('Notes in · 5 facts');
+    // a second note on the same call, with one more fact: 6 (the newest note alone said 1)
+    const both = [...first, fact('b1', { sourceId: 'n_second' })];
+    const notes = [note('n_first', '2026-10-20T14:00:00Z'), note('n_second', '2026-10-20T16:00:00Z')];
+    expect(textOf(both, notes)).toBe('Notes in · 6 facts');
+    // what research wrote, and what the student deleted, are not facts here or on the About tab
+    const noise = [
+      ...both,
+      fact('r1', { sourceTable: 'dossiers', sourceId: 'n_second' }),
+      fact('d1', { sourceId: 'n_second', deletedAt: '2026-10-20T16:30:00Z' }),
+    ];
+    expect(textOf(noise, notes)).toBe('Notes in · 6 facts');
+    // a fact of someone else's is not Dana's
+    expect(textOf([...both, fact('o1', { personId: 'p_other' })], notes)).toBe('Notes in · 6 facts');
+  });
+
   it('the disclosure has the goal and ask, the last thing they said, one fact', () => {
     const e = event('e5', new Date(NOW.getTime() + 2 * H), 30, {
       attendeePersonIds: [dana.id],

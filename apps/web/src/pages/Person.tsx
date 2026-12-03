@@ -70,6 +70,7 @@ import {
 } from '../engine/facts';
 import { moveChat } from '../engine/move';
 import { checkNotesForPerson } from '../engine/notesCheck';
+import { isOwnFact } from '../engine/ownFacts';
 import { hidePerson, setRelationshipType, unhidePerson } from '../engine/people';
 import { loadPersonHistory } from '../engine/personHistory';
 import { moveChatGuarded, undoStageMove } from '../engine/pipeline';
@@ -597,7 +598,7 @@ export function PersonPage() {
   ].sort((a, b) => b.at.localeCompare(a.at));
   // what the student learned themselves (notes, emails, their own words): research has its own section above, and
   // their LinkedIn history its own, so neither is listed again here (drafts still use every fact)
-  const ownFacts = facts.filter((f) => f.sourceTable !== 'dossiers');
+  const ownFacts = facts.filter(isOwnFact);
   const grouped = new Map<string, typeof facts>();
   for (const f of ownFacts) grouped.set(f.type, [...(grouped.get(f.type) ?? []), f]);
   // two answers to the same question (two hometowns, two teams): point at both so the wrong one gets deleted
