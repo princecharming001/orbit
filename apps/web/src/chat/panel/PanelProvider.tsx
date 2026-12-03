@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { subscribeAutoOpen, subscribeTurnDone } from '../ui/threadStore';
+import { subscribeAutoOpen, subscribeTurnDone, useConversationId } from '../ui/threadStore';
 import { setPanelHint } from './panelHint';
 import { chatUrlWithPanel, panelFromSearch, panelizable, panelKey } from './routes';
 import { usePanelTitle } from './usePanelTitle';
@@ -81,9 +81,30 @@ export function PanelProvider({ children }: { children: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   const title = usePanelTitle(href);
 
+  // the tab strip is the pages opened in this chat, while the panel is open: closing the panel ends it (it used to come
+  // back with the earlier pages the next time, and grow across new chats), and another chat starts its own
+  const conversationId = useConversationId();
+  const tabsOf = useRef(conversationId);
+  useEffect(() => {
+    if (tabsOf.current === conversationId) return;
+    tabsOf.current = conversationId;
+    setTabs(href ? [{ id: panelKey(href), href }] : []);
+  }, [conversationId, href]);
+  // where the student was when they opened the panel, so closing it gives them back that place
+  const opener = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (!href && wasOpen.current) {
+      const back = opener.current;
+      opener.current = null;
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    }
+    wasOpen.current = !!href;
+  }, [href]);
   useEffect(() => {
     if (!href) {
       setExpanded(false);
+      setTabs([]);
       return;
     }
     const id = panelKey(href);
@@ -108,6 +129,11 @@ export function PanelProvider({ children }: { children: ReactNode }) {
     const { href: cur, depth: d, fromChat: fc, navigate: nav, auto: curAuto } = latest.current;
     if (!panelizable(target)) return;
     const focus = opts?.focus ?? false;
+    // a click that opens the panel moves focus into it; the thing clicked is where focus goes back to on close
+    if (!cur && focus) {
+      const at = document.activeElement;
+      opener.current = at instanceof HTMLElement && at !== document.body ? at : null;
+    }
     const same = !!cur && panelKey(cur) === panelKey(target);
     // the assistant showing again a page the student opened leaves it theirs: it does not close by itself later
     const mark = opts?.auto && (!same || curAuto) ? { auto: true } : {};

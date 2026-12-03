@@ -7,6 +7,8 @@ import { PanelRouter, PanelRoutes } from './PanelRouter';
 import { isAppPage, panelKey, pathOf } from './routes';
 import { usePanelTitle } from './usePanelTitle';
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const WIDTH_KEY = 'orbit.panel.width';
 const MIN_WIDTH = 420;
 
@@ -236,6 +238,26 @@ export function PanelHost() {
     </div>
   );
 
+  // a sheet that covers the page keeps Tab inside it: the page behind is not reachable, as aria-modal says
+  const keepTabInside = (e: React.KeyboardEvent) => {
+    const root = rootRef.current;
+    if (e.key !== 'Tab' || !root) return;
+    const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+    const first = items[0];
+    const last = items[items.length - 1];
+    const at = document.activeElement;
+    if (!first || !last) {
+      e.preventDefault();
+      root.focus();
+    } else if (e.shiftKey && (at === first || at === root)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && at === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
   if (!desktop)
     return (
       <div className="fixed inset-0 z-50" data-testid="panel-sheet">
@@ -246,6 +268,7 @@ export function PanelHost() {
           role="dialog"
           aria-modal="true"
           aria-label={`${panel.title || 'Panel'}`}
+          onKeyDown={keepTabInside}
           data-panel-sheet
           data-testid="panel"
           className="sheet-in glass glass-strong absolute inset-x-0 bottom-0 top-[7vh] !rounded-b-none !rounded-t-[24px] flex flex-col overflow-hidden focus:outline-none"

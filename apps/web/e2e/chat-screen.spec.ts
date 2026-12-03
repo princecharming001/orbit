@@ -328,6 +328,81 @@ test.describe('the phone layout (CH-28)', () => {
   });
 });
 
+/** The people a company card lists: each row is a link that opens the ways to them (the Map) in the side panel. */
+const firstPerson = (page: Page) =>
+  page.getByTestId('result-company').last().locator('a[aria-label^="The ways to"]');
+/** The card's own link to the company page, a second page for the panel to hold. */
+const companyPage = (page: Page) =>
+  page.getByTestId('result-company').last().getByRole('link', { name: 'Company', exact: true });
+
+test.describe('the side panel and its sheet (CH-34)', () => {
+  test('closing gives focus back to the link, and the tab strip is only this chat and this opening', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    await home(page);
+    await ask(page, 'who do I know at Stripe');
+    await expect(page.getByTestId('result-company')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    const company = companyPage(page);
+    await company.click();
+    await expect(page.getByTestId('panel')).toBeVisible();
+    // Escape closes it (the Map keeps the key for itself, so this is a page that is not the Map), and focus is back
+    // on the link that was clicked
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('panel')).toHaveCount(0);
+    await expect(company).toBeFocused();
+    // two pages open: a tab strip; closed and opened again with one page: no strip, the earlier pages are gone
+    await company.click();
+    await firstPerson(page).nth(0).click();
+    await expect(page.getByTestId('panel-tabs').getByRole('tab')).toHaveCount(2);
+    await shot(page, 'ch34-after-tabs-1280');
+    await page.getByTestId('panel-close').click();
+    await expect(page.getByTestId('panel')).toHaveCount(0);
+    await expect(company).toBeFocused();
+    await firstPerson(page).nth(1).click();
+    await expect(page.getByTestId('panel')).toBeVisible();
+    await expect(page.getByTestId('panel-tabs')).toHaveCount(0);
+    // a new chat does not carry the earlier pages either
+    await page.getByTestId('panel-close').click();
+    await page.getByTestId('new-chat').click();
+    await ask(page, 'who do I know at Figma');
+    await expect(page.getByTestId('result-company')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    await firstPerson(page).nth(0).click();
+    await expect(page.getByTestId('panel')).toBeVisible();
+    await expect(page.getByTestId('panel-tabs')).toHaveCount(0);
+  });
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    test('the sheet is a dialog with a name, Tab stays inside it, and Escape gives focus back', async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await home(page);
+      await ask(page, 'who do I know at Stripe');
+      await expect(page.getByTestId('result-company')).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+      const opener = firstPerson(page).nth(0);
+      await opener.click();
+      const sheet = page.getByRole('dialog').filter({ has: page.getByTestId('panel-body') });
+      await expect(sheet).toBeVisible();
+      await expect(sheet).toHaveAttribute('aria-modal', 'true');
+      await expect(sheet).toHaveAttribute('aria-label', /\S/);
+      await shot(page, 'ch34-after-sheet-390');
+      // Tab goes round inside the sheet, never out to the chat behind it
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press('Tab');
+        expect(await sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      }
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('panel')).toHaveCount(0);
+      await expect(opener).toBeFocused();
+    });
+  });
+});
+
 test.describe('Retry and Copy (CH-24)', () => {
   test('Retry asks again in the answer place, and Copy takes the whole answer', async ({ page }) => {
     test.setTimeout(120_000);

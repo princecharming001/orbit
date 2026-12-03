@@ -118,6 +118,10 @@ export function useThread(): ThreadState {
 export function getThread(): ThreadState {
   return state;
 }
+/** The open chat's id (none for a new one), re-read only when it changes: a chat's tokens do not wake the reader. */
+export function useConversationId(): string | undefined {
+  return useSyncExternalStore(subscribe, () => state.conversation?.id);
+}
 /** tests only */
 export function resetThread() {
   for (const l of live.values()) l.controller.abort();
@@ -129,6 +133,11 @@ export function resetThread() {
 /** tests only */
 export function setTurnsForTests(turns: Turn[]) {
   set({ turns });
+}
+
+/** tests only: which chat is open, without an engine */
+export function setConversationForTests(id: string | undefined) {
+  set({ conversation: id ? ({ id } as ChatConversation) : undefined });
 }
 
 /** Whether a turn is still running in this conversation (the sidebar can mark it). */
