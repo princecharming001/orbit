@@ -1,6 +1,6 @@
 import { act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
@@ -128,5 +128,36 @@ describe('Get started after a Log out (SH-40)', () => {
     expect(document.querySelector('[data-testid="landing-saved-ask"]')).toBeNull();
     expect(await db.users.count()).toBe(1);
     unmount();
+  });
+
+  it('replaces the home page in the history, so the browser Back from Welcome leaves setup', async () => {
+    let where = '';
+    let how = '';
+    function Probe() {
+      where = useLocation().pathname;
+      how = useNavigationType();
+      return null;
+    }
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <SessionProvider>
+            <Probe />
+            <Landing />
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    for (let i = 0; i < 20; i++) await act(() => new Promise((r) => setTimeout(r, 5)));
+    await press(byText(host, 'Get started'));
+    for (let i = 0; i < 10; i++) await settle();
+    expect(where).toMatch(/^\/onboarding\//);
+    // a push would leave "/" behind it, and "/" sends a student mid-setup straight back into setup
+    expect(how).toBe('REPLACE');
+    act(() => root.unmount());
+    host.remove();
   });
 });

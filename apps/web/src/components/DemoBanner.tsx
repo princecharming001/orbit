@@ -18,7 +18,8 @@ export function DemoBanner() {
     try {
       const u = await leaveDemoForOwnSetup();
       await setUserId(u.id);
-      nav(onboardingPath(2));
+      // replace, so the browser's Back from Welcome leaves setup rather than returning to a page that sends it back
+      nav(onboardingPath(2), { replace: true });
     } catch (e) {
       console.error(e);
       setBusy(false);

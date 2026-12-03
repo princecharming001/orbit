@@ -68,7 +68,7 @@ export function Landing() {
       setBusy('Clearing the demo…');
       const u = await leaveDemoForOwnSetup();
       await setUserId(u.id);
-      nav(onboardingPath(2));
+      nav(onboardingPath(2), { replace: true });
       return;
     }
     // An existing user continues where they are; only a first visit creates a new local profile.
@@ -80,7 +80,7 @@ export function Landing() {
     setBusy('Creating your space…');
     const u = await createLocalUser();
     await setUserId(u.id);
-    nav(onboardingPath(2));
+    nav(onboardingPath(2), { replace: true });
   };
   const startLabel = isDemo
     ? 'Set up Orbit for me'
