@@ -112,9 +112,12 @@ describe('risky tools never run without a valid token (property style)', () => {
         runs++;
         const base = { conversationId: `conv_${round % 3}` };
         const noToken = await execute(t.name, input, makeCtx(user, { ...base, toolUseId: nextToolUseId() }));
-        expect(['needs_confirmation', 'error'], `${t.name} without a token: ${noToken.summary}`).toContain(
-          noToken.kind,
-        );
+        // disconnecting Google with none connected has nothing to approve: it says so (CA-22)
+        const kinds =
+          t.name === 'disconnect_google'
+            ? ['needs_confirmation', 'error', 'text']
+            : ['needs_confirmation', 'error'];
+        expect(kinds, `${t.name} without a token: ${noToken.summary}`).toContain(noToken.kind);
         if (noToken.kind === 'needs_confirmation') expect(noToken.confirmationId).toMatch(/^conf_/);
         const garbage = await execute(
           t.name,

@@ -181,7 +181,12 @@ export function PersonRow({
             </Link>
             {person.linkedinUrl && <LinkedInMark url={person.linkedinUrl} name={person.displayName} />}
           </div>
-          {role && <div className="text-[12.5px] text-ink-3 truncate mt-0.5">{role}</div>}
+          {/* on a phone the line wraps to a second line before it is cut (CA-23: "Next: ..." lost its words) */}
+          {role && (
+            <div className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5">
+              {role}
+            </div>
+          )}
         </div>
       )}
       {aside}

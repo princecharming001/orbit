@@ -229,7 +229,7 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
   ['set my weekly target to 5', 'update_limits', { weeklyOutreachTarget: 5 }],
   ['load the demo', 'load_demo', {}],
   ['export my data', 'export_data', {}],
-  ['delete all my data', 'delete_all_data', {}],
+  ['Yes, delete everything now', 'delete_all_data', {}],
   ['disconnect google', 'disconnect_google', {}],
   ['set up orbit for me', 'leave_demo', {}],
   // connecting Gmail and LinkedIn shows the widget; live LinkedIn, mutuals and warm intros

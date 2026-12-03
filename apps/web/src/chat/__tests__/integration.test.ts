@@ -142,7 +142,8 @@ const REQUESTS: [string, string, Expect][] = [
       ? { tool: 'show_setup', kinds: ['setup'] }
       : { href: '/settings/integrations' },
   ],
-  ['integrations', 'disconnect google', { tool: 'disconnect_google', kinds: ['needs_confirmation'] }],
+  // nothing connected in this copy: it says so instead of asking to approve (CA-22)
+  ['integrations', 'disconnect google', { tool: 'disconnect_google', kinds: ['text'] }],
   ['integrations', 'how many claude requests have I used', { tool: 'get_usage', kinds: ['settings'] }],
   // 9 settings and account
   ['settings', 'set my tone to direct', { tool: 'update_settings', kinds: ['settings'] }],
@@ -153,7 +154,9 @@ const REQUESTS: [string, string, Expect][] = [
   ['settings', 'where do I change my tone', { tool: 'open_page', kinds: ['setting'] }],
   // 10 onboarding, 11 demo
   ['demo', 'load the demo', { tool: 'load_demo', kinds: ['needs_confirmation'] }],
-  ['demo', 'delete all my data', { tool: 'delete_all_data', kinds: ['needs_confirmation'] }],
+  // the wipe asks twice: first what to do (export, delete, keep), then the approval (CA-22)
+  ['demo', 'delete all my data', { tool: 'offer_choices' }],
+  ['demo', 'Yes, delete everything now', { tool: 'delete_all_data', kinds: ['needs_confirmation'] }],
   // judgement calls: an honest "needs a Claude key"
   ['needs a key', "why hasn't Daniel replied?", { needsKey: true }],
   // shortening is something Orbit does without a key now: the ask stays, the padding goes

@@ -1007,8 +1007,12 @@ function RouteRow({
         )}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 min-w-0 text-[14px]">
-          <span className="font-medium truncate">
+        {/* the word for how strong it is wraps under the name when the row is narrow, so the name is never pushed out (CA-23) */}
+        <div
+          className="flex flex-wrap items-center gap-x-1.5 min-w-0 text-[14px]"
+          data-testid="route-name-line"
+        >
+          <span className="font-medium truncate max-w-full">
             {face ? (
               <HopName hop={via && warm?.introducerId ? { ...face, id: warm.introducerId } : face} />
             ) : (
@@ -1018,10 +1022,13 @@ function RouteRow({
           {warm ? (
             <Chip tone={warm.warmthWord === 'warm' ? 'good' : 'neutral'}>{warm.warmthWord}</Chip>
           ) : (
-            <span className="text-[12px] text-ink-3 shrink-0 lowercase">{band}</span>
+            <span className="text-[12px] text-ink-3 lowercase">{band}</span>
           )}
         </div>
-        <div className="text-[12.5px] text-ink-3 truncate" title={why || undefined}>
+        <div
+          className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2"
+          title={why || undefined}
+        >
           You
           {r.hops.map((h, k) => (
             <span key={`${h.id ?? h.name}-${k}`}>
