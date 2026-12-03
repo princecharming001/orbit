@@ -229,16 +229,39 @@ function check(
       problem('a stronger card left out of the picks', label(s));
   }
 
-  // the feed follows the score (people the student saved lead)
-  const ranked = feed.filter((s) => !s.saved);
-  for (let i = 1; i < ranked.length; i++)
-    if (ranked[i]!.score > ranked[i - 1]!.score + 1e-9) {
+  // the feed follows the score (people the student saved lead), except where a company has its three on the screen:
+  // a fourth from it waits for the next gap, so a better card may come after a worse one only when the cap is the
+  // reason, and nobody waits when they are free to show
+  const SCREEN = 8;
+  const PER_SCREEN = 3;
+  const crowded = (at: number, s: Shown): boolean => {
+    if (!s.company || s.saved) return false;
+    let n = 0;
+    for (const p of feed.slice(Math.max(0, at - (SCREEN - 1)), at))
+      if (!p.saved && p.company === s.company) n++;
+    return n >= PER_SCREEN;
+  };
+  for (let i = 0; i < feed.length; i++) {
+    const here = feed[i]!;
+    if (here.saved) continue;
+    const later = feed.slice(i + 1).filter((s) => !s.saved);
+    const passed = later.find((s) => s.score > here.score + 1e-9 && !crowded(i, s));
+    if (passed) {
       problem(
         'feed not ordered by score',
-        `${ranked[i - 1]!.name} ${ranked[i - 1]!.score} < ${ranked[i]!.name} ${ranked[i]!.score}`,
+        `${here.name} ${here.score} shown before ${passed.name} ${passed.score}, who was not held back by their company`,
       );
       break;
     }
+    // a card is held back by the cap only when nobody else could be shown in its place
+    if (crowded(i, here) && later.some((s) => !crowded(i, s))) {
+      problem(
+        'a company over its share of a screen while others could be shown',
+        `${here.name} at ${here.company}`,
+      );
+      break;
+    }
+  }
   // the scores spread
   // the scores spread: a page of eight or more is not one number (a page all of one kind may share a Match, but then
   // the rank still tells them apart)

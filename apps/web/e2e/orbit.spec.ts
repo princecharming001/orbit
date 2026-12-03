@@ -1114,7 +1114,7 @@ test.describe('Keyboard, dead ends and plain words', () => {
     // a cold contact: known only from LinkedIn, so the card offers to write now instead of a plain first message
     const cold = page.getByTestId('rec-card').filter({ has: page.getByTestId('rec-write-now') });
     await expect(cold.first()).toBeVisible();
-    await cold.first().getByRole('link').nth(1).click();
+    await cold.first().getByTestId('rec-name').click();
     await expect(page).toHaveURL(/\/people\//);
     await page.getByTestId('person-write').click();
     await expect(page.getByTestId('warmup-choice')).toBeVisible();
@@ -1583,7 +1583,7 @@ test.describe('Setup without Google', () => {
     const priya = page.getByTestId('rec-card').filter({ hasText: 'Priya Raman' });
     // the card says why in one sentence: her role at a company on the target list, from her own headline
     await expect(priya.getByTestId('why-summary')).toContainText(
-      /^Worth writing to because Priya is an Investment Banking Analyst at Goldman Sachs, (one of your top target companies|a company on your target list)/,
+      /^Priya is an Investment Banking Analyst at Goldman Sachs, a company on your target list\.$/,
     );
     // a consultant is not called a banker
     await expect(page.getByTestId('rec-card').filter({ hasText: 'Marcus Webb' })).toHaveCount(0);

@@ -158,7 +158,11 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
         </Link>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Link to={`/people/${p.id}`} className="font-medium hover:underline truncate">
+            <Link
+              to={`/people/${p.id}`}
+              className="font-medium hover:underline truncate"
+              data-testid="rec-name"
+            >
               {card.name}
             </Link>
             {/* an alum: their school's logo, named on hover */}
