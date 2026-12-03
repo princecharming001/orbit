@@ -4,9 +4,14 @@
  * asked; they answer a site they have no icon for with a stand-in picture (a grey arrow, a globe) and a status the
  * page cannot read, so each source is loaded off screen and judged by its size (core judgeLogo) before a tile shows
  * it: DuckDuckGo, then Google, then the site's own touch icon and favicon. The answer is kept per domain in this
- * browser (two weeks for a logo, three days for none), so a page full of the same company asks once.
+ * browser (two weeks for a logo, a week for none), so a page full of the same company asks once.
+ *
+ * Tiles that show the icon service's picture directly (an app's mark on Integrations, a source's icon in a research
+ * debrief) keep the same kind of answer through `iconKnownMissing` / `noteIconMissing`: an icon that failed to load
+ * is not asked for again on the next visit for a week (SH-07).
  */
 import { judgeLogo, logoSources } from '@orbit/core';
+import { isOffline } from '../state/useOnline';
 
 /** The logos in public/logos, by the domain they belong to (and the file's name there). */
 const BUNDLED: Record<string, string> = {
@@ -485,8 +490,11 @@ function parentDomain(domain: string): string | undefined {
 
 const KEY = 'orbit:logos:v1';
 const FOUND_MS = 14 * 86_400_000;
-const NONE_MS = 3 * 86_400_000;
+/** How long "no logo" is believed: a week, so a company without an icon is not asked about on every visit. */
+const NONE_MS = 7 * 86_400_000;
 const KEEP = 600;
+/** Entries for an icon shown directly (`noteIconMissing`) share the store with the per-domain answers, apart by this prefix. */
+const ICON = 'icon:';
 
 interface Entry {
   /** the image to show, or null when the domain has none */
@@ -531,6 +539,22 @@ export function knownLogo(domain: string, now = Date.now()): string | null | und
   const e = entries()[domain];
   if (!e) return undefined;
   return now - e.at < (e.src ? FOUND_MS : NONE_MS) ? e.src : undefined;
+}
+
+/** Whether the icon service had no picture for this domain when it was last asked (within a week): do not ask again. */
+export function iconKnownMissing(domain: string, now = Date.now()): boolean {
+  const e = entries()[ICON + domain.toLowerCase()];
+  return !!e && now - e.at < NONE_MS;
+}
+
+/**
+ * A tile asked the icon service for this domain and the picture would not load (the service answers a site it has
+ * none for with a 404): keep that for a week, in this browser, so the next visit to the page does not ask again.
+ * Having no connection proves nothing about the domain, so nothing is kept then.
+ */
+export function noteIconMissing(domain: string) {
+  if (isOffline()) return;
+  remember(ICON + domain.toLowerCase(), null, true);
 }
 
 /** An image that was found but then failed to show: look again next time. */
