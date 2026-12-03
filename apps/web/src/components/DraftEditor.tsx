@@ -62,6 +62,7 @@ import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { copyText, handoffToast, openHandoff, runApproval } from './approve';
 import { DraftFiles } from './DraftFiles';
 import { ForwardNote } from './ForwardNote';
+import { previewText } from './previewText';
 import { RecipientCard } from './RecipientCard';
 import { HistoryPeek, ThreadContext } from './ThreadContext';
 import { useFitHeight } from './useFitHeight';
@@ -1615,7 +1616,7 @@ export function OutboxStatus({
             compact ? 'text-[12.5px] line-clamp-2' : 'text-[13px] line-clamp-3',
           )}
         >
-          {text}
+          {previewText(text, compact ? 140 : 240)}
         </p>
         {handedOff && (
           // the words to paste, one click away, on the words themselves

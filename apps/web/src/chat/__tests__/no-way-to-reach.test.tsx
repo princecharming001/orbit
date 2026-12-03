@@ -201,13 +201,16 @@ describe('the box that asks for one', () => {
     );
     await type('not an address');
     await save();
-    expect(document.body.querySelector('[data-testid="need-way-error"]')?.textContent).toContain(
-      'not an email',
+    // the database answers when it answers: wait for what the box says rather than a fixed pause
+    await vi.waitFor(() =>
+      expect(document.body.querySelector('[data-testid="need-way-error"]')?.textContent).toContain(
+        'not an email',
+      ),
     );
     expect(onSaved).not.toHaveBeenCalled();
     await type('nobody@example.com');
     await save();
-    expect(onSaved).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect((await db.people.get('p1'))?.primaryEmail).toBe('nobody@example.com');
     expect(await db.outbound.count()).toBe(0);
   });

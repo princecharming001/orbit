@@ -2251,6 +2251,9 @@ export function generateDraft(input: DraftContext): DraftOutput {
         claims.push({ text: `thanks ${op.introReply} for the introduction`, kind: 'shared' });
       }
       // Subject: the connection, then the topic, short enough for a phone.
+      // a name too long for "Question about <name>" (45 characters, six words) would be cut mid-name ("Question on The
+      // International Association"): the subject says "your work" (or the role) instead
+      const so = o && o.length <= 30 && o.split(' ').length <= 4 ? o : undefined;
       const subjectCandidates: string[] = [];
       if (c?.kind === 'referral' && c.referrerName && !c.introduced)
         subjectCandidates.push(`${c.referrerName} suggested I write to you`);
@@ -2263,18 +2266,18 @@ export function generateDraft(input: DraftContext): DraftOutput {
       if (c?.kind === 'event' && c.eventName)
         subjectCandidates.push(`From the ${c.eventName.replace(/^the\s+/i, '')}, one follow-up`);
       if (c?.kind === 'transition' && c.previous)
-        subjectCandidates.push(`Your move from ${c.previous} to ${o ?? 'your role'}`);
+        subjectCandidates.push(`Your move from ${c.previous} to ${so ?? 'your role'}`);
       if (c?.kind === 'met') subjectCandidates.push('One follow-up question');
-      if (friend) subjectCandidates.push(`Quick question about ${o ?? 'recruiting'}`);
-      if (hiring && o) subjectCandidates.push(`${school} ${yl}, ${possessive(o)} first interns`);
+      if (friend) subjectCandidates.push(`Quick question about ${so ?? 'recruiting'}`);
+      if (hiring && so) subjectCandidates.push(`${school} ${yl}, ${possessive(so)} first interns`);
       if (ctx.person.isAlumni)
         subjectCandidates.push(
-          `${school} ${yl}, quick question on ${o ?? 'your path'}`,
-          `Fellow ${school} student, your path to ${o ?? roleNoun(ctx.person.title) ?? 'your role'}`,
+          `${school} ${yl}, quick question on ${so ?? 'your path'}`,
+          `Fellow ${school} student, your path to ${so ?? roleNoun(ctx.person.title) ?? 'your role'}`,
         );
       subjectCandidates.push(
-        `Quick question about your path to ${o ?? roleNoun(ctx.person.title) ?? 'your role'}`,
-        `${school} ${yl}, question about ${o ?? 'your work'}`,
+        `Quick question about your path to ${so ?? roleNoun(ctx.person.title) ?? 'your role'}`,
+        `${school} ${yl}, question about ${so ?? 'your work'}`,
       );
       const named =
         !!c &&
@@ -2289,8 +2292,8 @@ export function generateDraft(input: DraftContext): DraftOutput {
         subjectCandidates[0]!;
       // finance subjects carry school, class year and their group, unless a named link (a referrer, an event, a
       // conversation) says more
-      if (sector === 'finance' && cy && o && !named && !friend)
-        subject = `${school} ${cy}, quick question on ${o}${ctx.person.group ? ` ${ctx.person.group}` : ''}`;
+      if (sector === 'finance' && cy && so && !named && !friend)
+        subject = `${school} ${cy}, quick question on ${so}${ctx.person.group ? ` ${ctx.person.group}` : ''}`;
       // picking an earlier exchange back up (or an introduction) replies in that thread
       if (threaded || introReply) subject = reSubject;
       // LinkedIn connection note (not yet connected) or message (connected)

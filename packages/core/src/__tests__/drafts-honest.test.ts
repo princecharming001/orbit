@@ -173,3 +173,36 @@ describe('a check-in carries no stock sentence (CH-40)', () => {
     expect(d.body).not.toMatch(/\.\.|\?\./);
   });
 });
+
+describe('the subject of a first message (PP-27)', () => {
+  const subjectFor = (org: string, isAlumni: boolean) =>
+    generateDraft(
+      base({
+        kind: 'outreach',
+        person: {
+          firstName: 'Maya',
+          lastName: 'Chen',
+          fullName: 'Maya Chen',
+          title: 'Program Manager',
+          org,
+          isAlumni,
+          relationshipType: isAlumni ? 'alumni' : 'unknown',
+          strength: 0.2,
+        },
+      }),
+    ).subject ?? '';
+
+  it('a company name too long for a subject is left out, never cut in the middle of its name', () => {
+    for (const isAlumni of [true, false]) {
+      const s = subjectFor('The International Association of Machinists and Aerospace Workers', isAlumni);
+      expect(s).not.toMatch(/International|Association|Machinists/);
+      expect(s.length).toBeLessThanOrEqual(45);
+      expect(s).not.toMatch(/\b(on|about|to|of|the|your)$/i);
+    }
+  });
+
+  it('a name that fits stays in the subject', () => {
+    expect(subjectFor('Massachusetts General Hospital', true)).toMatch(/Massachusetts General Hospital/);
+    expect(subjectFor('Stripe', true)).toMatch(/Stripe/);
+  });
+});
