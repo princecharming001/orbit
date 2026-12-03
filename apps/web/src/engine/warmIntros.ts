@@ -164,6 +164,22 @@ export function chainNote(
 }
 
 /**
+ * The chain note for a warm intro, from its names: "You, Ines, Yuki, Felix" is an ask to Ines about Felix through
+ * Yuki, which the ask says. A company's chain ends on the company, which is no person. Nothing for an intro where the
+ * first person knows the target.
+ */
+export function introChainNote(
+  w: Pick<WarmIntro, 'hops' | 'targetPersonId'>,
+  company: boolean,
+): string | undefined {
+  const people = w.hops.slice(1, company ? -1 : undefined);
+  if (people.length < 3) return undefined;
+  const person = (name: string) => ({ displayName: name, firstName: name.split(' ')[0]! });
+  const target = people[people.length - 1]!;
+  return chainNote(people.slice(1, -1).map(person), target.split(' ')[0]!);
+}
+
+/**
  * The chain note for a route (`hops`, You first) to someone: the people between the first person and the target, read
  * from this browser. Nothing for a route of one or two hops, or when the people are not here.
  */

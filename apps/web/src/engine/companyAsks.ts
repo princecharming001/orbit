@@ -2,7 +2,23 @@
  * The company page's asks, grouped: when one person is the way in to several people on a team, the page offers one
  * ask to them with the people listed, not the same "Ask Maya" button on every row.
  */
-import type { CompanyPerson } from './graph';
+import { DIRECT_TIE_SCORE } from '@orbit/core';
+import { type CompanyPerson, type CompanyReach, tieScoreOf } from './graph';
+
+/**
+ * The company page's four counts, one definition for each word, the Map's: "know" is any tie of the student's own
+ * (everyone the Map lists under "People you know there"), "warm" a Warm tie or closer (the Map's "2 warm"), "through
+ * someone" a route past the first hop (from Orbit's own records: Village's finds are not in it), "alumni" went to the
+ * student's school.
+ */
+export function companyCounts(reach: Pick<CompanyReach, 'direct' | 'people'>) {
+  return {
+    known: reach.direct.length,
+    warm: reach.direct.filter((d) => tieScoreOf(d.person) >= DIRECT_TIE_SCORE).length,
+    through: reach.people.filter((c) => c.route.kind === 'warm').length,
+    alumni: reach.people.filter((c) => c.alum).length,
+  };
+}
 
 /** At least this many rows with the same first person make one ask. */
 export const GROUP_ASK_MIN = 3;

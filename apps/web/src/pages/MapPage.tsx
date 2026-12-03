@@ -75,6 +75,7 @@ import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
 import { maintenanceRunning, watchMaintenance } from '../engine/sync';
 import { planFromInput } from '../engine/targetPlan';
+import { introChainNote } from '../engine/warmIntros';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
@@ -1597,7 +1598,15 @@ export function MapPage() {
                               size="sm"
                               variant="secondary"
                               className={cx('mt-2', TAP)}
-                              onClick={() => askIntroVia(w.introducer.personId!, w.targetPersonId!, w.warmth)}
+                              onClick={() =>
+                                askIntroVia(
+                                  w.introducer.personId!,
+                                  w.targetPersonId!,
+                                  w.warmth,
+                                  undefined,
+                                  introChainNote(w, false),
+                                )
+                              }
                               loading={isAsking(w.introducer.personId, w.targetPersonId)}
                               data-testid="map-warm-intro-ask"
                             >

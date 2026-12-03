@@ -1,10 +1,4 @@
-import {
-  DIRECT_TIE_SCORE,
-  normalizeCompany,
-  TARGET_STATUS_LABELS,
-  type TargetCompany,
-  type User,
-} from '@orbit/core';
+import { normalizeCompany, TARGET_STATUS_LABELS, type TargetCompany, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
@@ -23,7 +17,7 @@ import { db } from '../db/schema';
 import { createBatch } from '../engine/batch';
 import { startWarmUpOrOutreach } from '../engine/brief';
 import { hasWarmPath, longShots } from '../engine/companyFinds';
-import { groupAlso, viaGroups } from '../engine/companyAsks';
+import { companyCounts, groupAlso, viaGroups } from '../engine/companyAsks';
 import { composeDraft } from '../engine/drafts';
 import {
   COMPANY_TEAM_LABELS,
@@ -31,7 +25,6 @@ import {
   type CompanyReach,
   type CompanyTeam,
   reachCompany,
-  tieScoreOf,
 } from '../engine/graph';
 import { setTargetStatus } from '../engine/settings';
 import { taglineOf } from '../engine/tagline';
@@ -390,10 +383,7 @@ function CompanyBody({
   }, [inView]);
   // one definition for each word, the Map's: "know" is any tie of the student's own (everyone the Map lists under "People
   // you know there"), "warm" a Warm tie or closer (the Map's "2 warm"), "through someone" a route past the first hop
-  const known = reach.direct.length;
-  const warm = reach.direct.filter((d) => tieScoreOf(d.person) >= DIRECT_TIE_SCORE).length;
-  const through = people.filter((c) => c.route.kind === 'warm').length;
-  const alumni = people.filter((c) => c.alum).length;
+  const { known, warm, through, alumni } = companyCounts(reach);
   const best = people.reduce<CompanyPerson | undefined>(
     (b, c) => (c.route.path && (!b || c.route.score > b.route.score) ? c : b),
     undefined,
