@@ -95,6 +95,24 @@ describe('the map with nobody on it', () => {
     expect(`${EMPTY_MAP_LINE}`).not.toMatch(/[—!]/);
   });
 
+  it('on a phone puts the two ways in under the line, where the first screen shows them, not in the panel below', async () => {
+    // the side panel's drag handle is hidden below the wide layout: that is how the page knows it is narrow
+    const narrow = document.createElement('style');
+    narrow.textContent = '[role="separator"] { display: none; }';
+    document.head.appendChild(narrow);
+    try {
+      await mount();
+      const empty = q('map-empty')!;
+      expect(empty).not.toBeNull();
+      expect(host.querySelectorAll('[data-testid="map-empty"]')).toHaveLength(1);
+      expect(q('map-panel')?.contains(empty)).toBe(false);
+      expect(empty.textContent).toMatch(/Add a person/);
+      expect(empty.textContent).toMatch(/Import from LinkedIn/);
+    } finally {
+      narrow.remove();
+    }
+  });
+
   it('says none of it once there is someone on the map', async () => {
     await db.people.put(fixturePerson(1, { userId, lastInteractionAt: new Date().toISOString() }));
     await mount();

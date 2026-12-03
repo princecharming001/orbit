@@ -70,11 +70,11 @@ import { useSession } from '../state/session';
 import { cx, FunctionPicker, Spinner } from '../ui';
 import { Suggest } from '../ui/Suggest';
 import {
+  countedSteps,
   OPTIONAL_STEPS,
   resolveStep,
   STEP,
   STEP_TITLES,
-  countedSteps,
   stepAddress,
   stepFromAddress,
   stepStatuses,

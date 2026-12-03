@@ -159,7 +159,11 @@ describe('setup steps', () => {
     expect(counted).not.toContain(STEP.ready);
     expect(counted).not.toContain(STEP.welcome);
     // the last screen is not one of the counted steps: a skipped one still reads skipped, not "to do"
-    expect(stepStatuses(counted, STEP.ready, { [STEP.linkedin]: false })).toEqual(['done', 'done', 'skipped']);
+    expect(stepStatuses(counted, STEP.ready, { [STEP.linkedin]: false })).toEqual([
+      'done',
+      'done',
+      'skipped',
+    ]);
     expect(stepStatuses(counted, STEP.ready, { [STEP.linkedin]: true })).toEqual(['done', 'done', 'done']);
     expect(stepStatuses(counted, STEP.welcome, {})).toEqual(['todo', 'todo', 'todo']);
   });

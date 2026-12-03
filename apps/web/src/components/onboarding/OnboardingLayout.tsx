@@ -70,18 +70,34 @@ export function OnboardingLayout({
           </p>
         ) : null}
         {/* one thin track on the header's bottom edge; the fill eases to the next step */}
-        <div
-          className="absolute inset-x-0 -bottom-px h-[2px] overflow-hidden"
-          role={inSteps ? 'progressbar' : undefined}
-          aria-label={inSteps ? 'Setup progress' : undefined}
-          aria-hidden={inSteps ? undefined : true}
-          aria-valuemin={inSteps ? 1 : undefined}
-          aria-valuemax={inSteps ? steps.length : undefined}
-          aria-valuenow={inSteps ? index + 1 : undefined}
-          data-testid="ob-progress-bar"
-        >
-          <div className="ob-progress-fill h-full bg-ink" style={{ width: `${(fill * 100).toFixed(2)}%` }} />
-        </div>
+        {inSteps ? (
+          <div
+            className="absolute inset-x-0 -bottom-px h-[2px] overflow-hidden"
+            role="progressbar"
+            aria-label="Setup progress"
+            aria-valuemin={1}
+            aria-valuemax={steps.length}
+            aria-valuenow={index + 1}
+            data-testid="ob-progress-bar"
+          >
+            <div
+              className="ob-progress-fill h-full bg-ink"
+              style={{ width: `${(fill * 100).toFixed(2)}%` }}
+            />
+          </div>
+        ) : (
+          // before the first step and after the last there is no count to announce: the track is only drawn
+          <div
+            className="absolute inset-x-0 -bottom-px h-[2px] overflow-hidden"
+            aria-hidden
+            data-testid="ob-progress-bar"
+          >
+            <div
+              className="ob-progress-fill h-full bg-ink"
+              style={{ width: `${(fill * 100).toFixed(2)}%` }}
+            />
+          </div>
+        )}
         <ol className="sr-only" aria-label="Setup steps">
           {steps.map((s, i) => (
             <li

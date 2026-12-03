@@ -1349,6 +1349,13 @@ export function MapPage() {
             </p>
           )}
           {legendHelp.open && <MapLegend onClose={legendHelp.close} />}
+          {/* on a phone the side panel is below the map, off the first screen: the two ways in are under the line */}
+          {emptyMap && filter === 'all' && !reachMode && !webMode && wide === false && (
+            <div className="mt-2 flex flex-wrap gap-2" data-testid="map-empty">
+              <AddPersonButton variant="primary" />
+              <LinkedInImportButton variant="secondary" label="Import from LinkedIn" />
+            </div>
+          )}
         </div>
       </div>
       {/* a narrow screen's search: above the map, where it is the first thing in reach */}
@@ -1471,7 +1478,7 @@ export function MapPage() {
           >
             {!reachMode && !webMode && (
               <>
-                {emptyMap && filter === 'all' && (
+                {emptyMap && filter === 'all' && wide !== false && (
                   // the line under the filters says how the map fills; these are the two ways to fill it
                   <div className="flex flex-wrap gap-2" data-testid="map-empty">
                     <AddPersonButton variant="primary" />

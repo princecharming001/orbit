@@ -17,8 +17,8 @@ import { useSession } from '../state/session';
 import { useAccount } from '../state/useAccount';
 import { isOffline, whenOnline } from '../state/useOnline';
 import { Avatar, Button, Chip, cx, Modal, Spinner, useToast } from '../ui';
-import { loadApp } from './lazyPages';
 import { connectText, faqItems, type PromiseKey, privacyLine, promises } from './landingCopy';
+import { loadApp } from './lazyPages';
 import { onboardingPath } from './onboardingPath';
 
 // the interactive map draws on a canvas with the app's map engine: loaded after the page itself (and, with no

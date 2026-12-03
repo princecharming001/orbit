@@ -58,7 +58,9 @@ export async function upsertOrganization(
   }
   // rows keyed before the normalisation learned "& Company" / aliases: match on the name and re-key them (the map,
   // when there is one, already holds those under their names)
-  const legacy = known ? undefined : (await db.organizations.toArray()).find((o) => normalizeCompany(o.name) === norm);
+  const legacy = known
+    ? undefined
+    : (await db.organizations.toArray()).find((o) => normalizeCompany(o.name) === norm);
   if (legacy) {
     await db.organizations.update(legacy.id, { nameNormalized: norm });
     return { ...legacy, nameNormalized: norm };
@@ -1126,8 +1128,10 @@ export async function repairHeadlineCompanies(userId: string): Promise<number> {
   let fixed = 0;
   for (const p of people) {
     // a headline Orbit wrote itself from the title and the company ("Associate at Smith, Jones & Co", from a LinkedIn
-    // file) is not a misreading: the company is whatever the file said, commas and all
-    if (p.headline === `${p.currentTitle} at ${p.currentOrganizationRaw}`) continue;
+    // file) is not a misreading: the company is whatever the file said, commas and all. A headline a source gave
+    // (a LinkedIn search) has its source on record, and that one can still be read wrong.
+    if (!p.fieldSources?.headline && p.headline === `${p.currentTitle} at ${p.currentOrganizationRaw}`)
+      continue;
     const parts = p.headline!.split(/\s+at\s+/i);
     const misread = parts.length > 1 ? parts.slice(1).join(' at ').trim().toLowerCase() : undefined;
     if (!misread || misread !== p.currentOrganizationRaw!.trim().toLowerCase()) continue;
