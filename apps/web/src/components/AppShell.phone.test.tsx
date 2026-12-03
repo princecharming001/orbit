@@ -115,7 +115,7 @@ describe('the phone header: history and a New chat on purpose (CH-10)', () => {
     await mount();
     const chat = threadActions(engine);
     await act(async () => {
-      await chat.send('Who went quiet?');
+      await chat.send('Who has gone quiet on me?');
     });
     chat.newChat();
     await act(async () => {

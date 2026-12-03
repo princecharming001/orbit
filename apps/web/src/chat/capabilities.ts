@@ -12,7 +12,7 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     id: 'small_talk',
     area: 'Shell and navigation',
-    title: 'Talk to Orbi like a person (greetings, who are you, thanks, venting, off-topic asks)',
+    title: 'Talk to Orbit like a person (greetings, who are you, thanks, venting, off-topic asks)',
     kind: 'read',
     utterances: ['wsp', 'who are you', 'thanks'],
   },

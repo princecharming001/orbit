@@ -22,7 +22,7 @@ const VOICE_FIXTURE = [
 
 describe('stable system block', () => {
   it('is version 35 and byte-identical for every conversation; the tag rule follows in its own small block', () => {
-    expect(STABLE_SYSTEM_VERSION).toBe(35);
+    expect(STABLE_SYSTEM_VERSION).toBe(36);
     // plan 35 A2 kept the fixed block under 24k characters; plan 39's three lines on reading with context, the one on settings and plan 40's on setup take it to 25.6k; the one on asks about who people are (v32) to 25.8k
     expect(text.length).toBeLessThan(25_800);
     expect(stableSystemText()).toBe(text);
@@ -219,12 +219,12 @@ describe('stable system block', () => {
 
   describe('v11: Orbi, the person in the chat (plan 19)', () => {
     it('has a name and one job', () => {
-      expect(text).toMatch(/^You are Orbi, the AI inside Orbit/);
+      expect(text).toMatch(/^You are the AI inside Orbit/);
       expect(text).toMatch(/Orbit is the product; you are who the student talks to/);
       expect(text).toMatch(
         /find the right people, get warm intros, set up coffee chats, follow up, and stay in touch/,
       );
-      expect(text).toMatch(/I'm Orbi\. I help you reach the right people and stay in touch\./);
+      expect(text).toMatch(/I'm Orbit's helper\. I help you reach the right people and stay in touch\./);
     });
 
     it('matches length and register, answers before steering, one nudge, one question', () => {

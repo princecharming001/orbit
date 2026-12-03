@@ -108,7 +108,7 @@ describe('reading a draft ask', () => {
 
 describe('the system prompt and the tool list', () => {
   it('the prompt sends a draft ask to the one tool, keeps the channel and adds no unstated filter', () => {
-    expect(STABLE_SYSTEM_VERSION).toBe(35);
+    expect(STABLE_SYSTEM_VERSION).toBe(36);
     const text = stableSystemText();
     expect(text).toContain('is one draft_to_matching call and nothing else');
     expect(text).toContain('never turn a LinkedIn message into an email');

@@ -574,18 +574,18 @@ const LINES = {
   chill: ['Same here.', 'Nice, quiet is good.'],
   goodnews: ["Congrats, that's big.", "Nice, that's great news.", 'Big. Congrats.'],
   badnews: ['Ugh, sorry. That one stings.', "Sorry, that's a rough one.", 'That stings. Sorry.'],
-  // these lines are the no-AI path: Orbit is not using AI here, so Orbi never says it is one
+  // these lines are the no-AI path: Orbit is not using AI here, so the helper never says it is one; it has no name but Orbit's
   identity: [
-    "I'm Orbi, Orbit's helper, and right now I run on simple rules, not AI.",
-    "Orbi, Orbit's helper. I'm not using AI right now, just simple rules.",
+    "I'm Orbit's helper, and right now I run on simple rules, not AI.",
+    "Orbit's helper here. I'm not using AI right now, just simple rules.",
   ],
   bot: [
     "Yep, I'm a program, not a person, and right now I run on simple rules, not AI.",
-    "Yeah, a program. I'm Orbi, and I'm not using AI right now.",
+    "Yeah, a program. I'm Orbit's helper, and I'm not using AI right now.",
   ],
   human: [
-    "Nope, not a person. I'm Orbi, and right now I run on simple rules, not AI.",
-    "Not a person, no. I'm Orbi, a program in Orbit, not using AI right now.",
+    "Nope, not a person. I'm Orbit's helper, and right now I run on simple rules, not AI.",
+    "Not a person, no. I'm a program in Orbit, not using AI right now.",
   ],
   frustrated: [
     "Fair, that one's on me. Tell me what you need in a few words, {like}.",
@@ -626,7 +626,7 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
   const nudgeIfWaiting = (line: string): RouterIntent =>
     kit.idle && !kit.empty ? text(line) : withNudge(line);
   const hi = greetingLine(s, name, seed);
-  // with something after the greeting, the greeting stays short ("hey, not much. I'm Orbi...")
+  // with something after the greeting, the greeting stays short ("hey, not much. I'm Orbit's helper...")
   const short = greetingLine(s, undefined, seed);
   const opener = (line: string) => (short ? `${short} ${line}` : line);
   const write: ChoiceOption[] = [
@@ -668,8 +668,8 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
       return withNudge(
         opener(
           /^(?:are|r) (?:you|u) /.test(s.said ?? '')
-            ? "Nope. I'm Orbi, Orbit's own helper, and I'm not using any AI model right now."
-            : "I'm Orbi, Orbit's helper, and I'm not using an AI model right now.",
+            ? "Nope. I'm Orbit's own helper, and I'm not using any AI model right now."
+            : "I'm Orbit's helper, and I'm not using an AI model right now.",
         ),
       );
     case 'personal':
@@ -923,7 +923,10 @@ function ackLine(said: string, seed: string): string {
     return pick(seed, ['Okay.', 'Cool.']);
   if (/^(?:bet|word|sweet|nice+|dope|perfect|awesome|neat)$/.test(said))
     return `${cap(said.replace(/(.)\1+$/, '$1'))}.`;
-  if (/^(?:hm+|mhm+|oh|ohh|ah+|interesting)$/.test(said)) return 'Yeah.';
+  // someone thinking aloud is not agreeing: "hmm" gets room, not "Yeah."
+  if (/^(?:hm+|hmm+)$/.test(said)) return pick(seed, ['Take your time.', 'No rush.']);
+  if (/^(?:oh|ohh|ah+)$/.test(said)) return 'Right.';
+  if (/^(?:mhm+|interesting)$/.test(said)) return 'Yeah.';
   if (
     /^(?:sure thing|for sure|of course|will do|sounds like a plan|say less|roger(?: that)?|copy(?: that)?)$/.test(
       said,

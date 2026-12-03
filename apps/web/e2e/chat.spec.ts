@@ -488,20 +488,20 @@ test.describe('Chat home', () => {
     await page.getByTestId('temporary-toggle').click();
     await expect(page.getByTestId('greeting')).toBeVisible();
     await expect(page.getByTestId('composer')).toHaveCSS('border-top-style', 'solid');
-    await ask(page, 'show my pipeline');
+    await ask(page, 'how is my pipeline looking');
     await expect(page.getByTestId('result-pipeline')).toBeVisible();
     const today = rail.getByTestId('recent-today');
     await expect(today.getByTestId('recent-item')).toHaveCount(1);
-    await expect(today.getByTestId('recent-item')).toHaveText('Show my pipeline');
+    await expect(today.getByTestId('recent-item')).toHaveText('How is my pipeline looking');
     await page.getByTestId('new-chat').click();
-    await ask(page, 'who went quiet');
+    await ask(page, 'who has gone quiet on me');
     await expect(page.getByTestId('result-people')).toBeVisible();
     await expect(today.getByTestId('recent-item')).toHaveCount(2);
-    await expect(today.getByTestId('recent-item').first()).toHaveText('Who went quiet');
+    await expect(today.getByTestId('recent-item').first()).toHaveText('Who has gone quiet on me');
     await shot(page, 'e2e-laptop-sidebar');
     // open the older one: its thread comes back from the engine
     await today.getByTestId('recent-item').last().click();
-    await expect(page.getByTestId('turn-user')).toHaveText('show my pipeline');
+    await expect(page.getByTestId('turn-user')).toHaveText('how is my pipeline looking');
     await expect(page.getByTestId('result-pipeline')).toBeVisible();
     // rename
     await today.getByTestId('recent-item').last().hover();
@@ -517,7 +517,7 @@ test.describe('Chat home', () => {
     await today.getByTestId('recent-pin').last().click();
     const pinned = page.getByTestId('recent-pinned');
     await expect(pinned.getByTestId('recent-item')).toHaveText(['Pipeline check']);
-    await expect(today.getByTestId('recent-item')).toHaveText(['Who went quiet']);
+    await expect(today.getByTestId('recent-item')).toHaveText(['Who has gone quiet on me']);
     expect((await calls(page)).some((c) => c.method === 'pinConversation' && c.args[1] === true)).toBe(true);
     await pinned.getByTestId('recent-item').hover();
     await pinned.getByTestId('recent-unpin').click();

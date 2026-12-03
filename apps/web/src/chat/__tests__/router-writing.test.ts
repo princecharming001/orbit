@@ -387,7 +387,7 @@ describe('adding someone by hand, then where you met (NU-3, NU-4, NU-5)', () => 
     expect(toolOf(r)).toBe('add_note');
     expect(inputOf(r)).toMatchObject({
       personId: 'p9',
-      text: 'Where we met: at the career fair',
+      text: 'Met at the career fair',
       talked: false,
     });
   });
@@ -396,7 +396,7 @@ describe('adding someone by hand, then where you met (NU-3, NU-4, NU-5)', () => 
     const r = run('we met at the career fair', {
       thread: { justAdded: { id: 'p9', name: 'Jordan Fischer' } },
     });
-    expect(inputOf(r)).toMatchObject({ text: 'Where we met: at the career fair' });
+    expect(inputOf(r)).toMatchObject({ text: 'Met at the career fair' });
   });
 
   it('"skip" leaves it', () => {
@@ -505,6 +505,30 @@ describe('changes to a draft on screen (CA-14)', () => {
     expect(textOf(r)).toMatch(/^Rewriting a message needs the AI, which is off in this copy of Orbit\./);
   });
 
+  it.each([
+    'add a note about Lena: she likes climbing',
+    'add a note about Daniel: he likes climbing',
+    'note: Lena likes climbing',
+    'note that Lena likes climbing',
+    'add a quick note about Lena, she likes jazz',
+    'save a note on Lena: she is applying to Stripe',
+    'Add a note: Lena likes rock climbing',
+  ])('"%s" is a note even with a draft card open (V-9)', (text) => {
+    const r = run(text, shown);
+    expect(toolOf(r), text).toBe('add_note');
+    expect(textOf(r)).not.toMatch(/needs the AI|Rewriting/);
+  });
+
+  it('a note about Dan goes to Dan, not to the person whose draft is open', () => {
+    const r = run('add a note about Dan: he likes climbing', shown);
+    expect(toolOf(r)).toBe('add_note');
+    expect(inputOf(r)).toMatchObject({ personId: 'p3' });
+  });
+
+  it('"add a line about ..." and "make it shorter" are still edits of the draft', () => {
+    expect(toolOf(run('add a line about my marketplace project', shown))).toBe('open_page');
+  });
+
   it('"warmer" with no draft on screen is still the tone setting, not a rewrite', () => {
     expect(toolOf(run('warmer'))).not.toBe('open_page');
   });
@@ -537,5 +561,18 @@ describe('good news about a company (CA-25)', () => {
       "Congrats, that's big. Stripe is marked as interviewing. Next, see who you know there.",
     );
     expect(r.kind === 'tool' && r.andThen).toEqual(['Who do I know at Stripe']);
+  });
+
+  it('a company that is not a target yet is added first, and the line says so (V-16e)', () => {
+    const r = run('I got an interview at Stripe!', { targets: [] });
+    expect(toolOf(r)).toBe('manage_target_company');
+    expect(inputOf(r)).toMatchObject({ action: 'add', names: 'Stripe' });
+    expect(textOf(r)).toBe("Congrats, that's big. Stripe was not on your targets, so I added it.");
+    expect(textOf(r)).not.toMatch(/marked as interviewing/);
+    // then it is marked, then who they know there
+    expect(r.kind === 'tool' && r.andThen).toEqual([
+      'I am interviewing at Stripe',
+      'Who do I know at Stripe',
+    ]);
   });
 });

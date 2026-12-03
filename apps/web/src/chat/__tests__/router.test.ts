@@ -560,7 +560,7 @@ describe('router: small talk with data', () => {
   });
 
   it.each([
-    ['who are you', /^(?:I'm )?Orbi, Orbit's helper/],
+    ['who are you', /^(?:I'm Orbit's helper|Orbit's helper here)/],
     ['What can you do?', /^I help you find who to reach out to/],
     ['help', /^I help you find who to reach out to/],
     ['thanks', /^(?:Anytime|Of course|Sure thing|You got it)\. /],

@@ -1,5 +1,6 @@
 import type { MessageKind } from '@orbit/core';
 import type { ChoiceOption } from '../types';
+import { ADD_SOMEONE, bareNewPerson, isMetStatement, isWhereMetAnswer, metNote } from './metNote';
 import type { MatchablePerson } from './people-match';
 import type { RouterIntent } from './router';
 import type { ThreadContext } from './routerThread';
@@ -164,6 +165,16 @@ export const NOTHING_TO_CONFIRM: RouterIntent = {
 const YES =
   /^(yes|yeah|yep|yup|ya|sure|ok(?:ay)?,? do (?:it|that)|do it|do that|go ahead|go for it|let'?s do (?:it|that)|please do|yes,? please|sounds good,? do it|that one|ok go|yes do it|sure,? go ahead|perfect,? do it|let'?s go)$/i;
 
+/** How they met, kept as the first note on the person: a fact, not a chat that took place (no move, no thank-you). */
+function savedWhereMet(personId: string, said: string, h: FollowHelpers): RouterIntent {
+  return h.viaTool(
+    'add_note',
+    { personId, text: metNote(said), source: 'manual', talked: false },
+    undefined,
+    'save a note',
+  );
+}
+
 /** What a message means right after a card, when it only makes sense there. */
 export function followUp(text: string, t: ThreadContext, h: FollowHelpers): RouterIntent | undefined {
   const lower = text
@@ -182,30 +193,28 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
     const first = t.justAdded.name.split(' ')[0] ?? t.justAdded.name;
     if (/^(?:skip|no|nope|nah|not now|later|never ?mind|i don'?t remember|dunno|pass)$/.test(lower))
       return { kind: 'text', text: `Okay. ${first} is saved. Add where you met later on their page.` };
-    const answer =
-      /^(?:at|in|from|through|thru|via|during|after|over|on|while)\s+\S.{0,120}$/.test(lower) ||
-      /^(?:we |i )?met\b.{0,120}$/.test(lower) ||
-      /^(?:a |an |the |my )?(?:career fair|class|club|event|conference|hackathon|info session|panel|mixer|dinner|party|internship|coffee chat|alumni (?:event|panel)|campus|office hours)\b.{0,100}$/.test(
-        lower,
-      );
-    if (answer) {
-      const said = text
-        .trim()
-        .replace(/[.!?]+$/, '')
-        .replace(/^(?:we |i )?met\s+/i, '');
-      return h.viaTool(
-        'add_note',
-        {
-          personId: t.justAdded.id,
-          // a fact about the person, not a chat that happened: it saves a note and starts nothing
-          text: `Where we met: ${said}`,
-          source: 'manual',
-          // knowing where they met is a fact, not a chat that took place: no move to Completed, no thank-you
-          talked: false,
-        },
-        undefined,
-        'save a note',
-      );
+    if (isWhereMetAnswer(lower)) return savedWhereMet(t.justAdded.id, text, h);
+  }
+  // "we met at the club fair" about the person the last cards were about, when the add is no longer the newest card
+  if (t.focus && isMetStatement(lower)) return savedWhereMet(t.focus.id, text, h);
+
+  // ---- right after "add someone I met": a bare "Sam Patel at Stripe" is the person to add ----
+  const saidLower = (t.said ?? '')
+    .toLowerCase()
+    .replace(/[?.!,]+$/, '')
+    .trim();
+  if (saidLower && (ADD_SOMEONE.test(saidLower) || /^(?:i|we) met\b/.test(saidLower))) {
+    const who = bareNewPerson(text);
+    if (who) {
+      const known = h.person(who.name);
+      if (known.person && known.person.displayName.toLowerCase() === who.name.toLowerCase() && !who.email)
+        return h.viaTool(
+          'get_person',
+          { personId: known.person.id },
+          `${known.person.displayName} is already in your people.`,
+          'open a person',
+        );
+      return h.viaTool('add_person', { ...who }, undefined, 'add a person');
     }
   }
 

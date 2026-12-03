@@ -33,6 +33,14 @@ import {
 
 const RELATIONSHIPS = Object.keys(RELATIONSHIP_LABELS) as [RelationshipType, ...RelationshipType[]];
 
+/** the places a student usually met someone: each pill is the message the student sends, which files the first note */
+const WHERE_MET_OPTIONS = [
+  { label: 'Career fair', message: 'At the career fair' },
+  { label: 'Class', message: 'In class' },
+  { label: 'Club', message: 'At a club' },
+  { label: 'Online', message: 'Online' },
+];
+
 export const addPerson = defineTool({
   name: 'add_person',
   kind: 'risky',
@@ -74,7 +82,11 @@ export const addPerson = defineTool({
         ? 'Or write to them from their page, or ask me to draft the first message.'
         : 'Their email or LinkedIn link can go on their page later.'
     }`;
-    return ok('person', out, out, r.created ? `${said} ${next}` : said, `/people/${r.person.id}`);
+    // the question is asked once, on the card, as four pills (V-6): the answer is filed as the first note
+    const ask = r.created
+      ? { question: `Where did you meet ${r.person.firstName}?`, options: WHERE_MET_OPTIONS }
+      : undefined;
+    return ok('person', { ...out, ask }, out, r.created ? `${said} ${next}` : said, `/people/${r.person.id}`);
   },
   toModel,
 });
