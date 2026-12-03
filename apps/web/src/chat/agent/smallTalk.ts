@@ -90,6 +90,11 @@ export interface Nudge {
   statement: string;
   question: string;
   options: ChoiceOption[];
+  /**
+   * A card that shows the thing itself in place of the question: someone's message when one person wrote and waits
+   * on the student, so the greeting already says what they said and nobody has to ask "what did John say".
+   */
+  show?: { tool: string; input: Record<string, unknown> };
 }
 
 export interface SmallTalkKit {
@@ -521,6 +526,19 @@ export function soundsFrustrated(raw: string): boolean {
   return STRONG.test(n) && !ASK.test(n) && n.split(' ').length <= 14;
 }
 
+/**
+ * One letter or digit sent on its own ("a", "j", "7"): a slip, not a question. "k" (okay), "y" and "n" (yes and no,
+ * answering a question) mean something and "i" is a word, so they are not stray; a lone mark ("!", "?") is read as
+ * noise or a question the usual way.
+ */
+export function isStrayKey(raw: string): boolean {
+  const t = raw.trim();
+  return [...t].length === 1 && /^[\p{L}\p{N}]$/u.test(t) && !/^[kKyYnNiI]$/.test(t);
+}
+
+/** What Orbi says to a stray key: short and neutral, no nudge and nobody named. */
+export const STRAY_KEY_LINE = 'Looks like a stray key. What can I help with?';
+
 /** A keyboard mash or a stray tap: "asdfgh", "jkjkjk", "xcvb", "???". Never a word with a vowel in it. */
 export function isNoise(raw: string, keep: Set<string> = new Set()): boolean {
   const n = normalize(raw);
@@ -624,6 +642,8 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
     if (kit.empty) return kit.emptyNext(line);
     if (kit.nudged) return text(line);
     const m = kit.nudge;
+    if (m.show)
+      return { kind: 'tool', tool: m.show.tool, input: m.show.input, lead: `${line} ${m.statement}` };
     return kit.choose(line, `${m.statement} ${m.question}`, m.options);
   };
   /** the line, then the nudge only when something is actually waiting */

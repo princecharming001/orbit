@@ -13,6 +13,8 @@ export interface MatchablePerson {
   strength: number;
   isHuman: boolean;
   hiddenAt?: string;
+  /** flagged as a cold pitch: findable by name, never offered in a pill */
+  coldPitch?: import('@orbit/core').ColdPitchMark;
 }
 
 const fold = (s: string) =>

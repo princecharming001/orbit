@@ -142,6 +142,41 @@ describe('the whole inbox (POST /inbox/list)', () => {
     expect(found.items.map((x) => x.fromName)).toEqual(['Rob Pitch']);
   });
 
+  it('leaves out a flagged cold pitch on either channel, unless the student searched for them', async () => {
+    const { userId } = await signedInUser(t);
+    await t.db
+      .sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status, last_synced_at)
+      values (${userId}::uuid, 'linkedin', 'acc-inbox-pitch', 'active', now())`;
+    const john = await addPerson(t, userId, { name: 'John Pitch', email: 'john@taxes.test' });
+    const ana = await addPerson(t, userId, { name: 'Ana Real' });
+    await t.db.sql`update orbit.people set cold_pitch = ${{
+      verdict: 'pitch',
+      by: 'orbit',
+      reasons: ['Sells financial services'],
+      at: now.toISOString(),
+    }}::jsonb where id = ${john}::uuid`;
+    await addThread(
+      t,
+      userId,
+      john,
+      [{ direction: 'in', at: iso(3_600_000), body: 'Tax strategy for owners' }],
+      {
+        provider: 'linkedin',
+      },
+    );
+    await addThread(t, userId, ana, [{ direction: 'in', at: iso(2 * 3_600_000), body: 'Coffee soon?' }], {
+      provider: 'linkedin',
+    });
+    const gmail = fakeGmail([
+      mail('p1', 'tp1', 'John Pitch <john@taxes.test>', 30 * 60_000, { subject: 'Save on taxes' }),
+      mail('p2', 'tp2', 'Stranger <new@corp.test>', 40 * 60_000),
+    ]);
+    const r = await listInbox({ db: t.db, gmail, now }, userId, {});
+    expect(r.items.map((x) => x.fromName)).toEqual(['Stranger', 'Ana Real']);
+    const asked = await listInbox({ db: t.db, gmail, now }, userId, { query: 'john' });
+    expect(asked.items.map((x) => x.fromName)).toEqual(expect.arrayContaining(['John Pitch']));
+  });
+
   it('says what it could not read: Google wants a new sign-in, LinkedIn not connected', async () => {
     const { userId } = await signedInUser(t);
     const r = await listInbox({ db: t.db, gmail: fakeGmail([], new NeedsReauth()), now }, userId, {});

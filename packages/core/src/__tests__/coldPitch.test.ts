@@ -13,6 +13,7 @@ import {
   isColdPitch,
   keptOutOfSuggestions,
   nextColdPitchMark,
+  notVolunteered,
   openingKey,
   type PitchMessage,
   studentColdPitchMark,
@@ -197,6 +198,72 @@ describe('never flagged', () => {
       verdict(theirs('Hi! Would love to connect, open to a quick chat?'), { title: 'Account Executive' })
         .pitch,
     ).toBe(false);
+  });
+});
+
+describe('a tax strategy pitch to business owners, bumped for months (the case that got through)', () => {
+  const pitch = [
+    msg(
+      'in',
+      'Hi Anish, great to connect. I work with business owners on tax planning and asset protection.',
+    ),
+    msg(
+      'in',
+      'Most business owners overpay the IRS because their CPA only files. Our clients keep $40k a year with a proper tax strategy. Worth a talk?',
+    ),
+    msg('in', 'Following up on my note. Happy to share how our tax strategy works for owners like you.'),
+    msg('in', 'Reaching out once more about tax planning before the year ends. Let me know.'),
+  ];
+
+  it('is flagged, with the reasons in calm words', () => {
+    const v = verdict(pitch, { title: 'COO', headline: 'COO at WellSprings Financial Services' });
+    expect(v.pitch).toBe(true);
+    expect(v.reasons).toEqual(expect.arrayContaining(['Sells financial services']));
+  });
+
+  it('stays flagged after a short reply that asks nothing back', () => {
+    const v = verdict([
+      ...pitch,
+      msg('out', 'Hi John, hope you are doing well and that the end of the year is going great.'),
+    ]);
+    expect(v.pitch).toBe(true);
+  });
+
+  it('a real answer with a question back is still a conversation', () => {
+    const v = verdict([
+      ...pitch,
+      msg(
+        'out',
+        'I am a student, so no business to plan for, but how did you get into running operations at a firm like yours?',
+      ),
+    ]);
+    expect(v.pitch).toBe(false);
+  });
+
+  it('a tax associate writing once to an accounting student is not flagged, and only kept out of nudges', () => {
+    const v = verdict(
+      theirs(
+        'Hi Anish, I am a tax associate at Deloitte working in tax planning. Saw you are in the accounting club, happy to chat about recruiting for 15 minutes.',
+      ),
+      { title: 'Tax Associate', headline: 'Tax at Deloitte' },
+    );
+    expect(v.pitch).toBe(false);
+    expect(v.sells).toBe(true);
+  });
+});
+
+describe('who Orbit never brings up on its own', () => {
+  it('a flagged person, someone whose words sell, never someone the student cleared', () => {
+    expect(notVolunteered({ coldPitch: studentColdPitchMark(true, NOW) })).toBe(true);
+    expect(notVolunteered({}, { pitch: true, unsure: false })).toBe(true);
+    expect(notVolunteered({}, { pitch: false, unsure: true, sells: true })).toBe(true);
+    // a call asked for twice is not selling: a recruiter's InMail is still raised
+    expect(notVolunteered({}, { pitch: false, unsure: true, sells: false })).toBe(false);
+    expect(notVolunteered({}, { pitch: false, unsure: false })).toBe(false);
+    expect(
+      notVolunteered({ coldPitch: studentColdPitchMark(false, NOW) }, { pitch: true, unsure: false }),
+    ).toBe(false);
+    expect(notVolunteered(undefined, undefined)).toBe(false);
   });
 });
 

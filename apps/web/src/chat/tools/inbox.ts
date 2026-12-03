@@ -3,6 +3,7 @@
  * to their outreach use the same card. One row a conversation, with the sender's face, never one row a message.
  */
 import type { InboxItem, ReplyItem } from '@orbit/core';
+import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { listInbox } from '../../engine/inbox';
 import { REPLY_CLASS_LABELS } from '../../engine/replies';
 import { isServerUser } from '../../integrations/orbitApi';
@@ -152,7 +153,14 @@ export const listInboxTool = defineTool({
     const days = input.days ?? 7;
     const r = await listInbox(ctx.user, { ...input, days, limit: INBOX_ROWS });
     if (!r.ok) throw new Error(r.message);
-    const rows = inboxRows(r.items);
+    // a cold pitch is listed only when the student searched for them: Orbit never raises them on its own
+    const quiet = input.query
+      ? new Set<string>()
+      : await notVolunteeredAmong(
+          ctx.user.id,
+          r.items.map((x) => x.personId ?? undefined),
+        );
+    const rows = inboxRows(r.items.filter((x) => !x.personId || !quiet.has(x.personId)));
     const notes = [EMAIL_NOTE[r.email], LINKEDIN_NOTE[r.linkedin]].filter((x): x is string => !!x);
     const where =
       input.channel === 'email' ? 'Email' : input.channel === 'linkedin' ? 'LinkedIn messages' : 'Inbox';

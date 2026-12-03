@@ -21,8 +21,8 @@ const VOICE_FIXTURE = [
 ];
 
 describe('stable system block', () => {
-  it('is version 33 and byte-identical for every conversation; the tag rule follows in its own small block', () => {
-    expect(STABLE_SYSTEM_VERSION).toBe(33);
+  it('is version 34 and byte-identical for every conversation; the tag rule follows in its own small block', () => {
+    expect(STABLE_SYSTEM_VERSION).toBe(34);
     // plan 35 A2 kept the fixed block under 24k characters; plan 39's three lines on reading with context, the one on settings and plan 40's on setup take it to 25.6k; the one on asks about who people are (v32) to 25.8k
     expect(text.length).toBeLessThan(25_800);
     expect(stableSystemText()).toBe(text);

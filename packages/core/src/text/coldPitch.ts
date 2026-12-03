@@ -57,6 +57,8 @@ export interface ColdPitchVerdict {
   unsure: boolean;
   /** what says so, in plain words, most telling first */
   reasons: string[];
+  /** their own words say they are selling something (one sign or more), whether or not that was enough to flag */
+  sells?: boolean;
 }
 
 const READ = 4000;
@@ -74,6 +76,15 @@ const DECISIVE_MORE: [RegExp, string][] = [
   ],
 ];
 
+/**
+ * Selling words a real person may use too (a tax associate at a Big Four firm writing to an accounting student): they
+ * count toward a pitch only beside another selling sign, each other, or a run of messages nobody answered. Alone they
+ * only say the person may be selling (`sells`), which keeps them out of Orbit's nudges and nothing more.
+ */
+const WEAK_FINANCE = 'Sells financial services';
+const WEAK_OWNER = 'Writes as if to a business owner';
+const WEAK = new Set([WEAK_FINANCE, WEAK_OWNER]);
+
 /** Says it is selling, beside the marketer rule's list. */
 const SELLING_MORE: [RegExp, string][] = [
   [
@@ -90,9 +101,18 @@ const SELLING_MORE: [RegExp, string][] = [
   ],
   [/\bbook (a|your) (quick )?(demo|call with (me|us|our team))\b/i, 'Asks to book a demo'],
   [
-    /\b(our|my) clients?\b[^.!?\n]{0,80}\b(results?|increase[ds]?|grew|saw|achieved|generated|booked|roi)\b|\bcase stud(y|ies)\b/i,
+    /\b(our|my) clients?\b[^.!?\n]{0,80}(\b(results?|increase[ds]?|grew|saw|achieved|generated|booked|roi|sav(e|ed|es|ing|ings))\b|\$\s?\d)|\bcase stud(y|ies)\b/i,
     'Cites results for clients',
   ],
+  [
+    /\b(investment (opportunit(y|ies)|returns)|wealth (management|building|planning)|financial (planning|plan|advis(or|er|ory)|wellness|independence)|retirement (planning|plans?|accounts?)|life insurance|whole life (policy|insurance)|annuit(y|ies)|tax (strateg(y|ies)|savings|credits?|planning|relief|resolution|deductions)|credit (repair|restoration)|business (funding|loans?|line of credit)|merchant (services|cash advance)|working capital|payment processing)\b/i,
+    WEAK_FINANCE,
+  ],
+  [
+    /\b(your|ur) (business|company|startup|firm|brand|practice)\b[^.!?\n]{0,80}\b(grow|scale|save|increase|boost|streamline|fund(ing)?|automate|cut|reduce|lower|maximi[sz]e|optimi[sz]e|protect)\b|\bhelp (you|your (team|business|company|family)) (save|cut|reduce|lower|maximi[sz]e|boost|protect) (\w+ ){0,2}(money|costs?|taxes|revenue|profits?|wealth|savings|income)\b/i,
+    'Offers to save or make your business money',
+  ],
+  [/\b(fellow )?business owners?\b|\bowners like you\b/i, WEAK_OWNER],
   [
     /\b(website (re)?design|app development|mvp development|custom software development|hire (dedicated |remote )?developers|staff augmentation|software outsourcing|nearshore|dedicated development team)\b/i,
     'Sells development work',
@@ -114,6 +134,8 @@ const PUSHING_MORE: RegExp[] = [
   /\bopen to a (quick |brief |short )?(call|chat|conversation|zoom)\b/i,
   /\bdo you have (10|15|20|30) ?min/i,
   /\b(grab|book) (some )?time (on|in) my calendar\b/i,
+  /\bwould you be (open|interested) (to|in) (a |an )?(quick |brief |short )?(call|chat|conversation|meeting|demo|learning more|hearing more)\b/i,
+  /\bi(?:'d| would) love to (share|show you|walk you through|tell you) (how|what|more)\b/i,
 ];
 
 /** Their job is selling or growing someone else's business. */
@@ -128,12 +150,14 @@ const BRUSH_OFF =
 const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
 
 /**
- * A brief or brush-off reply: up to 15 words, or a no that explains itself in up to 40. A longer one that asks them
- * something back ("I'm a student, but how did you get into sales?") is a conversation.
+ * A brief or brush-off reply: up to 15 words, up to 20 that ask nothing back ("Hi John, hope you are doing well, thanks
+ * for thinking of me"), or a no that explains itself in up to 40. A longer one, or one that asks them something back
+ * ("I'm a student, but how did you get into sales?"), is a conversation.
  */
 export function isBriefReply(text: string): boolean {
   const n = words(text);
-  return n <= 15 || (n <= 40 && BRUSH_OFF.test(text) && !text.includes('?'));
+  const asks = text.includes('?');
+  return n <= 15 || (n <= 20 && !asks) || (n <= 40 && BRUSH_OFF.test(text) && !asks);
 }
 
 /**
@@ -168,6 +192,7 @@ export function coldPitchVerdict(inp: ColdPitchInput): ColdPitchVerdict {
 
   const decisive: string[] = [];
   const selling: string[] = [];
+  const weak: string[] = [];
   const support: string[] = [];
   const add = (list: string[], why: string) => {
     if (!list.includes(why)) list.push(why);
@@ -179,7 +204,7 @@ export function coldPitchVerdict(inp: ColdPitchInput): ColdPitchVerdict {
     const text = (m.text ?? '').slice(0, READ);
     for (const [re, why] of SELLING) if (re.test(text)) add(DECISIVE.includes(why) ? decisive : selling, why);
     for (const [re, why] of DECISIVE_MORE) if (re.test(text)) add(decisive, why);
-    for (const [re, why] of SELLING_MORE) if (re.test(text)) add(selling, why);
+    for (const [re, why] of SELLING_MORE) if (re.test(text)) add(WEAK.has(why) ? weak : selling, why);
     if (PUSHING.some((re) => re.test(text)) || PUSHING_MORE.some((re) => re.test(text))) pushing = true;
   }
   // "bumping this": a message of theirs after another of theirs, with no answer between
@@ -191,6 +216,14 @@ export function coldPitchVerdict(inp: ColdPitchInput): ColdPitchVerdict {
   if ((bumps >= 1 && bumped) || bumps >= 2) add(support, 'Kept writing with no answer');
   if (SALES_TITLE.test(`${inp.title ?? ''} | ${inp.headline ?? ''}`)) add(support, 'Works in sales');
   if (inbound.some((m) => m.inmail)) add(support, 'Came as an InMail');
+  if ((inp.sameOpeningElsewhere ?? 0) >= 2) add(support, 'Sent the same words to other people');
+  const unanswered = [
+    'Kept writing with no answer',
+    'Came as an InMail',
+    'Sent the same words to other people',
+  ];
+  if (selling.length || weak.length >= 2 || support.some((r) => unanswered.includes(r)))
+    for (const why of weak) add(selling, why);
   if (
     inp.connectedAt &&
     selling.length &&
@@ -198,7 +231,6 @@ export function coldPitchVerdict(inp: ColdPitchInput): ColdPitchVerdict {
     new Date(inbound[0]!.at).getTime() >= new Date(inp.connectedAt).getTime() - 3_600_000
   )
     add(support, 'Pitched right after connecting');
-  if ((inp.sameOpeningElsewhere ?? 0) >= 2) add(support, 'Sent the same words to other people');
 
   const pitch =
     decisive.length > 0 ||
@@ -210,9 +242,15 @@ export function coldPitchVerdict(inp: ColdPitchInput): ColdPitchVerdict {
       (support.includes('Kept writing with no answer') ||
         support.includes('Sent the same words to other people')));
   const reasons = [...decisive, ...selling, ...support].slice(0, 4);
-  if (pitch) return { pitch: true, unsure: false, reasons };
-  const unsure = selling.length === 1 || support.length >= 2;
-  return { pitch: false, unsure, reasons: unsure ? reasons : [] };
+  const sells = decisive.length + selling.length + weak.length > 0;
+  if (pitch) return { pitch: true, unsure: false, reasons, sells };
+  const unsure = selling.length === 1 || weak.length > 0 || support.length >= 2;
+  return {
+    pitch: false,
+    unsure,
+    reasons: unsure ? [...new Set([...reasons, ...weak])].slice(0, 4) : [],
+    sells,
+  };
 }
 
 type Marked = Pick<Person, 'coldPitch'> | null | undefined;
@@ -225,6 +263,20 @@ export function isColdPitch(p: Marked): boolean {
 /** Never suggested, drafted for or ranked: hidden, or a cold pitch. */
 export function keptOutOfSuggestions(p: Pick<Person, 'coldPitch' | 'hiddenAt'> | null | undefined): boolean {
   return !!p && (!!p.hiddenAt || isColdPitch(p));
+}
+
+/**
+ * Never brought up by Orbit on its own: not in a greeting, "who is waiting on me", a nudge, a pill or the context the
+ * chat reads for those. Flagged as a cold pitch, or their messages read as selling even when that was not enough to
+ * flag them (`unsure` with a selling sign): leaving someone out of a nudge costs little, raising a pitcher as "waiting
+ * on you" costs the student's trust. The student's own word wins either way. They stay findable by name.
+ */
+export function notVolunteered(
+  p: Marked,
+  v?: Pick<ColdPitchVerdict, 'pitch' | 'unsure' | 'sells'> | null,
+): boolean {
+  if (p?.coldPitch?.by === 'student') return p.coldPitch.verdict === 'pitch';
+  return isColdPitch(p) || !!v?.pitch || (!!v?.unsure && !!v.sells);
 }
 
 /**

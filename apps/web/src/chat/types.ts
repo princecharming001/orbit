@@ -45,6 +45,8 @@ export type ResultKind =
   | 'list'
   /** conversations in the people-card look (the inbox, the replies): data `{ title, sub?, rows: MessageRow[] }` */
   | 'messages'
+  /** the last messages with one person, in order, their own words, with Reply: data `ThreadData` (ThreadCard.tsx) */
+  | 'thread'
   /** one short question when a name in the ask fits several things (plan 37): data `ClarifyData` */
   | 'clarify'
   | 'needs_confirmation'

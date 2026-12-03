@@ -1,6 +1,7 @@
 import type { ChatStage, Suggestion } from '@orbit/core';
 import { CHAT_LINE_ORDER, ownWordsLines, progressLabel, STAGE_LABELS, todayKey } from '@orbit/core';
 import { db } from '../../db/schema';
+import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { DEMO_USER_ID } from '../../engine/demo';
 import { activeGoals, goalLine } from '../../engine/goals';
 import { liveLinkedInAvailable } from '../../engine/linkedinLive';
@@ -190,7 +191,16 @@ export async function buildSnapshot(
     .join(', ');
 
   const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
-  const { cards } = todayCards(suggestions, latest, now);
+  // a card for a cold pitch is never named here: Orbit does not bring them up on its own
+  const quiet = await notVolunteeredAmong(
+    userId,
+    suggestions.map((s) => s.personId),
+  ).catch(() => new Set<string>());
+  const { cards } = todayCards(
+    suggestions.filter((s) => !s.personId || !quiet.has(s.personId)),
+    latest,
+    now,
+  );
   const cardLines = cards.slice(0, MAX_CARDS).map((s) => cardLine(s, names));
   const moreCards = Math.max(0, cards.length - MAX_CARDS);
 

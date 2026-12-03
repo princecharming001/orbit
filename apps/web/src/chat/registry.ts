@@ -10,6 +10,7 @@ import { bindingKey, CONFIRM_FAILURE_TEXT, checkConfirmation, createConfirmation
 import { type AnyTool, err, plain, reasonOf, toModel } from './tools/_shared';
 import { accountTools } from './tools/account';
 import { connectorTools } from './tools/connectors';
+import { conversationTools } from './tools/conversation';
 import { draftTools } from './tools/drafts';
 import { friendTools } from './tools/friends';
 import { goalFirstTools } from './tools/goalFirst';
@@ -41,6 +42,7 @@ const all: AnyTool[] = [
   ...widgetTools,
   ...networkTools,
   ...inboxTools,
+  ...conversationTools,
   ...goalFirstTools,
   ...friendTools,
   ...needsYouTools,

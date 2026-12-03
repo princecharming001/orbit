@@ -138,6 +138,37 @@ describe('who is flagged', () => {
     expect((await markColdPitches(t.db, userId, NOW)).flagged).toEqual([]);
   });
 
+  it('a tax strategy pitch to business owners, bumped for months and answered once in a line', async () => {
+    const { userId } = await signedInUser(t, { firstName: 'Ana' });
+    const coo = await addPerson(t, userId, { name: 'Tax Pitch', title: 'COO' });
+    await convo(userId, coo, [
+      [
+        'in',
+        'Hi Ana, great to connect. I work with business owners on tax planning and asset protection.',
+        200,
+      ],
+      [
+        'in',
+        'Most business owners overpay the IRS because their CPA only files. Our clients keep $40k a year with a proper tax strategy.',
+        110,
+      ],
+      ['in', 'Following up. Happy to share how our tax strategy works for owners like you.', 80],
+      ['in', 'Reaching out once more about tax planning before the year ends. Let me know.', 1],
+      ['out', 'Hi John, hope you are doing well and that the end of the year is going great.', 0],
+    ]);
+    // a tax associate writing once to an accounting student is not flagged
+    const associate = await addPerson(t, userId, { name: 'Tax Associate', title: 'Tax Associate' });
+    await convo(userId, associate, [
+      [
+        'in',
+        'Hi Ana, I am a tax associate at Deloitte working in tax planning. Saw you are in the accounting club, happy to chat about recruiting for 15 minutes.',
+        2,
+      ],
+    ]);
+    await markColdPitches(t.db, userId, NOW);
+    expect(await marks(userId)).toMatchObject({ 'Tax Pitch': 'pitch:orbit', 'Tax Associate': null });
+  });
+
   it("the student's word is final, pushed from the app", async () => {
     const me = await signedInUser(t, { firstName: 'Ben' });
     const call = api(t, fakeNet(), { env: {} });

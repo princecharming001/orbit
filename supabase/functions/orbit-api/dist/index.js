@@ -22428,7 +22428,8 @@ async function peopleByEmail(db2, userId, emails, hidden = NO_SOURCES.hidden) {
   const out = /* @__PURE__ */ new Map();
   if (!emails.length) return out;
   const rows = await db2.sql`
-    select pi.value_norm, p.id, p.display_name, p.photo_url, p.linkedin_url
+    select pi.value_norm, p.id, p.display_name, p.photo_url, p.linkedin_url,
+           coalesce(p.cold_pitch->>'verdict' = 'pitch', false) as cold_pitch
       from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
      where pi.user_id = ${userId}::uuid and pi.kind = 'email' and pi.value_norm = any(${emails}::text[])
        and not p.is_self and orbit.person_in_use(p.sources, p.source_account, ${[...hidden]}::text[])`;
@@ -22438,7 +22439,8 @@ async function peopleByEmail(db2, userId, emails, hidden = NO_SOURCES.hidden) {
         personId: r.id,
         name: r.display_name,
         photoUrl: r.photo_url,
-        linkedinUrl: r.linkedin_url
+        linkedinUrl: r.linkedin_url,
+        ...r.cold_pitch ? { coldPitch: true } : {}
       });
   return out;
 }
@@ -22491,7 +22493,8 @@ async function readEmail(deps2, userId, o, self) {
     deps2.hidden
   );
   const account = own ? `?authuser=${encodeURIComponent(own)}` : "";
-  const items = threads.map(([threadId, t]) => {
+  const shown2 = o.query ? threads : threads.filter(([, t]) => !known.get(t.row.from.email)?.coldPitch);
+  const items = shown2.map(([threadId, t]) => {
     const p2 = known.get(t.row.from.email);
     return {
       key: `gmail:${threadId}`,
@@ -22535,6 +22538,8 @@ async function readLinkedIn(deps2, userId, o) {
         left join orbit.people p on p.id = m.from_person_id
        where m.user_id = ${userId}::uuid and m.provider = 'linkedin' and m.direction = 'in'
          and (p.id is null or orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[]))
+         -- a cold pitch is listed only when the student searched for them
+         and (${like}::text is not null or p.id is null or p.cold_pitch->>'verdict' is distinct from 'pitch')
          and m.sent_at >= ${since2}::timestamptz
          and (${like}::text is null or m.body_text ilike ${like} or m.snippet ilike ${like}
               or p.display_name ilike ${like})

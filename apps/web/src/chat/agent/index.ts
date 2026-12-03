@@ -32,6 +32,7 @@ import { isOrbitText, ORBIT_NOTE } from './orbitNote';
 import { type RouterIntent, routeUtterance } from './router';
 import { routerContextFor } from './routerContext';
 import { threadContextFor } from './routerThread';
+import { isStrayKey, STRAY_KEY_LINE } from './smallTalk';
 import { ChatStore, conversationNonce, toolResultsOf } from './store';
 
 export { chatMode, chatModeNote } from './mode';
@@ -406,6 +407,15 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
           { kind: 'text', text: await acceptLearnedOffer(getUser(), held) },
           onEvent,
         );
+      }
+      // one key on its own ("a") is a slip: answered in one neutral line, with or without the model, and nobody named
+      if (isStrayKey(trimmed)) {
+        await store.append(
+          conversation.id,
+          { role: 'user', content: [{ type: 'text', text: trimmed }] },
+          clock(),
+        );
+        return sayText(conversation, { kind: 'text', text: STRAY_KEY_LINE }, onEvent);
       }
       // another tab may have removed the key, turned the chat off or used up today's budget
       await refreshPrefs();

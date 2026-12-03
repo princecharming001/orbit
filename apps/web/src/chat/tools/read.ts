@@ -41,6 +41,7 @@ import {
 } from '@orbit/core';
 import { db } from '../../db/schema';
 import { localScore } from '../../engine/closeness';
+import { notVolunteeredAmong } from '../../engine/coldPitch';
 import {
   type CompanyFind,
   type CompanyLookup,
@@ -94,6 +95,7 @@ import {
   todaySummaryText,
   weekStats,
 } from '../../engine/today';
+import { waitingOnYou } from '../../engine/waitingOn';
 import { villageAvailable, villageOffered, type WarmIntro, warmIntrosFor } from '../../engine/warmIntros';
 import { hasLlm, MODEL } from '../../integrations/anthropic';
 import { currentGoogleToken, googleClientId } from '../../integrations/google';
@@ -212,7 +214,7 @@ export const getTodayBrief = defineTool({
   name: 'get_today_brief',
   kind: 'read',
   description:
-    "Call this when the student asks what is on their plate, what they should do today, who is waiting on them, how their week is going, or opens the chat with no question. Returns today's cards (with ids for the other tools), the cards that can wait, chats coming up this week, chats that went quiet, messages opened but not confirmed sent, drafts they started, people they added but never wrote to, this week's numbers and any integration problem. Pass cardId to read one card in detail (its evidence email, the merge candidates, the warm-up step).",
+    "Call this when the student asks what is on their plate, what they should do today, who is waiting on them, how their week is going, or opens the chat with no question. Returns today's cards (with ids for the other tools), the cards that can wait, who wrote and waits on an answer (wroteToYou, with a gist of what they said; cold pitches are never in it), chats coming up this week, chats that went quiet, messages opened but not confirmed sent, drafts they started, people they added but never wrote to, this week's numbers and any integration problem. Pass cardId to read one card in detail (its evidence email, the merge candidates, the warm-up step).",
   input: z.object({
     cardId: z
       .string()
@@ -273,11 +275,19 @@ export const getTodayBrief = defineTool({
       );
     }
     const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+    // a cold pitch is never raised here, flagged or reading as selling (engine/coldPitch.ts)
+    const quiet = await notVolunteeredAmong(
+      userId,
+      suggestions.map((s) => s.personId),
+    );
     const live = suggestions.filter(
       (s) =>
-        s.status === 'pending' ||
-        (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now),
+        (s.status === 'pending' ||
+          (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now)) &&
+        !(s.personId && quiet.has(s.personId)),
     );
+    // who wrote and waits on an answer, pitches left out (engine/waitingOn.ts)
+    const wrote = await waitingOnYou(userId, now, { limit: 6 });
     const { cards, more } = todayCards(live, latest, now);
     const upcoming = events
       .filter(
@@ -293,7 +303,7 @@ export const getTodayBrief = defineTool({
       ? todaySummaryText(cards, events, visiblePeople, now)
       : 'Your first brief will appear here.';
     const onToday = new Set([...cards, ...more].map((x) => x.chatId).filter(Boolean));
-    const quiet = chats
+    const quietChats = chats
       .filter(
         (c) =>
           wentQuiet(c, now) &&
@@ -350,7 +360,7 @@ export const getTodayBrief = defineTool({
             person: byId.get(upcoming[0].attendeePersonIds[0]!)?.displayName,
           }
         : undefined,
-      quiet,
+      quiet: quietChats,
       handedOff,
       started,
       toWrite,
@@ -371,7 +381,16 @@ export const getTodayBrief = defineTool({
         people: e.attendeePersonIds.map((id) => byId.get(id)?.displayName).filter(Boolean),
         personIds: e.attendeePersonIds,
       })),
-      waitingOnReply: quiet.slice(0, 6).map((c) => ({
+      wroteToYou: wrote.map((w) => ({
+        personId: w.personId,
+        person: w.name,
+        channel: w.channel === 'linkedin' ? 'LinkedIn' : 'email',
+        when: fmtWhen(w.at, ctx),
+        gist: wrapped(ctx, w.channel === 'linkedin' ? 'linkedin_message' : 'email', w.text, 280),
+        howToAnswer:
+          'Say who wrote and, in a few words, what they said or asked, and call show_conversation for them so the card shows their message.',
+      })),
+      waitingOnReply: quietChats.slice(0, 6).map((c) => ({
         chatId: c.id,
         personId: c.personId,
         person: byId.get(c.personId)?.displayName,
@@ -709,7 +728,7 @@ export const getPerson = defineTool({
   name: 'get_person',
   kind: 'read',
   description:
-    'Call this when the student asks about one person: who they are, what Orbit knows about them, when they last talked, their chat stage and booked time, what they wrote and what the student wrote back (conversation: the latest email and LinkedIn messages, for "what did she say?"), their drafts, who they know, their warm-up, their promises, or prep for a chat with them (goal, ask, questions, logistics, a 30 second intro, and with prep what their research brief says they did lately and its openers). Needs a personId from search_people. Choose the sections you need; facts and prep are the most useful for writing.',
+    'Call this when the student asks about one person: who they are, what Orbit knows about them, when they last talked, their chat stage and booked time, what they wrote and what the student wrote back (conversation: the latest email and LinkedIn messages, for drafting; to show the student what someone said, "what did she say?", use show_conversation instead), their drafts, who they know, their warm-up, their promises, or prep for a chat with them (goal, ask, questions, logistics, a 30 second intro, and with prep what their research brief says they did lately and its openers). Needs a personId from search_people. Choose the sections you need; facts and prep are the most useful for writing.',
   input: z.object({
     personId: z.string().describe('The person id (from search_people).'),
     include: z

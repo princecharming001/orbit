@@ -1884,6 +1884,13 @@ export const CAPABILITIES: readonly Capability[] = [
     utterances: ['list my recent emails', 'any new LinkedIn messages', 'who messaged me today'],
   },
   {
+    id: 'person_messages_view',
+    area: 'Networking agent',
+    title: 'See what someone actually said: the last messages with them, in order, with Reply',
+    kind: 'read',
+    utterances: ['what did Maya say', 'show my chat with Priya', 'what was the last message from Lena'],
+  },
+  {
     id: 'replies_draft',
     area: 'Networking agent',
     title: 'Draft an answer to a reply in your voice',
