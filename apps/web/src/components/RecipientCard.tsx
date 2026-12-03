@@ -69,7 +69,9 @@ export function RecipientCard({
         aria-haspopup="dialog"
         title={email ? `${name} <${email}>` : name}
         className={cx(
-          'inline-flex max-w-full items-center rounded-full px-2 py-0.5 -ml-2 text-left leading-normal transition-colors',
+          // the -ml-2 pulls the chip 8px out of its box, so the box is 8px narrower than the chip: a plain max-w-full
+          // would cut the last letters of a name that has all the room it needs ("Maya C...")
+          'inline-flex max-w-[calc(100%+8px)] items-center rounded-full px-2 py-0.5 -ml-2 text-left leading-normal transition-colors',
           open ? 'bg-canvas-2' : 'hover:bg-canvas-2',
         )}
         data-testid="recipient-chip"

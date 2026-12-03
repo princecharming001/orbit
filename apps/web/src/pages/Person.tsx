@@ -29,6 +29,7 @@ import { PersonCompanyLogo } from '../components/CompanyLogo';
 import { Conversation, composesHere } from '../components/Conversation';
 import { DraftEditor, handoffWhere, OutboxStatus } from '../components/DraftEditor';
 import { MutualConnections } from '../components/MutualConnections';
+import { NeedWayToReach } from '../components/NeedWayToReach';
 import { ColdPitchAction, ColdPitchLine } from '../components/people/ColdPitchLine';
 import { DetectedMark } from '../components/people/DetectedMark';
 import { DossierCard } from '../components/people/DossierCard';
@@ -362,6 +363,12 @@ export function PersonPage() {
   // the summary rewrite has its own, so it never holds up writing to them
   const summarizing = useWorking();
   const [warmUpChoice, setWarmUpChoice] = useState(false);
+  // no email and no LinkedIn: what was asked for waits here while they are added, and no draft is saved before
+  const [needWay, setNeedWay] = useState<{
+    kind: MessageKind;
+    opts: { skipWarmUp?: boolean; confirmed?: boolean; channel?: 'gmail' | 'linkedin' };
+    key: string;
+  }>();
   const canAutoWarmUp = useAutoWarmUp(user ?? undefined);
   const oneClick = useStartWarmUp();
   const [asking, setAsking] = useState(false);
@@ -505,6 +512,11 @@ export function PersonPage() {
     }
     await drafting.run(key, `Writing to ${person.firstName}…`, async () => {
       const r = await composeDraft(user, person.id, kind, { ...opts, chat: chat ?? null });
+      // nothing to send to: ask for an email or a LinkedIn link first; nothing was written
+      if (r.kind === 'no_way_to_reach') {
+        setNeedWay({ kind, opts, key });
+        return;
+      }
       // A cold LinkedIn-only contact: explain the warm-up and let the student choose before anything starts.
       if (r.kind === 'warmup_choice') {
         setWarmUpChoice(true);
@@ -984,6 +996,16 @@ export function PersonPage() {
           }}
         />
       )}
+      <NeedWayToReach
+        open={!!needWay}
+        person={person}
+        onClose={() => setNeedWay(undefined)}
+        onSaved={async () => {
+          const again = needWay;
+          setNeedWay(undefined);
+          if (again) await compose(again.kind, again.opts, again.key);
+        }}
+      />
       <Modal
         open={warmUpChoice}
         onClose={() => setWarmUpChoice(false)}

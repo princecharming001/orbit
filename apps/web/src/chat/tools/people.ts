@@ -70,14 +70,16 @@ export const addPerson = defineTool({
       );
     const r = await addPersonByHand(ctx.user.id, { ...input, email }, ctx.user.school);
     if (!r) throw new Error('A name is needed.');
-    const out = { ...personRef(r.person), created: r.created };
+    const role = [r.person.currentTitle, r.person.currentOrganizationRaw].filter(Boolean).join(' at ');
+    const said = r.created
+      ? `Added ${r.person.displayName}${role ? `, ${role}` : ''}, to your People.`
+      : `${r.person.displayName} was already in your People, so their record is updated.`;
+    const out = { ...personRef(r.person), created: r.created, said };
     return ok(
       'person',
       out,
       out,
-      r.created
-        ? `Added ${r.person.displayName}. Write to them from their page, or ask me to draft the first message.`
-        : `${r.person.displayName} was already in Orbit; their record is updated.`,
+      r.created ? `${said} Write to them from their page, or ask me to draft the first message.` : said,
       `/people/${r.person.id}`,
     );
   },
@@ -114,9 +116,11 @@ export const updatePerson = defineTool({
   async execute(input, ctx) {
     const person = await requirePerson(ctx, input.personId);
     const did: string[] = [];
+    const before = person.relationshipType;
     if (input.relationshipType) {
       await setRelationshipType(person.id, input.relationshipType, ctx.now);
-      did.push(`marked as ${RELATIONSHIP_LABELS[input.relationshipType].toLowerCase()}`);
+      const label = RELATIONSHIP_LABELS[input.relationshipType].toLowerCase();
+      did.push(`marked as ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label}`);
     }
     if (input.unhide) {
       await unhidePerson(person.id);
@@ -133,6 +137,7 @@ export const updatePerson = defineTool({
     if (!did.length)
       throw new Error('Say what to change: the relationship, unhide, tags, a note or the summary.');
     const fresh = (await db.people.get(person.id))!;
+    const said = `${fresh.firstName} is ${did.join(', ')}.`.replace(/^(\S+) is marked as/, 'Marked $1 as');
     const out = {
       ...personRef(fresh),
       relationship: RELATIONSHIP_LABELS[fresh.relationshipType],
@@ -140,8 +145,13 @@ export const updatePerson = defineTool({
       tags: fresh.tags,
       summary: wrapped(ctx, 'summary', fresh.summary, 400),
       talkingPoints: fresh.talkingPoints?.map((t) => wrapped(ctx, 'talking_point', t, 200)),
+      said,
+      // putting back how they were known is one tap
+      ...(input.relationshipType && before !== input.relationshipType
+        ? { undo: { tool: 'update_person', input: { personId: fresh.id, relationshipType: before } } }
+        : {}),
     };
-    return ok('person', out, out, `${fresh.displayName}: ${did.join(', ')}.`, `/people/${fresh.id}`);
+    return ok('person', out, out, said, `/people/${fresh.id}`);
   },
   toModel,
 });

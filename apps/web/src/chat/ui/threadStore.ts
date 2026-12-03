@@ -568,9 +568,18 @@ export function threadActions(engine: ChatEngine) {
       // a turn still running in the chat being left keeps going; it is there when the student opens it again
       show(undefined, [], state.temporary);
     },
-    setTemporary(on: boolean) {
-      // a temporary chat is its own conversation: switching starts fresh either way
+    /**
+     * A temporary chat is its own conversation: switching starts fresh either way. What was on screen is returned, so
+     * the page can say so and offer to go back (the chat is still in this tab's memory).
+     */
+    setTemporary(on: boolean): { conversation?: ChatConversation; turns: Turn[]; temporary: boolean } {
+      const was = { conversation: state.conversation, turns: state.turns, temporary: state.temporary };
       show(undefined, [], on);
+      return was;
+    },
+    /** Puts back what `setTemporary` replaced. */
+    goBack(was: { conversation?: ChatConversation; turns: Turn[]; temporary: boolean }) {
+      show(was.conversation, was.turns, was.temporary);
     },
     send: (text: string) => turn(text, (cid, on, signal) => engine.send(cid, text, on, signal)),
     /** a card button that acts in place (plan 37 §4): no turn, nothing added to the thread */
@@ -587,14 +596,15 @@ export function threadActions(engine: ChatEngine) {
     connect(what: 'linkedin' | 'google') {
       return this.runChip(what === 'linkedin' ? 'connect-linkedin' : 'connect-gmail');
     },
-    attach(file: File, kind: 'note' | 'resume' | 'linkedin' | 'email') {
+    /** `said`: what the student typed in the "+" box, shown as their message in place of a file name */
+    attach(file: File, kind: 'note' | 'resume' | 'linkedin' | 'email', said?: string) {
       const label = {
         note: 'a note',
         resume: 'my resume',
         linkedin: 'my LinkedIn connections',
         email: 'an email',
       }[kind];
-      return turn(`Attached ${label}: ${file.name}`, (cid, on) => engine.attach(cid, file, kind, on));
+      return turn(said ?? `Attached ${label}: ${file.name}`, (cid, on) => engine.attach(cid, file, kind, on));
     },
     stop() {
       if (state.conversation) live.get(state.conversation.id)?.controller.abort();

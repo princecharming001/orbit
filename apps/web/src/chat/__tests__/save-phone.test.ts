@@ -17,7 +17,9 @@ beforeEach(async () => {
 describe('save_phone (plan 40)', () => {
   it('reads a number without a country code in the student own country, and keeps it as E.164', async () => {
     const env = await execute('save_phone', { phone: '07911 123456' }, makeCtx(user));
-    expect(env.summary).toBe('Saved +447911123456. Orbit will text it when your network is in.');
+    expect(env.summary).toBe(
+      'Saved your number, +447911123456. Orbit will text you when your network is ready.',
+    );
     expect(env.href).toBe('/settings/profile#phone');
     expect(await loadContact(user)).toMatchObject({ phone: '+447911123456', country: 'GB', smsOn: true });
   });

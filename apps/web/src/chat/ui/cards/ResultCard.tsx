@@ -114,6 +114,7 @@ import {
   readPipeline,
   readPrep,
   readRoutes,
+  readSaid,
   readSettings,
   readSetup,
   readSkipped,
@@ -121,6 +122,7 @@ import {
   readText,
   readWarmIntros,
   readWeekCard,
+  readWholePipeline,
   unpack,
   type WarmIntro,
 } from './shapes';
@@ -180,8 +182,20 @@ export function ResultCard({ block, actions }: { block: ToolBlock; actions: Card
     <StepRunnerContext.Provider
       value={runner ? { origin: block.toolUseId, run: (step) => runner(block.toolUseId, step) } : {}}
     >
+      <Said env={env} />
       <Envelope env={env} block={block} actions={actions} />
     </StepRunnerContext.Provider>
+  );
+}
+
+/** What a write just did, said once in a plain sentence above its card ("Added Priya Shah, analyst at Evercore."). */
+function Said({ env }: { env: ResultEnvelope }) {
+  const said = readSaid(env.data);
+  if (!said) return null;
+  return (
+    <p className="mb-2 text-[14px] text-ink" data-testid="result-said">
+      {said}
+    </p>
   );
 }
 
@@ -331,7 +345,10 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
   const { person, chat, facts, lastTouch, stageLabel, questions, summary, timeline, connections, notes } = r;
   const stage = chat ? STAGE_LABELS[chat.stage] : stageLabel;
   const last = person.lastInteractionAt ? relDate(person.lastInteractionAt) : lastTouch;
-  const role = person.currentTitle ?? person.headline ?? person.currentOrganizationRaw;
+  const role =
+    person.currentTitle && person.currentOrganizationRaw
+      ? `${person.currentTitle}, ${person.currentOrganizationRaw}`
+      : (person.currentTitle ?? person.headline ?? person.currentOrganizationRaw);
   const factFold = useFold(facts, 3);
   const timeFold = useFold(timeline, 3);
   const whoFold = useFold(connections, 4);
@@ -486,13 +503,25 @@ function DraftsCard({
   // result that is the answer itself (draft_to_matching: "draft messages to the bankers I know") comes open
   const [open, setOpen] = useState(() => !!(unpack(env.data) as { open?: unknown } | undefined)?.open);
   const panel = usePanel();
+  // the drafts still here: one the student removed no longer counts in the title, and brought back counts again
+  const idsKey = drafts.map((d) => d.id).join(',');
+  const kept = useLiveQuery(
+    async () =>
+      (await db.outbound.bulkGet(idsKey ? idsKey.split(',') : [])).filter(
+        (d) => !!d && d.status !== 'cancelled',
+      ).length,
+    [idsKey],
+  );
   if (waiting.length) return <DraftsWaiting names={waiting} />;
   if (!drafts.length && !skipped.length) return <Summary env={env} />;
   // create_drafts: a title that counts what it wrote; list_drafts: its own summary
   const made = skipped.length > 0 || /^Drafted /.test(env.summary);
+  const count = kept ?? drafts.length;
   const title = made
     ? drafts.length
-      ? `Drafted ${drafts.length === 1 ? 'a message' : `${drafts.length} messages`}`
+      ? count
+        ? `Drafted ${count === 1 ? 'a message' : `${count} messages`}`
+        : 'All the drafts are removed'
       : 'No drafts written'
     : firstSentence(env.summary);
   const steps = cardSteps('create_drafts', env);
@@ -562,7 +591,8 @@ function DraftsCard({
             rememberPanelResult(block.toolUseId, {
               toolName: block.toolName,
               envelope: env,
-              title: `${drafts.length} drafts`,
+              // no count: the panel lists live drafts, and a removed one would leave "3 drafts" over two
+              title: 'Drafts',
             });
             panel.open(resultHref(block.toolUseId), { focus: true });
           }}
@@ -756,7 +786,9 @@ function PipelineCard({ env, actions }: { env: ResultEnvelope; actions: CardActi
   if (!items.length && !Object.keys(counts).length) return <Summary env={env} />;
   const steps = cardSteps('list_pipeline', env);
   // the stage counts are of every chat: they belong on the whole pipeline, not on a stage or the quiet ones
-  const whole = !/ in | went quiet/.test(env.summary.replace(/ in your pipeline/, ''));
+  const whole =
+    readWholePipeline(env.data) ??
+    !/ in | went quiet|gone quiet/.test(env.summary.replace(/ in your pipeline/, ''));
   const stageCounts = whole ? Object.entries(counts).sort((a, b) => b[1] - a[1]) : [];
   return (
     <GlassCard kind="pipeline">
@@ -952,8 +984,10 @@ function RouteRow({
   primary?: boolean;
   send?: (text: string) => Promise<void> | void;
 }) {
-  const band =
-    r.bandLabel ?? (r.band === 'strong' ? 'strong' : r.band === 'possible' ? 'possible' : 'long shot');
+  // a direct route to someone the student barely knows is not a strong route, whatever else the path scored
+  const band = r.cold
+    ? 'you know them a little'
+    : (r.bandLabel ?? (r.band === 'strong' ? 'strong' : r.band === 'possible' ? 'possible' : 'long shot'));
   const why = [warm?.note, ...r.text].filter(Boolean).join('. ');
   const reasons = useShowReasoning();
   const first = r.hops[0];
@@ -1490,9 +1524,6 @@ function NoteCard({ env, actions }: { env: ResultEnvelope; actions: CardActions 
         chip={n.when ? <span className="text-[12.5px] text-ink-3 shrink-0">{n.when}</span> : undefined}
         href={env.href}
       />
-      {n.unmatched && (
-        <p className="text-[12.5px] text-warn mb-1">Saved, but Orbit is not sure who this was with.</p>
-      )}
       <p className="text-[13px] text-ink-2 line-clamp-3 whitespace-pre-line">
         {n.summary ?? n.note?.rawText ?? env.summary}
       </p>

@@ -6,6 +6,8 @@ import { generateBrief, recommendationsRefresh, refreshPersonSummary } from './b
 import { refreshColdPitches } from './coldPitch';
 import { storeLinkedInChat } from './conversation';
 import { DEMO_STUDENT_FACE, withDemoFaces } from './demoFaces';
+import { demoResumeFile } from './demoResume';
+import { resumeFile } from './files';
 import { recomputeEdges } from './graph';
 import { ingestEmails, ingestEvents, type RawEmail, type RawEvent } from './ingest';
 import { ingestNote } from './notes';
@@ -176,6 +178,9 @@ export async function loadDemo(
   await db.targetCompanies.bulkPut(ds.targetCompanies);
   await db.resumes.put(ds.resume);
   await db.resumeFacets.bulkPut(ds.resumeFacets);
+  // the resume kept as a file, so the demo drafts that say it is attached carry it and can be sent
+  if (!(await resumeFile(user.id)))
+    await db.files.put(demoResumeFile(user, ds.resume.filename, ds.resumeFacets, now.toISOString()));
   await db.organizations.bulkPut(ds.organizations);
   // no research is made ahead: a sample brief appears when the student presses Deep research on a person's About tab
   const connected = ds.people.filter((p) => p.linkedinConnectedOn);

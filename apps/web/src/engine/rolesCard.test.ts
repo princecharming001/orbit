@@ -133,7 +133,48 @@ describe('the way in, in one line', () => {
         alumni: [],
         level: 3,
       })?.words,
-    ).toBe('Priya and 2 more can refer you');
+    ).toBe('Priya can refer you');
+    expect(
+      wayInWords({
+        known: [
+          { id: 'p1', name: 'Priya Shah', level: 3 },
+          { id: 'p2', name: 'Dana Whitfield', level: 2 },
+          { id: 'p5', name: 'Omar Haddad', level: 1 },
+        ],
+        alumni: [],
+        level: 3,
+      })?.words,
+    ).toBe('Priya and 1 more can refer you');
+    // a faint tie is not someone who can refer: the line leaves Omar out, and the faces are the ones who can
+    const mixed = wayInWords({
+      known: [
+        { id: 'p1', name: 'Priya Shah', level: 3 },
+        { id: 'p5', name: 'Omar Haddad', level: 1 },
+        { id: 'p2', name: 'Dana Whitfield', level: 1 },
+      ],
+      alumni: [],
+      level: 3,
+    });
+    expect(mixed?.words).toBe('Priya can refer you');
+    expect(mixed?.faces.map((f) => f.id)).toEqual(['p1']);
+    expect(
+      wayInWords(
+        { known: [{ id: 'p2', name: 'Dana Whitfield', level: 1 }], alumni: [], level: 1 },
+        [],
+        'Stripe',
+      )?.words,
+    ).toBe('You know Dana there, a little');
+    expect(
+      wayInWords({
+        known: [
+          { id: 'p2', name: 'Dana Whitfield', level: 1 },
+          { id: 'p5', name: 'Omar Haddad', level: 1 },
+          { id: 'p6', name: 'Lee Park', level: 0 },
+        ],
+        alumni: [],
+        level: 1,
+      })?.words,
+    ).toBe('Dana and 2 more work there');
     expect(
       wayInWords({
         known: [],

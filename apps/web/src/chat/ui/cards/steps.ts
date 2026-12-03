@@ -31,6 +31,7 @@ import {
   readRoutes,
   readSkipped,
   readText,
+  readUndo,
   unpack,
 } from './shapes';
 
@@ -86,6 +87,14 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
         ];
       const { person, chat, questions } = r;
       const steps: NextStep[] = [];
+      // a change just made (how they know them): the way back is one tap
+      const back = readUndo(d);
+      if (back)
+        steps.push({
+          label: 'Undo',
+          message: `Undo that change for ${person.displayName}`,
+          run: { tool: back.tool, input: back.input, done: 'Put back' },
+        });
       if (!r.nextMessage?.wait) steps.push(writeTo(person.displayName, r.nextMessage?.kind, person.id));
       if ((chat?.stage === 'scheduled' || chat?.stage === 'scheduling') && !questions.length)
         steps.push(prepFor(person.displayName, person.id));
@@ -121,10 +130,24 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
       const quiet = items.filter((i) => i.quiet);
       if (items.length === 1) {
         const one = items[0]!;
+        // a move the student just made: Undo is one tap, and a chat with no time set is not prepped for yet
+        const back = readUndo(d);
+        const noTime = (unpack(d) as { needsTime?: boolean } | undefined)?.needsTime === true;
+        const undo: NextStep[] = back
+          ? [
+              {
+                label: 'Undo',
+                message: `Undo the move for ${one.person.displayName}`,
+                run: { tool: back.tool, input: back.input, done: 'Moved back' },
+              },
+            ]
+          : [];
         const step = one.quiet
           ? writeTo(one.person.displayName, 'bump', one.person.id)
-          : afterStage(one.person.displayName, one.stage, one.person.id);
-        return step ? [step] : [];
+          : noTime
+            ? undefined
+            : afterStage(one.person.displayName, one.stage, one.person.id);
+        return [...undo, ...(step ? [step] : [])];
       }
       if (quiet.length) {
         const each = writeToEach(
@@ -161,6 +184,32 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
     case 'note': {
       const n = readNote(d);
       if (n.notes.length || n.candidates.length) return [];
+      // Orbit guessed who the note is about: one tap files it
+      if (n.unmatched && n.person && n.noteId)
+        return [
+          {
+            label: `Yes, about ${n.person.firstName}`,
+            message: `Yes, that note was about ${n.person.displayName}`,
+            run: {
+              tool: 'rematch_note',
+              input: { noteId: n.noteId, personId: n.person.id },
+              done: 'Filed',
+            },
+          },
+        ];
+      // a note that only mentions someone: did they talk?
+      if (n.askTalked && n.person && n.noteId)
+        return [
+          {
+            label: `We talked`,
+            message: `Yes, ${n.person.displayName} and I talked`,
+            run: {
+              tool: 'rematch_note',
+              input: { noteId: n.noteId, personId: n.person.id, talked: true },
+              done: 'Chat moved on',
+            },
+          },
+        ];
       if (n.person && n.thankYouDraftId)
         return [
           {

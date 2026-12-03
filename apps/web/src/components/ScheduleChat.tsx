@@ -52,8 +52,8 @@ export function ScheduleChatDialog({
     const ev = chat?.scheduledEventId ? await db.events.get(chat.scheduledEventId) : undefined;
     return !!ev && !canInviteFor(ev);
   }, [chat?.scheduledEventId]);
-  // a new time can go out as a Google Calendar invite, ticked by default; an existing time is just moved
-  const [invite, setInvite] = useState(!current);
+  // a new time can go out as a Google Calendar invite, but only when the student ticks it: it emails someone else
+  const [invite, setInvite] = useState(false);
   // the call link the student picked for invites (Settings, Scheduling)
   const linkChoice = useLiveQuery(
     async () => (user ? ((await db.settings.get(user.id))?.meetingLink ?? 'meet') : 'meet'),

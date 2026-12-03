@@ -95,6 +95,7 @@ export const movePipelineStage = defineTool({
           : r.needsTime
             ? ' When is the chat? Say when, and Orbit puts it under Coming up.'
             : '';
+    const said = `Moved ${person.firstName} to ${STAGE_LABELS[input.stage]}.${tail}`;
     const out = {
       ...base,
       from: r.from,
@@ -102,14 +103,9 @@ export const movePipelineStage = defineTool({
       needsTime: r.needsTime,
       thankYouCardId: thanks?.id,
       undo: { tool: 'undo_stage_move', input: { chatId: chat.id } },
+      said,
     };
-    return ok(
-      'pipeline',
-      out,
-      out,
-      `Moved ${person.firstName} to ${STAGE_LABELS[input.stage]}.${tail}`,
-      `/people/${person.id}`,
-    );
+    return ok('pipeline', out, out, said, `/people/${person.id}`);
   },
   toModel,
 });

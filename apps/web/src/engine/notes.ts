@@ -38,6 +38,13 @@ export interface CaptureInput {
   externalId?: string;
   attendees?: { name?: string; email?: string }[];
   /**
+   * Whether the student says they talked with the person. Left out, picking the person on a note page counts as a
+   * conversation (unless the note is only a plan). The chat passes `false` for a note that is only about someone
+   * ("note about Mei: likes jazz"): it saves a fact and moves nothing, until the note's own words, a notetaker or the
+   * calendar say they talked, or the student says so.
+   */
+  talked?: boolean;
+  /**
    * A recorded meeting with more people than a conversation (a class, a team meeting, a panel): it is filed only with
    * the attendees the student already has a chat with, as a light touch, and makes nobody new.
    */
@@ -254,7 +261,7 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
   let confidence = personIds.size ? 1 : 0;
   // what says they talked: the student picked the person (unless the note is only a plan), a notetaker recording or
   // a transcript, a small meeting on the calendar that has started, or the words of the note themselves
-  let met = personIds.size > 0 && !noteIsPlanOnly(inp.text);
+  let met = inp.talked ?? (personIds.size > 0 && !noteIsPlanOnly(inp.text));
   const self = normalizeEmail(user.email);
   if (inp.group) {
     // a large recorded meeting: only the attendees the student already has a chat with, and nobody new
@@ -493,6 +500,8 @@ export async function rematchNote(
   noteId: string,
   personId: string | undefined,
   now = new Date(),
+  /** `talked`: the student says they did talk, so a note that only mentioned the person becomes a conversation */
+  opts: { talked?: boolean } = {},
 ): Promise<void> {
   const note = await db.notes.get(noteId);
   if (!note) return;
@@ -500,7 +509,8 @@ export async function rematchNote(
   const previous = note.personIds;
   // an unconfirmed guess wrote nothing but the extraction; an automatic match wrote facts and pipeline state
   const applied = note.matchStatus !== 'unmatched' && !!note.processedAt;
-  if (personId && previous.length === 1 && previous[0] === personId && applied) {
+  const nowTalked = !!opts.talked && note.noteKind === 'mention';
+  if (personId && previous.length === 1 && previous[0] === personId && applied && !nowTalked) {
     await db.notes.update(noteId, { matchStatus: 'confirmed', matchConfidence: 1 });
     return;
   }
@@ -515,13 +525,17 @@ export async function rematchNote(
       )?.id
     : undefined;
   const person = personId ? await db.people.get(personId) : undefined;
-  // the student says who it was with: a conversation, unless the note is only a plan or a reminder about them
+  // the student says who it was with: a conversation, unless the note is only a plan or a reminder about them, or
+  // Orbit had already read it as a note about the person they now confirm (they said nothing about a talk)
   const noteKind: MeetingNote['noteKind'] =
     note.noteKind === 'group_meeting'
       ? 'group_meeting'
-      : noteIsPlanOnly(note.rawText) && !note.calendarEventId
-        ? 'mention'
-        : 'meeting';
+      : opts.talked
+        ? 'meeting'
+        : (noteIsPlanOnly(note.rawText) && !note.calendarEventId) ||
+            (note.noteKind === 'mention' && previous.length > 0)
+          ? 'mention'
+          : 'meeting';
   await db.notes.update(noteId, {
     personIds: personId ? [personId] : [],
     matchStatus: personId ? 'confirmed' : 'rejected',

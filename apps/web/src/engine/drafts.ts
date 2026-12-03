@@ -19,6 +19,7 @@ import {
 } from './brief';
 import { latestReply, newer } from './conversation';
 import { type AskPosting, introNoteBase, noteForAsk, withNoteInline, withoutNotePointer } from './introNote';
+import { canReach } from './reach';
 import { currentResumeFacets, sharesOrgNow } from './resume';
 import { lastTouch } from './search';
 
@@ -161,6 +162,32 @@ export async function nextMessageKind(
   return { ...next, chat };
 }
 
+/**
+ * When the student already thanked this person for their last meeting, so a second thank-you is not written without
+ * a word: the latest thank-you sent (or on its way) since the meeting, from an Orbit draft or from their mail.
+ * Undefined when none, and when a thank-you draft is already open (that one is reopened, not warned about).
+ */
+export async function thankedOn(personId: string): Promise<string | undefined> {
+  const chat = await liveChatOf(personId);
+  const since = chat?.completedAt ?? '';
+  const mine = await db.outbound
+    .where('personId')
+    .equals(personId)
+    .filter((m) => m.kind === 'thank_you')
+    .toArray();
+  if (mine.some((m) => m.status === 'draft')) return undefined;
+  const onItsWay = new Set<string>(['approved', 'queued', 'sending', 'handed_off', 'sent']);
+  const at = mine
+    .filter((m) => onItsWay.has(m.status))
+    .map((m) => m.sentAt ?? m.approvedAt ?? m.queuedAt ?? m.createdAt);
+  if (chat?.threadId) {
+    const msgs = await db.messages.where('threadId').equals(chat.threadId).toArray();
+    for (const m of msgs) if (m.direction === 'outbound' && m.signal === 'thank_you') at.push(m.sentAt);
+  }
+  const after = at.filter((t) => !!t && t >= since).sort();
+  return after[after.length - 1];
+}
+
 export type ComposeOutcome =
   /** a draft to edit and send (a draft already started for this kind is reopened, never written twice) */
   | { kind: 'draft'; draft: OutboundMessage; reopened: boolean }
@@ -168,6 +195,8 @@ export type ComposeOutcome =
   | { kind: 'warmup_started'; chat: CoffeeChat }
   /** a cold LinkedIn-only contact: the student chooses between a warm-up and writing now before anything starts */
   | { kind: 'warmup_choice' }
+  /** no email and no LinkedIn: nothing to send to, so nothing is written (and no draft is saved) until there is */
+  | { kind: 'no_way_to_reach' }
   | { kind: 'no_person' };
 
 /**
@@ -196,6 +225,7 @@ export async function composeDraft(
   const chat = opts.chat === undefined ? await liveChatOf(personId) : (opts.chat ?? undefined);
   const started = await unsentDraftOf(personId, kind);
   if (started) return { kind: 'draft', draft: started, reopened: true };
+  if (!canReach(person)) return { kind: 'no_way_to_reach' };
   // a card at To contact (Add a person puts one there) with nothing sent is not a started chat: the first message
   // still asks about a warm-up, and still opens through startWarmUpOrOutreach
   const fresh = !chat || chat.stage === 'identified';
