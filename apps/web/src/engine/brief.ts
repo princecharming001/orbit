@@ -1802,12 +1802,30 @@ export async function refreshDatedDrafts(user: User, now = new Date()): Promise<
   return changed;
 }
 
+/** How many callers have switched the immediate rule pass off (see `withoutImmediateSuggestions`). */
+let immediateOff = 0;
+
+/**
+ * Runs `work` with the immediate rule pass switched off, for work whose cards are thrown away: the demo's replay of a
+ * season of mail (engine/demo.ts) deletes every card it raised and writes the day's from the final state, so asking the
+ * rules after each of its 200-odd steps was most of what "Try the demo" cost (SH-03).
+ */
+export async function withoutImmediateSuggestions<T>(work: () => Promise<T>): Promise<T> {
+  immediateOff++;
+  try {
+    return await work();
+  } finally {
+    immediateOff--;
+  }
+}
+
 /** ⚡ rules: run the rule engine for one chat/person right away (reply received, note ingested, event changed). */
 export async function evaluateImmediateSuggestions(
   userId: string,
   scope: { chatId?: string; personId?: string },
   now = new Date(),
 ): Promise<void> {
+  if (immediateOff) return;
   const user = await db.users.get(userId);
   if (!user?.onboardingCompletedAt) return;
   const inp = await ruleInput(userId, now, scope);
