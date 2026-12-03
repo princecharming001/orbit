@@ -159,6 +159,9 @@ function Faces({ people }: { people: { id: string; name: string; photoUrl?: stri
 
 const first = (name: string) => name.split(' ')[0] ?? name;
 
+/** The closeness level (engine/roles barsOfScore: 2 is a Warm tie, 40 and up) from which someone can refer the student. */
+export const REFER_LEVEL = 2;
+
 /**
  * The way in, in one line: who the student knows there ("Maya at Stripe can refer you"), alumni ("2 alumni there"),
  * or who could introduce them ("Dana can introduce you"). Nothing when there is none.
@@ -174,13 +177,26 @@ export function wayInWords(
       faces: { id: string; name: string; photoUrl?: string }[];
     }
   | undefined {
-  if (path.known.length) {
-    const more = path.known.length - 1;
+  // only someone the student knows well (a Warm tie or closer, level 2 and up) can refer them; a faint LinkedIn
+  // connection works there, and is said that way
+  const refer = path.known.filter((k) => k.level >= REFER_LEVEL);
+  if (refer.length) {
+    const more = refer.length - 1;
     // one person: "Maya at Stripe can refer you"; more than one, the count says it in fewer words
     return {
       words: more
-        ? `${first(path.known[0]!.name)} and ${more} more can refer you`
-        : `${first(path.known[0]!.name)}${company ? ` at ${company}` : ''} can refer you`,
+        ? `${first(refer[0]!.name)} and ${more} more can refer you`
+        : `${first(refer[0]!.name)}${company ? ` at ${company}` : ''} can refer you`,
+      kind: 'known',
+      faces: refer,
+    };
+  }
+  if (path.known.length) {
+    const more = path.known.length - 1;
+    return {
+      words: more
+        ? `${first(path.known[0]!.name)} and ${more} more work there`
+        : `You know ${first(path.known[0]!.name)} there, a little`,
       kind: 'known',
       faces: path.known,
     };

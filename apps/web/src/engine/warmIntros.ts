@@ -13,12 +13,18 @@
  * the caller asks for all connections (the Map's toggle, and the route candidates, which routing filters itself).
  */
 import type { Person, User } from '@orbit/core';
-import { linkedInSlug, normalizeCompany, normalizeLinkedInUrl, storedConnector } from '@orbit/core';
+import {
+  DIRECT_TIE_SCORE,
+  linkedInSlug,
+  normalizeCompany,
+  normalizeLinkedInUrl,
+  storedConnector,
+} from '@orbit/core';
 import { db } from '../db/schema';
 import { mockVillagePaths, usesMockConnectors } from '../integrations/connectorsMock';
 import { readPrefs, writePrefs } from '../integrations/prefs';
 import { type VillagePath, villageConfigured, villageLookup } from '../integrations/village';
-import type { WarmPool } from './graph';
+import { tieScoreOf, type WarmPool } from './graph';
 
 export type WarmthWord = 'warm' | 'good' | 'a stretch';
 
@@ -119,15 +125,84 @@ function sharedLookup(
 export async function warmIntrosFor(
   user: Pick<User, 'id'>,
   target: { person?: Person; company?: string },
-  opts: { signal?: AbortSignal; limit?: number; pool?: WarmPool } = {},
+  opts: { signal?: AbortSignal; limit?: number; pool?: WarmPool; all?: boolean } = {},
 ): Promise<WarmIntro[]> {
   const limit = opts.limit ?? 4;
+  // everything the student asked for: all connections, or all of them said so ("all"); else a short, honest list
+  const everything = opts.all ?? opts.pool === 'all';
+  // someone the student knows (a Warm tie or closer) is written to, not asked for through a service: no intros to them
+  if (!everything && target.person && tieScoreOf(target.person) >= DIRECT_TIE_SCORE) return [];
   const all = await allWarmIntros(user, target, { ...opts, limit: opts.pool === 'all' ? limit : 50 });
-  if (opts.pool === 'all' || !all.length) return all;
+  const rank = { all: everything, company: !target.person };
+  if (opts.pool === 'all' || !all.length) return rankWarmIntros(all, rank).slice(0, limit);
   const ids = [...new Set(all.map((w) => w.introducer.personId).filter((id): id is string => !!id))];
   const people = await db.people.bulkGet(ids);
   const close = new Set(people.filter((p) => !!p && !!storedConnector(p)).map((p) => p!.id));
-  return all.filter((w) => !!w.introducer.personId && close.has(w.introducer.personId)).slice(0, limit);
+  return rankWarmIntros(
+    all.filter((w) => !!w.introducer.personId && close.has(w.introducer.personId)),
+    rank,
+  ).slice(0, limit);
+}
+
+/**
+ * What an ask to the first person on a longer route says about the rest of the chain, so the ask is honest about it:
+ * "Ines" is not asked to introduce someone she does not know as if she did. `chain` is the people between her and the
+ * target, in order. Nothing for a route of two hops, where the first person knows the target.
+ */
+export function chainNote(
+  chain: Pick<Person, 'firstName' | 'displayName'>[],
+  targetFirst: string,
+): string | undefined {
+  const named = chain.filter((p) => !!p.displayName);
+  if (!named.length) return undefined;
+  const [next, ...rest] = named;
+  if (!rest.length)
+    return `I think you know ${next!.displayName}, who knows ${targetFirst}, so it may be easier through ${
+      next!.firstName || next!.displayName.split(' ')[0]
+    }.`;
+  return `I think you know ${next!.displayName}, who knows ${rest.map((p) => p.displayName).join(', who knows ')}, who knows ${targetFirst}.`;
+}
+
+/**
+ * The chain note for a route (`hops`, You first) to someone: the people between the first person and the target, read
+ * from this browser. Nothing for a route of one or two hops, or when the people are not here.
+ */
+export async function chainWhyFor(
+  hops: { toId: string }[] | undefined,
+  targetId: string,
+): Promise<string | undefined> {
+  if (!hops || hops.length < 3) return undefined;
+  const [via, target] = await Promise.all([
+    db.people.bulkGet(hops.slice(1, -1).map((h) => h.toId)),
+    db.people.get(targetId),
+  ]);
+  if (!target || via.some((p) => !p)) return undefined;
+  return chainNote(via as Person[], target.firstName || target.displayName);
+}
+
+/** A chain of more people than this is not offered unless all of them are asked for: three hops is the most. */
+export const MAX_CHAIN_HOPS = 3;
+
+/** How many people the student's ask has to pass through: You, then each name, to the person (or the company's own). */
+export function chainHops(w: Pick<WarmIntro, 'hops'>, company: boolean): number {
+  // a company's chain ends on the company, which is no hop to a person
+  return Math.max(1, w.hops.length - (company ? 2 : 1));
+}
+
+/**
+ * Warm intros in the order they are worth asking: the shortest chain first (someone who works there, then a route
+ * through someone who knows them, then a three person chain, whose first person does not know the target, so the ask
+ * to them is the least honest), the warmer one first within a length. "A stretch" ones and chains of more than three
+ * hops are left out unless `all` asks for them (the Map's "All connections").
+ */
+export function rankWarmIntros(
+  intros: WarmIntro[],
+  opts: { all?: boolean; company?: boolean } = {},
+): WarmIntro[] {
+  const hops = (w: WarmIntro) => chainHops(w, !!opts.company);
+  return intros
+    .filter((w) => opts.all || (w.warmthWord !== 'a stretch' && hops(w) <= MAX_CHAIN_HOPS))
+    .sort((a, b) => hops(a) - hops(b) || b.warmth - a.warmth);
 }
 
 async function allWarmIntros(

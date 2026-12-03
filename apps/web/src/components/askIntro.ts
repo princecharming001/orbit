@@ -2,6 +2,7 @@ import type { ReachPath, User } from '@orbit/core';
 import { useCallback } from 'react';
 import { db } from '../db/schema';
 import { requestIntro } from '../engine/drafts';
+import { chainWhyFor } from '../engine/warmIntros';
 import { useToast, useWorking } from '../ui';
 import { useOpenNextStep } from './people/NextStep';
 
@@ -23,10 +24,22 @@ export function useAskIntro(user: User | null | undefined, working?: ReturnType<
   const own = useWorking();
   const { busy, run } = working ?? own;
   const ask = useCallback(
-    async (connectorId: string, targetId: string, score: number, hops?: ReachPath['hops']) => {
+    async (
+      connectorId: string,
+      targetId: string,
+      score: number,
+      hops?: ReachPath['hops'],
+      /** one more sentence for the ask: the other people one ask to this person is also about */
+      also?: string,
+    ) => {
       if (!user) return;
       await run(askIntroKey(connectorId, targetId), 'Writing your intro request…', async () => {
-        const r = await requestIntro(user, connectorId, targetId, { path: { score, hops } });
+        // a route of three hops or more: the person asked does not know the target, so the ask says who does
+        const why = [await chainWhyFor(hops, targetId), also].filter(Boolean).join(' ');
+        const r = await requestIntro(user, connectorId, targetId, {
+          path: { score, hops },
+          ...(why ? { why } : {}),
+        });
         if (!r) {
           toast.push({ text: `Orbit couldn't find one of them to draft the intro request.`, tone: 'bad' });
           return;

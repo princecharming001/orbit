@@ -20,6 +20,22 @@ export function lastTouchText(iso: string, now = Date.now()): string {
   return monthYear(iso);
 }
 
+/** A tie's last word is old after this many days: the card says so beside the tie's own word. */
+export const QUIET_AFTER_DAYS = 90;
+
+/**
+ * A recency word for the tie, said beside "Close" or "Warm" when the last real exchange is old: "quiet 7 months", so a
+ * tie that was close is not read as one the student is keeping up. Nothing when they were in touch lately, or never
+ * recorded.
+ */
+export function quietWord(iso: string | undefined, now = Date.now()): string | undefined {
+  if (!iso) return undefined;
+  const days = Math.floor((now - new Date(iso).getTime()) / 86_400_000);
+  if (!(days >= QUIET_AFTER_DAYS)) return undefined;
+  if (days >= 365) return days >= 730 ? `quiet ${Math.round(days / 365)} years` : 'quiet over a year';
+  return `quiet ${Math.round(days / 30)} months`;
+}
+
 /**
  * What a route says about the hovered person: how the one before them knows them, and who they can introduce the
  * student to next. Nothing when they are not on the route.
@@ -46,14 +62,17 @@ export function MapPersonCard({
   route,
   nameOf,
   touch,
+  now = Date.now(),
 }: {
   person: Person;
   stage?: string;
   route?: ReachPath;
   nameOf: (id: string) => string;
   touch: boolean;
+  now?: number;
 }) {
   const score = person.tieScore ?? Math.round(person.strength * 100);
+  const quiet = quietWord(person.lastInteractionAt, now);
   const band = person.tieBand ?? tieBand(score);
   // the headline is worth a line only when it says more than the title already does
   const headline =
@@ -109,8 +128,12 @@ export function MapPersonCard({
           <StrengthDots v={person.strength} />
           <span className="text-ink-2">{TIE_BAND_LABELS[band]}</span>
           <span>· {score}/100</span>
+          {quiet && <span data-testid="map-card-quiet">· {quiet}</span>}
         </span>
-        {stage ? <Chip>{STAGE_LABELS[stage as keyof typeof STAGE_LABELS] ?? stage}</Chip> : null}
+        {/* "Staying in touch" of someone not heard from for months is not true: the quiet word says it instead */}
+        {stage && !(quiet && stage === 'nurturing') ? (
+          <Chip>{STAGE_LABELS[stage as keyof typeof STAGE_LABELS] ?? stage}</Chip>
+        ) : null}
       </div>
       {(how.length > 0 || person.lastInteractionAt) && (
         <div className="mt-1 text-[12px] text-ink-3 truncate">

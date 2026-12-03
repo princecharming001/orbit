@@ -1,8 +1,14 @@
-import { normalizeCompany, TARGET_STATUS_LABELS, type TargetCompany, type User } from '@orbit/core';
+import {
+  DIRECT_TIE_SCORE,
+  normalizeCompany,
+  TARGET_STATUS_LABELS,
+  type TargetCompany,
+  type User,
+} from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { askIntroKey, useAskIntro } from '../components/askIntro';
 import { CompanyBackLink } from '../components/BackLink';
 import { CompanyLogo } from '../components/CompanyLogo';
@@ -17,6 +23,7 @@ import { db } from '../db/schema';
 import { createBatch } from '../engine/batch';
 import { startWarmUpOrOutreach } from '../engine/brief';
 import { hasWarmPath, longShots } from '../engine/companyFinds';
+import { groupAlso, viaGroups } from '../engine/companyAsks';
 import { composeDraft } from '../engine/drafts';
 import {
   COMPANY_TEAM_LABELS,
@@ -24,6 +31,7 @@ import {
   type CompanyReach,
   type CompanyTeam,
   reachCompany,
+  tieScoreOf,
 } from '../engine/graph';
 import { setTargetStatus } from '../engine/settings';
 import { taglineOf } from '../engine/tagline';
@@ -31,6 +39,7 @@ import { planForPosting } from '../engine/targetPlan';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
 import {
+  Avatar,
   Button,
   Card,
   cx,
@@ -62,6 +71,18 @@ export function CompanyPage() {
   const working = useWorking();
   const oneClick = useStartWarmUp();
   const { ask: askIntro } = useAskIntro(user, working);
+  /** One ask to the one person who can introduce several people here: for the first, naming the rest. */
+  const askGroup = async (group: CompanyPerson[]) => {
+    const [lead, ...rest] = group;
+    if (!lead?.route.path) return;
+    await askIntro(
+      lead.route.path.hops[0]!.toId,
+      lead.person.id,
+      lead.route.score,
+      lead.route.path.hops,
+      groupAlso(rest),
+    );
+  };
   // a message or an intro request started from a row opens over this page, and the row says where it stands
   const openDraft = useOpenDraft();
   const asks = useIntroAsks(user?.id);
@@ -234,6 +255,7 @@ export function CompanyPage() {
           filter={filter}
           setFilter={setFilter}
           onAct={(c) => void act(c)}
+          onAskGroup={(g) => void askGroup(g)}
           busy={working.busy}
           asks={asks}
         />
@@ -311,6 +333,7 @@ function CompanyBody({
   filter,
   setFilter,
   onAct,
+  onAskGroup,
   busy,
   asks,
 }: {
@@ -322,6 +345,8 @@ function CompanyBody({
   filter: Filter;
   setFilter: (f: Filter) => void;
   onAct: (c: CompanyPerson) => void;
+  /** one ask to the one person who can introduce all of these (best first) */
+  onAskGroup: (people: CompanyPerson[]) => void;
   /** the `useWorking` key being worked on: that person's button spins */
   busy?: string;
 }) {
@@ -337,12 +362,14 @@ function CompanyBody({
     [people, filter],
   );
   const navTo = useNavigate();
-  // plan 38: everyone shown (a team chip narrows it) goes to Send to many in one press
+  // plan 38: the people shown that the student knows (a team chip narrows it) go to Send to many in one press. Someone
+  // reached through another person is asked for through them, never written to in bulk
+  const writable = useMemo(() => shown.filter((c) => c.route.kind === 'direct'), [shown]);
   const writeToAll = async () => {
     if (!user) return;
     const b = await createBatch(
       user,
-      shown.map((c) => c.person.id),
+      writable.map((c) => c.person.id),
       {
         name: `${filter === 'all' || filter === 'alumni' ? name : `${name} ${COMPANY_TEAM_LABELS[filter as CompanyTeam]}`}, ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
       },
@@ -361,8 +388,11 @@ function CompanyBody({
   useEffect(() => {
     if (inView) setLimit((l) => l + PAGE);
   }, [inView]);
-  const known = people.filter((c) => c.route.kind === 'direct' && c.route.score >= 0.4).length;
-  const warm = people.filter((c) => c.route.kind === 'warm').length;
+  // one definition for each word, the Map's: "know" is any tie of the student's own (everyone the Map lists under "People
+  // you know there"), "warm" a Warm tie or closer (the Map's "2 warm"), "through someone" a route past the first hop
+  const known = reach.direct.length;
+  const warm = reach.direct.filter((d) => tieScoreOf(d.person) >= DIRECT_TIE_SCORE).length;
+  const through = people.filter((c) => c.route.kind === 'warm').length;
   const alumni = people.filter((c) => c.alum).length;
   const best = people.reduce<CompanyPerson | undefined>(
     (b, c) => (c.route.path && (!b || c.route.score > b.route.score) ? c : b),
@@ -373,22 +403,27 @@ function CompanyBody({
   let drawn = 0;
   return (
     <div className="space-y-5">
-      <dl className="grid grid-cols-2 @3xl:grid-cols-4 gap-4" data-testid="company-stats">
+      <dl className="grid grid-cols-2 @3xl:grid-cols-5 gap-4" data-testid="company-stats">
         <Stat
           label="You know there"
           value={known}
-          why="People there you know well enough to write to yourself."
+          why="People there you have any tie with, a LinkedIn connection included. The same people the Map lists under people you know there."
         />
         <Stat
-          label="Reachable warm"
+          label="Warm there"
           value={warm}
-          why="People there you don't know yet, with someone you know who knows them."
+          why="People there you know well enough to write to yourself: a Warm tie (40 out of 100) or closer."
+        />
+        <Stat
+          label="Through someone"
+          value={through}
+          why="People there you don't know well, with someone you know who knows them. From your own records, not Village."
         />
         <Stat label="Alumni there" value={alumni} why="People there who went to your school." />
         <Stat
           label="Best route"
           value={best ? <RouteBadge path={best.route.path} testId="company-best-route" /> : 'None yet'}
-          why="The strongest way in to anyone there, out of 100."
+          why="The strongest way in to anyone there, out of 100: your own tie when you write to them, the chance the intro happens when it goes through someone."
         />
       </dl>
       {/* plan 29 §A1: "Through friends: 3 people", with names and how well the friend knows each */}
@@ -408,7 +443,7 @@ function CompanyBody({
           {alumni > 0 && (
             <TeamChip on={filter === 'alumni'} onClick={() => setFilter('alumni')} label="Alumni only" />
           )}
-          {shown.length >= 2 && user && (
+          {writable.length >= 2 && user && (
             <Button
               size="sm"
               variant="secondary"
@@ -416,7 +451,7 @@ function CompanyBody({
               onClick={() => void writeToAll()}
               data-testid="company-write-all"
             >
-              Write to all {shown.length}
+              Write to the {writable.length} you know
             </Button>
           )}
         </div>
@@ -432,33 +467,45 @@ function CompanyBody({
                 {COMPANY_TEAM_LABELS[g.team]} · {g.people.length}
               </h2>
               <ul className="divide-y divide-line-2">
-                {rows.map((c) => (
-                  <PersonRow
-                    key={c.person.id}
-                    person={c.person}
-                    testId="company-person"
-                    // who they say they are, else their title (and school for an alum): never the company again
-                    sub={
-                      taglineOf({ headline: c.person.headline }) ??
-                      ([c.person.currentTitle, c.alum && schoolLine(c)].filter(Boolean).join(' · ') ||
-                        undefined)
-                    }
-                    line={c.route.line}
-                    badge={<RouteBadge path={c.route.path} />}
-                    action={
-                      <Button
-                        size="sm"
-                        variant={c.action === 'save' ? 'secondary' : 'primary'}
-                        className="pointer-coarse:min-h-11"
-                        onClick={() => onAct(c)}
-                        loading={!!busy && busy === actKey(c)}
-                        data-testid="company-person-action"
-                      >
-                        {actionLabel(c, asks)}
-                      </Button>
-                    }
-                  />
-                ))}
+                {viaGroups(rows).map((item) =>
+                  'group' in item ? (
+                    <AskGroupRow
+                      key={`ask:${item.group[0]!.route.via!.id}`}
+                      group={item.group}
+                      onAsk={() => onAskGroup(item.group)}
+                      busy={!!busy && busy === actKey(item.group[0]!)}
+                      label={actionLabel(item.group[0]!, asks)}
+                    />
+                  ) : (
+                    <PersonRow
+                      key={item.c.person.id}
+                      person={item.c.person}
+                      testId="company-person"
+                      // who they say they are, else their title (and school for an alum): never the company again
+                      sub={
+                        taglineOf({ headline: item.c.person.headline }) ??
+                        ([item.c.person.currentTitle, item.c.alum && schoolLine(item.c)]
+                          .filter(Boolean)
+                          .join(' · ') ||
+                          undefined)
+                      }
+                      line={item.c.route.line}
+                      badge={<RouteBadge path={item.c.route.path} />}
+                      action={
+                        <Button
+                          size="sm"
+                          variant={item.c.action === 'save' ? 'secondary' : 'primary'}
+                          className="pointer-coarse:min-h-11"
+                          onClick={() => onAct(item.c)}
+                          loading={!!busy && busy === actKey(item.c)}
+                          data-testid="company-person-action"
+                        >
+                          {actionLabel(item.c, asks)}
+                        </Button>
+                      }
+                    />
+                  ),
+                )}
               </ul>
             </section>
           );
@@ -485,6 +532,63 @@ function CompanyBody({
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * One row for one person who is the way in to several here: who they are, the people listed, and the one ask. The
+ * ask is for the first of them, with the others named in it, never the same button on every row.
+ */
+function AskGroupRow({
+  group,
+  onAsk,
+  busy,
+  label,
+}: {
+  group: CompanyPerson[];
+  onAsk: () => void;
+  busy: boolean;
+  label: string;
+}) {
+  const via = group[0]!.route.via!;
+  return (
+    <li className="py-2.5" data-testid="company-ask-group" data-via-id={via.id}>
+      <div className="flex items-start gap-3">
+        <Avatar name={via.name} id={via.id} size={36} />
+        <div className="min-w-0 flex-1">
+          <div className="font-medium text-[14px]" data-testid="company-ask-group-title">
+            {via.name} can introduce you to {group.length} people
+          </div>
+          <div className="text-[12.5px] leading-[18px] text-ink-3" data-testid="company-ask-group-people">
+            {group.map((c, i) => (
+              <span key={c.person.id}>
+                <Link
+                  to={`/people/${c.person.id}`}
+                  className="hover:underline"
+                  title={c.person.currentTitle}
+                  data-testid="company-ask-group-name"
+                >
+                  {c.person.displayName}
+                </Link>
+                {i < group.length - 1 ? ', ' : ''}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="shrink-0 self-center">
+          <Button
+            size="sm"
+            variant="primary"
+            className="pointer-coarse:min-h-11"
+            onClick={onAsk}
+            loading={busy}
+            data-testid="company-person-action"
+          >
+            {label}
+          </Button>
+        </div>
+      </div>
+    </li>
   );
 }
 
