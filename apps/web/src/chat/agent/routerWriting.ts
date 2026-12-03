@@ -347,17 +347,6 @@ export function routeWriting(
       return viaTool('list_pipeline', {}, undefined, 'show the pipeline');
     if (/^add a note from a chat$/.test(clean) && has('open_page'))
       return viaTool('open_page', { page: 'add_note' }, undefined, 'open the note page');
-    if (/^(?:find )?(?:me )?(?:a )?route to (?:a )?company$|^find a route to a company$/.test(clean)) {
-      const names = (ctx.openTargets?.length ? ctx.openTargets : ctx.companies).slice(0, 3);
-      if (names.length >= 2 && has('offer_choices'))
-        return viaTool(
-          'offer_choices',
-          { options: names.map((c) => ({ label: c, message: `Who do I know at ${c}` })) },
-          'Which company?',
-          'ask which company',
-        );
-      return { kind: 'text', text: 'Which company? Say it like: who do I know at {company}.' };
-    }
   }
 
   // ---- a chat to set up: "schedule coffee with Dan", "propose times to Hannah" ----
