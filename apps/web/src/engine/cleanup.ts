@@ -10,16 +10,29 @@
  *
  * Runs once per profile per cleanup version, recorded in `kv`; then the later repairs (engine/repair.ts), which have
  * their own versions.
+ *
+ * And, under its own version (`NOT_PEOPLE_VERSION`, so the steps above are not run a second time on what the student
+ * has done since): records that are not people. An organisation, an event, a team or a system that older versions
+ * kept as a person (a debate tournament's notification address, twice, and then "are these the same person?") is
+ * marked not a person by today's rule (core entity/notPerson.ts), which takes it out of People, the map, Discover,
+ * searches, suggestions and closeness. Nothing is deleted, and anyone the student wrote to, met, noted or tagged
+ * stays. Every open "Possible duplicate" question about such a record is closed.
  */
 import type { User } from '@orbit/core';
 import { recomputePersonStrength } from '../db/repo';
 import { db } from '../db/schema';
+import { isServerUser } from '../integrations/orbitApi';
 import { recomputeAlumni } from './alumni';
+import { retireTwoProfileMerges } from './brief';
 import { DEMO_USER_ID } from './demo';
+import { isNonPerson, peopleActedOn } from './people';
 import { repairClaims } from './repair';
 import { repairFalseReplies } from './replyRepair';
+import { retireSuggestions } from './stages';
 
 export const CLEANUP_VERSION = '2026-10-22';
+/** The rule that says what is not a person; bump it when the rule changes, and stored people are read again. */
+export const NOT_PEOPLE_VERSION = '2026-12-03';
 const OUTBOUND = new Set(['email_out', 'linkedin_out', 'text_out', 'meeting', 'manual_log']);
 
 export interface CleanupStats {
@@ -29,8 +42,53 @@ export interface CleanupStats {
   demoRows: number;
 }
 
+/**
+ * Stored records that are not people, marked so (once per profile per `NOT_PEOPLE_VERSION`), and the "Possible
+ * duplicate" questions about them closed. With an Orbit account the server keeps the people and sets them aside
+ * itself (functions/_shared/ingest/notPeople.ts); here only the questions are closed. Returns how many records were
+ * marked.
+ */
+export async function setAsideNonPeople(user: User, now = new Date()): Promise<number> {
+  if (user.id === DEMO_USER_ID) return 0;
+  const key = `cleanup:not-people:${NOT_PEOPLE_VERSION}:${user.id}`;
+  if (await db.kv.get(key)) return 0;
+  let marked = 0;
+  if (!isServerUser(user.id)) {
+    const acted = await peopleActedOn(user.id);
+    const people = await db.people.where('userId').equals(user.id).toArray();
+    const gone = new Set<string>();
+    for (const p of people) {
+      if (!p.isHuman || !isNonPerson(p, acted)) continue;
+      await db.people.update(p.id, { isHuman: false });
+      gone.add(p.id);
+    }
+    marked = gone.size;
+    if (gone.size) {
+      // what was waiting about them goes with them: cards in the brief, and people-to-meet picks
+      const cards = await db.suggestions
+        .where('userId')
+        .equals(user.id)
+        .filter(
+          (c) => !!c.personId && gone.has(c.personId) && (c.status === 'pending' || c.status === 'snoozed'),
+        )
+        .toArray();
+      if (cards.length) await retireSuggestions(cards, 'not_a_person', now);
+      await db.recommendations
+        .where('userId')
+        .equals(user.id)
+        .filter((r) => gone.has(r.personId) && (r.status === 'new' || r.status === 'saved'))
+        .delete();
+    }
+  }
+  // every open question with a side that is not a person, and the card that asks it
+  const closed = await retireTwoProfileMerges(user.id, now);
+  await db.kv.put({ key, value: { at: now.toISOString(), marked, closed } });
+  return marked;
+}
+
 export async function cleanUpGuesses(user: User, now = new Date()): Promise<CleanupStats | undefined> {
   if (user.id === DEMO_USER_ID) return undefined;
+  await setAsideNonPeople(user, now).catch(() => undefined);
   // plan 27: replies stored before reply readings existed get theirs, once
   await import('./rapport').then((m) => m.backfillRapport(user, now)).catch(() => undefined);
   // its own once-only repair: false "they replied" moves and the touches they invented (plan 17 B)

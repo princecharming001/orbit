@@ -1137,1133 +1137,208 @@ var POSTPONE_LATER = new RegExp(
 var SEASON_MONTH = { spring: 3, summer: 6, fall: 9, autumn: 9, winter: 12 };
 for (const table of [SEASON_MONTH]) Object.setPrototypeOf(table, null);
 
-// packages/core/src/pipeline/introductions.ts
-var DESC = "(?:(?:my|our|his|her|their)\\s+)?(?:(?:old|former|good|dear|great|close|wonderful)\\s+)?(?:(?:friend|colleague|teammate|coworker|co-worker|advisor|adviser|mentor|manager|boss|partner|classmate|roommate|cofounder|co-founder|student)\\s+)?(?:(?:professor|prof\\.?|dr\\.?|mr\\.?|ms\\.?|mrs\\.?)\\s+)?";
-var MODAL = "(?:should|must|need\\s+to|have\\s+to|ought\\s+to|gotta|have\\s+got\\s+to|'ve\\s+got\\s+to|will\\s+want\\s+to|'ll\\s+want\\s+to|might\\s+want\\s+to|may\\s+want\\s+to|really\\s+should|definitely\\s+should|would\\s+enjoy|'d\\s+enjoy|will\\s+enjoy|'ll\\s+enjoy|'ll\\s+love|will\\s+love)(?:\\s+(?:really|definitely|absolutely|totally|honestly|probably|also))?";
-var CC_STATE = "(?:cc'?d|cc'?ed|cced|copied|on\\s+cc|in\\s+cc|on\\s+(?:this|the)\\s+(?:thread|email|chain)|added(?:\\s+here)?|included|looped\\s+in|on\\s+here|reading\\s+along(?:\\s+on\\s+cc)?)";
-var STUDENT_WORD = "(?:student|junior|sophomore|senior|freshman|undergrad|mentee|candidate|kid)\\b(?!\\s+(?:engineer|manager|associate|analyst|vp|director|designer|partner|scientist|consultant|developer|researcher|lead|banker|trader|recruiter|product|software|data))";
-var BEFORE_NAME = [
-  // "Meet Sam", "please meet Sam", "you should meet Sam", "I'd like you to meet Sam", "I wanted you to meet my
-  // former colleague Sam"
-  new RegExp(
-    `(?:^\\s*(?:(?:and|also|so|now|hi|hey)\\s+)*(?:please\\s+)?|\\bplease\\s+(?:also\\s+)?|\\byou(?:\\s+(?:two|both|all|guys))?\\s+${MODAL}\\s+(?:to\\s+)?(?:also\\s+)?|\\b(?:like|love|want|wanted|get|getting|invite|encourage|asked?)\\s+(?:for\\s+)?you(?:\\s+(?:two|both))?\\s+to\\s+(?:also\\s+)?)(?:meet|get\\s+to\\s+know)\\s+${DESC}$`
-  ),
-  // "introducing you to Sam", "I'd like to introduce Sam", "an introduction to José", "making an intro to Olu"
-  new RegExp(`\\b(?:introduc(?:e|es|ed|ing)|presenting)\\s+(?:you\\s+(?:both\\s+|two\\s+)?to\\s+)?${DESC}$`),
-  new RegExp(`\\bintro(?:duction)?s?\\s+(?:to|for|with)\\s+${DESC}$`),
-  // "connecting you with Kai", "putting you in touch with Marcus", "you have been matched with José"
-  new RegExp(
-    `\\b(?:connect(?:s|ed|ing)?|put(?:ting)?\\s+(?:you\\s+)?in\\s+touch|match(?:ed)?|hook(?:s|ed|ing)?\\s+(?:you\\s+)?up)\\s+(?:you\\s+(?:both\\s+|two\\s+)?)?(?:with|to)\\s+${DESC}$`
-  ),
-  // "you should talk to Ana", "I'd also suggest you talk to David", "for McKinsey questions talk to Siobhan"
-  new RegExp(
-    `(?:^\\s*(?:(?:and|also|so|definitely|honestly|really)\\s+)*|\\b(?:you|u)\\s+(?:${MODAL}|could|can)\\s+(?:also\\s+)?|\\b(?:suggest|recommend)\\s+(?:that\\s+)?(?:you\\s+)?(?:also\\s+)?|\\bquestions?\\s+|\\bworth\\s+|\\b(?:out\\s+of|from|enjoy|benefit\\s+from|value\\s+in)\\s+)(?:talk(?:ing)?|speak(?:ing)?|chat(?:ting)?|connect(?:ing)?|get(?:ting)?\\s+in\\s+touch)\\s+(?:to|with)\\s+${DESC}$`
-  ),
-  // "looping in Ana", "cc'ing Rui", "I've cc'd Olu", "adding Nadia", "copying eli"
-  new RegExp(
-    `\\b(?:loop(?:s|ed|ing)?\\s+in|add(?:s|ed|ing)?|bring(?:s|ing)?\\s+in|cc(?:'?(?:s|ed|d|ing))?|cc-ing|copy(?:ing)?|copied)\\s+(?:in\\s+)?${DESC}$`
-  ),
-  // "pointing you to Ana", "handing you over to Priya", "I'd refer you to Kofi"
-  new RegExp(
-    `\\b(?:point(?:s|ed|ing)?|send(?:s|ing)?|sent|pass(?:es|ed|ing)?|hand(?:s|ed|ing)?|refer(?:s|red|ring)?|direct(?:s|ed|ing)?)\\s+(?:you|u|this(?:\\s+one)?|it)\\s+(?:along\\s+|over\\s+|on\\s+|off\\s+)?(?:to|toward|towards)\\s+${DESC}$`
-  ),
-  // "you're gonna love eli", "you will like Sam"
-  new RegExp(
-    `\\b(?:you're|you\\s+are|ur|you'll|you\\s+will|u\\s+will|u'll)\\s+(?:gonna\\s+|going\\s+to\\s+|really\\s+)?(?:love|like|enjoy)\\s+(?:meeting\\s+|talking\\s+to\\s+)?${DESC}$`
-  ),
-  // "the person you want for rates questions is Marcus", "the one to ask about fraud is Ana"
-  new RegExp(
-    `\\b(?:person|one|guy|people|folks)\\s+(?:you\\s+(?:want|need|should\\s+(?:talk\\s+to|ask|meet))|to\\s+(?:ask|talk\\s+to|speak\\s+(?:to|with)))\\b[^.!?]{0,40}?\\s(?:is|are)\\s+${DESC}$`
-  ),
-  // "+Marcus"
-  /^\s*\+\s*$/,
-  // "Alex, this is Mark", "here is Sam"
-  new RegExp(`^\\s*(?:(?:and|also)\\s+)?(?:this\\s+is|here\\s+is|here's)\\s+${DESC}$`)
-];
-var AROUND_NAME = [
-  [
-    new RegExp(
-      `\\b(?:loop(?:s|ed|ing)?|bring(?:s|ing)?|brought|add(?:s|ed|ing)?|pull(?:s|ed|ing)?)\\s+${DESC}$`
-    ),
-    /^\s+(?:in|into|here)\b(?!\s+on\s+(?:your|the|our|my)\b)/
-  ],
-  // "Alex, say hello to Kenji"; not "say hi to Kenji for me"
-  [
-    /(?:^|\byou\s+should\s+|\bplease\s+|,\s*)\s*say\s+(?:hi|hello|hey)\s+to\s+$/,
-    /^(?!(?:\s+[\p{L}'-]+)?\s+(?:for|when|if|at|from|tomorrow|tonight|on)\b)/u
-  ],
-  // "I thought you and Nadia should meet", "you and Kai would get along"
-  [
-    /\byou\s+(?:and|&)\s+$/,
-    /^(?:\s+[\p{L}'-]+)?\s+(?:should|must|need\s+to|have\s+to|ought\s+to|would|'d|will|'ll|could)\s+(?:really\s+|definitely\s+|totally\s+|also\s+|absolutely\s+)?(?:meet|talk|connect|chat|speak|get\s+(?:to\s+know|along|together|coffee)|know\s+each\s+other|hit\s+it\s+off|compare\s+notes)\b(?!\s+(?:(?:up\s+)?(?:at|in|outside|by)\s+(?:the|our|a|an|\d|reception)|tomorrow|tonight|today|on\s+(?:mon|tue|wed|thu|fri|sat|sun)))/u
-  ],
-  [
-    new RegExp(`\\b(?:asked|told)\\s+${DESC}$`),
-    /^\s+(?:to\s+(?:help|chat|talk|connect|meet|speak|share|join|jump\s+in|chime\s+in|weigh\s+in|get\s+in\s+touch|reach\s+out|email|contact|write|call)|about\s+you|you(?:'d|\s+would|\s+might)\b)/
-  ]
-];
-var AFTER_NAME = [
-  // "Kai (cc'd)", "Mei Lin (cc)", "Grace (copied)", "talk to Siobhan, cc'd here", "Sam's on cc now",
-  // "(David) is copied"; not "Nadia is cc'd for the paperwork"
-  new RegExp(
-    `^\\)?(?:\\s+[\\p{L}'-]+)?(?:\\s+(?:and|&)\\s+[\\p{L}'-]+)?\\s*(?:\\(\\s*(?:also\\s+)?(?:cc|${CC_STATE})(?:\\s+here)?\\s*\\)|,\\s*(?:who\\s+(?:is|'s)\\s+)?${CC_STATE}(?:\\s+here)?\\b|(?:\\s+is|'s|\\s+has\\s+been)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now))?)(?!\\s*,?\\s*(?:and|&)\\s+(?:i|me|myself)\\s+(?:both\\s+|also\\s+|really\\s+|just\\s+)*(?:enjoyed|loved|liked|appreciated|saw|read|reviewed|watched|attended|noticed|heard|judged|interviewed|will|'ll|are|am|would|'d|can|could|look|wanted|want|need|have\\s+(?:reviewed|read|seen|been\\s+(?:reviewing|reading|looking))|were\\s+(?:so\\s+|really\\s+|both\\s+)*(?:impressed|thrilled|blown|delighted|excited|happy|glad|sorry))\\b)(?!\\s*(?:for|so|since|because|as|in\\s+case|to\\s+(?!share|help|answer|talk|chat|walk|tell|explain|give|offer|introduce|connect|meet))\\b)(?!\\s*(?:and\\s+)?(?:will|can|'ll|is\\s+going\\s+to|would)\\s+(?:send|forward|process|handle|share\\s+the|book|schedule|set\\s+up|confirm|add\\s+you|coordinate|bring|walk\\s+you|run\\s+the|track|file)\\b)(?!\\s*(?:and\\s+)?(?:has|have|had|already|just)\\s+(?:already\\s+)?(?:submitted|sent|signed|approved|confirmed|filed|shared|forwarded|reviewed|booked|scheduled|processed)\\b)`,
-    "u"
-  ),
-  // "you will find Ana on cc", "dana is on here too", "Siobhan's email is on this thread"
-  /^(?:\s+[\p{L}'-]+)?(?:'s\s+(?:email|address)\s+is|\s+is|'s)?\s+(?:also\s+|now\s+)?(?:on\s+cc|on\s+here|reading\s+along|on\s+(?:this|the)\s+(?:thread|email|chain))(?:\s+(?:too|now|as\s+well))?\s*(?:[,.!;]|and\b|$)/u,
-  // "Sam said yes", "Kai is happy to talk to you", "José agreed to a conversation", "Ana said she would be glad",
-  // "I spoke to Marcus and he's happy to chat"
-  /^(?:\s+[\p{L}'-]+)?(?:,?\s+and\s+(?:he|she|they))?\s*(?:(?:is|'s|would\s+be|will\s+be|said\s+(?:she|he|they)(?:'d|\s+would)\s+be|is\s+more\s+than)\s+(?:(?:very|really|super|more\s+than|so)\s+)?(?:happy|glad|keen|willing|open|delighted|excited|game)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer|hop|grab)|said\s+yes|agreed\s+to\s+(?:a\s+)?(?:chat|call|talk|conversation|connect|meet|help|speak)|is\s+expecting|knows\s+you\s+(?:might|will|may)|offered\s+to\s+(?:talk|chat|help|speak|meet)|was\s+kind\s+enough\s+to)/u,
-  // "Rui is your person", "Ana is the best person to ask"
-  /^(?:\s+[\p{L}'-]+)?\s*(?:is|'s|would\s+be|will\s+be)\s+(?:your|the\s+(?:right|best|perfect|ideal)|the|a\s+(?:great|good|perfect))\s+(?:person|guy|contact|go-to|one|resource|expert|egg|sounding\s+board)\s*(?:to\s+(?:ask|talk|speak|contact|reach|email)|for\b|i\s+(?:mentioned|told)|$|[,.!;])/u,
-  // "Siobhan is at McKinsey and offered to share her experience"
-  /^[^.!?]{0,60}?\b(?:has\s+(?:kindly\s+)?)?(?:offered|agreed|volunteered)\s+to\s+(?:talk|chat|help|speak|meet|share|answer|walk|run|do|give|be\s+your)/u,
-  // "Rui runs the platform team and is now cc'd", "Marcus has been at Goldman for six years and is on this thread"
-  new RegExp(
-    `^[^.!?]{0,70}?\\band\\s+(?:is|'s|are)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:[.!,;]|$)`,
-    "u"
-  ),
-  // "Sam and Rui are both at Contoso and would be glad to talk", "Mark is our design lead and happy to chat"
-  /^[^.!?]{0,60}?\b(?:(?:would|'d|will|'ll)\s+be|is|are|and)\s+(?:very\s+|more\s+than\s+|really\s+|super\s+)?(?:happy|glad|keen|delighted|willing)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer)/u,
-  // "Tom is the person I mentioned", "Olu is the friend I mentioned"
-  /^(?:\s+[\p{L}'-]+)?\s*(?:\([^)]*\)\s*)?(?:is|was)\s+the\s+(?:[\p{L}'-]+\s+){0,3}?(?:i|we)\s+(?:mentioned|told\s+you\s+about|spoke\s+(?:about|of)|was\s+telling\s+you\s+about)/u
-];
-var GENERIC_CUES = [
-  /\bintroduc(?:e|es|ed|ing)\s+(?:you|y'all|both\s+of\s+you|you\s+both|you\s+two|the\s+two\s+of\s+you|each\s+other)\b(?!rsel)/,
-  /\b(?:make|makes|making|made|do|doing)\s+(?:an?\s+|the\s+|this\s+)?(?:quick\s+|brief\s+|virtual\s+|warm\s+|e-?mail\s+)?intro(?:duction)?s?\b/,
-  /\b(?:quick|brief|virtual|warm|e-?mail|double\s+opt-?in)\s+intro(?:duction)?s?\b/,
-  /\bconnect(?:ing)?\s+(?:you\s+(?:two|both|all|here|as\s+promised)\b|the\s+two\s+of\s+you|you\s*$)/,
-  /\bput(?:ting)?\s+you\s+(?:two\s+|both\s+)?in\s+touch\b/,
-  /\byou\s+(?:two|both|all)\s+(?:should|need\s+to|must|have\s+to|gotta|ought\s+to|will|'ll|would|can|could|might)\s+(?:really\s+|definitely\s+|totally\s+|also\s+)?[\p{L}]+/u,
-  /\blet\s+you\s+(?:two|both)\b/,
-  /\bfor\s+you\s+(?:two|both)\s+to\b/,
-  /\b(?:he|she|they)\b[^.!?]{0,60}?\b(?:offered|agreed|volunteered)\s+to\s+(?:talk|chat|help|speak|meet|share|answer|be\s+your)/,
-  /\b(?:he|she|they)\s+(?:said\s+(?:he|she|they)\s+)?(?:would|'d|will|'ll)\s+love\s+to\s+(?:hear|chat|talk|meet|help|connect)\b/,
-  // "He founded Adeyemi & Co. and is copied here", "He is copied on this email"
-  new RegExp(
-    `\\b(?:he|she|they)\\b[^.!?]{0,60}?\\b(?:is|are|'s|'re|has\\s+been)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:and\\b|[,.!:;]|$)`
-  ),
-  /\b(?:person|name|contact)s?\s+for\s+your\s+list\b/,
-  /\bput(?:ting)?\b[^.!?]{0,40}?\bon\s+(?:this|the\s+same|a|one)\s+(?:thread|email|chain)\b/,
-  new RegExp(`\\b(?:he|she|they)\\b[^.!?]{0,60},\\s*${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`),
-  /\b[\p{L}'-]+\s+and\s+you\s+(?:need|should|have|ought)\s+to\s+(?:talk|meet|connect|chat)\b/u,
-  /\b(?:find|see)\s+(?:him|her|them)\s+(?:on\s+cc|copied|cc'?d|here|on\s+(?:this|the)\s+(?:thread|email))\b/,
-  /\b(?:copied|cc'?d|cc'?ing|looped\s+in|added|adding|introducing|meet)\s+(?:two|three|a\s+few|some|a\s+couple\s+of)\s+(?:friends|people|colleagues|folks|contacts|names)\b/,
-  new RegExp(`^\\s*(?:and\\s+)?(?:is|are)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`),
-  /\b(?:you\s+(?:and|&)\s+[\p{L}'-]+|you\s+(?:two|both))\s+(?:would|will|'d|'ll|should)\s+(?:really\s+)?(?:get\s+along|hit\s+it\s+off|click|have\s+(?:a\s+lot|plenty|lots)\s+to\s+(?:talk|discuss))/u,
-  // "he'd be happy to talk", "said she'd make time for you"
-  /\b(?:he|she|they)(?:'d|\s+would|'s|\s+is|\s+are|'re)\s+(?:be\s+)?(?:very\s+|more\s+than\s+|really\s+)?(?:happy|glad|keen|willing|open|delighted)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer)|\b(?:he|she|they)(?:'d|\s+would|'ll|\s+will)\s+(?:make|find)\s+(?:some\s+)?time\b/,
-  /\bover\s+to\s+you\s+(?:two|both)\b/,
-  /\btake\s+it\s+from\s+here\b/,
-  /\b(?:i'?ll|i\s+will|let\s+me)\s+(?:now\s+)?(?:step\s+back|bow\s+out|get\s+out\s+of\s+the\s+way|drop\s+off(?:\s+(?:the|this)\s+thread)?)\b/,
-  /\b(?:should|ought\s+to)\s+know\s+each\s+other\b/,
-  /\b(?:people|folks|friends|contacts|someone|somebody|a\s+person|a\s+friend|a\s+colleague)\s+(?:to\s+meet|you\s+should\s+(?:meet|talk\s+to|know|speak\s+(?:to|with))|worth\s+(?:meeting|knowing|talking\s+to)|to\s+(?:know|talk\s+to))\b/,
-  /\bexpecting\s+(?:your|you\b|to\s+hear)/,
-  new RegExp(
-    `\\b(?:both|they|he|she)(?:\\s+(?:are|is|have\\s+been|has\\s+been)|'re|'s)?\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:and\\b(?!\\s+(?:will|can|'ll))|[,.!:;]|$)`
-  ),
-  new RegExp(
-    `\\b(?:he|she|they)\\s+(?:is|'s|are)\\s+(?:a|an)\\s+(?:[\\p{L}'&-]+\\s+){0,4}?${STUDENT_WORD}`,
-    "u"
-  ),
-  /\b(?:he|she|they)\s+knows?\s+you\s+(?:might|will|may)\b/,
-  /\bhere\s+is\s+the\s+(?:student|junior|sophomore|senior|freshman|candidate|mentee)\b/,
-  /\b(?:the|a|my|our)\s+(?:[\p{L}'-]+\s+){0,3}?(?:student|junior|sophomore|senior|freshman|undergrad|mentee|candidate|kid)(?:\s+(?:founder|engineer|researcher|designer|developer|builder))?\s+(?:i|we)\s+(?:mentioned|told\s+you\s+about|mentor|spoke\s+(?:about|of))\b/u
-];
-var THANKS = "(?:thanks|thank\\s+(?:you|u|ya)|thanku|thx|thnx|ty|tysm|many\\s+thanks|much\\s+appreciated|appreciate[ds]?|grateful|gracias|merci|danke|grazie|obrigad[oa])";
-var INTRO_OBJECT = "(?:intro(?:duction)?s?\\b(?!\\s+to\\s+(?:the|our|my|a|an|this|that|your)\\b|\\s+(?:request|ask|offer)s?\\b)|introducing\\s+(?:us|me)|presentacion|connection|connecting\\s+(?:us|me)|loop(?:ing)?\\s+me\\s+in|the\\s+cc|cc'?ing\\s+me|thinking\\s+of\\s+me|putting\\s+us\\s+in\\s+touch|(?:the\\s+)?match|pairing|referral|setting\\s+(?:this|it|us)\\s+up|making\\s+this\\s+happen)";
-var INTRO_THANKS = [
-  /\b(?:for|on|re|about)\s+the\s+(?:kind\s+|warm\s+|quick\s+|lovely\s+)?intro(?:duction)?\b(?!\s+to\s+(?:the|our|my|a|an|this|that|your)\b|\s+(?:request|ask|offer)s?\b)/,
-  new RegExp(`\\b${THANKS}\\b[^.!?]{0,40}?\\b${INTRO_OBJECT}`),
-  /\b(?:great|lovely|wonderful|perfect|fantastic|awesome|amazing|kind|nice|thoughtful|generous)\s+(?:intro(?:duction)?|connection)\b/,
-  /\b(?:connected|introduced)\s+us\b|\bput\s+us\s+in\s+touch\b|\bany\s+friend\s+of\b/
-];
-var BARE_THANKS = new RegExp(
-  `^\\s*(?:(?:and|haha|lol|oh|ah|aw+|wow|omg|ok|okay)\\s+)*${THANKS}(?:\\s+(?:so\\s+much|again|a\\s+lot|a\\s+ton|a\\s+million|both|as\\s+always|as\\s+ever|once\\s+again))?(?:\\s+[\\p{L}'-]+)?\\s*[!.]*\\s*$`,
-  "u"
-);
-var ADMIN_PURPOSE = new RegExp(
-  [
-    "\\bfor\\s+(?:the\\s+|your\\s+|any\\s+)?(?:paperwork|visibility|awareness|context|reference|records?|onboarding|logistics|forms?|offer\\s+letter|background\\s+check|benefits|payroll|reimbursements?|expenses?|invoices?|badges?|compliance|approval|sign-?off|fyi)\\b",
-    "\\bfor\\s+(?:the\\s+|your\\s+|any\\s+)?(?:contract|paperwork|legal|visa|tax|payroll|benefits|housing|relocation|logistics|travel|billing|grading)\\s+questions?\\b",
-    "\\bfyi\\b|\\bkeep(?:ing)?\\s+(?:[\\p{L}'-]+\\s+){1,2}in\\s+the\\s+loop\\b",
-    // "so he's in the loop on the judging schedule", "to keep her posted", "so he's aware of the regrade"
-    "\\bso\\s+(?:that\\s+)?(?:he|she|they)(?:'s|'re|\\s+is|\\s+are|\\s+stays?|\\s+can\\s+stay)\\s+(?:also\\s+)?(?:in\\s+the\\s+loop|aware|informed|up\\s+to\\s+speed|in\\s+the\\s+know|across|posted)\\b",
-    "\\bkeep(?:s|ing)?\\s+(?:him|her|them|[\\p{L}'-]+)\\s+(?:posted|informed|updated|in\\s+the\\s+know|up\\s+to\\s+speed|aware)\\b",
-    "\\bso\\s+(?:that\\s+)?(?:he|she|they)\\s+(?:sees?|can\\s+see|gets?|hears?|is\\s+aware)\\b",
-    "\\bsince\\s+(?:he|she|they)(?:'s|'re|\\s+is|\\s+are)\\s+(?:coordinating|organizing|organising|handling|managing|approving|processing|in\\s+charge\\s+of)\\b",
-    "\\b(?:who|that)\\s+(?:handles|processes|manages|coordinates|owns|approves|will\\s+(?:handle|process|send|issue|book|update|file|approve)|can\\s+(?:process|issue|update|file|approve))\\s+(?:(?:our|the|your|all|any)\\s+)?(?:[\\p{L}-]+\\s+){0,2}?(?:applications?|paperwork|onboarding|logistics|forms?|badges?|payroll|benefits|reimbursements?|scheduling|travel|contracts?|i-9|invoices?|expenses?|grades?|access|laptop|accounts?)\\b",
-    "\\bfrom\\s+(?:(?:our|the)\\s+)?(?:hr|human\\s+resources|people\\s+ops|payroll|legal|facilities|benefits|it\\s+(?:team|department|office))\\b|\\b(?:on|in)\\s+(?:our|the)\\s+(?:hr|human\\s+resources|people\\s+ops|payroll|legal|facilities|benefits|it)\\s+(?:team|department|office)\\b",
-    "\\bto\\s+(?:process|sort\\s+out|issue|file|approve|finalize|finalise|update\\s+your)\\b",
-    "\\bso\\s+(?:he|she|they)\\s+(?:has|have|knows|can\\s+(?:update|process|send|issue|book|file|approve|add|track|confirm))\\b",
-    "\\b(?:has|have|holds|needs)\\s+your\\s+(?:[\\p{L}-]+\\s+){0,2}?(?:forms?|paperwork|receipts?|availability|address|documents?|contract|badge|invoices?|expenses?|details)\\b",
-    "\\b(?:cc'?d|copied|looped\\s+in|on\\s+cc|included)\\s+(?:as|since\\s+(?:he|she|they))\\s+(?:the\\s+|our\\s+)?(?:[\\p{L}-]+\\s+)?coordinat\\w*",
-    "\\bfor\\s+your\\s+(?:it\\s+)?(?:setup|set-up|laptop|access|accounts?|equipment)\\b",
-    "\\bquestions?\\s+about\\s+(?:the\\s+|your\\s+)?(?:deadlines?|dates?|logistics|paperwork|forms?|timing|start\\s+dates?|application\\s+(?:process|portal)|reimbursements?|housing|relocation|visas?)\\b"
-  ].join("|"),
-  "u"
-);
+// packages/core/src/entity/notPerson.ts
+import { getDomain as getDomain3 } from "npm:tldts@7.4.18";
 
-// packages/core/src/text/email.ts
-var BULK_LOCAL = /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|invitations?|notify|notifications?|newsletters?|mailer|mailer[-_.]daemon|postmaster|bounces?|alerts?|updates?|news|digest|marketing|billing|invoices?|receipts?|dse(_\w+)?|automated|system|calendar|no[-_.]?reply[-_.+].*|.*[-_.+]no[-_.]?reply|.*[-_.]notifications?|.*[-_.]alerts?)$/i;
-var ROLE_TOKEN = /^(recruit|recruits|recruiting|recruitment|recruiter|campus|campusrecruiting|universityrecruiting|collegerecruiting|earlycareers?|careers?|jobs?|talent|talentacquisition|ta|hr|people|hiring|staffing|university|college|early|students?|programs?|internships?|interns|graduates?|grad|admissions|events|relations|ur|acquisition)$/i;
-var GENERIC_LOCAL = /^(team|hello|hi|hey|info|support|contact|help|office|admin|founders|general|inquiries|enquiries)$/i;
-var ROLE_NAME = /\b(recruiting|recruitment|careers?|talent( acquisition)?|admissions|human resources|university relations|campus|early careers|team|notifications?|no-?reply|support|newsletter|digest|alerts?|calendar|via linkedin|hiring)\b/i;
-function isRoleName(displayName) {
-  return Boolean(displayName) && ROLE_NAME.test(displayName);
-}
-function isRoleLocalPart(local) {
-  const tokens = local.toLowerCase().split(/[._+-]+/).filter(Boolean);
-  return tokens.length > 0 && tokens.every((t) => ROLE_TOKEN.test(t));
-}
-var NOTIFICATION_DOMAINS = /* @__PURE__ */ new Set([
-  "facebookmail.com",
-  "mail.instagram.com",
-  "mcsv.net",
-  "mcdlv.net",
-  "list-manage.com",
-  "sendgrid.net",
-  "hubspotemail.net",
-  "amazonses.com",
-  "mandrillapp.com",
-  "mailgun.org",
-  "calendar-notification.google.com",
-  "accounts.google.com",
-  "docs.google.com",
-  "mail.coursera.org",
-  "canvas.instructure.com",
-  "notifications.instructure.com",
-  "greenhouse-mail.io",
-  "hire.lever.co",
-  "myworkday.com",
-  "talent.icims.com",
-  "reddithelp.com",
-  "docusign.net",
-  "beehiiv.com",
-  "convertkit-mail.com",
-  "convertkit-mail2.com",
-  "klaviyomail.com",
-  "ccsend.com",
-  "rsgsv.net",
-  "mailchimpapp.net",
-  "sparkpostmail.com",
-  "mktomail.com",
-  "marketo.org",
-  "salesforce-mail.com",
-  "exacttarget.com"
-]);
-var EMPLOYER_MAIL_DOMAINS = /* @__PURE__ */ new Set([
-  "linkedin.com",
-  "google.com",
-  "capitalone.com",
-  "chase.com",
-  "jpmorgan.com",
-  "jpmchase.com",
-  "paypal.com",
-  "venmo.com",
-  "coinbase.com",
-  "robinhood.com",
-  "doordash.com",
-  "uber.com",
-  "ubereats.com",
-  "indeed.com",
-  "glassdoor.com",
-  "pinterest.com",
-  "tiktok.com",
-  "bytedance.com",
-  "medium.com",
-  "substack.com",
-  "quora.com",
-  "lever.co",
-  "greenhouse.io",
-  "joinhandshake.com",
-  "handshake.com",
-  "ziprecruiter.com",
-  "bankofamerica.com",
-  "wellsfargo.com",
-  "instructure.com",
-  "piazza.com",
-  "gradescope.com",
-  "icims.com",
-  "smartrecruiters.com",
-  "ashbyhq.com",
-  "eventbrite.com",
-  "meetup.com",
-  "ticketmaster.com",
-  "morningbrew.com",
-  "theskimm.com",
-  "mailchimp.com",
-  "coursera.org"
-]);
-function isNotificationDomain(domain) {
-  if (NOTIFICATION_DOMAINS.has(domain)) return true;
-  for (const d of NOTIFICATION_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
-  for (const d of EMPLOYER_MAIL_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
-  return false;
-}
-function isAutomatedSender(fromEmail, headers = {}, labels = [], displayName) {
-  if (headers["list-unsubscribe"] || headers["list-id"]) return true;
-  const prec = (headers.precedence ?? "").toLowerCase();
-  if (prec === "bulk" || prec === "list" || prec === "junk" || prec === "auto_reply") return true;
-  const auto = (headers["auto-submitted"] ?? "").toLowerCase();
-  if (auto && auto !== "no") return true;
-  const xa = (headers["x-autoreply"] ?? headers["x-autorespond"] ?? "").toLowerCase();
-  if (xa && xa !== "no") return true;
-  if (headers.sender) {
-    const sender = parseAddress(headers.sender).email;
-    if (sender.includes("@") && sender !== normalizeEmail(fromEmail)) {
-      if (sender === "calendar-notification@google.com") return true;
-      const sl = emailLocalPart(sender);
-      if (BULK_LOCAL.test(sl) || isRoleLocalPart(sl) || isNotificationDomain(emailDomain(sender)))
-        return true;
-    }
-  }
-  if (labels.some((l) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS|UPDATES)/i.test(l))) return true;
-  const local = emailLocalPart(fromEmail);
-  if (BULK_LOCAL.test(local) || isRoleLocalPart(local)) return true;
-  if (GENERIC_LOCAL.test(local)) {
-    const name = (displayName ?? "").trim();
-    const personal = Boolean(name) && !isRoleName(name) && /^[A-Z][a-z'’-]+(\s+[A-Z][A-Za-z'’.-]+){0,3}$/.test(name);
-    if (!personal) return true;
-  }
-  return isNotificationDomain(emailDomain(fromEmail));
-}
-var ATS_DOMAINS = [
-  "greenhouse.io",
-  "greenhouse-mail.io",
-  "lever.co",
-  "myworkday.com",
-  "workday.com",
-  "ashbyhq.com",
-  "icims.com",
-  "smartrecruiters.com",
-  "jobvite.com"
-];
-function isAtsSender(email) {
-  const e = normalizeEmail(email);
-  if (!e.includes("@")) return false;
-  const domain = emailDomain(e);
-  if (ATS_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return true;
-  return /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply)([-_.+].*)?$|[-_.+]no[-_.]?reply$/i.test(
-    emailLocalPart(e)
-  );
-}
-function decodeWordBytes(charset, bytes) {
-  try {
-    return new TextDecoder(charset.toLowerCase().replace(/\*.*$/, ""), { fatal: false }).decode(bytes);
-  } catch {
-    return new TextDecoder("utf-8").decode(bytes);
-  }
-}
-function decodeMimeWords(header) {
-  if (!header.includes("=?")) return header;
-  return header.replace(/(\?=)\s+(?==\?)/g, "$1").replace(/=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g, (all, charset, enc2, data) => {
-    try {
-      let bytes;
-      if (enc2.toUpperCase() === "B") {
-        const bin = atob(data);
-        bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-      } else {
-        const out = [];
-        const q = data.replace(/_/g, " ");
-        for (let i = 0; i < q.length; i++) {
-          if (q[i] === "=" && /^[0-9a-f]{2}$/i.test(q.slice(i + 1, i + 3))) {
-            out.push(Number.parseInt(q.slice(i + 1, i + 3), 16));
-            i += 2;
-          } else out.push(q.charCodeAt(i) & 255);
-        }
-        bytes = Uint8Array.from(out);
-      }
-      return decodeWordBytes(charset, bytes);
-    } catch {
-      return all;
-    }
-  });
-}
-function parseAddress(raw) {
-  const s = decodeMimeWords(raw.trim());
-  const m = s.match(/^(.*?)\s*<([^>]+)>\s*$/);
-  if (m) {
-    const name = m[1].trim().replace(/^"(.*)"$/, "$1").replace(/\\"/g, '"').trim();
-    return { email: normalizeEmail(m[2]), name: name || void 0 };
-  }
-  return { email: normalizeEmail(s.replace(/^mailto:/i, "")) };
-}
-var ENTITIES = {
-  nbsp: " ",
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  rsquo: "’",
-  lsquo: "‘",
-  rdquo: "”",
-  ldquo: "“",
-  ndash: "–",
-  mdash: "—",
-  hellip: "...",
-  bull: "•",
-  middot: "·",
-  copy: "©"
-};
-var MORE_ENTITIES = {
-  szlig: "ß",
-  aelig: "æ",
-  AElig: "Æ",
-  oelig: "œ",
-  OElig: "Œ",
-  oslash: "ø",
-  Oslash: "Ø",
-  eth: "ð",
-  ETH: "Ð",
-  thorn: "þ",
-  THORN: "Þ",
-  euro: "€",
-  pound: "£",
-  yen: "¥",
-  cent: "¢",
-  sect: "§",
-  para: "¶",
-  deg: "°",
-  plusmn: "±",
-  times: "×",
-  divide: "÷",
-  frac12: "½",
-  frac14: "¼",
-  frac34: "¾",
-  laquo: "«",
-  raquo: "»",
-  lsaquo: "‹",
-  rsaquo: "›",
-  sbquo: "‚",
-  bdquo: "„",
-  iexcl: "¡",
-  iquest: "¿",
-  trade: "™",
-  reg: "®",
-  dagger: "†",
-  Dagger: "‡",
-  prime: "′",
-  Prime: "″",
-  rarr: "→",
-  larr: "←",
-  ensp: " ",
-  emsp: " ",
-  thinsp: " ",
-  zwnj: "",
-  zwj: "",
-  shy: "",
-  lrm: "",
-  rlm: "",
-  ordf: "ª",
-  ordm: "º",
-  micro: "µ",
-  sup1: "¹",
-  sup2: "²",
-  sup3: "³"
-};
-var MARKS = {
-  acute: "́",
-  grave: "̀",
-  circ: "̂",
-  uml: "̈",
-  tilde: "̃",
-  ring: "̊",
-  cedil: "̧",
-  caron: "̌"
-};
-for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/style/card.ts
-var PLAIN = new Set(
-  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
-);
-var FILLER = new Set(
-  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
-    "|"
-  )
-);
-
-// packages/core/src/style/voice.ts
-var VOICE_NOTES_MAX = 8;
-var GLUE = new Set(
-  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
-    " "
-  )
-);
-var VOICE_DISTILL_SYSTEM = [
-  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
-  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
-  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
-  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
-  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
-].join("\n");
-var VOICE_JUDGE_SYSTEM = [
-  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
-  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
-  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
-].join("\n");
-
-// supabase/functions/_shared/voice/voice.ts
-import { z as z3 } from "npm:zod@3.25.76/v4";
-
-// supabase/functions/_shared/memory/memory.ts
-import { z as z2 } from "npm:zod@3.25.76/v4";
-
-// packages/core/src/entity/resolve.ts
+// packages/core/src/text/personName.ts
 import { getDomain, getDomainWithoutSuffix } from "npm:tldts@7.4.18";
 
-// packages/core/src/text/jaro.ts
-function jaroWinkler(a, b) {
-  if (a === b) return 1;
-  if (!a.length || !b.length) return 0;
-  const matchDistance = Math.max(0, Math.floor(Math.max(a.length, b.length) / 2) - 1);
-  const aMatches = new Array(a.length).fill(false);
-  const bMatches = new Array(b.length).fill(false);
-  let matches = 0;
-  for (let i = 0; i < a.length; i++) {
-    const start = Math.max(0, i - matchDistance);
-    const end = Math.min(i + matchDistance + 1, b.length);
-    for (let j = start; j < end; j++) {
-      if (bMatches[j] || a[i] !== b[j]) continue;
-      aMatches[i] = true;
-      bMatches[j] = true;
-      matches++;
-      break;
-    }
-  }
-  if (!matches) return 0;
-  let t = 0;
-  let k = 0;
-  for (let i = 0; i < a.length; i++) {
-    if (!aMatches[i]) continue;
-    while (!bMatches[k]) k++;
-    if (a[i] !== b[k]) t++;
-    k++;
-  }
-  const m = matches;
-  const jaro = (m / a.length + m / b.length + (m - t / 2) / m) / 3;
-  let prefix = 0;
-  for (let i = 0; i < Math.min(4, a.length, b.length); i++) {
-    if (a[i] === b[i]) prefix++;
-    else break;
-  }
-  return jaro + prefix * 0.1 * (1 - jaro);
+// packages/core/src/entity/givenNames.ts
+var LIST = [
+  // US and UK
+  "aaron abigail ada adam addison adrian aiden alan albert alex alexa alexander alexandra alexis alfie alice alicia",
+  "alison allison alyssa amanda amber amelia amy andrew andy angela angelina angus anna annabelle anne annie anthony",
+  "archie ariana arthur ashley aubrey audrey austin ava avery barbara beatrice becky ben benjamin beth bethany betty",
+  "beverly blake bobby brad bradley brady brandon brayden brenda brett brian brianna bridget brittany brooke bruce",
+  "bryan caitlin caleb callum cameron camille carl carla carol caroline carolyn carter casey catherine charlie",
+  "charles charlotte chelsea cheryl chloe chris christian christina christine christopher cindy claire clara",
+  "clayton cody colin colleen connor conor cooper courtney craig crystal curtis cynthia daisy dakota dale dana",
+  "daniel danielle danny darren dave david dean deborah debra declan dennis derek devin devon diana diane dominic",
+  "donald donna doris dorothy douglas drew dustin dylan easton edward elaine eleanor eli elijah elizabeth ella ellie",
+  "emerson emily emma eric erica erin ethan eugene evan evelyn everly ezra faith felicity finley finn fiona frances",
+  "frank fraser freddie frederick gabriel gabrielle garrett gary gavin gemma george georgia gerald gianna gillian",
+  "glenn gloria grace graham grant grayson greg gregory hailey haley hannah harold harper harriet harry hayden",
+  "hazel heather helen henry holly hope howard hudson hugh hunter ian imogen iris isaac isabel isabella isabelle",
+  "isla ivy jack jackson jacob jacqueline jaden jake james jamie jane janet janice jared jasmine jason jasper jay",
+  "jayden jean jeff jeffrey jenna jennifer jenny jeremy jerry jess jesse jessica jessie jill jim jimmy joan joanna",
+  "joe joel joey john johnny jon jonathan jordan josephine joseph josh joshua joy joyce judith judy julia julian",
+  "julie june justin kaitlyn karen kate katelyn katherine kathleen kathryn kathy katie kayla kaylee keith kelly",
+  "kelsey ken kendall kenneth kennedy kevin kim kimberly kinsley kirsten krista kristen kristin kyle lance landon",
+  "larry laura lauren lawrence layla leah lee leo levi liam lily lincoln linda lindsay lindsey lisa logan lori",
+  "louis lucas lucy luke lydia mackenzie madeline madelyn madison maggie mandy marcus margaret margot maria mariah",
+  "marie marilyn marissa mark martha martin mary mason matt matthew maureen max maxwell megan melanie melissa",
+  "meredith mia micah michael michelle mike miles mitchell molly monica morgan nancy naomi natalie nate nathan",
+  "nathaniel neil nicholas nick nicole noah nolan nora oliver olivia oscar owen paige pamela parker patricia",
+  "patrick paul paula penelope peter peyton phil philip phoebe piper poppy preston priscilla quinn rachel ralph",
+  "randy ray raymond rebecca reese riley rob robert robin roger ronald rory rose ross rowan roy ruby russell ruth",
+  "ryan sadie sage sally samantha samuel sandra sara sarah savannah sawyer scarlett scott sean seth shane shannon",
+  "sharon shawn shelby shirley sienna silas skylar sophia sophie spencer stacy stella stephanie stephen steve",
+  "steven stewart stuart summer susan sydney tanner tara taylor ted teresa terry tessa theo theodore theresa thomas",
+  "tiffany tim timothy tina toby todd tom tommy tony tracy travis trevor tristan troy tyler valerie vanessa",
+  "veronica victor victoria vincent violet virginia walter wayne wendy wesley whitney will william willow wyatt",
+  "zach zachary zack zoe zoey",
+  // short forms people type for each other
+  "abby becca dan doug ed eddie fred jen liz meg mikey nina ollie pete rick ricky sam stevie tess val vic vince",
+  // Spanish and Portuguese
+  "adriana agustin alberto alejandra alejandro alfonso alvaro ana andres angel antonia antonio arturo beatriz",
+  "camila carlos carmen catalina cesar cristina daniela diego dolores eduardo elena emilio enrique esteban fernanda",
+  "fernando francisco gabriela graciela guadalupe guillermo gustavo hector ignacio ines javier jimena joaquin",
+  "jorge jose josefina juan juana julieta julio leonardo lorena lorenzo lucia luciana luis manuel marcela marco",
+  "mariana marisol mateo mercedes miguel natalia nicolas pablo paloma pedro pilar rafael ramon raul renata ricardo",
+  "rodrigo rosa ruben santiago sebastian sergio sofia tomas valentina valeria ximena yesenia joao thiago gabriel",
+  "beatriz goncalo rafaela leticia vitoria tiago nuno caio rafa iker gio nico enzo bruno lola",
+  // South Asian
+  "aarav abhishek aditi aditya aishwarya ajay akash alok amit amrita anand ananya anil anita anjali ankit ankita",
+  "anushka aparna archana arjun arun aryan ashok ashwin avani ayush bhavna chitra deepa deepak dev devika dhruv",
+  "divya gaurav gayatri geeta gopal hari harsh heena isha ishaan jayesh jyoti kajal kavya karan karthik keerthi",
+  "kiran krishna kunal lakshmi lavanya madhu manish mansi meena meenakshi meera mohan murali nandini naresh naveen",
+  "neha nikhil nisha nitin padma pallavi pooja pranav prakash prasad pratik preeti priya priyanka radha raghav",
+  "rahul raj rajesh rakesh ramesh rashmi ravi revathi rishi ritu riya rohan rohit sachin sameer sana sandeep",
+  "sanjana sanjay santosh sapna satish seema shalini shilpa shiv shreya shruti shyam siddharth sid sneha sonal",
+  "sonia sowmya sriram srinivas sudha sunil sunita suresh swati tanvi tanya tarun trisha uday usha vandana varun",
+  "venkat vijay vikram vinay vishal vivek yash yamini zara harini kriti nikita parth pranavi riddhi tanish vedant",
+  // Chinese (pinyin)
+  "bo chen fang feng hao hong hua hui jia jiahui jian jiawei jiayi jie jing jun junjie kaiwen lan lei li lin ling",
+  "mei meiling ming mingyu na qian qing rui ruoxi shan shuang siyu tao tianyi ting wei wenjie xiao xiaoming xiaoyu",
+  "xin xinyi xue yan yang yi yichen yifan ying yu yun yutong yuting yuxuan zhi zhiwei zihan zixuan haoran",
+  // Korean, Japanese, Vietnamese
+  "minjun min-jun jiwoo ji-woo seoyeon seo-yeon jimin ji-min hyun hyunwoo hyun-woo sungmin sung-min jisoo ji-soo",
+  "yuna eunji eun-ji minji min-ji jihoon ji-hoon soyeon so-yeon taeyang hana jaehyun jae-hyun seojun seo-jun",
+  "haruto yuto sota yuki hiro hiroshi takeshi kenji satoshi daiki ryo kenta akira yuko yumi aiko emi sakura yui",
+  "mio rin keiko naoko mai saki kaori haruka takumi riku shota sora ren jae ji soo eun seo min",
+  "anh bao duc hai hieu hoa hung huong khanh lan linh long mai minh ngoc phuong quang tam thanh thao trang trung",
+  "tuan van vy",
+  // Arabic, Persian, Turkish
+  "ahmad ahmed aisha ali amina amir ayman bilal dina farah faisal fatima hamza hana hassan hiba huda hussein",
+  "ibrahim karim khalid layla leila lina mariam maryam mohamed mohammad mohammed muhammad nabil noor nour omar",
+  "rami rania reem salma samir sara tariq yasmin yasmine youssef yusuf zainab ziad arash darius dariush kian",
+  "leyla mehdi nasrin parisa reza roya shirin emre elif zeynep mehmet ayse can idris dara navid yara",
+  // West, East and Southern African
+  "abena ada adaeze adebayo ade akua ama amara amani baraka chidi chinedu chioma chinonso emeka femi folake imani",
+  "jabari kofi kwame kwesi lerato ngozi nneka obinna oluwaseun segun sipho thabo thandiwe tunde wanjiru yetunde",
+  "zanele zuri efua kojo yaw tendai tariro amaka ifeoma uchenna olu seun yemi bola kemi tobi dayo uche obi wale",
+  "kunle funmi esi akosua",
+  // European
+  "agnieszka alessandro alessia amelie anastasia anders antoine astrid bjorn chiara dmitri elisa elsa erik federico",
+  "francesca giovanni giulia giuseppe greta ida ingrid irina ivan jakub jan johan jonas julien katarzyna katya",
+  "klara lars lea lena leon luca lukas magda manon martina mathieu matteo maximilian mikhail moritz niklas nikolai",
+  "nils olaf olga piotr pierre sergei svetlana sven tatiana tomasz yulia zofia nikos dimitris eleni aoife niamh",
+  "siobhan ciara saoirse cormac oisin sinead padraig pieter joost sanne femke annelies henrik mats freja liv saga",
+  "elias emil hugo felix oskar viktor marta lucie tereza petra kristof andras gergely",
+  // Hebrew
+  "avi yosef moshe eitan noa tamar shira yael talia ari",
+  // gender-neutral and newer names
+  "alexis ari blair charlie dakota eden ellis emerson finley harley jules kai kendall marley noel reagan remy",
+  "river rory sasha sky skyler tatum"
+].join(" ");
+var GIVEN = new Set(LIST.split(/\s+/).filter(Boolean));
+var MORE = [
+  // more of the names on a student's mail: the last decades of US and UK births
+  "aaliyah abby abel abram addie adele adeline adriel aidan ainsley alaina alana alani alaya alayna alden alec",
+  "alessandra alfred alina alisha alisa aliyah allie alma alvin alyson amari amaya amelie amos anabelle anderson",
+  "andre andrea angelica angie anika anissa annabel annette ansel anton anya arabella archer ariel arielle arlo",
+  "armando arnold aron asher ashlyn ashton aspen athena atlas atticus aubree augustine aurora axel bailey barrett",
+  "barry beau beckett bella benedict bennett benny bernard bert bethany bianca billie blaine blaire bob bodhi",
+  "bonnie boris brady braxton brendan brenna brent brianne brielle brinley bristol britney brock brody bronwyn",
+  "brooklyn brooks bryce brynn byron cade caden cal cali callie calvin camden campbell cara carina carissa carly",
+  "carmela carolina carson cassandra cassidy cassie cecilia cedric celeste celia celine chad chanel chandler",
+  "chantal charity charlene chaz cherie chester chip chuck ciaran clarence clarissa clark claudia clay clement",
+  "cleo cliff clifford clint clinton clive clyde coby colby cole colette colton conrad constance cora coral",
+  "corbin cordelia corey corinne cornelius cory cristian cruz cyrus dahlia daisy dallas dalton damian damien damon",
+  "dane danica daphne darcy daria darius darla darnell darrell darryl davis dawson dax dayton deandre deanna debbie",
+  "declan deirdre delaney delilah della demetrius denise denzel derrick desiree desmond destiny devante dexter",
+  "dewayne diego dillon dixie dolly dominick dominique donovan dora dorian duncan dwayne dwight earl ebony edgar",
+  "edith edmund edwin eileen elaina eleanora elena eliana elise eliza elle ellen elliot elliott elmer eloise elsie",
+  "elton elvis elyse emanuel emerald emery emilia emmanuel emmett emmy enid ernest ernie esme esmeralda esperanza",
+  "essence estelle esther ethel etta eva evangeline eve everett evie ezekiel fabian farrah faye fern fernanda",
+  "fletcher flora floyd flynn ford forrest foster francis frankie franklin freya gail galen gareth garrison",
+  "gary gemma genesis geneva genevieve geoff geoffrey georgina geraldine gerard gideon gigi gilbert gina ginny",
+  "gladys glen gordon grady greer greta gretchen griffin gunnar gus gwen gwendolyn hadley hal hank hanna harlan",
+  "harlow harmony harris harrison harvey hattie haven heath heidi helena henrietta herbert herman hilary hillary",
+  "holden hollis homer horace hubert hugo humphrey ignatius ike ilana imani ingrid ira irene irving isaiah isadora",
+  "isiah ivan ivana jace jacinda jackie jacklyn jaclyn jada jade jaime jalen jamal jamar jameson jana janelle",
+  "janine janis jaquan jarrett jarvis jaxon jayla jaylen jazmin jazmine jeanette jeanne jed jefferson jemma jena",
+  "jenson jeremiah jermaine jerome jewel jillian jo joanne jocelyn jodi jodie jody joelle johanna jolene jonah",
+  "jonas joni jordyn josie journey jovan joyce juanita jude judah julianna julianne juliet juliette julius juniper",
+  "justice justine kacey kade kaden kaia kailey kaitlin kaleb kali kallie kameron kara kareem karina karl karla",
+  "karlie kasey kassandra kat katarina katharine kathrine katrina kay kaya kaylie keaton keegan keenan keira",
+  "keisha kellan kellen kellie kelvin kendra kendrick kenna kent kenya kenzie kerri kerry khloe kiana kiara kiera",
+  "kieran kiley kimber kimora kingston kinley kip kira kirk kit kobe kody kolby kora kory kris krista kristian",
+  "kristie kristina kristine kristopher kristy krystal kurt kurtis kyla kylee kyler kylie kyra lacey laila lamar",
+  "lamont lana landry lara larissa latasha latisha latoya laurel laurie laverne lavon lawson layton leandro leanna",
+  "leanne leif leighton leila leland lena lenny leona leonard leroy lesley leslie lester lettie lewis lexi lexie",
+  "libby lila lilah lilian liliana lillian lillie lilly lina linus lionel livia liza lizzie lloyd lois lola london",
+  "lonnie lorelei loren loretta lorna lorraine lottie lou louie louisa louise lowell luann luciano lucille lucinda",
+  "lula luna luther lyla lyle lynda lyndon lynette lynn lyric mabel mac macy maddie maddox madeleine mae maeve",
+  "magnolia maia maisie malachi malcolm malia malik mallory mara marc marcel marcella marci marcia marcie marco",
+  "marcy margo marguerite mariam marian marianne maribel maricela mariel marina mario marion marisa marjorie",
+  "marlene marlon marquis marshall marty marvin maryann maryanne matilda mattie maude maura maurice mavis maxine",
+  "maya mckenna mckenzie meadow meghan mekhi mel melinda melody melvin mercy merle mervin meryl michaela mickey",
+  "mikayla mila mildred millie milo milton mina mindy minnie mira miranda miriam misty mitch moira mona monique",
+  "monroe monty morris moses muriel murphy murray myles myra myrna myron nadia nadine nanette nell nellie nelson",
+  "nettie neve nevaeh neville nia nichole nickolas nico nigel niko nikki nikolas nina noelle nola nona noreen norma",
+  "norman nova nyla oakley octavia odell odessa odette olive ollie omari opal ophelia orion orlando orson orville",
+  "oswald otis otto paisley palmer paloma pam pansy paris parrish patience patsy patti patty paulette pauline",
+  "pearl peggy percy perry petra phyllis pierce polly porter portia presley princess prudence quentin quincy",
+  "rachael rachelle rae raegan raina ramona randall randolph raphael raquel raven rayna reba reed regan reggie",
+  "regina reginald reid remi remington rena renee reuben rex reyna rhea rhett rhiannon rhoda rhonda rhys ricardo",
+  "richard richie rita robbie roberta roberto robyn rocco rochelle rocky roderick rodney roland rolando roman",
+  "romeo ron ronan ronnie roosevelt rosa rosalie rosalind rosalyn rosanna roscoe roseanne rosemary rosie roslyn",
+  "rowena roxanne royce rubin rudolph rudy rufus rupert russ ryder ryker ryland rylee ryleigh sabrina sadie",
+  "salvador sam samara sammy samson sandy santino sarai sasha saul scarlet scottie selena selina selma serena",
+  "serenity shana shanice shania shanna shari sharron shaun shauna shawna shay shayla shea sheila shelia shelley",
+  "shelly sheldon sheri sherman sherri sherry sheryl shiloh shirley sidney sierra silvia simon simone sky skye",
+  "skyla sloane sol solomon sonja sonny sonya soren stacey staci stacie stan stanley stefan stefanie steph",
+  "stephan sterling stevie stone sue sullivan susanna susannah susie suzanne suzette sybil sylvester sylvia",
+  "tabitha talia tamara tamia tami tammy tamika tania tasha tate tatiana tatum tawny teagan teddy terrance",
+  "terrell terrence terri tess thaddeus thea thelma theresa tia tiana tierra tillie tobias tom tomas toni tonya",
+  "tori trace tracey traci tracie trent trenton trey tricia trina trinity trisha tristen trudy tucker ty tyra",
+  "tyree tyrell tyrese tyrone tyson ulysses ursula valentin valentina valentine van vance vaughn vera vern verna",
+  "vernon vicki vickie vicky vince viola vivian vivienne von wade walker wallace wally wanda ward warren wendell",
+  "wes weston whitley wilbur wiley wilfred wilhelmina willa willard willie willis wilma wilson winifred winnie",
+  "winona winston woody xander xavier yolanda yvette yvonne zander zane zara zelda zion zola zora zuri",
+  // more South Asian, East Asian, Middle Eastern, African and Latin American given names
+  "aadhya aaditya aakash aanya aarti aarushi abhay abhijit abhinav adarsh advait ahana aishani ajit akhil akshay",
+  "akshara amar ambika amitabh amol amrit anika anirudh anisha ankur anmol anshul anuj anupama apoorva arnav arpit",
+  "arya ashish ashutosh atharva avinash ayaan bhavya chaitanya chandni charu darshan deepika devansh dhanush diya",
+  "eshan gauri girish gautam harish harsha hemant himanshu hrithik indira ishita jatin jay juhi kabir kalpana",
+  "kamal kartik kaushik kavita keshav komal kshitij lalit madhav mahesh mallika manav manoj mayank mihir mira",
+  "mohit mridul mukesh naina namrata nidhi nihal nirav nishant om pankaj paras payal piyush prachi pradeep",
+  "pranay prateek prerna puja rachit raghu rajat rajiv ram ramya ranjit rashi ratan raunak rhea rishabh ritika",
+  "rupal sagar sahil sakshi saloni samarth sanya saurabh shanti sharad shikha shivani shubham simran smriti",
+  "soham sourav srishti subhash sudhir suhani sumit surya sushant tanmay tara tejas tushar ujjwal utkarsh vaibhav",
+  "vaishnavi vani vasudha vidya vihaan vikas vinod vipul yogesh zoya",
+  "aoi asuka ayaka ayumi chihiro daisuke eri haruki hinata hiroki kaito kazuki koji kota mariko masato mayu",
+  "megumi misaki nanami naoki natsuki noriko rina ryota shinji shun tatsuya tomoko yoko yoshi yuka yusuke",
+  "baozhai chun dong fei guang haoyu jiaqi jin jingyi kang lian liang mengyao peng ping qiang shu tian wen",
+  "xia xiang xiaohong xiaoli yifei yue zhen zhong ziyi",
+  "dohyun eunwoo haeun jaemin jiho jiyeon junho minseo seojin siwoo sooyoung subin taeyong yejin yeonwoo yoona",
+  "abdul abdullah adnan ahmet aliya amal asma ayesha aziz basma dalia ehsan fadi farid farouk ghada habib hadi",
+  "hala hamid hanan hasan iman jamila kamran khadija laith latifa lubna mahmoud majid mona mustafa nadia nasser",
+  "nizar osama rashid sami samira sana shadi soraya tamer walid yasin yasser zahra zaid zeinab",
+  "abiodun adeola adwoa ayodele babajide chiamaka chukwudi ebele ekene emmanuel ifeanyi kelechi kwabena kwaku",
+  "mwangi nia nkechi nnamdi oluwadamilare oluwatobi onyeka temitope thandi themba titilayo tolu wambui zainabu",
+  "abril alondra araceli benito brenda clemente consuelo delfina eugenia eva fabiola facundo felipe flor gael",
+  "gonzalo ivonne lautaro leandro lisandro lourdes macarena marcelo martin matias maximiliano mayra noemi octavio",
+  "paola patricio rebeca regina rocio rodolfo rosario salvador santino saul silvana susana tatiana vicente wilmer"
+].join(" ");
+var BROAD = new Set(MORE.split(/\s+/).filter(Boolean));
+var WORDLIKE_GIVEN = new Set(
+  [
+    "will may mark bill grace hope faith joy rich sunny art summer april june august dawn rose frank pat sue max",
+    "gene chase hunter carter cash angel sky river reed drew ray rob jack miles lane grant sage dean dale glenn",
+    "guy jay page holly ivy iris daisy violet hazel amber crystal autumn penny chip buck rusty sterling wade earl",
+    "royal christian dallas houston paris london sydney georgia carolina virginia savannah brooklyn",
+    "chelsea india phoenix florence dakota bo li na yu can long van lan mai hana ada sid noel min"
+  ].join(" ").split(" ")
+);
+function isGivenName(word) {
+  const w = word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return GIVEN.has(w) || GIVEN.has(w.split("-")[0]);
 }
-function tokenJaccard(a, b) {
-  const A = new Set(a.toLowerCase().split(/\W+/).filter(Boolean));
-  const B = new Set(b.toLowerCase().split(/\W+/).filter(Boolean));
-  if (!A.size || !B.size) return 0;
-  let inter = 0;
-  for (const x of A) if (B.has(x)) inter++;
-  return inter / (A.size + B.size - inter);
-}
-
-// packages/core/src/entity/doubleMetaphone.ts
-var vowels = /[AEIOUY]/;
-var slavoGermanic = /W|K|CZ|WITZ/;
-var germanic = /^(VAN |VON |SCH)/;
-var initialExceptions = /^(GN|KN|PN|WR|PS)/;
-var initialGreekCh = /^CH(IA|EM|OR([^E])|YM|ARAC|ARIS)/;
-var greekCh = /ORCHES|ARCHIT|ORCHID/;
-var chForKh = /[ BFHLMNRVW]/;
-var gForF = /[CGLRT]/;
-var initialGForKj = /Y[\s\S]|E[BILPRSY]|I[BELN]/;
-var initialAngerException = /^[DMR]ANGER/;
-var gForKj = /[EGIR]/;
-var jForJException = /[LTKSNMBZ]/;
-var alle = /AS|OS/;
-var hForS = /EIM|OEK|OLM|OLZ/;
-var dutchSch = /E[DMNR]|UY|OO/;
-function doubleMetaphone(value) {
-  let primary = "";
-  let secondary = "";
-  let index = 0;
-  const length = value.length;
-  const last = length - 1;
-  const normalized = String(value).toUpperCase() + "     ";
-  const isSlavoGermanic = slavoGermanic.test(normalized);
-  const isGermanic = germanic.test(normalized);
-  const characters = normalized.split("");
-  if (initialExceptions.test(normalized)) {
-    index++;
-  }
-  if (characters[0] === "X") {
-    primary += "S";
-    secondary += "S";
-    index++;
-  }
-  while (index < length) {
-    const previous = characters[index - 1];
-    const next = characters[index + 1];
-    const nextnext = characters[index + 2];
-    let subvalue;
-    switch (characters[index]) {
-      case "A":
-      case "E":
-      case "I":
-      case "O":
-      case "U":
-      case "Y":
-      case "À":
-      case "Ê":
-      case "É":
-        if (index === 0) {
-          primary += "A";
-          secondary += "A";
-        }
-        index++;
-        break;
-      case "B":
-        primary += "P";
-        secondary += "P";
-        if (next === "B") {
-          index++;
-        }
-        index++;
-        break;
-      case "Ç":
-        primary += "S";
-        secondary += "S";
-        index++;
-        break;
-      case "C":
-        if (previous === "A" && next === "H" && nextnext !== "I" && !vowels.test(characters[index - 2]) && (nextnext !== "E" || (subvalue = normalized.slice(index - 2, index + 4)) && (subvalue === "BACHER" || subvalue === "MACHER"))) {
-          primary += "K";
-          secondary += "K";
-          index += 2;
-          break;
-        }
-        if (index === 0 && normalized.slice(index + 1, index + 6) === "AESAR") {
-          primary += "S";
-          secondary += "S";
-          index += 2;
-          break;
-        }
-        if (normalized.slice(index + 1, index + 4) === "HIA") {
-          primary += "K";
-          secondary += "K";
-          index += 2;
-          break;
-        }
-        if (next === "H") {
-          if (index > 0 && nextnext === "A" && characters[index + 3] === "E") {
-            primary += "K";
-            secondary += "X";
-            index += 2;
-            break;
-          }
-          if (index === 0 && initialGreekCh.test(normalized)) {
-            primary += "K";
-            secondary += "K";
-            index += 2;
-            break;
-          }
-          if (isGermanic || // Such as 'architect' but not 'arch', orchestra', 'orchid'.
-          greekCh.test(normalized.slice(index - 2, index + 4)) || nextnext === "T" || nextnext === "S" || (index === 0 || previous === "A" || previous === "E" || previous === "O" || previous === "U") && // Such as `wachtler`, `weschsler`, but not `tichner`.
-          chForKh.test(nextnext)) {
-            primary += "K";
-            secondary += "K";
-          } else if (index === 0) {
-            primary += "X";
-            secondary += "X";
-          } else if (normalized.slice(0, 2) === "MC") {
-            primary += "K";
-            secondary += "K";
-          } else {
-            primary += "X";
-            secondary += "K";
-          }
-          index += 2;
-          break;
-        }
-        if (next === "Z" && normalized.slice(index - 2, index) !== "WI") {
-          primary += "S";
-          secondary += "X";
-          index += 2;
-          break;
-        }
-        if (normalized.slice(index + 1, index + 4) === "CIA") {
-          primary += "X";
-          secondary += "X";
-          index += 3;
-          break;
-        }
-        if (next === "C" && !(index === 1 && characters[0] === "M")) {
-          if ((nextnext === "I" || nextnext === "E" || nextnext === "H") && normalized.slice(index + 2, index + 4) !== "HU") {
-            subvalue = normalized.slice(index - 1, index + 4);
-            if (index === 1 && previous === "A" || subvalue === "UCCEE" || subvalue === "UCCES") {
-              primary += "KS";
-              secondary += "KS";
-            } else {
-              primary += "X";
-              secondary += "X";
-            }
-            index += 3;
-            break;
-          } else {
-            primary += "K";
-            secondary += "K";
-            index += 2;
-            break;
-          }
-        }
-        if (next === "G" || next === "K" || next === "Q") {
-          primary += "K";
-          secondary += "K";
-          index += 2;
-          break;
-        }
-        if (next === "I" && // Bug: The original algorithm also calls for A (as in CIA), which is
-        // already taken care of above.
-        (nextnext === "E" || nextnext === "O")) {
-          primary += "S";
-          secondary += "X";
-          index += 2;
-          break;
-        }
-        if (next === "I" || next === "E" || next === "Y") {
-          primary += "S";
-          secondary += "S";
-          index += 2;
-          break;
-        }
-        primary += "K";
-        secondary += "K";
-        if (next === " " && (nextnext === "C" || nextnext === "G" || nextnext === "Q")) {
-          index += 3;
-          break;
-        }
-        index++;
-        break;
-      case "D":
-        if (next === "G") {
-          if (nextnext === "E" || nextnext === "I" || nextnext === "Y") {
-            primary += "J";
-            secondary += "J";
-            index += 3;
-          } else {
-            primary += "TK";
-            secondary += "TK";
-            index += 2;
-          }
-          break;
-        }
-        if (next === "T" || next === "D") {
-          primary += "T";
-          secondary += "T";
-          index += 2;
-          break;
-        }
-        primary += "T";
-        secondary += "T";
-        index++;
-        break;
-      case "F":
-        if (next === "F") {
-          index++;
-        }
-        index++;
-        primary += "F";
-        secondary += "F";
-        break;
-      case "G":
-        if (next === "H") {
-          if (index > 0 && !vowels.test(previous)) {
-            primary += "K";
-            secondary += "K";
-            index += 2;
-            break;
-          }
-          if (index === 0) {
-            if (nextnext === "I") {
-              primary += "J";
-              secondary += "J";
-            } else {
-              primary += "K";
-              secondary += "K";
-            }
-            index += 2;
-            break;
-          }
-          if (
-            // Such as `Hugh`. (Upstream writes these three with the comma operator; same logic.)
-            (subvalue = characters[index - 2]) === "B" || subvalue === "H" || subvalue === "D" || // Such as `bough`.
-            (subvalue = characters[index - 3]) === "B" || subvalue === "H" || subvalue === "D" || // Such as `Broughton`.
-            (subvalue = characters[index - 4]) === "B" || subvalue === "H"
-          ) {
-            index += 2;
-            break;
-          }
-          if (index > 2 && previous === "U" && gForF.test(characters[index - 3])) {
-            primary += "F";
-            secondary += "F";
-          } else if (index > 0 && previous !== "I") {
-            primary += "K";
-            secondary += "K";
-          }
-          index += 2;
-          break;
-        }
-        if (next === "N") {
-          if (index === 1 && vowels.test(characters[0]) && !isSlavoGermanic) {
-            primary += "KN";
-            secondary += "N";
-          } else if (normalized.slice(index + 2, index + 4) !== "EY" && normalized.slice(index + 1) !== "Y" && !isSlavoGermanic) {
-            primary += "N";
-            secondary += "KN";
-          } else {
-            primary += "KN";
-            secondary += "KN";
-          }
-          index += 2;
-          break;
-        }
-        if (normalized.slice(index + 1, index + 3) === "LI" && !isSlavoGermanic) {
-          primary += "KL";
-          secondary += "L";
-          index += 2;
-          break;
-        }
-        if (index === 0 && initialGForKj.test(normalized.slice(1, 3))) {
-          primary += "K";
-          secondary += "J";
-          index += 2;
-          break;
-        }
-        if (normalized.slice(index + 1, index + 3) === "ER" && previous !== "I" && previous !== "E" && !initialAngerException.test(normalized.slice(0, 6)) || next === "Y" && !gForKj.test(previous)) {
-          primary += "K";
-          secondary += "J";
-          index += 2;
-          break;
-        }
-        if (next === "E" || next === "I" || next === "Y" || (previous === "A" || previous === "O") && next === "G" && nextnext === "I") {
-          if (normalized.slice(index + 1, index + 3) === "ET" || isGermanic) {
-            primary += "K";
-            secondary += "K";
-          } else {
-            primary += "J";
-            secondary += normalized.slice(index + 1, index + 5) === "IER " ? "J" : "K";
-          }
-          index += 2;
-          break;
-        }
-        if (next === "G") {
-          index++;
-        }
-        index++;
-        primary += "K";
-        secondary += "K";
-        break;
-      case "H":
-        if (vowels.test(next) && (index === 0 || vowels.test(previous))) {
-          primary += "H";
-          secondary += "H";
-          index++;
-        }
-        index++;
-        break;
-      case "J":
-        if (normalized.slice(index, index + 4) === "JOSE" || normalized.slice(0, 4) === "SAN ") {
-          if (normalized.slice(0, 4) === "SAN " || index === 0 && characters[index + 4] === " ") {
-            primary += "H";
-            secondary += "H";
-          } else {
-            primary += "J";
-            secondary += "H";
-          }
-          index++;
-          break;
-        }
-        if (index === 0) {
-          primary += "J";
-          secondary += "A";
-        } else if (!isSlavoGermanic && (next === "A" || next === "O") && vowels.test(previous)) {
-          primary += "J";
-          secondary += "H";
-        } else if (index === last) {
-          primary += "J";
-        } else if (previous !== "S" && previous !== "K" && previous !== "L" && !jForJException.test(next)) {
-          primary += "J";
-          secondary += "J";
-        } else if (next === "J") {
-          index++;
-        }
-        index++;
-        break;
-      case "K":
-        if (next === "K") {
-          index++;
-        }
-        primary += "K";
-        secondary += "K";
-        index++;
-        break;
-      case "L":
-        if (next === "L") {
-          if (index === length - 3 && (previous === "A" && nextnext === "E" || previous === "I" && (nextnext === "O" || nextnext === "A")) || previous === "A" && nextnext === "E" && (characters[last] === "A" || characters[last] === "O" || alle.test(normalized.slice(last - 1, length)))) {
-            primary += "L";
-            index += 2;
-            break;
-          }
-          index++;
-        }
-        primary += "L";
-        secondary += "L";
-        index++;
-        break;
-      case "M":
-        if (next === "M" || // Such as `dumb`, `thumb`.
-        previous === "U" && next === "B" && (index + 1 === last || normalized.slice(index + 2, index + 4) === "ER")) {
-          index++;
-        }
-        index++;
-        primary += "M";
-        secondary += "M";
-        break;
-      case "N":
-        if (next === "N") {
-          index++;
-        }
-        index++;
-        primary += "N";
-        secondary += "N";
-        break;
-      case "Ñ":
-        index++;
-        primary += "N";
-        secondary += "N";
-        break;
-      case "P":
-        if (next === "H") {
-          primary += "F";
-          secondary += "F";
-          index += 2;
-          break;
-        }
-        subvalue = next;
-        if (subvalue === "P" || subvalue === "B") {
-          index++;
-        }
-        index++;
-        primary += "P";
-        secondary += "P";
-        break;
-      case "Q":
-        if (next === "Q") {
-          index++;
-        }
-        index++;
-        primary += "K";
-        secondary += "K";
-        break;
-      case "R":
-        if (index === last && !isSlavoGermanic && previous === "E" && characters[index - 2] === "I" && characters[index - 4] !== "M" && characters[index - 3] !== "E" && characters[index - 3] !== "A") {
-          secondary += "R";
-        } else {
-          primary += "R";
-          secondary += "R";
-        }
-        if (next === "R") {
-          index++;
-        }
-        index++;
-        break;
-      case "S":
-        if (next === "L" && (previous === "I" || previous === "Y")) {
-          index++;
-          break;
-        }
-        if (index === 0 && normalized.slice(1, 5) === "UGAR") {
-          primary += "X";
-          secondary += "S";
-          index++;
-          break;
-        }
-        if (next === "H") {
-          if (hForS.test(normalized.slice(index + 1, index + 5))) {
-            primary += "S";
-            secondary += "S";
-          } else {
-            primary += "X";
-            secondary += "X";
-          }
-          index += 2;
-          break;
-        }
-        if (next === "I" && (nextnext === "O" || nextnext === "A")) {
-          if (isSlavoGermanic) {
-            primary += "S";
-            secondary += "S";
-          } else {
-            primary += "S";
-            secondary += "X";
-          }
-          index += 3;
-          break;
-        }
-        if (next === "Z" || index === 0 && (next === "L" || next === "M" || next === "N" || next === "W")) {
-          primary += "S";
-          secondary += "X";
-          if (next === "Z") {
-            index++;
-          }
-          index++;
-          break;
-        }
-        if (next === "C") {
-          if (nextnext === "H") {
-            subvalue = normalized.slice(index + 3, index + 5);
-            if (dutchSch.test(subvalue)) {
-              if (subvalue === "ER" || subvalue === "EN") {
-                primary += "X";
-                secondary += "SK";
-              } else {
-                primary += "SK";
-                secondary += "SK";
-              }
-              index += 3;
-              break;
-            }
-            if (index === 0 && !vowels.test(characters[3]) && characters[3] !== "W") {
-              primary += "X";
-              secondary += "S";
-            } else {
-              primary += "X";
-              secondary += "X";
-            }
-            index += 3;
-            break;
-          }
-          if (nextnext === "I" || nextnext === "E" || nextnext === "Y") {
-            primary += "S";
-            secondary += "S";
-            index += 3;
-            break;
-          }
-          primary += "SK";
-          secondary += "SK";
-          index += 3;
-          break;
-        }
-        subvalue = normalized.slice(index - 2, index);
-        if (index === last && (subvalue === "AI" || subvalue === "OI")) {
-          secondary += "S";
-        } else {
-          primary += "S";
-          secondary += "S";
-        }
-        if (next === "S") {
-          index++;
-        }
-        index++;
-        break;
-      case "T":
-        if (next === "I" && nextnext === "O" && characters[index + 3] === "N") {
-          primary += "X";
-          secondary += "X";
-          index += 3;
-          break;
-        }
-        subvalue = normalized.slice(index + 1, index + 3);
-        if (next === "I" && nextnext === "A" || next === "C" && nextnext === "H") {
-          primary += "X";
-          secondary += "X";
-          index += 3;
-          break;
-        }
-        if (next === "H" || next === "T" && nextnext === "H") {
-          if (isGermanic || (nextnext === "O" || nextnext === "A") && characters[index + 3] === "M") {
-            primary += "T";
-            secondary += "T";
-          } else {
-            primary += "0";
-            secondary += "T";
-          }
-          index += 2;
-          break;
-        }
-        if (next === "T" || next === "D") {
-          index++;
-        }
-        index++;
-        primary += "T";
-        secondary += "T";
-        break;
-      case "V":
-        if (next === "V") {
-          index++;
-        }
-        primary += "F";
-        secondary += "F";
-        index++;
-        break;
-      case "W":
-        if (next === "R") {
-          primary += "R";
-          secondary += "R";
-          index += 2;
-          break;
-        }
-        if (index === 0) {
-          if (vowels.test(next)) {
-            primary += "A";
-            secondary += "F";
-          } else if (next === "H") {
-            primary += "A";
-            secondary += "A";
-          }
-        }
-        if ((previous === "E" || previous === "O") && next === "S" && nextnext === "K" && (characters[index + 3] === "I" || characters[index + 3] === "Y") || // Maybe a bug? Shouldn't this be general Germanic?
-        normalized.slice(0, 3) === "SCH" || index === last && vowels.test(previous)) {
-          secondary += "F";
-          index++;
-          break;
-        }
-        if (next === "I" && (nextnext === "C" || nextnext === "T") && characters[index + 3] === "Z") {
-          primary += "TS";
-          secondary += "FX";
-          index += 4;
-          break;
-        }
-        index++;
-        break;
-      case "X":
-        if (!(index === last && // Bug: IAU and EAU also match by AU
-        // (/IAU|EAU/.test(normalized.slice(index - 3, index))) ||
-        previous === "U" && (characters[index - 2] === "A" || characters[index - 2] === "O"))) {
-          primary += "KS";
-          secondary += "KS";
-        }
-        if (next === "C" || next === "X") {
-          index++;
-        }
-        index++;
-        break;
-      case "Z":
-        if (next === "H") {
-          primary += "J";
-          secondary += "J";
-          index += 2;
-          break;
-        } else if (next === "Z" && (nextnext === "A" || nextnext === "I" || nextnext === "O") || isSlavoGermanic && index > 0 && previous !== "T") {
-          primary += "S";
-          secondary += "TS";
-        } else {
-          primary += "S";
-          secondary += "S";
-        }
-        if (next === "Z") {
-          index++;
-        }
-        index++;
-        break;
-      default:
-        index++;
-    }
-  }
-  return [primary, secondary];
+function isBroadGivenName(word) {
+  const w = word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return isGivenName(w) || BROAD.has(w) || BROAD.has(w.split("-")[0]);
 }
 
 // packages/core/src/entity/nicknames.data.ts
@@ -3694,6 +2769,1068 @@ function writtenSurnameFirst(s) {
   return false;
 }
 
+// packages/core/src/text/personName.ts
+var ORG_WORDS = new Set(
+  [
+    // events
+    "invitational invitationals tournament tournaments championship championships conference conferences symposium",
+    "hackathon webinar webinars expo convention olympiad competition festival workshop workshops seminar seminars",
+    "bootcamp orientation commencement reunion",
+    // schools and public bodies
+    "university universidad universite universitat universita universidade college colleges school schools academy",
+    "institute institution polytechnic faculty department dept division office bureau ministry agency commission",
+    "committee society association federation foundation club clubs fraternity sorority chapter alumni alumnae",
+    "registrar bursar admissions admission housing dining library bookstore athletics museum theatre theater",
+    "ministries initiative collective coalition alliance consortium campus",
+    // companies
+    "inc incorporated llc llp ltd limited corp corporation company gmbh plc pllc group holdings ventures partners",
+    "capital insurance financial securities investments consulting solutions technologies technology software",
+    "systems labs lab studio studios media network networks communications enterprises industries international",
+    "global worldwide logistics airlines airways hotels resorts pharmacy clinic hospital health medical dental",
+    "realty properties mortgage rentals store shop market marketplace digital online marketing operations",
+    "engineering research analytics finance travel education learning training",
+    // teams, inboxes and systems
+    "team teams support helpdesk services customer customers members membership billing payments payment",
+    "invoice invoices receipt receipts orders shipping delivery account accounts security notification notifications",
+    "alert alerts update updates news newsletter newsletters digest bulletin announcements announcement reminder",
+    "reminders noreply mailer system admin administrator administration info information feedback survey",
+    "surveys rewards offers promotions events event tickets ticketing reservations booking bookings calendar",
+    "scheduling portal community communities program programs programme programmes scholarship scholarships",
+    "fellowship fellowships internship internships students student employees payroll benefits compliance privacy",
+    "career careers recruiting recruitment hiring talent",
+    // publications
+    "magazine journal times gazette tribune podcast blog official cohort"
+  ].join(" ").split(" ")
+);
+var ORG_OR_SURNAME = new Set(
+  "bank council league board center centre press post staff law church temple union summit forum service sales trust daily weekly".split(
+    " "
+  )
+);
+var PERSON_NAMED_COMPANIES = new Set(
+  [
+    "morganstanley goldmansachs wellsfargo janestreet charlesschwab edwardjones raymondjames williamblair",
+    "franklintempleton johnsonjohnson johndeere ernstyoung bakermckenzie russellreynolds pipersandler houlihanlokey",
+    "merrilllynch kirklandellis lathamwatkins sullivancromwell arthurandersen roberthalf levistrauss marksspencer",
+    "harleydavidson rollsroyce proctergamble benjerrys abercrombiefitch morganlewis dowjones troweprice elililly",
+    "philipmorris marykay tommyhilfiger ralphlauren calvinklein michaelkors katespade toryburch louisvuitton",
+    "christiandior saralee lauraashley bettycrocker jackdaniels johnniewalker traderjoes samsclub lehmanbrothers",
+    "bearstearns duffphelps deanwitter smithbarney davispolk jonesday bakerbotts wilmerhale oliverwyman",
+    "rolandberger simonkucher grantthornton boozallen boozallenhamilton paulweiss paulhastings gibsondunn",
+    "wilsonsonsini mayerbrown ropesgray alvarezmarsal cantorfitzgerald perellaweinberg brownadvisory bakertilly",
+    "simpsonthacher cravath skaddenarps sidleyaustin weilgotshal whitecase cliffordchance allenovery",
+    "lazardfreres stifelnicolaus robertwbaird williamsonoma annsummers lordabbett"
+  ].join(" ").split(" ")
+);
+var fold = (s) => transliterate(stripDiacritics(s)).toLowerCase().trim();
+function isKnownGivenName(word) {
+  const w = fold(word).replace(/[^a-z-]/g, "");
+  if (w.length < 2) return false;
+  return isBroadGivenName(w) || NICKNAME_VARIANTS.has(w) || NICKNAME_VARIANTS.has(w.split("-")[0]);
+}
+function words(s) {
+  return fold(s).replace(/['’`]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+}
+function domainName(email) {
+  if (!email?.includes("@")) return "";
+  return (getDomainWithoutSuffix(emailDomain(email)) ?? "").toLowerCase();
+}
+function headOf(raw) {
+  return raw.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").split(/\s+(?:at|from|with|@)\s+/i)[0].trim();
+}
+var NAME_WORD = /^\p{L}[\p{L}\p{M}'’.-]*$/u;
+function readName(displayName, email) {
+  const raw = (displayName ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+  if (!raw || raw.includes("@") || raw === "Unknown") return { shape: "none" };
+  const all = words(raw);
+  if (!all.length) return { shape: "none" };
+  const squashed = all.join("");
+  const local = email?.includes("@") ? email.slice(0, email.lastIndexOf("@")).toLowerCase() : "";
+  const typedAsName = /^\p{Lu}[\p{Ll}\p{M}'’-]+$/u.test(raw);
+  if (local && !/\s/.test(raw) && !typedAsName && squashed === words(local.replace(/\+.*$/, "")).join(""))
+    return { shape: "none" };
+  if (/\S\s+via\s+\S/i.test(raw)) return { shape: "org", why: "via" };
+  if (all[0] === "the" && all.length > 1 && !isKnownGivenName(all[1])) return { shape: "org", why: "the" };
+  if (/&\s*co(mpany)?\b/i.test(raw)) return { shape: "org", why: "&" };
+  const head = parseName(headOf(raw));
+  const headWords = head.full ? head.full.split(" ") : [];
+  const headKeys = words(head.full);
+  const nameLike = headWords.length > 0 && headWords.every((w) => NAME_WORD.test(w));
+  const eastAsian = writtenSurnameFirst(head.full);
+  const syllables = eastAsian ? words(transliterate(head.full, { syllables: true })) : [];
+  const givenFirst = eastAsian ? syllables.some(isKnownGivenName) : headWords.length > 0 && (isKnownGivenName(headWords[0]) || /^\p{L}\.?$/u.test(headWords[0]) && headWords.length > 2 && isKnownGivenName(headWords[1]));
+  const given = givenFirst || headWords.length === 2 && isKnownGivenName(headWords[1]);
+  const company = PERSON_NAMED_COMPANIES.has(squashed) || PERSON_NAMED_COMPANIES.has(headKeys.join(""));
+  const label = domainName(email);
+  const registrable = email?.includes("@") ? (getDomain(emailDomain(email)) ?? "").replace(/[^a-z0-9]/g, "") : "";
+  const isDomain = !!label && label.length >= 3 && ((squashed === label || squashed === registrable) && !(given && all.length > 1) || all.length > 1 && all[0] === label && !givenFirst);
+  const orgIn = (keys) => {
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (ORG_WORDS.has(k)) return k;
+      if (!ORG_OR_SURNAME.has(k)) continue;
+      const surname = i === keys.length - 1 && i > 0 && i <= 3 && isKnownGivenName(keys[0]);
+      if (!surname) return k;
+    }
+    return void 0;
+  };
+  const headOrg = orgIn(headKeys);
+  const fullPerson = nameLike && given && !headOrg && !company && (eastAsian || headWords.length >= 2 && headWords.length <= 5);
+  if (company) return { shape: "org", why: "company" };
+  if (isDomain) return { shape: "org", why: "domain" };
+  if (fullPerson) return { shape: "person", givenFirst };
+  const anyOrg = headOrg ?? orgIn(all);
+  if (anyOrg) return { shape: "org", why: anyOrg };
+  if (/\S\s*&\s*\S/.test(raw) && !givenFirst) return { shape: "org", why: "&" };
+  if (!nameLike) {
+    return headWords.length >= 4 || /\d/.test(head.full) ? { shape: "long" } : { shape: "plausible" };
+  }
+  if (headWords.length <= 3) return { shape: "plausible" };
+  const particles = headWords.some((w) => NAME_PARTICLES.has(w.toLowerCase()));
+  return particles || given || headWords.some(isKnownGivenName) ? { shape: "plausible" } : { shape: "long" };
+}
+function personNamedOnSharedInbox(displayName, email) {
+  const r = readName(displayName, email);
+  if (r.shape !== "person" || !r.givenFirst) return false;
+  const label = domainName(email);
+  if (!label) return true;
+  const keys = words(parseName(headOf((displayName ?? "").normalize("NFC"))).full);
+  return !keys.includes(label) && !label.includes(keys.join("")) && keys.join("") !== label;
+}
+
+// packages/core/src/text/email.ts
+var BULK_LOCAL = /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|invitations?|notify|notifications?|newsletters?|mailer|mailer[-_.]daemon|postmaster|bounces?|alerts?|updates?|news|digest|marketing|billing|invoices?|receipts?|dse(_\w+)?|automated|system|calendar|no[-_.]?reply[-_.+].*|.*[-_.+]no[-_.]?reply|.*[-_.]notifications?|.*[-_.]alerts?)$/i;
+var ROLE_TOKEN = /^(recruit|recruits|recruiting|recruitment|recruiter|campus|campusrecruiting|universityrecruiting|collegerecruiting|earlycareers?|careers?|jobs?|talent|talentacquisition|ta|hr|people|hiring|staffing|university|college|early|students?|programs?|internships?|interns|graduates?|grad|admissions|events|relations|ur|acquisition)$/i;
+var GENERIC_LOCAL = /^(team|hello|hi|hey|info|support|contact|help|office|admin|founders|general|inquiries|enquiries)$/i;
+var ROLE_NAME = /\b(recruiting|recruitment|careers?|talent( acquisition)?|admissions|human resources|university relations|campus|early careers|team|notifications?|no-?reply|support|newsletter|digest|alerts?|calendar|via linkedin|hiring)\b/i;
+function isBulkLocalPart(local) {
+  return BULK_LOCAL.test(local);
+}
+function isGenericLocalPart(local) {
+  return GENERIC_LOCAL.test(local);
+}
+function isRoleName(displayName) {
+  return Boolean(displayName) && ROLE_NAME.test(displayName);
+}
+function isRoleLocalPart(local) {
+  const tokens = local.toLowerCase().split(/[._+-]+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((t) => ROLE_TOKEN.test(t));
+}
+var NOTIFICATION_DOMAINS = /* @__PURE__ */ new Set([
+  "facebookmail.com",
+  "mail.instagram.com",
+  "mcsv.net",
+  "mcdlv.net",
+  "list-manage.com",
+  "sendgrid.net",
+  "hubspotemail.net",
+  "amazonses.com",
+  "mandrillapp.com",
+  "mailgun.org",
+  "calendar-notification.google.com",
+  "accounts.google.com",
+  "docs.google.com",
+  "mail.coursera.org",
+  "canvas.instructure.com",
+  "notifications.instructure.com",
+  "greenhouse-mail.io",
+  "hire.lever.co",
+  "myworkday.com",
+  "talent.icims.com",
+  "reddithelp.com",
+  "docusign.net",
+  "beehiiv.com",
+  "convertkit-mail.com",
+  "convertkit-mail2.com",
+  "klaviyomail.com",
+  "ccsend.com",
+  "rsgsv.net",
+  "mailchimpapp.net",
+  "sparkpostmail.com",
+  "mktomail.com",
+  "marketo.org",
+  "salesforce-mail.com",
+  "exacttarget.com"
+]);
+var EMPLOYER_MAIL_DOMAINS = /* @__PURE__ */ new Set([
+  "linkedin.com",
+  "google.com",
+  "capitalone.com",
+  "chase.com",
+  "jpmorgan.com",
+  "jpmchase.com",
+  "paypal.com",
+  "venmo.com",
+  "coinbase.com",
+  "robinhood.com",
+  "doordash.com",
+  "uber.com",
+  "ubereats.com",
+  "indeed.com",
+  "glassdoor.com",
+  "pinterest.com",
+  "tiktok.com",
+  "bytedance.com",
+  "medium.com",
+  "substack.com",
+  "quora.com",
+  "lever.co",
+  "greenhouse.io",
+  "joinhandshake.com",
+  "handshake.com",
+  "ziprecruiter.com",
+  "bankofamerica.com",
+  "wellsfargo.com",
+  "instructure.com",
+  "piazza.com",
+  "gradescope.com",
+  "icims.com",
+  "smartrecruiters.com",
+  "ashbyhq.com",
+  "eventbrite.com",
+  "meetup.com",
+  "ticketmaster.com",
+  "morningbrew.com",
+  "theskimm.com",
+  "mailchimp.com",
+  "coursera.org"
+]);
+function isNotificationDomain(domain) {
+  if (NOTIFICATION_DOMAINS.has(domain)) return true;
+  for (const d of NOTIFICATION_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
+  for (const d of EMPLOYER_MAIL_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
+  return false;
+}
+function isAutomatedSender(fromEmail, headers = {}, labels = [], displayName) {
+  if (headers["list-unsubscribe"] || headers["list-id"]) return true;
+  const prec = (headers.precedence ?? "").toLowerCase();
+  if (prec === "bulk" || prec === "list" || prec === "junk" || prec === "auto_reply") return true;
+  const auto = (headers["auto-submitted"] ?? "").toLowerCase();
+  if (auto && auto !== "no") return true;
+  const xa = (headers["x-autoreply"] ?? headers["x-autorespond"] ?? "").toLowerCase();
+  if (xa && xa !== "no") return true;
+  if (headers.sender) {
+    const sender = parseAddress(headers.sender).email;
+    if (sender.includes("@") && sender !== normalizeEmail(fromEmail)) {
+      if (sender === "calendar-notification@google.com") return true;
+      const sl = emailLocalPart(sender);
+      if (BULK_LOCAL.test(sl) || isRoleLocalPart(sl) || isNotificationDomain(emailDomain(sender)))
+        return true;
+    }
+  }
+  if (labels.some((l) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS|UPDATES)/i.test(l))) return true;
+  const local = emailLocalPart(fromEmail);
+  if (BULK_LOCAL.test(local)) return true;
+  if (isRoleLocalPart(local) && !personNamedOnSharedInbox(displayName, fromEmail)) return true;
+  if (GENERIC_LOCAL.test(local)) {
+    const name = (displayName ?? "").trim();
+    const personal = Boolean(name) && !isRoleName(name) && /^[A-Z][a-z'’-]+(\s+[A-Z][A-Za-z'’.-]+){0,3}$/.test(name);
+    if (!personal) return true;
+  }
+  return isNotificationDomain(emailDomain(fromEmail));
+}
+var ATS_DOMAINS = [
+  "greenhouse.io",
+  "greenhouse-mail.io",
+  "lever.co",
+  "myworkday.com",
+  "workday.com",
+  "ashbyhq.com",
+  "icims.com",
+  "smartrecruiters.com",
+  "jobvite.com"
+];
+function isAtsSender(email) {
+  const e = normalizeEmail(email);
+  if (!e.includes("@")) return false;
+  const domain = emailDomain(e);
+  if (ATS_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return true;
+  return /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply)([-_.+].*)?$|[-_.+]no[-_.]?reply$/i.test(
+    emailLocalPart(e)
+  );
+}
+function decodeWordBytes(charset, bytes) {
+  try {
+    return new TextDecoder(charset.toLowerCase().replace(/\*.*$/, ""), { fatal: false }).decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+function decodeMimeWords(header) {
+  if (!header.includes("=?")) return header;
+  return header.replace(/(\?=)\s+(?==\?)/g, "$1").replace(/=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g, (all, charset, enc2, data) => {
+    try {
+      let bytes;
+      if (enc2.toUpperCase() === "B") {
+        const bin = atob(data);
+        bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      } else {
+        const out = [];
+        const q = data.replace(/_/g, " ");
+        for (let i = 0; i < q.length; i++) {
+          if (q[i] === "=" && /^[0-9a-f]{2}$/i.test(q.slice(i + 1, i + 3))) {
+            out.push(Number.parseInt(q.slice(i + 1, i + 3), 16));
+            i += 2;
+          } else out.push(q.charCodeAt(i) & 255);
+        }
+        bytes = Uint8Array.from(out);
+      }
+      return decodeWordBytes(charset, bytes);
+    } catch {
+      return all;
+    }
+  });
+}
+function parseAddress(raw) {
+  const s = decodeMimeWords(raw.trim());
+  const m = s.match(/^(.*?)\s*<([^>]+)>\s*$/);
+  if (m) {
+    const name = m[1].trim().replace(/^"(.*)"$/, "$1").replace(/\\"/g, '"').trim();
+    return { email: normalizeEmail(m[2]), name: name || void 0 };
+  }
+  return { email: normalizeEmail(s.replace(/^mailto:/i, "")) };
+}
+var ENTITIES = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  ndash: "–",
+  mdash: "—",
+  hellip: "...",
+  bull: "•",
+  middot: "·",
+  copy: "©"
+};
+var MORE_ENTITIES = {
+  szlig: "ß",
+  aelig: "æ",
+  AElig: "Æ",
+  oelig: "œ",
+  OElig: "Œ",
+  oslash: "ø",
+  Oslash: "Ø",
+  eth: "ð",
+  ETH: "Ð",
+  thorn: "þ",
+  THORN: "Þ",
+  euro: "€",
+  pound: "£",
+  yen: "¥",
+  cent: "¢",
+  sect: "§",
+  para: "¶",
+  deg: "°",
+  plusmn: "±",
+  times: "×",
+  divide: "÷",
+  frac12: "½",
+  frac14: "¼",
+  frac34: "¾",
+  laquo: "«",
+  raquo: "»",
+  lsaquo: "‹",
+  rsaquo: "›",
+  sbquo: "‚",
+  bdquo: "„",
+  iexcl: "¡",
+  iquest: "¿",
+  trade: "™",
+  reg: "®",
+  dagger: "†",
+  Dagger: "‡",
+  prime: "′",
+  Prime: "″",
+  rarr: "→",
+  larr: "←",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+  zwnj: "",
+  zwj: "",
+  shy: "",
+  lrm: "",
+  rlm: "",
+  ordf: "ª",
+  ordm: "º",
+  micro: "µ",
+  sup1: "¹",
+  sup2: "²",
+  sup3: "³"
+};
+var MARKS = {
+  acute: "́",
+  grave: "̀",
+  circ: "̂",
+  uml: "̈",
+  tilde: "̃",
+  ring: "̊",
+  cedil: "̧",
+  caron: "̌"
+};
+for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/entity/resolve.ts
+import { getDomain as getDomain2, getDomainWithoutSuffix as getDomainWithoutSuffix2 } from "npm:tldts@7.4.18";
+
+// packages/core/src/text/jaro.ts
+function jaroWinkler(a, b) {
+  if (a === b) return 1;
+  if (!a.length || !b.length) return 0;
+  const matchDistance = Math.max(0, Math.floor(Math.max(a.length, b.length) / 2) - 1);
+  const aMatches = new Array(a.length).fill(false);
+  const bMatches = new Array(b.length).fill(false);
+  let matches = 0;
+  for (let i = 0; i < a.length; i++) {
+    const start = Math.max(0, i - matchDistance);
+    const end = Math.min(i + matchDistance + 1, b.length);
+    for (let j = start; j < end; j++) {
+      if (bMatches[j] || a[i] !== b[j]) continue;
+      aMatches[i] = true;
+      bMatches[j] = true;
+      matches++;
+      break;
+    }
+  }
+  if (!matches) return 0;
+  let t = 0;
+  let k = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (!aMatches[i]) continue;
+    while (!bMatches[k]) k++;
+    if (a[i] !== b[k]) t++;
+    k++;
+  }
+  const m = matches;
+  const jaro = (m / a.length + m / b.length + (m - t / 2) / m) / 3;
+  let prefix = 0;
+  for (let i = 0; i < Math.min(4, a.length, b.length); i++) {
+    if (a[i] === b[i]) prefix++;
+    else break;
+  }
+  return jaro + prefix * 0.1 * (1 - jaro);
+}
+function tokenJaccard(a, b) {
+  const A = new Set(a.toLowerCase().split(/\W+/).filter(Boolean));
+  const B = new Set(b.toLowerCase().split(/\W+/).filter(Boolean));
+  if (!A.size || !B.size) return 0;
+  let inter = 0;
+  for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+
+// packages/core/src/entity/doubleMetaphone.ts
+var vowels = /[AEIOUY]/;
+var slavoGermanic = /W|K|CZ|WITZ/;
+var germanic = /^(VAN |VON |SCH)/;
+var initialExceptions = /^(GN|KN|PN|WR|PS)/;
+var initialGreekCh = /^CH(IA|EM|OR([^E])|YM|ARAC|ARIS)/;
+var greekCh = /ORCHES|ARCHIT|ORCHID/;
+var chForKh = /[ BFHLMNRVW]/;
+var gForF = /[CGLRT]/;
+var initialGForKj = /Y[\s\S]|E[BILPRSY]|I[BELN]/;
+var initialAngerException = /^[DMR]ANGER/;
+var gForKj = /[EGIR]/;
+var jForJException = /[LTKSNMBZ]/;
+var alle = /AS|OS/;
+var hForS = /EIM|OEK|OLM|OLZ/;
+var dutchSch = /E[DMNR]|UY|OO/;
+function doubleMetaphone(value) {
+  let primary = "";
+  let secondary = "";
+  let index = 0;
+  const length = value.length;
+  const last = length - 1;
+  const normalized = String(value).toUpperCase() + "     ";
+  const isSlavoGermanic = slavoGermanic.test(normalized);
+  const isGermanic = germanic.test(normalized);
+  const characters = normalized.split("");
+  if (initialExceptions.test(normalized)) {
+    index++;
+  }
+  if (characters[0] === "X") {
+    primary += "S";
+    secondary += "S";
+    index++;
+  }
+  while (index < length) {
+    const previous = characters[index - 1];
+    const next = characters[index + 1];
+    const nextnext = characters[index + 2];
+    let subvalue;
+    switch (characters[index]) {
+      case "A":
+      case "E":
+      case "I":
+      case "O":
+      case "U":
+      case "Y":
+      case "À":
+      case "Ê":
+      case "É":
+        if (index === 0) {
+          primary += "A";
+          secondary += "A";
+        }
+        index++;
+        break;
+      case "B":
+        primary += "P";
+        secondary += "P";
+        if (next === "B") {
+          index++;
+        }
+        index++;
+        break;
+      case "Ç":
+        primary += "S";
+        secondary += "S";
+        index++;
+        break;
+      case "C":
+        if (previous === "A" && next === "H" && nextnext !== "I" && !vowels.test(characters[index - 2]) && (nextnext !== "E" || (subvalue = normalized.slice(index - 2, index + 4)) && (subvalue === "BACHER" || subvalue === "MACHER"))) {
+          primary += "K";
+          secondary += "K";
+          index += 2;
+          break;
+        }
+        if (index === 0 && normalized.slice(index + 1, index + 6) === "AESAR") {
+          primary += "S";
+          secondary += "S";
+          index += 2;
+          break;
+        }
+        if (normalized.slice(index + 1, index + 4) === "HIA") {
+          primary += "K";
+          secondary += "K";
+          index += 2;
+          break;
+        }
+        if (next === "H") {
+          if (index > 0 && nextnext === "A" && characters[index + 3] === "E") {
+            primary += "K";
+            secondary += "X";
+            index += 2;
+            break;
+          }
+          if (index === 0 && initialGreekCh.test(normalized)) {
+            primary += "K";
+            secondary += "K";
+            index += 2;
+            break;
+          }
+          if (isGermanic || // Such as 'architect' but not 'arch', orchestra', 'orchid'.
+          greekCh.test(normalized.slice(index - 2, index + 4)) || nextnext === "T" || nextnext === "S" || (index === 0 || previous === "A" || previous === "E" || previous === "O" || previous === "U") && // Such as `wachtler`, `weschsler`, but not `tichner`.
+          chForKh.test(nextnext)) {
+            primary += "K";
+            secondary += "K";
+          } else if (index === 0) {
+            primary += "X";
+            secondary += "X";
+          } else if (normalized.slice(0, 2) === "MC") {
+            primary += "K";
+            secondary += "K";
+          } else {
+            primary += "X";
+            secondary += "K";
+          }
+          index += 2;
+          break;
+        }
+        if (next === "Z" && normalized.slice(index - 2, index) !== "WI") {
+          primary += "S";
+          secondary += "X";
+          index += 2;
+          break;
+        }
+        if (normalized.slice(index + 1, index + 4) === "CIA") {
+          primary += "X";
+          secondary += "X";
+          index += 3;
+          break;
+        }
+        if (next === "C" && !(index === 1 && characters[0] === "M")) {
+          if ((nextnext === "I" || nextnext === "E" || nextnext === "H") && normalized.slice(index + 2, index + 4) !== "HU") {
+            subvalue = normalized.slice(index - 1, index + 4);
+            if (index === 1 && previous === "A" || subvalue === "UCCEE" || subvalue === "UCCES") {
+              primary += "KS";
+              secondary += "KS";
+            } else {
+              primary += "X";
+              secondary += "X";
+            }
+            index += 3;
+            break;
+          } else {
+            primary += "K";
+            secondary += "K";
+            index += 2;
+            break;
+          }
+        }
+        if (next === "G" || next === "K" || next === "Q") {
+          primary += "K";
+          secondary += "K";
+          index += 2;
+          break;
+        }
+        if (next === "I" && // Bug: The original algorithm also calls for A (as in CIA), which is
+        // already taken care of above.
+        (nextnext === "E" || nextnext === "O")) {
+          primary += "S";
+          secondary += "X";
+          index += 2;
+          break;
+        }
+        if (next === "I" || next === "E" || next === "Y") {
+          primary += "S";
+          secondary += "S";
+          index += 2;
+          break;
+        }
+        primary += "K";
+        secondary += "K";
+        if (next === " " && (nextnext === "C" || nextnext === "G" || nextnext === "Q")) {
+          index += 3;
+          break;
+        }
+        index++;
+        break;
+      case "D":
+        if (next === "G") {
+          if (nextnext === "E" || nextnext === "I" || nextnext === "Y") {
+            primary += "J";
+            secondary += "J";
+            index += 3;
+          } else {
+            primary += "TK";
+            secondary += "TK";
+            index += 2;
+          }
+          break;
+        }
+        if (next === "T" || next === "D") {
+          primary += "T";
+          secondary += "T";
+          index += 2;
+          break;
+        }
+        primary += "T";
+        secondary += "T";
+        index++;
+        break;
+      case "F":
+        if (next === "F") {
+          index++;
+        }
+        index++;
+        primary += "F";
+        secondary += "F";
+        break;
+      case "G":
+        if (next === "H") {
+          if (index > 0 && !vowels.test(previous)) {
+            primary += "K";
+            secondary += "K";
+            index += 2;
+            break;
+          }
+          if (index === 0) {
+            if (nextnext === "I") {
+              primary += "J";
+              secondary += "J";
+            } else {
+              primary += "K";
+              secondary += "K";
+            }
+            index += 2;
+            break;
+          }
+          if (
+            // Such as `Hugh`. (Upstream writes these three with the comma operator; same logic.)
+            (subvalue = characters[index - 2]) === "B" || subvalue === "H" || subvalue === "D" || // Such as `bough`.
+            (subvalue = characters[index - 3]) === "B" || subvalue === "H" || subvalue === "D" || // Such as `Broughton`.
+            (subvalue = characters[index - 4]) === "B" || subvalue === "H"
+          ) {
+            index += 2;
+            break;
+          }
+          if (index > 2 && previous === "U" && gForF.test(characters[index - 3])) {
+            primary += "F";
+            secondary += "F";
+          } else if (index > 0 && previous !== "I") {
+            primary += "K";
+            secondary += "K";
+          }
+          index += 2;
+          break;
+        }
+        if (next === "N") {
+          if (index === 1 && vowels.test(characters[0]) && !isSlavoGermanic) {
+            primary += "KN";
+            secondary += "N";
+          } else if (normalized.slice(index + 2, index + 4) !== "EY" && normalized.slice(index + 1) !== "Y" && !isSlavoGermanic) {
+            primary += "N";
+            secondary += "KN";
+          } else {
+            primary += "KN";
+            secondary += "KN";
+          }
+          index += 2;
+          break;
+        }
+        if (normalized.slice(index + 1, index + 3) === "LI" && !isSlavoGermanic) {
+          primary += "KL";
+          secondary += "L";
+          index += 2;
+          break;
+        }
+        if (index === 0 && initialGForKj.test(normalized.slice(1, 3))) {
+          primary += "K";
+          secondary += "J";
+          index += 2;
+          break;
+        }
+        if (normalized.slice(index + 1, index + 3) === "ER" && previous !== "I" && previous !== "E" && !initialAngerException.test(normalized.slice(0, 6)) || next === "Y" && !gForKj.test(previous)) {
+          primary += "K";
+          secondary += "J";
+          index += 2;
+          break;
+        }
+        if (next === "E" || next === "I" || next === "Y" || (previous === "A" || previous === "O") && next === "G" && nextnext === "I") {
+          if (normalized.slice(index + 1, index + 3) === "ET" || isGermanic) {
+            primary += "K";
+            secondary += "K";
+          } else {
+            primary += "J";
+            secondary += normalized.slice(index + 1, index + 5) === "IER " ? "J" : "K";
+          }
+          index += 2;
+          break;
+        }
+        if (next === "G") {
+          index++;
+        }
+        index++;
+        primary += "K";
+        secondary += "K";
+        break;
+      case "H":
+        if (vowels.test(next) && (index === 0 || vowels.test(previous))) {
+          primary += "H";
+          secondary += "H";
+          index++;
+        }
+        index++;
+        break;
+      case "J":
+        if (normalized.slice(index, index + 4) === "JOSE" || normalized.slice(0, 4) === "SAN ") {
+          if (normalized.slice(0, 4) === "SAN " || index === 0 && characters[index + 4] === " ") {
+            primary += "H";
+            secondary += "H";
+          } else {
+            primary += "J";
+            secondary += "H";
+          }
+          index++;
+          break;
+        }
+        if (index === 0) {
+          primary += "J";
+          secondary += "A";
+        } else if (!isSlavoGermanic && (next === "A" || next === "O") && vowels.test(previous)) {
+          primary += "J";
+          secondary += "H";
+        } else if (index === last) {
+          primary += "J";
+        } else if (previous !== "S" && previous !== "K" && previous !== "L" && !jForJException.test(next)) {
+          primary += "J";
+          secondary += "J";
+        } else if (next === "J") {
+          index++;
+        }
+        index++;
+        break;
+      case "K":
+        if (next === "K") {
+          index++;
+        }
+        primary += "K";
+        secondary += "K";
+        index++;
+        break;
+      case "L":
+        if (next === "L") {
+          if (index === length - 3 && (previous === "A" && nextnext === "E" || previous === "I" && (nextnext === "O" || nextnext === "A")) || previous === "A" && nextnext === "E" && (characters[last] === "A" || characters[last] === "O" || alle.test(normalized.slice(last - 1, length)))) {
+            primary += "L";
+            index += 2;
+            break;
+          }
+          index++;
+        }
+        primary += "L";
+        secondary += "L";
+        index++;
+        break;
+      case "M":
+        if (next === "M" || // Such as `dumb`, `thumb`.
+        previous === "U" && next === "B" && (index + 1 === last || normalized.slice(index + 2, index + 4) === "ER")) {
+          index++;
+        }
+        index++;
+        primary += "M";
+        secondary += "M";
+        break;
+      case "N":
+        if (next === "N") {
+          index++;
+        }
+        index++;
+        primary += "N";
+        secondary += "N";
+        break;
+      case "Ñ":
+        index++;
+        primary += "N";
+        secondary += "N";
+        break;
+      case "P":
+        if (next === "H") {
+          primary += "F";
+          secondary += "F";
+          index += 2;
+          break;
+        }
+        subvalue = next;
+        if (subvalue === "P" || subvalue === "B") {
+          index++;
+        }
+        index++;
+        primary += "P";
+        secondary += "P";
+        break;
+      case "Q":
+        if (next === "Q") {
+          index++;
+        }
+        index++;
+        primary += "K";
+        secondary += "K";
+        break;
+      case "R":
+        if (index === last && !isSlavoGermanic && previous === "E" && characters[index - 2] === "I" && characters[index - 4] !== "M" && characters[index - 3] !== "E" && characters[index - 3] !== "A") {
+          secondary += "R";
+        } else {
+          primary += "R";
+          secondary += "R";
+        }
+        if (next === "R") {
+          index++;
+        }
+        index++;
+        break;
+      case "S":
+        if (next === "L" && (previous === "I" || previous === "Y")) {
+          index++;
+          break;
+        }
+        if (index === 0 && normalized.slice(1, 5) === "UGAR") {
+          primary += "X";
+          secondary += "S";
+          index++;
+          break;
+        }
+        if (next === "H") {
+          if (hForS.test(normalized.slice(index + 1, index + 5))) {
+            primary += "S";
+            secondary += "S";
+          } else {
+            primary += "X";
+            secondary += "X";
+          }
+          index += 2;
+          break;
+        }
+        if (next === "I" && (nextnext === "O" || nextnext === "A")) {
+          if (isSlavoGermanic) {
+            primary += "S";
+            secondary += "S";
+          } else {
+            primary += "S";
+            secondary += "X";
+          }
+          index += 3;
+          break;
+        }
+        if (next === "Z" || index === 0 && (next === "L" || next === "M" || next === "N" || next === "W")) {
+          primary += "S";
+          secondary += "X";
+          if (next === "Z") {
+            index++;
+          }
+          index++;
+          break;
+        }
+        if (next === "C") {
+          if (nextnext === "H") {
+            subvalue = normalized.slice(index + 3, index + 5);
+            if (dutchSch.test(subvalue)) {
+              if (subvalue === "ER" || subvalue === "EN") {
+                primary += "X";
+                secondary += "SK";
+              } else {
+                primary += "SK";
+                secondary += "SK";
+              }
+              index += 3;
+              break;
+            }
+            if (index === 0 && !vowels.test(characters[3]) && characters[3] !== "W") {
+              primary += "X";
+              secondary += "S";
+            } else {
+              primary += "X";
+              secondary += "X";
+            }
+            index += 3;
+            break;
+          }
+          if (nextnext === "I" || nextnext === "E" || nextnext === "Y") {
+            primary += "S";
+            secondary += "S";
+            index += 3;
+            break;
+          }
+          primary += "SK";
+          secondary += "SK";
+          index += 3;
+          break;
+        }
+        subvalue = normalized.slice(index - 2, index);
+        if (index === last && (subvalue === "AI" || subvalue === "OI")) {
+          secondary += "S";
+        } else {
+          primary += "S";
+          secondary += "S";
+        }
+        if (next === "S") {
+          index++;
+        }
+        index++;
+        break;
+      case "T":
+        if (next === "I" && nextnext === "O" && characters[index + 3] === "N") {
+          primary += "X";
+          secondary += "X";
+          index += 3;
+          break;
+        }
+        subvalue = normalized.slice(index + 1, index + 3);
+        if (next === "I" && nextnext === "A" || next === "C" && nextnext === "H") {
+          primary += "X";
+          secondary += "X";
+          index += 3;
+          break;
+        }
+        if (next === "H" || next === "T" && nextnext === "H") {
+          if (isGermanic || (nextnext === "O" || nextnext === "A") && characters[index + 3] === "M") {
+            primary += "T";
+            secondary += "T";
+          } else {
+            primary += "0";
+            secondary += "T";
+          }
+          index += 2;
+          break;
+        }
+        if (next === "T" || next === "D") {
+          index++;
+        }
+        index++;
+        primary += "T";
+        secondary += "T";
+        break;
+      case "V":
+        if (next === "V") {
+          index++;
+        }
+        primary += "F";
+        secondary += "F";
+        index++;
+        break;
+      case "W":
+        if (next === "R") {
+          primary += "R";
+          secondary += "R";
+          index += 2;
+          break;
+        }
+        if (index === 0) {
+          if (vowels.test(next)) {
+            primary += "A";
+            secondary += "F";
+          } else if (next === "H") {
+            primary += "A";
+            secondary += "A";
+          }
+        }
+        if ((previous === "E" || previous === "O") && next === "S" && nextnext === "K" && (characters[index + 3] === "I" || characters[index + 3] === "Y") || // Maybe a bug? Shouldn't this be general Germanic?
+        normalized.slice(0, 3) === "SCH" || index === last && vowels.test(previous)) {
+          secondary += "F";
+          index++;
+          break;
+        }
+        if (next === "I" && (nextnext === "C" || nextnext === "T") && characters[index + 3] === "Z") {
+          primary += "TS";
+          secondary += "FX";
+          index += 4;
+          break;
+        }
+        index++;
+        break;
+      case "X":
+        if (!(index === last && // Bug: IAU and EAU also match by AU
+        // (/IAU|EAU/.test(normalized.slice(index - 3, index))) ||
+        previous === "U" && (characters[index - 2] === "A" || characters[index - 2] === "O"))) {
+          primary += "KS";
+          secondary += "KS";
+        }
+        if (next === "C" || next === "X") {
+          index++;
+        }
+        index++;
+        break;
+      case "Z":
+        if (next === "H") {
+          primary += "J";
+          secondary += "J";
+          index += 2;
+          break;
+        } else if (next === "Z" && (nextnext === "A" || nextnext === "I" || nextnext === "O") || isSlavoGermanic && index > 0 && previous !== "T") {
+          primary += "S";
+          secondary += "TS";
+        } else {
+          primary += "S";
+          secondary += "S";
+        }
+        if (next === "Z") {
+          index++;
+        }
+        index++;
+        break;
+      default:
+        index++;
+    }
+  }
+  return [primary, secondary];
+}
+
 // packages/core/src/entity/names.ts
 var NONE = { given: "different", surname: "different", swapped: false, score: 0 };
 function foldWord(s) {
@@ -3707,12 +3844,12 @@ function foldName(name) {
   const key2 = typeof name === "string" || !name ? `w\0${name ?? ""}` : `p\0${name.first}\0${name.last}\0${name.full}`;
   const hit = cache.get(key2);
   if (hit) return hit;
-  const folded = fold(typeof name === "string" || !name ? parseName(name) : name);
+  const folded = fold2(typeof name === "string" || !name ? parseName(name) : name);
   if (cache.size > 5e4) cache.clear();
   cache.set(key2, folded);
   return folded;
 }
-function fold(parts) {
+function fold2(parts) {
   if (writtenSurnameFirst(parts.full)) {
     const syl = transliterate(parts.full, { syllables: true }).toLowerCase().split(/[^a-z]+/).filter(Boolean);
     if (syl.length < 2)
@@ -4009,8 +4146,8 @@ function accountKind(a) {
   const name = (a.name ?? "").trim();
   if (a.business && (!name || BRAND_WORDS.test(name) || BRAND_WORDS.test(a.category ?? ""))) return "brand";
   if (name && BRAND_WORDS.test(name)) return "brand";
-  const words = name.replace(/[^\p{L}\s'.-]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
-  if (words.length >= 2) return "person";
+  const words2 = name.replace(/[^\p{L}\s'.-]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
+  if (words2.length >= 2) return "person";
   if (a.business) return "brand";
   return "unknown";
 }
@@ -4131,6 +4268,9 @@ var PERSONAL_EMAIL_DOMAINS = /* @__PURE__ */ new Set([
   "zoho.com",
   "zohomail.com"
 ]);
+function domainLabel(domain) {
+  return getDomainWithoutSuffix2(domain.trim().toLowerCase()) ?? void 0;
+}
 var PERSONAL_MAIL_BRANDS = /* @__PURE__ */ new Set([
   "yahoo",
   "hotmail",
@@ -4146,9 +4286,9 @@ function isPersonalEmailDomain(domain) {
   const d = (domain ?? "").trim().toLowerCase();
   if (!d) return false;
   if (PERSONAL_EMAIL_DOMAINS.has(d)) return true;
-  const registrable = getDomain(d) ?? d;
+  const registrable = getDomain2(d) ?? d;
   if (PERSONAL_EMAIL_DOMAINS.has(registrable)) return true;
-  const brand = getDomainWithoutSuffix(d);
+  const brand = getDomainWithoutSuffix2(d);
   return !!brand && PERSONAL_MAIL_BRANDS.has(brand);
 }
 function sigmoid(x) {
@@ -4168,13 +4308,13 @@ function parsed(raw) {
 function incomingName(inc) {
   return inc.firstName || inc.lastName ? nameFromParts(inc.firstName, inc.lastName) : parsed(inc.displayName);
 }
-var fold2 = (s) => transliterate(s).toLowerCase();
+var fold3 = (s) => transliterate(s).toLowerCase();
 function isPlaceholderName(p) {
   if (p.namePlaceholder) return true;
   if (!p.displayName || p.displayName.includes("@") || p.displayName === "Unknown") return true;
   if (!p.primaryEmail) return false;
   if (p.displayName !== p.displayName.toLowerCase()) return false;
-  const squash = (x) => fold2(x).replace(/[\s._+-]/g, "");
+  const squash = (x) => fold3(x).replace(/[\s._+-]/g, "");
   const local = p.primaryEmail.slice(0, p.primaryEmail.lastIndexOf("@")).replace(/\+.*$/, "");
   return squash(p.displayName) === squash(local);
 }
@@ -4187,9 +4327,9 @@ function emailEvidence(rawEmail, name, org, orgDomains, fuzzy = true) {
   if (name.first && name.last) {
     const local = emailLocalPart(email).replace(/\+.*$/, "").replace(/[\d._-]+/g, " ").trim();
     const compact2 = local.replace(/\s+/g, "");
-    const first = fold2(name.first).replace(/[^a-z]/g, "");
+    const first = fold3(name.first).replace(/[^a-z]/g, "");
     const canon = canonicalFirstName(name.first).replace(/[^a-z]/g, "");
-    const last = fold2(name.last).replace(/[^a-z]/g, "");
+    const last = fold3(name.last).replace(/[^a-z]/g, "");
     const folded = foldName(name);
     const lasts = [
       ...new Set([last, folded.surnames.join(""), ...folded.surnames].filter((l) => l.length >= 2))
@@ -4407,7 +4547,8 @@ function resolveIdentity(inc, ctx) {
   const slug = linkedInSlug(inc.linkedinUrl);
   const memberId = inc.linkedinMemberId || void 0;
   const phones = [...new Set((inc.phones ?? []).filter(Boolean))];
-  if (email && isRoleAddress(email) && !slug && !memberId) return { kind: "role" };
+  if (email && isRoleAddress(email) && !slug && !memberId && !personNamedOnSharedInbox(incomingName(inc).full, email))
+    return { kind: "role" };
   const people = ctx.people.filter((p) => p.id !== inc.personId && !rejected(ctx, inc.personId, p.id));
   const incName = incomingName(inc);
   const profile = { linkedinSlug: slug, linkedinMemberId: memberId };
@@ -4497,7 +4638,308 @@ function sameMailboxOtherName(owner, incName, people, ctx) {
   return out;
 }
 
+// packages/core/src/entity/notPerson.ts
+var STRONG_SIGNALS = /* @__PURE__ */ new Set([
+  "bulk_address",
+  "role_address",
+  "ats",
+  "notification_domain",
+  "www_host",
+  "machine_address",
+  "org_name",
+  "bulk_headers"
+]);
+var BY_ITS_OWN_WORDS = /* @__PURE__ */ new Set([
+  "bulk_address",
+  "role_address",
+  "ats",
+  "notification_domain",
+  "bulk_headers"
+]);
+var MAIL_HOSTS = new Set(
+  [
+    "e em news newsletter newsletters reply replies bounce bounces mailer mailing marketing update updates alert",
+    "alerts notify notification notifications noreply no-reply mg send sender msg message messages t go click",
+    "link links comms communications engage campaign campaigns promo offers edm txn transactional crm announce"
+  ].join(" ").split(" ")
+);
+function isInstitutionDomain(domain) {
+  return /(^|\.)(edu|ac|gov|mil)(\.[a-z]{2})?$|\.k12\.[a-z]{2}\.us$|\.sch\.uk$|(^|\.)(edu|gov|gob|gouv)\.[a-z]{2}$/.test(
+    domain
+  );
+}
+function isMachineLocalPart(local) {
+  const l = local.toLowerCase();
+  if (l.length >= 48) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/.test(l)) return true;
+  if (/^[0-9a-f]{24,}$/.test(l) && /\d/.test(l) && /[a-f]/.test(l)) return true;
+  return /^(reply|replies|bounce|bounces|unsub|unsubscribe)[+._-].{6,}$/.test(l);
+}
+function isGeneratedLocalPart(local) {
+  const l = local.toLowerCase();
+  if (/^\d+$/.test(l)) return false;
+  if (/^[a-z][a-z0-9]*[._+-]\d{6,}$/.test(l)) return true;
+  if (/(^|\D)1[5-9]\d{8}(\d{3})?(\D|$)/.test(l)) return true;
+  return /^[0-9a-f]{12,}$/.test(l) && /[a-f]/.test(l);
+}
+function addressSignals(email, name, shape) {
+  const out = [];
+  const e = normalizeEmail(email);
+  if (!e.includes("@")) return out;
+  const local = emailLocalPart(e);
+  const bare = local.replace(/\+.*$/, "");
+  const domain = emailDomain(e);
+  const named = personNamedOnSharedInbox(name, e);
+  if (isBulkLocalPart(local)) out.push("bulk_address");
+  if (isAtsSender(e)) out.push("ats");
+  if (isNotificationDomain(domain)) out.push("notification_domain");
+  const shared = isRoleLocalPart(local) || isRoleAddress(e) || isGenericLocalPart(local) && isAutomatedSender(e, {}, [], name ?? void 0);
+  const label = domainLabel(domain) ?? "";
+  const brand = !!label && label.length >= 3 && bare.replace(/[._-]/g, "") === label && !isPersonalEmailDomain(domain) && shape !== "person" && shape !== "plausible";
+  if ((shared && !named || brand) && !out.includes("bulk_address")) out.push("role_address");
+  const registrable = getDomain3(domain) ?? domain;
+  const sub = domain.length > registrable.length ? domain.slice(0, domain.length - registrable.length - 1) : "";
+  const subLabels = sub ? sub.split(".") : [];
+  if (subLabels.includes("www")) out.push("www_host");
+  if (isMachineLocalPart(local)) out.push("machine_address");
+  const numbered = isPersonalEmailDomain(domain) || isInstitutionDomain(domain);
+  if (!numbered && isGeneratedLocalPart(bare)) out.push("generated_address");
+  if (!numbered && subLabels.some((l) => MAIL_HOSTS.has(l))) out.push("mail_host");
+  if (shape === "none" && out.includes("generated_address")) out.push("no_name");
+  return out;
+}
+var ONE_WAY_MIN = 3;
+function personVerdict(ev) {
+  const email = ev.email?.includes("@") ? ev.email : void 0;
+  const reading = readName(ev.name, email);
+  const shape = reading.shape;
+  const signals = [];
+  if (email) signals.push(...addressSignals(email, ev.name, shape));
+  if (email && (ev.headers || ev.labels) && !signals.some((s) => BY_ITS_OWN_WORDS.has(s)) && isAutomatedSender(email, ev.headers ?? {}, ev.labels ?? [], ev.name ?? void 0))
+    signals.push("bulk_headers");
+  if (shape === "org") signals.push("org_name");
+  if (shape === "long") signals.push("long_name");
+  if ((ev.inbound ?? 0) >= ONE_WAY_MIN && (ev.outbound ?? 0) === 0) signals.push("one_way");
+  signals.sort((a, b) => Number(STRONG_SIGNALS.has(b)) - Number(STRONG_SIGNALS.has(a)));
+  const acted = !!ev.acted || (ev.outbound ?? 0) > 0;
+  if (ev.hasLinkedIn || !email) return { notPerson: false, signals, name: shape };
+  if (acted) return { notPerson: signals.some((s) => BY_ITS_OWN_WORDS.has(s)), signals, name: shape };
+  if (signals.some((s) => STRONG_SIGNALS.has(s))) return { notPerson: true, signals, name: shape };
+  const weak = signals.filter((s) => !STRONG_SIGNALS.has(s));
+  if (shape === "person")
+    return {
+      notPerson: weak.includes("generated_address") && weak.includes("mail_host"),
+      signals,
+      name: shape
+    };
+  return { notPerson: weak.length >= 2, signals, name: shape };
+}
+function isNotAPerson(email, name, ev = {}) {
+  return personVerdict({ ...ev, email, name }).notPerson;
+}
+
+// packages/core/src/pipeline/introductions.ts
+var DESC = "(?:(?:my|our|his|her|their)\\s+)?(?:(?:old|former|good|dear|great|close|wonderful)\\s+)?(?:(?:friend|colleague|teammate|coworker|co-worker|advisor|adviser|mentor|manager|boss|partner|classmate|roommate|cofounder|co-founder|student)\\s+)?(?:(?:professor|prof\\.?|dr\\.?|mr\\.?|ms\\.?|mrs\\.?)\\s+)?";
+var MODAL = "(?:should|must|need\\s+to|have\\s+to|ought\\s+to|gotta|have\\s+got\\s+to|'ve\\s+got\\s+to|will\\s+want\\s+to|'ll\\s+want\\s+to|might\\s+want\\s+to|may\\s+want\\s+to|really\\s+should|definitely\\s+should|would\\s+enjoy|'d\\s+enjoy|will\\s+enjoy|'ll\\s+enjoy|'ll\\s+love|will\\s+love)(?:\\s+(?:really|definitely|absolutely|totally|honestly|probably|also))?";
+var CC_STATE = "(?:cc'?d|cc'?ed|cced|copied|on\\s+cc|in\\s+cc|on\\s+(?:this|the)\\s+(?:thread|email|chain)|added(?:\\s+here)?|included|looped\\s+in|on\\s+here|reading\\s+along(?:\\s+on\\s+cc)?)";
+var STUDENT_WORD = "(?:student|junior|sophomore|senior|freshman|undergrad|mentee|candidate|kid)\\b(?!\\s+(?:engineer|manager|associate|analyst|vp|director|designer|partner|scientist|consultant|developer|researcher|lead|banker|trader|recruiter|product|software|data))";
+var BEFORE_NAME = [
+  // "Meet Sam", "please meet Sam", "you should meet Sam", "I'd like you to meet Sam", "I wanted you to meet my
+  // former colleague Sam"
+  new RegExp(
+    `(?:^\\s*(?:(?:and|also|so|now|hi|hey)\\s+)*(?:please\\s+)?|\\bplease\\s+(?:also\\s+)?|\\byou(?:\\s+(?:two|both|all|guys))?\\s+${MODAL}\\s+(?:to\\s+)?(?:also\\s+)?|\\b(?:like|love|want|wanted|get|getting|invite|encourage|asked?)\\s+(?:for\\s+)?you(?:\\s+(?:two|both))?\\s+to\\s+(?:also\\s+)?)(?:meet|get\\s+to\\s+know)\\s+${DESC}$`
+  ),
+  // "introducing you to Sam", "I'd like to introduce Sam", "an introduction to José", "making an intro to Olu"
+  new RegExp(`\\b(?:introduc(?:e|es|ed|ing)|presenting)\\s+(?:you\\s+(?:both\\s+|two\\s+)?to\\s+)?${DESC}$`),
+  new RegExp(`\\bintro(?:duction)?s?\\s+(?:to|for|with)\\s+${DESC}$`),
+  // "connecting you with Kai", "putting you in touch with Marcus", "you have been matched with José"
+  new RegExp(
+    `\\b(?:connect(?:s|ed|ing)?|put(?:ting)?\\s+(?:you\\s+)?in\\s+touch|match(?:ed)?|hook(?:s|ed|ing)?\\s+(?:you\\s+)?up)\\s+(?:you\\s+(?:both\\s+|two\\s+)?)?(?:with|to)\\s+${DESC}$`
+  ),
+  // "you should talk to Ana", "I'd also suggest you talk to David", "for McKinsey questions talk to Siobhan"
+  new RegExp(
+    `(?:^\\s*(?:(?:and|also|so|definitely|honestly|really)\\s+)*|\\b(?:you|u)\\s+(?:${MODAL}|could|can)\\s+(?:also\\s+)?|\\b(?:suggest|recommend)\\s+(?:that\\s+)?(?:you\\s+)?(?:also\\s+)?|\\bquestions?\\s+|\\bworth\\s+|\\b(?:out\\s+of|from|enjoy|benefit\\s+from|value\\s+in)\\s+)(?:talk(?:ing)?|speak(?:ing)?|chat(?:ting)?|connect(?:ing)?|get(?:ting)?\\s+in\\s+touch)\\s+(?:to|with)\\s+${DESC}$`
+  ),
+  // "looping in Ana", "cc'ing Rui", "I've cc'd Olu", "adding Nadia", "copying eli"
+  new RegExp(
+    `\\b(?:loop(?:s|ed|ing)?\\s+in|add(?:s|ed|ing)?|bring(?:s|ing)?\\s+in|cc(?:'?(?:s|ed|d|ing))?|cc-ing|copy(?:ing)?|copied)\\s+(?:in\\s+)?${DESC}$`
+  ),
+  // "pointing you to Ana", "handing you over to Priya", "I'd refer you to Kofi"
+  new RegExp(
+    `\\b(?:point(?:s|ed|ing)?|send(?:s|ing)?|sent|pass(?:es|ed|ing)?|hand(?:s|ed|ing)?|refer(?:s|red|ring)?|direct(?:s|ed|ing)?)\\s+(?:you|u|this(?:\\s+one)?|it)\\s+(?:along\\s+|over\\s+|on\\s+|off\\s+)?(?:to|toward|towards)\\s+${DESC}$`
+  ),
+  // "you're gonna love eli", "you will like Sam"
+  new RegExp(
+    `\\b(?:you're|you\\s+are|ur|you'll|you\\s+will|u\\s+will|u'll)\\s+(?:gonna\\s+|going\\s+to\\s+|really\\s+)?(?:love|like|enjoy)\\s+(?:meeting\\s+|talking\\s+to\\s+)?${DESC}$`
+  ),
+  // "the person you want for rates questions is Marcus", "the one to ask about fraud is Ana"
+  new RegExp(
+    `\\b(?:person|one|guy|people|folks)\\s+(?:you\\s+(?:want|need|should\\s+(?:talk\\s+to|ask|meet))|to\\s+(?:ask|talk\\s+to|speak\\s+(?:to|with)))\\b[^.!?]{0,40}?\\s(?:is|are)\\s+${DESC}$`
+  ),
+  // "+Marcus"
+  /^\s*\+\s*$/,
+  // "Alex, this is Mark", "here is Sam"
+  new RegExp(`^\\s*(?:(?:and|also)\\s+)?(?:this\\s+is|here\\s+is|here's)\\s+${DESC}$`)
+];
+var AROUND_NAME = [
+  [
+    new RegExp(
+      `\\b(?:loop(?:s|ed|ing)?|bring(?:s|ing)?|brought|add(?:s|ed|ing)?|pull(?:s|ed|ing)?)\\s+${DESC}$`
+    ),
+    /^\s+(?:in|into|here)\b(?!\s+on\s+(?:your|the|our|my)\b)/
+  ],
+  // "Alex, say hello to Kenji"; not "say hi to Kenji for me"
+  [
+    /(?:^|\byou\s+should\s+|\bplease\s+|,\s*)\s*say\s+(?:hi|hello|hey)\s+to\s+$/,
+    /^(?!(?:\s+[\p{L}'-]+)?\s+(?:for|when|if|at|from|tomorrow|tonight|on)\b)/u
+  ],
+  // "I thought you and Nadia should meet", "you and Kai would get along"
+  [
+    /\byou\s+(?:and|&)\s+$/,
+    /^(?:\s+[\p{L}'-]+)?\s+(?:should|must|need\s+to|have\s+to|ought\s+to|would|'d|will|'ll|could)\s+(?:really\s+|definitely\s+|totally\s+|also\s+|absolutely\s+)?(?:meet|talk|connect|chat|speak|get\s+(?:to\s+know|along|together|coffee)|know\s+each\s+other|hit\s+it\s+off|compare\s+notes)\b(?!\s+(?:(?:up\s+)?(?:at|in|outside|by)\s+(?:the|our|a|an|\d|reception)|tomorrow|tonight|today|on\s+(?:mon|tue|wed|thu|fri|sat|sun)))/u
+  ],
+  [
+    new RegExp(`\\b(?:asked|told)\\s+${DESC}$`),
+    /^\s+(?:to\s+(?:help|chat|talk|connect|meet|speak|share|join|jump\s+in|chime\s+in|weigh\s+in|get\s+in\s+touch|reach\s+out|email|contact|write|call)|about\s+you|you(?:'d|\s+would|\s+might)\b)/
+  ]
+];
+var AFTER_NAME = [
+  // "Kai (cc'd)", "Mei Lin (cc)", "Grace (copied)", "talk to Siobhan, cc'd here", "Sam's on cc now",
+  // "(David) is copied"; not "Nadia is cc'd for the paperwork"
+  new RegExp(
+    `^\\)?(?:\\s+[\\p{L}'-]+)?(?:\\s+(?:and|&)\\s+[\\p{L}'-]+)?\\s*(?:\\(\\s*(?:also\\s+)?(?:cc|${CC_STATE})(?:\\s+here)?\\s*\\)|,\\s*(?:who\\s+(?:is|'s)\\s+)?${CC_STATE}(?:\\s+here)?\\b|(?:\\s+is|'s|\\s+has\\s+been)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now))?)(?!\\s*,?\\s*(?:and|&)\\s+(?:i|me|myself)\\s+(?:both\\s+|also\\s+|really\\s+|just\\s+)*(?:enjoyed|loved|liked|appreciated|saw|read|reviewed|watched|attended|noticed|heard|judged|interviewed|will|'ll|are|am|would|'d|can|could|look|wanted|want|need|have\\s+(?:reviewed|read|seen|been\\s+(?:reviewing|reading|looking))|were\\s+(?:so\\s+|really\\s+|both\\s+)*(?:impressed|thrilled|blown|delighted|excited|happy|glad|sorry))\\b)(?!\\s*(?:for|so|since|because|as|in\\s+case|to\\s+(?!share|help|answer|talk|chat|walk|tell|explain|give|offer|introduce|connect|meet))\\b)(?!\\s*(?:and\\s+)?(?:will|can|'ll|is\\s+going\\s+to|would)\\s+(?:send|forward|process|handle|share\\s+the|book|schedule|set\\s+up|confirm|add\\s+you|coordinate|bring|walk\\s+you|run\\s+the|track|file)\\b)(?!\\s*(?:and\\s+)?(?:has|have|had|already|just)\\s+(?:already\\s+)?(?:submitted|sent|signed|approved|confirmed|filed|shared|forwarded|reviewed|booked|scheduled|processed)\\b)`,
+    "u"
+  ),
+  // "you will find Ana on cc", "dana is on here too", "Siobhan's email is on this thread"
+  /^(?:\s+[\p{L}'-]+)?(?:'s\s+(?:email|address)\s+is|\s+is|'s)?\s+(?:also\s+|now\s+)?(?:on\s+cc|on\s+here|reading\s+along|on\s+(?:this|the)\s+(?:thread|email|chain))(?:\s+(?:too|now|as\s+well))?\s*(?:[,.!;]|and\b|$)/u,
+  // "Sam said yes", "Kai is happy to talk to you", "José agreed to a conversation", "Ana said she would be glad",
+  // "I spoke to Marcus and he's happy to chat"
+  /^(?:\s+[\p{L}'-]+)?(?:,?\s+and\s+(?:he|she|they))?\s*(?:(?:is|'s|would\s+be|will\s+be|said\s+(?:she|he|they)(?:'d|\s+would)\s+be|is\s+more\s+than)\s+(?:(?:very|really|super|more\s+than|so)\s+)?(?:happy|glad|keen|willing|open|delighted|excited|game)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer|hop|grab)|said\s+yes|agreed\s+to\s+(?:a\s+)?(?:chat|call|talk|conversation|connect|meet|help|speak)|is\s+expecting|knows\s+you\s+(?:might|will|may)|offered\s+to\s+(?:talk|chat|help|speak|meet)|was\s+kind\s+enough\s+to)/u,
+  // "Rui is your person", "Ana is the best person to ask"
+  /^(?:\s+[\p{L}'-]+)?\s*(?:is|'s|would\s+be|will\s+be)\s+(?:your|the\s+(?:right|best|perfect|ideal)|the|a\s+(?:great|good|perfect))\s+(?:person|guy|contact|go-to|one|resource|expert|egg|sounding\s+board)\s*(?:to\s+(?:ask|talk|speak|contact|reach|email)|for\b|i\s+(?:mentioned|told)|$|[,.!;])/u,
+  // "Siobhan is at McKinsey and offered to share her experience"
+  /^[^.!?]{0,60}?\b(?:has\s+(?:kindly\s+)?)?(?:offered|agreed|volunteered)\s+to\s+(?:talk|chat|help|speak|meet|share|answer|walk|run|do|give|be\s+your)/u,
+  // "Rui runs the platform team and is now cc'd", "Marcus has been at Goldman for six years and is on this thread"
+  new RegExp(
+    `^[^.!?]{0,70}?\\band\\s+(?:is|'s|are)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:[.!,;]|$)`,
+    "u"
+  ),
+  // "Sam and Rui are both at Contoso and would be glad to talk", "Mark is our design lead and happy to chat"
+  /^[^.!?]{0,60}?\b(?:(?:would|'d|will|'ll)\s+be|is|are|and)\s+(?:very\s+|more\s+than\s+|really\s+|super\s+)?(?:happy|glad|keen|delighted|willing)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer)/u,
+  // "Tom is the person I mentioned", "Olu is the friend I mentioned"
+  /^(?:\s+[\p{L}'-]+)?\s*(?:\([^)]*\)\s*)?(?:is|was)\s+the\s+(?:[\p{L}'-]+\s+){0,3}?(?:i|we)\s+(?:mentioned|told\s+you\s+about|spoke\s+(?:about|of)|was\s+telling\s+you\s+about)/u
+];
+var GENERIC_CUES = [
+  /\bintroduc(?:e|es|ed|ing)\s+(?:you|y'all|both\s+of\s+you|you\s+both|you\s+two|the\s+two\s+of\s+you|each\s+other)\b(?!rsel)/,
+  /\b(?:make|makes|making|made|do|doing)\s+(?:an?\s+|the\s+|this\s+)?(?:quick\s+|brief\s+|virtual\s+|warm\s+|e-?mail\s+)?intro(?:duction)?s?\b/,
+  /\b(?:quick|brief|virtual|warm|e-?mail|double\s+opt-?in)\s+intro(?:duction)?s?\b/,
+  /\bconnect(?:ing)?\s+(?:you\s+(?:two|both|all|here|as\s+promised)\b|the\s+two\s+of\s+you|you\s*$)/,
+  /\bput(?:ting)?\s+you\s+(?:two\s+|both\s+)?in\s+touch\b/,
+  /\byou\s+(?:two|both|all)\s+(?:should|need\s+to|must|have\s+to|gotta|ought\s+to|will|'ll|would|can|could|might)\s+(?:really\s+|definitely\s+|totally\s+|also\s+)?[\p{L}]+/u,
+  /\blet\s+you\s+(?:two|both)\b/,
+  /\bfor\s+you\s+(?:two|both)\s+to\b/,
+  /\b(?:he|she|they)\b[^.!?]{0,60}?\b(?:offered|agreed|volunteered)\s+to\s+(?:talk|chat|help|speak|meet|share|answer|be\s+your)/,
+  /\b(?:he|she|they)\s+(?:said\s+(?:he|she|they)\s+)?(?:would|'d|will|'ll)\s+love\s+to\s+(?:hear|chat|talk|meet|help|connect)\b/,
+  // "He founded Adeyemi & Co. and is copied here", "He is copied on this email"
+  new RegExp(
+    `\\b(?:he|she|they)\\b[^.!?]{0,60}?\\b(?:is|are|'s|'re|has\\s+been)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:and\\b|[,.!:;]|$)`
+  ),
+  /\b(?:person|name|contact)s?\s+for\s+your\s+list\b/,
+  /\bput(?:ting)?\b[^.!?]{0,40}?\bon\s+(?:this|the\s+same|a|one)\s+(?:thread|email|chain)\b/,
+  new RegExp(`\\b(?:he|she|they)\\b[^.!?]{0,60},\\s*${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`),
+  /\b[\p{L}'-]+\s+and\s+you\s+(?:need|should|have|ought)\s+to\s+(?:talk|meet|connect|chat)\b/u,
+  /\b(?:find|see)\s+(?:him|her|them)\s+(?:on\s+cc|copied|cc'?d|here|on\s+(?:this|the)\s+(?:thread|email))\b/,
+  /\b(?:copied|cc'?d|cc'?ing|looped\s+in|added|adding|introducing|meet)\s+(?:two|three|a\s+few|some|a\s+couple\s+of)\s+(?:friends|people|colleagues|folks|contacts|names)\b/,
+  new RegExp(`^\\s*(?:and\\s+)?(?:is|are)\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+here)?\\s*[.!]?\\s*$`),
+  /\b(?:you\s+(?:and|&)\s+[\p{L}'-]+|you\s+(?:two|both))\s+(?:would|will|'d|'ll|should)\s+(?:really\s+)?(?:get\s+along|hit\s+it\s+off|click|have\s+(?:a\s+lot|plenty|lots)\s+to\s+(?:talk|discuss))/u,
+  // "he'd be happy to talk", "said she'd make time for you"
+  /\b(?:he|she|they)(?:'d|\s+would|'s|\s+is|\s+are|'re)\s+(?:be\s+)?(?:very\s+|more\s+than\s+|really\s+)?(?:happy|glad|keen|willing|open|delighted)\s+to\s+(?:talk|chat|help|connect|speak|meet|share|answer)|\b(?:he|she|they)(?:'d|\s+would|'ll|\s+will)\s+(?:make|find)\s+(?:some\s+)?time\b/,
+  /\bover\s+to\s+you\s+(?:two|both)\b/,
+  /\btake\s+it\s+from\s+here\b/,
+  /\b(?:i'?ll|i\s+will|let\s+me)\s+(?:now\s+)?(?:step\s+back|bow\s+out|get\s+out\s+of\s+the\s+way|drop\s+off(?:\s+(?:the|this)\s+thread)?)\b/,
+  /\b(?:should|ought\s+to)\s+know\s+each\s+other\b/,
+  /\b(?:people|folks|friends|contacts|someone|somebody|a\s+person|a\s+friend|a\s+colleague)\s+(?:to\s+meet|you\s+should\s+(?:meet|talk\s+to|know|speak\s+(?:to|with))|worth\s+(?:meeting|knowing|talking\s+to)|to\s+(?:know|talk\s+to))\b/,
+  /\bexpecting\s+(?:your|you\b|to\s+hear)/,
+  new RegExp(
+    `\\b(?:both|they|he|she)(?:\\s+(?:are|is|have\\s+been|has\\s+been)|'re|'s)?\\s+(?:now\\s+|also\\s+)?${CC_STATE}(?:\\s+(?:here|now|on\\s+(?:this|the)\\s+(?:thread|email|chain|note)))?\\s*(?:and\\b(?!\\s+(?:will|can|'ll))|[,.!:;]|$)`
+  ),
+  new RegExp(
+    `\\b(?:he|she|they)\\s+(?:is|'s|are)\\s+(?:a|an)\\s+(?:[\\p{L}'&-]+\\s+){0,4}?${STUDENT_WORD}`,
+    "u"
+  ),
+  /\b(?:he|she|they)\s+knows?\s+you\s+(?:might|will|may)\b/,
+  /\bhere\s+is\s+the\s+(?:student|junior|sophomore|senior|freshman|candidate|mentee)\b/,
+  /\b(?:the|a|my|our)\s+(?:[\p{L}'-]+\s+){0,3}?(?:student|junior|sophomore|senior|freshman|undergrad|mentee|candidate|kid)(?:\s+(?:founder|engineer|researcher|designer|developer|builder))?\s+(?:i|we)\s+(?:mentioned|told\s+you\s+about|mentor|spoke\s+(?:about|of))\b/u
+];
+var THANKS = "(?:thanks|thank\\s+(?:you|u|ya)|thanku|thx|thnx|ty|tysm|many\\s+thanks|much\\s+appreciated|appreciate[ds]?|grateful|gracias|merci|danke|grazie|obrigad[oa])";
+var INTRO_OBJECT = "(?:intro(?:duction)?s?\\b(?!\\s+to\\s+(?:the|our|my|a|an|this|that|your)\\b|\\s+(?:request|ask|offer)s?\\b)|introducing\\s+(?:us|me)|presentacion|connection|connecting\\s+(?:us|me)|loop(?:ing)?\\s+me\\s+in|the\\s+cc|cc'?ing\\s+me|thinking\\s+of\\s+me|putting\\s+us\\s+in\\s+touch|(?:the\\s+)?match|pairing|referral|setting\\s+(?:this|it|us)\\s+up|making\\s+this\\s+happen)";
+var INTRO_THANKS = [
+  /\b(?:for|on|re|about)\s+the\s+(?:kind\s+|warm\s+|quick\s+|lovely\s+)?intro(?:duction)?\b(?!\s+to\s+(?:the|our|my|a|an|this|that|your)\b|\s+(?:request|ask|offer)s?\b)/,
+  new RegExp(`\\b${THANKS}\\b[^.!?]{0,40}?\\b${INTRO_OBJECT}`),
+  /\b(?:great|lovely|wonderful|perfect|fantastic|awesome|amazing|kind|nice|thoughtful|generous)\s+(?:intro(?:duction)?|connection)\b/,
+  /\b(?:connected|introduced)\s+us\b|\bput\s+us\s+in\s+touch\b|\bany\s+friend\s+of\b/
+];
+var BARE_THANKS = new RegExp(
+  `^\\s*(?:(?:and|haha|lol|oh|ah|aw+|wow|omg|ok|okay)\\s+)*${THANKS}(?:\\s+(?:so\\s+much|again|a\\s+lot|a\\s+ton|a\\s+million|both|as\\s+always|as\\s+ever|once\\s+again))?(?:\\s+[\\p{L}'-]+)?\\s*[!.]*\\s*$`,
+  "u"
+);
+var ADMIN_PURPOSE = new RegExp(
+  [
+    "\\bfor\\s+(?:the\\s+|your\\s+|any\\s+)?(?:paperwork|visibility|awareness|context|reference|records?|onboarding|logistics|forms?|offer\\s+letter|background\\s+check|benefits|payroll|reimbursements?|expenses?|invoices?|badges?|compliance|approval|sign-?off|fyi)\\b",
+    "\\bfor\\s+(?:the\\s+|your\\s+|any\\s+)?(?:contract|paperwork|legal|visa|tax|payroll|benefits|housing|relocation|logistics|travel|billing|grading)\\s+questions?\\b",
+    "\\bfyi\\b|\\bkeep(?:ing)?\\s+(?:[\\p{L}'-]+\\s+){1,2}in\\s+the\\s+loop\\b",
+    // "so he's in the loop on the judging schedule", "to keep her posted", "so he's aware of the regrade"
+    "\\bso\\s+(?:that\\s+)?(?:he|she|they)(?:'s|'re|\\s+is|\\s+are|\\s+stays?|\\s+can\\s+stay)\\s+(?:also\\s+)?(?:in\\s+the\\s+loop|aware|informed|up\\s+to\\s+speed|in\\s+the\\s+know|across|posted)\\b",
+    "\\bkeep(?:s|ing)?\\s+(?:him|her|them|[\\p{L}'-]+)\\s+(?:posted|informed|updated|in\\s+the\\s+know|up\\s+to\\s+speed|aware)\\b",
+    "\\bso\\s+(?:that\\s+)?(?:he|she|they)\\s+(?:sees?|can\\s+see|gets?|hears?|is\\s+aware)\\b",
+    "\\bsince\\s+(?:he|she|they)(?:'s|'re|\\s+is|\\s+are)\\s+(?:coordinating|organizing|organising|handling|managing|approving|processing|in\\s+charge\\s+of)\\b",
+    "\\b(?:who|that)\\s+(?:handles|processes|manages|coordinates|owns|approves|will\\s+(?:handle|process|send|issue|book|update|file|approve)|can\\s+(?:process|issue|update|file|approve))\\s+(?:(?:our|the|your|all|any)\\s+)?(?:[\\p{L}-]+\\s+){0,2}?(?:applications?|paperwork|onboarding|logistics|forms?|badges?|payroll|benefits|reimbursements?|scheduling|travel|contracts?|i-9|invoices?|expenses?|grades?|access|laptop|accounts?)\\b",
+    "\\bfrom\\s+(?:(?:our|the)\\s+)?(?:hr|human\\s+resources|people\\s+ops|payroll|legal|facilities|benefits|it\\s+(?:team|department|office))\\b|\\b(?:on|in)\\s+(?:our|the)\\s+(?:hr|human\\s+resources|people\\s+ops|payroll|legal|facilities|benefits|it)\\s+(?:team|department|office)\\b",
+    "\\bto\\s+(?:process|sort\\s+out|issue|file|approve|finalize|finalise|update\\s+your)\\b",
+    "\\bso\\s+(?:he|she|they)\\s+(?:has|have|knows|can\\s+(?:update|process|send|issue|book|file|approve|add|track|confirm))\\b",
+    "\\b(?:has|have|holds|needs)\\s+your\\s+(?:[\\p{L}-]+\\s+){0,2}?(?:forms?|paperwork|receipts?|availability|address|documents?|contract|badge|invoices?|expenses?|details)\\b",
+    "\\b(?:cc'?d|copied|looped\\s+in|on\\s+cc|included)\\s+(?:as|since\\s+(?:he|she|they))\\s+(?:the\\s+|our\\s+)?(?:[\\p{L}-]+\\s+)?coordinat\\w*",
+    "\\bfor\\s+your\\s+(?:it\\s+)?(?:setup|set-up|laptop|access|accounts?|equipment)\\b",
+    "\\bquestions?\\s+about\\s+(?:the\\s+|your\\s+)?(?:deadlines?|dates?|logistics|paperwork|forms?|timing|start\\s+dates?|application\\s+(?:process|portal)|reimbursements?|housing|relocation|visas?)\\b"
+  ].join("|"),
+  "u"
+);
+
+// packages/core/src/style/card.ts
+var PLAIN = new Set(
+  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
+);
+var FILLER = new Set(
+  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
+    "|"
+  )
+);
+
+// packages/core/src/style/voice.ts
+var VOICE_NOTES_MAX = 8;
+var GLUE = new Set(
+  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
+    " "
+  )
+);
+var VOICE_DISTILL_SYSTEM = [
+  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
+  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
+  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
+  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
+  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
+].join("\n");
+var VOICE_JUDGE_SYSTEM = [
+  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
+  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
+  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
+].join("\n");
+
+// supabase/functions/_shared/voice/voice.ts
+import { z as z3 } from "npm:zod@3.25.76/v4";
+
 // supabase/functions/_shared/memory/memory.ts
+import { z as z2 } from "npm:zod@3.25.76/v4";
 var MEMORY_SYSTEM = [
   'Extract durable facts worth remembering for future conversations: preferences, constraints, details of goals, outcomes, and facts about specific people. Skip small talk and anything already in <known>. Each memory ≤ 200 characters, in third person about the user ("Prefers morning calls").',
   `Return {"memories": [{kind, text, person_name|null, importance: 0..1, quote}]}; quote must be the user's own words.`
@@ -5011,9 +5453,9 @@ function isHandle(name, email) {
   const squash = (x) => x.toLowerCase().replace(/[._+-]/g, "");
   return squash(t) === squash(emailLocalPart(email.toLowerCase()).replace(/\+.*$/, ""));
 }
-function notAPerson(email, name) {
+function notAPerson(email, name, acted = false) {
   if (!email?.includes("@")) return false;
-  return isRoleAddress(email) || isAtsSender(email) || isAutomatedSender(email, {}, [], name) || !!name && isRoleName(name);
+  return isNotAPerson(email, name, { acted });
 }
 function slugOf(i) {
   if (i.linkedinSlug) return i.linkedinSlug.toLowerCase();
@@ -5093,7 +5535,8 @@ async function resolveLocked(db2, userId, items, opts, result) {
   for (const i of items) {
     const pid = found(i);
     if (pid) known.push({ item: i, personId: pid });
-    else if (!(i.email && notAPerson(i.email, i.name) && !i.linkedinMemberId && !slugOf(i))) misses.push(i);
+    else if (!(i.email && notAPerson(i.email, i.name, i.acted ?? i.source === "contacts") && !i.linkedinMemberId && !slugOf(i)))
+      misses.push(i);
   }
   const names = /* @__PURE__ */ new Set();
   const lasts = /* @__PURE__ */ new Set();
@@ -5331,6 +5774,10 @@ async function suggestMerge(db2, userId, a, b, score, features) {
      where user_id = ${userId}::uuid and status = 'open'
        and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
   if (open.length) return;
+  const notPeople = await db2.sql`
+    select 1 from orbit.people
+     where user_id = ${userId}::uuid and id = any(${[a, b]}::uuid[]) and hidden_reason = 'not_person'`;
+  if (notPeople.length) return;
   await db2.sql`
     insert into orbit.merge_suggestions (user_id, person_a, person_b, score, features)
     values (${userId}::uuid, ${a}::uuid, ${b}::uuid, ${score}::real, ${features}::jsonb)`;
@@ -5865,13 +6312,13 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
     const from = m.fromStudent ? null : personOf.get(m.senderAccountId) ?? (oneToOne ? partnerPerson : null);
     const to = m.fromStudent ? others : [];
     const stamp = m.fromStudent ? partner?.accountId ?? null : m.senderAccountId || partner?.accountId || null;
-    const words = pipeline && text2 ? text2 : null;
+    const words2 = pipeline && text2 ? text2 : null;
     const [row] = await db2.sql`
       insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
                                   sent_at, snippet, body_text, social_account_id, has_words)
       values (${userId}::uuid, ${threadId}::uuid, ${platform}, ${m.messageId}, ${m.fromStudent ? "out" : "in"},
-              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words ? words.slice(0, 200) : null},
-              ${words}, ${stamp}, ${m.hasWords && !!text2})
+              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words2 ? words2.slice(0, 200) : null},
+              ${words2}, ${stamp}, ${m.hasWords && !!text2})
       on conflict (user_id, provider, external_id) do update set
         thread_id = excluded.thread_id,
         body_text = coalesce(orbit.messages.body_text, excluded.body_text),

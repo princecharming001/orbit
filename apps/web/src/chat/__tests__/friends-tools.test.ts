@@ -129,7 +129,7 @@ describe('friends tools against the fake orbit-api', () => {
     expect(env.kind).toBe('list');
     plainSummary(env);
     expect(env.summary).toMatch(
-      /1 friend on Orbit: Ana \(shares 120 people · 6 at your targets · knows 2 at Stripe\)/,
+      /1 friend on Orbit: Ana \(shares 120 people · close to 15 · 6 at your targets · knows 2 at Stripe\)/,
     );
     const m = modelResult('list_friends', env) as { data: Record<string, unknown> };
     const friends = m.data.friends as { name: string; shares: number; youShare: string }[];

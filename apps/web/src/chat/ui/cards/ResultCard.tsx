@@ -39,6 +39,7 @@ import {
   OutboxStatus,
   useSendWaitsOffline,
 } from '../../../components/DraftEditor';
+import { NeedsYouCard, useAskedQuestion } from '../../../components/NeedsYouCard';
 import { useOpenPrep } from '../../../components/people/PrepHost';
 import { PlatformMark, SocialCheckButton, SocialCheckResult } from '../../../components/SocialPeople';
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
@@ -47,6 +48,7 @@ import { db } from '../../../db/schema';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
 import { taglineOf } from '../../../engine/tagline';
+import { RETIRED_CARD_KINDS } from '../../../engine/today';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
@@ -1218,7 +1220,33 @@ function openLabel(s: Suggestion): string {
   if (s.outboundMessageId) return 'Review';
   if (s.kind === 'prep_brief') return 'Prep';
   if (s.kind.startsWith('confirm_')) return 'Answer';
+  if (s.kind === 'needs_you') return 'Answer';
   return 'Open';
+}
+
+/** A row's second line: what the card is about; a question someone asked, in their words. */
+function BriefReason({ s }: { s: Suggestion }) {
+  if (s.kind === 'needs_you') return <AskedLine s={s} />;
+  return (
+    <div className="text-[12.5px] text-ink-3 truncate mt-0.5" title={s.reasonText}>
+      {s.reasonText}
+    </div>
+  );
+}
+
+function AskedLine({ s }: { s: Suggestion }) {
+  const q = useAskedQuestion(s);
+  return (
+    <div className="text-[12.5px] text-ink-3 truncate mt-0.5" title={q} data-testid="brief-asked">
+      Asked: "{q}"
+    </div>
+  );
+}
+
+/** What a row opens to in place: the full card, or for a question someone asked, the answer box and the conversation. */
+function BriefBody({ s }: { s: Suggestion }) {
+  if (s.kind === 'needs_you' && !s.payload.closed) return <NeedsYouCard s={s} compact bare />;
+  return <SuggestionCard s={s} defaultOpen />;
 }
 
 function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggle: () => void }) {
@@ -1227,6 +1255,7 @@ function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggl
   const openPrep = useOpenPrep();
   // a card with one thing to do does it from the row: Prep opens the deck over the conversation
   const prep = s.kind === 'prep_brief' && person ? person : undefined;
+  const name = person?.displayName ?? (s.payload.personName as string | undefined);
   return (
     <li data-testid={`suggestion-${s.kind}`} className="min-w-0">
       <div className="flex items-center gap-2.5 py-1.5 min-w-0">
@@ -1239,16 +1268,16 @@ function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggl
         )}
         <div className="min-w-0 flex-1 leading-tight">
           <div className="flex items-center gap-1.5 min-w-0">
-            {person && (
+            {person ? (
               <Link to={`/people/${person.id}`} className="font-medium hover:underline truncate">
                 {person.displayName}
               </Link>
+            ) : (
+              name && <span className="font-medium truncate">{name}</span>
             )}
             {meta && <span className="shrink-0 text-[12px] text-ink-3">{meta.label}</span>}
           </div>
-          <div className="text-[12.5px] text-ink-3 truncate mt-0.5" title={s.reasonText}>
-            {s.reasonText}
-          </div>
+          <BriefReason s={s} />
         </div>
         <Button
           size="sm"
@@ -1269,17 +1298,34 @@ function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggl
         </Button>
       </div>
       {open && (
-        <div className="pb-2">
-          <SuggestionCard s={s} defaultOpen />
+        <div className="pb-2" data-testid="brief-body">
+          <BriefBody s={s} />
         </div>
       )}
     </li>
   );
 }
 
-/** The day's cards as one compact list, read live from the database; a row opens the full card in place. */
+/** "6 of 4 first messages" read wrong: past the goal, the count and the goal are said apart. */
+export function weekLine(sent: number, target: number): string {
+  const msgs = `first message${sent === 1 ? '' : 's'} this week`;
+  return sent >= target ? `${sent} ${msgs}, goal of ${target} met` : `${sent} of ${target} ${msgs}`;
+}
+
+/** The title's count, kept to the rows the card still lists ("66 things for today" while the student works). */
+function briefTitle(summary: string, left: number): string {
+  const head = firstSentence(summary).replace(/, most urgent first$/, '');
+  return /^\d+ things? for today$/.test(head) ? `${left} thing${left === 1 ? '' : 's'} for today` : head;
+}
+
+/**
+ * The day's cards as one compact list, read live from the database; a row opens the full card in place. The title
+ * counts today's cards (not the ones that can wait), and the link says how many of them are not listed here: shown
+ * plus the link is the title. A question someone asked is never behind the link, since Drafts does not list it: those
+ * rows come first and all show.
+ */
 function BriefCard({ env }: { env: ResultEnvelope }) {
-  const { suggestions, ids, summary } = readSuggestions(env.data);
+  const { suggestions, ids, todayIds, summary } = readSuggestions(env.data);
   const live = useLiveQuery(
     async () => (ids.length ? (await db.suggestions.bulkGet(ids)).filter((x): x is Suggestion => !!x) : []),
     [ids.join(',')],
@@ -1288,19 +1334,20 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
   // the cards as the result carried them, each replaced by its live row once read: one row per card, never both
   const byId = new Map<string, Suggestion>();
   for (const x of [...suggestions, ...(live ?? [])]) byId.set(x.id, x);
-  const pending = [...byId.values()].filter((x) => x.status === 'pending');
-  const shown = pending.slice(0, 3);
-  if (!shown.length) return <Summary env={env} />;
-  const rest = pending.length - shown.length;
+  const today = new Set(todayIds);
+  const pending = [...byId.values()].filter(
+    (x) => x.status === 'pending' && (!todayIds.length || today.has(x.id)) && !RETIRED_CARD_KINDS.has(x.kind),
+  );
+  const asks = pending.filter((x) => x.kind === 'needs_you');
+  const rows = [...asks, ...pending.filter((x) => x.kind !== 'needs_you')];
+  const shown = rows.slice(0, Math.max(3, asks.length));
+  const rest = rows.length - shown.length;
   const { nextUp, waiting, week } = readBriefExtras(env.data);
+  if (!pending.length) return <Summary env={env} />;
   return (
     <GlassCard kind="brief">
       <CardHead
-        title={
-          <span data-testid="brief-title">
-            {firstSentence(summary ?? env.summary).replace(/, most urgent first$/, '')}
-          </span>
-        }
+        title={<span data-testid="brief-title">{briefTitle(summary ?? env.summary, pending.length)}</span>}
         aside={
           rest > 0 ? (
             <Link
@@ -1347,7 +1394,7 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
           {week && (
             <span data-testid="brief-week">
               {(nextUp || waiting > 0) && ' · '}
-              {week.sent} of {week.target} first messages this week
+              {weekLine(week.sent, week.target)}
               {week.replyRate !== undefined && `, ${week.replyRate}% replied`}
             </span>
           )}
@@ -1364,11 +1411,18 @@ function OneSuggestion({ env }: { env: ResultEnvelope }) {
     async () => (ids.length ? (await db.suggestions.bulkGet(ids)).filter((x): x is Suggestion => !!x) : []),
     [ids.join(',')],
   );
-  const open = [...suggestions, ...(live ?? [])].filter((x) => x.status === 'pending');
+  const open = [...suggestions, ...(live ?? [])].filter(
+    (x) => x.status === 'pending' && !RETIRED_CARD_KINDS.has(x.kind),
+  );
   if (!open[0]) return <Summary env={env} />;
   return (
     <div className="my-2" data-testid="result-suggestion">
-      <SuggestionCard s={open[0]} compact />
+      {/* a question someone asked has no card of its own in Drafts: its answer box, never an empty space */}
+      {open[0].kind === 'needs_you' && !open[0].payload.closed ? (
+        <NeedsYouCard s={open[0]} />
+      ) : (
+        <SuggestionCard s={open[0]} compact />
+      )}
     </div>
   );
 }

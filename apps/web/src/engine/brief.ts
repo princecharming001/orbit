@@ -69,6 +69,7 @@ import {
   staleIntroductionQuestion,
 } from './introductions';
 import { noteMatchCandidate } from './notes';
+import { isNonPerson, peopleActedOn } from './people';
 import { personSummary } from './prep';
 import { loadDiscoverSignals, waitingSet } from './recommend';
 import { currentResumeFacets, sharesOrgNow } from './resume';
@@ -1582,7 +1583,9 @@ export async function regenerateDraft(
  * Two LinkedIn profiles are two people: a "Possible duplicate" question about them, saved before both profiles were
  * known (or by an older version), is closed and its pair is never asked about again. Runs as the app opens, so what is
  * already in the student's lists is fixed too, not only what is made from now on. A second question about the same
- * pair, or one about a record already merged away, is closed the same way. Returns how many were closed.
+ * pair, or one about a record already merged away, is closed the same way. So is a question about something that is
+ * not a person (an organisation, an event, a system: "are National Parliamentary Debate Invitational and National
+ * Parliamentary Debate Invitational the same person?"). Returns how many were closed.
  */
 export async function retireTwoProfileMerges(userId: string, now = new Date()): Promise<number> {
   const open = await db.merges
@@ -1591,6 +1594,7 @@ export async function retireTwoProfileMerges(userId: string, now = new Date()): 
     .filter((m) => m.status === 'pending')
     .toArray();
   let closed = 0;
+  const acted = await peopleActedOn(userId);
   // one question per pair: older versions (or two imports at once) could ask about the same two people twice
   const firstFor = new Map<string, string>();
   for (const m of [...open].sort((x, y) => x.createdAt.localeCompare(y.createdAt))) {
@@ -1600,7 +1604,8 @@ export async function retireTwoProfileMerges(userId: string, now = new Date()): 
     if (!repeat) firstFor.set(key, m.id);
     // a pair that is now one record, or a record that is gone, has nothing left to ask
     const settled = m.personAId === m.personBId || !a || !b;
-    if (!repeat && !settled && !differentLinkedInProfiles(a, b)) continue;
+    const notPeople = !settled && (isNonPerson(a, acted) || isNonPerson(b, acted));
+    if (!repeat && !settled && !notPeople && !differentLinkedInProfiles(a, b)) continue;
     await db.merges.update(m.id, { status: 'stale' });
     closed++;
   }
@@ -1617,7 +1622,13 @@ export async function retireTwoProfileMerges(userId: string, now = new Date()): 
       s.personId ? db.people.get(s.personId) : undefined,
       db.people.get((s.payload.otherPersonId as string | undefined) ?? m?.personBId ?? ''),
     ]);
-    if ((a && b && differentLinkedInProfiles(a, b)) || (m && m.status !== 'pending')) stale.push(s);
+    if (
+      (a && b && differentLinkedInProfiles(a, b)) ||
+      (a && isNonPerson(a, acted)) ||
+      (b && isNonPerson(b, acted)) ||
+      (m && m.status !== 'pending')
+    )
+      stale.push(s);
   }
   await retireSuggestions(stale, 'different_linkedin_profiles', now);
   return closed + stale.length;
@@ -1941,9 +1952,17 @@ async function addConfirmationCards(userId: string, now: Date): Promise<void> {
     .equals(userId)
     .filter((m) => m.status === 'pending')
     .toArray();
+  const actedOn = merges.length ? await peopleActedOn(userId) : new Set<string>();
   for (const m of merges) {
     const [a, b] = await Promise.all([db.people.get(m.personAId), db.people.get(m.personBId)]);
     if (!a || !b) continue;
+    // "the same person?" is never asked about something that is not a person: an organisation, an event, a system
+    if (isNonPerson(a, actedOn) || isNonPerson(b, actedOn)) {
+      await db.merges.update(m.id, { status: 'stale' });
+      const shown = await db.suggestions.where('dedupeKey').equals(`merge:${m.id}`).toArray();
+      await retireSuggestions(shown, 'not_a_person', now);
+      continue;
+    }
     // two LinkedIn profiles are two people: a pair asked before both profiles were known is never asked
     if (differentLinkedInProfiles(a, b)) {
       await db.merges.update(m.id, { status: 'stale' });

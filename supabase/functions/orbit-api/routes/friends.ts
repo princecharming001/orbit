@@ -12,8 +12,13 @@
  *                                                  way, each request with the other side's name and photo
  *   POST /friends/settings {friendshipId?, mode, companyDomains?}
  *                                                → what the student shares back, with one friend or with all
- *   GET|POST /friends/preview { friendshipId? }  → the student's own projection, row for row as a friend (or one friend) sees it
- *   GET /friends/shares/:friendUserId?company=   → a friend's projection, paged (also POST /friends/shares {friendUserId})
+ *   GET|POST /friends/preview { friendshipId?, limit?, cursor? }
+ *                                                → the student's own projection, row for row as a friend (or one
+ *                                                  friend) sees it, a page at a time
+ *   GET /friends/shares/:friendUserId?company=&q= → a friend's projection, paged, the people they are closest to
+ *                                                  first (also POST /friends/shares {friendUserId, q?, personId?})
+ *   POST /friends/routes {target}                → the routes through friends to a person or a company, and nothing
+ *                                                  else (paths/friendRoutes.ts)
  *   POST /friends/asks {friendUserId, targetPersonId, note}
  *                                                → an intro asked of the friend; the friend's next list shows it
  *   GET|POST /friends/asks                       → asked and received
@@ -22,6 +27,9 @@
  *                                                  asker; decline closes it
  * Every read of a friend's rows goes through orbit.friend_visible; every write checks the friendship. Rate limits:
  * 20 invites a day, 10 asks a day per friendship (counted from the rows, so they hold across isolates).
+ *
+ * Nothing here reads a friend's whole projection to answer a small question: the counts on the list are counted in
+ * the database for every friend at once, a page is cut there, and one shared person is fetched by id.
  */
 import type {
   Friend,
@@ -31,6 +39,7 @@ import type {
   FriendIntroAsk,
   FriendInvite,
   FriendPreviewResponse,
+  FriendRoutesResponse,
   FriendShareMode,
   FriendSharesResponse,
   FriendsAcceptResponse,
@@ -44,22 +53,25 @@ import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import { friendInviteEmail } from '../../_shared/email/messages.ts';
 import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
-import { networkState, stillImporting } from '../../_shared/friends/network.ts';
+import { type AccountSync, importRunning, networkState } from '../../_shared/friends/network.ts';
 import {
   matchShares,
+  modeIds,
+  ownerPage,
   publicShare,
-  type ShareRow,
   type SharingFriend,
+  shareCounts,
   shareRefreshKey,
+  sharesPage,
   sharingFriends,
-  underMode,
-  visibleShares,
 } from '../../_shared/friends/shares.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
+import { findFriendRoutes } from '../../_shared/paths/friendRoutes.ts';
 import { settleCard } from '../../_shared/replies/cards.ts';
 import { iso } from '../../_shared/rows.ts';
 import { rawMessage } from '../../_shared/sending/mime.ts';
 import { gmailSend, linkedinSend } from '../../_shared/sending/transport.ts';
+import { sourcesFor } from '../../_shared/sources/states.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, optUuid, text, uuid } from './body.ts';
 
@@ -67,6 +79,8 @@ export const INVITES_PER_DAY = 20;
 export const ASKS_PER_DAY_PER_FRIEND = 10;
 export const INVITE_DAYS = 14;
 export const SHARES_PAGE = 50;
+/** The most rows one page of the student's own preview holds. */
+export const PREVIEW_PAGE_MAX = 200;
 const MODES: FriendShareMode[] = ['all', 'companies', 'none'];
 const DAY_MS = 86_400_000;
 
@@ -168,75 +182,123 @@ async function targetNames(db: Db, userId: string): Promise<string[]> {
   return out;
 }
 
-/** Where a friend's name leads: the student's own record of them (matched by their address), else their LinkedIn. */
-async function friendLinks(
-  db: Db,
-  me: string,
-  otherId: string,
-): Promise<{ personId?: string; linkedinUrl?: string }> {
-  const [r] = await db.sql<{ person_id: string | null; linkedin_url: string | null }>`
-    with mine as (
-      select p.id::text as person_id, p.linkedin_url
-        from orbit.person_identities pi
-        join orbit.people p on p.id = pi.person_id and p.deleted_at is null and p.merged_into is null
-       where pi.user_id = ${me}::uuid and pi.kind = 'email'
-         and pi.value_norm = (select lower(email) from orbit.users where id = ${otherId}::uuid)
-       order by p.updated_at desc limit 1)
-    select (select person_id from mine) as person_id,
-           coalesce((select linkedin_url from mine),
-                    (select p.linkedin_url from orbit.people p
-                      where p.user_id = ${otherId}::uuid and p.is_self and p.deleted_at is null
-                        and p.linkedin_url is not null limit 1)) as linkedin_url`;
-  return {
-    ...(r?.person_id ? { personId: r.person_id } : {}),
-    ...(r?.linkedin_url ? { linkedinUrl: r.linkedin_url } : {}),
-  };
+type Links = { personId?: string; linkedinUrl?: string };
+
+/**
+ * Where each of these people's names leads: the student's own record of them (matched by their address), else their
+ * LinkedIn. One statement for all of them.
+ */
+async function friendLinks(db: Db, me: string, otherIds: readonly string[]): Promise<Map<string, Links>> {
+  const out = new Map<string, Links>();
+  if (!otherIds.length) return out;
+  const rows = await db.sql<{ other: string; person_id: string | null; linkedin_url: string | null }>`
+    select u.id as other, mine.person_id, coalesce(mine.linkedin_url, theirs.linkedin_url) as linkedin_url
+      from orbit.users u
+      left join lateral (
+        select p.id::text as person_id, p.linkedin_url
+          from orbit.person_identities pi
+          join orbit.people p on p.id = pi.person_id and p.deleted_at is null and p.merged_into is null
+         where pi.user_id = ${me}::uuid and pi.kind = 'email' and pi.value_norm = lower(u.email)
+         order by p.updated_at desc limit 1) mine on true
+      left join lateral (
+        select p.linkedin_url from orbit.people p
+         where p.user_id = u.id and p.is_self and p.deleted_at is null and p.linkedin_url is not null
+         limit 1) theirs on true
+     where u.id = any(${[...otherIds]}::uuid[])`;
+  for (const r of rows)
+    out.set(r.other, {
+      ...(r.person_id ? { personId: r.person_id } : {}),
+      ...(r.linkedin_url ? { linkedinUrl: r.linkedin_url } : {}),
+    });
+  return out;
 }
 
-async function friendView(db: Db, me: string, f: FriendshipRow, targets: string[]): Promise<Friend> {
-  const otherId = f.a === me ? f.b : f.a;
-  const other = await userLite(db, otherId);
-  const [theirs] = await db.sql<{ mode: FriendShareMode; company_domains: string[] }>`
-    select mode, company_domains from orbit.friend_share_settings
-     where friendship_id = ${f.id}::uuid and owner_user_id = ${otherId}::uuid`;
-  const [mine] = await db.sql<{ mode: FriendShareMode; company_domains: string[] }>`
-    select mode, company_domains from orbit.friend_share_settings
-     where friendship_id = ${f.id}::uuid and owner_user_id = ${me}::uuid`;
-  const friend: SharingFriend = {
-    friendshipId: f.id,
-    userId: otherId,
-    name: nameOf(other),
-    firstName: firstOf(other),
-    mode: theirs?.mode ?? 'none',
-    domains: theirs?.company_domains ?? [],
-  };
-  const visible = friend.mode === 'none' ? [] : await visibleShares(db, friend);
+/** These users, by id (those that still exist). */
+async function usersById(db: Db, ids: readonly string[]): Promise<Map<string, UserLite>> {
+  if (!ids.length) return new Map();
+  const rows = await db.sql<UserLite>`
+    select id, email, full_name, first_name, school, grad_year, avatar_url, settings
+      from orbit.users where id = any(${[...ids]}::uuid[]) and deleted_at is null`;
+  return new Map(rows.map((u) => [u.id, { ...u, settings: u.settings ?? {} }]));
+}
+
+/**
+ * The friends as the tab lists them, for any number of friendships in a fixed handful of statements: who they are,
+ * what each side shares, the counts (counted in the database), whether an import of theirs still runs, and where
+ * their names lead. It was six statements a friend, one of which read the friend's whole projection to count it.
+ */
+async function friendViews(
+  db: Db,
+  me: string,
+  rows: readonly FriendshipRow[],
+  targets: readonly string[],
+  known?: { users: Map<string, UserLite>; links: Map<string, Links> },
+): Promise<Friend[]> {
+  if (!rows.length) return [];
+  const otherOf = (f: FriendshipRow) => (f.a === me ? f.b : f.a);
+  const others = rows.map(otherOf);
+  const users = known?.users ?? (await usersById(db, others));
+  const links = known?.links ?? (await friendLinks(db, me, others));
+  const settings = await db.sql<{
+    friendship_id: string;
+    owner_user_id: string;
+    mode: FriendShareMode;
+    company_domains: string[] | null;
+  }>`
+    select friendship_id, owner_user_id, mode, company_domains from orbit.friend_share_settings
+     where friendship_id = any(${rows.map((f) => f.id)}::uuid[])`;
+  const setting = (friendshipId: string, owner: string) =>
+    settings.find((x) => x.friendship_id === friendshipId && x.owner_user_id === owner);
+  const friends: (SharingFriend & { row: FriendshipRow; other: UserLite })[] = [];
+  for (const f of rows) {
+    const other = users.get(otherOf(f));
+    // an account that is gone has no friendship left to list
+    if (!other) continue;
+    const theirs = setting(f.id, other.id);
+    friends.push({
+      row: f,
+      other,
+      friendshipId: f.id,
+      userId: other.id,
+      name: nameOf(other),
+      firstName: firstOf(other),
+      mode: theirs?.mode ?? 'none',
+      domains: theirs?.company_domains ?? [],
+    });
+  }
+  const counts = await shareCounts(db, friends, targets);
   // an import is only asked about when the answer could show: a friend who shares nothing reads "not sharing"
-  const importing = friend.mode === 'none' ? false : await stillImporting(db, otherId);
-  const lower = targets.map((t) => t.toLowerCase());
-  const at = visible.filter((s) => s.company && lower.includes(s.company.toLowerCase()));
-  const knowsAt = targets
-    .map((company) => ({
-      company,
-      count: visible.filter((s) => s.company?.toLowerCase() === company.toLowerCase()).length,
-    }))
-    .filter((k) => k.count > 0);
-  return {
-    friendshipId: f.id,
-    userId: otherId,
-    name: friend.name,
-    school: other.school,
-    gradYear: other.grad_year,
-    avatarUrl: other.avatar_url,
-    shares: visible.length,
-    atTargets: at.length,
-    knowsAt,
-    myMode: mine?.mode ?? 'none',
-    myCompanyDomains: mine?.company_domains ?? [],
-    since: iso(f.accepted_at ?? f.created_at)!,
-    ...(await friendLinks(db, me, otherId)),
-    network: networkState(friend.mode, visible.length, importing),
-  };
+  const sharing = friends.filter((f) => f.mode !== 'none').map((f) => f.userId);
+  const accounts = sharing.length
+    ? await db.sql<AccountSync & { user_id: string }>`
+        select user_id, provider, status, sync_state from orbit.integration_accounts
+         where user_id = any(${sharing}::uuid[]) and provider in ('google', 'linkedin')`
+    : [];
+  const lower = [...new Set(targets.map((t) => t.trim().toLowerCase()))];
+  return friends.map((friend): Friend => {
+    const c = counts.get(friend.userId) ?? { visible: 0, close: 0, at: new Map<string, number>() };
+    const mine = setting(friend.friendshipId, me);
+    const importing = importRunning(accounts.filter((a) => a.user_id === friend.userId));
+    return {
+      friendshipId: friend.friendshipId,
+      userId: friend.userId,
+      name: friend.name,
+      school: friend.other.school,
+      gradYear: friend.other.grad_year,
+      avatarUrl: friend.other.avatar_url,
+      shares: c.visible,
+      close: c.close,
+      atTargets: lower.reduce((n, t) => n + (c.at.get(t) ?? 0), 0),
+      knowsAt: targets
+        .map((company) => ({ company, count: c.at.get(company.trim().toLowerCase()) ?? 0 }))
+        .filter((k) => k.count > 0),
+      myMode: mine?.mode ?? 'none',
+      myCompanyDomains: mine?.company_domains ?? [],
+      since: iso(friend.row.accepted_at ?? friend.row.created_at)!,
+      ...(links.get(friend.userId) ?? {}),
+      network: networkState(friend.mode, c.visible, importing),
+    };
+  });
 }
 
 async function list(ctx: Ctx): Promise<Response> {
@@ -247,26 +309,34 @@ async function list(ctx: Ctx): Promise<Response> {
     select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
      where (a = ${me}::uuid or b = ${me}::uuid) and status in ('active', 'pending') order by created_at`;
   const targets = await targetNames(db, me);
-  const friends: Friend[] = [];
+  const others = rows.map((f) => (f.a === me ? f.b : f.a));
+  const users = await usersById(db, others);
+  const links = await friendLinks(db, me, others);
+  const friends = await friendViews(
+    db,
+    me,
+    rows.filter((f) => f.status === 'active'),
+    targets,
+    { users, links },
+  );
   const pending: FriendInvite[] = [];
   for (const f of rows) {
-    if (f.status === 'active') friends.push(await friendView(db, me, f, targets));
-    else {
-      // a request waiting on the student (Accept or Decline), or one they sent that waits on the other side: the
-      // name and photo the suggestions already show for someone on Orbit, and where the name leads
-      const otherId = f.a === me ? f.b : f.a;
-      const other = await userLite(db, otherId);
-      pending.push({
-        id: f.id,
-        direction: f.requested_by !== me ? 'in' : 'out',
-        email: null,
-        name: nameOf(other),
-        avatarUrl: other.avatar_url,
-        ...(await friendLinks(db, me, otherId)),
-        status: 'pending',
-        createdAt: iso(f.created_at)!,
-      });
-    }
+    if (f.status !== 'pending') continue;
+    // a request waiting on the student (Accept or Decline), or one they sent that waits on the other side: the
+    // name and photo the suggestions already show for someone on Orbit, and where the name leads
+    const otherId = f.a === me ? f.b : f.a;
+    const other = users.get(otherId);
+    if (!other) continue;
+    pending.push({
+      id: f.id,
+      direction: f.requested_by !== me ? 'in' : 'out',
+      email: null,
+      name: nameOf(other),
+      avatarUrl: other.avatar_url,
+      ...(links.get(otherId) ?? {}),
+      status: 'pending',
+      createdAt: iso(f.created_at)!,
+    });
   }
   // one line an address, whatever the table holds: the newest invite to it (rows from before one-invite-an-address
   // was enforced may still be there twice)
@@ -621,9 +691,13 @@ async function accept(ctx: Ctx): Promise<Response> {
   const [lo, hi] = me < p.fromUserId ? [me, p.fromUserId] : [p.fromUserId, me];
   const friendshipId = await db.begin(async (tx) => {
     let id = p.friendshipId;
-    if (id)
-      await tx.sql`update orbit.friendships set status = 'active', accepted_at = ${now}::timestamptz where id = ${id}::uuid`;
-    else {
+    if (id) {
+      // still waiting, inside the transaction: a request withdrawn or ended a moment ago is not brought back
+      const still = await tx.sql<{ id: string }>`
+        update orbit.friendships set status = 'active', accepted_at = ${now}::timestamptz
+         where id = ${id}::uuid and status = 'pending' returning id`;
+      if (!still.length) throw new HttpError(404, 'not_found', 'no such request, or it was withdrawn');
+    } else {
       const [existing] = await tx.sql<{ id: string; status: string }>`
         select id, status from orbit.friendships where a = ${lo}::uuid and b = ${hi}::uuid`;
       if (existing?.status === 'active')
@@ -662,7 +736,8 @@ async function accept(ctx: Ctx): Promise<Response> {
   await logAudit(ctx, 'friends.accept', 'friendships', friendshipId, { mode });
   const [f] = await db.sql<FriendshipRow>`
     select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships where id = ${friendshipId}::uuid`;
-  const out: FriendsAcceptResponse = { friend: await friendView(db, me, f!, await targetNames(db, me)) };
+  const [friend] = await friendViews(db, me, [f!], await targetNames(db, me));
+  const out: FriendsAcceptResponse = { friend: friend! };
   return json(200, out);
 }
 
@@ -706,13 +781,15 @@ async function end(ctx: Ctx): Promise<Response> {
 
 // ---- what the student shares ---------------------------------------------------------------------------------------
 
-/** The student's own rows, under a mode: what a friend with that mode sees. */
-async function ownRows(db: Db, me: string): Promise<ShareRow[]> {
-  return db.sql<ShareRow>`
-    select owner_user_id, person_id, display_name, title, company, company_domain, linkedin_member_id,
-           linkedin_slug, email_hash, school, is_alumni, closeness::int as closeness, updated_at
-      from orbit.friend_shares where owner_user_id = ${me}::uuid order by display_name`;
-}
+/** The student's own side as a friend reads it: their projection under a mode. */
+const ownSide = (me: string, mode: FriendShareMode, domains: string[]): SharingFriend => ({
+  friendshipId: '',
+  userId: me,
+  name: '',
+  firstName: '',
+  mode,
+  domains,
+});
 
 async function settings(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
@@ -743,7 +820,7 @@ async function settings(ctx: Ctx): Promise<Response> {
   const out: FriendsSettingsResponse = {
     mode,
     companyDomains: domains,
-    shares: underMode(await ownRows(db, me), mode, domains).length,
+    shares: (await sharesPage(db, ownSide(me, mode, domains), { limit: 0 })).total,
   };
   return json(200, out);
 }
@@ -764,12 +841,21 @@ async function preview(ctx: Ctx): Promise<Response> {
     if (!own) throw forbidden();
     mine = { mode: own.mode, domains: own.company_domains ?? [] };
   }
-  const rows = underMode(await ownRows(db, me), mine.mode, mine.domains);
+  // a page at a time, the people the student is closest to first; `limit: 0` is the mode and the count alone
+  const asked = Number(b.limit ?? ctx.url.searchParams.get('limit') ?? PREVIEW_PAGE_MAX);
+  const limit = Number.isFinite(asked)
+    ? Math.max(0, Math.min(PREVIEW_PAGE_MAX, Math.floor(asked)))
+    : PREVIEW_PAGE_MAX;
+  const cursor = ctx.url.searchParams.get('cursor') ?? (typeof b.cursor === 'string' ? b.cursor : null);
+  const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
+  const side = ownSide(me, mine.mode, mine.domains);
+  const page = await ownerPage(db, me, await modeIds(db, side), { limit, offset });
   const out: FriendPreviewResponse = {
     mode: mine.mode,
     companyDomains: mine.domains,
-    shares: rows.map(publicShare),
-    total: rows.length,
+    shares: page.rows.map(publicShare),
+    total: page.total,
+    nextCursor: limit > 0 && offset + limit < page.total ? `c${offset + limit}` : null,
   };
   return json(200, out);
 }
@@ -789,21 +875,30 @@ async function friendFor(db: Db, me: string, friendUserId: string): Promise<Shar
 async function shares(ctx: Ctx, friendUserId: string, b: Record<string, unknown> = {}): Promise<Response> {
   const db = ctx.db;
   const me = ctx.userId!;
-  const company = (ctx.url.searchParams.get('company') ?? (typeof b.company === 'string' ? b.company : ''))
-    .trim()
-    .toLowerCase();
-  const cursor = ctx.url.searchParams.get('cursor') ?? (typeof b.cursor === 'string' ? b.cursor : null);
+  const param = (name: string) =>
+    (ctx.url.searchParams.get(name) ?? (typeof b[name] === 'string' ? (b[name] as string) : '')).trim();
+  const company = param('company');
+  // a name, a company or a title: the search runs over everyone the friend shares, never over one page of them
+  const q = param('q').slice(0, 120);
+  const personId = param('personId');
+  if (personId && !/^[0-9a-f-]{36}$/i.test(personId)) throw badRequest('personId must be a uuid');
+  const cursor = param('cursor') || null;
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
   const friend = await friendFor(db, me, friendUserId);
-  const all = (await visibleShares(db, friend)).filter(
-    (s) => !company || s.company?.toLowerCase() === company || s.company_domain?.toLowerCase() === company,
-  );
-  const page = all.slice(offset, offset + SHARES_PAGE);
+  const page = await sharesPage(db, friend, {
+    ...(company ? { company } : {}),
+    ...(q ? { q } : {}),
+    ...(personId ? { personIds: [personId] } : {}),
+    // among people the friend knows equally well, those where the student wants to be come first
+    first: await targetNames(db, me),
+    offset,
+    limit: SHARES_PAGE,
+  });
   const out: FriendSharesResponse = {
     friendUserId,
-    shares: page.map(publicShare),
-    total: all.length,
-    nextCursor: offset + SHARES_PAGE < all.length ? `c${offset + SHARES_PAGE}` : null,
+    shares: page.rows.map(publicShare),
+    total: page.total,
+    nextCursor: offset + SHARES_PAGE < page.total ? `c${offset + SHARES_PAGE}` : null,
   };
   return json(200, out);
 }
@@ -811,6 +906,27 @@ async function shares(ctx: Ctx, friendUserId: string, b: Record<string, unknown>
 async function sharesFlat(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
   return shares(ctx, uuid(b, 'friendUserId'), b);
+}
+
+/** The routes through friends to one of the student's people or to a company (paths/friendRoutes.ts). */
+async function routes(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const t = (b.target ?? {}) as Record<string, unknown>;
+  const target =
+    typeof t.personId === 'string'
+      ? { personId: uuid(t, 'personId') }
+      : typeof t.company === 'string' && t.company.trim()
+        ? {
+            company: t.company.trim().slice(0, 200),
+            ...(typeof t.domain === 'string' && t.domain.trim()
+              ? { domain: t.domain.trim().toLowerCase() }
+              : {}),
+          }
+        : undefined;
+  if (!target) throw badRequest('target needs personId or company');
+  const src = await sourcesFor(ctx.db, ctx.userId!, ctx.offered);
+  const out: FriendRoutesResponse = await findFriendRoutes(ctx.db, ctx.userId!, target, ctx.now(), src);
+  return json(200, out);
 }
 
 // ---- asks --------------------------------------------------------------------------------------------------------------
@@ -829,29 +945,51 @@ type AskRow = {
   forwarded_message_id: string | null;
 };
 
-async function askView(db: Db, r: AskRow): Promise<FriendIntroAsk> {
-  const [asker, friend] = await Promise.all([userLite(db, r.asker_user_id), userLite(db, r.friend_user_id)]);
-  // the target as the friend's own row says, never more than the projection would: a name and a company
-  const [t] = await db.sql<{ display_name: string; org_raw: string | null; org_name: string | null }>`
-    select p.display_name, p.org_raw, o.name as org_name from orbit.people p
-      left join orbit.organizations o on o.id = p.org_id where p.id = ${r.target_person_id}::uuid`;
-  return {
-    id: r.id,
-    friendshipId: r.friendship_id,
-    askerUserId: r.asker_user_id,
-    askerName: nameOf(asker),
-    friendUserId: r.friend_user_id,
-    friendName: nameOf(friend),
-    targetPersonId: r.target_person_id,
-    targetName: t?.display_name ?? 'Someone',
-    targetCompany: t?.org_name ?? t?.org_raw ?? null,
-    askerPersonId: r.asker_person_id,
-    note: r.note,
-    status: r.status,
-    createdAt: iso(r.created_at)!,
-    answeredAt: iso(r.answered_at),
-    forwardedDraftId: r.forwarded_message_id,
+/**
+ * Asks as both sides read them, for any number of asks in two statements (it was three an ask): the two students'
+ * names, and the target as the friend's own row says, never more than the projection would: a name and a company.
+ */
+async function askViews(db: Db, rows: readonly AskRow[]): Promise<FriendIntroAsk[]> {
+  if (!rows.length) return [];
+  const users = await usersById(db, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]);
+  const targets = await db.sql<{
+    id: string;
+    display_name: string;
+    org_raw: string | null;
+    org_name: string | null;
+  }>`
+    select p.id, p.display_name, p.org_raw, o.name as org_name from orbit.people p
+      left join orbit.organizations o on o.id = p.org_id
+     where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`;
+  const target = new Map(targets.map((t) => [t.id, t]));
+  const name = (id: string) => {
+    const u = users.get(id);
+    return u ? nameOf(u) : 'Someone';
   };
+  return rows.map((r): FriendIntroAsk => {
+    const t = target.get(r.target_person_id);
+    return {
+      id: r.id,
+      friendshipId: r.friendship_id,
+      askerUserId: r.asker_user_id,
+      askerName: name(r.asker_user_id),
+      friendUserId: r.friend_user_id,
+      friendName: name(r.friend_user_id),
+      targetPersonId: r.target_person_id,
+      targetName: t?.display_name ?? 'Someone',
+      targetCompany: t?.org_name ?? t?.org_raw ?? null,
+      askerPersonId: r.asker_person_id,
+      note: r.note,
+      status: r.status,
+      createdAt: iso(r.created_at)!,
+      answeredAt: iso(r.answered_at),
+      forwardedDraftId: r.forwarded_message_id,
+    };
+  });
+}
+
+async function askView(db: Db, r: AskRow): Promise<FriendIntroAsk> {
+  return (await askViews(db, [r]))[0]!;
 }
 
 const ASK_COLUMNS =
@@ -866,10 +1004,11 @@ async function listAsks(ctx: Ctx): Promise<Response> {
       order by created_at desc limit 200`,
     [me],
   );
-  const asked: FriendIntroAsk[] = [];
-  const received: FriendIntroAsk[] = [];
-  for (const r of rows) (r.asker_user_id === me ? asked : received).push(await askView(db, r));
-  const out: FriendAsksResponse = { asked, received };
+  const views = await askViews(db, rows);
+  const out: FriendAsksResponse = {
+    asked: views.filter((a) => a.askerUserId === me),
+    received: views.filter((a) => a.askerUserId !== me),
+  };
   return json(200, out);
 }
 
@@ -884,7 +1023,8 @@ async function ask(ctx: Ctx): Promise<Response> {
   const targetPersonId = uuid(b, 'targetPersonId');
   const note = text(b, 'note', 1200);
   const friend = await friendFor(db, me, friendUserId);
-  const target = (await visibleShares(db, friend)).find((s) => s.person_id === targetPersonId);
+  // that one row, by id, under the friend's own mode: never their whole projection
+  const target = (await sharesPage(db, friend, { personIds: [targetPersonId], limit: 1 })).rows[0];
   if (!target) throw new HttpError(404, 'not_found', 'that person is not one your friend shares');
   const [today] = await db.sql<{ n: number }>`
     select count(*)::int as n from orbit.friend_intro_asks
@@ -1025,6 +1165,7 @@ export const friendRoutes: Record<string, Route> = {
   '/friends/settings': { method: 'POST', auth: true, run: settings },
   '/friends/preview': { method: 'GET|POST', auth: true, run: preview },
   '/friends/shares': { method: 'POST', auth: true, run: sharesFlat },
+  '/friends/routes': { method: 'POST', auth: true, run: routes },
   '/friends/asks': {
     method: 'GET|POST',
     auth: true,

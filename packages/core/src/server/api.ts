@@ -882,6 +882,8 @@ export interface Friend {
   avatarUrl: string | null;
   /** how many people the friend shares with the viewer */
   shares: number;
+  /** how many of those the friend is close to (the strongest closeness word): who they can really introduce */
+  close?: number;
   /** how many of those are at the viewer's target companies */
   atTargets: number;
   /** per target company, how many of the friend's people are there */
@@ -1030,25 +1032,58 @@ export interface FriendsSettingsResponse {
   /** how many of the viewer's people the projection now holds */
   shares: number;
 }
-/** GET /friends/preview: the viewer's own projection, exactly as a friend sees it */
+/** POST /friends/preview { friendshipId?, limit?, cursor? } */
+export interface FriendPreviewRequest {
+  friendshipId?: string;
+  /** rows a page; 0 asks for the mode and the count alone */
+  limit?: number;
+  cursor?: string;
+}
+/**
+ * GET /friends/preview: the viewer's own projection, exactly as a friend sees it, a page at a time (the people the
+ * viewer is closest to first). `total` is everyone a friend sees.
+ */
 export interface FriendPreviewResponse {
   mode: FriendShareMode;
   companyDomains: string[];
   shares: FriendShare[];
   total: number;
+  nextCursor?: string | null;
 }
-/** POST /friends/shares { friendUserId, company?, cursor? }: the same page, for clients that post every call */
+/** POST /friends/shares { friendUserId, company?, q?, personId?, cursor? }: the same page, for clients that post every call */
 export interface FriendSharesRequest {
   friendUserId: string;
+  /** only people at this company (its name or domain) */
   company?: string;
+  /** a name, a company or a title, any part of it: the search runs over everyone the friend shares */
+  q?: string;
+  /** one shared person, by the friend's own id for them */
+  personId?: string;
   cursor?: string;
 }
-/** GET /friends/shares/:friendUserId?company=: a friend's projection, paged */
+/**
+ * GET /friends/shares/:friendUserId?company=&q=: a friend's projection, paged, the people the friend is closest to
+ * first. `total` is every match.
+ */
 export interface FriendSharesResponse {
   friendUserId: string;
   shares: FriendShare[];
   total: number;
   nextCursor: string | null;
+}
+/**
+ * POST /friends/routes { target }: the routes through friends to one of the viewer's people or to a company, and
+ * nothing else. Read from the friends' projections alone: no LinkedIn lookup, no reading queued, nothing stored.
+ * Each path is you, the friend, the person, shaped and scored as /paths/find shapes a friend route.
+ */
+export interface FriendRoutesRequest {
+  target: { personId: string } | { company: string; domain?: string };
+}
+export interface FriendRoutesResponse {
+  /** `links`: the public LinkedIn profile of a person the viewer does not have themselves, by node id */
+  paths: (WarmPath & { id: string; names: Record<string, string>; links?: Record<string, string> })[];
+  /** how many friends share with the viewer: zero means there is nothing to ask again until that changes */
+  friends: number;
 }
 
 /** An intro asked of a friend (plan 29 A4): the friend forwards or declines; the target is never written to directly. */
@@ -1154,6 +1189,49 @@ export interface VoiceRelearnResponse {
   queued: boolean;
 }
 
+// ---- chat answer ratings ----------------------------------------------------------------------------------------
+
+/**
+ * What a rated chat answer was about, kept with the rating so answers can be improved: the student's message, the
+ * answer's words as shown, the tools it called with the kind of card each showed, the model and the system prompt's
+ * version. Only what the student saw in that answer; no other message, no secret.
+ */
+export interface ChatFeedbackContext {
+  question?: string;
+  answer?: string;
+  tools?: { name: string; kind?: string }[];
+  model?: string;
+  promptVersion?: number;
+  /** when the answer was given */
+  turnAt?: string;
+  /** a temporary chat: the rating is kept without the words */
+  temporary?: boolean;
+}
+
+/** POST /chat/feedback: a thumbs up (1) or down (-1) on one answer, with an optional line; 0 takes it back. */
+export interface ChatFeedbackRequest {
+  conversationId: string;
+  turnId: string;
+  rating: -1 | 0 | 1;
+  comment?: string | null;
+  context?: ChatFeedbackContext;
+}
+export interface ChatFeedbackResponse {
+  saved: boolean;
+  rating: -1 | 0 | 1;
+}
+
+/** The longest each part of a rating may be: the route refuses more, the browser cuts to it before sending. */
+export const CHAT_FEEDBACK_LIMITS = {
+  id: 200,
+  comment: 500,
+  question: 4000,
+  answer: 8000,
+  tools: 40,
+  toolName: 80,
+  model: 100,
+} as const;
+
 /** Every route path, for both sides' tables and tests. */
 export const API_ROUTES = [
   '/auth/session',
@@ -1223,6 +1301,8 @@ export const API_ROUTES = [
   '/voice',
   '/voice/notes',
   '/voice/relearn',
+  // the thumbs under a chat answer
+  '/chat/feedback',
   // plan 32: network search
   '/companies/facts',
   '/search/facets',

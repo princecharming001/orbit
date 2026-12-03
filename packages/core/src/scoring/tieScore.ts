@@ -724,39 +724,38 @@ function anyMeeting(h: TieHistory, now: Date): boolean {
 // ---- what a friend may see of a tie (plan 29 §A2.2) ---------------------------------------------------------------
 
 /**
- * The features that come from Gmail or Calendar, or from what they say about the student's other contacts: zeroed in
- * the score a friend's closeness word is built from. What stays is LinkedIn (the connection and post engagement), the
- * shared context (school, employer, city), the warmth of the student's own notes, and their closeness label.
+ * The history a friend's closeness word may be built from: LinkedIn only (the connection, the messages written there
+ * both ways, comments and reactions on posts), the shared context (school, employer, city), the warmth of the
+ * student's own notes and their own closeness label. Everything else is taken out before anything is counted: mail
+ * and meetings (Gmail, Calendar, Meet), introductions seen in mail, the tone read from replies, what the student's
+ * other contacts' scores say, texts, and Instagram and X in every form (chats, reactions, following each other).
+ *
+ * The history is cut, not the features: a feature such as "messages received" mixes every channel, so zeroing it
+ * also threw away a long LinkedIn conversation, and every tie read as "knows" to a friend.
  */
-export const SHARE_MASKED_FEATURES: readonly TieFeature[] = [
-  'log_days_last',
-  'log_days_first',
-  'log_out',
-  'log_in',
-  'reciprocity',
-  'log_meetings',
-  'log_threads',
-  'latency',
-  'intros',
-  'structural',
-  'never',
-  'rapport',
-  // plan 43: X's rules limit passing its data on, so following each other there is left out of what a friend sees
-  'x_follow',
-];
-
-/** The features with every Google-derived one at zero. */
-export function shareFeatures(features: TieFeatures): TieFeatures {
-  const out = { ...features };
-  for (const k of SHARE_MASKED_FEATURES) out[k] = 0;
-  return out;
+export function shareHistory(h: TieHistory): TieHistory {
+  return {
+    ...(h.name ? { name: h.name } : {}),
+    messages: h.messages.filter((m) => m.channel === 'linkedin'),
+    meetings: [],
+    intros: 0,
+    shared: h.shared,
+    linkedinConnected: h.linkedinConnected,
+    ...(h.connectedAt ? { connectedAt: h.connectedAt } : {}),
+    noteWarmth: h.noteWarmth,
+    mutualScores: [],
+    ...(h.label ? { label: h.label } : {}),
+    ...(h.engagement ? { engagement: h.engagement } : {}),
+    ...(h.timeZone ? { timeZone: h.timeZone } : {}),
+  };
 }
 
 /**
- * The tie score with nothing Google-derived in it, 0 to 100: the number a friend's "knows, knows well, close" is cut
- * from (`shareCloseness`). A person known only through email threads lands near the floor, however long the history;
- * a LinkedIn connection reads as "knows"; the student's own closeness label still stands in for everything, since
- * it is their own word.
+ * The tie score of `shareHistory`, 0 to 100: the number a friend's "knows, knows well, close" is cut from
+ * (`shareCloseness`). Someone the student writes with on LinkedIn, both ways, reads as they are; a person known only
+ * through email threads or meetings lands at the floor, however long the history; a LinkedIn connection with nothing
+ * more reads as "knows"; messages nobody answered are capped as in the student's own score; and the student's own
+ * closeness label stands in for everything, since it is their own word.
  */
 export function shareScore(
   history: TieHistory,
@@ -764,12 +763,13 @@ export function shareScore(
   weights: TieWeights = TIE_WEIGHTS,
   calibration?: TieCalibration,
 ): number {
-  const { features } = computeTieFeatures(history, now);
-  const score = scoreFromZ(linearTie(shareFeatures(features), weights), calibration);
   const label = history.label;
   if (label && TIE_LABEL_MIDPOINTS[label.closeness] !== undefined)
     return TIE_LABEL_MIDPOINTS[label.closeness]!;
-  return score;
+  const { features, facts } = computeTieFeatures(shareHistory(history), now);
+  const score = scoreFromZ(linearTie(features, weights), calibration);
+  // the student wrote and they never answered: not a tie to vouch for, whatever the count
+  return facts.inCount === 0 && facts.outCount > 0 ? Math.min(score, UNRECIPROCATED_SCORE_CAP) : score;
 }
 
 /** 1 knows, 2 knows well, 3 close (plan 29 §A1), from the share score's band: warm is 2, strong and close are 3. */

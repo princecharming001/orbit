@@ -41,9 +41,11 @@ function accountBlock(ctx: ToolContext): string | undefined {
 
 const first = (name: string) => name.split(/\s+/)[0] ?? name;
 
-/** "shares 120 people · 6 at your targets · knows 2 at Stripe" */
+/** "shares 120 people · close to 14 · 6 at your targets · knows 2 at Stripe" */
 function friendLine(f: Friend): string {
   const parts = [`shares ${plural(f.shares, 'person', 'people')}`];
+  // who the friend can really introduce: the people they are close to
+  if (f.close) parts.push(`close to ${f.close}`);
   if (f.atTargets) parts.push(`${f.atTargets} at your targets`);
   const top = [...f.knowsAt].sort((a, b) => b.count - a.count)[0];
   if (top) parts.push(`knows ${top.count} at ${top.company}`);
@@ -68,7 +70,9 @@ async function sharedNamed(
   friend: Friend,
   name: string,
 ): Promise<{ hit?: FriendShare; candidates: FriendShare[] }> {
-  const r = await friendShares(ctx.user, friend.userId);
+  // searched on the server over everyone the friend shares: a page of fifty held only the first names of a large
+  // network, and anyone past it could not be asked for
+  const r = await friendShares(ctx.user, friend.userId, { q: name.trim() });
   if (!r.ok) return { candidates: [] };
   const q = name.trim().toLowerCase();
   const exact = r.value.shares.filter((s) => s.displayName.toLowerCase() === q);
@@ -570,7 +574,8 @@ export const previewMySharesTool = defineTool({
     if (!friendsAvailable(ctx.user)) return needsAccount('Friends', WITHOUT_FRIENDS);
     const friend = input.friendName ? await friendNamed(ctx, input.friendName) : undefined;
     if (input.friendName && !friend) throw new Error(`No friend on Orbit named ${input.friendName}.`);
-    const r = await previewShares(ctx.user, friend?.friendshipId);
+    // the first rows (the people the student is closest to) and the count: the whole list is a page on Friends
+    const r = await previewShares(ctx.user, friend?.friendshipId, { limit: 8 });
     if (!r.ok) throw new Error(r.message);
     const { shares, total, mode } = r.value;
     const rows = shares.slice(0, 8).map((s) => ({

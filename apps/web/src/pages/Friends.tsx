@@ -37,6 +37,7 @@ import {
   RequestedSection,
   RequestsSection,
 } from '../components/friends/Rail';
+import { FriendSharePreview } from '../components/friends/SharePreview';
 import { db } from '../db/schema';
 import {
   acceptFriend,
@@ -60,7 +61,7 @@ import {
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { Button, Card, PageHeader, StateCard, useToast, useWorking } from '../ui';
+import { Button, Card, Drawer, PageHeader, StateCard, useToast, useWorking } from '../ui';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -130,13 +131,11 @@ export function FriendsPage() {
   const { code } = useParams();
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<FriendInvite[]>([]);
-  const [preview, setPreview] = useState<{
-    mode: FriendShareMode;
-    domains: string[];
-    shares: FriendShare[];
-    total: number;
-  }>();
+  // what the student shares by default: the mode and the count, never the rows (a friend's own view is read when
+  // "See what Ana sees" opens)
+  const [preview, setPreview] = useState<{ mode: FriendShareMode; domains: string[]; total: number }>();
   const [asking, setAsking] = useState<{ friend: Friend; target?: string }>();
+  const [seeing, setSeeing] = useState<Friend>();
   const userId = user?.id ?? '';
   const available = friendsAvailable(user);
 
@@ -187,16 +186,10 @@ export function FriendsPage() {
 
   const refresh = async () => {
     if (!user || !available) return;
-    const [f, p] = await Promise.all([listFriends(user), previewShares(user)]);
+    const [f, p] = await Promise.all([listFriends(user), previewShares(user, undefined, { limit: 0 })]);
     if (f.ok) setPending(f.value.pending);
     else if (f.reason !== 'network') toast.push({ text: f.message, tone: 'bad' });
-    if (p.ok)
-      setPreview({
-        mode: p.value.mode,
-        domains: p.value.companyDomains,
-        shares: p.value.shares,
-        total: p.value.total,
-      });
+    if (p.ok) setPreview({ mode: p.value.mode, domains: p.value.companyDomains, total: p.value.total });
     await listAsks(user);
     setLoaded(true);
   };
@@ -542,6 +535,7 @@ export function FriendsPage() {
                     friend={f}
                     onAsk={(friend) => setAsking({ friend })}
                     onShareMode={(friend, m) => void share(m, friend.myCompanyDomains, friend)}
+                    onPreview={setSeeing}
                     onEnd={(friend) => void end(friend)}
                     busy={!!working.busy}
                   />
@@ -618,6 +612,16 @@ export function FriendsPage() {
           <FriendsListSection friends={friends} loading={!loaded} onOpen={openFriend} />
         </aside>
       </div>
+      {seeing && (
+        <Drawer
+          open
+          onClose={() => setSeeing(undefined)}
+          title={`What ${seeing.name.split(' ')[0]} sees`}
+          testId="friend-preview-panel"
+        >
+          <FriendSharePreview user={user} friend={seeing} />
+        </Drawer>
+      )}
     </>
   );
 }

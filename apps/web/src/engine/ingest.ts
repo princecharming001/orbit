@@ -15,12 +15,13 @@ import {
   emailDomain,
   heuristicSignal,
   heuristicTriage,
+  inferredNotAPerson,
   isAutomatedSender,
   isAutoReply,
   isAutoReplyBody,
   isCalendarNotice,
   isColdPitch,
-  isRoleName,
+  isNotAPerson,
   newId,
   normalizeEmail,
   parseAddress,
@@ -173,6 +174,16 @@ export async function ingestEmails(
       await db.threads.add(thread);
       stats.threads++;
     }
+    // the student's own action wins: in a thread they wrote in, a sender Orbit would only infer is not a person
+    // (a club's shared mailbox, an event's address) is someone the student writes to
+    const studentWrote =
+      list.some((r) => userEmails.has(splitAddress(r.from).email)) ||
+      (!isNewThread &&
+        (await db.messages
+          .where('threadId')
+          .equals(thread.id)
+          .filter((m) => m.direction === 'outbound')
+          .count()) > 0);
     const newMessages: EmailMessage[] = [];
     for (const r of list) {
       const exists = await db.messages.where('externalMessageId').equals(r.externalMessageId).first();
@@ -194,7 +205,9 @@ export async function ingestEmails(
         (isAutomatedSender(from.email, r.headers, r.labels, from.name) ||
           isAutoReply(r.headers, r.subject) ||
           isAutoReplyBody(stripped) ||
-          isCalendarNotice(r.subject, r.bodyText, r.headers));
+          isCalendarNotice(r.subject, r.bodyText, r.headers) ||
+          // an event, an organisation or a system writing (core entity/notPerson.ts): not a person's mail
+          (!studentWrote && inferredNotAPerson(from.email, from.name)));
       const sig = splitSignature(stripped, { name: from.name });
       const msg: EmailMessage = {
         id: newId('m'),
@@ -224,8 +237,10 @@ export async function ingestEmails(
       if (!automated) {
         // a fragment without an address is never a person
         for (const c of counterparts.filter((x) => x.email.includes('@') && !userEmails.has(x.email))) {
-          // shared inboxes and team names (campusrecruiting@, "Stripe Careers") are not people to network with
-          const auto = isAutomatedSender(c.email, {}, [], c.name) || isRoleName(c.name);
+          // shared inboxes, teams, organisations and systems (campusrecruiting@, "Stripe Careers", a tournament's
+          // notification address) are not people to network with; someone the student wrote to is, unless the
+          // address itself is a shared or no-reply inbox
+          const auto = isNotAPerson(c.email, c.name, { acted: studentWrote });
           const { person, created } = await upsertPerson(
             {
               userId: user.id,
@@ -260,7 +275,7 @@ export async function ingestEmails(
             },
             cache,
           );
-          if (created && (isAutomatedSender(c.email, {}, [], c.name) || isRoleName(c.name)))
+          if (created && isNotAPerson(c.email, c.name, { acted: direction === 'outbound' }))
             await db.people.update(person.id, { isHuman: false });
           if (!thread.participantPersonIds.includes(person.id)) thread.participantPersonIds.push(person.id);
         }
@@ -881,7 +896,7 @@ export async function ingestEvents(
     // a meeting with a few people makes them people the student knows; a webinar, a class or an all-hands does not
     const small = others.length <= 4 && !NOT_CHAT.test(r.title ?? '');
     for (const a of small ? others : []) {
-      if (isAutomatedSender(a.email, {}, [], a.displayName) || isRoleName(a.displayName)) continue;
+      if (isNotAPerson(a.email, a.displayName)) continue;
       const { person } = await upsertPerson(
         {
           userId: user.id,

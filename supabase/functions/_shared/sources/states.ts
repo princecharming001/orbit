@@ -25,7 +25,7 @@
  *   paths       _shared/paths/find.ts: graphContext (the owes-a-reply query), personColumns (the people loaded by
  *               loadWhole, loadNeighbourhood and extendNeighbourhood), addTies (every tie loaded: loadWhole,
  *               tiesTouching, extendNeighbourhood; kinds out of use and ties to hidden people), nearby (the
- *               neighbourhood walk), loadFriendLayer (matchShares), findPaths (both targets)
+ *               neighbourhood walk), friendLayerForPerson and friendLayerForCompany (matchShares), findPaths (both targets)
  *               _shared/paths/externalCandidates.ts: resolvePerson goes through resolvePersonRef, a writer; a tie it
  *               makes to a hidden person is dropped by addTies
  *   bridges     _shared/paths/hopJob.ts: runHopEvidenceJob reads LinkedIn members by id only, and the mutuals it is

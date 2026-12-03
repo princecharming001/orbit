@@ -7,7 +7,12 @@ import type { PathsFindResponse, PathTarget, User, WarmPath } from '@orbit/core'
 import { callApi, isAccountMode, isServerUser, NO_SERVER, SIGN_IN_FIRST } from '../integrations/orbitApi';
 import { pullNow } from './serverSync';
 
-export type ServerPath = WarmPath & { id: string; names: Record<string, string> };
+export type ServerPath = WarmPath & {
+  id: string;
+  names: Record<string, string>;
+  /** a public LinkedIn profile by node id, for a friend's person the student does not have (/friends/routes) */
+  links?: Record<string, string>;
+};
 
 /** The bands as the student reads them: how likely the intro is to happen. */
 export const PATH_BAND_LABELS: Record<WarmPath['band'], string> = {
@@ -30,6 +35,38 @@ export function cachedPath(id: string, now = Date.now()): Cached | undefined {
   return c && now - c.at < KEEP_MS ? c : undefined;
 }
 
+/** Keep routes by id (what `findPathsOnServer` does with its own), and let go of the ones past their hour. */
+export function keepPaths(
+  paths: readonly ServerPath[],
+  opts: { targetPersonId?: string; goalId?: string } = {},
+  now = Date.now(),
+): void {
+  for (const [id, c] of found) if (now - c.at >= KEEP_MS) found.delete(id);
+  for (const p of paths)
+    found.set(p.id, {
+      path: p,
+      targetPersonId: opts.targetPersonId ?? p.nodes.at(-1),
+      goalId: opts.goalId,
+      at: now,
+    });
+}
+
+/**
+ * Forget every kept route that runs through a friend on Orbit (plan 29 §A2.3), or only those through friends not in
+ * `stillFriends`. A friendship that ended must not leave "ask Ana for that intro" on hand for the rest of the hour.
+ */
+export function forgetFriendPaths(stillFriends?: ReadonlySet<string>): number {
+  let n = 0;
+  for (const [id, c] of found) {
+    const first = c.path.nodes[1];
+    if (!first?.startsWith('friend:')) continue;
+    if (stillFriends?.has(first.slice('friend:'.length))) continue;
+    found.delete(id);
+    n++;
+  }
+  return n;
+}
+
 type Fail = { ok: false; message: string; reason?: string };
 const notHere = (): Fail => ({ ok: false, message: isAccountMode() ? SIGN_IN_FIRST : NO_SERVER });
 
@@ -42,9 +79,10 @@ export async function findPathsOnServer(
   if (!isServerUser(user.id)) return notHere();
   const r = await callApi('/paths/find', { target, goalId });
   if (!r.ok) return { ok: false, message: r.message, reason: r.reason };
-  const targetPersonId = 'personId' in target ? target.personId : undefined;
-  for (const p of r.value.paths ?? [])
-    found.set(p.id, { path: p, targetPersonId: targetPersonId ?? p.nodes.at(-1), goalId, at: Date.now() });
+  keepPaths(r.value.paths ?? [], {
+    targetPersonId: 'personId' in target ? target.personId : undefined,
+    goalId,
+  });
   return { ok: true, value: r.value };
 }
 

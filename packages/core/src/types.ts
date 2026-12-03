@@ -661,8 +661,11 @@ export interface Person {
   /** which source last wrote each profile field, for source precedence (manual > enrichment > CSV > ... ) */
   fieldSources?: Partial<Record<PersonField, PersonSource>>;
   hiddenAt?: string;
-  /** why Orbit hid them ('marketer': they only ever pitched the student), or that the student brought them back */
-  hiddenReason?: 'marketer' | 'kept';
+  /**
+   * why Orbit hid them ('marketer': they only ever pitched the student; 'not_person': an organisation, an event, a
+   * team or a system, entity/notPerson.ts), or that the student brought them back
+   */
+  hiddenReason?: 'marketer' | 'not_person' | 'kept';
   /**
    * Cold pitch (text/coldPitch.ts): someone who wrote to sell the student something. `pitch` keeps them out of every
    * suggestion (follow-ups, drafts, the brief, Discover, warm paths, Send to many); they stay findable by name. Orbit

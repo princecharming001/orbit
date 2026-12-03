@@ -40,6 +40,7 @@ import {
   wordsIn,
 } from '@orbit/core';
 import { db } from '../../db/schema';
+import { outreachFunnel } from '../../engine/callsWeek';
 import { localScore } from '../../engine/closeness';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
 import {
@@ -335,7 +336,16 @@ export const getTodayBrief = defineTool({
         };
       });
     const replies = await newestRepliesByPerson(userId, new Date(now.getTime() - 30 * 86_400_000));
-    const week = weekStats(outbound, chats, people, settings?.weeklyOutreachTarget ?? 4, now, replies);
+    const funnel = await outreachFunnel(userId, now).catch(() => undefined);
+    const week = weekStats(
+      outbound,
+      chats,
+      people,
+      settings?.weeklyOutreachTarget ?? 4,
+      now,
+      replies,
+      funnel,
+    );
     const problems = integrations
       .filter((i) => i.status === 'needs_reauth' || i.status === 'error')
       .map((i) => ({ provider: i.provider, error: i.lastError, href: '/settings/integrations' }));

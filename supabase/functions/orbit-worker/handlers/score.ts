@@ -22,6 +22,7 @@ import { isUuid } from '../../_shared/crypto.ts';
 import { hasActiveFriend, shareRefreshKey } from '../../_shared/friends/shares.ts';
 import { markColdPitches } from '../../_shared/ingest/coldPitch.ts';
 import { setAsideMarketers } from '../../_shared/ingest/marketers.ts';
+import { setAsideNonPeople } from '../../_shared/ingest/notPeople.ts';
 import { settleSamePeople } from '../../_shared/ingest/people.ts';
 import { changedPeople, fullRescoreDue, readCalibration, scorePeople } from '../../_shared/ingest/score.ts';
 import { refreshTies, TIE_GROUPS } from '../../_shared/ingest/ties.ts';
@@ -68,7 +69,12 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       if (!job.userId) throw new JobSkipped('no_user');
       await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
       const now = ctx.now();
-      // before anyone is scored: who is who. Two rows for one LinkedIn profile, and the "same person?" questions
+      // before anyone is scored or matched: what is not a person at all. An organisation, an event or a system that
+      // came in as mail is set aside, and any "same person?" question about it is closed (ingest/notPeople.ts)
+      await setAsideNonPeople(ctx.db, job.userId, now).catch((e) =>
+        console.warn('[orbit score.user] not people', e instanceof Error ? e.message : e),
+      );
+      // then: who is who. Two rows for one LinkedIn profile, and the "same person?" questions
       // Orbit can answer itself, are folded together, so the scores below are of people and not of halves of them.
       // A failure here is not a reason to skip the scores.
       await settleSamePeople(ctx.db, job.userId).catch((e) =>

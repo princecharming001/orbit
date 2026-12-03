@@ -1,4 +1,5 @@
 import { emailDomain, emailLocalPart, normalizeEmail } from './normalize';
+import { personNamedOnSharedInbox } from './personName';
 
 /** Local parts only machines send from. */
 const BULK_LOCAL =
@@ -15,6 +16,16 @@ const GENERIC_LOCAL =
 /** Display names of teams and systems: "Goldman Sachs University Recruiting", "Stripe Careers", "Figma Team". */
 const ROLE_NAME =
   /\b(recruiting|recruitment|careers?|talent( acquisition)?|admissions|human resources|university relations|campus|early careers|team|notifications?|no-?reply|support|newsletter|digest|alerts?|calendar|via linkedin|hiring)\b/i;
+
+/** A local part only machines send from (noreply, notifications, mailer-daemon, billing). */
+export function isBulkLocalPart(local: string): boolean {
+  return BULK_LOCAL.test(local);
+}
+
+/** A generic inbox a founder or a small team may answer personally (hello, team, info, support). */
+export function isGenericLocalPart(local: string): boolean {
+  return GENERIC_LOCAL.test(local);
+}
 
 /** True when a display name names a team or a system rather than a person. */
 export function isRoleName(displayName: string | undefined): boolean {
@@ -134,7 +145,8 @@ export interface HeaderLike {
   [k: string]: string | undefined;
 }
 
-function isNotificationDomain(domain: string): boolean {
+/** A domain (or a subdomain of one) that only ever sends machine mail. */
+export function isNotificationDomain(domain: string): boolean {
   if (NOTIFICATION_DOMAINS.has(domain)) return true;
   for (const d of NOTIFICATION_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
   // a mail-sending subdomain of a big sender (e.linkedin.com, email.chase.com); the apex domain stays human
@@ -172,7 +184,7 @@ export function isCalendarNotice(subject = '', body = '', headers: HeaderLike = 
  * Sender that is a notification address), Gmail category labels, a bulk local part (noreply@, no_reply@,
  * notifications@), a shared recruiting inbox (campusrecruiting@, university-recruiting@), and notification-only
  * domains. A generic inbox (hello@, team@, info@) is automated only without a person's display name, so a founder
- * writing from hello@ is human. A person's address at a company that also sends bulk mail (Capital One, LinkedIn)
+ * writing from hello@ is human, and so is a recruiter whose own full name is on mail from careers@. A person's address at a company that also sends bulk mail (Capital One, LinkedIn)
  * is human.
  */
 export function isAutomatedSender(
@@ -199,7 +211,9 @@ export function isAutomatedSender(
   }
   if (labels.some((l) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS|UPDATES)/i.test(l))) return true;
   const local = emailLocalPart(fromEmail);
-  if (BULK_LOCAL.test(local) || isRoleLocalPart(local)) return true;
+  if (BULK_LOCAL.test(local)) return true;
+  // a shared recruiting inbox is a team, unless a person's own full name is on the mail (Jane Doe at careers@)
+  if (isRoleLocalPart(local) && !personNamedOnSharedInbox(displayName, fromEmail)) return true;
   if (GENERIC_LOCAL.test(local)) {
     const name = (displayName ?? '').trim();
     const personal =

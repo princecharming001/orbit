@@ -304,6 +304,11 @@ export interface FakeState {
     relearnedAt: string | null;
     relearnRequests: number;
   };
+  /** POST /chat/feedback: the ratings kept, by "<conversationId>:<turnId>", as the server's table holds them */
+  chatFeedback: Map<
+    string,
+    { conversationId: string; turnId: string; rating: -1 | 1; comment: string | null; context: unknown }
+  >;
   /** plan 43: what GET /sources answers, and what PUT /sources/:source sets */
   sources: {
     offered: OptionalSource[];
@@ -606,6 +611,7 @@ export function createFakeOrbitApi(
     ownShares: [],
     friendAsks: [],
     voice: { cardProse: [], notes: [], soundsLikeYou: null, relearnedAt: null, relearnRequests: 0 },
+    chatFeedback: new Map(),
     sources: { offered: [], states: {}, shareFollows: {} },
     isOwner: false,
     features: [],
@@ -762,17 +768,41 @@ export function createFakeOrbitApi(
     if (sharesFor) {
       const f = state.friends.find((x) => x.userId === sharesFor);
       if (!f || f.theirMode === 'none') return error(403, 'forbidden', 'not a friend who shares with you');
-      const company = (
-        new URL(req.url).searchParams.get('company') ?? (typeof body.company === 'string' ? body.company : '')
-      ).toLowerCase();
-      const all = visibleShares(f).filter(
-        (s) => !company || s.company?.toLowerCase() === company || s.companyDomain?.toLowerCase() === company,
-      );
+      const param = (name: string) =>
+        (
+          new URL(req.url).searchParams.get(name) ??
+          (typeof body[name] === 'string' ? (body[name] as string) : '')
+        )
+          .trim()
+          .toLowerCase();
+      const company = param('company');
+      const q = param('q');
+      const personId = param('personId');
+      const offset = /^c\d+$/.test(param('cursor')) ? Number(param('cursor').slice(1)) : 0;
+      // the server's page: narrowed by company, by words or to one person; the closest first, those at the student's
+      // targets ahead of the rest, then by name
+      const wanted = new Set(state.targets.map((t) => t.toLowerCase()));
+      const atTarget = (s: FakeFriendShare) => (s.company && wanted.has(s.company.toLowerCase()) ? 0 : 1);
+      const all = visibleShares(f)
+        .filter(
+          (s) =>
+            (!company ||
+              s.company?.toLowerCase() === company ||
+              s.companyDomain?.toLowerCase() === company) &&
+            (!q || [s.displayName, s.company, s.title].some((x) => x?.toLowerCase().includes(q))) &&
+            (!personId || s.personId === personId),
+        )
+        .sort(
+          (a, b) =>
+            b.closeness - a.closeness ||
+            atTarget(a) - atTarget(b) ||
+            a.displayName.localeCompare(b.displayName),
+        );
       return json(200, {
         friendUserId: f.userId,
-        shares: all.slice(0, 50).map(publicShare),
+        shares: all.slice(offset, offset + 50).map(publicShare),
         total: all.length,
-        nextCursor: all.length > 50 ? 'c50' : null,
+        nextCursor: offset + 50 < all.length ? `c${offset + 50}` : null,
       });
     }
     const askRespond = route.match(/^\/friends\/asks\/([^/]+)\/respond$/);
@@ -1342,7 +1372,17 @@ export function createFakeOrbitApi(
         const mode = f ? f.myMode : state.friendShareMode;
         const domains = f ? f.myCompanyDomains : state.friendCompanyDomains;
         const rows = ownVisible(state, mode, domains);
-        return json(200, { mode, companyDomains: domains, shares: rows, total: rows.length });
+        // a page at a time, like the server; `limit: 0` is the mode and the count alone
+        const limit = typeof body.limit === 'number' ? Math.max(0, Math.min(200, body.limit)) : 200;
+        const cursor = typeof body.cursor === 'string' && /^c\d+$/.test(body.cursor) ? body.cursor : '';
+        const offset = cursor ? Number(cursor.slice(1)) : 0;
+        return json(200, {
+          mode,
+          companyDomains: domains,
+          shares: rows.slice(offset, offset + limit),
+          total: rows.length,
+          nextCursor: limit > 0 && offset + limit < rows.length ? `c${offset + limit}` : null,
+        });
       }
       case '/friends/asks': {
         if (req.method === 'GET' || !('friendUserId' in body))
@@ -1436,6 +1476,25 @@ export function createFakeOrbitApi(
       case '/voice/relearn':
         state.voice.relearnRequests += 1;
         return json(200, { queued: true });
+      case '/chat/feedback': {
+        const id = (v: unknown) => typeof v === 'string' && /^[\w:.-]{1,200}$/.test(v);
+        const rating = body.rating;
+        if (!id(body.conversationId) || !id(body.turnId) || (rating !== -1 && rating !== 0 && rating !== 1))
+          return error(400, 'bad_request', 'conversationId, turnId and a rating of -1, 0 or 1 are required');
+        if (typeof body.comment === 'string' && body.comment.length > 500)
+          return error(400, 'bad_request', 'comment is too long');
+        const key = `${body.conversationId}:${body.turnId}`;
+        if (rating === 0) state.chatFeedback.delete(key);
+        else
+          state.chatFeedback.set(key, {
+            conversationId: body.conversationId as string,
+            turnId: body.turnId as string,
+            rating,
+            comment: typeof body.comment === 'string' ? body.comment.trim() || null : null,
+            context: body.context ?? {},
+          });
+        return json(200, { saved: true, rating });
+      }
       case '/auth/logout':
         state.refresh = undefined;
         return json(200, { ok: true });
@@ -1847,6 +1906,14 @@ export function createFakeOrbitApi(
           sources: viaFriends.length ? ['graph', 'friends'] : ['graph'],
           unconfigured: [],
           ...(target.personId && !paths.length ? { fallback: 'cold' } : {}),
+        });
+      }
+      case '/friends/routes': {
+        // the friends' routes alone (plan 29 A5): no route search behind them
+        const target = (body.target ?? {}) as { personId?: string; company?: string; domain?: string };
+        return json(200, {
+          paths: friendPaths(state, target).sort((a, b) => b.p - a.p),
+          friends: state.friends.filter((f) => f.theirMode !== 'none').length,
         });
       }
       case '/intros/ask': {
@@ -2384,7 +2451,14 @@ function friendView(f: FakeFriend, targets: string[]): Friend {
   // the server's networkState: not sharing first, a running import next, then whether anyone is visible
   const network =
     f.theirMode === 'none' ? 'not_sharing' : syncing ? 'syncing' : vis.length ? 'ready' : 'empty';
-  return { ...row, shares: vis.length, atTargets: at.length, knowsAt, network };
+  return {
+    ...row,
+    shares: vis.length,
+    close: vis.filter((p) => p.closeness === 3).length,
+    atTargets: at.length,
+    knowsAt,
+    network,
+  };
 }
 
 /** The friend layer of /paths/find (plan 29 A4): p from the closeness word, 1: 0.35, 2: 0.6, 3: 0.85. */
@@ -2393,11 +2467,17 @@ const CLOSENESS_P: Record<FriendCloseness, number> = { 1: 0.35, 2: 0.6, 3: 0.85 
 const closenessPhrase = (c: FriendCloseness, first: string) =>
   c === 3 ? `is close to ${first}` : c === 2 ? `knows ${first} well` : `knows ${first}`;
 
+type FakeFriendPath = WarmPath & {
+  id: string;
+  names: Record<string, string>;
+  links?: Record<string, string>;
+};
+
 function friendPaths(
   state: FakeState,
   target: { personId?: string; company?: string; domain?: string; linkedinUrl?: string },
-): (WarmPath & { id: string; names: Record<string, string> })[] {
-  const out: (WarmPath & { id: string; names: Record<string, string> })[] = [];
+): FakeFriendPath[] {
+  const out: FakeFriendPath[] = [];
   const company = target.company?.toLowerCase();
   const domain = target.domain?.toLowerCase();
   const slug = target.linkedinUrl?.match(/linkedin\.com\/in\/([^/?#]+)/i)?.[1]?.toLowerCase();
@@ -2422,7 +2502,8 @@ function friendPaths(
           kind: s.closeness === 1 ? 'linkedin_mutual' : 'student_says_close',
           band: p2 >= 0.65 ? 'close' : p2 >= 0.5 ? 'know' : 'connected',
           phrase: closenessPhrase(s.closeness, s.displayName.split(' ')[0]!),
-          via,
+          // the friend's own row for the person: what an ask to the friend names
+          via: { ...via, personId: s.personId },
         },
       ];
       const p = 0.9 * p2;
@@ -2436,6 +2517,9 @@ function friendPaths(
         otherWays: 0,
         reasonText: `${f.name.split(' ')[0]} (friend) ${closenessPhrase(s.closeness, s.displayName.split(' ')[0]!)}${s.company ? ` at ${s.company}` : ''}.`,
         names: { [friendNode]: f.name, [targetNode]: s.displayName },
+        ...(!s.matchesPersonId && s.linkedinSlug
+          ? { links: { [targetNode]: `https://www.linkedin.com/in/${s.linkedinSlug}` } }
+          : {}),
       });
     }
   }

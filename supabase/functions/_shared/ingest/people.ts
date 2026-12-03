@@ -8,23 +8,25 @@
  *                          namesake into it),
  *        0.6–0.92        → a new person plus an open merge_suggestions row,
  *        below           → a new person.
- * Role inboxes, applicant-tracking and other automated senders never become people (§1.7). The self person is
- * found through its identities only. Identities are inserted with on conflict do nothing.
+ * Role inboxes, applicant-tracking and other automated senders never become people (§1.7), and neither does anything
+ * else that is not a person: an organisation, an event, a team or a system, read by core `isNotAPerson`
+ * (entity/notPerson.ts) from the name and the address. Someone the student wrote to is a person unless the address
+ * itself says otherwise (`Incoming.acted`). The self person is found through its identities only. Identities are inserted with on conflict do nothing.
  *
  * One call is one transaction under a per-user advisory lock, so two ingests for the same user (the webhook storing a
  * message while the worker files a page of relations) resolve one after the other: the second finds the person the
  * first created instead of creating them again.
  */
+
+import { isNotAPerson } from '@orbit/core/entity/notPerson';
 import {
   assumeSamePair,
   doNotMergeKey,
   type IncomingIdentity,
   isPersonalEmailDomain,
   isPlaceholderName,
-  isRoleAddress,
   resolveIdentity,
 } from '@orbit/core/entity/resolve';
-import { isAtsSender, isAutomatedSender, isRoleName } from '@orbit/core/text/email';
 import {
   emailDomain,
   emailLocalPart,
@@ -69,6 +71,12 @@ export interface Incoming {
   identityAt?: string;
   /** when the student connected with them on LinkedIn: people.linkedin_connected_on, kept once set */
   connectedAt?: string;
+  /**
+   * The student's own action: they wrote to this address (a recipient of their mail, or the sender in a thread they
+   * wrote in). Then only an address that is a shared or no-reply inbox by its own words is refused; what Orbit infers
+   * from the name and the shape of the address does not count. Saved contacts are the student's own doing too.
+   */
+  acted?: boolean;
 }
 
 export interface ResolveResult {
@@ -98,15 +106,13 @@ export function isHandle(name: string | undefined, email: string | undefined): b
   return squash(t) === squash(emailLocalPart(email.toLowerCase()).replace(/\+.*$/, ''));
 }
 
-/** An address that is not a person: role inboxes, ATS and no-reply senders, notification and team addresses. */
-export function notAPerson(email: string | undefined, name?: string): boolean {
+/**
+ * An address that is not a person: role inboxes, ATS and no-reply senders, notification and team addresses, and
+ * organisations, events and systems by their name or the shape of their address (core entity/notPerson.ts).
+ */
+export function notAPerson(email: string | undefined, name?: string, acted = false): boolean {
   if (!email?.includes('@')) return false;
-  return (
-    isRoleAddress(email) ||
-    isAtsSender(email) ||
-    isAutomatedSender(email, {}, [], name) ||
-    (!!name && isRoleName(name))
-  );
+  return isNotAPerson(email, name, { acted });
 }
 
 function slugOf(i: Incoming): string | undefined {
@@ -246,7 +252,15 @@ async function resolveLocked(
   for (const i of items) {
     const pid = found(i);
     if (pid) known.push({ item: i, personId: pid });
-    else if (!(i.email && notAPerson(i.email, i.name) && !i.linkedinMemberId && !slugOf(i))) misses.push(i);
+    else if (
+      !(
+        i.email &&
+        notAPerson(i.email, i.name, i.acted ?? i.source === 'contacts') &&
+        !i.linkedinMemberId &&
+        !slugOf(i)
+      )
+    )
+      misses.push(i);
   }
 
   // 2. candidates for the rest, by blocking keys
@@ -526,6 +540,11 @@ async function suggestMerge(
      where user_id = ${userId}::uuid and status = 'open'
        and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
   if (open.length) return;
+  // "are these the same person?" is never asked about something that is not a person
+  const notPeople = await db.sql`
+    select 1 from orbit.people
+     where user_id = ${userId}::uuid and id = any(${[a, b]}::uuid[]) and hidden_reason = 'not_person'`;
+  if (notPeople.length) return;
   await db.sql`
     insert into orbit.merge_suggestions (user_id, person_a, person_b, score, features)
     values (${userId}::uuid, ${a}::uuid, ${b}::uuid, ${score}::real, ${features}::jsonb)`;
