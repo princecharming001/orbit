@@ -6,7 +6,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CalendarClock, ChevronDown, Video } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   type CalView,
   calendarOffsetKey,
@@ -33,7 +32,7 @@ import { useFlag } from '../engine/flags';
 import { checkNotes, connectedNotetaker } from '../engine/notesCheck';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { Button, cx, PageHeader, SkeletonRows, StateCard } from '../ui';
+import { Button, ButtonLink, buttonLook, cx, PageHeader, SkeletonRows, StateCard } from '../ui';
 
 /** Everything the view reads, live, so a note landing or a time booked updates the page at once. */
 export function useChatsView() {
@@ -223,40 +222,50 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
           </Button>
         ) : (
           // the card belongs to the chat, not the person: Drafts shows it, with this person's cards outlined
-          <Link to={`/inbox?person=${p.id}`}>
-            <Button size="sm" variant="primary" className={button} data-testid="chats-thank-you">
-              Thank-you
-            </Button>
-          </Link>
+          // (a link that looks like a button, never a button inside a link: one tab stop, one name)
+          <ButtonLink
+            to={`/inbox?person=${p.id}`}
+            size="sm"
+            variant="primary"
+            className={button}
+            data-testid="chats-thank-you"
+          >
+            Thank-you
+          </ButtonLink>
         )
       ) : null
     ) : (
-      <Link to={`/people/${p.id}?note=${row.startAt ? encodeURIComponent(row.startAt) : '1'}`}>
-        <Button
-          size="sm"
-          variant={after?.kind === 'waiting' ? 'secondary' : 'primary'}
-          className={button}
-          data-testid="chats-add-note"
-        >
-          {after?.kind === 'waiting' ? 'Add a note' : 'Log this chat'}
-        </Button>
-      </Link>
+      <ButtonLink
+        to={`/people/${p.id}?note=${row.startAt ? encodeURIComponent(row.startAt) : '1'}`}
+        size="sm"
+        variant={after?.kind === 'waiting' ? 'secondary' : 'primary'}
+        className={button}
+        data-testid="chats-add-note"
+      >
+        {after?.kind === 'waiting' ? 'Add a note' : 'Log this chat'}
+      </ButtonLink>
     )
   ) : (
     <div className="flex items-center gap-1.5">
       {row.joinUrl && (
-        <a href={row.joinUrl} target="_blank" rel="noreferrer" data-testid="chats-join">
-          <Button size="sm" className={button}>
-            <Video size={14} aria-hidden /> Join
-          </Button>
+        <a
+          href={row.joinUrl}
+          target="_blank"
+          rel="noreferrer"
+          className={cx(buttonLook('secondary', 'sm'), button)}
+          data-testid="chats-join"
+        >
+          <Video size={14} aria-hidden /> Join
         </a>
       )}
       {row.startAt ? (
         // the deck opens over Chats, and closing it leaves the student here
-        <PrepLink personId={p.id} data-testid="chats-prep">
-          <Button size="sm" variant="primary" className={button}>
-            Prep
-          </Button>
+        <PrepLink
+          personId={p.id}
+          className={cx(buttonLook('primary', 'sm'), button)}
+          data-testid="chats-prep"
+        >
+          Prep
         </PrepLink>
       ) : timeCard ? (
         // Drafts already holds this one's card (the time they suggested, or times to offer): it opens here, as its own

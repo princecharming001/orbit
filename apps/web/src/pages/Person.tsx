@@ -84,6 +84,7 @@ import { useSession } from '../state/session';
 import {
   Avatar,
   Button,
+  ButtonLink,
   Card,
   Chip,
   cx,
@@ -771,9 +772,9 @@ export function PersonPage() {
                     <span data-testid="person-chat-past">
                       Your chat was <span className="font-medium">{chatTimeLabel(pastEvent.startAt)}</span>.
                     </span>
-                    <Link to={`/notes/new?person=${person.id}`}>
-                      <Button size="sm">Add notes</Button>
-                    </Link>
+                    <ButtonLink to={`/notes/new?person=${person.id}`} size="sm">
+                      Add notes
+                    </ButtonLink>
                     <Button
                       size="sm"
                       variant="ghost"

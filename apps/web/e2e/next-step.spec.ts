@@ -98,7 +98,7 @@ test.describe('The next step opens in place', () => {
     await panel.getByRole('button', { name: 'Dismiss' }).click();
     await panel.getByRole('button', { name: 'Not now' }).click();
     await expect(panel).toHaveCount(0);
-    await expect(page.getByTestId('toasts')).toContainText('Card removed.');
+    await expect(page.getByTestId('toasts')).toContainText('This comes back to Drafts tomorrow');
     await expect(page).toHaveURL(/\/people\?view=board$/);
     // the board reads the same data: Hannah's card no longer asks for a time
     await expect(card).toBeVisible();

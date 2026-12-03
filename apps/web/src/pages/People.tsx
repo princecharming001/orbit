@@ -12,7 +12,7 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronDown, EyeOff, MessagesSquare, Search, SearchX, Users } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { StepDrawers, useWriteHere } from '../components/DraftDrawer';
 import { LinkedInImportButton } from '../components/LinkedInImport';
@@ -31,7 +31,18 @@ import { oneCardEach } from '../engine/pipelineAdd';
 import { filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { Button, cx, EmptyState, Input, PageHeader, Select, Skeleton, SkeletonRows, StateCard } from '../ui';
+import {
+  Button,
+  ButtonLink,
+  cx,
+  EmptyState,
+  Input,
+  PageHeader,
+  Select,
+  Skeleton,
+  SkeletonRows,
+  StateCard,
+} from '../ui';
 
 const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
 /** How many people the list draws at once; "Show more" adds as many again. */
@@ -271,7 +282,7 @@ export function People() {
         // one line's height in every view and while loading, so the controls under it do not move between views
         subtitle={
           nobody ? undefined : (
-            <span className="block min-h-[21px]">
+            <span className="flex min-h-6 items-center">
               {loading ? <Skeleton className="h-3 w-40 mt-1" /> : subtitle}
             </span>
           )
@@ -560,9 +571,7 @@ export function People() {
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <AddPersonButton variant="primary" />
-              <Link to="/discover">
-                <Button>Find people to meet</Button>
-              </Link>
+              <ButtonLink to="/discover">Find people to meet</ButtonLink>
             </div>
           }
         />

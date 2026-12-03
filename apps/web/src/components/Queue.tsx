@@ -13,7 +13,7 @@ import { clockTime } from '../engine/batchTime';
 import { dailyLinkedInCap } from '../engine/linkedinPace';
 import { cancelSend, moveToNextDay, queueDays, sendNow } from '../engine/queue';
 import { lastTouch } from '../engine/search';
-import { Avatar, Button, ChannelMark, EmptyState, useToast } from '../ui';
+import { Avatar, Button, ButtonLink, ChannelMark, EmptyState, useToast } from '../ui';
 import { PersonCompanyLogo } from './CompanyLogo';
 
 const TAP = 'pointer-coarse:min-h-11';
@@ -52,9 +52,9 @@ export function Queue({
         title="Nothing scheduled"
         body="Pick people on People and choose Write to them, and the messages wait here with the time each one goes."
         action={
-          <Link to="/people?view=list">
-            <Button variant="secondary">Pick people</Button>
-          </Link>
+          <ButtonLink to="/people?view=list" variant="secondary">
+            Pick people
+          </ButtonLink>
         }
       />
     );
