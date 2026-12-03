@@ -37,7 +37,7 @@ import {
 } from '../../engine/style';
 import { llmEnabled, toLlmError } from '../../integrations/anthropic';
 import { Button, cx, relDate, Tabs, Textarea, useToast } from '../../ui';
-import { Segmented, SettingsCard, SettingsRow } from './kit';
+import { Segmented, SettingsPanel, SettingsRow } from './kit';
 
 const LOG_PREVIEW = 6;
 
@@ -157,105 +157,111 @@ export function OutreachCoach({ user }: { user: User }) {
       : false;
 
   return (
-    <div className="min-w-0 space-y-12" data-testid="outreach-coach">
+    <div className="min-w-0 space-y-5" data-testid="outreach-coach">
       {/* the example: what a message sounds like now */}
-      <section>
-        <Tabs
-          value={type}
-          onChange={(t) => setType(t)}
-          items={COACH_TYPES.map((t) => ({ value: t.id, label: t.label }))}
-        />
-        <section className="rounded-[10px] bg-canvas-2/70 px-4" data-testid="coach-sample">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-line-2 py-2.5 text-[12px] text-ink-3">
-            <span className="min-w-0">
-              Example {noun(type)} to {COACH_SAMPLE_RECIPIENT.name}, {COACH_SAMPLE_RECIPIENT.title} at{' '}
-              {COACH_SAMPLE_RECIPIENT.org}
-            </span>
-            <span
-              className={cx('tabular shrink-0', overLimit && 'text-warn')}
-              title={info.blurb}
-              data-testid="coach-sample-size"
-            >
-              {info.maxChars ? `${shown.chars} / ${info.maxChars} characters` : `${shown.words} words`}
-            </span>
-          </div>
-          {shown.subject && (
-            <div className="border-b border-line-2 py-2 text-[13px]">
-              <span className="text-ink-3">Subject </span>
-              <span className="font-medium" data-testid="coach-sample-subject">
-                {shown.subject}
+      <SettingsPanel title="Your messages" description="An example in your current style.">
+        <div className="space-y-3 pb-1">
+          <Tabs
+            value={type}
+            onChange={(t) => setType(t)}
+            items={COACH_TYPES.map((t) => ({ value: t.id, label: t.label }))}
+          />
+          <section className="rounded-[10px] bg-canvas-2/70 px-4" data-testid="coach-sample">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-line-2 py-2.5 text-[12px] text-ink-3">
+              <span className="min-w-0">
+                Example {noun(type)} to {COACH_SAMPLE_RECIPIENT.name}, {COACH_SAMPLE_RECIPIENT.title} at{' '}
+                {COACH_SAMPLE_RECIPIENT.org}
+              </span>
+              <span
+                className={cx('tabular shrink-0', overLimit && 'text-warn')}
+                title={info.blurb}
+                data-testid="coach-sample-size"
+              >
+                {info.maxChars ? `${shown.chars} / ${info.maxChars} characters` : `${shown.words} words`}
               </span>
             </div>
-          )}
-          <pre
-            className="whitespace-pre-wrap break-words py-3 font-sans text-[13.5px] leading-[1.65] text-ink"
-            data-testid="coach-sample-body"
-          >
-            {shown.body}
-          </pre>
-          {claudeOn && (
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-2 py-2 text-[12px] text-ink-3">
-              {shown === sample ? (
-                <button
-                  type="button"
-                  className="text-accent hover:underline disabled:opacity-50"
-                  onClick={rewrite}
-                  disabled={writing}
-                  data-testid="coach-sample-claude"
-                >
-                  {writing ? 'Writing…' : 'Write it with Claude'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="text-accent hover:underline"
-                  onClick={() => setClaude(undefined)}
-                >
-                  Show the template
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-        {info.blurb && <p className="mt-2 text-[12.5px] text-ink-3">{info.blurb}</p>}
-
-        {/* what they sent, read back: only when there is something to change */}
-        {review.findings.length > 0 && (
-          <details className="group/review mt-4" data-testid="coach-review">
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13px] text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
-              <span className="mr-0.5 h-1.5 w-1.5 rounded-full bg-warn" aria-hidden />
-              {review.findings.length === 1
-                ? `One thing to change in your ${noun(type, 2)}`
-                : `${review.findings.length} things to change in your ${noun(type, 2)}`}
-              {review.basis === 'sent' && (
-                <span className="text-ink-3 tabular" data-testid="coach-reply-rate">
-                  {' '}
-                  · {review.replied} of {review.sent} replied
+            {shown.subject && (
+              <div className="border-b border-line-2 py-2 text-[13px]">
+                <span className="text-ink-3">Subject </span>
+                <span className="font-medium" data-testid="coach-sample-subject">
+                  {shown.subject}
                 </span>
-              )}
-              <ChevronDown
-                size={14}
-                className="transition-transform group-open/review:rotate-180"
-                aria-hidden
-              />
-            </summary>
-            <ul className="mt-2 divide-y divide-line-2" data-testid="coach-findings">
-              {review.findings.map((f) => (
-                <FindingRow
-                  key={f.id}
-                  f={f}
-                  total={review.basis === 'sent' ? review.sent : 0}
-                  done={!!f.fix && !applyStyleChange(card, f.fix.change, user.firstName)}
-                  onFix={() => fix(f)}
+              </div>
+            )}
+            <pre
+              className="whitespace-pre-wrap break-words py-3 font-sans text-[13.5px] leading-[1.65] text-ink"
+              data-testid="coach-sample-body"
+            >
+              {shown.body}
+            </pre>
+            {claudeOn && (
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line-2 py-2 text-[12px] text-ink-3">
+                {shown === sample ? (
+                  <button
+                    type="button"
+                    className="text-accent hover:underline disabled:opacity-50"
+                    onClick={rewrite}
+                    disabled={writing}
+                    data-testid="coach-sample-claude"
+                  >
+                    {writing ? 'Writing…' : 'Write it with Claude'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="text-accent hover:underline"
+                    onClick={() => setClaude(undefined)}
+                  >
+                    Show the template
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+          {info.blurb && <p className="mt-2 text-[12.5px] text-ink-3">{info.blurb}</p>}
+
+          {/* what they sent, read back: only when there is something to change */}
+          {review.findings.length > 0 && (
+            <details className="group/review mt-4" data-testid="coach-review">
+              <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13px] text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+                <span className="mr-0.5 h-1.5 w-1.5 rounded-full bg-warn" aria-hidden />
+                {review.findings.length === 1
+                  ? `One thing to change in your ${noun(type, 2)}`
+                  : `${review.findings.length} things to change in your ${noun(type, 2)}`}
+                {review.basis === 'sent' && (
+                  <span className="text-ink-3 tabular" data-testid="coach-reply-rate">
+                    {' '}
+                    · {review.replied} of {review.sent} replied
+                  </span>
+                )}
+                <ChevronDown
+                  size={14}
+                  className="transition-transform group-open/review:rotate-180"
+                  aria-hidden
                 />
-              ))}
-            </ul>
-          </details>
-        )}
-      </section>
+              </summary>
+              <ul className="mt-2 divide-y divide-line-2" data-testid="coach-findings">
+                {review.findings.map((f) => (
+                  <FindingRow
+                    key={f.id}
+                    f={f}
+                    total={review.basis === 'sent' ? review.sent : 0}
+                    done={!!f.fix && !applyStyleChange(card, f.fix.change, user.firstName)}
+                    onFix={() => fix(f)}
+                  />
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      </SettingsPanel>
 
       {/* the controls, each changing the example above */}
-      <SettingsCard title="Change how it sounds" data-testid="style-controls">
+      <SettingsPanel
+        title="Change how it sounds"
+        description="Each change shows in the example."
+        data-testid="style-controls"
+      >
         <SettingsRow
           label="Tone"
           data-testid="settings-tone"
@@ -363,7 +369,7 @@ export function OutreachCoach({ user }: { user: User }) {
           )}
           <TuningLog user={user} log={log} />
         </form>
-      </SettingsCard>
+      </SettingsPanel>
     </div>
   );
 }

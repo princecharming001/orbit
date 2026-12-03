@@ -12,7 +12,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { SettingsCard, SettingsRow } from '../../components/settings/kit';
+import { SettingsPanel, SettingsRow } from '../../components/settings/kit';
 import { db } from '../../db/schema';
 import { addStyleSample, learnStyle, removeStyleSample } from '../../engine/style';
 import { decideNote, readVoice, relearnVoice, type VoiceView } from '../../engine/voice';
@@ -112,8 +112,9 @@ function Voice({ user }: { user: User }) {
   const own = view.ownWords.length;
 
   return (
-    <SettingsCard
+    <SettingsPanel
       title="Teach Orbit your voice"
+      description="Orbit learns how you write from what you send."
       data-testid="voice-card"
       footer={
         <p className="mr-auto text-[12.5px] text-ink-3" data-testid="voice-own-words">
@@ -194,7 +195,7 @@ function Voice({ user }: { user: User }) {
           </div>
         )}
       </div>
-    </SettingsCard>
+    </SettingsPanel>
   );
 }
 

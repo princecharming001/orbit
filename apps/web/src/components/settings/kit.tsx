@@ -62,6 +62,49 @@ export function SettingsCard({
   );
 }
 
+/**
+ * A part of a page that must read as its own thing (Writing style's example, its controls, and what Orbit learns): a
+ * bordered panel with its title and one short line on top, then its rows on hairlines inside.
+ */
+export function SettingsPanel({
+  title,
+  description,
+  aside,
+  children,
+  footer,
+  className,
+  'data-testid': testId,
+  id,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  aside?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  className?: string;
+  'data-testid'?: string;
+  id?: string;
+}) {
+  return (
+    <section
+      className={cx(
+        'scroll-mt-20 rounded-2xl border border-line bg-canvas px-4 py-4 @md:px-6 @md:py-5',
+        className,
+      )}
+      data-testid={testId}
+      id={id}
+    >
+      <SectionHead title={title} description={description} aside={aside} />
+      <div className={cx(FLAT_ROWS, 'mt-3')}>{children}</div>
+      {footer && (
+        <div className="-mx-4 mt-3 flex flex-wrap items-center gap-2 border-t border-line-2 px-4 pt-3 @md:-mx-6 @md:px-6">
+          {footer}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Rows flush with the page: split by hairlines, the rows' own side padding dropped (they were drawn for a box). */
 export const FLAT_ROWS = 'divide-y divide-line-2 [&_.px-5]:px-0! [&_.p-5]:px-0!';
 

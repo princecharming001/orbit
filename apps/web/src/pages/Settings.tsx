@@ -1571,10 +1571,10 @@ function StyleCoach() {
         title="Writing style"
         description="How Orbit writes your messages, and how to change it."
       />
-      <SettingsStack>
+      <div className="space-y-5 pb-10">
         <OutreachCoach user={user} />
         <VoiceSection />
-      </SettingsStack>
+      </div>
     </>
   );
 }
