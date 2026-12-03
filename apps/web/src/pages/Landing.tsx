@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Logo } from '../components/AppShell';
 import { BoardPreview, DraftsPreview, Point, PrepShowcase, Stage } from '../components/landing/Showcase';
 import { TrustedBy } from '../components/landing/TrustedBy';
+import { claudeFaqAnswer } from '../components/settings/claudeAvailability';
 import { db } from '../db/schema';
 import { createLocalUser, leaveDemoForOwnSetup, savedProfiles } from '../engine/account';
 import { DEMO_USER_ID, demoResetPrompt, loadDemo } from '../engine/demo';
@@ -380,10 +381,7 @@ export function Landing() {
                   'Can I look around before connecting anything?',
                   "Yes. Try the demo opens Orbit on a made-up student's season: their network, drafts, board and prep, with nothing real in it.",
                 ],
-                [
-                  'Do I need an AI key?',
-                  'No. Orbit comes with AI drafting to get you started, and you can add your own Claude key any time.',
-                ],
+                ['Do I need an AI key?', claudeFaqAnswer()],
                 [
                   'Why would I use this when I have Claude?',
                   'Claude starts every chat knowing nothing about you. Orbit reads your LinkedIn, and Gmail and Calendar if you connect them, so it knows who you actually know and how well. It finds the warmest way in to the person you want to meet, writes from your real history with them, and remembers every follow-up.',

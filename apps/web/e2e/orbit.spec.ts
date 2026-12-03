@@ -407,8 +407,15 @@ test.describe('Orbit demo flow', () => {
     const dl = page.waitForEvent('download');
     await page.getByRole('button', { name: /^download my data$/i }).click();
     expect((await dl).suggestedFilename()).toMatch(/orbit-export/);
-    page.on('dialog', (d) => d.accept());
+    // inside the demo Reset to demo is offered; the delete asks in the page's own dialog, not the browser's
+    await expect(page.getByRole('button', { name: /^reset to demo$/i })).toBeVisible();
     await page.getByRole('button', { name: /delete all data/i }).click();
+    const sure = page.getByRole('dialog', { name: /delete everything in this browser/i });
+    await expect(sure).toContainText(/cannot be undone/);
+    await sure.getByRole('button', { name: /^cancel$/i }).click();
+    await expect(sure).toHaveCount(0);
+    await page.getByRole('button', { name: /delete all data/i }).click();
+    await sure.getByRole('button', { name: /^delete everything$/i }).click();
     await expect(page).toHaveURL(/\/(orbit\/?)?$/);
   });
 });

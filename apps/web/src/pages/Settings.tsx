@@ -48,6 +48,8 @@ import {
   useConnectorReport,
   useConnectorReports,
 } from '../components/settings/Connector';
+import { claudeRowState, claudeSentence, claudeState } from '../components/settings/claudeAvailability';
+import { DataActions } from '../components/settings/DataActions';
 import {
   CardFields,
   FLAT_ROWS,
@@ -78,9 +80,7 @@ import {
 import { cleanLinkedInUrl, emailProblem, linkedInLinkProblem } from '../data/profileInput';
 import { domainFollowsSchool, schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
-import { deleteAllData, exportAllData, exportFilename } from '../engine/account';
 import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
-import { demoResetPrompt, loadDemo } from '../engine/demo';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
 import { setMorningBrief } from '../engine/morning';
 import { saveOwnWords } from '../engine/ownWords';
@@ -135,12 +135,12 @@ import {
   Switch,
   Textarea,
   useToast,
-  useWorking,
   Working,
 } from '../ui';
 import { ChipsField } from '../ui/ChipsField';
 import { Suggest } from '../ui/Suggest';
 import { CostsSection } from './settings/Costs';
+import { useAutosave } from './settings/useAutosave';
 import { VoiceSection } from './settings/Voice';
 
 /** The section with the LinkedIn import, the resume and the Claude key (its route keeps the older name). */
@@ -361,46 +361,6 @@ type ProfileForm = {
   linkedinUrl: string;
   timezone: string;
 };
-
-/**
- * Settings save as they are made, like Limits and schedule: an edit is written a moment after the typing stops, and
- * at once when the section closes or the tab hides, so leaving the page or reloading never loses it. `valid` holds a
- * save back (an empty name) and the page says why.
- */
-function useAutosave<T>(
-  value: T,
-  save: (v: T) => Promise<unknown>,
-  valid = true,
-): 'saved' | 'saving' | 'held' {
-  const json = JSON.stringify(value);
-  const [savedJson, setSavedJson] = useState(json);
-  const latest = useRef({ value, json, save, valid, savedJson });
-  latest.current = { value, json, save, valid, savedJson };
-  const flush = () => {
-    const l = latest.current;
-    if (!l.valid || l.json === l.savedJson) return;
-    latest.current.savedJson = l.json;
-    l.save(l.value)
-      .then(() => setSavedJson(l.json))
-      .catch(() => undefined);
-  };
-  useEffect(() => {
-    if (!valid || json === savedJson) return;
-    const t = setTimeout(flush, 500);
-    return () => clearTimeout(t);
-  });
-  useEffect(() => {
-    const hidden = () => document.visibilityState === 'hidden' && flush();
-    window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', hidden);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      document.removeEventListener('visibilitychange', hidden);
-      flush();
-    };
-  }, []);
-  return !valid ? 'held' : json === savedJson ? 'saved' : 'saving';
-}
 
 /**
  * How an autosaving section stands: a word while it saves, and a short line when it cannot ("Add your name to
@@ -1585,21 +1545,38 @@ function ClaudeCard() {
   const usage = todaysLlmUsage(prefs);
   const reqCap = dailyLlmCaps(prefs).requests;
   const keySaved = !!prefs.anthropicApiKey;
+  // one true statement about whether Claude works here, the same one the chat home and the landing page give
+  const claude = claudeState();
+  const on = claude === 'key' || claude === 'included';
   return (
     <ConnectorRow
       testId="settings-claude"
       mark={<AppMark logo="claude.ai">AI</AppMark>}
       name="Claude"
-      line="Writes your drafts and answers in the chat."
+      line={
+        on
+          ? 'Writes your drafts and answers in the chat.'
+          : claude === 'paused'
+            ? 'Paused for now. Drafts use templates.'
+            : claude === 'off'
+              ? 'Off for the chat.'
+              : 'Not set up in this copy of Orbit.'
+      }
       panel={panel}
-      state={{ tone: 'good', label: keySaved ? 'Your key' : 'Built in' }}
+      state={claudeRowState(claude)}
     >
       <PanelBody
         status={
           <RowStatus testId="ai-chat-row">
-            <Check size={12} />{' '}
-            {keySaved ? `Key saved. ${usage.requests} of ${reqCap}` : `Built in. ${usage.requests}`}{' '}
-            {usage.requests === 1 && !keySaved ? 'request' : 'requests'} today
+            {on ? (
+              <>
+                <Check size={12} />{' '}
+                {keySaved ? `Key saved. ${usage.requests} of ${reqCap}` : `Built in. ${usage.requests}`}{' '}
+                {usage.requests === 1 && !keySaved ? 'request' : 'requests'} today
+              </>
+            ) : (
+              claudeSentence(claude)
+            )}
           </RowStatus>
         }
         actions={
@@ -1827,29 +1804,9 @@ function PaceAndLimits() {
  * the privacy policy's to say, not a fold here.
  */
 function Privacy() {
-  const { user, signOut } = useSession();
+  const { user } = useSession();
   const account = useAccount();
-  const nav = useNavigate();
-  const toast = useToast();
-  const working = useWorking();
   if (!user) return null;
-  const downloadAll = async () => {
-    const out = await exportAllData();
-    const blob = new Blob([JSON.stringify(out, null, 1)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = exportFilename();
-      a.click();
-    } finally {
-      // the click has started the download; release the blob on the next tick
-      setTimeout(() => URL.revokeObjectURL(url), 0);
-    }
-    toast.push({ text: 'Export downloaded.', tone: 'good' });
-  };
   // signed in to an Orbit account: the account's own page (sign out, download, delete) is the one copy
   const signedIn = isAccountMode() && account.signedIn;
   const policy = (
@@ -1879,70 +1836,9 @@ function Privacy() {
     <>
       <SettingsHeader title={isAccountMode() ? 'Account' : 'Data & privacy'} />
       <SettingsStack>
-        <SettingsCard>
-          {isAccountMode() && (
-            <SettingsRow
-              label={<span data-testid="settings-account-email">{user.email}</span>}
-              control={<span className="text-[13px] text-ink-3">Kept in this browser</span>}
-            />
-          )}
-          <SettingsRow
-            label={
-              <TextAction
-                onClick={() => void working.run('export', 'Gathering your data…', downloadAll)}
-                disabled={!!working.busy}
-                testId="settings-export"
-              >
-                {working.busy === 'export' ? 'Gathering your data…' : 'Download my data'}
-              </TextAction>
-            }
-          />
-        </SettingsCard>
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1" id="danger-zone">
-          <DemoResetRow />
-          <TextAction
-            tone="bad"
-            disabled={!!working.busy}
-            onClick={() => {
-              if (!confirm('Delete all Orbit data from this browser? This cannot be undone.')) return;
-              void working.run('delete', 'Deleting your data…', async () => {
-                await deleteAllData();
-                await signOut();
-                nav('/');
-              });
-            }}
-            testId="settings-delete-data"
-          >
-            {working.busy === 'delete' ? 'Deleting…' : 'Delete all data'}
-          </TextAction>
-        </div>
-        {policy}
+        <DataActions policy={policy} showEmail={isAccountMode()} />
       </SettingsStack>
     </>
-  );
-}
-
-/** Replace everything with the demo: at the foot of Data & privacy, since it deletes what the student entered. */
-function DemoResetRow() {
-  const user = useSession().user!;
-  const [busy, setBusy] = useState(false);
-  return (
-    <TextAction
-      tone="quiet"
-      disabled={busy}
-      onClick={async () => {
-        const prompt =
-          demoResetPrompt(user) ??
-          'Reload the demo from scratch? Changes you made to the demo data are lost.';
-        if (!confirm(prompt)) return;
-        setBusy(true);
-        await loadDemo({ reset: true });
-        location.assign(`${import.meta.env.BASE_URL}today`);
-      }}
-      testId="settings-reset-demo"
-    >
-      {busy ? 'Loading demo…' : 'Reset to demo'}
-    </TextAction>
   );
 }
 
