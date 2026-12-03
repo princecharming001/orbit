@@ -12,7 +12,7 @@ import type { Suggestion, User } from '@orbit/core';
 import { act, type MouseEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { setCurrentUserId } from '../../db/repo';
 import { db } from '../../db/schema';
 import { loadDemo } from '../../engine/demo';
@@ -479,6 +479,51 @@ describe('the brief card', () => {
     // beside the chat, as every in-app link in the conversation opens
     expect(probe.where).toBe(`/?panel=${encodeURIComponent(`/people/${ids.chatPerson}?tab=conversation`)}`);
     m.unmount();
+  }, 60_000);
+
+  it('opens the Prep deck from the row on the first press, even before the person is read', async () => {
+    const prep = (await db.suggestions.where('userId').equals(user.id).toArray()).find(
+      (x) => x.status === 'pending' && x.kind === 'prep_brief' && x.personId,
+    );
+    expect(prep).toBeDefined();
+    const summary = '1 thing for today, most urgent first.';
+    const brief: ToolBlock = {
+      type: 'tool',
+      toolUseId: 'toolu_brief_prep_first_press',
+      toolName: 'get_today_brief',
+      status: 'done',
+      envelope: {
+        kind: 'brief',
+        summary,
+        href: '/inbox',
+        data: {
+          ui: { summary, cards: [{ id: prep!.id, kind: 'prep_brief', reason: prep!.reasonText }], more: [] },
+          forModel: {},
+        },
+      },
+    };
+    // the person's row is the slowest read on the screen
+    const real = db.people.get.bind(db.people);
+    const slow = vi
+      .spyOn(db.people, 'get')
+      .mockImplementation(((key: string) =>
+        new Promise((r) => setTimeout(r, 900)).then(() => real(key))) as never);
+    try {
+      const m = await mountCard(brief);
+      const row = m.host.querySelector<HTMLElement>('[data-testid="suggestion-prep_brief"]')!;
+      const open = row.querySelector<HTMLElement>('[data-testid="brief-open"]')!;
+      expect(open.textContent).toBe('Prep');
+      const before = probe.key;
+      await act(async () => open.click());
+      await settle(10);
+      // the deck was asked for (a new entry on the same address), and the card did not open in place instead
+      expect(probe.key).not.toBe(before);
+      expect(row.querySelector('[data-testid="brief-body"]')).toBeNull();
+      expect(open.textContent).toBe('Prep');
+      m.unmount();
+    } finally {
+      slow.mockRestore();
+    }
   }, 60_000);
 
   it('counts today and what is not listed so they add up, and lists the questions first', async () => {

@@ -1299,11 +1299,17 @@ function BriefBody({ s }: { s: Suggestion }) {
 }
 
 function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggle: () => void }) {
-  const person = useLiveQuery(() => (s.personId ? db.people.get(s.personId) : undefined), [s.personId]);
+  // undefined while the person is being read, null once the read says there is no such person
+  const read = useLiveQuery(
+    async () => (s.personId ? ((await db.people.get(s.personId)) ?? null) : null),
+    [s.personId],
+  );
+  const person = read ?? undefined;
   const meta = KIND_LABEL[s.kind];
   const openPrep = useOpenPrep();
-  // a card with one thing to do does it from the row: Prep opens the deck over the conversation
-  const prep = s.kind === 'prep_brief' && person ? person : undefined;
+  // a card with one thing to do does it from the row: Prep opens the deck over the conversation. It does so from
+  // the first moment, before the person's row is read: a press then must not open the card in place instead
+  const prepId = s.kind === 'prep_brief' && s.personId && read !== null ? s.personId : undefined;
   const name = person?.displayName ?? (s.payload.personName as string | undefined);
   return (
     <li data-testid={`suggestion-${s.kind}`} className="min-w-0">
@@ -1332,12 +1338,12 @@ function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggl
           size="sm"
           variant={open ? 'ghost' : 'secondary'}
           className="!h-7 !px-2.5 !text-[12.5px]"
-          aria-expanded={prep ? undefined : open}
+          aria-expanded={prepId ? undefined : open}
           onClick={
-            prep
+            prepId
               ? async () => {
                   await markPrepOpened(s.id);
-                  openPrep(prep.id);
+                  openPrep(prepId);
                 }
               : onToggle
           }
