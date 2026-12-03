@@ -550,26 +550,9 @@ export function InboxPage() {
           {shown === 'sent' &&
             (sent.length ? (
               <ul className="divide-y divide-line border border-line rounded-[var(--radius-card)]">
-                {sent.map((o) => {
-                  const p = byId.get(o.personId);
-                  return (
-                    <li key={o.id} className="p-3 flex items-start gap-3">
-                      {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 text-[13.5px]">
-                          <Link to={p ? `/people/${p.id}` : '#'} className="font-medium">
-                            {p?.displayName ?? 'Unknown'}
-                          </Link>
-                          <Chip>{MESSAGE_KIND_LABELS[o.kind]}</Chip>
-                          <span className="text-ink-3 ml-auto text-[12px]">{relDate(o.sentAt)}</span>
-                        </div>
-                        <p className="text-[13px] text-ink-2 mt-1 line-clamp-2 whitespace-pre-line">
-                          {o.bodyFinal ?? o.bodyDraft}
-                        </p>
-                      </div>
-                    </li>
-                  );
-                })}
+                {sent.map((o) => (
+                  <SentRow key={o.id} o={o} person={byId.get(o.personId)} />
+                ))}
               </ul>
             ) : (
               <EmptyState icon={Send} title="Nothing sent yet" />
@@ -803,3 +786,56 @@ function OutboxItem({ o, person }: { o: OutboundMessage; person?: Person }) {
 }
 
 /** One message scheduled to go: who, when, the first line, and Cancel (it goes back to a draft). */
+
+/**
+ * One message the student sent, in Drafts' Sent list: who, what kind, when, and the words. Folded it reads as one or
+ * two lines with the line breaks run together (so "Hi John," and a blank line never hide the rest); a click on the row
+ * or Show more opens the whole message as written, with its subject, and closes it again.
+ */
+function SentRow({ o, person: p }: { o: OutboundMessage; person?: Person }) {
+  const [open, setOpen] = useState(false);
+  const body = (o.bodyFinal ?? o.bodyDraft ?? '').trim();
+  const flat = body.replace(/\s+/g, ' ');
+  // longer than two lines would hold, or written in paragraphs: there is more to read
+  const more = flat.length > 160 || /\n/.test(body) || !!o.subject;
+  return (
+    <li className="flex items-start gap-3 p-3" data-testid="sent-row">
+      {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 text-[13.5px]">
+          <Link to={p ? `/people/${p.id}` : '#'} className="font-medium hover:underline underline-offset-4">
+            {p?.displayName ?? 'Unknown'}
+          </Link>
+          <Chip>{MESSAGE_KIND_LABELS[o.kind]}</Chip>
+          <span className="ml-auto text-[12px] text-ink-3">{relDate(o.sentAt)}</span>
+        </div>
+        {open ? (
+          <div className="mt-1.5 text-[13px] text-ink-2" data-testid="sent-full">
+            {o.subject && (
+              <p className="mb-1.5">
+                <span className="text-ink-3">Subject </span>
+                {o.subject}
+              </p>
+            )}
+            <p className="whitespace-pre-line leading-[1.55]">{body}</p>
+          </div>
+        ) : (
+          <p className="mt-1 line-clamp-2 text-[13px] text-ink-2" data-testid="sent-preview">
+            {flat}
+          </p>
+        )}
+        {more && (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="mt-1 rounded text-[12.5px] font-medium text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            data-testid="sent-toggle"
+          >
+            {open ? 'Show less' : 'Show more'}
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}

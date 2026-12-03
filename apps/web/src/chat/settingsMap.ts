@@ -326,7 +326,7 @@ export const SETTINGS: SettingSpot[] = [
     id: 'privacy',
     label: 'Data & privacy',
     section: 'privacy',
-    what: 'What leaves this browser, and a copy of your data.',
+    what: 'A copy of your data, and the privacy policy.',
     words: /\b(privacy|export (my )?data|download (my )?data|what leaves)\b/i,
   },
 ];

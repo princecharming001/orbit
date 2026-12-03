@@ -55,7 +55,7 @@ function PostalAddressCard({ userId, initial }: { userId: string; initial?: stri
 /**
  * Settings, Account, signed in to an Orbit account: who is signed in with Sign out, Download my data, the postal
  * address, and at the foot a quiet Delete account that asks in a dialog (type DELETE) before it removes everything.
- * `more` and `policy` are the page's fold on what leaves the browser and its policy line.
+ * `more` is anything the page adds below; `policy` its policy line.
  */
 export function AccountSection({ more, policy }: { more?: ReactNode; policy?: ReactNode } = {}) {
   const account = useAccount();
@@ -197,11 +197,27 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
   );
 }
 
-/** The postal address on the account's page, saved in this browser. */
+/**
+ * The postal address on the account's page, saved in this browser. The law asks for it on commercial email only,
+ * which is a first email under a sales goal (the server holds one back without it): shown to a student with a sales
+ * goal, and to one who already gave an address so they can change it, and to no one else.
+ */
 export function PostalAddress() {
   const { user } = useSession();
   const settings = useLiveQuery(() => (user ? outreachSettings(user.id) : undefined), [user?.id]);
-  if (!user || !settings) return null;
+  const sells = useLiveQuery(
+    async () =>
+      user
+        ? (await db.userGoals
+            .where('userId')
+            .equals(user.id)
+            .filter((g) => g.kind === 'sales')
+            .count()) > 0
+        : false,
+    [user?.id],
+  );
+  if (!user || !settings || sells === undefined) return null;
+  if (!sells && !settings.postalAddress) return null;
   return <PostalAddressCard userId={user.id} initial={settings.postalAddress} />;
 }
 

@@ -21,7 +21,6 @@ import {
   Telescope,
   Upload,
   UserRound,
-  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -37,7 +36,7 @@ import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow
 import { openMorningBrief } from '../components/MorningBrief';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
 import { ResumeFacetList } from '../components/ResumeFacets';
-import { INSTAGRAM_PRIVACY, InstagramRow, X_PRIVACY, XRow } from '../components/SocialRows';
+import { InstagramRow, XRow } from '../components/SocialRows';
 import {
   ConnectorPanels,
   ConnectorRow,
@@ -60,7 +59,7 @@ import {
 } from '../components/settings/kit';
 import { OutreachCoach } from '../components/settings/OutreachCoach';
 import { PhoneSetting } from '../components/settings/PhoneSetting';
-import { TextsRow, textsPrivacyLine, useTextsOffered } from '../components/TextsRow';
+import { TextsRow } from '../components/TextsRow';
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
 import {
@@ -100,7 +99,6 @@ import {
   updateLimits,
   updateProfile,
 } from '../engine/settings';
-import { useSocialOffered } from '../engine/social';
 import { addTargetCompanies } from '../engine/targets';
 import { tickDemoWarmUps } from '../engine/warmupAuto';
 import { fmtFailureTime } from '../integrations/anthropic';
@@ -1741,33 +1739,15 @@ function PaceAndLimits() {
 }
 
 /**
- * Whether Google is part of this copy of Orbit for this student (a built-in or developer client ID, or an account
- * already connected), and whether the data is the demo's. Without Google, Settings says nothing about email or
- * calendar sync: Orbit never reads the student's email.
- */
-function useSources(userId: string): { google: boolean; demo: boolean } {
-  const accounts =
-    useLiveQuery(() => db.integrations.where('userId').equals(userId).toArray(), [userId]) ?? [];
-  return {
-    google: !!googleClientId() || accounts.some((a) => a.provider === 'google'),
-    demo: accounts.some((a) => a.provider === 'demo'),
-  };
-}
-
-/**
  * Account (or, kept in this browser, Data & privacy): only what a student needs here. Who is signed in and Sign out,
- * Download my data, and at the foot a quiet way to delete. What leaves the browser, and the policy, are one fold and
- * one line below.
+ * Download my data, and at the foot a quiet way to delete, then the policy in one line. What leaves the browser is
+ * the privacy policy's to say, not a fold here.
  */
 function Privacy() {
   const { user, signOut } = useSession();
   const account = useAccount();
   const nav = useNavigate();
   const toast = useToast();
-  const sources = useSources(user?.id ?? '');
-  const texts = useTextsOffered(user?.id);
-  const instagram = useSocialOffered(user?.id, 'instagram');
-  const x = useSocialOffered(user?.id, 'x');
   const working = useWorking();
   if (!user) return null;
   const downloadAll = async () => {
@@ -1787,66 +1767,8 @@ function Privacy() {
     }
     toast.push({ text: 'Export downloaded.', tone: 'good' });
   };
-  const leaves: [string, string, string?][] = [
-    ...(sources.google
-      ? ([['Google', 'your own Gmail and Calendar', 'google.com']] as [string, string, string][])
-      : []),
-    ['Claude', 'only for the features you turn on', 'claude.ai'],
-    ['LinkedIn', 'through Unipile, if you connect it live', 'linkedin.com'],
-    ['Company logos', "a company's name, to find its logo on LinkedIn", 'linkedin.com'],
-    // plan 43 §9: each optional source by name, what is read, what is shared and for how long
-    ...(instagram ? ([['Instagram', INSTAGRAM_PRIVACY, 'instagram.com']] as [string, string, string][]) : []),
-    ...(x ? ([['X', X_PRIVACY, 'x.com']] as [string, string, string][]) : []),
-    // texts are the most private thing Orbit touches; the words never leave the browser
-    ...(texts
-      ? ([['Texts', textsPrivacyLine(isServerUser(user.id))]] as [string, string][])
-      : ([] as [string, string][])),
-    // plan 29 §A6: what a friend on Orbit sees, and what never crosses
-    [
-      'Friends on Orbit',
-      'only with an account, and only the friends you accept: who you know and how well, never your messages',
-    ],
-  ];
   // signed in to an Orbit account: the account's own page (sign out, download, delete) is the one copy
   const signedIn = isAccountMode() && account.signedIn;
-  const fold = (
-    <details className="group/leaves" data-testid="privacy-details">
-      <summary
-        className="inline-flex cursor-pointer list-none items-center gap-1 text-[14px] text-ink-3 hover:text-ink [&::-webkit-details-marker]:hidden"
-        data-testid="privacy-details-toggle"
-      >
-        What leaves this browser
-        <ChevronDown size={15} className="transition-transform group-open/leaves:rotate-180" aria-hidden />
-      </summary>
-      <ul className="mt-2 divide-y divide-line-2" data-testid="privacy-leaves">
-        {leaves.map(([name, what, logo]) => (
-          // on a phone what leaves goes under the name, instead of a column a few words wide beside it
-          <li key={name} className="flex items-start @2xl:items-center gap-3 py-3 text-[13.5px]">
-            <AppMark logo={logo}>{logo ? name[0] : <Users size={15} aria-hidden />}</AppMark>
-            <div className="min-w-0 flex-1 @2xl:flex @2xl:items-center @2xl:gap-3">
-              <span className="block font-medium @2xl:w-32 @2xl:shrink-0">{name}</span>
-              <span className="block text-ink-3 text-[12.5px] min-w-0">{what}</span>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <div className="mt-3 space-y-2 text-[12.5px] text-ink-3">
-        {!signedIn && (
-          <p data-testid="export-contents">
-            Download my data gives one file with everything Orbit keeps:{' '}
-            {sources.google || sources.demo ? 'email text and headers, calendar events, ' : ''}
-            people, notes, facts, drafts and what you sent. It does not include your Anthropic key.
-          </p>
-        )}
-        <p data-testid="privacy-friends">
-          Your Claude key is kept apart, and only Orbit's own code
-          {sources.google ? " and Google's sign-in" : ''} runs on this page. Friends see who you share and how
-          well you know them, never anything from Gmail or Calendar, contact details, notes or messages. Stop
-          sharing at any time and it takes effect at once.
-        </p>
-      </div>
-    </details>
-  );
   const policy = (
     <p className="text-[12.5px] text-ink-3">
       <a
@@ -1869,7 +1791,7 @@ function Privacy() {
       </a>
     </p>
   );
-  if (signedIn) return <AccountSection more={fold} policy={policy} />;
+  if (signedIn) return <AccountSection policy={policy} />;
   return (
     <>
       <SettingsHeader title={isAccountMode() ? 'Account' : 'Data & privacy'} />
@@ -1893,7 +1815,6 @@ function Privacy() {
             }
           />
         </SettingsCard>
-        {fold}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1" id="danger-zone">
           <DemoResetRow />
           <TextAction

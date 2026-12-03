@@ -95,11 +95,5 @@ test.describe('security', () => {
     // the old key can be dropped for the built-in Claude
     await page.getByTestId('ai-remove-key').click();
     await expect(page.getByText('Built in.')).toBeVisible();
-
-    await page.goto('settings/privacy');
-    // the demo has sample emails, so the download lists them (said under What leaves this browser)
-    await page.getByTestId('privacy-details-toggle').click();
-    await expect(page.getByTestId('export-contents')).toContainText('email text and headers');
-    await expect(page.getByTestId('export-contents')).toContainText('does not include your Anthropic key');
   });
 });

@@ -79,12 +79,6 @@ test('nothing offered: no row, privacy line, card or Launch; offering Instagram 
   await noOptional(page);
   // a student has no Launch section
   await expect(page.getByRole('link', { name: 'Launch' })).toHaveCount(0);
-  await page.goto('settings/privacy');
-  await page.getByTestId('privacy-details-toggle').click();
-  const leaves = page.getByTestId('privacy-leaves');
-  await expect(leaves).toBeVisible();
-  await expect(leaves).not.toContainText('Instagram');
-  await expect(leaves).not.toContainText('Texts');
   await page.goto(`people/${PERSON}`);
   await expect(page.getByTestId('person-header')).toContainText('Priya Shah', { timeout: 20_000 });
   await expect(page.getByTestId('person-social')).toHaveCount(0);

@@ -109,11 +109,6 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     // Village is no longer a Settings row
     await page.goto('settings/integrations');
     await expect(page.getByTestId('settings-warm-intros-status')).toHaveCount(0);
-    await page.goto('settings/privacy');
-    await page.getByTestId('privacy-details-toggle').click();
-    await expect(page.getByTestId('privacy-leaves')).toContainText(
-      /LinkedIn\s*through Unipile, if you connect it live/,
-    );
     expect(external).toEqual([]);
   });
 

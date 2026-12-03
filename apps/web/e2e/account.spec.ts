@@ -1007,13 +1007,14 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByTestId('find-filters')).toHaveText('6');
     });
 
-    test('Settings: the postal address and the booking link reach the server', async ({ page }) => {
+    test('Settings: no postal address without a sales goal, and the booking link reaches the server', async ({
+      page,
+    }) => {
       const api = await signedIn(page);
-      // the postal address sits with the account now
+      // the law asks for a postal address on sales email only: a student networking is never asked for one
       await page.goto('settings/privacy');
-      await page.getByTestId('settings-postal').fill('20 Elm St, Ithaca, NY 14850');
-      await page.getByTestId('settings-postal').blur();
-      await expect.poll(() => api.state.profile.postalAddress).toBe('20 Elm St, Ithaca, NY 14850');
+      await expect(page.getByTestId('settings-account-email')).toBeVisible();
+      await expect(page.getByTestId('settings-postal')).toHaveCount(0);
       // the booking link is a setting in its own panel; a link to it opens the panel
       await page.goto('settings/integrations#booking-link');
       await page.locator('#lim-sched').fill('https://cal.com/maya/20min');
