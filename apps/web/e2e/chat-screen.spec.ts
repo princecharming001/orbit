@@ -97,9 +97,9 @@ test.describe('the phone has a history and a New chat (CH-10)', () => {
     await expect(page.getByTestId('mobile-new-chat')).toBeVisible();
     await ask(page, 'who went quiet');
     await expect(page.getByTestId('result-pipeline')).toBeVisible({ timeout: 60_000 });
-    // the Chat tab goes back to this chat; it does not end it
+    // the Orbit tab goes back to this chat; it does not end it
     await page.getByTestId('tab-bar').getByRole('link', { name: 'People' }).click();
-    await page.getByTestId('tab-bar').getByRole('link', { name: 'Chat' }).click();
+    await page.getByTestId('tab-bar').getByRole('link', { name: 'Orbit' }).click();
     await expect(page.getByTestId('result-pipeline')).toBeVisible();
     // New chat on purpose
     await page.getByTestId('mobile-new-chat').click();
@@ -109,7 +109,7 @@ test.describe('the phone has a history and a New chat (CH-10)', () => {
     // History: both chats, as a dialog; a row opens its chat and the sheet closes
     await page.getByTestId('mobile-history').click();
     const sheet = page.getByTestId('history-sheet');
-    await expect(sheet.getByRole('dialog', { name: 'Chat history' })).toBeVisible();
+    await expect(sheet.getByRole('dialog', { name: 'History' })).toBeVisible();
     await expect(sheet.getByTestId('recent-item')).toHaveCount(2);
     await shot(page, 'ch10-after-history-sheet-390');
     await sheet.getByTestId('recent-item').filter({ hasText: /quiet/i }).click();

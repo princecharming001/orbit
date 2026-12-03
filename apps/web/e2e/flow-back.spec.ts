@@ -146,7 +146,11 @@ test.describe('Back returns to where you were', () => {
     await expect(page).toHaveURL(/\/people\?view=list$/);
     await expect(picked).toHaveCount(4);
     // away and back: still picking, the same four
-    await page.getByRole('navigation', { name: 'Main' }).first().getByRole('link', { name: 'Chats' }).click();
+    await page
+      .getByRole('navigation', { name: 'Main' })
+      .first()
+      .getByRole('link', { name: 'Conversations' })
+      .click();
     await expect(page).toHaveURL(/\/chats$/);
     await page.goBack();
     await expect(page.getByTestId('people-select')).toHaveText('Done');
