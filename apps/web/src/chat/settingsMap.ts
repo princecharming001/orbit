@@ -11,7 +11,7 @@ export interface SettingSpot {
   /** what the card calls it: "Resume", "Writing style" */
   label: string;
   /** the Settings section it is in (the address is /settings/<section>#<id>) */
-  section: 'profile' | 'goals' | 'integrations' | 'style' | 'voice' | 'privacy';
+  section: 'profile' | 'goals' | 'limits' | 'integrations' | 'style' | 'voice' | 'privacy';
   /** the element to scroll to and light up; none for a section that is the whole answer */
   target?: string;
   /** Integrations: the app's side panel the setting is kept in, opened first so the spot is on the page */
@@ -24,6 +24,7 @@ export interface SettingSpot {
 export const SECTION_NAMES: Record<SettingSpot['section'], string> = {
   profile: 'Profile',
   goals: 'Goals',
+  limits: 'Sending limits',
   integrations: 'Integrations',
   style: 'Writing style',
   voice: 'Voice',
@@ -170,11 +171,11 @@ export const SETTINGS: SettingSpot[] = [
     what: 'What Orbit learned about how you write, and notes you can add.',
     words: /\b(my voice|voice (notes?|settings?|score))\b/i,
   },
-  // pace, with the goals
+  // pace and the sending limits: their own Settings section
   {
     id: 'weekly-target',
     label: 'Weekly pace',
-    section: 'goals',
+    section: 'limits',
     target: row('weekly'),
     what: 'How many new people to reach each week.',
     words: /\b(weekly (target|pace|goal|number)|how many (people|messages|emails) (a|per|each) week)\b/i,
@@ -182,7 +183,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'follow-ups',
     label: 'Follow-ups',
-    section: 'goals',
+    section: 'limits',
     target: '#lim-bumps',
     what: 'How many times Orbit follows up, and how long it waits.',
     words: /\b(follow-?ups?|bumps?|nudges?)\b/i,
@@ -190,7 +191,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'send-days',
     label: 'Sending days',
-    section: 'goals',
+    section: 'limits',
     target: '[data-testid="limits-advanced"]',
     what: 'Which days messages may go out.',
     words: /\b(send(ing)? days|work days|weekends?|which days)\b/i,
@@ -198,7 +199,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'sending-limits',
     label: 'Sending limits',
-    section: 'goals',
+    section: 'limits',
     target: '#lim-gmail',
     what: 'How many emails and LinkedIn messages may go out in a day.',
     words:

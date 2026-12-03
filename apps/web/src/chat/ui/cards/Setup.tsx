@@ -537,7 +537,7 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
         <div data-testid="linkedin-done">
           <Good>
             {done.imported} {done.imported === 1 ? 'person' : 'people'} added, {done.updated} updated
-            {done.skipped ? `, ${done.skipped} rows skipped` : ''}.
+            {done.skipped ? `, ${done.skipped} ${done.skipped === 1 ? 'row' : 'rows'} skipped` : ''}.
             {done.recommended > 0
               ? ` ${done.recommended} worth a coffee chat ${done.recommended === 1 ? 'is' : 'are'} on Discover.`
               : done.live

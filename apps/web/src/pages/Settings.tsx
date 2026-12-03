@@ -20,6 +20,7 @@ import {
   Check,
   ChevronDown,
   FileText,
+  Gauge,
   Link2,
   type LucideIcon,
   PenLine,
@@ -58,7 +59,14 @@ import {
 } from '../components/settings/Connector';
 import { claudeRowState, claudeSentence, claudeState } from '../components/settings/claudeAvailability';
 import { DataActions } from '../components/settings/DataActions';
-import { activeKinds, KEEP_ONE_KIND, syncGoalKinds, toggleKind } from '../components/settings/goalKinds';
+import {
+  activeKinds,
+  DEFAULT_KINDS,
+  KEEP_ONE_KIND,
+  syncGoalKinds,
+  toggleKind,
+  visibleKinds,
+} from '../components/settings/goalKinds';
 import {
   CardFields,
   FLAT_ROWS,
@@ -166,9 +174,10 @@ import { VoiceSection } from './settings/Voice';
 const INTEGRATIONS_LABEL = 'Integrations';
 
 /**
- * Five sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
- * going for and at what pace, what is connected, how they write, their account); everything else is a default. Goals
- * holds the pace (first messages a week, the daily limits, follow-ups) and the morning brief; Integrations holds the
+ * Six sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
+ * going for, how much it lines up for them to send, what is connected, how they write, their account); everything else
+ * is a default. Goals holds what they are going for and the morning brief; Sending limits holds the pace (first
+ * messages a week, the daily limits, follow-ups) on a page of its own, not at the foot of Goals; Integrations holds the
  * LinkedIn warm-ups in LinkedIn's panel; Writing holds how drafts sound and what Orbit learned of their voice. What Orbit
  * remembers from chats works behind the scenes and is not a page here. Orbit never sends on its own, so there is
  * nothing to set about it.
@@ -176,6 +185,7 @@ const INTEGRATIONS_LABEL = 'Integrations';
 const BASE_SECTIONS = [
   ['profile', 'Profile'],
   ['goals', 'Goals'],
+  ['limits', 'Sending limits'],
   ['integrations', INTEGRATIONS_LABEL],
   ['style', 'Writing style'],
   ['privacy', 'Data & privacy'],
@@ -184,6 +194,7 @@ const BASE_SECTIONS = [
 const SECTION_ICONS: Record<string, LucideIcon> = {
   profile: UserRound,
   goals: Target,
+  limits: Gauge,
   integrations: Blocks,
   style: PenLine,
   privacy: ShieldCheck,
@@ -200,15 +211,14 @@ const SECTION_ALIASES: Record<string, string> = {
   // sections folded into others keep their old addresses
   voice: 'style',
   'voice-notes': 'style',
-  // the pace, the daily limits and the morning brief live with the goals; autopilot itself is gone. Every old address
-  // that leads to Goals lands on its Pace and limits card, not the top of the page
-  autopilot: 'goals',
-  limits: 'goals',
-  outreach: 'goals',
-  autonomy: 'goals',
-  sending: 'goals',
-  schedule: 'goals',
-  pace: 'goals',
+  // the pace and the daily limits have a section of their own (they sat at the foot of Goals); autopilot itself is
+  // gone. Every old address for them lands on Sending limits
+  autopilot: 'limits',
+  outreach: 'limits',
+  autonomy: 'limits',
+  sending: 'limits',
+  schedule: 'limits',
+  pace: 'limits',
   account: 'privacy',
   data: 'privacy',
   'warm-ups': 'integrations',
@@ -291,7 +301,7 @@ export function SettingsPage() {
     // the words a student might guess ("writing", "tone") go to the section that has them
     return (
       <Navigate
-        to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash || (ALIAS_SPOT[section] ? `#${ALIAS_SPOT[section]}` : SECTION_ALIASES[section] === 'goals' ? '#sending-limits' : '')}`}
+        to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash || (ALIAS_SPOT[section] ? `#${ALIAS_SPOT[section]}` : SECTION_ALIASES[section] === 'limits' ? '#sending-limits' : '')}`}
         replace
       />
     );
@@ -357,6 +367,7 @@ export function SettingsPage() {
           <div className="page-in">
             {section === 'profile' && <Profile />}
             {section === 'goals' && <Goals />}
+            {section === 'limits' && <SendingLimits />}
             {section === 'integrations' && <Integrations />}
             {section === 'style' && <StyleCoach />}
             {section === 'privacy' && <Privacy />}
@@ -738,7 +749,6 @@ function Goals() {
       <>
         <SettingsHeader title="Goals" />
         <SettingsStack>
-          <PaceAndLimits />
           <MorningBrief />
         </SettingsStack>
       </>
@@ -778,6 +788,9 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
   };
   // the cycle and the kinds of work are for recruiting; they show whenever it is on (and while this is still loading)
   const recruiting = !kinds || kinds.includes('recruiting');
+  const [moreKinds, setMoreKinds] = useState(false);
+  const shownKinds = visibleKinds(kinds ?? DEFAULT_KINDS, moreKinds);
+  const hasMoreKinds = shownKinds.length < GOAL_KINDS.length || moreKinds;
   const [workNote, setWorkNote] = useState<string>();
   // the cycles to offer fit the date and the student's year (a senior is shown full-time first)
   const cycles = useMemo(() => cycleOptions(new Date(), user.graduationYear), [user.graduationYear]);
@@ -824,7 +837,7 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
             <div className="@[40rem]:col-span-2">
               <Label>What you're working toward</Label>
               <div className="flex flex-wrap gap-2" role="group" aria-label="Goals" data-testid="goals-kinds">
-                {GOAL_KINDS.map((k) => {
+                {shownKinds.map((k) => {
                   const on = !!kinds?.includes(k);
                   return (
                     <button
@@ -846,6 +859,18 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
                     </button>
                   );
                 })}
+                {/* the goals a student rarely has (a startup's, a hiring manager's) wait behind one button */}
+                {hasMoreKinds && (
+                  <button
+                    type="button"
+                    aria-expanded={moreKinds}
+                    onClick={() => setMoreKinds((v) => !v)}
+                    className="h-9 px-3 rounded-[6px] text-[13px] text-ink-3 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
+                    data-testid="goals-more"
+                  >
+                    {moreKinds ? 'Fewer goals' : 'More goals'}
+                  </button>
+                )}
               </div>
               {kindNote ? (
                 <p className="mt-1.5 text-[12.5px] text-ink-3" role="status" data-testid="goals-kinds-note">
@@ -1006,7 +1031,6 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
             </div>
           ))}
         </SettingsCard>
-        <PaceAndLimits />
         <MorningBrief />
         <OwnWordsSection goals={goals} />
       </SettingsStack>
@@ -1659,11 +1683,13 @@ function ClaudeCard() {
       line={
         on
           ? 'Writes your drafts and answers in the chat.'
-          : claude === 'paused'
-            ? 'Paused for now. Drafts use templates.'
-            : claude === 'off'
-              ? 'Off for the chat.'
-              : 'Not set up in this copy of Orbit.'
+          : claude === 'rejected'
+            ? 'Your key was not accepted.'
+            : claude === 'paused'
+              ? 'Paused for now. Drafts use templates.'
+              : claude === 'off'
+                ? 'Off for the chat.'
+                : 'Not set up in this copy of Orbit.'
       }
       panel={panel}
       state={claudeRowState(claude)}
@@ -1689,7 +1715,7 @@ function ClaudeCard() {
               onClick={() => setPrefs(writePrefs({ anthropicApiKey: undefined }))}
               data-testid="ai-remove-key"
             >
-              Use built-in
+              {claude === 'rejected' ? 'Remove key' : 'Use built-in'}
             </Button>
           ) : undefined
         }
@@ -1829,53 +1855,63 @@ function MorningBrief() {
 const LIMIT_FIELD = 'w-24! h-9! text-right tabular-nums';
 
 /**
- * The numbers Orbit works to: first messages a week on the slider (one line only when it runs past the daily
- * limits), then the three limits. They have sensible defaults; most students never change them.
+ * Sending limits, a section of its own (the numbers used to sit at the foot of a 2,000 px Goals page): first messages
+ * a week on the slider (one line only when it runs past the daily limits), then the three limits. They have sensible
+ * defaults; most students never change them. Orbit lines messages up and the student sends each one, so these are how
+ * much it lines up, never how much goes out by itself.
  */
-function PaceAndLimits() {
+function SendingLimits() {
   const { user, settings, upd } = useLimitSettings();
   const limits = useWeeklyLimits(user.id);
-  if (!settings) return null;
+  if (!settings) return <FormLoading fields={4} />;
   return (
-    <SettingsCard id="pace" title="Pace and limits" data-testid="limits-advanced">
-      <SettingsRow stack label="First messages a week">
-        <WeeklyTargetSlider
-          id="lim-week"
-          value={settings.weeklyOutreachTarget}
-          onChange={(v) => upd({ weeklyOutreachTarget: v })}
-          testId="settings-weekly"
-          limits={limits}
-          plain
-        />
-      </SettingsRow>
-      {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
-      <LimitRow
-        id="lim-gmail"
-        label="Emails per day"
-        range={LIMIT_RANGES.dailySendCapGmail}
-        unit="a day"
-        value={settings.dailySendCapGmail}
-        onChange={(v) => upd({ dailySendCapGmail: v })}
-        className={LIMIT_FIELD}
+    <>
+      <SettingsHeader
+        title="Sending limits"
+        description="How much Orbit lines up for you to send. The defaults suit most students."
       />
-      <LimitRow
-        id="lim-li"
-        label="LinkedIn messages per day"
-        range={LIMIT_RANGES.dailySendCapLinkedin}
-        unit="a day"
-        value={settings.dailySendCapLinkedin}
-        onChange={(v) => upd({ dailySendCapLinkedin: v })}
-        className={LIMIT_FIELD}
-      />
-      <LimitRow
-        id="lim-bumps"
-        label="Follow-ups without a reply"
-        range={LIMIT_RANGES.maxBumps}
-        value={settings.maxBumps}
-        onChange={(v) => upd({ maxBumps: v })}
-        className={LIMIT_FIELD}
-      />
-    </SettingsCard>
+      <SettingsStack>
+        <SettingsCard id="pace" data-testid="limits-advanced">
+          <SettingsRow stack label="First messages a week">
+            <WeeklyTargetSlider
+              id="lim-week"
+              value={settings.weeklyOutreachTarget}
+              onChange={(v) => upd({ weeklyOutreachTarget: v })}
+              testId="settings-weekly"
+              limits={limits}
+              plain
+            />
+          </SettingsRow>
+          {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
+          <LimitRow
+            id="lim-gmail"
+            label="Emails per day"
+            range={LIMIT_RANGES.dailySendCapGmail}
+            unit="a day"
+            value={settings.dailySendCapGmail}
+            onChange={(v) => upd({ dailySendCapGmail: v })}
+            className={LIMIT_FIELD}
+          />
+          <LimitRow
+            id="lim-li"
+            label="LinkedIn messages per day"
+            range={LIMIT_RANGES.dailySendCapLinkedin}
+            unit="a day"
+            value={settings.dailySendCapLinkedin}
+            onChange={(v) => upd({ dailySendCapLinkedin: v })}
+            className={LIMIT_FIELD}
+          />
+          <LimitRow
+            id="lim-bumps"
+            label="Follow-ups without a reply"
+            range={LIMIT_RANGES.maxBumps}
+            value={settings.maxBumps}
+            onChange={(v) => upd({ maxBumps: v })}
+            className={LIMIT_FIELD}
+          />
+        </SettingsCard>
+      </SettingsStack>
+    </>
   );
 }
 

@@ -74,6 +74,20 @@ const PROVIDER_LABELS: Record<string, string> = {
 };
 
 /**
+ * The one quiet line when a link points at a card that is not on the list: `?card=` that is done, put away, snoozed or
+ * was never there, or `?person=` with nothing waiting. The page still opens on the list.
+ */
+export function goneNote(
+  suggestions: readonly Pick<Suggestion, 'id' | 'status'>[],
+  card: string | undefined,
+): string {
+  if (!card) return 'Nothing is waiting for that person.';
+  return suggestions.find((s) => s.id === card)?.status === 'snoozed'
+    ? 'That one is snoozed for now.'
+    : 'That one is not waiting any more.';
+}
+
+/**
  * Drafts: every message Orbit wrote for the student and the other cards that need them today (prep, warm-up steps,
  * questions to answer), what was opened in the mail app and not marked sent, who is waiting on a reply, and what is
  * coming up. A link to one card (`?card=`) or to a person's newest card (`?person=`) opens it here and outlines it.
@@ -248,6 +262,20 @@ export function InboxPage() {
           .filter((s) => s.personId === focusPerson)
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
       : undefined);
+  // a link to a card that is not waiting any more (done, put away, or never there) lands on the list with one quiet
+  // line, worked out once when the page first has its data: sending the card from this page must not say it is gone
+  const linkKey = `${focusCard ?? ''}|${focusPerson ?? ''}`;
+  const linkSeen = useRef<{ key: string; note?: string } | undefined>(undefined);
+  const ready =
+    suggestionsQ !== undefined &&
+    outboundQ !== undefined &&
+    peopleQ !== undefined &&
+    chatsQ !== undefined &&
+    actionsQ !== undefined;
+  // (before the session knows who is signed in, every read answers with an empty list: that is not data yet)
+  if (ready && userId && (focusCard || focusPerson) && linkSeen.current?.key !== linkKey)
+    linkSeen.current = { key: linkKey, note: focused ? undefined : goneNote(suggestions, focusCard) };
+  const linkNote = linkSeen.current?.key === linkKey ? linkSeen.current.note : undefined;
   // the card a link points at may be one kept for later: open that list so it is on screen
   const focusLater = !!focused && later.some((s) => s.id === focused.id);
   const focusMore = !!focused && otherMore.some((s) => s.id === focused.id);
@@ -350,13 +378,7 @@ export function InboxPage() {
   // still reading: the page shows its shape (tabs and cards), never "No drafts right now"
   // the strip of next steps sits above the cards: the page waits for it too, so it never pushes the cards down after
   // they are drawn (that move would also shift a scroll place kept for Back)
-  if (
-    suggestionsQ === undefined ||
-    outboundQ === undefined ||
-    peopleQ === undefined ||
-    chatsQ === undefined ||
-    actionsQ === undefined
-  )
+  if (!ready)
     return (
       <div ref={rootRef}>
         <PageHeader title="Drafts" />
@@ -427,6 +449,11 @@ export function InboxPage() {
           {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
               says it twice, so it shows once there is a second tab to choose */}
           {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
+          {shown === 'pending' && linkNote && (
+            <p className="mb-3 text-[13px] text-ink-3" role="status" data-testid="drafts-link-gone">
+              {linkNote}
+            </p>
+          )}
           {shown === 'pending' && waiting.batches.length > 0 && <BatchesWaiting batches={waiting.batches} />}
           {shown === 'pending' && actions.length > 0 && <NextActionStrip actions={actions} byId={byId} />}
           {shown === 'pending' &&

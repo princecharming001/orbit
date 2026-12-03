@@ -1,3 +1,4 @@
+import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CriterionForm, ResultRow } from '../../engine/peopleSearch';
@@ -5,12 +6,20 @@ import { Avatar, Button, cx, GmailLogo, LinkedInMark, PickCircle, Spinner } from
 import { Bars, Clip, Table, TableBox, Td, Th, Thumb, Tr } from '../../ui/table';
 import { CompanyLogo } from '../CompanyLogo';
 
-const PATH_WORDS = ['No tie yet', 'A light tie', 'A warm tie', 'A strong tie', 'A close tie'];
+/**
+ * How close, in the words the Map, Roles and the person page use ("Faint tie", "Light tie", "Warm tie", "Strong tie",
+ * "Close tie"): the path's bars read as the score each stands for (the same rule as engine/roles' tieWords, kept here
+ * so a table in a chat card does not load the Roles page's code).
+ */
+export function pathTieWords(level: number): string {
+  const score = [0, 20, 40, 60, 80][level] ?? 20;
+  return `${TIE_BAND_LABELS[tieBand(score)]} tie`;
+}
 
 function PathCell({ row }: { row: ResultRow }) {
   const p = row.path;
   if (!p) return <span className="text-ink-3">No path yet</span>;
-  const strength = PATH_WORDS[p.level] ?? PATH_WORDS[0]!;
+  const strength = pathTieWords(p.level);
   const words =
     p.kind === 'direct'
       ? `${strength} with you`

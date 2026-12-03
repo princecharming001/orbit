@@ -119,7 +119,7 @@ export const importLinkedin = defineTool({
         'Orbit found nobody in that file. Upload Connections.csv from the LinkedIn export, or the ZIP.',
         '/settings/integrations',
       );
-    const added = `${plural(r.imported, 'person', 'people')} added, ${r.updated} updated${r.skipped ? `, ${r.skipped} rows skipped` : ''}.`;
+    const added = `${plural(r.imported, 'person', 'people')} added, ${r.updated} updated${r.skipped ? `, ${plural(r.skipped, 'row')} skipped` : ''}.`;
     return ok(
       'import',
       out,

@@ -8,7 +8,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newCriterion, type ResultRow } from '../../engine/peopleSearch';
-import { ResultsTable } from './ResultsTable';
+import { tieWords } from '../../engine/roles';
+import { pathTieWords, ResultsTable } from './ResultsTable';
 
 vi.mock('../CompanyLogo', () => ({ CompanyLogo: () => null }));
 
@@ -143,5 +144,21 @@ describe('the full sheet', () => {
     ]);
     expect($('[data-testid="find-role"]')).toBeNull();
     expect($$('[data-testid="find-check"]')).toHaveLength(4);
+  });
+});
+
+describe('how close a path is, in the words the rest of Orbit uses', () => {
+  it('says "Strong tie with you", not "A strong tie", and matches the Roles words at every level', async () => {
+    await draw(true);
+    const first = $$('[data-testid="find-result"]')[0]!;
+    expect($('[data-testid="result-path"] [title]', first)?.getAttribute('title')).toBe(
+      'Strong tie with you',
+    );
+    for (const level of [0, 1, 2, 3, 4]) {
+      expect(pathTieWords(level), `level ${level}`).toBe(tieWords({ level }));
+      expect(pathTieWords(level), `level ${level}`).not.toMatch(/^A |No tie yet/);
+    }
+    expect(pathTieWords(1)).toBe('Light tie');
+    expect(pathTieWords(99)).toBe('Light tie');
   });
 });

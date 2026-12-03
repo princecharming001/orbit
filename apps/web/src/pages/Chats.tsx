@@ -107,11 +107,17 @@ export function ChatsPage() {
   useEffect(() => {
     if (user && justIds) void checkNotes(user, { eventIds: justIds.split(',') });
   }, [user?.id, justIds]);
-  if (!on) return <PageHeader title="Chats" subtitle="Your chats are in Drafts under Coming up for now." />;
+  if (!on)
+    return (
+      <PageHeader
+        title="Conversations"
+        subtitle="Your conversations are in Drafts under Coming up for now."
+      />
+    );
   if (!view)
     return (
       <div className="max-w-[760px]">
-        <PageHeader title="Chats" />
+        <PageHeader title="Conversations" />
         <SkeletonRows rows={6} divided />
       </div>
     );
@@ -119,15 +125,15 @@ export function ChatsPage() {
   return (
     <div className="max-w-[1040px]" data-testid="chats-page">
       <StepDrawers />
-      <PageHeader title="Chats" />
+      <PageHeader title="Conversations" />
       {user && <WeekCalendar userId={user.id} />}
       {empty && (
         <StateCard
           tone="empty"
           size="page"
           icon={CalendarClock}
-          title="No chats booked yet"
-          body="When someone agrees to talk, the chat shows here with its day and time."
+          title="No conversations booked yet"
+          body="When someone agrees to talk, it shows here with its day and time."
           action={{ label: "Who's replied?", to: '/inbox' }}
           className="max-w-[760px]"
           testId="chats-empty"

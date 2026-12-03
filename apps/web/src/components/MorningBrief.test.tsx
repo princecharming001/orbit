@@ -10,6 +10,7 @@ import { SessionProvider } from '../state/session';
 import { build, specs } from '../test/morningAccounts';
 import { ToastProvider } from '../ui';
 import { MorningBrief, openMorningBrief } from './MorningBrief';
+import { MorningDock } from './MorningDock';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -44,6 +45,7 @@ async function mount(user: User) {
         <SessionProvider>
           <ToastProvider>
             <MorningBrief />
+            <MorningDock />
             <Probe />
           </ToastProvider>
         </SessionProvider>

@@ -1767,15 +1767,17 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     const cards = strip.getByTestId('strip-card');
     await expect(cards).toHaveCount(2);
     // a quiet label, no menus: each tile says the exact action (LinkedIn only and not connected: a connection
-    // request), with its X and its check
+    // request), with its Not now and its Do it
     await expect(strip.getByRole('heading', { name: 'Next steps' })).toBeVisible();
     await expect(strip.getByRole('button', { name: /^more/i })).toHaveCount(0);
     const daniel = cards.filter({ hasText: 'Daniel Kim' });
     await expect(daniel.getByTestId('strip-action')).toHaveText('LinkedIn connection request to Daniel');
     await expect(daniel).toContainText('Added today');
     await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName(
-      'LinkedIn connection request to Daniel',
+      'Do it: LinkedIn connection request to Daniel',
     );
+    await expect(daniel.getByTestId('strip-do')).toHaveText('Do it');
+    await expect(daniel.getByTestId('strip-dismiss')).toHaveText('Not now');
     await daniel.getByTestId('strip-dismiss').click();
     await expect(cards).toHaveCount(1);
     await expect(strip).not.toContainText('Daniel Kim');
@@ -1821,7 +1823,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await openDrafts(page);
     const next = page.getByTestId('drafts-to-write');
     await expect(next).toContainText('Daniel Kim');
-    await expect(next.getByTestId('strip-do')).toHaveAccessibleName('LinkedIn connection request to Daniel');
+    await expect(next.getByTestId('strip-do')).toHaveAccessibleName(
+      'Do it: LinkedIn connection request to Daniel',
+    );
     // he is on the Pipeline at To contact (so Discover, which leaves out people already there, does not list him)
     await page.goto('pipeline');
     await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: 'Daniel Kim' })).toHaveCount(
@@ -2964,7 +2968,7 @@ async function putBriefAway(page: Page) {
 
 /** Settings' "show it again": a fresh deck. */
 async function showBrief(page: Page) {
-  await page.goto('settings/limits');
+  await page.goto('settings/goals');
   await page.getByTestId('settings-morning-show').click();
   await expect(page.getByTestId('morning-brief')).toBeVisible();
 }
@@ -2994,7 +2998,7 @@ test.describe('Morning brief', () => {
     await page.waitForTimeout(1500);
     await expect(page.getByTestId('morning-brief')).toBeHidden();
     // Settings brings it back on request
-    await page.goto('settings/limits');
+    await page.goto('settings/goals');
     await page.getByTestId('settings-morning-show').click();
     await expect(page.getByTestId('morning-brief')).toBeVisible();
   });
@@ -3218,7 +3222,7 @@ test.describe('Morning brief', () => {
     expect(page.url()).toBe(url);
   });
 
-  test('minimized, it waits on every page and comes back at the same step; a page it opens is one click from it', async ({
+  test('minimized, it waits as one link on Home and comes back at the same step; a page it opens is one click from it', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -3228,17 +3232,21 @@ test.describe('Morning brief', () => {
     await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
     await page.keyboard.press('Escape');
     await expect(brief).toBeHidden();
-    // the pill stays on every page, and through a reload of the tab
+    // put away, it is one quiet link on Home and on no other page: it never covers the page being read (NU-30)
+    await expect(page.getByTestId('morning-pill')).toHaveAttribute('data-kind', 'link');
     await page
       .getByTestId('rail')
       .getByRole('link', { name: /^Drafts/ })
       .click();
     await expect(page.getByRole('heading', { name: 'Drafts', level: 1 })).toBeVisible();
-    await expect(page.getByTestId('morning-pill')).toBeVisible();
+    await expect(page.getByTestId('morning-pill')).toHaveCount(0);
+    await page.goto('');
+    await expect(page.getByTestId('morning-pill')).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('morning-resume').click();
     await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
     const second = await brief.getByTestId('morning-decision').getAttribute('data-kind');
     await page.keyboard.press('Escape');
+    // and through a reload of the tab
     await page.reload();
     await expect(page.getByTestId('morning-pill')).toBeVisible({
       timeout: 20_000,
@@ -3254,8 +3262,9 @@ test.describe('Morning brief', () => {
       const before = page.url();
       await brief.getByTestId('morning-action-prep_open').click();
       await expect(page.getByTestId('prep-deck')).toBeVisible();
-      // the page underneath is the one the student was on
-      expect(page.url()).toBe(before);
+      // the page underneath is the one the student was on (Home is "/orbit/" to start with, "/orbit" once navigated)
+      const path = (u: string) => new URL(u).pathname.replace(/\/$/, '');
+      expect(path(page.url())).toBe(path(before));
       await expect(page.getByTestId('morning-pill')).toContainText('Back to your morning brief');
       // done with prep: the deck closes and the pill brings the student back to the brief
       await page.getByTestId('prep-close').click();

@@ -2178,7 +2178,7 @@ export const getSettings = defineTool({
             schedulingLink: settings.schedulingLink,
             briefTimeLocal: settings.briefTimeLocal,
             dismissedHints: settings.dismissedHints ?? [],
-            href: '/settings/goals#pace',
+            href: '/settings/limits#pace',
           }
         : undefined;
     }

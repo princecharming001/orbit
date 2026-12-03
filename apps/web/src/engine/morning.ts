@@ -168,6 +168,23 @@ export async function hasPeopleToBrief(userId: string): Promise<boolean> {
   return !!first;
 }
 
+/**
+ * Whether the brief has anything to say today: a decision, a card Drafts holds, a draft waiting, something worth doing,
+ * or a chat on the calendar. A new account with people and nothing to do is not opened on ("Nothing is waiting on you",
+ * then "You're set for today" is two screens for no news): it waits until there is something to decide.
+ */
+export function deckHasSomething(
+  d: Pick<MorningDeck, 'decisions' | 'moves' | 'moreInDrafts' | 'draftsWithoutCard' | 'stats'>,
+): boolean {
+  return (
+    d.decisions.length > 0 ||
+    d.moves.length > 0 ||
+    d.moreInDrafts > 0 ||
+    (d.draftsWithoutCard ?? 0) > 0 ||
+    d.stats.chatsToday > 0
+  );
+}
+
 /** Today's debrief was seen (finished or closed): it does not come back until tomorrow. */
 export async function markMorningSeen(userId: string, now = new Date()): Promise<void> {
   await db.settings.update(userId, { morningSeenOn: localDay(now) });

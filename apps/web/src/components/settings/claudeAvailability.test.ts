@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chatMode, chatModeNote } from '../../chat/agent/mode';
-import { clearPrefs, writePrefs } from '../../integrations/prefs';
+import { clearPrefs, keyFingerprint, writePrefs } from '../../integrations/prefs';
 import { pauseSharedClaude, setSharedClaudeUrlForTests } from '../../integrations/shared-claude';
 import {
   type ClaudeState,
@@ -19,7 +19,7 @@ afterEach(() => {
   setSharedClaudeUrlForTests(undefined);
 });
 
-const STATES: ClaudeState[] = ['key', 'included', 'paused', 'off', 'none'];
+const STATES: ClaudeState[] = ['key', 'rejected', 'included', 'paused', 'off', 'none'];
 
 describe('whether Claude works here: one statement', () => {
   it('reads the same facts the chat does, in the same order', () => {
@@ -62,6 +62,7 @@ describe('whether Claude works here: one statement', () => {
   it('says what still works when Claude does not, and has no dash, exclamation mark or "Claude key"', () => {
     for (const s of STATES) {
       expect(claudeSentence(s), s).not.toMatch(/[—–!]|Claude key|API key/);
+      if (s === 'rejected') continue;
       if (s === 'paused' || s === 'off' || s === 'none')
         expect(claudeSentence(s), s).toContain('Drafts come from templates');
     }
@@ -76,5 +77,22 @@ describe('whether Claude works here: one statement', () => {
     expect(claudeRowState('included').tone).toBe('good');
     expect(claudeRowState('paused').tone).toBe('warn');
     expect(claudeRowState('none').tone).toBe('off');
+  });
+
+  it('a key Anthropic turned down is not shown as "Your key" in green', () => {
+    writePrefs({ anthropicApiKey: 'sk-ant-test' });
+    expect(claudeState()).toBe('key');
+    writePrefs({ rejectedKey: keyFingerprint('sk-ant-test') });
+    expect(claudeState()).toBe('rejected');
+    expect(claudeRowState('rejected')).toEqual({ tone: 'warn', label: 'Key not accepted. Replace it.' });
+    // a different key saved afterwards is a fresh start
+    writePrefs({ anthropicApiKey: 'sk-ant-other' });
+    expect(claudeState()).toBe('key');
+    // the sentence says what happens next, in plain words, with or without included access
+    expect(claudeSentence('rejected')).toContain('Your key was not accepted');
+    expect(claudeSentence('rejected')).toContain('Drafts come from templates');
+    setSharedClaudeUrlForTests('https://claude.example.test');
+    expect(claudeSentence('rejected')).toContain('Orbit is using its own Claude');
+    expect(claudeSentence('rejected')).not.toMatch(/[—–!]|Claude key|API key/);
   });
 });

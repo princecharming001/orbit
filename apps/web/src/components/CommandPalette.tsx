@@ -14,7 +14,19 @@ import { openMorningBrief } from './MorningBrief';
 /** In an empty box, the people nearest to you come after the pages, so the pages are never pushed out of sight. */
 const IDLE_PEOPLE = 3;
 
-export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CommandPalette({
+  open,
+  onClose,
+  account = true,
+  onAddPerson,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** the student has an Orbit account: Friends is offered only then (it is not in the nav without one) */
+  account?: boolean;
+  /** "Add a person" opens the dialog where the student is (the shell draws it) */
+  onAddPerson?: () => void;
+}) {
   const { userId } = useSession();
   const [q, setQ] = useState('');
   const [idx, setIdx] = useState(0);
@@ -35,7 +47,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const results = useMemo(() => {
     const s = q.trim().toLowerCase();
     // every page and settings section, found by the words a student would type (plan 44: Roles only while it is on)
-    const actions = matchActions(paletteActions({ roles: featureOn('roles', userId) }), s);
+    const actions = matchActions(paletteActions({ roles: featureOn('roles', userId), account }), s);
     // a name that starts with what was typed ranks first ("Lena" finds Lena Novak before Elena Cohen), then a word
     // in the name that starts with it, then anything else that contains it (company, title); closer people first
     const ppl = rankPeople(people, s, s ? 8 : IDLE_PEOPLE);
@@ -61,7 +73,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     // a person at Chats Inc); any other word is a person first
     const pagesFirst = !s || actions.some((a) => a.label.toLowerCase().includes(s));
     return pagesFirst ? [...actionRows, ...personRows] : [...personRows, ...actionRows];
-  }, [q, people, userId]);
+  }, [q, people, userId, account]);
   // where the student was before the palette opened: Escape, or choosing a page, gives that place back
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -79,6 +91,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const go = (r: { person?: Person; action?: PaletteAction; id: string }) => {
     onClose();
     if (r.action?.run === 'morning') openMorningBrief();
+    else if (r.action?.run === 'add-person') onAddPerson?.();
     else if (r.action?.to) nav(r.action.to);
     else if (r.person) nav(`/people/${r.person.id}`);
   };
@@ -103,7 +116,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           }
           if (e.key === 'Enter' && results[idx]) go(results[idx]!);
         }}
-        placeholder="Type a name, a company they work at, or an action…"
+        placeholder="Search a person, a company or a page"
         className="w-full h-10 rounded-lg border border-line px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-accent/30"
       />
       <ul className="mt-3 max-h-[360px] overflow-y-auto scroll-thin -mx-2">
@@ -131,7 +144,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             </button>
           </li>
         ))}
-        {!results.length && <li className="px-2 py-6 text-center text-ink-3 text-[13px]">No matches</li>}
+        {!results.length && (
+          <li className="px-2 py-6 text-center text-ink-3 text-[13px]" data-testid="palette-none">
+            Nothing matches that. Try a name, a company, or a page like Drafts, Map or Settings.
+          </li>
+        )}
       </ul>
     </Modal>
   );

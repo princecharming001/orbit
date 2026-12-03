@@ -1,6 +1,6 @@
 /**
- * The tab's title, kept to the page: "People, Orbit", "Goals, Settings, Orbit". History, tabs and a screen reader can
- * then tell the pages apart (every page used to be "Orbit"). The landing page keeps plain "Orbit".
+ * The tab's title, kept to the page: "People, Orbit", "Goals, Settings, Orbit", "Maya Chen, Orbit". History, tabs and
+ * a screen reader can then tell the pages apart (every page used to be "Orbit"). The landing page keeps plain "Orbit".
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -23,7 +23,8 @@ const PAGES: [RegExp, string][] = [
   [/^\/friends(\/join\/[^/]+)?$/, 'Friends'],
   // the nav calls this page Drafts
   [/^\/inbox$/, 'Drafts'],
-  [/^\/chats$/, 'Chats'],
+  // the nav calls this page Conversations (the address is still /chats)
+  [/^\/chats$/, 'Conversations'],
   [/^\/notes\/new$/, 'Add note'],
   [/^\/send$/, 'Send to many'],
   [/^\/login$/, 'Log in'],
@@ -38,6 +39,8 @@ function settingsSection(section: string | undefined): string | undefined {
       return 'Profile';
     case 'goals':
       return 'Goals';
+    case 'limits':
+      return 'Sending limits';
     case 'integrations':
       return 'Integrations';
     case 'style':
@@ -78,7 +81,7 @@ export function usePageName(name: string | undefined): void {
 export function routeTitle(pathname: string, signedIn: boolean, name?: string): string {
   const path = pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const named = (...parts: string[]) => [...parts, SITE_TITLE].join(', ');
-  if (path === '/') return signedIn ? named('Chat') : SITE_TITLE;
+  if (path === '/') return signedIn ? named('Home') : SITE_TITLE;
   if (path === '/welcome' || PASS_THROUGH.has(path)) return SITE_TITLE;
   const settings = path.match(/^\/settings(?:\/([^/]+))?$/);
   if (settings) {
@@ -90,8 +93,17 @@ export function routeTitle(pathname: string, signedIn: boolean, name?: string): 
     const title = STEP_TITLES[stepFromAddress(step[1])];
     return title ? named(title, 'Set up') : named('Set up');
   }
+  // a profile or company is titled with the name on it, so two tabs can be told apart (no dash or exclamation mark in a title)
   for (const [pattern, title] of PAGES)
-    if (pattern.test(path)) return named(name && (title === 'Person' || title === 'Company') ? name : title);
+    if (pattern.test(path))
+      return named(
+        name && (title === 'Person' || title === 'Company')
+          ? name
+              .replace(/[\u2013\u2014!]/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+          : title,
+      );
   return named('Page not found');
 }
 

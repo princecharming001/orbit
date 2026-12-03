@@ -129,9 +129,15 @@ describe('the next actions strip', () => {
       'LinkedIn connection request to Lena',
     ]);
     expect(all('strip-card')[0]!.textContent).toContain('Added today');
+    // the buttons say what they do in words, and their names carry the words and the action
+    expect(all('strip-do')[0]!.textContent).toBe('Do it');
+    expect(all('strip-dismiss')[0]!.textContent).toBe('Not now');
     expect(all('strip-do')[0]!.getAttribute('aria-label')).toBe(
-      'Email Isa about product roles at Stealth Startup',
+      'Do it: Email Isa about product roles at Stealth Startup',
     );
+    expect(all('strip-dismiss')[0]!.getAttribute('aria-label')).toMatch(/^Not now: /);
+    // why now is its own line, so a narrow tile never cuts it off
+    expect(all('strip-note')[0]!.textContent).toBe('Added today');
   });
 
   it('puts one action away in one click, keeps it as a dismissal, and Undo brings it back', async () => {

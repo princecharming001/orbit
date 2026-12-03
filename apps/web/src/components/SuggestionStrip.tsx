@@ -2,14 +2,15 @@
  * A short row of suggested next actions, as small tiles in a strip that scrolls sideways and snaps (option 5 of
  * docs/suggestion-options.html, "tinted tiles", the owner's pick): soft grey tiles with no border, the person's photo,
  * their name (a link to their page) and one line on top, then the exact action ("Email Isa about product roles at
- * Stealth Startup"), and at the foot why now on the left, a ringed X that puts it away in one click and a green check
- * that does it on the right. A quiet label above, and on a wide screen two round arrows that page the strip while
- * there is more to see. No menus and no big header.
+ * Stealth Startup"), why now under it, and two buttons with words: "Not now" puts it away in one click, "Do it" does
+ * it (PL-31: an icon alone said nothing). A quiet label above, and on a wide screen two round arrows that page the
+ * strip while there is more to see. On a phone the tiles stack one under the other, each as wide as the screen, with
+ * buttons a thumb can hit, instead of a sideways strip that cuts the second tile in half. No menus and no big header.
  *
  * Self-contained, so its look can be swapped in one place.
  */
 import type { Person } from '@orbit/core';
-import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar, cx } from '../ui';
@@ -83,12 +84,12 @@ export function SuggestionStrip({
       <div
         ref={track}
         onScroll={measure}
-        className="-m-0.5 flex snap-x snap-mandatory gap-2 overflow-x-auto p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="-m-0.5 flex flex-col gap-2 p-0.5 md:snap-x md:snap-mandatory md:flex-row md:overflow-x-auto md:[scrollbar-width:none] md:[&::-webkit-scrollbar]:hidden"
       >
         {items.map((it) => (
           <div
             key={it.key}
-            className="pop-in flex w-[288px] max-w-[86%] shrink-0 snap-start flex-col gap-2.5 rounded-[12px] bg-canvas-2 p-3"
+            className="pop-in flex w-full shrink-0 flex-col gap-2.5 rounded-[12px] bg-canvas-2 p-3 md:w-[288px] md:max-w-[86%] md:snap-start"
             data-testid="strip-card"
           >
             <div className="flex items-center gap-2.5">
@@ -104,28 +105,30 @@ export function SuggestionStrip({
               </div>
             </div>
             <p
-              className="flex min-h-[2.75em] items-start gap-1.5 text-[13px] leading-snug"
+              className="flex items-start gap-1.5 text-[13px] leading-snug md:min-h-[2.75em]"
               data-testid="strip-action"
             >
               {it.icon && <span className="mt-[2px] shrink-0 text-accent">{it.icon}</span>}
-              <span className="line-clamp-2">{it.action}</span>
+              <span className="md:line-clamp-2">{it.action}</span>
             </p>
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-[12px] text-ink-2">{it.note}</span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <IconButton label={it.dismissLabel} onClick={it.onDismiss} testId="strip-dismiss">
-                  <X size={14} aria-hidden />
-                </IconButton>
-                <IconButton
-                  label={it.doLabel ?? it.action}
-                  onClick={it.onDo}
-                  primary
-                  busy={it.busy}
-                  testId="strip-do"
-                >
-                  <Check size={14} strokeWidth={2.25} aria-hidden />
-                </IconButton>
-              </div>
+            {it.note && (
+              <p className="-mt-1 text-[12px] text-ink-2" data-testid="strip-note">
+                {it.note}
+              </p>
+            )}
+            <div className="flex items-center gap-2 md:justify-end">
+              <WordButton label={it.dismissLabel} onClick={it.onDismiss} testId="strip-dismiss">
+                Not now
+              </WordButton>
+              <WordButton
+                label={it.doLabel ?? `Do it: ${it.action}`}
+                onClick={it.onDo}
+                primary
+                busy={it.busy}
+                testId="strip-do"
+              >
+                Do it
+              </WordButton>
             </div>
           </div>
         ))}
@@ -134,7 +137,8 @@ export function SuggestionStrip({
   );
 }
 
-function IconButton({
+/** A button that says what it does. Tall enough for a thumb on a phone; the full action is its name for a screen reader. */
+function WordButton({
   label,
   onClick,
   primary,
@@ -158,10 +162,10 @@ function IconButton({
       aria-label={label}
       title={label}
       className={cx(
-        'inline-grid size-8 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-1 disabled:cursor-progress',
+        'inline-flex h-11 flex-1 items-center justify-center rounded-full px-4 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-1 disabled:cursor-progress md:h-8 md:flex-none',
         primary
           ? 'bg-accent text-[#fdfcfc] shadow-[var(--shadow-pill)] hover:bg-accent-2'
-          : 'border border-line bg-canvas text-ink-3 shadow-[var(--shadow-pill)] hover:bg-canvas hover:text-ink',
+          : 'border border-line bg-canvas text-ink-2 shadow-[var(--shadow-pill)] hover:bg-canvas hover:text-ink',
       )}
       data-testid={testId}
     >

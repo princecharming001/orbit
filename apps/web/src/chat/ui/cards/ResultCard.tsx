@@ -1305,7 +1305,11 @@ function openLabel(s: Suggestion): string {
 function BriefReason({ s }: { s: Suggestion }) {
   if (s.kind === 'needs_you') return <AskedLine s={s} />;
   return (
-    <div className="text-[12.5px] text-ink-3 truncate mt-0.5" title={s.reasonText}>
+    // a phone gives the line a second row before it is cut: the date at its end is the part that matters (CA-23)
+    <div
+      className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5"
+      title={s.reasonText}
+    >
       {s.reasonText}
     </div>
   );
@@ -1314,7 +1318,11 @@ function BriefReason({ s }: { s: Suggestion }) {
 function AskedLine({ s }: { s: Suggestion }) {
   const q = useAskedQuestion(s);
   return (
-    <div className="text-[12.5px] text-ink-3 truncate mt-0.5" title={q} data-testid="brief-asked">
+    <div
+      className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5"
+      title={q}
+      data-testid="brief-asked"
+    >
       Asked: "{q}"
     </div>
   );
@@ -1741,7 +1749,8 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
             <span className="text-[16.5px] font-semibold tracking-[-0.01em] truncate">{name}</span>
             {target && <Chip tone="accent">Target</Chip>}
           </div>
-          {subline && <div className="text-[13px] text-ink-3 truncate">{subline}</div>}
+          {/* a phone wraps the line to a second one before it cuts any of its words (CA-23) */}
+          {subline && <div className="text-[13px] text-ink-3 sm:truncate">{subline}</div>}
         </div>
         {env.href && <OpenInApp href={env.href} className="shrink-0 self-start" />}
       </div>
@@ -1751,7 +1760,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
             <div key={s.label} className="min-w-0">
               <dt className="sr-only">{s.label}</dt>
               <dd className="text-[22px] font-semibold leading-none tabular">{s.n}</dd>
-              <div className="mt-1 text-[12.5px] text-ink-3 truncate">{s.label}</div>
+              <div className="mt-1 text-[12.5px] leading-snug text-ink-3 sm:truncate">{s.label}</div>
             </div>
           ))}
         </dl>

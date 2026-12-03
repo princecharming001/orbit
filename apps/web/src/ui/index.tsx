@@ -481,10 +481,13 @@ export function PageHeader({
   title,
   subtitle,
   actions,
+  stack,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  /** wide actions (a row of chips): on a phone they take their own row under the title, so they never squeeze it */
+  stack?: boolean;
 }) {
   // the actions share the title's line; on a phone the subtitle then takes the full width under both, instead of
   // wrapping word by word in the narrow space the buttons leave
@@ -494,12 +497,26 @@ export function PageHeader({
         {title}
       </h1>
       {actions && (
-        <div className="col-start-2 row-start-1 sm:row-span-2 flex items-center gap-2 shrink-0">
+        <div
+          className={cx(
+            'flex items-center gap-2 shrink-0',
+            stack
+              ? 'col-span-2 row-start-3 mt-3 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:row-span-2 sm:mt-0'
+              : 'col-start-2 row-start-1 sm:row-span-2',
+          )}
+        >
           {actions}
         </div>
       )}
       {subtitle && (
-        <p className="col-span-2 sm:col-span-1 text-ink-3 mt-1.5 text-[14px] max-w-[62ch]">{subtitle}</p>
+        <p
+          className={cx(
+            'col-span-2 sm:col-span-1 text-ink-3 mt-1.5 text-[14px] max-w-[62ch]',
+            stack && !!actions && 'row-start-2',
+          )}
+        >
+          {subtitle}
+        </p>
       )}
     </div>
   );
