@@ -7,7 +7,7 @@ import type {
   UserSettings,
 } from '@orbit/core';
 import { cleanAnswer, cleanCurrentJob, OWN_WORDS_KEYS, ownWordsOf, SEND_CAPS } from '@orbit/core';
-import { cleanLinkedInUrl, isEmailShape } from '../data/profileInput';
+import { cleanLinkedInUrl, cleanName, hasLink, isEmailShape } from '../data/profileInput';
 import { recomputeAllStrengths } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
@@ -70,15 +70,17 @@ export type ProfilePatch = Partial<
 
 /**
  * Save profile fields (Settings autosave, the About you setup step, the chat). The name is split into first and
- * last for signatures; empty optional fields are cleared. A missing name is refused: it signs every message.
+ * last for signatures; empty optional fields are cleared. A missing name is refused: it signs every message. So is a
+ * link, and a name longer than 60 characters is cut there.
  */
 export async function updateProfile(userId: string, patch: ProfilePatch): Promise<User | undefined> {
   const user = await db.users.get(userId);
   if (!user) return undefined;
   const changes: Partial<User> = { ...patch };
   if (patch.fullName !== undefined) {
-    if (!patch.fullName.trim()) return undefined;
-    Object.assign(changes, splitFullName(patch.fullName));
+    // a link is not a name, and a name is kept to the length a card can show
+    if (!patch.fullName.trim() || hasLink(patch.fullName, true)) return undefined;
+    Object.assign(changes, splitFullName(cleanName(patch.fullName)));
   }
   // an email that is not shaped like one is never stored: the saved address stays as it was
   if (patch.email !== undefined) {

@@ -376,7 +376,7 @@ export async function importLinkedInExport(
     provider: 'linkedin_csv',
     status: 'active',
     scopes: [],
-    syncState: { rows: r.imported + r.updated },
+    syncState: { rows: r.imported + r.updated, skipped: r.skipped },
     connectedAt: existing?.connectedAt ?? at,
     lastSyncedAt: at,
   });

@@ -1,41 +1,16 @@
-import type { GoalKind, OwnWordsKey, User } from '@orbit/core';
 import {
-  answeredCount,
-  CURRENT_JOB_MAX,
   countryForTimeZone,
-  currentJobInput,
-  currentJobLabel,
   FUNCTION_LABELS,
-  GOAL_KINDS,
   isPersonalEmailDomain,
   OWN_WORDS_MAX,
-  OWN_WORDS_QUESTIONS,
-  OWN_WORDS_TOTAL,
   ownWordsOf,
-  parseCurrentJob,
-  schoolShort,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Check, Linkedin, Minus, Plus, Upload, X } from 'lucide-react';
 import {
-  Briefcase,
-  Check,
-  FileText,
-  Linkedin,
-  Link as LinkIcon,
-  Mail,
-  MessageCircle,
-  Minus,
-  Plus,
-  Upload,
-  X,
-} from 'lucide-react';
-import {
-  type CSSProperties,
   type FormEvent,
   type InputHTMLAttributes,
-  type KeyboardEvent,
   type ReactNode,
-  type RefObject,
   useEffect,
   useId,
   useMemo,
@@ -48,7 +23,7 @@ import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/Comp
 import { CompanyLogo } from '../components/CompanyLogo';
 import { EmailTypoHint } from '../components/EmailTypoHint';
 import { Logo } from '../components/Logo';
-import { fileImportLine } from '../components/onboarding/fileImportLine';
+import { fileImportLine, importProgressLine, readyImportLine } from '../components/onboarding/fileImportLine';
 import {
   ObBack,
   ObHeader,
@@ -57,29 +32,25 @@ import {
   ObPanel,
   ObPrimary,
   ObQuiet,
-  ObSecondary,
   ObSelect,
   ObTextArea,
   OnboardingLayout,
 } from '../components/onboarding/OnboardingLayout';
 import { PhoneField, type PhoneValue } from '../components/PhoneField';
-import { InstagramSetup, XConsent } from '../components/SocialRows';
 import { ReadyChecklist } from '../components/sync/ReadyChecklist';
-import { importSummary, TextsSetup, useTextsOffered } from '../components/TextsRow';
-import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
+import { useWeeklyLimits, WEEKLY_TARGET_DEFAULT, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { clip } from '../data/clip';
 import { suggestCompanies } from '../data/companies';
 import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import { defaultCycle, gradYearChoices, yearChoiceLabel } from '../data/options';
-import { emailProblem, isEmailShape } from '../data/profileInput';
+import { emailProblem, goalTextProblem, NAME_MAX, nameProblem } from '../data/profileInput';
 import { schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import { LINKEDIN_RISK_SENTENCE } from '../engine/consent';
 import { DEMO_USER_ID } from '../engine/demo';
-import { archiveGoal, GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
-import { connectAndSyncGoogle } from '../engine/integrations';
+import { GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
 import {
   connectionsText,
   dropEmptyLinkedInImports,
@@ -88,17 +59,11 @@ import {
 } from '../engine/linkedin';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
 import { saveContact } from '../engine/notify';
-import { type OwnWordsPatch, saveOwnWords } from '../engine/ownWords';
-import { saveResume } from '../engine/resume';
+import { saveOwnWords } from '../engine/ownWords';
 import { pullNow } from '../engine/serverSync';
 import { removeTargetCompany, saveGoals, updateLimits, updateProfile } from '../engine/settings';
-import { useSocialOffered } from '../engine/social';
-import { sourceState } from '../engine/sources';
 import { addTargetCompanies } from '../engine/targets';
-import { googleClientId } from '../integrations/google';
 import { startGoogleSignIn } from '../integrations/orbitApi';
-import { postingFromPath, readPosting } from '../integrations/postings';
-import { envGoogleClientId } from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useReadiness, watchReadiness } from '../state/readiness';
 import { useSession } from '../state/session';
@@ -106,10 +71,10 @@ import { cx, FunctionPicker, Spinner } from '../ui';
 import { Suggest } from '../ui/Suggest';
 import {
   OPTIONAL_STEPS,
-  QUESTION_STEPS,
   resolveStep,
   STEP,
   STEP_TITLES,
+  countedSteps,
   stepAddress,
   stepFromAddress,
   stepStatuses,
@@ -122,6 +87,16 @@ export { onboardingPath } from './onboardingPath';
 /** A connected LinkedIn: how many came in, or, before the first of them has, that they are on their way. */
 function linkedinSoFar(n: number): string {
   return n ? connectionsImported(n) : 'Connected, your connections are coming in';
+}
+
+/**
+ * What a LinkedIn connection brought, in the words of the upload's own result: "8 added, 1 skipped (no name)." for a
+ * file (the people the student will find in People), a count for the live connection.
+ */
+function linkedinLine(i: Pick<IntegrationAccount, 'provider' | 'syncState'>): string {
+  const s = i.syncState as { rows?: number; skipped?: number } | undefined;
+  if (i.provider === 'linkedin_csv' && s?.rows) return readyImportLine(s.rows, s.skipped ?? 0);
+  return linkedinSoFar(s?.rows ?? 0);
 }
 
 /** A LinkedIn import of either kind: the export file, or the live connection once it exists. */
@@ -147,30 +122,12 @@ export function Onboarding() {
   const did = useLiveQuery(async () => {
     if (!user) return {};
     const ints = await db.integrations.where('userId').equals(user.id).toArray();
-    const w = ownWordsOf(await db.goals.get(user.id));
     return {
-      [STEP.aim]: !!(w.aim || w.success),
-      [STEP.story]: !!(w.story || w.proudOf),
-      [STEP.people]: !!w.wantToMeet,
-      [STEP.style]: !!(w.networkingHard || w.neverDo),
-      [STEP.job]: !!w.currentJob,
       [STEP.linkedin]: ints.some(isLinkedIn),
-      [STEP.texts]: ints.some((i) => i.provider === 'imessage' && i.status === 'active'),
-      [STEP.instagram]: (await sourceState('instagram', user.id)) === 'on',
-      [STEP.x]: (await sourceState('x', user.id)) === 'on',
-      [STEP.gmail]: ints.some((i) => i.provider === 'google'),
       [STEP.phone]: !!(await db.kv.get(phoneGivenKey(user.id)))?.value,
     } as Record<number, boolean>;
   }, [user?.id]);
-  const google = !!googleClientId();
-  // plan 43 §6: a Texts step after LinkedIn, on a Mac when this Orbit offers texts
-  const textsOffered = useTextsOffered(user?.id);
-  const texts = !!textsOffered;
-  // plan 43 §4, §5: Instagram and X after LinkedIn, when this Orbit offers them
-  const igOffered = useSocialOffered(user?.id, 'instagram');
-  const xOffered = useSocialOffered(user?.id, 'x');
-  const social = { instagram: !!igOffered, x: !!xOffered };
-  const STEPS = visibleSteps(google, signedIn, texts, social);
+  const STEPS = visibleSteps(signedIn);
   useEffect(() => {
     // each step opens at its title, not scrolled down to where the last step's button was
     void step;
@@ -183,19 +140,17 @@ export function Onboarding() {
     if (userId) void dropEmptyLinkedInImports(userId).catch(() => undefined);
   }, [userId]);
   if (!user) return null;
-  // whether the Texts step is shown is still being read: wait, rather than send the student past it
-  if (textsOffered === undefined || igOffered === undefined || xOffered === undefined) return null;
   const idx = STEPS.indexOf(step);
   const done = !!user.onboardingCompletedAt;
   // An unknown step (an old link, a typo) goes back to where the user actually is; after setup, to the chat.
   if (done && idx === -1) return <Navigate to="/" replace />;
   if (!done) {
-    // a hidden step (Gmail without Google) or a step of the older setup moves forward to the next one shown, but
-    // never past the furthest step reached: setup is not skipped by typing an address. A step change made here
-    // carries `fromStep`, and the stored step is written before it, so only addresses from outside are checked.
-    const furthest = resolveStep(user.onboardingStep, google, signedIn, texts, social);
+    // a step of the older setup moves forward to the next one shown, but never past the furthest step reached: setup
+    // is not skipped by typing an address. A step change made here carries `fromStep`, and the stored step is
+    // written before it, so only addresses from outside are checked.
+    const furthest = resolveStep(user.onboardingStep, signedIn);
     const internal = (location.state as { fromStep?: number } | null)?.fromStep !== undefined;
-    let target = resolveStep(step, google, signedIn, texts, social);
+    let target = resolveStep(step, signedIn);
     if (!internal && target > furthest) target = furthest;
     if (target !== step) return <Navigate to={`/onboarding/${stepAddress(target)}`} replace />;
   }
@@ -227,8 +182,11 @@ export function Onboarding() {
       await buildFirstBrief(fresh).catch((e) => console.warn('first brief', e));
     })();
   };
-  const statuses = stepStatuses(STEPS, step, did ?? {});
-  const onBack = step === STEP.welcome ? undefined : () => back(before(step));
+  // the progress counts the steps of setup, not the welcome and the last screen around them
+  const counted = countedSteps(signedIn);
+  const statuses = stepStatuses(counted, step, did ?? {});
+  // Back from Welcome is the home page it came from: setup has nothing before it
+  const onBack = step === STEP.welcome ? () => nav('/welcome') : () => back(before(step));
   let body: ReactNode = null;
   if (step === STEP.welcome)
     body = (
@@ -237,22 +195,8 @@ export function Onboarding() {
   else if (step === STEP.you) body = <StepYou onNext={() => go(after(STEP.you))} />;
   else if (step === STEP.goals)
     body = <StepGoals onNext={() => go(after(STEP.goals))} onBack={() => back(before(STEP.goals))} />;
-  else if (QUESTION_STEPS.includes(step))
-    body = (
-      <StepWords step={step} onNext={() => go(after(step))} onBack={() => back(before(step))} user={user} />
-    );
   else if (step === STEP.linkedin)
     body = <StepLinkedIn signedIn={signedIn} onNext={() => go(after(STEP.linkedin))} />;
-  else if (step === STEP.texts) body = <StepTexts user={user} onNext={() => go(after(STEP.texts))} />;
-  else if (step === STEP.instagram || step === STEP.x)
-    body = (
-      <StepSocial
-        user={user}
-        platform={step === STEP.x ? 'x' : 'instagram'}
-        done={!!did?.[step]}
-        onNext={() => go(after(step))}
-      />
-    );
   else if (step === STEP.phone)
     body = (
       <StepPhone
@@ -260,25 +204,18 @@ export function Onboarding() {
         onNext={() => go(after(STEP.phone))}
       />
     );
-  else if (step === STEP.gmail) body = <StepGmail onNext={() => go(after(STEP.gmail))} />;
   else if (step === STEP.ready)
-    body = (
-      <StepReady
-        google={google}
-        account={signedIn ? account.user?.email : undefined}
-        onFinish={finish}
-        onJump={jump}
-      />
-    );
+    body = <StepReady account={signedIn ? account.user?.email : undefined} onFinish={finish} onJump={jump} />;
   return (
     <OnboardingLayout
-      steps={STEPS.map((s, i) => ({ title: STEP_TITLES[s]!, status: statuses[i]! }))}
-      index={idx}
+      steps={counted.map((s, i) => ({ title: STEP_TITLES[s]!, status: statuses[i]! }))}
+      // Welcome is before the first step, Ready after the last
+      index={step === STEP.welcome ? -1 : step === STEP.ready ? counted.length : counted.indexOf(step)}
       optional={OPTIONAL_STEPS.has(step)}
       stepKey={step}
       direction={direction}
-      // Goals and the written questions save what is on screen before they go back, so they bring their own Back
-      onBack={step === STEP.goals || QUESTION_STEPS.includes(step) ? undefined : onBack}
+      // Goals saves what is on screen before it goes back, so it brings its own Back
+      onBack={step === STEP.goals ? undefined : onBack}
     >
       {signedIn && step !== STEP.welcome && step !== STEP.ready ? (
         <ImportProgress firstName={user.firstName} />
@@ -297,6 +234,15 @@ function BackArrow({ onClick }: { onClick: () => void }) {
 function Missing({ children }: { children: ReactNode }) {
   return (
     <p className="mt-3 text-center text-[13px] text-ink-3" data-testid="ob-missing">
+      {children}
+    </p>
+  );
+}
+
+/** One quiet line under a step's buttons: what is not asked here, and where it is. */
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <p className="mt-3 text-center text-[13px] text-ink-3" data-testid="ob-note">
       {children}
     </p>
   );
@@ -499,27 +445,26 @@ function StepYou({ onNext }: { onNext: () => void }) {
   // what was typed is kept as they type, so a reload or the browser's Back brings it back
   const draft = useStepDraft(user.id, 'you', f, (saved) => setF((cur) => ({ ...cur, ...saved })));
   const [busy, setBusy] = useState(false);
-  // what is wrong with the email is said once they leave the field, not on every letter
+  // what is wrong with the name or the email is said once they leave the field, not on every letter
+  const [nameTouched, setNameTouched] = useState(false);
   const [emailTouched, setEmailTouched] = useState(false);
   // 18 or older, and the terms: asked here when Welcome was not where they started (most students land on this step)
   const terms = useAgeTerms(user.id);
-  // the resume is optional and saved as soon as it is picked, so Back and Continue never lose it
-  const resume = useLiveQuery(
-    async () => (await db.resumes.where('userId').equals(user.id).toArray()).find((r) => r.isCurrent) ?? null,
-    [user.id],
-  );
-  const [reading, setReading] = useState(false);
-  const [resumeError, setResumeError] = useState<string>();
   // a school domain typed in Settings (not the one an email implied) is kept; otherwise the email decides it
   const emailDomain = (e: string) => (e.includes('@') ? e.split('@')[1]!.trim().toLowerCase() : '');
   const ownDomain =
     user.schoolDomain && user.schoolDomain !== emailDomain(user.email) ? user.schoolDomain : undefined;
   const domain = autoDomain(f.email);
+  const nameMessage = f.fullName.trim() ? nameProblem(f.fullName) : undefined;
+  const emailMessage = f.email.trim() ? emailProblem(f.email) : undefined;
+  // what is still to do, said for the button above: a field that is there but wrong says so, not "add"
   const missing = [
-    !f.fullName.trim() && 'name',
-    !isEmailShape(f.email) && 'email',
-    !f.school.trim() && 'school',
-    !f.graduationYear && 'graduation year',
+    !f.fullName.trim() && 'your name',
+    !!nameMessage && 'a name, not a link',
+    !f.email.trim() && 'your email',
+    !!emailMessage && 'an email that works',
+    !f.school.trim() && 'your school',
+    !f.graduationYear && 'your graduation year',
   ].filter(Boolean) as string[];
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -559,21 +504,33 @@ function StepYou({ onNext }: { onNext: () => void }) {
     if (first) document.getElementById(first[0]!)?.focus({ preventScroll: true });
   }, [draft.ready]);
   if (!draft.ready) return null;
+  const nameLength = Array.from(f.fullName).length;
   return (
     <form onSubmit={save} noValidate {...draft.touch}>
       <ObHeader title="Tell us about you" />
       <div className="space-y-5">
         <div>
-          <ObLabel htmlFor="ob-name">Full name</ObLabel>
+          <ObLabel htmlFor="ob-name" hint={nameLength >= 40 ? `${nameLength} of ${NAME_MAX}` : undefined}>
+            Full name
+          </ObLabel>
           <ObInput
             id="ob-name"
             value={f.fullName}
             onChange={(e) => setF({ ...f, fullName: e.target.value })}
+            onBlur={() => setNameTouched(true)}
             placeholder="Alex Rivera"
             autoComplete="name"
+            maxLength={NAME_MAX}
             aria-required="true"
+            aria-invalid={nameTouched && !!nameMessage}
+            aria-describedby={nameTouched && nameMessage ? 'ob-name-error' : undefined}
             data-testid="ob-name"
           />
+          {nameTouched && nameMessage ? (
+            <p id="ob-name-error" className="mt-1.5 text-[12.5px] text-bad" data-testid="ob-name-error">
+              {nameMessage}
+            </p>
+          ) : null}
         </div>
         <div>
           <ObLabel htmlFor="ob-email" hint="Your school email is best">
@@ -588,19 +545,15 @@ function StepYou({ onNext }: { onNext: () => void }) {
             placeholder="alex@cornell.edu"
             autoComplete="email"
             aria-required="true"
-            aria-invalid={emailTouched && !!emailProblem(f.email)}
+            aria-invalid={emailTouched && !!emailMessage}
             aria-describedby={
-              emailTouched && emailProblem(f.email)
-                ? 'ob-email-error'
-                : domain
-                  ? 'ob-school-domain'
-                  : undefined
+              emailTouched && emailMessage ? 'ob-email-error' : domain ? 'ob-school-domain' : undefined
             }
             data-testid="ob-email"
           />
-          {emailTouched && emailProblem(f.email) ? (
+          {emailTouched && emailMessage ? (
             <p id="ob-email-error" className="mt-1.5 text-[12.5px] text-bad" data-testid="ob-email-error">
-              {emailProblem(f.email)}
+              {emailMessage}
             </p>
           ) : (
             <EmailTypoHint email={f.email} onFix={(email) => setF({ ...f, email })} />
@@ -650,133 +603,22 @@ function StepYou({ onNext }: { onNext: () => void }) {
             </ObSelect>
           </div>
         </div>
-        <div>
-          <ObLabel htmlFor="ob-resume" hint="Optional">
-            Resume
-          </ObLabel>
-          <ResumeField
-            resume={resume}
-            reading={reading}
-            onPick={async (file) => {
-              setResumeError(undefined);
-              setReading(true);
-              try {
-                await saveResume(user, file);
-              } catch (err) {
-                setResumeError(err instanceof Error ? err.message : 'Orbit could not read that file.');
-              } finally {
-                setReading(false);
-              }
-            }}
-          />
-          {resumeError && <p className="mt-1.5 text-[12.5px] text-ink-3">{resumeError}</p>}
-        </div>
       </div>
       {terms.box && <div className="mt-7">{terms.box}</div>}
       <ObPrimary
         type="submit"
         className={terms.box ? 'mt-4' : 'mt-8'}
-        disabled={missing.length > 0 || busy || reading || !terms.ok}
+        disabled={missing.length > 0 || busy || !terms.ok}
       >
         Continue
       </ObPrimary>
       {missing.length > 0 ? (
-        <Missing>Add your {missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to continue.</Missing>
-      ) : (
-        terms.box && !terms.ok && <Missing>Tick the box to continue.</Missing>
-      )}
+        <Missing>Add {missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to continue.</Missing>
+      ) : terms.box && !terms.ok ? (
+        <Missing>Tick the box to continue.</Missing>
+      ) : null}
+      <Note>Your resume and more about you go in Settings, Profile.</Note>
     </form>
-  );
-}
-
-/**
- * The resume on the first step: a drop-in field until a file is picked, then the file as a card with what Orbit read
- * from it (how many lines, the latest place and the school) and a Replace button. The file input keeps its id either
- * way, so the label above still opens it.
- */
-function ResumeField({
-  resume,
-  reading,
-  onPick,
-}: {
-  resume: { id: string; filename: string } | null | undefined;
-  reading: boolean;
-  onPick: (file: File) => void;
-}) {
-  const facets = useLiveQuery(
-    async () => (resume ? await db.resumeFacets.where('resumeId').equals(resume.id).toArray() : []),
-    [resume?.id],
-  );
-  const input = (
-    <input
-      id="ob-resume"
-      type="file"
-      accept=".pdf,.txt,.md,.docx"
-      className="sr-only"
-      disabled={reading}
-      onChange={(e) => {
-        const file = e.target.files?.[0];
-        e.target.value = '';
-        if (file) onPick(file);
-      }}
-    />
-  );
-  if (!resume || reading)
-    return (
-      <label
-        className={cx(
-          'flex items-center gap-3 h-[52px] px-3.5 rounded-[12px] border border-dashed bg-white cursor-pointer transition-colors focus-within:ring-[3px] focus-within:ring-ink/15',
-          reading ? 'border-[#cfcdc9]' : 'border-line hover:border-[#cfcdc9] hover:bg-[#fcfbfa]',
-        )}
-        data-testid="ob-resume"
-      >
-        {input}
-        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[#f6f5f3] text-ink-3">
-          {reading ? <Spinner className="h-3.5 w-3.5 border-[1.5px]" /> : <Upload size={15} aria-hidden />}
-        </span>
-        <span className="min-w-0">
-          <span className="block text-[14px] text-ink-2 truncate">
-            {reading ? 'Reading your resume…' : 'Add your resume'}
-          </span>
-          {!reading && <span className="block text-[12px] text-[#a59f97]">PDF or Word, up to 10 MB</span>}
-        </span>
-      </label>
-    );
-  const ext = resume.filename.split('.').pop()?.toUpperCase() ?? '';
-  const used = (facets ?? []).filter((f) => !f.excluded);
-  const latest = used.find((f) => f.kind === 'experience')?.organizationName;
-  const school = used.find((f) => f.kind === 'education')?.organizationName;
-  const highlights = [latest, school].filter(Boolean).join(', ');
-  return (
-    <div
-      className="pop-in flex items-center gap-3 rounded-[12px] border border-line bg-white px-3.5 py-3 shadow-[var(--shadow-card)]"
-      data-testid="ob-resume"
-    >
-      <span
-        className="relative inline-flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-[10px] bg-[#fff1ec] text-[#d4380d]"
-        aria-hidden
-      >
-        <FileText size={16} strokeWidth={1.75} />
-        <span className="mt-px text-[7.5px] font-bold tracking-wide">
-          {['PDF', 'DOCX', 'TXT', 'MD'].includes(ext) ? ext : 'DOC'}
-        </span>
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5">
-          <span className="truncate text-[14px] font-medium text-ink">{resume.filename}</span>
-          <Check size={14} className="shrink-0 text-good" aria-hidden />
-        </span>
-        <span className="block truncate text-[12.5px] text-ink-3" data-testid="ob-resume-summary">
-          {used.length
-            ? `Read ${used.length} ${used.length === 1 ? 'line' : 'lines'}${highlights ? `, including ${highlights}` : ''}`
-            : 'Saved. Drafts mention what you have done.'}
-        </span>
-      </span>
-      <label className="shrink-0 inline-flex h-8 items-center rounded-full border border-line bg-white px-3 text-[13px] font-medium text-ink-2 cursor-pointer hover:bg-[#f6f5f3] focus-within:ring-[3px] focus-within:ring-ink/15">
-        {input}
-        Replace
-      </label>
-    </div>
   );
 }
 
@@ -789,11 +631,19 @@ const COMPANY_EXAMPLE: Record<string, string> = {
   design: 'Figma',
 };
 
+/** Companies to tap while the companies field is empty, so it is never a blank to puzzle over. */
+const COMPANY_STARTERS = ['Stripe', 'JPMorgan', 'Goldman Sachs'];
+
 /** The goals' ambition level a weekly target stands for (the brief and the chat still read the level). */
 function ambitionFor(weekly: number): 1 | 2 | 3 {
   return weekly <= 3 ? 1 : weekly <= 7 ? 2 : 3;
 }
 
+/**
+ * What you want: the goal in the student's own words, the kind of work, companies to start with (a company is named
+ * here and only here: the goal sentence is never read as one) and how many first messages a week. The goal is always
+ * recruiting here; the other goals (fundraising, hiring and the rest) are in Settings, Goals.
+ */
 function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
   const user = useSession().user!;
   const limits = useWeeklyLimits(user.id);
@@ -802,20 +652,10 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
   const tcs =
     useLiveQuery(() => db.targetCompanies.where('userId').equals(user.id).toArray(), [user.id]) ?? [];
   const [fns, setFns] = useState<string[]>([]);
-  // what the student is working toward (plan 16 §17): recruiting unless they pick otherwise
-  const [kinds, setKinds] = useState<GoalKind[]>(['recruiting']);
+  // what they want, in their words
+  const [aim, setAim] = useState('');
   const [goalError, setGoalError] = useState<string>();
-  const kindsLoaded = useRef(false);
-  useEffect(() => {
-    if (kindsLoaded.current) return;
-    kindsLoaded.current = true;
-    listGoals(user.id).then((gs) => {
-      const active = gs.filter((g) => g.status === 'active').map((g) => g.kind);
-      if (active.length && !draftFound.current) setKinds([...new Set(active)]);
-    });
-  }, [user.id]);
-  const recruiting = kinds.includes('recruiting');
-  const [weekly, setWeekly] = useState(4);
+  const [weekly, setWeekly] = useState(WEEKLY_TARGET_DEFAULT);
   const storedWeekly = useLiveQuery(
     async () => (await db.settings.get(user.id))?.weeklyOutreachTarget,
     [user.id],
@@ -827,10 +667,10 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
   // what was picked and typed is kept as it is, so a reload or the browser's Back brings it back; a draft wins over
   // what is stored, whichever of the two arrives first
   const draftFound = useRef(false);
-  const draft = useStepDraft(user.id, 'goals', { fns, kinds, weekly, company }, (saved) => {
+  const draft = useStepDraft(user.id, 'goals', { fns, aim, weekly, company }, (saved) => {
     draftFound.current = true;
     if (saved.fns) setFns(saved.fns);
-    if (saved.kinds?.length) setKinds(saved.kinds);
+    if (typeof saved.aim === 'string') setAim(saved.aim);
     if (typeof saved.weekly === 'number') setWeekly(saved.weekly);
     if (typeof saved.company === 'string') setCompany(saved.company);
   });
@@ -853,7 +693,10 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     // fill the form once from what is stored; later saves (Back, Continue) must not reset what is being chosen
     if (goals === undefined || loaded.current) return;
     loaded.current = true;
-    if (goals && !draftFound.current) setFns(goals.targetFunctions);
+    if (goals && !draftFound.current) {
+      setFns(goals.targetFunctions);
+      setAim(ownWordsOf(goals).aim ?? '');
+    }
   }, [goals]);
   // the weekly goal is read on its own: it lives in the settings, which can arrive after the goals
   const weeklyLoaded = useRef(false);
@@ -881,38 +724,39 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     const unknown = picked ? [] : await unknownCompanies(r.added);
     setCompanyNote(companyNoteFor({ duplicates: r.duplicates, tooLong, unknown }));
   };
-  /** One goal per kind picked (a kind unpicked again is archived), on the server in account mode. */
-  const saveKinds = async () => {
+  /** The recruiting goal, with the companies named here (a goal is made once; an older one is kept as it is). */
+  const saveRecruiting = async () => {
     const existing = await listGoals(user.id);
+    if (existing.some((g) => g.kind === 'recruiting' && g.status === 'active')) return;
     const companies = (await db.targetCompanies.where('userId').equals(user.id).toArray()).map(
       (t) => t.nameRaw,
     );
-    for (const kind of kinds)
-      if (!existing.some((g) => g.kind === kind && g.status === 'active'))
-        await saveGoal(user, {
-          kind,
-          title: GOAL_KIND_TITLES[kind],
-          source: 'onboarding',
-          targets: { organizations: companies.slice(0, 20), roles: [], geographies: [], people: [] },
-        });
-    for (const g of existing)
-      if (g.source === 'onboarding' && g.status === 'active' && !kinds.includes(g.kind))
-        await archiveGoal(user, g.id);
+    await saveGoal(user, {
+      kind: 'recruiting',
+      title: GOAL_KIND_TITLES.recruiting,
+      source: 'onboarding',
+      targets: { organizations: companies.slice(0, 20), roles: [], geographies: [], people: [] },
+    });
   };
   /** Keep what is on screen, whichever way the student leaves the step (a company typed but not added included). */
   const persist = async () => {
     if (company.trim()) await addCompany();
     await saveGoals(user.id, {
-      // the rest of the goals (roles, industries, places) are asked later, in Settings or by the chat
       // what fits today's date and their year: a senior looks for full-time work, not for next summer
       cycleLabel: goals?.cycleLabel ?? defaultCycle(new Date(), user.graduationYear),
       targetFunctions: fns,
       ambition: ambitionFor(weekly),
     });
+    // the goal is words: a link is not saved here (the line under the box says where it goes)
+    if (!goalTextProblem(aim)) await saveOwnWords(user, { aim });
     await updateLimits(user.id, { weeklyOutreachTarget: weekly });
   };
   const example = COMPANY_EXAMPLE[fns[0] ?? ''] ?? 'Stripe';
   if (!draft.ready) return null;
+  const aimProblem = goalTextProblem(aim);
+  const starters = COMPANY_STARTERS.filter(
+    (n) => !tcs.some((t) => t.nameRaw.trim().toLowerCase() === n.toLowerCase()),
+  );
   return (
     <div {...draft.touch}>
       <BackArrow
@@ -923,43 +767,40 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
           onBack();
         }}
       />
-      <ObHeader title="What are you working toward?" />
+      <ObHeader title="What do you want?" />
       <div className="space-y-7">
         <div>
-          <ObLabel>Goals</ObLabel>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Goals">
-            {GOAL_KINDS.map((k) => {
-              const on = kinds.includes(k);
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  aria-pressed={on}
-                  title={GOAL_KIND_TITLES[k]}
-                  onClick={() => setKinds(on ? kinds.filter((x) => x !== k) : [...kinds, k])}
-                  className={cx(
-                    'h-9 px-3.5 rounded-full text-[14px] transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ink/15',
-                    on
-                      ? 'bg-ink text-white border border-ink'
-                      : 'bg-white border border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
-                  )}
-                  data-testid={`ob-goal-${k}`}
-                >
-                  {GOAL_KIND_LABELS[k]}
-                </button>
-              );
-            })}
-          </div>
+          <ObLabel htmlFor="ob-aim" hint="Optional">
+            Your goal, in a few words
+          </ObLabel>
+          <ObTextArea
+            id="ob-aim"
+            value={aim}
+            onChange={(e) => setAim(e.target.value)}
+            placeholder="A summer internship at a bank or a startup"
+            maxLength={OWN_WORDS_MAX}
+            aria-invalid={!!aimProblem}
+            aria-describedby={aimProblem ? 'ob-aim-error' : undefined}
+            data-testid="ob-aim"
+          />
+          {aimProblem ? (
+            <p
+              id="ob-aim-error"
+              className="mt-1.5 text-[12.5px] text-bad"
+              role="alert"
+              data-testid="ob-aim-error"
+            >
+              {aimProblem}
+            </p>
+          ) : null}
         </div>
-        {recruiting && (
-          <div>
-            <ObLabel>What kind of work</ObLabel>
-            <FunctionPicker value={fns} onChange={setFns} testIdPrefix="ob-fn" variant="pill" />
-          </div>
-        )}
+        <div>
+          <ObLabel hint="Optional">What kind of work</ObLabel>
+          <FunctionPicker value={fns} onChange={setFns} testIdPrefix="ob-fn" variant="pill" />
+        </div>
         <div>
           <ObLabel htmlFor="ob-company" hint="Optional">
-            Target companies
+            Companies you would love to work at
           </ObLabel>
           {/* a token field: each company is a chip with its logo and remove button, typing adds the next */}
           <div
@@ -1024,6 +865,22 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
               </button>
             ) : null}
           </div>
+          {!tcs.length && starters.length ? (
+            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Companies to start with">
+              {starters.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => void addCompany(n)}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-line bg-white px-3 text-[13px] text-ink-2 transition-colors hover:border-[#d4d2ce] hover:text-ink focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ink/15"
+                  data-testid="ob-company-starter"
+                >
+                  <Plus size={12} aria-hidden />
+                  {n}
+                </button>
+              ))}
+            </div>
+          ) : null}
           {companyNote ? (
             <p className="text-[12.5px] text-ink-3 mt-1.5" role="status">
               {companyNote}
@@ -1033,17 +890,20 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
         <div>
           <ObLabel>First messages a week</ObLabel>
           <WeeklyTargetSlider value={weekly} onChange={setWeekly} testId="ob-pace" limits={limits} />
+          <p className="mt-2 text-[12.5px] text-ink-3">
+            New people you will write to each week. You can change it in Settings, Goals.
+          </p>
         </div>
       </div>
       <ObPrimary
         className="mt-8"
-        disabled={!kinds.length || (recruiting && !fns.length) || busy}
+        disabled={!!aimProblem || busy}
         onClick={async () => {
           setBusy(true);
           setGoalError(undefined);
           try {
             await persist();
-            await saveKinds();
+            await saveRecruiting();
             await draft.discard();
             onNext();
           } catch (e) {
@@ -1060,474 +920,8 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
           {goalError}
         </p>
       )}
-      {!kinds.length ? (
-        <Missing>Pick what you're working toward to continue.</Missing>
-      ) : recruiting && !fns.length ? (
-        <Missing>Pick at least one kind of work to continue.</Missing>
-      ) : null}
+      <Note>Other goals, like fundraising or hiring, are in Settings, Goals.</Note>
     </div>
-  );
-}
-
-/** What each written step asks (plan 24): a title, a line under it and at most two questions. */
-const WORD_STEPS: Record<number, { title: string; subtitle: string; keys: OwnWordsKey[] }> = {
-  [STEP.aim]: {
-    title: 'Start with your why',
-    subtitle: 'A sentence or two is plenty. Orbit reads this before it suggests anyone or writes anything.',
-    keys: ['aim', 'success'],
-  },
-  [STEP.story]: {
-    title: 'How would you introduce yourself?',
-    subtitle: "Write it the way you'd say it on a call. It shapes your first messages and your prep.",
-    keys: ['story', 'proudOf'],
-  },
-  [STEP.people]: {
-    title: 'Who do you want to meet?',
-    subtitle: 'Roles, teams, schools or companies. Tap a starter or write your own.',
-    keys: ['wantToMeet'],
-  },
-  [STEP.style]: {
-    title: 'How should Orbit help?',
-    subtitle: "So every message sounds like you, and never like something you'd cringe at.",
-    keys: ['networkingHard', 'neverDo'],
-  },
-};
-
-/** "Engineers", "PMs": the people of each kind of work, for the starters under "Who do you want to meet?". */
-const FUNCTION_PEOPLE: Record<string, string> = {
-  swe: 'Engineers',
-  pm: 'PMs',
-  ib: 'Bankers a year or two in',
-  finance: 'People in finance',
-  consulting: 'Consultants',
-  vc: 'Investors',
-  design: 'Designers',
-  data: 'Data scientists',
-  marketing: 'Marketers',
-  research: 'Researchers',
-  ops: 'People in operations',
-};
-
-const HARD_STARTERS = [
-  'Cold messages feel awkward',
-  "I don't know who to ask",
-  'Following up without being annoying',
-  'Finding the time',
-];
-
-/** Starter phrases for a question, or none. */
-function startersFor(key: OwnWordsKey, fns: string[], school: string): string[] {
-  if (key === 'networkingHard') return HARD_STARTERS;
-  if (key !== 'wantToMeet') return [];
-  const short = schoolShort(school);
-  return [
-    short ? `${short} alumni` : 'Alumni from my school',
-    'People a year or two in',
-    ...fns.map((f) => FUNCTION_PEOPLE[f]).filter((x): x is string => !!x),
-    'Recruiters',
-    'Founders',
-  ].filter((x, i, all) => all.indexOf(x) === i);
-}
-
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** Whether an answer already has a starter phrase in it. */
-function hasStarter(value: string, phrase: string): boolean {
-  return new RegExp(`(^|[^\\p{L}])${escapeRe(phrase)}($|[^\\p{L}])`, 'iu').test(value);
-}
-
-/** A starter added to an answer: after a comma, or as the answer when there is none yet. */
-function withStarter(value: string, phrase: string): string {
-  const base = value.trimEnd();
-  if (!base) return phrase;
-  const lowerable = /^[A-Z][a-z]/.test(phrase) && !/^[A-Z][a-z]+ alumni$/.test(phrase);
-  const p = lowerable ? `${phrase.charAt(0).toLowerCase()}${phrase.slice(1)}` : phrase;
-  return /[.;:!?]$/.test(base) ? `${base} ${phrase}` : `${base.replace(/,$/, '')}, ${p}`;
-}
-
-/** A starter taken back out of an answer, with the comma that joined it. */
-function withoutStarter(value: string, phrase: string): string {
-  return value
-    .replace(new RegExp(`(,\\s*)?${escapeRe(phrase)}`, 'i'), '')
-    .replace(/^\s*,\s*/, '')
-    .replace(/\s+,/g, ',')
-    .trim();
-}
-
-/** Tap-to-add phrases under a question: each adds itself to the answer, and tapped again takes itself out. */
-function Starters({
-  items,
-  value,
-  onChange,
-  label,
-  testId,
-}: {
-  items: string[];
-  value: string;
-  onChange: (v: string) => void;
-  label: string;
-  testId: string;
-}) {
-  return (
-    <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={label}>
-      {items.map((t) => {
-        const on = hasStarter(value, t);
-        return (
-          <button
-            key={t}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(on ? withoutStarter(value, t) : withStarter(value, t))}
-            className={cx(
-              'inline-flex h-8 items-center gap-1 rounded-full border px-3 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ink/15',
-              on
-                ? 'chip-on border-ink bg-ink text-white'
-                : 'border-line bg-white text-ink-2 hover:border-[#d4d2ce] hover:text-ink',
-            )}
-            data-testid={testId}
-          >
-            {on ? <Check size={12} aria-hidden /> : <Plus size={12} aria-hidden />}
-            {t}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/** "In your words · 2 of 5" over each written question. */
-function wordsEyebrow(step: number): string {
-  return `In your words · ${QUESTION_STEPS.indexOf(step) + 1} of ${QUESTION_STEPS.length}`;
-}
-
-/** Continue on Cmd or Ctrl and Enter, from any field of a written step. */
-function submitOnModEnter(e: KeyboardEvent<HTMLFormElement>) {
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-    e.preventDefault();
-    e.currentTarget.requestSubmit();
-  }
-}
-
-/** On a computer, the first field is ready to type in once the title has settled; a phone keeps its keyboard down. */
-function useFocusFirst(ref: RefObject<HTMLTextAreaElement | HTMLInputElement | null>, ready: boolean) {
-  useEffect(() => {
-    if (!ready || typeof window.matchMedia !== 'function') return;
-    if (!window.matchMedia('(pointer: fine)').matches) return;
-    const t = window.setTimeout(() => ref.current?.focus({ preventScroll: true }), 450);
-    return () => window.clearTimeout(t);
-  }, [ready, ref]);
-}
-
-/** A written step: two questions at most, each optional, saved on Continue and on Back; Skip changes nothing. */
-function StepWords(props: { step: number; user: User; onNext: () => void; onBack: () => void }) {
-  return props.step === STEP.job ? <StepJob {...props} /> : <StepQuestions {...props} />;
-}
-
-function StepQuestions({
-  step,
-  user,
-  onNext,
-  onBack,
-}: {
-  step: number;
-  user: User;
-  onNext: () => void;
-  onBack: () => void;
-}) {
-  const spec = WORD_STEPS[step]!;
-  // null once read and absent; undefined only while loading
-  const goals = useLiveQuery(async () => (await db.goals.get(user.id)) ?? null, [user.id]);
-  const [f, setF] = useState<Partial<Record<OwnWordsKey, string>>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const first = useRef<HTMLTextAreaElement>(null);
-  const loaded = useRef(false);
-  // what was typed is kept as it is typed, so a reload, Skip or the browser's Back never throws it away
-  const draft = useStepDraft(user.id, stepAddress(step), f, (saved) => {
-    loaded.current = true;
-    setF((cur) => ({ ...cur, ...saved }));
-  });
-  useEffect(() => {
-    // filled once from what is stored, so a save never resets what is being typed
-    if (goals === undefined || loaded.current) return;
-    loaded.current = true;
-    const w = ownWordsOf(goals);
-    setF(Object.fromEntries(spec.keys.map((k) => [k, w[k] ?? ''])));
-  }, [goals, spec.keys]);
-  useFocusFirst(first, goals !== undefined);
-  const persist = async () => {
-    const patch: OwnWordsPatch = {};
-    for (const k of spec.keys) if (f[k] !== undefined) patch[k] = f[k];
-    await saveOwnWords(user, patch);
-  };
-  const save = async (e?: FormEvent) => {
-    e?.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await persist();
-      await draft.discard();
-      onNext();
-    } catch (err) {
-      setError(String((err as Error).message ?? err));
-      setBusy(false);
-    }
-  };
-  const fns = goals?.targetFunctions ?? [];
-  if (!draft.ready) return null;
-  return (
-    <form
-      onSubmit={save}
-      onKeyDown={submitOnModEnter}
-      noValidate
-      data-testid="ob-q"
-      data-step={stepAddress(step)}
-      {...draft.touch}
-    >
-      <BackArrow
-        onClick={async () => {
-          await persist().catch(() => undefined);
-          await draft.discard();
-          onBack();
-        }}
-      />
-      <ObHeader eyebrow={wordsEyebrow(step)} title={spec.title} subtitle={spec.subtitle} />
-      <div className="space-y-7">
-        {spec.keys.map((k, i) => {
-          const q = OWN_WORDS_QUESTIONS[k];
-          const starters = startersFor(k, fns, user.school);
-          return (
-            <div key={k} className="ob-rise" style={{ '--d': `${300 + i * 90}ms` } as CSSProperties}>
-              {/* one question on a screen: the title already asks it */}
-              <label
-                htmlFor={`ob-q-${k}`}
-                className={cx(
-                  'mb-2 block text-[14px] font-medium text-ink',
-                  spec.keys.length === 1 && 'sr-only',
-                )}
-              >
-                {q.label}
-              </label>
-              <ObTextArea
-                id={`ob-q-${k}`}
-                ref={i === 0 ? first : undefined}
-                value={f[k] ?? ''}
-                onChange={(e) => setF((cur) => ({ ...cur, [k]: e.target.value }))}
-                placeholder={q.placeholder}
-                maxLength={OWN_WORDS_MAX}
-                data-testid={`ob-q-${k}`}
-              />
-              {starters.length ? (
-                <Starters
-                  items={starters}
-                  value={f[k] ?? ''}
-                  onChange={(v) => setF((cur) => ({ ...cur, [k]: v }))}
-                  label={`Starters for: ${q.label}`}
-                  testId={`ob-starter-${k}`}
-                />
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-      <div
-        className="ob-rise mt-9 space-y-3"
-        style={{ '--d': `${380 + spec.keys.length * 90}ms` } as CSSProperties}
-      >
-        <ObPrimary type="submit" disabled={busy} data-testid="ob-q-next">
-          Continue
-        </ObPrimary>
-        <ObQuiet
-          onClick={async () => {
-            // Skip goes on without asking for more, but keeps what is already typed
-            await persist().catch(() => undefined);
-            await draft.discard();
-            onNext();
-          }}
-          data-testid="ob-q-skip"
-        >
-          Skip
-        </ObQuiet>
-      </div>
-      {error && (
-        <p className="mt-3 text-[13px] text-bad text-center" role="alert">
-          {error}
-        </p>
-      )}
-    </form>
-  );
-}
-
-/** "Going for something right now?": a posting's link, a company and role, or both, in one box (plan 23 reads it). */
-function StepJob({
-  step,
-  user,
-  onNext,
-  onBack,
-}: {
-  step: number;
-  user: User;
-  onNext: () => void;
-  onBack: () => void;
-}) {
-  const goals = useLiveQuery(async () => (await db.goals.get(user.id)) ?? null, [user.id]);
-  const [v, setV] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const input = useRef<HTMLInputElement>(null);
-  const loaded = useRef(false);
-  const draft = useStepDraft(user.id, stepAddress(step), { v }, (saved) => {
-    loaded.current = true;
-    if (typeof saved.v === 'string') setV(saved.v);
-  });
-  useEffect(() => {
-    if (goals === undefined || loaded.current) return;
-    loaded.current = true;
-    setV(currentJobInput(goals?.currentJob));
-  }, [goals]);
-  useFocusFirst(input, goals !== undefined);
-  const job = parseCurrentJob(v);
-  // a pasted link is read (the server reads the page; its address answers when it cannot), so the job shows as
-  // "Product Manager · Stripe" with the company's logo, and is saved by that name
-  const [posting, setPosting] = useState<{ url: string; role: string; company: string }>();
-  const [reading, setReading] = useState(false);
-  const jobUrl = job?.url;
-  useEffect(() => {
-    if (!jobUrl) {
-      setPosting(undefined);
-      setReading(false);
-      return;
-    }
-    let live = true;
-    setReading(true);
-    const t = setTimeout(async () => {
-      const r = await readPosting(user.id, { url: jobUrl }).catch(() => undefined);
-      const p = r?.ok && (r.posting.role || r.posting.company) ? r.posting : postingFromPath(jobUrl);
-      if (!live) return;
-      setPosting(
-        p?.company || p?.role ? { url: jobUrl, role: p.role ?? '', company: p.company ?? '' } : undefined,
-      );
-      setReading(false);
-    }, 400);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [jobUrl, user.id]);
-  const read = posting && posting.url === jobUrl ? posting : undefined;
-  const named = read ? [read.role, read.company].filter(Boolean).join(' at ') : undefined;
-  const persist = () =>
-    saveOwnWords(user, { currentJob: job && read && !job.text ? { ...job, text: named } : job });
-  const save = async (e?: FormEvent) => {
-    e?.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await persist();
-      await draft.discard();
-      onNext();
-    } catch (err) {
-      setError(String((err as Error).message ?? err));
-      setBusy(false);
-    }
-  };
-  const host = job?.url ? currentJobLabel({ url: job.url }) : undefined;
-  if (!draft.ready) return null;
-  return (
-    <form onSubmit={save} noValidate data-testid="ob-q" data-step={stepAddress(step)} {...draft.touch}>
-      <BackArrow
-        onClick={async () => {
-          await persist().catch(() => undefined);
-          await draft.discard();
-          onBack();
-        }}
-      />
-      <ObHeader
-        eyebrow={wordsEyebrow(step)}
-        title="Going for something right now?"
-        subtitle="Paste the link or the company."
-      />
-      <div className="ob-rise" style={{ '--d': '300ms' } as CSSProperties}>
-        <ObLabel htmlFor="ob-q-job" hint="Optional">
-          A job
-        </ObLabel>
-        <div className="relative">
-          <Briefcase
-            size={16}
-            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3"
-            aria-hidden
-          />
-          <ObInput
-            id="ob-q-job"
-            ref={input}
-            value={v}
-            onChange={(e) => setV(e.target.value)}
-            placeholder="A posting link, or Stripe, PM intern"
-            maxLength={CURRENT_JOB_MAX * 2}
-            className="pl-10"
-            autoComplete="off"
-            data-testid="ob-q-job"
-          />
-        </div>
-        {job ? (
-          <div
-            className="pop-in mt-3 flex items-start gap-3 rounded-[12px] border border-line bg-white px-4 py-3 shadow-[var(--shadow-card)]"
-            data-testid="ob-job-preview"
-          >
-            <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-canvas-2 text-ink-2">
-              {read?.company ? (
-                <CompanyLogo name={read.company} size={28} decorative />
-              ) : job.url && reading ? (
-                <Spinner />
-              ) : job.url ? (
-                <LinkIcon size={14} aria-hidden />
-              ) : (
-                <Briefcase size={14} aria-hidden />
-              )}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[14px] font-medium text-ink" data-testid="ob-job-title">
-                {job.text ?? (read ? read.role || read.company : reading ? 'Reading the posting…' : host)}
-              </span>
-              <span className="block truncate text-[12.5px] text-ink-3">
-                {job.url
-                  ? job.text
-                    ? host
-                    : read
-                      ? [read.role ? read.company : undefined, host].filter(Boolean).join(' · ')
-                      : reading
-                        ? host
-                        : 'The posting, saved as a link'
-                  : 'Add the posting link too, if you have it'}
-              </span>
-            </span>
-          </div>
-        ) : null}
-      </div>
-      <div className="ob-rise mt-9 space-y-3" style={{ '--d': '420ms' } as CSSProperties}>
-        <ObPrimary type="submit" disabled={busy} data-testid="ob-q-next">
-          Continue
-        </ObPrimary>
-        <ObQuiet
-          onClick={async () => {
-            // Skip goes on without asking for more, but keeps what is already typed
-            await persist().catch(() => undefined);
-            await draft.discard();
-            onNext();
-          }}
-          data-testid="ob-q-skip"
-        >
-          Skip
-        </ObQuiet>
-      </div>
-      {error && (
-        <p className="mt-3 text-[13px] text-bad text-center" role="alert">
-          {error}
-        </p>
-      )}
-    </form>
   );
 }
 
@@ -1570,11 +964,11 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
     }
   };
   const onFile = async (f: File) => {
-    setUpBusy('Importing…');
+    setUpBusy('Reading the file. Keep this tab open.');
     setError(undefined);
     try {
-      const r = await importLinkedInExport(user, await connectionsText(f), (d, t) =>
-        setUpBusy(`Importing ${d}/${t}…`),
+      const r = await importLinkedInExport(user, await connectionsText(f), (d, t, phase) =>
+        setUpBusy(importProgressLine(d, t, phase)),
       );
       if (r.imported + r.updated === 0) {
         setError(
@@ -1589,8 +983,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
       setUpBusy(undefined);
     }
   };
-  const doneBefore =
-    !result && earlier ? `${linkedinSoFar((earlier.syncState as { rows?: number }).rows ?? 0)}.` : '';
+  const doneBefore = !result && earlier ? linkedinLine(earlier) : '';
   const done = !!(result || doneBefore);
   return (
     <div>
@@ -1600,7 +993,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
             <Linkedin size={22} aria-hidden />
           </StepMark>
         }
-        title="Bring in your LinkedIn"
+        title={live ? 'Bring in your LinkedIn' : 'Upload your LinkedIn connections file'}
         subtitle="Orbit looks through the people you already know for alumni and anyone at your target companies."
       />
       {done ? (
@@ -1697,132 +1090,13 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
           </>
         ) : null}
         {!done && (
-          <ObQuiet onClick={onNext} data-testid="ob-skip">
-            I'll do this later
+          <ObQuiet onClick={onNext} disabled={!!upBusy} data-testid="ob-skip">
+            Skip for now
           </ObQuiet>
         )}
       </div>
-    </div>
-  );
-}
-
-/**
- * Plan 43 §4, §5: Instagram or X. Optional and skippable, the same setup as in Settings: Instagram's risk note and
- * sign-in, X's consent before its sign-in.
- */
-function StepSocial({
-  user,
-  platform,
-  done,
-  onNext,
-}: {
-  user: User;
-  platform: 'instagram' | 'x';
-  done: boolean;
-  onNext: () => void;
-}) {
-  const [connected, setConnected] = useState(false);
-  const on = done || connected;
-  const name = platform === 'x' ? 'X' : 'Instagram';
-  return (
-    <div data-testid={`ob-${platform}`}>
-      <ObHeader
-        icon={
-          <StepMark>
-            <span className="text-[18px] font-semibold">{platform === 'x' ? 'X' : 'IG'}</span>
-          </StepMark>
-        }
-        title={`Add ${name}`}
-        subtitle={
-          platform === 'x'
-            ? 'Who you follow on X, and who follows you back, can show a way in to someone. Orbit checks a person only when you ask, with the price first.'
-            : 'Who you message and follow on Instagram shows who you are close to, and who follows someone you want to meet.'
-        }
-      />
-      {on ? (
-        <div
-          className="flex items-center gap-3 border-y border-line px-1 py-3.5 text-[14px]"
-          data-testid={`ob-${platform}-done`}
-        >
-          <Check size={16} className="text-good" aria-hidden />
-          <span className="text-ink">{name} is connected.</span>
-        </div>
-      ) : platform === 'x' ? (
-        <XConsent user={user} onDone={() => setConnected(true)} />
-      ) : (
-        <InstagramSetup user={user} onDone={() => setConnected(true)} />
-      )}
-      <div className="mt-8 space-y-3">
-        {on ? (
-          <ObPrimary onClick={onNext}>Continue</ObPrimary>
-        ) : (
-          <ObQuiet onClick={onNext} data-testid="ob-skip">
-            I'll do this later
-          </ObQuiet>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * Plan 43 §6: the student's texts, on a Mac. Optional and skippable, the same setup as in Settings: the Messages folder
- * (or chat.db and chat.db-wal), then the contacts file.
- */
-function StepTexts({ user, onNext }: { user: User; onNext: () => void }) {
-  const [result, setResult] = useState<string>();
-  const earlier = useLiveQuery(
-    () =>
-      db.integrations
-        .where('userId')
-        .equals(user.id)
-        .filter((i) => i.provider === 'imessage' && i.status === 'active')
-        .first(),
-    [user.id],
-  );
-  const done =
-    result ??
-    (earlier
-      ? `${importSummary({
-          people: Number((earlier.syncState as { people?: number }).people ?? 0),
-          conversations: Number((earlier.syncState as { conversations?: number }).conversations ?? 0),
-        })}.`
-      : undefined);
-  return (
-    <div>
-      <ObHeader
-        icon={
-          <StepMark>
-            <MessageCircle size={22} aria-hidden />
-          </StepMark>
-        }
-        title="Add your texts"
-        subtitle="Who you text is who you are close to. Orbit reads your Messages on this Mac to rank the people who can introduce you."
-      />
-      {done ? (
-        <div
-          className="flex items-center gap-3 border-y border-line px-1 py-3.5 text-[14px]"
-          data-testid="ob-texts-done"
-        >
-          <Check size={16} className="text-good" aria-hidden />
-          <span className="text-ink">{done}</span>
-        </div>
-      ) : (
-        <TextsSetup
-          user={user}
-          importLabel="Read my texts"
-          onDone={(r) => setResult(`${importSummary(r)}.`)}
-        />
-      )}
-      <div className="mt-8 space-y-3">
-        {done ? (
-          <ObPrimary onClick={onNext}>Continue</ObPrimary>
-        ) : (
-          <ObQuiet onClick={onNext} data-testid="ob-skip">
-            I'll do this later
-          </ObQuiet>
-        )}
-      </div>
+      {/* a skip says where the step is found again */}
+      {!done && <Note>You can add your connections any time in Settings, Integrations.</Note>}
     </div>
   );
 }
@@ -1917,147 +1191,6 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
   );
 }
 
-function StepGmail({ onNext }: { onNext: () => void }) {
-  const user = useSession().user!;
-  const [clientId, setClientId] = useState(googleClientId() ?? '');
-  const [busy, setBusy] = useState<string>();
-  const [error, setError] = useState<string>();
-  const account = useLiveQuery(
-    () =>
-      db.integrations
-        .where('userId')
-        .equals(user.id)
-        .filter((i) => i.provider === 'google')
-        .first(),
-    [user.id],
-  );
-  const connect = async () => {
-    setError(undefined);
-    try {
-      setBusy('Waiting for Google…');
-      const { warning } = await connectAndSyncGoogle(user, {
-        clientId,
-        fresh: true,
-        onProgress: (p) => setBusy(`${p.phase} ${p.total > 1 ? `${p.done}/${p.total}` : ''}`),
-      });
-      setBusy(undefined);
-      setError(warning);
-    } catch (e) {
-      setBusy(undefined);
-      setError(String((e as Error).message ?? e));
-    }
-  };
-  // A copy of Orbit set up with its own Google sign-in needs nothing from the student but a click. Without one, the
-  // client ID field is for someone who runs their own copy, so it waits behind a closed section.
-  const builtIn = !!envGoogleClientId();
-  return (
-    <div>
-      <ObHeader
-        icon={
-          <StepMark>
-            <Mail size={22} aria-hidden />
-          </StepMark>
-        }
-        title="Connect Gmail & Calendar"
-        subtitle="Orbit finds the people you already email and meet, and notices when they reply."
-      />
-      {builtIn || account ? (
-        <ObPanel>
-          <ul className="divide-y divide-[#eef0f3]">
-            <CheckRow>Reads conversations with real people, never newsletters.</CheckRow>
-            <CheckRow>Sees who you have met, so a thank-you is never forgotten.</CheckRow>
-            <CheckRow>Sends only the messages you approve. Everything stays in this browser.</CheckRow>
-          </ul>
-        </ObPanel>
-      ) : (
-        <div
-          className="rounded-xl border border-line bg-white px-4 py-3.5 text-[14px]"
-          data-testid="ob-google-unavailable"
-        >
-          <p className="font-medium text-ink">Google sign-in is not set up on this copy of Orbit.</p>
-        </div>
-      )}
-      {account && (
-        <p className="mt-3 text-center text-[13px] text-good inline-flex w-full items-center justify-center gap-1">
-          <Check size={14} aria-hidden /> Connected
-          {account.externalAccountId ? ` as ${account.externalAccountId}` : ''}
-        </p>
-      )}
-      {error && (
-        <p className="mt-3 text-[13px] text-bad text-center" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="mt-8 space-y-3">
-        {builtIn || account ? (
-          <>
-            {account ? (
-              <ObPrimary onClick={onNext}>Continue</ObPrimary>
-            ) : (
-              <ObPrimary
-                onClick={connect}
-                disabled={!!busy || !clientId.trim()}
-                data-testid="ob-gmail-connect"
-              >
-                {busy ? (
-                  <>
-                    <Spinner /> {busy}
-                  </>
-                ) : (
-                  'Connect Gmail & Calendar'
-                )}
-              </ObPrimary>
-            )}
-            {account ? (
-              <ObQuiet onClick={connect} disabled={!!busy} data-testid="ob-gmail-connect">
-                {busy ?? 'Reconnect and sync'}
-              </ObQuiet>
-            ) : (
-              <ObQuiet onClick={onNext} data-testid="ob-skip">
-                I'll do this later
-              </ObQuiet>
-            )}
-          </>
-        ) : (
-          <ObPrimary onClick={onNext} data-testid="ob-skip">
-            Continue
-          </ObPrimary>
-        )}
-      </div>
-      {!builtIn && (
-        <details className="mt-8 text-[13px]">
-          <summary className="cursor-pointer text-center text-ink-3 hover:text-ink">
-            For developers: connect your own Google Cloud project
-          </summary>
-          <div className="mt-3">
-            <ObLabel htmlFor="ob-client-id">OAuth client ID</ObLabel>
-            <p className="-mt-1 mb-2 text-[12px] text-ink-3">
-              Google Cloud, APIs and Services, Credentials, OAuth client (Web application), with this site as
-              an authorised JavaScript origin.
-            </p>
-            <div className="flex gap-2">
-              <ObInput
-                id="ob-client-id"
-                value={clientId}
-                onChange={(e) => setClientId(e.target.value)}
-                placeholder="1234567890-abc.apps.googleusercontent.com"
-                className="flex-1 min-w-0 text-[13px]"
-              />
-              <ObSecondary
-                onClick={connect}
-                disabled={!!busy || !clientId.trim()}
-                className="w-auto shrink-0 px-4 text-[14px]"
-              >
-                Connect
-              </ObSecondary>
-            </div>
-          </div>
-        </details>
-      )}
-    </div>
-  );
-}
-
 /** The start of what the student is going for, in quotes, for the Ready summary. */
 function aimSnippet(aim: string | undefined): string | undefined {
   const t = aim?.replace(/\s+/g, ' ').trim();
@@ -2067,12 +1200,10 @@ function aimSnippet(aim: string | undefined): string | undefined {
 }
 
 function StepReady({
-  google,
   account,
   onFinish,
   onJump,
 }: {
-  google: boolean;
   /** signed in to an Orbit account: its Google address */
   account?: string;
   onFinish: () => Promise<void>;
@@ -2085,25 +1216,22 @@ function StepReady({
   const live = useReadiness();
   const importing = !!live && live.readiness.state !== 'nothing' && live.readiness.state !== 'ready';
   const info = useLiveQuery(async () => {
-    const [goals, companies, ints, kinds] = await Promise.all([
+    const [goals, companies, ints] = await Promise.all([
       db.goals.get(user.id),
       db.targetCompanies.where('userId').equals(user.id).count(),
       db.integrations.where('userId').equals(user.id).toArray(),
-      listGoals(user.id),
     ]);
-    return {
-      goals,
-      kinds: [...new Set(kinds.filter((g) => g.status === 'active').map((g) => g.kind))],
-      companies,
-      linkedin: ints.find(isLinkedIn),
-      google: ints.find((i) => i.provider === 'google'),
-    };
+    return { goals, companies, linkedin: ints.find(isLinkedIn) };
   }, [user.id]);
   const fns = (info?.goals?.targetFunctions ?? []).map((f) => FUNCTION_LABELS[f] ?? f);
-  // other goals than recruiting, by name ("Fundraising, Sales")
-  const otherKinds = (info?.kinds ?? []).filter((k) => k !== 'recruiting').map((k) => GOAL_KIND_LABELS[k]);
-  const goalWords = [...fns, ...otherKinds];
-  const words = answeredCount(info?.goals);
+  const aim = info?.goals ? ownWordsOf(info.goals).aim : undefined;
+  const goalDetail = [
+    aimSnippet(aim),
+    fns.length > 2 ? `${fns.slice(0, 2).join(', ')} and ${fns.length - 2} more` : fns.join(' and '),
+    info?.companies ? `${info.companies} target ${info.companies === 1 ? 'company' : 'companies'}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const rows: { key: string; title: string; detail: string; ok: boolean; step: number }[] = [
     {
       key: 'you',
@@ -2116,35 +1244,17 @@ function StepReady({
     },
     {
       key: 'goals',
-      title: 'Goals',
-      detail: [
-        goalWords.length > 2
-          ? `${goalWords.slice(0, 2).join(', ')} and ${goalWords.length - 2} more`
-          : goalWords.join(' and '),
-        info?.companies ? `${info.companies} target ${info.companies === 1 ? 'company' : 'companies'}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      ok: goalWords.length > 0,
+      title: 'What you want',
+      detail: goalDetail || 'Not set yet. You can set it in Settings, Goals.',
+      ok: !!goalDetail,
       step: STEP.goals,
     },
     {
-      key: 'words',
-      title: 'In your words',
-      detail: words
-        ? [aimSnippet(info?.goals?.aim), `${words} of ${OWN_WORDS_TOTAL} answered`]
-            .filter(Boolean)
-            .join(' · ')
-        : 'Skipped for now',
-      ok: words > 0,
-      step: STEP.aim,
-    },
-    {
       key: 'linkedin',
-      title: 'LinkedIn',
+      title: 'People',
       detail: info?.linkedin
-        ? linkedinSoFar((info.linkedin.syncState as { rows?: number }).rows ?? 0)
-        : 'Skipped for now',
+        ? linkedinLine(info.linkedin)
+        : 'Nobody yet. Add your LinkedIn connections in Settings, Integrations.',
       ok: !!info?.linkedin,
       step: STEP.linkedin,
     },
@@ -2156,16 +1266,6 @@ function StepReady({
       detail: `Connected as ${account}`,
       ok: true,
       step: STEP.welcome,
-    });
-  else if (google)
-    rows.push({
-      key: 'gmail',
-      title: 'Gmail & Calendar',
-      detail: info?.google
-        ? `Connected${info.google.externalAccountId ? ` as ${info.google.externalAccountId}` : ''}`
-        : 'Skipped for now',
-      ok: !!info?.google,
-      step: STEP.gmail,
     });
   return (
     <div data-testid="ob-ready">
@@ -2207,7 +1307,7 @@ function StepReady({
                   onClick={() => onJump(r.step)}
                   className="shrink-0 rounded-md px-2 py-1 text-[13px] font-medium text-ink-2 hover:text-ink hover:bg-black/[0.04]"
                 >
-                  {r.key === 'goals' || r.key === 'words' ? 'Add' : 'Connect'}
+                  {r.key === 'goals' ? 'Add' : 'Connect'}
                 </button>
               )}
             </li>

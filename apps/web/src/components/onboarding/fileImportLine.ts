@@ -9,6 +9,11 @@ export function fileImportLine(r: { imported: number; updated: number; skipped: 
   return `${parts.join(', ')}.`;
 }
 
+/** The same count on the last screen of setup, where the file's own numbers are gone: "8 added, 1 skipped (no name)." */
+export function readyImportLine(people: number, skipped = 0): string {
+  return fileImportLine({ imported: people, updated: 0, skipped });
+}
+
 /**
  * The line shown while a file is being read: how far it got, and a reason to leave the tab alone. After the last
  * person is in, Orbit still works out how close everyone is, which takes a moment.

@@ -29,7 +29,10 @@ export function OnboardingLayout({
 }: {
   /** each shown step's title and state, in order */
   steps: { title: string; status: StepStatus }[];
-  /** the current step's position in `steps` */
+  /**
+   * the current step's position in `steps`; -1 before the first one (Welcome) and `steps.length` after the last (Ready),
+   * where there is no "step N of M" to say
+   */
   index: number;
   optional?: boolean;
   /** changes with the step, so the column slides in again */
@@ -40,6 +43,8 @@ export function OnboardingLayout({
   children: ReactNode;
 }) {
   const fill = steps.length ? Math.max(0, Math.min(1, (index + 1) / steps.length)) : 0;
+  // the framing screens around the steps are not themselves a step: no count, and the bar is for the screen reader off
+  const inSteps = index >= 0 && index < steps.length;
   return (
     // opaque and positioned, so the body's fixed colour blobs (z-index -1) are covered on these pages
     <div className="relative z-0 min-h-dvh bg-page flex flex-col" data-testid="ob-layout">
@@ -54,22 +59,25 @@ export function OnboardingLayout({
           <Logo size={24} />
           <span className="font-medium tracking-[-0.01em] text-[15px]">Orbit</span>
         </Link>
-        <p
-          className="font-mono text-[11.5px] tracking-[0.04em] text-ink-3 tabular-nums whitespace-nowrap"
-          data-testid="ob-progress"
-        >
-          <span className="sr-only sm:not-sr-only">Step </span>
-          {index + 1} of {steps.length}
-          {optional ? <span> · Optional</span> : null}
-        </p>
+        {inSteps ? (
+          <p
+            className="font-mono text-[11.5px] tracking-[0.04em] text-ink-3 tabular-nums whitespace-nowrap"
+            data-testid="ob-progress"
+          >
+            <span className="sr-only sm:not-sr-only">Step </span>
+            {index + 1} of {steps.length}
+            {optional ? <span> · Optional</span> : null}
+          </p>
+        ) : null}
         {/* one thin track on the header's bottom edge; the fill eases to the next step */}
         <div
           className="absolute inset-x-0 -bottom-px h-[2px] overflow-hidden"
-          role="progressbar"
-          aria-label="Setup progress"
-          aria-valuemin={1}
-          aria-valuemax={steps.length}
-          aria-valuenow={index + 1}
+          role={inSteps ? 'progressbar' : undefined}
+          aria-label={inSteps ? 'Setup progress' : undefined}
+          aria-hidden={inSteps ? undefined : true}
+          aria-valuemin={inSteps ? 1 : undefined}
+          aria-valuemax={inSteps ? steps.length : undefined}
+          aria-valuenow={inSteps ? index + 1 : undefined}
           data-testid="ob-progress-bar"
         >
           <div className="ob-progress-fill h-full bg-ink" style={{ width: `${(fill * 100).toFixed(2)}%` }} />
