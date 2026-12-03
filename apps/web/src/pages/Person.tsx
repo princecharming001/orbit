@@ -42,6 +42,7 @@ import { PrepDeck } from '../components/people/PrepDeck';
 import { ResearchDebrief } from '../components/people/ResearchDebrief';
 import { STAGE_COLOR, StrengthDots } from '../components/people/shared';
 import { TieScoreCard } from '../components/people/TieScoreCard';
+import { ownNoteEntries, TimelineNote } from '../components/people/TimelineNote';
 import { PersonAsks } from '../components/ReplyAsks';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
 import { PersonSocialCard, SocialHandles } from '../components/SocialPeople';
@@ -76,9 +77,10 @@ import { SUMMARY_RULES_AT } from '../engine/repair';
 import { lastTouch, lastWarmUpStep, linkedInConnectedWords } from '../engine/search';
 import { useSources } from '../engine/sources';
 import { pullUntilHere } from '../engine/sourcing';
-import { conversationCounts, groupTimeline, type TimelineRow } from '../engine/timeline';
+import { conversationCounts, groupTimeline, type TimelineEntry, type TimelineRow } from '../engine/timeline';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
+import { usePageName } from '../RouteTitle';
 import { useSession } from '../state/session';
 import {
   Avatar,
@@ -257,6 +259,8 @@ export function PersonPage() {
     };
   }, [found, id, user?.id, looked]);
   const person = found === null && looked !== id ? undefined : found;
+  // the tab says who ("Hannah Brooks, Orbit"), not "Person, Orbit"
+  usePageName(person?.displayName);
   const chats = useLiveQuery(() => (id ? db.chats.where('personId').equals(id).toArray() : []), [id]) ?? [];
   const tpsQ = useLiveQuery(() => (id ? db.touchpoints.where('personId').equals(id).toArray() : []), [id]);
   // a source that is off is hidden from the page too, its touches kept (plan 43 §3.2)
@@ -576,13 +580,20 @@ export function PersonPage() {
       setSending(false);
     }
   };
-  const timeline = [
-    ...tps.map((t) => ({
-      at: t.occurredAt,
-      text: t.summary ?? TOUCHPOINT_LABELS[t.kind] ?? 'Interaction',
-      icon: TP_ICON[t.kind] ?? '•',
-      kind: t.kind,
-    })),
+  // every note the student saved is a row, with its words: a note that only names them makes no touch, so this is the
+  // one place it shows (audit V-1); the "Notes: Chat with ..." touch a note raised is that same row
+  const noteRows: TimelineEntry[] = ownNoteEntries(notes, person.notes, TP_ICON.note ?? '✎');
+  const noteIds = new Set(noteRows.map((n) => n.noteId));
+  const timeline: TimelineEntry[] = [
+    ...noteRows,
+    ...tps
+      .filter((t) => !(t.kind === 'note' && t.refTable === 'notes' && noteIds.has(t.refId ?? '')))
+      .map((t) => ({
+        at: t.occurredAt,
+        text: t.summary ?? TOUCHPOINT_LABELS[t.kind] ?? 'Interaction',
+        icon: TP_ICON[t.kind] ?? '•',
+        kind: t.kind,
+      })),
     // a sent message already logged as a touchpoint ("Email: <subject>") is one entry, not two
     ...drafts
       .filter((d) => d.status === 'sent' && !tps.some((t) => t.refTable === 'outbound' && t.refId === d.id))
@@ -1194,6 +1205,15 @@ export function PersonPage() {
                 .map((t, i) =>
                   t.type === 'conversation' ? (
                     <ConversationRow key={`${t.kind}-${t.at}`} row={t} firstName={person.firstName} />
+                  ) : t.noteId && user ? (
+                    <TimelineNote
+                      key={t.noteId}
+                      user={user}
+                      noteId={t.noteId}
+                      text={t.text}
+                      when={timelineWhen(t.at)}
+                      icon={t.icon}
+                    />
                   ) : (
                     <li key={i} className="pl-5" data-testid="timeline-item">
                       <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-canvas border border-line text-[10px] inline-flex items-center justify-center text-ink-3">
