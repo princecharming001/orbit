@@ -15,7 +15,7 @@ import {
   tieScoreOf,
 } from './graph';
 import { fitTeams, planPicks } from './targetPlan';
-import { chainNote, introChainNote, rankWarmIntros, warmIntrosFor, type WarmIntro } from './warmIntros';
+import { chainNote, introChainNote, rankWarmIntros, type WarmIntro, warmIntrosFor } from './warmIntros';
 
 const NOW = new Date('2026-10-20T15:00:00Z');
 
