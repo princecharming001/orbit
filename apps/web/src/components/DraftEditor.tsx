@@ -404,7 +404,9 @@ export function DraftEditor({
   const hasPlaceholder = !!placeholderIn(body);
   const missingLine =
     (needs.length > 0 && (hasPlaceholder || !edited)) || issues.some((i) => i.blocking) || !!notAllowed;
-  const fileMissing = mentionsFile && !fileCount && (direct ? true : !attached);
+  // sent from Orbit, the file kept on the draft goes with it; the mail app opens without it, so there the student
+  // says they will attach it, whatever Orbit holds
+  const fileMissing = mentionsFile && (direct ? !fileCount : !attached);
   const blocked = missingLine || fileMissing;
   // Copy text is how a resume goes out with a Gmail-sent message (pasted into Gmail, where the student attaches it),
   // so only the mail-app hand-off waits for "I will attach it"
