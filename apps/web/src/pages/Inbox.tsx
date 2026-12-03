@@ -18,13 +18,13 @@ import { EmailTypoHint } from '../components/EmailTypoHint';
 import { NextActionStrip } from '../components/NextActionStrip';
 import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
-import { LinePill, RepliesChecked } from '../components/RepliesChecked';
+import { LinePill } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { openWeekReview } from '../components/WeekReview';
 import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
-import { ensureDrafts, generateBrief, isMessageSuggestion, revalidatePending } from '../engine/brief';
+import { ensureDrafts, isMessageSuggestion, revalidatePending } from '../engine/brief';
 import { unsnoozeSuggestion } from '../engine/drafts';
 import { moveChat } from '../engine/move';
 import { useNextActions } from '../engine/nextActions';
@@ -88,7 +88,6 @@ export function InboxPage() {
   const [showLater, setShowLater] = useViewState(`drafts:later:${userId ?? ''}`, false);
   const [showMore, setShowMore] = useViewState(`drafts:more:${userId ?? ''}`, false);
   // Refresh and "They replied" each wait on Claude: the button spins, a working toast says so, a failure says so
-  const refreshing = useWorking();
   const replying = useWorking();
   const [picked, setPicked] = useViewState<string | undefined>(`drafts:open:${userId ?? ''}`, undefined);
   // wide enough for a list and an open draft side by side (measured on the page, so the chat's side panel counts)
@@ -305,7 +304,6 @@ export function InboxPage() {
   // without Google, Orbit cannot see replies: the student tells it, so the words say so
   const googleOn = (integrations ?? []).some((i) => i.provider === 'google' && i.status === 'active');
   const problems = (integrations ?? []).filter((i) => i.status === 'needs_reauth' || i.status === 'error');
-  const visiblePeople = people.filter((p) => p.isHuman && !p.hiddenAt).length;
   // a message opened in the mail app or LinkedIn and not marked as sent comes first: it is waiting on the student.
   // A link to one card opens the cards instead.
   const shown =
@@ -337,14 +335,6 @@ export function InboxPage() {
     checkedTab.current = true;
     if (tab === 'outbox' && notSent.length === 0) setTab(undefined);
   }, [outboundQ, tab, notSent.length, setTab]);
-  // today's cards again, from the latest email, calendar and notes ("Check now" runs it after reading for replies)
-  const rebuild = async () => {
-    if (!user) return;
-    await refreshing.run('refresh', 'Reading your latest email, calendar and notes…', async () => {
-      await generateBrief(user, 'daily');
-      toast.push({ text: 'Updated from your latest email, calendar and notes.' });
-    });
-  };
   const nothingToSend =
     !pending.length && !messages.length && !actions.length && !otherCards.length && !waiting.batches.length;
   // still reading: the page shows its shape (tabs and cards), never "No drafts right now"
@@ -387,19 +377,14 @@ export function InboxPage() {
     <div ref={rootRef}>
       <PageHeader
         title="Drafts"
-        // one quiet line: when Orbit last looked, a way to look again (which also rebuilds today's cards from what it
-        // read), and last week's review a tap away until the next one (plan 23 §4.8). No buttons beside the title.
+        // last week's review a tap away until the next one (plan 23 §4.8). When Orbit last looked for replies, and Check
+        // now, are on People only (PL-36): one page says it, not two
         subtitle={
-          <RepliesChecked
-            onChecked={visiblePeople > 0 ? rebuild : undefined}
-            more={
-              lastReview ? (
-                <LinePill icon={CalendarDays} onClick={openWeekReview} data-testid="drafts-last-review">
-                  Last week's review
-                </LinePill>
-              ) : undefined
-            }
-          />
+          lastReview ? (
+            <LinePill icon={CalendarDays} onClick={openWeekReview} data-testid="drafts-last-review">
+              Last week's review
+            </LinePill>
+          ) : undefined
         }
       />
       {problems.length > 0 && (
@@ -796,14 +781,24 @@ export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
     if (userId) void cleanStaleBatches(userId).catch(() => undefined);
   }, [userId]);
   // one click throws the batch away, with Undo; a message that was in Drafts before the batch stays there
+  // the batch being thrown away: a big one takes a moment, so its button says so and cannot be pressed twice (V-12)
+  const [discarding, setDiscarding] = useState<string>();
   const discard = async (b: WaitingBatch) => {
-    const gone = await discardBatch(b.id);
-    const n = gone?.cancelled.length ?? 0;
-    toast.push({
-      text: n ? `Discarded ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Batch discarded.',
-      action: { label: 'Undo', onClick: () => (gone ? undoDiscard(gone) : undefined) },
-      ttl: 8000,
-    });
+    if (discarding) return;
+    setDiscarding(b.id);
+    try {
+      const gone = await discardBatch(b.id);
+      const n = gone?.cancelled.length ?? 0;
+      toast.push({
+        text: n ? `Discarded ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Batch discarded.',
+        action: { label: 'Undo', onClick: () => (gone ? undoDiscard(gone) : undefined) },
+        ttl: 8000,
+      });
+    } catch {
+      toast.push({ text: 'Could not discard the batch. Try again.', ttl: 6000 });
+    } finally {
+      setDiscarding(undefined);
+    }
   };
   return (
     <ul
@@ -812,7 +807,7 @@ export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
     >
       {batches.map((b) => {
         // the number is the messages still waiting, so this line and the batch page say the same
-        const line = batchLine(b.name, b.unsent);
+        const line = batchLine(b.name, b.unsent, b.kept);
         return (
           <li
             key={b.id}
@@ -832,10 +827,11 @@ export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
             <button
               type="button"
               onClick={() => void discard(b)}
-              className="shrink-0 text-ink-3 hover:text-ink hover:underline pointer-coarse:min-h-11"
+              disabled={!!discarding}
+              className="shrink-0 text-ink-3 hover:text-ink hover:underline disabled:opacity-60 disabled:no-underline pointer-coarse:min-h-11"
               data-testid="drafts-batch-discard"
             >
-              Discard
+              {discarding === b.id ? 'Discarding...' : 'Discard'}
             </button>
           </li>
         );

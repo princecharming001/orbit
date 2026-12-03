@@ -2,8 +2,14 @@ import 'fake-indexeddb/auto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BatchesWaiting } from './Inbox';
+
+const discarding = vi.hoisted(() => ({ discardBatch: vi.fn() }));
+vi.mock('../engine/batch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../engine/batch')>()),
+  discardBatch: discarding.discardBatch,
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -14,7 +20,7 @@ afterEach(() => {
   host?.remove();
 });
 
-async function show(batches: { id: string; name: string; unsent: number }[]) {
+async function show(batches: { id: string; name: string; unsent: number; kept?: number }[]) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -53,5 +59,32 @@ describe('messages written for a Send to many batch (PP-05, PL-7, PL-8)', () => 
     const rows = await show([{ id: 'b2', name: 'Recruiters, Dec 3', unsent: 5 }]);
     expect(rows[0]?.textContent).toContain('Messages to Recruiters, Dec 3');
     expect(rows[0]?.textContent).toContain('5 not approved yet');
+  });
+
+  it('V-13: a draft the student already had is one of the messages, said apart', async () => {
+    const rows = await show([{ id: 'b1', name: '47 people, Dec 3', unsent: 47, kept: 1 }]);
+    const text = rows[0]?.textContent ?? '';
+    expect(text).toContain('Messages to 47 people, Dec 3');
+    expect(text).toContain('46 new and 1 you already wrote, not approved yet');
+  });
+
+  it('V-12: Discard says Discarding right away, and cannot be pressed twice while a big batch is set aside', async () => {
+    let finish: () => void = () => {};
+    discarding.discardBatch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ batch: {}, cancelled: ['a', 'b'] });
+        }),
+    );
+    const rows = await show([{ id: 'b1', name: '47 people, Dec 3', unsent: 47 }]);
+    const button = rows[0]!.querySelector<HTMLButtonElement>('[data-testid="drafts-batch-discard"]')!;
+    await act(async () => button.click());
+    expect(button.textContent).toBe('Discarding...');
+    expect(button.disabled).toBe(true);
+    await act(async () => button.click());
+    expect(discarding.discardBatch).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(button.textContent).toBe('Discard');
+    expect(button.disabled).toBe(false);
   });
 });

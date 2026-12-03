@@ -15,7 +15,7 @@ import {
   stateWords,
   takenSends,
 } from './batch';
-import { studentDay } from './batchTime';
+import { studentDay, studentWeek } from './batchTime';
 import { callsList, callsMonth, callsWeek, monthStart, outreachFunnel, weekStart } from './callsWeek';
 import { loadDemo } from './demo';
 import { autoRepliesOn, funnelWords, saveFunnel, setAutoReplies } from './funnels';
@@ -197,6 +197,59 @@ describe('the plan and the send (plan 38 §B3, §B5)', () => {
     // a second plan counts these as taken
     const taken = await takenSends(user.id, new Set(), now);
     expect(taken.length).toBeGreaterThanOrEqual(drafts.length);
+  });
+
+  it("with the student's goal for the week, the emails keep to it, week by week (V-18)", async () => {
+    const people = (await emailed(40)).slice(28);
+    const drafts: OutboundMessage[] = [];
+    for (const p of people.slice(0, 10)) drafts.push(await freshDraft(p));
+    const now = new Date();
+    const plan = await planForBatch(user, drafts, 'steady', { now, perWeek: 4 });
+    expect(plan).toHaveLength(drafts.length);
+    const taken = await takenSends(user.id, new Set(drafts.map((d) => d.id)), now);
+    const used = new Map<string, number>();
+    const add = (at: Date) => used.set(studentWeek(at), (used.get(studentWeek(at)) ?? 0) + 1);
+    for (const t of taken) if (t.first !== false) add(t.at);
+    for (const p of plan) add(p.at);
+    // what was already going out counts: no week holds more than the goal, unless it was already over before the plan
+    const before = new Map<string, number>();
+    for (const t of taken)
+      if (t.first !== false) before.set(studentWeek(t.at), (before.get(studentWeek(t.at)) ?? 0) + 1);
+    for (const [week, n] of used) expect(n).toBeLessThanOrEqual(Math.max(4, before.get(week) ?? 0));
+    // 10 more first messages at 4 a week reach into at least a second week
+    expect(new Set(plan.map((p) => studentWeek(p.at))).size).toBeGreaterThanOrEqual(2);
+  });
+
+  it('what is taken knows a follow-up from a first message, and counts what went since Monday', async () => {
+    const [a, b, c] = (await emailed(45)).slice(40);
+    const thu = new Date('2026-11-12T15:00:00');
+    const row = async (
+      p: Person,
+      kind: OutboundMessage['kind'],
+      over: Partial<OutboundMessage>,
+    ): Promise<string> => {
+      const d = await freshDraft(p);
+      await db.outbound.update(d.id, { kind, ...over });
+      return d.id;
+    };
+    const queuedFirst = await row(a!, 'outreach', { status: 'queued', sendAt: '2026-11-13T15:00:00.000Z' });
+    const queuedBump = await row(b!, 'bump', { status: 'queued', sendAt: '2026-11-13T16:00:00.000Z' });
+    const monday = await row(c!, 'outreach', { status: 'sent', sentAt: '2026-11-09T10:00:00' });
+    const sunday = await row(c!, 'outreach', { status: 'sent', sentAt: '2026-11-08T10:00:00' });
+    const taken = await takenSends(user.id, new Set(), thu);
+    const find = (id: string) => {
+      const o = ids.get(id)!;
+      return taken.find((t) => t.at.toISOString() === new Date(o.sentAt ?? o.sendAt!).toISOString());
+    };
+    const ids = new Map(
+      ((await db.outbound.bulkGet([queuedFirst, queuedBump, monday, sunday])) as OutboundMessage[]).map(
+        (o) => [o.id, o],
+      ),
+    );
+    expect(find(queuedFirst)?.first).toBe(true);
+    expect(find(queuedBump)?.first).toBe(false);
+    expect(find(monday)?.first).toBe(true);
+    expect(find(sunday)).toBeUndefined();
   });
 
   it('Send now, Move to the next day and Cancel, on a queued email', async () => {

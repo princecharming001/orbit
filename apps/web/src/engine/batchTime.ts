@@ -56,10 +56,14 @@ export function seeded(seed: number): () => number {
 export const studentDay = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-/** The day's number for a pace under the student's daily limit. */
-export function perDayFor(pace: BatchPace, cap: number): number {
+/**
+ * The day's number for a pace under the student's daily limit. With a number for the week (the student's own goal), a
+ * day is a third of it at most, so a week's few go on a few mornings, never all on one day.
+ */
+export function perDayFor(pace: BatchPace, cap: number, perWeek?: number): number {
   const p = BATCH_PACES[pace].perDay;
-  return Math.max(1, Math.min(cap, p === 'cap' ? cap : p));
+  const day = Math.max(1, Math.min(cap, p === 'cap' ? cap : p));
+  return perWeek ? Math.min(day, Math.max(1, Math.ceil(perWeek / 3))) : day;
 }
 
 function workdayAllowed(key: string): boolean {
@@ -114,17 +118,46 @@ function nextStudentDay(d: Date): Date {
   return x;
 }
 
+/** The student's week, Monday to Sunday, named by its Monday (their own day, the way the daily limit counts). */
+export function studentWeek(d: Date): string {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return studentDay(x);
+}
+
+/** The student's next Monday after `d`. */
+function nextStudentWeek(d: Date): Date {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  x.setDate(x.getDate() + 7 - ((x.getDay() + 6) % 7));
+  return x;
+}
+
+/** How many weeks a plan runs over, counting the first and the last ("about 12 weeks"). */
+export function weeksSpanned(times: Date[]): number {
+  if (!times.length) return 0;
+  const sorted = [...times].sort((a, b) => a.getTime() - b.getTime());
+  const first = new Date(`${studentWeek(sorted[0]!)}T12:00:00Z`).getTime();
+  const last = new Date(`${studentWeek(sorted.at(-1)!)}T12:00:00Z`).getTime();
+  return Math.round((last - first) / (7 * DAY)) + 1;
+}
+
 export interface BatchItem {
   id: string;
   /** the recipient's IANA zone (their own, else the student's) */
   zone: string;
   /** a key for their company (lowercased name or domain); empty when unknown */
   company?: string;
+  /** a first message (counts toward the student's number for the week); false for a follow-up. Default true. */
+  first?: boolean;
 }
 
 export interface TakenSend {
   at: Date;
   company?: string;
+  /** a first message; false for a follow-up. Default true. */
+  first?: boolean;
 }
 
 /**
@@ -142,30 +175,51 @@ export function planBatch(opts: {
   seed?: number;
   /** keep two people at one company on different days (on unless the student turned it off) */
   oneCompanyADay?: boolean;
+  /** at most this many first messages in a student's week (their own goal): the rest wait for the next Monday */
+  perWeek?: number;
 }): { id: string; at: Date }[] {
   const rand = seeded(opts.seed ?? 11);
-  const perDay = perDayFor(opts.pace, opts.cap);
+  const perWeek = opts.perWeek && opts.perWeek > 0 ? Math.floor(opts.perWeek) : undefined;
+  const perDay = perDayFor(opts.pace, opts.cap, perWeek);
   const spread = opts.oneCompanyADay !== false;
   const count = new Map<string, number>();
   const last = new Map<string, Date>();
   const companies = new Map<string, Set<string>>();
-  const note = (at: Date, company?: string) => {
+  const weeks = new Map<string, number>();
+  const fullWeeks = new Set<string>();
+  const note = (at: Date, company?: string, first = true) => {
     const k = studentDay(at);
     count.set(k, (count.get(k) ?? 0) + 1);
+    if (perWeek && first) {
+      const w = studentWeek(at);
+      weeks.set(w, (weeks.get(w) ?? 0) + 1);
+      if ((weeks.get(w) ?? 0) >= perWeek) fullWeeks.add(w);
+    }
     if (!last.has(k) || last.get(k)! < at) last.set(k, at);
     if (company) {
       if (!companies.has(k)) companies.set(k, new Set());
       companies.get(k)!.add(company);
     }
   };
-  for (const t of opts.taken ?? []) note(t.at, t.company);
+  for (const t of opts.taken ?? []) note(t.at, t.company, t.first !== false);
   const earliest = new Date(opts.start.getTime() + 10 * MINUTE);
   const out: { id: string; at: Date }[] = [];
+  // a weekly number can run to many weeks: each full week is skipped in one step
+  const guardMax = 120 + (perWeek ? opts.items.length + (opts.taken?.length ?? 0) + 8 : 0);
   for (const item of opts.items) {
     let from = earliest;
     let at: Date | undefined;
-    for (let guard = 0; guard < 120 && !at; guard++) {
+    const counts = perWeek !== undefined && item.first !== false;
+    for (let guard = 0; guard < guardMax && !at; guard++) {
+      if (counts && fullWeeks.has(studentWeek(from))) {
+        from = nextStudentWeek(from);
+        continue;
+      }
       const open = nextBatchOpen(from, item.zone, opts.pace, rand);
+      if (counts && fullWeeks.has(studentWeek(open))) {
+        from = nextStudentWeek(open);
+        continue;
+      }
       const k = studentDay(open);
       const full = (count.get(k) ?? 0) >= perDay;
       const sameFirm = spread && !!item.company && !!companies.get(k)?.has(item.company);
@@ -185,7 +239,7 @@ export function planBatch(opts: {
     }
     const when = at ?? earliest;
     out.push({ id: item.id, at: when });
-    note(when, item.company);
+    note(when, item.company, item.first !== false);
   }
   return out;
 }
