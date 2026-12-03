@@ -589,14 +589,20 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await expect(page.getByTestId('toasts')).toContainText('Added Kenji to your pipeline, under To contact.');
     await expect(page.getByTestId('reach-in-pipeline')).toBeVisible();
     expect(await onPipeline()).toBe(1);
-    // the picked route opens to one line: the student's tie to the person they ask, then how well each next pair
-    // knows each other, in words (the numbers on hover)
+    // the picked route opens as a timeline, one row per person: the student's tie under the person they ask, then
+    // under each next person why the one before knows them, from the evidence (how well, as a number, on hover)
     await expect(route).toHaveAttribute('data-selected', 'true');
-    await expect(route.getByTestId('reach-hop-tie')).toHaveText(/^Your \w+ tie\.$/);
+    await expect(route.getByTestId('reach-timeline')).toBeVisible();
+    await expect(route.getByTestId('reach-hop-tie')).toHaveText(/^Your \w+ tie$/);
+    const asker = (await route.getByTestId('reach-hop-name').first().getAttribute('data-name'))!.split(
+      ' ',
+    )[0]!;
     const band = route.getByTestId('reach-hop-band').first();
     await expect(band).toHaveAttribute('data-band', /^(close|know|connected|unclear)$/);
-    await expect(band).toHaveText(/^ ?(Close to|Knows|Connected to|May know) Kenji(, quiet lately)?\.$/);
+    await expect(band).toContainText(asker);
+    await expect(band).not.toHaveText(/\.$/);
     await expect(band).toHaveAttribute('title', /\d+ of 100/);
+    await expect(route.getByTestId('reach-hop-name').last()).toHaveText('Kenji Watanabe');
     // the route's strength out of 100 as a small ring with the number inside, never a coloured badge
     const ring = route.getByTestId('reach-path-score');
     await expect(ring).toHaveAttribute('data-word', /^(Strong|Possible|Long shot)$/);
