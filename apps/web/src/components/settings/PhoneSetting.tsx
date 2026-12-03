@@ -1,8 +1,8 @@
 /**
  * Settings, Profile: the phone number Orbit texts when the first import is done (plan 40), and the two ways to hear
  * about it. The number saves when it is whole and the field is left; removing every digit removes it. The text and
- * the email are sent by the Orbit account's server, so without an account this says so instead of taking a number
- * nothing could be sent to.
+ * the email are sent by the Orbit account's server, so without an account the row is not shown: no number is taken
+ * that nothing could be sent to.
  */
 import { countryForTimeZone, type User } from '@orbit/core';
 import { useEffect, useState } from 'react';
@@ -47,16 +47,9 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
   };
 
   const hasPhone = !!contact?.phone;
-  if (!signedIn)
-    return (
-      <div className="@[40rem]:col-span-2" data-testid="settings-phone">
-        <p className="text-[13px] font-medium text-ink-2">Texts and email when Orbit is ready</p>
-        <p className="mt-1 text-[13px] leading-[1.5] text-ink-3" data-testid="settings-phone-local">
-          Nothing is sent from this browser. With an Orbit account, Orbit can text or email you when your
-          network is imported.
-        </p>
-      </div>
-    );
+  // the text and the email are sent by the Orbit account's server: in a browser-only Orbit there is nothing to set,
+  // so the row is not there at all (a line about something that does nothing is noise)
+  if (!signedIn) return null;
   return (
     <div className="@[40rem]:col-span-2" data-testid="settings-phone">
       <Label htmlFor="profile-phone">Phone</Label>

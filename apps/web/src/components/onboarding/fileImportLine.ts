@@ -22,3 +22,10 @@ export function importProgressLine(done: number, total: number, phase?: 'adding'
   if (phase === 'finishing' || done >= total) return 'Almost done. Keep this tab open.';
   return `Adding ${done} of ${total}. Keep this tab open.`;
 }
+
+/** The three steps that get the connections file out of LinkedIn: in setup and in Settings, Integrations alike. */
+export const LINKEDIN_EXPORT_STEPS = [
+  'On LinkedIn, open Settings, Data privacy, Get a copy of your data.',
+  'Choose Connections and request the archive. It arrives by email, usually within ten minutes.',
+  'Upload the ZIP as it is, or Connections.csv from inside it.',
+] as const;

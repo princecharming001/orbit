@@ -87,7 +87,14 @@ import {
   suggestFrom,
   yearChoiceLabel,
 } from '../data/options';
-import { cleanLinkedInUrl, emailProblem, linkedInLinkProblem } from '../data/profileInput';
+import {
+  cleanLinkedInUrl,
+  emailProblem,
+  goalTextProblem,
+  linkedInLinkProblem,
+  NAME_MAX,
+  nameProblem,
+} from '../data/profileInput';
 import { domainFollowsSchool, schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
@@ -439,6 +446,9 @@ function Profile() {
       void updateProfile(user.id, { linkedinUrl: '' }).catch(() => undefined);
   }, [user.id, user.linkedinUrl]);
   const nameMissing = !f.fullName.trim();
+  // a name that is a link, or too long, is not saved either: the field says why
+  const nameMessage = nameMissing ? undefined : nameProblem(f.fullName);
+  const nameLength = Array.from(f.fullName).length;
   // an email or link that is not valid is not saved; the rest of the form still is, and the field says why
   const emailMessage = emailProblem(f.email);
   const linkMessage = linkedInLinkProblem(f.linkedinUrl);
@@ -457,7 +467,7 @@ function Profile() {
         degree: v.degree || undefined,
       });
     },
-    !nameMissing,
+    !nameMissing && !nameMessage,
   );
   const zones = timeZones(f.timezone);
   const now = new Date();
@@ -488,7 +498,12 @@ function Profile() {
   }, [f.school]);
   return (
     <>
-      <SettingsHeader title="Profile" aside={<SaveState state={state} held="Add your name to save." />} />
+      <SettingsHeader
+        title="Profile"
+        aside={
+          <SaveState state={state} held={nameMissing ? 'Add your name to save.' : 'Fix your name to save.'} />
+        }
+      />
       <SettingsStack>
         <SettingsCard title="You">
           <CardFields>
@@ -498,13 +513,33 @@ function Profile() {
                 id="profile-name-input"
                 value={f.fullName}
                 onChange={(e) => setF({ ...f, fullName: e.target.value })}
-                aria-invalid={nameMissing}
-                aria-describedby={nameMissing ? 'profile-name-error' : undefined}
+                maxLength={NAME_MAX}
+                autoComplete="name"
+                aria-invalid={nameMissing || !!nameMessage}
+                aria-describedby={nameMissing || nameMessage ? 'profile-name-error' : undefined}
+                title={f.fullName}
                 data-testid="profile-name"
               />
               {nameMissing && (
                 <p id="profile-name-error" className="text-[12px] text-bad mt-1">
                   Your name is used to sign every message. Add it to save.
+                </p>
+              )}
+              {nameMessage && (
+                <p
+                  id="profile-name-error"
+                  className="text-[12px] text-bad mt-1"
+                  data-testid="profile-name-error"
+                >
+                  {nameMessage} Your last good one stays saved.
+                </p>
+              )}
+              {nameLength >= 40 && (
+                <p
+                  className="text-[12px] text-ink-3 mt-1 text-right tabular"
+                  data-testid="profile-name-count"
+                >
+                  {nameLength} of {NAME_MAX}
                 </p>
               )}
             </div>
@@ -1034,11 +1069,16 @@ function OwnWordsSection({ goals }: { goals: UserGoals }) {
       currentJob: currentJobInput(w.currentJob),
     } as Record<OwnWordsKey | 'currentJob', string>;
   });
-  const state = useAutosave(f, (v) =>
-    saveOwnWords(user, {
-      ...Object.fromEntries(OWN_WORDS_ORDER.map((k) => [k, v[k]])),
-      currentJob: parseCurrentJob(v.currentJob),
-    }),
+  // what you want is words: a link (a LinkedIn profile, a job page) is not saved there, and the field says where it goes
+  const aimMessage = goalTextProblem(f.aim);
+  const state = useAutosave(
+    f,
+    (v) =>
+      saveOwnWords(user, {
+        ...Object.fromEntries(OWN_WORDS_ORDER.map((k) => [k, v[k]])),
+        currentJob: parseCurrentJob(v.currentJob),
+      }),
+    !aimMessage,
   );
   const ownWord = (k: OwnWordsKey) => {
     const q = OWN_WORDS_QUESTIONS[k];
@@ -1052,15 +1092,22 @@ function OwnWordsSection({ goals }: { goals: UserGoals }) {
           maxLength={OWN_WORDS_MAX}
           placeholder={q.placeholder}
           onChange={(e) => setF((cur) => ({ ...cur, [k]: e.target.value }))}
+          aria-invalid={k === 'aim' && !!aimMessage}
+          aria-describedby={k === 'aim' && aimMessage ? 'goals-aim-error' : undefined}
           data-testid={`goals-${k}`}
         />
+        {k === 'aim' && aimMessage && (
+          <p id="goals-aim-error" className="mt-1 text-[12px] text-bad" data-testid="goals-aim-error">
+            {aimMessage} Your last good one stays saved.
+          </p>
+        )}
       </div>
     );
   };
   return (
     <SettingsCard
       title="In your own words"
-      aside={<SaveState state={state} quiet />}
+      aside={<SaveState state={state} held="Take the link out of your goal to save." quiet />}
       data-testid="settings-own-words"
     >
       <div className="space-y-5 py-4">

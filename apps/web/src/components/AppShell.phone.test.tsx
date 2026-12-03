@@ -92,6 +92,11 @@ describe('the phone header: history and a New chat on purpose (CH-10)', () => {
     await mount();
     expect($('[data-testid="mobile-history"]')?.getAttribute('aria-label')).toBe('Chat history');
     expect($('[data-testid="mobile-new-chat"]')?.getAttribute('aria-label')).toBe('New chat');
+    // every icon-only header button has a name, and the New chat one says it in words too
+    expect($('[data-testid="mobile-settings"]')?.getAttribute('aria-label')).toBe('Settings');
+    expect($('[data-testid="mobile-new-chat"]')?.textContent?.trim()).toBe('New chat');
+    for (const id of ['mobile-history', 'mobile-new-chat', 'mobile-settings'])
+      expect($(`[data-testid="${id}"] svg`)?.getAttribute('aria-hidden')).toBe('true');
     const chat = threadActions(engine);
     await act(async () => {
       await chat.send('Who went quiet?');
