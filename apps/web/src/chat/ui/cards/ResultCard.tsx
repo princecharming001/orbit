@@ -60,6 +60,7 @@ import { Markdown } from '../Markdown';
 import type { ToolBlock } from '../threadStore';
 import { Choices } from './Choices';
 import { ClarifyCard } from './Clarify';
+import { companyView } from './companyView';
 import { ChatsCard, WeekCard } from './goalCards';
 import { MessagesCard, readMessages } from './MessagesCard';
 import { addPicked, askForIntro, type Picked, writeTo } from './next';
@@ -1621,8 +1622,22 @@ export function FaceStack({
  * someone reached through others with the faces of everyone they could go through. The warm intros keep their paths.
  */
 function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const { name, industry, people, former, saved, target: wasTarget, via } = readCompany(env.data);
-  const warm = readWarmIntros(env.data);
+  const {
+    name,
+    industry,
+    people: peopleSaid,
+    former,
+    saved,
+    target: wasTarget,
+    via: viaSaid,
+  } = readCompany(env.data);
+  // each person once, under the closest tie, and the numbers count what is drawn (CH-15)
+  const {
+    known: people,
+    reached,
+    warm,
+    waysIn,
+  } = useMemo(() => companyView(peopleSaid, viaSaid, readWarmIntros(env.data), name), [env.data]);
   // the targets as they are now: "Add to targets" tapped on this card turns the chip to Target at once (plan 37 §4)
   const {
     organizationId,
@@ -1640,7 +1655,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
   }, [name, organizationId]);
   const target = liveTarget ?? wasTarget;
   // the people as Orbit has them now (photo, headline, closeness), and the ones a route goes through, by name
-  const throughNames = [...new Set(via.map((v) => v.through))];
+  const throughNames = [...new Set(reached.flatMap((r) => r.throughs))];
   const live = useLiveQuery(async () => {
     const rows = await db.people.bulkGet(people.map((p) => p.id));
     const byId = new Map(rows.filter((x): x is Person => !!x).map((x) => [x.id, x]));
@@ -1652,16 +1667,6 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
     }
     return { byId, byName };
   }, [people.map((p) => p.id).join(','), throughNames.join(',')]);
-  // everyone reached through someone, once each, with all the people they could go through
-  const reached = useMemo(() => {
-    const m = new Map<string, { target: Person; throughs: string[] }>();
-    for (const v of via) {
-      const k = v.target.id;
-      if (!m.has(k)) m.set(k, { target: v.target, throughs: [] });
-      if (!m.get(k)!.throughs.includes(v.through)) m.get(k)!.throughs.push(v.through);
-    }
-    return [...m.values()].sort((a, b) => b.throughs.length - a.throughs.length);
-  }, [via]);
   const rows = [
     ...people.map((p) => ({ kind: 'known' as const, p })),
     ...reached.map((r) => ({ kind: 'via' as const, p: r.target, throughs: r.throughs })),
@@ -1670,12 +1675,12 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
   if (!name) return <Summary env={env} />;
   const me = (p: Person) => ({ ...p, ...(live?.byId.get(p.id) ?? {}) }) as Person;
   const alumni = people.filter((p) => me(p).isAlumni).length;
-  const waysIn = reached.length + warm.length;
+  // a number that is zero says nothing (the first stays: it answers the question)
   const stats = [
     { n: people.length, label: people.length === 1 ? 'person you know' : 'people you know' },
     { n: alumni, label: alumni === 1 ? 'alum' : 'alumni' },
     { n: waysIn, label: waysIn === 1 ? 'way in through others' : 'ways in through others' },
-  ];
+  ].filter((s, i) => i === 0 || s.n > 0);
   const steps = cardSteps('find_routes', env);
   const subline = [
     industry,
@@ -1789,8 +1794,8 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
             className="inline-flex items-center h-8 px-3 rounded-[6px] bg-accent text-[#fdfcfc] text-[13px] font-medium hover:bg-accent-2"
             data-testid="company-see-all"
           >
-            {/* says where it goes: the Map opens beside the chat */}
-            See all {rows.length} on the map
+            {/* says where it goes: the Map opens beside the chat; no number, since the Map counts its own way */}
+            See them on the map
           </Link>
         )}
       </div>

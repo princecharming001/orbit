@@ -23,6 +23,7 @@ import { useShowReasoning } from '../../state/showReasoning';
 import { useOnline } from '../../state/useOnline';
 import { cx, StateCard, type StateTone, useToast } from '../../ui';
 import { feedbackContext, rateTurn, turnKeyOf, useTurnRating } from '../feedback';
+import { answerAsText } from './answerText';
 import { ChoicesContext } from './cards/Choices';
 import { withoutRefs } from './cards/next';
 import { DraftOwnersContext, TurnPersonCardsContext } from './cards/parts';
@@ -73,7 +74,7 @@ export function Thread({
       <div className="type-body" data-testid="thread">
         <ol className="space-y-8">
           {turns.map((t, i) => (
-            <li key={t.id} className="min-w-0">
+            <li key={t.id} className="min-w-0" data-turn-id={t.id}>
               {/* the day each part of the chat is from: a chat opened days later says so, instead of "Today" */}
               {(i === 0 || dayLabel(turns[i - 1]!.at) !== dayLabel(t.at)) && (
                 <div
@@ -380,7 +381,7 @@ function Assistant({
       <TurnPersonCardsContext.Provider value={personCards}>
         <div aria-live="polite" aria-busy={streaming} className="space-y-4">
           {!revealed && <TurnStatus step={activity} />}
-          {!revealed && <WaitGame fill />}
+          {!revealed && <WaitGame fill hold={false} />}
           <ChoicesContext.Provider value={{ running, laterUserText, askText, firstClarify }}>
             {(revealed ? turnLayout(questionLast(turn.blocks), streaming) : []).map((piece) =>
               piece.type === 'work' ? (
@@ -459,11 +460,10 @@ function Assistant({
         >
           <IconButton
             label="Copy"
+            // the whole answer, as it reads on screen: the words and each card's people, drafts or chats
             onClick={async () =>
               toast.push({
-                text: (await copyText(
-                  text || turn.blocks.map((b) => (b.type === 'tool' ? b.envelope?.summary : '')).join(' '),
-                ))
+                text: (await copyText(answerAsText(turn.blocks) || text))
                   ? 'Copied.'
                   : 'Select the text and copy it.',
               })
@@ -471,9 +471,12 @@ function Assistant({
           >
             <Copy size={14} aria-hidden />
           </IconButton>
-          <IconButton label="Retry" onClick={() => actions.retry(turn.id)} disabled={running}>
-            <RefreshCw size={14} aria-hidden />
-          </IconButton>
+          {/* only the newest answer can be asked again in its place: an older one would have to move the whole chat */}
+          {last && (
+            <IconButton label="Retry" onClick={() => actions.retry(turn.id)} disabled={running}>
+              <RefreshCw size={14} aria-hidden />
+            </IconButton>
+          )}
           <TurnRating turn={turn} conversation={conversation} ordinal={ordinal} question={askText} />
         </div>
       )}

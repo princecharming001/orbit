@@ -3,7 +3,7 @@ import type { User } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { setLlmClientFactoryForTests } from '../integrations/anthropic';
-import { clearPrefs, writePrefs } from '../integrations/prefs';
+import { clearPrefs, keyRejected, readPrefs, writePrefs } from '../integrations/prefs';
 import { createLocalUser } from './account';
 import { surfaceLlmFailure } from './brief';
 import { ingestEmails, type RawEmail } from './ingest';
@@ -99,7 +99,9 @@ describe('email and Claude', () => {
     );
     const stats = await ingestEmails(user, many, { now });
     expect(stats.messages).toBe(4);
-    expect(calls.length).toBeGreaterThan(1);
+    // the first refusal marks the key as turned down: later threads are read by the rules without asking again
+    expect(calls.length).toBeGreaterThan(0);
+    expect(keyRejected(readPrefs())).toBe(true);
     const notes = (await db.notifications.toArray()).filter((n) => n.kind === 'integration_problem');
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({

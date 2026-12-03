@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { currentAccessToken } from '../../integrations/orbitApi';
-import { readPrefs } from '../../integrations/prefs';
+import { ownKey, readPrefs } from '../../integrations/prefs';
 import { sharedClaudeAvailable, sharedClaudeUrl, sharedClientId } from '../../integrations/shared-claude';
 
 /**
@@ -43,15 +43,15 @@ export function makeChatClient(
 
 /** Whether the chat goes through Orbit's shared access (no key of the student's own), which meters each request. */
 export function usesSharedAccess(): boolean {
-  return !readPrefs().anthropicApiKey && sharedClaudeAvailable();
+  return !ownKey(readPrefs()) && sharedClaudeAvailable();
 }
 
 /**
- * The client for the saved key; without one, the client for Orbit's shared access when it is available; else
+ * The client for the saved key (one Anthropic turned down counts as none); without one, the client for Orbit's shared access when it is available; else
  * undefined. The shared client sends a placeholder key to Orbit's server function, never a real one.
  */
 export function chatClient(opts: ChatClientOptions = {}): ChatClient | undefined {
-  const key = readPrefs().anthropicApiKey;
+  const key = ownKey(readPrefs());
   if (key) return factory ? factory(key) : makeChatClient(key, opts);
   if (!sharedClaudeAvailable()) return undefined;
   if (factory) return factory(SHARED_KEY);

@@ -1152,7 +1152,8 @@ for (const vp of [
     await fits('chat');
     if (vp.width < 768) {
       await expect(page.getByTestId('mobile-settings')).toBeVisible();
-      await expect(page.getByTestId('mobile-add-note')).toBeVisible();
+      await expect(page.getByTestId('mobile-history')).toBeVisible();
+      await expect(page.getByTestId('mobile-new-chat')).toBeVisible();
     }
     await openDrafts(page);
     const card = page.getByTestId('suggestion-thank_you').first();

@@ -118,6 +118,10 @@ export function useThread(): ThreadState {
 export function getThread(): ThreadState {
   return state;
 }
+/** The open chat's id (none for a new one), re-read only when it changes: a chat's tokens do not wake the reader. */
+export function useConversationId(): string | undefined {
+  return useSyncExternalStore(subscribe, () => state.conversation?.id);
+}
 /** tests only */
 export function resetThread() {
   for (const l of live.values()) l.controller.abort();
@@ -131,9 +135,19 @@ export function setTurnsForTests(turns: Turn[]) {
   set({ turns });
 }
 
+/** tests only: which chat is open, without an engine */
+export function setConversationForTests(id: string | undefined) {
+  set({ conversation: id ? ({ id } as ChatConversation) : undefined });
+}
+
 /** Whether a turn is still running in this conversation (the sidebar can mark it). */
 export function isRunning(conversationId: string | undefined): boolean {
   return !!conversationId && live.has(conversationId);
+}
+
+/** Whether any chat is working out an answer right now: what else the page does can wait for it. */
+export function anyTurnRunning(): boolean {
+  return live.size > 0;
 }
 
 const autoOpenListeners = new Set<(href: string) => void>();
@@ -631,6 +645,14 @@ export function threadActions(engine: ChatEngine) {
         failedTurn?.role === 'assistant' &&
         after.every((t) => t.role === 'note') &&
         (failedTurn.status === 'error' || failedTurn.status === 'stopped' || after.length > 0);
+      // an answer that finished and is the newest thing in the chat: asked again in its place, so the question is not
+      // shown twice (the engine still stores it again, as a new message)
+      if (c && !unfinished && failedTurn?.role === 'assistant' && after.length === 0 && !live.has(c.id))
+        return turn(
+          prev.text,
+          (cid, on, signal) => engine.send(cid, prev.text, on, signal),
+          before.slice(0, i),
+        );
       if (!c || !unfinished || !engine.resume || live.has(c.id)) return this.send(prev.text);
       let stored: Turn[];
       try {

@@ -13,7 +13,13 @@ import {
   pathOf,
   staticTitle,
 } from '../panel/routes';
-import { applyEvent, resetThread, setTurnsForTests, subscribeAutoOpen } from '../ui/threadStore';
+import {
+  applyEvent,
+  resetThread,
+  setConversationForTests,
+  setTurnsForTests,
+  subscribeAutoOpen,
+} from '../ui/threadStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -196,6 +202,68 @@ describe('PanelProvider', () => {
     expect(getPanelHint()).toMatchObject({ href: '/people?view=board', title: 'People' });
     await run(() => api.close());
     expect(getPanelHint()).toBeUndefined();
+  });
+
+  // CH-34: the tab strip is the pages opened in this chat while the panel is open
+  it('closing the panel ends the tab strip: the next page opens alone', async () => {
+    await mount();
+    await run(() => api.open('/people/p4'));
+    await run(() => api.open('/inbox'));
+    expect(api.tabs).toHaveLength(2);
+    await run(() => api.close());
+    expect(api.tabs).toEqual([]);
+    // the audit saw the earlier pages come back, and pile up across new chats
+    await run(() => api.open('/people/p5'));
+    expect(api.tabs.map((t) => t.id)).toEqual(['/people/p5']);
+  });
+
+  it('another chat starts its own tabs, and keeps the page it has open', async () => {
+    await mount();
+    await run(() => setConversationForTests('c1'));
+    await run(() => api.open('/people/p4'));
+    await run(() => api.open('/inbox'));
+    expect(api.tabs.map((t) => t.id)).toEqual(['/people/p4', '/inbox']);
+    await run(() => setConversationForTests('c2'));
+    expect(api.tabs.map((t) => t.id)).toEqual(['/inbox']);
+    expect(api.href).toBe('/inbox');
+    await run(() => api.open('/people/p6'));
+    expect(api.tabs.map((t) => t.id)).toEqual(['/inbox', '/people/p6']);
+  });
+
+  it('gives focus back to what the student clicked when the panel closes', async () => {
+    await mount();
+    const link = document.createElement('a');
+    link.href = '/people/p4';
+    document.body.append(link);
+    link.focus();
+    await run(() => api.open('/people/p4', { focus: true }));
+    // the panel took focus (here: nothing holds it, as when the panel's own element is gone)
+    link.blur();
+    expect(document.activeElement).toBe(document.body);
+    await run(() => api.close());
+    expect(document.activeElement).toBe(link);
+    link.remove();
+  });
+
+  it('does not move focus for a page the assistant opened, and forgets a link that is gone', async () => {
+    await mount();
+    const link = document.createElement('a');
+    link.href = '/people/p4';
+    document.body.append(link);
+    link.focus();
+    await run(() => api.open('/people/p4', { auto: true }));
+    link.blur();
+    await run(() => api.close());
+    expect(document.activeElement).toBe(document.body);
+    // opened by a click, then the thing clicked left the page: nothing to give focus back to, and no error
+    const gone = document.createElement('button');
+    document.body.append(gone);
+    gone.focus();
+    await run(() => api.open('/people/p4', { focus: true }));
+    gone.remove();
+    await run(() => api.close());
+    expect(document.activeElement).toBe(document.body);
+    link.remove();
   });
 
   it('ignores a page the panel cannot show', async () => {

@@ -5,6 +5,7 @@ import {
   CalendarClock,
   Compass,
   Ellipsis,
+  History,
   Inbox,
   LogOut,
   Map as MapIcon,
@@ -25,7 +26,7 @@ import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 're
 import { useChatEngine } from '../chat/engineContext';
 import type { ChatConversation } from '../chat/types';
 import { withoutRefs } from '../chat/ui/cards/next';
-import { isRunning, threadActions, useThread } from '../chat/ui/threadStore';
+import { anyTurnRunning, isRunning, threadActions, useThread } from '../chat/ui/threadStore';
 import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
 import { DEMO_USER_ID } from '../engine/demo';
@@ -121,6 +122,8 @@ export function AppShell() {
   const navMore = roles ? [...NAV_MORE, NAV_ROLES] : NAV_MORE;
   const phoneMore = roles ? PHONE_MORE : PHONE_MORE.filter((n) => n !== NAV_ROLES);
   const [more, setMore] = useState(false);
+  // the phone's chat history: the sidebar's Recent list, which a phone has no sidebar for (audit CH-10)
+  const [history, setHistory] = useState(false);
   // labelled by default, as Tsenta's sidebar is; a student who collapses it keeps the icon rail
   const [wideExpanded, setWideExpanded] = useState(() => {
     try {
@@ -303,8 +306,9 @@ export function AppShell() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  // every page downloads while the app sits idle, so moving between them never waits on the network
-  useEffect(() => preloadPages(), []);
+  // every page downloads while the app sits idle, so moving between them never waits on the network (and never while
+  // an answer is being worked out: the first answer after opening Orbit took twice as long for the pages' code)
+  useEffect(() => preloadPages(anyTurnRunning), []);
   useEffect(() => {
     if (user?.onboardingCompletedAt) dailyMaintenance(user).catch(console.error);
   }, [user?.id, user?.onboardingCompletedAt]);
@@ -345,6 +349,7 @@ export function AppShell() {
   };
   const newChat = () => {
     chat.newChat();
+    setHistory(false);
     nav('/');
   };
   const badge = pending > 0 && (
@@ -502,24 +507,32 @@ export function AppShell() {
         </div>
       </aside>
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="md:hidden h-12 shrink-0 border-b border-line bg-canvas/90 backdrop-blur-md flex items-center gap-1 px-3">
-          <NavLink
-            to="/"
-            onClick={chat.newChat}
-            className="inline-flex items-center gap-1.5"
-            aria-label="Orbit home"
-          >
+        <header className="md:hidden h-12 shrink-0 border-b border-line bg-canvas/90 backdrop-blur-md flex items-center gap-0.5 px-3">
+          {/* the way back to the chat as it stands: a new chat starts only from New chat, never as a side effect */}
+          <NavLink to="/" className="inline-flex items-center gap-1.5" aria-label="Orbit home">
             <Logo /> <span className="font-medium tracking-[-0.01em]">Orbit</span>
           </NavLink>
-          <NavLink
-            to="/notes/new"
-            className="ml-auto h-11 px-2 rounded-md hover:bg-canvas-2 inline-flex items-center gap-1"
-            aria-label="Add note"
-            title="Add a note about a conversation"
-            data-testid="mobile-add-note"
+          <button
+            type="button"
+            onClick={() => setHistory(true)}
+            className="ml-auto w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2"
+            aria-label="Chat history"
+            title="Chat history"
+            aria-haspopup="dialog"
+            data-testid="mobile-history"
           >
-            <NotebookPen size={18} aria-hidden /> <span className="text-[12px]">Add note</span>
-          </NavLink>
+            <History size={18} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={newChat}
+            className="w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2"
+            aria-label="New chat"
+            title="New chat"
+            data-testid="mobile-new-chat"
+          >
+            <SquarePen size={18} aria-hidden />
+          </button>
           <NavLink
             to="/settings"
             className={({ isActive }) =>
@@ -579,6 +592,7 @@ export function AppShell() {
             </div>
           )}
         </main>
+        {history && <HistorySheet chat={chat} onClose={() => setHistory(false)} onNew={newChat} />}
         {more && (
           <div className="md:hidden fixed inset-0 z-40" data-testid="more-sheet">
             <div className="absolute inset-0 bg-black/20" onClick={() => setMore(false)} />
@@ -642,7 +656,6 @@ export function AppShell() {
               key={to}
               to={to}
               end={to === '/'}
-              onClick={to === '/' ? chat.newChat : undefined}
               className={({ isActive }) =>
                 cx(
                   'relative min-w-0 min-h-11 flex flex-col items-center justify-center gap-0.5 text-[10.5px]',
@@ -779,10 +792,80 @@ function AccountMenu({
 }
 
 /**
+ * The phone's chat history: the sidebar's Recent list in a sheet, with a New chat button, so a phone can open an
+ * earlier chat and start a new one on purpose (audit CH-10). Focus goes in on open and back to the button on close.
+ */
+function HistorySheet({
+  chat,
+  onClose,
+  onNew,
+}: {
+  chat: ReturnType<typeof threadActions>;
+  onClose: () => void;
+  onNew: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    ref.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [onClose]);
+  return (
+    <div className="md:hidden fixed inset-0 z-40" data-testid="history-sheet">
+      <div className="absolute inset-0 bg-black/20" onClick={onClose} aria-hidden />
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Chat history"
+        tabIndex={-1}
+        className="glass glass-strong absolute inset-x-2 top-3 bottom-16 flex flex-col overflow-hidden rounded-[18px] sheet-in focus:outline-none"
+      >
+        <div className="flex h-12 shrink-0 items-center gap-1 px-3">
+          <h2 className="flex-1 text-[15px] font-semibold">History</h2>
+          <button
+            type="button"
+            onClick={onNew}
+            className="h-9 px-3 rounded-full inline-flex items-center gap-1.5 text-[13.5px] font-medium text-ink-2 hover:bg-canvas-2 hover:text-ink"
+            data-testid="history-new-chat"
+          >
+            <SquarePen size={15} aria-hidden /> New chat
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 inline-flex items-center justify-center rounded-md hover:bg-canvas-2"
+            aria-label="Close"
+          >
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+        <Recent chat={chat} sheet onOpened={onClose} />
+      </div>
+    </div>
+  );
+}
+
+/**
  * Recent conversations in the expanded sidebar: the pinned ones on top, then the rest newest first, grouped by day,
  * each with pin, rename and archive.
  */
-function Recent({ chat }: { chat: ReturnType<typeof threadActions> }) {
+function Recent({
+  chat,
+  sheet,
+  onOpened,
+}: {
+  chat: ReturnType<typeof threadActions>;
+  /** drawn in the phone's history sheet: bigger rows, and pin, rename and archive always there (no hover on a phone) */
+  sheet?: boolean;
+  /** a conversation was opened from the list */
+  onOpened?: () => void;
+}) {
   const engine = useChatEngine();
   const thread = useThread();
   const nav = useNavigate();
@@ -834,6 +917,7 @@ function Recent({ chat }: { chat: ReturnType<typeof threadActions> }) {
       return;
     }
     nav('/');
+    onOpened?.();
   };
   const commitRename = async () => {
     if (!editing) return;
@@ -842,8 +926,11 @@ function Recent({ chat }: { chat: ReturnType<typeof threadActions> }) {
     if (title) await chat.rename(editing.id, title);
   };
   return (
-    <div className="mt-4 flex-1 min-h-0 overflow-y-auto scroll-thin -mx-1 px-1" data-testid="recent">
-      <div className="label-mono px-2.5 mb-1">Recent</div>
+    <div
+      className={cx('flex-1 min-h-0 overflow-y-auto scroll-thin', sheet ? 'px-2 pb-3' : 'mt-4 -mx-1 px-1')}
+      data-testid="recent"
+    >
+      {!sheet && <div className="label-mono px-2.5 mb-1">Recent</div>}
       {items === undefined && (
         <div className="px-2.5 pt-1 space-y-2.5 loading-in" aria-hidden data-testid="recent-loading">
           {['78%', '62%', '70%'].map((w) => (
@@ -881,7 +968,10 @@ function Recent({ chat }: { chat: ReturnType<typeof threadActions> }) {
                           onClick={() => open(c.id)}
                           className={cx(
                             // the title has the whole row; room for pin, rename and archive opens only while they show
-                            'w-full h-8 px-2.5 group-hover:pr-24 group-focus-within:pr-24 rounded-[10px] text-left text-[13.5px] text-ink-2 truncate hover:bg-[#f5f4f2] hover:text-ink transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                            'w-full px-2.5 rounded-[10px] text-left text-ink-2 truncate hover:bg-[#f5f4f2] hover:text-ink transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                            sheet
+                              ? 'h-11 pr-28 text-[15px]'
+                              : 'h-8 text-[13.5px] group-hover:pr-24 group-focus-within:pr-24',
                             thread.conversation?.id === c.id && 'bg-[#f0efed] text-ink font-medium',
                           )}
                           title={withoutRefs(c.title)}
@@ -896,10 +986,20 @@ function Recent({ chat }: { chat: ReturnType<typeof threadActions> }) {
                           )}
                           {withoutRefs(c.title)}
                         </button>
-                        <span className="absolute right-1 top-1 flex gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                        <span
+                          className={cx(
+                            'absolute right-1 flex gap-0.5',
+                            sheet
+                              ? 'top-1'
+                              : 'top-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100',
+                          )}
+                        >
                           <button
                             type="button"
-                            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-ink-3 hover:bg-white hover:text-ink"
+                            className={cx(
+                              'rounded-md inline-flex items-center justify-center text-ink-3 hover:bg-white hover:text-ink',
+                              sheet ? 'w-9 h-9' : 'w-7 h-7',
+                            )}
                             aria-label={c.pinnedAt ? `Unpin ${c.title}` : `Pin ${c.title}`}
                             title={c.pinnedAt ? 'Unpin' : 'Pin to the top'}
                             onClick={() => chat.pin(c.id, !c.pinnedAt)}
@@ -909,7 +1009,10 @@ function Recent({ chat }: { chat: ReturnType<typeof threadActions> }) {
                           </button>
                           <button
                             type="button"
-                            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-ink-3 hover:bg-white hover:text-ink"
+                            className={cx(
+                              'rounded-md inline-flex items-center justify-center text-ink-3 hover:bg-white hover:text-ink',
+                              sheet ? 'w-9 h-9' : 'w-7 h-7',
+                            )}
                             aria-label={`Rename ${c.title}`}
                             onClick={() => setEditing({ id: c.id, title: c.title })}
                             data-testid="recent-rename"
@@ -918,7 +1021,10 @@ function Recent({ chat }: { chat: ReturnType<typeof threadActions> }) {
                           </button>
                           <button
                             type="button"
-                            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-ink-3 hover:bg-white hover:text-ink"
+                            className={cx(
+                              'rounded-md inline-flex items-center justify-center text-ink-3 hover:bg-white hover:text-ink',
+                              sheet ? 'w-9 h-9' : 'w-7 h-7',
+                            )}
                             aria-label={`Archive ${c.title}`}
                             onClick={() => chat.archive(c.id)}
                             data-testid="recent-archive"

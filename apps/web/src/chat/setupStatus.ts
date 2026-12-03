@@ -10,7 +10,7 @@ import { googleStatus } from '../engine/serverSync';
 import { villageAvailable } from '../engine/warmIntros';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
 import { accountUser, isServerUser } from '../integrations/orbitApi';
-import { envGoogleClientId, readPrefs } from '../integrations/prefs';
+import { envGoogleClientId, keyRejected, readPrefs } from '../integrations/prefs';
 import { sharedClaudeUrl } from '../integrations/shared-claude';
 import type { SetupWhat } from './types';
 
@@ -63,6 +63,8 @@ export interface LinkedinSetup {
 export interface ClaudeKeySetup {
   what: 'claude_key';
   keySaved: boolean;
+  /** the saved key is one Anthropic turned down: Orbit goes on without it until it is removed or replaced */
+  keyRejected: boolean;
   /** Orbit's shared Claude access exists for visitors without a key */
   sharedAccess: boolean;
 }
@@ -152,7 +154,12 @@ export async function readSetupStatus(userId: string, what: SetupWhat): Promise<
       };
     }
     case 'claude_key':
-      return { what, keySaved: !!readPrefs().anthropicApiKey, sharedAccess: !!sharedClaudeUrl() };
+      return {
+        what,
+        keySaved: !!readPrefs().anthropicApiKey,
+        keyRejected: keyRejected(readPrefs()),
+        sharedAccess: !!sharedClaudeUrl(),
+      };
     case 'resume': {
       const r = (await db.resumes.where('userId').equals(userId).toArray())
         .filter((x) => x.isCurrent)

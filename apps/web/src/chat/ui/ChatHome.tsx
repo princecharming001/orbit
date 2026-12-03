@@ -1,5 +1,5 @@
 import { ArrowDown, CircleDashed } from 'lucide-react';
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ActivityLine } from '../../components/ActivityLine';
 import { CurrentJobPlan } from '../../components/CurrentJobPlan';
@@ -7,6 +7,7 @@ import { NextChatLine } from '../../components/NextChatLine';
 import { firstStepId, useFirstTarget, withFirstStep } from '../../components/onboarding/firstStep';
 import { ReadinessBanner } from '../../components/sync/ReadinessChip';
 import { isAccountMode } from '../../integrations/orbitApi';
+import { subscribePrefs } from '../../integrations/prefs';
 import { useSession } from '../../state/session';
 import { cx, useToast } from '../../ui';
 import { chipRows, homeChips } from '../agent/chips';
@@ -16,6 +17,7 @@ import { ConnectStrip, useConnectStripDismissed } from './ConnectStrip';
 import { homeStatusLine, useHomeStatus } from './homeStatus';
 import { Thread } from './Thread';
 import { threadActions, useThread } from './threadStore';
+import { lastAsk, useThreadScroll } from './useThreadScroll';
 
 export const DISCLAIMER = 'Orbit can make mistakes. Nothing is sent without your approval.';
 export const TEMPORARY_LINE =
@@ -46,6 +48,9 @@ export function ChatHome() {
     !status.demo &&
     !stripDismissed &&
     (!status.linkedin || (!status.gmail && status.gmailAvailable !== false));
+  // the key note under the composer follows the saved key (removed or replaced in a card), which Dexie does not watch
+  const [, keyChanged] = useState(0);
+  useEffect(() => subscribePrefs(() => keyChanged((n) => n + 1)), []);
   const mode = engine.mode();
   const modeNote = engine.modeNote();
   const inConversation = thread.turns.length > 0;
@@ -53,7 +58,9 @@ export function ChatHome() {
   useEffect(() => {
     actions.refresh();
   }, [actions]);
-  const { scrollRef, onScroll, pinned, jump } = useAutoScroll(thread.turns, thread.running);
+  // the thread lands on the question just asked, and holds there while the answer fills in under it
+  const askId = useMemo(() => lastAsk(thread.turns), [thread.turns]);
+  const { scrollRef, onScroll, more, jump } = useThreadScroll(thread.turns, thread.running, askId);
   const first = user?.firstName?.trim() || 'there';
   const chipFile = useRef<HTMLInputElement | null>(null);
   const cardActions = useMemo(
@@ -92,13 +99,30 @@ export function ChatHome() {
       {thread.temporary && inConversation && (
         <p data-testid="temporary-note">Temporary chat: not saved to your history or remembered.</p>
       )}
-      {mode === 'router' && modeNote && (
-        <p data-testid="router-note">
+      {modeNote?.fixKey && (
+        // the saved key was turned down: the chat goes on without it, and the card to remove or replace it is one tap away
+        <p data-testid="key-note">
+          {firstSentence(modeNote.text)}{' '}
+          <button
+            type="button"
+            onClick={() => void actions.runChip('fix-claude-key')}
+            disabled={thread.running}
+            className="inline-block py-3.5 -my-3.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink disabled:opacity-50"
+            data-testid="key-note-fix"
+          >
+            Fix it
+          </button>
+        </p>
+      )}
+      {mode === 'router' && modeNote && !modeNote.fixKey && (
+        // on a phone the home says it once; in a conversation the room is the thread's (CH-28)
+        <p className={cx(inConversation && 'max-sm:hidden')} data-testid="router-note">
           {firstSentence(modeNote.text)}{' '}
           {modeNote.href && (
             <Link
               to={modeNote.href}
-              className="font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
+              // a tap target a thumb can hit: the line is 18px tall, the link's hit area is not
+              className="inline-block py-3.5 -my-3.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
             >
               Open Settings
             </Link>
@@ -296,7 +320,7 @@ export function ChatHome() {
       </div>
       <div className="absolute inset-x-0 bottom-0 px-4 sm:px-6 pb-3 sm:pb-5 pt-6 bg-gradient-to-t from-page via-page/95 via-60% to-transparent pointer-events-none">
         <div className="pointer-events-auto max-w-[800px] mx-auto">
-          {!pinned && (
+          {more && (
             <div className="flex justify-center mb-2">
               <button
                 type="button"
@@ -314,50 +338,6 @@ export function ChatHome() {
       </div>
     </div>
   );
-}
-
-/** Keeps the thread scrolled to the newest line while the student stays at the bottom; stops when they scroll up. */
-function useAutoScroll(turns: unknown, running: boolean) {
-  const elRef = useRef<HTMLDivElement | null>(null);
-  const observer = useRef<ResizeObserver | undefined>(undefined);
-  const [pinned, setPinned] = useState(true);
-  const pinnedRef = useRef(true);
-  const toEnd = () => {
-    const el = elRef.current;
-    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
-  };
-  // the scroller mounts with the first turn; cards keep growing after their events (an editor sizing itself, a live
-  // query landing), so the column's size is watched, not only the turns
-  const scrollRef = useCallback((el: HTMLDivElement | null) => {
-    observer.current?.disconnect();
-    elRef.current = el;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    observer.current = new ResizeObserver(toEnd);
-    if (el.firstElementChild) observer.current.observe(el.firstElementChild);
-  }, []);
-  const lastTop = useRef(0);
-  const onScroll = useCallback(() => {
-    const el = elRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    // content that grows under a pinned thread (a card's live data landing) is not the student scrolling away:
-    // only a move up unpins it
-    const movedUp = el.scrollTop < lastTop.current - 4;
-    lastTop.current = el.scrollTop;
-    const next = atBottom || (pinnedRef.current && !movedUp);
-    pinnedRef.current = next;
-    setPinned(next);
-    if (next && !atBottom) el.scrollTop = el.scrollHeight;
-  }, []);
-  useEffect(toEnd, [turns, running]);
-  const jump = useCallback(() => {
-    const el = elRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    pinnedRef.current = true;
-    setPinned(true);
-  }, []);
-  return { scrollRef, onScroll, pinned, jump };
 }
 
 /** The mode note's first sentence: the rest (what the commands cover) is in the Templates menu. */

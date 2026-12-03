@@ -39,7 +39,7 @@ import {
   updateProfile,
 } from '../../engine/settings';
 import { addTargetCompanies } from '../../engine/targets';
-import { hasLlm, testApiKey } from '../../integrations/anthropic';
+import { hasLlm, saveAndTestKey } from '../../integrations/anthropic';
 import {
   dailyLlmCaps,
   type LlmFeature,
@@ -696,7 +696,7 @@ export const setClaudeKey = defineTool({
     const key = input.apiKey?.trim();
     if (!key) {
       if (!hasLlm()) throw new Error('No key is saved.');
-      writePrefs({ anthropicApiKey: undefined });
+      writePrefs({ anthropicApiKey: undefined, rejectedKey: undefined });
       const out = { keySaved: false };
       return ok(
         'settings',
@@ -706,16 +706,18 @@ export const setClaudeKey = defineTool({
         '/settings/integrations',
       );
     }
-    writePrefs({ anthropicApiKey: key });
-    const r = await testApiKey();
-    const out = { keySaved: true, works: r.ok, error: r.error, features: llmFeatures(readPrefs()) };
+    // a key Anthropic turns down is not kept (the one saved before it stays), so a wrong paste never breaks the chat
+    const r = await saveAndTestKey(key);
+    const out = { keySaved: hasLlm(), works: r.ok, error: r.error, features: llmFeatures(readPrefs()) };
     return ok(
       'settings',
       out,
       out,
       r.ok
         ? 'Key saved and it works. Claude now drafts messages; the other features are off until turned on.'
-        : `Key saved, but the test failed: ${r.error ?? 'unknown error'}`,
+        : r.rejected
+          ? 'Anthropic did not accept that key, so it was not saved.'
+          : `Key saved, but the test failed: ${r.error ?? 'unknown error'}`,
       '/settings/integrations',
     );
   },

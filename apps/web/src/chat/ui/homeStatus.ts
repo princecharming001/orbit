@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demo';
+import { readWaiting } from '../../engine/waiting';
 import { googleClientId } from '../../integrations/google';
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
-import { peopleWaitingNow } from '../agent/setup';
 import { useThread } from './threadStore';
 
 /**
@@ -47,26 +47,21 @@ export function resetHomeStatusCache(): void {
 }
 
 export async function readHomeStatus(userId: string, now: Date = new Date()): Promise<HomeStatus> {
-  const [people, pending, briefs, integrations] = await Promise.all([
+  const [people, waiting, integrations] = await Promise.all([
     db.people
       .where('userId')
       .equals(userId)
       .filter((p) => p.isHuman && !p.hiddenAt)
       .count(),
-    db.suggestions
-      .where('userId')
-      .equals(userId)
-      .filter((s) => s.status === 'pending')
-      .toArray(),
-    db.briefs.where('userId').equals(userId).toArray(),
+    // the one definition of what is waiting (engine/waiting.ts): the Drafts badge counts the same messages
+    readWaiting(userId, now),
     db.integrations.where('userId').equals(userId).toArray(),
   ]);
-  const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
   // "connected" the way the snapshot's Setup line counts it
   const status: HomeStatus = {
     ready: true,
     empty: people === 0,
-    waiting: peopleWaitingNow(pending, latest, now),
+    waiting: waiting.people,
     linkedin: integrations.some(
       (i) =>
         i.provider === 'linkedin_csv' ||

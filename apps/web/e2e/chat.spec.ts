@@ -230,10 +230,17 @@ test.describe('Chat home', () => {
     // that many lookups read as work: one line, the answer and the cards to act on outside it, the rest a tap away
     await expect(page.getByTestId('work-log-items')).toHaveCount(0);
     await expect(page.getByTestId('result-needs_confirmation')).toBeVisible();
-    // the thread auto-scrolled to the end of the answer (opening the work below grows it, as a tap should)
+    // the thread landed on the question, so the answer reads from its top (CH-14): it did not scroll to the end of
+    // a tall answer, with the question and the card's header above the fold
     const scroller = page.getByTestId('thread-scroll');
     await expect
-      .poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80))
+      .poll(async () => {
+        const [box, ask] = await Promise.all([
+          scroller.boundingBox(),
+          page.getByTestId('turn-user').boundingBox(),
+        ]);
+        return ask!.y >= box!.y - 1 && ask!.y < box!.y + 80;
+      })
       .toBe(true);
     await shot(page, 'e2e-laptop-work-folded');
     await page.getByTestId('work-log-toggle').click();
@@ -270,12 +277,25 @@ test.describe('Chat home', () => {
     await shot(page, 'e2e-laptop-conversation');
     expect(await clipped(page, '[data-testid="chat-thread"]')).toEqual([]);
     await noOverflow(page, 'conversation');
-    // scrolling up stops the auto-scroll and offers a way back
-    await scroller.evaluate((el) => (el.scrollTop = 0));
+    // reading on to the end and scrolling back up lets the thread go, and offers a way back
+    await scroller.evaluate(async (el) => {
+      el.scrollTop = el.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      el.scrollTop = 0;
+    });
     await expect(page.getByTestId('jump-latest')).toBeVisible();
+    // sending from there lands on the new question (CH-29: the view used to stay put, with only the pill)
     await ask(page, 'hello');
-    await page.waitForTimeout(400);
-    expect(await scroller.evaluate((el) => el.scrollTop)).toBeLessThan(200);
+    await expect
+      .poll(async () => {
+        const [box, ask2] = await Promise.all([
+          scroller.boundingBox(),
+          page.getByTestId('turn-user').last().boundingBox(),
+        ]);
+        return ask2!.y >= box!.y && ask2!.y + ask2!.height <= box!.y + box!.height;
+      })
+      .toBe(true);
+    await scroller.evaluate((el) => (el.scrollTop = 0));
     await page.getByTestId('jump-latest').click();
     await expect(page.getByTestId('jump-latest')).toHaveCount(0);
   });

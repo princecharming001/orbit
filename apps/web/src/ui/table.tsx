@@ -5,17 +5,44 @@
  */
 import { Minus, ThumbsDown, ThumbsUp } from 'lucide-react';
 import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cx } from './index';
 
-/** The box around a table: it scrolls sideways on a narrow screen instead of squeezing the columns. */
+/**
+ * The box around a table: it scrolls sideways on a narrow screen instead of squeezing the columns. While there is more
+ * to the right, its right edge fades out, so a phone shows that the table goes on (CH-28: a 950px table in a 358px card
+ * showed the Name column and half a header, with nothing to say it scrolled).
+ */
 export function TableBox({
   children,
   className,
   ...rest
 }: { children: ReactNode } & HTMLAttributes<HTMLDivElement>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setMore(el.scrollWidth - el.scrollLeft - el.clientWidth > 4);
+    measure();
+    el.addEventListener('scroll', measure, { passive: true });
+    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    watch?.observe(el);
+    if (el.firstElementChild) watch?.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener('scroll', measure);
+      watch?.disconnect();
+    };
+  }, []);
   return (
     <div
-      className={cx('rounded-[10px] border border-line bg-canvas overflow-x-auto scroll-thin', className)}
+      ref={ref}
+      data-more={more || undefined}
+      className={cx(
+        'rounded-[10px] border border-line bg-canvas overflow-x-auto scroll-thin',
+        'data-[more]:[mask-image:linear-gradient(to_right,#000_calc(100%_-_36px),transparent)]',
+        className,
+      )}
       {...rest}
     >
       {children}

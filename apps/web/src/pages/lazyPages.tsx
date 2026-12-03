@@ -62,26 +62,36 @@ export const AccountSync = lazy(() => loadApp().then((m) => ({ default: m.Accoun
 let preloaded = false;
 /**
  * Once the app is open and idle, the in-app pages download in the background (as Linear and Notion do), so moving
- * between pages never waits on the network. With no connection the next one waits for it.
+ * between pages never waits on the network. With no connection the next one waits for it. `busy` says an answer is
+ * being worked out: each page's code runs on the same thread as the answer, so the pages wait until it is done.
  */
-export function preloadPages(): void {
+export function preloadPages(busy: () => boolean = () => false): void {
   if (preloaded) return;
   preloaded = true;
-  const pages = [
-    load.People,
-    load.PersonPage,
-    load.InboxPage,
-    load.Discover,
-    load.SettingsPage,
-    load.ChatsPage,
-    load.CompanyPage,
-    load.FriendsPage,
-    load.MapPage,
-    load.NotesNew,
-    load.RolesPage,
-  ];
+  loadOneByOne(
+    [
+      load.People,
+      load.PersonPage,
+      load.InboxPage,
+      load.Discover,
+      load.SettingsPage,
+      load.ChatsPage,
+      load.CompanyPage,
+      load.FriendsPage,
+      load.MapPage,
+      load.NotesNew,
+      load.RolesPage,
+    ],
+    busy,
+  );
+}
+const BUSY_RECHECK_MS = 500;
+/** Loads the pages in order, one at each idle moment, and none while `busy`. */
+export function loadOneByOne(pages: (() => Promise<unknown>)[], busy: () => boolean): void {
+  const queue = [...pages];
   const next = () => {
-    const page = pages.shift();
+    if (busy()) return void setTimeout(() => idle(next), BUSY_RECHECK_MS);
+    const page = queue.shift();
     if (!page) return;
     page()
       .catch(() => undefined)

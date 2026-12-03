@@ -1,4 +1,4 @@
-import { llmFeatures, readPrefs, writePrefs } from './prefs';
+import { llmFeatures, ownKey, readPrefs, writePrefs } from './prefs';
 
 /**
  * Orbit's shared Claude access: a small server function (see supabase/functions/orbit-claude) that holds an
@@ -37,10 +37,10 @@ export function sharedClaudePause(
   return p && new Date(p.until).getTime() > now.getTime() ? p : undefined;
 }
 
-/** The chat may use the shared access: no own key, configured, chat on, and not paused. */
+/** The chat may use the shared access: no own key that works, configured, chat on, and not paused. */
 export function sharedClaudeAvailable(now = new Date()): boolean {
   const p = readPrefs();
-  return !p.anthropicApiKey && !!sharedClaudeUrl() && llmFeatures(p).chat && !sharedClaudePause(now);
+  return !ownKey(p) && !!sharedClaudeUrl() && llmFeatures(p).chat && !sharedClaudePause(now);
 }
 
 /**

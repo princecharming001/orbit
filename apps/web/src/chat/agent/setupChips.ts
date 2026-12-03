@@ -19,4 +19,12 @@ export const SETUP_CHIPS: ChipSpec[] = [
     input: { what: 'google' },
     asUser: 'Connect my Gmail.',
   },
+  // the note under the composer when Anthropic turned the saved key down: the field to paste another, and Remove key
+  {
+    id: 'fix-claude-key',
+    label: 'Fix my key',
+    tool: 'show_setup',
+    input: { what: 'claude_key' },
+    asUser: 'Fix my Claude key.',
+  },
 ];

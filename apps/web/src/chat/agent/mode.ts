@@ -1,5 +1,5 @@
 import { describeLlmFailure, llmEnabled, overDailyCap } from '../../integrations/anthropic';
-import { llmFeatures, readPrefs } from '../../integrations/prefs';
+import { keyRejected, llmFeatures, ownKey, readPrefs } from '../../integrations/prefs';
 import {
   pauseEndsOn,
   sharedClaudeAvailable,
@@ -22,15 +22,31 @@ export function chatMode(): 'llm' | 'router' {
   return (llmEnabled('chat') || sharedClaudeAvailable()) && !overDailyCap() ? 'llm' : 'router';
 }
 
-/** The chat runs on Orbit's shared access rather than the student's own key. */
+/** The chat runs on Orbit's shared access rather than the student's own key (a key Anthropic turned down is no key). */
 export function usingSharedClaude(): boolean {
-  return !readPrefs().anthropicApiKey && sharedClaudeAvailable();
+  return !ownKey(readPrefs()) && sharedClaudeAvailable();
+}
+
+export interface ModeNote {
+  text: string;
+  href?: string;
+  /** the saved key was turned down: the chat offers to remove it or take a new one in place */
+  fixKey?: true;
 }
 
 /** Why the mode is 'router', in one plain sentence with the settings route to fix it; undefined in 'llm' mode. */
-export function chatModeNote(): { text: string; href?: string } | undefined {
+export function chatModeNote(): ModeNote | undefined {
   const p = readPrefs();
   const shared = !!sharedClaudeUrl();
+  // one key that does not work never stops the chat: it goes on without the key, and says so with the way to fix it
+  if (keyRejected(p) && llmFeatures(p).chat)
+    return {
+      text: sharedClaudeAvailable()
+        ? 'The key you saved did not work, so Orbit is using its own Claude for now.'
+        : `The key you saved did not work, so Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Remove it or paste a new one to chat freely.`,
+      href: SETTINGS_ROUTE,
+      fixKey: true,
+    };
   if (!p.anthropicApiKey && !shared)
     return {
       // the same fact Settings, Integrations and the landing page's questions state (components/settings/claudeAvailability)
@@ -42,7 +58,7 @@ export function chatModeNote(): { text: string; href?: string } | undefined {
       text: `Chat with Claude is turned off, so Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Turn it on in Settings, Integrations to chat freely.`,
       href: SETTINGS_ROUTE,
     };
-  const pause = !p.anthropicApiKey ? sharedClaudePause() : undefined;
+  const pause = !ownKey(p) ? sharedClaudePause() : undefined;
   if (pause)
     return {
       text:

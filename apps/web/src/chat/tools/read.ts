@@ -102,7 +102,7 @@ import { villageAvailable, villageOffered, type WarmIntro, warmIntrosFor } from 
 import { hasLlm, MODEL } from '../../integrations/anthropic';
 import { currentGoogleToken, googleClientId } from '../../integrations/google';
 import { isServerUser } from '../../integrations/orbitApi';
-import { dailyLlmCaps, llmFeatures, readPrefs, todaysLlmUsage } from '../../integrations/prefs';
+import { dailyLlmCaps, keyRejected, llmFeatures, readPrefs, todaysLlmUsage } from '../../integrations/prefs';
 import { sharedClaudeAvailable } from '../../integrations/shared-claude';
 import { stepAddress } from '../../pages/onboardingSteps';
 import { z } from '../../zod';
@@ -2181,9 +2181,12 @@ export const getUsage = defineTool({
         ? { at: fmtWhen(prefs.lastLlmError.at, ctx), message: prefs.lastLlmError.message }
         : undefined,
     };
-    const summary = view.keySaved
-      ? `Today: ${view.today.requests} of ${view.caps.requestsPerDay} requests and ${view.today.tokens.toLocaleString('en-US')} of ${view.caps.tokensPerDay.toLocaleString('en-US')} tokens.`
-      : 'No Claude key is saved. Orbit writes every draft on its own.';
+    // said in words, not as a field: the card lists every field it is given
+    const summary = keyRejected(prefs)
+      ? 'The saved key was turned down by Anthropic, so Orbit is not using it. Remove it or paste a new one.'
+      : view.keySaved
+        ? `Today: ${view.today.requests} of ${view.caps.requestsPerDay} requests and ${view.today.tokens.toLocaleString('en-US')} of ${view.caps.tokensPerDay.toLocaleString('en-US')} tokens.`
+        : 'No Claude key is saved. Orbit writes every draft on its own.';
     return ok('settings', view, view, summary, '/settings/integrations');
   },
   toModel,
