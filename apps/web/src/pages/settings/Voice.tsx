@@ -37,14 +37,23 @@ export function styleSummary(prose: string[]): string[] {
   return [greet, never ?? write].filter((l): l is string => !!l);
 }
 
-/** "12 sent emails and 3 LinkedIn messages" */
-function learnedFrom(card: StyleCard): string {
+/** The same words for exactly one of them: "1 sent email", "1 example you pasted". */
+const STYLE_SOURCE_ONE: Record<keyof typeof STYLE_SOURCE_WORDS, string> = {
+  email: 'sent email',
+  linkedin: 'LinkedIn message',
+  orbit: 'message you edited in Orbit',
+  pasted: 'example you pasted',
+};
+
+/** "12 sent emails and 3 LinkedIn messages", "1 example you pasted" */
+export function learnedFrom(card: Pick<StyleCard, 'sources' | 'builtFromCount'>): string {
   const parts = card.sources
     ? (Object.entries(card.sources) as [keyof typeof STYLE_SOURCE_WORDS, number][])
         .filter(([, n]) => n > 0)
-        .map(([k, n]) => `${n} ${STYLE_SOURCE_WORDS[k]}`)
+        .map(([k, n]) => `${n} ${n === 1 ? STYLE_SOURCE_ONE[k] : STYLE_SOURCE_WORDS[k]}`)
     : [];
-  if (!parts.length) return `${card.builtFromCount} messages you wrote`;
+  if (!parts.length)
+    return `${card.builtFromCount} ${card.builtFromCount === 1 ? 'message' : 'messages'} you wrote`;
   return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 

@@ -31,6 +31,7 @@ import {
 } from '../components/friends/Discover';
 import { FriendRow } from '../components/friends/FriendRow';
 import { InviteBox } from '../components/friends/InviteBox';
+import { inviteCodeProblem } from '../components/friends/inviteCode';
 import {
   FriendsListSection,
   InviteLinkSection,
@@ -129,6 +130,8 @@ export function FriendsPage() {
   const working = useWorking();
   const [params, setParams] = useSearchParams();
   const { code } = useParams();
+  const codeProblem = inviteCodeProblem(code);
+  const [codeError, setCodeError] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<FriendInvite[]>([]);
   // what the student shares by default: the mode and the count, never the rows (a friend's own view is read when
@@ -332,8 +335,13 @@ export function FriendsPage() {
     });
   const acceptCode = () =>
     working.run('accept:code', 'Accepting…', async () => {
+      setCodeError(undefined);
       const r = await acceptFriend(user, { code }, mode, domains);
-      if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
+      if (!r.ok) {
+        // said on the card too: a toast goes away, and the invite is still not accepted
+        setCodeError(r.message);
+        return void toast.push({ text: r.message, tone: 'bad' });
+      }
       toast.push({ text: `You and ${r.value.name} are friends on Orbit now.`, tone: 'good' });
       setParams({});
       await refresh();
@@ -420,7 +428,14 @@ export function FriendsPage() {
   return (
     <>
       <PageHeader title="Friends" />
-      {code && (
+      {code && codeProblem && (
+        <Card className="mb-6" data-testid="friends-join-bad">
+          <p className="text-[14px]" role="alert">
+            {codeProblem}
+          </p>
+        </Card>
+      )}
+      {code && !codeProblem && (
         <Card className="mb-6" data-testid="friends-join">
           <p className="text-[14px]">
             You were invited to pool networks. Accepting shares your people the same way (
@@ -440,6 +455,11 @@ export function FriendsPage() {
           >
             Accept
           </Button>
+          {codeError && (
+            <p className="mt-3 text-[13px] text-bad" role="alert" data-testid="friends-join-error">
+              {codeError}
+            </p>
+          )}
         </Card>
       )}
       <div className="grid grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-[minmax(0,1fr)_300px] items-start">

@@ -1921,9 +1921,11 @@ function writtenKind(ctx: DraftContext, now: Date): { kind: MessageKind; reopen?
     return { kind: 'bump' };
   const upcoming = !!ctx.chat?.upcomingAt && new Date(ctx.chat.upcomingAt).getTime() > now.getTime();
   // a "first" message is never opened with a cold intro to someone whose call is already booked, or who has already
-  // answered: it is about that call (a reply that confirms the time), or about their answer
+  // answered: it is about that call (a reply that confirms the time), or about their answer. "Answered" means the
+  // student wrote first and they wrote back (a club's mass email to a list the student never wrote to is no answer,
+  // and a thank-you for help nobody gave would be false)
   if (ctx.kind === 'outreach' && upcoming) return { kind: 'reply' };
-  if (ctx.kind === 'outreach' && t?.lastInboundAt && answeredAfterOutreach(t))
+  if (ctx.kind === 'outreach' && t?.firstOutboundAt && t.lastInboundAt && answeredAfterOutreach(t))
     return inboundNeedsAnswer(t, now) ? { kind: 'schedule' } : { kind: 'nurture', reopen: true };
   if (
     (ctx.kind === 'reply' || ctx.kind === 'schedule') &&

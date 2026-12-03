@@ -33,7 +33,8 @@ export function chatModeNote(): { text: string; href?: string } | undefined {
   const shared = !!sharedClaudeUrl();
   if (!p.anthropicApiKey && !shared)
     return {
-      text: `Without a Claude key, Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to chat freely; it stays on this device.`,
+      // the same fact Settings, Integrations and the landing page's questions state (components/settings/claudeAvailability)
+      text: `Claude is not set up in this copy of Orbit, so the chat understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES}`,
       href: SETTINGS_ROUTE,
     };
   if (!llmFeatures(p).chat)

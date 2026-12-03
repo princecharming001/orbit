@@ -29,7 +29,9 @@ import {
   SendManyPage,
   SettingsPage,
 } from './pages/lazyPages';
+import { NotFoundPage } from './pages/NotFound';
 import { onboardingPath } from './pages/onboardingPath';
+import { RouteTitle } from './RouteTitle';
 import { SessionProvider, useSession } from './state/session';
 import { Spinner, ToastProvider } from './ui';
 
@@ -83,6 +85,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
         <ChatEngineProvider engine={chatEngine}>
           <ToastProvider>
             <AccountSync />
+            {/* the tab's title follows the page ("People, Orbit") */}
+            <RouteTitle />
             {/* the browser ran out of space, or another tab changed the database: said plainly, with Reload */}
             <StorageNotice />
             <Suspense fallback={<PageLoading />}>
@@ -130,7 +134,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                     <Route path="/settings" element={<SettingsPage />} />
                     <Route path="/settings/:section" element={<SettingsPage />} />
                   </Route>
-                  <Route path="*" element={<Navigate to="/" replace />} />
+                  {/* an address Orbit has no page for says so, instead of showing some other page */}
+                  <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </RoutesBoundary>
             </Suspense>

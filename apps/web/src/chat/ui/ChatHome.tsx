@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { ActivityLine } from '../../components/ActivityLine';
 import { CurrentJobPlan } from '../../components/CurrentJobPlan';
 import { NextChatLine } from '../../components/NextChatLine';
+import { firstStepId, useFirstTarget, withFirstStep } from '../../components/onboarding/firstStep';
 import { ReadinessBanner } from '../../components/sync/ReadinessChip';
 import { isAccountMode } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
@@ -33,7 +34,12 @@ export function ChatHome() {
   const status = useHomeStatus();
   const [stripDismissed, dismissStrip] = useConnectStripDismissed(user?.id);
   // an account with nobody in it gets three starter chips; the full set comes once there are people
-  const chips = status.ready ? homeChips(engine.chips(), status.empty) : [];
+  // with nobody in it yet, the chip for the company they named in setup comes first, filled: do this one first
+  const firstTarget = useFirstTarget(user?.id);
+  const chips = status.ready
+    ? withFirstStep(homeChips(engine.chips(), status.empty), status.empty, firstTarget)
+    : [];
+  const primaryChip = firstStepId(chips, status.empty && !status.demo);
   const statusLine = homeStatusLine(status);
   const showStrip =
     status.ready &&
@@ -202,7 +208,11 @@ export function ChatHome() {
                   <button
                     key={c.id}
                     type="button"
-                    className="glass glass-hover type-chip min-h-11 sm:min-h-10 px-3.5 sm:px-4 rounded-full text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 text-center"
+                    className={cx(
+                      'glass glass-hover type-chip min-h-11 sm:min-h-10 px-3.5 sm:px-4 rounded-full text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 text-center',
+                      c.id === primaryChip && 'bg-ink! border-ink! text-white! hover:bg-ink-2!',
+                    )}
+                    data-primary={c.id === primaryChip || undefined}
                     onClick={() =>
                       // a chip that needs a file opens the picker; the file then goes in like a "+" attachment
                       c.message
@@ -223,8 +233,9 @@ export function ChatHome() {
           {chips.some((c) => c.tool === 'import_linkedin' && !c.message) && (
             // the chip opens a file picker: which file it wants is said before the picker opens
             <p className="mt-2.5 text-center text-[12.5px] text-ink-3" data-testid="linkedin-chip-hint">
-              {chips.find((c) => c.tool === 'import_linkedin')?.label}: pick Connections.csv, or the whole
-              zip, from LinkedIn. On LinkedIn: Settings, Data privacy, Get a copy of your data, Connections.
+              {chips.find((c) => c.tool === 'import_linkedin')?.label}: on a computer, open LinkedIn, then
+              Settings, Data privacy, Get a copy of your data, Connections. LinkedIn emails the file in about
+              ten minutes. Pick Connections.csv, or the whole zip, here.
             </p>
           )}
           <input

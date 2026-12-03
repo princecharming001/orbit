@@ -282,12 +282,7 @@ export const createDraft = defineTool({
         'Cold LinkedIn-only contact: skip writes the first message now; start only shows the choice again.',
       ),
     channel: channelInput,
-    again: z
-      .boolean()
-      .optional()
-      .describe(
-        'Only when the student says to write a second thank-you after being told they already sent one.',
-      ),
+    again: z.boolean().optional().describe('Only when the student asks for a second thank-you.'),
     ...inputsSchema,
   }),
   capabilities: [

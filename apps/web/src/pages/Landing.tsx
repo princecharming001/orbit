@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Logo } from '../components/AppShell';
 import { BoardPreview, DraftsPreview, Point, PrepShowcase, Stage } from '../components/landing/Showcase';
 import { TrustedBy } from '../components/landing/TrustedBy';
+import { claudeFaqAnswer } from '../components/settings/claudeAvailability';
 import { db } from '../db/schema';
 import { createLocalUser, leaveDemoForOwnSetup, savedProfiles } from '../engine/account';
 import { DEMO_USER_ID, demoResetPrompt, loadDemo } from '../engine/demo';
@@ -15,7 +16,7 @@ import { envGoogleClientId } from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
 import { whenOnline } from '../state/useOnline';
-import { Avatar, Button, Chip, cx, Spinner } from '../ui';
+import { Avatar, Button, Chip, cx, Modal, Spinner } from '../ui';
 import { onboardingPath } from './onboardingPath';
 
 // the interactive map draws on a canvas with the app's map engine: loaded after the page itself (and, with no
@@ -34,8 +35,11 @@ export function Landing() {
     async () => ({ for: userId, user: userId ? ((await db.users.get(userId)) ?? null) : null }),
     [userId],
   );
-  const resolving = loading || !stored || stored.for !== userId;
+  // the profiles saved in this browser (after a Log out there is one, and "Get started" must not quietly make a second)
+  const saved = useLiveQuery(() => savedProfiles(DEMO_USER_ID), []);
+  const resolving = loading || !stored || stored.for !== userId || saved === undefined;
   const user = resolving ? undefined : (stored?.user ?? undefined);
+  const [askingNew, setAskingNew] = useState(false);
   const [busy, setBusy] = useState<string | undefined>();
   // the page promises only what this build does: Gmail and Calendar only when this build can connect them
   const google = !!envGoogleClientId();
@@ -57,23 +61,26 @@ export function Landing() {
     await setUserId(u.id);
     nav('/');
   };
-  const start = async () => {
+  const start = async (opts: { fresh?: boolean } = {}) => {
     if (resolving) return;
     // the demo holds nothing of the student's: their own setup replaces it
     if (isDemo) {
       setBusy('Clearing the demo…');
       const u = await leaveDemoForOwnSetup();
       await setUserId(u.id);
-      nav(onboardingPath(2));
+      nav(onboardingPath(2), { replace: true });
       return;
     }
     // An existing user continues where they are; only a first visit creates a new local profile.
     if (onboarded) return nav('/');
     if (midSetup && user) return nav(onboardingPath(user.onboardingStep));
+    // Logged out of a profile saved in this browser: say so before a second, empty one is made
+    if (!opts.fresh && !account.mode && !userId && saved?.length) return setAskingNew(true);
+    setAskingNew(false);
     setBusy('Creating your space…');
     const u = await createLocalUser();
     await setUserId(u.id);
-    nav(onboardingPath(2));
+    nav(onboardingPath(2), { replace: true });
   };
   const startLabel = isDemo
     ? 'Set up Orbit for me'
@@ -84,7 +91,7 @@ export function Landing() {
         : 'Get started';
   const primaryCta = (size: 'md' | 'lg' = 'md', variant: 'dark' | 'secondary' = 'dark') =>
     resolving ? null : (
-      <Button size={size} variant={variant} onClick={start} disabled={!!busy}>
+      <Button size={size} variant={variant} onClick={() => void start()} disabled={!!busy}>
         {startLabel}
       </Button>
     );
@@ -104,7 +111,6 @@ export function Landing() {
     );
   // a build with Orbit accounts: someone who has one signs in with Google and lands in their own Orbit. Without
   // accounts, someone who logged out gets back to the profile saved in this browser (never a second, empty one).
-  const saved = useLiveQuery(() => savedProfiles(DEMO_USER_ID), []);
   const logIn =
     account.mode && !account.signedIn ? (
       <Button
@@ -132,6 +138,27 @@ export function Landing() {
           <Spinner className="border-white/30 border-t-white" /> {busy}
         </div>
       )}
+      {/* after Log out: the profile saved in this browser is the one way back; a new, empty one is a choice */}
+      <Modal open={askingNew} onClose={() => setAskingNew(false)} title="You already have a profile here">
+        <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="landing-saved-ask">
+          <p>
+            {saved?.[0]?.fullName || 'Your profile'} is saved in this browser, with everything in it. Log in
+            to pick up where you left off, or start a new, empty profile.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button variant="primary" onClick={() => nav('/login')} data-testid="landing-saved-login">
+              Log in
+            </Button>
+            <Button
+              onClick={() => void start({ fresh: true })}
+              disabled={!!busy}
+              data-testid="landing-saved-new"
+            >
+              Start a new profile
+            </Button>
+          </div>
+        </div>
+      </Modal>
       <header className="sticky top-0 z-40 bg-page/85 backdrop-blur-md">
         <div className="max-w-[1280px] mx-auto px-5 md:px-8 h-16 flex items-center gap-3">
           <a href="#top" className="inline-flex items-center gap-2" aria-label="Orbit">
@@ -162,7 +189,7 @@ export function Landing() {
                   </Button>
                 </span>
                 {logIn}
-                <Button variant="dark" onClick={start} disabled={!!busy}>
+                <Button variant="dark" onClick={() => void start()} disabled={!!busy}>
                   Set up Orbit for me
                 </Button>
               </>
@@ -173,12 +200,15 @@ export function Landing() {
             ) : (
               <>
                 {logIn}
+                {/* below 400 px the three buttons are wider than the screen: the hero has the demo button too */}
                 {!midSetup && (
-                  <Button variant="secondary" onClick={demo} disabled={!!busy}>
-                    Try the demo
-                  </Button>
+                  <span className="hidden min-[400px]:inline">
+                    <Button variant="secondary" onClick={demo} disabled={!!busy}>
+                      Try the demo
+                    </Button>
+                  </span>
                 )}
-                <Button variant="dark" onClick={start} disabled={!!busy}>
+                <Button variant="dark" onClick={() => void start()} disabled={!!busy}>
                   {startLabel}
                 </Button>
               </>
@@ -247,7 +277,7 @@ export function Landing() {
           >
             <Suspense
               fallback={
-                <div className="h-[600px] rounded-[20px] border border-line bg-canvas animate-pulse" />
+                <div className="h-[600px] rounded-[20px] border border-line bg-canvas motion-safe:animate-pulse" />
               }
             >
               <NetworkDemo />
@@ -367,7 +397,7 @@ export function Landing() {
                 ],
                 [
                   'Is it safe for my LinkedIn account?',
-                  "Orbit keeps to a person's pace: at most 10 LinkedIn messages a day unless you change it, three days between messages to one person, and it slows down the moment LinkedIn asks.",
+                  "Orbit keeps to a person's pace: at most 10 LinkedIn messages a day (you can set it lower), three days between messages to one person, and it slows down the moment LinkedIn asks.",
                 ],
                 [
                   'What happens to my LinkedIn data?',
@@ -377,10 +407,7 @@ export function Landing() {
                   'Can I look around before connecting anything?',
                   "Yes. Try the demo opens Orbit on a made-up student's season: their network, drafts, board and prep, with nothing real in it.",
                 ],
-                [
-                  'Do I need an AI key?',
-                  'No. Orbit comes with AI drafting to get you started, and you can add your own Claude key any time.',
-                ],
+                ['Do I need an AI key?', claudeFaqAnswer()],
                 [
                   'Why would I use this when I have Claude?',
                   'Claude starts every chat knowing nothing about you. Orbit reads your LinkedIn, and Gmail and Calendar if you connect them, so it knows who you actually know and how well. It finds the warmest way in to the person you want to meet, writes from your real history with them, and remembers every follow-up.',
@@ -493,27 +520,7 @@ export function Landing() {
         </div>
         <div className="max-w-[1280px] mx-auto px-5 md:px-12 pb-8 text-[13px] text-ink-3">
           © {new Date().getFullYear()} Orbit
-          {/* their licenses ask for credit where the photos are used (public/people/LICENSE.md) */}
-          <span className="block mt-1 text-[11.5px]" data-testid="photo-credit">
-            Photos: Sam Altman by TechCrunch,{' '}
-            <a
-              href="https://creativecommons.org/licenses/by/2.0/"
-              target="_blank"
-              rel="noreferrer noopener"
-              className="underline underline-offset-2 hover:text-ink"
-            >
-              CC BY 2.0
-            </a>
-            ; Elon Musk by Debbie Rowe,{' '}
-            <a
-              href="https://creativecommons.org/licenses/by-sa/3.0/"
-              target="_blank"
-              rel="noreferrer noopener"
-              className="underline underline-offset-2 hover:text-ink"
-            >
-              CC BY-SA 3.0
-            </a>
-          </span>
+          {/* every face on this page is made up (public/demo-faces): there is nobody to credit */}
         </div>
       </footer>
     </div>
@@ -757,12 +764,12 @@ function HowItWorks({ google }: { google: boolean }) {
               You
             </span>
             <span className="flow-line w-9" aria-hidden />
-            <Avatar name="Sam Altman" src={realFace('sam-altman')} size={32} />
+            <Avatar name="Daniel Okafor" src={demoFace('Daniel')} size={32} />
             <span className="flow-line w-9" style={{ ['--flow-delay' as string]: '1.4s' }} aria-hidden />
-            <Avatar name="Elon Musk" src={realFace('elon-musk')} size={32} />
+            <Avatar name="Maya Chen" src={demoFace('Maya')} size={32} />
           </div>
           <div className="mt-5 flex items-center justify-center gap-2 text-[12px]">
-            <span className="text-ink-3">Via Sam</span>
+            <span className="text-ink-3">Via Daniel</span>
             <Chip tone="good" className="h-[20px] text-[11px]">
               Strong · 74
             </Chip>
@@ -776,8 +783,8 @@ function HowItWorks({ google }: { google: boolean }) {
       visual: (
         <StepPanel>
           <div className="flex items-center gap-2 text-[11.5px] text-ink-3">
-            <Avatar name="Elon Musk" src={realFace('elon-musk')} size={18} />
-            To Elon Musk
+            <Avatar name="Maya Chen" src={demoFace('Maya')} size={18} />
+            To Maya Chen
           </div>
           <p className="mt-1.5 text-[12px] leading-[1.45] text-ink-2 line-clamp-2">
             Thanks for Friday, and for the tip on telling one project story.
@@ -802,7 +809,7 @@ function HowItWorks({ google }: { google: boolean }) {
             <span className="absolute left-[5px] top-2 bottom-2 w-px bg-line" aria-hidden />
             {[
               { when: 'Tue 1:55', what: 'Prep deck ready', tone: 'var(--color-accent)' },
-              { when: 'Tue 2:00', what: 'Chat with Elon', tone: 'var(--color-ink)' },
+              { when: 'Tue 2:00', what: 'Chat with Maya', tone: 'var(--color-ink)' },
               { when: 'Wed', what: 'Thank-you drafted', tone: 'var(--color-good)' },
               { when: 'Later', what: 'Check-in if quiet', tone: 'var(--color-warn)' },
             ].map((e) => (
@@ -878,7 +885,7 @@ const PROMISES = [
   {
     icon: Gauge,
     title: 'LinkedIn-safe pace',
-    text: 'At most 10 LinkedIn messages a day unless you change it, three days between messages to one person, and a warm-up before writing to a stranger.',
+    text: 'At most 10 LinkedIn messages a day (you can set it lower), three days between messages to one person, and a warm-up before writing to a stranger.',
   },
   {
     icon: HardDrive,
@@ -891,9 +898,6 @@ const PROMISES = [
     text: 'Export or delete everything from Settings, any time. Anyone can ask to be left out of research.',
   },
 ] as const;
-
-/** A real public figure's photo (public/people, each credited in the footer under its own license). */
-const realFace = (slug: string) => `${import.meta.env.BASE_URL}people/${slug}.webp`;
 
 /** The demo's made-up people, as a row of faces beside the last call to action. */
 function DemoFaces() {
@@ -914,12 +918,6 @@ function DemoFaces() {
           </span>
         ))}
       </div>
-      <p
-        className="mt-3 text-[13px] text-white/65 max-w-[300px] text-balance lg:ml-auto"
-        data-testid="lp-students-line"
-      >
-        XXX students are already using Orbit to land jobs.
-      </p>
     </div>
   );
 }

@@ -1,11 +1,18 @@
-import type { OwnWordsKey, Resume, TargetCompany, User, RecruitingGoals as UserGoals } from '@orbit/core';
+import type {
+  GoalKind,
+  OwnWordsKey,
+  Resume,
+  TargetCompany,
+  User,
+  RecruitingGoals as UserGoals,
+} from '@orbit/core';
 import {
   currentJobInput,
+  GOAL_KINDS,
   OWN_WORDS_MAX,
   OWN_WORDS_QUESTIONS,
   ownWordsOf,
   parseCurrentJob,
-  yearLabel,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -23,7 +30,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { settingById } from '../chat/settingsMap';
 import { AccountSection, ResumeProfileOffer } from '../components/account/AccountSettings';
@@ -32,6 +39,7 @@ import { MeetingLinkRow, MeetRow, ZoomRow } from '../components/CallAppRows';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { LinkedInLiveCard } from '../components/ConnectorCards';
+import { EmailTypoHint } from '../components/EmailTypoHint';
 import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow';
 import { openMorningBrief } from '../components/MorningBrief';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
@@ -48,6 +56,9 @@ import {
   useConnectorReport,
   useConnectorReports,
 } from '../components/settings/Connector';
+import { claudeRowState, claudeSentence, claudeState } from '../components/settings/claudeAvailability';
+import { DataActions } from '../components/settings/DataActions';
+import { activeKinds, KEEP_ONE_KIND, syncGoalKinds, toggleKind } from '../components/settings/goalKinds';
 import {
   CardFields,
   FLAT_ROWS,
@@ -57,25 +68,30 @@ import {
   SettingsRow,
   SettingsStack,
 } from '../components/settings/kit';
+import { LimitRow } from '../components/settings/LimitRow';
 import { OutreachCoach } from '../components/settings/OutreachCoach';
 import { PhoneSetting } from '../components/settings/PhoneSetting';
 import { TextsRow } from '../components/TextsRow';
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
+import { companyNote, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import {
   cycleOptions,
+  cycleProblem,
+  gradYearChoices,
   INDUSTRY_OPTIONS,
   LOCATION_OPTIONS,
   listField,
   MAJOR_OPTIONS,
   ROLE_OPTIONS,
   suggestFrom,
+  yearChoiceLabel,
 } from '../data/options';
-import { schoolDomainFor, suggestSchools } from '../data/schools';
+import { cleanLinkedInUrl, emailProblem, linkedInLinkProblem } from '../data/profileInput';
+import { domainFollowsSchool, schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
-import { deleteAllData, exportAllData, exportFilename } from '../engine/account';
 import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
-import { demoResetPrompt, loadDemo } from '../engine/demo';
+import { GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals } from '../engine/goals';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
 import { setMorningBrief } from '../engine/morning';
 import { saveOwnWords } from '../engine/ownWords';
@@ -130,12 +146,12 @@ import {
   Switch,
   Textarea,
   useToast,
-  useWorking,
   Working,
 } from '../ui';
 import { ChipsField } from '../ui/ChipsField';
 import { Suggest } from '../ui/Suggest';
 import { CostsSection } from './settings/Costs';
+import { useAutosave } from './settings/useAutosave';
 import { VoiceSection } from './settings/Voice';
 
 /** The section with the LinkedIn import, the resume and the Claude key (its route keeps the older name). */
@@ -358,46 +374,6 @@ type ProfileForm = {
 };
 
 /**
- * Settings save as they are made, like Limits and schedule: an edit is written a moment after the typing stops, and
- * at once when the section closes or the tab hides, so leaving the page or reloading never loses it. `valid` holds a
- * save back (an empty name) and the page says why.
- */
-function useAutosave<T>(
-  value: T,
-  save: (v: T) => Promise<unknown>,
-  valid = true,
-): 'saved' | 'saving' | 'held' {
-  const json = JSON.stringify(value);
-  const [savedJson, setSavedJson] = useState(json);
-  const latest = useRef({ value, json, save, valid, savedJson });
-  latest.current = { value, json, save, valid, savedJson };
-  const flush = () => {
-    const l = latest.current;
-    if (!l.valid || l.json === l.savedJson) return;
-    latest.current.savedJson = l.json;
-    l.save(l.value)
-      .then(() => setSavedJson(l.json))
-      .catch(() => undefined);
-  };
-  useEffect(() => {
-    if (!valid || json === savedJson) return;
-    const t = setTimeout(flush, 500);
-    return () => clearTimeout(t);
-  });
-  useEffect(() => {
-    const hidden = () => document.visibilityState === 'hidden' && flush();
-    window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', hidden);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      document.removeEventListener('visibilitychange', hidden);
-      flush();
-    };
-  }, []);
-  return !valid ? 'held' : json === savedJson ? 'saved' : 'saving';
-}
-
-/**
  * How an autosaving section stands: a word while it saves, and a short line when it cannot ("Add your name to
  * save."). Once saved it shows nothing; screen readers still hear that changes save as they are made. `quiet`: a
  * second one on the page says only "Saved" to them.
@@ -448,33 +424,68 @@ function Profile() {
     degree: user.degree ?? '',
     majors: user.majors.join(', '),
     currentCity: user.currentCity ?? '',
-    linkedinUrl: user.linkedinUrl ?? '',
+    // a link saved before links were checked (a script address, another site) reads as empty, never as a link
+    linkedinUrl: cleanLinkedInUrl(user.linkedinUrl) ?? '',
     timezone: user.timezone,
   }));
   // a profile link or photo LinkedIn fills in while this page is open shows up without a reload
   useEffect(() => {
-    if (user.linkedinUrl && !f.linkedinUrl) setF((cur) => ({ ...cur, linkedinUrl: user.linkedinUrl! }));
+    const clean = cleanLinkedInUrl(user.linkedinUrl);
+    if (clean && !f.linkedinUrl) setF((cur) => ({ ...cur, linkedinUrl: clean }));
   }, [user.linkedinUrl]);
+  // a stored value that is not a LinkedIn profile address is removed once seen here
+  useEffect(() => {
+    if (user.linkedinUrl && !cleanLinkedInUrl(user.linkedinUrl))
+      void updateProfile(user.id, { linkedinUrl: '' }).catch(() => undefined);
+  }, [user.id, user.linkedinUrl]);
   const nameMissing = !f.fullName.trim();
+  // an email or link that is not valid is not saved; the rest of the form still is, and the field says why
+  const emailMessage = emailProblem(f.email);
+  const linkMessage = linkedInLinkProblem(f.linkedinUrl);
   const state = useAutosave(
     f,
-    (v) =>
-      updateProfile(user.id, {
-        ...v,
+    (v) => {
+      const { email, linkedinUrl, ...rest } = v;
+      return updateProfile(user.id, {
+        ...rest,
+        // left out, an invalid email or link keeps the saved one
+        ...(emailProblem(email) ? {} : { email }),
+        ...(linkedInLinkProblem(linkedinUrl) ? {} : { linkedinUrl: linkedinUrl || undefined }),
         majors: splitList(v.majors),
         schoolDomain: v.schoolDomain || undefined,
-        linkedinUrl: v.linkedinUrl || undefined,
         graduationYear: v.graduationYear || undefined,
         degree: v.degree || undefined,
-      }),
+      });
+    },
     !nameMissing,
   );
   const zones = timeZones(f.timezone);
   const now = new Date();
-  const firstYear = now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
-  const grad = /\b(MBA|MS|MENG|PHD)\b/i.test(f.degree);
-  const years = Array.from({ length: /PHD/i.test(f.degree) ? 6 : grad ? 2 : 4 }, (_, i) => firstYear + i);
-  if (f.graduationYear && !years.includes(f.graduationYear)) years.unshift(f.graduationYear);
+  // seniors and recent graduates are here too, and so are the years a master's or a PhD runs to
+  const years = gradYearChoices(now, f.degree || undefined, f.graduationYear || undefined);
+  // the school email domain follows the school unless the student wrote it: the domain of the school last seen here
+  const schoolSeen = useRef(user.school);
+  useEffect(() => {
+    if (f.school === schoolSeen.current) return;
+    const school = f.school;
+    let stale = false;
+    void (async () => {
+      const next = await schoolDomainFor(school);
+      // a school the list does not know (half typed) changes nothing
+      if (stale || !next) return;
+      const had = await schoolDomainFor(schoolSeen.current);
+      if (stale) return;
+      schoolSeen.current = school;
+      setF((cur) =>
+        domainFollowsSchool(cur.schoolDomain, cur.email, had) && cur.schoolDomain !== next
+          ? { ...cur, schoolDomain: next }
+          : cur,
+      );
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [f.school]);
   return (
     <>
       <SettingsHeader title="Profile" aside={<SaveState state={state} held="Add your name to save." />} />
@@ -501,9 +512,25 @@ function Profile() {
               <Label htmlFor="profile-email">Email</Label>
               <Input
                 id="profile-email"
+                type="email"
                 value={f.email}
                 onChange={(e) => setF({ ...f, email: e.target.value })}
+                aria-invalid={!!emailMessage}
+                aria-describedby={emailMessage ? 'profile-email-error' : undefined}
+                autoComplete="email"
+                data-testid="profile-email"
               />
+              {emailMessage ? (
+                <p
+                  id="profile-email-error"
+                  className="mt-1 text-[12px] text-bad"
+                  data-testid="profile-email-error"
+                >
+                  {emailMessage} Your last good one stays saved.
+                </p>
+              ) : (
+                <EmailTypoHint email={f.email} onFix={(email) => setF({ ...f, email })} />
+              )}
             </div>
             <div>
               <Label htmlFor="profile-linkedin">LinkedIn profile link</Label>
@@ -511,7 +538,21 @@ function Profile() {
                 id="profile-linkedin"
                 value={f.linkedinUrl}
                 onChange={(e) => setF({ ...f, linkedinUrl: e.target.value })}
+                placeholder="linkedin.com/in/your-name"
+                aria-invalid={!!linkMessage}
+                aria-describedby={linkMessage ? 'profile-linkedin-error' : undefined}
+                autoComplete="off"
+                data-testid="profile-linkedin"
               />
+              {linkMessage && (
+                <p
+                  id="profile-linkedin-error"
+                  className="mt-1 text-[12px] text-bad"
+                  data-testid="profile-linkedin-error"
+                >
+                  {linkMessage} Your last good one stays saved.
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="profile-city">City</Label>
@@ -560,13 +601,8 @@ function Profile() {
                 id="profile-school"
                 value={f.school}
                 onChange={(school) => setF({ ...f, school })}
-                suggest={suggestSchools}
+                suggest={(q) => suggestSchools(q, 8, { email: f.email })}
                 minChars={2}
-                onPick={(s) =>
-                  void schoolDomainFor(s.value).then(
-                    (d) => d && !f.schoolDomain && setF((cur) => ({ ...cur, schoolDomain: d })),
-                  )
-                }
                 placeholder="Start typing your school"
                 data-testid="profile-school"
               />
@@ -591,7 +627,7 @@ function Profile() {
                 <option value="">Choose your year</option>
                 {years.map((y) => (
                   <option key={y} value={String(y)}>
-                    {y} ({yearLabel(y, f.degree || undefined, now)} now)
+                    {y} ({yearChoiceLabel(y, f.degree || undefined, now)} now)
                   </option>
                 ))}
               </Select>
@@ -685,8 +721,6 @@ function timeZones(current: string): string[] {
 const roles = listField(ROLE_OPTIONS);
 const industries = listField(INDUSTRY_OPTIONS);
 const locations = listField(LOCATION_OPTIONS);
-const cycles = cycleOptions();
-
 function Goals() {
   const user = useSession().user!;
   // null: no goals saved (nothing to edit); undefined: still reading
@@ -718,23 +752,52 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
     targetLocations: goals.targetLocations.join(', '),
   }));
   const [company, setCompany] = useState('');
+  // what they are working toward (Recruiting, Fundraising, ...), the same goals setup made; recruiting while none exist
+  const goalRows = useLiveQuery(() => listGoals(user.id), [user.id]);
+  const kinds = goalRows ? activeKinds(goalRows) : undefined;
+  const [kindNote, setKindNote] = useState<string>();
+  const [kindBusy, setKindBusy] = useState(false);
+  const toggleGoalKind = async (kind: GoalKind) => {
+    if (!kinds || kindBusy) return;
+    const { next, blocked } = toggleKind(kinds, kind);
+    setKindNote(blocked ? KEEP_ONE_KIND : undefined);
+    if (blocked) return;
+    setKindBusy(true);
+    try {
+      await syncGoalKinds(user, next);
+    } catch (e) {
+      setKindNote(e instanceof Error ? e.message : 'That did not save. Try again.');
+    } finally {
+      setKindBusy(false);
+    }
+  };
+  // the cycle and the kinds of work are for recruiting; they show whenever it is on (and while this is still loading)
+  const recruiting = !kinds || kinds.includes('recruiting');
+  const [workNote, setWorkNote] = useState<string>();
+  // the cycles to offer fit the date and the student's year (a senior is shown full-time first)
+  const cycles = useMemo(() => cycleOptions(new Date(), user.graduationYear), [user.graduationYear]);
+  // a gentle word about a cycle that reads like nothing ("banana"), once they leave the box; it never blocks saving
+  const [cycleTouched, setCycleTouched] = useState(false);
+  const cycleNote = cycleTouched ? cycleProblem(f.cycleLabel) : undefined;
   const toast = useToast();
   // "Evercore, Lazard" adds two companies
   const addCompany = async (picked?: string) => {
     // take the text now and clear the box at once, so a company typed while this one saves is kept
     const value = picked ?? company;
     setCompany('');
+    // a name longer than a company's is not added (a pasted paragraph is not a company)
+    const { ok, tooLong } = splitCompanyInput(value);
     let r: Awaited<ReturnType<typeof addTargetCompanies>>;
     try {
-      r = await addTargetCompanies(user.id, value);
+      r = await addTargetCompanies(user.id, ok.join('\n'));
     } catch (e) {
       setCompany((current) => current || value);
       throw e;
     }
-    if (r.duplicates.length)
-      toast.push({
-        text: `${r.duplicates.join(', ')} ${r.duplicates.length === 1 ? 'is' : 'are'} already on your list.`,
-      });
+    // one that Orbit has never heard of is added as typed, with a word to check the spelling (a pick is a known one)
+    const unknown = picked ? [] : await unknownCompanies(r.added);
+    const text = companyNote({ duplicates: r.duplicates, tooLong, unknown });
+    if (text) toast.push({ text, ttl: 6000 });
   };
   const split = splitList;
   // the ambition lives on the same row and may have changed elsewhere: saveGoals keeps the stored one
@@ -754,30 +817,91 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
         <SettingsCard title="What you're going for">
           <CardFields>
             <div className="@[40rem]:col-span-2">
-              <Label htmlFor="goals-cycle">Recruiting cycle</Label>
-              <Suggest
-                id="goals-cycle"
-                value={f.cycleLabel}
-                onChange={(cycleLabel) => setF({ ...f, cycleLabel })}
-                suggest={(q) =>
-                  suggestFrom(
-                    cycles.map((c) => c.value),
-                    q,
-                  ).map((s) => cycles.find((c) => c.value === s.value) ?? s)
-                }
-                initial={cycles}
-                minChars={0}
-                data-testid="goals-cycle"
-              />
+              <Label>What you're working toward</Label>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Goals" data-testid="goals-kinds">
+                {GOAL_KINDS.map((k) => {
+                  const on = !!kinds?.includes(k);
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={!kinds || kindBusy}
+                      title={GOAL_KIND_TITLES[k]}
+                      onClick={() => void toggleGoalKind(k)}
+                      className={cx(
+                        'h-9 px-3.5 rounded-[6px] border text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 disabled:opacity-60',
+                        on
+                          ? 'bg-ink text-white border-ink'
+                          : 'bg-canvas border-line text-ink-2 hover:bg-canvas-2 hover:text-ink',
+                      )}
+                      data-testid={`settings-goal-${k}`}
+                    >
+                      {GOAL_KIND_LABELS[k]}
+                    </button>
+                  );
+                })}
+              </div>
+              {kindNote ? (
+                <p className="mt-1.5 text-[12.5px] text-ink-3" role="status" data-testid="goals-kinds-note">
+                  {kindNote}
+                </p>
+              ) : null}
             </div>
-            <div className="@[40rem]:col-span-2">
-              <Label>What kind of work</Label>
-              <FunctionPicker
-                value={f.targetFunctions}
-                onChange={(targetFunctions) => setF({ ...f, targetFunctions })}
-                testIdPrefix="settings-fn"
-              />
-            </div>
+            {recruiting && (
+              <>
+                <div className="@[40rem]:col-span-2">
+                  <Label htmlFor="goals-cycle">Recruiting cycle</Label>
+                  {/* focusout bubbles: leaving the box says the cycle is done */}
+                  <div onBlur={() => setCycleTouched(true)}>
+                    <Suggest
+                      id="goals-cycle"
+                      value={f.cycleLabel}
+                      onChange={(cycleLabel) => setF({ ...f, cycleLabel })}
+                      suggest={(q) =>
+                        suggestFrom(
+                          cycles.map((c) => c.value),
+                          q,
+                        ).map((s) => cycles.find((c) => c.value === s.value) ?? s)
+                      }
+                      initial={cycles}
+                      minChars={0}
+                      data-testid="goals-cycle"
+                    />
+                  </div>
+                  {cycleNote ? (
+                    <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="goals-cycle-note">
+                      {cycleNote}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="@[40rem]:col-span-2">
+                  <Label>What kind of work</Label>
+                  <FunctionPicker
+                    value={f.targetFunctions}
+                    onChange={(targetFunctions) => {
+                      // setup asks for one, so the last one cannot be switched off here either
+                      if (!targetFunctions.length) {
+                        setWorkNote('Keep at least one kind of work on.');
+                        return;
+                      }
+                      setWorkNote(undefined);
+                      setF({ ...f, targetFunctions });
+                    }}
+                    testIdPrefix="settings-fn"
+                  />
+                  {workNote ? (
+                    <p
+                      className="mt-1.5 text-[12.5px] text-ink-3"
+                      role="status"
+                      data-testid="goals-work-note"
+                    >
+                      {workNote}
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            )}
             <div className="@[40rem]:col-span-2">
               <Label htmlFor="goals-roles">Target roles</Label>
               <ChipsField
@@ -1507,21 +1631,38 @@ function ClaudeCard() {
   const usage = todaysLlmUsage(prefs);
   const reqCap = dailyLlmCaps(prefs).requests;
   const keySaved = !!prefs.anthropicApiKey;
+  // one true statement about whether Claude works here, the same one the chat home and the landing page give
+  const claude = claudeState();
+  const on = claude === 'key' || claude === 'included';
   return (
     <ConnectorRow
       testId="settings-claude"
       mark={<AppMark logo="claude.ai">AI</AppMark>}
       name="Claude"
-      line="Writes your drafts and answers in the chat."
+      line={
+        on
+          ? 'Writes your drafts and answers in the chat.'
+          : claude === 'paused'
+            ? 'Paused for now. Drafts use templates.'
+            : claude === 'off'
+              ? 'Off for the chat.'
+              : 'Not set up in this copy of Orbit.'
+      }
       panel={panel}
-      state={{ tone: 'good', label: keySaved ? 'Your key' : 'Built in' }}
+      state={claudeRowState(claude)}
     >
       <PanelBody
         status={
           <RowStatus testId="ai-chat-row">
-            <Check size={12} />{' '}
-            {keySaved ? `Key saved. ${usage.requests} of ${reqCap}` : `Built in. ${usage.requests}`}{' '}
-            {usage.requests === 1 && !keySaved ? 'request' : 'requests'} today
+            {on ? (
+              <>
+                <Check size={12} />{' '}
+                {keySaved ? `Key saved. ${usage.requests} of ${reqCap}` : `Built in. ${usage.requests}`}{' '}
+                {usage.requests === 1 && !keySaved ? 'request' : 'requests'} today
+              </>
+            ) : (
+              claudeSentence(claude)
+            )}
           </RowStatus>
         }
         actions={
@@ -1690,54 +1831,32 @@ function PaceAndLimits() {
           plain
         />
       </SettingsRow>
-      <SettingsRow
-        htmlFor="lim-gmail"
+      {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
+      <LimitRow
+        id="lim-gmail"
         label="Emails per day"
-        control={
-          <Input
-            id="lim-gmail"
-            type="number"
-            min={1}
-            max={LIMIT_RANGES.dailySendCapGmail[1]}
-            value={settings.dailySendCapGmail}
-            onChange={(e) => upd({ dailySendCapGmail: Number(e.target.value) })}
-            className={LIMIT_FIELD}
-          />
-        }
+        range={LIMIT_RANGES.dailySendCapGmail}
+        unit="a day"
+        value={settings.dailySendCapGmail}
+        onChange={(v) => upd({ dailySendCapGmail: v })}
+        className={LIMIT_FIELD}
       />
-      <SettingsRow
-        htmlFor="lim-li"
+      <LimitRow
+        id="lim-li"
         label="LinkedIn messages per day"
-        control={
-          <Input
-            id="lim-li"
-            type="number"
-            min={1}
-            max={LIMIT_RANGES.dailySendCapLinkedin[1]}
-            value={settings.dailySendCapLinkedin}
-            onChange={(e) => upd({ dailySendCapLinkedin: Number(e.target.value) })}
-            className={LIMIT_FIELD}
-          />
-        }
+        range={LIMIT_RANGES.dailySendCapLinkedin}
+        unit="a day"
+        value={settings.dailySendCapLinkedin}
+        onChange={(v) => upd({ dailySendCapLinkedin: v })}
+        className={LIMIT_FIELD}
       />
-      <SettingsRow
-        htmlFor="lim-bumps"
+      <LimitRow
+        id="lim-bumps"
         label="Follow-ups without a reply"
-        control={
-          <Input
-            id="lim-bumps"
-            type="number"
-            min={0}
-            max={2}
-            value={settings.maxBumps}
-            onChange={(e) =>
-              upd({
-                maxBumps: Math.max(0, Math.min(2, Number(e.target.value))),
-              })
-            }
-            className={LIMIT_FIELD}
-          />
-        }
+        range={LIMIT_RANGES.maxBumps}
+        value={settings.maxBumps}
+        onChange={(v) => upd({ maxBumps: v })}
+        className={LIMIT_FIELD}
       />
     </SettingsCard>
   );
@@ -1749,29 +1868,9 @@ function PaceAndLimits() {
  * the privacy policy's to say, not a fold here.
  */
 function Privacy() {
-  const { user, signOut } = useSession();
+  const { user } = useSession();
   const account = useAccount();
-  const nav = useNavigate();
-  const toast = useToast();
-  const working = useWorking();
   if (!user) return null;
-  const downloadAll = async () => {
-    const out = await exportAllData();
-    const blob = new Blob([JSON.stringify(out, null, 1)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = exportFilename();
-      a.click();
-    } finally {
-      // the click has started the download; release the blob on the next tick
-      setTimeout(() => URL.revokeObjectURL(url), 0);
-    }
-    toast.push({ text: 'Export downloaded.', tone: 'good' });
-  };
   // signed in to an Orbit account: the account's own page (sign out, download, delete) is the one copy
   const signedIn = isAccountMode() && account.signedIn;
   const policy = (
@@ -1801,70 +1900,9 @@ function Privacy() {
     <>
       <SettingsHeader title={isAccountMode() ? 'Account' : 'Data & privacy'} />
       <SettingsStack>
-        <SettingsCard>
-          {isAccountMode() && (
-            <SettingsRow
-              label={<span data-testid="settings-account-email">{user.email}</span>}
-              control={<span className="text-[13px] text-ink-3">Kept in this browser</span>}
-            />
-          )}
-          <SettingsRow
-            label={
-              <TextAction
-                onClick={() => void working.run('export', 'Gathering your data…', downloadAll)}
-                disabled={!!working.busy}
-                testId="settings-export"
-              >
-                {working.busy === 'export' ? 'Gathering your data…' : 'Download my data'}
-              </TextAction>
-            }
-          />
-        </SettingsCard>
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1" id="danger-zone">
-          <DemoResetRow />
-          <TextAction
-            tone="bad"
-            disabled={!!working.busy}
-            onClick={() => {
-              if (!confirm('Delete all Orbit data from this browser? This cannot be undone.')) return;
-              void working.run('delete', 'Deleting your data…', async () => {
-                await deleteAllData();
-                await signOut();
-                nav('/');
-              });
-            }}
-            testId="settings-delete-data"
-          >
-            {working.busy === 'delete' ? 'Deleting…' : 'Delete all data'}
-          </TextAction>
-        </div>
-        {policy}
+        <DataActions policy={policy} showEmail={isAccountMode()} />
       </SettingsStack>
     </>
-  );
-}
-
-/** Replace everything with the demo: at the foot of Data & privacy, since it deletes what the student entered. */
-function DemoResetRow() {
-  const user = useSession().user!;
-  const [busy, setBusy] = useState(false);
-  return (
-    <TextAction
-      tone="quiet"
-      disabled={busy}
-      onClick={async () => {
-        const prompt =
-          demoResetPrompt(user) ??
-          'Reload the demo from scratch? Changes you made to the demo data are lost.';
-        if (!confirm(prompt)) return;
-        setBusy(true);
-        await loadDemo({ reset: true });
-        location.assign(`${import.meta.env.BASE_URL}today`);
-      }}
-      testId="settings-reset-demo"
-    >
-      {busy ? 'Loading demo…' : 'Reset to demo'}
-    </TextAction>
   );
 }
 

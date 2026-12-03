@@ -219,9 +219,15 @@ export default function NetworkDemo() {
                 ref={inputRef}
                 value={query}
                 onChange={(e) => {
-                  setQuery(e.target.value);
+                  const v = e.target.value;
+                  setQuery(v);
                   setOpen(true);
                   setAt(-1);
+                  // something that matches nothing leaves no old answer on screen, or the map turned to it
+                  if (v.trim() && !suggest(v).length) {
+                    setShown(undefined);
+                    setDraftFor(undefined);
+                  }
                 }}
                 onFocus={() => {
                   takeOver();
@@ -320,12 +326,17 @@ export default function NetworkDemo() {
               ))}
             </div>
           </div>
+          {/* on a phone the page scrolls, not this box, so no card is cut at its foot */}
           <div
-            className="flex-1 min-h-[260px] md:min-h-0 max-h-[520px] md:max-h-none overflow-y-auto scroll-thin p-4 sm:p-5"
+            className="flex-1 min-h-[260px] md:min-h-0 md:overflow-y-auto scroll-thin p-4 sm:p-5"
             aria-live="polite"
           >
             {!shown ? (
-              <Idle />
+              query.trim() && !suggestions.length && !auto ? (
+                <NoMatch query={query} />
+              ) : (
+                <Idle />
+              )
             ) : shown.kind === 'company' ? (
               <CompanyPanel key={shown.result.name} r={shown.result} onPick={showPerson} />
             ) : (
@@ -410,19 +421,38 @@ function AutoPill({ auto, onStop }: { auto: boolean; onStop: () => void }) {
     <button
       type="button"
       onClick={onStop}
-      className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full bg-accent-soft text-accent text-[11.5px] font-medium"
-      title="The map is playing sample searches. Click to take over."
+      className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-accent-soft text-accent text-[11.5px] font-medium"
+      title="The map is playing sample searches. Pause it to take over."
+      data-testid="landing-map-pause"
     >
-      <span className="relative flex w-1.5 h-1.5">
-        <span className="absolute inset-0 rounded-full bg-accent animate-ping opacity-60" />
+      <span className="relative flex w-1.5 h-1.5" aria-hidden>
+        <span className="absolute inset-0 rounded-full bg-accent motion-safe:animate-ping opacity-60" />
         <span className="relative w-1.5 h-1.5 rounded-full bg-accent" />
       </span>
       Playing a demo
+      <span className="underline underline-offset-2">Pause</span>
     </button>
   ) : (
     <span className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full border border-line text-ink-3 text-[11.5px]">
       Your turn
     </span>
+  );
+}
+
+/** What was typed matches no company and no person in the sample network. */
+function NoMatch({ query }: { query: string }) {
+  // cut by characters, so a long paste never ends in half an emoji
+  const q = [...query.trim()].slice(0, 40).join('');
+  return (
+    <div
+      className="h-full flex flex-col justify-center text-center px-4 py-8 fade-up"
+      data-testid="landing-map-nomatch"
+    >
+      <p className="text-[15px] text-ink">Nothing matches “{q}”</p>
+      <p className="mt-1 text-[13px] text-ink-3 leading-[1.5]">
+        This sample network has {SAMPLE_PEOPLE.length} people. Try one of the names above.
+      </p>
+    </div>
   );
 }
 
@@ -607,7 +637,7 @@ function Draft({ route, target }: { route: Route; target: string }) {
   const via = route.hops.length > 1 ? SAMPLE_BY_ID.get(route.hops[0]!.id) : undefined;
   const t = SAMPLE_BY_ID.get(target)!;
   const text = via
-    ? `Hi ${via.firstName}, hope things at ${via.currentOrganizationRaw} are going well! I’m recruiting for ${
+    ? `Hi ${via.firstName}, hope things at ${via.currentOrganizationRaw} are going well. I’m recruiting for ${
         t.currentTitle?.toLowerCase().includes('design') ? 'product design' : 'product'
       } roles and would love to learn how ${t.firstName} got to ${t.currentOrganizationRaw}. Would you be open to a quick intro? I can send a two-line blurb you can forward. Thanks, Alex`
     : `Hi ${t.firstName}, we’re connected on LinkedIn but have never properly met. I’m a Cornell junior recruiting for roles like yours at ${t.currentOrganizationRaw}. Would you have 15 minutes for a call in the next couple of weeks? Thanks, Alex`;
@@ -644,5 +674,7 @@ function Draft({ route, target }: { route: Route; target: string }) {
 }
 
 function Caret(): ReactNode {
-  return <span className="inline-block w-[2px] h-[14px] -mb-[2px] ml-[1px] bg-ink animate-pulse" />;
+  return (
+    <span className="inline-block w-[2px] h-[14px] -mb-[2px] ml-[1px] bg-ink motion-safe:animate-pulse" />
+  );
 }

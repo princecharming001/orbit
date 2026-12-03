@@ -121,6 +121,23 @@ describe('a first message is never a cold intro to someone already in touch (CH-
     expect(d.kind).toBe('nurture');
     expect(d.body).not.toMatch(/I'm a (junior|sophomore|senior|freshman)/i);
   });
+
+  it('a mass email the student never answered is no answer: the first message is still a first message', () => {
+    // a club's "thanks for coming last night" to a list: nothing was ever written to them, so no "thanks again for your help"
+    const d = generateDraft(
+      base({
+        kind: 'outreach',
+        thread: {
+          lastInboundBody: 'Hi all, thanks for coming last night. Slides attached.',
+          lastInboundAt: '2026-09-21T12:00:00Z',
+          lastSignal: 'thanks',
+          inThread: true,
+        },
+      }),
+    );
+    expect(d.kind).toBe('outreach');
+    expect(d.body).not.toMatch(/thanks again|traded emails|emailed before/i);
+  });
 });
 
 describe('the student in their own words (CH-12, PP-27)', () => {

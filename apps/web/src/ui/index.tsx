@@ -236,6 +236,14 @@ export function Chip({
   );
 }
 
+/**
+ * The colour behind a person's initials, one of 360 hues. White initials need 4.5:1 on it; the yellows and greens are
+ * the brightest hues, and 36% lightness keeps even those at 4.6:1 (at 52% a green came to 2.8:1).
+ */
+export function avatarBackground(hue: number): string {
+  return `hsl(${hue} 30% 36%)`;
+}
+
 export function Avatar({
   name,
   src,
@@ -299,7 +307,7 @@ export function Avatar({
             round,
             'w-full h-full inline-flex items-center justify-center font-semibold text-white',
           )}
-          style={{ background: `hsl(${hue} 32% 52%)`, fontSize: Math.max(10, size * 0.36), ...corner }}
+          style={{ background: avatarBackground(hue), fontSize: Math.max(10, size * 0.36), ...corner }}
         >
           {initials(name)}
         </span>
@@ -1056,29 +1064,141 @@ const ToastCtx = createContext<{
 }>({ push: () => 0, dismiss: () => {} });
 /** When the newest toast was raised (0: none yet). */
 const ToastSeenCtx = createContext<() => number>(() => 0);
-/** One toast at a time: a new one replaces the last instead of stacking over the page. */
-const MAX_TOASTS = 1;
+/**
+ * A new toast replaces the plain ones before it instead of stacking over the page. A toast with a button (Undo, Open)
+ * is different: it may be the only way back, so a later toast never removes it. Up to this many wait together.
+ */
+export const MAX_ACTION_TOASTS = 3;
+/** The shortest an Undo stays: long enough to read it, find the button and press it. */
+export const UNDO_MIN_MS = 10_000;
+/** What a toast waits to be pressed or read before it goes by itself (ms). */
+export function toastLife(t: Pick<ToastItem, 'working' | 'action' | 'ttl' | 'live'>): number {
+  // a working toast stays until its work ends (with a minute's limit, so one can never be stuck on screen)
+  if (t.working) return 60_000;
+  // a countdown toast (a send that can still be undone) goes with its count: Undo is only there while it works
+  if (t.live) return Math.max(1000, t.live.until - Date.now()) + 1500;
+  // a toast with a button may stay longer, and never less than UNDO_MIN_MS
+  if (t.action) return Math.max(t.ttl ?? UNDO_MIN_MS, UNDO_MIN_MS);
+  // short, so it does not sit over the page
+  return Math.min(t.ttl ?? 4000, 5000);
+}
+/** What is left to show after `next` is raised: the earlier plain toasts go, the earlier ones with a button stay. */
+export function stackToasts(items: ToastItem[], next: ToastItem): ToastItem[] {
+  const stacked = [...items.filter((x) => x.action), next];
+  const withButton = stacked.filter((x) => x.action);
+  const over = withButton.slice(0, Math.max(0, withButton.length - MAX_ACTION_TOASTS));
+  return stacked.filter((x) => !over.includes(x));
+}
+
+/**
+ * One toast on screen. It goes by itself after `toastLife`, but never while a pointer is over it or focus is inside
+ * it: the time stops there and runs on, for at least a moment, once they leave.
+ */
+function ToastCard({ t, dismiss }: { t: ToastItem; dismiss: (id: number) => void }) {
+  const left = useRef(toastLife(t));
+  const started = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const holds = useRef({ pointer: false, focus: false });
+  const run = useCallback(() => {
+    clearTimeout(timer.current);
+    started.current = Date.now();
+    timer.current = setTimeout(() => dismiss(t.id), left.current);
+  }, [dismiss, t.id]);
+  useEffect(() => {
+    run();
+    return () => clearTimeout(timer.current);
+  }, [run]);
+  const hold = (kind: 'pointer' | 'focus', on: boolean) => {
+    const was = holds.current.pointer || holds.current.focus;
+    holds.current[kind] = on;
+    const now = holds.current.pointer || holds.current.focus;
+    if (!was && now) {
+      clearTimeout(timer.current);
+      left.current -= Date.now() - started.current;
+    } else if (was && !now) {
+      left.current = Math.max(left.current, 3000);
+      run();
+    }
+  };
+  return (
+    <div
+      className="pointer-events-auto fade-up flex items-start gap-3 w-full md:w-[380px] max-w-full rounded-[14px] border border-line-2 bg-canvas pl-3.5 pr-2 py-3 shadow-[0_12px_32px_rgba(20,20,15,0.10),0_2px_6px_rgba(20,20,15,0.05)]"
+      role="status"
+      data-tone={t.tone ?? 'neutral'}
+      onMouseEnter={() => hold('pointer', true)}
+      onMouseLeave={() => hold('pointer', false)}
+      onFocus={() => hold('focus', true)}
+      onBlur={(e) => {
+        // focus moving between the toast's own buttons is still focus inside it
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold('focus', false);
+      }}
+    >
+      <span
+        className={cx(
+          'shrink-0 mt-px grid place-items-center size-[22px] rounded-full',
+          t.tone === 'bad'
+            ? 'bg-[#fbeaea] text-bad'
+            : t.tone === 'good'
+              ? 'bg-accent-soft text-accent'
+              : 'bg-canvas-2 text-ink-2',
+        )}
+        aria-hidden
+      >
+        {t.working ? (
+          <Working />
+        ) : t.tone === 'bad' ? (
+          <CircleAlert size={13} strokeWidth={2.25} />
+        ) : t.tone === 'good' ? (
+          <Check size={13} strokeWidth={2.5} />
+        ) : (
+          <Info size={13} strokeWidth={2.25} />
+        )}
+      </span>
+      <div className="min-w-0 flex-1 pt-[2px]">
+        <p className="text-[13.5px] leading-[1.45] text-ink">
+          <ToastText t={t} />
+        </p>
+        {t.action && (
+          <span className="mt-1.5 flex flex-wrap gap-x-4">
+            {[t.action, ...(t.also ? [t.also] : [])].map((a) => (
+              <button
+                key={a.label}
+                type="button"
+                className="text-[13px] font-medium text-accent hover:underline underline-offset-2"
+                onClick={() => {
+                  a.onClick();
+                  dismiss(t.id);
+                }}
+              >
+                {a.label}
+              </button>
+            ))}
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        className="shrink-0 grid place-items-center size-7 -mt-0.5 rounded-full text-ink-3 hover:text-ink hover:bg-canvas-2"
+        onClick={() => dismiss(t.id)}
+        aria-label="Close message"
+      >
+        <X size={14} />
+      </button>
+    </div>
+  );
+}
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const counter = useRef(0);
   const last = useRef(0);
   const { pathname } = useLocation();
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
-  const push = useCallback(
-    (t: Omit<ToastItem, 'id' | 'at'>) => {
-      const id = ++counter.current;
-      last.current = Date.now();
-      setItems((xs) => [...xs, { ...t, id, at: Date.now() }].slice(-MAX_TOASTS));
-      // short, so it does not sit over the page: only a toast with a button (Undo, Open) may stay longer
-      // a working toast stays until its work ends (with a minute's limit, so one can never be stuck on screen)
-      setTimeout(
-        () => dismiss(id),
-        t.working ? 60_000 : t.action ? (t.ttl ?? 6000) : Math.min(t.ttl ?? 4000, 5000),
-      );
-      return id;
-    },
-    [dismiss],
-  );
+  const push = useCallback((t: Omit<ToastItem, 'id' | 'at'>) => {
+    const id = ++counter.current;
+    last.current = Date.now();
+    setItems((xs) => stackToasts(xs, { ...t, id, at: Date.now() }));
+    return id;
+  }, []);
   // A toast belongs to the page it was raised on. Moving to another page clears it, unless it was raised for that
   // move (just before it) or says what the new page holds.
   useEffect(() => {
@@ -1098,64 +1218,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         data-testid="toasts"
       >
         {items.map((t) => (
-          <div
-            key={t.id}
-            className="pointer-events-auto fade-up flex items-start gap-3 w-full md:w-[380px] max-w-full rounded-[14px] border border-line-2 bg-canvas pl-3.5 pr-2 py-3 shadow-[0_12px_32px_rgba(20,20,15,0.10),0_2px_6px_rgba(20,20,15,0.05)]"
-            role="status"
-            data-tone={t.tone ?? 'neutral'}
-          >
-            <span
-              className={cx(
-                'shrink-0 mt-px grid place-items-center size-[22px] rounded-full',
-                t.tone === 'bad'
-                  ? 'bg-[#fbeaea] text-bad'
-                  : t.tone === 'good'
-                    ? 'bg-accent-soft text-accent'
-                    : 'bg-canvas-2 text-ink-2',
-              )}
-              aria-hidden
-            >
-              {t.working ? (
-                <Working />
-              ) : t.tone === 'bad' ? (
-                <CircleAlert size={13} strokeWidth={2.25} />
-              ) : t.tone === 'good' ? (
-                <Check size={13} strokeWidth={2.5} />
-              ) : (
-                <Info size={13} strokeWidth={2.25} />
-              )}
-            </span>
-            <div className="min-w-0 flex-1 pt-[2px]">
-              <p className="text-[13.5px] leading-[1.45] text-ink">
-                <ToastText t={t} />
-              </p>
-              {t.action && (
-                <span className="mt-1.5 flex flex-wrap gap-x-4">
-                  {[t.action, ...(t.also ? [t.also] : [])].map((a) => (
-                    <button
-                      key={a.label}
-                      type="button"
-                      className="text-[13px] font-medium text-accent hover:underline underline-offset-2"
-                      onClick={() => {
-                        a.onClick();
-                        dismiss(t.id);
-                      }}
-                    >
-                      {a.label}
-                    </button>
-                  ))}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              className="shrink-0 grid place-items-center size-7 -mt-0.5 rounded-full text-ink-3 hover:text-ink hover:bg-canvas-2"
-              onClick={() => dismiss(t.id)}
-              aria-label="Close message"
-            >
-              <X size={14} />
-            </button>
-          </div>
+          <ToastCard key={t.id} t={t} dismiss={dismiss} />
         ))}
       </div>
     </ToastCtx.Provider>
