@@ -5,8 +5,10 @@ import { runApproval } from '../../components/approve';
 import { db } from '../../db/schema';
 import { type DraftInputs, regenerateDraft } from '../../engine/brief';
 import {
+  chatHeld,
   composeDraft,
   discardDraft,
+  liveChatOf,
   moveDraftToChannel,
   nextMessageKind,
   requestIntro,
@@ -14,6 +16,7 @@ import {
   restoreDraft,
   setDraftText,
   thankedOn,
+  theyHaveWritten,
 } from '../../engine/drafts';
 import { saysAttached } from '../../engine/files';
 import { linkedInSendWay } from '../../engine/linkedinLive';
@@ -150,19 +153,76 @@ async function fitKind(
   return 'wait' in next ? asked : next.kind;
 }
 
-/**
- * The kind of the message already started for this person and not sent, newest first. "Write to Maya" with a referral
- * ask waiting reopens that one, never a second draft of another kind next to it (CA-13).
- */
-async function startedKindFor(
-  ctx: Pick<ToolContext, 'user'>,
-  personId: string,
-): Promise<MessageKind | undefined> {
+/** The messages already started for this person and not sent, newest first. */
+async function startedFor(ctx: Pick<ToolContext, 'user'>, personId: string): Promise<OutboundMessage[]> {
   const mine = (await db.outbound.where('userId').equals(ctx.user.id).toArray()).filter(
     (o) => o.personId === personId && o.status === 'draft',
   );
-  mine.sort((a, b) => (b.draftedAt ?? b.createdAt).localeCompare(a.draftedAt ?? a.createdAt));
-  return mine[0]?.kind;
+  return mine.sort((a, b) => (b.draftedAt ?? b.createdAt).localeCompare(a.draftedAt ?? a.createdAt));
+}
+
+/** Kinds that mean "the next message to them": the chat says which one is true, so the word alone does not pick. */
+const NEXT_KINDS: ReadonlySet<MessageKind> = new Set(['schedule', 'reply', 'bump', 'nurture']);
+
+export type KindPick =
+  | { kind: MessageKind; note?: string }
+  /** a time is already booked: nothing to propose */
+  | { booked: string }
+  | { wait: { since: string; until?: string; reason?: 'away' | 'too_soon' } };
+
+/**
+ * The kind to write, from the person's real stage and not from the word the student used (V-2). A note that proposes
+ * times or answers is only true to someone who wrote back ("Thanks for getting back to me" to someone who did not is
+ * false), a thank-you is what follows a chat that took place, and a message already started for them is opened, never
+ * a second of another kind next to it (CA-13). A kind the student named outright (a thank-you, a referral ask) is
+ * theirs.
+ */
+export async function pickKind(
+  ctx: Pick<ToolContext, 'user' | 'now'>,
+  person: Pick<Person, 'id' | 'firstName'>,
+  asked: MessageKind | undefined,
+): Promise<KindPick> {
+  const pending = await startedFor(ctx, person.id);
+  const byStage = async (note?: string): Promise<KindPick> => {
+    const next = await nextMessageKind(ctx.user, person.id, ctx.now);
+    return 'wait' in next ? { wait: next.wait } : { kind: next.kind, ...(note ? { note } : {}) };
+  };
+  // nothing named, or the generic first message: what is started, else what the chat calls for
+  if (!asked || asked === 'outreach') {
+    if (pending[0]) return { kind: pending[0].kind };
+    return asked ? { kind: asked } : byStage();
+  }
+  if (!NEXT_KINDS.has(asked)) return { kind: asked };
+  if (pending.some((d) => d.kind === asked)) return { kind: asked };
+  const chat = await liveChatOf(person.id);
+  const instead = (note: string): Promise<KindPick> | KindPick =>
+    pending[0] ? { kind: pending[0].kind, note } : byStage(note);
+  if (asked === 'schedule' || asked === 'reply') {
+    const held = await chatHeld(chat, ctx.now);
+    // a time is on the calendar: there is nothing to propose
+    if (asked === 'schedule' && chat?.stage === 'scheduled' && !held) {
+      const own = chat.scheduledEventId ? await db.events.get(chat.scheduledEventId) : undefined;
+      const ev =
+        own ??
+        (await db.events.where('chatId').equals(chat.id).toArray()).sort((a, b) =>
+          b.startAt.localeCompare(a.startAt),
+        )[0];
+      if (ev && ev.status !== 'cancelled') return { booked: ev.startAt };
+    }
+    // the chat took place: the thank-you comes first, and no time is ever "already passed"
+    if (held || (asked === 'schedule' && chat?.stage === 'completed' && !(await thankedOn(person.id))))
+      return instead(`You already talked with ${person.firstName}.`);
+    // they have not written back: a time or a reply is not true yet
+    if (!(await theyHaveWritten(person.id))) return instead(`${person.firstName} has not replied yet.`);
+  }
+  if (asked === 'bump') {
+    // they answered since the student's note: a follow-up in case it got buried is not true
+    const next = await nextMessageKind(ctx.user, person.id, ctx.now);
+    if (!('wait' in next) && ['reply', 'schedule', 'thank_you'].includes(next.kind))
+      return instead(`${person.firstName} has already written back.`);
+  }
+  // another message is already started for them: open it, never a second one of another kind
+  return pending[0] ? { kind: pending[0].kind } : { kind: asked };
 }
 
 /** The day the student already thanked them ("Oct 3"); undefined when no thank-you went since the meeting. */
@@ -228,24 +288,19 @@ export async function draftFor(
   if (person.doNotContact) return { skipped: 'asked not to be contacted' };
   const cannot = opts.channel ? unreachableOn(person, opts.channel) : undefined;
   if (cannot) return { skipped: cannot };
-  // a plain "write to" (no kind, or the generic first message) reopens what is already started for them
-  let kind =
-    !opts.kind || opts.kind === 'outreach'
-      ? ((await startedKindFor(ctx, person.id)) ?? opts.kind)
-      : opts.kind;
-  if (!kind) {
-    const next = await nextMessageKind(ctx.user, person.id, ctx.now);
-    if ('wait' in next) {
-      const until = next.wait.until ? fmtDay(next.wait.until, ctx) : undefined;
-      return {
-        skipped: until
-          ? `you wrote ${relTime(next.wait.since, ctx.now)}, a message fits from ${until}`
-          : `you wrote ${relTime(next.wait.since, ctx.now)}`,
-      };
-    }
-    kind = next.kind;
+  // the kind follows the person's real stage; what is already started for them is reopened (V-2)
+  const picked = await pickKind(ctx, person, opts.kind);
+  if ('booked' in picked)
+    return { skipped: `a chat is already booked for ${fmtDay(picked.booked, ctx) ?? 'a day soon'}` };
+  if ('wait' in picked) {
+    const until = picked.wait.until ? fmtDay(picked.wait.until, ctx) : undefined;
+    return {
+      skipped: until
+        ? `you wrote ${relTime(picked.wait.since, ctx.now)}, a message fits from ${until}`
+        : `you wrote ${relTime(picked.wait.since, ctx.now)}`,
+    };
   }
-  kind = await fitKind(ctx, person.id, kind);
+  let kind = await fitKind(ctx, person.id, picked.kind);
   if (kind === 'thank_you' && !opts.again) {
     const day = await thankedDay(ctx, person.id);
     if (day) return { skipped: `you already thanked them on ${day}` };
@@ -352,26 +407,31 @@ export const createDraft = defineTool({
         ),
       );
     }
-    // a message already started is the one to reopen, whatever kind Orbit would pick fresh
-    let kind =
-      !input.kind || input.kind === 'outreach'
-        ? ((await startedKindFor(ctx, person.id)) ?? input.kind)
-        : input.kind;
-    if (!kind) {
-      const next = await nextMessageKind(ctx.user, person.id, ctx.now);
-      if ('wait' in next) {
-        const until = next.wait.until ? fmtDay(next.wait.until, ctx) : undefined;
-        const text =
-          next.wait.reason === 'away' && until
-            ? `${person.firstName} is away. A follow-up fits from ${until}, once they have had a couple of days back, and Orbit will suggest it then.`
-            : next.wait.reason === 'too_soon' && until
-              ? `You wrote to ${person.firstName} ${relTime(next.wait.since, ctx.now)}. A follow-up fits from ${until}, and Orbit will suggest it then.`
-              : `You wrote to ${person.firstName} ${relTime(next.wait.since, ctx.now)}. A check-in fits in a few weeks, and Orbit will suggest one.`;
-        const out = { wait: { ...next.wait, until }, person: personRef(person) };
-        return ok('text', out, out, `${text} Pass a kind to write anyway.`, `/people/${person.id}`);
-      }
-      kind = next.kind;
+    // the kind follows the person's real stage; a message already started is the one to reopen (V-2, CA-13)
+    const picked = await pickKind(ctx, person, input.kind);
+    if ('booked' in picked) {
+      const when = fmtDay(picked.booked, ctx) ?? 'a day soon';
+      const out = { booked: picked.booked, person: personRef(person) };
+      return ok(
+        'text',
+        out,
+        out,
+        `You already have a chat with ${person.firstName} on ${when}. Nothing to schedule.`,
+        `/people/${person.id}`,
+      );
     }
+    if ('wait' in picked) {
+      const until = picked.wait.until ? fmtDay(picked.wait.until, ctx) : undefined;
+      const text =
+        picked.wait.reason === 'away' && until
+          ? `${person.firstName} is away. A follow-up fits from ${until}, once they have had a couple of days back, and Orbit will suggest it then.`
+          : picked.wait.reason === 'too_soon' && until
+            ? `${person.firstName} has not replied yet. You wrote ${relTime(picked.wait.since, ctx.now)}. A follow-up fits from ${until}, and Orbit will suggest it then.`
+            : `You wrote to ${person.firstName} ${relTime(picked.wait.since, ctx.now)}. A check-in fits in a few weeks, and Orbit will suggest one.`;
+      const out = { wait: { ...picked.wait, until }, person: personRef(person) };
+      return ok('text', out, out, `${text} Pass a kind to write anyway.`, `/people/${person.id}`);
+    }
+    let kind: MessageKind = picked.kind;
     const askedKind: MessageKind = kind;
     kind = await fitKind(ctx, person.id, kind);
     if (kind === 'thank_you' && !input.again) {
@@ -466,11 +526,16 @@ export const createDraft = defineTool({
       const re = await regenerateDraft(ctx.user, draft.id, inputs, ctx.now);
       if (re) draft = re;
     }
+    // the stage said otherwise than the words did ("schedule coffee" to someone who has not replied): said in plain words
+    const swapped = picked.note
+      ? `${picked.note} ${r.reopened ? 'This is the message already started' : `Here is a ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} instead`}.`
+      : undefined;
     const out = {
       ...(await draftOut(ctx, draft)),
       reopened: r.reopened,
       askedKind: kind,
       pickedByOrbit: !input.kind,
+      ...(swapped ? { said: swapped } : {}),
     };
     const kindNote =
       draft.kind !== askedKind

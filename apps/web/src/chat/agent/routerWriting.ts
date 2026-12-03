@@ -362,7 +362,7 @@ export function routeWriting(
         text.trim(),
       );
     if (m) {
-      const { task: name, when: whenWord } = splitWhen(m[1]!.replace(/[.!?]+$/, ''));
+      const { task: name } = splitWhen(m[1]!.replace(/[.!?]+$/, ''));
       const r = kit.person(name);
       const when = whenFrom(text, now);
       if (r.person && when?.at && !when.dayOnly && has('schedule_chat'))
@@ -372,11 +372,13 @@ export function routeWriting(
           undefined,
           'set the chat time',
         );
+      // no lead of its own: what the message is depends on where the chat stands (a time for someone who wrote back,
+      // a follow-up for someone who has not), so the tool says it
       if (r.person && has('create_draft'))
         return viaTool(
           'create_draft',
           { personId: r.person.id, kind: 'schedule' },
-          `Here is a message to ${firstOf(r.person.displayName)} that proposes times${whenWord ? ` ${whenWord}` : ''}. Nothing goes out until you send it.`,
+          undefined,
           'propose times',
         );
       if (r.candidates.length) return kit.ambiguous(name, r.candidates);
@@ -437,10 +439,15 @@ export function routeWriting(
           clean,
         )
       )
+        // a chat that took place is followed by its thank-you, whatever the word ("follow up", "check in", "reply"):
+        // the one already waiting is reopened, and nobody is written a note about a time or a reply that is not true
         return send(
           ctx.metThisWeek ?? [],
           'Met this week',
           'You have not had a chat this week, so there is nobody to follow up with yet.',
+          kind && ['thank_you', 'referral_ask', 'congratulate', 'intro_request', 'report_back'].includes(kind)
+            ? kind
+            : 'thank_you',
         );
       // the follow-ups waiting
       if (
