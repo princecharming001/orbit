@@ -118,15 +118,23 @@ export function MorningBrief() {
   const putAway = useRef(false);
   const ref = useRef<HTMLElement>(null);
 
+  // one build at a time: the morning's own check and a tap can both open it, and a second build finishing late would
+  // put the student back on the first step after they moved on
+  const opening = useRef(false);
   const open = useCallback(async () => {
-    if (!user) return;
-    writePill(undefined);
-    setDeck(await morningDeck(user));
-    setI(0);
-    setResults({});
-    setLast(undefined);
-    setAway(false);
-    setMode('open');
+    if (!user || opening.current) return;
+    opening.current = true;
+    try {
+      writePill(undefined);
+      setDeck(await morningDeck(user));
+      setI(0);
+      setResults({});
+      setLast(undefined);
+      setAway(false);
+      setMode('open');
+    } finally {
+      opening.current = false;
+    }
   }, [user]);
 
   // a pill from before a reload comes back as a pill, on the step it was on
@@ -204,6 +212,8 @@ export function MorningBrief() {
   // Settings or the palette ask for it: a deck waiting as a pill comes back where it was, otherwise a fresh one
   useEffect(() => {
     const onAsk = () => {
+      // already open: asking again leaves the student where they are, never back at the first step
+      if (mode === 'open' && deck) return;
       if (mode === 'pill' && deck) {
         setAway(false);
         setMode('open');
@@ -824,6 +834,7 @@ function Decision({
         'Marked the promise kept.',
       ),
     pick_person: () => onLeave(`/notes/new?note=${s.payload.noteId as string}`),
+    answer: () => onLeave(s.personId ? `/people/${s.personId}?tab=conversation` : '/inbox'),
     review: () => void review(),
     start_warm_up: () =>
       void (async () => {

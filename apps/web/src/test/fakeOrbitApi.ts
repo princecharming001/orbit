@@ -304,6 +304,11 @@ export interface FakeState {
     relearnedAt: string | null;
     relearnRequests: number;
   };
+  /** POST /chat/feedback: the ratings kept, by "<conversationId>:<turnId>", as the server's table holds them */
+  chatFeedback: Map<
+    string,
+    { conversationId: string; turnId: string; rating: -1 | 1; comment: string | null; context: unknown }
+  >;
   /** plan 43: what GET /sources answers, and what PUT /sources/:source sets */
   sources: {
     offered: OptionalSource[];
@@ -606,6 +611,7 @@ export function createFakeOrbitApi(
     ownShares: [],
     friendAsks: [],
     voice: { cardProse: [], notes: [], soundsLikeYou: null, relearnedAt: null, relearnRequests: 0 },
+    chatFeedback: new Map(),
     sources: { offered: [], states: {}, shareFollows: {} },
     isOwner: false,
     features: [],
@@ -1470,6 +1476,25 @@ export function createFakeOrbitApi(
       case '/voice/relearn':
         state.voice.relearnRequests += 1;
         return json(200, { queued: true });
+      case '/chat/feedback': {
+        const id = (v: unknown) => typeof v === 'string' && /^[\w:.-]{1,200}$/.test(v);
+        const rating = body.rating;
+        if (!id(body.conversationId) || !id(body.turnId) || (rating !== -1 && rating !== 0 && rating !== 1))
+          return error(400, 'bad_request', 'conversationId, turnId and a rating of -1, 0 or 1 are required');
+        if (typeof body.comment === 'string' && body.comment.length > 500)
+          return error(400, 'bad_request', 'comment is too long');
+        const key = `${body.conversationId}:${body.turnId}`;
+        if (rating === 0) state.chatFeedback.delete(key);
+        else
+          state.chatFeedback.set(key, {
+            conversationId: body.conversationId as string,
+            turnId: body.turnId as string,
+            rating,
+            comment: typeof body.comment === 'string' ? body.comment.trim() || null : null,
+            context: body.context ?? {},
+          });
+        return json(200, { saved: true, rating });
+      }
       case '/auth/logout':
         state.refresh = undefined;
         return json(200, { ok: true });

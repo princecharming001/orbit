@@ -20,6 +20,8 @@ import type {
   BookResponse,
   CallNotesRequest,
   CallNotesResponse,
+  ChatFeedbackRequest,
+  ChatFeedbackResponse,
   CloseToRequest,
   CloseToResponse,
   CompanyFactsResponse,
@@ -508,6 +510,8 @@ export interface ApiRoutes {
   '/voice': [Record<string, never>, VoiceResponse];
   '/voice/notes': [VoiceNoteRequest, VoiceNoteResponse];
   '/voice/relearn': [Record<string, never>, VoiceRelearnResponse];
+  // the thumbs under a chat answer
+  '/chat/feedback': [ChatFeedbackRequest, ChatFeedbackResponse];
   // network search (plan 32 §6)
   '/companies/facts': [{ since?: string }, CompanyFactsResponse];
   '/search/facets': [{ since?: string } | SearchFacetsWrite, SearchFacetsResponse | { written: number }];

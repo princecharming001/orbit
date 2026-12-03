@@ -1189,6 +1189,49 @@ export interface VoiceRelearnResponse {
   queued: boolean;
 }
 
+// ---- chat answer ratings ----------------------------------------------------------------------------------------
+
+/**
+ * What a rated chat answer was about, kept with the rating so answers can be improved: the student's message, the
+ * answer's words as shown, the tools it called with the kind of card each showed, the model and the system prompt's
+ * version. Only what the student saw in that answer; no other message, no secret.
+ */
+export interface ChatFeedbackContext {
+  question?: string;
+  answer?: string;
+  tools?: { name: string; kind?: string }[];
+  model?: string;
+  promptVersion?: number;
+  /** when the answer was given */
+  turnAt?: string;
+  /** a temporary chat: the rating is kept without the words */
+  temporary?: boolean;
+}
+
+/** POST /chat/feedback: a thumbs up (1) or down (-1) on one answer, with an optional line; 0 takes it back. */
+export interface ChatFeedbackRequest {
+  conversationId: string;
+  turnId: string;
+  rating: -1 | 0 | 1;
+  comment?: string | null;
+  context?: ChatFeedbackContext;
+}
+export interface ChatFeedbackResponse {
+  saved: boolean;
+  rating: -1 | 0 | 1;
+}
+
+/** The longest each part of a rating may be: the route refuses more, the browser cuts to it before sending. */
+export const CHAT_FEEDBACK_LIMITS = {
+  id: 200,
+  comment: 500,
+  question: 4000,
+  answer: 8000,
+  tools: 40,
+  toolName: 80,
+  model: 100,
+} as const;
+
 /** Every route path, for both sides' tables and tests. */
 export const API_ROUTES = [
   '/auth/session',
@@ -1258,6 +1301,8 @@ export const API_ROUTES = [
   '/voice',
   '/voice/notes',
   '/voice/relearn',
+  // the thumbs under a chat answer
+  '/chat/feedback',
   // plan 32: network search
   '/companies/facts',
   '/search/facets',

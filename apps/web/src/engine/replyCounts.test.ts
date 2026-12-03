@@ -181,8 +181,9 @@ describe('the morning brief on an account', () => {
     ]);
     const deck = await morningDeck(user, NOW);
     expect(deck.stats.replies).toBe(2);
-    // first messages: Ana, Ben and Ben's first_touch; Ana's is answered
-    expect(deck.stats.replyRate).toBe(33);
+    // the rate is the Chats strip's (outreachFunnel): people written to first (Ana, Ben, and Dee asked for an intro),
+    // and of them who wrote back on any channel (Ana, and Dee answering the intro ask): 2 of 3
+    expect(deck.stats.replyRate).toBe(67);
     expect(deck.stats.sentThisWeek).toBe(3);
     expect(await newestRepliesByPerson(USER, new Date(NOW.getTime() - 30 * 24 * HOUR))).toEqual(
       new Map([

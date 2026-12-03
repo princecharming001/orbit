@@ -256,7 +256,20 @@ export function ChatHome() {
         data-testid="thread-scroll"
       >
         <div className="@container max-w-[760px] mx-auto pt-2 pb-44">
-          <Thread turns={thread.turns} actions={cardActions} running={thread.running} />
+          <Thread
+            turns={thread.turns}
+            actions={cardActions}
+            running={thread.running}
+            conversation={
+              thread.conversation
+                ? {
+                    id: thread.conversation.id,
+                    model: thread.conversation.model,
+                    temporary: thread.temporary,
+                  }
+                : undefined
+            }
+          />
         </div>
       </div>
       <div className="absolute inset-x-0 bottom-0 px-4 sm:px-6 pb-3 sm:pb-5 pt-6 bg-gradient-to-t from-page via-page/95 via-60% to-transparent pointer-events-none">

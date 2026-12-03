@@ -365,6 +365,12 @@ export function weekStats(
   weeklyTarget: number,
   now: Date,
   replies?: ReadonlyMap<string, string>,
+  /**
+   * The 30-day funnel (callsWeek.ts outreachFunnel): when given, the reply rate is its rule, the one the Chats strip
+   * shows (people written to first, and of them who wrote back on any channel, moved on, or booked a call), so the
+   * brief never says "0% replied" beside a reply the strip counts.
+   */
+  funnel?: { wrote: number; replied: number },
 ): {
   sentThisWeek: number;
   weeklyTarget: number;
@@ -384,13 +390,14 @@ export function weekStats(
       chats.some((c) => c.personId === o.personId && (after(c.lastInboundAt) || MOVED_ON.includes(c.stage)))
     );
   }).length;
+  const base = funnel ? funnel.wrote : sent30.length;
+  const answered = funnel ? funnel.replied : replied30;
   return {
     sentThisWeek,
     weeklyTarget,
-    sent30: sent30.length,
-    replied30,
-    replyRate:
-      sent30.length >= REPLY_RATE_MIN_SENT ? Math.round((replied30 / sent30.length) * 100) : undefined,
+    sent30: base,
+    replied30: answered,
+    replyRate: base >= REPLY_RATE_MIN_SENT ? Math.round((answered / base) * 100) : undefined,
     completed: chats.filter((c) => c.completedAt).length,
     peopleInOrbit: people.filter((p) => p.isHuman && !p.hiddenAt).length,
   };
