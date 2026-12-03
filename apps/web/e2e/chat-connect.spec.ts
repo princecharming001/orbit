@@ -124,10 +124,34 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     await ask(page, 'warm intro to Stripe');
     const company = page.getByTestId('result-company').last();
     await expect(company).toBeVisible();
-    // the path is drawn as faces joined by arrows, ending at the company
-    await expect(
-      company.getByTestId('warm-intro').first().getByTestId('warm-intro-path').getByRole('listitem').last(),
-    ).toHaveText('Stripe');
+    // CH-15: every demo intro to Stripe reaches someone the student knows there (Amara directly, Priya Ahmed through
+    // Maya, Felix Garcia through Ines). The card draws each of them once, as a row with how well the student knows
+    // them, and keeps "Warm intros" for an intro that adds a person, so no intro repeats a row.
+    const showAll = company.getByRole('button', { name: /^Show all/ });
+    if (await showAll.count()) await showAll.click();
+    const rows = company.getByTestId('company-known');
+    const names = await rows
+      .locator('a[aria-label^="The ways to"]')
+      .evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? '').replace('The ways to ', '')));
+    expect(new Set(names).size).toBe(names.length);
+    for (const name of ['Amara Adeyemi', 'Priya Ahmed', 'Felix Garcia']) expect(names).toContain(name);
+    // the tie is on the row: an alum, or the closeness signal
+    expect(
+      (await rows.filter({ has: page.getByTestId('closeness-signal') }).count()) +
+        (await rows.filter({ hasText: /Alum$/ }).count()),
+    ).toBe(names.length);
+    // what is left under Warm intros repeats nobody above, and its path is drawn as faces joined by arrows,
+    // ending at the company
+    const warmRows = company.getByTestId('warm-intros').getByTestId('warm-intro');
+    const left = await company.getByTestId('warm-intros').allInnerTexts();
+    for (const name of names) expect(left.join(' '), `${name} again under Warm intros`).not.toContain(name);
+    for (const intro of await warmRows.all())
+      await expect(intro.getByTestId('warm-intro-path').getByRole('listitem').last()).toHaveText('Stripe');
+    // the intros themselves are one tap away: the card's map button lists them, each path ending at Stripe
+    await company.getByTestId('company-see-all').click();
+    const intros = page.getByTestId('map-warm-intros').getByTestId('map-warm-intro');
+    await expect(intros.first()).toContainText('→ Stripe', { timeout: 30_000 });
+    await expect(intros.filter({ hasText: 'Amara Adeyemi' })).not.toHaveCount(0);
     expect(external).toEqual([]);
   });
 
