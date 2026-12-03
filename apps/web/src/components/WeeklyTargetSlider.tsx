@@ -36,8 +36,13 @@ export function paceLabel(value: number): string {
   return 'Full season push';
 }
 
-/** What a weekly target means per working day, said plainly: first messages go out Monday to Friday. */
-function perDay(value: number): string {
+/**
+ * What a weekly target means per working day, said plainly: first messages go out Monday to Friday. Past what the
+ * daily sending limits allow it says what they allow, so it never promises 70 a weekday where 25 is the most.
+ */
+export function perDay(value: number, limits?: WeeklyLimits): string {
+  if (limits && limits.perWeek > 0 && limits.perDay && value > limits.perWeek)
+    return `at most ${limits.perDay} a weekday`;
   if (value <= 5) return value === 1 ? 'one over the week' : `${value} spread over the week`;
   return `about ${Math.round(value / 5)} a weekday`;
 }
@@ -45,6 +50,8 @@ function perDay(value: number): string {
 /** What the target runs into: the sending limits (a week's worth) and the good matches lined up right now. */
 export interface WeeklyLimits {
   perWeek: number;
+  /** the most that can go on one working day: the email and the LinkedIn limits together */
+  perDay?: number;
   pool?: number;
 }
 
@@ -60,7 +67,11 @@ export function useWeeklyLimits(userId: string): WeeklyLimits | undefined {
         .count(),
     ]);
     if (!settings) return undefined;
-    return { perWeek: weeklyCapacity(settings), pool };
+    return {
+      perWeek: weeklyCapacity(settings),
+      perDay: settings.dailySendCapGmail + settings.dailySendCapLinkedin,
+      pool,
+    };
   }, [userId]);
 }
 
@@ -134,7 +145,7 @@ export function WeeklyTargetSlider({
         </span>
         {!plain && (
           <span className={cx('text-[12.5px] transition-colors', over ? 'text-warn' : 'text-ink-3')}>
-            {paceLabel(value)} · {perDay(value)}
+            {paceLabel(value)} · {perDay(value, limits)}
           </span>
         )}
       </div>

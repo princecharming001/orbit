@@ -1,12 +1,23 @@
 /**
  * A field that takes several entries: each one a quiet chip, the text being typed after them on the same line.
- * Enter or a comma adds what is typed, a suggestion adds itself, × or Backspace (in an empty box) takes one away. The
- * suggestions leave out what is already chosen. Used for target roles, industries and locations.
+ * Enter or a comma adds what is typed exactly as typed, a suggestion adds itself only when the student picks it (a
+ * click, or an arrow key and then Enter), × or Backspace (in an empty box) takes one away. The suggestions leave out
+ * what is already chosen. An entry of one letter is not added. Used for target roles, industries and locations.
  */
 import { X } from 'lucide-react';
 import { type InputHTMLAttributes, useState } from 'react';
 import { cx } from './index';
 import { Suggest, type Suggestion } from './Suggest';
+
+/** The fewest letters an entry has (a lone "a" is a slip, not a role). */
+export const CHIP_MIN_LENGTH = 2;
+
+/** What to say about entries that were too short to add; nothing when there were none. */
+export function tooShortNote(short: string[]): string | undefined {
+  if (!short.length) return undefined;
+  const one = short.length === 1;
+  return `${short.map((p) => `"${p}"`).join(', ')} ${one ? 'is' : 'are'} too short and ${one ? 'was' : 'were'} left out. Use at least two letters.`;
+}
 
 export function ChipsField({
   id,
@@ -27,13 +38,20 @@ export function ChipsField({
   testId?: string;
 }) {
   const [draft, setDraft] = useState('');
+  // a word on what was left out, until the next keystroke
+  const [note, setNote] = useState<string>();
   const has = (v: string) => values.some((x) => x.toLowerCase() === v.toLowerCase());
   // what is typed splits at commas; a suggestion picked is one entry, commas and all ("New York, NY")
   const add = (raw: string, whole = false) => {
     const parts = (whole ? [raw] : raw.split(',')).map((p) => p.trim()).filter(Boolean);
+    // one letter is a slip of the finger, not an entry (counted in characters, so an emoji is not two)
+    const short = parts.filter((p) => [...p].length < CHIP_MIN_LENGTH);
     const next = [...values];
-    for (const p of parts) if (!next.some((x) => x.toLowerCase() === p.toLowerCase())) next.push(p);
+    for (const p of parts)
+      if ([...p].length >= CHIP_MIN_LENGTH && !next.some((x) => x.toLowerCase() === p.toLowerCase()))
+        next.push(p);
     if (next.length !== values.length) onChange(next);
+    setNote(tooShortNote(short));
     setDraft('');
   };
   const remove = (v: string) => onChange(values.filter((x) => x !== v));
@@ -47,52 +65,69 @@ export function ChipsField({
     return all.filter((s) => !has(s.value));
   };
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-line py-1.5 transition-colors focus-within:border-ink hover:border-[#cfccc6]"
-      data-testid={testId}
-    >
-      {values.map((v) => (
-        <span
-          key={v}
-          className="group inline-flex h-7 items-center gap-1 rounded-full bg-canvas-2 pl-2.5 pr-1 text-[13px] text-ink"
-          data-testid={testId ? `${testId}-chip` : undefined}
-        >
-          {v}
-          <button
-            type="button"
-            onClick={() => remove(v)}
-            className="inline-flex h-5 w-5 items-center justify-center rounded-full text-ink-3 hover:bg-line hover:text-ink"
-            aria-label={`Remove ${v}`}
+    <div>
+      <div
+        className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-line py-1.5 transition-colors focus-within:border-ink hover:border-[#cfccc6]"
+        data-testid={testId}
+      >
+        {values.map((v) => (
+          <span
+            key={v}
+            className="group inline-flex h-7 items-center gap-1 rounded-full bg-canvas-2 pl-2.5 pr-1 text-[13px] text-ink"
+            data-testid={testId ? `${testId}-chip` : undefined}
           >
-            <X size={11} strokeWidth={2.25} aria-hidden />
-          </button>
-        </span>
-      ))}
-      <Suggest
-        id={id}
-        className="min-w-[140px] flex-1"
-        value={draft}
-        onChange={(v) => (v.endsWith(',') ? add(v) : setDraft(v))}
-        suggest={find}
-        onPick={(s) => add(s.value, true)}
-        minChars={0}
-        placeholder={values.length ? 'Add another' : placeholder}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && draft.trim()) {
-            // a suggestion highlighted with the arrows is picked by Suggest itself
-            const highlighted = (e.currentTarget.getAttribute('aria-activedescendant') ?? '') !== '';
-            if (!highlighted) {
+            {v}
+            <button
+              type="button"
+              onClick={() => remove(v)}
+              className="inline-flex h-5 w-5 items-center justify-center rounded-full text-ink-3 hover:bg-line hover:text-ink"
+              aria-label={`Remove ${v}`}
+            >
+              <X size={11} strokeWidth={2.25} aria-hidden />
+            </button>
+          </span>
+        ))}
+        <Suggest
+          id={id}
+          className="min-w-[140px] flex-1"
+          value={draft}
+          onChange={(v) => {
+            setNote(undefined);
+            if (v.endsWith(',')) add(v);
+            else setDraft(v);
+          }}
+          suggest={find}
+          onPick={(s) => add(s.value, true)}
+          // Enter adds what was typed; a suggestion is taken only once the student chose it (arrow keys, the pointer)
+          highlightFirst={false}
+          minChars={0}
+          placeholder={values.length ? 'Add another' : placeholder}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && draft.trim()) {
+              // a suggestion the student chose with the arrows is picked by Suggest itself
+              const chosen = (e.currentTarget.getAttribute('aria-activedescendant') ?? '') !== '';
+              if (!chosen) {
+                e.preventDefault();
+                add(draft);
+              }
+            } else if (e.key === 'Backspace' && !draft && values.length) {
               e.preventDefault();
-              add(draft);
+              remove(values[values.length - 1]!);
             }
-          } else if (e.key === 'Backspace' && !draft && values.length) {
-            e.preventDefault();
-            remove(values[values.length - 1]!);
-          }
-        }}
-        input={ChipInput}
-        data-testid={testId ? `${testId}-input` : undefined}
-      />
+          }}
+          input={ChipInput}
+          data-testid={testId ? `${testId}-input` : undefined}
+        />
+      </div>
+      {note ? (
+        <p
+          className="mt-1.5 text-[12.5px] text-ink-3"
+          role="status"
+          data-testid={testId ? `${testId}-note` : undefined}
+        >
+          {note}
+        </p>
+      ) : null}
     </div>
   );
 }

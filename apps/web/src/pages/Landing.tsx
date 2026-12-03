@@ -371,7 +371,7 @@ export function Landing() {
                 ],
                 [
                   'Is it safe for my LinkedIn account?',
-                  "Orbit keeps to a person's pace: at most 10 LinkedIn messages a day unless you change it, three days between messages to one person, and it slows down the moment LinkedIn asks.",
+                  "Orbit keeps to a person's pace: at most 10 LinkedIn messages a day (you can set it lower), three days between messages to one person, and it slows down the moment LinkedIn asks.",
                 ],
                 [
                   'What happens to my LinkedIn data?',
@@ -859,7 +859,7 @@ const PROMISES = [
   {
     icon: Gauge,
     title: 'LinkedIn-safe pace',
-    text: 'At most 10 LinkedIn messages a day unless you change it, three days between messages to one person, and a warm-up before writing to a stranger.',
+    text: 'At most 10 LinkedIn messages a day (you can set it lower), three days between messages to one person, and a warm-up before writing to a stranger.',
   },
   {
     icon: HardDrive,

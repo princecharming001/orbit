@@ -1,6 +1,14 @@
-import type { OwnWordsKey, Resume, TargetCompany, User, RecruitingGoals as UserGoals } from '@orbit/core';
+import type {
+  GoalKind,
+  OwnWordsKey,
+  Resume,
+  TargetCompany,
+  User,
+  RecruitingGoals as UserGoals,
+} from '@orbit/core';
 import {
   currentJobInput,
+  GOAL_KINDS,
   OWN_WORDS_MAX,
   OWN_WORDS_QUESTIONS,
   ownWordsOf,
@@ -50,6 +58,7 @@ import {
 } from '../components/settings/Connector';
 import { claudeRowState, claudeSentence, claudeState } from '../components/settings/claudeAvailability';
 import { DataActions } from '../components/settings/DataActions';
+import { activeKinds, KEEP_ONE_KIND, syncGoalKinds, toggleKind } from '../components/settings/goalKinds';
 import {
   CardFields,
   FLAT_ROWS,
@@ -59,6 +68,7 @@ import {
   SettingsRow,
   SettingsStack,
 } from '../components/settings/kit';
+import { LimitRow } from '../components/settings/LimitRow';
 import { OutreachCoach } from '../components/settings/OutreachCoach';
 import { PhoneSetting } from '../components/settings/PhoneSetting';
 import { TextsRow } from '../components/TextsRow';
@@ -81,6 +91,7 @@ import { cleanLinkedInUrl, emailProblem, linkedInLinkProblem } from '../data/pro
 import { domainFollowsSchool, schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
+import { GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals } from '../engine/goals';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
 import { setMorningBrief } from '../engine/morning';
 import { saveOwnWords } from '../engine/ownWords';
@@ -741,6 +752,28 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
     targetLocations: goals.targetLocations.join(', '),
   }));
   const [company, setCompany] = useState('');
+  // what they are working toward (Recruiting, Fundraising, ...), the same goals setup made; recruiting while none exist
+  const goalRows = useLiveQuery(() => listGoals(user.id), [user.id]);
+  const kinds = goalRows ? activeKinds(goalRows) : undefined;
+  const [kindNote, setKindNote] = useState<string>();
+  const [kindBusy, setKindBusy] = useState(false);
+  const toggleGoalKind = async (kind: GoalKind) => {
+    if (!kinds || kindBusy) return;
+    const { next, blocked } = toggleKind(kinds, kind);
+    setKindNote(blocked ? KEEP_ONE_KIND : undefined);
+    if (blocked) return;
+    setKindBusy(true);
+    try {
+      await syncGoalKinds(user, next);
+    } catch (e) {
+      setKindNote(e instanceof Error ? e.message : 'That did not save. Try again.');
+    } finally {
+      setKindBusy(false);
+    }
+  };
+  // the cycle and the kinds of work are for recruiting; they show whenever it is on (and while this is still loading)
+  const recruiting = !kinds || kinds.includes('recruiting');
+  const [workNote, setWorkNote] = useState<string>();
   // the cycles to offer fit the date and the student's year (a senior is shown full-time first)
   const cycles = useMemo(() => cycleOptions(new Date(), user.graduationYear), [user.graduationYear]);
   // a gentle word about a cycle that reads like nothing ("banana"), once they leave the box; it never blocks saving
@@ -784,38 +817,91 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
         <SettingsCard title="What you're going for">
           <CardFields>
             <div className="@[40rem]:col-span-2">
-              <Label htmlFor="goals-cycle">Recruiting cycle</Label>
-              {/* focusout bubbles: leaving the box says the cycle is done */}
-              <div onBlur={() => setCycleTouched(true)}>
-                <Suggest
-                  id="goals-cycle"
-                  value={f.cycleLabel}
-                  onChange={(cycleLabel) => setF({ ...f, cycleLabel })}
-                  suggest={(q) =>
-                    suggestFrom(
-                      cycles.map((c) => c.value),
-                      q,
-                    ).map((s) => cycles.find((c) => c.value === s.value) ?? s)
-                  }
-                  initial={cycles}
-                  minChars={0}
-                  data-testid="goals-cycle"
-                />
+              <Label>What you're working toward</Label>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Goals" data-testid="goals-kinds">
+                {GOAL_KINDS.map((k) => {
+                  const on = !!kinds?.includes(k);
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={!kinds || kindBusy}
+                      title={GOAL_KIND_TITLES[k]}
+                      onClick={() => void toggleGoalKind(k)}
+                      className={cx(
+                        'h-9 px-3.5 rounded-[6px] border text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 disabled:opacity-60',
+                        on
+                          ? 'bg-ink text-white border-ink'
+                          : 'bg-canvas border-line text-ink-2 hover:bg-canvas-2 hover:text-ink',
+                      )}
+                      data-testid={`settings-goal-${k}`}
+                    >
+                      {GOAL_KIND_LABELS[k]}
+                    </button>
+                  );
+                })}
               </div>
-              {cycleNote ? (
-                <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="goals-cycle-note">
-                  {cycleNote}
+              {kindNote ? (
+                <p className="mt-1.5 text-[12.5px] text-ink-3" role="status" data-testid="goals-kinds-note">
+                  {kindNote}
                 </p>
               ) : null}
             </div>
-            <div className="@[40rem]:col-span-2">
-              <Label>What kind of work</Label>
-              <FunctionPicker
-                value={f.targetFunctions}
-                onChange={(targetFunctions) => setF({ ...f, targetFunctions })}
-                testIdPrefix="settings-fn"
-              />
-            </div>
+            {recruiting && (
+              <>
+                <div className="@[40rem]:col-span-2">
+                  <Label htmlFor="goals-cycle">Recruiting cycle</Label>
+                  {/* focusout bubbles: leaving the box says the cycle is done */}
+                  <div onBlur={() => setCycleTouched(true)}>
+                    <Suggest
+                      id="goals-cycle"
+                      value={f.cycleLabel}
+                      onChange={(cycleLabel) => setF({ ...f, cycleLabel })}
+                      suggest={(q) =>
+                        suggestFrom(
+                          cycles.map((c) => c.value),
+                          q,
+                        ).map((s) => cycles.find((c) => c.value === s.value) ?? s)
+                      }
+                      initial={cycles}
+                      minChars={0}
+                      data-testid="goals-cycle"
+                    />
+                  </div>
+                  {cycleNote ? (
+                    <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="goals-cycle-note">
+                      {cycleNote}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="@[40rem]:col-span-2">
+                  <Label>What kind of work</Label>
+                  <FunctionPicker
+                    value={f.targetFunctions}
+                    onChange={(targetFunctions) => {
+                      // setup asks for one, so the last one cannot be switched off here either
+                      if (!targetFunctions.length) {
+                        setWorkNote('Keep at least one kind of work on.');
+                        return;
+                      }
+                      setWorkNote(undefined);
+                      setF({ ...f, targetFunctions });
+                    }}
+                    testIdPrefix="settings-fn"
+                  />
+                  {workNote ? (
+                    <p
+                      className="mt-1.5 text-[12.5px] text-ink-3"
+                      role="status"
+                      data-testid="goals-work-note"
+                    >
+                      {workNote}
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            )}
             <div className="@[40rem]:col-span-2">
               <Label htmlFor="goals-roles">Target roles</Label>
               <ChipsField
@@ -1745,54 +1831,32 @@ function PaceAndLimits() {
           plain
         />
       </SettingsRow>
-      <SettingsRow
-        htmlFor="lim-gmail"
+      {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
+      <LimitRow
+        id="lim-gmail"
         label="Emails per day"
-        control={
-          <Input
-            id="lim-gmail"
-            type="number"
-            min={1}
-            max={LIMIT_RANGES.dailySendCapGmail[1]}
-            value={settings.dailySendCapGmail}
-            onChange={(e) => upd({ dailySendCapGmail: Number(e.target.value) })}
-            className={LIMIT_FIELD}
-          />
-        }
+        range={LIMIT_RANGES.dailySendCapGmail}
+        unit="a day"
+        value={settings.dailySendCapGmail}
+        onChange={(v) => upd({ dailySendCapGmail: v })}
+        className={LIMIT_FIELD}
       />
-      <SettingsRow
-        htmlFor="lim-li"
+      <LimitRow
+        id="lim-li"
         label="LinkedIn messages per day"
-        control={
-          <Input
-            id="lim-li"
-            type="number"
-            min={1}
-            max={LIMIT_RANGES.dailySendCapLinkedin[1]}
-            value={settings.dailySendCapLinkedin}
-            onChange={(e) => upd({ dailySendCapLinkedin: Number(e.target.value) })}
-            className={LIMIT_FIELD}
-          />
-        }
+        range={LIMIT_RANGES.dailySendCapLinkedin}
+        unit="a day"
+        value={settings.dailySendCapLinkedin}
+        onChange={(v) => upd({ dailySendCapLinkedin: v })}
+        className={LIMIT_FIELD}
       />
-      <SettingsRow
-        htmlFor="lim-bumps"
+      <LimitRow
+        id="lim-bumps"
         label="Follow-ups without a reply"
-        control={
-          <Input
-            id="lim-bumps"
-            type="number"
-            min={0}
-            max={2}
-            value={settings.maxBumps}
-            onChange={(e) =>
-              upd({
-                maxBumps: Math.max(0, Math.min(2, Number(e.target.value))),
-              })
-            }
-            className={LIMIT_FIELD}
-          />
-        }
+        range={LIMIT_RANGES.maxBumps}
+        value={settings.maxBumps}
+        onChange={(v) => upd({ maxBumps: v })}
+        className={LIMIT_FIELD}
       />
     </SettingsCard>
   );

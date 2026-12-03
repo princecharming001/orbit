@@ -40,6 +40,7 @@ export function Suggest({
   /** suggestions shown before anything is typed (the common choices for a cycle) */
   initial,
   onPick,
+  highlightFirst = true,
   input: InputComponent = Input,
   className,
   menuClassName,
@@ -57,6 +58,11 @@ export function Suggest({
   initial?: Suggestion[];
   /** a suggestion was picked (typing alone only calls onChange) */
   onPick?: (s: Suggestion) => void;
+  /**
+   * the first match starts highlighted, so Enter takes it (the default). A field that also accepts what is typed, as
+   * it is, turns this off: Enter then takes a suggestion only after an arrow key or the pointer chose it.
+   */
+  highlightFirst?: boolean;
   input?: (props: InputHTMLAttributes<HTMLInputElement>) => ReactNode;
   className?: string;
   menuClassName?: string;
@@ -85,14 +91,14 @@ export function Suggest({
     void Promise.resolve(suggest(q)).then(async (r) => {
       if (n !== latest.current) return;
       setItems(r);
-      setActive(r.length ? 0 : -1);
+      setActive(r.length && highlightFirst ? 0 : -1);
       if (!more) return;
       const extra = await more(q, () => n === latest.current).catch(() => []);
       if (n !== latest.current || !extra.length) return;
       const have = new Set(r.map((x) => x.value.toLowerCase()));
       setItems([...r, ...extra.filter((x) => x.data !== undefined || !have.has(x.value.toLowerCase()))]);
     });
-  }, [value, open, minChars, suggest, more, initial]);
+  }, [value, open, minChars, suggest, more, initial, highlightFirst]);
 
   const place = () => {
     const el = wrap.current;
