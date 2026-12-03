@@ -93,6 +93,9 @@ test.describe('Map at 390 px', () => {
     await search(page, 'Airbnb');
     const card = page.getByTestId('map-no-match');
     await expect(card).toBeVisible();
+    // the answer is on the first screen, not below the map
+    const first = (await card.boundingBox())!;
+    expect(first.y).toBeLessThan(844 - 160);
     await card.scrollIntoViewIfNeeded();
     const b = (await card.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(0);

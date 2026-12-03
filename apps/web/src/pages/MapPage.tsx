@@ -1252,6 +1252,8 @@ export function MapPage() {
   // on a narrow screen with something open, the map stays at the top while the routes scroll under it, with a way
   // out and the route it shows in words: choosing another route never leaves the student looking at the wrong map
   const stuck = wide === false && !!(target || companyFocus || choices || job || answer?.kind === 'ask');
+  // a search that found no one: the map is shorter, so the answer is on the first screen and not below the fold
+  const shortStage = wide === false && !stuck && !!answer;
   return (
     <div className="flex flex-col lg:flex-1 lg:min-h-0" data-testid="map-page">
       {/* an intro request or a message started here opens over the map, and closes when it is sent */}
@@ -1359,7 +1361,9 @@ export function MapPage() {
             // a route open it is shorter and stays at the top while the routes scroll under it
             stuck
               ? 'sticky top-0 z-20 h-[min(36vh,320px)] min-h-[260px] border-b border-line'
-              : 'h-[min(72vh,560px,calc(100vw_+_60px))] min-h-[340px]',
+              : shortStage
+                ? 'h-[min(30vh,260px)] min-h-[220px]'
+                : 'h-[min(72vh,560px,calc(100vw_+_60px))] min-h-[340px]',
           )}
           data-testid="orbit-stage"
         >

@@ -78,7 +78,11 @@ test.describe('Map search', () => {
     await rows.first().click();
     await expect(page).toHaveURL(/reach=/);
     await expect(page.getByTestId('reach-path').first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('reach-input')).toHaveValue(new RegExp(name.split(' ')[0]!));
+    await expect(page.getByTestId('map-panel')).toContainText(name);
+    // Back returns to the list, the way it was
+    await page.goBack();
+    await expect(page.getByTestId('map-ask-found')).toBeVisible();
+    await expect(page.getByTestId('reach-path')).toHaveCount(0);
   });
 
   test('alumni at a company: "Cornell alumni at Figma" lists the Cornell people there', async ({ page }) => {
