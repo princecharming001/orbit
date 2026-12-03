@@ -5,11 +5,12 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../../db/schema';
+import { firstRunChips, withFirstStep } from '../../components/onboarding/firstStep';
 import { createLocalUser } from '../../engine/account';
 import { clearPrefs } from '../../integrations/prefs';
-import { CHIPS, resolveChip } from '../agent/chips';
+import { CHIPS, homeChips, resolveChip } from '../agent/chips';
 import type { MatchablePerson } from '../agent/people-match';
-import { type RouterContext, routeUtterance } from '../agent/router';
+import { NOT_FOLLOWED_LEAD, type RouterContext, routeUtterance } from '../agent/router';
 import { registry } from '../registry';
 
 const NOW = new Date('2026-10-06T14:00:00');
@@ -124,4 +125,50 @@ describe('every chip is typed to something the router answers', () => {
       }
     },
   );
+});
+
+describe('the chips of an empty account, typed as their label or as what they say (V-22)', () => {
+  const empty: RouterContext = {
+    ...routerCtx([{ id: 't0', name: 'Stripe', priority: 1 }]),
+    people: [],
+    nextChat: undefined,
+  };
+  const chips = withFirstStep(firstRunChips(homeChips(CHIPS, true), true), true, 'Stripe');
+
+  it('the chips are the ones the home shows: first person, LinkedIn, a company, what can you do', () => {
+    expect(chips.map((c) => c.label)).toEqual([
+      'Find people at Stripe',
+      'Import your LinkedIn connections',
+      'Add your first person',
+      'What can you do?',
+    ]);
+  });
+
+  it.each(
+    chips.flatMap((c) => [
+      [c.id, c.label],
+      [c.id, c.asUser],
+    ]),
+  )('%s: "%s" is answered', (id, typed) => {
+    const r = routeUtterance(typed!, empty);
+    const said = r.kind === 'tool' ? (r.lead ?? '') : r.text;
+    expect(r.kind, typed).not.toBe('refuse');
+    expect(said, typed).not.toMatch(NOT_FOLLOWED_LEAD);
+    if (id === 'add-person') expect(said, typed).toMatch(/Who did you meet\?/);
+    if (id === 'linkedin')
+      expect(r).toMatchObject({ kind: 'tool', tool: 'show_setup', input: { what: 'linkedin' } });
+    if (id === 'find-people')
+      expect(r).toMatchObject({ kind: 'tool', tool: 'find_routes', input: { company: 'Stripe' } });
+  });
+
+  it('"Import your LinkedIn connections" and "Bring in my LinkedIn" (the two names of the import chip) open the import', () => {
+    for (const typed of ['Import your LinkedIn connections', 'Bring in my LinkedIn'])
+      expect(routeUtterance(typed, empty), typed).toMatchObject({ kind: 'tool', tool: 'show_setup' });
+  });
+
+  it('"Find people at Stripe" with people in the account is still a search of them', () => {
+    const r = routeUtterance('Find people at Stripe', routerCtx([]));
+    expect(r).toMatchObject({ kind: 'tool' });
+    expect((r as { tool: string }).tool).not.toBe('find_routes');
+  });
 });

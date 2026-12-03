@@ -426,6 +426,16 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   }
   const has = (tool: string) => ctx.registry.has(tool);
 
+  // the empty account's chip "Find people at Stripe", typed, asks what the chip asks (V-22): with nobody in People
+  // yet there is nothing to search, so it is the same question about who to reach at the company
+  if (!ctx.people.some((p) => !p.hiddenAt)) {
+    const at = text.match(/^find people at (.{2,60}?)\.?$/i);
+    if (at) {
+      raw = text = `Who should I reach out to at ${at[1]!.trim()}?`;
+      lower = text.toLowerCase();
+    }
+  }
+
   // one short line on what unlocks it, not the whole mode note (that sits under the composer already)
   const keyLine = /turned off/i.test(ctx.modeNote)
     ? 'Turn the AI on in Settings, under Integrations.'
