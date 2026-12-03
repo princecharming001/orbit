@@ -6,6 +6,7 @@
  * nodes) and the names of its nodes.
  */
 import {
+  DIRECT_TIE_SCORE,
   pairKeyOf,
   type RoutePerson,
   rankCompanyTargets,
@@ -23,6 +24,7 @@ import {
 } from '@orbit/core/graph/ties';
 import { responsePrior } from '@orbit/core/recommend/score';
 import { looksLikeMinor } from '@orbit/core/safety/rules';
+import { shareCloseness } from '@orbit/core/scoring/tieScore';
 import type { PathsFindRequest, PathsFindResponse } from '@orbit/core/server/api';
 import { normalizeEmail, parseName } from '@orbit/core/text/normalize';
 import type { GoalKind, Person } from '@orbit/core/types';
@@ -31,14 +33,20 @@ import type { Db } from '../db.ts';
 import {
   CLOSENESS_P,
   closenessPhrase,
+  type FriendShareRow,
   friendNode,
   friendPersonNode,
+  hasKey,
   isFriendNode,
   matchShares,
+  personKeys,
   type ShareRow,
   type SharingFriend,
+  samePeople,
+  selfKeys,
+  sharesAtCompany,
+  sharesByKeys,
   sharingFriends,
-  visibleShares,
 } from '../friends/shares.ts';
 import { HttpError } from '../http.ts';
 import { cleanLinkedInUrl, linkedInSlugOf } from '../providers/unipileResearch';
@@ -243,6 +251,36 @@ function graphPerson(r: GraphPersonRow, c: GraphContext, now: Date): GraphPerson
     doNotContact: r.do_not_contact,
     ...(r.connector_reason ? { connector: true } : {}),
   };
+}
+
+/**
+ * A few of the student's people as routing sees them, by id, with none of the graph around them: for a caller that
+ * routes to them through something other than the student's own ties (paths/friendRoutes.ts). What a first hop is
+ * asked on (intros asked, replies owed) is left empty, since these people are targets, never first hops.
+ */
+export async function routePeopleByIds(
+  db: Db,
+  userId: string,
+  ids: readonly string[],
+  now: Date,
+  src: SourcesInUse = NO_SOURCES,
+): Promise<Map<string, GraphPerson>> {
+  const out = new Map<string, GraphPerson>();
+  if (!ids.length) return out;
+  const rows = await db.query<GraphPersonRow>(
+    `select ${personColumns('$3')} and not p.is_self and p.id = any($2::uuid[])`,
+    [userId, [...ids], src.hidden],
+  );
+  const ctx: GraphContext = {
+    intros: [],
+    targetOrgs: new Set(),
+    owes: new Set(),
+    blocked: new Set(),
+    src,
+    hidden: new Set(),
+  };
+  for (const r of rows) out.set(r.id, graphPerson(r, ctx, now));
+  return out;
 }
 
 /** Add a person to a loaded graph, and to its connector pool when they are in it. */
@@ -536,6 +574,12 @@ export interface FriendShareNode {
   share: ShareRow;
   /** the student's own person id for the same human, else undefined (the share stands as a `friend_person:` node) */
   matchesPersonId?: string;
+  /**
+   * The node a share the student does not have stands as: `friend_person:<id>`, one per human. Two friends who share
+   * the same person (the same LinkedIn profile or address) stand on one node, so the person is listed once with a
+   * route through each friend.
+   */
+  nodeId?: string;
 }
 
 export interface FriendLayer {
@@ -543,46 +587,101 @@ export interface FriendLayer {
   shares: FriendShareNode[];
 }
 
+/** The node a share stands on in the student's graph. */
+export const shareNode = (x: FriendShareNode): string =>
+  x.matchesPersonId ?? x.nodeId ?? friendPersonNode(x.share.person_id);
+
 /**
- * Every active friend who shares with the student, and the rows they share, each joined to the student's own person
- * when there is one. Read through `sharingFriends` (the one cross-tenant path, guarded by the friendship and the
- * owner's mode); never the friend's own tables.
+ * The rows read for a route, joined to the student's own people: the student's own row among a friend's people is
+ * dropped (a friend who knows the student is no route to them), each row is matched to the student's person for the
+ * same human, and the rest are grouped into one node per human.
  */
-export async function loadFriendLayer(
+async function joinedLayer(
   db: Db,
   userId: string,
+  rows: FriendShareRow[],
+  hidden: readonly string[],
+): Promise<FriendShareNode[]> {
+  if (!rows.length) return [];
+  const self = await selfKeys(db, userId);
+  const kept = rows.filter((x) => !hasKey(x.share, self));
+  const matches = await matchShares(
+    db,
+    userId,
+    kept.map((x) => x.share),
+    hidden,
+  );
+  const same = samePeople(kept.filter((x) => !matches.has(x.share.person_id)).map((x) => x.share));
+  return kept.map((x) => {
+    const matchesPersonId = matches.get(x.share.person_id);
+    return {
+      ...x,
+      ...(matchesPersonId
+        ? { matchesPersonId }
+        : { nodeId: friendPersonNode(same.get(x.share.person_id) ?? x.share.person_id) }),
+    };
+  });
+}
+
+/**
+ * The friend layer for one of the student's people: the rows, among the projections of the friends who share with the
+ * student, that are this person. Read through `sharingFriends` (the one cross-tenant path, guarded by the friendship
+ * and the owner's mode) and narrowed in the database to the rows that carry one of the person's identities; never the
+ * friend's own tables, and never a friend's whole projection.
+ */
+export async function friendLayerForPerson(
+  db: Db,
+  userId: string,
+  personId: string,
   hidden: readonly string[] = NO_SOURCES.hidden,
 ): Promise<FriendLayer> {
   const friends = await sharingFriends(db, userId);
   if (!friends.length) return { friends, shares: [] };
-  const all: { friend: SharingFriend; share: ShareRow }[] = [];
-  for (const friend of friends)
-    for (const share of await visibleShares(db, friend)) all.push({ friend, share });
-  const matches = await matchShares(
-    db,
-    userId,
-    all.map((x) => x.share),
-    hidden,
-  );
-  return {
-    friends,
-    shares: all.map((x) => ({ ...x, matchesPersonId: matches.get(x.share.person_id) })),
-  };
+  const rows = await sharesByKeys(db, friends, await personKeys(db, userId, personId));
+  const shares = (await joinedLayer(db, userId, rows, hidden)).filter((x) => x.matchesPersonId === personId);
+  return { friends, shares };
+}
+
+/** The friend layer for a company: the rows of the sharing friends' projections at that company, by domain or name. */
+export async function friendLayerForCompany(
+  db: Db,
+  userId: string,
+  company: string,
+  domain?: string,
+  hidden: readonly string[] = NO_SOURCES.hidden,
+): Promise<FriendLayer> {
+  const friends = await sharingFriends(db, userId);
+  if (!friends.length) return { friends, shares: [] };
+  const rows = await sharesAtCompany(db, friends, company, domain);
+  return { friends, shares: await joinedLayer(db, userId, rows, hidden) };
+}
+
+/**
+ * Whether a friend adds anything as a way to someone the student has themselves. A student who already knows the
+ * person (a tie of DIRECT_TIE_SCORE or more) is offered a friend only when the friend's word is stronger than their
+ * own: "Ana knows Dan" is no route for someone who knows Dan well.
+ */
+export function friendAddsRoute(ownScore: number | undefined, closeness: number): boolean {
+  if (ownScore === undefined || ownScore < DIRECT_TIE_SCORE) return true;
+  return closeness > shareCloseness(ownScore);
 }
 
 /**
  * Put the friend layer into the student's graph: each friend is a node `friend:<userId>` tied to the student at p 0.9
  * (a friend is asked, not a stranger), and each share that reaches a target becomes a hop friend → person with p from
  * the closeness word (1: 0.35, 2: 0.6, 3: 0.85). A share the student does not have themselves stands as a
- * `friend_person:<id>` node, so a company lookup can list it as a way in; `rankWarmPaths` treats it as any hop.
+ * `friend_person:<id>` node, so a company lookup can list it as a way in; `rankWarmPaths` treats it as any hop. A
+ * share of someone the student knows at least as well themselves is left out (`friendAddsRoute`), and so is one of
+ * someone the student marked do not contact.
  */
 export function applyFriendLayer(g: UserGraph, shares: FriendShareNode[]): void {
   if (!shares.length) return;
-  const used = new Set<string>();
   for (const x of shares) {
     const fid = friendNode(x.friend.userId);
-    if (!used.has(fid)) {
-      used.add(fid);
+    const target = shareNode(x);
+    const own = x.matchesPersonId ? g.people.get(x.matchesPersonId) : undefined;
+    if (own && (own.doNotContact || !friendAddsRoute(own.score, x.share.closeness))) continue;
+    if (!g.people.has(fid))
       g.people.set(fid, {
         id: fid,
         name: x.friend.firstName,
@@ -592,8 +691,6 @@ export function applyFriendLayer(g: UserGraph, shares: FriendShareNode[]): void 
         isAlumni: false,
         doNotContact: false,
       });
-    }
-    const target = x.matchesPersonId ?? friendPersonNode(x.share.person_id);
     if (!x.matchesPersonId && !g.people.has(target))
       g.people.set(target, {
         id: target,
@@ -634,25 +731,10 @@ export function applyFriendLayer(g: UserGraph, shares: FriendShareNode[]): void 
   }
 }
 
-/** The shares of the layer that reach one person: joined to that person by identity. */
-export function sharesFor(layer: FriendLayer, personId: string): FriendShareNode[] {
-  return layer.shares.filter((x) => x.matchesPersonId === personId);
-}
-
-/** The shares of the layer at one company, by domain or by name. */
-export function sharesAt(layer: FriendLayer, company: string, domain?: string): FriendShareNode[] {
-  const name = company.trim().toLowerCase();
-  const dom = domain?.trim().toLowerCase();
-  return layer.shares.filter(
-    (x) =>
-      (dom && x.share.company_domain?.toLowerCase() === dom) ||
-      (!!name && x.share.company?.trim().toLowerCase() === name),
-  );
-}
-
 /**
  * A path whose first hop is a friend says so (plan 29 §A4): both hops carry `via`, the friend's hop reads as their
- * closeness word, and the reason is the friend's, never a tie score the student does not have.
+ * closeness word and names the friend's own row for the person (what an ask to the friend is about), and the reason
+ * is the friend's, never a tie score the student does not have.
  */
 export function decorateFriendPath<P extends WarmPath>(p: P, layer: FriendLayer, targetFirst: string): P {
   const first = p.nodes[1];
@@ -660,18 +742,20 @@ export function decorateFriendPath<P extends WarmPath>(p: P, layer: FriendLayer,
   const friend = layer.friends.find((f) => friendNode(f.userId) === first);
   if (!friend) return p;
   const last = p.nodes[p.nodes.length - 1]!;
-  const share = layer.shares.find(
-    (x) =>
-      x.friend.userId === friend.userId &&
-      (x.matchesPersonId === last || friendPersonNode(x.share.person_id) === last),
-  );
+  const share = layer.shares.find((x) => x.friend.userId === friend.userId && shareNode(x) === last);
   const closeness = (share?.share.closeness ?? 1) as 1 | 2 | 3;
   const via = { kind: 'friend' as const, userId: friend.userId, name: friend.name };
   const phrase = closenessPhrase(closeness, targetFirst);
   const at = share?.share.company ? ` at ${share.share.company}` : '';
   return {
     ...p,
-    hops: p.hops.map((h, i) => (i === 0 ? { ...h, via } : i === 1 ? { ...h, via, phrase } : h)),
+    hops: p.hops.map((h, i) =>
+      i === 0
+        ? { ...h, via }
+        : i === 1
+          ? { ...h, via: share ? { ...via, personId: share.share.person_id } : via, phrase }
+          : h,
+    ),
     reasonText: `${friend.firstName} (friend) ${phrase}${at}.`,
   };
 }
@@ -891,8 +975,8 @@ export async function findPaths(
     // PageRank over the whole network picks among many people there, so the whole graph, without its evidence
     const g = await loadWhole(db, userId, now, true, src);
     // plan 29 §A4: friends' people at the company join the targets, as the student's own person when they have them
-    const layer = await loadFriendLayer(db, userId, src.hidden);
-    const friendShares = sharesAt(layer, company, domain);
+    const layer = await friendLayerForCompany(db, userId, company, domain, src.hidden);
+    const friendShares = layer.shares;
     applyFriendLayer(g, friendShares);
     const atCompany = await db.sql<{ id: string }>`
       select p.id from orbit.people p left join orbit.organizations o on o.id = p.org_id
@@ -900,7 +984,7 @@ export async function findPaths(
          and (lower(p.org_raw) = lower(${company}) or lower(o.name) = lower(${company})
               or (${domain ?? null}::text is not null and ${domain ?? ''} = any(o.domains)))`;
     const villageTargets = ext.candidates.map((c) => c.target.personId).filter((x): x is string => !!x);
-    const friendTargets = friendShares.map((x) => x.matchesPersonId ?? friendPersonNode(x.share.person_id));
+    const friendTargets = friendShares.map(shareNode);
     const ids = [...new Set([...atCompany.map((r) => r.id), ...villageTargets, ...friendTargets])];
     const targets: TargetInfo[] = ids
       .map((id) => g.people.get(id))
@@ -996,8 +1080,8 @@ export async function findPaths(
     await extendNeighbourhood(db, g, ext.ties, learned);
   }
   // plan 29 §A4: a friend who shares this person is one more way in, ranked with the rest
-  const layer = await loadFriendLayer(db, userId, src.hidden);
-  applyFriendLayer(g, sharesFor(layer, targetId));
+  const layer = await friendLayerForPerson(db, userId, targetId, src.hidden);
+  applyFriendLayer(g, layer.shares);
   const rank = () =>
     rankWarmPaths({
       targetId,

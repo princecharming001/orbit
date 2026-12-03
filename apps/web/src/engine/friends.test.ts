@@ -13,6 +13,7 @@ import {
   FRIENDS_NEEDS_ACCOUNT,
   friendRouteOf,
   friendRoutes,
+  friendShares,
   friendsAvailable,
   inviteFriend,
   inviteLink,
@@ -21,11 +22,12 @@ import {
   markPrivate,
   previewShares,
   requestFriend,
+  resetFriendRoutesForTests,
   respondToAsk,
   setShareMode,
   throughFriendsLine,
 } from './friends';
-import { clearPathCacheForTests } from './paths';
+import { cachedPath, clearPathCacheForTests, findPathsOnServer, recentPaths } from './paths';
 import { flushQueue } from './serverSync';
 
 const DASH_OR_BANG = /[—–!]/;
@@ -88,6 +90,7 @@ describe('friends against the fake orbit-api', () => {
   beforeEach(async () => {
     await wipeDatabase();
     clearPathCacheForTests();
+    resetFriendRoutesForTests();
     ({ api, user } = await signInToFakeApi());
     await db.people.bulkPut([
       {
@@ -319,5 +322,127 @@ describe('friends against the fake orbit-api', () => {
         names: {},
       }),
     ).toBeUndefined();
+  });
+
+  it('routes through friends ask for the friends alone, never the whole route search', async () => {
+    await friendRoutes(user, { company: 'Stripe' });
+    await friendRoutes(user, { personId: 'p_maya_chen' });
+    const routes = api.calls.map((c) => c.route);
+    expect(routes.filter((r) => r === '/friends/routes')).toHaveLength(2);
+    // /paths/find looks up LinkedIn's mutuals and loads the student's graph: opening a person on the Map paid for
+    // it a second time, only to read the friends' hops
+    expect(routes).not.toContain('/paths/find');
+    // a LinkedIn address is nobody the student has yet: nothing is asked
+    expect(await friendRoutes(user, { linkedinUrl: 'https://www.linkedin.com/in/someone' })).toEqual([]);
+    expect(api.calls.filter((c) => c.route === '/friends/routes')).toHaveLength(2);
+  });
+
+  it('an ask names the friend’s own row for the person, also for someone the student has themselves', async () => {
+    const [toMaya] = await friendRoutes(user, { personId: 'p_maya_chen' });
+    // the route stands on the student's own Maya; the ask to Ana is about Ana's Maya
+    expect(toMaya!.target.personId).toBe('p_maya_chen');
+    const anasMaya = api.state.friends[0]!.people.find((p) => p.displayName === 'Maya Chen')!;
+    expect(toMaya!.target.sharedPersonId).toBe(anasMaya.personId);
+    const asked = await askFriendForIntro(
+      user,
+      ANA_USER_ID,
+      toMaya!.target.sharedPersonId!,
+      'Could you introduce us?',
+    );
+    expect(asked.ok && asked.value.targetName).toBe('Maya Chen');
+    // someone the student does not have leads to their public LinkedIn profile, when the friend shares one
+    const stripe = await friendRoutes(user, { company: 'Stripe' });
+    const dan = stripe.find((r) => r.target.name === 'Dan Lee')!;
+    const anasDan = api.state.friends[0]!.people.find((p) => p.displayName === 'Dan Lee')!;
+    if (anasDan.linkedinSlug)
+      expect(dan.target.linkedinUrl).toBe(`https://www.linkedin.com/in/${anasDan.linkedinSlug}`);
+    expect(stripe.find((r) => r.target.name === 'Maya Chen')!.target.linkedinUrl).toBeUndefined();
+  });
+
+  it('with nobody sharing, the server is asked once, then not again until the friends are read', async () => {
+    api.state.friends[0]!.theirMode = 'none';
+    const t0 = Date.parse('2026-10-14T12:00:00Z');
+    expect(await friendRoutes(user, { company: 'Stripe' }, t0)).toEqual([]);
+    expect(await friendRoutes(user, { company: 'Figma' }, t0 + 60_000)).toEqual([]);
+    expect(await friendRoutes(user, { personId: 'p_maya_chen' }, t0 + 5 * 60_000)).toEqual([]);
+    expect(api.calls.filter((c) => c.route === '/friends/routes')).toHaveLength(1);
+    // ten minutes on it asks again
+    await friendRoutes(user, { company: 'Stripe' }, t0 + 11 * 60_000);
+    expect(api.calls.filter((c) => c.route === '/friends/routes')).toHaveLength(2);
+    // she shares again, and the list is read: the very next open asks, and finds her people
+    api.state.friends[0]!.theirMode = 'all';
+    await listFriends(user);
+    expect((await friendRoutes(user, { company: 'Stripe' }, t0 + 12 * 60_000)).length).toBe(2);
+  });
+
+  it('ending a friendship leaves nothing of theirs on the device: the row, and every route kept through them', async () => {
+    await listFriends(user);
+    const routes = await friendRoutes(user, { company: 'Stripe' });
+    // the whole route search keeps its friend routes by id too
+    const found = await findPathsOnServer(user, { company: 'Figma' });
+    const viaAna = found.ok ? found.value.paths.filter((p) => p.firstHopId.startsWith('friend:')) : [];
+    expect(viaAna.length).toBeGreaterThan(0);
+    for (const id of [...routes.map((r) => r.pathId), ...viaAna.map((p) => p.id)])
+      expect(cachedPath(id), id).toBeDefined();
+    expect((await endFriendship(user, 'fr_ana')).ok).toBe(true);
+    expect(await db.friends.where('ownerId').equals(user.id).count()).toBe(0);
+    for (const id of [...routes.map((r) => r.pathId), ...viaAna.map((p) => p.id)])
+      expect(cachedPath(id), id).toBeUndefined();
+    expect(recentPaths().filter((p) => p.firstHopName === 'Ana Okafor')).toEqual([]);
+    expect(await friendRoutes(user, { company: 'Stripe' })).toEqual([]);
+  });
+
+  it('a friend who ended it, or stopped sharing, takes the routes kept through them at the next read of the list', async () => {
+    await listFriends(user);
+    const routes = await friendRoutes(user, { company: 'Stripe' });
+    expect(routes.length).toBe(2);
+    // Ana stops sharing on her side: nothing told this device
+    api.state.friends[0]!.theirMode = 'none';
+    expect(cachedPath(routes[0]!.pathId)).toBeDefined();
+    await listFriends(user);
+    for (const r of routes) expect(cachedPath(r.pathId)).toBeUndefined();
+    // and when she ends it, the friend row goes with the next read as well
+    api.state.friends = [];
+    await listFriends(user);
+    expect(await db.friends.where('ownerId').equals(user.id).count()).toBe(0);
+  });
+
+  it('a friend’s people are searched on the server, the closest first, and one is read by id', async () => {
+    const first = await friendShares(user, ANA_USER_ID);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.value.total).toBe(120);
+    expect(first.value.shares).toHaveLength(50);
+    // the people Ana is closest to come first: who she can really introduce
+    const words = first.value.shares.map((s) => s.closeness);
+    expect(words).toEqual([...words].sort((a, b) => b - a));
+    expect(words[0]).toBe(3);
+    // someone past the first page is found by name, by company or by title
+    const all = api.state.friends[0]!.people.slice().sort(
+      (a, b) => b.closeness - a.closeness || a.displayName.localeCompare(b.displayName),
+    );
+    const late = all[all.length - 1]!;
+    expect(first.value.shares.map((s) => s.personId)).not.toContain(late.personId);
+    const byName = await friendShares(user, ANA_USER_ID, { q: late.displayName });
+    expect(byName.ok && byName.value.shares.map((s) => s.personId)).toContain(late.personId);
+    const byId = await friendShares(user, ANA_USER_ID, { personId: late.personId });
+    expect(byId.ok && byId.value.shares.map((s) => s.personId)).toEqual([late.personId]);
+    // a company may still be given as a plain string
+    const stripe = await friendShares(user, ANA_USER_ID, 'Stripe');
+    expect(stripe.ok && stripe.value.shares.map((s) => s.company)).toEqual(['Stripe', 'Stripe']);
+    // the next page carries on where the first ended
+    const next = await friendShares(user, ANA_USER_ID, { cursor: first.value.nextCursor! });
+    expect(next.ok && next.value.shares[0]!.personId).toBe(all[50]!.personId);
+  });
+
+  it('the student’s own preview comes a page at a time, or as the count alone', async () => {
+    const count = await previewShares(user, undefined, { limit: 0 });
+    expect(count.ok).toBe(true);
+    if (!count.ok) return;
+    expect(count.value.shares).toEqual([]);
+    expect(count.value.total).toBe(api.state.ownShares.length);
+    expect(api.calls.at(-1)).toMatchObject({ route: '/friends/preview', body: { limit: 0 } });
+    const page = await previewShares(user, 'fr_ana', { limit: 1 });
+    expect(page.ok && page.value.shares).toHaveLength(Math.min(1, api.state.ownShares.length));
   });
 });

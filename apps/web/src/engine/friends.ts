@@ -24,7 +24,7 @@ import type {
 import { newId } from '@orbit/core';
 import { db, type FriendAskRow, type FriendRow } from '../db/schema';
 import { callApi, isAccountMode, isServerUser } from '../integrations/orbitApi';
-import { findPathsOnServer, type ServerPath } from './paths';
+import { forgetFriendPaths, keepPaths, type ServerPath } from './paths';
 import { queueChange } from './serverSync';
 
 /** The empty state of the tab, word for word (plan 29 §A1). */
@@ -95,6 +95,22 @@ async function keepFriends(ownerId: string, friends: Friend[]): Promise<void> {
     await db.friends.where('ownerId').equals(ownerId).delete();
     await db.friends.bulkPut(friends.map((f): FriendRow => ({ ...f, ownerId, pulledAt: at })));
   });
+  // a friend who is gone (they ended it, or stopped sharing) takes the routes kept through them along
+  forgetFriendPaths(new Set(friends.filter((f) => f.network !== 'not_sharing').map((f) => f.userId)));
+  noSharingFriendUntil = 0;
+}
+
+/**
+ * Until when nobody shares with the student, as the server last said (`/friends/routes` answers `friends: 0`): the
+ * Map and the company page open a person or a company many times a minute, and without a friend there is nothing to
+ * ask the server for. Cleared the moment the friends list is read again or a friend is accepted.
+ */
+let noSharingFriendUntil = 0;
+export const NO_FRIEND_RECHECK_MS = 10 * 60_000;
+
+/** Test hook. */
+export function resetFriendRoutesForTests(): void {
+  noSharingFriendUntil = 0;
 }
 
 /** The friends and what is pending either way, from the server; the list the tab reads is kept here too. */
@@ -182,6 +198,7 @@ export async function acceptFriend(
   if (!friendsAvailable(user)) return needsAccount();
   const r = await callApi('/friends/accept', { ...by, mode, companyDomains });
   if (!r.ok) return fail(r);
+  noSharingFriendUntil = 0;
   await listFriends(user).catch(() => undefined);
   return { ok: true, value: r.value.friend };
 }
@@ -193,12 +210,23 @@ export async function declineFriend(user: Pick<User, 'id'>, by: { code?: string;
   return { ok: true as const, value: r.value };
 }
 
-/** End a friendship: visibility ends both ways at once, and the open asks between the two expire. */
+/**
+ * End a friendship: visibility ends both ways at once, and the open asks between the two expire. Nothing of theirs
+ * stays on this device either: the friend's row goes, and so does every route kept through them.
+ */
 export async function endFriendship(user: Pick<User, 'id'>, friendshipId: string) {
   if (!friendsAvailable(user)) return needsAccount();
   const r = await callApi('/friends/end', { friendshipId });
   if (!r.ok) return fail(r);
+  const row = await db.friends.get(friendshipId).catch(() => undefined);
   await db.friends.delete(friendshipId).catch(() => undefined);
+  const left = await db.friends
+    .where('ownerId')
+    .equals(user.id)
+    .toArray()
+    .catch(() => [] as FriendRow[]);
+  // by who is still a friend, so the routes go even when the row was never on this device
+  forgetFriendPaths(new Set(left.filter((f) => f.userId !== row?.userId).map((f) => f.userId)));
   await db.friendAsks
     .where('friendshipId')
     .equals(friendshipId)
@@ -243,18 +271,53 @@ export async function setShareMode(
   return { ok: true as const, value: r.value };
 }
 
-/** The student's own projection, row for row as a friend (or the one friend named) sees it (plan 29 §A1). */
-export async function previewShares(user: Pick<User, 'id'>, friendshipId?: string) {
+/**
+ * The student's own projection, row for row as a friend (or the one friend named) sees it (plan 29 §A1), a page at a
+ * time: the people the student is closest to first. `limit: 0` asks for the mode and the count alone.
+ */
+export async function previewShares(
+  user: Pick<User, 'id'>,
+  friendshipId?: string,
+  page: { limit?: number; cursor?: string } = {},
+) {
   if (!friendsAvailable(user)) return needsAccount();
-  const r = await callApi('/friends/preview', friendshipId ? { friendshipId } : {});
+  const r = await callApi('/friends/preview', {
+    ...(friendshipId ? { friendshipId } : {}),
+    ...(page.limit !== undefined ? { limit: page.limit } : {}),
+    ...(page.cursor ? { cursor: page.cursor } : {}),
+  });
   if (!r.ok) return fail(r);
   return { ok: true as const, value: r.value };
 }
 
-/** One friend's shared people, those at `company` when given; never stored. */
-export async function friendShares(user: Pick<User, 'id'>, friendUserId: string, company?: string) {
+/** What narrows a read of a friend's shared people: a company, words to search for, one person, the next page. */
+export interface FriendSharesQuery {
+  company?: string;
+  /** a name, a company or a title: searched on the server over everyone the friend shares */
+  q?: string;
+  /** one shared person, by the friend's own id for them */
+  personId?: string;
+  cursor?: string;
+}
+
+/**
+ * One friend's shared people, the ones they are closest to first, a page of 50: those at a company, those a search
+ * finds, or one person by id. Never stored. A company may be given as a plain string, as it always could.
+ */
+export async function friendShares(
+  user: Pick<User, 'id'>,
+  friendUserId: string,
+  query: string | FriendSharesQuery = {},
+) {
   if (!friendsAvailable(user)) return needsAccount();
-  const r = await callApi('/friends/shares', { friendUserId, ...(company ? { company } : {}) });
+  const o = typeof query === 'string' ? { company: query } : query;
+  const r = await callApi('/friends/shares', {
+    friendUserId,
+    ...(o.company ? { company: o.company } : {}),
+    ...(o.q?.trim() ? { q: o.q.trim() } : {}),
+    ...(o.personId ? { personId: o.personId } : {}),
+    ...(o.cursor ? { cursor: o.cursor } : {}),
+  });
   if (!r.ok) return fail(r);
   return { ok: true as const, value: r.value };
 }
@@ -358,8 +421,19 @@ export async function respondToAsk(
 export interface FriendRoute {
   pathId: string;
   friend: { userId: string; name: string; first: string };
-  /** the person reached: the student's own row when they have them, else the friend's shared person */
-  target: { nodeId: string; name: string; first: string; personId?: string; sharedPersonId?: string };
+  /**
+   * The person reached: the student's own row when they have them (`personId`), else the friend's shared person,
+   * with their public LinkedIn profile when the friend shares one. `sharedPersonId` is the friend's own id for
+   * them either way: what an ask to the friend names.
+   */
+  target: {
+    nodeId: string;
+    name: string;
+    first: string;
+    personId?: string;
+    sharedPersonId?: string;
+    linkedinUrl?: string;
+  };
   /** how well the friend knows them, as a chance (0.35, 0.6, 0.85) and in words */
   closeness: FriendCloseness;
   phrase: string;
@@ -384,7 +458,10 @@ export function friendRouteOf(p: ServerPath): FriendRoute | undefined {
   const knowP = hop?.p ?? 0.35;
   const closeness: FriendCloseness = knowP >= 0.8 ? 3 : knowP >= 0.55 ? 2 : 1;
   const first_ = (s: string) => s.split(/\s+/)[0] ?? s;
-  const shared = FRIEND_PERSON_NODE.exec(last)?.[1];
+  const node = FRIEND_PERSON_NODE.exec(last)?.[1];
+  // the friend's own row for the person, which an ask names: said on the hop, since two friends who share one
+  // person stand on one node, and someone the student has themselves stands on the student's own row
+  const shared = hop?.via?.personId ?? node;
   return {
     pathId: p.id,
     friend: { userId: via.userId, name: via.name, first: first_(via.name) },
@@ -392,8 +469,9 @@ export function friendRouteOf(p: ServerPath): FriendRoute | undefined {
       nodeId: last,
       name: targetName,
       first: first_(targetName),
-      personId: shared ? undefined : last,
+      personId: node ? undefined : last,
       sharedPersonId: shared,
+      ...(p.links?.[last] ? { linkedinUrl: p.links[last] } : {}),
     },
     closeness,
     phrase: hop?.phrase ?? closenessPhrase(closeness, first_(targetName)),
@@ -404,13 +482,29 @@ export function friendRouteOf(p: ServerPath): FriendRoute | undefined {
 }
 
 /**
- * The routes through friends to a person or a company, from the server's ranked paths (findPathsOnServer, which also
- * keeps them by id for ask_for_intro). Empty without an account, without friends, or when nobody shares anyone there.
+ * The routes through friends to a person or a company: the friends' shared people alone (/friends/routes), kept by
+ * id for ask_for_intro. Empty without an account, without friends, or when nobody shares anyone there. It used to
+ * run the whole route search (LinkedIn's mutuals, the student's graph) for every person and company opened; now a
+ * student nobody shares with asks the server once, then not again for ten minutes.
  */
-export async function friendRoutes(user: Pick<User, 'id'>, target: PathTarget): Promise<FriendRoute[]> {
+export async function friendRoutes(
+  user: Pick<User, 'id'>,
+  target: PathTarget,
+  now = Date.now(),
+): Promise<FriendRoute[]> {
   if (!friendsAvailable(user)) return [];
-  const r = await findPathsOnServer(user, target);
+  // a LinkedIn address is not one of the student's people yet: nothing of a friend's can be joined to it
+  const to =
+    'personId' in target
+      ? { personId: target.personId }
+      : 'linkedinUrl' in target
+        ? undefined
+        : { company: target.company, ...(target.domain ? { domain: target.domain } : {}) };
+  if (!to || now < noSharingFriendUntil) return [];
+  const r = await callApi('/friends/routes', { target: to });
   if (!r.ok) return [];
+  if (r.value.friends === 0) noSharingFriendUntil = now + NO_FRIEND_RECHECK_MS;
+  keepPaths(r.value.paths, { targetPersonId: 'personId' in target ? target.personId : undefined }, now);
   const out: FriendRoute[] = [];
   for (const p of r.value.paths) {
     const fr = friendRouteOf(p);

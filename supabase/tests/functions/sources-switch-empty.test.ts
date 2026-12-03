@@ -4,6 +4,10 @@
  * projected for friends and given a draft's context, and the answers are compared with what the code before plan 43's
  * server base gave for the same fixture (sources-switch-empty.baseline.json; refresh only from a known-good build
  * with SOURCES_BASELINE=write).
+ *
+ * Refreshed once since, for what a friend sees (the Friends audit), and for nothing else: share_score is now the
+ * score of the LinkedIn history alone (core shareHistory), so a bare connection reads 11 where masking gave 18, and
+ * the two people known from Gmail alone (Ana, Dev) are no longer in the friend projection.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

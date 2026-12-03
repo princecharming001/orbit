@@ -1,6 +1,7 @@
 /**
  * One friend on the Friends tab (plan 29 §A1): avatar, name, school and year, what they share ("shares 312 people ·
- * 14 at your targets · knows 3 at Stripe"), the switch for what the student shares back, Ask for an intro, and End.
+ * close to 40 · 14 at your targets"), Ask for an intro, and under it what the student shares back: the switch (all of
+ * it or nothing), what that friend sees of it, and End.
  */
 import type { Friend, FriendShareMode } from '@orbit/core';
 import { useState } from 'react';
@@ -10,12 +11,23 @@ import { NameLink } from './Discover';
 
 const TAP = 'pointer-coarse:min-h-11';
 
+/**
+ * "shares 312 people · close to 40 · 14 at your targets": how large the friend's network is, how many of them the
+ * friend is close to (the people they can really introduce), and how many are where the student wants to be.
+ */
 export function friendLine(f: Friend): string {
   const parts = [`shares ${f.shares} ${f.shares === 1 ? 'person' : 'people'}`];
+  if (f.close) parts.push(`close to ${f.close}`);
   if (f.atTargets) parts.push(`${f.atTargets} at your targets`);
-  const top = [...f.knowsAt].sort((a, b) => b.count - a.count)[0];
-  if (top) parts.push(`knows ${top.count} at ${top.company}`);
   return parts.join(' · ');
+}
+
+/**
+ * What the switch offers: everyone or nothing. "Only at these companies" is set by asking Orbit (it needs the
+ * companies named), so it is listed only for a friend it is already set for.
+ */
+export function shareModeChoices(current: FriendShareMode): FriendShareMode[] {
+  return current === 'companies' ? ['all', 'companies', 'none'] : ['all', 'none'];
 }
 
 /**
@@ -41,12 +53,15 @@ export function FriendRow({
   friend,
   onAsk,
   onShareMode,
+  onPreview,
   onEnd,
   busy,
 }: {
   friend: Friend;
   onAsk: (f: Friend) => void;
   onShareMode: (f: Friend, mode: FriendShareMode) => void;
+  /** "See what Ana sees": the student's own people, row for row as this friend sees them */
+  onPreview?: (f: Friend) => void;
   onEnd: (f: Friend) => void;
   busy?: boolean;
 }) {
@@ -95,13 +110,23 @@ export function FriendRow({
             data-testid="friend-row-share-mode"
             disabled={busy}
           >
-            {(Object.keys(SHARE_MODE_LABELS) as FriendShareMode[]).map((m) => (
+            {shareModeChoices(friend.myMode).map((m) => (
               <option key={m} value={m}>
                 {SHARE_MODE_LABELS[m]}
               </option>
             ))}
           </Select>
         </label>
+        {onPreview && friend.myMode !== 'none' && (
+          <button
+            type="button"
+            className={cx('text-ink-2 hover:text-ink hover:underline underline-offset-2', TAP)}
+            onClick={() => onPreview(friend)}
+            data-testid="friend-row-preview"
+          >
+            See what {friend.name.split(' ')[0]} sees
+          </button>
+        )}
         {confirm ? (
           <span className="flex items-center gap-2">
             <span className="text-ink-3">Ends it both ways, at once.</span>

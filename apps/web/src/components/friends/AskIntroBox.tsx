@@ -1,15 +1,24 @@
 /**
- * Ask a friend for an intro (plan 29 §A1, §A4): pick one of the people the friend shares (by name, a company helps),
- * write the two or three line note the friend can forward as it is (who you are, why this person, the ask, an out),
- * and file the ask. It goes to the friend, never to the person; nothing is sent until the friend forwards.
+ * Ask a friend for an intro (plan 29 §A1, §A4): pick one of the people the friend shares, write the two or three line
+ * note the friend can forward as it is (who you are, why this person, the ask, an out), and file the ask. It goes to
+ * the friend, never to the person; nothing is sent until the friend forwards.
+ *
+ * Before a word is typed the box lists who the friend is closest to: the people they can really introduce. Typing
+ * searches everyone the friend shares, on the server (a name, a company or a title), so someone past the first page
+ * of a large network is found like anyone else; a person already chosen (from the Map or a company page) is read by
+ * id.
  */
 import type { Friend, FriendShare, User } from '@orbit/core';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CLOSENESS_WORDS, friendShares } from '../../engine/friends';
 import { Button, Input, Textarea } from '../../ui';
 
 const TAP = 'pointer-coarse:min-h-11';
 export const ASK_NOTE_MAX = 600;
+/** How many people the box lists at once. */
+export const ASK_MATCHES = 6;
+/** How long the box waits after a keystroke before it asks the server. */
+export const ASK_SEARCH_WAIT_MS = 180;
 
 export function AskIntroBox({
   user,
@@ -23,7 +32,7 @@ export function AskIntroBox({
   user: User;
   /** who is asked: a friend's row, or the friend a route on the Map goes through */
   friend: Pick<Friend, 'userId' | 'name'>;
-  /** a shared person already chosen (from the Map or a company page) */
+  /** a shared person already chosen (from the Map or a company page): the friend's own id for them */
   initialTarget?: string;
   /** the note already written for this ask, put in the box once it arrives (the student's own words win) */
   initialNote?: string;
@@ -31,35 +40,57 @@ export function AskIntroBox({
   onClose: () => void;
   busy?: boolean;
 }) {
-  const [shares, setShares] = useState<FriendShare[]>();
+  // the friend's closest people, shown before anything is typed
+  const [closest, setClosest] = useState<FriendShare[]>();
+  // what the words in the box found; undefined while the server is asked
+  const [found, setFound] = useState<FriendShare[]>();
   const [query, setQuery] = useState('');
   const [note, setNote] = useState('');
-  const [pickedId, setPickedId] = useState<string | undefined>(initialTarget);
+  const [picked, setPicked] = useState<FriendShare>();
+  const seq = useRef(0);
   useEffect(() => {
     if (initialNote) setNote((n) => n || initialNote.slice(0, ASK_NOTE_MAX));
   }, [initialNote]);
   useEffect(() => {
     let live = true;
     void friendShares(user, friend.userId).then((r) => {
-      if (!live) return;
-      setShares(r.ok ? r.value.shares : []);
+      if (live) setClosest(r.ok ? r.value.shares.slice(0, ASK_MATCHES) : []);
     });
+    if (initialTarget)
+      void friendShares(user, friend.userId, { personId: initialTarget }).then((r) => {
+        if (live && r.ok && r.value.shares[0]) setPicked((p) => p ?? r.value.shares[0]);
+      });
     return () => {
       live = false;
     };
-  }, [user.id, friend.userId]);
-  const matches = useMemo(() => {
-    if (!shares) return [];
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    return shares
-      .filter((s) => s.displayName.toLowerCase().includes(q) || s.company?.toLowerCase().includes(q))
-      .slice(0, 6);
-  }, [shares, query]);
-  const picked =
-    shares?.find((s) => s.personId === pickedId) ?? (matches.length === 1 ? matches[0] : undefined);
+  }, [user.id, friend.userId, initialTarget]);
+  // the words in the box, searched over everyone the friend shares
+  const q = query.trim();
+  useEffect(() => {
+    const mine = ++seq.current;
+    if (!q) {
+      setFound(undefined);
+      return;
+    }
+    setFound(undefined);
+    const timer = window.setTimeout(() => {
+      void friendShares(user, friend.userId, { q }).then((r) => {
+        if (seq.current !== mine) return;
+        const shares = r.ok ? r.value.shares.slice(0, ASK_MATCHES) : [];
+        setFound(shares);
+        // one match is the answer: nothing more to click
+        if (r.ok && r.value.total === 1 && shares[0]) setPicked(shares[0]);
+      });
+    }, ASK_SEARCH_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [q, user.id, friend.userId]);
   const first = friend.name.split(' ')[0];
   const words = note.trim() ? note.trim().split(/\s+/).length : 0;
+  const list = q ? found : closest;
+  const pick = (s: FriendShare) => {
+    setPicked(s);
+    setQuery('');
+  };
   return (
     <div
       className="mt-3 border border-line rounded-[var(--radius-card)] p-3 space-y-2.5"
@@ -70,36 +101,45 @@ export function AskIntroBox({
         value={picked && !query ? picked.displayName : query}
         onChange={(e) => {
           setQuery(e.target.value);
-          setPickedId(undefined);
+          setPicked(undefined);
         }}
-        placeholder={`Who, among the people ${first} shares`}
+        placeholder={`A name or a company ${first} knows`}
         aria-label="Who to be introduced to"
         data-testid="friend-ask-target"
       />
-      {!picked && matches.length > 1 && (
-        <ul className="text-[13px] divide-y divide-line-2" data-testid="friend-ask-matches">
-          {matches.map((s) => (
-            <li key={s.personId}>
-              <button
-                type="button"
-                className={`w-full text-left py-1.5 hover:underline ${TAP}`}
-                onClick={() => {
-                  setPickedId(s.personId);
-                  setQuery('');
-                }}
-              >
-                {s.displayName}
-                <span className="text-ink-3">
-                  {s.title ? ` · ${s.title}` : ''}
-                  {s.company ? ` · ${s.company}` : ''}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      {!picked && !!list?.length && (
+        <div>
+          {!q && (
+            <div className="text-[12px] text-ink-3 mb-0.5" data-testid="friend-ask-closest">
+              {first} knows best
+            </div>
+          )}
+          <ul className="text-[13px] divide-y divide-line-2" data-testid="friend-ask-matches">
+            {list.map((s) => (
+              <li key={s.personId}>
+                <button
+                  type="button"
+                  className={`w-full text-left py-1.5 flex items-baseline gap-2 hover:underline ${TAP}`}
+                  onClick={() => pick(s)}
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    {s.displayName}
+                    <span className="text-ink-3">
+                      {s.title ? ` · ${s.title}` : ''}
+                      {s.company ? ` · ${s.company}` : ''}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[12px] text-ink-3">{CLOSENESS_WORDS[s.closeness]}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
-      {shares && query && !matches.length && !picked && (
-        <p className="text-[12.5px] text-ink-3">{first} does not share anyone by that name.</p>
+      {!!q && found && !found.length && !picked && (
+        <p className="text-[12.5px] text-ink-3" data-testid="friend-ask-none">
+          {first} does not share anyone by that name.
+        </p>
       )}
       {picked && (
         <p className="text-[12.5px] text-ink-3" data-testid="friend-ask-picked">

@@ -16,6 +16,7 @@ import { introNoteBase, noteForAsk } from '../../engine/introNote';
 import { useViewState } from '../../state/viewState';
 import { Avatar, Button, Chip, cx, Drawer, useToast } from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
+import { NameLink } from './Discover';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -120,7 +121,19 @@ export function ThroughFriends({
           >
             <Avatar name={r.target.name} id={r.target.nodeId} size={22} />
             <span className="min-w-0 flex-1 truncate">
-              <span className="font-medium">{r.target.name}</span>
+              {r.target.personId || r.target.linkedinUrl ? (
+                // the name leads to the student's own record of them, else to their public LinkedIn profile
+                <NameLink
+                  to={r.target.personId ? `/people/${r.target.personId}` : undefined}
+                  href={r.target.linkedinUrl}
+                  className="font-medium hover:underline underline-offset-2"
+                  testId="reach-friend-name"
+                >
+                  {r.target.name}
+                </NameLink>
+              ) : (
+                <span className="font-medium">{r.target.name}</span>
+              )}
               <span className="text-ink-3">
                 {' · '}
                 {r.friend.first} (friend) {r.phrase}

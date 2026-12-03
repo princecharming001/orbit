@@ -60,7 +60,7 @@
         },
         "last_interaction_at": null,
         "score": 12,
-        "share_score": 18,
+        "share_score": 11,
         "strength": 0.12
       },
       {
@@ -92,7 +92,7 @@
         },
         "last_interaction_at": null,
         "score": 12,
-        "share_score": 18,
+        "share_score": 11,
         "strength": 0.12
       },
       {
@@ -121,7 +121,7 @@
         },
         "last_interaction_at": "2026-08-03T12:00:00.000Z",
         "score": 10,
-        "share_score": 9,
+        "share_score": 8,
         "strength": 0.1
       }
     ],
@@ -175,9 +175,9 @@
             }
           ],
           "names": {
+            "person:Dev Shah": "Dev Shah",
             "person:Cara Diaz": "Cara Diaz",
             "person:Ana Lopez": "Ana Lopez",
-            "person:Dev Shah": "Dev Shah",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
@@ -259,9 +259,9 @@
             }
           ],
           "names": {
+            "person:Dev Shah": "Dev Shah",
             "person:Cara Diaz": "Cara Diaz",
             "person:Ana Lopez": "Ana Lopez",
-            "person:Dev Shah": "Dev Shah",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
@@ -833,21 +833,21 @@
             "modelVersion": "tie-v2",
             "personId": "person:Ben Ortiz",
             "score": 12,
-            "shareScore": 18
+            "shareScore": 11
           },
           {
             "band": "faint",
             "modelVersion": "tie-v2",
             "personId": "person:Cara Diaz",
             "score": 12,
-            "shareScore": 18
+            "shareScore": 11
           },
           {
             "band": "faint",
             "modelVersion": "tie-v2",
             "personId": "person:Dev Shah",
             "score": 10,
-            "shareScore": 9
+            "shareScore": 8
           },
           {
             "band": "strong",
@@ -867,18 +867,6 @@
       "deleted": {}
     },
     "friends": [
-      {
-        "closeness": 3,
-        "company": "Ramp",
-        "company_domain": null,
-        "display_name": "Ana Lopez",
-        "is_alumni": false,
-        "linkedin_member_id": null,
-        "linkedin_slug": null,
-        "person_id": "person:Ana Lopez",
-        "school": null,
-        "title": "Analyst"
-      },
       {
         "closeness": 1,
         "company": "Stripe",
@@ -902,18 +890,6 @@
         "person_id": "person:Cara Diaz",
         "school": null,
         "title": "Product Designer"
-      },
-      {
-        "closeness": 1,
-        "company": "Plaid",
-        "company_domain": null,
-        "display_name": "Dev Shah",
-        "is_alumni": false,
-        "linkedin_member_id": null,
-        "linkedin_slug": null,
-        "person_id": "person:Dev Shah",
-        "school": null,
-        "title": "Founder"
       }
     ],
     "draft": {
@@ -955,7 +931,7 @@
         },
         "last_interaction_at": null,
         "score": 8,
-        "share_score": 9,
+        "share_score": 8,
         "strength": 0
       },
       {
@@ -984,7 +960,7 @@
         },
         "last_interaction_at": null,
         "score": 8,
-        "share_score": 9,
+        "share_score": 8,
         "strength": 0
       }
     ],
@@ -1211,14 +1187,14 @@
             "modelVersion": "tie-v2",
             "personId": "person:Cara Diaz",
             "score": 8,
-            "shareScore": 9
+            "shareScore": 8
           },
           {
             "band": "faint",
             "modelVersion": "tie-v2",
             "personId": "person:Eve Ford",
             "score": 8,
-            "shareScore": 9
+            "shareScore": 8
           }
         ],
         "notes": [

@@ -38796,34 +38796,29 @@ function anyMeeting(h, now) {
   const t = now.getTime() + DAY14;
   return h.meetings.some((m) => m.attendees <= 8 && (ms2(m.at) ?? Number.POSITIVE_INFINITY) <= t);
 }
-var SHARE_MASKED_FEATURES = [
-  "log_days_last",
-  "log_days_first",
-  "log_out",
-  "log_in",
-  "reciprocity",
-  "log_meetings",
-  "log_threads",
-  "latency",
-  "intros",
-  "structural",
-  "never",
-  "rapport",
-  // plan 43: X's rules limit passing its data on, so following each other there is left out of what a friend sees
-  "x_follow"
-];
-function shareFeatures(features) {
-  const out = { ...features };
-  for (const k of SHARE_MASKED_FEATURES) out[k] = 0;
-  return out;
+function shareHistory(h) {
+  return {
+    ...h.name ? { name: h.name } : {},
+    messages: h.messages.filter((m) => m.channel === "linkedin"),
+    meetings: [],
+    intros: 0,
+    shared: h.shared,
+    linkedinConnected: h.linkedinConnected,
+    ...h.connectedAt ? { connectedAt: h.connectedAt } : {},
+    noteWarmth: h.noteWarmth,
+    mutualScores: [],
+    ...h.label ? { label: h.label } : {},
+    ...h.engagement ? { engagement: h.engagement } : {},
+    ...h.timeZone ? { timeZone: h.timeZone } : {}
+  };
 }
 function shareScore(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGHTS, calibration) {
-  const { features } = computeTieFeatures(history, now);
-  const score = scoreFromZ(linearTie(shareFeatures(features), weights), calibration);
   const label3 = history.label;
   if (label3 && TIE_LABEL_MIDPOINTS[label3.closeness] !== void 0)
     return TIE_LABEL_MIDPOINTS[label3.closeness];
-  return score;
+  const { features, facts } = computeTieFeatures(shareHistory(history), now);
+  const score = scoreFromZ(linearTie(features, weights), calibration);
+  return facts.inCount === 0 && facts.outCount > 0 ? Math.min(score, UNRECIPROCATED_SCORE_CAP) : score;
 }
 function shareCloseness(score) {
   if (score >= 60) return 3;
@@ -39634,6 +39629,37 @@ function weakLink(f, input, pairs, nameOf2) {
 function emailHash(email) {
   return sha256Hex(`orbit-friend:${normalizeEmail(email)}`);
 }
+var GOOGLE_SOURCES = ["gmail", "calendar", "contacts", "meet", "google_meet"];
+var LOOKUP_SOURCES = [
+  "paths",
+  "village",
+  "sourcing",
+  "exa",
+  "apollo",
+  "web",
+  "unipile",
+  "yc",
+  "discover",
+  "facet_search",
+  "semantic_scholar",
+  "enrichment",
+  "linkedin_search",
+  "linkedin_profile",
+  "recommendation",
+  "note"
+];
+var SHARE_COLUMNS = [
+  "display_name",
+  "title",
+  "company",
+  "company_domain",
+  "linkedin_member_id",
+  "linkedin_slug",
+  "email_hash",
+  "school",
+  "is_alumni",
+  "closeness"
+];
 async function refreshFriendShares(db2, ownerId2, now, src = NO_SOURCES) {
   const rows = await db2.sql`
     select p.id, p.display_name, p.title, p.headline, p.org_raw, o.name as org_name, o.domains, p.school, p.is_alumni,
@@ -39645,7 +39671,12 @@ async function refreshFriendShares(db2, ownerId2, now, src = NO_SOURCES) {
       left join orbit.tie_labels tl on tl.user_id = p.user_id and tl.person_id = p.id
      where p.user_id = ${ownerId2}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
        and p.hidden_at is null and not p.do_not_contact and not p.private and p.listed
-       and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])`;
+       and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
+       and not (coalesce(p.sources, '{}') <> '{}' and p.sources <@ ${[...GOOGLE_SOURCES]}::text[])
+       and (tl.person_id is not null
+            or not (coalesce(p.sources, '{}') <> '{}'
+                    and p.sources <@ ${[...GOOGLE_SOURCES, ...LOOKUP_SOURCES]}::text[]))
+       and p.cold_pitch ->> 'verdict' is distinct from 'pitch'`;
   const identities = await db2.sql`
     select person_id, kind, value_norm from orbit.person_identities
      where user_id = ${ownerId2}::uuid and kind in ('email', 'linkedin_member', 'linkedin_slug')`;
@@ -39681,18 +39712,27 @@ async function refreshFriendShares(db2, ownerId2, now, src = NO_SOURCES) {
       closeness
     });
   }
+  const changed = SHARE_COLUMNS.map((c) => `orbit.friend_shares.${c}`).join(", ");
+  const incoming = SHARE_COLUMNS.map((c) => `excluded.${c}`).join(", ");
   await db2.begin(async (tx) => {
-    await tx.sql`delete from orbit.friend_shares where owner_user_id = ${ownerId2}::uuid`;
-    for (let i = 0; i < out.length; i += 500) {
-      const json2 = JSON.stringify(out.slice(i, i + 500));
-      await tx.sql`
-        insert into orbit.friend_shares (owner_user_id, person_id, display_name, title, company, company_domain,
-                                         linkedin_member_id, linkedin_slug, email_hash, school, is_alumni, closeness,
-                                         updated_at)
-        select ${ownerId2}::uuid, (r ->> 'person_id')::uuid, r ->> 'display_name', r ->> 'title', r ->> 'company',
-               r ->> 'company_domain', r ->> 'linkedin_member_id', r ->> 'linkedin_slug', r ->> 'email_hash',
-               r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, ${now}::timestamptz
-          from jsonb_array_elements(${json2}::jsonb) r`;
+    await tx.sql`
+      delete from orbit.friend_shares
+       where owner_user_id = ${ownerId2}::uuid and person_id <> all(${out.map((r) => r.person_id)}::uuid[])`;
+    for (let i = 0; i < out.length; i += 1e3) {
+      const json2 = JSON.stringify(out.slice(i, i + 1e3));
+      await tx.query(
+        `insert into orbit.friend_shares (owner_user_id, person_id, display_name, title, company, company_domain,
+                                          linkedin_member_id, linkedin_slug, email_hash, school, is_alumni, closeness,
+                                          updated_at)
+         select $1::uuid, (r ->> 'person_id')::uuid, r ->> 'display_name', r ->> 'title', r ->> 'company',
+                r ->> 'company_domain', r ->> 'linkedin_member_id', r ->> 'linkedin_slug', r ->> 'email_hash',
+                r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, $3::timestamptz
+           from jsonb_array_elements($2::jsonb) r
+         on conflict (owner_user_id, person_id) do update set
+           ${SHARE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}, updated_at = excluded.updated_at
+         where (${changed}) is distinct from (${incoming})`,
+        [ownerId2, json2, now]
+      );
     }
   });
   return out.length;
