@@ -218,7 +218,8 @@ export function InboxPage() {
   const otherMore = more.filter((s) => !isMessageSuggestion(s.kind) && !own(s));
   // the exact next actions no card covers (someone added by hand, a thank-you or a follow-up that is due), as tiles;
   // the ones put away from the strip (its X) stay away
-  const actions = useNextActions(userId) ?? [];
+  const actionsQ = useNextActions(userId);
+  const actions = actionsQ ?? [];
   const undrafted = pending
     .filter((s) => !s.outboundMessageId)
     .map((s) => s.id)
@@ -321,7 +322,15 @@ export function InboxPage() {
   };
   const nothingToSend = !pending.length && !messages.length && !actions.length && !otherCards.length;
   // still reading: the page shows its shape (tabs and cards), never "No drafts right now"
-  if (suggestionsQ === undefined || outboundQ === undefined || peopleQ === undefined || chatsQ === undefined)
+  // the strip of next steps sits above the cards: the page waits for it too, so it never pushes the cards down after
+  // they are drawn (that move would also shift a scroll place kept for Back)
+  if (
+    suggestionsQ === undefined ||
+    outboundQ === undefined ||
+    peopleQ === undefined ||
+    chatsQ === undefined ||
+    actionsQ === undefined
+  )
     return (
       <div ref={rootRef}>
         <PageHeader title="Drafts" />
