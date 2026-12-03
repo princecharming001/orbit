@@ -124,6 +124,46 @@ test.describe('the phone has a history and a New chat (CH-10)', () => {
   });
 });
 
+test.describe('a company card (CH-15)', () => {
+  test('draws each person once, and its numbers count the rows it draws', async ({ page }) => {
+    test.setTimeout(150_000);
+    await home(page);
+    for (const company of ['Stripe', 'McKinsey', 'Figma']) {
+      await ask(page, `who do I know at ${company}`);
+      const card = page.getByTestId('result-company').last();
+      await expect(card).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+      const more = card.getByRole('button', { name: /^Show all/ });
+      if (await more.count()) await more.click();
+      const people = card.getByTestId('company-people');
+      const names = await people
+        .locator('a[aria-label]')
+        .evaluateAll((els) =>
+          els.map((e) => (e.getAttribute('aria-label') ?? '').replace('The ways to ', '')),
+        );
+      expect(names.length, company).toBeGreaterThan(0);
+      // nobody twice, in the list or again under "Warm intros"
+      expect(new Set(names).size, company).toBe(names.length);
+      const warm = await card.getByTestId('warm-intros').allInnerTexts();
+      for (const n of names)
+        expect(warm.join(' '), `${company}: ${n} again under Warm intros`).not.toContain(n);
+      // the numbers are the rows: people you know, and the ways in through others
+      const via = await card.getByTestId('company-via').count();
+      const known = await card.getByTestId('company-known').count();
+      const stats = await card.locator('[data-testid="company-stats"] > div').allInnerTexts();
+      const num = (re: RegExp) => Number(/\d+/.exec(stats.find((s) => re.test(s)) ?? '0')?.[0] ?? 0);
+      expect(num(/know/), company).toBe(known);
+      const warmRows = await card.getByTestId('warm-intros').locator('li').count();
+      expect(num(/way/), company).toBe(via + warmRows);
+      // no count on the map button: the Map counts its own way
+      await expect(card.getByTestId('company-see-all')).toHaveText('See them on the map');
+      if (company === 'Stripe') await shot(page, 'ch15-after-stripe-1280');
+      await page.getByTestId('new-chat').click();
+      await expect(page.getByTestId('greeting')).toBeVisible();
+    }
+  });
+});
+
 test.describe('Retry and Copy (CH-24)', () => {
   test('Retry asks again in the answer place, and Copy takes the whole answer', async ({ page }) => {
     test.setTimeout(120_000);

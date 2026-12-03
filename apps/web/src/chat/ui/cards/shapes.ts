@@ -336,6 +336,8 @@ export interface WarmIntro {
   warmthWord: string;
   hops: string[];
   note?: string;
+  /** the Orbit person the intro would be to, when the lookup named one (a company path names someone there) */
+  targetId?: string;
 }
 
 /** Warmth as a word when the tool did not give one. */
@@ -363,6 +365,7 @@ export function readWarmIntros(d: unknown): WarmIntro[] {
           .map((h) => str(h) ?? '')
           .filter(present),
         note: str(w.note),
+        targetId: str(w.targetPersonId),
       };
     })
     .filter(present);
