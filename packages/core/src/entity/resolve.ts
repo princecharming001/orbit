@@ -11,6 +11,7 @@ import {
   normalizeEmail,
   parseName,
 } from '../text/normalize';
+import { personNamedOnSharedInbox } from '../text/personName';
 import type { Affiliation, Person, PersonSource } from '../types';
 import {
   compareNames,
@@ -732,7 +733,15 @@ export function resolveIdentity(inc: IncomingIdentity, ctx: ResolveContext): Res
   const slug = linkedInSlug(inc.linkedinUrl);
   const memberId = inc.linkedinMemberId || undefined;
   const phones = [...new Set((inc.phones ?? []).filter(Boolean))];
-  if (email && isRoleAddress(email) && !slug && !memberId) return { kind: 'role' };
+  // a shared inbox is nobody, unless a person's own full name is on it (Jane Doe writing from careers@)
+  if (
+    email &&
+    isRoleAddress(email) &&
+    !slug &&
+    !memberId &&
+    !personNamedOnSharedInbox(incomingName(inc).full, email)
+  )
+    return { kind: 'role' };
   // the student said these are not the same person: never offered again, whatever the evidence
   const people = ctx.people.filter((p) => p.id !== inc.personId && !rejected(ctx, inc.personId, p.id));
   const incName = incomingName(inc);

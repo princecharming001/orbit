@@ -276,6 +276,15 @@ export function PeopleList({
                             Marketer
                           </Chip>
                         )}
+                        {/* an organisation, an event or a system that came in as mail: Orbit set it aside */}
+                        {p.hiddenAt && p.hiddenReason === 'not_person' && (
+                          <Chip
+                            className="h-5"
+                            title="An organisation, an event or a system, not someone you know"
+                          >
+                            Not a person
+                          </Chip>
+                        )}
                         {p.isAlumni && (
                           <Chip tone="accent" className="h-5">
                             Alum
