@@ -1,12 +1,14 @@
 import { expect, type Page, test } from '@playwright/test';
+import { withFakeApi } from './fakeApi';
 import { prep, skipQuestions } from './helpers';
 
 /**
  * Plan 40: setup asks for a phone number to text when Orbit is ready, with the country in the field, and Settings,
- * Profile keeps it. Local mode: the number stays in this browser (account mode sends it to orbit-notify).
+ * Profile keeps it. The text and the email are sent by the Orbit account's server, so this is account mode against the
+ * fake orbit-api; a browser-only setup (no account) has nothing to send them with and never asks.
  */
 async function upToPhone(page: Page) {
-  await prep(page);
+  const api = await withFakeApi(page);
   await page.goto('');
   await page
     .getByRole('button', { name: /^get started/i })
@@ -14,31 +16,25 @@ async function upToPhone(page: Page) {
     .click();
   // 18 or older, and the terms: setup does not go on without the tick
   await page.getByTestId('ob-age-terms').check();
-  await page
-    .getByTestId('ob-welcome')
-    .getByRole('button', { name: /get started/i })
-    .click();
-  await page.getByTestId('ob-name').fill('Sam Okafor');
-  await page.getByTestId('ob-email').fill('sam@umich.edu');
-  await page.getByTestId('ob-school').fill('University of Michigan');
-  await page.getByTestId('ob-school').press('Escape');
-  await page.getByTestId('ob-year').selectOption({ index: 2 });
+  await page.getByTestId('ob-google-signin').click();
+  await expect(page).toHaveURL(/\/onboarding\/1$/, { timeout: 20_000 });
+  await page.getByTestId('ob-year').selectOption('2027');
   await page.getByRole('button', { name: /^continue$/i }).click();
   await page.getByTestId('ob-fn-pm').click();
-  await page.getByTestId('ob-company').fill('Goldman Sachs');
-  await page.getByRole('button', { name: /^add$/i }).click();
   await page.getByRole('button', { name: /^continue$/i }).click();
   await skipQuestions(page);
   await page.getByTestId('ob-skip').click(); // LinkedIn
   await expect(page).toHaveURL(/\/onboarding\/phone$/);
+  return api;
 }
 
 test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
   test('setup takes a number with its country, and Settings, Profile shows it', async ({ page }) => {
-    await upToPhone(page);
+    test.setTimeout(120_000);
+    const api = await upToPhone(page);
     const step = page.getByTestId('ob-phone');
     await expect(step).toContainText('Get a text when Orbit is ready');
-    await expect(step).toContainText('email you at sam@umich.edu');
+    await expect(step).toContainText(`email you at ${api.state.user.email}`);
     // the country is in the field: the US first for a student in a US time zone
     await expect(page.getByTestId('phone-country')).toHaveAttribute('data-country', 'US');
     await expect(page.getByTestId('phone-country')).toContainText('+1');
@@ -58,7 +54,9 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await save.click();
     await expect(page.getByTestId('ob-ready')).toBeVisible();
     await page.getByRole('button', { name: /open orbit/i }).click();
-    await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
+    await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
+    // the account's server holds the number: it is what sends the text
+    expect(api.state.notify).toMatchObject({ phone: '+14155550123', country: 'US', smsOn: true });
     await page.goto('settings/profile');
     const row = page.getByTestId('settings-phone');
     await expect(row.getByTestId('phone-input')).toHaveValue('(415) 555-0123');
@@ -79,6 +77,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
   });
 
   test('Skip keeps email only, and Settings offers the text once a number is there', async ({ page }) => {
+    test.setTimeout(120_000);
     await upToPhone(page);
     await page.getByTestId('ob-phone-skip').click();
     await expect(page.getByTestId('ob-ready')).toBeVisible();
@@ -90,5 +89,46 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await expect(row.getByTestId('settings-phone-sms-on')).toBeDisabled();
     await expect(row.getByTestId('settings-phone-email-on')).toHaveAttribute('aria-checked', 'true');
     await expect(row).toContainText('add a number above first');
+  });
+
+  test('a browser-only setup has no phone step, and Settings says plainly that nothing is sent', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await prep(page);
+    await page.goto('');
+    await page
+      .getByRole('button', { name: /^get started/i })
+      .first()
+      .click();
+    await page.getByTestId('ob-age-terms').check();
+    await page
+      .getByTestId('ob-welcome')
+      .getByRole('button', { name: /get started/i })
+      .click();
+    await page.getByTestId('ob-name').fill('Sam Okafor');
+    await page.getByTestId('ob-email').fill('sam@umich.edu');
+    await page.getByTestId('ob-school').fill('University of Michigan');
+    await page.getByTestId('ob-school').press('Escape');
+    await page.getByTestId('ob-year').selectOption({ index: 2 });
+    await page.getByRole('button', { name: /^continue$/i }).click();
+    await page.getByTestId('ob-fn-pm').click();
+    await page.getByTestId('ob-company').fill('Goldman Sachs');
+    await page.getByRole('button', { name: /^add$/i }).click();
+    await page.getByRole('button', { name: /^continue$/i }).click();
+    await skipQuestions(page);
+    await page.getByTestId('ob-skip').click(); // LinkedIn
+    // straight to the last step: no number is asked for, and nothing promises a text or an email
+    await expect(page).toHaveURL(/\/onboarding\/5$/);
+    await expect(page.getByTestId('ob-phone')).toHaveCount(0);
+    await expect(page.getByTestId('ob-ready')).not.toContainText(/text you|email you/i);
+    await page.getByRole('button', { name: /open orbit/i }).click();
+    await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
+    await page.goto('settings/profile');
+    const row = page.getByTestId('settings-phone');
+    await expect(row.getByTestId('settings-phone-local')).toContainText('Nothing is sent from this browser');
+    await expect(row.getByTestId('phone-input')).toHaveCount(0);
+    await expect(row.getByTestId('settings-phone-email-on')).toHaveCount(0);
+    await expect(row.getByTestId('settings-phone-sms-on')).toHaveCount(0);
   });
 });

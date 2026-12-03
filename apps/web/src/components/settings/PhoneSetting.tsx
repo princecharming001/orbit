@@ -1,14 +1,19 @@
 /**
  * Settings, Profile: the phone number Orbit texts when the first import is done (plan 40), and the two ways to hear
- * about it. The number saves when it is whole and the field is left; removing every digit removes it.
+ * about it. The number saves when it is whole and the field is left; removing every digit removes it. The text and
+ * the email are sent by the Orbit account's server, so without an account this says so instead of taking a number
+ * nothing could be sent to.
  */
 import { countryForTimeZone, type User } from '@orbit/core';
 import { useEffect, useState } from 'react';
 import { type Contact, loadContact, saveContact } from '../../engine/notify';
+import { useAccount } from '../../state/account';
 import { Label, Switch } from '../../ui';
 import { PhoneField, type PhoneValue } from '../PhoneField';
 
 export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'timezone'> }) {
+  const account = useAccount();
+  const signedIn = account.signedIn && account.user?.id === user.id;
   const [contact, setContact] = useState<Contact>();
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [error, setError] = useState<string>();
@@ -42,6 +47,16 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
   };
 
   const hasPhone = !!contact?.phone;
+  if (!signedIn)
+    return (
+      <div className="@[40rem]:col-span-2" data-testid="settings-phone">
+        <p className="text-[13px] font-medium text-ink-2">Texts and email when Orbit is ready</p>
+        <p className="mt-1 text-[13px] leading-[1.5] text-ink-3" data-testid="settings-phone-local">
+          Nothing is sent from this browser. With an Orbit account, Orbit can text or email you when your
+          network is imported.
+        </p>
+      </div>
+    );
   return (
     <div className="@[40rem]:col-span-2" data-testid="settings-phone">
       <Label htmlFor="profile-phone">Phone</Label>

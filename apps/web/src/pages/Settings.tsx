@@ -32,6 +32,7 @@ import { MeetingLinkRow, MeetRow, ZoomRow } from '../components/CallAppRows';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { LinkedInLiveCard } from '../components/ConnectorCards';
+import { EmailTypoHint } from '../components/EmailTypoHint';
 import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow';
 import { openMorningBrief } from '../components/MorningBrief';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
@@ -62,6 +63,7 @@ import { PhoneSetting } from '../components/settings/PhoneSetting';
 import { TextsRow } from '../components/TextsRow';
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
+import { companyNote, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import {
   cycleOptions,
   INDUSTRY_OPTIONS,
@@ -71,6 +73,7 @@ import {
   ROLE_OPTIONS,
   suggestFrom,
 } from '../data/options';
+import { cleanLinkedInUrl, emailProblem, linkedInLinkProblem } from '../data/profileInput';
 import { schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { deleteAllData, exportAllData, exportFilename } from '../engine/account';
@@ -448,25 +451,39 @@ function Profile() {
     degree: user.degree ?? '',
     majors: user.majors.join(', '),
     currentCity: user.currentCity ?? '',
-    linkedinUrl: user.linkedinUrl ?? '',
+    // a link saved before links were checked (a script address, another site) reads as empty, never as a link
+    linkedinUrl: cleanLinkedInUrl(user.linkedinUrl) ?? '',
     timezone: user.timezone,
   }));
   // a profile link or photo LinkedIn fills in while this page is open shows up without a reload
   useEffect(() => {
-    if (user.linkedinUrl && !f.linkedinUrl) setF((cur) => ({ ...cur, linkedinUrl: user.linkedinUrl! }));
+    const clean = cleanLinkedInUrl(user.linkedinUrl);
+    if (clean && !f.linkedinUrl) setF((cur) => ({ ...cur, linkedinUrl: clean }));
   }, [user.linkedinUrl]);
+  // a stored value that is not a LinkedIn profile address is removed once seen here
+  useEffect(() => {
+    if (user.linkedinUrl && !cleanLinkedInUrl(user.linkedinUrl))
+      void updateProfile(user.id, { linkedinUrl: '' }).catch(() => undefined);
+  }, [user.id, user.linkedinUrl]);
   const nameMissing = !f.fullName.trim();
+  // an email or link that is not valid is not saved; the rest of the form still is, and the field says why
+  const emailMessage = emailProblem(f.email);
+  const linkMessage = linkedInLinkProblem(f.linkedinUrl);
   const state = useAutosave(
     f,
-    (v) =>
-      updateProfile(user.id, {
-        ...v,
+    (v) => {
+      const { email, linkedinUrl, ...rest } = v;
+      return updateProfile(user.id, {
+        ...rest,
+        // left out, an invalid email or link keeps the saved one
+        ...(emailProblem(email) ? {} : { email }),
+        ...(linkedInLinkProblem(linkedinUrl) ? {} : { linkedinUrl: linkedinUrl || undefined }),
         majors: splitList(v.majors),
         schoolDomain: v.schoolDomain || undefined,
-        linkedinUrl: v.linkedinUrl || undefined,
         graduationYear: v.graduationYear || undefined,
         degree: v.degree || undefined,
-      }),
+      });
+    },
     !nameMissing,
   );
   const zones = timeZones(f.timezone);
@@ -501,9 +518,25 @@ function Profile() {
               <Label htmlFor="profile-email">Email</Label>
               <Input
                 id="profile-email"
+                type="email"
                 value={f.email}
                 onChange={(e) => setF({ ...f, email: e.target.value })}
+                aria-invalid={!!emailMessage}
+                aria-describedby={emailMessage ? 'profile-email-error' : undefined}
+                autoComplete="email"
+                data-testid="profile-email"
               />
+              {emailMessage ? (
+                <p
+                  id="profile-email-error"
+                  className="mt-1 text-[12px] text-bad"
+                  data-testid="profile-email-error"
+                >
+                  {emailMessage} Your last good one stays saved.
+                </p>
+              ) : (
+                <EmailTypoHint email={f.email} onFix={(email) => setF({ ...f, email })} />
+              )}
             </div>
             <div>
               <Label htmlFor="profile-linkedin">LinkedIn profile link</Label>
@@ -511,7 +544,21 @@ function Profile() {
                 id="profile-linkedin"
                 value={f.linkedinUrl}
                 onChange={(e) => setF({ ...f, linkedinUrl: e.target.value })}
+                placeholder="linkedin.com/in/your-name"
+                aria-invalid={!!linkMessage}
+                aria-describedby={linkMessage ? 'profile-linkedin-error' : undefined}
+                autoComplete="off"
+                data-testid="profile-linkedin"
               />
+              {linkMessage && (
+                <p
+                  id="profile-linkedin-error"
+                  className="mt-1 text-[12px] text-bad"
+                  data-testid="profile-linkedin-error"
+                >
+                  {linkMessage} Your last good one stays saved.
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="profile-city">City</Label>
@@ -724,17 +771,19 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
     // take the text now and clear the box at once, so a company typed while this one saves is kept
     const value = picked ?? company;
     setCompany('');
+    // a name longer than a company's is not added (a pasted paragraph is not a company)
+    const { ok, tooLong } = splitCompanyInput(value);
     let r: Awaited<ReturnType<typeof addTargetCompanies>>;
     try {
-      r = await addTargetCompanies(user.id, value);
+      r = await addTargetCompanies(user.id, ok.join('\n'));
     } catch (e) {
       setCompany((current) => current || value);
       throw e;
     }
-    if (r.duplicates.length)
-      toast.push({
-        text: `${r.duplicates.join(', ')} ${r.duplicates.length === 1 ? 'is' : 'are'} already on your list.`,
-      });
+    // one that Orbit has never heard of is added as typed, with a word to check the spelling (a pick is a known one)
+    const unknown = picked ? [] : await unknownCompanies(r.added);
+    const text = companyNote({ duplicates: r.duplicates, tooLong, unknown });
+    if (text) toast.push({ text, ttl: 6000 });
   };
   const split = splitList;
   // the ambition lives on the same row and may have changed elsewhere: saveGoals keeps the stored one

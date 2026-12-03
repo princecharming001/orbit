@@ -1,13 +1,15 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
 import { AGE_TERMS_TEXT, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import type { LiveConnectResult } from '../engine/linkedinLive';
 import { SessionProvider } from '../state/session';
+import { leaveFakeApi, signInToFakeApi } from '../test/account';
+import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { Onboarding } from './Onboarding';
 import {
   OPTIONAL_STEPS,
@@ -33,6 +35,15 @@ const live = vi.hoisted(() => ({
     message: 'Live LinkedIn is not switched on yet.',
   } as LiveConnectResult,
 }));
+// orbit-notify is a second server function the fake account API does not serve: what the Phone step sends is recorded
+const notifyMock = vi.hoisted(() => ({ saves: [] as unknown[] }));
+vi.mock('../engine/notify', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../engine/notify')>()),
+  saveContact: async (_user: unknown, req: unknown) => {
+    notifyMock.saves.push(req);
+    return { ok: true, contact: { email: null, phone: null, country: null, emailOn: false, smsOn: true } };
+  },
+}));
 vi.mock('../engine/linkedinLive', () => ({
   liveLinkedInAvailable: () => live.available,
   connectLinkedInLive: async () => live.result,
@@ -40,21 +51,32 @@ vi.mock('../engine/linkedinLive', () => ({
 
 describe('setup steps', () => {
   it('shows Gmail only when Google sign-in is set up', () => {
-    expect(visibleSteps(true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, 4.5, 5, 6]);
-    expect(visibleSteps(false)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, 4.5, 6]);
+    expect(visibleSteps(true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, 5, 6]);
+    expect(visibleSteps(false)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, 6]);
     expect(visibleSteps(false)).not.toContain(STEP.gmail);
     // signed in: no Gmail step (sign-in connected it) and no Rate step (a popup days later asks)
     expect(visibleSteps(false, true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, 4.5, 6]);
   });
 
+  it('asks for a phone number only with an Orbit account: a browser-only setup has nothing to text or email with', () => {
+    expect(visibleSteps(false, false)).not.toContain(STEP.phone);
+    expect(visibleSteps(true, false)).not.toContain(STEP.phone);
+    expect(visibleSteps(false, true)).toContain(STEP.phone);
+    // an address left on the Phone step moves on to the step after it
+    expect(resolveStep(STEP.phone, false, false)).toBe(STEP.ready);
+    expect(resolveStep(STEP.phone, true, false)).toBe(STEP.gmail);
+    expect(resolveStep(STEP.phone, false, true)).toBe(STEP.phone);
+  });
+
   it('puts an optional Texts step after LinkedIn, only when texts are shown (plan 43)', () => {
-    expect(visibleSteps(false, false, true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, STEP.texts, 4.5, 6]);
+    expect(visibleSteps(false, false, true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, STEP.texts, 6]);
     expect(visibleSteps(false, true, true)).toEqual([1, 2, 3, ...QUESTION_STEPS, 4, STEP.texts, 4.5, 6]);
     expect(OPTIONAL_STEPS.has(STEP.texts)).toBe(true);
     expect(stepAddress(STEP.texts)).toBe('texts');
     expect(stepFromAddress('texts')).toBe(STEP.texts);
     // hidden (not a Mac, or not offered): its address moves on to the next step shown
-    expect(resolveStep(STEP.texts, false)).toBe(STEP.phone);
+    expect(resolveStep(STEP.texts, false)).toBe(STEP.ready);
+    expect(resolveStep(STEP.texts, false, true)).toBe(STEP.phone);
     expect(resolveStep(STEP.texts, false, false, true)).toBe(STEP.texts);
   });
 
@@ -116,7 +138,7 @@ describe('setup steps', () => {
   });
 
   it('marks an optional step passed without doing it as skipped, never done', () => {
-    const steps = visibleSteps(false);
+    const steps = visibleSteps(false, true);
     expect(stepStatuses(steps, STEP.ready, { [STEP.aim]: true, [STEP.linkedin]: false })).toEqual([
       'done',
       'done',
@@ -136,9 +158,21 @@ describe('setup steps', () => {
   });
 });
 
-/** Renders setup at an address for a profile that has reached `stored`, and lets its live queries settle. */
-async function renderSetup(address: string, stored: number) {
-  const u = await createLocalUser({ fullName: 'Sam Okafor', school: 'Michigan', onboardingStep: stored });
+/**
+ * Renders setup at an address for a profile that has reached `stored`, and lets its live queries settle. With
+ * `account`, the profile is signed in to an Orbit account (a fake server): `api` is that server.
+ */
+async function renderSetup(address: string, stored: number, opts: { account?: boolean } = {}) {
+  let api: FakeOrbitApi | undefined;
+  let u: { id: string };
+  if (opts.account) {
+    const signed = await signInToFakeApi();
+    api = signed.api;
+    u = signed.user;
+    await db.users.update(u.id, { onboardingStep: stored });
+  } else {
+    u = await createLocalUser({ fullName: 'Sam Okafor', school: 'Michigan', onboardingStep: stored });
+  }
   await setCurrentUserId(u.id);
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -158,7 +192,7 @@ async function renderSetup(address: string, stored: number) {
   });
   await settle();
   const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
-  return { host, q, done: () => act(() => root.unmount()) };
+  return { host, q, api, done: () => act(() => root.unmount()) };
 }
 
 async function settle() {
@@ -265,6 +299,197 @@ describe('the LinkedIn step', () => {
   });
 });
 
+describe('what is typed in setup is kept (drafts)', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    localStorage.clear();
+  });
+  const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+  /** A reload: the same profile at the same address, in a fresh page. */
+  async function reload(address: string) {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[address]}>
+          <SessionProvider>
+            <Routes>
+              <Route path="/onboarding/:step" element={<Onboarding />} />
+            </Routes>
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    await settle();
+    const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+    return { host, q, done: () => act(() => root.unmount()) };
+  }
+
+  it('brings back a name, email and school typed on About you after a reload, before Continue', async () => {
+    const first = await renderSetup('/onboarding/1', 2);
+    await act(async () => type(first.q('ob-name') as HTMLInputElement, 'Jordan Reyes'));
+    await act(async () => type(first.q('ob-email') as HTMLInputElement, 'jordan@umich.edu'));
+    await act(async () => type(first.q('ob-school') as HTMLInputElement, 'Michigan State'));
+    // the draft is written a moment after the typing stops
+    await wait(400);
+    first.done();
+    // a reload: the same profile, the same address, a fresh page
+    const user = (await db.users.toArray())[0]!;
+    expect(user.fullName).toBe('Sam Okafor');
+    const again = await reload('/onboarding/1');
+    const val = (id: string) => (again.q(id) as HTMLInputElement).value;
+    expect(val('ob-name')).toBe('Jordan Reyes');
+    expect(val('ob-email')).toBe('jordan@umich.edu');
+    expect(val('ob-school')).toBe('Michigan State');
+    again.done();
+  });
+
+  it('forgets the draft once Continue has saved the step, so the saved answer is what shows next time', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/1', 2);
+    await act(async () => type(q('ob-name') as HTMLInputElement, 'Jordan Reyes'));
+    await act(async () => type(q('ob-email') as HTMLInputElement, 'jordan@umich.edu'));
+    await act(async () => type(q('ob-school') as HTMLInputElement, 'University of Michigan'));
+    const year = q('ob-year') as HTMLSelectElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+      setter.call(year, year.options[1]!.value);
+      year.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => (q('ob-age-terms') as HTMLInputElement).click());
+    await wait(400);
+    const user = (await db.users.toArray())[0]!;
+    expect(await db.kv.get(`setup:draft:${user.id}:you`)).toBeTruthy();
+    await act(async () =>
+      (
+        [...host.querySelectorAll('button')].find((b) =>
+          /^Continue$/.test(b.textContent ?? ''),
+        ) as HTMLElement
+      ).click(),
+    );
+    await settle();
+    expect(host.querySelector('h1')?.textContent).not.toMatch(/Tell us about you/);
+    expect(await db.kv.get(`setup:draft:${user.id}:you`)).toBeUndefined();
+    expect((await db.users.get(user.id))?.fullName).toBe('Jordan Reyes');
+    done();
+  });
+
+  it('keeps a written answer typed and left behind by a reload, and shows it again', async () => {
+    const first = await renderSetup('/onboarding/aim', STEP.aim);
+    await act(async () => type(first.q('ob-q-aim') as HTMLTextAreaElement, 'Product roles at fintech.'));
+    await wait(400);
+    first.done();
+    const again = await reload('/onboarding/aim');
+    expect((again.q('ob-q-aim') as HTMLTextAreaElement).value).toBe('Product roles at fintech.');
+    // nothing was saved for real: the draft is only a copy of the form
+    expect((await db.goals.toArray())[0]?.aim).toBeUndefined();
+    again.done();
+  });
+
+  it('keeps the kind of work and the pace picked on Goals across a reload (Continue stays available)', async () => {
+    const first = await renderSetup('/onboarding/2', STEP.goals);
+    await act(async () => first.q('ob-fn-pm')!.click());
+    await act(async () => {
+      const pace = first.q('ob-pace') as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pace, '12');
+      pace.dispatchEvent(new Event('input', { bubbles: true }));
+      pace.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await wait(400);
+    first.done();
+    const again = await reload('/onboarding/2');
+    expect(again.q('ob-fn-pm')?.getAttribute('aria-pressed')).toBe('true');
+    const cont = [...again.host.querySelectorAll('button')].find((b) =>
+      /^Continue$/.test(b.textContent ?? ''),
+    );
+    expect((cont as HTMLButtonElement).disabled).toBe(false);
+    again.done();
+  });
+});
+
+describe('target companies in setup', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    localStorage.clear();
+  });
+
+  it('adds a name as a chip, refuses a pasted paragraph with a note, and warns about a name it does not know', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    const add = async (text: string) => {
+      await act(async () => type(q('ob-company') as HTMLInputElement, text));
+      const btn = [...host.querySelectorAll('button')].find((b) => /^Add$/.test(b.textContent ?? ''))!;
+      await act(async () => btn.click());
+      await settle();
+    };
+    await add('x'.repeat(200));
+    expect(host.textContent).toContain('too long for a company name');
+    expect(host.querySelectorAll('[aria-label^="Remove "]').length).toBe(0);
+    await add('asdfqwer');
+    expect(host.textContent).toContain('Orbit does not know asdfqwer. Check the spelling');
+    // it is on the list all the same, with its name cut and the remove button kept beside it
+    const remove = host.querySelector('[aria-label="Remove asdfqwer"]') as HTMLElement;
+    expect(remove).toBeTruthy();
+    expect(remove.className).toContain('shrink-0');
+    expect(remove.parentElement?.className).toContain('max-w-full');
+    expect(remove.parentElement?.querySelector('.truncate')?.textContent).toBe('asdfqwer');
+    await add('Stripe');
+    expect(host.textContent).not.toContain('Orbit does not know Stripe');
+    done();
+  });
+});
+
+describe('the email on the About you step', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    localStorage.clear();
+  });
+  const pickYear = async (q: (id: string) => HTMLElement | null) => {
+    const year = q('ob-year') as HTMLSelectElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+      setter.call(year, year.options[1]!.value);
+      year.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => (q('ob-age-terms') as HTMLInputElement).click());
+  };
+  const goButton = (host: HTMLElement) =>
+    [...host.querySelectorAll('button')].find((b) =>
+      /^Continue$/.test(b.textContent ?? ''),
+    ) as HTMLButtonElement;
+
+  it('holds Continue back for an address that is not shaped like one, and says why once the field is left', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/1', 2);
+    await pickYear(q);
+    const email = q('ob-email') as HTMLInputElement;
+    for (const bad of ['sam@umich', 'sam@', '@umich.edu', 'sam umich.edu', 'a@b@c.edu', 'sam@umich..edu']) {
+      await act(async () => type(email, bad));
+      expect(goButton(host).disabled, bad).toBe(true);
+    }
+    // nothing is said while they are still typing
+    expect(q('ob-email-error')).toBeNull();
+    await act(async () => email.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(q('ob-email-error')?.textContent).toMatch(/does not look like an email address/);
+    expect(email.getAttribute('aria-invalid')).toBe('true');
+    await act(async () => type(email, 'sam@umich.edu'));
+    expect(q('ob-email-error')).toBeNull();
+    expect(goButton(host).disabled).toBe(false);
+    done();
+  });
+
+  it('offers the fix for a mistyped provider, and takes it only when it is chosen', async () => {
+    const { q, done } = await renderSetup('/onboarding/1', 2);
+    const email = q('ob-email') as HTMLInputElement;
+    await act(async () => type(email, 'sam@gmial.com'));
+    const hint = q('email-typo-hint')!;
+    expect(hint.textContent).toContain('sam@gmail.com');
+    expect(email.value).toBe('sam@gmial.com');
+    await act(async () => (hint.querySelector('button') as HTMLButtonElement).click());
+    expect(email.value).toBe('sam@gmail.com');
+    expect(q('email-typo-hint')).toBeNull();
+    done();
+  });
+});
+
 describe('setup addresses', () => {
   beforeEach(async () => {
     await Promise.all(db.tables.map((t) => t.clear()));
@@ -310,8 +535,12 @@ function type(el: HTMLTextAreaElement | HTMLInputElement, value: string) {
 
 describe('the phone step (plan 40)', () => {
   beforeEach(async () => {
+    notifyMock.saves.length = 0;
     await db.delete();
     await db.open();
+  });
+  afterEach(async () => {
+    await leaveFakeApi();
   });
 
   it('comes after LinkedIn at /onboarding/phone, optional, and every step after it moves forward', () => {
@@ -325,9 +554,9 @@ describe('the phone step (plan 40)', () => {
   });
 
   it('saves a whole number with its country and moves on; Continue waits for a whole one', async () => {
-    const { host, q, done } = await renderSetup('/onboarding/phone', STEP.phone);
+    const { host, q, done } = await renderSetup('/onboarding/phone', STEP.phone, { account: true });
     expect(q('ob-phone')!.textContent).toContain('Get a text when Orbit is ready');
-    expect(q('ob-phone')!.textContent).not.toMatch(/[—!]/);
+    expect(q('ob-phone')!.textContent).not.toMatch(/[\u2014!]/);
     const input = q('phone-input') as HTMLInputElement;
     const save = q('ob-phone-save') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -342,20 +571,26 @@ describe('the phone step (plan 40)', () => {
     for (let i = 0; i < 20 && host.querySelector('[data-testid="ob-phone"]'); i++)
       await act(() => new Promise((r) => setTimeout(r, 10)));
     expect(q('ob-phone')).toBeNull();
-    const users = await db.users.toArray();
-    const kv = await db.kv.get(`notify:contact:${users[0]!.id}`);
-    expect(kv?.value).toMatchObject({ phone: '+14155550123', country: 'US', smsOn: true });
+    // the account's server keeps the number: it is what sends the text
+    expect(notifyMock.saves).toEqual([{ phone: '+14155550123', country: 'US', smsOn: true }]);
     done();
   });
 
   it('Skip saves nothing', async () => {
-    const { host, q, done } = await renderSetup('/onboarding/phone', STEP.phone);
+    const { host, q, done } = await renderSetup('/onboarding/phone', STEP.phone, { account: true });
     await act(async () => q('ob-phone-skip')!.click());
     for (let i = 0; i < 20 && host.querySelector('[data-testid="ob-phone"]'); i++)
       await act(() => new Promise((r) => setTimeout(r, 10)));
     expect(q('ob-phone')).toBeNull();
-    const users = await db.users.toArray();
-    expect(await db.kv.get(`notify:contact:${users[0]!.id}`)).toBeUndefined();
+    expect(notifyMock.saves).toEqual([]);
+    done();
+  });
+
+  it('is not a step at all without an account: the address moves on, and nothing about a text or email is promised', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/phone', STEP.phone);
+    expect(q('ob-phone')).toBeNull();
+    expect(q('phone-input')).toBeNull();
+    expect(host.textContent).not.toMatch(/text you|email you|Get a text/i);
     done();
   });
 });
@@ -381,9 +616,18 @@ describe('the written questions (plan 24)', () => {
     done();
   });
 
-  it('changes nothing on Skip', async () => {
+  it('Skip goes on without asking for more, and keeps what was already typed', async () => {
     const { q, done } = await renderSetup('/onboarding/story', STEP.story);
     await act(async () => type(q('ob-q-story') as HTMLTextAreaElement, 'I am a junior.'));
+    await act(async () => q('ob-q-skip')!.click());
+    await settle();
+    expect(q('ob-q')?.dataset.step).toBe('people');
+    expect((await db.goals.toArray())[0]?.story).toBe('I am a junior.');
+    done();
+  });
+
+  it('Skip with nothing typed saves nothing', async () => {
+    const { q, done } = await renderSetup('/onboarding/story', STEP.story);
     await act(async () => q('ob-q-skip')!.click());
     await settle();
     expect(q('ob-q')?.dataset.step).toBe('people');

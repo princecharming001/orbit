@@ -47,6 +47,7 @@ import { Logo } from '../components/AppShell';
 import { ImportProgress } from '../components/account/ImportProgress';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
+import { EmailTypoHint } from '../components/EmailTypoHint';
 import {
   ObBack,
   ObHeader,
@@ -66,6 +67,8 @@ import { ReadyChecklist } from '../components/sync/ReadyChecklist';
 import { importSummary, TextsSetup, useTextsOffered } from '../components/TextsRow';
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
+import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
+import { emailProblem, isEmailShape } from '../data/profileInput';
 import { suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
@@ -109,6 +112,7 @@ import {
   stepStatuses,
   visibleSteps,
 } from './onboardingSteps';
+import { clearSetupDrafts, useStepDraft } from './setupDraft';
 
 export { onboardingPath } from './onboardingPath';
 
@@ -212,6 +216,7 @@ export function Onboarding() {
     // Orbit opens at once; the first brief is built behind it (account mode: from what the server has read so far,
     // pulled first) and shows up on Home as soon as it is ready
     const fresh = await markOnboardingDone(user.id);
+    void clearSetupDrafts(user.id).catch(() => undefined);
     nav('/');
     if (!fresh) return;
     void (async () => {
@@ -486,7 +491,11 @@ function StepYou({ onNext }: { onNext: () => void }) {
     // no default: a guessed year would call a sophomore a junior in every message
     graduationYear: user.graduationYear ? String(user.graduationYear) : '',
   });
+  // what was typed is kept as they type, so a reload or the browser's Back brings it back
+  const draft = useStepDraft(user.id, 'you', f, (saved) => setF((cur) => ({ ...cur, ...saved })));
   const [busy, setBusy] = useState(false);
+  // what is wrong with the email is said once they leave the field, not on every letter
+  const [emailTouched, setEmailTouched] = useState(false);
   // 18 or older, and the terms: asked here when Welcome was not where they started (most students land on this step)
   const terms = useAgeTerms(user.id);
   // the resume is optional and saved as soon as it is picked, so Back and Continue never lose it
@@ -503,7 +512,7 @@ function StepYou({ onNext }: { onNext: () => void }) {
   const domain = autoDomain(f.email);
   const missing = [
     !f.fullName.trim() && 'name',
-    !f.email.includes('@') && 'email',
+    !isEmailShape(f.email) && 'email',
     !f.school.trim() && 'school',
     !f.graduationYear && 'graduation year',
   ].filter(Boolean) as string[];
@@ -520,6 +529,7 @@ function StepYou({ onNext }: { onNext: () => void }) {
       schoolDomain: ownDomain ?? (domain || emailDomain(f.email) || undefined),
       graduationYear: Number(f.graduationYear),
     }).catch((err) => console.warn('profile', err));
+    await draft.discard();
     onNext();
   };
   const now = new Date();
@@ -531,8 +541,9 @@ function StepYou({ onNext }: { onNext: () => void }) {
   const years = Array.from({ length: span }, (_, i) => firstYear + i);
   // a year saved earlier stays selectable, even one outside this list
   if (f.graduationYear && !years.includes(Number(f.graduationYear))) years.unshift(Number(f.graduationYear));
+  if (!draft.ready) return null;
   return (
-    <form onSubmit={save} noValidate>
+    <form onSubmit={save} noValidate {...draft.touch}>
       <ObHeader title="Tell us about you" />
       <div className="space-y-5">
         <div>
@@ -556,12 +567,27 @@ function StepYou({ onNext }: { onNext: () => void }) {
             type="email"
             value={f.email}
             onChange={(e) => setF({ ...f, email: e.target.value })}
+            onBlur={() => setEmailTouched(true)}
             placeholder="alex@cornell.edu"
             autoComplete="email"
             aria-required="true"
-            aria-describedby={domain ? 'ob-school-domain' : undefined}
+            aria-invalid={emailTouched && !!emailProblem(f.email)}
+            aria-describedby={
+              emailTouched && emailProblem(f.email)
+                ? 'ob-email-error'
+                : domain
+                  ? 'ob-school-domain'
+                  : undefined
+            }
             data-testid="ob-email"
           />
+          {emailTouched && emailProblem(f.email) ? (
+            <p id="ob-email-error" className="mt-1.5 text-[12.5px] text-bad" data-testid="ob-email-error">
+              {emailProblem(f.email)}
+            </p>
+          ) : (
+            <EmailTypoHint email={f.email} onFix={(email) => setF({ ...f, email })} />
+          )}
           {domain && !ownDomain ? (
             <p
               id="ob-school-domain"
@@ -767,7 +793,7 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     kindsLoaded.current = true;
     listGoals(user.id).then((gs) => {
       const active = gs.filter((g) => g.status === 'active').map((g) => g.kind);
-      if (active.length) setKinds([...new Set(active)]);
+      if (active.length && !draftFound.current) setKinds([...new Set(active)]);
     });
   }, [user.id]);
   const recruiting = kinds.includes('recruiting');
@@ -780,6 +806,16 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
   const [companyNote, setCompanyNote] = useState('');
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // what was picked and typed is kept as it is, so a reload or the browser's Back brings it back; a draft wins over
+  // what is stored, whichever of the two arrives first
+  const draftFound = useRef(false);
+  const draft = useStepDraft(user.id, 'goals', { fns, kinds, weekly, company }, (saved) => {
+    draftFound.current = true;
+    if (saved.fns) setFns(saved.fns);
+    if (saved.kinds?.length) setKinds(saved.kinds);
+    if (typeof saved.weekly === 'number') setWeekly(saved.weekly);
+    if (typeof saved.company === 'string') setCompany(saved.company);
+  });
   // one component for the whole step: a new one each render would remount the field and lose the cursor
   const CompanyInput = useMemo(
     () =>
@@ -799,14 +835,14 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     // fill the form once from what is stored; later saves (Back, Continue) must not reset what is being chosen
     if (goals === undefined || loaded.current) return;
     loaded.current = true;
-    if (goals) setFns(goals.targetFunctions);
+    if (goals && !draftFound.current) setFns(goals.targetFunctions);
   }, [goals]);
   // the weekly goal is read on its own: it lives in the settings, which can arrive after the goals
   const weeklyLoaded = useRef(false);
   useEffect(() => {
     if (storedWeekly === undefined || weeklyLoaded.current) return;
     weeklyLoaded.current = true;
-    setWeekly(storedWeekly);
+    if (!draftFound.current) setWeekly(storedWeekly);
   }, [storedWeekly]);
   // "Evercore, Lazard" adds two companies
   const addCompany = async (picked?: string) => {
@@ -814,18 +850,18 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     const value = picked ?? company;
     if (!value.trim()) return;
     setCompany('');
+    // a name longer than a company's is not added (a pasted paragraph is not a company)
+    const { ok, tooLong } = splitCompanyInput(value);
     let r: Awaited<ReturnType<typeof addTargetCompanies>>;
     try {
-      r = await addTargetCompanies(user.id, value);
+      r = await addTargetCompanies(user.id, ok.join('\n'));
     } catch (e) {
       setCompany((current) => current || value);
       throw e;
     }
-    setCompanyNote(
-      r.duplicates.length
-        ? `${r.duplicates.join(', ')} ${r.duplicates.length === 1 ? 'is' : 'are'} already on your list.`
-        : '',
-    );
+    // one that Orbit has never heard of is added as typed, with a word to check the spelling (a pick is a known one)
+    const unknown = picked ? [] : await unknownCompanies(r.added);
+    setCompanyNote(companyNoteFor({ duplicates: r.duplicates, tooLong, unknown }));
   };
   /** One goal per kind picked (a kind unpicked again is archived), on the server in account mode. */
   const saveKinds = async () => {
@@ -857,12 +893,14 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     await updateLimits(user.id, { weeklyOutreachTarget: weekly });
   };
   const example = COMPANY_EXAMPLE[fns[0] ?? ''] ?? 'Stripe';
+  if (!draft.ready) return null;
   return (
-    <div>
+    <div {...draft.touch}>
       <BackArrow
         onClick={async () => {
           // Back always goes back, even if saving the picks failed
           await persist().catch((err) => console.warn('goals', err));
+          await draft.discard();
           onBack();
         }}
       />
@@ -914,13 +952,15 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
             {tcs.map((t) => (
               <span
                 key={t.id}
-                className="inline-flex items-center h-7 rounded-md bg-canvas-2 pl-1.5 pr-0.5 text-[13.5px] text-ink"
+                className="inline-flex max-w-full items-center h-7 rounded-md bg-canvas-2 pl-1.5 pr-0.5 text-[13.5px] text-ink"
+                title={t.nameRaw}
               >
                 <CompanyLogo name={t.nameRaw} size={16} decorative />
-                <span className="px-1">{t.nameRaw}</span>
+                {/* a long name is cut with an ellipsis, so the remove button beside it is always on screen */}
+                <span className="min-w-0 truncate px-1">{t.nameRaw}</span>
                 <button
                   type="button"
-                  className="h-6 w-6 inline-flex items-center justify-center rounded text-ink-3 hover:text-ink hover:bg-black/[0.06]"
+                  className="h-6 w-6 shrink-0 inline-flex items-center justify-center rounded text-ink-3 hover:text-ink hover:bg-black/[0.06]"
                   onClick={() => removeTargetCompany(t.id)}
                   aria-label={`Remove ${t.nameRaw}`}
                   title={`Remove ${t.nameRaw}`}
@@ -985,6 +1025,7 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
           try {
             await persist();
             await saveKinds();
+            await draft.discard();
             onNext();
           } catch (e) {
             setGoalError(String((e as Error).message ?? e));
@@ -1182,6 +1223,11 @@ function StepQuestions({
   const [error, setError] = useState<string>();
   const first = useRef<HTMLTextAreaElement>(null);
   const loaded = useRef(false);
+  // what was typed is kept as it is typed, so a reload, Skip or the browser's Back never throws it away
+  const draft = useStepDraft(user.id, stepAddress(step), f, (saved) => {
+    loaded.current = true;
+    setF((cur) => ({ ...cur, ...saved }));
+  });
   useEffect(() => {
     // filled once from what is stored, so a save never resets what is being typed
     if (goals === undefined || loaded.current) return;
@@ -1202,6 +1248,7 @@ function StepQuestions({
     setError(undefined);
     try {
       await persist();
+      await draft.discard();
       onNext();
     } catch (err) {
       setError(String((err as Error).message ?? err));
@@ -1209,6 +1256,7 @@ function StepQuestions({
     }
   };
   const fns = goals?.targetFunctions ?? [];
+  if (!draft.ready) return null;
   return (
     <form
       onSubmit={save}
@@ -1216,10 +1264,12 @@ function StepQuestions({
       noValidate
       data-testid="ob-q"
       data-step={stepAddress(step)}
+      {...draft.touch}
     >
       <BackArrow
         onClick={async () => {
           await persist().catch(() => undefined);
+          await draft.discard();
           onBack();
         }}
       />
@@ -1269,7 +1319,15 @@ function StepQuestions({
         <ObPrimary type="submit" disabled={busy} data-testid="ob-q-next">
           Continue
         </ObPrimary>
-        <ObQuiet onClick={onNext} data-testid="ob-q-skip">
+        <ObQuiet
+          onClick={async () => {
+            // Skip goes on without asking for more, but keeps what is already typed
+            await persist().catch(() => undefined);
+            await draft.discard();
+            onNext();
+          }}
+          data-testid="ob-q-skip"
+        >
           Skip
         </ObQuiet>
       </div>
@@ -1300,6 +1358,10 @@ function StepJob({
   const [error, setError] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
   const loaded = useRef(false);
+  const draft = useStepDraft(user.id, stepAddress(step), { v }, (saved) => {
+    loaded.current = true;
+    if (typeof saved.v === 'string') setV(saved.v);
+  });
   useEffect(() => {
     if (goals === undefined || loaded.current) return;
     loaded.current = true;
@@ -1345,6 +1407,7 @@ function StepJob({
     setError(undefined);
     try {
       await persist();
+      await draft.discard();
       onNext();
     } catch (err) {
       setError(String((err as Error).message ?? err));
@@ -1352,11 +1415,13 @@ function StepJob({
     }
   };
   const host = job?.url ? currentJobLabel({ url: job.url }) : undefined;
+  if (!draft.ready) return null;
   return (
-    <form onSubmit={save} noValidate data-testid="ob-q" data-step={stepAddress(step)}>
+    <form onSubmit={save} noValidate data-testid="ob-q" data-step={stepAddress(step)} {...draft.touch}>
       <BackArrow
         onClick={async () => {
           await persist().catch(() => undefined);
+          await draft.discard();
           onBack();
         }}
       />
@@ -1426,7 +1491,15 @@ function StepJob({
         <ObPrimary type="submit" disabled={busy} data-testid="ob-q-next">
           Continue
         </ObPrimary>
-        <ObQuiet onClick={onNext} data-testid="ob-q-skip">
+        <ObQuiet
+          onClick={async () => {
+            // Skip goes on without asking for more, but keeps what is already typed
+            await persist().catch(() => undefined);
+            await draft.discard();
+            onNext();
+          }}
+          data-testid="ob-q-skip"
+        >
           Skip
         </ObQuiet>
       </div>
