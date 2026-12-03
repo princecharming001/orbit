@@ -1,4 +1,4 @@
-import type { Person } from '@orbit/core';
+import { looksLikeSentence, type Person } from '@orbit/core';
 import { ChevronDown, Linkedin, Search, UserPlus } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -62,14 +62,41 @@ export const typedEmail = (text: string): string | undefined => {
   return EMAIL_SHAPE.test(t) ? t : undefined;
 };
 
-/** What the by-hand form starts with, from what was typed in the search box: a name, an address or a profile link. */
-export function handSeed(text: string): { name: string; email: string; linkedinUrl: string } {
+/** Words that make "Software Engineer" a job and not a person's name. */
+const ROLE_WORD =
+  /\b(engineer|engineering|manager|intern|analyst|associate|director|recruiter|designer|developer|scientist|pm|apm|swe|vp|founder|ceo|cto|consultant|banker|trader|researcher|product|software|data|marketing|sales|finance|student)\b/i;
+
+export interface HandSeed {
+  name: string;
+  email: string;
+  linkedinUrl: string;
+  /** a role and company typed as a search ("PM at Stripe") go in their own fields, never in the name */
+  title?: string;
+  company?: string;
+}
+
+/**
+ * What the by-hand form starts with, from what was typed in the search box: a name, an address or a profile link. A
+ * sentence or a search ("PM at Stripe") is never carried into the name: its role and company go in their own fields.
+ */
+export function handSeed(text: string): HandSeed {
   const t = text.trim();
   const email = typedEmail(t);
   if (email) return { name: '', email, linkedinUrl: '' };
   const url = linkedInProfileLink(t);
   if (url) return { name: '', email: '', linkedinUrl: url };
-  return { name: t, email: '', linkedinUrl: '' };
+  if (!looksLikeSentence(t) && !ROLE_WORD.test(t)) return { name: t, email: '', linkedinUrl: '' };
+  const at = t.match(/^(.{2,60}?)\s+(?:at|@)\s+(.{2,60})$/i);
+  if (!at) return { name: '', email: '', linkedinUrl: '' };
+  const left = at[1]!.trim();
+  const right = at[2]!.trim();
+  const isName =
+    !looksLikeSentence(left) &&
+    !ROLE_WORD.test(left) &&
+    /^(\p{Lu}[\p{L}'’.-]*)(\s+\p{Lu}[\p{L}'’.-]*)+$/u.test(left);
+  return isName
+    ? { name: left, email: '', linkedinUrl: '', company: right }
+    : { name: '', email: '', linkedinUrl: '', title: left, company: right };
 }
 
 /**
@@ -500,7 +527,7 @@ function ByHand({
   userId: string;
   school?: string;
   /** what the search box held: a name, an address or a profile link, each in its own field */
-  seed: { name: string; email: string; linkedinUrl: string };
+  seed: HandSeed;
   company?: string;
   /** false in a note's picker, where adding only picks the person and nothing goes on the pipeline */
   pipelineChoice: boolean;
@@ -509,8 +536,8 @@ function ByHand({
 }) {
   const [f, setF] = useState({
     name: seed.name,
-    company: company ?? '',
-    title: '',
+    company: company ?? seed.company ?? '',
+    title: seed.title ?? '',
     email: seed.email,
     linkedinUrl: seed.linkedinUrl,
   });

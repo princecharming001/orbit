@@ -10,10 +10,13 @@ import {
   firstContactAction,
   firstMessageTopic,
   followUpAction,
+  looksLikeSentence,
   type NextActionInput,
+  nameSlot,
   nextActions,
   targetRolesOf,
   thankYouAction,
+  topicOrg,
 } from '../suggestions/nextAction';
 
 const TZ = 'America/New_York';
@@ -150,6 +153,62 @@ describe('follow-ups and thank-yous', () => {
     primaryEmail: 'm@webb.com',
     sources: ['gmail'],
     createdAt: ago(60),
+  });
+
+  it('never makes the first word of a sentence into a name (audit PL-44)', () => {
+    // a sentence typed where the name goes reads "them", not "Email Quick about ..."
+    const typed = person({
+      id: 'q',
+      displayName: 'Quick intro at Stripe',
+      firstName: 'Quick',
+      primaryEmail: 'q@stripe.com',
+      currentTitle: 'Software Engineer',
+      currentOrganizationRaw: 'Stripe',
+    });
+    expect(nameSlot(typed)).toBe('them');
+    expect(firstContactAction(typed, { now: NOW, roles: ['Software Engineering'] })?.label).toBe(
+      'Email them about software engineering roles at Stripe',
+    );
+    // real names keep the first name, whatever their shape
+    for (const [full, first] of [
+      ['Priya Shah', 'Priya'],
+      ['Ludwig van Beethoven', 'Ludwig'],
+      ['Maria de la Cruz Gomez', 'Maria'],
+      ['Quick Priya', 'Quick'],
+      ['erodriguez', 'erodriguez'],
+    ] as const) {
+      expect(looksLikeSentence(full)).toBe(false);
+      expect(nameSlot(person({ id: 'x', displayName: full, firstName: first }))).toBe(first);
+    }
+    for (const sentence of [
+      'PM at Stripe',
+      'Quick test 2027',
+      'someone I met (career fair)',
+      'one two three four five six',
+    ]) {
+      expect(looksLikeSentence(sentence)).toBe(true);
+    }
+  });
+
+  it('says a long company in a few words (audit PL-44)', () => {
+    expect(topicOrg('Goldman Sachs Group, Inc. (Investment Banking Division)')).toBe('Goldman Sachs');
+    expect(topicOrg('Stripe')).toBe('Stripe');
+    expect(topicOrg('The Massachusetts Institute of Technology Lincoln Laboratory - Group 42')).toBe(
+      'Massachusetts Institute',
+    );
+    expect(topicOrg(undefined)).toBeUndefined();
+    const long = person({
+      id: 'l',
+      displayName: 'Nora Quinn',
+      primaryEmail: 'n@x.com',
+      currentOrganizationRaw: 'Northwestern Mutual Wealth Management Company Financial Advisory Services',
+    });
+    const label = firstContactAction(long, { now: NOW })?.label ?? '';
+    expect(label).toBe('Email Nora about their work at Northwestern Mutual Wealth');
+    expect(label.length).toBeLessThan(70);
+    expect(firstMessageTopic({ currentTitle: 'Senior Associate, Investment Banking (TMT)' }, [])).toBe(
+      'their work as a Senior Associate',
+    );
   });
 
   it('follows up on an unanswered email once it is due, naming the day and the thread', () => {
