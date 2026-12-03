@@ -3,7 +3,7 @@
  * (NetworkCardView), and the compact proactive pick in "Suggested for you" (SuggestionCard). Every card leads with
  * its most specific reason, shows Match, Reach and Reply odds as segmented meters, and has one main action.
  */
-import { whySummary } from '@orbit/core';
+import { type WhyPerson, whyCard } from '@orbit/core';
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
@@ -12,10 +12,10 @@ import {
   outreachChannelFor,
   type RecommendationDismissReason,
 } from '../../engine/recommend';
-import { Avatar, Button, cx, Working } from '../../ui';
+import { Avatar, Button, buttonLook, cx, Working } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
 import { RoleLine } from '../SuggestionCard';
-import { DegreeBadge, DismissMenu, ScoreBars, WhyThem } from './parts';
+import { DegreeBadge, DismissMenu, LinkedText, ScoreBars, WhyThem } from './parts';
 
 const firstName = (name: string) => name.split(/\s+/)[0] ?? name;
 
@@ -87,7 +87,7 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
           </button>
         )}
       </div>
-      <WhyThem reasons={card.why} firstName={first} testId="found-reason" />
+      <WhyThem reasons={card.why} firstName={first} testId="found-reason" compact />
       {/* the meters and the actions sit at the foot, so across a row every card's meters are level */}
       <div className="mt-auto">
         <ScoreBars
@@ -132,7 +132,7 @@ export interface NetworkHandlers {
   onStart: (personId: string, opts?: { skipWarmUp?: boolean }) => void;
   onToggleSave: (card: NetworkCard) => void;
   onDismiss: (card: NetworkCard, reason: RecommendationDismissReason, label: string) => void;
-  /** "Intro through X": write the request to X here, in place (without it the button opens the route on the Map) */
+  /** "Ask X for an intro": write the request to X here, in place (without it the button opens the route on the Map) */
   onIntro?: (card: NetworkCard) => void;
   /** the start being worked on: actionKey(personId, 'start' or 'write') */
   busy?: string;
@@ -152,7 +152,8 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
       data-testid="rec-card"
     >
       <div className="flex items-start gap-3">
-        <Link to={`/people/${p.id}`} className="shrink-0">
+        {/* the name beside it is the link to read and tab to: the photo is the same link, so it is not a second stop */}
+        <Link to={`/people/${p.id}`} className="shrink-0" aria-hidden tabIndex={-1}>
           <Avatar name={card.name} src={p.photoUrl} id={p.id} size={44} />
         </Link>
         <div className="min-w-0 flex-1">
@@ -184,7 +185,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
           <Bookmark size={16} fill={r.status === 'saved' ? 'currentColor' : 'none'} />
         </button>
       </div>
-      <WhyThem reasons={card.why} points={card.points} firstName={p.firstName} testId="rec-why" />
+      <WhyThem reasons={card.why} points={card.points} firstName={p.firstName} testId="rec-why" compact />
       {/* the meters and the actions sit at the foot, so across a row every card's meters are level */}
       <div className="mt-auto">
         <ScoreBars
@@ -196,20 +197,18 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
       </div>
       <div className="pt-3 border-t border-line-2 flex items-center gap-1.5 min-w-0">
         {card.action === 'intro' && introducer ? (
-          // someone the student knows can introduce them: that beats a warm-up with a stranger
+          // the card names who would introduce them, and the button says the same: ask that person
           <Link
             to={`/map?reach=${p.id}`}
             data-testid="rec-intro"
-            className="min-w-0"
+            className={cx(buttonLook('primary', 'sm'), 'min-w-0 max-w-full truncate')}
             onClick={(e) => {
               if (!h.onIntro || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
               e.preventDefault();
               h.onIntro(card);
             }}
           >
-            <Button variant="primary" size="sm" className="max-w-full truncate">
-              Intro through {introducer.firstName}
-            </Button>
+            Ask {introducer.firstName} for an intro
           </Link>
         ) : (
           <Button
@@ -258,7 +257,7 @@ export function SuggestionCard({
   // way in when there is one; without it, the most specific reason and the way in, so four picks at target companies
   // do not read the same
   const first = card.kind === 'found' ? firstName(card.name) : card.person.firstName;
-  const summary = whySummary(card.why, first);
+  const { summary, summaryPeople } = whyCard(card.why, first, { compact: true });
   const lead = card.why[0];
   const line = summary ?? lead?.text;
   const way = summary
@@ -276,7 +275,7 @@ export function SuggestionCard({
               <RoleLine title={card.role} company={e.company} />
             </div>
           </div>
-          <PickLines line={line} way={way} />
+          <PickLines line={line} way={way} people={summary ? summaryPeople : undefined} />
           <div className="mt-auto">
             <Button
               size="sm"
@@ -317,26 +316,20 @@ export function SuggestionCard({
             <RoleLine title={p.currentTitle} company={p.currentOrganizationRaw} person={p} />
           </div>
         </div>
-        <PickLines line={line} way={way} />
+        <PickLines line={line} way={way} people={summary ? summaryPeople : undefined} />
         <div className="mt-auto">
           {card.action === 'intro' && introducer ? (
             <Link
               to={`/map?reach=${p.id}`}
-              className="inline-block max-w-full"
+              className={cx(buttonLook('primary', 'sm'), 'max-w-full truncate')}
+              data-testid="suggest-action"
               onClick={(e) => {
                 if (!network.onIntro || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                 e.preventDefault();
                 network.onIntro(card);
               }}
             >
-              <Button
-                size="sm"
-                variant="primary"
-                className="max-w-full truncate"
-                data-testid="suggest-action"
-              >
-                Ask {introducer.firstName} for an intro
-              </Button>
+              Ask {introducer.firstName} for an intro
             </Link>
           ) : (
             <Button
@@ -367,7 +360,16 @@ export function SuggestionCard({
 }
 
 /** A pick's reason and, under it, the way in. */
-function PickLines({ line, way }: { line?: string; way?: string }) {
+function PickLines({
+  line,
+  way,
+  people,
+}: {
+  line?: string;
+  way?: string;
+  /** the people the line names, linked to their pages */
+  people?: WhyPerson[];
+}) {
   return (
     <div className="space-y-0.5 min-w-0">
       <p
@@ -375,7 +377,7 @@ function PickLines({ line, way }: { line?: string; way?: string }) {
         data-testid="suggest-reason"
         title={line}
       >
-        {line}
+        {line && <LinkedText text={line} people={people} />}
       </p>
       {way && (
         <p className="text-[12px] text-ink-3 truncate" data-testid="suggest-way">

@@ -64,6 +64,11 @@ export interface WhyReason {
   people?: WhyPerson[];
   /** a reason to write now rather than some day: a new role, a message from them lately */
   timely?: boolean;
+  /**
+   * What the line says beyond its clause (how one of the people named knows them), as a sentence of its own: the
+   * compact card keeps this when the summary already names the people, and drops the line when there is none.
+   */
+  more?: string;
 }
 
 /** The signals one person's reasons are built from. A field left out is a signal the account does not have. */
@@ -344,12 +349,13 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
     text: string,
     strength: number,
     anchor?: 'goal' | 'tie',
-    extra: Pick<WhyReason, 'clause' | 'people' | 'timely'> = {},
+    extra: Pick<WhyReason, 'clause' | 'people' | 'timely' | 'more'> = {},
   ) => {
     const r: WhyReason = anchor ? { kind, text, strength, anchor } : { kind, text, strength };
     if (extra.clause) r.clause = extra.clause;
     if (extra.people?.length) r.people = extra.people;
     if (extra.timely) r.timely = true;
+    if (extra.more) r.more = extra.more;
     out.push(r);
   };
   const first = s.firstName?.trim() || undefined;
@@ -471,6 +477,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
             ? `knows ${listNames(names)}, ${n === 2 ? 'two' : 'three'} people you know well`
             : `knows ${n} people you know well, including ${listNames(names.slice(0, 2))}`,
       people: mates.slice(0, 3).map((p) => ({ id: p.id, name: p.name })),
+      ...(howFirst ? { more: howFirst.trim() } : {}),
     });
   } else if (s.mutuals?.count)
     say(
@@ -482,11 +489,12 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
     const c = s.colleague;
     say(
       'colleague',
-      `${c.name}, whom you know well, also works at ${c.company} and could introduce you.`,
+      // the same employer is the whole evidence: it does not say the two know each other, so neither does the line
+      `${c.name}, whom you know well, also works at ${c.company}.`,
       86,
       'tie',
       {
-        clause: `can be introduced by ${c.name.split(/\s+/)[0]}, a colleague of theirs whom you know well`,
+        clause: `works at the same company as ${c.name.split(/\s+/)[0]}, whom you know well`,
         people: c.id ? [{ id: c.id, name: c.name }] : undefined,
       },
     );
@@ -697,6 +705,14 @@ const SAID_IN_FULL = new Set<WhyKind>(['goal', 'past_employer', 'school', 'indus
 export interface WhyCard {
   summary?: string;
   bullets: WhyReason[];
+  /** the people a compact summary names, by the first name it writes, to link to their pages */
+  summaryPeople?: WhyPerson[];
+}
+
+/** Options for a card's sentence. */
+export interface WhyCardOptions {
+  /** Discover's card: see whyCard */
+  compact?: boolean;
 }
 
 /**
@@ -705,8 +721,13 @@ export interface WhyCard {
  * built from the lead reason and, when it fits, the next one that says something about them in particular (a way
  * in, your history, what you share, a new role), what they do first. There is no sentence when the lead is no reason
  * on its own (the honest line, the search that found them); then every reason is a line.
+ *
+ * `compact` is Discover's card: the sentence without the "Worth writing to because" lead (every card there is, so
+ * saying it on each one is noise), and no line that only says the sentence again. A line about the people the
+ * sentence names stays only for what it adds: how one of them knows this person, or the introducer's full name and
+ * how they know them.
  */
-export function whyCard(reasons: WhyReason[], firstName?: string): WhyCard {
+export function whyCard(reasons: WhyReason[], firstName?: string, opts: WhyCardOptions = {}): WhyCard {
   const lead = reasons[0];
   if (!lead?.clause) return { bullets: reasons };
   const who = firstName?.trim() || 'this person';
@@ -729,7 +750,8 @@ export function whyCard(reasons: WhyReason[], firstName?: string): WhyCard {
     // what they do reads first: "works at Stripe, ..., and is one introduction away through Lena"
     const [a, b] = parts.length === 2 && parts[1]!.kind === 'goal' ? [parts[1]!, parts[0]!] : parts;
     const now = parts.some((p) => p.timely) ? ' now' : '';
-    return `Worth writing to${now} because ${who} ${a!.clause}${b ? `, and ${b.clause}` : ''}.`;
+    const body = `${who} ${a!.clause}${b ? `, and ${b.clause}` : ''}.`;
+    return opts.compact ? body : `Worth writing to${now} because ${body}`;
   };
   let summary = sentence(second ? [lead, second] : [lead]);
   if (summary.length > SUMMARY_MAX) {
@@ -737,12 +759,36 @@ export function whyCard(reasons: WhyReason[], firstName?: string): WhyCard {
     summary = sentence([lead]);
   }
   const used = new Set([lead, ...(second ? [second] : [])]);
-  return { summary, bullets: reasons.filter((r) => !(used.has(r) && SAID_IN_FULL.has(r.kind))) };
+  if (!opts.compact)
+    return { summary, bullets: reasons.filter((r) => !(used.has(r) && SAID_IN_FULL.has(r.kind))) };
+  const bullets: WhyReason[] = [];
+  for (const r of reasons) {
+    if (!used.has(r)) bullets.push(r);
+    else if (SAID_IN_FULL.has(r.kind) || r.kind === 'colleague') continue;
+    // the summary names these people: the line stays for what it adds
+    else if (r.kind === 'mutuals') {
+      if (r.more) bullets.push({ ...r, text: r.more, people: undefined });
+    } else if (r.kind === 'warm_path') {
+      // "Lena Novak is your warmest way in and could introduce you." says what the summary says
+      if (!/ is your warmest way in /.test(r.text)) bullets.push(r);
+    } else bullets.push(r);
+  }
+  const named = new Map<string, WhyPerson>();
+  for (const r of used)
+    for (const p of r.people ?? []) {
+      const first = p.name.split(/\s+/)[0];
+      if (first && summary.includes(first)) named.set(p.id, { id: p.id, name: first });
+    }
+  return { summary, bullets, ...(named.size ? { summaryPeople: [...named.values()] } : {}) };
 }
 
 /** The sentence a card leads with (whyCard), for a place that shows only that: a pick, the morning brief, the chat. */
-export function whySummary(reasons: WhyReason[], firstName?: string): string | undefined {
-  return whyCard(reasons, firstName).summary;
+export function whySummary(
+  reasons: WhyReason[],
+  firstName?: string,
+  opts: WhyCardOptions = {},
+): string | undefined {
+  return whyCard(reasons, firstName, opts).summary;
 }
 
 /** What each of Discover's reason codes (scoreDiscoverCandidate, recommendPeople) is, and what it is worth. */

@@ -638,8 +638,9 @@ export function scoreDiscoverCandidate(c: DiscoverCandidate, profile: DiscoverPr
   if (c.colleague && c.company)
     say(
       'colleague',
-      `${c.colleague.name || c.colleague.firstName}, whom you know well, also works at ${c.company} and could introduce you.`,
-      `can be introduced by ${c.colleague.firstName}, a colleague of theirs whom you know well`,
+      // the same employer is the whole evidence: it does not say the two know each other, so neither does the line
+      `${c.colleague.name || c.colleague.firstName}, whom you know well, also works at ${c.company}.`,
+      `works at the same company as ${c.colleague.firstName}, whom you know well`,
     );
   if (school && priority && c.company)
     say(

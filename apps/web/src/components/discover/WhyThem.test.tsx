@@ -16,7 +16,7 @@ afterEach(() => {
   host?.remove();
 });
 
-function render(signals: Omit<WhySignals, 'now'>, points: PersonPoint[] = []) {
+function render(signals: Omit<WhySignals, 'now'>, points: PersonPoint[] = [], compact = false) {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -28,6 +28,7 @@ function render(signals: Omit<WhySignals, 'now'>, points: PersonPoint[] = []) {
           points={points}
           firstName={signals.firstName}
           testId="why"
+          compact={compact}
         />
       </MemoryRouter>,
     ),
@@ -100,5 +101,44 @@ describe('Why them on a card', () => {
     );
     expect(el.querySelectorAll('[data-testid="why-reason"]')).toHaveLength(0);
     expect(el.querySelector('[data-testid="rec-points-more"]')).toBeNull();
+  });
+
+  it('on a Discover card (compact): starts with the person, links the people it names, and shows two lines', () => {
+    const { el, shown } = render(
+      {
+        ...amara,
+        warmPath: undefined,
+        mutuals: {
+          people: [
+            {
+              id: 'p-lena',
+              name: 'Lena Novak',
+              firstName: 'Lena',
+              how: 'worked with Amara at Ramp (2021 to 2023)',
+            },
+            { id: 'p-rhea', name: 'Rhea Iyer', firstName: 'Rhea' },
+          ],
+        },
+      },
+      [],
+      true,
+    );
+    const summary = el.querySelector('[data-testid="why-summary"]')!;
+    expect(summary.textContent).toBe(
+      'Amara is an Associate Product Manager at Ramp, a company on your target list, and knows Lena and Rhea, two people you know well.',
+    );
+    // the names in the sentence go to their pages
+    expect([...summary.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
+      '/people/p-lena',
+      '/people/p-rhea',
+    ]);
+    // no label and no repeat of who she knows: the line says how Lena knows her, and the card stops at two lines
+    expect(el.textContent).not.toMatch(/Why them|Worth writing/);
+    const lines = shown('[data-testid="why-reason"]').map((l) => l.textContent?.replace(/^•/, ''));
+    expect(lines).toEqual([
+      'Lena worked with Amara at Ramp (2021 to 2023).',
+      'Wrote to you by email on May 12 about “Summer internships”; you have not replied yet.',
+    ]);
+    expect(el.querySelector('[data-testid="rec-points-more"]')?.textContent).toBe('Show more');
   });
 });
