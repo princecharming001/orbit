@@ -10,7 +10,7 @@ import { followUp, resolveReferences } from './routerFollowUp';
 import { mentioned, routeEarly, routeMore } from './routerMore';
 import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
-import { compileSearch } from './searchCompile';
+import { compileSearch, unreadWhoLine } from './searchCompile';
 import { peopleWaiting } from './setup';
 import {
   answerSocial,
@@ -787,13 +787,23 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // network search (plan 32): "YC founders in my network", "Berkeley alums at Stripe", "PMs I haven't talked to"
   if (ctx.registry.has('search_network_spec') && !flagOffInCode('networkSearch')) {
     const spec = compileSearch(text);
-    if (spec)
+    if (spec) {
+      // who someone is (gender, where a name is from) cannot be read without the AI: said first, in plain words, so the
+      // list under it is never taken for one that checked it (an ask with nothing else in it says so itself)
+      const restOfAsk = !!(
+        spec.positions ||
+        spec.schools ||
+        spec.places ||
+        spec.relationship ||
+        spec.keywords
+      );
       return viaTool(
         'search_network_spec',
         spec as unknown as Record<string, unknown>,
-        undefined,
+        spec.criteria?.length && restOfAsk ? unreadWhoLine(spec.criteria.map((c) => c.text)) : undefined,
         'search your network',
       );
+    }
   }
 
   // the networking agent: goals, scores, research, finding people, intros, replies, memory, cadence

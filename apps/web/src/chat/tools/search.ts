@@ -22,6 +22,7 @@ import { isNameRead } from '../../engine/networkSearch/judge';
 import { climbLadder, type Ladder } from '../../engine/networkSearch/ladder';
 import { tableOfSet } from '../../engine/peopleSearch';
 import { z } from '../../zod';
+import { whoTraits, whoWord } from '../agent/searchCompile';
 import { clarifyResult } from '../clarify';
 import type { ResultEnvelope, ToolContext } from '../types';
 import { defineTool, err, ok } from './_shared';
@@ -402,6 +403,8 @@ async function tableData(o: Outcome, ladder?: Ladder) {
     judgeUnavailable: o.set.judgeUnavailable,
     profilesRead: o.set.profilesRead,
     unsupported: o.set.spec.unsupported ?? [],
+    /** who-someone-is criteria nobody could read (no AI): the list was not checked for them */
+    skipped: o.set.skipped ?? [],
     rows,
     /** what the ask was about, for the next rungs' wording */
     topic: ladder?.topic,
@@ -413,14 +416,7 @@ async function tableData(o: Outcome, ladder?: Ladder) {
   };
 }
 
-/** What a criterion read from a name says, as the reply line words it: "Has a South Asian name" is South Asian. */
-function nameWord(criterion: string): string {
-  const t = criterion.trim().replace(/\.+$/, '');
-  if (/^is (?:an? (?:woman|girl)|female)$/i.test(t)) return 'female';
-  if (/^is (?:an? (?:man|guy)|male)$/i.test(t)) return 'male';
-  const m = /^has an? (.+) name$/i.exec(t);
-  return m ? m[1]! : t.replace(/^is (?:an? )?/i, '');
-}
+const nameWord = whoWord;
 
 const ROLE_NOUN: Partial<Record<string, string>> = {
   product: 'PMs',
@@ -511,14 +507,12 @@ function fallbackLine(d: TableData): string {
     .join(', ');
 }
 
-/** The search ran without a reader (the no-key router), so what it was to read was left out: said, never refused. */
-const NO_READER = 'judgment checks need the AI, which is off right now';
-
 function summaryOf(d: TableData): string {
   if (d.nameRead) return d.nameRead;
   const s = countsLine(d);
-  return d.notes.includes(NO_READER)
-    ? `${s} Reading who someone is from their name needs the AI, which is off right now, so this lists everyone who fits the rest.`
+  // the search ran without a reader (the no-key router), so what it was to read was left out: said first, never refused
+  return d.skipped.length
+    ? `Nothing was checked for who they are (${whoTraits(d.skipped)}): reading that from a name needs the AI, which is off right now. ${s} This lists everyone who fits the rest.`
     : s;
 }
 
@@ -580,6 +574,7 @@ export function forModel(d: TableData) {
     judgeFailed: d.judgeFailed || undefined,
     profilesReadNow: d.profilesRead || undefined,
     noAiCheck: d.judgeUnavailable || undefined,
+    notCheckedForWho: d.skipped.length ? d.skipped : undefined,
     rows: d.rows.slice(0, SEARCH_MODEL_ROWS).map((r) => ({
       personId: r.person.id,
       name: r.person.displayName,
@@ -878,7 +873,19 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
     shown: input.limit,
     ...(byName ? { screen: true } : {}),
   });
-  if (!out.ok) return err(out.message);
+  if (!out.ok) {
+    // an ask that is only about who someone is ("Indian women"), with nothing able to read names: said plainly, with
+    // what to say instead, never the bare "say who to look for"
+    const wanted = (input.criteria ?? []).filter((c) => (c.need ?? 'must') === 'must').map((c) => c.text);
+    if (out.reason === 'empty' && wanted.length && ctx.caller === 'router')
+      return ok(
+        'text',
+        {},
+        {},
+        `I can't tell who is ${whoTraits(wanted)} from a name without the AI, and it is off right now. Name a company, a school or a place and I will list the people you know there.`,
+      );
+    return err(out.message);
+  }
   const found = out.set.result.counts.strong + out.set.result.counts.likely;
   // the same turn already ran this search, or one this only narrows: its card stands, and no second one goes under it
   const turn = searchesOfTurn(ctx);
@@ -915,7 +922,7 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
   const table = found && !ladder ? tableOfSet(out.set) : undefined;
   const rows = table?.rows.slice(0, input.limit ?? 40) ?? [];
   // with nobody to read names (no AI reachable), nothing was read: the counts line says what the filters found
-  if (!out.set.judgeUnavailable)
+  if (!out.set.judgeUnavailable && !out.set.noJudge)
     d.nameRead = nameReadLine(out.set.spec, table ? rows.length : Math.min(found, input.limit ?? 25), passed);
   const ui = table?.rows.length ? { ...d, table: { query: out.set.ask, result: { ...table, rows } } } : d;
   return ok('people_table', ui, forModel(d), summaryOf(d));

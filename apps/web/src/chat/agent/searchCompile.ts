@@ -68,6 +68,30 @@ export function whoCriteria(text: string): string[] {
   return said.slice(0, 3);
 }
 
+/** What a criterion read from a name says, as a student would: "Has a South Asian name" is South Asian. */
+export function whoWord(criterion: string): string {
+  const t = criterion.trim().replace(/\.+$/, '');
+  if (/^is (?:an? (?:woman|girl)|female)$/i.test(t)) return 'female';
+  if (/^is (?:an? (?:man|guy)|male)$/i.test(t)) return 'male';
+  const m = /^has an? (.+) name$/i.exec(t);
+  return m ? m[1]! : t.replace(/^is (?:an? )?/i, '');
+}
+
+/** "Indian and female", "Korean, male and Black": the traits of who-someone-is criteria, in a sentence. */
+export function whoTraits(criteria: readonly string[]): string {
+  const words = [...new Set(criteria.map(whoWord))];
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? '');
+}
+
+/**
+ * The first thing said when an ask is about who someone is (gender, where a name is from) and nothing can read names (the
+ * AI is off): that it was not checked, and what is shown instead. Never a list that looks like it was checked.
+ */
+export function unreadWhoLine(criteria: readonly string[]): string {
+  const who = whoTraits(criteria);
+  return `I can't tell who is ${who} from a name without the AI, and it is off right now. So nothing below was checked for that: it is everyone who fits the rest of your ask.`;
+}
+
 const NETWORK =
   /\b(in my network|my network|i know|do i know|people i know|my connections|my contacts|i'?m connected (?:with|to)|i am connected (?:with|to)|alums?|alumni|y ?c\b|y combinator|(?:not|haven'?t|have not|never) (?:talked|spoken|reached out)|(?:went to|go to|from|at|attended) my (?:high ?school|hs|secondary school|college|university|uni|school|alma mater))\b/i;
 

@@ -282,7 +282,7 @@ describe('search_network over names, end to end', () => {
     expect(reads).toHaveLength(1);
   }, 60_000);
 
-  it('the no-key router sends the sentence to the same search, and says the names wait for the AI, never "unsupported"', async () => {
+  it('the no-key router sends the sentence to the same search, and says first that nobody was checked for it', async () => {
     const text = 'give me 10 brown girls who go to berkeley that im connected with';
     const r = routeUtterance(text, {
       registry,
@@ -295,14 +295,57 @@ describe('search_network over names, end to end', () => {
       settingsHref: '/settings/integrations',
     });
     expect(r).toMatchObject({ kind: 'tool', tool: 'search_network_spec' });
+    // the first words say that who someone is was not checked, before any list
+    expect((r as { lead?: string }).lead).toBe(
+      "I can't tell who is South Asian and female from a name without the AI, and it is off right now. So nothing below was checked for that: it is everyone who fits the rest of your ask.",
+    );
     const input = (r as { input: Record<string, unknown> }).input;
     const env = await execute('search_network_spec', input, makeCtx(user, { caller: 'router' }));
     expect(env.kind).toBe('people_table');
-    expect(env.summary).toMatch(
-      /Reading who someone is from their name needs the AI, which is off right now, so this lists everyone who fits the rest\.$/,
-    );
+    expect(env.summary).toMatch(/^Nothing was checked for who they are \(South Asian and female\)/);
+    expect(env.summary).toMatch(/needs the AI, which is off right now\./);
     expect(env.summary).not.toMatch(/unsupported|can't|cannot|won't/i);
     // nobody was asked to read a name
+    expect(llm.judge).not.toHaveBeenCalled();
+    // the table lists them, but never at 100: each person's two columns say "not checked yet", and the match shows it
+    const result = (
+      env.data as {
+        ui: {
+          table: {
+            result: {
+              unchecked: boolean;
+              notes: string[];
+              form: { criteria: { text: string }[] };
+              rows: { match: number; checks: { answer: string; evidence?: string }[] }[];
+            };
+          };
+        };
+      }
+    ).ui.table.result;
+    expect(result.form.criteria.map((c) => c.text)).toEqual(['Has a South Asian name', 'Is a woman']);
+    expect(result.unchecked).toBe(true);
+    expect(result.rows.length).toBeGreaterThan(0);
+    for (const row of result.rows) {
+      expect(row.match).toBeLessThan(100);
+      expect(row.checks).toEqual([
+        { id: expect.any(String), answer: 'unknown', evidence: 'Not checked yet' },
+        { id: expect.any(String), answer: 'unknown', evidence: 'Not checked yet' },
+      ]);
+    }
+    // nothing the model reads about the student's schools is shown to the student
+    expect(result.notes.join(' ')).not.toMatch(/The student's|judgment checks/i);
+  }, 60_000);
+
+  it('an ask that is only about who someone is, with nobody to read names, says so and what to say instead', async () => {
+    const env = await execute(
+      'search_network_spec',
+      { ask: 'indian girls', criteria: [{ text: 'Has an Indian name' }, { text: 'Is a woman' }] },
+      makeCtx(user, { caller: 'router' }),
+    );
+    expect(env.kind).toBe('text');
+    expect(env.summary).toBe(
+      "I can't tell who is Indian and female from a name without the AI, and it is off right now. Name a company, a school or a place and I will list the people you know there.",
+    );
     expect(llm.judge).not.toHaveBeenCalled();
   }, 60_000);
 

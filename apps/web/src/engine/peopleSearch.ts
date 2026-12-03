@@ -780,7 +780,11 @@ function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow
     const title = hit?.title ?? p?.currentTitle ?? job?.title;
     const company = hit ? hit.org : (p?.currentOrganizationRaw ?? job?.org);
     const asked = r.checks.filter((c) => c.need === 'must' && c.role);
-    const match = matchOfChecks(r.checks);
+    // a criterion the search had no reader for counts as not known, like every other unread one
+    const match = matchOfChecks([
+      ...r.checks,
+      ...(set.skipped ?? []).map(() => ({ need: 'must' as const, answer: 'unknown' as const })),
+    ]);
     return {
       key: `p:${r.id}`,
       personId: r.id,
@@ -866,14 +870,25 @@ function outsideRows(found: SourcedCandidate[], form: SearchForm, have: Set<stri
  */
 export function tableOfSet(set: SearchSet): PeopleSearchResult {
   const read = formOf(set.spec);
-  const form: SearchForm = { ...read, filters: { ...read.filters, reach: 'mine' } };
-  const judged = !(set.judgeUnavailable || !claudeReachable('chat', 'judge'));
+  // what the search had no reader for stays in the table as a column that says "not checked" (and holds the match
+  // under 100), so a list that did not check "Indian women" never reads as a full match for them
+  const skipped: CriterionForm[] = (set.skipped ?? []).map((text, i) => ({
+    id: `skipped-${i}`,
+    text,
+    need: 'must',
+  }));
+  const form: SearchForm = {
+    ...read,
+    filters: { ...read.filters, reach: 'mine' },
+    criteria: [...read.criteria, ...skipped].slice(0, MAX_CRITERIA),
+  };
+  const judged = !(set.judgeUnavailable || set.noJudge || !claudeReachable('chat', 'judge'));
   const rows = networkRows(set, form, judged).sort(compareRows);
   return {
     form,
     rows,
     counts: { network: rows.length, outside: 0 },
-    notes: [...new Set(set.notes)],
+    notes: [...new Set(set.say ?? [])],
     unchecked: rows.length > 0 && form.criteria.length > 0 && !judged,
   };
 }
@@ -1057,7 +1072,7 @@ export async function runPeopleSearch(
         );
       }
     }
-    notes.push(...net.set.notes);
+    notes.push(...(net.set.say ?? []));
     if (net.set.relaxed) notes.push(`Nobody you know fit all of it, so Orbit left out: ${net.set.relaxed}.`);
   } else if (!net) notes.push('Orbit could not search your own network just now.');
   const network = rows.length;

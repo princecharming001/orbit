@@ -27,7 +27,7 @@ import {
   usePickSet,
   useRowFold,
 } from './people';
-import { type ListRow, readPeople, readPeopleQuery } from './shapes';
+import { type ListRow, readPeople } from './shapes';
 import { useStepGo } from './stepGo';
 import { cardSteps } from './steps';
 
@@ -212,7 +212,6 @@ export function FoundPeopleCard({
 /** People the student already has: each row opens their page; picked ones get routes or a draft together. */
 export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
   const people = readPeople(env.data);
-  const { query, nameQuery } = readPeopleQuery(env.data);
   const picked = usePickSet();
   const fold = useRowFold(people);
   const canPick = people.length > 1;
@@ -224,10 +223,8 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
   );
   // the line under each name: a reason only when the rows give different ones, else who they say they are
   const whyShared = sharedByAll(people.map((p) => p.why));
-  const title =
-    query && nameQuery && people.length > 1
-      ? `Which "${query}"?`
-      : firstSentence(env.summary).replace(/, including .*$/, '');
+  // a name that fits several people: the thread's own line above asks which one, so the card only counts them
+  const title = firstSentence(env.summary).replace(/, including .*$/, '');
   return (
     <PeopleShell
       testId="result-people"
@@ -275,9 +272,10 @@ function personLine(p: Person): string | undefined {
   return taglineOf({ headline: p.headline, title: p.currentTitle });
 }
 
-/** How close the student is to someone, 0 to 100: the tie score, else the strength. */
+/** How close the student is to someone, 0 to 100: the tie score, else the strength (0 to 1). Never outside 0 to 100. */
 export function closenessOf(p: Pick<Person, 'tieScore' | 'strength'>): number {
-  return Math.round(p.tieScore ?? (p.strength ?? 0) * 100);
+  const raw = p.tieScore ?? (p.strength ?? 0) * 100;
+  return Math.min(100, Math.max(0, Math.round(raw)));
 }
 
 /** The word on the tile's corner: the stage, an alum, or how close. */
