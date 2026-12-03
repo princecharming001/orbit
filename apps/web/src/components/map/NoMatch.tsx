@@ -2,9 +2,9 @@ import type { TargetCompany, User } from '@orbit/core';
 import { Building2, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type Guess, tidyCompany } from '../../engine/mapSearch';
 import { linkedInLookupReady } from '../../engine/linkedinSearch';
-import { cx, ButtonLink, StateCard } from '../../ui';
+import { type Guess, tidyCompany } from '../../engine/mapSearch';
+import { ButtonLink, cx, StateCard } from '../../ui';
 import { TargetToggle } from '../AddTargetCompany';
 import { CompanyPeopleFound } from '../CompanyPeopleFound';
 

@@ -68,11 +68,20 @@ describe('parseMapQuery', () => {
 
   it('finds a company named without "at", from the student own companies or well-known ones', () => {
     expect(parseMapQuery('Stripe engineers')?.spec.positions?.[0]?.company?.names).toEqual(['Stripe']);
-    expect(parseMapQuery('Acme Robotics designers', ['Acme Robotics'])?.reading).toBe('design, at Acme Robotics');
+    expect(parseMapQuery('Acme Robotics designers', ['Acme Robotics'])?.reading).toBe(
+      'design, at Acme Robotics',
+    );
   });
 
   it('leaves names, companies and links to the name search', () => {
-    for (const q of ['Zara Fischer', 'Priya', 'Stripe', 'Airbnb', 'ab', 'https://boards.greenhouse.io/x/jobs/1'])
+    for (const q of [
+      'Zara Fischer',
+      'Priya',
+      'Stripe',
+      'Airbnb',
+      'ab',
+      'https://boards.greenhouse.io/x/jobs/1',
+    ])
       expect(parseMapQuery(q), q).toBeUndefined();
   });
 

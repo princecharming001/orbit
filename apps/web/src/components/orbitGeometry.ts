@@ -250,19 +250,25 @@ function shortLabel(label: string, max: number): string {
  * labels come out the same ("Synthetic Company 1" and "Synthetic Company 2" are both "Synthetic Compan…") keep the
  * start and the end of their names, so no two labels on the map read the same.
  */
-export function labelTexts(groups: readonly { key: string; label: string }[], max: number): Map<string, string> {
+export function labelTexts(
+  groups: readonly { key: string; label: string }[],
+  max: number,
+): Map<string, string> {
   const short = groups.map((g) => shortLabel(g.label, max));
   const uses = new Map<string, number>();
   for (const t of short) uses.set(t, (uses.get(t) ?? 0) + 1);
   const out = new Map<string, string>();
-  groups.forEach((g, i) => {
+  for (const [i, g] of groups.entries()) {
     const t = short[i]!;
     const l = g.label.replace(/\s+/g, ' ').trim();
-    if ((uses.get(t) ?? 0) < 2 || l.length <= max) return void out.set(g.key, t);
+    if ((uses.get(t) ?? 0) < 2 || l.length <= max) {
+      out.set(g.key, t);
+      continue;
+    }
     // the end of the name tells them apart: as much of it as fits beside the start
     const tail = Math.max(3, Math.floor(max / 2));
     out.set(g.key, `${l.slice(0, max - tail - 1).trimEnd()}…${l.slice(-tail).trimStart()}`);
-  });
+  }
   return out;
 }
 
