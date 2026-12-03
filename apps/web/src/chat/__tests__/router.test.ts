@@ -377,8 +377,8 @@ describe('router: handled utterances', () => {
 describe('router: honest refusals', () => {
   // a judgement call: said plainly, with the key line, or with what Orbit can do for the person it names
   const keyRefusal = (r: ReturnType<typeof routeUtterance>) =>
-    (r.kind === 'refuse' && /needs a Claude key/.test(r.text) && r.href === '/settings/integrations') ||
-    (r.kind === 'tool' && r.tool === 'offer_choices' && /needs a Claude key/.test(r.lead ?? ''));
+    (r.kind === 'refuse' && /needs the AI/.test(r.text) && r.href === '/settings/integrations') ||
+    (r.kind === 'tool' && r.tool === 'offer_choices' && /needs the AI/.test(r.lead ?? ''));
 
   it.each(REFUSED)('%s -> refused with the key line', (utterance) => {
     const r = routeUtterance(utterance, ctx());

@@ -203,7 +203,7 @@ describe('router mode: the real engine over the real registry, no key', () => {
       expect(t.text).not.toMatch(DASH);
       expect(t.text).not.toMatch(/!/);
       if (want.needsKey) {
-        expect(t.text).toMatch(/needs a Claude key/);
+        expect(t.text).toMatch(/needs the AI/);
         if (!t.tools.length) expect(t.env?.href).toBe('/settings/integrations');
       }
       if (want.href) expect(t.env?.href).toBe(want.href);

@@ -54,6 +54,8 @@ export interface ThreadContext {
   steps?: NextStep[];
   /** the last card's tap-to-answer pills */
   choices?: ChoiceOption[];
+  /** the words of every pill this conversation has offered, so the same nudge is not made twice */
+  offered?: string[];
   /** a confirmation waiting for Approve */
   pending?: { id: string; tool: string };
   /** the kind of the newest card ("yes" after a draft means send it) */
@@ -83,6 +85,10 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
     )
     .slice(0, LOOK_BACK);
   const out: ThreadContext = {};
+  const offered = all.flatMap((a) =>
+    a.envelope?.kind === 'choices' ? readChoices(a.envelope.data).map((c) => c.message) : [],
+  );
+  if (offered.length) out.offered = offered;
   // the person the student's last message named, when no card since then has been about anyone ("should I email
   // Marcus again?" then "ok, follow up with him")
   const current = messages.at(-1)?.role === 'user' ? messages.at(-1) : undefined;

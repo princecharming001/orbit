@@ -16,7 +16,9 @@ import {
   looksLikeName,
   nearCompany,
   sharedName,
+  shortVersion,
   splitCompanies,
+  STATE_QUESTION,
   usableCompany,
 } from './routerAsks';
 import { followUp, pronounChoices, resolveReferences } from './routerFollowUp';
@@ -96,6 +98,8 @@ export interface RouterContext {
   firstName?: string;
   /** how many people have a message waiting on the student today (default: counted from `cards`) */
   waiting?: number;
+  /** first messages a week the student aims for, for "what is my weekly target" */
+  weeklyTarget?: number;
   /**
    * People whose newest message is theirs and unanswered (engine/waitingOn.ts), newest first, cold pitches never in
    * it; `when` is said the way a person would ("today", "yesterday", "3 d ago").
@@ -405,10 +409,10 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
 
   // one short line on what unlocks it, not the whole mode note (that sits under the composer already)
   const keyLine = /turned off/i.test(ctx.modeNote)
-    ? 'Turn on chat with Claude in Settings, Integrations for that.'
+    ? 'Turn the AI on in Settings, under Integrations.'
     : /limit|used all|unavailable|until tomorrow/i.test(ctx.modeNote)
-      ? 'Claude is paused right now, so that has to wait.'
-      : 'Add a Claude key in Settings, Integrations for that.';
+      ? 'The AI is paused right now, so that has to wait.'
+      : 'Turn the AI on in Settings, under Integrations.';
   const refuse = (why: string): RouterIntent => ({
     kind: 'refuse',
     text: `${why} ${keyLine}`,
@@ -722,9 +726,11 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     empty,
     nudge: move,
     idle: waiting === 0 && unsent === 0,
+    // the same pills were offered in this conversation already: once is enough, however much came between
     nudged:
-      !!ctx.thread?.choices?.length &&
-      move.options.every((o) => ctx.thread!.choices!.some((c) => c.message === o.message)),
+      move.options.every((o) => ctx.thread?.offered?.includes(o.message)) ||
+      (!!ctx.thread?.choices?.length &&
+        move.options.every((o) => ctx.thread!.choices!.some((c) => c.message === o.message))),
     topName: closest[0]?.firstName,
     names: [...(name ? [name] : []), ...ctx.people.map((p) => p.firstName).filter((n): n is string => !!n)],
     now: ctx.now ?? new Date(),
@@ -969,11 +975,11 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
             { label: `Open ${first}`, message: `Who is ${p.displayName}` },
           ],
         },
-        `That needs a Claude key to weigh up. Here is what I can do with ${first} now:`,
-        `That needs a Claude key: I can't think this one through on my own. ${keyLine}`,
+        `That one needs the AI to weigh up. Here is what I can do with ${first} now:`,
+        `That needs the AI, which is off right now. ${keyLine}`,
       );
     }
-    return refuse("That needs a Claude key: I can't think this one through on my own.");
+    return refuse('That needs the AI, which is off right now.');
   }
 
   // prep for a chat with someone
@@ -1935,10 +1941,14 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     has('lookup_playbook') &&
     (/^(?:how|what|when|why|which|is|are|do|does|should|can|whats|hows)\b/.test(lower) ||
       /\?\s*$/.test(lower)) &&
-    !ctx.people.some((p) => p.displayName && lower.includes(p.displayName.toLowerCase())) &&
-    findPlaybookSection(text)
-  )
-    return viaTool('lookup_playbook', { topic: text }, 'The short version.', 'check the playbook');
+    !STATE_QUESTION.test(lower) &&
+    !ctx.people.some((p) => p.displayName && lower.includes(p.displayName.toLowerCase()))
+  ) {
+    const section = findPlaybookSection(text);
+    // the thread draws a playbook lookup as one quiet line, so the short version is the answer itself, in words
+    if (section)
+      return viaTool('lookup_playbook', { topic: text }, shortVersion(section.body), 'check the playbook');
+  }
 
   // something the student told Orbit about themselves, not a request: acknowledged, not "I didn't catch that".
   // What Orbit keeps of it (a memory, a goal to track) is said under the reply, after the turn (afterTurn.ts).

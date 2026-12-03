@@ -2102,8 +2102,43 @@ export function routeMore(
   }
   if (/^(?:have i hit|did i hit|am i over) my (?:daily |sending )?(?:limit|cap)$/.test(lower))
     return h.viaTool('get_settings', { section: 'limits' }, undefined, 'show your limits');
-  if (/^which companies am i targeting$|^(?:show )?my target companies$/.test(lower))
-    return h.viaTool('get_settings', { section: 'goals' }, undefined, 'show your targets');
+  if (
+    /^(?:which|what) companies am i targeting$|^(?:show )?my target companies$|^(?:which|what) (?:are )?my target companies$|^who am i targeting$/.test(
+      lower,
+    )
+  ) {
+    // the companies themselves, first: never the settings page's other rows
+    const names = [...new Set((ctx.targets ?? []).map((t) => t.name))];
+    if (!names.length)
+      return {
+        kind: 'text',
+        text: 'You have no target companies yet. Say one, like: add Stripe to my target companies.',
+        href: '/settings/goals',
+      };
+    const shown = names.slice(0, 12);
+    const more = names.length - shown.length;
+    return {
+      kind: 'text',
+      text: `You are targeting ${shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0]}${more > 0 ? `, and ${more} more` : ''}.`,
+      href: '/settings/goals',
+    };
+  }
+  // "what is my weekly target": the number, in a sentence
+  if (
+    /^what(?:'s| is| are)? my weekly (?:outreach )?(?:target|goal)$|^how many first messages (?:a|per) week$/.test(
+      lower,
+    )
+  ) {
+    // the number in words, with the limits card under it
+    return h.viaTool(
+      'get_settings',
+      { section: 'limits' },
+      typeof ctx.weeklyTarget === 'number'
+        ? `Your weekly target is ${ctx.weeklyTarget} first message${ctx.weeklyTarget === 1 ? '' : 's'}. To change it, say: set my weekly target to 6.`
+        : undefined,
+      'show your limits',
+    );
+  }
   if (/^what'?s my weekly target$|^what tone do my drafts use$|^what are my (?:limits|settings)$/.test(lower))
     return h.viaTool(
       'get_settings',

@@ -105,6 +105,7 @@ import { dailyLlmCaps, llmFeatures, readPrefs, todaysLlmUsage } from '../../inte
 import { sharedClaudeAvailable } from '../../integrations/shared-claude';
 import { stepAddress } from '../../pages/onboardingSteps';
 import { z } from '../../zod';
+import { shortVersion } from '../agent/routerAsks';
 import { clarifyResult, resolutionTerm } from '../clarify';
 import { publishPartial } from '../partials';
 import { SECTION_NAMES, SETTING_IDS, settingById, settingHref } from '../settingsMap';
@@ -2219,29 +2220,15 @@ export const lookupPlaybook = defineTool({
       );
     }
     const view = { id: s.id, title: s.title, body: s.body };
-    // with no model to put it in the student's words, the card carries the opening of the section itself
-    const summary = ctx.caller === 'router' ? `${s.title}: ${shortVersion(s.body)}` : `Playbook: ${s.title}.`;
+    // the thread draws this lookup as one quiet line; the words that answer the question come with it (the router
+    // says the short version itself, the model puts the section in the student's words)
+    const summary = `Playbook: ${s.title}.`;
     return ok('text', view, view, summary);
   },
   toModel,
 });
 
-/** The first paragraph's opening sentences, within a few dozen words, for a card read without a model. */
-export function shortVersion(body: string, maxWords = 42): string {
-  const para =
-    body
-      .split(/\n\s*\n/)
-      .find((p) => p.trim())
-      ?.trim() ?? body.trim();
-  const sentences = para.split(/(?<=[.?!])\s+/);
-  let out = '';
-  for (const sentence of sentences) {
-    const next = out ? `${out} ${sentence}` : sentence;
-    if (next.split(/\s+/).length > maxWords) break;
-    out = next;
-  }
-  return out || `${sentences[0]!.split(/\s+/).slice(0, maxWords).join(' ')}.`;
-}
+export { shortVersion };
 
 const PAGES = {
   people: '/people',

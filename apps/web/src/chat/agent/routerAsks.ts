@@ -178,3 +178,27 @@ export function organizationIn(text: string, known: readonly string[] = []): str
   if (canonical) return canonical;
   return /^[A-Z0-9]/.test(name) ? name : undefined;
 }
+
+/** The first paragraph's opening sentences, within a few dozen words: the playbook's short version, said in words. */
+export function shortVersion(body: string, maxWords = 42): string {
+  const para =
+    body
+      .split(/\n\s*\n/)
+      .find((p) => p.trim())
+      ?.trim() ?? body.trim();
+  const sentences = para.split(/(?<=[.?!])\s+/);
+  let out = '';
+  for (const sentence of sentences) {
+    const next = out ? `${out} ${sentence}` : sentence;
+    if (next.split(/\s+/).length > maxWords) break;
+    out = next;
+  }
+  return out || `${sentences[0]!.split(/\s+/).slice(0, maxWords).join(' ')}.`;
+}
+
+/**
+ * A question about the student's own numbers or settings ("what is my weekly target", "what are my research briefs
+ * left"), which the playbook's how-it-works answers never cover.
+ */
+export const STATE_QUESTION =
+  /\b(?:my|mine)\b.*\b(?:targets?|limits?|caps?|left|remaining|settings?|goals?|tone|budget|allowance|count)\b|\bhow many\b.*\b(?:do i have|i have|left)\b/i;

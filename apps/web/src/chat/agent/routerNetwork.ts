@@ -206,7 +206,7 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
 
   // ---- research: the chat never starts it; it says where the Deep research button is, or shows the brief ----
   if (
-    /^(?:how many|how much) (?:research|researches|research briefs|briefs)\b|^(?:can i (?:still )?research|research (?:left|allowance))\b|^how much research is left\b/i.test(
+    /^(?:how many|how much) (?:research|researches|research briefs|briefs)\b|^what(?:'s| is| are)? (?:my |the )?(?:research|research briefs|briefs)(?: (?:i have|do i have))? (?:left|remaining)\b|^(?:can i (?:still )?research|research (?:left|allowance))\b|^how much research is left\b/i.test(
       text,
     )
   )
@@ -331,7 +331,14 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
       text,
     )
   )
-    return h.viaTool('list_friends', {}, undefined, 'list friends');
+    // Friends works with an Orbit account: without one, the page that says how, never a link to somewhere else
+    return h.account
+      ? h.viaTool('list_friends', {}, undefined, 'list friends')
+      : {
+          kind: 'text',
+          text: 'Friends needs an Orbit account. The Friends page says how it works.',
+          href: '/friends',
+        };
   {
     const m = text.match(/^who do i know at (.+?) through (?:a )?friends?\??$/i);
     if (m) return h.viaTool('list_friends', { company: m[1]!.trim() }, undefined, 'list friends');
