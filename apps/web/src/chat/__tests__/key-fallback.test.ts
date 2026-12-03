@@ -124,11 +124,11 @@ describe('a saved key Anthropic turns down (CH-11)', () => {
     expect(keyRejected(readPrefs())).toBe(false);
     expect(engine.mode()).toBe('llm');
     expect(engine.modeNote()).toBeUndefined();
-    // and removing the key leaves the commands, with the plain "no key" note
+    // and removing the key leaves the commands, with the plain "not set up" note
     writePrefs({ anthropicApiKey: undefined, rejectedKey: undefined });
     expect(engine.mode()).toBe('router');
     expect(engine.modeNote()?.fixKey).toBeUndefined();
-    expect(engine.modeNote()?.text).toMatch(/Without a Claude key/);
+    expect(engine.modeNote()?.text).toMatch(/Claude is not set up in this copy of Orbit/);
   });
 
   it('is tried again when the same key is pasted and tested', async () => {
