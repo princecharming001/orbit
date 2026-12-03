@@ -16,7 +16,7 @@ import { envGoogleClientId } from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
 import { whenOnline } from '../state/useOnline';
-import { Avatar, Button, Chip, cx, Spinner } from '../ui';
+import { Avatar, Button, Chip, cx, Modal, Spinner } from '../ui';
 import { onboardingPath } from './onboardingPath';
 
 // the interactive map draws on a canvas with the app's map engine: loaded after the page itself (and, with no
@@ -35,8 +35,11 @@ export function Landing() {
     async () => ({ for: userId, user: userId ? ((await db.users.get(userId)) ?? null) : null }),
     [userId],
   );
-  const resolving = loading || !stored || stored.for !== userId;
+  // the profiles saved in this browser (after a Log out there is one, and "Get started" must not quietly make a second)
+  const saved = useLiveQuery(() => savedProfiles(DEMO_USER_ID), []);
+  const resolving = loading || !stored || stored.for !== userId || saved === undefined;
   const user = resolving ? undefined : (stored?.user ?? undefined);
+  const [askingNew, setAskingNew] = useState(false);
   const [busy, setBusy] = useState<string | undefined>();
   // the page promises only what this build does: Gmail and Calendar only when this build can connect them
   const google = !!envGoogleClientId();
@@ -58,7 +61,7 @@ export function Landing() {
     await setUserId(u.id);
     nav('/');
   };
-  const start = async () => {
+  const start = async (opts: { fresh?: boolean } = {}) => {
     if (resolving) return;
     // the demo holds nothing of the student's: their own setup replaces it
     if (isDemo) {
@@ -71,6 +74,9 @@ export function Landing() {
     // An existing user continues where they are; only a first visit creates a new local profile.
     if (onboarded) return nav('/');
     if (midSetup && user) return nav(onboardingPath(user.onboardingStep));
+    // Logged out of a profile saved in this browser: say so before a second, empty one is made
+    if (!opts.fresh && !account.mode && !userId && saved?.length) return setAskingNew(true);
+    setAskingNew(false);
     setBusy('Creating your space…');
     const u = await createLocalUser();
     await setUserId(u.id);
@@ -85,7 +91,7 @@ export function Landing() {
         : 'Get started';
   const primaryCta = (size: 'md' | 'lg' = 'md', variant: 'dark' | 'secondary' = 'dark') =>
     resolving ? null : (
-      <Button size={size} variant={variant} onClick={start} disabled={!!busy}>
+      <Button size={size} variant={variant} onClick={() => void start()} disabled={!!busy}>
         {startLabel}
       </Button>
     );
@@ -105,7 +111,6 @@ export function Landing() {
     );
   // a build with Orbit accounts: someone who has one signs in with Google and lands in their own Orbit. Without
   // accounts, someone who logged out gets back to the profile saved in this browser (never a second, empty one).
-  const saved = useLiveQuery(() => savedProfiles(DEMO_USER_ID), []);
   const logIn =
     account.mode && !account.signedIn ? (
       <Button
@@ -133,6 +138,27 @@ export function Landing() {
           <Spinner className="border-white/30 border-t-white" /> {busy}
         </div>
       )}
+      {/* after Log out: the profile saved in this browser is the one way back; a new, empty one is a choice */}
+      <Modal open={askingNew} onClose={() => setAskingNew(false)} title="You already have a profile here">
+        <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="landing-saved-ask">
+          <p>
+            {saved?.[0]?.fullName || 'Your profile'} is saved in this browser, with everything in it. Log in
+            to pick up where you left off, or start a new, empty profile.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button variant="primary" onClick={() => nav('/login')} data-testid="landing-saved-login">
+              Log in
+            </Button>
+            <Button
+              onClick={() => void start({ fresh: true })}
+              disabled={!!busy}
+              data-testid="landing-saved-new"
+            >
+              Start a new profile
+            </Button>
+          </div>
+        </div>
+      </Modal>
       <header className="sticky top-0 z-40 bg-page/85 backdrop-blur-md">
         <div className="max-w-[1280px] mx-auto px-5 md:px-8 h-16 flex items-center gap-3">
           <a href="#top" className="inline-flex items-center gap-2" aria-label="Orbit">
@@ -163,7 +189,7 @@ export function Landing() {
                   </Button>
                 </span>
                 {logIn}
-                <Button variant="dark" onClick={start} disabled={!!busy}>
+                <Button variant="dark" onClick={() => void start()} disabled={!!busy}>
                   Set up Orbit for me
                 </Button>
               </>
@@ -182,7 +208,7 @@ export function Landing() {
                     </Button>
                   </span>
                 )}
-                <Button variant="dark" onClick={start} disabled={!!busy}>
+                <Button variant="dark" onClick={() => void start()} disabled={!!busy}>
                   {startLabel}
                 </Button>
               </>
@@ -251,7 +277,7 @@ export function Landing() {
           >
             <Suspense
               fallback={
-                <div className="h-[600px] rounded-[20px] border border-line bg-canvas animate-pulse" />
+                <div className="h-[600px] rounded-[20px] border border-line bg-canvas motion-safe:animate-pulse" />
               }
             >
               <NetworkDemo />

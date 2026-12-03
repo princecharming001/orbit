@@ -66,6 +66,7 @@ import { InstagramSetup, XConsent } from '../components/SocialRows';
 import { ReadyChecklist } from '../components/sync/ReadyChecklist';
 import { importSummary, TextsSetup, useTextsOffered } from '../components/TextsRow';
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
+import { clip } from '../data/clip';
 import { suggestCompanies } from '../data/companies';
 import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import { defaultCycle, gradYearChoices, yearChoiceLabel } from '../data/options';
@@ -426,6 +427,7 @@ function StepWelcome({
           >
             Get started without Google
           </ObQuiet>
+          {terms.box && !terms.ok && <Missing>Tick the box to continue.</Missing>}
           <p className="mt-4 text-[13px] text-ink-3 text-balance">
             Orbit reads your email and calendar to find who you know. You approve every message before it goes
             anywhere.
@@ -443,6 +445,7 @@ function StepWelcome({
           >
             {signedIn ? 'Continue' : 'Get started'}
           </ObPrimary>
+          {terms.box && !terms.ok && <Missing>Tick the box to continue.</Missing>}
           {!signedIn && (
             <p className="mt-4 text-[13px] text-ink-3">
               Takes about three minutes. Everything stays in this browser.
@@ -540,6 +543,20 @@ function StepYou({ onNext }: { onNext: () => void }) {
   // seniors and recent graduates are here too, and so are the years a master's or a PhD runs to
   const degree = user.degree || undefined;
   const years = gradYearChoices(now, degree, Number(f.graduationYear) || undefined);
+  // the cursor starts in the first empty field, so someone at a keyboard can type at once (a phone is left alone: the
+  // keyboard would cover the page before it was read)
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!draft.ready || focused.current) return;
+    focused.current = true;
+    if (!window.matchMedia?.('(pointer: fine)').matches) return;
+    const first = [
+      ['ob-name', f.fullName],
+      ['ob-email', f.email],
+      ['ob-school', f.school],
+    ].find(([, v]) => !v?.trim());
+    if (first) document.getElementById(first[0]!)?.focus({ preventScroll: true });
+  }, [draft.ready]);
   if (!draft.ready) return null;
   return (
     <form onSubmit={save} noValidate {...draft.touch}>
@@ -558,7 +575,7 @@ function StepYou({ onNext }: { onNext: () => void }) {
           />
         </div>
         <div>
-          <ObLabel htmlFor="ob-email" hint="The one you recruit from">
+          <ObLabel htmlFor="ob-email" hint="Your school email is best">
             Email
           </ObLabel>
           <ObInput
@@ -1878,7 +1895,8 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
         </p>
       )}
       <p className="mt-3 text-[12.5px] leading-[1.5] text-ink-3">
-        Only for telling you Orbit is ready. You can remove it any time in Settings, Profile.
+        Only for telling you Orbit is ready. Use a mobile number: Orbit cannot text an extension. You can
+        remove it any time in Settings, Profile.
       </p>
       <ObPrimary type="submit" className="mt-8" disabled={!phone?.valid || busy} data-testid="ob-phone-save">
         {busy ? (
@@ -1889,6 +1907,10 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
           'Continue'
         )}
       </ObPrimary>
+      {/* a number that is not whole yet says why Continue waits, as every other step does */}
+      {phone && !phone.empty && !phone.valid && (
+        <Missing>Enter the whole number, with its area code, to continue.</Missing>
+      )}
       <ObQuiet className="mt-3" type="button" onClick={onNext} data-testid="ob-phone-skip">
         Skip, just email me
       </ObQuiet>
@@ -2041,7 +2063,8 @@ function StepGmail({ onNext }: { onNext: () => void }) {
 function aimSnippet(aim: string | undefined): string | undefined {
   const t = aim?.replace(/\s+/g, ' ').trim();
   if (!t) return undefined;
-  return `\u201c${t.length > 44 ? `${t.slice(0, 43).trimEnd()}\u2026` : t}\u201d`;
+  // cut by characters as a reader sees them: slicing UTF-16 units ended an emoji answer in half a glyph
+  return `\u201c${clip(t, 44)}\u201d`;
 }
 
 function StepReady({

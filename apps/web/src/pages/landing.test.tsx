@@ -72,3 +72,61 @@ describe('Landing header for a returning user (L26)', () => {
     expect(seen.at(-1)).toBe('Try the demo,Get started');
   });
 });
+
+describe('Get started after a Log out (SH-40)', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+  });
+
+  async function mount() {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <SessionProvider>
+            <Landing />
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    for (let i = 0; i < 20; i++) await act(() => new Promise((r) => setTimeout(r, 5)));
+    return { host, unmount: () => act(() => root.unmount()) };
+  }
+  const press = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
+  const byText = (host: HTMLElement, text: string) =>
+    [...host.querySelectorAll('button')].find((b) => b.textContent === text);
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 50)));
+
+  it('asks before making a second profile, and names the one saved here', async () => {
+    await createLocalUser({
+      fullName: 'Sam Okafor',
+      email: 'sam@umich.edu',
+      onboardingCompletedAt: new Date().toISOString(),
+    });
+    // logged out: nobody is the current profile
+    const { host, unmount } = await mount();
+    await press(byText(host, 'Get started'));
+    await settle();
+    const ask = document.querySelector('[data-testid="landing-saved-ask"]')!;
+    expect(ask.textContent).toContain('Sam Okafor is saved in this browser');
+    expect(ask.textContent).toContain('Log in to pick up where you left off');
+    expect(await db.users.count()).toBe(1);
+    expect(ask.textContent).not.toMatch(/[—–!]/);
+    // the other way is a choice, and it makes the new profile
+    await press(document.querySelector('[data-testid="landing-saved-new"]'));
+    for (let i = 0; i < 10; i++) await settle();
+    expect(await db.users.count()).toBe(2);
+    unmount();
+  });
+
+  it('goes straight on when nothing is saved in this browser', async () => {
+    const { host, unmount } = await mount();
+    await press(byText(host, 'Get started'));
+    for (let i = 0; i < 10; i++) await settle();
+    expect(document.querySelector('[data-testid="landing-saved-ask"]')).toBeNull();
+    expect(await db.users.count()).toBe(1);
+    unmount();
+  });
+});
