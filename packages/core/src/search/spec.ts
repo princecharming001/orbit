@@ -23,6 +23,11 @@ export interface RoleSpec {
    * folded into `families`. The ask is for everyone in that work, whatever other wordings stand beside it.
    */
   broad?: boolean;
+  /**
+   * words that rule a title out of the kind of work asked for: "engineers" are not "Engineering Managers" or
+   * "Analytics Engineers" unless those were asked for. A title with one of them is not a match.
+   */
+  exceptTitles?: string[];
 }
 
 export interface CompanySpec {

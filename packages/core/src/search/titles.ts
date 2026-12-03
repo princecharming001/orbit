@@ -440,7 +440,13 @@ export function readTitle(title: string | undefined, org?: string): TitleRead {
   const maybe: TitleFamily[] = [];
   for (const [re, fams] of AMBIGUOUS)
     if (re.test(raw)) for (const f of fams) if (!families.has(f)) maybe.push(f);
-  for (const f of [...fieldOnly, ...inPassing]) if (!families.has(f) && !maybe.includes(f)) maybe.push(f);
+  // "product" before another job ("Product Designer", "Product Marketing Manager") says which team the job is in,
+  // not that it may be a product manager's: the job said is the reading
+  const qualifier =
+    /\bproduct (?:design(?:er)?|marketing|engineer(?:ing)?|analyst|operations|support|sales)\b/i;
+  const aside = qualifier.test(raw) && saidJob ? 'product' : undefined;
+  for (const f of [...fieldOnly, ...inPassing])
+    if (!families.has(f) && !maybe.includes(f) && f !== aside) maybe.push(f);
   const orgText = ` ${normalizeTitle(org ?? '')} `;
   // investing is read on its own: a title that only mentions investors is not an investor's, and one that names the
   // industry without the job is a maybe a reader settles
