@@ -106,6 +106,7 @@ import { dailyLlmCaps, llmFeatures, readPrefs, todaysLlmUsage } from '../../inte
 import { sharedClaudeAvailable } from '../../integrations/shared-claude';
 import { stepAddress } from '../../pages/onboardingSteps';
 import { z } from '../../zod';
+import { shortVersion } from '../agent/routerAsks';
 import { clarifyResult, resolutionTerm } from '../clarify';
 import { publishPartial } from '../partials';
 import { SECTION_NAMES, SETTING_IDS, settingById, settingHref } from '../settingsMap';
@@ -1606,18 +1607,14 @@ function weakLead(name: string, people: CompanyFind[], faint: string[]): string 
 }
 
 /** What the company lookup on LinkedIn found, as a sentence of the answer. */
-function linkedInLine(name: string, lookup: CompanyLookup, people: CompanyFind[]): string {
+function linkedInLine(name: string, _lookup: CompanyLookup, people: CompanyFind[]): string {
   const fresh = people.filter((p) => !p.personId);
   if (fresh.length)
     return ` Orbit found ${plural(fresh.length, 'person', 'people')} at ${name} on LinkedIn, best fit first: ${fresh
       .slice(0, 3)
       .map((p) => (p.title ? `${p.name} (${p.title})` : p.name))
       .join(', ')}. None are in your People until you pick one.`;
-  if (lookup.status === 'none')
-    return ` Orbit found nobody at ${name} on LinkedIn yet. It looks again next week.`;
-  if (lookup.status === 'not_connected') return ` Connect LinkedIn and Orbit finds people at ${name}.`;
-  if (lookup.status === 'budget' || lookup.status === 'limit')
-    return ` Orbit has used today's LinkedIn searches. It looks for people at ${name} tomorrow.`;
+  // nobody found: the company card draws that line itself, under the summary, so saying it here too repeated it
   return '';
 }
 
@@ -2243,35 +2240,22 @@ export const lookupPlaybook = defineTool({
       );
     }
     const view = { id: s.id, title: s.title, body: s.body };
-    // with no model to put it in the student's words, the card carries the opening of the section itself
-    const summary = ctx.caller === 'router' ? `${s.title}: ${shortVersion(s.body)}` : `Playbook: ${s.title}.`;
+    // the thread draws this lookup as one quiet line; the words that answer the question come with it (the router
+    // says the short version itself, the model puts the section in the student's words)
+    const summary = `Playbook: ${s.title}.`;
     return ok('text', view, view, summary);
   },
   toModel,
 });
 
-/** The first paragraph's opening sentences, within a few dozen words, for a card read without a model. */
-export function shortVersion(body: string, maxWords = 42): string {
-  const para =
-    body
-      .split(/\n\s*\n/)
-      .find((p) => p.trim())
-      ?.trim() ?? body.trim();
-  const sentences = para.split(/(?<=[.?!])\s+/);
-  let out = '';
-  for (const sentence of sentences) {
-    const next = out ? `${out} ${sentence}` : sentence;
-    if (next.split(/\s+/).length > maxWords) break;
-    out = next;
-  }
-  return out || `${sentences[0]!.split(/\s+/).slice(0, maxWords).join(' ')}.`;
-}
+export { shortVersion };
 
 const PAGES = {
   people: '/people',
   person: '/people/:id',
   company: '/companies/:id',
   map: '/map',
+  friends: '/friends',
   reach: '/map?reach=1',
   discover: '/discover',
   // plan 44: roles that fit (only while Roles is on for the student)

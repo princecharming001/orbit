@@ -62,7 +62,9 @@ export const THREADS: Thread[] = [
   T('who-is-and-her', 'student', 'people', 'who is Ava, and Priya Raman?', [
     { say: 'who is Ava', expect: { tool: 'get_person', kind: 'person' } },
     { say: 'and Priya Raman?', expect: { tool: 'get_person', kind: 'person', says: /Priya Raman/ } },
-    { say: 'write to her', expect: { tool: 'create_draft' } },
+    // two people in play: "her" is never a guess, the people it may be are the buttons
+    { say: 'write to her', expect: { tool: 'offer_choices', ask: true } },
+    { say: 'write to Priya Raman', expect: { tool: 'create_draft' } },
   ]),
   T('ambiguous-priya', 'student', 'people', '"write to Priya" asks which one; the second one', [
     { say: 'write to Priya', expect: { ask: true, tool: 'search_people' } },

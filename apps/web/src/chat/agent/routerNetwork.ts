@@ -1,6 +1,7 @@
 import type { GoalKind } from '@orbit/core';
 import type { MatchablePerson } from './people-match';
 import type { RouterIntent } from './router';
+import { organizationIn } from './routerAsks';
 import { inboxAsk } from './routerInbox';
 
 /**
@@ -18,6 +19,8 @@ export interface NetworkHelpers {
   paths: { id: string; firstHopName: string; targetId?: string }[];
   /** signed in to an Orbit account: "who replied" and "what's due" mean the server's lists, not the board */
   account: boolean;
+  /** the companies the student has people at, for a company typed in lower case */
+  companies?: readonly string[];
 }
 
 /** Words that say what a goal or a search is for. */
@@ -72,7 +75,7 @@ export function dateFrom(text: string, now = new Date()): string | undefined {
 
 /** The search purpose behind "find me seed investors in climate". */
 const FIND_WHO =
-  /^(?:find|source|look for|search for) (?:me )?(?:some |a few |more |new )?((?:seed |angel |climate |fintech )?(?:investors?|vcs?|angels?|customers?|clients?|candidates?|engineers? to hire|mentors?|advisors?|alumni|a co-?founder|co-?founders?|collaborators?|researchers?|professors?|faculty|pis?|labs?))\b(.*)$/i;
+  /^(?:find|source|look for|search for) (?:me )?(?:some |a few |an? |more |new )?((?:seed |angel |climate |fintech )?(?:investors?|vcs?|angels?|customers?|clients?|candidates?|engineers? to hire|mentors?|advisors?|alumni|a co-?founder|co-?founders?|collaborators?|researchers?|professors?|faculty|pis?|labs?))\b(.*)$/i;
 
 /** The one honest line for an ask to have Orbit send by itself: it drafts, and the student sends. */
 export const NO_AUTO_SEND = 'Orbit does not send on its own. It drafts, and you send.';
@@ -203,7 +206,7 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
 
   // ---- research: the chat never starts it; it says where the Deep research button is, or shows the brief ----
   if (
-    /^(?:how many|how much) (?:research|researches|research briefs|briefs)\b|^(?:can i (?:still )?research|research (?:left|allowance))\b|^how much research is left\b/i.test(
+    /^(?:how many|how much) (?:research|researches|research briefs|briefs)\b|^what(?:'s| is| are)? (?:my |the )?(?:research|research briefs|briefs)(?: (?:i have|do i have))? (?:left|remaining)\b|^(?:can i (?:still )?research|research (?:left|allowance))\b|^how much research is left\b/i.test(
       text,
     )
   )
@@ -234,7 +237,11 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
       const kind = kindFrom(m[1]!) ?? 'advice';
       return h.viaTool(
         'find_people',
-        { purpose: kind, query: text.replace(/^(?:find|source|look for|search for) (?:me )?/i, '') },
+        {
+          purpose: kind,
+          query: text.replace(/^(?:find|source|look for|search for) (?:me )?/i, ''),
+          ...(organizationIn(text, h.companies) ? { organization: organizationIn(text, h.companies) } : {}),
+        },
         undefined,
         'find people',
       );
@@ -324,7 +331,16 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
       text,
     )
   )
-    return h.viaTool('list_friends', {}, undefined, 'list friends');
+    // Friends works with an Orbit account: without one, the page that says how, never a link to somewhere else
+    return h.account
+      ? h.viaTool('list_friends', {}, undefined, 'list friends')
+      : // open_page draws the link (a text answer's own link is not drawn in the thread)
+        h.viaTool(
+          'open_page',
+          { page: 'friends' },
+          'Friends needs an Orbit account. The Friends page says how it works.',
+          'open Friends',
+        );
   {
     const m = text.match(/^who do i know at (.+?) through (?:a )?friends?\??$/i);
     if (m) return h.viaTool('list_friends', { company: m[1]!.trim() }, undefined, 'list friends');

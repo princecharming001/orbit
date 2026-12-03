@@ -129,8 +129,12 @@ const DASH = /[—–]/;
 const CODE = /(^|[\s(])[a-z]+_[a-z_]+\b/;
 /** words that mean the chat gave up on something it can do */
 const REFUSAL =
-  /needs a Claude key|I did not understand|cannot .{0,40} from the chat yet|out of step with its|is not something I can/i;
-const KEY_REFUSAL = /needs a Claude key/i;
+  /That (?:one )?needs the AI|I did not understand|cannot .{0,40} from the chat yet|out of step with its|is not something I can/i;
+const KEY_REFUSAL = /That (?:one )?needs the AI/i;
+/** Read tools the thread draws as one quiet line, never a card (Thread.tsx QUIET_TOOLS). */
+const QUIET_LOOKUPS = new Set(['lookup_playbook']);
+/** The fewest words that count as an answer when the lookup itself shows nothing. */
+const QUIET_LEAD_WORDS = 12;
 
 /** The most words the lead and the card's own sentences should take, by card kind. */
 const WORD_BUDGET: Partial<Record<ResultKind | 'none', number>> = {
@@ -484,6 +488,13 @@ export class Session {
       failures.push(`does not say ${ex.says}: ${shown.replace(/\s+/g, ' ').slice(0, 140)}`);
     if (ex.notSays?.test(shown)) failures.push(`says ${ex.notSays}`);
     if (ex.pending && !pending) failures.push('expected a confirmation waiting for Approve');
+
+    // a lookup the thread draws as one quiet line (the playbook) leaves the words before it as the whole answer, so
+    // those words say it: "The short version." alone is an empty answer
+    if (ran.length > 0 && ran.every((n) => QUIET_LOOKUPS.has(n)) && words(lead) < QUIET_LEAD_WORDS)
+      failures.push(
+        `an empty answer: the lookup is drawn as one quiet line and the words are only "${lead}"`,
+      );
 
     // words: no dashes, no shouting, no internal codes, and short
     if (DASH.test(said)) failures.push('a dash in the reply');

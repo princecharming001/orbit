@@ -19,12 +19,13 @@ export async function routerContextFor(
   userId: string,
   now: Date,
 ): Promise<Omit<RouterContext, 'registry' | 'thread'>> {
-  const [all, companies, extra, user, more] = await Promise.all([
+  const [all, companies, extra, user, more, settings] = await Promise.all([
     db.people.where('userId').equals(userId).toArray(),
     companiesFor(userId),
     routerExtras(userId, now),
     db.users.get(userId),
     routerMore(userId),
+    db.settings.get(userId),
   ]);
   const humans = all.filter((p) => p.isHuman);
   return {
@@ -34,6 +35,7 @@ export async function routerContextFor(
     ...extra,
     ...more,
     now,
+    weeklyTarget: settings?.weeklyOutreachTarget,
     firstName: user?.firstName,
     modeNote: chatModeNote()?.text ?? '',
     settingsHref: SETTINGS_ROUTE,

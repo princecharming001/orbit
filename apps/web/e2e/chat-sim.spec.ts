@@ -67,7 +67,7 @@ for (const size of [
       await expect(lastTurn(page).getByTestId('result-person')).toContainText('Ethan Park', {
         timeout: 20_000,
       });
-      await expect(lastTurn(page)).not.toContainText(/needs a Claude key/);
+      await expect(lastTurn(page)).not.toContainText(/needs (a Claude key|the AI)/);
       await shot(page, `${size.name}-prep`);
     });
 

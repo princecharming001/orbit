@@ -235,8 +235,9 @@ describe('people found in a search, in the people card look', () => {
     expect(rows).toHaveLength(3);
     const card = $('[data-testid="result-list"]')!;
     expect(card.textContent).toContain('3 people');
-    // the title alone says what the card is: found outside the student's network, no count lines under it
-    expect(card.textContent).toContain('3 people: outside your network');
+    // the title alone says what the card is: how many of them the student already knows (here one), no count lines
+    // under it; a list of only strangers says "outside your network" instead
+    expect(card.textContent).toContain('3 people: 1 you know');
     expect(card.textContent).not.toContain('2 emails, 1 verified');
     expect(card.textContent).not.toContain('No place was named');
     expect(rows[0]!.querySelector('[data-testid="email-sureness"]')?.textContent).toBe('Verified');

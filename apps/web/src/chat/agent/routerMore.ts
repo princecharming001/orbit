@@ -3,6 +3,7 @@ import { findSetting } from '../settingsMap';
 import type { ChoiceOption } from '../types';
 import { type MatchablePerson, resolvePerson } from './people-match';
 import type { RouterContext, RouterIntent } from './router';
+import { organizationIn } from './routerAsks';
 import { shortenMessage } from './shorten';
 
 /**
@@ -26,7 +27,7 @@ export interface MoreHelpers {
 }
 
 /** Words that are names in some people's lists but carry meaning in a request: never read as a person alone. */
-const NOT_A_NAME = new Set(
+export const NOT_A_NAME = new Set(
   'a an the my me i you it this that these those them her him his their our we us to for with at from in on of and or but so if then now today tomorrow week day days time note notes draft drafts message chat call card cards new next last first second third all every everyone someone anyone people person who what when where why how can could would should will may might do does did is are was were be been just also only still yet again back up down out off over more less most least some any each both one two three four five top best good great warm cold close quiet sent send reply replied done grace will may june april august hope joy faith rose summer autumn page link email linkedin map board table list view pipeline stage stages remind mark set move open show find add write thank follow check ask please thanks ok okay yes no not hey hi hello orbit'.split(
     ' ',
   ),
@@ -2101,8 +2102,43 @@ export function routeMore(
   }
   if (/^(?:have i hit|did i hit|am i over) my (?:daily |sending )?(?:limit|cap)$/.test(lower))
     return h.viaTool('get_settings', { section: 'limits' }, undefined, 'show your limits');
-  if (/^which companies am i targeting$|^(?:show )?my target companies$/.test(lower))
-    return h.viaTool('get_settings', { section: 'goals' }, undefined, 'show your targets');
+  if (
+    /^(?:which|what) companies am i targeting$|^(?:show )?my target companies$|^(?:which|what) (?:are )?my target companies$|^who am i targeting$/.test(
+      lower,
+    )
+  ) {
+    // the companies themselves, first: never the settings page's other rows
+    const names = [...new Set((ctx.targets ?? []).map((t) => t.name))];
+    if (!names.length)
+      return {
+        kind: 'text',
+        text: 'You have no target companies yet. Say one, like: add Stripe to my target companies.',
+        href: '/settings/goals',
+      };
+    const shown = names.slice(0, 12);
+    const more = names.length - shown.length;
+    return {
+      kind: 'text',
+      text: `You are targeting ${shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0]}${more > 0 ? `, and ${more} more` : ''}.`,
+      href: '/settings/goals',
+    };
+  }
+  // "what is my weekly target": the number, in a sentence
+  if (
+    /^what(?:'s| is| are)? my weekly (?:outreach )?(?:target|goal)$|^how many first messages (?:a|per) week$/.test(
+      lower,
+    )
+  ) {
+    // the number in words, with the limits card under it
+    return h.viaTool(
+      'get_settings',
+      { section: 'limits' },
+      typeof ctx.weeklyTarget === 'number'
+        ? `Your weekly target is ${ctx.weeklyTarget} first message${ctx.weeklyTarget === 1 ? '' : 's'}. To change it, say: set my weekly target to 6.`
+        : undefined,
+      'show your limits',
+    );
+  }
   if (/^what'?s my weekly target$|^what tone do my drafts use$|^what are my (?:limits|settings)$/.test(lower))
     return h.viaTool(
       'get_settings',
@@ -2345,7 +2381,12 @@ export function routeMore(
   )
     return h.viaTool(
       'find_people',
-      { purpose: 'advice', query: text.replace(/^(?:find|search for) /i, '') },
+      {
+        purpose: 'advice',
+        query: text.replace(/^(?:find|search for) /i, ''),
+        // the company the student named: the search is for people there, never for people at made-up or unrelated firms
+        ...(organizationIn(text, ctx.companies) ? { organization: organizationIn(text, ctx.companies) } : {}),
+      },
       undefined,
       'find people',
     );

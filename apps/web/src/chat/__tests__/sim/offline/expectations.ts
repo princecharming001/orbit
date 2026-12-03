@@ -34,12 +34,16 @@ export const CAP_EXPECT: Record<string, Expect> = Object.fromEntries([
     ANSWER,
   ),
   also('friend_respond', ['list_friends'], ANSWER),
-  also('friend_list', ['find_routes'], ANSWER),
+  // without an account the answer is a line and the Friends page's own link (open_page draws it)
+  also('friend_list', ['find_routes', 'open_page'], ANSWER),
   also('friend_invite', [], ANSWER),
   // small talk is words first: pills under them when something is worth tapping, a plain line when nothing waits
   also('small_talk', [], ANSWER),
   also('nav_go', ['list_pipeline', 'get_person', 'open_page']),
-  also('palette_search', ['get_person', 'find_routes', 'search_people']),
+  // "search for an analyst at Evercore" is a search of the student's own people by what they do and where
+  also('palette_search', ['get_person', 'find_routes', 'search_people', 'search_network_spec']),
+  // the target companies are listed in a sentence, no card of settings under them
+  also('settings_read', ['get_settings'], ANSWER),
   also('daily_maintenance_auto', ['refresh_brief', TODAY]),
   also('today_quiet_they_replied', ['move_pipeline_stage', 'answer_stage_question']),
   also('card_review_draft', ['get_draft', DRAFTS, 'create_draft']),

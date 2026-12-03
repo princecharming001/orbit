@@ -9,6 +9,7 @@ import { INDUSTRY_WORDS, type PositionSpec, type QuerySpec, type TitleFamily } f
 
 const ROLE_WORDS: [RegExp, { families?: TitleFamily[]; founder?: boolean; titles?: string[] }][] = [
   [/\b(co-?founders?|founders?|founding team)\b/i, { founder: true }],
+  [/\b(engineering managers?|eng managers?)\b/i, { families: ['engineering'], titles: ['manager'] }],
   [/\b(engineers?|swes?|developers?|programmers?)\b/i, { families: ['engineering'] }],
   [/\b(pms?|product managers?|product people)\b/i, { families: ['product'] }],
   [/\b(designers?)\b/i, { families: ['design'] }],
@@ -18,6 +19,7 @@ const ROLE_WORDS: [RegExp, { families?: TitleFamily[]; founder?: boolean; titles
   [/\b(researchers?|professors?|phds?)\b/i, { families: ['research', 'education_academia'] }],
   [/\b(bankers?|analysts? at banks?)\b/i, { families: ['banking'] }],
   [/\b(consultants?)\b/i, { families: ['consulting'] }],
+  [/\b(analysts?)\b/i, { titles: ['analyst'] }],
   [/\b(lawyers?|attorneys?)\b/i, { families: ['legal'] }],
   [/\b(marketers?|marketing (?:people|folks|leaders?)|people in marketing)\b/i, { families: ['marketing'] }],
   [
@@ -68,6 +70,30 @@ export function whoCriteria(text: string): string[] {
   return said.slice(0, 3);
 }
 
+/** What a criterion read from a name says, as a student would: "Has a South Asian name" is South Asian. */
+export function whoWord(criterion: string): string {
+  const t = criterion.trim().replace(/\.+$/, '');
+  if (/^is (?:an? (?:woman|girl)|female)$/i.test(t)) return 'female';
+  if (/^is (?:an? (?:man|guy)|male)$/i.test(t)) return 'male';
+  const m = /^has an? (.+) name$/i.exec(t);
+  return m ? m[1]! : t.replace(/^is (?:an? )?/i, '');
+}
+
+/** "Indian and female", "Korean, male and Black": the traits of who-someone-is criteria, in a sentence. */
+export function whoTraits(criteria: readonly string[]): string {
+  const words = [...new Set(criteria.map(whoWord))];
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? '');
+}
+
+/**
+ * The first thing said when an ask is about who someone is (gender, where a name is from) and nothing can read names (the
+ * AI is off): that it was not checked, and what is shown instead. Never a list that looks like it was checked.
+ */
+export function unreadWhoLine(criteria: readonly string[]): string {
+  const who = whoTraits(criteria);
+  return `I can't tell who is ${who} from a name without the AI, and it is off right now. So nothing below was checked for that: it is everyone who fits the rest of your ask.`;
+}
+
 const NETWORK =
   /\b(in my network|my network|i know|do i know|people i know|my connections|my contacts|i'?m connected (?:with|to)|i am connected (?:with|to)|alums?|alumni|y ?c\b|y combinator|(?:not|haven'?t|have not|never) (?:talked|spoken|reached out)|(?:went to|go to|from|at|attended) my (?:high ?school|hs|secondary school|college|university|uni|school|alma mater))\b/i;
 
@@ -89,7 +115,7 @@ function batchesIn(text: string): string[] {
 /** "at Stripe", "at Google or Meta": the company names after "at" (stopping at "in", "from", "who", a comma). */
 function companiesIn(text: string): string[] {
   const m =
-    /\b(?:at|from|who work at|working at)\s+([A-Z0-9][\w.&' -]*?)(?=\s+(?:[Ii]n|from|who|that|and [Ii]|[Ii])\b|[,?.]|$)/.exec(
+    /\b(?:at|from|who work at|working at)\s+([A-Z0-9][\w.&' -]*?)(?=\s+(?:[Ii]n|from|who|that|and [Ii]|[Ii]|is|are|works?|has|have)\b|[,?.]|$)/.exec(
       text,
     );
   // "ex-Google founders", "former Stripe engineers"
@@ -141,6 +167,88 @@ function schoolsIn(text: string): string[] {
   return d?.[1] ? [d[1].trim()] : [];
 }
 
+/** Words that follow "in" or "at" and are not a place or a company: a stage, a page, a part of Orbit. */
+const NOT_A_PLACE =
+  /^(?:my|the|a|an|this|that|these|those|our|your|orbit|scheduling|scheduled|replied|reply|progress|pipeline|drafts?|people|contacts|today|general|total|touch|queue|outreach|completed|common|person|bulk|private|public|order|time|mind|advance|case|contact|a row|the loop|the weeds|warming|warm|identified|contacted|messaged|reached|reaching|outreach|responded|answered|booked|upcoming|finished|done|thanked|followed|nurturing|declined|quiet|ghosted|silent|archived)$/i;
+
+function fieldWord(words: string): boolean {
+  const w = words.toLowerCase();
+  const known = (x: string) =>
+    x in INDUSTRY_WORDS || Object.values(INDUSTRY_WORDS).some((list) => list.includes(x));
+  return known(w) || known(w.split(' ')[0]!);
+}
+
+// "anyone at Stripe" and "who knows someone at Stripe" are the routes into Stripe, not a search
+const KIND_OF_PERSON = /\b(alumni|alums|people|folks|everyone)\b/;
+
+/**
+ * A sentence that asks, on its face, for people the student knows by a kind of work or a place: "PMs at Stripe",
+ * "people at Stripe", "who is at Notion", "find me a PM at Figma", "alumni", "show me people in Austin". These are
+ * searches over their own people whether or not they say "I know". Anything that points at another screen (a draft,
+ * a route, the map) is not one.
+ */
+export function peopleAskShape(text: string): boolean {
+  const t = text
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[?.!]+$/, '');
+  const lower = t.toLowerCase();
+  if (!lower) return false;
+  if (
+    /^(?:draft|write|message|email|dm|text|send|follow up|note|add|move|snooze|remind|prep|research|ask|thank|intro|introduce|connect|open|who can|who could|how)\b/.test(
+      lower,
+    ) ||
+    /\b(routes?|paths?|intros?|introductions?|introduce|map|through|draft|message|email)\b/.test(lower)
+  )
+    return false;
+  const target = (s: string) => {
+    const m = /\s(?:at|in|from)\s+(\S+)/.exec(s);
+    return !!m && !NOT_A_PLACE.test(m[1]!);
+  };
+  const kindWord = (s: string) => ROLE_WORDS.some(([re]) => re.test(s)) || KIND_OF_PERSON.test(s);
+  // "who is at Notion", "who works at Stripe", "who at Ramp is an engineering manager"
+  if (/^who(?:'s| is| are)? (?:at|from|in|working at)\s+\S/.test(lower)) return target(lower);
+  if (/^who works? at\s+\S/.test(lower) || /^who at \S+ (?:is|are|works?)\b/.test(lower)) return true;
+  // "find me a PM at Figma", "search for an analyst at Evercore": one person of a kind, from the student's own people
+  const one = /^(?:find|search for|look for|get)(?: me)? (?:an?|the|any) /.exec(lower);
+  if (one) {
+    const rest = lower.slice(one[0].length);
+    return kindWord(rest) && target(rest);
+  }
+  const rest = lower.replace(
+    /^(?:(?:show|list|see|give|get|pull up|find|search for|look for)(?: me)? )?(?:(?:all|some|any|every|my|the|those|these) (?:of )?)*/,
+    '',
+  );
+  const asked = /^(?:find|search for|look for|get)\b/.test(lower);
+  // the kind of person is the whole start of the sentence ("PMs", "product managers", "people"), not a clause about one
+  const head = rest.split(/\s+(?:at|in|from)\s+/)[0]!;
+  if (head.split(' ').length > 3 || !kindWord(head)) return false;
+  // "find engineers at Figma" and "find investors" are for new people; "find alumni" is the student's own
+  if (asked) return /^(?:alumni|alums)\b/.test(rest) && (!/\s(?:at|from|in)\s+\S/.test(rest) || target(rest));
+  // a kind of person with a company or a place after it
+  if (/\s(?:at|from|in)\s+\S/.test(rest)) return target(rest);
+  // a kind of person alone ("bankers", "recruiters", "alumni", "show me consultants")
+  if (/^(?:alumni|alums)$/.test(rest)) return true;
+  return ROLE_WORDS.some(([re]) => re.test(rest)) && rest.split(' ').length <= 2;
+}
+
+/** Everyday names for a field of work that are not in Orbit's industry list: after "in" they are a field, never a place. */
+const WORK_FIELD =
+  /^(?:consulting|venture capital|vc|private equity|pe|marketing|sales|tech|technology|law|legal|design|product|engineering|research|media|education|nonprofits?|non-profits?|government|policy|real estate|retail|fashion|sports|music|film|gaming|games|energy|climate|health|biotech|software|hardware|startups?|investing|investment banking|accounting|advertising|operations|strategy|data|academia|journalism|publishing|entertainment|manufacturing|logistics|insurance|telecom|agriculture)$/i;
+
+/** "in austin" typed in lower case: a place the engine reads once it has a capital ("in fintech" stays a field). */
+function capitalizeTargets(t: string): string {
+  return t.replace(
+    /\b(at|in|from)\s+([a-z][\w.&'-]*(?:\s[a-z][\w.&'-]*)?)(?=\s*[,?.]?$|\s+(?:who|that|and|or)\b)/g,
+    (all, prep: string, name: string) => {
+      const first = name.split(' ')[0]!;
+      // a field or a kind of work after "in" ("in consulting") is not a place
+      if (NOT_A_PLACE.test(first) || fieldWord(name) || WORK_FIELD.test(name)) return all;
+      return `${prep} ${name.replace(/\b[a-z]/g, (c) => c.toUpperCase())}`;
+    },
+  );
+}
+
 /** Compiles one sentence, or undefined when it is not a network search this reader understands. */
 /** The field an ask names after "in" ("works in climate", "in the fintech space"), when it is one Orbit knows. */
 export function fieldIn(t: string): string | undefined {
@@ -162,18 +270,18 @@ export function fieldIn(t: string): string | undefined {
  * network" and a company or a role alone is enough; undefined only when nothing in it could be read.
  */
 export function compileSearch(text: string, opts: { any?: boolean } = {}): QuerySpec | undefined {
-  const t = text.trim().replace(/\s+/g, ' ');
+  const said = text.trim().replace(/\s+/g, ' ');
+  // "PMs at Stripe", "people in Austin", "alumni": a search for the student's own people on its face, like the box
+  const open = !!opts.any || peopleAskShape(said);
+  const t = open ? capitalizeTargets(said) : said;
   const who = whoCriteria(t);
   // "Korean engineers", "women PMs at Stripe": who someone is beside a job, a school or a company is a search for people
   const kindOfPerson =
     who.length > 0 &&
     (ROLE_WORDS.some(([re]) => re.test(t)) || schoolsIn(t).length > 0 || companiesIn(t).length > 0);
-  if (!opts.any && !NETWORK.test(t) && !kindOfPerson) return undefined;
+  if (!open && !NETWORK.test(t) && !kindOfPerson) return undefined;
   // other screens' words: the map, prep questions, friends' reach, routes into one company
-  if (
-    !opts.any &&
-    /\b(map|question|through (?:a |my )?friends?|routes? into|intro(?:duction)?s? to)\b/i.test(t)
-  )
+  if (!open && /\b(map|question|through (?:a |my )?friends?|routes? into|intro(?:duction)?s? to)\b/i.test(t))
     return undefined;
   const lower = t.toLowerCase();
   // a bare batch ("W25 founders") is YC too; the case-sensitive capital keeps "s23" in prose out
@@ -183,18 +291,19 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
     if (re.test(t)) {
       if (r.founder) role.founder = true;
       if (r.families) role.families = [...new Set([...(role.families ?? []), ...r.families])];
+      if (r.titles) role.titles = [...new Set([...(role.titles ?? []), ...r.titles])];
     }
   // "indian guys at google": typed in lower case, a single word after "at" is the company when the sentence is about
   // who someone is and names no school
   const lowerAt =
-    who.length && !schoolsIn(t).length
+    (who.length || open) && !schoolsIn(t).length
       ? /\bat\s+(?!my\b|the\b|a\b|an\b|work\b|home\b|school\b|least\b|all\b)([a-z][\w.&-]+)(?=\s|[,?.]|$)/i.exec(
           t,
         )?.[1]
       : undefined;
   const companies = yc ? [] : companiesIn(t).length ? companiesIn(t) : lowerAt ? [lowerAt] : [];
-  const spec: QuerySpec = { ask: t };
-  const hasRole = !!role.founder || !!role.families?.length;
+  const spec: QuerySpec = { ask: said };
+  const hasRole = !!role.founder || !!role.families?.length || !!role.titles?.length;
   if (yc || hasRole || companies.length) {
     const position: PositionSpec = {};
     if (hasRole) position.role = role;
@@ -238,7 +347,10 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
             : {}),
     };
   } else if (schools.length) spec.schools = [{ names: schools }];
-  else if (/\b(alums?|alumni)\b/i.test(t) && /\b(my network|i know|my connections|my contacts)\b/i.test(t))
+  else if (
+    /\b(alums?|alumni)\b/i.test(t) &&
+    (open || /\b(my network|i know|my connections|my contacts)\b/i.test(t))
+  )
     spec.relationship = { ...spec.relationship, alumOfMySchool: true };
   const places = placesIn(t);
   if (places.length) spec.places = [{ names: places }];
@@ -252,6 +364,14 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
         )
       : undefined);
   if (field && !places.length) spec.keywords = { terms: [field] };
+  // "people in consulting": a field Orbit's industry list does not hold, read as the words the search looks for
+  else if (!field && open) {
+    const w = /\bin\s+(?:the\s+)?([a-z][a-z -]{1,24}?)(?:\s+(?:space|industry|sector|world))?\s*[?.]?$/i.exec(
+      said,
+    )?.[1];
+    if (w && WORK_FIELD.test(w.trim()) && !spec.positions?.some((p) => p.role?.families?.length))
+      spec.keywords = { terms: [w.trim().toLowerCase()] };
+  }
   if (who.length) spec.criteria = who.map((text) => ({ text }));
   // "give me 10 ...": how many to show
   const count = /\b(?:give|show|find|get|list)\s+(?:me\s+)?(\d{1,2})\b/i.exec(t)?.[1];
@@ -278,6 +398,6 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
     !!spec.relationship?.alumOfMySchool ||
     !!spec.relationship?.quietForDays ||
     spec.relationship?.everTalked === false;
-  if (!kind && !(opts.any && (companies.length > 0 || places.length > 0))) return undefined;
+  if (!kind && !(open && (companies.length > 0 || places.length > 0))) return undefined;
   return spec;
 }

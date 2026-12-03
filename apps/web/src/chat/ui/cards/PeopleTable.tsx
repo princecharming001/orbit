@@ -52,6 +52,10 @@ interface TableData {
   topic?: string;
   /** plan 36: when nobody fits, the next tiers, each a labelled section of people the student knows */
   fallback?: { tier: string; label: string; rows: TableRow[] }[];
+  /** which part of the ask nobody fits ("Nobody you know went to Berkeley. 11 are at Stripe."), when nobody does */
+  missed?: string;
+  /** a filter the list was cut by that no row shows ("Only people you have not talked to in a year.") */
+  applied?: string;
 }
 
 const obj = (v: unknown): Record<string, unknown> =>
@@ -244,10 +248,12 @@ export function PeopleTableCard({
         t.relaxed
           ? `Nobody matched exactly, so this loosened ${t.relaxed}.`
           : !total && fallback.length
-            ? `No exact match${t.topic ? ` for ${t.topic}` : ''}, so these are the next best. Each line says why.`
-            : t.judgeUnavailable
-              ? 'Checked from headlines only.'
-              : undefined
+            ? t.missed
+              ? `${t.missed} These are the closest. Each line says why.`
+              : `No exact match${t.topic ? ` for ${t.topic}` : ''}, so these are the next best. Each line says why.`
+            : [t.applied, t.judgeUnavailable ? 'Checked from headlines only.' : undefined]
+                .filter(Boolean)
+                .join(' ') || undefined
       }
       aside={
         c.strong > 0 &&
@@ -309,7 +315,7 @@ export function PeopleTableCard({
             ? 'Loading…'
             : filter !== 'all' && wanted > 0
               ? `The ${wanted} ${filter === 'likely' ? 'likely' : 'confirmed'} matches are past this page. Ask again to see them.`
-              : 'No exact match in your network. The next step looks beyond it.'}
+              : (t.missed ?? 'No exact match in your network. The next step looks beyond it.')}
         </div>
       ) : (
         <ul className="px-1.5 pb-1.5">

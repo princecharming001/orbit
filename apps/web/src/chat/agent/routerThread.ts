@@ -8,6 +8,7 @@ import {
   readConfirm,
   readDraft,
   readDrafts,
+  readList,
   readPeople,
   readPerson,
   readPipeline,
@@ -43,12 +44,18 @@ export interface ThreadContext {
   drafts?: { id: string; personId: string; name: string; status: string; body: string; subject?: string }[];
   /** the person the last routes were found to */
   target?: PersonRef;
+  /** other people the last few cards were about (the routes' target, who a draft is for), when they are not the focus */
+  others?: PersonRef[];
+  /** the last search table, for "show more" and "the others" */
+  table?: { setId: string };
   /** the first hops of the last routes, best first */
   introducers?: string[];
   /** the last card's next steps (what "do it" means) */
   steps?: NextStep[];
   /** the last card's tap-to-answer pills */
   choices?: ChoiceOption[];
+  /** the words of every pill this conversation has offered, so the same nudge is not made twice */
+  offered?: string[];
   /** a confirmation waiting for Approve */
   pending?: { id: string; tool: string };
   /** the kind of the newest card ("yes" after a draft means send it) */
@@ -78,6 +85,10 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
     )
     .slice(0, LOOK_BACK);
   const out: ThreadContext = {};
+  const offered = all.flatMap((a) =>
+    a.envelope?.kind === 'choices' ? readChoices(a.envelope.data).map((c) => c.message) : [],
+  );
+  if (offered.length) out.offered = offered;
   // the person the student's last message named, when no card since then has been about anyone ("should I email
   // Marcus again?" then "ok, follow up with him")
   const current = messages.at(-1)?.role === 'user' ? messages.at(-1) : undefined;
@@ -115,10 +126,18 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
     if (isRunnable(shown))
       out.last = { tool: shown.toolName, input: (shown.input ?? {}) as Record<string, unknown> };
   }
-  for (const a of actions) {
+  // the people the newest cards were about besides the focus: "him" is then not obviously the focus
+  const nearby: PersonRef[] = [];
+  for (const [at, a] of actions.entries()) {
     const env = a.envelope;
     if (!env) continue;
     const refs = await peopleIn(a, env, nameOf);
+    if (at < NEARBY && refs.one) nearby.push(refs.one);
+    // a search table among the newest cards: "show more", "the others" and "why" are about it
+    if (!out.table && at < NEARBY && env.kind === 'people_table') {
+      const setId = tableOf(env.data).setId;
+      if (setId) out.table = { setId };
+    }
     if (!out.list && refs.list && refs.list.length > 1) {
       out.list = refs.list;
       if (!out.focus) out.listIsNewest = true;
@@ -135,6 +154,7 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
       const warm = r.warmIntros.map((w) => w.introducer);
       const mutuals = readPeople(env.data).map((p) => p.person.displayName);
       out.introducers = [...new Set([...firsts, ...warm, ...mutuals])];
+      if (at < NEARBY && out.target) nearby.push(out.target);
     }
     if (out.focus && out.list && out.drafts) break;
   }
@@ -145,7 +165,30 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
     const p = await spoken();
     if (p) out.focus = p;
   }
+  const seen = new Set(out.focus ? [out.focus.id] : []);
+  const others = [...nearby, ...(out.drafts ?? []).slice(0, 3).map((d) => ({ id: d.personId, name: d.name }))]
+    .filter((p) => p.name && !seen.has(p.id) && !!seen.add(p.id))
+    .slice(0, 2);
+  if (others.length && out.focus) out.others = others;
   return out;
+}
+
+/** How many of the newest cards count as "just now" for who a pronoun may mean. */
+const NEARBY = 3;
+
+/** A search table's own data, as the card reads it (the rows sit under `ui` when the result carries more). */
+function tableOf(d: unknown): {
+  setId?: string;
+  rows: { person?: { id?: string; displayName?: string }; band?: string }[];
+  fallback: unknown[];
+} {
+  const o = d && typeof d === 'object' ? (d as Record<string, unknown>) : {};
+  const ui = o.ui && typeof o.ui === 'object' ? (o.ui as Record<string, unknown>) : o;
+  return {
+    setId: typeof ui.setId === 'string' ? ui.setId : undefined,
+    rows: Array.isArray(ui.rows) ? (ui.rows as never[]) : [],
+    fallback: Array.isArray(ui.fallback) ? ui.fallback : [],
+  };
 }
 
 /** A tool whose input names one person, so the same question can be asked about someone else. */
@@ -170,6 +213,32 @@ async function peopleIn(
     case 'people': {
       const list = readPeople(d).map((p) => ref(p.person));
       return list.length === 1 ? { one: list[0] } : { list };
+    }
+    case 'people_table': {
+      // a search's table: the people it lists, in the order shown (a fallback table lists its sections' people)
+      const t = tableOf(d);
+      const fromFallback = t.fallback.flatMap((f) => {
+        const rows = (f as { rows?: unknown }).rows;
+        return Array.isArray(rows) ? (rows as typeof t.rows) : [];
+      });
+      const rows = t.rows.length ? t.rows.filter((r) => r.band !== 'no') : fromFallback;
+      const list: PersonRef[] = [];
+      for (const r of rows) {
+        const id = r.person?.id;
+        if (id && r.person?.displayName && !list.some((x) => x.id === id))
+          list.push({ id, name: r.person.displayName });
+        if (list.length >= 10) break;
+      }
+      return list.length === 1 ? { one: list[0] } : { list };
+    }
+    case 'list': {
+      // find_people: the people the student knows lead the list, so "the second one" is the second shown
+      const lead: PersonRef[] = [];
+      for (const it of readList(d).items) {
+        if (!it.known) break;
+        lead.push({ id: it.known, name: it.person?.name ?? it.text.split(',')[0]! });
+      }
+      return lead.length === 1 ? { one: lead[0] } : { list: lead };
     }
     case 'clarify': {
       // "which Keiko?": "the second one" is the second option (plan 37)

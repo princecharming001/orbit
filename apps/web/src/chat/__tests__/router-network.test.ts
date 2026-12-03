@@ -219,7 +219,7 @@ describe('router: the networking agent', () => {
     expect(routeUtterance("why hasn't Priya replied?", ctx())).toMatchObject({
       kind: 'tool',
       tool: 'offer_choices',
-      lead: expect.stringMatching(/needs a Claude key/),
+      lead: expect.stringMatching(/needs the AI/),
     });
   });
 

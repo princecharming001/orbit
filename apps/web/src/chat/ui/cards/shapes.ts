@@ -60,6 +60,13 @@ export function unpack(d: unknown): unknown {
   return clean('ui' in o && 'forModel' in o ? o.ui : d);
 }
 
+/** A compact reference's closeness (0 to 100) as the fields a Person carries it in: the score, and strength 0 to 1. */
+function closenessFields(closeness: number | undefined): { tieScore?: number; strength: number } {
+  if (closeness === undefined) return { strength: 0 };
+  const score = Math.min(100, Math.max(0, closeness));
+  return { tieScore: score, strength: score / 100 };
+}
+
 /** A person from a domain row or a compact reference `{ id, name, title?, company?, closeness? }`. */
 export function personOf(x: unknown): Person | undefined {
   if (isPerson(x)) return x;
@@ -76,7 +83,8 @@ export function personOf(x: unknown): Person | undefined {
     currentTitle: str(o.title),
     currentOrganizationRaw: str(o.company),
     headline: str(o.headline),
-    strength: num(o.closeness) ?? 0,
+    // a tool's `closeness` is already 0 to 100 (the tie score); a Person's `strength` is 0 to 1
+    ...closenessFields(num(o.closeness)),
   } as unknown as Person;
 }
 

@@ -377,8 +377,8 @@ describe('router: handled utterances', () => {
 describe('router: honest refusals', () => {
   // a judgement call: said plainly, with the key line, or with what Orbit can do for the person it names
   const keyRefusal = (r: ReturnType<typeof routeUtterance>) =>
-    (r.kind === 'refuse' && /needs a Claude key/.test(r.text) && r.href === '/settings/integrations') ||
-    (r.kind === 'tool' && r.tool === 'offer_choices' && /needs a Claude key/.test(r.lead ?? ''));
+    (r.kind === 'refuse' && /needs the AI/.test(r.text) && r.href === '/settings/integrations') ||
+    (r.kind === 'tool' && r.tool === 'offer_choices' && /needs the AI/.test(r.lead ?? ''));
 
   it.each(REFUSED)('%s -> refused with the key line', (utterance) => {
     const r = routeUtterance(utterance, ctx());
@@ -404,8 +404,8 @@ describe('router: honest refusals', () => {
     expect(routeUtterance(utterance, ctx())).toMatchObject({ kind: 'tool', tool });
   });
 
-  it('an empty message gets the command list', () => {
-    expect(routeUtterance('   ', ctx())).toMatchObject({ kind: 'text' });
+  it('an empty message gets the three-chip fallback; asking for the commands gets the list', () => {
+    expect(routeUtterance('   ', ctx())).toMatchObject({ kind: 'tool', tool: 'offer_choices' });
     expect(routeUtterance('commands', ctx())).toMatchObject({ kind: 'text' });
   });
 });

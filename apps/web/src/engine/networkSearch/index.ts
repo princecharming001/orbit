@@ -49,7 +49,17 @@ export interface SearchSet {
   ask: string;
   askHash: string;
   spec: QuerySpec;
+  /** what lint and the lookups noted, written for the model (the student never reads these) */
   notes: string[];
+  /** what the student is told about the search, in plain words (their school is not known yet) */
+  say: string[];
+  /**
+   * Who-someone-is criteria the ask had that nobody could read (the no-key router has no reader): they were left out of
+   * the search, so the table shows them as columns that say "not checked", never as a match
+   */
+  skipped?: string[];
+  /** no reader was there to check anything against a criterion */
+  noJudge?: boolean;
   relaxed?: string;
   result: RunResult;
   judged: Map<string, Map<string, JudgedAnswer>>;
@@ -343,18 +353,26 @@ async function readNow(userId: string, ids: string[], signal?: AbortSignal): Pro
  * Runs one ask. `caller: 'router'` means no model compiled it and none can judge it: criteria are dropped by lint.
  */
 /** "My high school" when Orbit does not know it yet: said plainly, so the answer asks once instead of guessing. */
-function ownSchoolNotes(spec: QuerySpec, ctx: SearchWorld['ctx']): string[] {
+function ownSchoolNotes(spec: QuerySpec, ctx: SearchWorld['ctx']): { model: string[]; say: string[] } {
   const rel = spec.relationship;
-  if (!rel?.alumOfMySchool) return [];
+  if (!rel?.alumOfMySchool) return { model: [], say: [] };
   const level = rel.mySchoolLevel;
   const known = level ? (ctx.mySchoolsByLevel?.[level] ?? []) : ctx.mySchools;
+  // a school Orbit knows is searched under its own name: nothing to tell the student
   if (known.length)
-    return [
-      `The student's ${level === 'high_school' ? 'high school' : level === 'graduate' ? 'graduate school' : 'school'}: ${known.join(', ')}.`,
-    ];
-  return [
-    `Orbit does not know the student's ${level === 'high_school' ? 'high school' : 'school'} yet: their own LinkedIn profile has not been read (it is read once LinkedIn is connected). Ask for the school's name once, then search for it.`,
-  ];
+    return {
+      model: [
+        `The student's ${level === 'high_school' ? 'high school' : level === 'graduate' ? 'graduate school' : 'school'}: ${known.join(', ')}.`,
+      ],
+      say: [],
+    };
+  const which = level === 'high_school' ? 'high school' : 'school';
+  return {
+    model: [
+      `Orbit does not know the student's ${which} yet: their own LinkedIn profile has not been read (it is read once LinkedIn is connected). Ask for the school's name once, then search for it.`,
+    ],
+    say: [`Orbit does not know your ${which} yet. Tell me its name and I will search for it.`],
+  };
 }
 
 /** The student's own school, named: alumOfMySchool becomes a school by its name when Orbit knows which. */
@@ -386,6 +404,13 @@ export async function runNetworkSearch(
   } = {},
 ): Promise<SearchOutcome | SearchFailure> {
   const linted = lintSpec(input, { router: opts.caller === 'router' });
+  // what the ask wanted read that no reader could (the router has none): kept to say so, never shown as checked
+  const skipped =
+    opts.caller === 'router'
+      ? (lintSpec(input, { router: false }).spec.criteria ?? [])
+          .filter((c) => (c.need ?? 'must') === 'must')
+          .map((c) => c.text)
+      : [];
   if (linted.error === 'empty')
     return {
       ok: false,
@@ -419,7 +444,10 @@ export async function runNetworkSearch(
     ask: spec.ask,
     askHash: hashString(JSON.stringify({ ...spec, ask: '', refine: undefined, lint: undefined })),
     spec,
-    notes: [...linted.notes, ...ownNotes],
+    notes: [...linted.notes, ...ownNotes.model],
+    say: ownNotes.say,
+    ...(skipped.length ? { skipped } : {}),
+    noJudge: world.ctx.noJudge,
     result: runSpec(spec, world.docs, world.ctx, {
       lexical,
       onlyIds,
@@ -439,6 +467,7 @@ export async function runNetworkSearch(
       set.profilesRead = read;
       world = await loadWorld(user, { touches: needsTouches(spec) });
       world.ctx.noJudge = !claudeReachable('chat', 'judge');
+      set.noJudge = world.ctx.noJudge;
       lexical = spec.keywords?.terms.length ? lexicalScores(world.docs, spec.keywords.terms) : undefined;
       set.result = runSpec(spec, world.docs, world.ctx, {
         lexical,

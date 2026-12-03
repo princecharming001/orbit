@@ -22,6 +22,7 @@ import { isNameRead } from '../../engine/networkSearch/judge';
 import { climbLadder, type Ladder } from '../../engine/networkSearch/ladder';
 import { tableOfSet } from '../../engine/peopleSearch';
 import { z } from '../../zod';
+import { whoTraits, whoWord } from '../agent/searchCompile';
 import { clarifyResult } from '../clarify';
 import type { ResultEnvelope, ToolContext } from '../types';
 import { defineTool, err, ok } from './_shared';
@@ -402,24 +403,34 @@ async function tableData(o: Outcome, ladder?: Ladder) {
     judgeUnavailable: o.set.judgeUnavailable,
     profilesRead: o.set.profilesRead,
     unsupported: o.set.spec.unsupported ?? [],
+    /** who-someone-is criteria nobody could read (no AI): the list was not checked for them */
+    skipped: o.set.skipped ?? [],
     rows,
     /** what the ask was about, for the next rungs' wording */
     topic: ladder?.topic,
     /** someone in a related field or who used to work there: close to a match, not only someone to ask */
     nearFit: ladder?.nearFit,
     fallback: await fallbackSections(ladder),
+    /** which part of the ask nobody fits ("Nobody you know went to Berkeley. 11 are at Stripe."), when nobody fits */
+    missed: ladder?.missed,
+    /** a filter the list was cut by that nothing in it shows ("Only people you have not talked to in a year.") */
+    applied: appliedLine(o.set.spec),
     /** the reply line of an ask about who someone is, read from names ("10 people at Berkeley you know whose ...") */
     nameRead: undefined as string | undefined,
   };
 }
 
-/** What a criterion read from a name says, as the reply line words it: "Has a South Asian name" is South Asian. */
-function nameWord(criterion: string): string {
-  const t = criterion.trim().replace(/\.+$/, '');
-  if (/^is (?:an? (?:woman|girl)|female)$/i.test(t)) return 'female';
-  if (/^is (?:an? (?:man|guy)|male)$/i.test(t)) return 'male';
-  const m = /^has an? (.+) name$/i.exec(t);
-  return m ? m[1]! : t.replace(/^is (?:an? )?/i, '');
+const nameWord = whoWord;
+
+/** What a filter on the student's own contact did to the list, said once under the heading so it is never a guess. */
+function appliedLine(spec: QuerySpec): string | undefined {
+  const quiet = spec.relationship?.quietForDays;
+  if (quiet) {
+    const span = quiet >= 365 ? 'a year' : quiet >= 60 ? `${Math.round(quiet / 30)} months` : `${quiet} days`;
+    return `Only people you have not talked to in ${span}.`;
+  }
+  if (spec.relationship?.everTalked === false) return 'Only people you have never talked to.';
+  return undefined;
 }
 
 const ROLE_NOUN: Partial<Record<string, string>> = {
@@ -511,14 +522,13 @@ function fallbackLine(d: TableData): string {
     .join(', ');
 }
 
-/** The search ran without a reader (the no-key router), so what it was to read was left out: said, never refused. */
-const NO_READER = 'judgment checks need the AI, which is off right now';
-
 function summaryOf(d: TableData): string {
   if (d.nameRead) return d.nameRead;
-  const s = countsLine(d);
-  return d.notes.includes(NO_READER)
-    ? `${s} Reading who someone is from their name needs the AI, which is off right now, so this lists everyone who fits the rest.`
+  // a filter on the student's own contact is said in the answer too, so it is never a guess whether it was applied
+  const s = [countsLine(d), d.applied].filter(Boolean).join(' ');
+  // the search ran without a reader (the no-key router), so what it was to read was left out: said first, never refused
+  return d.skipped?.length
+    ? `Nothing was checked for who they are (${whoTraits(d.skipped)}): reading that from a name needs the AI, which is off right now. ${s} This lists everyone who fits the rest.`
     : s;
 }
 
@@ -528,11 +538,11 @@ function countsLine(d: TableData): string {
   const likely = c.likely;
   // plan 36: an empty answer is never the whole answer; the next tier comes first
   if (!sure && !likely && d.fallback?.length)
-    return `No exact match for ${d.topic ?? 'that'} yet. Closest: ${fallbackLine(d)}.`;
+    return `${d.missed ?? `No exact match for ${d.topic ?? 'that'} yet.`} Closest: ${fallbackLine(d)}.`;
   const parts: string[] = [];
   if (sure) parts.push(`${sure} ${sure === 1 ? 'person matches' : 'people match'}`);
   if (likely) parts.push(`${likely} likely`);
-  if (!sure && !likely) parts.push('No exact match in your network yet');
+  if (!sure && !likely) parts.push(d.missed?.replace(/\.$/, '') ?? 'No exact match in your network yet');
   let s = parts.join(', ');
   // who could not be checked stays out of the answer when someone matched: the student asked who fits
   if (!sure && !likely && d.unknownBy[0])
@@ -580,6 +590,7 @@ export function forModel(d: TableData) {
     judgeFailed: d.judgeFailed || undefined,
     profilesReadNow: d.profilesRead || undefined,
     noAiCheck: d.judgeUnavailable || undefined,
+    notCheckedForWho: d.skipped?.length ? d.skipped : undefined,
     rows: d.rows.slice(0, SEARCH_MODEL_ROWS).map((r) => ({
       personId: r.person.id,
       name: r.person.displayName,
@@ -878,7 +889,19 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
     shown: input.limit,
     ...(byName ? { screen: true } : {}),
   });
-  if (!out.ok) return err(out.message);
+  if (!out.ok) {
+    // an ask that is only about who someone is ("Indian women"), with nothing able to read names: said plainly, with
+    // what to say instead, never the bare "say who to look for"
+    const wanted = (input.criteria ?? []).filter((c) => (c.need ?? 'must') === 'must').map((c) => c.text);
+    if (out.reason === 'empty' && wanted.length && ctx.caller === 'router')
+      return ok(
+        'text',
+        {},
+        {},
+        `I can't tell who is ${whoTraits(wanted)} from a name without the AI, and it is off right now. Name a company, a school or a place and I will list the people you know there.`,
+      );
+    return err(out.message);
+  }
   const found = out.set.result.counts.strong + out.set.result.counts.likely;
   // the same turn already ran this search, or one this only narrows: its card stands, and no second one goes under it
   const turn = searchesOfTurn(ctx);
@@ -910,12 +933,14 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
       ? undefined
       : await climbLadder(ctx.user, out.set, { now: ctx.now, signal: ctx.signal }).catch(() => undefined);
   const d = await tableData(out, ladder);
+  // "my high school" when Orbit does not know it: that is the answer, not "no exact match"
+  if (!found && !d.missed && out.set.say?.length) d.missed = out.set.say.join(' ');
   // people who fit: also as the table Discover's Find people draws, which the card shows (the same rows, the path to
   // each, the match, a column a criterion). The rungs of a search that found nobody keep their own card.
   const table = found && !ladder ? tableOfSet(out.set) : undefined;
   const rows = table?.rows.slice(0, input.limit ?? 40) ?? [];
   // with nobody to read names (no AI reachable), nothing was read: the counts line says what the filters found
-  if (!out.set.judgeUnavailable)
+  if (!out.set.judgeUnavailable && !out.set.noJudge)
     d.nameRead = nameReadLine(out.set.spec, table ? rows.length : Math.min(found, input.limit ?? 25), passed);
   const ui = table?.rows.length ? { ...d, table: { query: out.set.ask, result: { ...table, rows } } } : d;
   return ok('people_table', ui, forModel(d), summaryOf(d));
@@ -1006,12 +1031,9 @@ export const searchNetworkMore = defineTool({
     const out = await moreOfSet(input.setId, { page: input.page, signal: ctx.signal });
     if (!out.ok) return err(out.message);
     const d = await tableData(out);
-    return ok(
-      'people_table',
-      d,
-      forModel(d),
-      d.rows.length ? summaryOf(d) : 'That is everyone in this search.',
-    );
+    // nothing more to show: a line, not a second table that says "No exact match" under the first
+    if (!d.rows.length) return ok('text', {}, forModel(d), 'That is everyone this search found.');
+    return ok('people_table', d, forModel(d), summaryOf(d));
   },
   toModel: (data: unknown) => (data as { forModel: unknown }).forModel,
 });

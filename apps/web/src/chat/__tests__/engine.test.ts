@@ -157,8 +157,8 @@ describe('router mode', () => {
     const events = await send(c.id, 'why has Priya not replied?');
     expect(kinds(events)).toEqual(['text', 'tool_result', 'done']);
     const text = (events[0] as { delta: string }).delta;
-    expect(text).toMatch(/needs a Claude key/);
-    expect(text).toMatch(/Settings, Integrations/);
+    expect(text).toMatch(/needs the AI/);
+    expect(text).toMatch(/Settings, under Integrations/);
     expect(result(events)?.envelope.href).toBe('/settings/integrations');
     expect(stub.calls).toHaveLength(0);
   });
