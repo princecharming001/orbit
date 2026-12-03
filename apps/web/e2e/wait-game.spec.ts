@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { withFakeApi } from './fakeApi';
-import { loadDemo, prep, skipQuestions } from './helpers';
+import { loadDemo, skipQuestions } from './helpers';
 
 /**
  * The space game that keeps a student company while Orbit works: in the chat (the FakeChatEngine's "slow tool" reply

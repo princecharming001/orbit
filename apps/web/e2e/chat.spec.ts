@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { prep, loadDemo as sharedLoadDemo } from './helpers';
+import { loadDemo as sharedLoadDemo } from './helpers';
 
 /**
  * The chat home against the scripted FakeChatEngine (`?fakeEngine=1`, honoured only under automation; see

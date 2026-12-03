@@ -312,7 +312,7 @@ async function demoSnapshot(page: Page, time: string): Promise<string> {
   if (!fs.existsSync(file)) {
     // building (or waiting for the worker that is) takes longer than a test is given
     const info = test.info();
-    if (info.timeout) info.setTimeout(info.timeout + BUILD_TIMEOUT + 60_000);
+    if (info.timeout) info.setTimeout(info.timeout + 2 * BUILD_TIMEOUT + 60_000);
     fs.mkdirSync(DIR, { recursive: true });
     const lock = `${file}.lock`;
     // a build that failed in this run fails every test that needs it at once, with its reason, rather than one slow
@@ -327,13 +327,14 @@ async function demoSnapshot(page: Page, time: string): Promise<string> {
       } catch {
         // another worker is building: wait for it, unless it died holding the lock
         const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-        if (age > BUILD_TIMEOUT + 60_000) fs.rmSync(lock, { force: true });
+        if (age > 2 * BUILD_TIMEOUT + 60_000) fs.rmSync(lock, { force: true });
         else await sleep(200);
         continue;
       }
       try {
         if (fs.existsSync(file)) break;
-        const json = await buildDemo(page, time);
+        // every test after this one depends on the build: one that fails is tried once more before the run is told
+        const json = await buildDemo(page, time).catch(() => buildDemo(page, time));
         fs.writeFileSync(`${file}.tmp-${process.pid}`, json);
         fs.renameSync(`${file}.tmp-${process.pid}`, file);
         // copies of older builds are no use to anyone
@@ -356,7 +357,7 @@ async function demoSnapshot(page: Page, time: string): Promise<string> {
 }
 
 /** Whether tests put the saved demo back (the default) or build it each time (E2E_FRESH_DEMO=1). */
-export const savedDemoOn = () => !process.env.E2E_FRESH_DEMO;
+export const savedDemoOn = () => !process.env.E2E_FRESH_DEMO || process.env.E2E_FRESH_DEMO === '0';
 
 /**
  * Puts the saved demo into this page's browser, before the app has loaded in it: after this, the first `page.goto`
