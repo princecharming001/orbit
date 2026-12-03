@@ -67,4 +67,17 @@ test.describe('Landing page', () => {
     await expect(pause).toHaveAttribute('aria-pressed', 'true');
     await expect(hero.locator('.trusted-climb').first()).toHaveCSS('animation-play-state', 'paused');
   });
+
+  test('at 320 px the page does not scroll sideways and Get started is whole', async ({ page }) => {
+    await prep(page);
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto('');
+    const actions = page.getByTestId('landing-actions');
+    await expect(actions.getByRole('button', { name: /get started/i })).toBeVisible();
+    const box = await actions.getByRole('button', { name: /get started/i }).boundingBox();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    // the hero still offers the demo
+    await expect(page.getByRole('button', { name: /try the demo/i }).first()).toBeVisible();
+  });
 });

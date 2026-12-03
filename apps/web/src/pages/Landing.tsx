@@ -173,10 +173,13 @@ export function Landing() {
             ) : (
               <>
                 {logIn}
+                {/* below 400 px the three buttons are wider than the screen: the hero has the demo button too */}
                 {!midSetup && (
-                  <Button variant="secondary" onClick={demo} disabled={!!busy}>
-                    Try the demo
-                  </Button>
+                  <span className="hidden min-[400px]:inline">
+                    <Button variant="secondary" onClick={demo} disabled={!!busy}>
+                      Try the demo
+                    </Button>
+                  </span>
                 )}
                 <Button variant="dark" onClick={start} disabled={!!busy}>
                   {startLabel}
