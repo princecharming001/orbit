@@ -18,6 +18,7 @@ const person = (id: string): Person =>
     userId: U,
     displayName: `Person ${id}`,
     firstName: id,
+    lastName: '',
     nameNormalized: id,
     emails: [],
     relationshipType: 'unknown',
