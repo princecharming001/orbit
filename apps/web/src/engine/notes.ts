@@ -7,6 +7,7 @@ import {
   normalizeEmail,
   parseGranolaText,
   parseName,
+  STAGE_LABELS,
   stripDiacritics,
 } from '@orbit/core';
 import { addTouchpoint, notify, recomputePersonStrength } from '../db/repo';
@@ -63,9 +64,21 @@ const RECORDED: ReadonlySet<NoteSource> = new Set([
   'google_meet',
 ]);
 
-/** Past-tense talk: "met", "talked", "she offered to", "walked me through", "had a call". */
+/**
+ * THE RULE for what a note may change (audit NU-9, PL-14): a note records a note.
+ *
+ * It makes a meeting, moves the person's chat on, raises closeness, sets "last touch" and brings a thank-you only when
+ * it clearly reports a conversation the student had with that person: the student's own words for one ("talked with",
+ * "had a call", "coffee with", "she offered to refer me", a notetaker's transcript), a meeting on the calendar, or the
+ * student saying so (`talked: true`). Picking a person on the note page says who the note is about, not that they
+ * talked. Meeting someone in passing ("Met at the career fair, said to email in the fall"), a plan, or a fact about
+ * them is a note on their page: its facts and promises are kept, and nothing else changes. When a note does move a
+ * chat, the page says so in plain words ("Moved Hannah to Completed") with Undo (`refileNoteAsMention`).
+ */
+
+/** Past-tense talk: "met with", "talked", "she offered to", "walked me through", "had a call". Not a bare "met". */
 const PAST_MET =
-  /\b(?:met|talked|spoke|chatted|caught up|grabbed (?:a )?(?:coffee|lunch|dinner|drinks)|hopped on|jumped on|had (?:a |an |our |my )?(?:quick |great |good |long |nice )?(?:coffee|call|chat|lunch|dinner|zoom|meeting|conversation|phone call|video call|1:1)|(?:she|he|they) (?:said|says|told|mentioned|recommended|suggested|offered|walked|shared|explained|gave|asked|introduced|thinks|thought)|told me|walked me through|offered to|advised me|promised|agreed to|thanks? for (?:the|your) time)\b/i;
+  /\b(?:met (?:with|up|for|over)|talked|spoke|chatted|caught up|grabbed (?:a )?(?:coffee|lunch|dinner|drinks)|hopped on|jumped on|had (?:a |an |our |my )?(?:quick |great |good |long |nice )?(?:coffee|call|chat|lunch|dinner|zoom|meeting|conversation|phone call|video call|1:1)|(?:she|he|they) (?:said|says|told|mentioned|recommended|suggested|offered|walked|shared|explained|gave|asked|introduced|thinks|thought)|told me|walked me through|offered to|advised me|promised|agreed to|thanks? for (?:the|your) time)\b/i;
 /** "Lena said ...", "Tom recommended ...": a name and something they said. */
 const NAME_SAID =
   /\b\p{Lu}\p{Ll}+ (?:said|says|told|mentioned|recommended|suggested|offered|explained|shared)\b/u;
@@ -203,6 +216,9 @@ export function previewNoteMatch(
   if (m.full.length === 1 && !m.byFirstName.length && !m.ambiguous.length)
     return { kind: 'person', person: m.full[0]!, why: 'named' };
   const named = [...m.full, ...m.byFirstName, ...m.ambiguous];
+  // exactly one person is named, by a first name only they have: that is who it is (the page's button says "Save for
+  // Hannah Brooks", and the picker above changes it), not a question asked twice (audit PL-16)
+  if (named.length === 1) return { kind: 'person', person: named[0]!, why: 'named' };
   if (named.length) {
     if (calendarPerson && named.some((p) => p.id === calendarPerson.id))
       return { kind: 'person', person: calendarPerson, why: 'calendar' };
@@ -223,6 +239,16 @@ export function namedPeopleLabel(people: Person[]): string {
   for (const p of people) byFirst.set(p.firstName, (byFirst.get(p.firstName) ?? 0) + 1);
   const parts = [...byFirst].map(([first, n]) => (n > 1 ? `${n} people named ${first}` : first));
   return parts.length <= 2 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
+
+/**
+ * What a note did to a chat, in the toast (audit PL-14): " Moved Hannah to Completed." when it moved their chat,
+ * " Added Priya to Completed." when it opened one, nothing when the chat stayed where it was.
+ */
+export function movedWords(first: string, before?: string, after?: string): string {
+  if (!after || after === before) return '';
+  const stage = STAGE_LABELS[after as keyof typeof STAGE_LABELS] ?? after;
+  return before ? ` Moved ${first} to ${stage}.` : ` Added ${first} to ${stage}.`;
 }
 
 /** "Chat with Maya Wu" for a conversation, "Note about Maya Wu" for a note that only names her. */
@@ -259,9 +285,10 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
   // people the note could be with when Orbit cannot tell on its own; the match card offers them first
   const candidates = new Set<string>();
   let confidence = personIds.size ? 1 : 0;
-  // what says they talked: the student picked the person (unless the note is only a plan), a notetaker recording or
-  // a transcript, a small meeting on the calendar that has started, or the words of the note themselves
-  let met = inp.talked ?? (personIds.size > 0 && !noteIsPlanOnly(inp.text));
+  // what says they talked (see THE RULE above): a notetaker recording or a transcript, a small meeting on the
+  // calendar that has started, the words of the note themselves, or the student saying so. Picking the person alone
+  // does not
+  let met = inp.talked ?? false;
   const self = normalizeEmail(user.email);
   if (inp.group) {
     // a large recorded meeting: only the attendees the student already has a chat with, and nobody new
@@ -525,17 +552,14 @@ export async function rematchNote(
       )?.id
     : undefined;
   const person = personId ? await db.people.get(personId) : undefined;
-  // the student says who it was with: a conversation, unless the note is only a plan or a reminder about them, or
-  // Orbit had already read it as a note about the person they now confirm (they said nothing about a talk)
+  // the student says who it was with, which is not that they talked (THE RULE above): the note keeps the kind its own
+  // words, the notetaker or the calendar gave it when it was saved; a note saved before the kind existed was a meeting
   const noteKind: MeetingNote['noteKind'] =
     note.noteKind === 'group_meeting'
       ? 'group_meeting'
       : opts.talked
         ? 'meeting'
-        : (noteIsPlanOnly(note.rawText) && !note.calendarEventId) ||
-            (note.noteKind === 'mention' && previous.length > 0)
-          ? 'mention'
-          : 'meeting';
+        : (note.noteKind ?? 'meeting');
   await db.notes.update(noteId, {
     personIds: personId ? [personId] : [],
     matchStatus: personId ? 'confirmed' : 'rejected',

@@ -2,7 +2,15 @@ import type { User } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { draftMessage, evaluateImmediateSuggestions } from './brief';
-import { ingestNote, namedPeopleLabel, parseDueHint, previewNoteMatch, rematchNote } from './notes';
+import {
+  ingestNote,
+  movedWords,
+  namedPeopleLabel,
+  parseDueHint,
+  previewNoteMatch,
+  refileNoteAsMention,
+  rematchNote,
+} from './notes';
 import { upsertPerson } from './people';
 
 const user: User = {
@@ -522,6 +530,135 @@ describe('a note about someone the student never messaged', () => {
     expect((await db.chats.where('personId').equals(maya.id).toArray()).map((c) => c.stage)).toEqual([
       'completed',
     ]);
+  });
+});
+
+describe('a note records a note (NU-9, PL-14)', () => {
+  const chatAt = async (personId: string, stage: 'replied' | 'completed') => {
+    const at = '2026-09-20T12:00:00.000Z';
+    await db.chats.add({
+      id: `c-${personId}`,
+      userId: user.id,
+      personId,
+      stage,
+      stageEnteredAt: at,
+      source: 'manual',
+      goalTags: [],
+      bumpCount: 0,
+      priority: 2,
+      createdAt: at,
+      updatedAt: at,
+    });
+    return `c-${personId}`;
+  };
+
+  it('a bare note with the person picked invents no meeting, no stage, no touch and no thank-you', async () => {
+    await db.users.update(user.id, { onboardingCompletedAt: '2026-09-01T00:00:00.000Z' });
+    const u = (await db.users.get(user.id))!;
+    const priya = await person('Priya Nair', 'priya@stripe.com', 'Stripe');
+    const before = (await db.people.get(priya.id))!;
+    const n = await ingestNote(
+      u,
+      {
+        source: 'manual',
+        personIds: [priya.id],
+        occurredAt: NOW.toISOString(),
+        text: 'Met at the career fair, said to email in the fall',
+      },
+      NOW,
+    );
+    expect(n.noteKind).toBe('mention');
+    expect(n.title).toBe('Note about Priya Nair');
+    expect(await db.chats.where('personId').equals(priya.id).count()).toBe(0);
+    expect(await db.touchpoints.where('personId').equals(priya.id).count()).toBe(0);
+    expect(await db.notifications.count()).toBe(0);
+    const after = (await db.people.get(priya.id))!;
+    expect(after.strength).toBe(before.strength);
+    expect(after.lastInteractionAt).toBe(before.lastInteractionAt);
+    await evaluateImmediateSuggestions(u.id, { personId: priya.id }, NOW);
+    expect(
+      await db.suggestions
+        .where('personId')
+        .equals(priya.id)
+        .filter((x) => x.kind === 'thank_you')
+        .count(),
+    ).toBe(0);
+  });
+
+  it('a note that says a call happened keeps its effects: the chat moves, and Undo puts it back', async () => {
+    await db.users.update(user.id, { onboardingCompletedAt: '2026-09-01T00:00:00.000Z' });
+    const u = (await db.users.get(user.id))!;
+    const hannah = await person('Hannah Brooks', 'hannah@figma.com', 'Figma');
+    const chatId = await chatAt(hannah.id, 'replied');
+    const n = await ingestNote(
+      u,
+      {
+        source: 'manual',
+        personIds: [hannah.id],
+        occurredAt: NOW.toISOString(),
+        text: 'Talked with Hannah about moving from design to PM. She suggested a product course.',
+      },
+      NOW,
+    );
+    expect(n.noteKind).toBe('meeting');
+    expect((await db.chats.get(chatId))!.stage).toBe('completed');
+    // Undo is the same step the Drafts and person pages use for a note filed as a meeting by mistake
+    expect(await refileNoteAsMention(u, n.id, NOW)).toBe(true);
+    const chat = (await db.chats.get(chatId))!;
+    expect(chat.stage).toBe('replied');
+    expect(chat.completedAt).toBeUndefined();
+    expect((await db.notes.get(n.id))!.noteKind).toBe('mention');
+    // what she said stays on her page
+    expect(await db.facts.where('personId').equals(hannah.id).count()).toBeGreaterThan(0);
+  });
+
+  it('choosing who a note was with does not turn a bare note into a meeting', async () => {
+    const priya = await person('Priya Nair', 'priya@stripe.com', 'Stripe');
+    const n = await ingestNote(
+      user,
+      { source: 'manual', occurredAt: NOW.toISOString(), text: 'Met at the career fair, said to email in the fall' },
+      NOW,
+    );
+    expect(n.matchStatus).toBe('unmatched');
+    await rematchNote(user, n.id, priya.id, NOW);
+    expect((await db.notes.get(n.id))!.noteKind).toBe('mention');
+    expect(await db.chats.where('personId').equals(priya.id).count()).toBe(0);
+    expect(await db.touchpoints.where('personId').equals(priya.id).count()).toBe(0);
+  });
+
+  it('PL-14: the toast says what a note moved, and nothing when nothing moved', () => {
+    expect(movedWords('Hannah', 'replied', 'completed')).toBe(' Moved Hannah to Completed.');
+    expect(movedWords('Priya', undefined, 'completed')).toBe(' Added Priya to Completed.');
+    expect(movedWords('Hannah', 'completed', 'completed')).toBe('');
+    expect(movedWords('Hannah', 'replied', undefined)).toBe('');
+  });
+
+  it('PL-16: a first name only one person has is that person, so the page can save in one click', async () => {
+    const hannah = await person('Hannah Brooks', 'hannah@figma.com', 'Figma');
+    await person('Omar Haddad', 'omar@ramp.com', 'Ramp');
+    const people = await db.people.toArray();
+    const text = 'Talked with Hannah about moving from design to PM.';
+    expect(previewNoteMatch(text, people, user)).toMatchObject({ kind: 'person', person: { id: hannah.id } });
+    // two Hannahs is still a question
+    await person('Hannah Lee', 'hlee@stripe.com', 'Stripe');
+    const both = await db.people.toArray();
+    expect(previewNoteMatch(text, both, user).kind).toBe('several');
+  });
+
+  it('the student saying they talked makes it a meeting', async () => {
+    const priya = await person('Priya Nair', 'priya@stripe.com', 'Stripe');
+    const n = await ingestNote(
+      user,
+      {
+        source: 'manual',
+        personIds: [priya.id],
+        occurredAt: NOW.toISOString(),
+        talked: true,
+        text: 'Met at the career fair, said to email in the fall',
+      },
+      NOW,
+    );
+    expect(n.noteKind).toBe('meeting');
   });
 });
 

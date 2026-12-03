@@ -1037,6 +1037,11 @@ interface ToastItem {
   ttl?: number;
   /** keep the toast when the page changes (it announces what the new page shows) */
   sticky?: boolean;
+  /**
+   * What the toast is about ("draft:abc", "warm-up:abc"). A newer toast about the same thing replaces the earlier one,
+   * even one with an Undo button: two Undo buttons for one action are a question (audit PL-23).
+   */
+  about?: string;
   /** a countdown: the text is made again each second from the whole seconds left until `until` (a time in ms) */
   live?: { until: number; text: (secondsLeft: number) => string };
   at: number;
@@ -1051,11 +1056,14 @@ function ToastText({ t }: { t: ToastItem }) {
     const i = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(i);
   }, [live]);
-  // announced once, when it appears: a screen reader does not read out every second of the count
-  return t.live ? (
-    <span aria-live="off">{t.live.text(Math.max(0, Math.ceil((t.live.until - now) / 1000)))}</span>
-  ) : (
-    <>{t.text}</>
+  // announced once, when it appears (audit PL-25): the seconds are drawn for the eye and hidden from a screen reader,
+  // which hears the sentence as it was when the toast came up; the "Sent" that follows is its own toast
+  if (!t.live) return <>{t.text}</>;
+  return (
+    <>
+      <span aria-hidden="true">{t.live.text(Math.max(0, Math.ceil((t.live.until - now) / 1000)))}</span>
+      <span className="sr-only">{t.live.text(Math.max(0, Math.ceil((t.live.until - t.at) / 1000)))}</span>
+    </>
   );
 }
 const ToastCtx = createContext<{
@@ -1084,7 +1092,9 @@ export function toastLife(t: Pick<ToastItem, 'working' | 'action' | 'ttl' | 'liv
 }
 /** What is left to show after `next` is raised: the earlier plain toasts go, the earlier ones with a button stay. */
 export function stackToasts(items: ToastItem[], next: ToastItem): ToastItem[] {
-  const stacked = [...items.filter((x) => x.action), next];
+  // a toast about the same thing as the new one is the one it replaces, buttons or not
+  const kept = next.about ? items.filter((x) => x.about !== next.about) : items;
+  const stacked = [...kept.filter((x) => x.action), next];
   const withButton = stacked.filter((x) => x.action);
   const over = withButton.slice(0, Math.max(0, withButton.length - MAX_ACTION_TOASTS));
   return stacked.filter((x) => !over.includes(x));

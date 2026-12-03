@@ -17,6 +17,7 @@ import {
   callsMonth,
   callsWeek,
   callsWithNotes,
+  FUNNEL_NOTE,
   monthStart,
   outreachFunnel,
   type WeekCall,
@@ -115,7 +116,9 @@ export function WeekCalendar({ userId }: { userId: string }) {
               </dd>
             </div>
           ))}
-          <p className="col-span-3 pt-2 text-[12px] text-ink-3">The last 30 days.</p>
+          <p className="col-span-3 pt-2 text-[12px] text-ink-3" data-testid="chats-funnel-note">
+            {FUNNEL_NOTE}
+          </p>
         </dl>
       )}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">

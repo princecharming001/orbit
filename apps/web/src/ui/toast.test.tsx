@@ -52,6 +52,23 @@ const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const undo = (onClick = () => {}) => ({ label: 'Undo', onClick });
 
 describe('toasts', () => {
+  it('PL-23: a newer toast about the same thing replaces the earlier one, even one with an Undo', () => {
+    act(() => void toast.push({ text: 'Back to the suggested text.', action: undo(), about: 'draft:d1' }));
+    act(() => void toast.push({ text: 'Your changes are kept in the draft.', action: undo(), about: 'draft:d1' }));
+    expect(shown()).toEqual(['Your changes are kept in the draft.']);
+    expect(host.querySelectorAll('button').length).toBe(2); // one Undo and the close button
+    // something else keeps its own Undo
+    act(() => void toast.push({ text: 'Removed Stripe from your targets.', action: undo(), about: 'target:s' }));
+    expect(shown()).toHaveLength(2);
+  });
+
+  it('stackToasts keeps toasts with no subject apart, as before', () => {
+    const a = { id: 1, at: 0, text: 'a', action: undo() };
+    const b = { id: 2, at: 0, text: 'b', action: undo() };
+    expect(stackToasts([a], b).map((x) => x.id)).toEqual([1, 2]);
+    expect(stackToasts([{ ...a, about: 'x' }], { ...b, about: 'x' }).map((x) => x.id)).toEqual([2]);
+  });
+
   it('keeps every Undo: a later toast never takes an earlier one away', async () => {
     act(() => void toast.push({ text: 'Removed Stripe from your targets.', action: undo() }));
     act(() => void toast.push({ text: 'Removed Figma from your targets.', action: undo() }));

@@ -146,6 +146,13 @@ export async function callsWithNotes(
   return out;
 }
 
+/**
+ * What the strip counts, said under it (audit PL-4): people written to through Orbit, and the replies and calls that
+ * followed. A chat the student started elsewhere is on the board, not in these numbers, so the strip never reads as
+ * a contradiction of the board or of the calls under it.
+ */
+export const FUNNEL_NOTE = 'Counts what you sent through Orbit in the last 30 days.';
+
 export interface OutreachFunnel {
   /** people written to first in the window */
   wrote: number;

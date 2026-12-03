@@ -521,8 +521,11 @@ describe('meeting language', () => {
       'Quick call with Maya today. She offered to refer me.',
       'just talked to maya from figma, she said the new grad process opens in august which i need to do by tomorrow',
       'Lena said the team takes interns every summer.',
-      'Met Sarah at the career fair on Tuesday.',
       'Coffee chat. Great advice on interviews.',
+      // a conversation the student had, in their own words (PL-14)
+      'Talked with Hannah about moving from design to PM.',
+      'We met for coffee on Tuesday.',
+      'Met with Lena at the library.',
     ])
       expect(noteSaysMet(t), t).toBe(true);
     for (const t of [
@@ -531,6 +534,9 @@ describe('meeting language', () => {
       'Set up a call with Tom about the internship',
       'Remind me to ask Priya what she said about the role',
       'Sarah Chen works at Notion on the payments team',
+      // meeting someone in passing is a note, not a meeting (NU-9): no stage, no closeness, no thank-you
+      'Met Sarah at the career fair on Tuesday.',
+      'Met at the career fair, said to email in the fall',
     ])
       expect(noteSaysMet(t), t).toBe(false);
     expect(noteIsPlanOnly('Need to email her about a referral')).toBe(true);
