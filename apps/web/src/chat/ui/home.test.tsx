@@ -255,6 +255,16 @@ describe('the home: connect your apps', () => {
     expect($('[data-testid="connect-strip"]')).toBeNull();
   });
 
+  it('people who came in from a LinkedIn file mean LinkedIn is in: no Connect LinkedIn, even with no saved record (V-14)', async () => {
+    await db.people.bulkPut([2, 3].map((i) => fixturePerson(i, { userId, sources: ['linkedin_csv'] })));
+    await mount();
+    expect($('[data-testid="connect-status-linkedin"]')?.textContent?.trim()).toBe('Connected');
+    expect($('[data-testid="connect-linkedin"]')).toBeNull();
+    expect($('[data-testid="connect-strip"]')?.textContent).not.toMatch(/Connect LinkedIn/);
+    // Gmail is still there to connect
+    expect($('[data-testid="connect-gmail"]')).not.toBeNull();
+  });
+
   it('where Google sign-in is not set up, shows Gmail as coming soon and never asks for it', async () => {
     await clearPrefs();
     await mount();
