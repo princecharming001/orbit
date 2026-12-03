@@ -25,6 +25,8 @@ const load = {
   NotesNew: whenOnline(() => import('./NotesNew').then((m) => ({ default: m.NotesNew }))),
   SendManyPage: whenOnline(() => import('./SendMany').then((m) => ({ default: m.SendManyPage }))),
   RolesPage: whenOnline(() => import('./Roles').then((m) => ({ default: m.RolesPage }))),
+  AuthApp: whenOnline(() => import('./AuthApp').then((m) => ({ default: m.AuthApp }))),
+  AuthDone: whenOnline(() => import('./AuthDone').then((m) => ({ default: m.AuthDone }))),
 };
 export const Landing = lazy(load.Landing);
 export const LogInPage = lazy(load.LogInPage);
@@ -42,6 +44,18 @@ export const FriendsPage = lazy(load.FriendsPage);
 export const SendManyPage = lazy(load.SendManyPage);
 export const NotesNew = lazy(load.NotesNew);
 export const RolesPage = lazy(load.RolesPage);
+export const AuthApp = lazy(load.AuthApp);
+export const AuthDone = lazy(load.AuthDone);
+
+/**
+ * The signed-in app (components/AppShellRoot.tsx): the shell with the chat engine behind it, the chat at "/" and the
+ * account sync. One download, started when someone starts the demo, opens setup or signs in (or at once on a
+ * start-up that finds a student already signed in, main.tsx), never with the landing page.
+ */
+export const loadApp = whenOnline(() => import('../components/AppShellRoot'));
+export const AppShellRoot = lazy(() => loadApp().then((m) => ({ default: m.AppShellRoot })));
+export const ChatWithPanel = lazy(() => loadApp().then((m) => ({ default: m.ChatWithPanel })));
+export const AccountSync = lazy(() => loadApp().then((m) => ({ default: m.AccountSync })));
 
 let preloaded = false;
 /**

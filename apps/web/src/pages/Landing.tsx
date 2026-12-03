@@ -3,24 +3,39 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Gauge, HardDrive, Minus, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Logo } from '../components/AppShell';
+import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
+import { Logo } from '../components/Logo';
 import { BoardPreview, DraftsPreview, Point, PrepShowcase, Stage } from '../components/landing/Showcase';
 import { TrustedBy } from '../components/landing/TrustedBy';
 import { db } from '../db/schema';
-import { createLocalUser, leaveDemoForOwnSetup, savedProfiles } from '../engine/account';
-import { DEMO_USER_ID, demoResetPrompt, loadDemo } from '../engine/demo';
 import { demoFace } from '../engine/demoFaces';
+import { DEMO_USER_ID, demoResetPrompt } from '../engine/demoUser';
+import { savedProfiles } from '../engine/savedProfiles';
 import { startGoogleSignIn } from '../integrations/orbitApi';
 import { envGoogleClientId } from '../integrations/prefs';
-import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
-import { whenOnline } from '../state/useOnline';
-import { Avatar, Button, Chip, cx, Spinner } from '../ui';
+import { useAccount } from '../state/useAccount';
+import { isOffline, whenOnline } from '../state/useOnline';
+import { Avatar, Button, Chip, cx, Spinner, useToast } from '../ui';
+import { loadApp } from './lazyPages';
 import { onboardingPath } from './onboardingPath';
 
 // the interactive map draws on a canvas with the app's map engine: loaded after the page itself (and, with no
 // connection, once there is one)
 const NetworkDemo = lazy(whenOnline(() => import('../components/landing/NetworkDemo')));
+
+// Nothing the demo, setup or the app itself need is downloaded with this page (a visitor who only reads it never pays
+// for the engine): each is fetched by `import()` the first time it is wanted, and on a good connection a little
+// ahead of that (`warm`, below)
+const loadDemoEngine = () => import('../engine/demo');
+const loadAccountEngine = () => import('../engine/account');
+
+/** Fetch the code the demo and setup will ask for, so pressing the button finds it already here. Safe to call often. */
+function warm(): void {
+  void loadApp().catch(() => undefined);
+  void loadDemoEngine().catch(() => undefined);
+  void loadAccountEngine().catch(() => undefined);
+}
 
 export function Landing() {
   const nav = useNavigate();
@@ -37,6 +52,40 @@ export function Landing() {
   const resolving = loading || !stored || stored.for !== userId;
   const user = resolving ? undefined : (stored?.user ?? undefined);
   const [busy, setBusy] = useState<string | undefined>();
+  const toast = useToast();
+  // Once the page is up and the browser idle, on a connection that is not slow or metered, the code behind the buttons
+  // downloads in the background; otherwise it waits for a press (or the pointer arriving on a button).
+  useEffect(() => {
+    if (!import.meta.env.PROD) return;
+    const c = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (c?.saveData || (c?.effectiveType && c.effectiveType !== '4g')) return;
+    const w = window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
+    const t = setTimeout(
+      () => (w.requestIdleCallback ? w.requestIdleCallback(warm, { timeout: 4000 }) : warm()),
+      1500,
+    );
+    return () => clearTimeout(t);
+  }, []);
+  /**
+   * Run a press's first step, the download of the engine. If it cannot be had (no connection, or a deploy replaced the
+   * file since this page opened) the pill clears at once and the student is told, never left on "Preparing demo": a
+   * deploy loads the new page once.
+   */
+  const withEngine = async <T,>(load: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await load();
+    } catch (e) {
+      setBusy(undefined);
+      if (isStaleChunk(e) && reloadOnce()) return undefined;
+      toast.push({
+        text: isOffline()
+          ? "You're offline. Try again when you're back online."
+          : "That didn't load. Check your connection and try again.",
+        tone: 'bad',
+      });
+      return undefined;
+    }
+  };
   // the page promises only what this build does: Gmail and Calendar only when this build can connect them
   const google = !!envGoogleClientId();
   const onboarded = !!(userId && user?.onboardingCompletedAt);
@@ -49,7 +98,11 @@ export function Landing() {
     const prompt = demoResetPrompt(user);
     if (prompt && !window.confirm(prompt)) return;
     setBusy('Preparing demo…');
-    const u = await loadDemo({ reset: true, onProgress: (m) => setBusy(`${m}…`) });
+    // the app's own code downloads while the demo is built, so it is here when the demo opens
+    void loadApp().catch(() => undefined);
+    const engine = await withEngine(loadDemoEngine);
+    if (!engine) return;
+    const u = await engine.loadDemo({ reset: true, onProgress: (m) => setBusy(`${m}…`) });
     // The end-to-end tests save the demo here, as it was just built and before the app opens on it, and put that copy
     // back in later tests instead of building it again (e2e/demoSnapshot.ts). Only under automation.
     if (navigator.webdriver)
@@ -62,7 +115,9 @@ export function Landing() {
     // the demo holds nothing of the student's: their own setup replaces it
     if (isDemo) {
       setBusy('Clearing the demo…');
-      const u = await leaveDemoForOwnSetup();
+      const engine = await withEngine(loadAccountEngine);
+      if (!engine) return;
+      const u = await engine.leaveDemoForOwnSetup();
       await setUserId(u.id);
       nav(onboardingPath(2));
       return;
@@ -71,7 +126,9 @@ export function Landing() {
     if (onboarded) return nav('/');
     if (midSetup && user) return nav(onboardingPath(user.onboardingStep));
     setBusy('Creating your space…');
-    const u = await createLocalUser();
+    const engine = await withEngine(loadAccountEngine);
+    if (!engine) return;
+    const u = await engine.createLocalUser();
     await setUserId(u.id);
     nav(onboardingPath(2));
   };
@@ -84,14 +141,29 @@ export function Landing() {
         : 'Get started';
   const primaryCta = (size: 'md' | 'lg' = 'md', variant: 'dark' | 'secondary' = 'dark') =>
     resolving ? null : (
-      <Button size={size} variant={variant} onClick={start} disabled={!!busy}>
+      <Button
+        size={size}
+        variant={variant}
+        onClick={start}
+        onPointerEnter={warm}
+        onFocus={warm}
+        disabled={!!busy}
+      >
         {startLabel}
       </Button>
     );
   // offered mid-setup too: demo() asks before it discards the setup
   const demoCta = (size: 'md' | 'lg' = 'md', className?: string) =>
     resolving || onboarded ? null : (
-      <Button size={size} variant="secondary" onClick={demo} disabled={!!busy} className={className}>
+      <Button
+        size={size}
+        variant="secondary"
+        onClick={demo}
+        onPointerEnter={warm}
+        onFocus={warm}
+        disabled={!!busy}
+        className={className}
+      >
         {/* the full progress message is in the status pill at the bottom; the button stays its own width */}
         {busy ? (
           <>

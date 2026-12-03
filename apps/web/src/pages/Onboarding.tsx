@@ -43,10 +43,10 @@ import {
   useState,
 } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Logo } from '../components/AppShell';
 import { ImportProgress } from '../components/account/ImportProgress';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
+import { Logo } from '../components/Logo';
 import {
   ObBack,
   ObHeader,

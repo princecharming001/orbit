@@ -1,26 +1,10 @@
-import type { ChatStage } from '@orbit/core';
 import { useEffect, useRef, useState } from 'react';
 import { QUIET_DAYS, wentQuiet } from '../../engine/pipeline';
 import { cx } from '../../ui';
+import { STAGE_COLOR } from './stageColor';
 
 // the rule lives in the engine so the chat, Drafts and People share it; re-exported for the pages that show it
-export { QUIET_DAYS, wentQuiet };
-
-/** One colour per stage: the board's column dots, the stage legend, the map's stage rings and the person page. */
-export const STAGE_COLOR: Record<ChatStage, string> = {
-  identified: '#a59f97',
-  warming: '#c07a14',
-  outreach_sent: '#2b59ff',
-  replied: '#00733a',
-  scheduling: '#2b59ff',
-  scheduled: '#00733a',
-  completed: '#00733a',
-  followed_up: '#00733a',
-  nurturing: '#4f4b45',
-  declined: '#c62a1f',
-  no_response: '#a59f97',
-  archived: '#d6d3cf',
-};
+export { QUIET_DAYS, STAGE_COLOR, wentQuiet };
 
 export function StrengthDots({
   v,

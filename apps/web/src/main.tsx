@@ -4,11 +4,13 @@ import { App } from './App';
 import { fakeEngineRequest } from './chat/testing/flag';
 import type { ChatEngine } from './chat/types';
 import { reloadOnce } from './components/ErrorBoundary';
+import { CURRENT_USER_KEY } from './db/currentUser';
 import { db } from './db/schema';
 import { installErrorReporting } from './errorReport';
 import { framedByAnotherSite, showOpenOrbitLink } from './frameGuard';
 import { isAccountMode, loadSession } from './integrations/orbitApi';
 import { loadPrefs } from './integrations/prefs';
+import { loadApp } from './pages/lazyPages';
 import { watchForNewVersion } from './staleTab';
 import './styles/index.css';
 
@@ -28,6 +30,19 @@ function startup(): void {
 
   // A tab left open across a deploy loads the new version when the student comes back to it (src/staleTab.ts)
   if (import.meta.env.PROD && !navigator.webdriver) watchForNewVersion();
+
+  // A student who is already signed in opens straight into the app, whose code is not part of this first download:
+  // it starts now, beside the page starting, instead of after the first screen has found out who is signed in. The
+  // landing page and the pages before sign-in do not need it, so they do not ask for it.
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+  const path = location.pathname.startsWith(base)
+    ? location.pathname.slice(base.length) || '/'
+    : location.pathname;
+  if (!/^\/(welcome|login|remove-me|auth|onboarding)(\/|$)/.test(path))
+    void db.kv
+      .get(CURRENT_USER_KEY)
+      .then((row) => (row ? loadApp() : undefined))
+      .catch(() => undefined);
 
   // End-to-end tests drive live changes (someone new, a stage change) through the same database the app reads.
   if (navigator.webdriver) (window as unknown as { __orbitDb: typeof db }).__orbitDb = db;

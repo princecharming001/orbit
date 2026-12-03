@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Logo } from '../components/AppShell';
+import { Logo } from '../components/Logo';
 import { ObHeader, ObPrimary, ObQuiet } from '../components/onboarding/OnboardingLayout';
 import { getCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
