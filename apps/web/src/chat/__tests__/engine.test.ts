@@ -7,6 +7,7 @@ import { clearPrefs, writePrefs } from '../../integrations/prefs';
 import { z } from '../../zod';
 import { createChatEngine } from '../agent';
 import { makeChatClient, setChatClientFactoryForTests } from '../agent/client';
+import { WHO_TODAY_LEAD } from '../agent/routePick';
 import { ChatStore, unpairedToolUses } from '../agent/store';
 import { type FakeAnthropic, messageRequests, scriptedFetch } from '../test/fakeAnthropic';
 import { makeStubRegistry, type StubRegistry } from '../test/stubRegistry';
@@ -176,7 +177,9 @@ describe('router mode', () => {
     const c = await engine.startConversation({ temporary: false });
     const events: TurnEvent[] = [];
     await engine.runChip(c.id, 'who-today', (e) => events.push(e));
-    expect(kinds(events)).toEqual(['tool_start', 'tool_result', 'done']);
+    // the brief comes with one line that says what it is, the same line the typed question gets
+    expect(kinds(events)).toEqual(['text', 'tool_start', 'tool_result', 'done']);
+    expect(events[0]).toMatchObject({ type: 'text', delta: WHO_TODAY_LEAD });
     expect(stub.calls[0]).toMatchObject({ name: 'get_today_brief', input: {} });
     expect(stub.calls[0]!.ctx.caller).toBe('ui');
     const { messages } = await engine.loadConversation(c.id);

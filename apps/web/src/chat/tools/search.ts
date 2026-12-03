@@ -65,6 +65,7 @@ const role = z
       .optional()
       .describe('This level or above ("senior people": senior).'),
     founder: z.boolean().optional().describe('true for founders and co-founders.'),
+    exceptTitles: z.array(z.string()).optional().describe('Words that rule a title out ("manager").'),
   })
   .strict()
   .describe('What they do.');
@@ -776,6 +777,29 @@ export async function resolveCompanyNames(
   return { spec: { ...spec, positions } };
 }
 
+/**
+ * "Engineers at Figma" are the people who build: an Engineering Manager or an Analytics Engineer is another job, listed
+ * only when the student asks for it. Titles with these words are ruled out of a plain ask for engineers.
+ */
+const NOT_ENGINEERS = ['manager', 'director', 'analytics', 'sales', 'solutions'];
+
+/** The spec with that default set on a position that asks for engineers and nothing narrower. */
+export function withoutEngineeringNeighbours(spec: QuerySpec): QuerySpec {
+  const said = `${spec.ask ?? ''}`.toLowerCase();
+  if (!spec.positions?.some((p) => p.role?.families?.includes('engineering') && !p.role.exceptTitles))
+    return spec;
+  const positions = spec.positions.map((p) => {
+    const r = p.role;
+    if (!r?.families?.includes('engineering') || r.exceptTitles || p.negate) return p;
+    // only the kind of work was asked for: no title, no level, no other kind beside it
+    if (r.titles?.length || r.seniority?.length || r.seniorityAtLeast || r.founder) return p;
+    if (r.families.some((f) => f !== 'engineering' && f !== 'data_ml')) return p;
+    const except = NOT_ENGINEERS.filter((w) => !new RegExp(`\\b${w}`).test(said));
+    return except.length ? { ...p, role: { ...r, exceptTitles: except } } : p;
+  });
+  return { ...spec, positions };
+}
+
 /** Words that say the student asked about a school or the people who went to one. */
 const SCHOOL_SAID =
   /\b(alum(?:s|ni|na|nus)?|grads?|graduates?|classmates?|schools?|college|university|uni|campus|went to|studied at|class of|alma mater)\b/i;
@@ -879,7 +903,7 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
   // fits a single company is searched under that company's own name
   const resolved = await resolveCompanyNames(input, ctx);
   if ('clarify' in resolved) return resolved.clarify;
-  input = resolved.spec;
+  input = withoutEngineeringNeighbours(resolved.spec);
   // who someone is, read from names: a first pass reads everyone who passes the filters in a line each (a hundred or
   // so names to one call), and the close read goes to the ones it picks. No call per person.
   const byName = (input.criteria ?? []).some((c) => (c.need ?? 'must') === 'must' && isNameRead(c.text));

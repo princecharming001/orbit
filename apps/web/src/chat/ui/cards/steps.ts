@@ -222,9 +222,25 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
       return [];
     }
     case 'company': {
-      const { name, people, target } = readCompany(d);
+      const { name, people, target, focus, known, ways } = readCompany(d);
       if (!name) return [];
       const steps: NextStep[] = [];
+      // a company Orbit has nothing on is never put on the targets from here: a slip would become one
+      if (known === false) return steps;
+      if (focus === 'intro') {
+        // a way in: write to the person there, or ask the person who can introduce the student
+        const asks = ways
+          .filter((w) => w.kind !== 'cold')
+          .slice(0, 2)
+          .map((w) =>
+            w.kind === 'warm' && w.via
+              ? askForIntro(w.via.name, w.person.displayName, w.via.id, w.person.id)
+              : writeTo(w.person.displayName, undefined, w.person.id),
+          );
+        steps.push(...asks);
+        if (!target) steps.push(addTarget(name));
+        return steps;
+      }
       if (people[0]) steps.push(writeTo(people[0].displayName, undefined, people[0].id));
       if (people.length >= 2) {
         const each = writeToEach(

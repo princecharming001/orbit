@@ -431,6 +431,11 @@ function checkRole(
   if (!spec) return 'yes';
   const parts: Answer[] = [];
   const hasTitle = !!role.title;
+  // "engineers" are not the engineering managers or the analytics engineers, unless those were asked for
+  if (spec.exceptTitles?.length && hasTitle) {
+    const t = ` ${normalizeTitle(role.title ?? '')} `;
+    if (spec.exceptTitles.some((w) => w.trim() && t.includes(` ${normalizeTitle(w).trim()} `))) return 'no';
+  }
   if (c.families) {
     const inKind = role.families.some((f) => c.families!.has(f));
     const maybeKind = role.maybe.some((f) => c.families!.has(f));

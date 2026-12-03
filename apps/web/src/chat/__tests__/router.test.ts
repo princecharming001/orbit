@@ -154,9 +154,9 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
   ['put Lena in declined', 'move_pipeline_stage', { personId: 'p6', stage: 'declined' }],
   ['Dan replied', 'move_pipeline_stage', { personId: 'p3', stage: 'replied' }],
   // routes
-  ['who can introduce me to Stripe', 'find_routes', { company: 'Stripe' }],
+  ['who can introduce me to Stripe', 'find_routes', { company: 'Stripe', intro: true }],
   ['routes to Priya', 'find_routes', { personId: 'p1' }],
-  ['how do I reach Ramp', 'find_routes', { company: 'Ramp' }],
+  ['how do I reach Ramp', 'find_routes', { company: 'Ramp', intro: true }],
   ['who do I know at Goldman Sachs', 'find_routes', { company: 'Goldman Sachs' }],
   // several people picked on a card
   ['find warm routes to each of: Priya Patel and Elena Cohen', 'find_routes', { personIds: ['p1', 'p7'] }],
@@ -249,10 +249,10 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
   ['mutual connections with Priya', 'get_mutual_connections', { personId: 'p1' }],
   ['who do I know who knows Sofia', 'get_mutual_connections', { personId: 'p5' }],
   ['who knows someone at Stripe', 'find_routes', { company: 'Stripe' }],
-  ['warm intro to Stripe', 'find_routes', { company: 'Stripe' }],
-  ['warm intros into Ramp', 'find_routes', { company: 'Ramp' }],
+  ['warm intro to Stripe', 'find_routes', { company: 'Stripe', intro: true }],
+  ['warm intros into Ramp', 'find_routes', { company: 'Ramp', intro: true }],
   ['who could warmly introduce me to Mei', 'find_routes', { personId: 'p4' }],
-  ['who can get me a warm intro at Figma', 'find_routes', { company: 'Figma' }],
+  ['who can get me a warm intro at Figma', 'find_routes', { company: 'Figma', intro: true }],
 ];
 
 /** utterance, expected href */

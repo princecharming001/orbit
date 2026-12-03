@@ -6,6 +6,7 @@ import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
 import { readDraftAsk } from './draftAsk';
 import { type MatchablePerson, rankPerson, resolvePerson } from './people-match';
+import { WHO_TODAY_LEAD } from './routePick';
 import {
   asksClosest,
   asksSendMany,
@@ -22,6 +23,7 @@ import {
   termAsked,
   usableCompany,
 } from './routerAsks';
+import { routeFind } from './routerFind';
 import { followUp, pronounChoices, resolveReferences } from './routerFollowUp';
 import { mentioned, NOT_A_NAME, routeEarly, routeMore } from './routerMore';
 import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
@@ -67,6 +69,10 @@ export interface RouterContext {
   hidden?: MatchablePerson[];
   /** known company names (target companies and organizations), for "routes to <company>" */
   companies: string[];
+  /** what each of those companies does ("Investment banking"), for an ask by field ("who do I know in finance") */
+  orgs?: { name: string; industry?: string }[];
+  /** the Chats page's strip: first messages written, replies and calls booked in the last 30 days */
+  funnel?: { wrote: number; replied: number; booked: number };
   /** open cards (the ones in Drafts), so "snooze Priya's card" can name one */
   cards?: { id: string; personId?: string; kind: string }[];
   /** the student's drafts that are not sent yet (draft, failed, handed_off), newest first, with their text */
@@ -82,7 +88,7 @@ export interface RouterContext {
   /** open promises the student made (action items), for "I sent Priya my resume" */
   actionItems?: { id: string; personId?: string; text: string }[];
   /** target companies, for "make Evercore top priority" or "drop Figma" */
-  targets?: { id: string; name: string }[];
+  targets?: { id: string; name: string; priority?: number; closed?: boolean }[];
   /** Discover's recommendations, for "save Priya for later" */
   recs?: { id: string; personId: string; status: string }[];
   /** LinkedIn warm-ups in progress, with the next step's id */
@@ -880,13 +886,29 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     };
   }
 
+  // finding people and ways in: a job at a company, a field, a company said short or with a slip, a way in to a
+  // company, the numbers about replies and the network, who to ask for a referral or follow up with (routerFind.ts)
+  {
+    const r = routeFind(text, ctx, { viaTool, choose, person });
+    if (r) return r;
+  }
+
   // today's brief
   if (
     /^(today|brief|my brief|my day|agenda|who should i (message|write to|reach out to|contact|email|follow up with|talk to)( today| first| next)?|who'?s next|what'?s? (on|up|new|next)( today| for today)?|what (is|should i do|do i do|do i have)( on| today| for today| now)*|show (me )?(today|my day|the brief)|start my day|plan for today|to ?do)$/i.test(
       lower,
     )
   )
-    return viaTool('get_today_brief', {}, undefined, 'show the brief');
+    return viaTool(
+      'get_today_brief',
+      {},
+      /^who should i (message|write to|reach out to|contact|email|talk to)( today| first| next)?$/i.test(
+        lower,
+      )
+        ? WHO_TODAY_LEAD
+        : undefined,
+      'show the brief',
+    );
 
   // what a stage means (before the judgement check: "explain" is otherwise a model word)
   {
@@ -1299,13 +1321,24 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     const m = text.match(
       /^(?:add|put)\s+(.+?)\s+(?:to|on|as)\s+(?:my\s+)?(?:target companies|target company|targets|target list|a target|target)$/i,
     );
-    if (m)
+    if (m) {
+      const said = m[1]!.trim();
+      const quoted = /^["“'‘].+["”'’]$/.test(said);
+      const bare = said.replace(/^["“'‘]|["”'’]$/g, '');
+      // a slip of a company the student has ("add gooldman") is asked about, never added as a company of its own
+      const near = quoted || /,|\band\b/i.test(bare) ? undefined : nearCompany(bare, ctx.companies);
+      if (near)
+        return choose(`I don't have a company called ${bare}.`, `Did you mean ${near}?`, [
+          { label: `Yes, ${near}`.slice(0, 28), message: `Add ${near} to my target companies` },
+          { label: `No, ${bare}`.slice(0, 28), message: `Add "${bare}" to my target companies` },
+        ]);
       return viaTool(
         'manage_target_company',
-        { action: 'add', names: m[1]!.trim() },
+        { action: 'add', names: bare },
         undefined,
         'add a target company',
       );
+    }
   }
 
   // go to a page

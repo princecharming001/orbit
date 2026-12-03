@@ -1,4 +1,5 @@
 import { db } from '../../db/schema';
+import { outreachFunnel } from '../../engine/callsWeek';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { DEMO_USER_ID } from '../../engine/demo';
 import { activeGoals } from '../../engine/goals';
@@ -19,19 +20,27 @@ export async function routerContextFor(
   userId: string,
   now: Date,
 ): Promise<Omit<RouterContext, 'registry' | 'thread'>> {
-  const [all, companies, extra, user, more, settings] = await Promise.all([
+  const [all, companies, extra, user, more, settings, orgs, funnel] = await Promise.all([
     db.people.where('userId').equals(userId).toArray(),
     companiesFor(userId),
     routerExtras(userId, now),
     db.users.get(userId),
     routerMore(userId),
     db.settings.get(userId),
+    db.organizations.toArray(),
+    outreachFunnel(userId, now).catch(() => undefined),
   ]);
   const humans = all.filter((p) => p.isHuman);
+  const named = new Set(companies.map((c) => c.toLowerCase()));
   return {
     people: humans.filter((p) => !p.hiddenAt),
     hidden: humans.filter((p) => !!p.hiddenAt),
     companies,
+    // what each company does, for the ones the student knows (an ask by field: "who do I know in finance")
+    orgs: orgs
+      .filter((o) => !!o.industry && named.has(o.name.toLowerCase()))
+      .map((o) => ({ name: o.name, industry: o.industry })),
+    funnel,
     ...extra,
     ...more,
     now,
@@ -160,7 +169,12 @@ async function routerMore(userId: string) {
   ]);
   return {
     actionItems: items.map((a) => ({ id: a.id, personId: a.personId, text: a.text })),
-    targets: targets.map((t) => ({ id: t.id, name: t.nameRaw })),
+    targets: targets.map((t) => ({
+      id: t.id,
+      name: t.nameRaw,
+      priority: t.priority,
+      closed: t.status === 'closed',
+    })),
     recs: recs.map((r) => ({ id: r.id, personId: r.personId, status: r.status })),
     warmups: chats.map((c) => ({
       chatId: c.id,

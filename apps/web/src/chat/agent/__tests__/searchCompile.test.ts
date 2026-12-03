@@ -33,6 +33,12 @@ describe('compileSearch', () => {
     expect(compileSearch("engineers I haven't talked to in 6 months")?.relationship?.quietForDays).toBe(180);
   });
 
+  it('reads "who haven\'t I talked to in a month" with the I after the verb (CA-19)', () => {
+    expect(compileSearch("who haven't I talked to in a month")?.relationship?.quietForDays).toBe(30);
+    expect(compileSearch('who have I not talked to in 2 weeks')?.relationship?.quietForDays).toBe(14);
+    expect(compileSearch("who haven't i spoken to in a year")?.relationship?.quietForDays).toBe(365);
+  });
+
   it('reads bare batches, trailing "I know", "went to" and ex-companies', () => {
     expect(compileSearch('any W25 founders I know')?.positions?.[0]?.company?.yc).toEqual({
       batches: ['W25'],

@@ -124,22 +124,21 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     await ask(page, 'warm intro to Stripe');
     const company = page.getByTestId('result-company').last();
     await expect(company).toBeVisible();
-    // CH-15: every demo intro to Stripe reaches someone the student knows there (Amara directly, Priya Ahmed through
-    // Maya, Felix Garcia through Ines). The card draws each of them once, as a row with how well the student knows
-    // them, and keeps "Warm intros" for an intro that adds a person, so no intro repeats a row.
+    // CH-15, and CA-20: a way in to Stripe leads with the answer, then draws each person it reaches once (Amara and Maya
+    // directly, Priya Ahmed through Maya, Felix Garcia through Ines), each with how the student gets to them, and keeps
+    // "Warm intros" for an intro that adds a person, so no intro repeats a row.
+    await expect(company.getByTestId('company-intro-line')).toContainText(/way in/);
     const showAll = company.getByRole('button', { name: /^Show all/ });
     if (await showAll.count()) await showAll.click();
-    const rows = company.getByTestId('company-known');
-    const names = await rows
-      .locator('a[aria-label^="The ways to"]')
-      .evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? '').replace('The ways to ', '')));
+    const rows = company.getByTestId('company-ways').locator('li');
+    const names = await rows.evaluateAll((els) => els.map((e) => e.querySelector('a')?.textContent ?? ''));
     expect(new Set(names).size).toBe(names.length);
     for (const name of ['Amara Adeyemi', 'Priya Ahmed', 'Felix Garcia']) expect(names).toContain(name);
-    // the tie is on the row: an alum, or the closeness signal
-    expect(
-      (await rows.filter({ has: page.getByTestId('closeness-signal') }).count()) +
-        (await rows.filter({ hasText: /Alum$/ }).count()),
-    ).toBe(names.length);
+    // each name opens the profile, and the tie is on the row: how the student reaches them
+    for (const row of await rows.all()) {
+      await expect(row.locator('a').first()).toHaveAttribute('href', /\/people\/p/);
+      await expect(row.getByTestId('company-way-how')).not.toBeEmpty();
+    }
     // what is left under Warm intros repeats nobody above, and its path is drawn as faces joined by arrows,
     // ending at the company
     const warmRows = company.getByTestId('warm-intros').getByTestId('warm-intro');

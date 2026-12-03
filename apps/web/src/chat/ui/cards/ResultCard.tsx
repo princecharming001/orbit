@@ -1116,8 +1116,14 @@ function RoutesManyCard({ env, actions }: { env: ResultEnvelope; actions: CardAc
   );
 }
 
-/** A name on a route: it opens their LinkedIn profile when Orbit has it, else their page in Orbit. */
+/** A name on a route: it opens their page in Orbit, or their LinkedIn profile for someone Orbit has no page for. */
 function HopName({ hop }: { hop: { id?: string; name: string; linkedinUrl?: string } }) {
+  if (hop.id)
+    return (
+      <Link to={`/people/${hop.id}`} className="hover:underline" data-testid="route-hop-person">
+        {hop.name}
+      </Link>
+    );
   if (hop.linkedinUrl)
     return (
       <a
@@ -1130,12 +1136,6 @@ function HopName({ hop }: { hop: { id?: string; name: string; linkedinUrl?: stri
       >
         {hop.name}
       </a>
-    );
-  if (hop.id)
-    return (
-      <Link to={`/people/${hop.id}`} className="hover:underline" data-testid="route-hop-person">
-        {hop.name}
-      </Link>
     );
   return <>{hop.name}</>;
 }
@@ -1630,6 +1630,9 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
     saved,
     target: wasTarget,
     via: viaSaid,
+    focus,
+    known: companyKnown,
+    ways,
   } = readCompany(env.data);
   // each person once, under the closest tie, and the numbers count what is drawn (CH-15)
   const {
@@ -1672,7 +1675,12 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
     ...reached.map((r) => ({ kind: 'via' as const, p: r.target, throughs: r.throughs })),
   ];
   const fold = useFold(rows, 5);
+  const waysFold = useFold(ways, 5);
   if (!name) return <Summary env={env} />;
+  // Orbit has nothing on this name: said so, with no numbers and no way to put a slip on the targets
+  const unknown = companyKnown === false;
+  // an ask for a way in leads with the best ways in and how to get to each, not with who the student knows
+  const intro = focus === 'intro' && ways.length > 0;
   const me = (p: Person) => ({ ...p, ...(live?.byId.get(p.id) ?? {}) }) as Person;
   const alumni = people.filter((p) => me(p).isAlumni).length;
   // a number that is zero says nothing (the first stays: it answers the question)
@@ -1702,15 +1710,17 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
         </div>
         {env.href && <OpenInApp href={env.href} className="shrink-0 self-start" />}
       </div>
-      <dl className="mt-4 grid grid-cols-3 gap-3" data-testid="company-stats">
-        {stats.map((s) => (
-          <div key={s.label} className="min-w-0">
-            <dt className="sr-only">{s.label}</dt>
-            <dd className="text-[22px] font-semibold leading-none tabular">{s.n}</dd>
-            <div className="mt-1 text-[12.5px] text-ink-3 truncate">{s.label}</div>
-          </div>
-        ))}
-      </dl>
+      {!unknown && !intro && (
+        <dl className="mt-4 grid grid-cols-3 gap-3" data-testid="company-stats">
+          {stats.map((s) => (
+            <div key={s.label} className="min-w-0">
+              <dt className="sr-only">{s.label}</dt>
+              <dd className="text-[22px] font-semibold leading-none tabular">{s.n}</dd>
+              <div className="mt-1 text-[12.5px] text-ink-3 truncate">{s.label}</div>
+            </div>
+          ))}
+        </dl>
+      )}
       {/* every way in is faint: the best people there to write to directly lead (from the lookup the answer ran) */}
       {pathStrength === 'weak' && (
         <CompanyPeopleFound
@@ -1722,7 +1732,58 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
           testId="chat-company-people"
         />
       )}
-      {rows.length > 0 ? (
+      {unknown ? (
+        <p className="mt-3 text-ink-2" data-testid="company-unknown">
+          {env.summary}
+        </p>
+      ) : intro ? (
+        <>
+          <p className="mt-3 text-[14px] text-ink" data-testid="company-intro-line">
+            {env.summary}
+          </p>
+          <ul className="mt-3 divide-y divide-line-2 border-t border-line-2 -mx-1" data-testid="company-ways">
+            {waysFold.shown.map((w) => {
+              const p = me(w.person);
+              // "via Kenji (a strong tie)" with the person to ask made a link to their page
+              const rest = w.how.replace(/^via \S+\s*/, '');
+              return (
+                <li
+                  key={p.id}
+                  className="flex items-center gap-3 px-1 py-2.5"
+                  data-testid={w.kind === 'warm' ? 'company-via' : 'company-known'}
+                >
+                  <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
+                  <span className="min-w-0 flex-1">
+                    <Link to={`/people/${p.id}`} className="text-[14px] font-medium hover:underline">
+                      {p.displayName}
+                    </Link>
+                    {(p.headline || p.currentTitle) && (
+                      <span className="text-[13px] text-ink-3" data-testid="company-known-line">
+                        {' '}
+                        {taglineOf({ headline: p.headline, title: p.currentTitle })}
+                      </span>
+                    )}
+                    <span className="block text-[12.5px] text-ink-3" data-testid="company-way-how">
+                      {w.kind === 'warm' && w.via ? (
+                        <>
+                          Through{' '}
+                          <Link to={`/people/${w.via.id}`} className="hover:underline">
+                            {w.via.name}
+                          </Link>
+                          {rest ? ` ${rest}` : ''}
+                        </>
+                      ) : (
+                        w.how
+                      )}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          {waysFold.more}
+        </>
+      ) : rows.length > 0 ? (
         <>
           <ul
             className="mt-4 divide-y divide-line-2 border-t border-line-2 -mx-1"
@@ -1733,17 +1794,18 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
               return (
                 <li
                   key={`${r.kind}:${p.id}`}
-                  className="relative flex items-center gap-3 px-1 py-2.5"
+                  className="flex items-center gap-3 px-1 py-2.5"
                   data-testid={r.kind === 'via' ? 'company-via' : 'company-known'}
                 >
-                  <Link
-                    to={`/map?reach=${encodeURIComponent(p.id)}`}
-                    className="absolute inset-0 rounded-[6px] hover:bg-canvas-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                    aria-label={`The ways to ${p.displayName}`}
-                  />
                   <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
-                  <span className="relative min-w-0 flex-1 pointer-events-none">
-                    <span className="text-[14px] font-medium">{p.displayName}</span>
+                  <span className="min-w-0 flex-1">
+                    <Link
+                      to={`/people/${p.id}`}
+                      className="text-[14px] font-medium hover:underline"
+                      data-testid="company-person-link"
+                    >
+                      {p.displayName}
+                    </Link>
                     {/* who they say they are: everyone here works at the company, so the company is not the news */}
                     {(p.headline || p.currentTitle) && (
                       <span className="text-[13px] text-ink-3" data-testid="company-known-line">
@@ -1752,7 +1814,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
                       </span>
                     )}
                   </span>
-                  <span className="relative pointer-events-none">
+                  <span>
                     {r.kind === 'via' ? (
                       <FaceStack
                         people={r.throughs.map((t) => {
@@ -1766,6 +1828,14 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
                       <ClosenessSignal value={closenessOf(p)} />
                     )}
                   </span>
+                  <Link
+                    to={`/map?reach=${encodeURIComponent(p.id)}`}
+                    className="shrink-0 text-[12.5px] text-ink-3 hover:text-ink hover:underline"
+                    aria-label={`The ways to ${p.displayName}`}
+                    data-testid="company-ways-in"
+                  >
+                    Ways in
+                  </Link>
                 </li>
               );
             })}
@@ -1788,7 +1858,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
         divided
       />
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {rows.length > 0 && (
+        {(rows.length > 0 || intro) && !unknown && (
           <Link
             to={`/map?reach=1&company=${encodeURIComponent(name)}`}
             className="inline-flex items-center h-8 px-3 rounded-[6px] bg-accent text-[#fdfcfc] text-[13px] font-medium hover:bg-accent-2"

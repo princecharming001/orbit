@@ -11689,7 +11689,10 @@ function readTitle(title, org) {
     if (re.test(raw)) {
       for (const f of fams) if (!families.has(f)) maybe.push(f);
     }
-  for (const f of [...fieldOnly, ...inPassing]) if (!families.has(f) && !maybe.includes(f)) maybe.push(f);
+  const qualifier = /\bproduct (?:design(?:er)?|marketing|engineer(?:ing)?|analyst|operations|support|sales)\b/i;
+  const aside = qualifier.test(raw) && saidJob ? "product" : void 0;
+  for (const f of [...fieldOnly, ...inPassing])
+    if (!families.has(f) && !maybe.includes(f) && f !== aside) maybe.push(f);
   const orgText = ` ${normalizeTitle(org ?? "")} `;
   const investing = raw ? readInvesting(raw, org, saidJob) : void 0;
   if (investing === "sure") families.add("investing");
