@@ -1147,6 +1147,12 @@ describe('audit round 1 regressions', () => {
     expect(schoolShort('University of California, Los Angeles')).toBe('UCLA');
     expect(schoolShort('University of California, San Diego')).toBe('UC San Diego');
     expect(schoolShort('Duke University')).toBe('Duke');
+    // NU-19: a school's name is not cut to a stem that is not a name
+    expect(schoolShort('Lakeview Community College')).toBe('Lakeview Community College');
+    expect(schoolShort('Ohio State University')).toBe('Ohio State');
+    expect(schoolShort('Pasadena City College')).toBe('Pasadena City College');
+    expect(schoolShort('Wake Technical Community College')).toBe('Wake Technical Community College');
+    expect(schoolShort('Bates College')).toBe('Bates');
   });
 
   it('validator flags names, posts, mutual connections and figures not in the context even with no claims (EG-17)', () => {

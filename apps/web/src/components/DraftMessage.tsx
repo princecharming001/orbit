@@ -43,7 +43,7 @@ function when(o: OutboundMessage): string {
     : `opened ${relDate(o.approvedAt ?? o.createdAt)}`;
 }
 
-/** The start of the message on one line: the blank line after "Hi Dana," does not push the words out of view. */
+/** The start of the message as one run of words: the blank line after "Hi Dana," does not push the words out of view. */
 function preview(o: OutboundMessage): string {
   return (o.bodyFinal ?? o.bodyDraft).replace(/\s+/g, ' ').trim();
 }
@@ -179,10 +179,11 @@ export function MessageRow({
               className={cx('shrink-0 text-ink-3 transition-transform duration-150', open && 'rotate-180')}
             />
           </span>
-          <span className="flex items-center gap-1.5 mt-0.5 min-w-0">
+          <span className="flex items-start gap-1.5 mt-0.5 min-w-0">
             <Chips o={o} person={person} />
             {!open && (
-              <span className="text-[12px] text-ink-3 truncate" data-testid="started-draft-preview">
+              // two lines, not one: a row that says "Hi Dana, I'm" tells nothing about the message (audit NU-19)
+              <span className="text-[12px] leading-snug text-ink-3 line-clamp-2" data-testid="started-draft-preview">
                 {preview(o) || 'Nothing written yet.'}
               </span>
             )}
@@ -254,9 +255,9 @@ export function MessageOption({
             {person && <PersonCompanyLogo person={person} size={14} />}
             <span className="ml-auto pl-2 shrink-0 text-[11.5px] text-ink-3">{when(o)}</span>
           </span>
-          <span className="flex items-center gap-1.5 mt-0.5 min-w-0">
+          <span className="flex items-start gap-1.5 mt-0.5 min-w-0">
             <Chips o={o} person={person} />
-            <span className="text-[12px] text-ink-3 truncate">{preview(o)}</span>
+            <span className="text-[12px] leading-snug text-ink-3 line-clamp-2">{preview(o)}</span>
           </span>
         </span>
       </button>

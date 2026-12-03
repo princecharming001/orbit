@@ -64,7 +64,11 @@ const SCHOOL_SHORT: Record<string, string> = {
   'london school of economics and political science': 'LSE',
 };
 
-/** What students actually call their school: "Cornell", "Michigan", "Penn", "MIT". */
+/** The last word of a school's name that says what kind of school it is, not which one ("Community" College). */
+const KIND_OF_SCHOOL =
+  /\b(community|technical|junior|city|career|business|art|arts|design|music|medical|nursing|theological|bible|baptist|christian|catholic|lutheran|methodist|maritime|military|naval|agricultural|polytechnic|liberal arts)$/i;
+
+/** What students actually call their school: "Cornell", "Michigan", "Penn", "MIT". Never a name cut to a stem that is not one. */
 export function schoolShort(school: string | undefined): string {
   const t = (school ?? '').replace(/\s+/g, ' ').trim();
   if (!t) return '';
@@ -80,7 +84,9 @@ export function schoolShort(school: string | undefined): string {
   const of = t.match(/^(?:The )?University of ([A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*?)(?:,.*| at .*| in .*)?$/);
   if (of) return of[1]!;
   const suffix = t.match(/^(?:The )?(.+?) (?:University|College)$/);
-  if (suffix && suffix[1]!.length >= 3) return suffix[1]!;
+  // "Duke University" is "Duke", but "Lakeview Community College" is not "Lakeview Community": when what is left ends in
+  // a word that describes the kind of school, the name is not a name without its last word, so it stays whole
+  if (suffix && suffix[1]!.length >= 3 && !KIND_OF_SCHOOL.test(suffix[1]!)) return suffix[1]!;
   return t;
 }
 
