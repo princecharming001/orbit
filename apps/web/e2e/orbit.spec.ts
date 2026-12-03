@@ -2138,7 +2138,7 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     // the invite emails them: it is the student's tick, never there already, and Save alone sends nothing
     if (invites) {
       await expect(invite.getByRole('checkbox')).not.toBeChecked();
-      await expect(page.getByTestId('schedule-save')).toHaveText('Save the time');
+      await expect(page.getByTestId('schedule-save')).toHaveText('Save time');
       await invite.getByRole('checkbox').check();
       await expect(page.getByTestId('schedule-save')).toHaveText('Save and send invite');
     }
