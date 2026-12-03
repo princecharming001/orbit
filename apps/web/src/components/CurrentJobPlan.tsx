@@ -4,7 +4,7 @@
  * until they draft it or say Not now.
  */
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { db } from '../db/schema';
 import { useFlag } from '../engine/flags';
 import { planFromInput } from '../engine/targetPlan';
@@ -14,6 +14,8 @@ import { TargetPlanCard } from './TargetPlanCard';
 
 type Kept = { job: string; planId?: string; message?: string; dismissed?: boolean };
 const keyOf = (userId: string) => `currentJob:plan:${userId}`;
+/** plans being built right now, so two renders (or two tabs of the same page) never build one job twice */
+const building = new Set<string>();
 
 export function CurrentJobPlan({ networkIn }: { networkIn: boolean }) {
   const { user, goals } = useSession();
@@ -21,27 +23,31 @@ export function CurrentJobPlan({ networkIn }: { networkIn: boolean }) {
   const job = goals?.currentJob;
   const jobKey = job ? job.url?.trim() || job.text?.trim() || '' : '';
   const kept = useLiveQuery(
-    async () => (user ? (((await db.kv.get(keyOf(user.id)))?.value as Kept | undefined) ?? null) : null),
+    // undefined (not null) until the student is known: "nothing kept" is only said about a real student
+    async () => (user ? (((await db.kv.get(keyOf(user.id)))?.value as Kept | undefined) ?? null) : undefined),
     [user?.id],
   );
-  const [building, setBuilding] = useState(false);
   useEffect(() => {
-    // undefined: still reading what was kept
-    if (!on || !user || !jobKey || !networkIn || building || kept === undefined) return;
-    if (kept && kept.job === jobKey) return;
-    setBuilding(true);
-    void planFromInput(user, jobKey)
-      .then((r) =>
-        db.kv.put({
-          key: keyOf(user.id),
-          value: (r.ok
-            ? { job: jobKey, planId: r.plan.id }
-            : { job: jobKey, message: r.message }) satisfies Kept,
-        }),
-      )
+    if (!on || !user || !jobKey || !networkIn) return;
+    const flight = `${user.id}:${jobKey}`;
+    if (building.has(flight)) return;
+    building.add(flight);
+    void (async () => {
+      // what was kept is read here, now, not taken from the screen: a read that is still on its way, or one that
+      // is out of date, must neither leave the plan unbuilt nor build over a plan the student said Not now to
+      const row = (await db.kv.get(keyOf(user.id)))?.value as Kept | undefined;
+      if (row && row.job === jobKey) return;
+      const r = await planFromInput(user, jobKey);
+      await db.kv.put({
+        key: keyOf(user.id),
+        value: (r.ok
+          ? { job: jobKey, planId: r.plan.id }
+          : { job: jobKey, message: r.message }) satisfies Kept,
+      });
+    })()
       .catch(() => undefined)
-      .finally(() => setBuilding(false));
-  }, [on, user?.id, jobKey, networkIn, kept?.job]);
+      .finally(() => building.delete(flight));
+  }, [on, user?.id, jobKey, networkIn]);
   const plan = useLiveQuery(
     () => (kept?.planId ? db.targetPlans.get(kept.planId) : undefined),
     [kept?.planId],
