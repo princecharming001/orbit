@@ -1972,7 +1972,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(table).toBeVisible();
     const fits = await table.evaluate((t) => t.scrollWidth <= (t.parentElement as HTMLElement).clientWidth);
     expect(fits).toBe(true);
-    await expect(table.getByText('Closeness', { exact: true })).toBeInViewport();
+    await expect(table.getByText('How close', { exact: true })).toBeInViewport();
     await expect(table.getByText('Next', { exact: true })).toBeInViewport();
     await page.goto('people');
     const needs = page.getByTestId('board-needs');

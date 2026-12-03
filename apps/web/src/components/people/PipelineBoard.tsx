@@ -160,7 +160,7 @@ export function PipelineBoard({
         <p className="text-[12px] text-ink-3 mb-2" data-testid="board-empty-stages">
           {(() => {
             const empty = stages.filter((st) => !rows.some((r) => r.chat.stage === st));
-            return empty.length ? `Nobody in: ${empty.map((st) => STAGE_LABELS[st]).join(', ')}.` : '';
+            return empty.length ? `Empty: ${empty.map((st) => STAGE_LABELS[st]).join(', ')}.` : '';
           })()}
         </p>
       )}
@@ -439,10 +439,12 @@ function BoardCard({
 /** Where the board's sideways scroll is kept for this visit (state/viewState). */
 const BOARD_X = 'people:board:x';
 
-/** What the two notes above a board that scrolls sideways count, said so (audit PP-26: bare numbers were cryptic). */
-export const needsLabel = (n: number) =>
-  `${n} card${n === 1 ? '' : 's'} to the right ${n === 1 ? 'needs' : 'need'} you`;
-export const moreLabel = (n: number) => `${n} more stage${n === 1 ? '' : 's'} to the right`;
+/**
+ * What the two notes above a board that scrolls sideways count, in the fewest plain words (audit PP-26, PL-26: "14
+ * cards to the right need you" and "4 more stages to the right" were jargon; the arrow beside each says where).
+ */
+export const needsLabel = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
+export const moreLabel = (n: number) => `${n} more`;
 
 /** The board scrolls sideways; a fade and a "More stages" button say so while columns are still hidden. */
 function Board({ children, count }: { children: React.ReactNode; count: number }) {
@@ -492,6 +494,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
               if (el && col) el.scrollTo({ left: col.offsetLeft - el.offsetLeft, behavior: 'smooth' });
             }}
             className="h-8 px-2 rounded-md text-accent text-[12px] font-medium inline-flex items-center gap-0.5 hover:bg-accent-soft"
+            aria-label={`${needs.count} ${needs.count === 1 ? 'card' : 'cards'} to the right with a next step. Show them.`}
             data-testid="board-needs"
           >
             {needsLabel(needs.count)} <ChevronRight size={14} />
@@ -501,6 +504,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
           <button
             onClick={() => ref.current?.scrollBy({ left: 480, behavior: 'smooth' })}
             className="h-8 px-2 rounded-md text-[12px] text-ink-3 inline-flex items-center gap-0.5 hover:text-ink hover:bg-canvas-2"
+            aria-label={`${more} more ${more === 1 ? 'column' : 'columns'} to the right`}
             data-testid="board-more"
           >
             {moreLabel(more)} <ChevronRight size={14} />
@@ -516,7 +520,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
         data-testid="pipeline-board"
         className="stagger flex flex-col @3xl:flex-row gap-4 @3xl:gap-3 @3xl:overflow-x-auto pb-4 scroll-thin @3xl:items-start"
         role="region"
-        aria-label={`Board, ${count} stages`}
+        aria-label={`Board, ${count} columns`}
       >
         {children}
       </div>

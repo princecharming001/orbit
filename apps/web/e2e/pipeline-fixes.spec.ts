@@ -25,7 +25,7 @@ test.describe('Pipeline QA fixes', () => {
     await page.getByTestId('people-view-companies').click();
     await expect(page.getByTestId('company-row').first()).toBeVisible();
     expect(Math.abs((await top()) - onBoard)).toBeLessThanOrEqual(1);
-    await expect(page.getByText(/in your pipeline at \d+ compan/).first()).toBeVisible();
+    await expect(page.getByText(/\d+ people at \d+ compan/).first()).toBeVisible();
 
     // Stages is not part of the row of controls: opening it moves nothing above it
     await page.getByTestId('people-view-board').click();
@@ -47,7 +47,7 @@ test.describe('Pipeline QA fixes', () => {
     const first = page.getByTestId('people-row').first();
     await expect(first).toBeVisible();
     await expect(first.getByTestId('list-stage')).toBeVisible();
-    // By closeness is still one choice away
+    // Closest first is still one choice away
     await page.getByTestId('people-sort').selectOption('strength');
     await expect(page.getByTestId('people-sort')).toHaveValue('strength');
   });

@@ -4,7 +4,15 @@
  */
 import type { Person } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
-import { filterPeople, matchesQuery, rankPeople, searchTerms } from './search';
+import {
+  filterPeople,
+  lastTouch,
+  lastWarmUpStep,
+  linkedInConnectedWords,
+  matchesQuery,
+  rankPeople,
+  searchTerms,
+} from './search';
 
 const at = '2026-10-06T10:00:00.000Z';
 const person = (name: string, over: Partial<Person> = {}): Person => {
@@ -154,5 +162,51 @@ describe('the best match first (PP-02)', () => {
     expect(matchesQuery(people[0]!, 'daniel stripe')).toBe(true);
     expect(matchesQuery(people[1]!, 'daniel stripe')).toBe(false);
     expect(matchesQuery(people[1]!, '')).toBe(true);
+  });
+});
+
+describe('what a LinkedIn connect date says (NU-13) and a stopped warm-up leaves (PL-24)', () => {
+  it('a connect date is "Connected on LinkedIn in March 2024", whatever the time zone', () => {
+    expect(linkedInConnectedWords({ linkedinConnectedOn: '2024-03-27' })).toBe(
+      'Connected on LinkedIn in March 2024',
+    );
+    // the first of a month is still that month
+    expect(linkedInConnectedWords({ linkedinConnectedOn: '2024-04-01' })).toBe(
+      'Connected on LinkedIn in April 2024',
+    );
+    expect(linkedInConnectedWords({ linkedinConnectedOn: '2024-04-01T00:00:00.000Z' })).toBe(
+      'Connected on LinkedIn in April 2024',
+    );
+  });
+
+  it('says nothing for no date or a date that is not one', () => {
+    expect(linkedInConnectedWords({})).toBeUndefined();
+    expect(linkedInConnectedWords({ linkedinConnectedOn: 'sometime in 2024' })).toBeUndefined();
+  });
+
+  it('a connect date is not a touch: the last touch stays empty, and the words never say met or contact', () => {
+    const p = person('Hannah Brooks', { linkedinConnectedOn: '2024-03-27', lastInteractionAt: '2024-03-27T12:00:00.000Z' });
+    // lastInteractionAt holds the connect date here; the touch rule reads the strength breakdown, which has no conversation
+    expect(linkedInConnectedWords(p)).not.toMatch(/\b(met|contact)\b/i);
+    const withBreakdown = {
+      ...p,
+      strengthBreakdown: { counts: {}, lastConversationAt: undefined },
+    } as unknown as Person;
+    expect(lastTouch(withBreakdown)).toBeUndefined();
+  });
+
+  it('the newest warm-up step that was done, in plain words', () => {
+    const chat = {
+      warmUp: {
+        actions: [
+          { kind: 'view_profile', doneAt: '2026-11-10T12:00:00.000Z' },
+          { kind: 'react_post', doneAt: '2026-11-12T12:00:00.000Z' },
+          { kind: 'follow' },
+        ],
+      },
+    };
+    expect(lastWarmUpStep(chat)).toEqual({ words: 'Liked their post', at: '2026-11-12T12:00:00.000Z' });
+    expect(lastWarmUpStep({ warmUp: { actions: [{ kind: 'follow' }] } })).toBeUndefined();
+    expect(lastWarmUpStep(undefined)).toBeUndefined();
   });
 });

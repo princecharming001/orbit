@@ -790,7 +790,7 @@ function Decision({
       s.kind === 'confirm_intro'
         ? void decide(
             () => answerIntroductionQuestion(user, s.payload.threadId as string, true),
-            `Added ${first} to your pipeline${introducer ? `, introduced by ${introducer.firstName}` : ''}.`,
+            `Added ${first} to your board${introducer ? `, introduced by ${introducer.firstName}` : ''}.`,
           )
         : void decide(
             () => decideProposedStage(s.payload.stageEventId as string, true),

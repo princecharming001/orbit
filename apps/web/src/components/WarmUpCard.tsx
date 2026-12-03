@@ -73,13 +73,16 @@ export function useStopWarmUp(user: Pick<User, 'id'> | undefined) {
       void (async () => {
         try {
           const r = await stopWarmUp(user, chat.id);
+          // the countdown toast ("Stopping...") is replaced by this one, never left beside it with its Undo (PL-23)
+          const about = `warmup-stop:${chat.id}`;
           toast.push(
             r.ok
               ? {
                   text: `Stopped the warm-up for ${firstName}. Nothing more will be done on LinkedIn.`,
                   tone: 'good',
+                  about,
                 }
-              : { text: r.message, tone: 'bad' },
+              : { text: r.message, tone: 'bad', about },
           );
         } finally {
           setStopping((id) => (id === chat.id ? undefined : id));
@@ -89,6 +92,7 @@ export function useStopWarmUp(user: Pick<User, 'id'> | undefined) {
     stopsOnTheWay.set(chat.id, timer);
     toast.push({
       text: `Stopping the warm-up for ${firstName}.`,
+      about: `warmup-stop:${chat.id}`,
       ttl: STOP_WARMUP_GRACE_MS,
       action: {
         label: 'Undo',

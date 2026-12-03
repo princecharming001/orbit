@@ -8,7 +8,7 @@ export { QUIET_DAYS, STAGE_COLOR, wentQuiet };
 
 export function StrengthDots({
   v,
-  label = 'Closeness',
+  label = 'How well you know them',
   showValue,
 }: {
   v: number;

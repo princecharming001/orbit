@@ -341,7 +341,7 @@ export function People() {
             className="text-[13px] cursor-pointer h-9 px-3 rounded-full inline-flex items-center gap-1 text-ink-2 hover:text-ink hover:bg-canvas-2 w-fit transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
             data-testid="stage-legend-toggle"
           >
-            Stages
+            What these mean
             <ChevronDown
               size={14}
               className={cx('transition-transform', stagesOpen && 'rotate-180')}
@@ -402,7 +402,7 @@ export function People() {
               data-testid="people-sort"
             >
               <option value="open">Open chats first</option>
-              <option value="strength">By closeness</option>
+              <option value="strength">Closest first</option>
               <option value="recent">Most recent</option>
               <option value="name">By name</option>
             </Select>

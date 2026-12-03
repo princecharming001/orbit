@@ -4,7 +4,7 @@ import { Send } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { unhidePerson } from '../../engine/people';
-import { lastTouch } from '../../engine/search';
+import { lastTouch, lastWarmUpStep, linkedInConnectedWords } from '../../engine/search';
 import { Avatar, Button, Chip, LinkedInMark, PickCircle, relDate, Select } from '../../ui';
 import { Clip, Table, TableBox, Td, Th, Tr } from '../../ui/table';
 import { LogoText } from '../CompanyLogo';
@@ -15,11 +15,23 @@ import { StrengthDots, wentQuiet } from './shared';
 const role = (p: Person) =>
   p.relationshipType === 'unknown' ? undefined : RELATIONSHIP_LABELS[p.relationshipType];
 
-/** The newest message either way in a chat, and whose it was; else the last time they dealt with each other at all. */
+/**
+ * The newest message either way in a chat, and whose it was; else the last time they dealt with each other at all; else
+ * the warm-up step that was done, or the day they connected on LinkedIn, said as exactly that and never as a touch
+ * (audit NU-13, PL-24).
+ */
+export function lastTouchWords(person: Person, chat?: CoffeeChat): string {
+  const t = lastTouch(person);
+  if (t) return relDate(t);
+  const step = lastWarmUpStep(chat);
+  if (step) return `${step.words} ${relDate(step.at)}`;
+  return linkedInConnectedWords(person) ?? 'Not in touch yet';
+}
+
 function LastTouch({ person, chat }: { person: Person; chat?: CoffeeChat }) {
   const sent = chat?.lastOutboundAt;
   const reply = chat?.lastInboundAt;
-  if (!sent && !reply) return <>{relDate(lastTouch(person))}</>;
+  if (!sent && !reply) return <>{lastTouchWords(person, chat)}</>;
   const theirs = !!reply && (!sent || reply > sent);
   return (
     <>
@@ -209,7 +221,7 @@ export function PeopleList({
                     )}
                     <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
                       <span className="inline-flex items-center gap-1">
-                        Closeness <StrengthDots v={p.strength} />
+                        How close <StrengthDots v={p.strength} />
                       </span>
                       {/* "Alum" already sits by the name: said once */}
                       {role(p) && !(p.isAlumni && role(p) === 'Alum') && <span>{role(p)}</span>}
@@ -249,7 +261,9 @@ export function PeopleList({
                 <Th wrap className="hidden @6xl:table-cell w-[12%]">
                   How you know them
                 </Th>
-                <Th className="w-[9%]">Closeness</Th>
+                <Th wrap className="w-[9%]">
+                  How close
+                </Th>
                 {/* "First message sent" in its box needs about 175px, which is 20% of the narrowest table (896px) */}
                 <Th className="w-[20%]">Stage</Th>
                 <Th wrap className="w-[12%]">

@@ -8,6 +8,7 @@ import { Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { carryFindPeople, FindPeople, type FindSeed } from '../../../components/account/FindPeople';
 import { PersonCompanyLogo } from '../../../components/CompanyLogo';
+import { lastTouch } from '../../../engine/search';
 import { sharedByAll, taglineOf } from '../../../engine/tagline';
 import { useSession } from '../../../state/session';
 import { Avatar, cx, PickCircle } from '../../../ui';
@@ -289,7 +290,9 @@ function tileTag(p: Person, stage?: string): { text: string; tone: 'good' | 'war
   if (c >= 60) return { text: 'Strong', tone: 'good' };
   if (p.isAlumni) return { text: 'Alum', tone: 'accent' };
   if (c >= 35) return { text: 'Possible', tone: 'warn' };
-  return { text: c > 0 ? 'Met once' : 'New', tone: 'quiet' };
+  // a score above zero can come from a LinkedIn connection alone: say that, never "met" (audit NU-13)
+  if (c > 0) return { text: lastTouch(p) ? 'Barely' : p.linkedinConnectedOn ? 'On LinkedIn' : 'Barely', tone: 'quiet' };
+  return { text: 'New', tone: 'quiet' };
 }
 
 const TONE = {
@@ -301,7 +304,8 @@ const TONE = {
 
 /** How well the student knows someone, as a word (never a score): the same words the tile's corner uses. */
 export function knowsWord(value: number): string {
-  return value >= 60 ? 'Close' : value >= 35 ? 'Warm' : value > 0 ? 'Met once' : 'New';
+  // "Met once" claimed a meeting a LinkedIn connection or one email never was (audit NU-13)
+  return value >= 60 ? 'Close' : value >= 35 ? 'Warm' : value > 0 ? 'Barely' : 'New';
 }
 
 /** Signal bars and a word: how well the student knows them (four bars, filled by quarters). */

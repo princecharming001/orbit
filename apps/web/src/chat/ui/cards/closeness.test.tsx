@@ -70,10 +70,10 @@ const chooser = (): ResultEnvelope => ({
 
 describe('closeness on a person tile', () => {
   it('reads a tie score of 0 to 100 as a word, never the number times a hundred', async () => {
-    // closeness is a word on the tile (Close, Warm, Met once, New), not a score; the 0 to 100 tie score only picks the word
+    // closeness is a word on the tile (Close, Warm, Barely, New), not a score; the 0 to 100 tie score only picks the word
     await render(chooser(), 'search_people');
     const signals = [...host.querySelectorAll('[data-testid="closeness-signal"]')];
-    expect(signals.map((n) => n.textContent)).toEqual(['Close', 'Met once', 'Met once', 'Met once']);
+    expect(signals.map((n) => n.textContent)).toEqual(['Close', 'Barely', 'Barely', 'Barely']);
     expect(signals[0]!.getAttribute('title')).toBe('How well you know them: close');
     // the old bug: a closeness of 87 was multiplied again and drawn as 8700
     expect(host.textContent).not.toMatch(/\b\d{3,}\b/);
@@ -87,8 +87,8 @@ describe('closeness on a person tile', () => {
     const word = (i: number) =>
       tiles[i]!.querySelector('[class*="px-2.5"][class*="rounded-full"]')?.textContent;
     expect(word(0)).toBe('Strong');
-    expect(word(1)).toBe('Met once');
-    expect(word(3)).toBe('Met once');
+    expect(word(1)).toBe('Barely');
+    expect(word(3)).toBe('Barely');
   });
 
   it('does not ask the same question twice: the line above asks, the card counts', async () => {
