@@ -3264,8 +3264,9 @@ test.describe('Morning brief', () => {
       const before = page.url();
       await brief.getByTestId('morning-action-prep_open').click();
       await expect(page.getByTestId('prep-deck')).toBeVisible();
-      // the page underneath is the one the student was on
-      expect(page.url()).toBe(before);
+      // the page underneath is the one the student was on (Home is "/orbit/" to start with, "/orbit" once navigated)
+      const path = (u: string) => new URL(u).pathname.replace(/\/$/, '');
+      expect(path(page.url())).toBe(path(before));
       await expect(page.getByTestId('morning-pill')).toContainText('Back to your morning brief');
       // done with prep: the deck closes and the pill brings the student back to the brief
       await page.getByTestId('prep-close').click();
