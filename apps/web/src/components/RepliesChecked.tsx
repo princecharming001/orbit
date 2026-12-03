@@ -32,7 +32,9 @@ export function LinePill({
       type="button"
       {...rest}
       className={cx(
-        'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-canvas px-2.5 text-[12.5px] font-medium text-ink-2 shadow-[var(--shadow-pill)] transition-colors',
+        // 28px tall to the eye, 20px to the layout (the -my-1): the line under the title keeps the height a line of
+        // text has, so the page does not shift when it appears (a shift moves a scroll place kept for Back)
+        'inline-flex h-7 -my-1 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-canvas px-2.5 text-[12.5px] font-medium text-ink-2 shadow-[var(--shadow-pill)] transition-colors',
         'hover:border-ink-3/40 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
         'disabled:cursor-default disabled:opacity-70 disabled:hover:bg-canvas',
         className,
@@ -106,7 +108,7 @@ export function RepliesChecked({
     // nothing to check for replies; the page can still rebuild itself, and its link stays
     if (!fallback && !onChecked && !more) return null;
     return (
-      <span className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-1.5', className)}>
+      <span className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-3', className)}>
         {fallback ? <span>{fallback}</span> : null}
         {onChecked ? (
           <LinePill
@@ -133,7 +135,7 @@ export function RepliesChecked({
   const problem = state?.problems?.[0];
   return (
     <span
-      className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-1.5', className)}
+      className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-3', className)}
       data-testid="replies-checked"
     >
       <span className="inline-flex items-center gap-1.5">
