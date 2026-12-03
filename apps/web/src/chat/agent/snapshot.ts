@@ -14,7 +14,7 @@ import { todayCards } from '../../engine/today';
 import { villageAvailable } from '../../engine/warmIntros';
 import { googleClientId } from '../../integrations/google';
 import { isServerUser } from '../../integrations/orbitApi';
-import { llmFeatures, readPrefs } from '../../integrations/prefs';
+import { keyRejected, llmFeatures, ownKey, readPrefs } from '../../integrations/prefs';
 import { sharedClaudeAvailable } from '../../integrations/shared-claude';
 import { type ReadinessView, readinessNow } from '../../state/readiness';
 import { getPanelHint } from '../panel/panelHint';
@@ -247,16 +247,18 @@ export async function buildSnapshot(
 
   const prefs = readPrefs();
   const feats = llmFeatures(prefs);
-  const claude = prefs.anthropicApiKey
+  const claude = ownKey(prefs)
     ? (Object.keys(feats) as (keyof typeof feats)[])
         .filter((k) => k !== 'chat')
         .map((k) => `${k} ${feats[k] ? 'on' : 'off'}`)
         .join(', ')
     : sharedClaudeAvailable()
       ? "no key of the student's own; the chat runs on Orbit's shared access (daily limit, chat only)"
-      : 'no key';
+      : keyRejected(prefs)
+        ? 'no key that works (the one saved was turned down by Anthropic; the student can remove it or paste a new one)'
+        : 'no key';
 
-  const claudeAccess = prefs.anthropicApiKey ? 'own_key' : sharedClaudeAvailable() ? 'shared' : 'none';
+  const claudeAccess = ownKey(prefs) ? 'own_key' : sharedClaudeAvailable() ? 'shared' : 'none';
   const humans = people.filter((p) => p.isHuman && !p.hiddenAt).length;
   const setup = setupLine({
     people: humans,

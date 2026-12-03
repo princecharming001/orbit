@@ -10,7 +10,7 @@ import { connectAndSyncGoogle } from '../../engine/integrations';
 import { setLlmClientFactoryForTests } from '../../integrations/anthropic';
 import { setConnectorModeForTests } from '../../integrations/connectorOutcome';
 import { setConnectorsMockForTests } from '../../integrations/connectorsMock';
-import { clearPrefs, flushPrefs, readPrefs, writePrefs } from '../../integrations/prefs';
+import { clearPrefs, flushPrefs, keyFingerprint, readPrefs, writePrefs } from '../../integrations/prefs';
 import { setSharedClaudeUrlForTests } from '../../integrations/shared-claude';
 import { SessionProvider } from '../../state/session';
 import { ToastProvider } from '../../ui';
@@ -328,7 +328,7 @@ describe('setup: Claude key', () => {
     }
   });
 
-  it('keeps the key but says the test failed when Anthropic rejects it', async () => {
+  it('does not keep a key Anthropic turns down, and says so plainly', async () => {
     setLlmClientFactoryForTests(
       () =>
         ({
@@ -345,9 +345,42 @@ describe('setup: Claude key', () => {
     await act(async () => ($('[data-testid="claude-key-save"]') as HTMLButtonElement).click());
     await settle(20);
     expect($('[data-testid="claude-key-result"]')?.textContent).toMatch(
-      /Saved, but the test failed: Anthropic rejected this key/,
+      /Anthropic did not accept that key, so it was not saved\./,
     );
+    expect($('[data-testid="claude-key-result"]')?.textContent).not.toMatch(/Saved/);
+    await flushPrefs();
+    expect(readPrefs().anthropicApiKey).toBeUndefined();
     expect(host.innerHTML).not.toContain(KEY);
+  });
+
+  it('turns away something that is not a key before saving or sending anything', async () => {
+    const create = vi.fn(async () => ({}));
+    setLlmClientFactoryForTests(() => ({ messages: { create } }) as never);
+    await showWidget('claude');
+    act(() => type($('[data-testid="claude-key-input"]') as HTMLInputElement, 'not-a-key'));
+    await settle(2);
+    await act(async () => ($('[data-testid="claude-key-save"]') as HTMLButtonElement).click());
+    await settle(10);
+    expect($('[data-testid="claude-key-result"]')?.textContent).toMatch(/does not look like a Claude key/);
+    expect(create).not.toHaveBeenCalled();
+    await flushPrefs();
+    expect(readPrefs().anthropicApiKey).toBeUndefined();
+  });
+
+  it('says a saved key was turned down, and removing it clears that', async () => {
+    writePrefs({ anthropicApiKey: KEY, rejectedKey: keyFingerprint(KEY) });
+    await showWidget('claude');
+    expect($('[data-testid="claude-key-turned-down"]')?.textContent).toMatch(
+      /did not accept the key saved here/,
+    );
+    expect($('[data-testid="claude-key-saved"]')).toBeNull();
+    expect($('[data-testid="setup-claude_key"]')?.textContent).toMatch(/Fix your Claude key/);
+    expect(host.innerHTML).not.toContain(KEY);
+    await act(async () => ($('[data-testid="claude-key-remove"]') as HTMLButtonElement).click());
+    await settle(10);
+    await flushPrefs();
+    expect(readPrefs().anthropicApiKey).toBeUndefined();
+    expect(readPrefs().rejectedKey).toBeUndefined();
   });
 
   it('removes a saved key', async () => {

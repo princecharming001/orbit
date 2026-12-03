@@ -305,7 +305,7 @@ export interface ChatEngine {
   /** 'llm' when a Claude key is set and the chat feature is on; 'router' otherwise */
   mode(): 'llm' | 'router';
   /** why the mode is 'router', in one plain sentence, with the settings route to fix it */
-  modeNote(): { text: string; href?: string } | undefined;
+  modeNote(): { text: string; href?: string; fixKey?: true } | undefined;
   startConversation(opts: { temporary: boolean }): Promise<ChatConversation>;
   listConversations(): Promise<ChatConversation[]>;
   loadConversation(

@@ -40,9 +40,29 @@ export const DEFAULT_DAILY_TOKEN_CAP = 300_000;
 export const SHARED_DAILY_REQUEST_CAP = 5_000;
 export const SHARED_DAILY_TOKEN_CAP = 60_000_000;
 
+/** A short stand-in for a key, so Orbit can remember which key Anthropic turned down without keeping a second copy of it. */
+export function keyFingerprint(key: string): string {
+  let h = 5381;
+  for (let i = 0; i < key.length; i++) h = ((h * 33) ^ key.charCodeAt(i)) >>> 0;
+  return `${key.length}:${h.toString(36)}`;
+}
+
+/** The saved key Anthropic turned down (and has not been replaced since). */
+export function keyRejected(p: LocalPrefs = cache): boolean {
+  return !!p.anthropicApiKey && p.rejectedKey === keyFingerprint(p.anthropicApiKey);
+}
+
+/**
+ * The student's own key when it can be used: saved, and not one Anthropic turned down. A turned-down key stays saved
+ * (the student removes or replaces it) but everything works as if there were none, so one bad key never stops the chat.
+ */
+export function ownKey(p: LocalPrefs = cache): string | undefined {
+  return p.anthropicApiKey && !keyRejected(p) ? p.anthropicApiKey : undefined;
+}
+
 /** Today's Claude limits: the student's own, else the built-in Claude's, else the own-key defaults. */
 export function dailyLlmCaps(p: LocalPrefs = cache): { requests: number; tokens: number } {
-  const own = !!p.anthropicApiKey;
+  const own = !!ownKey(p);
   return {
     requests: p.llmDailyRequestCap ?? (own ? DEFAULT_DAILY_REQUEST_CAP : SHARED_DAILY_REQUEST_CAP),
     tokens: p.llmDailyTokenCap ?? (own ? DEFAULT_DAILY_TOKEN_CAP : SHARED_DAILY_TOKEN_CAP),
@@ -67,6 +87,8 @@ export interface LlmErrorRecord {
 
 export interface LocalPrefs {
   anthropicApiKey?: string;
+  /** `keyFingerprint` of the saved key when Anthropic turned it down: the chat and drafts go on without it */
+  rejectedKey?: string;
   googleClientId?: string;
   theme?: 'light' | 'dark' | 'system';
   llmFeatures?: Partial<Record<LlmFeature, boolean>>;

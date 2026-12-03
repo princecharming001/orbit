@@ -14,7 +14,7 @@ import { connectAndSyncGoogle, markGoogleNeedsReauth } from '../../../engine/int
 import { connectionsText, importLinkedInExport } from '../../../engine/linkedin';
 import { connectLinkedInLive, LIVE_SOON, syncLinkedInLive } from '../../../engine/linkedinLive';
 import { saveResume } from '../../../engine/resume';
-import { testApiKey } from '../../../integrations/anthropic';
+import { looksLikeKey, saveAndTestKey } from '../../../integrations/anthropic';
 import { googleClientId } from '../../../integrations/google';
 import { subscribePrefs, writePrefs } from '../../../integrations/prefs';
 import { useSession } from '../../../state/session';
@@ -569,23 +569,36 @@ function ClaudeKeyWidget({ initial }: { initial?: SetupStatus }) {
   const [result, setResult] = useState<{ ok: boolean; text: string }>();
   const fieldId = useId();
   const saved = !!status?.keySaved;
+  const turnedDown = !!status?.keyRejected;
   const save = async () => {
     const value = key.trim();
     if (!value) return;
+    // not a key at all: said before anything is saved or sent anywhere
+    if (!looksLikeKey(value)) {
+      setResult({
+        ok: false,
+        text: 'That does not look like a Claude key. It starts with sk-ant- and has no spaces. Nothing was saved.',
+      });
+      return;
+    }
     // the key leaves the field the moment it is saved; nothing here ever shows it again
     setKey('');
     setBusy(true);
     setResult(undefined);
     try {
-      writePrefs({ anthropicApiKey: value });
-      const r = await testApiKey();
+      const r = await saveAndTestKey(value);
       setResult(
         r.ok
           ? { ok: true, text: 'Saved, and it works. Claude can now chat and write your drafts.' }
-          : {
-              ok: false,
-              text: `Saved, but the test failed: ${r.error ?? 'Anthropic did not answer'}. Paste the key again to replace it.`,
-            },
+          : r.rejected
+            ? {
+                ok: false,
+                text: `Anthropic did not accept that key, so it was not saved.${saved ? ' The key you had before is still there.' : ''}`,
+              }
+            : {
+                ok: false,
+                text: `Saved, but Orbit could not test it: ${r.error ?? 'Anthropic did not answer.'} Try again in a minute.`,
+              },
       );
     } catch (e) {
       setResult({ ok: false, text: String((e as Error)?.message ?? 'The test did not run.') });
@@ -594,18 +607,24 @@ function ClaudeKeyWidget({ initial }: { initial?: SetupStatus }) {
     }
   };
   const remove = () => {
-    writePrefs({ anthropicApiKey: undefined });
+    writePrefs({ anthropicApiKey: undefined, rejectedKey: undefined });
     setResult({ ok: true, text: 'Key removed.' });
   };
   return (
-    <Shell what="claude_key" title="Add your Claude key">
+    <Shell what="claude_key" title={turnedDown ? 'Fix your Claude key' : 'Add your Claude key'}>
       <p className="text-[13.5px] text-ink-2">
         {status?.sharedAccess
           ? 'Without a key, Orbit uses its shared Claude access, which has a daily limit. Your own key lifts the limit and lets Claude write your drafts too. Anthropic bills your account for what Claude does.'
           : 'Without a key, Orbit answers from built-in commands and writes drafts on its own. Your own key lets Claude chat and write your drafts. Anthropic bills your account for what Claude does.'}{' '}
         The key stays in this browser.
       </p>
-      {saved && !result && (
+      {turnedDown && !result && (
+        <Problem testId="claude-key-turned-down">
+          Anthropic did not accept the key saved here, so Orbit is not using it. Paste a new one, or remove
+          it.
+        </Problem>
+      )}
+      {saved && !turnedDown && !result && (
         <Good testId="claude-key-saved">A key is saved in this browser. Paste a new one to replace it.</Good>
       )}
       <form

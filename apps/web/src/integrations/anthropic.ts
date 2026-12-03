@@ -45,8 +45,11 @@ import { z } from '../zod';
 import { currentAccessToken } from './orbitApi';
 import {
   dailyLlmCaps,
+  keyFingerprint,
+  keyRejected,
   type LlmFeature,
   llmFeatures,
+  ownKey,
   readPrefs,
   refreshPrefs,
   todaysLlmUsage,
@@ -65,15 +68,15 @@ export const MODEL = 'claude-opus-5-5';
 /** Background classification and extraction, the same model the server runs these jobs on. */
 export const LIGHT_MODEL = 'claude-haiku-5-5';
 
-/** A key is saved on this device. Whether a given feature may use it is `llmEnabled(feature)`. */
+/** A key is saved on this device (one Anthropic turned down included). Whether a feature may use it is `llmEnabled(feature)`. */
 export function hasLlm(): boolean {
   return !!readPrefs().anthropicApiKey;
 }
 
-/** A key is saved and the student turned this feature on (drafting is on by default, the rest are opt-in). */
+/** A key is saved that works as far as Orbit knows, and the student turned this feature on (drafting is on by default, the rest are opt-in). */
 export function llmEnabled(feature: LlmFeature): boolean {
   const p = readPrefs();
-  return !!p.anthropicApiKey && llmFeatures(p)[feature];
+  return !!ownKey(p) && llmFeatures(p)[feature];
 }
 
 type LlmClient = Pick<Anthropic, 'messages'>;
@@ -91,7 +94,7 @@ function loadSdk() {
 }
 
 async function client(): Promise<LlmClient | undefined> {
-  const key = readPrefs().anthropicApiKey;
+  const key = ownKey(readPrefs());
   if (!key) return undefined;
   if (clientFactory) return clientFactory(key);
   const { default: Anthropic } = await loadSdk();
@@ -128,7 +131,7 @@ export function setSharedLlmClientFactoryForTests(
 
 /** The client for one call through Orbit's shared access, when the student has no key of their own and it is on. */
 async function sharedClient(call: SharedCall): Promise<LlmClient | undefined> {
-  if (readPrefs().anthropicApiKey || !sharedClaudeAvailable()) return undefined;
+  if (ownKey(readPrefs()) || !sharedClaudeAvailable()) return undefined;
   const token = currentAccessToken();
   const headers: Record<string, string> = {
     'x-orbit-client': sharedClientId(),
@@ -150,7 +153,7 @@ async function sharedClient(call: SharedCall): Promise<LlmClient | undefined> {
 /** Whether a call of this kind can reach Claude now: the student's own key with the feature on, or the shared access. */
 export function claudeReachable(feature: LlmFeature, shared?: SharedCall): boolean {
   if (llmEnabled(feature)) return true;
-  return !!shared && !readPrefs().anthropicApiKey && sharedClaudeAvailable();
+  return !!shared && !ownKey(readPrefs()) && sharedClaudeAvailable();
 }
 
 // ---------- failures ----------
@@ -341,10 +344,18 @@ export function fmtFailureTime(iso: string, tz: string | undefined): string {
   }
 }
 
-/** Remember a failure for Settings. A request the student stopped themselves is not a failure. */
+/**
+ * Remember a failure for Settings. A request the student stopped themselves is not a failure. When Anthropic turns the
+ * student's own key down, the key is marked: the chat and drafts go on without it (on Orbit's shared access, or its
+ * commands and templates) until the student removes it or saves another, instead of failing on every message.
+ */
 export function recordFailure(e: LlmError): void {
   if (e.reason === 'aborted') return;
+  const own = ownKey(readPrefs());
   writePrefs({
+    ...(own && (e.reason === 'auth' || e.reason === 'permission')
+      ? { rejectedKey: keyFingerprint(own) }
+      : {}),
     lastLlmError: {
       reason: e.reason,
       message: e.message,
@@ -1115,6 +1126,8 @@ export async function llmExtractMemories(
 }
 
 export async function testApiKey(): Promise<{ ok: boolean; error?: string }> {
+  // testing is asking again: a key that was turned down gets its chance back, and loses it again if it fails
+  if (keyRejected(readPrefs())) writePrefs({ rejectedKey: undefined });
   const c = await client();
   if (!c) return { ok: false, error: 'No key saved.' };
   try {
@@ -1123,7 +1136,7 @@ export async function testApiKey(): Promise<{ ok: boolean; error?: string }> {
       max_tokens: 1,
       messages: [{ role: 'user', content: 'ok' }],
     });
-    writePrefs({ lastLlmError: undefined });
+    writePrefs({ lastLlmError: undefined, rejectedKey: undefined });
     return { ok: true };
   } catch (e) {
     const err = toLlmError(e);
@@ -1132,4 +1145,28 @@ export async function testApiKey(): Promise<{ ok: boolean; error?: string }> {
     if (err.reason === 'rate_limit') return { ok: false, error: 'Rate limited. Try again shortly.' };
     return { ok: false, error: err.message };
   }
+}
+
+/** What a key looks like before anything is sent anywhere: sk-, then letters, digits, dashes and underscores, no spaces. */
+export function looksLikeKey(value: string): boolean {
+  return /^sk-[A-Za-z0-9_-]{20,}$/.test(value.trim());
+}
+
+/**
+ * Save a pasted key and test it with one tiny request. A key Anthropic turns down is not kept: the key saved before it
+ * (if any) stays, so pasting a wrong one never takes a working one away. `kept` says whether the pasted key is saved
+ * now (a test that could not reach Anthropic keeps it, and says so).
+ */
+export async function saveAndTestKey(
+  value: string,
+): Promise<{ ok: boolean; kept: boolean; rejected: boolean; error?: string }> {
+  const before = readPrefs();
+  writePrefs({ anthropicApiKey: value.trim(), rejectedKey: undefined });
+  const r = await testApiKey();
+  if (r.ok) return { ok: true, kept: true, rejected: false };
+  if (keyRejected(readPrefs())) {
+    writePrefs({ anthropicApiKey: before.anthropicApiKey, rejectedKey: before.rejectedKey });
+    return { ok: false, kept: false, rejected: true, error: r.error };
+  }
+  return { ok: false, kept: true, rejected: false, error: r.error };
 }

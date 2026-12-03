@@ -1,0 +1,125 @@
+import path from 'node:path';
+import { expect, type Page, type Route, test } from '@playwright/test';
+import { loadDemo } from './helpers';
+
+/**
+ * The chat screen itself (the chat-screen audit): the phone's history and New chat, a saved key that stops working, the
+ * answer's size and where the thread lands, Retry and Copy, the Roles table's selection, the phone layout.
+ *
+ * Everything runs on the router (no key) or on a made-up key whose every call is answered here, never by Anthropic.
+ * Screenshots are written only when CHAT_SCREEN_SHOTS names a folder.
+ */
+const SHOTS = process.env.CHAT_SCREEN_SHOTS;
+async function shot(page: Page, name: string) {
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+}
+
+const composer = (page: Page) => page.getByTestId('composer-input');
+async function ask(page: Page, text: string) {
+  await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+  await composer(page).fill(text);
+  await page.keyboard.press('Enter');
+}
+async function home(page: Page) {
+  await loadDemo(page);
+  await page.goto('');
+  await expect(page.getByTestId('greeting')).toBeVisible();
+}
+
+const cors = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': '*',
+  'access-control-allow-methods': 'POST, OPTIONS',
+  'access-control-expose-headers': '*',
+};
+
+test.describe('a saved key Anthropic turns down (CH-11)', () => {
+  test('the chat still answers, says the key did not work, and the card removes it', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.addInitScript(() => {
+      (window as unknown as { __ORBIT_ANTHROPIC_KEY__?: string }).__ORBIT_ANTHROPIC_KEY__ =
+        'sk-ant-e2e-turned-down-0123456789abcdef';
+    });
+    let asked = 0;
+    // every call to Anthropic is answered here, as Anthropic answers a key it does not know
+    await page.route('https://api.anthropic.com/**', (r: Route) => {
+      if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+      asked++;
+      return r.fulfill({
+        status: 401,
+        headers: { ...cors, 'request-id': `req_e2e_${asked}` },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          type: 'error',
+          error: { type: 'authentication_error', message: 'invalid x-api-key' },
+        }),
+      });
+    });
+    await home(page);
+    await expect(page.getByTestId('composer-mode')).not.toContainText('Templates');
+    await ask(page, 'who went quiet');
+    // an answer, where the audit saw "This needs a Claude key" for every message
+    await expect(page.getByTestId('result-pipeline')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('turn-error')).toHaveCount(0);
+    await expect(page.getByTestId('turn-assistant').last()).not.toContainText('needs a Claude key');
+    const note = page.getByTestId('key-note');
+    await expect(note).toContainText('The key you saved did not work');
+    await shot(page, 'ch11-after-answer-1280');
+    // the next message does not ask Anthropic again
+    const before = asked;
+    await ask(page, 'show my pipeline');
+    await expect(page.getByTestId('turn-assistant')).toHaveCount(2, { timeout: 60_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    expect(asked).toBe(before);
+    // the card with the field and Remove key opens in the chat
+    await page.getByTestId('key-note-fix').click();
+    const card = page.getByTestId('setup-claude_key');
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId('claude-key-turned-down')).toBeVisible();
+    await shot(page, 'ch11-after-card-1280');
+    expect(await page.content()).not.toContain('sk-ant-e2e-turned-down');
+    await card.getByTestId('claude-key-remove').click();
+    await expect(card.getByTestId('claude-key-result')).toContainText('Key removed');
+    await expect(page.getByTestId('key-note')).toHaveCount(0);
+    await expect(page.getByTestId('composer-mode')).toContainText('Templates');
+  });
+});
+
+test.describe('the phone has a history and a New chat (CH-10)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('History lists earlier chats and opens one, New chat starts on purpose, and the Chat tab keeps the chat', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await home(page);
+    await expect(page.getByTestId('mobile-history')).toBeVisible();
+    await expect(page.getByTestId('mobile-new-chat')).toBeVisible();
+    await ask(page, 'who went quiet');
+    await expect(page.getByTestId('result-pipeline')).toBeVisible({ timeout: 60_000 });
+    // the Chat tab goes back to this chat; it does not end it
+    await page.getByTestId('tab-bar').getByRole('link', { name: 'People' }).click();
+    await page.getByTestId('tab-bar').getByRole('link', { name: 'Chat' }).click();
+    await expect(page.getByTestId('result-pipeline')).toBeVisible();
+    // New chat on purpose
+    await page.getByTestId('mobile-new-chat').click();
+    await expect(page.getByTestId('greeting')).toBeVisible();
+    await ask(page, 'show my pipeline');
+    await expect(page.getByTestId('turn-assistant')).toHaveCount(1, { timeout: 60_000 });
+    // History: both chats, as a dialog; a row opens its chat and the sheet closes
+    await page.getByTestId('mobile-history').click();
+    const sheet = page.getByTestId('history-sheet');
+    await expect(sheet.getByRole('dialog', { name: 'Chat history' })).toBeVisible();
+    await expect(sheet.getByTestId('recent-item')).toHaveCount(2);
+    await shot(page, 'ch10-after-history-sheet-390');
+    await sheet.getByTestId('recent-item').filter({ hasText: /quiet/i }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByTestId('turn-user').first()).toContainText(/quiet/i);
+    // Escape closes the sheet and the focus goes back to the button that opened it
+    await page.getByTestId('mobile-history').click();
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByTestId('mobile-history')).toBeFocused();
+  });
+});

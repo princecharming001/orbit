@@ -6,6 +6,7 @@ import { CurrentJobPlan } from '../../components/CurrentJobPlan';
 import { NextChatLine } from '../../components/NextChatLine';
 import { ReadinessBanner } from '../../components/sync/ReadinessChip';
 import { isAccountMode } from '../../integrations/orbitApi';
+import { subscribePrefs } from '../../integrations/prefs';
 import { useSession } from '../../state/session';
 import { cx, useToast } from '../../ui';
 import { chipRows, homeChips } from '../agent/chips';
@@ -40,6 +41,9 @@ export function ChatHome() {
     !status.demo &&
     !stripDismissed &&
     (!status.linkedin || (!status.gmail && status.gmailAvailable !== false));
+  // the key note under the composer follows the saved key (removed or replaced in a card), which Dexie does not watch
+  const [, keyChanged] = useState(0);
+  useEffect(() => subscribePrefs(() => keyChanged((n) => n + 1)), []);
   const mode = engine.mode();
   const modeNote = engine.modeNote();
   const inConversation = thread.turns.length > 0;
@@ -86,7 +90,22 @@ export function ChatHome() {
       {thread.temporary && inConversation && (
         <p data-testid="temporary-note">Temporary chat: not saved to your history or remembered.</p>
       )}
-      {mode === 'router' && modeNote && (
+      {modeNote?.fixKey && (
+        // the saved key was turned down: the chat goes on without it, and the card to remove or replace it is one tap away
+        <p data-testid="key-note">
+          {firstSentence(modeNote.text)}{' '}
+          <button
+            type="button"
+            onClick={() => void actions.runChip('fix-claude-key')}
+            disabled={thread.running}
+            className="font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink disabled:opacity-50"
+            data-testid="key-note-fix"
+          >
+            Fix it
+          </button>
+        </p>
+      )}
+      {mode === 'router' && modeNote && !modeNote.fixKey && (
         <p data-testid="router-note">
           {firstSentence(modeNote.text)}{' '}
           {modeNote.href && (

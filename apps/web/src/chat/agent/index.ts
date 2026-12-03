@@ -4,7 +4,7 @@ import { newId } from '@orbit/core';
 import { db } from '../../db/schema';
 import { rememberResolution } from '../../engine/companyRef';
 import { MODEL, makeWrap } from '../../integrations/anthropic';
-import { refreshPrefs } from '../../integrations/prefs';
+import { keyRejected, ownKey, readPrefs, refreshPrefs } from '../../integrations/prefs';
 import { parsePick, resolutionOf, routedText } from '../clarify';
 import { offeredTools } from '../offered';
 import type {
@@ -390,6 +390,31 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
     ];
   };
 
+  /**
+   * A turn on the student's own key that Anthropic turns down is not shown as a failure: its error is held, and the turn is
+   * picked up again (`resume`) on what is left to use, Orbit's shared Claude or else its commands. Only a key that was
+   * in use when the turn began is held for, so the second run can never hold again. If nothing can take the turn up,
+   * the held error is shown after all.
+   */
+  const holdTurnedDownKey = (onEvent: (e: TurnEvent) => void) => {
+    const own = !!ownKey(readPrefs());
+    const state: { error?: Extract<TurnEvent, { type: 'error' }> } = {};
+    return {
+      get held() {
+        return !!state.error;
+      },
+      event(e: TurnEvent) {
+        if (own && e.type === 'error' && e.kind === 'no_key' && keyRejected(readPrefs())) state.error = e;
+        else onEvent(e);
+      },
+      async again(conversationId: string, signal?: AbortSignal): Promise<boolean | undefined> {
+        const taken = signal?.aborted ? false : await engine.resume?.(conversationId, onEvent, signal);
+        if (!taken && state.error) onEvent(state.error);
+        return taken;
+      },
+    };
+  };
+
   const engine: ChatEngine = {
     mode: () => chatMode(),
     modeNote: () => chatModeNote(),
@@ -450,9 +475,10 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
       // another tab may have removed the key, turned the chat off or used up today's budget
       await refreshPrefs();
       let finished = false;
+      const keyHold = holdTurnedDownKey(onEvent);
       const watch = (e: TurnEvent) => {
         if (e.type === 'done') finished = true;
-        onEvent(e);
+        keyHold.event(e);
       };
       // people picked on a card ("Add to People and draft a message to each of: A [rec x]") are an exact request:
       // it runs as asked, the same way with or without the model, and never guesses at the ids
@@ -518,6 +544,11 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
           );
         }
       }
+      // the saved key was turned down in this turn: the same turn again, on what is left (agent/mode.ts)
+      if (keyHold.held) {
+        await keyHold.again(conversation.id, signal);
+        return;
+      }
       // account mode: memories and a possible goal from this turn, on the server, never awaited (afterTurn.ts)
       if (finished && !signal?.aborted)
         void learnAfterTurn({ user: getUser(), conversationId: conversation.id, store, onEvent });
@@ -538,9 +569,10 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
       if (last !== asked && !toolResultsOf(last.content).length) return false;
       await refreshPrefs();
       let finished = false;
+      const keyHold = holdTurnedDownKey(onEvent);
       const watch = (e: TurnEvent) => {
         if (e.type === 'done') finished = true;
-        onEvent(e);
+        keyHold.event(e);
       };
       const picked = /\[rec [^\]\s]+\]/.test(said) && /^add (?:them |these |those )?to people\b/i.test(said);
       const client = chatMode() === 'router' || picked ? undefined : await getClient();
@@ -565,6 +597,7 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
           signal,
           { said },
         );
+      if (keyHold.held) return (await keyHold.again(conversation.id, signal)) ?? false;
       if (finished && !signal?.aborted)
         void learnAfterTurn({ user: getUser(), conversationId: conversation.id, store, onEvent });
       return true;
