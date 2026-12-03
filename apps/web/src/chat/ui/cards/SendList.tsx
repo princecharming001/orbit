@@ -16,7 +16,7 @@ import { Link } from 'react-router-dom';
 import { OutboxStatus } from '../../../components/DraftEditor';
 import { db } from '../../../db/schema';
 import { discardDraft, restoreDraft, setDraftText } from '../../../engine/drafts';
-import { draftEnvelope, withoutNote } from '../../../engine/send';
+import { connectionNoteFor, draftEnvelope, withoutNote } from '../../../engine/send';
 import { Avatar, Button, cx } from '../../../ui';
 import type { CardActions } from './ResultCard';
 
@@ -135,11 +135,21 @@ export function DraftItem({
     async () => (draft.channel === 'gmail' ? draftEnvelope(draft) : undefined),
     [draft.id, draft.channel, draft.externalThreadId],
   );
+  // a LinkedIn message to someone who is not a connection yet goes with the request, as a note: said, in two words
+  const asNote = useLiveQuery(
+    async () => (draft.channel === 'linkedin' && person ? connectionNoteFor(draft, person) : false),
+    [draft.id, draft.channel, person?.id, person?.linkedinConnectedOn],
+  );
   useSaveEdits(draft, text);
   const name = person?.displayName ?? draft.toEmail ?? 'Someone';
   const open = OPEN.has(draft.status) && draft.status !== 'cancelled';
   const sending = send?.state === 'sending';
-  const how = [CHANNEL_LABELS[draft.channel], MESSAGE_KIND_LABELS[draft.kind]].filter(Boolean).join(' · ');
+  const how = [
+    asNote ? `${CHANNEL_LABELS[draft.channel]} connection note` : CHANNEL_LABELS[draft.channel],
+    MESSAGE_KIND_LABELS[draft.kind],
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <li className="py-3 first:pt-0 last:pb-0 min-w-0" data-testid="send-list-item" data-status={draft.status}>
       <div className="flex items-center gap-2.5 min-w-0">
@@ -154,7 +164,7 @@ export function DraftItem({
           >
             {name}
           </Link>
-          <div className="truncate text-[12px] text-ink-3">
+          <div className="truncate text-[12px] text-ink-3" data-testid="send-list-how">
             {how}
             {draft.channel === 'gmail' && draft.toEmail ? ` · ${draft.toEmail}` : ''}
           </div>

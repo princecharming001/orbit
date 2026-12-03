@@ -68,6 +68,7 @@ export function isPureSmallTalk(text: string): boolean {
 export const JUDGEMENT_TOOLS = new Set([
   'create_draft',
   'create_drafts',
+  'draft_to_matching',
   'redraft_with_inputs',
   'update_draft_body',
   'draft_reply',

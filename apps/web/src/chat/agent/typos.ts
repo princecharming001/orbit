@@ -16,7 +16,8 @@ import connect disconnect sync email emails resume profile direct formal network
 week month morning afternoon evening thanks please could would about with between before after again later first second
 third last next done completed declined archived nurturing outreach replies response responded ghosted followup
 pipeline's recruiter mentor alumni professor coffee schedule meeting meetings explain score closeness close friend
-spread pause resume knows introduced sending writing drafted messaged contacted connected`
+spread pause resume knows introduced sending writing drafted messaged contacted connected bankers consultants
+engineers designers recruiters consulting`
     .split(/\s+/)
     .filter(Boolean);
 

@@ -131,8 +131,10 @@ describe('the tools loaded up front (plan 35 A1)', () => {
     expect(loaded.map((t) => t.name).sort()).toEqual([...CORE_TOOLS].sort());
     // 30k, plus search_chats (plan 39): a student who says "last time" must never wait on a tool search to be heard
     // and open_page names every setting it can go straight to (settingsMap.ts); search_network says in one line that
-    // who someone is (brown girls, Latinas) is a criterion read from names, not unsupported, so it is never refused
-    expect(loadedChars).toBeLessThan(31_100);
+    // who someone is (brown girls, Latinas) is a criterion read from names, not unsupported, so it is never refused.
+    // draft_to_matching is loaded too (1.9k): a request for drafts to people who fit must be one call, never a search
+    // the model has to find first, and the drafting tools take the channel the student named
+    expect(loadedChars).toBeLessThan(32_700);
     expect(deferred.length).toBeGreaterThanOrEqual(80);
     expect(deferred.every((t) => t.cache_control === undefined)).toBe(true);
   });

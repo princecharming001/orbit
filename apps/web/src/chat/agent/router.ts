@@ -4,6 +4,7 @@ import { flagOffInCode } from '../../engine/flags';
 import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
+import { readDraftAsk } from './draftAsk';
 import { type MatchablePerson, resolvePerson } from './people-match';
 import { followUp, resolveReferences } from './routerFollowUp';
 import { mentioned, routeEarly, routeMore } from './routerMore';
@@ -729,6 +730,19 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
 
   // help
   if (/^(commands?|options|menu|list of commands)$/i.test(lower)) return { kind: 'text', text: HELP };
+
+  // "draft LinkedIn messages to the bankers I know": the people are described, not named, and the answer is the
+  // drafts and nothing else (draftAsk.ts). The search runs inside the tool; no list of people is shown.
+  if (has('draft_to_matching') && !flagOffInCode('networkSearch')) {
+    const ask = readDraftAsk(text);
+    if (ask?.confident)
+      return viaTool(
+        'draft_to_matching',
+        ask.input as unknown as Record<string, unknown>,
+        undefined,
+        'draft to the people who fit',
+      );
+  }
 
   // two asks in one message ("show my pipeline and draft a follow up to Marcus"): the first runs now, the rest after
   {

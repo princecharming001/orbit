@@ -482,8 +482,9 @@ function DraftsCard({
   const waiting = readWaiting(env.data);
   const inPanel = useContext(InPanel);
   const fold = useFold(drafts);
-  // in the chat the list stays short until the student opens it to read and send; beside the chat it is open
-  const [open, setOpen] = useState(false);
+  // in the chat the list stays short until the student opens it to read and send; beside the chat it is open. A
+  // result that is the answer itself (draft_to_matching: "draft messages to the bankers I know") comes open
+  const [open, setOpen] = useState(() => !!(unpack(env.data) as { open?: unknown } | undefined)?.open);
   const panel = usePanel();
   if (waiting.length) return <DraftsWaiting names={waiting} />;
   if (!drafts.length && !skipped.length) return <Summary env={env} />;
@@ -497,7 +498,21 @@ function DraftsCard({
   const steps = cardSteps('create_drafts', env);
   const skippedLine = skipped.length > 0 && (
     <p className="mt-2 text-[12.5px] text-ink-3" data-testid="drafts-skipped">
-      Skipped {skipped.map((s) => `${s.name} (${s.why})`).join(', ')}.
+      Skipped{' '}
+      {skipped.map((s, i) => (
+        <Frag key={s.id ?? s.name}>
+          {i > 0 && ', '}
+          {s.id ? (
+            <Link to={`/people/${s.id}`} className="underline underline-offset-2 hover:text-ink">
+              {s.name}
+            </Link>
+          ) : (
+            s.name
+          )}{' '}
+          ({s.why})
+        </Frag>
+      ))}
+      .
     </p>
   );
   // what create_drafts wrote: every draft in full, to change and send from here (one by one, or all now)
