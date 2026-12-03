@@ -1,5 +1,5 @@
 /**
- * Drafts to send, written out in full where the student is (the "3 drafts" panel, a draft written inside a routes
+ * Drafts to send, written out in full where the student is (the Drafts panel, a draft written inside a routes
  * card): who it goes to and how, the subject for a new email, the whole message in a box that grows with it, and Send.
  * "Send all 3 now" sends each one at once, one after another, with no spacing and no schedule.
  *

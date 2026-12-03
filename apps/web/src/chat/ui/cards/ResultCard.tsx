@@ -591,7 +591,8 @@ function DraftsCard({
             rememberPanelResult(block.toolUseId, {
               toolName: block.toolName,
               envelope: env,
-              title: `${drafts.length} drafts`,
+              // no count: the panel lists live drafts, and a removed one would leave "3 drafts" over two
+              title: 'Drafts',
             });
             panel.open(resultHref(block.toolUseId), { focus: true });
           }}

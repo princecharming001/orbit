@@ -269,7 +269,7 @@ export function Composer({
               type="button"
               onClick={saveTyped}
               disabled={!typing.text.trim()}
-              className="h-11 sm:h-9 px-4 rounded-[6px] bg-ink text-white text-[14px] font-medium hover:bg-[#262626] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:bg-[#c9c7c2] disabled:cursor-not-allowed"
+              className="h-11 sm:h-9 px-4 rounded-[6px] bg-accent text-[#fdfcfc] text-[14px] font-medium hover:bg-accent-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:bg-[#c9c7c2] disabled:cursor-not-allowed"
               data-testid="typed-save"
             >
               {typing.kind === 'email' ? 'Add email' : 'Save note'}
