@@ -97,8 +97,9 @@ export type StepStatus = 'done' | 'skipped' | 'current' | 'todo';
 
 /** Each shown step's state for the progress bar: an optional step passed without doing it is skipped, not done. */
 export function stepStatuses(steps: number[], current: number, did: Record<number, boolean>): StepStatus[] {
-  const idx = steps.indexOf(current);
-  return steps.map((s, i) =>
-    i === idx ? 'current' : i > idx ? 'todo' : OPTIONAL_STEPS.has(s) && !did[s] ? 'skipped' : 'done',
+  // by the step's own number, so the counted steps read as all passed on the last screen (which is not one of
+  // them) and as all still to do on the first
+  return steps.map((s) =>
+    s === current ? 'current' : s > current ? 'todo' : OPTIONAL_STEPS.has(s) && !did[s] ? 'skipped' : 'done',
   );
 }
