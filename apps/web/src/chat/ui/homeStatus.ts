@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demo';
+import { startWithText } from '../../engine/firstStep';
+import { firstsThisWeek } from '../../engine/today';
 import { readWaiting } from '../../engine/waiting';
 import { googleClientId } from '../../integrations/google';
 import { isServerUser } from '../../integrations/orbitApi';
@@ -21,6 +23,8 @@ export interface HomeStatus {
   waiting: number;
   /** of those, the Send to many batches not approved yet: one item each, said as batches */
   batches?: number;
+  /** the first message waiting to be written to, as one line: "Start with Chloe Muller, University Recruiter at Google." */
+  first?: string;
   /** LinkedIn is in (an export uploaded, or connected live) */
   linkedin: boolean;
   /** Gmail (Google) is connected */
@@ -59,12 +63,32 @@ export async function readHomeStatus(userId: string, now: Date = new Date()): Pr
     readWaiting(userId, now),
     db.integrations.where('userId').equals(userId).toArray(),
   ]);
+  // the first message Orbit picked by rules (engine/firstStep.ts), named on the home when it is the one thing waiting
+  const card = await db.suggestions
+    .where('userId')
+    .equals(userId)
+    .filter(
+      (s) => s.kind === 'new_outreach' && s.status === 'pending' && !!s.signals.firstStep && !!s.personId,
+    )
+    .first();
+  const who = card ? await db.people.get(card.personId!) : undefined;
+  const sentFirsts = who
+    ? firstsThisWeek(
+        await db.outbound
+          .where('userId')
+          .equals(userId)
+          .filter((o) => o.status === 'sent')
+          .toArray(),
+        now,
+      )
+    : [];
   // "connected" the way the snapshot's Setup line counts it
   const status: HomeStatus = {
     ready: true,
     empty: people === 0,
     waiting: waiting.count,
     batches: waiting.batches.length,
+    ...(who ? { first: startWithText(who, sentFirsts.length > 0) } : {}),
     linkedin: integrations.some(
       (i) =>
         i.provider === 'linkedin_csv' ||
@@ -89,6 +113,8 @@ const NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven
  */
 export function homeStatusLine(status: HomeStatus): string | undefined {
   if (!status.ready || status.empty || status.waiting <= 0) return undefined;
+  // the one thing waiting is the first message: who it is to, not a count
+  if (status.first && status.waiting === 1) return status.first;
   const word = (n: number) => NUMBER_WORDS[n] ?? String(n);
   const batches = Math.min(status.batches ?? 0, status.waiting);
   const messages = status.waiting - batches;

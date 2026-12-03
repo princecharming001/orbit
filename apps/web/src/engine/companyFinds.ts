@@ -43,6 +43,7 @@ import type { LinkedInFound } from '../integrations/unipile';
 import { startWarmUpOrOutreach } from './brief';
 import { discoverSearchesLeft, noteDiscoverLimit, takeDiscoverSearch } from './discoverFeed';
 import { budgetLeft, readBudget, spend } from './enrichment/store';
+import { wantedFunctions } from './fitRank';
 import { type CompanyReach, ROUTE_LONG_SHOT } from './graph';
 import {
   addLinkedInFound,
@@ -52,6 +53,7 @@ import {
   rememberFound,
   searchLinkedInLive,
 } from './linkedinSearch';
+import { slightlyLine } from './slightly';
 import { orbitRunsWarmUp } from './warmupAuto';
 
 /** A way in under this is a long shot (the badge's "Long shot", on the badge's scale): the find runs anyway. */
@@ -94,20 +96,40 @@ export function planPathsWeak(steps: { route: RouteLike }[]): boolean {
 }
 
 /**
- * The faint ways in, in a few words each, for under the list: "Anika knows Blaise a little", "you know Sam only
- * slightly". At most `n`, best first.
+ * The faint ways in, said once each, for under the list: "You know all five only slightly", "Anika knows Blaise a
+ * little". Everyone the student knows only slightly is one line, not one line a person (it was the same fact five times
+ * over, and told the student nothing about who to pick). At most `n`, best first.
  */
 export function longShots(reach: Pick<CompanyReach, 'people'>, n = 2): string[] {
-  return reach.people
+  const faint = reach.people
     .filter((c) => c.route.kind !== 'cold' && !strongRoute(c.route))
-    .sort((a, b) => b.route.score - a.route.score)
-    .slice(0, n)
-    .map((c) => {
-      const them = c.person.firstName || c.person.displayName;
-      return c.route.kind === 'warm' && c.route.via
-        ? `${c.route.via.name} knows ${them} a little`
-        : `you know ${them} only slightly`;
+    .sort((a, b) => b.route.score - a.route.score);
+  const them = (c: (typeof faint)[number]) => c.person.firstName || c.person.displayName;
+  const slight = faint.filter((c) => !(c.route.kind === 'warm' && c.route.via));
+  const through = faint.filter((c) => c.route.kind === 'warm' && c.route.via);
+  const lines: { score: number; text: string }[] = through.map((c) => ({
+    score: c.route.score,
+    text: `A long shot: ${c.route.via!.name} knows ${them(c)} a little`,
+  }));
+  if (slight.length) {
+    const all = slight.length === reach.people.length && slight.length > 1;
+    const names = slight.map(them);
+    lines.push({
+      score: slight[0]!.route.score,
+      text:
+        slight.length === 1
+          ? `A long shot: you know ${names[0]} only slightly`
+          : all
+            ? slightlyLine(slight.length)
+            : slight.length <= 3
+              ? `You know ${names.slice(0, -1).join(', ')} and ${names.at(-1)} only slightly`
+              : `You know ${slight.length} of them only slightly`,
     });
+  }
+  return lines
+    .sort((a, b) => b.score - a.score)
+    .slice(0, n)
+    .map((l) => l.text);
 }
 
 /** How long a company's lookup stands before Orbit looks again by itself. */
@@ -335,23 +357,6 @@ export function worksThere(
   });
 }
 
-/** The student's target functions as the function names of a title (engineering, product, finance...). */
-const FUNCTION_OF_KEY: Record<string, string> = {
-  swe: 'engineering',
-  pm: 'product',
-  design: 'design',
-  data: 'data',
-  research: 'research',
-  marketing: 'marketing',
-  sales: 'sales',
-  ib: 'finance',
-  vc: 'finance',
-  quant: 'finance',
-  ops: 'operations',
-  consulting: 'consulting',
-};
-Object.setPrototypeOf(FUNCTION_OF_KEY, null);
-
 export interface RankGoals {
   targetRoles?: string[];
   targetFunctions?: string[];
@@ -373,18 +378,15 @@ export function fitOf(title: string | undefined, goals: RankGoals): CompanyFind[
   if (roles.some((r) => titleSimilarity(title, r) >= 0.6)) return 'role';
   const fn = functionOf(title);
   if (!fn) return undefined;
-  const wanted = new Set([
-    ...(goals.targetFunctions ?? []).map((k) => FUNCTION_OF_KEY[k.toLowerCase()] ?? k.toLowerCase()),
-    ...roles.map((r) => functionOf(r)).filter((f): f is string => !!f),
-  ]);
-  return wanted.has(fn) ? 'function' : undefined;
+  return wantedFunctions(goals).has(fn) ? 'function' : undefined;
 }
 
 const FIT_RANK = { role: 2, function: 1 } as const;
 
 /**
  * Rank people at a company for the student: their target roles and functions first, then alumni of their school,
- * then 2nd-degree before 3rd (a 1st-degree connection before both), then more connections in common. Pure.
+ * then 2nd-degree before 3rd (a 1st-degree connection before both), then more connections in common. Pure. (People the
+ * student already knows are ranked by engine/fitRank, which puts recruiters first; this is the LinkedIn find.)
  */
 export function rankCompanyFinds(people: LinkedInFound[], goals: RankGoals): CompanyFind[] {
   return people

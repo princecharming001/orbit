@@ -9,8 +9,10 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { addCompanyFind, type CompanyFind, startFromCompanyFind } from '../engine/companyFinds';
+import { FROM_FILE_LINE } from '../engine/linkedinFile';
 import { taglineOf } from '../engine/tagline';
 import { type CompanyPeople, useCompanyPeople } from '../state/companyPeople';
+import { useLinkedInFile } from '../state/linkedinFile';
 import { useSession } from '../state/session';
 import { Avatar, Button, ButtonLink, cx, SkeletonRows, useToast, useWorking } from '../ui';
 import { useAskIntro } from './askIntro';
@@ -35,8 +37,8 @@ export function CompanyPeopleFound({
   weak?: boolean;
   company: string;
   /**
-   * the faint ways in, when there are some (engine/companyFinds longShots): the list leads, and each stays under it as
-   * "A long shot: Anika knows Blaise a little."
+   * the faint ways in, when there are some (engine/companyFinds longShots): the list leads, and each is said once under
+   * it ("You know all five only slightly.", "A long shot: Anika knows Blaise a little.")
    */
   longShots?: string[];
   /** false while the company has a warm path (or that is not known yet): nothing is looked up */
@@ -55,7 +57,7 @@ export function CompanyPeopleFound({
       <CompanyPeopleBody found={found} againTestId={againTestId} weak={weak ?? !!longShots?.length} />
       {longShots?.map((l) => (
         <p key={l} className="mt-2 text-[12.5px] text-ink-3" data-testid="company-people-longshot">
-          A long shot: {l}.
+          {l}.
         </p>
       ))}
     </section>
@@ -74,6 +76,9 @@ export function CompanyPeopleBody({
   weak?: boolean;
 }) {
   const name = found.company;
+  // the LinkedIn file is in: its people are what is shown, and connecting adds search beyond it (never "not connected")
+  const { user } = useSession();
+  const fromFile = useLinkedInFile(user?.id);
   const again = found.canSearchAgain ? (
     <Button
       size="sm"
@@ -103,7 +108,7 @@ export function CompanyPeopleBody({
             </ButtonLink>
           }
         >
-          Connect LinkedIn and Orbit finds people at {name}.
+          {fromFile ? FROM_FILE_LINE : `Connect LinkedIn and Orbit finds people at ${name}.`}
         </Quiet>
       );
     case 'budget':

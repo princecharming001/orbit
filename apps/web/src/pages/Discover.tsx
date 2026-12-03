@@ -55,6 +55,7 @@ import { planFromInput } from '../engine/targetPlan';
 import { autoWarmUpMode, orbitRunsWarmUp } from '../engine/warmupAuto';
 import { isServerUser } from '../integrations/orbitApi';
 import { isJobLink, linkIn } from '../integrations/postings';
+import { useLinkedInFile } from '../state/linkedinFile';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import {
@@ -169,6 +170,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [outcome, setOutcome] = useState<LoadMoreOutcome>();
   const [connecting, setConnecting] = useState(false);
+  // the LinkedIn file is in: the connect prompt says what connecting adds, not that the upload did nothing
+  const fromFile = useLinkedInFile(userId);
   // what the network cards say about their people is read in its own live query: it reads tables a LinkedIn sync
   // writes to all the time, and the feed should not wait on them (discoverView reads it itself if this is behind)
   const recIdsQ = useLiveQuery(() => (userId ? listedRecIds(userId) : ''), [userId]);
@@ -649,7 +652,12 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         </div>
       )}
       {view && !view.connected && !server && (
-        <ConnectPrompt available={liveLinkedInAvailable(user)} busy={connecting} onConnect={connect} />
+        <ConnectPrompt
+          available={liveLinkedInAvailable(user)}
+          fromFile={fromFile}
+          busy={connecting}
+          onConnect={connect}
+        />
       )}
       {view && <SuggestedRow cards={suggestions} found={foundH} network={networkH} />}
       {!view || (nothing && (updating || loading || networkLoading)) ? (
@@ -736,10 +744,13 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
 /** LinkedIn is not connected live here: say what connecting adds, and connect in place. */
 function ConnectPrompt({
   available,
+  fromFile,
   busy,
   onConnect,
 }: {
   available: boolean;
+  /** the LinkedIn file is in: the people shown are from it, and connecting adds search beyond it */
+  fromFile?: boolean;
   busy: boolean;
   onConnect: () => void;
 }) {
@@ -752,7 +763,9 @@ function ConnectPrompt({
       title="See people beyond your network"
       body={
         available
-          ? 'Connect your LinkedIn and Orbit finds new people who fit your goals, with mutual connections and alumni first. Nobody is added until you choose them.'
+          ? fromFile
+            ? 'Showing people from your LinkedIn file. Connect LinkedIn to also search people you are not connected to. Nobody is added until you choose them.'
+            : 'Connect your LinkedIn and Orbit finds new people who fit your goals, with mutual connections and alumni first. Nobody is added until you choose them.'
           : 'Live LinkedIn is not switched on in this copy of Orbit yet. Until then, Discover ranks the people you already have.'
       }
       action={

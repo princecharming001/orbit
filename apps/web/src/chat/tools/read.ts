@@ -50,6 +50,7 @@ import {
   type CompanyLookup,
   companyFindsForTurn,
   longShots,
+  strongRoute,
   warmPathStrength,
 } from '../../engine/companyFinds';
 import { resolutionsFor, resolveCompanyRef } from '../../engine/companyRef';
@@ -58,7 +59,7 @@ import { DEMO_USER_ID } from '../../engine/demo';
 import { lastInboundOf, liveChatOf, nextMessageKind } from '../../engine/drafts';
 import { featureOn } from '../../engine/features';
 import { afterSendText } from '../../engine/firstStep';
-import { fitFor, rankContext, rankWays } from '../../engine/fitRank';
+import { fitFor, type RankContext, rankContext, rankWays } from '../../engine/fitRank';
 import { friendRouteOf, friendRoutes } from '../../engine/friends';
 import { isGivenName } from '../../engine/given-names';
 import {
@@ -89,6 +90,7 @@ import {
   isConnectionNote,
   reviewDraft,
 } from '../../engine/send';
+import { allOf } from '../../engine/slightly';
 import { inUseNow } from '../../engine/sources';
 import {
   draftLists,
@@ -1588,8 +1590,16 @@ export const findRoutes = defineTool({
         const p = await db.people.get(h.toId);
         if (p) all.set(p.id, p);
       }
-    // the five best ways in, and the full names of the people they go through
-    const best = [...reach.people].sort((a, b) => b.route.score - a.route.score).slice(0, 5);
+    // the five best ways in, and the full names of the people they go through: who fits what the student wants leads
+    // (a recruiter, an alum, the function they are going for), never the one the file happens to list first, and
+    // never someone with no title
+    const rctx = rankContext({ goals: await db.goals.get(userId), school: ctx.user.school });
+    const ranked = rankWays(reach.people, rctx, strongRoute);
+    const best = ranked.slice(0, 5);
+    const place = new Map(ranked.map((c, i) => [c.person.id, i]));
+    const thereNow = [...reach.direct].sort(
+      (a, b) => (place.get(a.person.id) ?? 99) - (place.get(b.person.id) ?? 99),
+    );
     const viaIds = best.flatMap((c) => (c.route.via ? [c.route.via.id] : []));
     const viaPeople = new Map<string, Person>();
     for (const p of viaIds.length ? await db.people.bulkGet(viaIds) : []) if (p) viaPeople.set(p.id, p);
@@ -1630,7 +1640,7 @@ export const findRoutes = defineTool({
       organizationId: reach.org?.id,
       industry: reach.org?.industry,
       target: tc ? { id: tc.id, status: TARGET_STATUS_LABELS[tc.status], priority: tc.priority } : undefined,
-      thereNow: reach.direct.slice(0, 15).map((d) => ({
+      thereNow: thereNow.slice(0, 15).map((d) => ({
         ...personRef(d.person),
         closeness: localScore(d.person).score,
         alum: !!d.person.isAlumni,
@@ -1649,6 +1659,7 @@ export const findRoutes = defineTool({
         route: c.route.kind,
         score: Math.round(c.route.score * 100),
         how: c.route.line,
+        why: fitFor(c.person, rctx)?.why,
         // who to ask when the way in is through someone, by their full name
         via: c.route.via
           ? { id: c.route.via.id, name: viaPeople.get(c.route.via.id)?.displayName ?? c.route.via.name }
@@ -1669,7 +1680,7 @@ export const findRoutes = defineTool({
     const summary = !known
       ? `${unknownLine}${linkedIn ? linkedInLine(name, linkedIn.lookup, linkedIn.people) : ''}`
       : input.intro
-        ? introLine(name, reach)
+        ? introLine(name, reach, rctx)
         : (direct ??
           `${name}: ${reach.direct.length ? `${plural(reach.direct.length, 'person', 'people')} you know there now` : 'nobody you know there now'}, ${plural(reach.former.length, 'former employee')} you know${reach.saved.length ? `; ${plural(reach.saved.length, 'person', 'people')} there saved to contact (${reach.saved.map((s) => s.person.displayName).join(', ')}), not someone you know yet` : ''}${reach.twoHop.length ? `, ${plural(reach.twoHop.length, 'route')} through someone closer` : ''}.${friendsLine}${warmIntroLine(warmIntros)}${linkedIn ? linkedInLine(name, linkedIn.lookup, linkedIn.people) : ''}`);
     // what the card is about: ways in (an ask for an intro) or who the student knows; and whether Orbit has the company
@@ -1707,11 +1718,18 @@ function asWritten(typed: string): string {
 }
 
 /**
- * The answer to "who can introduce me to someone at Jane Street": the warmest way in first, then how many more run
- * through someone the student knows. Nobody known there and nobody reaching it is said plainly.
+ * The answer to "who can introduce me to someone at Jane Street": the best way in first, then how many more run through
+ * someone the student knows. Who is best is who fits what the student wants (rankWays): a recruiter, an alum, someone in
+ * the function they are going for, ahead of a person who is only listed first, and a contact with no title never leads.
+ * Nobody known there and nobody reaching it is said plainly. When everyone is known only slightly it says so once and
+ * names who to start with and why, not "the warmest way in".
  */
-export function introLine(name: string, reach: Pick<CompanyReach, 'people' | 'direct'>): string {
-  const ways = [...reach.people].sort((a, b) => b.route.score - a.route.score);
+export function introLine(
+  name: string,
+  reach: Pick<CompanyReach, 'people' | 'direct'>,
+  rctx: RankContext = rankContext({}),
+): string {
+  const ways = rankWays(reach.people, rctx, strongRoute);
   const top = ways[0];
   if (!top || top.route.kind === 'cold')
     return `There is no warm way in to ${name} yet. Nobody you know works there, and nobody you know knows someone who does.`;
@@ -1719,12 +1737,20 @@ export function introLine(name: string, reach: Pick<CompanyReach, 'people' | 'di
   const more = through
     ? ` There ${through === 1 ? 'is' : 'are'} also ${plural(through, 'way')} in through someone you know.`
     : '';
+  const why = fitFor(top.person, rctx)?.why;
+  const because = why ? ` ${why}.` : '';
   if (top.route.kind === 'direct') {
     const n = reach.direct.length;
     const first = top.person.firstName || top.person.displayName;
-    return `${n > 1 ? `You know ${plural(n, 'person', 'people')} at ${name}. ` : ''}The warmest way in is ${top.person.displayName}: write to ${first} first.${more}`;
+    if (!strongRoute(top.route)) {
+      // nobody known well: said once, then who to start with and why
+      const faint = ways.filter((w) => w.route.kind === 'direct').length;
+      const all = faint > 1 ? `You know ${allOf(faint)} only slightly. ` : '';
+      return `${all}Start with ${top.person.displayName}${why ? `: ${why}` : ''}.${more}`;
+    }
+    return `${n > 1 ? `You know ${plural(n, 'person', 'people')} at ${name}. ` : ''}The warmest way in is ${top.person.displayName}: write to ${first} first.${because}${more}`;
   }
-  return `You don't know anyone at ${name} well enough to write to, but ${top.route.via?.name ?? 'someone you know'} can introduce you to ${top.person.displayName}.${more}`;
+  return `You don't know anyone at ${name} well enough to write to, but ${top.route.via?.name ?? 'someone you know'} can introduce you to ${top.person.displayName}.${because}${more}`;
 }
 
 /**
@@ -1738,7 +1764,7 @@ function weakLead(name: string, people: CompanyFind[], faint: string[]): string 
     .slice(0, 3)
     .map((p) => (p.title ? `${p.name} (${p.title})` : p.name))
     .join(', ');
-  const shot = faint[0] ? ` A long shot: ${faint[0]}.` : '';
+  const shot = faint[0] ? ` ${faint[0]}.` : '';
   return `No strong way in, so here are the best people at ${name} to write to directly: ${top}. None are in your People until you pick one.${shot}`;
 }
 

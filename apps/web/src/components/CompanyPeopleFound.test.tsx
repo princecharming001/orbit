@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../db/schema';
 import type { CompanyFind } from '../engine/companyFinds';
 import type { CompanyPeople } from '../state/companyPeople';
 
@@ -95,6 +96,53 @@ describe('the people Orbit found at a company', () => {
     );
     expect($('company-people-connect-action')?.getAttribute('href')).toBe('/settings/integrations');
     calm(host.textContent ?? '');
+  });
+
+  it('not connected, but the LinkedIn file is in: says what is shown and what Connect adds (F-2)', async () => {
+    await db.integrations.put({
+      id: 'int_file',
+      userId: 'u1',
+      provider: 'linkedin_csv',
+      status: 'active',
+      syncState: { rows: 41 },
+    } as never);
+    try {
+      await show(base({ status: 'not_connected' }));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 120));
+      });
+      const line = $('company-people-connect')?.textContent ?? '';
+      expect(line).toContain(
+        'Showing people from your LinkedIn file. Connect LinkedIn to also search people you are not connected to.',
+      );
+      expect(line).not.toContain('Orbit finds people at');
+      // the one action is still Connect LinkedIn
+      expect($('company-people-connect-action')?.getAttribute('href')).toBe('/settings/integrations');
+      calm(line);
+    } finally {
+      await db.integrations.clear();
+    }
+  });
+
+  it('an empty LinkedIn file does not count as one', async () => {
+    await db.integrations.put({
+      id: 'int_empty',
+      userId: 'u1',
+      provider: 'linkedin_csv',
+      status: 'active',
+      syncState: { rows: 0 },
+    } as never);
+    try {
+      await show(base({ status: 'not_connected' }));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 120));
+      });
+      expect($('company-people-connect')?.textContent).toContain(
+        'Connect LinkedIn and Orbit finds people at Bask Health.',
+      );
+    } finally {
+      await db.integrations.clear();
+    }
   });
 
   it('nobody found: says when it looks again, and Search again only when the budget allows', async () => {
@@ -203,7 +251,7 @@ describe('the people Orbit found at a company', () => {
   it('weak ways in: says why the list leads, and keeps the faint way under it', async () => {
     await show(
       base({ people: [find({})] }),
-      <CompanyPeopleFound company="Bask Health" longShots={['Anika knows Blaise a little']} />,
+      <CompanyPeopleFound company="Bask Health" longShots={['A long shot: Anika knows Blaise a little']} />,
     );
     expect($('company-people-why')?.textContent).toBe(
       'No strong way in, so these are the best people to write to directly',

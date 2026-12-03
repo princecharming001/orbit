@@ -61,6 +61,7 @@ import {
   writeToFind,
 } from '../../engine/rolesWayIn';
 import { removeTargetCompany } from '../../engine/settings';
+import { useLinkedInFile } from '../../state/linkedinFile';
 import { Avatar, Button, cx, Skeleton, useToast } from '../../ui';
 import { RowMenu } from '../../ui/RowMenu';
 import { CompanyLogo } from '../CompanyLogo';
@@ -645,6 +646,8 @@ function WayIn({
   const warm = path.known.length + path.alumni.length + (intros?.length ?? 0) > 0;
   // no way in: Orbit looks on LinkedIn by itself; with one, only when asked (More people at X)
   const { look, find, again } = useRolePeople(user, match, intros === undefined ? undefined : !warm);
+  // the LinkedIn file is in: "Connect LinkedIn" says what it adds, not that the upload did nothing
+  const fromFile = useLinkedInFile(user.id);
   // Warm up on someone found is the one-click start, with its toast and plan (never a sheet)
   const { start: startWarmUp } = useStartWarmUp();
   // who LinkedIn found there (one empty list for none, so the query below is not asked again on each render)
@@ -770,7 +773,9 @@ function WayIn({
         <Link to="/settings/integrations" className="font-medium text-ink underline underline-offset-2">
           Connect LinkedIn
         </Link>{' '}
-        and Orbit finds people at {company}.
+        {fromFile
+          ? 'to also search people you are not connected to.'
+          : `and Orbit finds people at ${company}.`}
       </span>
     ) : look.phase === 'failed' && look.reason === 'limit' ? (
       <span data-testid="role-find-limit">

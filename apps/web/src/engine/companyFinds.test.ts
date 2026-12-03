@@ -318,13 +318,13 @@ describe('weak warm paths count as none: the find runs', () => {
       alumni: [],
     };
     expect(warmPathStrength(triumph)).toBe('weak');
-    expect(longShots(triumph)).toEqual(['Anika knows Blaise a little']);
+    expect(longShots(triumph)).toEqual(['A long shot: Anika knows Blaise a little']);
     // a tie of the student's own too faint to write on is a long shot too
     expect(warmPathStrength({ people: [at('Sam', { kind: 'direct', score: 0.12 })], twoHop: [] })).toBe(
       'weak',
     );
     expect(longShots({ people: [at('Sam', { kind: 'direct', score: 0.12 })] })).toEqual([
-      'you know Sam only slightly',
+      'A long shot: you know Sam only slightly',
     ]);
     // nobody at all, or people saved with no way in
     expect(warmPathStrength({ people: [], twoHop: [] })).toBe('none');

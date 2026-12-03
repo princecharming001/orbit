@@ -12,9 +12,9 @@ import {
   functionOf,
   isRecruiter,
   normalizeCompany,
+  type Person,
   schoolShort,
   seniorityOf,
-  type Person,
 } from '@orbit/core';
 
 /** What a person's fit is built from: all optional, so a half-known contact still ranks (last). */

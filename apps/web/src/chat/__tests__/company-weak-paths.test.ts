@@ -126,13 +126,13 @@ describe('a company whose only ways in are faint', { timeout: 60_000 }, () => {
     expect(env.summary).not.toMatch(/[—–!]/);
     const ui = (env.data as { ui: { waysIn?: string; longShots?: string[] } }).ui;
     expect(ui.waysIn).toBe('weak');
-    expect(ui.longShots).toEqual(['Anika knows Blaise a little']);
+    expect(ui.longShots).toEqual(['A long shot: Anika knows Blaise a little']);
     const model = modelResult('find_routes', env).data as {
       onLinkedIn?: { people: { name: string }[] };
       longShots?: string[];
     };
     expect(model.onLinkedIn?.people.map((p) => p.name)).toEqual(['Ada Brooks', 'Jon Vale', 'Rhea Stone']);
-    expect(model.longShots).toEqual(['Anika knows Blaise a little']);
+    expect(model.longShots).toEqual(['A long shot: Anika knows Blaise a little']);
     // looking adds nobody, and the same turn asking again spends no second search
     expect(await db.people.count()).toBe(people);
     await execute('find_routes', { company: 'Triumph Arcade' }, makeCtx(user, { said: ctx.said }));

@@ -7,10 +7,10 @@ import type { Person, User } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { generateBrief, raiseFirstSteps, revalidatePending } from './brief';
+import { strongRoute } from './companyFinds';
 import { type FirstStepInput, firstStepCount, leadText, pickFirstSteps, startWithText } from './firstStep';
 import { fitFor, rankContext, rankPeople, rankWays } from './fitRank';
 import { importLinkedInExport } from './linkedin';
-import { strongRoute } from './companyFinds';
 
 const goals = {
   targetRoles: ['Software Engineer Intern'],
