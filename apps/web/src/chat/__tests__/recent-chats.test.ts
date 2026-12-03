@@ -29,12 +29,49 @@ describe('the sidebar Recent list (NU-35)', () => {
     },
   );
 
+  it.each([
+    'Undo that',
+    'undo',
+    'Connect gmail',
+    'Connect my LinkedIn.',
+    'Delete my data',
+    'Draft a thank-you',
+    'Draft a thank-you.',
+    'Find a route to a company',
+    'Show my pipeline',
+    'Who should I message today',
+    'Who should I message today?',
+    'Who went quiet?',
+    'Add someone I met',
+    'What can you do?',
+    'Find people at Stripe',
+    'Add your first person',
+    'Import your LinkedIn connections',
+  ])('leaves out a chat that was only the command "%s" (PL-39)', (title) => {
+    expect(tidyRecent([chat('a', title)])).toEqual([]);
+  });
+
+  it('keeps a chat that began with a chip phrase and then went on, and one that only starts with it', () => {
+    const rows = tidyRecent([
+      chat('a', 'Draft a thank-you', { updatedAt: '2026-10-06T10:20:00.000Z' }),
+      chat('b', 'Draft a thank-you to Lena after the Stripe call'),
+      chat('c', 'Show my pipeline for next week'),
+    ]);
+    expect(rows.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+  });
+
   it('keeps a pinned chat and the open chat whatever they are called', () => {
     const rows = tidyRecent(
-      [chat('a', 'hey', { pinnedAt: '2026-10-06T11:00:00.000Z' }), chat('b', 'New chat'), chat('c', 'hello')],
+      [
+        chat('a', 'hey', { pinnedAt: '2026-10-06T11:00:00.000Z' }),
+        chat('b', 'New chat'),
+        chat('c', 'hello'),
+        chat('d', 'Undo that', { pinnedAt: '2026-10-06T11:00:00.000Z' }),
+        chat('e', 'Show my pipeline'),
+      ],
       'b',
     );
-    expect(rows.map((c) => c.id)).toEqual(['a', 'b']);
+    expect(rows.map((c) => c.id)).toEqual(['a', 'b', 'd']);
   });
 
   it('a title that only repeats a pinned one is still merged away', () => {
