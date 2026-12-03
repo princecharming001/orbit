@@ -12,7 +12,6 @@ import {
   NOTE_SOURCE_LABELS,
   type Person,
   promiseText,
-  RELATIONSHIP_LABELS,
   relTime,
   STAGE_LABELS,
   TIE_BAND_LABELS,
@@ -30,13 +29,13 @@ import { Conversation, composesHere } from '../components/Conversation';
 import { DraftEditor, handoffWhere, OutboxStatus } from '../components/DraftEditor';
 import { MutualConnections } from '../components/MutualConnections';
 import { NeedWayToReach } from '../components/NeedWayToReach';
-import { ColdPitchAction, ColdPitchLine } from '../components/people/ColdPitchLine';
+import { ColdPitchLine } from '../components/people/ColdPitchLine';
 import { DetectedMark } from '../components/people/DetectedMark';
-import { DismissDetails } from '../components/people/DismissDetails';
 import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
 import { PersonIntros } from '../components/people/PersonIntros';
+import { HiddenMark, PersonMore } from '../components/people/PersonMore';
 import { PersonNoteCard } from '../components/people/PersonNoteCard';
 import { PrepButton } from '../components/people/PrepButton';
 import { PrepDeck } from '../components/people/PrepDeck';
@@ -70,7 +69,6 @@ import {
 } from '../engine/facts';
 import { moveChat } from '../engine/move';
 import { checkNotesForPerson } from '../engine/notesCheck';
-import { hidePerson, setRelationshipType, unhidePerson } from '../engine/people';
 import { loadPersonHistory } from '../engine/personHistory';
 import { moveChatGuarded, undoStageMove } from '../engine/pipeline';
 import { personSummary, toYou } from '../engine/prep';
@@ -625,12 +623,8 @@ export function PersonPage() {
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-[22px] font-semibold tracking-[-0.01em]">{person.displayName}</h1>
-              {/* a hidden person's page looks like any other without this; Show again is under More */}
-              {person.hiddenAt && (
-                <Chip tone="warn" data-testid="person-hidden">
-                  Hidden
-                </Chip>
-              )}
+              {/* a hidden person's page looks like any other without this; the way back is right beside it */}
+              <HiddenMark person={person} />
               {/* an alum whose school is already in the line below needs no chip saying it again */}
               {person.isAlumni && !person.school && <Chip tone="accent">{user.school} alum</Chip>}
               {chat && (
@@ -852,127 +846,10 @@ export function PersonPage() {
           </div>
           <div className="contents text-[12px]">
             {/* the less frequent actions wait behind More, so the header leads with writing to them */}
-            <DismissDetails className="relative group/more" data-testid="person-more">
-              <summary
-                className="list-none cursor-pointer h-8 px-3 rounded-full inline-flex items-center gap-1 text-[13px] text-ink-2 hover:text-ink hover:bg-canvas-2 [&::-webkit-details-marker]:hidden"
-                aria-label="More actions"
-              >
-                More <ChevronDown size={14} aria-hidden />
-              </summary>
-              <div className="pop-in absolute right-0 z-20 mt-1 w-64 rounded-[var(--radius-card)] border border-line bg-canvas p-1.5 shadow-[var(--shadow-card)]">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start"
-                  onClick={(e) => {
-                    // the routes and the ask are on this page, under Who they know
-                    (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute(
-                      'open',
-                    );
-                    setParams({ tab: 'connections' }, { replace: true });
-                  }}
-                  title={`See who you know that could introduce you to ${person.firstName}`}
-                >
-                  Find an intro
-                </Button>
-                {/* someone added by mistake, or not worth a card: off the lists, with Undo; hidden, they can come back */}
-                {!person.hiddenAt && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="w-full justify-start"
-                    title="Take this person off People, Today and the map. Nothing is deleted"
-                    data-testid="person-hide"
-                    onClick={async (e) => {
-                      (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute(
-                        'open',
-                      );
-                      await hidePerson(person.id);
-                      toast.push({
-                        text: `${person.firstName} is hidden from People, Today and the map. Nothing was deleted.`,
-                        action: { label: 'Undo', onClick: () => void unhidePerson(person.id) },
-                        ttl: 8000,
-                      });
-                    }}
-                  >
-                    Hide {person.firstName}
-                  </Button>
-                )}
-                {person.hiddenAt && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="w-full justify-start"
-                    title="Show this person again in People, Today and the map"
-                    onClick={async () => {
-                      await unhidePerson(person.id);
-                      toast.push({ text: `${person.firstName} is back in People, Today and the map.` });
-                    }}
-                  >
-                    Show again
-                  </Button>
-                )}
-                {/* someone selling to the student: out of every suggestion, still in People */}
-                <ColdPitchAction
-                  person={person}
-                  onDone={() =>
-                    document
-                      .querySelector<HTMLDetailsElement>('[data-testid="person-more"]')
-                      ?.removeAttribute('open')
-                  }
-                />
-                {/* how they know them, as one tap: the chosen one is filled, tapped again it is cleared */}
-                <div
-                  className="mt-1 border-t border-line px-2.5 pt-2.5 pb-1.5"
-                  role="group"
-                  aria-labelledby={`rel-${person.id}`}
-                  data-testid="person-relationship"
-                >
-                  <div className="flex items-baseline justify-between gap-2 mb-2">
-                    <span id={`rel-${person.id}`} className="text-[12px] font-medium text-ink-2">
-                      How you know them
-                    </span>
-                    <span className="text-[11px] text-ink-3">Sets the tone</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {Object.entries(RELATIONSHIP_LABELS)
-                      .filter(([k]) => k !== 'unknown')
-                      .map(([k, l]) => {
-                        const on = person.relationshipType === k;
-                        return (
-                          <button
-                            key={k}
-                            type="button"
-                            aria-pressed={on}
-                            onClick={() => {
-                              const before = person.relationshipType;
-                              void setRelationshipType(person.id, (on ? 'unknown' : k) as never);
-                              toast.push({
-                                text: on
-                                  ? `Cleared how you know ${person.firstName}.`
-                                  : `${l} saved. Drafts to ${person.firstName} will fit.`,
-                                action: {
-                                  label: 'Undo',
-                                  onClick: () => void setRelationshipType(person.id, before),
-                                },
-                                ttl: 6000,
-                              });
-                            }}
-                            className={cx(
-                              'h-7 px-2.5 rounded-full text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
-                              on
-                                ? 'bg-ink text-white chip-on'
-                                : 'border border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
-                            )}
-                          >
-                            {l}
-                          </button>
-                        );
-                      })}
-                  </div>
-                </div>
-              </div>
-            </DismissDetails>
+            <PersonMore
+              person={person}
+              onFindIntro={() => setParams({ tab: 'connections' }, { replace: true })}
+            />
           </div>
         </div>
       </div>

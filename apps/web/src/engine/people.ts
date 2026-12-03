@@ -30,6 +30,7 @@ import {
   sharePhone,
   storedPersonVerdict,
 } from '@orbit/core';
+import { isEmailShape } from '../data/profileInput';
 import { feedback, recomputePersonStrength } from '../db/repo';
 import { db, type TextThread } from '../db/schema';
 
@@ -1055,6 +1056,154 @@ export async function updatePersonDetails(
   if (changes.tags) patch.tags = [...new Set(changes.tags.map((t) => t.trim()).filter(Boolean))];
   if (changes.notes !== undefined) patch.notes = changes.notes.trim() || undefined;
   return (await db.people.update(personId, patch)) > 0;
+}
+
+export interface PersonEdit {
+  name: string;
+  company: string;
+  title: string;
+  email: string;
+  linkedinUrl: string;
+}
+
+/** The fields an edit writes, as they were, so Undo puts them back. */
+const EDIT_FIELDS = [
+  'displayName',
+  'firstName',
+  'lastName',
+  'nameNormalized',
+  'namePlaceholder',
+  'currentTitle',
+  'currentOrganizationId',
+  'currentOrganizationRaw',
+  'primaryEmail',
+  'primaryEmailAsWritten',
+  'emailConfidence',
+  'emails',
+  'linkedinUrl',
+  'linkedinSlug',
+  'linkedinMemberId',
+  'fieldSources',
+  'updatedAt',
+] as const satisfies readonly (keyof Person)[];
+
+/** What the fields were before an edit, to hand back to `restorePersonEdit`. */
+export type PersonEditBefore = { [K in (typeof EDIT_FIELDS)[number]]?: Person[K] };
+
+/**
+ * The student's own correction of a person's details: name, company, title, email and LinkedIn link. What they type is
+ * final (it is marked as their own word, so a later import never writes over it); a field left empty is cleared.
+ * An email or profile that another person in Orbit already has is not taken: the answer names that person, so the page
+ * can offer to merge the two instead of making two records with one address.
+ */
+export async function editPersonDetails(
+  userId: string,
+  personId: string,
+  edit: PersonEdit,
+  now = new Date(),
+): Promise<
+  | { ok: true; person: Person; before: PersonEditBefore }
+  | { ok: false; reason: 'missing' | 'name' | 'email' | 'linkedin'; otherId?: string }
+> {
+  const p = await db.people.get(personId);
+  if (!p || p.userId !== userId) return { ok: false, reason: 'missing' };
+  const name = parseName(edit.name.trim().replace(/\s+/g, ' '));
+  if (!name.full) return { ok: false, reason: 'name' };
+  const email = edit.email.trim() ? normalizeEmail(edit.email.trim()) : undefined;
+  if (edit.email.trim() && (!email || !isEmailShape(email))) return { ok: false, reason: 'email' };
+  const li = edit.linkedinUrl.trim() ? normalizeLinkedInUrl(edit.linkedinUrl) : undefined;
+  if (edit.linkedinUrl.trim() && !li) return { ok: false, reason: 'linkedin' };
+  const slug = linkedInSlug(li);
+  // someone else already has this address or profile: two records with one address is what Merge is for
+  const others = (await db.people.where('userId').equals(userId).toArray()).filter((o) => o.id !== p.id);
+  if (email) {
+    const dup = others.find((o) =>
+      [o.primaryEmail, ...o.emails].some((e) => e && normalizeEmail(e) === email),
+    );
+    if (dup) return { ok: false, reason: 'email', otherId: dup.id };
+  }
+  if (slug) {
+    const dup = others.find((o) => o.linkedinSlug === slug);
+    if (dup) return { ok: false, reason: 'linkedin', otherId: dup.id };
+  }
+  const before: PersonEditBefore = {};
+  for (const k of EDIT_FIELDS) (before as Record<string, unknown>)[k] = p[k];
+  const changes: Partial<Person> = { updatedAt: now.toISOString() };
+  const fieldSources: Partial<Record<PersonField, PersonSource>> = { ...(p.fieldSources ?? {}) };
+  if (name.full !== p.displayName || p.namePlaceholder) {
+    changes.displayName = name.full;
+    changes.firstName = name.first;
+    changes.lastName = name.last;
+    changes.nameNormalized = name.normalized;
+    changes.namePlaceholder = false;
+  }
+  fieldSources.displayName = 'manual';
+  const title = edit.title.trim() || undefined;
+  if (title !== p.currentTitle) changes.currentTitle = title;
+  fieldSources.currentTitle = 'manual';
+  const company = edit.company.trim();
+  if (company !== (p.currentOrganizationRaw ?? '')) {
+    const org = company ? await upsertOrganization(company) : undefined;
+    changes.currentOrganizationId = org?.id;
+    changes.currentOrganizationRaw = org?.name;
+  }
+  fieldSources.currentOrganizationId = 'manual';
+  if (email !== p.primaryEmail) {
+    changes.primaryEmail = email;
+    changes.primaryEmailAsWritten = undefined;
+    // the old address stays on the record (mail from it is still theirs); the new one is the one drafts go to
+    changes.emails = [...new Set([...(email ? [email] : []), ...p.emails])];
+    // typed by the student: not a guess Orbit made
+    changes.emailConfidence = undefined;
+  }
+  if (li !== p.linkedinUrl) {
+    changes.linkedinUrl = li;
+    changes.linkedinSlug = slug;
+    // the member id belongs to the profile that was there
+    if (p.linkedinSlug !== slug) changes.linkedinMemberId = undefined;
+  }
+  changes.fieldSources = fieldSources;
+  await db.people.update(p.id, changes);
+  return { ok: true, person: { ...p, ...changes }, before };
+}
+
+/** Put the fields an edit wrote back as they were (Undo). */
+export async function restorePersonEdit(personId: string, before: PersonEditBefore): Promise<void> {
+  await db.people.update(personId, { ...before, updatedAt: new Date().toISOString() });
+}
+
+/**
+ * Other records that are probably the same person as this one, closest first: the pairs Orbit already asked about
+ * (still waiting) and what the duplicate check finds among everyone now. Pairs the student said are two people stay out.
+ */
+export async function possibleDuplicatesOf(userId: string, personId: string): Promise<Person[]> {
+  const { people, orgDomains } = await loadPeopleCache(userId);
+  const me = people.find((p) => p.id === personId);
+  if (!me) return [];
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const found = new Map<string, number>();
+  const pending = await db.merges
+    .where('userId')
+    .equals(userId)
+    .filter((m) => m.status === 'pending' && (m.personAId === personId || m.personBId === personId))
+    .toArray();
+  for (const m of pending) found.set(m.personAId === personId ? m.personBId : m.personAId, 2);
+  const pairs = findDuplicatePairs(
+    people.filter((p) => !p.hiddenAt || p.id === personId),
+    { orgDomains, doNotMerge: await loadDoNotMerge(userId) },
+  );
+  for (const { a, b, score } of pairs) {
+    if (a.id !== personId && b.id !== personId) continue;
+    const other = a.id === personId ? b.id : a.id;
+    found.set(other, Math.max(found.get(other) ?? 0, score));
+  }
+  return [...found.entries()]
+    .sort((x, y) => y[1] - x[1])
+    .flatMap(([id]) => {
+      const o = byId.get(id);
+      return o && o.isHuman ? [o] : [];
+    })
+    .slice(0, 5);
 }
 
 /** What two records have in common and where they differ, in plain words, so the student can judge a merge. */
