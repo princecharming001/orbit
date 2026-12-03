@@ -90,7 +90,7 @@ const PHRASE_WORD = new RegExp(
 
 /** Words that mean several people the student describes, never one they name. */
 const PEOPLE =
-  /\b(people|ppl|folks|everyone|everybody|anyone|anybody|whoever|contacts|connections|friends|alumni|alums?|grads|graduates|classmates|students|mentors|bankers|analysts|associates|consultants|engineers|swes|developers|pms|product managers|designers|investors|vcs|angels|recruiters|founders|co-?founders|lawyers|attorneys|marketers|researchers|professors|traders|quants|interns|managers|partners|directors|vps|executives|employees|professionals|ones)\b/i;
+  /\b(people|ppl|folks|women|men|girls|guys|ladies|everyone|everybody|anyone|anybody|whoever|contacts|connections|friends|alumni|alums?|grads|graduates|classmates|students|mentors|bankers|analysts|associates|consultants|engineers|swes|developers|pms|product managers|designers|investors|vcs|angels|recruiters|founders|co-?founders|lawyers|attorneys|marketers|researchers|professors|traders|quants|interns|managers|partners|directors|vps|executives|employees|professionals|ones)\b/i;
 
 /** People already on the table: the thread's own follow-ups read these ("draft to the top 3", "each of them"). */
 const ON_THE_TABLE =
