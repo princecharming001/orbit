@@ -63,7 +63,7 @@ test.describe('Chat home on the real engine (no key)', () => {
 
     // a request that needs judgement says so plainly, with the way to fix it
     await ask(page, "why hasn't Daniel replied?");
-    await expect(lastTurn(page)).toContainText(/needs a Claude key/, { timeout: 20_000 });
+    await expect(lastTurn(page)).toContainText(/needs the AI/, { timeout: 20_000 });
     await expect(page.getByText(/[—–]/)).toHaveCount(0);
   });
 
