@@ -1679,7 +1679,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // note about <name>: <text>
   {
     const m = text.match(
-      /^(?:add |save |take |write |log |new )?(?:a |quick )?note(?: about| for| on| re)?\s*(?:[:-]\s*(.*)|\s+(.+?)\s*[:-]\s*(.*)|\s+(.+))?$/i,
+      /^(?:add |save |take |write |log |new )?(?:an? |quick )?(?:quick )?note(?: about| for| on| re)?\s*(?:[:-]\s*(.*)|\s+(.+?)\s*[:-]\s*(.*)|\s+(.+))?$/i,
     );
     if (m) {
       const [, onlyText, who, body, rest] = m;

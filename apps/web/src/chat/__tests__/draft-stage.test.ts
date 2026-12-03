@@ -9,9 +9,12 @@ import { db } from '../../db/schema';
 import { loadDemo } from '../../engine/demo';
 import { addPersonByHand } from '../../engine/people';
 import { clearPrefs } from '../../integrations/prefs';
+import { createChatEngine } from '../agent';
 import { type RouterContext, routeUtterance } from '../agent/router';
 import { routerContextFor } from '../agent/routerContext';
+import { ChatStore } from '../agent/store';
 import { execute, registry } from '../registry';
+import type { TurnEvent } from '../types';
 import { readDrafts, readSaid } from '../ui/cards/shapes';
 import { makeCtx, NOW } from './helpers';
 
@@ -210,5 +213,36 @@ describe('a message to a group follows each person, not the word', () => {
     const lena = await personNamed('Lena Novak');
     const env = await execute('create_draft', { personId: lena.id, kind: 'thank_you' }, makeCtx(user));
     expect(env.summary).toMatch(/^Reopened the thank-you to Lena/);
+  });
+});
+
+describe('a note is a note while a draft card is open (V-9)', () => {
+  it('"schedule coffee with Dan" shows his draft, then "add a note about Dan: he likes climbing" saves the note', async () => {
+    const engine = createChatEngine({
+      registry,
+      execute,
+      user: () => user,
+      store: new ChatStore(),
+      now: () => NOW,
+      client: () => undefined,
+    });
+    const c = await engine.startConversation({ temporary: false });
+    const turn = async (text: string) => {
+      const events: TurnEvent[] = [];
+      await engine.send(c.id, text, (e) => events.push(e));
+      return events;
+    };
+    const first = await turn('schedule coffee with Dan');
+    expect(first.some((e) => e.type === 'tool_result' && e.envelope.kind === 'draft')).toBe(true);
+    const notesBefore = await db.notes.where('userId').equals(user.id).count();
+    const second = await turn('add a note about Dan: he likes climbing');
+    const result = second.find((e) => e.type === 'tool_result');
+    expect(result && result.type === 'tool_result' && result.envelope.kind).toBe('note');
+    expect(await db.notes.where('userId').equals(user.id).count()).toBe(notesBefore + 1);
+    const said = second
+      .filter((e): e is Extract<TurnEvent, { type: 'text' }> => e.type === 'text')
+      .map((e) => e.delta)
+      .join('');
+    expect(said).not.toMatch(/needs the AI|Rewriting/);
   });
 });
