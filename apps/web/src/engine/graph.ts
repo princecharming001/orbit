@@ -730,6 +730,9 @@ function toV2ReachPath(g: WeightedGraph, w: WarmPath, ctx?: ReachContext): WarmR
  * keeps the v1 ranking (product of hop weights). A route through someone starts with a qualified warm connector (the
  * stored pool) unless `pool: 'all'` asks for any first-degree connection, as the Map's toggle does.
  */
+/** A tie this strong (tieBand strong or close) means the student writes to them themself, before any intro. */
+const STRONG_DIRECT_SCORE = 60;
+
 export function reachPersonIn(
   g: WeightedGraph,
   targetPersonId: string,
@@ -761,9 +764,15 @@ export function reachPersonIn(
     limit: Math.max(k, 5),
   });
   const routes = r.paths.map((w) => toV2ReachPath(g, w, ctx));
-  // the student asked for a way in: warm routes first, writing to them directly after (they know them, so it is
-  // offered, never the only answer)
-  if (known) return [...routes.slice(0, k), toReachPath(g, [USER_NODE, targetPersonId])];
+  // someone the student knows well (a strong or close tie) is written to first, never asked for through others: the
+  // direct route leads and is the one open. A warmer route through a friend comes first only when the student knows
+  // them just a little (a warm tie), with writing to them directly offered after
+  if (known) {
+    const direct = toReachPath(g, [USER_NODE, targetPersonId]);
+    return Math.round(tie.weight * 100) >= STRONG_DIRECT_SCORE
+      ? [direct, ...routes.slice(0, k)]
+      : [...routes.slice(0, k), direct];
+  }
   if (!tie || !target) return routes.slice(0, k);
   const pReply = responsePrior(target, {
     school: ctx.user?.school ?? '',

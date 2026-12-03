@@ -168,6 +168,20 @@ describe('warm paths read the stored pool', () => {
     expect(bestPathStrength(g, 'Tara')).toBeGreaterThan(0);
   });
 
+  it('someone the student knows well is written to first; someone they know a little comes after the warm route', async () => {
+    await stripeNetwork();
+    await db.people.update('Tara', { strength: 0.81, tieScore: 81, tieBand: 'close' });
+    resetReachGraphForTests();
+    const close = await reachPerson(user.id, 'Tara', 3, { external: false });
+    expect(close[0]!.hops.map((h) => h.toId)).toEqual(['Tara']);
+    expect(close.some((p) => p.hops.length > 1)).toBe(true);
+    await db.people.update('Tara', { strength: 0.45, tieScore: 45, tieBand: 'warm' });
+    resetReachGraphForTests();
+    const warm = await reachPerson(user.id, 'Tara', 3, { external: false });
+    expect(warm[0]!.hops.length).toBeGreaterThan(1);
+    expect(warm.at(-1)!.hops.map((h) => h.toId)).toEqual(['Tara']);
+  });
+
   it('a company’s people, its ways in and Roles’ intros: through close ties only', async () => {
     await stripeNetwork();
     const close = await reachCompany(user.id, 'Stripe', NOW);
