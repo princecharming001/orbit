@@ -236,6 +236,14 @@ export function Chip({
   );
 }
 
+/**
+ * The colour behind a person's initials, one of 360 hues. White initials need 4.5:1 on it; the yellows and greens are
+ * the brightest hues, and 36% lightness keeps even those at 4.6:1 (at 52% a green came to 2.8:1).
+ */
+export function avatarBackground(hue: number): string {
+  return `hsl(${hue} 30% 36%)`;
+}
+
 export function Avatar({
   name,
   src,
@@ -299,7 +307,7 @@ export function Avatar({
             round,
             'w-full h-full inline-flex items-center justify-center font-semibold text-white',
           )}
-          style={{ background: `hsl(${hue} 32% 52%)`, fontSize: Math.max(10, size * 0.36), ...corner }}
+          style={{ background: avatarBackground(hue), fontSize: Math.max(10, size * 0.36), ...corner }}
         >
           {initials(name)}
         </span>

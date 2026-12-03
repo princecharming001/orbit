@@ -14,7 +14,10 @@
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-ink: #0a0a0a;
   --color-ink-2: #4f4b45;
-  --color-ink-3: #777169;
+  /* the quiet grey: 4.9:1 or better on white, the page and the tinted cards (it was 4.2:1 on a tinted card) */
+  --color-ink-3: #6b655e;
+  /* hints and placeholders: 4.5:1 or better on white and on the page (they were 2.6:1) */
+  --color-hint: #746e66;
   --color-line: #e5e5e5;
   --color-line-2: #efeeec;
   --color-canvas: #ffffff;
@@ -66,6 +69,13 @@ body {
   @apply text-ink font-sans antialiased text-[14px] leading-[1.5];
   letter-spacing: 0.005em;
   font-feature-settings: "cv11", "ss01";
+}
+
+/* The hint and placeholder grey was written as #a59f97 in a score of places (2.6:1 on white). One token now, whichever
+   file writes it: unlayered, so it wins over the utility the hex makes. */
+.text-\[\#a59f97\],
+.placeholder\:text-\[\#a59f97\]::placeholder {
+  color: var(--color-hint);
 }
 
 /* Text actions ("Not right?", "Refresh summary", "The posting", "Open company page"): no standing underline anywhere in

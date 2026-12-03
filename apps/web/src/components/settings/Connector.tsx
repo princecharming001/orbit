@@ -161,8 +161,8 @@ export function StateLabel({ state, testId }: { state: ConnectorState; testId?: 
         )}
         aria-hidden
       />
-      {/* on a phone the dot alone says it; the word stays for screen readers */}
-      <span className="sr-only @md:not-sr-only">{state.label}</span>
+      {/* the word is always there: a colour alone says nothing to someone who cannot tell green from amber */}
+      <span>{state.label}</span>
     </span>
   );
 }
