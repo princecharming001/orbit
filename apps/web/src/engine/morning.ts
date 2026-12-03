@@ -112,6 +112,8 @@ export interface MorningDeck {
   people: Record<string, Person>;
   /** cards for today that did not fit as decisions; Drafts holds them */
   moreInDrafts: number;
+  /** of those, the messages to send: the part of Drafts' To send count that the decisions do not show */
+  moreMessages?: number;
   moves: MorningMove[];
   /** people the student has in Orbit (an empty account gets a different first line) */
   peopleCount: number;
@@ -473,6 +475,7 @@ export async function morningDeck(
 
   for (const m of moves) if (byId.has(m.personId)) deckPeople[m.personId] = byId.get(m.personId)!;
   const moreInDrafts = Math.max(0, ordered.length - decisions.length);
+  const moreMessages = ordered.slice(decisions.length).filter((s) => isMessageSuggestion(s.kind)).length;
   const peopleCount = people.filter((p) => p.isHuman && !p.hiddenAt).length;
   return {
     greeting: `${partOfDay(now)}, ${user.firstName}`,
@@ -496,6 +499,7 @@ export async function morningDeck(
     decisions,
     people: deckPeople,
     moreInDrafts,
+    moreMessages,
     moves: moves.slice(0, MORNING_MAX_MOVES),
     peopleCount,
     ...(goalLine(goals?.success) ? { goal: goalLine(goals?.success) } : {}),
@@ -756,7 +760,7 @@ export interface MorningSummary {
 }
 
 export function morningSummary(
-  deck: Pick<MorningDeck, 'decisions' | 'moreInDrafts'>,
+  deck: Pick<MorningDeck, 'decisions' | 'moreInDrafts' | 'moreMessages'>,
   outcomes: Record<string, MorningOutcome | undefined>,
 ): MorningSummary {
   const ids = new Set(deck.decisions.map((s) => s.id));
@@ -768,6 +772,16 @@ export function morningSummary(
   const skipped = count('skipped');
   const untouched = deck.decisions.length - sent - done - later - skipped;
   const waitingInDrafts = skipped + untouched + deck.moreInDrafts;
+  // the messages among them are the ones the Drafts badge counts: said apart, so the two numbers can be told apart
+  const left = deck.decisions.filter((s) => !outcomes[s.id] || outcomes[s.id] === 'skipped');
+  const messages = left.filter((s) => isMessageSuggestion(s.kind)).length + (deck.moreMessages ?? 0);
+  const others = waitingInDrafts - messages;
+  const what =
+    messages > 0 && others > 0
+      ? `${plural(messages, 'message')} and ${plural(others, 'other thing')}`
+      : messages > 0
+        ? plural(messages, 'message')
+        : String(waitingInDrafts);
   const lines = [
     sent ? `${plural(sent, 'message')} approved` : '',
     done ? `${done} decided` : '',
@@ -775,7 +789,7 @@ export function morningSummary(
     skipped ? `${skipped} skipped` : '',
   ].filter(Boolean);
   const rest = waitingInDrafts
-    ? `${waitingInDrafts} ${sent + done + later + skipped ? 'more ' : ''}wait${waitingInDrafts === 1 ? 's' : ''} in Drafts whenever you are ready.`
+    ? `${what} ${sent + done + later + skipped ? 'more ' : ''}wait${waitingInDrafts === 1 ? 's' : ''} in Drafts whenever you are ready.`
     : 'Nothing else is waiting on you.';
   return { sent, done, later, skipped, waitingInDrafts, lines, rest };
 }

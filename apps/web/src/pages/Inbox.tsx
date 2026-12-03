@@ -31,7 +31,8 @@ import { wentQuiet } from '../engine/pipeline';
 import { isScheduled } from '../engine/queue';
 import { lastTouch } from '../engine/search';
 import { dismissFailedSend, fixDraftAddress, outboxTabLabel } from '../engine/send';
-import { draftLists, SUGGESTION_KIND_LABELS, startedDrafts, todayCards } from '../engine/today';
+import { draftLists, SUGGESTION_KIND_LABELS, todayCards } from '../engine/today';
+import { type WaitingBatch, waitingFrom } from '../engine/waiting';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { openWarmUpPlan } from '../state/warmUpPlan';
@@ -205,7 +206,14 @@ export function InboxPage() {
   const latest = (briefs ?? []).sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
   const { forToday, later } = draftLists(suggestions, outbound, latest, now, byId);
   const pending = [...forToday, ...later];
-  const started = startedDrafts(outbound).filter((o) => !byId.get(o.personId)?.hiddenAt);
+  // what waits on the student, counted the way the badge and the morning brief count it (engine/waiting.ts): the drafts
+  // of a Send to many batch are not among the drafts the student started, they wait in their batch
+  const batchesQ = useLiveQuery(
+    () => (userId ? db.batches.where('userId').equals(userId).toArray() : []),
+    [userId],
+  );
+  const waiting = waitingFrom({ suggestions, outbound, latest, batches: batchesQ ?? [], people: byId, now });
+  const started = waiting.started;
   // the cards that are not a message to send (prep, a warm-up step, a question to answer), the brief's first
   const live = suggestions.filter(
     (s) =>
@@ -310,7 +318,7 @@ export function InboxPage() {
           : 'pending');
   // an empty tab is noise: only To send, tabs with something in them, and the open one show
   const tabItems = [
-    { value: 'pending' as const, label: 'To send', count: forToday.length + messages.length },
+    { value: 'pending' as const, label: 'To send', count: waiting.count },
     { value: 'scheduled' as const, label: 'Scheduled', count: scheduled.length },
     {
       value: 'outbox' as const,
@@ -336,7 +344,8 @@ export function InboxPage() {
       toast.push({ text: 'Updated from your latest email, calendar and notes.' });
     });
   };
-  const nothingToSend = !pending.length && !messages.length && !actions.length && !otherCards.length;
+  const nothingToSend =
+    !pending.length && !messages.length && !actions.length && !otherCards.length && !waiting.batches.length;
   // still reading: the page shows its shape (tabs and cards), never "No drafts right now"
   // the strip of next steps sits above the cards: the page waits for it too, so it never pushes the cards down after
   // they are drawn (that move would also shift a scroll place kept for Back)
@@ -417,6 +426,7 @@ export function InboxPage() {
           {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
               says it twice, so it shows once there is a second tab to choose */}
           {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
+          {shown === 'pending' && waiting.batches.length > 0 && <BatchesWaiting batches={waiting.batches} />}
           {shown === 'pending' && actions.length > 0 && <NextActionStrip actions={actions} byId={byId} />}
           {shown === 'pending' &&
             split &&
@@ -772,6 +782,32 @@ function ComingUp({
         </Link>
       )}
     </Card>
+  );
+}
+
+/** Messages written for a Send to many batch and not approved: one line each, with the way back into the batch. */
+export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
+  return (
+    <ul
+      className="mb-3 divide-y divide-line border border-line rounded-[var(--radius-card)]"
+      data-testid="drafts-batches"
+    >
+      {batches.map((b) => (
+        <li
+          key={b.id}
+          className="flex items-center gap-3 px-3 py-2.5 text-[13.5px]"
+          data-testid="drafts-batch"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">Messages to {b.name}</span>
+            <span className="text-ink-3"> · {b.unsent} not approved yet</span>
+          </span>
+          <Link to={`/send?batch=${b.id}`} className="shrink-0 font-medium text-accent hover:underline">
+            Open
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
 

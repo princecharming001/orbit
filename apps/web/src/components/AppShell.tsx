@@ -31,7 +31,7 @@ import { requestPersistentStorage } from '../db/storageHealth';
 import { DEMO_USER_ID } from '../engine/demo';
 import { useFeature } from '../engine/features';
 import { dailyMaintenance } from '../engine/sync';
-import { draftLists, startedDrafts } from '../engine/today';
+import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
 import { PageLoading, preloadPages } from '../pages/lazyPages';
 import { useSession } from '../state/session';
@@ -260,23 +260,8 @@ export function AppShell() {
     main.addEventListener('scroll', keep, { passive: true });
     return () => main.removeEventListener('scroll', keep);
   }, []);
-  // what waits on the student in Drafts: the "To send" tab (drafts worth sending today, not the ones that can wait,
-  // and the drafts the student started) plus messages opened in the mail app or LinkedIn and not marked as sent
-  const pending =
-    useLiveQuery(async () => {
-      if (!userId) return 0;
-      const [suggestions, outbound, briefs] = await Promise.all([
-        db.suggestions.where('userId').equals(userId).toArray(),
-        db.outbound.where('userId').equals(userId).toArray(),
-        db.briefs.where('userId').equals(userId).toArray(),
-      ]);
-      const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
-      return (
-        draftLists(suggestions, outbound, latest, new Date()).forToday.length +
-        startedDrafts(outbound).length +
-        outbound.filter((o) => o.status === 'handed_off').length
-      );
-    }, [userId]) ?? 0;
+  // what waits on the student in Drafts: the same number as the To send tab and the morning brief (engine/waiting.ts)
+  const pending = useLiveQuery(async () => (userId ? waitingCount(userId) : 0), [userId]) ?? 0;
   const logOut = useLogOut();
   // today's chats still ahead: the Chats badge
   const chatsToday =
