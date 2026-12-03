@@ -831,7 +831,7 @@ async function fillYou(page: Page, name: string, email: string) {
   await page.getByTestId('ob-school').fill('University of Michigan');
   // a person closes the school list (or clicks away) before picking the year
   await page.getByTestId('ob-school').press('Escape');
-  await page.getByTestId('ob-year').selectOption({ index: 2 });
+  await page.getByTestId('ob-year').selectOption({ index: 4 });
   await page.getByRole('button', { name: /^continue$/i }).click();
 }
 
@@ -1480,7 +1480,7 @@ test.describe('Setup without Google', () => {
     await expect(page.getByTestId('ob-school-domain')).toContainText('umich.edu');
     await page.getByTestId('ob-school').fill('University of Michigan');
     await page.getByTestId('ob-school').press('Escape');
-    await page.getByTestId('ob-year').selectOption({ index: 2 });
+    await page.getByTestId('ob-year').selectOption({ index: 4 });
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByTestId('ob-fn-consulting').click();
     // the weekly goal is a slider from 1 to 350; the last stop is 350

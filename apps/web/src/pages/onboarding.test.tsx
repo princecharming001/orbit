@@ -162,7 +162,11 @@ describe('setup steps', () => {
  * Renders setup at an address for a profile that has reached `stored`, and lets its live queries settle. With
  * `account`, the profile is signed in to an Orbit account (a fake server): `api` is that server.
  */
-async function renderSetup(address: string, stored: number, opts: { account?: boolean } = {}) {
+async function renderSetup(
+  address: string,
+  stored: number,
+  opts: { account?: boolean; graduationYear?: number } = {},
+) {
   let api: FakeOrbitApi | undefined;
   let u: { id: string };
   if (opts.account) {
@@ -171,7 +175,12 @@ async function renderSetup(address: string, stored: number, opts: { account?: bo
     u = signed.user;
     await db.users.update(u.id, { onboardingStep: stored });
   } else {
-    u = await createLocalUser({ fullName: 'Sam Okafor', school: 'Michigan', onboardingStep: stored });
+    u = await createLocalUser({
+      fullName: 'Sam Okafor',
+      school: 'Michigan',
+      onboardingStep: stored,
+      graduationYear: opts.graduationYear,
+    });
   }
   await setCurrentUserId(u.id);
   const host = document.createElement('div');
@@ -790,5 +799,97 @@ describe('18 or older, and the terms (launch audit item 15)', () => {
   it('the words have no em dash and no exclamation mark', () => {
     expect(AGE_TERMS_TEXT).toBe('I am 18 or older and agree to the Terms and Privacy Policy');
     expect(AGE_TERMS_TEXT).not.toMatch(/[—–!]/);
+  });
+});
+
+describe('About you: school and graduation year', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    live.available = false;
+  });
+  const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+
+  const academic = (now: Date) => (now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear());
+
+  it('offers recent graduates and seniors as well as the years ahead', async () => {
+    const { q, done } = await renderSetup('/onboarding/1', 2);
+    const options = [...(q('ob-year') as HTMLSelectElement).options].map((o) => [
+      o.value,
+      o.textContent ?? '',
+    ]);
+    const first = academic(new Date());
+    // the two classes before this school year's are recent graduates; this year's class and the next ones follow
+    expect(options.map(([v]) => v)).toEqual([
+      '',
+      ...Array.from({ length: 8 }, (_, i) => String(first - 2 + i)),
+    ]);
+    expect(options[1]![1]).toBe(`${first - 2} (graduated)`);
+    expect(options[2]![1]).toBe(`${first - 1} (graduated)`);
+    expect(options[3]![1]).toMatch(new RegExp(`^${first} \\((senior|graduated)\\)$`));
+    done();
+  });
+
+  /** Fills the step the way a student does and presses Continue; the saved profile comes back. */
+  async function continueWith(email: string, school: string) {
+    const { host, q, done } = await renderSetup('/onboarding/1', 2);
+    await act(async () => type(q('ob-name') as HTMLInputElement, 'Jordan Reyes'));
+    await act(async () => type(q('ob-email') as HTMLInputElement, email));
+    await act(async () => type(q('ob-school') as HTMLInputElement, school));
+    const year = q('ob-year') as HTMLSelectElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+      setter.call(year, year.options[4]!.value);
+      year.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => (q('ob-age-terms') as HTMLInputElement | null)?.click());
+    await wait(100);
+    await act(async () =>
+      (
+        [...host.querySelectorAll('button')].find((b) =>
+          /^Continue$/.test(b.textContent ?? ''),
+        ) as HTMLElement
+      ).click(),
+    );
+    await settle();
+    await wait(200);
+    const saved = (await db.users.toArray())[0]!;
+    done();
+    return saved;
+  }
+
+  it('takes the school domain from a school address', async () => {
+    const saved = await continueWith('jordan@umich.edu', 'University of Michigan - Ann Arbor');
+    expect(saved.schoolDomain).toBe('umich.edu');
+  });
+
+  it('takes it from the school itself when the address is a gmail one, never gmail.com', async () => {
+    const saved = await continueWith('jordan@gmail.com', 'University of Michigan - Ann Arbor');
+    expect(saved.email).toBe('jordan@gmail.com');
+    expect(saved.schoolDomain).toBe('umich.edu');
+  });
+
+  it('starts the recruiting cycle on full-time work for a senior and on a summer for everyone else', async () => {
+    const cycleAfterGoals = async (graduationYear?: number) => {
+      await Promise.all(db.tables.map((t) => t.clear()));
+      const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals, { graduationYear });
+      await act(async () => q('ob-fn-pm')!.click());
+      await act(async () =>
+        (
+          [...host.querySelectorAll('button')].find((b) =>
+            /^Continue$/.test(b.textContent ?? ''),
+          ) as HTMLElement
+        ).click(),
+      );
+      await settle();
+      await wait(200);
+      const u = (await db.users.toArray())[0]!;
+      const cycle = (await db.goals.get(u.id))?.cycleLabel;
+      done();
+      return cycle;
+    };
+    const year = academic(new Date());
+    expect(await cycleAfterGoals(year)).toMatch(/^Full-time \d{4} new grad$/);
+    expect(await cycleAfterGoals(year + 2)).toMatch(/^Summer \d{4} internship$/);
+    expect(await cycleAfterGoals(undefined)).toMatch(/^Summer \d{4} internship$/);
   });
 });

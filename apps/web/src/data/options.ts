@@ -3,28 +3,102 @@
  * for. Each is still free text; these are the common answers, so the student does not have to invent the words and
  * Orbit's drafts and advice can know the cycle they are in.
  */
+import { yearLabel } from '@orbit/core';
 import type { Suggestion } from '../ui/Suggest';
 
-/** Recruiting cycles, from the next one on: internships, new-grad, and the earlier programs. */
-export function cycleOptions(now = new Date()): Suggestion[] {
+/** The graduating class of the school year `now` falls in: from August it is next year's class. */
+export function academicYear(now = new Date()): number {
+  return now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
+}
+
+/**
+ * Recruiting cycles for the date, most fitting first. Applications for a summer open the fall before, so from June the
+ * summer to go for is next year's, and until the end of May it is this one's. Someone in the class that graduates this
+ * school year (or already graduated) is looking for full-time work, so those come first for them; for everyone else the
+ * internships do.
+ */
+export function cycleOptions(now = new Date(), gradYear?: number): Suggestion[] {
   const y = now.getFullYear();
   const month = now.getMonth();
-  // from August, the coming summer is next year's
-  const summer = month >= 7 ? y + 1 : y + 1;
-  const out: Suggestion[] = [
-    { value: `Summer ${summer} internship`, sub: 'Applications mostly open the fall before' },
+  const summer = month <= 4 ? y : y + 1;
+  const grad = academicYear(now);
+  const internships: Suggestion[] = [
+    {
+      value: `Summer ${summer} internship`,
+      sub:
+        month <= 4
+          ? 'Many programs are still taking applications'
+          : 'Applications mostly open the fall before',
+    },
     { value: `Summer ${summer + 1} internship`, sub: 'Sophomore and early programs' },
-    { value: `Full-time ${summer} new grad`, sub: 'Graduating this cycle' },
-    { value: `Full-time ${summer + 1} new grad`, sub: 'Graduating next year' },
-    { value: `Fall ${summer} internship`, sub: 'Off-cycle, fewer applicants' },
-    { value: `Spring ${summer + 1} internship`, sub: 'Off-cycle, fewer applicants' },
+  ];
+  const fullTime: Suggestion[] = [
+    { value: `Full-time ${grad} new grad`, sub: 'Graduating this year, or just graduated' },
+    { value: `Full-time ${grad + 1} new grad`, sub: 'Graduating next year' },
+  ];
+  const finishing = gradYear !== undefined && gradYear <= grad;
+  const offCycle: Suggestion[] =
+    month >= 7
+      ? [
+          { value: `Spring ${y + 1} internship`, sub: 'Off-cycle, fewer applicants' },
+          { value: `Fall ${y + 1} internship`, sub: 'Off-cycle, fewer applicants' },
+        ]
+      : [
+          { value: `Fall ${y} internship`, sub: 'Off-cycle, fewer applicants' },
+          { value: `Spring ${y + 1} internship`, sub: 'Off-cycle, fewer applicants' },
+        ];
+  return [
+    ...(finishing ? [...fullTime, ...internships] : [...internships, ...fullTime]),
+    ...offCycle,
     { value: `Summer ${summer} research`, sub: 'Labs, REUs and research assistant roles' },
     { value: `${summer} externship or insight week`, sub: 'First- and second-year programs' },
     { value: `Summer ${summer} MBA internship`, sub: 'Between years of an MBA' },
     { value: 'PhD or grad school applications', sub: 'Advisors, labs and recommenders' },
     { value: 'Not recruiting, building my network', sub: 'Coffee chats without a deadline' },
   ];
-  return out;
+}
+
+/** The cycle a profile starts with: what fits the date and the student's year, never a fixed "next summer". */
+export function defaultCycle(now = new Date(), gradYear?: number): string {
+  return cycleOptions(now, gradYear)[0]!.value;
+}
+
+/** Words a recruiting cycle is written in: a season, a kind of role, a year, or "not recruiting". */
+const CYCLE_WORDS =
+  /\b(summer|fall|autumn|spring|winter|intern(ship)?s?|full[- ]?time|new[- ]?grad|co-?op|research|extern(ship)?|insight|mba|phd|grad(uate)?( school)?|network(ing)?|recruit(ing)?|off-?cycle|20\d\d)\b/i;
+
+/**
+ * A gentle word when the recruiting cycle does not read like one ("banana"); nothing for an empty box or a cycle in
+ * any usual wording. It never blocks saving: the student knows their own cycle.
+ */
+export function cycleProblem(text: string): string | undefined {
+  const t = text.trim();
+  if (!t || CYCLE_WORDS.test(t)) return undefined;
+  return 'That does not look like a recruiting cycle. Something like Summer 2027 internship works best.';
+}
+
+/**
+ * The graduation years to choose from: the two just gone (recent graduates), the school year's class, and the years
+ * ahead for the program. With the degree known the years ahead fit it (four for a bachelor's, two for a master's or an
+ * MBA, six for a PhD); with it unknown they cover a longer program too. A year already saved stays on the list.
+ */
+export function gradYearChoices(now: Date, degree: string | undefined, saved?: number): number[] {
+  const first = academicYear(now);
+  const d = degree ?? '';
+  const ahead = /PHD/i.test(d) ? 6 : /\b(MBA|MS|MENG)\b/i.test(d) ? 2 : d ? 4 : 6;
+  const years = Array.from({ length: ahead + 2 }, (_, i) => first - 2 + i);
+  if (saved && !years.includes(saved)) years.push(saved);
+  return years.sort((x, y) => x - y);
+}
+
+/** What a graduation year means for the student today: "graduated", "senior", "junior", "grad program" and so on. */
+export function yearChoiceLabel(year: number, degree: string | undefined, now: Date): string {
+  const first = academicYear(now);
+  const gone = year < now.getFullYear() || (year === now.getFullYear() && now.getMonth() >= 5);
+  if (gone) return 'graduated';
+  // a bachelor's takes four years: a later year with no degree known is a longer program
+  if (!degree && year - first >= 4) return 'grad program';
+  return yearLabel(year, degree, now);
 }
 
 export const ROLE_OPTIONS = [

@@ -5,7 +5,6 @@ import {
   OWN_WORDS_QUESTIONS,
   ownWordsOf,
   parseCurrentJob,
-  yearLabel,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -23,7 +22,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { settingById } from '../chat/settingsMap';
 import { AccountSection, ResumeProfileOffer } from '../components/account/AccountSettings';
@@ -66,15 +65,18 @@ import { suggestCompanies } from '../data/companies';
 import { companyNote, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import {
   cycleOptions,
+  cycleProblem,
+  gradYearChoices,
   INDUSTRY_OPTIONS,
   LOCATION_OPTIONS,
   listField,
   MAJOR_OPTIONS,
   ROLE_OPTIONS,
   suggestFrom,
+  yearChoiceLabel,
 } from '../data/options';
 import { cleanLinkedInUrl, emailProblem, linkedInLinkProblem } from '../data/profileInput';
-import { schoolDomainFor, suggestSchools } from '../data/schools';
+import { domainFollowsSchool, schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { deleteAllData, exportAllData, exportFilename } from '../engine/account';
 import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
@@ -488,10 +490,31 @@ function Profile() {
   );
   const zones = timeZones(f.timezone);
   const now = new Date();
-  const firstYear = now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
-  const grad = /\b(MBA|MS|MENG|PHD)\b/i.test(f.degree);
-  const years = Array.from({ length: /PHD/i.test(f.degree) ? 6 : grad ? 2 : 4 }, (_, i) => firstYear + i);
-  if (f.graduationYear && !years.includes(f.graduationYear)) years.unshift(f.graduationYear);
+  // seniors and recent graduates are here too, and so are the years a master's or a PhD runs to
+  const years = gradYearChoices(now, f.degree || undefined, f.graduationYear || undefined);
+  // the school email domain follows the school unless the student wrote it: the domain of the school last seen here
+  const schoolSeen = useRef(user.school);
+  useEffect(() => {
+    if (f.school === schoolSeen.current) return;
+    const school = f.school;
+    let stale = false;
+    void (async () => {
+      const next = await schoolDomainFor(school);
+      // a school the list does not know (half typed) changes nothing
+      if (stale || !next) return;
+      const had = await schoolDomainFor(schoolSeen.current);
+      if (stale) return;
+      schoolSeen.current = school;
+      setF((cur) =>
+        domainFollowsSchool(cur.schoolDomain, cur.email, had) && cur.schoolDomain !== next
+          ? { ...cur, schoolDomain: next }
+          : cur,
+      );
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [f.school]);
   return (
     <>
       <SettingsHeader title="Profile" aside={<SaveState state={state} held="Add your name to save." />} />
@@ -607,13 +630,8 @@ function Profile() {
                 id="profile-school"
                 value={f.school}
                 onChange={(school) => setF({ ...f, school })}
-                suggest={suggestSchools}
+                suggest={(q) => suggestSchools(q, 8, { email: f.email })}
                 minChars={2}
-                onPick={(s) =>
-                  void schoolDomainFor(s.value).then(
-                    (d) => d && !f.schoolDomain && setF((cur) => ({ ...cur, schoolDomain: d })),
-                  )
-                }
                 placeholder="Start typing your school"
                 data-testid="profile-school"
               />
@@ -638,7 +656,7 @@ function Profile() {
                 <option value="">Choose your year</option>
                 {years.map((y) => (
                   <option key={y} value={String(y)}>
-                    {y} ({yearLabel(y, f.degree || undefined, now)} now)
+                    {y} ({yearChoiceLabel(y, f.degree || undefined, now)} now)
                   </option>
                 ))}
               </Select>
@@ -732,8 +750,6 @@ function timeZones(current: string): string[] {
 const roles = listField(ROLE_OPTIONS);
 const industries = listField(INDUSTRY_OPTIONS);
 const locations = listField(LOCATION_OPTIONS);
-const cycles = cycleOptions();
-
 function Goals() {
   const user = useSession().user!;
   // null: no goals saved (nothing to edit); undefined: still reading
@@ -765,6 +781,11 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
     targetLocations: goals.targetLocations.join(', '),
   }));
   const [company, setCompany] = useState('');
+  // the cycles to offer fit the date and the student's year (a senior is shown full-time first)
+  const cycles = useMemo(() => cycleOptions(new Date(), user.graduationYear), [user.graduationYear]);
+  // a gentle word about a cycle that reads like nothing ("banana"), once they leave the box; it never blocks saving
+  const [cycleTouched, setCycleTouched] = useState(false);
+  const cycleNote = cycleTouched ? cycleProblem(f.cycleLabel) : undefined;
   const toast = useToast();
   // "Evercore, Lazard" adds two companies
   const addCompany = async (picked?: string) => {
@@ -804,20 +825,28 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
           <CardFields>
             <div className="@[40rem]:col-span-2">
               <Label htmlFor="goals-cycle">Recruiting cycle</Label>
-              <Suggest
-                id="goals-cycle"
-                value={f.cycleLabel}
-                onChange={(cycleLabel) => setF({ ...f, cycleLabel })}
-                suggest={(q) =>
-                  suggestFrom(
-                    cycles.map((c) => c.value),
-                    q,
-                  ).map((s) => cycles.find((c) => c.value === s.value) ?? s)
-                }
-                initial={cycles}
-                minChars={0}
-                data-testid="goals-cycle"
-              />
+              {/* focusout bubbles: leaving the box says the cycle is done */}
+              <div onBlur={() => setCycleTouched(true)}>
+                <Suggest
+                  id="goals-cycle"
+                  value={f.cycleLabel}
+                  onChange={(cycleLabel) => setF({ ...f, cycleLabel })}
+                  suggest={(q) =>
+                    suggestFrom(
+                      cycles.map((c) => c.value),
+                      q,
+                    ).map((s) => cycles.find((c) => c.value === s.value) ?? s)
+                  }
+                  initial={cycles}
+                  minChars={0}
+                  data-testid="goals-cycle"
+                />
+              </div>
+              {cycleNote ? (
+                <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="goals-cycle-note">
+                  {cycleNote}
+                </p>
+              ) : null}
             </div>
             <div className="@[40rem]:col-span-2">
               <Label>What kind of work</Label>

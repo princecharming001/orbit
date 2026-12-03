@@ -7,13 +7,13 @@ import {
   currentJobLabel,
   FUNCTION_LABELS,
   GOAL_KINDS,
+  isPersonalEmailDomain,
   OWN_WORDS_MAX,
   OWN_WORDS_QUESTIONS,
   OWN_WORDS_TOTAL,
   ownWordsOf,
   parseCurrentJob,
   schoolShort,
-  yearLabel,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -68,8 +68,9 @@ import { importSummary, TextsSetup, useTextsOffered } from '../components/TextsR
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
 import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
+import { defaultCycle, gradYearChoices, yearChoiceLabel } from '../data/options';
 import { emailProblem, isEmailShape } from '../data/profileInput';
-import { suggestSchools } from '../data/schools';
+import { schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
@@ -521,26 +522,24 @@ function StepYou({ onNext }: { onNext: () => void }) {
     if (missing.length || busy || !terms.ok) return;
     setBusy(true);
     await terms.confirm();
+    // a school address says the school; a gmail one does not, so the school's own domain stands in for it
+    const fromEmail = domain || (isPersonalEmailDomain(emailDomain(f.email)) ? '' : emailDomain(f.email));
+    const schoolDomain = ownDomain ?? (fromEmail || (await schoolDomainFor(f.school).catch(() => undefined)));
     // saved here at once; the copy on the account goes up behind the next step, so Continue never waits on the server
     void updateProfile(user.id, {
       fullName: f.fullName,
       email: f.email.trim().toLowerCase(),
       school: f.school,
-      schoolDomain: ownDomain ?? (domain || emailDomain(f.email) || undefined),
+      schoolDomain: schoolDomain || undefined,
       graduationYear: Number(f.graduationYear),
     }).catch((err) => console.warn('profile', err));
     await draft.discard();
     onNext();
   };
   const now = new Date();
-  const firstYear = now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
-  // the years someone in a program now can graduate in: four for a bachelor's, more for a PhD
-  const degree = user.degree ?? '';
-  const grad = /\b(MBA|MS|MENG|PHD)\b/i.test(degree);
-  const span = /PHD/i.test(degree) ? 6 : grad ? 2 : 4;
-  const years = Array.from({ length: span }, (_, i) => firstYear + i);
-  // a year saved earlier stays selectable, even one outside this list
-  if (f.graduationYear && !years.includes(Number(f.graduationYear))) years.unshift(Number(f.graduationYear));
+  // seniors and recent graduates are here too, and so are the years a master's or a PhD runs to
+  const degree = user.degree || undefined;
+  const years = gradYearChoices(now, degree, Number(f.graduationYear) || undefined);
   if (!draft.ready) return null;
   return (
     <form onSubmit={save} noValidate {...draft.touch}>
@@ -606,7 +605,8 @@ function StepYou({ onNext }: { onNext: () => void }) {
               input={ObInput}
               value={f.school}
               onChange={(school) => setF({ ...f, school })}
-              suggest={suggestSchools}
+              // the school the email above belongs to comes first (umich.edu: Ann Arbor, not Dearborn)
+              suggest={(q) => suggestSchools(q, 8, { email: f.email })}
               minChars={2}
               placeholder="Start typing your school"
               aria-required="true"
@@ -626,7 +626,7 @@ function StepYou({ onNext }: { onNext: () => void }) {
               <option value="">Choose</option>
               {years.map((y) => (
                 <option key={y} value={String(y)} className="text-ink">
-                  {y} ({yearLabel(y, degree, now)})
+                  {y} ({yearChoiceLabel(y, degree, now)})
                 </option>
               ))}
             </ObSelect>
@@ -886,7 +886,8 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     if (company.trim()) await addCompany();
     await saveGoals(user.id, {
       // the rest of the goals (roles, industries, places) are asked later, in Settings or by the chat
-      cycleLabel: goals?.cycleLabel ?? `Summer ${new Date().getFullYear() + 1} internship`,
+      // what fits today's date and their year: a senior looks for full-time work, not for next summer
+      cycleLabel: goals?.cycleLabel ?? defaultCycle(new Date(), user.graduationYear),
       targetFunctions: fns,
       ambition: ambitionFor(weekly),
     });

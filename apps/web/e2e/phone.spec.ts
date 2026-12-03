@@ -110,7 +110,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await page.getByTestId('ob-email').fill('sam@umich.edu');
     await page.getByTestId('ob-school').fill('University of Michigan');
     await page.getByTestId('ob-school').press('Escape');
-    await page.getByTestId('ob-year').selectOption({ index: 2 });
+    await page.getByTestId('ob-year').selectOption({ index: 4 });
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByTestId('ob-fn-pm').click();
     await page.getByTestId('ob-company').fill('Goldman Sachs');

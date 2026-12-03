@@ -40,6 +40,133 @@ export const fold = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/**
+ * The schools students most often mean when they type a few letters: the largest, and the ones most recruited from.
+ * The list has no enrolment figures, so this is the size ranking, by the exact name in schools.json (a test checks every
+ * one is there). TOP schools rank above BIG ones, and both above a school with a better-looking name that few students
+ * go to (a junior college called "Northeastern", a Baptist college called "Boston").
+ */
+export const TOP_SCHOOLS = [
+  'University of Michigan - Ann Arbor',
+  'Michigan State University',
+  'Boston University',
+  'Northeastern University',
+  'Rutgers University, New Brunswick',
+  'Cornell University',
+  'Harvard University',
+  'Stanford University',
+  'Massachusetts Institute of Technology',
+  'Yale University',
+  'Princeton University',
+  'Columbia University',
+  'University of Pennsylvania',
+  'Brown University',
+  'Dartmouth College',
+  'Duke University',
+  'Northwestern University',
+  'University of Chicago',
+  'New York University',
+  'University of California, Berkeley',
+  'University of California, Los Angeles',
+  'University of Southern California',
+  'Carnegie Mellon University',
+  'Georgia Institute of Technology',
+  'The University of Texas at Austin',
+  'University of Illinois Urbana-Champaign',
+  'University of Virginia, Charlottesville',
+  'University of North Carolina at Chapel Hill',
+  'University of Wisconsin - Madison',
+  'University of Florida',
+  'Ohio State University - Columbus',
+  'Texas A&M University - College Station',
+  'Purdue University',
+  'University of Washington',
+  'University of Maryland, College Park',
+  'Arizona State University',
+  'University of California, San Diego',
+  'University of California, Davis',
+  'University of California, Santa Barbara',
+  'University of California, Irvine',
+  'Boston College',
+  'Georgetown University',
+  'Vanderbilt University',
+  'Washington University, Saint Louis',
+  'Emory University',
+  'University of Notre Dame',
+  'Johns Hopkins University',
+  'Rice University',
+  'California Institute of Technology',
+  'Tufts University',
+  'University of Minnesota, Twin Cities',
+  'Indiana University - Bloomington',
+  'University of Georgia',
+  'Virginia Tech',
+  'University of Colorado at Boulder',
+  'University of Pittsburgh',
+  'University of Oxford',
+  'University of Cambridge',
+];
+
+export const BIG_SCHOOLS = [
+  'Syracuse University',
+  'University of Miami',
+  'Wake Forest University',
+  'University of Rochester',
+  'Case Western Reserve University',
+  'Brandeis University',
+  'Lehigh University',
+  'Villanova University',
+  'Fordham University',
+  'University of Arizona',
+  'Florida State University',
+  'Clemson University',
+  'Auburn University',
+  'The University of Alabama',
+  'Texas Tech University',
+  'Baylor University',
+  'Southern Methodist University',
+  'Tulane University',
+  'University of Illinois Chicago',
+  'CUNY Baruch College',
+  'CUNY Hunter College',
+  'Miami University of Ohio',
+  'Babson College',
+  'Bentley University',
+  'Michigan Technological University',
+  'Central Michigan University',
+  'Eastern Michigan University',
+  'University of Massachusetts Boston',
+  'Northeastern Illinois University',
+  'Rutgers University, Newark',
+  'Rutgers University, Camden',
+];
+
+const SIZE_BONUS = new Map<string, number>([
+  ...TOP_SCHOOLS.map((n) => [n, 36] as const),
+  ...BIG_SCHOOLS.map((n) => [n, 26] as const),
+]);
+
+/** Names of offices and online arms that are never the school a student means: ranked down. */
+const NOT_A_CAMPUS =
+  /\b(system (office|administration)|district office|central office|administration|online)\b/i;
+
+/** The part of a web domain that names the school: "mail.cornell.edu" and "newbrunswick.rutgers.edu" both end in it. */
+export function schoolOrgDomain(domain: string): string {
+  const parts = domain.toLowerCase().replace(/^.*@/, '').split('.').filter(Boolean);
+  // "ox.ac.uk", "unsw.edu.au": the second-level label belongs to the country
+  const take = parts.length > 2 && ['ac', 'edu', 'co'].includes(parts[parts.length - 2]!) ? 3 : 2;
+  return parts.slice(-take).join('.');
+}
+
+/** How much more a school ranks for being the one the student is probably at: its size, and the email they typed. */
+function standing(s: School, emailDomain: string | undefined): number {
+  let bonus = SIZE_BONUS.get(s.name) ?? 0;
+  if (NOT_A_CAMPUS.test(s.name)) bonus -= 15;
+  // the school their own email belongs to comes first (umich.edu: Ann Arbor, not Dearborn)
+  if (emailDomain && s.domain && schoolOrgDomain(s.domain) === emailDomain) bonus += 60;
+  return bonus;
+}
+
 /** How well a school matches what was typed: 0 for no match; higher is better. */
 export function schoolScore(s: School, query: string): number {
   const q = fold(query);
@@ -64,17 +191,52 @@ export function schoolScore(s: School, query: string): number {
   return best + (s.kind === 1 ? 3 : s.kind === 2 ? 1 : 0) + (name.includes('university') ? 1 : 0);
 }
 
-export async function suggestSchools(query: string, limit = 8): Promise<Suggestion[]> {
+/**
+ * Schools matching what was typed, the likeliest first: the match itself, then how big the school is, then (with
+ * `email`, the address typed above the field) the school that address belongs to.
+ */
+export async function suggestSchools(
+  query: string,
+  limit = 8,
+  opts: { email?: string } = {},
+): Promise<Suggestion[]> {
   const q = query.trim();
   if (q.length < 2) return [];
   const all = await loadSchools();
+  const host = emailHost(opts.email ?? '');
+  const emailDomain = host.includes('.') ? schoolOrgDomain(host) : undefined;
   const scored: { s: School; score: number }[] = [];
   for (const s of all) {
     const score = schoolScore(s, q);
-    if (score > 0) scored.push({ s, score });
+    if (score > 0) scored.push({ s, score: score + standing(s, emailDomain) });
   }
   scored.sort((a, b) => b.score - a.score || a.s.name.length - b.s.name.length);
   return scored.slice(0, limit).map(({ s }) => ({ value: s.name, sub: s.where }));
+}
+
+/** The host of an email address in lower case ("umich.edu" for jpark@umich.edu), or '' when there is none. */
+export function emailHost(email: string): string {
+  const at = email.lastIndexOf('@');
+  return at < 0
+    ? ''
+    : email
+        .slice(at + 1)
+        .trim()
+        .toLowerCase();
+}
+
+/**
+ * Whether the school email domain on a form moves along when the student changes school. It does unless they wrote it
+ * themselves: an empty box, the domain of the school they had (`schoolHad`), or the one their email implies all came
+ * from Orbit, so they follow the school. Anything else was typed, and stays.
+ */
+export function domainFollowsSchool(
+  current: string | undefined,
+  email: string,
+  schoolHad: string | undefined,
+): boolean {
+  const d = current?.trim().toLowerCase();
+  return !d || d === schoolHad?.toLowerCase() || d === emailHost(email);
 }
 
 /** The school's web domain, for the email domain Orbit uses to spot alumni. */
