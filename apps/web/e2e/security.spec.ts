@@ -88,8 +88,10 @@ test.describe('security', () => {
     await expect(page.getByLabel('Anthropic API key')).toHaveCount(0);
     await expect(page.getByTestId('ai-permissions')).toHaveCount(0);
     await expect(page.getByTestId('ai-chat-row')).toContainText(/\d+ requests? today/);
-    // the old key can be dropped for the built-in Claude
+    // the old key can be dropped for the built-in Claude. A test browser has no included Claude (Orbit does not
+    // spend it on automated browsers), so the panel says the true thing: nothing is set up here
     await page.getByTestId('ai-remove-key').click();
-    await expect(page.getByText('Built in.')).toBeVisible();
+    await expect(page.getByTestId('ai-remove-key')).toHaveCount(0);
+    await expect(page.getByTestId('ai-chat-row')).toContainText('Claude is not set up in this copy of Orbit');
   });
 });
