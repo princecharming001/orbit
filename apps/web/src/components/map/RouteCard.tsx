@@ -93,6 +93,7 @@ export function RouteCard({
       aria-label={`${caption}, ${strengthWord(path).toLowerCase()}, ${Math.round(
         Math.max(0, Math.min(1, path.score)) * 100,
       )} of 100. Show it on the map`}
+      data-word={strengthWord(path)}
       className={cx(
         'shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
         selected ? 'absolute top-3 right-3' : 'self-start',
@@ -102,116 +103,130 @@ export function RouteCard({
     </button>
   );
   return (
-    // the ring is the keyboard control for picking the route; the card is the mouse's larger target
-    <div
-      className={cx(
-        'relative border rounded-[12px] transition-colors',
-        selected
-          ? 'border-accent/55 bg-accent-soft/35 p-3'
-          : 'border-line px-3 py-2.5 cursor-pointer hover:bg-canvas-2',
+    <>
+      {/* after a tie the student writes to first, the routes through others are the other ways in */}
+      {path.other === 'first' && (
+        <h3
+          className="pt-1 text-[12.5px] font-medium leading-[18px] text-ink-2"
+          data-testid="reach-other-ways"
+        >
+          Other ways in
+        </h3>
       )}
-      onClick={(e) => {
-        // a name, the action and the ring do their own thing
-        if ((e.target as HTMLElement).closest('a,button')) return;
-        onSelect();
-      }}
-      data-testid="reach-path"
-      data-selected={selected ? 'true' : undefined}
-    >
-      <span className="sr-only">{caption}</span>
-      {selected ? (
-        <>
-          {ring}
-          <ol className="-mt-1.5 pr-12" data-testid="reach-timeline">
-            <TimelineRow first last={false} avatar={<YouDot />} />
-            {path.hops.map((h, k) => {
-              const p = named(h.toId);
-              const last = k === hops - 1;
-              const checking = k > 0 && reading(named(h.fromId), p);
-              return (
-                <TimelineRow
-                  key={k}
-                  first={false}
-                  last={last}
-                  testId="reach-hop"
-                  avatar={
-                    <Avatar name={p?.displayName ?? '…'} src={p?.photoUrl} id={p?.id ?? h.toId} size={28} />
-                  }
-                >
-                  {p ? (
-                    <Link
-                      to={`/people/${p.id}`}
-                      className="block truncate text-[13px] leading-[18px] font-medium text-ink hover:underline"
-                      title={`${p.displayName}: ${h.text}`}
-                      data-name={p.displayName}
-                      data-testid="reach-hop-name"
-                    >
-                      {p.displayName}
-                    </Link>
-                  ) : (
-                    <span
-                      className="block text-[13px] leading-[18px] font-medium text-ink"
-                      data-testid="reach-hop-name"
-                    >
-                      …
-                    </span>
-                  )}
-                  <span className="block text-[12px] leading-[16px] text-ink-3">
-                    {k === 0 ? (
-                      <>
-                        {first && (
-                          <span title={`Your tie: ${tieScore} of 100. ${h.text}`} data-testid="reach-hop-tie">
-                            Your {TIE_BAND_LABELS[tieBand(tieScore)].toLowerCase()} tie
-                          </span>
-                        )}
-                        {village && (
-                          <span data-testid="reach-village">
-                            {first ? ' · ' : ''}Village says {village.warmthWord}
-                          </span>
-                        )}
-                      </>
+      {/* the ring is the keyboard control for picking the route; the card is the mouse's larger target */}
+      <div
+        className={cx(
+          'relative border rounded-[12px] transition-colors',
+          selected
+            ? 'border-accent/55 bg-accent-soft/35 p-3'
+            : 'border-line px-3 py-2.5 cursor-pointer hover:bg-canvas-2',
+        )}
+        onClick={(e) => {
+          // a name, the action and the ring do their own thing
+          if ((e.target as HTMLElement).closest('a,button')) return;
+          onSelect();
+        }}
+        data-testid="reach-path"
+        data-selected={selected ? 'true' : undefined}
+      >
+        <span className="sr-only">{caption}</span>
+        {selected ? (
+          <>
+            {ring}
+            <ol className="-mt-1.5 pr-12" data-testid="reach-timeline">
+              <TimelineRow first last={false} avatar={<YouDot />} />
+              {path.hops.map((h, k) => {
+                const p = named(h.toId);
+                const last = k === hops - 1;
+                const checking = k > 0 && reading(named(h.fromId), p);
+                return (
+                  <TimelineRow
+                    key={k}
+                    first={false}
+                    last={last}
+                    testId="reach-hop"
+                    avatar={
+                      <Avatar name={p?.displayName ?? '…'} src={p?.photoUrl} id={p?.id ?? h.toId} size={28} />
+                    }
+                  >
+                    {p ? (
+                      <Link
+                        to={`/people/${p.id}`}
+                        className="block truncate text-[13px] leading-[18px] font-medium text-ink hover:underline"
+                        title={`${p.displayName}: ${h.text}`}
+                        data-name={p.displayName}
+                        data-testid="reach-hop-name"
+                      >
+                        {p.displayName}
+                      </Link>
                     ) : (
-                      <HopReason hop={h} named={named} />
-                    )}
-                    {checking && (
-                      <span data-testid="reach-hop-checking">
-                        {' · '}
-                        Checking…
+                      <span
+                        className="block text-[13px] leading-[18px] font-medium text-ink"
+                        data-testid="reach-hop-name"
+                      >
+                        …
                       </span>
                     )}
-                  </span>
-                  {k === 0 && reasons && h.text && (
-                    <span
-                      className="block text-[12px] leading-[16px] text-ink-3"
-                      data-testid="reach-hop-text"
-                    >
-                      {h.text}
+                    <span className="block text-[12px] leading-[16px] text-ink-3">
+                      {k === 0 ? (
+                        <>
+                          {first && (
+                            <span
+                              title={`Your tie: ${tieScore} of 100. ${h.text}`}
+                              data-testid="reach-hop-tie"
+                            >
+                              Your {TIE_BAND_LABELS[tieBand(tieScore)].toLowerCase()} tie
+                            </span>
+                          )}
+                          {village && (
+                            <span data-testid="reach-village">
+                              {first ? ' · ' : ''}Village says {village.warmthWord}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <HopReason hop={h} named={named} />
+                      )}
+                      {checking && (
+                        <span data-testid="reach-hop-checking">
+                          {' · '}
+                          Checking…
+                        </span>
+                      )}
                     </span>
-                  )}
-                </TimelineRow>
-              );
-            })}
-          </ol>
-          {path.weak && hops > 1 && reasons && (
-            <p className="mt-1 pl-[38px] text-[12px] leading-[16px] text-ink-3">
-              You know {firstOf(first)} only slightly, but LinkedIn says {firstOf(first)} knows{' '}
-              {target.firstName}: a weaker route, and a real one.
-            </p>
-          )}
-          <div className="mt-2 pl-[38px]">{action}</div>
-        </>
-      ) : (
-        <div className="flex items-center gap-3">
-          <RouteChain hops={path.hops} named={named} />
-          {ring}
-        </div>
-      )}
-      {village && !selected && (
-        <span className="sr-only" data-testid="reach-village">
-          Village says {village.warmthWord}
-        </span>
-      )}
-    </div>
+                    {k === 0 && reasons && h.text && (
+                      <span
+                        className="block text-[12px] leading-[16px] text-ink-3"
+                        data-testid="reach-hop-text"
+                      >
+                        {h.text}
+                      </span>
+                    )}
+                  </TimelineRow>
+                );
+              })}
+            </ol>
+            {path.weak && hops > 1 && reasons && (
+              <p className="mt-1 pl-[38px] text-[12px] leading-[16px] text-ink-3">
+                You know {firstOf(first)} only slightly, but LinkedIn says {firstOf(first)} knows{' '}
+                {target.firstName}: a weaker route, and a real one.
+              </p>
+            )}
+            <div className="mt-2 pl-[38px]">{action}</div>
+          </>
+        ) : (
+          <div className="flex items-center gap-3">
+            <RouteChain hops={path.hops} named={named} />
+            {ring}
+          </div>
+        )}
+        {village && !selected && (
+          <span className="sr-only" data-testid="reach-village">
+            Village says {village.warmthWord}
+          </span>
+        )}
+      </div>
+    </>
   );
 }
 

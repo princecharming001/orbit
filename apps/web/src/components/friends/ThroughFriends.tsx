@@ -4,7 +4,9 @@
  * is close to Dan"), with the chance and Ask. The ask is written in place; the friend forwards, never Orbit.
  */
 import type { Person, User } from '@orbit/core';
+import { DIRECT_TIE_SCORE } from '@orbit/core';
 import { useEffect, useState } from 'react';
+import { db } from '../../db/schema';
 import {
   askFriendForIntro,
   type FriendRoute,
@@ -12,6 +14,7 @@ import {
   friendsAvailable,
   throughFriendsLine,
 } from '../../engine/friends';
+import { tieScoreOf } from '../../engine/graph';
 import { introNoteBase, noteForAsk } from '../../engine/introNote';
 import { useViewState } from '../../state/viewState';
 import { Avatar, Button, Chip, cx, Drawer, useToast } from '../../ui';
@@ -19,6 +22,18 @@ import { AskIntroBox } from './AskIntroBox';
 import { NameLink } from './Discover';
 
 const TAP = 'pointer-coarse:min-h-11';
+
+/**
+ * The friend routes without the people the student already has a Warm tie or closer with (`own`: the student's rows
+ * for the people the routes reach, by id): asking a friend to introduce you to someone you know well is the wrong ask,
+ * and the person is already listed under the people you know.
+ */
+export function leaveOutKnown(routes: FriendRoute[], own: ReadonlyMap<string, Person>): FriendRoute[] {
+  return routes.filter((r) => {
+    const mine = r.target.personId ? own.get(r.target.personId) : undefined;
+    return !mine || tieScoreOf(mine) < DIRECT_TIE_SCORE;
+  });
+}
 
 /** The friend routes to a person or a company; undefined while they load, empty with none or no account. */
 export function useFriendRoutes(
@@ -39,6 +54,12 @@ export function useFriendRoutes(
       ? { personId: target.person.id }
       : { company: target.company!, ...(target.domain ? { domain: target.domain } : {}) };
     void friendRoutes(user, t)
+      .then(async (r) => {
+        // a friend is never asked for an intro to someone the student already knows (a Warm tie or closer)
+        const ids = [...new Set(r.flatMap((x) => (x.target.personId ? [x.target.personId] : [])))];
+        const own = (await db.people.bulkGet(ids)).filter((p): p is Person => !!p);
+        return leaveOutKnown(r, new Map(own.map((p) => [p.id, p])));
+      })
       .then((r) => live && setRoutes(r))
       .catch(() => live && setRoutes([]));
     return () => {

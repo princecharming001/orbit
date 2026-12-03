@@ -3,10 +3,10 @@
  * each with the warmth in a word, the hops, and an "Ask X for an intro" action. Shows nothing when warm intros are
  * off or there are none, so the local routes stand alone.
  */
-import type { Person, User } from '@orbit/core';
+import type { Person, ReachPath, User } from '@orbit/core';
 import { useEffect, useState } from 'react';
 import type { WarmPool } from '../engine/graph';
-import { type WarmIntro, warmIntrosFor } from '../engine/warmIntros';
+import { introChainNote, type WarmIntro, warmIntrosFor } from '../engine/warmIntros';
 import { Button, Chip, cx } from '../ui';
 import { askLabel, useIntroAsks } from './DraftDrawer';
 
@@ -53,8 +53,17 @@ export function WarmIntrosPanel({
   company?: string;
   /** the Map's toggle: close ties only (the default), or all connections */
   pool?: WarmPool;
-  /** draft an intro request from this person to that one (the map's own "Ask X for an intro") */
-  onAsk: (connectorId: string, targetId: string, warmth: number) => void;
+  /**
+   * draft an intro request from this person to that one (the map's own "Ask X for an intro"); `also` is what the ask
+   * says about the rest of a longer chain, so it is honest that the first person does not know the target
+   */
+  onAsk: (
+    connectorId: string,
+    targetId: string,
+    warmth: number,
+    hops?: ReachPath['hops'],
+    also?: string,
+  ) => void;
   /** that request is being drafted: its button spins */
   isAsking?: (connectorId: string, targetId: string) => boolean;
   className?: string;
@@ -64,9 +73,17 @@ export function WarmIntrosPanel({
   if (!intros?.length) return null;
   return (
     <div className={cx('space-y-1.5', className)} data-testid="map-warm-intros">
+      {/* the number counts Village's finds, which Orbit's own routes do not: said where it is read */}
       <div className="flex items-baseline gap-1.5 text-[12.5px]">
         <span className="font-medium text-ink-2">Warm intros</span>
         <span className="text-ink-3 tabular">{intros.length}</span>
+        <span
+          className="text-ink-3"
+          title="Found by Village, a warm-intro service that knows connections your own email and LinkedIn do not show"
+          data-testid="map-warm-intros-source"
+        >
+          from Village
+        </span>
       </div>
       <ul className="space-y-2">
         {intros.map((w) => {
@@ -93,7 +110,15 @@ export function WarmIntrosPanel({
                 <Button
                   size="sm"
                   className="mt-2"
-                  onClick={() => onAsk(w.introducer.personId!, w.targetPersonId!, w.warmth)}
+                  onClick={() =>
+                    onAsk(
+                      w.introducer.personId!,
+                      w.targetPersonId!,
+                      w.warmth,
+                      undefined,
+                      introChainNote(w, !target),
+                    )
+                  }
                   loading={isAsking?.(w.introducer.personId!, w.targetPersonId!)}
                   data-testid="map-warm-intro-ask"
                 >

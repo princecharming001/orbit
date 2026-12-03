@@ -605,7 +605,7 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await expect(route.getByTestId('reach-hop-name').last()).toHaveText('Kenji Watanabe');
     // the route's strength out of 100 as a small ring with the number inside, never a coloured badge
     const ring = route.getByTestId('reach-path-score');
-    await expect(ring).toHaveAttribute('data-word', /^(Strong|Possible|Long shot)$/);
+    await expect(ring).toHaveAttribute('data-word', /^(Strong route|Possible route|Weaker route|Long shot)$/);
     const score = await ring.getAttribute('data-score');
     expect(score).toMatch(/^\d+$/);
     await expect(ring).toHaveText(score!);

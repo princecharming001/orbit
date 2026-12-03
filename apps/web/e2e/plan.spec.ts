@@ -32,7 +32,7 @@ test.describe('the plan from a job link', () => {
     expect(n).toBeGreaterThan(0);
     expect(n).toBeLessThanOrEqual(3);
     for (let i = 0; i < n; i++) {
-      await expect(steps.nth(i).getByTestId('target-plan-badge')).toHaveText(/(Direct|route|Long shot|Cold)/);
+      await expect(steps.nth(i).getByTestId('target-plan-badge')).toHaveText(/(tie|route|Long shot|Cold)/);
       await expect(steps.nth(i).getByTestId('target-plan-when')).toHaveText(
         /today|tomorrow|Mon|Tue|Wed|Thu|Fri|after \w+ replies/,
       );

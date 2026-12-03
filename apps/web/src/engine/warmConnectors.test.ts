@@ -168,18 +168,36 @@ describe('warm paths read the stored pool', () => {
     expect(bestPathStrength(g, 'Tara')).toBeGreaterThan(0);
   });
 
-  it('someone the student knows well is written to first; someone they know a little comes after the warm route', async () => {
+  it('someone the student knows (a Warm tie or closer) is written to first; someone they know a little comes after the warm route', async () => {
     await stripeNetwork();
     await db.people.update('Tara', { strength: 0.81, tieScore: 81, tieBand: 'close' });
     resetReachGraphForTests();
     const close = await reachPerson(user.id, 'Tara', 3, { external: false });
     expect(close[0]!.hops.map((h) => h.toId)).toEqual(['Tara']);
     expect(close.some((p) => p.hops.length > 1)).toBe(true);
+    // a Warm tie (44 with six interactions, the audit's Amara) is written to first too, not put behind an intro
     await db.people.update('Tara', { strength: 0.45, tieScore: 45, tieBand: 'warm' });
     resetReachGraphForTests();
     const warm = await reachPerson(user.id, 'Tara', 3, { external: false });
-    expect(warm[0]!.hops.length).toBeGreaterThan(1);
-    expect(warm.at(-1)!.hops.map((h) => h.toId)).toEqual(['Tara']);
+    expect(warm[0]!.hops.map((h) => h.toId)).toEqual(['Tara']);
+    expect(warm.slice(1).every((p) => p.hops.length > 1 && !!p.other)).toBe(true);
+    // a Faint tie (under 40) is a little: the warm route through Mia comes first, the note to Tara after it
+    await db.people.update('Tara', { strength: 0.12, tieScore: 12, tieBand: 'faint' });
+    resetReachGraphForTests();
+    const faint = await reachPerson(user.id, 'Tara', 3, { external: false });
+    expect(faint[0]!.hops.length).toBeGreaterThan(1);
+    expect(faint.at(-1)!.hops.map((h) => h.toId)).toEqual(['Tara']);
+    // the number a tie shows is the tie, never the chance they answer, and no higher number comes after a lower one
+    expect(Math.round(faint.at(-1)!.score * 100)).toBe(12);
+    const scores = faint.map((p) => p.score);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    // a Light tie that beats the route through Mia is written to before it, by the number it shows
+    await db.people.update('Tara', { strength: 0.3, tieScore: 30, tieBand: 'light' });
+    resetReachGraphForTests();
+    const light = await reachPerson(user.id, 'Tara', 3, { external: false });
+    const lightScores = light.map((p) => p.score);
+    expect(lightScores).toEqual([...lightScores].sort((a, b) => b - a));
+    expect(light.find((p) => p.hops.length === 1)!.score).toBeCloseTo(0.3, 6);
   });
 
   it('a company’s people, its ways in and Roles’ intros: through close ties only', async () => {

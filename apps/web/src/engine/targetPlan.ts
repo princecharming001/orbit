@@ -11,6 +11,7 @@
  */
 import {
   type CoffeeChat,
+  DIRECT_TIE_SCORE,
   functionOf,
   normalizeCompany,
   type PostingInfo,
@@ -29,6 +30,7 @@ import { requestIntro } from './drafts';
 import { type CompanyPerson, type CompanyTeam, reachCompany, teamOf } from './graph';
 import { addLinkedInFound, type FoundView, linkedInLookupReady, rememberFound } from './linkedinSearch';
 import { addTarget, findTarget, proposedTarget } from './targets';
+import { chainWhyFor } from './warmIntros';
 
 const DAY = 86_400_000;
 /** Stages that mean the student is already talking with them: shown as "already in your pipeline", never redrafted. */
@@ -49,8 +51,11 @@ export interface PlanInput {
   posting: Pick<PostingInfo, 'role' | 'team' | 'company'> & Partial<Pick<PostingInfo, 'namesOnPage'>>;
   /** people already picked in another plan this week: nobody is picked twice */
   exclude?: ReadonlySet<string>;
-  /** with a company and no role: the role the student is going for, to tell who is on the team */
-  fitRole?: string;
+  /**
+   * With a company and no role: what the student is going for (their target roles and functions, as goals keep them),
+   * to tell who is on the team, the way a posting's role does for a job link.
+   */
+  fitRole?: string | string[];
   now: Date;
   tz?: string;
 }
@@ -73,6 +78,42 @@ export function roleTeam(role: string | undefined): CompanyTeam | undefined {
 const MANAGES = /\b(manager|lead|head|director|vp|vice president)\b/i;
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** The shorthand goals keep functions in ("swe", "pm") as the teams a company page groups people by. */
+const GOAL_TEAMS: Record<string, CompanyTeam> = {
+  swe: 'engineering',
+  'software engineering': 'engineering',
+  pm: 'product',
+  'product management': 'product',
+  design: 'design',
+  ds: 'data',
+  'data science': 'data',
+  'machine learning': 'data',
+  ml: 'data',
+  research: 'research',
+  sales: 'sales',
+  marketing: 'marketing',
+  finance: 'finance',
+  banking: 'finance',
+  'investment banking': 'finance',
+  quant: 'finance',
+  consulting: 'consulting',
+  operations: 'operations',
+};
+
+/**
+ * The teams a plan is for: the posting's role when there is one, else everything the student is going for (each
+ * target role and function in their goals), so a plan for a company alone follows the same goals a job link does.
+ */
+export function fitTeams(posting: Pick<PostingInfo, 'role'>, fitRole?: string | string[]): Set<CompanyTeam> {
+  const goals = posting.role ? [posting.role] : Array.isArray(fitRole) ? fitRole : fitRole ? [fitRole] : [];
+  const out = new Set<CompanyTeam>();
+  for (const g of goals) {
+    const t = roleTeam(g) ?? GOAL_TEAMS[g.trim().toLowerCase()];
+    if (t) out.add(t);
+  }
+  return out;
+}
+
 /**
  * Who could fill each role: recruiters; people on the role's team (up to senior), narrowed to the posting's team when
  * a title names it; people who lead it (senior, or a title that says manager, lead or head); alumni.
@@ -80,13 +121,13 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 export function roleOf(
   c: CompanyPerson,
   posting: PlanInput['posting'],
-  fitRole?: string,
+  fitRole?: string | string[],
 ): TargetPlanStep['role'][] {
   const out: TargetPlanStep['role'][] = [];
   const title = c.person.currentTitle ?? '';
-  const fn = roleTeam(posting.role || fitRole);
+  const fns = fitTeams(posting, fitRole);
   if (c.team === 'recruiting') out.push('recruiter');
-  const sameFn = !!fn && (c.team === fn || functionOf(title) === fn);
+  const sameFn = fns.size > 0 && (fns.has(c.team) || fns.has(functionOf(title) as CompanyTeam));
   const cls = seniorityClass(title);
   if (sameFn && (cls === 1 || cls === 2 || MANAGES.test(title))) out.push('manager');
   if (sameFn && (cls === 0 || cls === 1 || cls === undefined) && !MANAGES.test(title)) out.push('team');
@@ -192,12 +233,25 @@ export function planPicks(input: PlanInput): Picks {
     if (input.exclude?.has(c.person.id)) continue;
     free.push(c);
   }
+  const fns = fitTeams(posting, input.fitRole);
+  // the student's own tie to them, out of 100 as every list shows it: a Warm tie or closer is someone they know
+  const knowsWell = (c: CompanyPerson) =>
+    c.route.kind === 'direct' && c.route.score >= DIRECT_TIE_SCORE / 100;
+  // what they do is what the student is going for: the posting's or the goals' function (a recruiter fits any)
+  const related = (c: CompanyPerson) =>
+    fns.size === 0 ||
+    c.team === 'recruiting' ||
+    fns.has(c.team) ||
+    fns.has(functionOf(c.person.currentTitle) as CompanyTeam);
+  // a route of three hops asks a first person who does not know them: a shorter route comes before it
+  const longChain = (c: CompanyPerson) => Math.max(0, (c.route.path?.hops.length ?? 0) - 2);
   // a strong tie of the student's own comes first (a warm route never outranks it), then whoever is on the
-  // posting's team, then the best route, an alum ahead in a tie
+  // posting's team, then a shorter route, then the best route, an alum ahead in a tie
   const strong = (c: CompanyPerson) => (c.route.kind === 'direct' && c.route.score >= 0.6 ? 1 : 0);
   const rank = (a: CompanyPerson, b: CompanyPerson) =>
     strong(b) - strong(a) ||
     teamFit(b, posting) - teamFit(a, posting) ||
+    longChain(a) - longChain(b) ||
     b.route.score - a.route.score ||
     Number(b.alum) - Number(a.alum) ||
     a.person.displayName.localeCompare(b.person.displayName);
@@ -233,9 +287,13 @@ export function planPicks(input: PlanInput): Picks {
   }
   // a role nobody fills: the best remaining way in takes the slot, alumni first, under what they are
   for (const _ of missing) {
+    // never someone in a function the student is not going for unless they know them well: a marketing associate
+    // with a faint tie is not the first message of a software student's week
     const rest = free
-      .filter((c) => !taken.has(c.person.id) && c.route.kind !== 'cold')
-      .sort((a, b) => Number(b.alum) - Number(a.alum) || rank(a, b));
+      .filter((c) => !taken.has(c.person.id) && c.route.kind !== 'cold' && (related(c) || knowsWell(c)))
+      .sort(
+        (a, b) => Number(related(b)) - Number(related(a)) || Number(b.alum) - Number(a.alum) || rank(a, b),
+      );
     const pick = rest.find((c) => !c.route.via || !usedVia.has(c.route.via.id)) ?? rest[0];
     if (!pick) break;
     taken.add(pick.person.id);
@@ -243,15 +301,16 @@ export function planPicks(input: PlanInput): Picks {
     const r = roleOf(pick, posting, input.fitRole);
     chosen.push({ c: pick, role: pick.alum ? 'alum' : (r[0] ?? 'team') });
   }
-  // the days: the strongest direct tie today, a warm ask two days on, the one who leads the team after a reply
-  const direct = chosen
-    .filter((x) => x.c.route.kind === 'direct')
-    .sort((a, b) => b.c.route.score - a.c.route.score);
+  // the days: the strongest tie of the student's own today, a warm ask two days on, the one who leads the team after
+  // a reply. A faint tie never leads: the first message of the week goes to someone they know (a Warm tie or closer),
+  // else to the best way in by the number it shows
+  const known = chosen.filter((x) => knowsWell(x.c)).sort((a, b) => b.c.route.score - a.c.route.score);
+  const bestWay = [...chosen].sort((a, b) => b.c.route.score - a.c.route.score);
   const lead =
-    direct.find((x) => x.role !== 'manager') ??
-    direct[0] ??
-    chosen.find((x) => x.c.route.kind === 'warm') ??
-    chosen[0];
+    known.find((x) => x.role !== 'manager') ??
+    known[0] ??
+    bestWay.find((x) => x.role !== 'manager') ??
+    bestWay[0];
   const steps: TargetPlanStep[] = chosen.map(({ c, role }) => {
     const isLead = lead?.c.person.id === c.person.id;
     const draft: TargetPlanStep['draft'] =
@@ -339,7 +398,8 @@ export async function buildTargetPlan(
     exclude,
     now,
     tz: user.timezone,
-    fitRole: goals?.targetRoles[0] ?? goals?.targetFunctions[0],
+    // a plan for a company alone follows every role and function the student is going for, as a job link follows its role
+    fitRole: [...(goals?.targetRoles ?? []), ...(goals?.targetFunctions ?? [])],
   });
   const kept = new Map(
     (previous?.steps ?? []).filter((s) => s.status !== 'proposed').map((s) => [s.personId, s]),
@@ -543,11 +603,16 @@ async function draftStep(
   }
   if (step.draft === 'intro_request' && step.route.viaId) {
     const target = await db.people.get(step.personId);
+    // a route of three hops: the person asked does not know them, so the ask says who does
+    const chain = await chainWhyFor(step.route.hops, step.personId);
+    const why = target
+      ? [whyLine(target.firstName, step, plan.posting), chain].filter(Boolean).join(' ')
+      : chain;
     const r = await requestIntro(user, step.route.viaId, step.personId, {
       path: { score: step.route.score, hops: step.route.hops },
       now,
       posting: plan.posting.role ? { role: plan.posting.role, team: plan.posting.team } : undefined,
-      why: target ? whyLine(target.firstName, step, plan.posting) : undefined,
+      why: why || undefined,
       targetCompanyId: plan.targetCompanyId,
     });
     return r?.suggestion.id;

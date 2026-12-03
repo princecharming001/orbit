@@ -113,7 +113,8 @@ describe('the company list (plan 23 §4.2)', () => {
     expect(p.action).toBe('ask');
     expect(p.route.via).toEqual({ id: 'Kenji', name: 'Kenji' });
     expect(p.route.score).toBeCloseTo(reachPersonIn(g, 'Priya', 1)[0]!.score, 6);
-    expect(p.route.line).toMatch(/^via Kenji \(your tie · \d+\)$/);
+    // the first hop's tie in its own word and number, the person page's
+    expect(p.route.line).toMatch(/^via Kenji \(a (close|strong|warm|light|faint) tie · \d+\)$/);
   });
 
   it('a saved person with no route is Cold', () => {

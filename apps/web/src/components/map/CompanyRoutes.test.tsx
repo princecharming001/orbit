@@ -92,7 +92,7 @@ describe('CompanyRoutes', () => {
     expect(names(row!).map((n) => n.textContent)).toEqual(['Ines', 'Yash', 'Felix Garcia']);
     expect(row!.querySelector('[data-testid="company-route-title"]')).toBeNull();
     expect(row!.querySelector('[data-testid="company-route-open"]')!.getAttribute('aria-label')).toBe(
-      'Route to Felix Garcia through Ines then Yash, possible, 43 of 100. Show it on the map',
+      'Route to Felix Garcia through Ines then Yash, possible route, 43 of 100. Show it on the map',
     );
   });
 
