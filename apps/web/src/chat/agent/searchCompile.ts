@@ -232,13 +232,18 @@ export function peopleAskShape(text: string): boolean {
   return ROLE_WORDS.some(([re]) => re.test(rest)) && rest.split(' ').length <= 2;
 }
 
+/** Everyday names for a field of work that are not in Orbit's industry list: after "in" they are a field, never a place. */
+const WORK_FIELD =
+  /^(?:consulting|venture capital|vc|private equity|pe|marketing|sales|tech|technology|law|legal|design|product|engineering|research|media|education|nonprofits?|non-profits?|government|policy|real estate|retail|fashion|sports|music|film|gaming|games|energy|climate|health|biotech|software|hardware|startups?|investing|investment banking|accounting|advertising|operations|strategy|data|academia|journalism|publishing|entertainment|manufacturing|logistics|insurance|telecom|agriculture)$/i;
+
 /** "in austin" typed in lower case: a place the engine reads once it has a capital ("in fintech" stays a field). */
 function capitalizeTargets(t: string): string {
   return t.replace(
     /\b(at|in|from)\s+([a-z][\w.&'-]*(?:\s[a-z][\w.&'-]*)?)(?=\s*[,?.]?$|\s+(?:who|that|and|or)\b)/g,
     (all, prep: string, name: string) => {
       const first = name.split(' ')[0]!;
-      if (NOT_A_PLACE.test(first) || fieldWord(name)) return all;
+      // a field or a kind of work after "in" ("in consulting") is not a place
+      if (NOT_A_PLACE.test(first) || fieldWord(name) || WORK_FIELD.test(name)) return all;
       return `${prep} ${name.replace(/\b[a-z]/g, (c) => c.toUpperCase())}`;
     },
   );
@@ -359,6 +364,14 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
         )
       : undefined);
   if (field && !places.length) spec.keywords = { terms: [field] };
+  // "people in consulting": a field Orbit's industry list does not hold, read as the words the search looks for
+  else if (!field && open) {
+    const w = /\bin\s+(?:the\s+)?([a-z][a-z -]{1,24}?)(?:\s+(?:space|industry|sector|world))?\s*[?.]?$/i.exec(
+      said,
+    )?.[1];
+    if (w && WORK_FIELD.test(w.trim()) && !spec.positions?.some((p) => p.role?.families?.length))
+      spec.keywords = { terms: [w.trim().toLowerCase()] };
+  }
   if (who.length) spec.criteria = who.map((text) => ({ text }));
   // "give me 10 ...": how many to show
   const count = /\b(?:give|show|find|get|list)\s+(?:me\s+)?(\d{1,2})\b/i.exec(t)?.[1];

@@ -315,7 +315,7 @@ export function PeopleTableCard({
             ? 'Loading…'
             : filter !== 'all' && wanted > 0
               ? `The ${wanted} ${filter === 'likely' ? 'likely' : 'confirmed'} matches are past this page. Ask again to see them.`
-              : `${t.missed ?? 'No exact match in your network.'} The next step looks beyond it.`}
+              : (t.missed ?? 'No exact match in your network. The next step looks beyond it.')}
         </div>
       ) : (
         <ul className="px-1.5 pb-1.5">

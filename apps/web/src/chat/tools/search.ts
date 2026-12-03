@@ -524,7 +524,8 @@ function fallbackLine(d: TableData): string {
 
 function summaryOf(d: TableData): string {
   if (d.nameRead) return d.nameRead;
-  const s = countsLine(d);
+  // a filter on the student's own contact is said in the answer too, so it is never a guess whether it was applied
+  const s = [countsLine(d), d.applied].filter(Boolean).join(' ');
   // the search ran without a reader (the no-key router), so what it was to read was left out: said first, never refused
   return d.skipped.length
     ? `Nothing was checked for who they are (${whoTraits(d.skipped)}): reading that from a name needs the AI, which is off right now. ${s} This lists everyone who fits the rest.`
@@ -932,6 +933,8 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
       ? undefined
       : await climbLadder(ctx.user, out.set, { now: ctx.now, signal: ctx.signal }).catch(() => undefined);
   const d = await tableData(out, ladder);
+  // "my high school" when Orbit does not know it: that is the answer, not "no exact match"
+  if (!found && !d.missed && out.set.say?.length) d.missed = out.set.say.join(' ');
   // people who fit: also as the table Discover's Find people draws, which the card shows (the same rows, the path to
   // each, the match, a column a criterion). The rungs of a search that found nobody keep their own card.
   const table = found && !ladder ? tableOfSet(out.set) : undefined;
