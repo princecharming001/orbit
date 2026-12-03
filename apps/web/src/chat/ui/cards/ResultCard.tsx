@@ -794,7 +794,7 @@ function PipelineCard({ env, actions }: { env: ResultEnvelope; actions: CardActi
   return (
     <GlassCard kind="pipeline">
       <CardHead
-        title={stageCounts.length ? 'Your chats' : firstSentence(env.summary)}
+        title={stageCounts.length || readSaid(env.data) ? 'Your chats' : firstSentence(env.summary)}
         href={env.href ?? '/people?view=board'}
       />
       {stageCounts.length > 0 && (

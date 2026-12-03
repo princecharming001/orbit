@@ -80,7 +80,7 @@ const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
 const sentences = (t: string) => t.split(/(?<=[.?])\s+/).filter(Boolean);
 /** the nudge sentences the router adds after Orbi's own line, and the setup line on an empty account */
 const NUDGE =
-  /(?:waiting to hear from you|ready to look at|Nothing's waiting on you today|where your chats stand|Want to start there|Where do you want to start|Want to see who to message|LinkedIn|Gmail|\+ button|Say "|want a quick prep|Want to line up|Want help writing|Want to find someone|What are we working on|drop the export|when you're ready|easy step|first step)/i;
+  /(?:waiting to hear from you|ready to look at|Nothing's waiting on you today|where your chats stand|Want to start there|Where do you want to start|Want to see who to message|Try typing|LinkedIn|Gmail|\+ button|Say "|want a quick prep|Want to line up|Want help writing|Want to find someone|What are we working on|drop the export|when you're ready|easy step|first step)/i;
 const ownLine = (t: string) => sentences(t).filter((s) => !NUDGE.test(s));
 
 // ---- what students type ------------------------------------------------------------------------------------------
@@ -377,17 +377,10 @@ const ALL_SOCIAL = SOCIAL.flatMap(([, list]) => list);
 
 // ---- the rules every reply holds ---------------------------------------------------------------------------------
 
-/** the student's register: lowercase gets lowercase back (except I, names and products), capitals get capitals */
+/** one steady voice: every reply starts with a capital letter or a digit, whatever case the student typed */
 function expectRegister(utterance: string, text: string) {
   if (!text) return;
-  // mixed case reads as careful typing; all caps ("WSP") is shouting slang and gets casual back
-  const typedUpper =
-    /\p{Lu}/u.test(utterance.replace(/\b(?:I|I'm|Orbi|Orbit)\b/g, '')) && /\p{Ll}/u.test(utterance);
-  if (typedUpper) expect(text, `${utterance} -> ${text}`).toMatch(/^[A-Z\d]/);
-  else
-    expect(text, `${utterance} -> ${text}`).toMatch(
-      /^(?:[a-z\d]|I\b|I'|Orbi|Alex|Priya|Daniel|Mei|LinkedIn|Gmail|Google|Stripe)/,
-    );
+  expect(text, `${utterance} -> ${text}`).toMatch(/^[\p{Lu}\d]/u);
 }
 
 function expectHuman(utterance: string, r: RouterIntent, text: string) {
@@ -446,27 +439,33 @@ describe('Orbi on the no-key router: small talk', () => {
         }
   });
 
-  it('introduces itself as Orbi and says plainly it is an AI, never "As an AI"', () => {
+  it('introduces itself as Orbi and says plainly it runs on simple rules, never claiming an AI that is off', () => {
     for (const u of IDENTITY) expect(say(u).text, u).toMatch(/Orbi/);
     for (const u of AM_I_A_BOT) expect(say(u).text, u).toMatch(/\bAI\b|Orbi/);
-    for (const u of ['are you a bot', 'are you human', 'are you real', 'is this a bot', 'r u a robot']) {
-      expect(say(u).text, u).toMatch(/\bAI\b/);
-      expect(say(u).text, u).not.toMatch(/as an ai/i);
+    for (const u of [...IDENTITY, ...AM_I_A_BOT]) {
+      // the no-key router has no model behind it: it never says it is an AI, only that it is not using one
+      expect(say(u).text, u).not.toMatch(
+        /\b(?:I'm|I am|yes,? I'm) (?:an )?AI\b|the AI (?:in|inside|built into) Orbit|as an ai/i,
+      );
     }
-    expect(say('are you chatgpt').text).toMatch(/^nope/i);
+    for (const u of ['are you a bot', 'are you human', 'are you real', 'is this a bot', 'r u a robot']) {
+      expect(say(u).text, u).toMatch(/\bnot (?:a person|using AI)|simple rules|program/i);
+    }
+    expect(say('are you chatgpt').text).toMatch(/^Nope/);
+    expect(say('are you chatgpt').text).toMatch(/not using any AI model/);
   });
 
   it('answers a greeting with a greeting in the same register, then the one useful thing', () => {
     expect(say('wsp').text).toMatch(
-      /^(?:hey Alex, not (?:much|a lot)|not much, Alex)\. 3 people are waiting to hear from you\. want to start there\?$/,
+      /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. 3 people are waiting to hear from you\. Want to start there\?$/,
     );
     expect(say('Hello there!').text).toMatch(
       /^(?:Hey|Hi) Alex(?:, good to see you)?\. 3 people are waiting to hear from you\. Want to start there\?$/,
     );
-    expect(say('good morning').text).toMatch(/^good morning Alex\. /);
-    expect(say('hola').text).toMatch(/^hola Alex\. /);
+    expect(say('good morning').text).toMatch(/^Good morning Alex\. /);
+    expect(say('hola').text).toMatch(/^Hola Alex\. /);
     expect(say('whats good who are you').text).toMatch(
-      /^(?:hey, not (?:much|a lot)|not much)\. (?:I'm Orbi, the AI in Orbit|Orbi, the AI inside Orbit)\. /,
+      /^(?:Hey, not (?:much|a lot)|Not much)\. (?:I'm Orbi, Orbit's helper|Orbi, Orbit's helper)/,
     );
     expect(say('wsp').options.map((o) => o.label)).toEqual(['Show me', 'Not now']);
   });
@@ -479,7 +478,7 @@ describe('Orbi on the no-key router: small talk', () => {
     expect(
       say('hey', { ...IDLE, drafts: [{ id: 'd1', personId: 'p1', status: 'draft', kind: 'thank_you' }] })
         .text,
-    ).toContain("you've got 1 draft ready to look at");
+    ).toContain("You've got 1 draft ready to look at");
     // thanks, laughs and okays get a nudge only when something waits
     for (const u of ['thanks', 'lol', 'ok', 'cool', 'sorry', 'wow']) {
       expect(say(u, FULL).r, u).toMatchObject({ kind: 'tool', tool: 'offer_choices' });
@@ -519,13 +518,13 @@ describe('Orbi on the no-key router: small talk', () => {
 
   it('notices a feeling, says what is true, then one small step', () => {
     const stressed = say("i'm stressed about recruiting", FULL);
-    expect(stressed.text).toMatch(/^recruiting is a lot\. let's do one small thing\. 3 people are waiting/);
+    expect(stressed.text).toMatch(/^Recruiting is a lot\. Let's do one small thing\. 3 people are waiting/);
     expect(say('nobody replies', FULL).text).toMatch(
-      /^silence is the worst part, and it's rarely about you\./,
+      /^Silence is the worst part, and it's rarely about you\./,
     );
-    expect(say('i feel dumb', FULL).text).toMatch(/^you're not, this part is hard for everyone\./);
+    expect(say('i feel dumb', FULL).text).toMatch(/^You're not, this part is hard for everyone\./);
     expect(say('im so behind', IDLE).text).toMatch(
-      /nothing's waiting on you today, so you're in better shape than it feels/,
+      /Nothing's waiting on you today, so you're in better shape than it feels/,
     );
     expect(say('im nervous about my coffee chat tomorrow', FULL).options.map((o) => o.label)).toEqual([
       'Prep me',
@@ -549,15 +548,15 @@ describe('Orbi on the no-key router: small talk', () => {
       expect(text, u).toMatch(/like "write to Priya"/);
       expect(options.map((o) => o.label)).toEqual(["What's on today", 'Who went quiet', 'Show my drafts']);
     }
-    expect(say('leave me alone').text).toMatch(/^okay\. I'll be here when you want me\.$/);
+    expect(say('leave me alone').text).toMatch(/^Okay\. I'll be here when you want me\.$/);
   });
 
   it('handles off-topic asks kindly and comes back to the work', () => {
     expect(say('tell me a joke').r.kind).toBe('text');
-    expect(say('whats 2+2').text).toMatch(/^that's 4\. /);
-    expect(say('what time is it').text).toBe("it's 2:05 PM.");
-    expect(say('what day is it').text).toBe("it's Friday, October 23.");
-    expect(say('what year is it').text).toBe("it's 2026.");
+    expect(say('whats 2+2').text).toMatch(/^That's 4\. /);
+    expect(say('what time is it').text).toBe("It's 2:05 PM.");
+    expect(say('what day is it').text).toBe("It's Friday, October 23.");
+    expect(say('what year is it').text).toBe("It's 2026.");
     expect(say("what's the weather").text).toMatch(/can't look that up from in here/);
     expect(say('can you write my essay').text).toMatch(/sit that one out/);
     expect(say('can you write my essay').options[0]).toEqual({
@@ -566,7 +565,7 @@ describe('Orbi on the no-key router: small talk', () => {
     });
     expect(say('love you').text).toMatch(/strictly business/);
     expect(say('send nudes').text).toMatch(/^I'll pass\./);
-    expect(say('will you spam people').text).toMatch(/^never\. nothing goes out unless you approve/);
+    expect(say('will you spam people').text).toMatch(/^Never\. Nothing goes out unless you approve/);
     expect(say('is this free').text).toMatch(/billing/);
     expect(say('necesito ayuda').text).toMatch(/only speak English/);
   });
@@ -574,10 +573,10 @@ describe('Orbi on the no-key router: small talk', () => {
   it('says goodbye like a person and leaves it there', () => {
     expect(say('bye').r.kind).toBe('text');
     expect(say('bye').text).toMatch(/Alex/);
-    expect(say('gn').text).toMatch(/^night, Alex\./);
-    expect(say('ok thanks bye').text).toMatch(/^anytime\. /);
-    expect(say('brb').text).toBe('no rush.');
-    expect(say('nvm').text).toMatch(/^(?:no problem|all good|okay)\. /);
+    expect(say('gn').text).toMatch(/^Night, Alex\./);
+    expect(say('ok thanks bye').text).toMatch(/^Anytime\. /);
+    expect(say('brb').text).toBe('No rush.');
+    expect(say('nvm').text).toMatch(/^(?:No problem|All good|Okay)\. /);
     expect(say('Not now').text).toMatch(/^(?:No problem|All good|Okay)\. /);
   });
 

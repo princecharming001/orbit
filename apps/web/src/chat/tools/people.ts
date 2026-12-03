@@ -38,7 +38,7 @@ export const addPerson = defineTool({
   kind: 'risky',
   runsOnStudentWords: true,
   description:
-    'Call this only when the student\'s own message asks to add someone to their People by hand ("add Priya Shah, analyst at Evercore, priya@evercore.com"). Never to save someone you found, researched or are drafting to: ask "Want me to add them?" first. The student approves the add before it happens. Needs a name and a way to reach them: an email or a LinkedIn profile URL. A record with the same email or profile is updated, not duplicated. Drafts then lists them under the people to write to; use create_draft to start the first message.',
+    'Call this only when the student\'s own message asks to add someone to their People by hand ("add Priya Shah, analyst at Evercore, priya@evercore.com"). Never to save someone you found, researched or are drafting to: ask "Want me to add them?" first. The student approves the add before it happens. Needs a name; an email or LinkedIn URL is optional (a message needs one). A record with the same email or profile is updated, not duplicated. Drafts then lists them under the people to write to; use create_draft to start the first message.',
   input: z.object({
     name: z.string().min(1).describe('Full name.'),
     company: z.string().optional().describe('Where they work.'),
@@ -54,34 +54,27 @@ export const addPerson = defineTool({
     const reach = input.email?.trim() || (input.linkedinUrl?.trim() ? 'their LinkedIn' : '');
     return {
       text: `Add ${input.name.trim()}${role ? `, ${role}` : ''}${reach ? ` (${reach})` : ''} to your People.`,
-      blockedReason:
-        !input.email?.trim() && !input.linkedinUrl?.trim()
-          ? `Orbit needs a way to reach ${input.name.trim()}: an email address or a LinkedIn profile link.`
-          : undefined,
     };
   },
   async execute(input, ctx) {
     const email = input.email?.trim();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
       throw new Error('That email address does not look right.');
-    if (!email && !input.linkedinUrl?.trim())
-      throw new Error(
-        `Orbit needs a way to reach ${input.name.trim()}: an email address or a LinkedIn profile link.`,
-      );
     const r = await addPersonByHand(ctx.user.id, { ...input, email }, ctx.user.school);
     if (!r) throw new Error('A name is needed.');
     const role = [r.person.currentTitle, r.person.currentOrganizationRaw].filter(Boolean).join(' at ');
+    const reach = !!(email || input.linkedinUrl?.trim());
     const said = r.created
       ? `Added ${r.person.displayName}${role ? `, ${role}` : ''}, to your People.`
       : `${r.person.displayName} was already in your People, so their record is updated.`;
     const out = { ...personRef(r.person), created: r.created, said };
-    return ok(
-      'person',
-      out,
-      out,
-      r.created ? `${said} Write to them from their page, or ask me to draft the first message.` : said,
-      `/people/${r.person.id}`,
-    );
+    // a person added by hand: where they met is the first thing worth saving, so it is the first thing asked
+    const next = `Where did you meet ${r.person.firstName}? You can skip this. ${
+      reach
+        ? 'Or write to them from their page, or ask me to draft the first message.'
+        : 'Their email or LinkedIn link can go on their page later.'
+    }`;
+    return ok('person', out, out, r.created ? `${said} ${next}` : said, `/people/${r.person.id}`);
   },
   toModel,
 });

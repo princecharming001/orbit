@@ -1,11 +1,12 @@
 /** Writes on the day's cards: the brief, drafts for cards, snooze, dismiss, the yes/no cards, warm-up steps. */
 import type { CoffeeChat, OutboundStatus, Suggestion } from '@orbit/core';
-import { STAGE_LABELS, STAGE_ORDER, warmUpProgress } from '@orbit/core';
+import { newId, STAGE_LABELS, STAGE_ORDER, warmUpProgress } from '@orbit/core';
 import { db } from '../../db/schema';
 import { ensureDrafts, generateBrief, markWarmUpAction, revalidatePending } from '../../engine/brief';
 import { markPrepOpened, unsnoozeSuggestion } from '../../engine/drafts';
 import { markActionItemDone } from '../../engine/facts';
 import { answerIntroductionQuestion } from '../../engine/introductions';
+import { parseDueHint } from '../../engine/notes';
 import { decideMerge, mergeEvidence } from '../../engine/people';
 import { dismissSuggestion, restoreSuggestion, sendDueQueued, snoozeSuggestion } from '../../engine/send';
 import { decideProposedStage } from '../../engine/stages';
@@ -482,6 +483,55 @@ export const completeActionItem = defineTool({
   toModel,
 });
 
+export const addReminder = defineTool({
+  name: 'add_reminder',
+  kind: 'write',
+  description:
+    'Call this when the student asks to be reminded of something ("remind me to follow up with Daniel on Monday"). It saves a to-do with a day, and the to-do shows in Today that morning. Pass the person when one is named. Nothing is sent.',
+  input: z.object({
+    text: z.string().min(1).max(200).describe("What to be reminded of, short, in the student's own words."),
+    personId: z.string().optional().describe('The person it is about, from search_people.'),
+    when: z
+      .string()
+      .max(60)
+      .optional()
+      .describe(
+        'The day as the student said it ("Monday", "tomorrow", "in 3 days", "Oct 14"). Leave out when they gave none: it then waits a week.',
+      ),
+  }),
+  capabilities: ['chat_reminder'],
+  progress: 'Saving the reminder',
+  async execute(input, ctx) {
+    const person = input.personId ? await requirePerson(ctx, input.personId) : undefined;
+    const text = input.text
+      .trim()
+      .replace(/^(?:to|about|that)\s+/i, '')
+      .replace(/[.!]+$/, '');
+    if (!text) throw new Error('What should the reminder say?');
+    const due = parseDueHint(input.when, ctx.now, ctx.user.timezone || 'UTC');
+    const item = {
+      id: newId('ai'),
+      userId: ctx.user.id,
+      ...(person ? { personId: person.id } : {}),
+      text,
+      dueAt: due.toISOString(),
+      status: 'open' as const,
+      sourceTable: 'chat',
+      createdAt: ctx.now.toISOString(),
+    };
+    await db.actionItems.add(item);
+    const day = fmtDay(item.dueAt, ctx) ?? 'that day';
+    const out = {
+      actionItemId: item.id,
+      text,
+      dueAt: item.dueAt,
+      person: person ? personRef(person) : undefined,
+    };
+    return ok('text', out, out, `Reminder saved for ${day}: ${text}. It shows in Today that morning.`, '/');
+  },
+  toModel,
+});
+
 export const processOutbox = defineTool({
   name: 'process_outbox',
   kind: 'write',
@@ -514,5 +564,6 @@ export const todayTools: AnyTool[] = [
   answerIntroQuestion,
   markWarmupStep,
   completeActionItem,
+  addReminder,
   processOutbox,
 ];

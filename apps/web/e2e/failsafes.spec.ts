@@ -356,7 +356,7 @@ test.describe('the wifi goes out in the middle of an answer', () => {
     await loadDemo(page);
     await page.goto('');
     await expect(page.getByTestId('greeting')).toBeVisible();
-    await expect(page.getByTestId('composer-mode')).not.toContainText('Templates');
+    await expect(page.getByTestId('composer-mode')).not.toContainText('AI off');
 
     const ASK = "why hasn't Daniel replied?";
     await page.getByTestId('composer-input').fill(ASK);

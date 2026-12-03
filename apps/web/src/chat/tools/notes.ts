@@ -77,7 +77,7 @@ interface NoteWords {
 function noteSentence(w: NoteWords): string {
   if (!w.who) return 'Saved, but not filed to anyone yet. Who was it with?';
   if (!w.matched)
-    return `Saved. Is this about ${w.who.displayName}? Say yes and I will file it on ${w.who.firstName}'s page.`;
+    return `Saved in your notes, not on a person yet. Is it about ${w.who.displayName}? Say yes and I will put it on ${w.who.firstName}'s page.`;
   const found = [
     w.facts ? `${plural(w.facts, 'thing')} to remember` : '',
     w.promises ? `${plural(w.promises, 'promise')} you made` : '',

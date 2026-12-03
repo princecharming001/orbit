@@ -89,7 +89,7 @@ test.describe('Chat home', () => {
     await expect(composer(page)).toHaveAttribute('placeholder', 'Message Orbi');
     await expect(composer(page)).toBeFocused();
     await expect(page.getByTestId('composer-add')).toBeVisible();
-    await expect(page.getByTestId('composer-mode')).toHaveText(/Templates/);
+    await expect(page.getByTestId('composer-mode')).toHaveText(/AI off/);
     await expect(page.getByTestId('composer-mic')).toBeVisible();
     expect((await page.getByTestId('composer').boundingBox())!.width).toBeLessThanOrEqual(980);
     // one row of four chips
@@ -347,9 +347,9 @@ test.describe('Chat home', () => {
       page.getByTestId('router-note').getByRole('link', { name: 'Open Settings' }),
     ).toHaveAttribute('href', /\/settings\/integrations$/);
     await page.getByTestId('composer-mode').click();
-    await expect(page.getByTestId('mode-explainer')).toContainText('Templates');
+    await expect(page.getByTestId('mode-explainer')).toContainText('AI is off');
     await expect(
-      page.getByTestId('mode-explainer').getByRole('link', { name: /Add a key in Settings/ }),
+      page.getByTestId('mode-explainer').getByRole('link', { name: /Turn on AI in Settings/ }),
     ).toBeVisible();
     await page.keyboard.press('Escape');
     // an error of the no-key kind points at Settings too

@@ -42,7 +42,7 @@ export function claudeSentence(state: ClaudeState): string {
     case 'off':
       return `Claude is turned off for the chat. ${WITHOUT}`;
     case 'none':
-      return `Claude is not set up in this copy of Orbit. ${WITHOUT}`;
+      return `Orbit is not using AI in this copy, so replies come from simple rules. ${WITHOUT}`;
   }
 }
 

@@ -144,6 +144,7 @@ describe('every tool parses and executes its example input against the demo', ()
         note: 'their post about onboarding',
       },
       complete_action_item: { actionItemId: ids.item?.id ?? 'none' },
+      add_reminder: { text: 'follow up', personId: ids.person.id, when: 'Monday' },
       process_outbox: {},
       move_pipeline_stage: { chatId: ids.replied.id, stage: 'replied' },
       undo_stage_move: { chatId: ids.replied.id },

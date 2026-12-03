@@ -63,8 +63,8 @@ async function loadDemo(page: Page) {
     .first()
     .click();
   await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
-  // with a key saved the composer offers Smart and Quick, not Templates: the real model is on
-  await expect(page.getByTestId('composer-mode')).not.toHaveText(/Templates/);
+  // with a key saved the composer offers Smart and Quick, not AI off: the real model is on
+  await expect(page.getByTestId('composer-mode')).not.toHaveText(/AI off/);
 }
 
 async function ask(page: Page, text: string) {

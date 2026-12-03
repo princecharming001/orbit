@@ -26,11 +26,115 @@ const fold = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/**
+ * Short names students use for the full first name ("Dan" for Daniel, "Liz" for Elizabeth): the same person in every
+ * place a name is read (notes, scheduling, drafts), never one rule for "write to Dan" and another for "note about Dan".
+ */
+const NICKNAMES: Record<string, string[]> = {
+  dan: ['daniel'],
+  danny: ['daniel'],
+  mike: ['michael'],
+  mikey: ['michael'],
+  matt: ['matthew'],
+  ben: ['benjamin'],
+  benny: ['benjamin'],
+  nick: ['nicholas', 'nicolas'],
+  nate: ['nathan', 'nathaniel'],
+  tom: ['thomas'],
+  tommy: ['thomas'],
+  tim: ['timothy'],
+  sam: ['samuel', 'samantha'],
+  alex: ['alexander', 'alexandra', 'alexis'],
+  andy: ['andrew'],
+  drew: ['andrew'],
+  tony: ['anthony', 'antonio'],
+  dave: ['david'],
+  rob: ['robert'],
+  bob: ['robert'],
+  bobby: ['robert'],
+  bill: ['william'],
+  will: ['william'],
+  billy: ['william'],
+  jim: ['james'],
+  jimmy: ['james'],
+  jake: ['jacob'],
+  joe: ['joseph'],
+  josh: ['joshua'],
+  jon: ['jonathan'],
+  zach: ['zachary'],
+  zack: ['zachary'],
+  chris: ['christopher', 'christina', 'christine'],
+  steve: ['steven', 'stephen'],
+  greg: ['gregory'],
+  ed: ['edward', 'edwin'],
+  eddie: ['edward'],
+  ted: ['theodore', 'edward'],
+  theo: ['theodore'],
+  pat: ['patrick', 'patricia'],
+  rick: ['richard', 'frederick'],
+  rich: ['richard'],
+  ron: ['ronald'],
+  vic: ['victor', 'victoria'],
+  vicky: ['victoria'],
+  liz: ['elizabeth'],
+  beth: ['elizabeth'],
+  lizzie: ['elizabeth'],
+  kate: ['katherine', 'catherine', 'kathryn'],
+  katie: ['katherine', 'catherine', 'kathryn'],
+  jen: ['jennifer'],
+  jenny: ['jennifer'],
+  jess: ['jessica'],
+  steph: ['stephanie'],
+  becca: ['rebecca'],
+  becky: ['rebecca'],
+  abby: ['abigail'],
+  maddie: ['madeline', 'madison', 'madeleine'],
+  sue: ['susan'],
+  susie: ['susan'],
+  meg: ['megan', 'margaret'],
+  maggie: ['margaret'],
+  amy: ['amelia'],
+  ally: ['allison', 'alison', 'alexandra'],
+  izzy: ['isabel', 'isabella'],
+  nina: ['antonina'],
+  ricky: ['richard', 'ricardo'],
+  gabe: ['gabriel'],
+  max: ['maxwell', 'maximilian'],
+  charlie: ['charles', 'charlotte'],
+  chuck: ['charles'],
+  hank: ['henry'],
+  harry: ['henry', 'harold'],
+  lex: ['alexander', 'alexandra'],
+  manny: ['manuel', 'emmanuel'],
+  mo: ['mohammed', 'mohamed', 'muhammad'],
+  eli: ['elijah'],
+  cam: ['cameron'],
+  jo: ['joanna', 'josephine'],
+  phil: ['philip', 'phillip'],
+  pete: ['peter'],
+  larry: ['lawrence'],
+  leo: ['leonard', 'leonardo'],
+  luke: ['lucas'],
+  fred: ['frederick', 'alfred'],
+  kris: ['kristopher', 'kristen', 'kristina'],
+  tina: ['christina'],
+  val: ['valerie', 'valentina'],
+  zoe: ['zoey'],
+};
+
+/** Every short form that stands for this first name: "Daniel" gives dan and danny. */
+export function nicknamesOf(firstName: string): string[] {
+  const f = fold(firstName);
+  return Object.keys(NICKNAMES).filter((n) => NICKNAMES[n]!.includes(f));
+}
+
 export function rankPerson(p: MatchablePerson, query: string): number {
   const s = fold(query);
   const name = fold(p.displayName);
   if (!s) return 4;
   if (name === s || fold(p.firstName) === s || fold(p.lastName) === s) return 0;
+  // "Dan" is Daniel as much as a name that starts with it
+  if (NICKNAMES[s]?.includes(fold(p.firstName))) return 1;
   if (name.startsWith(s)) return 1;
   if (name.split(' ').some((w) => w.startsWith(s))) return 2;
   if (name.includes(s)) return 3;

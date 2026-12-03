@@ -259,7 +259,7 @@ export function Composer({
       data-testid="composer"
     >
       <label htmlFor={`${menuId}-input`} className="sr-only">
-        Message Orbi
+        Message Orbit
       </label>
       {typing && (
         <div className="mb-2 rounded-[6px] border border-line bg-canvas/60 p-3" data-testid="typed-box">
@@ -333,10 +333,10 @@ export function Composer({
         onFocus={() => prewarmChat()}
         onKeyDown={onKeyDown}
         rows={1}
-        placeholder="Message Orbi"
+        placeholder="Message Orbit"
         className="block w-full resize-none bg-transparent border-0 outline-none text-[16px] leading-[1.5] placeholder:text-ink-3 px-1 py-1 max-h-[200px] overflow-y-auto scroll-thin"
         data-testid="composer-input"
-        aria-label="Message Orbi"
+        aria-label="Message Orbit"
         enterKeyHint="send"
       />
       <div className="mt-2 flex items-center gap-2 relative">
@@ -366,7 +366,7 @@ export function Composer({
           data-testid="composer-mode"
         >
           {mode === 'llm' && <ModeIcon mode={chatMode} size={16} className="shrink-0" />}
-          {mode === 'llm' ? MODE_LABEL[chatMode].label : 'Templates'} <ChevronDown size={14} aria-hidden />
+          {mode === 'llm' ? MODE_LABEL[chatMode].label : 'AI off'} <ChevronDown size={14} aria-hidden />
         </button>
         {menu === 'attach' && (
           <div
@@ -432,16 +432,17 @@ export function Composer({
               ))
             ) : (
               <div className="px-2.5 py-2 text-[13px] text-ink-2" data-testid="mode-explainer">
-                <div className="font-medium text-ink">Templates</div>
+                <div className="font-medium text-ink">AI is off</div>
                 <p className="mt-0.5">
-                  {modeNote?.text ??
-                    'Without a Claude key, Orbit answers from templates: the chips and common commands work, and drafts come from the drafting engine.'}
+                  {modeNote?.text
+                    ? (modeNote.text.match(/^.+?[.?](?=\s|$)/)?.[0] ?? modeNote.text)
+                    : 'Orbit is not using AI in this copy, so replies come from simple rules.'}
                 </p>
                 <Link
                   to={modeNote?.href ?? '/settings/integrations'}
                   className="inline-block mt-1.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
                 >
-                  Add a key in Settings
+                  Turn on AI in Settings
                 </Link>
               </div>
             )}

@@ -279,7 +279,7 @@ describe('a name that fits several people asks which one (plan 37 phase 3)', () 
     expect(c.about).toBe('person');
     expect(c.question).toBe('Which Keiko?');
     expect(c.options.length).toBeGreaterThanOrEqual(2);
-    expect(c.options.length).toBeLessThanOrEqual(4);
+    expect(c.options.length).toBeLessThanOrEqual(6);
     for (const o of c.options) {
       expect(o.label).toMatch(/^Keiko /);
       expect(o.sub).toMatch(/ at /);

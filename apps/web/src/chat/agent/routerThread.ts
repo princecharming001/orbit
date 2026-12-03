@@ -62,6 +62,10 @@ export interface ThreadContext {
   lastKind?: string;
   /** the last tool and its input, to ask the same about someone else ("and Dan?") */
   last?: { tool: string; input: Record<string, unknown> };
+  /** what the student last typed before this message ("write to Priya"), so "the first one" keeps its meaning */
+  said?: string;
+  /** the person the newest card just added by hand: the next short answer says where they met */
+  justAdded?: PersonRef;
 }
 
 const LOOK_BACK = 8;
@@ -95,10 +99,13 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
   const lastSaid = [...messages]
     .reverse()
     .find((m) => m.role === 'user' && !m.meta && !isOrbitNote(m) && m !== current);
+  const saidText = (Array.isArray(lastSaid?.content) ? lastSaid.content : [])
+    .map((b: { type?: string; text?: string }) => (b.type === 'text' ? (b.text ?? '') : ''))
+    .join(' ')
+    .trim();
+  if (saidText) out.said = saidText.slice(0, 300);
   const spoken = async (): Promise<PersonRef | undefined> => {
-    const text = (Array.isArray(lastSaid?.content) ? lastSaid.content : [])
-      .map((b: { type?: string; text?: string }) => (b.type === 'text' ? (b.text ?? '') : ''))
-      .join(' ');
+    const text = saidText;
     if (!text || !lastSaid) return undefined;
     const people = (await db.people.where('userId').equals(lastSaid.userId).toArray()).filter(
       (p) => p.isHuman && !p.hiddenAt,
@@ -121,6 +128,10 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
   const shown = actions.find((a) => a.status === 'done' && a.envelope);
   if (shown?.envelope) {
     out.lastKind = shown.envelope.kind;
+    if (shown.toolName === 'add_person') {
+      const added = readPerson(shown.envelope.data);
+      if (added) out.justAdded = { id: added.person.id, name: added.person.displayName };
+    }
     out.steps = cardSteps(shown.toolName, shown.envelope);
     if (shown.envelope.kind === 'choices') out.choices = readChoices(shown.envelope.data);
     if (isRunnable(shown))

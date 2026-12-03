@@ -14,8 +14,8 @@ describe('capability manifest', () => {
     // autopilot's seven are gone (the mode, its status, hold, the batch tap, its pause, autonomy, the trust ladder)
     // and one more: what someone actually said, as a thread (show_conversation)
     // and one more: drafts to the people who fit a description (draft_to_matching)
-    expect(CAPABILITIES).toHaveLength(232);
-    expect(CAPABILITY_IDS.size).toBe(232);
+    expect(CAPABILITIES).toHaveLength(233);
+    expect(CAPABILITY_IDS.size).toBe(233);
     for (const gone of [
       'autopilot_mode',
       'autopilot_status',
@@ -81,8 +81,8 @@ describe('registry coverage', () => {
     // plan 43: social_status and check_social_paths
     // plan 44: find_roles; then show_conversation (what someone said, as a thread)
     // then draft_to_matching: a request for drafts to people who fit a description, answered in one call
-    expect(names.length).toBe(115);
-    expect(names.length).toBeLessThanOrEqual(115);
+    expect(names.length).toBe(116);
+    expect(names.length).toBeLessThanOrEqual(116);
     for (const gone of [
       'set_autopilot_mode',
       'autopilot_status',

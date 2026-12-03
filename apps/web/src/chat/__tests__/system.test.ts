@@ -234,7 +234,7 @@ describe('stable system block', () => {
       expect(text).toMatch(
         /A message of a few words gets one or two short sentences back, under about twenty words/,
       );
-      expect(text).toMatch(/Lowercase slang gets lowercase casual back/);
+      expect(text).toMatch(/start every reply with a capital letter/);
       expect(text).toMatch(/Answer what they said before you steer/);
       expect(text).toMatch(/A greeting gets a greeting/);
       expect(text).toMatch(/at most one nudge, tied to something real in the context/);

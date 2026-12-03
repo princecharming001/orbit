@@ -77,7 +77,7 @@ describe('mode', () => {
   it('is router without a key, with a note that points at Settings, and llm once a key is saved', () => {
     expect(engine.mode()).toBe('router');
     expect(engine.modeNote()).toMatchObject({ href: '/settings/integrations' });
-    expect(engine.modeNote()?.text).toMatch(/Claude is not set up in this copy of Orbit/);
+    expect(engine.modeNote()?.text).toMatch(/Orbit is not using AI in this copy/);
     expect(engine.modeNote()?.text).not.toMatch(/[—–!]/);
     writePrefs({ anthropicApiKey: 'sk-ant-test' });
     expect(engine.mode()).toBe('llm');
@@ -135,8 +135,8 @@ describe('router mode', () => {
     const events = await send(c.id, 'hey');
     expect(kinds(events)).toEqual(['text', 'tool_start', 'tool_result', 'done']);
     const line = (events[0] as { delta: string }).delta;
-    // the greeting varies by message, in the student's register (lowercase "hey" gets lowercase back)
-    expect(line).toMatch(/^(?:hey|hi) Sam(?:, good to see you)?\. /);
+    // the greeting varies by message, in one steady voice (a lowercase "hey" still gets a capital)
+    expect(line).toMatch(/^(?:Hey|Hi) Sam(?:, good to see you)?\. /);
     expect(result(events)?.envelope.kind).toBe('choices');
     const { messages } = await engine.loadConversation(c.id);
     expect((messages[1]!.content as { text: string }[])[0]!.text).toBe(line);

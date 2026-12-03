@@ -125,7 +125,9 @@ describe('add_note from the chat (CH-03, CH-17)', () => {
   it('a guess names the person once and asks a plain question', async () => {
     await addPerson(user, 'p_lena', 'Lena Novak', 'scheduled');
     const env = await run('add_note', { text: 'Lena leads approvals at Ramp' });
-    expect(env.summary).toBe("Saved. Is this about Lena Novak? Say yes and I will file it on Lena's page.");
+    expect(env.summary).toBe(
+      "Saved in your notes, not on a person yet. Is it about Lena Novak? Say yes and I will put it on Lena's page.",
+    );
   });
 
   it('a leading "that" is dropped from the saved note', async () => {
