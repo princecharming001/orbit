@@ -187,7 +187,9 @@ describe('outreach', () => {
   });
   it('cold outreach writes its own line from where they work; the student never has to fill one in', () => {
     const r = check(base({ person: { ...base().person, isAlumni: false } }));
-    expect(r.d.body).toMatch(/I came across your profile while looking at people at Figma\./);
+    // F-5: what the list says about them (their role at the company), not how Orbit came to look at them
+    expect(r.d.body).toMatch(/I saw you're a product manager at Figma\./);
+    expect(r.d.body).not.toMatch(/came across your profile|looking at people at/);
     expect(r.d.body).not.toMatch(/\[Why them/);
     expect(r.d.needsInput).toEqual([]);
     expect(r.blocking, JSON.stringify(r.issues)).toEqual([]);
@@ -1153,6 +1155,12 @@ describe('audit round 1 regressions', () => {
     expect(schoolShort('Pasadena City College')).toBe('Pasadena City College');
     expect(schoolShort('Wake Technical Community College')).toBe('Wake Technical Community College');
     expect(schoolShort('Bates College')).toBe('Bates');
+    // F-5: a campus written after a dash keeps the campus and loses the spaced dash
+    expect(schoolShort('University of Michigan - Dearborn')).toBe('Michigan-Dearborn');
+    expect(schoolShort('University of Michigan – Dearborn')).toBe('Michigan-Dearborn');
+    expect(schoolShort('University of Wisconsin - Madison')).toBe('Wisconsin-Madison');
+    expect(schoolShort('University of Illinois Urbana-Champaign')).toBe('UIUC');
+    expect(schoolShort('University of Michigan')).toBe('Michigan');
   });
 
   it('validator flags names, posts, mutual connections and figures not in the context even with no claims (EG-17)', () => {
@@ -1319,7 +1327,7 @@ describe('audit round 1, expert gaps (EG, SND, UI-10)', () => {
       }),
     );
     expect(ignored.needsInput).toEqual([]);
-    expect(ignored.body).toMatch(/I came across your profile while looking at people at Stripe\./);
+    expect(ignored.body).toMatch(/I saw you're a software engineer at Stripe\./);
     for (const d of [recruiter, peer]) {
       const ctx = base({ person: dana, history });
       expect(unsupportedDetails(d.body, `${contextText(ctx)} Diego Lopez Ramp Recruiter`)).toEqual([]);
@@ -1454,7 +1462,7 @@ describe('audit round 1, expert gaps (EG, SND, UI-10)', () => {
     expect(noted.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_MAX);
     const bare = generateDraft(base({ person: dana, chat: { warmUpDone: 2, commentedOnPost: true } }));
     expect(bare.needsInput).toEqual([]);
-    expect(bare.body).toMatch(/I came across your profile while looking at people at Stripe\./);
+    expect(bare.body).toMatch(/I saw you're a software engineer at Stripe\./);
     expect(bare.body).not.toMatch(/enjoyed your recent posts/);
     const alum = generateDraft(base({ chat: { warmUpDone: 2, commentedOnPost: true } }));
     expect(alum.body).toMatch(/I also left a comment on your recent post\./);

@@ -81,6 +81,12 @@ export function schoolShort(school: string | undefined): string {
   if (iit) return `II${iit[1]![0]}${iit[2] ? ` ${iit[2].trim()}` : ''}`;
   const uc = t.match(/^(?:The )?University of California,? (?:at )?([A-Z][\w .'-]+)$/);
   if (uc) return `UC ${uc[1]!.trim()}`;
+  // "University of Michigan - Dearborn": a campus after a dash, as a school's list name has it. It is said "Michigan-Dearborn",
+  // never with the spaced dash (which reads as a pause in a sentence), and the campus stays: Dearborn is not Ann Arbor
+  const campus = t.match(
+    /^(?:The )?University of ([A-Z][\w.&']*(?: [A-Z][\w.&']*)*?)\s+[-–—]\s+([A-Z][\w.&']*(?: [A-Z][\w.&']*)*)$/,
+  );
+  if (campus) return `${campus[1]}-${campus[2]}`;
   const of = t.match(/^(?:The )?University of ([A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*?)(?:,.*| at .*| in .*)?$/);
   if (of) return of[1]!;
   const suffix = t.match(/^(?:The )?(.+?) (?:University|College)$/);
