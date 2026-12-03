@@ -43,6 +43,7 @@ export function useThreadScroll(turns: unknown, running: boolean, askId: string 
   /** the scrollTop this hook just set and whose scroll event is still to come, so it is not taken for the student's */
   const ours = useRef<number | undefined>(undefined);
   const lastTop = useRef(0);
+  const mounted = useRef<HTMLElement | null>(null);
   const runningRef = useRef(running);
   runningRef.current = running;
 
@@ -61,9 +62,53 @@ export function useThreadScroll(turns: unknown, running: boolean, askId: string 
     setMore(gap > END_SLACK && (!pinnedRef.current || runningRef.current));
   }, []);
 
+  /** The student scrolled: up leaves the thread alone, the end follows the end, and a held question is let go. */
+  const takeOver = useCallback(
+    (el: HTMLElement) => {
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK;
+      // content that grows under a pinned thread (a card's live data landing) is not the student scrolling away:
+      // only a move up unpins it
+      const movedUp = el.scrollTop < lastTop.current - 4;
+      lastTop.current = el.scrollTop;
+      let next: boolean;
+      if (anchor.current) {
+        // the student took over from the question: at the end they follow the end, anywhere else they are reading
+        anchor.current = undefined;
+        next = atBottom;
+      } else {
+        next = atBottom || (pinnedRef.current && !movedUp);
+      }
+      pinnedRef.current = next;
+      setPinned(next);
+      if (next && !atBottom) setTop(el, el.scrollHeight);
+      measure();
+    },
+    [measure, setTop],
+  );
+
+  /**
+   * A scroll event comes a frame after the scroll. When the thread moves in between (an answer landing), the student's
+   * scroll is already in `scrollTop` and its event is not here yet: it is taken as theirs now, before the thread
+   * puts itself back where it was.
+   */
+  const catchUp = useCallback(() => {
+    const el = elRef.current;
+    if (!el) return;
+    const mine = ours.current;
+    if (mine !== undefined && Math.abs(el.scrollTop - mine) < 2) return;
+    if (Math.abs(el.scrollTop - lastTop.current) < 2) return;
+    // the thread got shorter and the browser pulled the window up with it: nobody scrolled
+    if (lastTop.current > el.scrollHeight - el.clientHeight) {
+      lastTop.current = el.scrollTop;
+      return;
+    }
+    takeOver(el);
+  }, [takeOver]);
+
   const place = useCallback(() => {
     const el = elRef.current;
     if (!el) return;
+    catchUp();
     if (pinnedRef.current) {
       const ask = anchor.current
         ? [...el.querySelectorAll<HTMLElement>('[data-turn-id]')].find(
@@ -84,6 +129,9 @@ export function useThreadScroll(turns: unknown, running: boolean, askId: string 
     (el: HTMLDivElement | null) => {
       observer.current?.disconnect();
       elRef.current = el;
+      // a scroller that is not the last one starts from where it is, not from where the other one was left
+      if (el && el !== mounted.current) lastTop.current = el.scrollTop;
+      if (el) mounted.current = el;
       if (!el || typeof ResizeObserver === 'undefined') return;
       observer.current = new ResizeObserver(place);
       if (el.firstElementChild) observer.current.observe(el.firstElementChild);
@@ -102,28 +150,14 @@ export function useThreadScroll(turns: unknown, running: boolean, askId: string 
       measure();
       return;
     }
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK;
-    // content that grows under a pinned thread (a card's live data landing) is not the student scrolling away:
-    // only a move up unpins it
-    const movedUp = el.scrollTop < lastTop.current - 4;
-    lastTop.current = el.scrollTop;
-    let next: boolean;
-    if (anchor.current) {
-      // the student took over from the question: at the end they follow the end, anywhere else they are reading
-      anchor.current = undefined;
-      next = atBottom;
-    } else {
-      next = atBottom || (pinnedRef.current && !movedUp);
-    }
-    pinnedRef.current = next;
-    setPinned(next);
-    if (next && !atBottom) setTop(el, el.scrollHeight);
-    measure();
-  }, [measure, setTop]);
+    takeOver(el);
+  }, [measure, takeOver]);
 
   const wasRunning = useRef(false);
   // a layout effect: the question is in place before the first paint of the new turn, not a frame after
   useLayoutEffect(() => {
+    // a scroll just made is the student's, before this run's question is held
+    catchUp();
     // this run's question: held at the top, from wherever the student was
     if (running && !wasRunning.current && askId) {
       anchor.current = askId;
@@ -137,7 +171,7 @@ export function useThreadScroll(turns: unknown, running: boolean, askId: string 
     // `turns` is what moves the thread; it is read through the DOM
     void turns;
     place();
-  }, [turns, running, askId, place]);
+  }, [turns, running, askId, place, catchUp]);
 
   useEffect(
     () => () => {

@@ -198,6 +198,40 @@ describe('the thread as it grows', () => {
     expect(top).toBe(0);
   });
 
+  it('a scroll the student made, whose event has not come yet, is not undone when the answer lands', async () => {
+    await draw(['u1', 'a1'], false);
+    content = 3500;
+    await draw(['u1', 'a1', 'u2', 'a2'], true);
+    expect(top).toBe(2600 - ASK_GAP);
+    // the student scrolls up and the answer lands in the same frame, before the scroll event is dispatched
+    top = 0;
+    content = 3600;
+    await draw(['u1', 'a1', 'u2', 'a2'], false);
+    expect(top).toBe(0);
+    expect(more()).toBe('true');
+    // the event, when it comes, changes nothing
+    await act(async () => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(top).toBe(0);
+    expect(more()).toBe('true');
+  });
+
+  it('a thread that got shorter, with the window pulled up by the browser, is not the student scrolling', async () => {
+    await draw(['u1', 'a1', 'u2', 'a2'], false);
+    expect(top).toBe(content - VIEW);
+    // another chat, shorter: the browser clamps the window to the new end
+    tops = { ux: 0, ay: 100 };
+    content = 2000;
+    top = content - VIEW;
+    await draw(['ux', 'ay'], false);
+    expect(top).toBe(content - VIEW);
+    // and it still follows the end as that chat grows
+    content = 2400;
+    await draw(['ux', 'ay'], false);
+    expect(top).toBe(content - VIEW);
+  });
+
   it('opening another chat does not hold the question of the last one', async () => {
     await draw(['u1', 'a1'], false);
     content = 3500;
