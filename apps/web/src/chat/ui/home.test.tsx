@@ -349,7 +349,8 @@ describe('home helpers', () => {
     expect(homeStatusLine({ ...s, linkedin: false, gmail: true })).toBeUndefined();
     expect(homeStatusLine({ ...s, linkedin: true, gmail: false })).toBeUndefined();
     // someone waiting is still said
-    expect(homeStatusLine({ ...s, waiting: 2, linkedin: false, gmail: false })).toMatch(/^Two people/);
+    // (the line counts messages now, the number the Drafts badge shows: PL-5)
+    expect(homeStatusLine({ ...s, waiting: 2, linkedin: false, gmail: false })).toMatch(/^Two messages/);
   });
 
   it('readHomeStatus knows what is connected, the way the Setup line counts it', async () => {
