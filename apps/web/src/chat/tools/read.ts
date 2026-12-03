@@ -39,6 +39,7 @@ import {
   whyThem,
   wordsIn,
 } from '@orbit/core';
+import { keysFor, kindOfOrg } from '@orbit/core/search';
 import { db } from '../../db/schema';
 import { outreachFunnel } from '../../engine/callsWeek';
 import { localScore } from '../../engine/closeness';
@@ -1215,6 +1216,29 @@ function pathView(
   };
 }
 
+/**
+ * "You already know Daniel Okafor. You wrote to Daniel 9 days ago and have not heard back.": the student asked for an
+ * intro to someone they know, so the first thing said is that, and where the chat stands.
+ */
+export function alreadyKnow(
+  person: Pick<Person, 'displayName' | 'firstName'>,
+  chat: { lastOutboundAt?: string; lastInboundAt?: string } | undefined,
+  now: Date,
+): string {
+  const first = person.firstName || person.displayName.split(' ')[0] || person.displayName;
+  const when = (iso: string) => {
+    const d = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 86_400_000));
+    return d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
+  };
+  const out = chat?.lastOutboundAt;
+  const inn = chat?.lastInboundAt;
+  const lead = `You already know ${person.displayName}.`;
+  if (out && (!inn || inn < out))
+    return `${lead} You wrote to ${first} ${when(out)} and have not heard back.`;
+  if (inn) return `${lead} ${first} wrote ${when(inn)} and is waiting for your answer.`;
+  return lead;
+}
+
 /** Routes to one person: ranked on Orbit's server with an account, else from this browser's copy of the graph. */
 export async function routesToPerson(ctx: ToolContext, personId: string): Promise<ResultEnvelope> {
   const userId = ctx.user.id;
@@ -1235,19 +1259,51 @@ export async function routesToPerson(ctx: ToolContext, personId: string): Promis
     const direct = routes.find((r) => r.hops.length === 1);
     // Village's warm intro paths (the sample student's come from the demo graph) next to Orbit's own routes
     const warmIntros = await warmIntrosFor(ctx.user, { person: target }, { signal: ctx.signal });
+    // someone the student already knows: said first, with where the chat stands, and the intro routes under it (the
+    // direct tie is not a "route" to list beside the people who could introduce them)
+    const chat = direct
+      ? (
+          await db.chats
+            .where('userId')
+            .equals(userId)
+            .filter((c) => c.personId === target.id)
+            .toArray()
+        ).sort((a, b) => (b.lastOutboundAt ?? b.updatedAt).localeCompare(a.lastOutboundAt ?? a.updatedAt))[0]
+      : undefined;
+    const known =
+      direct && (!direct.cold || chat?.lastOutboundAt || chat?.lastInboundAt)
+        ? alreadyKnow(target, chat, ctx.now)
+        : undefined;
+    const others = routes.filter((r) => r !== direct);
+    const shown = known && others.length ? others : routes;
+    const through = others
+      .map((r) => r.firstHop)
+      .filter((n): n is string => !!n)
+      .slice(0, 3);
     const summary = `${
-      routes.length
-        ? `${plural(routes.length, 'route')} to ${target.displayName}${direct?.cold ? '. You know them only slightly, so an intro through someone who knows them is likelier to get a reply' : ''}.`
-        : `No route to ${target.displayName} through people you know yet.`
+      known && others.length
+        ? `${known} ${plural(others.length, 'way')} in through someone else: ${through.join(', ')}.`
+        : known
+          ? known
+          : routes.length
+            ? `${plural(routes.length, 'route')} to ${target.displayName}${direct?.cold ? '. You know them only slightly, so an intro through someone who knows them is likelier to get a reply' : ''}.`
+            : `No route to ${target.displayName} through people you know yet.`
     }${warmIntroLine(warmIntros)}`;
     return ok(
       'routes',
-      { target: personRef(target), routes, warmIntros, why: WARMER_ROUTES_WHY },
+      {
+        target: personRef(target),
+        routes: shown,
+        warmIntros,
+        why: WARMER_ROUTES_WHY,
+        ...(known ? { said: known } : {}),
+      },
       {
         target: personRef(target),
         routes,
         warmIntros: warmIntros.length ? warmIntros.map((w) => warmIntroForModel(w, ctx)) : undefined,
         note: direct?.cold ? WARMER_ROUTES_WHY : undefined,
+        alreadyKnown: known,
       },
       summary,
       `/map?reach=${target.id}`,
@@ -1404,7 +1460,7 @@ export const findRoutes = defineTool({
   name: 'find_routes',
   kind: 'read',
   description:
-    'Call this when the student asks how to reach someone, who could introduce them, for a warm intro to a person or a company, who they know at a company (including through friends on Orbit), which former employees of a company they know, or wants a company page. Give a personId for routes to a person (each names the first hop to ask) or a company name for the people there now, former employees and two-hop routes, with Village intro paths when connected. An unclear query returns candidates. With an Orbit account, routes are ranked likely, possible or long shot, each with a reason and a pathId for ask_for_intro; a route through a friend (viaFriend) goes to ask_friend_for_intro. A company answer lists the five best ways in and links the company page.',
+    'Call this when the student asks how to reach someone, who could introduce them, for a warm intro to a person or a company, who they know at a company, which former employees of a company they know, or wants a company page. Give a personId for routes to a person (each names the first hop to ask) or a company name for the people there now, former employees and two-hop routes, with Village intro paths when connected. An unclear query returns candidates. With an Orbit account, routes are ranked likely, possible or long shot, each with a reason and a pathId for ask_for_intro; a route through a friend (viaFriend) goes to ask_friend_for_intro.',
   input: z.object({
     personId: z.string().optional().describe('Routes to this person (from search_people).'),
     personIds: z
@@ -1423,6 +1479,10 @@ export const findRoutes = defineTool({
       .string()
       .optional()
       .describe('Free text when it is unclear whether a person or a company is meant; returns candidates.'),
+    intro: z
+      .boolean()
+      .optional()
+      .describe('true for a warm intro or ways in to a company, not who they know.'),
   }),
   capabilities: [
     'map_search',
@@ -1508,7 +1568,20 @@ export const findRoutes = defineTool({
         const p = await db.people.get(h.toId);
         if (p) all.set(p.id, p);
       }
-    const name = reach.org?.name ?? company!;
+    // the five best ways in, and the full names of the people they go through
+    const best = [...reach.people].sort((a, b) => b.route.score - a.route.score).slice(0, 5);
+    const viaIds = best.flatMap((c) => (c.route.via ? [c.route.via.id] : []));
+    const viaPeople = new Map<string, Person>();
+    for (const p of viaIds.length ? await db.people.bulkGet(viaIds) : []) if (p) viaPeople.set(p.id, p);
+    // a name typed in lower case ("google") is said the way a name is written when the data has no spelling of it
+    const name = reach.org?.name ?? asWritten(company!);
+    // a company Orbit has nothing on: no organization, nobody known there, not a target, and not a name it carries
+    const known =
+      !!reach.org ||
+      !!tc ||
+      reach.direct.length + reach.former.length + reach.saved.length + reach.people.length > 0 ||
+      !!kindOfOrg(name) ||
+      keysFor(name).length > 1;
     // no warm path: Orbit looks on LinkedIn by itself, through the same kept lookup the card under the answer reads
     // (once a week per company, one search a chat turn at most); nobody is added by looking
     // weak ways in (every route a long shot, no one known, no alum) count as none: the best people there to write to
@@ -1550,16 +1623,17 @@ export const findRoutes = defineTool({
         route: pathView(t.path, all, ctx),
       })),
       // plan 23 §4.2: the five best ways in, by team, as the company page lists them (the page has the rest)
-      bestWaysIn: [...reach.people]
-        .sort((a, b) => b.route.score - a.route.score)
-        .slice(0, 5)
-        .map((c) => ({
-          ...personRef(c.person),
-          team: COMPANY_TEAM_LABELS[c.team],
-          route: c.route.kind,
-          score: Math.round(c.route.score * 100),
-          how: c.route.line,
-        })),
+      bestWaysIn: best.map((c) => ({
+        ...personRef(c.person),
+        team: COMPANY_TEAM_LABELS[c.team],
+        route: c.route.kind,
+        score: Math.round(c.route.score * 100),
+        how: c.route.line,
+        // who to ask when the way in is through someone, by their full name
+        via: c.route.via
+          ? { id: c.route.via.id, name: viaPeople.get(c.route.via.id)?.displayName ?? c.route.via.name }
+          : undefined,
+      })),
       teams: Object.fromEntries(
         [...new Set(reach.people.map((c) => c.team))].map((t) => [
           COMPANY_TEAM_LABELS[t],
@@ -1571,14 +1645,27 @@ export const findRoutes = defineTool({
       ? ` Through friends: ${throughFriends.map((t) => `${t.name} (${t.how})`).join(', ')}; ask the friend, never the person.`
       : '';
     const direct = linkedIn && waysIn === 'weak' ? weakLead(name, linkedIn.people, faint) : undefined;
-    const summary =
-      direct ??
-      `${name}: ${reach.direct.length ? `${plural(reach.direct.length, 'person', 'people')} you know there now` : 'nobody you know there now'}, ${plural(reach.former.length, 'former employee')} you know${reach.saved.length ? `; ${plural(reach.saved.length, 'person', 'people')} there saved to contact (${reach.saved.map((s) => s.person.displayName).join(', ')}), not someone you know yet` : ''}${reach.twoHop.length ? `, ${plural(reach.twoHop.length, 'route')} through someone closer` : ''}.${friendsLine}${warmIntroLine(warmIntros)}${linkedIn ? linkedInLine(name, linkedIn.lookup, linkedIn.people) : ''}`;
+    const unknownLine = `Orbit does not know a company called ${name}. Nobody you know works there and it is not one of your targets. Check the spelling.`;
+    const summary = !known
+      ? `${unknownLine}${linkedIn ? linkedInLine(name, linkedIn.lookup, linkedIn.people) : ''}`
+      : input.intro
+        ? introLine(name, reach)
+        : (direct ??
+          `${name}: ${reach.direct.length ? `${plural(reach.direct.length, 'person', 'people')} you know there now` : 'nobody you know there now'}, ${plural(reach.former.length, 'former employee')} you know${reach.saved.length ? `; ${plural(reach.saved.length, 'person', 'people')} there saved to contact (${reach.saved.map((s) => s.person.displayName).join(', ')}), not someone you know yet` : ''}${reach.twoHop.length ? `, ${plural(reach.twoHop.length, 'route')} through someone closer` : ''}.${friendsLine}${warmIntroLine(warmIntros)}${linkedIn ? linkedInLine(name, linkedIn.lookup, linkedIn.people) : ''}`);
+    // what the card is about: ways in (an ask for an intro) or who the student knows; and whether Orbit has the company
+    const about = { known, ...(input.intro && known ? { focus: 'intro' as const } : {}) };
     return ok(
       'company',
-      { ...view, warmIntros, throughFriends, ...(waysIn === 'weak' ? { waysIn, longShots: faint } : {}) },
       {
         ...view,
+        ...about,
+        warmIntros,
+        throughFriends,
+        ...(waysIn === 'weak' ? { waysIn, longShots: faint } : {}),
+      },
+      {
+        ...view,
+        ...about,
         ...(linkedIn ? { onLinkedIn: linkedInForModel(linkedIn.lookup, linkedIn.people) } : {}),
         ...(waysIn === 'weak' ? { waysIn: 'weak: every way in is a long shot', longShots: faint } : {}),
         throughFriends: throughFriends.length ? throughFriends : undefined,
@@ -1590,6 +1677,35 @@ export const findRoutes = defineTool({
   },
   toModel,
 });
+
+/** A name typed in lower case, said the way a name is written: "jane street" is "Jane Street". Others are left alone. */
+function asWritten(typed: string): string {
+  const t = typed.trim();
+  return t === t.toLowerCase()
+    ? t.replace(/(^|[\s-])([a-z])/g, (_m, a: string, c: string) => a + c.toUpperCase())
+    : t;
+}
+
+/**
+ * The answer to "who can introduce me to someone at Jane Street": the warmest way in first, then how many more run
+ * through someone the student knows. Nobody known there and nobody reaching it is said plainly.
+ */
+export function introLine(name: string, reach: Pick<CompanyReach, 'people' | 'direct'>): string {
+  const ways = [...reach.people].sort((a, b) => b.route.score - a.route.score);
+  const top = ways[0];
+  if (!top || top.route.kind === 'cold')
+    return `There is no warm way in to ${name} yet. Nobody you know works there, and nobody you know knows someone who does.`;
+  const through = ways.filter((w) => w.route.kind === 'warm').length;
+  const more = through
+    ? ` There ${through === 1 ? 'is' : 'are'} also ${plural(through, 'way')} in through someone you know.`
+    : '';
+  if (top.route.kind === 'direct') {
+    const n = reach.direct.length;
+    const first = top.person.firstName || top.person.displayName;
+    return `${n > 1 ? `You know ${plural(n, 'person', 'people')} at ${name}. ` : ''}The warmest way in is ${top.person.displayName}: write to ${first} first.${more}`;
+  }
+  return `You don't know anyone at ${name} well enough to write to, but ${top.route.via?.name ?? 'someone you know'} can introduce you to ${top.person.displayName}.${more}`;
+}
 
 /**
  * The answer when every way in is faint and LinkedIn found people there: one sentence that says so, who leads, and the

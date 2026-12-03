@@ -779,7 +779,10 @@ export function MapPage() {
       key: `n:${org?.nameNormalized || normalizeCompany(org?.name ?? label)}`,
       label: org?.name ?? label,
     });
-    setParams({ reach: '1', company: label });
+    // a company link already put this company in the address (company=Jane%20Street): writing it again would add a
+    // second Map entry that reads the same, so Back from the next page landed on a Map that looked untouched
+    if (!(params.get('reach') === '1' && params.get('company') === label))
+      setParams({ reach: '1', company: label });
     companyAsked.current = { query: orgIdOrName, label };
     try {
       const found = await reachCompany(userId, orgIdOrName, undefined, { pool: poolRef.current });

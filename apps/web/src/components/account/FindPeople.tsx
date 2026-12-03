@@ -869,6 +869,7 @@ export function FindPeople({
             waiting={waiting}
             finding={finding}
             onFindEmail={(row) => void lookUp(row)}
+            compact={embedded}
           />
         </div>
       ) : null}

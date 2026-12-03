@@ -554,6 +554,14 @@ export function readFacts(d: unknown): { person?: Person; facts: FactItem[] } {
   return { person: personOf(o.person), facts };
 }
 
+/** One way in to a company: a person there, how the student gets to them, and who to ask when it is through someone. */
+export interface WayIn {
+  person: Person;
+  kind: 'direct' | 'warm' | 'cold';
+  how: string;
+  via?: { id: string; name: string };
+}
+
 /** company: `{ organization, people?, target? }` or a find_routes company view `{ company, thereNow, former }` */
 export function readCompany(d: unknown): {
   name?: string;
@@ -565,12 +573,36 @@ export function readCompany(d: unknown): {
   saved: Person[];
   /** two-hop routes: someone there, through someone the student knows */
   via: { target: Person; through: string }[];
+  /** the card answers an ask for a way in: the best ways in lead, each with how to get to them */
+  focus?: 'intro';
+  /** false when Orbit has nothing on this company (no organization, nobody known there, not a target) */
+  known?: boolean;
+  /** the best ways in, strongest first */
+  ways: WayIn[];
 } {
   const o = obj(unpack(d));
   const org = obj(
     o.organization ?? (typeof o.company === 'object' ? o.company : undefined),
   ) as Partial<Organization>;
   return {
+    focus: o.focus === 'intro' ? 'intro' : undefined,
+    known: typeof o.known === 'boolean' ? o.known : undefined,
+    ways: arr(o.bestWaysIn)
+      .map((x): WayIn | undefined => {
+        const r = obj(x);
+        const person = personOf(r);
+        if (!person) return undefined;
+        const v = obj(r.via);
+        const viaId = str(v.id);
+        const viaName = str(v.name);
+        return {
+          person,
+          kind: r.route === 'direct' || r.route === 'warm' ? r.route : 'cold',
+          how: str(r.how) ?? '',
+          ...(viaId && viaName ? { via: { id: viaId, name: viaName } } : {}),
+        };
+      })
+      .filter(present),
     name: str(org.name) ?? str(o.company) ?? str(o.name),
     industry: str(org.industry) ?? str(o.industry),
     people: arr(o.people ?? o.thereNow)

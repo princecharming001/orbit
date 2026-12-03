@@ -44,6 +44,78 @@ function PathCell({ row }: { row: ResultRow }) {
   );
 }
 
+/** Their LinkedIn page and their email: the address when there is one, else a way to look it up. */
+function ProfileLinks({
+  row: r,
+  finding,
+  onFindEmail,
+}: {
+  row: ResultRow;
+  finding?: string;
+  onFindEmail: (row: ResultRow) => void;
+}) {
+  return (
+    <span className="flex items-center gap-1.5">
+      {r.linkedinUrl ? (
+        <LinkedInMark url={r.linkedinUrl} name={r.name} testId="find-linkedin" />
+      ) : (
+        <span className="w-[18px]" />
+      )}
+      {r.email ? (
+        <a
+          href={`mailto:${r.email}`}
+          className="inline-flex h-[22px] w-[22px] items-center justify-center rounded hover:bg-canvas-2"
+          title={
+            r.emailConfidence === 'guess'
+              ? `${r.email} (a guess, not confirmed)`
+              : r.emailConfidence === 'pattern'
+                ? `${r.email} (the company's usual pattern)`
+                : r.email
+          }
+          aria-label={`Email ${r.name} at ${r.email}`}
+          data-testid="find-email"
+        >
+          <GmailLogo />
+        </a>
+      ) : r.recommendationId || r.personId ? (
+        // no address yet: the logo greyed out, and a click looks theirs up
+        <button
+          type="button"
+          disabled={finding === r.key}
+          onClick={() => onFindEmail(r)}
+          className="inline-flex h-[22px] w-[22px] items-center justify-center rounded hover:bg-canvas-2 disabled:cursor-wait [&:hover_svg]:opacity-70"
+          title={
+            r.emailStatus === 'not found'
+              ? 'No email found yet. Click to look again'
+              : r.emailStatus === 'could not check'
+                ? 'Could not check just now. Click to try again'
+                : 'Find their email'
+          }
+          aria-label={
+            r.emailStatus === 'not found'
+              ? `No email found for ${r.name} yet. Look again`
+              : r.emailStatus === 'could not check'
+                ? `Could not check for the email of ${r.name} just now. Try again`
+                : `Find the email of ${r.name}`
+          }
+          data-testid={r.emailStatus === 'not found' ? 'find-email-none' : 'find-email-lookup'}
+        >
+          {finding === r.key ? <Spinner /> : <GmailLogo muted />}
+        </button>
+      ) : (
+        <span
+          className="inline-flex h-[22px] w-[22px] items-center justify-center"
+          title="No email yet"
+          role="img"
+          aria-label="No email yet"
+        >
+          <GmailLogo muted />
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** What the button on someone new does: a LinkedIn connection request, or only saving them to People. */
 export type RowAction = 'connect' | 'save';
 
@@ -77,6 +149,7 @@ export function ResultsTable({
   waiting,
   finding,
   onFindEmail,
+  compact,
 }: {
   rows: ResultRow[];
   criteria: CriterionForm[];
@@ -101,6 +174,12 @@ export function ResultsTable({
   waiting?: ReadonlySet<string>;
   finding?: string;
   onFindEmail: (row: ResultRow) => void;
+  /**
+   * Inside a chat card, where the table has about 700px: the name, with the job and company under it and the links
+   * beside it, the path, the match, one small answer for each check, and the button. Everything that matters is in
+   * view without scrolling sideways; the full sheet is one tap away in Discover.
+   */
+  compact?: boolean;
 }) {
   // every row can be picked, and none is picked until the student picks it
   const allOn = rows.length > 0 && rows.every((r) => picked.has(r.key));
@@ -110,8 +189,8 @@ export function ResultsTable({
       <Table>
         <thead>
           <tr>
-            <Th className="min-w-[200px]">
-              <span className="flex items-center gap-3">
+            <Th className={compact ? 'min-w-[190px]' : 'min-w-[200px]'}>
+              <span className={cx('flex items-center', compact ? 'gap-2' : 'gap-3')}>
                 <PickCircle
                   checked={allOn}
                   mixed={someOn && !allOn}
@@ -123,12 +202,25 @@ export function ResultsTable({
                 Name
               </span>
             </Th>
-            <Th>Profiles</Th>
-            <Th className="min-w-[170px]">Paths</Th>
-            <Th>Title</Th>
-            <Th>Company</Th>
+            {!compact && <Th>Profiles</Th>}
+            <Th className={compact ? 'min-w-[140px]' : 'min-w-[170px]'}>Paths</Th>
+            {!compact && <Th>Title</Th>}
+            {!compact && <Th>Company</Th>}
             <Th aria-sort="descending">Match</Th>
-            {criteria.map((c) => (
+            {compact && criteria.length > 0 && (
+              // one small answer for each check, in the order the checks were asked: the words are on hover
+              <Th
+                title={
+                  unchecked
+                    ? 'Not checked yet: Orbit could not read each person against these.'
+                    : criteria.map((c) => c.text).join('. ')
+                }
+                data-testid="find-checks-head"
+              >
+                Checks
+              </Th>
+            )}
+            {(compact ? [] : criteria).map((c) => (
               <Th
                 key={c.id}
                 wrap
@@ -159,7 +251,7 @@ export function ResultsTable({
             return (
               <Tr key={r.key} data-testid="find-result" data-own={r.personId ? 'true' : 'false'}>
                 <Td>
-                  <span className="flex items-center gap-3 min-w-0">
+                  <span className={cx('flex items-center min-w-0', compact ? 'gap-2' : 'gap-3')}>
                     <PickCircle
                       checked={picked.has(r.key)}
                       // the whole pick is read from the click, where Shift is known (a range pick)
@@ -174,141 +266,145 @@ export function ResultsTable({
                       testId="find-pick"
                     />
                     <Avatar name={r.name} src={r.photoUrl} id={personId} size={24} />
-                    <span className="flex min-w-0 flex-col py-0.5 leading-tight">
-                      {personId ? (
-                        <Link
-                          to={`/people/${personId}`}
-                          className="truncate font-medium hover:underline max-w-[260px]"
-                          title={r.evidence ?? r.name}
-                          data-testid="find-name"
+                    <span
+                      className="flex min-w-0 flex-col py-0.5 leading-tight"
+                      style={compact ? { maxWidth: 190 } : undefined}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {personId ? (
+                          <Link
+                            to={`/people/${personId}`}
+                            className={cx(
+                              'truncate font-medium hover:underline',
+                              compact ? 'min-w-0' : 'max-w-[260px]',
+                            )}
+                            title={r.evidence ?? r.name}
+                            data-testid="find-name"
+                          >
+                            {r.name}
+                          </Link>
+                        ) : (
+                          <span
+                            className={cx('truncate font-medium', compact ? 'min-w-0' : 'max-w-[260px]')}
+                            title={r.evidence ?? r.name}
+                            data-testid="find-name"
+                          >
+                            {r.name}
+                          </span>
+                        )}
+                        {compact && <ProfileLinks row={r} finding={finding} onFindEmail={onFindEmail} />}
+                      </span>
+                      {compact && (r.title || r.company) ? (
+                        // the job and the company under the name, where the full sheet has a column for each
+                        <span
+                          className="mt-0.5 truncate text-[12px] font-normal text-ink-3"
+                          title={[r.title, r.company].filter(Boolean).join(' at ')}
+                          data-testid="find-role"
                         >
-                          {r.name}
-                        </Link>
+                          {r.title}
+                          {r.title && r.company ? ' at ' : ''}
+                          {r.company ? (
+                            <Link
+                              to={
+                                r.companyId
+                                  ? `/companies/${r.companyId}`
+                                  : `/map?reach=1&company=${encodeURIComponent(r.company)}`
+                              }
+                              className="hover:underline"
+                              data-testid="find-company"
+                            >
+                              {r.company}
+                            </Link>
+                          ) : null}
+                        </span>
                       ) : (
-                        <span
-                          className="truncate font-medium max-w-[260px]"
-                          title={r.evidence ?? r.name}
-                          data-testid="find-name"
-                        >
-                          {r.name}
-                        </span>
-                      )}
-                      {r.headline && (
-                        // the line under their name on LinkedIn: who they say they are
-                        <span
-                          className="mt-0.5 truncate text-[12px] font-normal text-ink-3 max-w-[260px]"
-                          title={r.headline}
-                          data-testid="find-headline"
-                        >
-                          {r.headline}
-                        </span>
+                        r.headline && (
+                          // the line under their name on LinkedIn: who they say they are
+                          <span
+                            className="mt-0.5 truncate text-[12px] font-normal text-ink-3 max-w-[260px]"
+                            title={r.headline}
+                            data-testid="find-headline"
+                          >
+                            {r.headline}
+                          </span>
+                        )
                       )}
                     </span>
                   </span>
                 </Td>
-                <Td>
-                  <span className="flex items-center gap-1.5">
-                    {r.linkedinUrl ? (
-                      <LinkedInMark url={r.linkedinUrl} name={r.name} testId="find-linkedin" />
-                    ) : (
-                      <span className="w-[18px]" />
-                    )}
-                    {r.email ? (
-                      <a
-                        href={`mailto:${r.email}`}
-                        className="inline-flex h-[22px] w-[22px] items-center justify-center rounded hover:bg-canvas-2"
-                        title={
-                          r.emailConfidence === 'guess'
-                            ? `${r.email} (a guess, not confirmed)`
-                            : r.emailConfidence === 'pattern'
-                              ? `${r.email} (the company's usual pattern)`
-                              : r.email
-                        }
-                        aria-label={`Email ${r.name} at ${r.email}`}
-                        data-testid="find-email"
-                      >
-                        <GmailLogo />
-                      </a>
-                    ) : r.recommendationId || r.personId ? (
-                      // no address yet: the logo greyed out, and a click looks theirs up
-                      <button
-                        type="button"
-                        disabled={finding === r.key}
-                        onClick={() => onFindEmail(r)}
-                        className="inline-flex h-[22px] w-[22px] items-center justify-center rounded hover:bg-canvas-2 disabled:cursor-wait [&:hover_svg]:opacity-70"
-                        title={
-                          r.emailStatus === 'not found'
-                            ? 'No email found yet. Click to look again'
-                            : r.emailStatus === 'could not check'
-                              ? 'Could not check just now. Click to try again'
-                              : 'Find their email'
-                        }
-                        aria-label={
-                          r.emailStatus === 'not found'
-                            ? `No email found for ${r.name} yet. Look again`
-                            : r.emailStatus === 'could not check'
-                              ? `Could not check for the email of ${r.name} just now. Try again`
-                              : `Find the email of ${r.name}`
-                        }
-                        data-testid={r.emailStatus === 'not found' ? 'find-email-none' : 'find-email-lookup'}
-                      >
-                        {finding === r.key ? <Spinner /> : <GmailLogo muted />}
-                      </button>
-                    ) : (
-                      <span
-                        className="inline-flex h-[22px] w-[22px] items-center justify-center"
-                        title="No email yet"
-                        role="img"
-                        aria-label="No email yet"
-                      >
-                        <GmailLogo muted />
-                      </span>
-                    )}
-                  </span>
-                </Td>
+                {!compact && (
+                  <Td>
+                    <ProfileLinks row={r} finding={finding} onFindEmail={onFindEmail} />
+                  </Td>
+                )}
                 <Td>
                   <PathCell row={r} />
                 </Td>
-                <Td className="text-ink-3">
-                  <Clip title={r.title} max={300}>
-                    {r.title ?? ''}
-                  </Clip>
-                </Td>
-                <Td>
-                  {r.company ? (
-                    // the company's page when the student has it; else who they know there, on the map
-                    <Link
-                      to={
-                        r.companyId
-                          ? `/companies/${r.companyId}`
-                          : `/map?reach=1&company=${encodeURIComponent(r.company)}`
-                      }
-                      className="group/co flex items-center gap-2 min-w-0"
-                      data-testid="find-company"
-                    >
-                      <CompanyLogo name={r.company} size={16} decorative />
-                      <Clip title={r.company} max={170} className="group-hover/co:underline">
-                        {r.company}
+                {!compact && (
+                  <>
+                    <Td className="text-ink-3">
+                      <Clip title={r.title} max={300}>
+                        {r.title ?? ''}
                       </Clip>
-                    </Link>
-                  ) : null}
-                </Td>
+                    </Td>
+                    <Td>
+                      {r.company ? (
+                        // the company's page when the student has it; else who they know there, on the map
+                        <Link
+                          to={
+                            r.companyId
+                              ? `/companies/${r.companyId}`
+                              : `/map?reach=1&company=${encodeURIComponent(r.company)}`
+                          }
+                          className="group/co flex items-center gap-2 min-w-0"
+                          data-testid="find-company"
+                        >
+                          <CompanyLogo name={r.company} size={16} decorative />
+                          <Clip title={r.company} max={170} className="group-hover/co:underline">
+                            {r.company}
+                          </Clip>
+                        </Link>
+                      ) : null}
+                    </Td>
+                  </>
+                )}
                 <Td className="tabular-nums" data-testid="find-match">
                   {r.match}%
                 </Td>
-                {r.checks.map((k) => (
-                  <Td key={k.id} data-testid="find-check">
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Thumb answer={k.answer} detail={k.evidence} testId="find-thumb" />
-                      {/* the words the answer rests on, so a thumb is never taken on trust */}
-                      {k.evidence && (k.answer === 'yes' || k.answer === 'likely') ? (
-                        <Clip title={k.evidence} max={200} className="text-[12.5px] text-ink-3">
-                          {k.evidence.replace(/^"|"$/g, '')}
-                        </Clip>
-                      ) : null}
-                    </span>
-                  </Td>
-                ))}
+                {compact ? (
+                  criteria.length > 0 && (
+                    <Td data-testid="find-checks">
+                      <span className="flex items-center gap-1">
+                        {r.checks.map((k) => (
+                          <Thumb
+                            key={k.id}
+                            answer={k.answer}
+                            label={criteria.find((c) => c.id === k.id)?.text}
+                            detail={k.evidence?.replace(/^"|"$/g, '')}
+                            size="sm"
+                            testId="find-thumb"
+                          />
+                        ))}
+                      </span>
+                    </Td>
+                  )
+                ) : (
+                  <>
+                    {r.checks.map((k) => (
+                      <Td key={k.id} data-testid="find-check">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Thumb answer={k.answer} detail={k.evidence} testId="find-thumb" />
+                          {/* the words the answer rests on, so a thumb is never taken on trust */}
+                          {k.evidence && (k.answer === 'yes' || k.answer === 'likely') ? (
+                            <Clip title={k.evidence} max={200} className="text-[12.5px] text-ink-3">
+                              {k.evidence.replace(/^"|"$/g, '')}
+                            </Clip>
+                          ) : null}
+                        </span>
+                      </Td>
+                    ))}
+                  </>
+                )}
                 {/* a row with its button (or the link it becomes) keeps it in reach however many columns the search
                     has: the cell rides the right edge. A row with neither has nothing to keep, and covers nothing. */}
                 <Td

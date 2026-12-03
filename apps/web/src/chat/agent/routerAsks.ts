@@ -96,12 +96,35 @@ export function nearCompany(typed: string, known: readonly string[]): string | u
   if (known.some((c) => c.toLowerCase() === t || c.toLowerCase().startsWith(`${t} `))) return undefined;
   let best: { name: string; d: number } | undefined;
   for (const c of known) {
-    const k = c.toLowerCase();
-    const d = distance(t, k);
-    const allowed = k.length >= 8 ? 2 : 1;
-    if (d <= allowed && d > 0 && (!best || d < best.d)) best = { name: c, d };
+    // the whole name, and the way it is said for short: "Goldman" for Goldman Sachs, "Bain" for Bain & Company
+    for (const k of namesOf(c)) {
+      const d = distance(t, k);
+      const allowed = k.length >= 8 ? 2 : 1;
+      if (d <= allowed && d > 0 && (!best || d < best.d)) best = { name: c, d };
+    }
   }
   return best?.name;
+}
+
+/** A company's name in lower case, and its first word when that is a name on its own ("goldman sachs": "goldman"). */
+function namesOf(company: string): string[] {
+  const k = company.toLowerCase();
+  const first = k.split(/[\s&,]+/)[0] ?? '';
+  return first.length >= 4 && first !== k ? [k, first] : [k];
+}
+
+/**
+ * The known company a typed name is, said short or whole ("goldman", "bain", "mckinsey" for Goldman Sachs, Bain &
+ * Company, McKinsey & Company), or undefined. Several companies starting with the word is no answer here: the company
+ * lookup asks which one.
+ */
+export function aliasOfCompany(typed: string, known: readonly string[]): string | undefined {
+  const t = cleanTarget(typed).toLowerCase();
+  if (t.length < 3) return undefined;
+  const exact = known.find((c) => c.toLowerCase() === t);
+  if (exact) return exact;
+  const short = known.filter((c) => namesOf(c).includes(t) || c.toLowerCase().startsWith(`${t} `));
+  return short.length === 1 ? short[0] : undefined;
 }
 
 /** The known company a message names as a whole word (next to Chinese letters too), for the chip that leads the fallback. */

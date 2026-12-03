@@ -167,22 +167,33 @@ const THUMB_WORDS: Record<ThumbAnswer, string> = {
   no: 'No',
 };
 
-/** An answer to one check: a green thumb for yes, a paler one for likely, a dash for not known, a red thumb for no. */
+/**
+ * An answer to one check: a green thumb for yes, a paler one for likely, a dash for not known, a red thumb for no.
+ * `label` names the check when several sit in one cell ("Went to Cornell: Yes"); `size` "sm" is for a row of them.
+ */
 export function Thumb({
   answer,
   detail,
+  label,
+  size,
   testId,
 }: {
   answer: ThumbAnswer;
   /** the words the answer rests on, for the hover */
   detail?: string;
+  /** the check this answers, said first on the hover */
+  label?: string;
+  size?: 'sm';
   testId?: string;
 }) {
-  const words = detail ? `${THUMB_WORDS[answer]}: ${detail}` : THUMB_WORDS[answer];
+  const said = detail ? `${THUMB_WORDS[answer]}: ${detail}` : THUMB_WORDS[answer];
+  const words = label ? `${label}: ${said}` : said;
+  const icon = size === 'sm' ? 12 : 14;
   return (
     <span
       className={cx(
-        'inline-flex items-center justify-center w-9 h-7 rounded-[6px]',
+        'inline-flex items-center justify-center rounded-[6px]',
+        size === 'sm' ? 'w-6 h-6' : 'w-9 h-7',
         answer === 'yes' && 'bg-good-soft text-good',
         answer === 'likely' && 'bg-good-soft/60 text-good/70',
         answer === 'unknown' && 'bg-canvas-2 text-ink-3',
@@ -195,11 +206,11 @@ export function Thumb({
       data-answer={answer}
     >
       {answer === 'unknown' ? (
-        <Minus size={14} />
+        <Minus size={icon} />
       ) : answer === 'no' ? (
-        <ThumbsDown size={14} />
+        <ThumbsDown size={icon} />
       ) : (
-        <ThumbsUp size={14} />
+        <ThumbsUp size={icon} />
       )}
     </span>
   );

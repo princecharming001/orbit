@@ -1,5 +1,6 @@
 import { db } from '../../db/schema';
 import type { ChipSpec, ToolSpec } from '../types';
+import { routePick, WHO_TODAY_LEAD } from './routePick';
 import { SETUP_CHIPS } from './setupChips';
 
 export { SETUP_CHIPS };
@@ -161,35 +162,16 @@ const thankYou: Resolver = async (userId) => {
   };
 };
 
-/** The open target companies, top priority first: one runs at once, several are offered as choices to tap. */
-const route: Resolver = async (userId) => {
-  const targets = (
-    await db.targetCompanies
-      .where('userId')
-      .equals(userId)
-      .filter((t) => t.status !== 'closed')
-      .toArray()
-  ).sort((a, b) => a.priority - b.priority || a.nameRaw.localeCompare(b.nameRaw));
-  const target = targets[0];
-  // the chip names no company: with several targets the student picks one, instead of Orbit picking the first
-  if (targets.length > 1)
-    return {
-      tool: 'offer_choices',
-      input: {
-        options: targets.slice(0, 3).map((t) => ({
-          label: t.nameRaw.slice(0, 28),
-          message: `Find a route to ${t.nameRaw}`,
-        })),
-      },
-      lead: 'Which company? Or name another one, like: who do I know at Stripe.',
-    };
-  if (target) return { tool: 'find_routes', input: { company: target.nameRaw } };
-  return {
-    tool: 'open_page',
-    input: { page: 'reach' },
-    lead: 'Name a company, like: who do I know at Stripe. Or add target companies in Settings, Goals.',
-  };
-};
+/** The open target companies, top priority first: one runs at once, several are offered as choices to tap. The same
+ * words typed read the same way (routePick.ts). */
+const route: Resolver = async (userId) =>
+  routePick(
+    (await db.targetCompanies.where('userId').equals(userId).toArray()).map((t) => ({
+      name: t.nameRaw,
+      priority: t.priority,
+      closed: t.status === 'closed',
+    })),
+  );
 
 const NOTE_HOW = 'Or use the + button, then Add a note.';
 
@@ -241,7 +223,11 @@ const prep: Resolver = async (userId, now) => {
   };
 };
 
+/** "Who should I message today": the brief, with a line that says what it is. */
+const whoToday: Resolver = async () => ({ tool: 'get_today_brief', input: {}, lead: WHO_TODAY_LEAD });
+
 export const CHIP_RESOLVERS: Record<string, Resolver> = {
+  'who-today': whoToday,
   'thank-you': thankYou,
   route,
   'add-note': addNote,
