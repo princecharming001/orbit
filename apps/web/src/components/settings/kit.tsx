@@ -147,6 +147,58 @@ export function SettingsStack({ children, className }: { children: ReactNode; cl
 }
 
 /**
+ * A choice of two to four short words, side by side in one rounded track; the chosen one sits raised. For a setting
+ * that changes at once (a tone, a length), not for switching views.
+ */
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+  disabled,
+  'data-testid': testId,
+}: {
+  options: { value: T; label: string; testId?: string }[];
+  value: T | undefined;
+  onChange: (v: T) => void;
+  label: string;
+  disabled?: boolean;
+  'data-testid'?: string;
+}) {
+  return (
+    <div
+      className="inline-flex rounded-[9px] bg-canvas-2 p-0.5"
+      role="radiogroup"
+      aria-label={label}
+      data-testid={testId}
+    >
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            disabled={disabled}
+            onClick={() => onChange(o.value)}
+            className={cx(
+              'h-7 rounded-[7px] px-3 text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 disabled:cursor-progress',
+              on
+                ? 'bg-canvas font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                : 'text-ink-2 hover:text-ink',
+            )}
+            data-testid={o.testId}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
  * A choice of a few modes as tiles side by side (stacked when narrow): the name and its radio dot on top, one short
  * line under it. The chosen tile is outlined in ink. Longer words about the chosen mode go under the tiles, not in them.
  */

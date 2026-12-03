@@ -3,7 +3,19 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
 import { loadDemo } from './demo';
 import { connectLinkedInLive } from './linkedinLive';
-import { addStyleSample, applyStylePreset, learnStyle, sampleCounts, updateStyle } from './style';
+import {
+  addStyleSample,
+  applyStylePreset,
+  learnStyle,
+  lengthOfCard,
+  sampleCounts,
+  setStyleLength,
+  setStyleTone,
+  styleTuningLog,
+  toneOfCard,
+  undoStyleTunings,
+  updateStyle,
+} from './style';
 
 let user: User;
 
@@ -69,5 +81,45 @@ describe('the student voice', () => {
     expect(card.greetingPatterns[0]).toBe('Dear {first},');
     expect(card.avoid).toEqual(['pick your brain']);
     expect((await db.settings.get(user.id))?.tonePreset).toBe('formal');
+  });
+});
+
+describe('tone and length, as the Writing style page sets them', () => {
+  it('a tone moves the greeting, sign-off and formality, keeps the length and "never say" list, and undoes as one', async () => {
+    await setStyleTone(user, 'warm');
+    await updateStyle(user, { avgMessageWords: 60, avoid: ['circle back'] });
+    const entries = await setStyleTone(user, 'formal');
+    expect(entries.length).toBeGreaterThan(1);
+    let card = (await db.styles.get(user.id))!.card;
+    expect(toneOfCard(card)).toBe('formal');
+    expect(card.signoffs[0]).toMatch(/^Kind regards,/);
+    expect(card.contractions).toBe(false);
+    expect(card.avgMessageWords).toBe(60);
+    expect(card.avoid).toEqual(['circle back']);
+    expect((await db.settings.get(user.id))?.tonePreset).toBe('formal');
+    // the same tone again changes nothing
+    expect(await setStyleTone(user, 'formal')).toEqual([]);
+
+    await setStyleTone(user, 'warm');
+    card = (await db.styles.get(user.id))!.card;
+    expect(toneOfCard(card)).toBe('warm');
+    const direct = await setStyleTone(user, 'direct');
+    expect(toneOfCard((await db.styles.get(user.id))!.card)).toBe('direct');
+    await undoStyleTunings(
+      user,
+      direct.map((e) => e.id),
+    );
+    expect(toneOfCard((await db.styles.get(user.id))!.card)).toBe('warm');
+  });
+
+  it('a length sets the words a message aims for, logged like any change', async () => {
+    await setStyleLength(user, 'longer');
+    expect(lengthOfCard((await db.styles.get(user.id))!.card)).toBe('longer');
+    await setStyleLength(user, 'shorter');
+    const card = (await db.styles.get(user.id))!.card;
+    expect(card.avgMessageWords).toBe(55);
+    expect(lengthOfCard(card)).toBe('shorter');
+    expect((await styleTuningLog(user.id))[0]).toMatchObject({ by: 'you', said: 'Shorter' });
+    expect(lengthOfCard({ avgMessageWords: 90 })).toBe('standard');
   });
 });

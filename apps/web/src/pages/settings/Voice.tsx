@@ -1,47 +1,69 @@
 /**
- * Settings, Voice (plan 29 §B1, §B5): how Orbit writes as the student. The style card as plain sentences, the own
- * words from setup that drafts draw on, what Orbit learned from their edits (one line each, with Keep and Forget; a
- * forgotten note is never learned again), how much the recent drafts sound like them, and "Relearn from my sent mail".
- * The same page in both modes: an account reads the server's notes, local mode this browser's own.
+ * Settings, Writing style, "Teach Orbit your voice" (plan 29 §B1, §B5): one group for everything Orbit learns from
+ * the student rather than what they set. A short summary of their style in plain sentences (and, once there are
+ * drafts to read, whether those drafts sound like them, in words, not a score); learning from their sent messages,
+ * with when it last did and what it read; pasting a message they wrote; and what their edits to drafts showed, one
+ * line each with Keep and Forget (a forgotten note is never learned again). One quiet line links to the answers in
+ * Goals that drafts draw on. The same group in both modes: an account reads the server's notes, local mode this
+ * browser's own.
  */
-import { ChevronDown } from 'lucide-react';
+import { cardProse, STYLE_SOURCE_WORDS, type StyleCard, type User } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { TextAction } from '../../components/settings/Connector';
-import { SettingsCard, SettingsHeader, SettingsStack } from '../../components/settings/kit';
+import { SettingsCard, SettingsRow } from '../../components/settings/kit';
+import { db } from '../../db/schema';
+import { addStyleSample, learnStyle, removeStyleSample } from '../../engine/style';
 import { decideNote, readVoice, relearnVoice, type VoiceView } from '../../engine/voice';
 import { useSession } from '../../state/session';
-import { Button, relDate, Spinner, useToast } from '../../ui';
+import { Button, relDate, Spinner, Textarea, useToast } from '../../ui';
 
-/** "2.6 of 3" and what it means, in plain words. */
-function scoreWords(score: number | null): { value: string; line: string } {
-  if (score === null)
-    return {
-      value: 'Not yet',
-      line: 'Orbit scores this once it has written a few drafts for you.',
-    };
-  const line =
-    score >= 2.5
-      ? 'Your recent drafts read like the mail you send.'
-      : score >= 1.5
-        ? 'Most of your recent drafts read like you; a few drifted.'
-        : 'Your recent drafts often did not read like you. Orbit holds those for your tap.';
-  return { value: `${score.toFixed(1)} of 3`, line };
+/** Whether recent drafts sound like the student, in words; nothing before there are drafts to read. */
+export function soundsLikeYouLine(score: number | null): string | undefined {
+  if (score === null) return undefined;
+  return score >= 2.5
+    ? 'Your recent drafts sound like you.'
+    : score >= 1.5
+      ? 'Most of your recent drafts sound like you; a few drifted.'
+      : 'Your recent drafts often did not sound like you. Orbit holds those for your tap.';
 }
 
-export function VoiceSection({ embedded }: { embedded?: boolean } = {}) {
+/** The style in two lines: the greeting and sign-off, then the "never say" list (or how they write). */
+export function styleSummary(prose: string[]): string[] {
+  const greet = prose.find((l) => /^You (greet|sign off)/.test(l));
+  const never = prose.find((l) => l.startsWith('You never say'));
+  const write = prose.find((l) => l.startsWith('You write'));
+  return [greet, never ?? write].filter((l): l is string => !!l);
+}
+
+/** "12 sent emails and 3 LinkedIn messages" */
+function learnedFrom(card: StyleCard): string {
+  const parts = card.sources
+    ? (Object.entries(card.sources) as [keyof typeof STYLE_SOURCE_WORDS, number][])
+        .filter(([, n]) => n > 0)
+        .map(([k, n]) => `${n} ${STYLE_SOURCE_WORDS[k]}`)
+    : [];
+  if (!parts.length) return `${card.builtFromCount} messages you wrote`;
+  return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
+
+export function VoiceSection() {
   const { user } = useSession();
+  if (!user) return null;
+  return <Voice user={user} />;
+}
+
+function Voice({ user }: { user: User }) {
   const toast = useToast();
   const [view, setView] = useState<VoiceView>();
   const [busy, setBusy] = useState<string>();
-  const load = useCallback(async () => {
-    if (!user) return;
-    setView(await readVoice(user));
-  }, [user]);
+  const profile = useLiveQuery(() => db.styles.get(user.id), [user.id]);
+  const load = useCallback(async () => setView(await readVoice(user)), [user]);
+  // read again whenever the style changes (a tone, a length, a pasted message), so the summary keeps up
   useEffect(() => {
     void load();
-  }, [load]);
-  if (!user) return null;
+  }, [load, profile?.updatedAt]);
 
   const decide = async (id: string, action: 'keep' | 'forget') => {
     setBusy(id);
@@ -72,145 +94,188 @@ export function VoiceSection({ embedded }: { embedded?: boolean } = {}) {
     setBusy('relearn');
     const r = await relearnVoice(user);
     setBusy(undefined);
-    toast.push({ text: r.message, tone: r.ok ? undefined : 'bad' });
+    toast.push({ text: r.message, tone: r.ok ? undefined : 'bad', ttl: r.ok ? undefined : 8000 });
     if (r.ok) await load();
   };
 
-  const score = scoreWords(view?.soundsLikeYou ?? null);
+  if (!view) return <Spinner />;
+  // the card the controls above change: this browser's when it has one, else the one read with the voice
+  const card = profile?.card ?? view.card;
+  const prose = profile?.card ? cardProse(profile.card) : view.cardProse;
+  // a starting style is not theirs yet: drafts lean on Orbit's own wording, so the summary says that instead
+  const starting = prose.some((l) => /starting style/i.test(l));
+  const summary = starting
+    ? ['A starting style for now. Change it above, or teach Orbit below.']
+    : styleSummary(prose);
+  const sounds = starting ? undefined : soundsLikeYouLine(view.soundsLikeYou);
+  const learned = card.builtFromCount > 0;
+  const own = view.ownWords.length;
+
   return (
-    <>
-      {!embedded && <SettingsHeader title="Voice" />}
-      {!view ? (
-        <Spinner />
-      ) : (
-        <SettingsStack>
-          <SettingsCard
-            title="Your style"
-            aside={
-              embedded ? undefined : (
-                <Link to="/settings/style" className="text-[12.5px] text-ink-2 underline underline-offset-2">
-                  Change it
-                </Link>
-              )
-            }
-            data-testid="voice-card"
-            footer={
-              <>
-                <p className="mr-auto text-[12.5px] text-ink-3" data-testid="voice-relearned">
-                  {view.relearnedAt ? `Last learned ${relDate(view.relearnedAt)}.` : 'Learned as you send.'}
-                </p>
-                <TextAction onClick={relearn} disabled={!!busy} testId="voice-relearn">
-                  {busy === 'relearn' ? 'Relearning…' : 'Relearn from my sent mail'}
-                </TextAction>
-              </>
-            }
-          >
-            <ul className="space-y-1.5 py-3">
-              {view.cardProse.map((line) => (
-                <li key={line} className="text-[13.5px] text-ink">
-                  {line}
-                </li>
-              ))}
-            </ul>
-          </SettingsCard>
-
-          <SettingsCard title="Sounds like you" data-testid="voice-score">
-            <div className="flex items-baseline gap-3 py-3">
-              <span className="shrink-0 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ink">
-                {score.value}
-              </span>
-              <span className="text-[13px] text-ink-3">{score.line}</span>
-            </div>
-          </SettingsCard>
-
-          <SettingsCard
-            title="What Orbit learned from your edits"
-            aside={
-              view.edits ? (
-                <span className="text-[12.5px] text-ink-3">
-                  {view.edits} {view.edits === 1 ? 'edit' : 'edits'} so far
-                </span>
-              ) : undefined
-            }
-            data-testid="voice-notes"
-          >
-            {!view.notes.length ? (
-              <p className="py-3 text-[13px] text-ink-3" data-testid="voice-notes-empty">
-                Nothing yet. What your edits to drafts show appears here, one line each.
-              </p>
-            ) : (
-              view.notes.map((n) => (
-                <div key={n.id} className="flex flex-wrap items-center gap-3 py-3" data-testid="voice-note">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] text-ink">{n.text}</div>
-                    <div className="mt-0.5 text-[12px] text-ink-3">
-                      {n.keptAt ? 'Kept' : 'Learned'} · from {n.evidence.length}{' '}
-                      {n.evidence.length === 1 ? 'edit' : 'edits'}
-                    </div>
+    <SettingsCard
+      title="Teach Orbit your voice"
+      data-testid="voice-card"
+      footer={
+        <p className="mr-auto text-[12.5px] text-ink-3" data-testid="voice-own-words">
+          Answers your drafts use: {own || 'none yet'} ·{' '}
+          <Link to="/settings/goals" className="text-ink-2 underline underline-offset-2 hover:text-ink">
+            Edit in Goals
+          </Link>
+        </p>
+      }
+    >
+      <div className="space-y-1 py-3 text-[13.5px] text-ink-2" data-testid="voice-summary">
+        {summary.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+        {sounds && (
+          <p className="text-ink-3" data-testid="voice-score">
+            {sounds}
+          </p>
+        )}
+      </div>
+      <SettingsRow
+        label="Learn from my sent messages"
+        description={
+          <span data-testid="voice-relearned">
+            {learned
+              ? `Learned from ${learnedFrom(card)}${view.relearnedAt ? `, ${relDate(view.relearnedAt).toLowerCase()}` : ''}.`
+              : 'Reads the emails and LinkedIn messages you sent.'}
+          </span>
+        }
+        control={
+          <Button size="sm" onClick={relearn} disabled={!!busy} data-testid="voice-relearn">
+            {busy === 'relearn' ? 'Learning…' : learned ? 'Learn again' : 'Learn now'}
+          </Button>
+        }
+      />
+      <PasteRow user={user} samples={profile?.samples ?? []} />
+      <div className="py-3.5" data-testid="voice-notes">
+        <div className="text-[14px] text-ink">What your edits showed</div>
+        {!view.notes.length ? (
+          <p className="mt-0.5 text-[13px] text-ink-3" data-testid="voice-notes-empty">
+            Nothing yet. When you edit a draft before sending, what it shows appears here.
+          </p>
+        ) : (
+          <div className="mt-1 divide-y divide-line-2">
+            {view.notes.map((n) => (
+              <div key={n.id} className="flex flex-wrap items-center gap-3 py-2.5" data-testid="voice-note">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13.5px] text-ink">{n.text}</div>
+                  <div className="mt-0.5 text-[12px] text-ink-3">
+                    {n.keptAt ? 'Kept' : 'Learned'} · from {n.evidence.length}{' '}
+                    {n.evidence.length === 1 ? 'edit' : 'edits'}
                   </div>
-                  {!n.keptAt && (
-                    <Button
-                      size="sm"
-                      variant="subtle"
-                      aria-label={`Keep: ${n.text}`}
-                      loading={busy === n.id}
-                      disabled={!!busy}
-                      onClick={() => decide(n.id, 'keep')}
-                    >
-                      Keep
-                    </Button>
-                  )}
+                </div>
+                {!n.keptAt && (
                   <Button
                     size="sm"
-                    variant="ghost"
-                    className="text-ink-3 hover:text-bad hover:bg-bad-soft"
-                    aria-label={`Forget: ${n.text}`}
+                    variant="subtle"
+                    aria-label={`Keep: ${n.text}`}
+                    loading={busy === n.id}
                     disabled={!!busy}
-                    onClick={() => decide(n.id, 'forget')}
+                    onClick={() => decide(n.id, 'keep')}
                   >
-                    Forget
+                    Keep
                   </Button>
-                </div>
-              ))
-            )}
-          </SettingsCard>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-ink-3 hover:text-bad hover:bg-bad-soft"
+                  aria-label={`Forget: ${n.text}`}
+                  disabled={!!busy}
+                  onClick={() => decide(n.id, 'forget')}
+                >
+                  Forget
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </SettingsCard>
+  );
+}
 
-          <SettingsCard
-            title="Your own words"
-            aside={
-              <Link to="/settings/goals" className="text-[12.5px] text-ink-2 underline underline-offset-2">
-                Edit in Goals
-              </Link>
-            }
-            data-testid="voice-own-words"
-          >
-            {!view.ownWords.length ? (
-              <p className="py-3 text-[13px] text-ink-3">Nothing yet. Answer a question or two in Goals.</p>
-            ) : (
-              // the same answers Goals edits: one line here, the words behind a fold
-              <details className="group/own py-3">
-                <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13.5px] text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
-                  {view.ownWords.length} {view.ownWords.length === 1 ? 'answer' : 'answers'} your drafts draw
-                  on
-                  <ChevronDown
-                    size={14}
-                    className="transition-transform group-open/own:rotate-180"
-                    aria-hidden
-                  />
-                </summary>
-                <div className="mt-2 divide-y divide-line-2">
-                  {view.ownWords.map((w) => (
-                    <div key={w.key} className="py-3">
-                      <div className="text-[12px] text-ink-3">{w.label}</div>
-                      <div className="mt-0.5 whitespace-pre-line text-[13.5px] text-ink">{w.text}</div>
-                    </div>
-                  ))}
-                </div>
-              </details>
-            )}
-          </SettingsCard>
-        </SettingsStack>
+/** Teaching by example: a message they wrote and liked, learned from with the rest. */
+function PasteRow({ user, samples }: { user: User; samples: string[] }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [paste, setPaste] = useState('');
+  const [adding, setAdding] = useState(false);
+  const add = async () => {
+    setAdding(true);
+    try {
+      const r = await addStyleSample(user, paste);
+      if (!r.ok) return toast.push({ text: r.reason });
+      setPaste('');
+      setOpen(false);
+      const learned = await learnStyle(user);
+      toast.push(
+        learned.ok
+          ? { text: 'Added. Your style now learns from it.', tone: 'good' }
+          : { text: 'Added. Orbit learns once it has three messages you wrote.' },
+      );
+    } finally {
+      setAdding(false);
+    }
+  };
+  return (
+    <SettingsRow
+      label="Paste a message you wrote"
+      description={
+        samples.length
+          ? `${samples.length} pasted so far.`
+          : 'An email or message you liked. Orbit learns from it.'
+      }
+      control={
+        <Button
+          size="sm"
+          variant={open ? 'ghost' : undefined}
+          onClick={() => setOpen((v) => !v)}
+          data-testid="coach-paste-open"
+        >
+          {open ? 'Close' : 'Paste'}
+        </Button>
+      }
+    >
+      {open && (
+        <div className="space-y-2">
+          <Textarea
+            rows={4}
+            value={paste}
+            onChange={(e) => setPaste(e.target.value)}
+            placeholder="Paste an email or LinkedIn message you wrote and liked"
+            aria-label="Paste a message you wrote"
+            data-testid="coach-paste"
+          />
+          <div className="flex justify-end">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!paste.trim() || adding}
+              onClick={add}
+              data-testid="coach-paste-add"
+            >
+              Add
+            </Button>
+          </div>
+          {samples.map((s, i) => (
+            <div key={s} className="flex items-start gap-2 text-[12.5px] text-ink-2">
+              <span className="line-clamp-2 flex-1">{s}</span>
+              <button
+                type="button"
+                className="text-ink-3 hover:text-ink"
+                onClick={() => removeStyleSample(user.id, i)}
+                aria-label="Remove this example"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
-    </>
+    </SettingsRow>
   );
 }

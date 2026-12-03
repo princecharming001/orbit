@@ -51,23 +51,40 @@ async function mount() {
   };
 }
 
-describe('the outreach coach', () => {
-  it('shows a sample per kind, tunes it from a chip, logs it and undoes it', async () => {
+const type = async (host: HTMLElement, words: string) => {
+  const input = q(host, 'coach-feedback-input') as HTMLTextAreaElement;
+  await act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    set.call(input, words);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const firstLine = (host: HTMLElement) => q(host, 'coach-sample-body')!.textContent!.split('\n')[0];
+const radio = (host: HTMLElement, id: string) => q(host, id)!.getAttribute('aria-checked');
+
+describe('Writing style: the example and the controls that change it', () => {
+  it('shows an example per kind; a chip fills the box, Apply saves it, logs it and undoes it', async () => {
     const { host, unmount } = await mount();
+    expect(q(host, 'coach-sample')?.textContent).toMatch(/^Example cold email to Sarah/);
     expect(q(host, 'coach-sample-body')?.textContent).toMatch(/^(Hi|Hey|Hello|Dear) Sarah,|^Sarah,/);
     expect(q(host, 'coach-sample-subject')?.textContent).toBeTruthy();
-    expect(q(host, 'coach-review')).toBeTruthy();
+    // the word "coach" is nowhere on screen
+    expect(host.textContent).not.toMatch(/coach/i);
 
-    const before = q(host, 'coach-sample-body')!.textContent!.split('\n')[0];
+    const before = firstLine(host);
     await click(q(host, 'coach-chip-different-greeting'));
-    const after = q(host, 'coach-sample-body')!.textContent!.split('\n')[0];
-    expect(after).not.toBe(before);
+    // a chip only fills the box: nothing changes until Apply
+    expect((q(host, 'coach-feedback-input') as HTMLTextAreaElement).value).toBe('Different greeting');
+    expect(firstLine(host)).toBe(before);
+    await click(q(host, 'coach-apply'));
+    expect(firstLine(host)).not.toBe(before);
+    expect(q(host, 'style-saved')?.textContent).toMatch(/^Saved/);
     const log = await styleTuningLog(user.id);
     expect(log[0]).toMatchObject({ by: 'you', said: 'Different greeting', type: 'cold_email' });
     expect(host.querySelectorAll('[data-testid="coach-log-entry"]').length).toBe(1);
 
     await click(q(host, 'coach-log-undo'));
-    expect(q(host, 'coach-sample-body')!.textContent!.split('\n')[0]).toBe(before);
+    expect(firstLine(host)).toBe(before);
     expect((await styleTuningLog(user.id))[0]!.undoneAt).toBeTruthy();
 
     // a LinkedIn note counts characters against LinkedIn's limit
@@ -80,17 +97,44 @@ describe('the outreach coach', () => {
     unmount();
   }, 30_000);
 
+  it('tone and length change the example at once, say Saved, and Undo puts it back', async () => {
+    const { host, unmount } = await mount();
+    expect(radio(host, 'style-tone-warm')).toBe('true');
+    expect(radio(host, 'style-length-standard')).toBe('true');
+    const before = q(host, 'coach-sample-body')!.textContent!;
+
+    await click(q(host, 'style-tone-formal'));
+    expect(radio(host, 'style-tone-formal')).toBe('true');
+    // the sign-off follows the tone ("Dear" is kept for bankers, so a product manager still gets "Hi")
+    expect(q(host, 'coach-sample-body')!.textContent).not.toBe(before);
+    expect(q(host, 'coach-sample-body')!.textContent).toMatch(/Kind regards,/);
+    expect(q(host, 'style-saved')?.textContent).toContain('Formal tone');
+    await click(q(host, 'style-saved-undo'));
+    expect(q(host, 'coach-sample-body')!.textContent).toBe(before);
+    expect(radio(host, 'style-tone-warm')).toBe('true');
+    expect(q(host, 'style-saved')).toBeNull();
+
+    const words = () => Number(q(host, 'coach-sample-size')!.textContent!.match(/\d+/)![0]);
+    const standard = words();
+    await click(q(host, 'style-length-longer'));
+    expect(radio(host, 'style-length-longer')).toBe('true');
+    expect((await db.styles.get(user.id))!.card.avgMessageWords).toBe(140);
+    expect(words()).toBeGreaterThanOrEqual(standard);
+    await click(q(host, 'style-length-shorter'));
+    expect(words()).toBeLessThanOrEqual(standard);
+    // the same choice again changes nothing, and says so
+    await click(q(host, 'style-length-shorter'));
+    expect(q(host, 'style-saved')?.textContent).toBe('Already set that way.');
+    unmount();
+  }, 30_000);
+
   it('applies typed feedback and a fix from the review', async () => {
     const { host, unmount } = await mount();
-    const input = q(host, 'coach-feedback-input') as HTMLTextAreaElement;
-    await act(async () => {
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-      set.call(input, 'never say "circle back"');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await type(host, 'never say "circle back"');
     await click(q(host, 'coach-apply'));
     expect((await db.styles.get(user.id))!.card.avoid).toContain('circle back');
     expect(q(host, 'coach-log')?.textContent).toMatch(/never say "circle back"/);
+    expect(q(host, 'style-saved')?.textContent).toContain('never say "circle back"');
 
     const fix = host.querySelector('[data-testid^="coach-fix-"]');
     if (fix) {

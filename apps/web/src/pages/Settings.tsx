@@ -145,7 +145,7 @@ const INTEGRATIONS_LABEL = 'Integrations';
  * Five sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
  * going for and at what pace, what is connected, how they write, their account); everything else is a default. Goals
  * holds the pace (first messages a week, the daily limits, follow-ups) and the morning brief; Integrations holds the
- * LinkedIn warm-ups in LinkedIn's panel; Writing holds the coach and what Orbit learned of their voice. What Orbit
+ * LinkedIn warm-ups in LinkedIn's panel; Writing holds how drafts sound and what Orbit learned of their voice. What Orbit
  * remembers from chats works behind the scenes and is not a page here. Orbit never sends on its own, so there is
  * nothing to set about it.
  */
@@ -1559,18 +1559,23 @@ function ClaudeCard() {
   );
 }
 
-/** How drafts sound: the outreach coach, tuned by telling it what to change. */
+/**
+ * How drafts sound, around one question: what will my messages sound like, and how do I change it. An example
+ * message with the controls that change it, then what Orbit learns from the student's own writing.
+ */
 function StyleCoach() {
   const user = useSession().user!;
   return (
-    <div className="pb-10">
-      <SettingsHeader title="Writing style" />
-      <OutreachCoach user={user} />
-      {/* what Orbit learned of the student's voice sits with the coach: one place for how drafts sound */}
-      <div className="mt-12">
-        <VoiceSection embedded />
-      </div>
-    </div>
+    <>
+      <SettingsHeader
+        title="Writing style"
+        description="How Orbit writes your messages, and how to change it."
+      />
+      <SettingsStack>
+        <OutreachCoach user={user} />
+        <VoiceSection />
+      </SettingsStack>
+    </>
   );
 }
 

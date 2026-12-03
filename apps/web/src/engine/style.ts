@@ -308,3 +308,77 @@ export async function undoStyleTuning(
   });
   return true;
 }
+
+// ---------- tone and length, as the Writing style page sets them ----------
+
+/** The three tones the page offers. */
+export const STYLE_TONES: readonly StylePreset[] = ['warm', 'direct', 'formal'];
+
+/** Which of the three tones a card reads as (a learned card lands on the nearest). */
+export function toneOfCard(card: Pick<StyleCard, 'formality' | 'exclamationsPerMessage'>): StylePreset {
+  if (card.formality >= 0.7) return 'formal';
+  if (card.formality < 0.45 || card.exclamationsPerMessage >= 0.5) return 'warm';
+  return 'direct';
+}
+
+/**
+ * The changes that move a card to a tone: how formal it reads (and contractions), the greeting, the sign-off and
+ * exclamation marks, taken from that tone's starting style. Length, phrases and the "never say" list are untouched.
+ */
+export function toneChanges(tone: StylePreset, firstName: string): StyleChange[] {
+  const def = defaultStyleCard(tone, firstName);
+  return [
+    { kind: 'formality', value: def.formality, contractions: def.contractions },
+    { kind: 'greeting', pattern: def.greetingPatterns[0]! },
+    { kind: 'signoff', word: def.signoffs[0]!.split('\n')[0]!.replace(/,$/, '') },
+    { kind: 'exclamations', on: def.exclamationsPerMessage >= 0.5 },
+  ];
+}
+
+/** Set the tone: logged like any change (so it can be undone), and kept as the tone new cards start from. */
+export async function setStyleTone(
+  user: Pick<User, 'id' | 'firstName'>,
+  tone: StylePreset,
+  now = new Date(),
+): Promise<StyleTuningEntry[]> {
+  const label = `${tone.charAt(0).toUpperCase()}${tone.slice(1)} tone`;
+  const r = await tuneStyle(user, toneChanges(tone, user.firstName), { by: 'you', said: label }, now);
+  await db.settings.update(user.id, { tonePreset: tone });
+  return r.entries;
+}
+
+export type StyleLength = 'shorter' | 'standard' | 'longer';
+/** The words a message aims for at each length. */
+export const STYLE_LENGTH_WORDS: Record<StyleLength, number> = { shorter: 55, standard: 90, longer: 140 };
+
+/** Which of the three lengths a card reads as. */
+export function lengthOfCard(card: Pick<StyleCard, 'avgMessageWords'>): StyleLength {
+  if (card.avgMessageWords < 70) return 'shorter';
+  if (card.avgMessageWords > 115) return 'longer';
+  return 'standard';
+}
+
+/** Set the length, logged like any change. */
+export async function setStyleLength(
+  user: Pick<User, 'id' | 'firstName'>,
+  length: StyleLength,
+  now = new Date(),
+): Promise<StyleTuningEntry[]> {
+  const label = `${length.charAt(0).toUpperCase()}${length.slice(1)}`;
+  const r = await tuneStyle(
+    user,
+    [{ kind: 'length', words: STYLE_LENGTH_WORDS[length] }],
+    { by: 'you', said: label },
+    now,
+  );
+  return r.entries;
+}
+
+/** Undo several logged changes made together (the newest first, so each goes back to what it replaced). */
+export async function undoStyleTunings(
+  user: Pick<User, 'id' | 'firstName'>,
+  entryIds: string[],
+  now = new Date(),
+): Promise<void> {
+  for (const id of [...entryIds].reverse()) await undoStyleTuning(user, id, now);
+}
