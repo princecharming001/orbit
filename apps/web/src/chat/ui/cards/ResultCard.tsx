@@ -122,6 +122,7 @@ import {
   readText,
   readWarmIntros,
   readWeekCard,
+  readWholePipeline,
   unpack,
   type WarmIntro,
 } from './shapes';
@@ -502,13 +503,25 @@ function DraftsCard({
   // result that is the answer itself (draft_to_matching: "draft messages to the bankers I know") comes open
   const [open, setOpen] = useState(() => !!(unpack(env.data) as { open?: unknown } | undefined)?.open);
   const panel = usePanel();
+  // the drafts still here: one the student removed no longer counts in the title, and brought back counts again
+  const idsKey = drafts.map((d) => d.id).join(',');
+  const kept = useLiveQuery(
+    async () =>
+      (await db.outbound.bulkGet(idsKey ? idsKey.split(',') : [])).filter(
+        (d) => !!d && d.status !== 'cancelled',
+      ).length,
+    [idsKey],
+  );
   if (waiting.length) return <DraftsWaiting names={waiting} />;
   if (!drafts.length && !skipped.length) return <Summary env={env} />;
   // create_drafts: a title that counts what it wrote; list_drafts: its own summary
   const made = skipped.length > 0 || /^Drafted /.test(env.summary);
+  const count = kept ?? drafts.length;
   const title = made
     ? drafts.length
-      ? `Drafted ${drafts.length === 1 ? 'a message' : `${drafts.length} messages`}`
+      ? count
+        ? `Drafted ${count === 1 ? 'a message' : `${count} messages`}`
+        : 'All the drafts are removed'
       : 'No drafts written'
     : firstSentence(env.summary);
   const steps = cardSteps('create_drafts', env);
@@ -772,7 +785,9 @@ function PipelineCard({ env, actions }: { env: ResultEnvelope; actions: CardActi
   if (!items.length && !Object.keys(counts).length) return <Summary env={env} />;
   const steps = cardSteps('list_pipeline', env);
   // the stage counts are of every chat: they belong on the whole pipeline, not on a stage or the quiet ones
-  const whole = !/ in | went quiet/.test(env.summary.replace(/ in your pipeline/, ''));
+  const whole =
+    readWholePipeline(env.data) ??
+    !/ in | went quiet|gone quiet/.test(env.summary.replace(/ in your pipeline/, ''));
   const stageCounts = whole ? Object.entries(counts).sort((a, b) => b[1] - a[1]) : [];
   return (
     <GlassCard kind="pipeline">
@@ -968,8 +983,10 @@ function RouteRow({
   primary?: boolean;
   send?: (text: string) => Promise<void> | void;
 }) {
-  const band =
-    r.bandLabel ?? (r.band === 'strong' ? 'strong' : r.band === 'possible' ? 'possible' : 'long shot');
+  // a direct route to someone the student barely knows is not a strong route, whatever else the path scored
+  const band = r.cold
+    ? 'you know them a little'
+    : (r.bandLabel ?? (r.band === 'strong' ? 'strong' : r.band === 'possible' ? 'possible' : 'long shot'));
   const why = [warm?.note, ...r.text].filter(Boolean).join('. ');
   const reasons = useShowReasoning();
   const first = r.hops[0];

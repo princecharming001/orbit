@@ -92,7 +92,8 @@ export function dayKey(d: Date | string, tz: string): string {
   return new Date(d).toLocaleDateString('en-CA', { timeZone: tz });
 }
 
-function dayLabel(key: string, now: Date, tz: string): string {
+/** "Today", "Tomorrow", a weekday this week, or "Mon, Oct 19" for the day with this key */
+export function dayLabel(key: string, now: Date, tz: string): string {
   const today = dayKey(now, tz);
   const tomorrow = dayKey(new Date(now.getTime() + DAY), tz);
   if (key === today) return 'Today';

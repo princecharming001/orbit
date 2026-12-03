@@ -14,7 +14,7 @@ import {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Copy } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { addressNote } from '../engine/addressNote';
@@ -64,6 +64,7 @@ import { DraftFiles } from './DraftFiles';
 import { ForwardNote } from './ForwardNote';
 import { RecipientCard } from './RecipientCard';
 import { HistoryPeek, ThreadContext } from './ThreadContext';
+import { useFitHeight } from './useFitHeight';
 
 type PromptNeed = Exclude<DraftNeed, 'post' | 'resume'>;
 /** Messages that ask a favour: two of them to one person at once is too much. */
@@ -152,9 +153,6 @@ export function useSendWaitsOffline(direct = false): boolean {
   return !online && !!user && !usesMockConnectors(user.id) && (direct || isServerUser(user.id));
 }
 
-/** The tallest the chat's editor grows before it scrolls, so a long email does not fill the screen. */
-const COMPACT_MAX_HEIGHT = 232;
-
 /** How the student last used the page: a key press or a pointer (mouse, finger). */
 let lastInput: 'keyboard' | 'pointer' = 'pointer';
 if (typeof window !== 'undefined') {
@@ -201,19 +199,9 @@ export function DraftEditor({
   const bodyId = useId();
   // the box grows with the message, so the whole draft (sign-off included) is visible without scrolling inside it,
   // which matters on a phone where every line wraps
-  useLayoutEffect(() => {
-    // the status too: the box mounts again when a hand-off is taken back for editing
-    void body;
-    void draft.status;
-    const el = document.getElementById(bodyId) as HTMLTextAreaElement | null;
-    if (!el) return;
-    el.style.height = 'auto';
-    const full = el.scrollHeight + 2;
-    // the chat's card stops growing at a sensible height and scrolls inside; the pages show the whole draft
-    const cap = compact ? COMPACT_MAX_HEIGHT : Number.POSITIVE_INFINITY;
-    el.style.height = `${Math.min(full, cap)}px`;
-    el.style.overflowY = full > cap ? 'auto' : 'hidden';
-  }, [body, bodyId, draft.status, compact]);
+  // (in the chat's card too: a draft that scrolled inside its box hid the sign-off, and the thread scrolls anyway; it
+  // fits again when the box changes width, and the status too: the box mounts again when a hand-off is taken back)
+  useFitHeight(bodyId, [body, draft.status, compact]);
   // the button that opened the editor is gone, so focus would fall back to the page: put it in the message instead
   // (only after a key press: a tap on a phone would pop the keyboard up over the draft the student wants to read)
   useEffect(() => {

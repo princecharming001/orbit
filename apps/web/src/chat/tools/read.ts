@@ -89,6 +89,7 @@ import { inUseNow } from '../../engine/sources';
 import {
   draftLists,
   newestRepliesByPerson,
+  nextStepTitle,
   notYetWritten,
   SUGGESTION_KIND_LABELS,
   startedDrafts,
@@ -542,7 +543,17 @@ export const listPipeline = defineTool({
           ? `${chat.warmUp.actions.filter((a) => a.doneAt).length} of ${chat.warmUp.actions.length} steps`
           : undefined,
         nextCard: next
-          ? { id: next.id, kind: SUGGESTION_KIND_LABELS[next.kind].label, href: `/inbox?card=${next.id}` }
+          ? {
+              id: next.id,
+              kind: SUGGESTION_KIND_LABELS[next.kind].label,
+              // what the row says is next, with the person in it ("Find a time with Maya"); a stage Orbit read from
+              // an email asks the student to confirm it
+              title:
+                next.kind === 'confirm_stage'
+                  ? `Confirm ${person.firstName}'s stage`
+                  : nextStepTitle(next.kind, person.firstName),
+              href: `/inbox?card=${next.id}`,
+            }
           : undefined,
         href: `/people/${person.id}`,
       };
@@ -568,10 +579,19 @@ export const listPipeline = defineTool({
     const view = input.view ?? 'board';
     // the People page: its board, or its list for the table (companies has its own view there too)
     const href = `/people?view=${view === 'table' ? 'list' : view}${input.quietOnly ? '&quiet=1' : ''}`;
+    // said plainly: "3 chats are in Replied", "2 chats have gone quiet", "22 chats in your pipeline"
+    const n = plural(total, 'chat');
+    const are = total === 1 ? 'is' : 'are';
+    const what = input.quietOnly
+      ? `${n} ${total === 1 ? 'has' : 'have'} gone quiet${input.stage ? ` in ${STAGE_LABELS[input.stage]}` : ''}`
+      : input.stage
+        ? `${n} ${are} in ${STAGE_LABELS[input.stage]}`
+        : `${n} in your pipeline`;
     const summary = total
-      ? `${plural(total, 'chat')} in your pipeline${input.stage ? ` in ${STAGE_LABELS[input.stage]}` : ''}${input.quietOnly ? ' went quiet' : ''}${total > list.length ? `, showing ${list.length}` : ''}.`
-      : 'No chats match that in your pipeline.';
-    const ui = { rows: list, counts, byCompany, view, total };
+      ? `${what}${total > list.length ? `, showing ${list.length}` : ''}.`
+      : 'No chats match that.';
+    // the stage counts belong on the whole pipeline, not on one stage or the quiet ones
+    const ui = { rows: list, counts, byCompany, view, total, whole: !input.stage && !input.quietOnly };
     const model = {
       total,
       counts: Object.fromEntries(

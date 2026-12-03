@@ -279,6 +279,7 @@ export function readPipeline(d: unknown): { items: PipelineItem[]; counts: Recor
           str(r.nextStep) ??
           (str(r.when) ? `Meeting ${r.when}` : undefined) ??
           (str(r.meetingAt) ? `Meeting ${r.meetingAt}` : undefined) ??
+          str(next.title) ??
           str(next.kindLabel) ??
           str(next.kind),
         quiet: r.quiet === true,
@@ -290,6 +291,12 @@ export function readPipeline(d: unknown): { items: PipelineItem[]; counts: Recor
     Object.entries(obj(o.counts)).filter(([, v]) => typeof v === 'number' && v > 0),
   ) as Record<string, number>;
   return { items, counts };
+}
+
+/** list_pipeline's own word on whether it is the whole pipeline (not one stage, not just the quiet ones). */
+export function readWholePipeline(d: unknown): boolean | undefined {
+  const w = obj(unpack(d)).whole;
+  return typeof w === 'boolean' ? w : undefined;
 }
 
 /** routes: `{ to | target, routes }` with hops as ReachPath or `{ to, toId, how }`; intro chains as `{ stories }` */
@@ -901,6 +908,8 @@ export interface ChatCardRow {
   /** "Just happened", "Tomorrow", "No time yet" */
   when: string;
   time?: string;
+  /** the day a chat that already happened was on ("Today", "Mon, Oct 5"), since it is not under a day heading */
+  day?: string;
   minutes?: number;
   join?: string;
   /** what came back from a chat that happened: "Notes in", "5 facts", "Thank-you ready" */
@@ -926,6 +935,7 @@ export function readChatsCard(d: unknown): ChatCardRow[] | undefined {
         role: str(r.role),
         when,
         time: str(r.time),
+        day: str(r.day),
         minutes: num(r.minutes),
         join: str(r.join),
         after: strings(r.after),
