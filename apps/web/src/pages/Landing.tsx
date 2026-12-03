@@ -489,27 +489,7 @@ export function Landing() {
         </div>
         <div className="max-w-[1280px] mx-auto px-5 md:px-12 pb-8 text-[13px] text-ink-3">
           © {new Date().getFullYear()} Orbit
-          {/* their licenses ask for credit where the photos are used (public/people/LICENSE.md) */}
-          <span className="block mt-1 text-[11.5px]" data-testid="photo-credit">
-            Photos: Sam Altman by TechCrunch,{' '}
-            <a
-              href="https://creativecommons.org/licenses/by/2.0/"
-              target="_blank"
-              rel="noreferrer noopener"
-              className="underline underline-offset-2 hover:text-ink"
-            >
-              CC BY 2.0
-            </a>
-            ; Elon Musk by Debbie Rowe,{' '}
-            <a
-              href="https://creativecommons.org/licenses/by-sa/3.0/"
-              target="_blank"
-              rel="noreferrer noopener"
-              className="underline underline-offset-2 hover:text-ink"
-            >
-              CC BY-SA 3.0
-            </a>
-          </span>
+          {/* every face on this page is made up (public/demo-faces): there is nobody to credit */}
         </div>
       </footer>
     </div>
@@ -753,12 +733,12 @@ function HowItWorks({ google }: { google: boolean }) {
               You
             </span>
             <span className="flow-line w-9" aria-hidden />
-            <Avatar name="Sam Altman" src={realFace('sam-altman')} size={32} />
+            <Avatar name="Daniel Okafor" src={demoFace('Daniel')} size={32} />
             <span className="flow-line w-9" style={{ ['--flow-delay' as string]: '1.4s' }} aria-hidden />
-            <Avatar name="Elon Musk" src={realFace('elon-musk')} size={32} />
+            <Avatar name="Maya Chen" src={demoFace('Maya')} size={32} />
           </div>
           <div className="mt-5 flex items-center justify-center gap-2 text-[12px]">
-            <span className="text-ink-3">Via Sam</span>
+            <span className="text-ink-3">Via Daniel</span>
             <Chip tone="good" className="h-[20px] text-[11px]">
               Strong · 74
             </Chip>
@@ -772,8 +752,8 @@ function HowItWorks({ google }: { google: boolean }) {
       visual: (
         <StepPanel>
           <div className="flex items-center gap-2 text-[11.5px] text-ink-3">
-            <Avatar name="Elon Musk" src={realFace('elon-musk')} size={18} />
-            To Elon Musk
+            <Avatar name="Maya Chen" src={demoFace('Maya')} size={18} />
+            To Maya Chen
           </div>
           <p className="mt-1.5 text-[12px] leading-[1.45] text-ink-2 line-clamp-2">
             Thanks for Friday, and for the tip on telling one project story.
@@ -798,7 +778,7 @@ function HowItWorks({ google }: { google: boolean }) {
             <span className="absolute left-[5px] top-2 bottom-2 w-px bg-line" aria-hidden />
             {[
               { when: 'Tue 1:55', what: 'Prep deck ready', tone: 'var(--color-accent)' },
-              { when: 'Tue 2:00', what: 'Chat with Elon', tone: 'var(--color-ink)' },
+              { when: 'Tue 2:00', what: 'Chat with Maya', tone: 'var(--color-ink)' },
               { when: 'Wed', what: 'Thank-you drafted', tone: 'var(--color-good)' },
               { when: 'Later', what: 'Check-in if quiet', tone: 'var(--color-warn)' },
             ].map((e) => (
@@ -888,9 +868,6 @@ const PROMISES = [
   },
 ] as const;
 
-/** A real public figure's photo (public/people, each credited in the footer under its own license). */
-const realFace = (slug: string) => `${import.meta.env.BASE_URL}people/${slug}.webp`;
-
 /** The demo's made-up people, as a row of faces beside the last call to action. */
 function DemoFaces() {
   const people: [string, string][] = [
@@ -910,12 +887,6 @@ function DemoFaces() {
           </span>
         ))}
       </div>
-      <p
-        className="mt-3 text-[13px] text-white/65 max-w-[300px] text-balance lg:ml-auto"
-        data-testid="lp-students-line"
-      >
-        XXX students are already using Orbit to land jobs.
-      </p>
     </div>
   );
 }

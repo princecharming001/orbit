@@ -43,20 +43,28 @@ test.describe('Landing page', () => {
     await expect(deck).not.toHaveText(/[–—]/);
   });
 
-  test('the hero shows Live with the two columns and no student count; the faces line is a placeholder', async ({
+  test('the hero says only what is true: two labelled columns, no Live, no student count, no placeholder', async ({
     page,
   }) => {
     await prep(page);
     await page.goto('');
     const hero = page.getByTestId('trusted-by');
-    await expect(hero).toContainText('Live');
+    await expect(hero).toContainText('Studying at');
+    await expect(hero).toContainText('Students recruit for roles at');
+    await expect(hero).not.toContainText(/\bLive\b|With offers/);
     await expect(hero.getByTestId('trusted-schools')).toBeVisible();
     await expect(hero.getByTestId('trusted-companies')).toBeVisible();
     await expect(page.getByTestId('trusted-count')).toHaveCount(0);
     await expect(hero).not.toContainText(/\d{1,3},\d{3}\s+students/);
-    await page.getByTestId('lp-students-line').scrollIntoViewIfNeeded();
-    await expect(page.getByTestId('lp-students-line')).toHaveText(
-      'XXX students are already using Orbit to land jobs.',
-    );
+    // nothing on the page claims a number of students, and no real person's photo or credit is shown
+    await expect(page.getByTestId('lp-students-line')).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText(/XXX|Altman|Musk/);
+    await expect(page.getByTestId('photo-credit')).toHaveCount(0);
+    // the moving logos can be stopped
+    const pause = hero.getByTestId('trusted-pause');
+    await expect(pause).toHaveAttribute('aria-pressed', 'false');
+    await pause.click();
+    await expect(pause).toHaveAttribute('aria-pressed', 'true');
+    await expect(hero.locator('.trusted-climb').first()).toHaveCSS('animation-play-state', 'paused');
   });
 });

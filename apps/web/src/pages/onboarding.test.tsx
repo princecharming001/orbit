@@ -211,6 +211,58 @@ describe('the LinkedIn step', () => {
     expect(q('ob-linkedin-done')?.textContent).toMatch(/120 connections imported/);
     done();
   });
+
+  it('a file that is not the export is not "connected": the error shows and the upload stays for a retry', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
+    const input = q('ob-linkedin') as HTMLInputElement;
+    const file = new File(['hello,world\n'], 'x.csv', { type: 'text/csv' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await settle();
+    expect(q('ob-linkedin-done')).toBeNull();
+    expect(host.textContent).not.toMatch(/Connected/);
+    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/found nobody/);
+    // the box is still there, and Continue is not offered in place of the skip
+    expect(q('ob-linkedin')).not.toBeNull();
+    expect(q('ob-skip')).not.toBeNull();
+    expect(await db.integrations.count()).toBe(0);
+    done();
+  });
+
+  it('an empty record from before the fix reads as not connected, on this step and on Ready', async () => {
+    const { q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
+    const user = (await db.users.toArray())[0]!;
+    await db.integrations.put({
+      id: 'int_stuck',
+      userId: user.id,
+      provider: 'linkedin_csv',
+      status: 'active',
+      scopes: [],
+      syncState: { rows: 0 },
+      connectedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await settle();
+    expect(q('ob-linkedin-done')).toBeNull();
+    expect(q('ob-linkedin')).not.toBeNull();
+    done();
+    const ready = await renderSetup('/onboarding/5', STEP.ready);
+    const again = (await db.users.toArray()).at(-1)!;
+    await db.integrations.put({
+      id: 'int_stuck2',
+      userId: again.id,
+      provider: 'linkedin_csv',
+      status: 'active',
+      scopes: [],
+      syncState: { rows: 0 },
+      connectedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await settle();
+    expect(ready.q('ob-ready-linkedin')?.getAttribute('data-status')).toBe('skipped');
+    expect(ready.q('ob-ready-linkedin')?.textContent).not.toMatch(/Connected/);
+    ready.done();
+  });
 });
 
 describe('setup addresses', () => {

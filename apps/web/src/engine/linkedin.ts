@@ -10,7 +10,7 @@ import {
   titleChangedMeaningfully,
 } from '@orbit/core';
 import { addTouchpoint, recomputeAllStrengths } from '../db/repo';
-import { db } from '../db/schema';
+import { db, type IntegrationAccount } from '../db/schema';
 import { generateBrief, recommendationsRefresh } from './brief';
 import { recomputeEdges } from './graph';
 import { loadPeopleCache, suggestDuplicateMerges, upsertOrganization, upsertPerson } from './people';
@@ -312,6 +312,22 @@ export function sameTitleKey(title: string): string {
     .trim();
 }
 
+/** A LinkedIn export record with nobody in it: older versions saved one when the file held no connections. */
+export function isEmptyLinkedInImport(i: Pick<IntegrationAccount, 'provider' | 'syncState'>): boolean {
+  return i.provider === 'linkedin_csv' && !((i.syncState as { rows?: number } | undefined)?.rows ?? 0);
+}
+
+/** Removes the empty export records of one student, so LinkedIn reads as not connected again. Returns how many. */
+export async function dropEmptyLinkedInImports(userId: string): Promise<number> {
+  const empty = await db.integrations
+    .where('userId')
+    .equals(userId)
+    .filter((i) => isEmptyLinkedInImport(i))
+    .primaryKeys();
+  if (empty.length) await db.integrations.bulkDelete(empty);
+  return empty.length;
+}
+
 /**
  * Upload of a LinkedIn Connections.csv from anywhere in the app: import it, record the integration, and bring the
  * rest of Orbit up to date at once (recommendations on Discover and, after setup, first-message cards on Today), so
@@ -328,6 +344,12 @@ export async function importLinkedInExport(
     .equals(user.id)
     .filter((i) => i.provider === 'linkedin_csv')
     .first();
+  // a file with nobody in it is not a LinkedIn connection: nothing is recorded, so the student is never told they are
+  // connected, and the upload stays there for a retry (an empty record an older version saved goes with it)
+  if (r.imported + r.updated === 0) {
+    if (existing && isEmptyLinkedInImport(existing)) await db.integrations.delete(existing.id);
+    return { ...r, recommended: 0 };
+  }
   const at = new Date().toISOString();
   await db.integrations.put({
     id: existing?.id ?? newId('int'),

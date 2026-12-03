@@ -25,6 +25,7 @@ import { isServerUser } from '../integrations/orbitApi';
 import { recomputeAlumni } from './alumni';
 import { regenerateDraft } from './brief';
 import { DEMO_USER_ID } from './demo';
+import { dropEmptyLinkedInImports } from './linkedin';
 import { noteIsPlanOnly, noteSaysMet, refileNoteAsMention, unfileNote } from './notes';
 import { upsertOrganization } from './people';
 
@@ -83,7 +84,9 @@ export async function repairClaims(user: User, now = new Date()): Promise<Repair
     stats.demoRows = await clearDemoLeftovers();
   }
 
-  // every visit: the alum label from evidence, and what was said because of it
+  // every visit: a LinkedIn "connection" that holds nobody (a file that was not the export) is not one
+  await dropEmptyLinkedInImports(user.id);
+  // the alum label from evidence, and what was said because of it
   const { lost, gained } = await recomputeAlumni(user, now);
   stats.alumniLost = lost.length;
   stats.alumniGained = gained.length;

@@ -67,14 +67,19 @@ import { importSummary, TextsSetup, useTextsOffered } from '../components/TextsR
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
 import { suggestSchools } from '../data/schools';
-import { db } from '../db/schema';
+import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import { LINKEDIN_RISK_SENTENCE } from '../engine/consent';
 import { DEMO_USER_ID } from '../engine/demo';
 import { archiveGoal, GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
 import { connectAndSyncGoogle } from '../engine/integrations';
-import { connectionsText, importLinkedInExport } from '../engine/linkedin';
+import {
+  connectionsText,
+  dropEmptyLinkedInImports,
+  importLinkedInExport,
+  isEmptyLinkedInImport,
+} from '../engine/linkedin';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
 import { saveContact } from '../engine/notify';
 import { type OwnWordsPatch, saveOwnWords } from '../engine/ownWords';
@@ -117,8 +122,9 @@ function connectionsImported(n: number): string {
   return `${n} ${n === 1 ? 'connection' : 'connections'} imported`;
 }
 
-function isLinkedIn(provider: string): boolean {
-  return provider === 'linkedin_csv' || provider === 'linkedin_live';
+/** A LinkedIn connection that holds something: an export record with nobody in it (a wrong file) is not one. */
+function isLinkedIn(i: Pick<IntegrationAccount, 'provider' | 'syncState'>): boolean {
+  return (i.provider === 'linkedin_csv' || i.provider === 'linkedin_live') && !isEmptyLinkedInImport(i);
 }
 
 export function Onboarding() {
@@ -141,7 +147,7 @@ export function Onboarding() {
       [STEP.people]: !!w.wantToMeet,
       [STEP.style]: !!(w.networkingHard || w.neverDo),
       [STEP.job]: !!w.currentJob,
-      [STEP.linkedin]: ints.some((i) => isLinkedIn(i.provider)),
+      [STEP.linkedin]: ints.some(isLinkedIn),
       [STEP.texts]: ints.some((i) => i.provider === 'imessage' && i.status === 'active'),
       [STEP.instagram]: (await sourceState('instagram', user.id)) === 'on',
       [STEP.x]: (await sourceState('x', user.id)) === 'on',
@@ -163,6 +169,12 @@ export function Onboarding() {
     void step;
     window.scrollTo(0, 0);
   }, [step]);
+  // a LinkedIn "connection" an older version saved for a file with nobody in it does not count: LinkedIn reads as
+  // not connected again, here and on the first screen
+  const userId = user?.id;
+  useEffect(() => {
+    if (userId) void dropEmptyLinkedInImports(userId).catch(() => undefined);
+  }, [userId]);
   if (!user) return null;
   // whether the Texts step is shown is still being read: wait, rather than send the student past it
   if (textsOffered === undefined || igOffered === undefined || xOffered === undefined) return null;
@@ -1440,12 +1452,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
   const [error, setError] = useState<string>();
   // an import done earlier (before Back, or on another visit) still shows, so the step never looks undone
   const earlier = useLiveQuery(
-    () =>
-      db.integrations
-        .where('userId')
-        .equals(user.id)
-        .filter((i) => isLinkedIn(i.provider))
-        .first(),
+    () => db.integrations.where('userId').equals(user.id).filter(isLinkedIn).first(),
     [user.id],
   );
   const connectLive = async () => {
@@ -1992,7 +1999,7 @@ function StepReady({
       goals,
       kinds: [...new Set(kinds.filter((g) => g.status === 'active').map((g) => g.kind))],
       companies,
-      linkedin: ints.find((i) => isLinkedIn(i.provider)),
+      linkedin: ints.find(isLinkedIn),
       google: ints.find((i) => i.provider === 'google'),
     };
   }, [user.id]);
