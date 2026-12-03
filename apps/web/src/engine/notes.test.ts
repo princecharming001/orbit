@@ -616,7 +616,11 @@ describe('a note records a note (NU-9, PL-14)', () => {
     const priya = await person('Priya Nair', 'priya@stripe.com', 'Stripe');
     const n = await ingestNote(
       user,
-      { source: 'manual', occurredAt: NOW.toISOString(), text: 'Met at the career fair, said to email in the fall' },
+      {
+        source: 'manual',
+        occurredAt: NOW.toISOString(),
+        text: 'Met at the career fair, said to email in the fall',
+      },
       NOW,
     );
     expect(n.matchStatus).toBe('unmatched');

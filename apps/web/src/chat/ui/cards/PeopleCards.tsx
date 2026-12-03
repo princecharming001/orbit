@@ -291,7 +291,11 @@ function tileTag(p: Person, stage?: string): { text: string; tone: 'good' | 'war
   if (p.isAlumni) return { text: 'Alum', tone: 'accent' };
   if (c >= 35) return { text: 'Possible', tone: 'warn' };
   // a score above zero can come from a LinkedIn connection alone: say that, never "met" (audit NU-13)
-  if (c > 0) return { text: lastTouch(p) ? 'Barely' : p.linkedinConnectedOn ? 'On LinkedIn' : 'Barely', tone: 'quiet' };
+  if (c > 0)
+    return {
+      text: lastTouch(p) ? 'Barely' : p.linkedinConnectedOn ? 'On LinkedIn' : 'Barely',
+      tone: 'quiet',
+    };
   return { text: 'New', tone: 'quiet' };
 }
 

@@ -88,7 +88,9 @@ export function homeStatusLine(status: HomeStatus): string | undefined {
   if (!status.ready || status.empty || status.waiting <= 0) return undefined;
   const n = status.waiting;
   const count = n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : String(n);
-  return n === 1 ? 'One message is waiting for you in Drafts.' : `${count} messages are waiting for you in Drafts.`;
+  return n === 1
+    ? 'One message is waiting for you in Drafts.'
+    : `${count} messages are waiting for you in Drafts.`;
 }
 
 export function useHomeStatus(): HomeStatus {

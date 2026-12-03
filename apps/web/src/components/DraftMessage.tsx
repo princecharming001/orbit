@@ -183,7 +183,10 @@ export function MessageRow({
             <Chips o={o} person={person} />
             {!open && (
               // two lines, not one: a row that says "Hi Dana, I'm" tells nothing about the message (audit NU-19)
-              <span className="text-[12px] leading-snug text-ink-3 line-clamp-2" data-testid="started-draft-preview">
+              <span
+                className="text-[12px] leading-snug text-ink-3 line-clamp-2"
+                data-testid="started-draft-preview"
+              >
                 {preview(o) || 'Nothing written yet.'}
               </span>
             )}

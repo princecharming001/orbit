@@ -372,9 +372,7 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
         chip={<Chip tone={stage ? 'accent' : 'neutral'}>{stage ?? closeness(person.strength)}</Chip>}
         sub={
           <LogoText person={person} size={13}>
-            {[role, r.nextMeeting ? `meeting ${r.nextMeeting}` : last]
-              .filter(Boolean)
-              .join(' · ')}
+            {[role, r.nextMeeting ? `meeting ${r.nextMeeting}` : last].filter(Boolean).join(' · ')}
           </LogoText>
         }
         href={env.href ?? `/people/${person.id}`}

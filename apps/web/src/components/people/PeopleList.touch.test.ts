@@ -49,8 +49,22 @@ describe('Last touch on the People list', () => {
         startedAt: '2026-11-20T12:00:00.000Z',
         readyAt: '2026-11-25T12:00:00.000Z',
         actions: [
-          { id: 'a1', kind: 'view_profile', label: 'View', url: 'x', dueAt: at, doneAt: '2026-11-21T12:00:00.000Z' },
-          { id: 'a2', kind: 'follow', label: 'Follow', url: 'x', dueAt: at, doneAt: '2026-11-22T12:00:00.000Z' },
+          {
+            id: 'a1',
+            kind: 'view_profile',
+            label: 'View',
+            url: 'x',
+            dueAt: at,
+            doneAt: '2026-11-21T12:00:00.000Z',
+          },
+          {
+            id: 'a2',
+            kind: 'follow',
+            label: 'Follow',
+            url: 'x',
+            dueAt: at,
+            doneAt: '2026-11-22T12:00:00.000Z',
+          },
         ],
       },
     } as unknown as CoffeeChat;

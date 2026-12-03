@@ -2,7 +2,15 @@
  * PL-15: a message opened in LinkedIn waits as "Did it go out?"; once the chat moves to or past the stage that message
  * would have put it in, the question is gone (not marked sent), so Drafts and Home never show it beside the next step.
  */
-import type { ChatStage, CoffeeChat, MessageKind, OutboundMessage, Person, Suggestion, User } from '@orbit/core';
+import type {
+  ChatStage,
+  CoffeeChat,
+  MessageKind,
+  OutboundMessage,
+  Person,
+  Suggestion,
+  User,
+} from '@orbit/core';
 import { buildDemoDataset } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';

@@ -220,7 +220,10 @@ describe('the brief headline reads the Drafts badge number (PL-5)', () => {
 
   it('the last slide counts the drafts that have no card among those waiting in Drafts', () => {
     const decisions = [card('a', 'p-a')];
-    const sum = morningSummary({ decisions, moreInDrafts: 0, moreMessages: 0, draftsWithoutCard: 2 }, { a: 'sent' });
+    const sum = morningSummary(
+      { decisions, moreInDrafts: 0, moreMessages: 0, draftsWithoutCard: 2 },
+      { a: 'sent' },
+    );
     expect(sum.waitingInDrafts).toBe(2);
     expect(sum.rest).toBe('2 messages more wait in Drafts whenever you are ready.');
   });

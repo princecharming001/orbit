@@ -198,7 +198,8 @@ function check(b: Built, deck: MorningDeck, problem: (what: string, detail?: str
   }
   if (!n && !messages && /to decide/.test(h) && !/^Nothing to decide/.test(h))
     problem('headline promises decisions there are none of', h);
-  if ((n || messages) && /^Nothing/.test(h)) problem('headline says nothing is waiting while decisions are', h);
+  if ((n || messages) && /^Nothing/.test(h))
+    problem('headline says nothing is waiting while decisions are', h);
   if (messages + others > n && !h.includes('the rest are in Drafts'))
     problem('headline hides the cards left in Drafts', h);
   if (/chat/.test(h) !== deck.stats.chatsToday > 0) problem('headline and chats today disagree', h);

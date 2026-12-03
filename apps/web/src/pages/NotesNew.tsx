@@ -274,7 +274,9 @@ export function NotesNew() {
         tone: 'good',
         about: `note:${n.id}`,
         // a note that moved a chat on is said in the toast, and can be taken back to a plain note
-        ...(moved ? { action: { label: 'Undo', onClick: () => void takeBack(n.id) }, ttl: 10_000 } : { ttl: 8000 }),
+        ...(moved
+          ? { action: { label: 'Undo', onClick: () => void takeBack(n.id) }, ttl: 10_000 }
+          : { ttl: 8000 }),
       });
       // the person page shows the thank-you draft at its top, so the student lands on it; a note filed to nobody
       // stays open here, where who it was with can be picked

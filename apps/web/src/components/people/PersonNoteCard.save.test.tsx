@@ -111,7 +111,12 @@ const chatFor = async (personId: string, stage: 'replied' | 'completed') => {
 describe('the note on the person page (PL-34, NU-9)', () => {
   it('the button says Save note', async () => {
     const hannah = (
-      await upsertPerson({ userId: user.id, displayName: 'Hannah Brooks', email: 'h@figma.com', source: 'gmail' })
+      await upsertPerson({
+        userId: user.id,
+        displayName: 'Hannah Brooks',
+        email: 'h@figma.com',
+        source: 'gmail',
+      })
     ).person;
     await open(hannah.id, 'Hannah');
     await type('Likes the product course she took.');
@@ -122,7 +127,12 @@ describe('the note on the person page (PL-34, NU-9)', () => {
 
   it('a plain note saves without moving the chat, and the toast has no Undo to offer', async () => {
     const hannah = (
-      await upsertPerson({ userId: user.id, displayName: 'Hannah Brooks', email: 'h@figma.com', source: 'gmail' })
+      await upsertPerson({
+        userId: user.id,
+        displayName: 'Hannah Brooks',
+        email: 'h@figma.com',
+        source: 'gmail',
+      })
     ).person;
     const chatId = await chatFor(hannah.id, 'replied');
     await open(hannah.id, 'Hannah');
@@ -137,14 +147,22 @@ describe('the note on the person page (PL-34, NU-9)', () => {
 
   it('a note opened for a call says what it moved, and Undo puts the chat back', async () => {
     const hannah = (
-      await upsertPerson({ userId: user.id, displayName: 'Hannah Brooks', email: 'h@figma.com', source: 'gmail' })
+      await upsertPerson({
+        userId: user.id,
+        displayName: 'Hannah Brooks',
+        email: 'h@figma.com',
+        source: 'gmail',
+      })
     ).person;
     const chatId = await chatFor(hannah.id, 'replied');
     await open(hannah.id, 'Hannah', '2026-10-01T15:00:00.000Z');
     await type('Nov 21 call\nShe suggested a product course.');
     await until(() => !!q('person-note-done'), 'the Save note button');
     await act(async () => q('person-note-done')!.click());
-    await until(() => (q('toasts')?.textContent ?? '').includes('Moved Hannah to Completed'), 'the moved toast');
+    await until(
+      () => (q('toasts')?.textContent ?? '').includes('Moved Hannah to Completed'),
+      'the moved toast',
+    );
     expect((await db.chats.get(chatId))!.stage).toBe('completed');
     const undo = [...document.querySelectorAll<HTMLElement>('[data-testid="toasts"] button')].find(
       (b) => b.textContent === 'Undo',
