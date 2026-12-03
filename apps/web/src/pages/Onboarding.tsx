@@ -48,6 +48,7 @@ import { ImportProgress } from '../components/account/ImportProgress';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { EmailTypoHint } from '../components/EmailTypoHint';
+import { fileImportLine } from '../components/onboarding/fileImportLine';
 import {
   ObBack,
   ObHeader,
@@ -1581,9 +1582,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
         );
         return;
       }
-      setResult(
-        `${r.imported} people added${r.updated ? `, ${r.updated} updated` : ''}${r.skipped ? `, ${r.skipped} rows skipped` : ''}.`,
-      );
+      setResult(fileImportLine(r));
     } catch (e) {
       setError(String((e as Error).message ?? e));
     } finally {
