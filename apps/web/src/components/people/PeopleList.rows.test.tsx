@@ -97,9 +97,14 @@ describe('a row is the same height whatever the name, company or title (PL-28, N
     width = 1000;
     await show([noTitle, nothing]);
     const titles = [...host.querySelectorAll('[data-testid="people-row-title"]')];
-    expect(titles.map((t) => t.textContent)).toEqual(['–', '–']);
+    expect(titles).toHaveLength(2);
+    // a short rule (no dash character in the text), named for a screen reader
+    for (const t of titles) {
+      expect(t.textContent).toBe('');
+      expect(t.querySelector('[aria-label="No title yet"]')).not.toBeNull();
+    }
     expect(host.querySelectorAll('tbody tr')[0]!.textContent).toContain('Stripe');
-    expect(host.querySelector('[aria-label="No title yet"]')).not.toBeNull();
+    expect(host.querySelector('tbody')!.textContent).not.toMatch(/[—–!]/);
   });
 
   it('on a phone the name takes two lines at most and the role one, each whole on hover', async () => {

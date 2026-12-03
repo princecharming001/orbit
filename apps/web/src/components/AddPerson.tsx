@@ -3,6 +3,7 @@ import { ChevronDown, Linkedin, Search, UserPlus } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { suggestCompanies } from '../data/companies';
+import { hasLink, linkedInLinkProblem } from '../data/profileInput';
 import { db } from '../db/schema';
 import { addLinkedInFound, type FoundView, lookUpLinkedInPeople } from '../engine/linkedinSearch';
 import { addPersonByHand } from '../engine/people';
@@ -516,9 +517,15 @@ function ByHand({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const emailBad = !!f.email.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim());
+  // a link that is not a LinkedIn profile (a bare word, another site) says so beside the field and is never saved
+  const linkMessage = linkedInLinkProblem(f.linkedinUrl);
+  // a web address typed as the name belongs in the link field
+  const nameMessage = hasLink(f.name.trim(), true)
+    ? 'That looks like a link. Type their name here, and the link in LinkedIn link.'
+    : undefined;
   // a way to reach them: without one, Orbit could draft a message but never send or open it anywhere
-  const reachable = !!f.email.trim() || !!f.linkedinUrl.trim();
-  const ok = !!f.name.trim() && !emailBad && reachable;
+  const reachable = !!f.email.trim() || (!!f.linkedinUrl.trim() && !linkMessage);
+  const ok = !!f.name.trim() && !nameMessage && !emailBad && !linkMessage && reachable;
   /** `pipeline`: the button pressed, Add to pipeline (true) or Save to People only (false). */
   const save = async (pipeline: boolean) => {
     if (!ok) return;
@@ -549,8 +556,15 @@ function ByHand({
           value={f.name}
           onChange={(e) => setF({ ...f, name: e.target.value })}
           placeholder="Priya Shah"
+          aria-invalid={!!nameMessage}
+          aria-describedby={nameMessage ? 'ap-name-error' : undefined}
           data-testid="add-person-name"
         />
+        {nameMessage && (
+          <p id="ap-name-error" className="text-[12px] text-bad mt-1" data-testid="add-person-name-error">
+            {nameMessage}
+          </p>
+        )}
       </div>
       <div className="grid sm:grid-cols-2 gap-3">
         <div>
@@ -603,8 +617,15 @@ function ByHand({
             value={f.linkedinUrl}
             onChange={(e) => setF({ ...f, linkedinUrl: e.target.value })}
             placeholder="linkedin.com/in/priya-shah"
+            aria-invalid={!!linkMessage}
+            aria-describedby={linkMessage ? 'ap-li-error' : undefined}
             data-testid="add-person-linkedin"
           />
+          {linkMessage && (
+            <p id="ap-li-error" className="text-[12px] text-bad mt-1" data-testid="add-person-linkedin-error">
+              {linkMessage}
+            </p>
+          )}
         </div>
       </div>
       {emailBad && <p className="text-[12px] text-bad">That does not look like an email address.</p>}

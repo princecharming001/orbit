@@ -9,7 +9,7 @@ import { Avatar, Button, Chip, cx, LinkedInMark, PickCircle, relDate, Select } f
 import { Clip, Table, TableBox, Td, Th, Tr } from '../../ui/table';
 import { LogoText } from '../CompanyLogo';
 import { NextLink } from './PipelineBoard';
-import { StrengthDots, wentQuiet } from './shared';
+import { NoTitle, StrengthDots, wentQuiet } from './shared';
 
 /** The same answer the person page shows under "How you know them". */
 const role = (p: Person) =>
@@ -411,7 +411,7 @@ export function PeopleList({
                             className="min-w-0 line-clamp-2 text-ink-3 [overflow-wrap:anywhere]"
                             data-testid="people-row-title"
                           >
-                            {p.currentTitle ?? <span aria-label="No title yet">–</span>}
+                            {p.currentTitle ?? <NoTitle />}
                           </span>
                           {p.currentOrganizationRaw && (
                             <>
@@ -432,8 +432,8 @@ export function PeopleList({
                           <span data-testid="people-row-headline">{p.headline}</span>
                         </Clip>
                       ) : (
-                        <span className="text-ink-3" aria-label="No title yet" data-testid="people-row-title">
-                          –
+                        <span className="text-ink-3" data-testid="people-row-title">
+                          <NoTitle />
                         </span>
                       )}
                     </Td>
