@@ -29,15 +29,19 @@ test.describe('the wait game', () => {
     await composer.fill('Run the slow tool please');
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('turn-working')).toBeVisible();
-    // the slot is held at once; the game itself waits about three seconds
-    await expect(page.getByTestId('wait-game-slot')).toHaveCount(1);
+    // no blank window while the reply is quick: the room opens with the game, about three seconds in (CH-29)
+    await expect(page.getByTestId('wait-game-slot')).toHaveCount(0);
     await expect(game(page)).toHaveCount(0);
     const before = await page.getByTestId('turn-working').boundingBox();
-    const slotBefore = await page.getByTestId('wait-game-slot').boundingBox();
     await expect(game(page)).toBeVisible({ timeout: 8_000 });
-    // nothing moves when it appears: the working line and the slot keep their places
+    // nothing moves when it appears: the working line, and the question above it, keep their places
     expect(await page.getByTestId('turn-working').boundingBox()).toEqual(before);
-    expect(await page.getByTestId('wait-game-slot').boundingBox()).toEqual(slotBefore);
+    await expect(page.getByTestId('wait-game-slot')).toHaveCount(1);
+    // the question the student asked is still in the window, above the working line (CH-29)
+    const window = (await page.getByTestId('thread-scroll').boundingBox())!;
+    const asked = (await page.getByTestId('turn-user').last().boundingBox())!;
+    expect(asked.y).toBeGreaterThanOrEqual(window.y - 1);
+    expect(asked.y + asked.height).toBeLessThanOrEqual(window.y + window.height);
     await expect(game(page)).toHaveAttribute('data-phase', 'idle');
     await expect(page.getByTestId('wait-game-caption')).toHaveText(
       'Press Space or tap to play while Orbit works',

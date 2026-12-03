@@ -213,6 +213,77 @@ test.describe('Roles in the chat (CH-23)', () => {
   });
 });
 
+/** Where a box sits in the thread's window: its top and bottom measured from the window's top. */
+async function inWindow(page: Page, box: ReturnType<Page['getByTestId']>) {
+  const [win, b] = await Promise.all([page.getByTestId('thread-scroll').boundingBox(), box.boundingBox()]);
+  return { top: b!.y - win!.y, bottom: b!.y + b!.height - win!.y, height: win!.height };
+}
+
+test.describe('the thread lands on the question (CH-14, CH-29)', () => {
+  test('a tall answer is read from its top, and sending from a scrolled-up thread comes to the new question', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    await home(page);
+    await ask(page, 'who do I know at Stripe');
+    const card = page.getByTestId('result-company');
+    await expect(card).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    // the question is at the top of the window and the card's header is under it, where it was 324px above the fold
+    await expect
+      .poll(async () => (await inWindow(page, page.getByTestId('turn-user').last())).top)
+      .toBeLessThan(80);
+    expect((await inWindow(page, page.getByTestId('turn-user').last())).top).toBeGreaterThanOrEqual(-1);
+    const header = await inWindow(page, card);
+    expect(header.top).toBeGreaterThan(0);
+    expect(header.top).toBeLessThan(220);
+    // no "Latest" pill over the card when the student is where the answer begins
+    await expect(page.getByTestId('jump-latest')).toHaveCount(0);
+    await shot(page, 'ch14-after-stripe-1280');
+    // a second answer, then up to the first and send a third from there
+    await ask(page, 'who went quiet');
+    await expect(page.getByTestId('turn-assistant')).toHaveCount(2, { timeout: 60_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    const scroller = page.getByTestId('thread-scroll');
+    await scroller.evaluate((el) => (el.scrollTop = 0));
+    await expect(page.getByTestId('jump-latest')).toBeVisible();
+    await ask(page, 'show my pipeline');
+    await expect(page.getByTestId('turn-assistant')).toHaveCount(3, { timeout: 60_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    // scrollTop was 0 before and after; now the new question is in the window
+    await expect
+      .poll(async () => {
+        const q = await inWindow(page, page.getByTestId('turn-user').last());
+        return q.top >= -1 && q.bottom <= q.height;
+      })
+      .toBe(true);
+    await shot(page, 'ch29-after-scrollup-send-1280');
+    // the pill takes the student to the end when they ask for it
+    await scroller.evaluate((el) => (el.scrollTop = 0));
+    await page.getByTestId('jump-latest').click();
+    await expect(page.getByTestId('jump-latest')).toHaveCount(0);
+  });
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    test('the answer is read from its top there too', async ({ page }) => {
+      test.setTimeout(120_000);
+      await home(page);
+      await ask(page, 'who do I know at Stripe');
+      const card = page.getByTestId('result-company');
+      await expect(card).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+      await expect
+        .poll(async () => (await inWindow(page, page.getByTestId('turn-user').last())).top)
+        .toBeLessThan(80);
+      const header = await inWindow(page, card);
+      expect(header.top).toBeGreaterThan(0);
+      expect(header.top).toBeLessThan(200);
+      await shot(page, 'ch14-after-stripe-390');
+    });
+  });
+});
+
 test.describe('Retry and Copy (CH-24)', () => {
   test('Retry asks again in the answer place, and Copy takes the whole answer', async ({ page }) => {
     test.setTimeout(120_000);

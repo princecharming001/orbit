@@ -1,5 +1,5 @@
 import { ArrowDown, CircleDashed } from 'lucide-react';
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ActivityLine } from '../../components/ActivityLine';
 import { CurrentJobPlan } from '../../components/CurrentJobPlan';
@@ -16,6 +16,7 @@ import { ConnectStrip, useConnectStripDismissed } from './ConnectStrip';
 import { homeStatusLine, useHomeStatus } from './homeStatus';
 import { Thread } from './Thread';
 import { threadActions, useThread } from './threadStore';
+import { lastAsk, useThreadScroll } from './useThreadScroll';
 
 export const DISCLAIMER = 'Orbit can make mistakes. Nothing is sent without your approval.';
 export const TEMPORARY_LINE =
@@ -51,7 +52,9 @@ export function ChatHome() {
   useEffect(() => {
     actions.refresh();
   }, [actions]);
-  const { scrollRef, onScroll, pinned, jump } = useAutoScroll(thread.turns, thread.running);
+  // the thread lands on the question just asked, and holds there while the answer fills in under it
+  const askId = useMemo(() => lastAsk(thread.turns), [thread.turns]);
+  const { scrollRef, onScroll, more, jump } = useThreadScroll(thread.turns, thread.running, askId);
   const first = user?.firstName?.trim() || 'there';
   const chipFile = useRef<HTMLInputElement | null>(null);
   const cardActions = useMemo(
@@ -304,7 +307,7 @@ export function ChatHome() {
       </div>
       <div className="absolute inset-x-0 bottom-0 px-4 sm:px-6 pb-3 sm:pb-5 pt-6 bg-gradient-to-t from-page via-page/95 via-60% to-transparent pointer-events-none">
         <div className="pointer-events-auto max-w-[800px] mx-auto">
-          {!pinned && (
+          {more && (
             <div className="flex justify-center mb-2">
               <button
                 type="button"
@@ -322,50 +325,6 @@ export function ChatHome() {
       </div>
     </div>
   );
-}
-
-/** Keeps the thread scrolled to the newest line while the student stays at the bottom; stops when they scroll up. */
-function useAutoScroll(turns: unknown, running: boolean) {
-  const elRef = useRef<HTMLDivElement | null>(null);
-  const observer = useRef<ResizeObserver | undefined>(undefined);
-  const [pinned, setPinned] = useState(true);
-  const pinnedRef = useRef(true);
-  const toEnd = () => {
-    const el = elRef.current;
-    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
-  };
-  // the scroller mounts with the first turn; cards keep growing after their events (an editor sizing itself, a live
-  // query landing), so the column's size is watched, not only the turns
-  const scrollRef = useCallback((el: HTMLDivElement | null) => {
-    observer.current?.disconnect();
-    elRef.current = el;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    observer.current = new ResizeObserver(toEnd);
-    if (el.firstElementChild) observer.current.observe(el.firstElementChild);
-  }, []);
-  const lastTop = useRef(0);
-  const onScroll = useCallback(() => {
-    const el = elRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    // content that grows under a pinned thread (a card's live data landing) is not the student scrolling away:
-    // only a move up unpins it
-    const movedUp = el.scrollTop < lastTop.current - 4;
-    lastTop.current = el.scrollTop;
-    const next = atBottom || (pinnedRef.current && !movedUp);
-    pinnedRef.current = next;
-    setPinned(next);
-    if (next && !atBottom) el.scrollTop = el.scrollHeight;
-  }, []);
-  useEffect(toEnd, [turns, running]);
-  const jump = useCallback(() => {
-    const el = elRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    pinnedRef.current = true;
-    setPinned(true);
-  }, []);
-  return { scrollRef, onScroll, pinned, jump };
 }
 
 /** The mode note's first sentence: the rest (what the commands cover) is in the Templates menu. */

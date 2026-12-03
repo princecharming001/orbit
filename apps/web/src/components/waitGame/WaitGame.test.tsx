@@ -1,5 +1,5 @@
 /**
- * Where the wait game lives: its slot is held from the start of a wait, the game shows after the delay, and it is gone
+ * Where the wait game lives: its slot is held from the start of a wait (in the chat, from the moment the game shows), the game shows after the delay, and it is gone
  * the moment the result arrives (in the chat: the answer starts), with a toast of the score if the student played.
  */
 import { act, useState } from 'react';
@@ -74,6 +74,14 @@ describe('the wait game', () => {
     expect($('[data-testid="wait-game"]')).toBeNull();
   });
 
+  it('can take no room until the game shows, so a quick reply never opens a blank window (CH-29)', async () => {
+    mount(<WaitGame delayMs={60} hold={false} />);
+    expect($('[data-testid="wait-game-slot"]')).toBeNull();
+    await settle(250);
+    expect($('[data-testid="wait-game-slot"]')).not.toBeNull();
+    expect($('[data-testid="wait-game"]')).not.toBeNull();
+  });
+
   it('mounts while waiting and is gone the moment the result arrives', async () => {
     mount(<Waiting delayMs={20} />);
     await settle(200);
@@ -139,9 +147,16 @@ describe('in the chat', () => {
   };
 
   it('sits under the working line while a reply runs, and goes when the answer arrives', () => {
+    vi.useFakeTimers();
     mount(<Thread turns={[user, working]} actions={actions} running />);
     expect($('[data-testid="turn-working"]')).not.toBeNull();
+    // no blank window while the reply is quick (CH-29): the room opens with the game, about three seconds in
+    expect($('[data-testid="wait-game-slot"]')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(3100);
+    });
     expect($('[data-testid="wait-game-slot"]')).not.toBeNull();
+    vi.useRealTimers();
     act(() => {
       root!.render(
         <MemoryRouter>

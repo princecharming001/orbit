@@ -23,9 +23,16 @@ export const WAIT_GAME_DELAY_MS = 3000;
 export function WaitGame({
   delayMs = WAIT_GAME_DELAY_MS,
   fill = false,
+  hold = true,
 }: {
   delayMs?: number;
   fill?: boolean;
+  /**
+   * Keep the slot's room from the start (the default), so nothing moves when the game shows. Off, there is no room
+   * until the game shows: an answer that arrives in a second never opened a blank window first (the chat holds the
+   * question at the top of the thread, so what opens below it moves nothing the student is reading).
+   */
+  hold?: boolean;
 }) {
   const [shown, setShown] = useState(delayMs <= 0);
   const scoreRef = useRef<number | undefined>(undefined);
@@ -50,9 +57,10 @@ export function WaitGame({
     [],
   );
 
+  if (!hold && !shown) return null;
   return (
     <div
-      className={fill ? 'h-[clamp(220px,calc(100dvh-320px),560px)] w-full' : 'h-[90px] w-full sm:w-[320px]'}
+      className={fill ? 'h-[clamp(220px,calc(100dvh-380px),440px)] w-full' : 'h-[90px] w-full sm:w-[320px]'}
       data-testid="wait-game-slot"
     >
       {shown ? (
