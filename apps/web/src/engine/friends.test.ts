@@ -20,6 +20,7 @@ import {
   listAsks,
   listFriends,
   markPrivate,
+  markSharedPrivate,
   previewShares,
   requestFriend,
   resetFriendRoutesForTests,
@@ -28,7 +29,7 @@ import {
   throughFriendsLine,
 } from './friends';
 import { cachedPath, clearPathCacheForTests, findPathsOnServer, recentPaths } from './paths';
-import { flushQueue } from './serverSync';
+import { flushQueue, pushOutbox } from './serverSync';
 
 const DASH_OR_BANG = /[—–!]/;
 
@@ -79,7 +80,8 @@ describe('friends in local mode', () => {
     expect(await markPrivate('p1', true)).toBe(true);
     expect((await db.people.get('p1'))?.private).toBe(true);
     expect(await markPrivate('p1', false)).toBe(true);
-    expect((await db.people.get('p1'))?.private).toBeUndefined();
+    // kept as false, never removed: a flag that is only deleted is never sent, and the server keeps them hidden
+    expect((await db.people.get('p1'))?.private).toBe(false);
     expect(await markPrivate('nobody', true)).toBe(false);
   });
 });
@@ -440,6 +442,44 @@ describe('friends against the fake orbit-api', () => {
     // the next page carries on where the first ended
     const next = await friendShares(user, ANA_USER_ID, { cursor: first.value.nextCursor! });
     expect(next.ok && next.value.shares[0]!.personId).toBe(all[50]!.personId);
+  });
+
+  it('hiding someone from friends reaches the server, and so does showing them again', async () => {
+    type Change = { table: string; id: string; row?: { private?: boolean | null } };
+    const sent = () =>
+      api.calls
+        .filter((c) => c.route === '/sync/push')
+        .flatMap((c) => (c.body as { changes?: Change[] }).changes ?? [])
+        .filter((c) => c.table === 'people' && c.row && 'private' in c.row)
+        .map((c) => [c.id, c.row!.private]);
+    // one person the server sent down (its own id), one made in this browser (an id of its own around the uuid)
+    const pulled = '11111111-1111-4111-8111-111111111111';
+    const made = '22222222-2222-4222-8222-222222222222';
+    const base = await db.people.get('p_maya_chen');
+    await db.people.bulkPut([
+      { ...base!, id: pulled, displayName: 'Pia Pulled' },
+      { ...base!, id: `p_${made}`, displayName: 'Mo Made' },
+    ]);
+    await flushQueue();
+    await pushOutbox();
+    const before = sent().length;
+    // by the id the preview names them by
+    expect(await markSharedPrivate(user, pulled, true)).toBe(true);
+    expect(await markSharedPrivate(user, made, true)).toBe(true);
+    await flushQueue();
+    await pushOutbox();
+    expect(sent().slice(before)).toEqual([
+      [pulled, true],
+      [made, true],
+    ]);
+    // shown again: the server is told false. A flag that was only removed here was never sent, and the person
+    // stayed hidden from every friend for good
+    expect(await markSharedPrivate(user, pulled, false)).toBe(true);
+    await flushQueue();
+    await pushOutbox();
+    expect(sent().slice(before).at(-1)).toEqual([pulled, false]);
+    expect((await db.people.get(`p_${made}`))?.private).toBe(true);
+    expect(await markSharedPrivate(user, '33333333-3333-4333-8333-333333333333', true)).toBe(false);
   });
 
   it('the student’s own preview comes a page at a time, or as the count alone', async () => {

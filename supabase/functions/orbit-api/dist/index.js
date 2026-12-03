@@ -23850,7 +23850,9 @@ var shareNode = (x) => x.matchesPersonId ?? x.nodeId ?? friendPersonNode(x.share
 async function joinedLayer(db2, userId, rows, hidden) {
   if (!rows.length) return [];
   const self = await selfKeys(db2, userId);
-  const kept = rows.filter((x) => !hasKey(x.share, self));
+  const kept = rows.filter((x) => !hasKey(x.share, self)).sort(
+    (a, b) => b.share.closeness - a.share.closeness || a.share.person_id.localeCompare(b.share.person_id)
+  );
   const matches = await matchShares(
     db2,
     userId,

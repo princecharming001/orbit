@@ -357,7 +357,7 @@ describe('what a friend is never shown', () => {
     await t.db
       .sql`insert into orbit.tie_labels (user_id, person_id, closeness) values (${b.userId}::uuid, ${rated}::uuid, 4)`;
     await t.db
-      .sql`update orbit.people set cold_pitch = ${{ verdict: 'pitch' }}::jsonb where id = ${pitch}::uuid`;
+      .sql`update orbit.people set cold_pitch = ${{ verdict: 'pitch', by: 'orbit' }}::jsonb where id = ${pitch}::uuid`;
     await refreshFriendShares(t.db, b.userId, NOW);
     const rows = await t.db.sql<{ person_id: string }>`
       select person_id from orbit.friend_shares where owner_user_id = ${b.userId}::uuid`;
@@ -384,7 +384,7 @@ describe('what a friend is never shown', () => {
     expect(n!.n).toBe(0);
     // a cold pitch flagged after the fact leaves on the next rebuild
     await t.db
-      .sql`update orbit.people set cold_pitch = ${{ verdict: 'pitch' }}::jsonb where id = ${real}::uuid`;
+      .sql`update orbit.people set cold_pitch = ${{ verdict: 'pitch', by: 'orbit' }}::jsonb where id = ${real}::uuid`;
     await refreshFriendShares(t.db, b.userId, NOW);
     const [gone] = await t.db.sql<{ n: number }>`
       select count(*)::int as n from orbit.friend_shares where person_id = ${real}::uuid`;

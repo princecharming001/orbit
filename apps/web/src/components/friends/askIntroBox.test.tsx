@@ -10,14 +10,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { wipeDatabase } from '../../db/schema';
+import { db, wipeDatabase } from '../../db/schema';
 import { flushQueue } from '../../engine/serverSync';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import { ANA_USER_ID, type FakeOrbitApi, withFriend } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
 import { ASK_MATCHES, ASK_SEARCH_WAIT_MS, AskIntroBox } from './AskIntroBox';
 import { FriendRow, friendLine, shareModeChoices } from './FriendRow';
-import { previewSummary } from './SharePreview';
+import { FriendSharePreview, previewSummary } from './SharePreview';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -229,6 +229,64 @@ describe('a friend’s row', () => {
     expect(q('friend-end')).not.toBeNull();
     await render(friend({ myMode: 'none' }));
     expect(q('friend-row-preview')).toBeNull();
+  });
+
+  it('what a friend sees lists the student’s people, and one of them is kept out with Hide and brought back with Show', async () => {
+    const person = (id: string, name: string, company: string) => ({
+      id,
+      userId: user.id,
+      displayName: name,
+      firstName: name.split(' ')[0],
+      lastName: name.split(' ')[1],
+      nameNormalized: name.toLowerCase(),
+      currentOrganizationRaw: company,
+      emails: [],
+      relationshipType: 'unknown',
+      strength: 0.5,
+      sources: ['manual'],
+      isHuman: true,
+      tags: [],
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    });
+    await db.people.bulkPut([
+      person('p_maya_chen', 'Maya Chen', 'Stripe'),
+      person('p_lena_novak', 'Lena Novak', 'Ramp'),
+    ] as never[]);
+    withFriend(api, { id: user.id, firstName: 'Maya' }, [
+      { id: 'p_maya_chen', displayName: 'Maya Chen', currentOrganizationRaw: 'Stripe' },
+      { id: 'p_lena_novak', displayName: 'Lena Novak', currentOrganizationRaw: 'Ramp' },
+    ]);
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <ToastProvider>
+            <FriendSharePreview user={user} friend={friend()} />
+          </ToastProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await until(() => !!q('share-preview-summary'));
+    expect(q('share-preview-summary')!.textContent).toMatch(/^Ana sees 2 people:/);
+    const rows = () => [...document.body.querySelectorAll('[data-testid="share-preview-row"]')];
+    expect(rows().map((r) => r.textContent)).toEqual([
+      expect.stringContaining('Maya Chen'),
+      expect.stringContaining('Lena Novak'),
+    ]);
+    expect(q('share-preview-hidden')).toBeNull();
+    // Hide Lena: her row goes, the count follows, and she is listed as hidden with a way back
+    const hide = [...document.body.querySelectorAll('[data-testid="share-preview-hide"]')] as HTMLElement[];
+    expect(hide[1]!.getAttribute('aria-label')).toBe('Hide Lena Novak from friends');
+    await act(async () => hide[1]!.click());
+    await until(() => rows().length === 1);
+    expect(q('share-preview-summary')!.textContent).toMatch(/^Ana sees 1 person:/);
+    expect((await db.people.get('p_lena_novak'))?.private).toBe(true);
+    expect(q('share-preview-hidden')!.textContent).toContain('Hidden from friends');
+    expect(q('share-preview-hidden')!.textContent).toContain('Lena Novak');
+    await act(async () => q('share-preview-show')!.click());
+    await until(() => !q('share-preview-hidden'));
+    expect((await db.people.get('p_lena_novak'))?.private).toBe(false);
+    expect(document.body.textContent).not.toMatch(DASH_OR_BANG);
   });
 
   it('the preview says who sees how many, and what of each, in one plain line', () => {

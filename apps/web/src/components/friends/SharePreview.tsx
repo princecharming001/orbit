@@ -2,11 +2,20 @@
  * "See exactly what Ana sees" (plan 29 §A1): the student's own projection, row for row, as a friend's Map would show
  * it. Name, title, company, school, alum, a closeness word. Never an address, a note or a score: there is none to show.
  * The rows come a page at a time, the people the student is closest to first.
+ *
+ * It is also where one person is kept out: Hide on a row marks them private (`markPrivate`), which takes them out of
+ * what every friend sees at once; the people hidden so far are listed under the rows, each with Show.
  */
 import type { Friend, FriendShare, FriendShareMode, User } from '@orbit/core';
 import { useEffect, useState } from 'react';
-import { CLOSENESS_WORDS, previewShares } from '../../engine/friends';
+import { db } from '../../db/schema';
+import { CLOSENESS_WORDS, markSharedPrivate, previewShares } from '../../engine/friends';
 import { Avatar, Button, Chip, LinkedInMark } from '../../ui';
+
+const TAP = 'pointer-coarse:min-h-11';
+
+/** A row whose person this browser has not pulled yet cannot be hidden from here. */
+const NOT_HERE = 'Orbit is still bringing that person to this device. Try again in a moment.';
 
 /** How many rows the panel reads at a time. */
 export const PREVIEW_PAGE = 50;
@@ -22,11 +31,14 @@ export function SharePreview({
   shares,
   total,
   friendFirst,
+  onHide,
 }: {
   mode: FriendShareMode;
   shares: FriendShare[];
   total: number;
   friendFirst?: string;
+  /** keep one person out of what friends see */
+  onHide?: (s: FriendShare) => void;
 }) {
   return (
     <div className="space-y-2" data-testid="share-preview">
@@ -57,6 +69,17 @@ export function SharePreview({
               <Chip tone={s.closeness === 3 ? 'good' : s.closeness === 2 ? 'accent' : 'neutral'}>
                 {CLOSENESS_WORDS[s.closeness]}
               </Chip>
+              {onHide && (
+                <button
+                  type="button"
+                  className={`shrink-0 text-[12.5px] text-ink-3 hover:text-ink hover:underline underline-offset-2 ${TAP}`}
+                  onClick={() => onHide(s)}
+                  aria-label={`Hide ${s.displayName} from friends`}
+                  data-testid="share-preview-hide"
+                >
+                  Hide
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -78,6 +101,8 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
   }>();
   const [failed, setFailed] = useState<string>();
   const [more, setMore] = useState(false);
+  // the people kept out of what friends see: read once when the panel opens, then kept in step with Hide and Show
+  const [hidden, setHidden] = useState<{ id: string; name: string }[]>([]);
   const first = friend.name.split(' ')[0]!;
   useEffect(() => {
     let live = true;
@@ -93,6 +118,15 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
         next: r.value.nextCursor ?? null,
       });
     });
+    void db.people
+      .where('userId')
+      .equals(user.id)
+      .filter((p) => !!p.private)
+      .toArray()
+      .then((rows) => {
+        if (live) setHidden(rows.map((p) => ({ id: p.id, name: p.displayName })));
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -128,9 +162,33 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
         : cur,
     );
   };
+  const hide = async (s: FriendShare) => {
+    // the row goes at once; the server drops it from every friend's view when the change lands
+    if (!(await markSharedPrivate(user, s.personId, true))) return setFailed(NOT_HERE);
+    setState((cur) =>
+      cur
+        ? {
+            ...cur,
+            shares: cur.shares.filter((x) => x.personId !== s.personId),
+            total: Math.max(0, cur.total - 1),
+          }
+        : cur,
+    );
+    setHidden((h) => [...h.filter((x) => x.id !== s.personId), { id: s.personId, name: s.displayName }]);
+  };
+  const show = async (id: string) => {
+    if (!(await markSharedPrivate(user, id, false))) return;
+    setHidden((h) => h.filter((x) => x.id !== id));
+  };
   return (
     <div className="space-y-3">
-      <SharePreview mode={state.mode} shares={state.shares} total={state.total} friendFirst={first} />
+      <SharePreview
+        mode={state.mode}
+        shares={state.shares}
+        total={state.total}
+        friendFirst={first}
+        onHide={(s) => void hide(s)}
+      />
       {state.next && (
         <Button
           size="sm"
@@ -141,6 +199,27 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
         >
           Show more
         </Button>
+      )}
+      {hidden.length > 0 && (
+        <div className="pt-3 border-t border-line-2" data-testid="share-preview-hidden">
+          <div className="text-[12.5px] text-ink-3 mb-1">Hidden from friends</div>
+          <ul className="text-[13px]">
+            {hidden.map((p) => (
+              <li key={p.id} className="py-1 flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                <button
+                  type="button"
+                  className={`shrink-0 text-[12.5px] text-ink-2 hover:text-ink hover:underline underline-offset-2 ${TAP}`}
+                  onClick={() => void show(p.id)}
+                  aria-label={`Show ${p.name} to friends again`}
+                  data-testid="share-preview-show"
+                >
+                  Show
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );

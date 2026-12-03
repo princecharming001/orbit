@@ -247,3 +247,144 @@ describe('the friends tables', () => {
     expect(await visible(b, a)).toBe(false);
   });
 });
+
+/**
+ * 20261225_orbit_friends_pool.sql: the indexes the narrowed reads use, read off the planner on a projection the size
+ * of a real one, and the rule that keeps a Gmail-only person out, held in the database.
+ */
+describe('the pool migration', () => {
+  const plan = async (sql: string, params: unknown[] = []) =>
+    (await t.db.query<{ 'QUERY PLAN': string }>(`explain ${sql}`, params))
+      .map((r) => r['QUERY PLAN'])
+      .join('\n');
+
+  /** An owner with `n` people, all projected: names, companies and closeness spread the way a network is. */
+  async function projected(n: number): Promise<string> {
+    const owner = await makeUser(t.db);
+    await t.db.query(
+      `insert into orbit.people (user_id, display_name, name_norm, org_raw, linkedin_slug, sources)
+       select $1::uuid, 'Person ' || g, 'person ' || g, 'Company ' || (g % 200), 'slug-' || $1 || '-' || g,
+              array['linkedin']::text[]
+         from generate_series(1, $2::int) g`,
+      [owner, n],
+    );
+    await t.db.query(
+      `insert into orbit.friend_shares (owner_user_id, person_id, display_name, company, linkedin_slug, closeness)
+       select p.user_id, p.id, p.display_name, p.org_raw, p.linkedin_slug,
+              (1 + (length(p.display_name) + ascii(right(p.display_name, 1))) % 3)::smallint
+         from orbit.people p where p.user_id = $1::uuid`,
+      [owner],
+    );
+    return owner;
+  }
+
+  it('each narrowed read uses its index: a page in order, a company by name, one person by name', async () => {
+    const owners = [await projected(4000), await projected(4000), await projected(4000)];
+    await t.db.sql`analyze orbit.friend_shares`;
+    const names = await t.db.sql<{ indexname: string }>`
+      select indexname from pg_indexes where schemaname = 'orbit' and indexname like 'friend_%' order by 1`;
+    expect(names.map((r) => r.indexname)).toEqual(
+      expect.arrayContaining([
+        'friend_intro_asks_open_idx',
+        'friend_invites_open_idx',
+        'friend_shares_company_name_idx',
+        'friend_shares_name_idx',
+        'friend_shares_page_idx',
+      ]),
+    );
+    // a page of one friend's people, the closest first: read in index order, nothing sorted
+    const page = await plan(
+      `select person_id from orbit.friend_shares s where s.owner_user_id = $1::uuid
+        order by s.closeness desc, s.display_name, s.person_id limit 50`,
+      [owners[0]],
+    );
+    expect(page).toContain('friend_shares_page_idx');
+    expect(page).not.toMatch(/Sort/);
+    // the people of a few friends at one company, by its name
+    const company = await plan(
+      `select person_id from orbit.friend_shares s
+        where s.owner_user_id = any($1::uuid[]) and lower(btrim(s.company)) = $2`,
+      [owners, 'company 7'],
+    );
+    expect(company).toContain('friend_shares_company_name_idx');
+    expect(company).not.toMatch(/Seq Scan/);
+    // the rows that carry one person's name
+    const name = await plan(
+      `select person_id from orbit.friend_shares s
+        where s.owner_user_id = any($1::uuid[]) and s.company is not null
+          and lower(btrim(s.display_name)) = any($2::text[])`,
+      [owners, ['person 1234']],
+    );
+    expect(name).toContain('friend_shares_name_idx');
+    expect(name).not.toMatch(/Seq Scan/);
+    // and the identity arms use the indexes the first migration gave them
+    const slug = await plan(
+      `select person_id from orbit.friend_shares s
+        where s.owner_user_id = any($1::uuid[]) and lower(s.linkedin_slug) = any($2::text[])`,
+      [owners, [`slug-${owners[1]}-77`]],
+    );
+    expect(slug).toContain('friend_shares_slug_idx');
+    // what the page costs without its index: every row of the owner read and sorted for fifty
+    const timed = async () => {
+      const t0 = performance.now();
+      for (let i = 0; i < 20; i++)
+        await t.db.query(
+          `select person_id from orbit.friend_shares s where s.owner_user_id = $1::uuid
+            order by s.closeness desc, s.display_name, s.person_id limit 50`,
+          [owners[i % 3]],
+        );
+      return (performance.now() - t0) / 20;
+    };
+    const withIndex = await timed();
+    await t.db.sql`drop index orbit.friend_shares_page_idx`;
+    const without = await timed();
+    const unindexed = await plan(
+      `select person_id from orbit.friend_shares s where s.owner_user_id = $1::uuid
+        order by s.closeness desc, s.display_name, s.person_id limit 50`,
+      [owners[0]],
+    );
+    await t.db.sql`
+      create index friend_shares_page_idx
+        on orbit.friend_shares (owner_user_id, closeness desc, display_name, person_id)`;
+    expect(unindexed).toMatch(/Sort/);
+    console.log(
+      `[friends-pool] a page of 50 of 4,000: ${withIndex.toFixed(2)} ms with the index, ${without.toFixed(2)} ms without`,
+    );
+    // the times are for the reader (a busy machine blurs them); the plans above are what is held to
+  }, 120_000);
+
+  it('a person known from Gmail or Calendar alone is skipped by the database itself, and nothing is raised', async () => {
+    const owner = await makeUser(t.db);
+    const seed = async (name: string, sources: string[]) => {
+      const [p] = await t.db.sql<{ id: string }>`
+        insert into orbit.people (user_id, display_name, name_norm, linkedin_slug, sources)
+        values (${owner}::uuid, ${name}, ${name.toLowerCase()}, ${name.toLowerCase().replace(' ', '-')},
+                ${sources}::text[]) returning id`;
+      return p!.id;
+    };
+    const ids = {
+      gmail: await seed('Gia Gmail', ['gmail']),
+      calendar: await seed('Cal Guest', ['calendar', 'gmail']),
+      contacts: await seed('Con Tact', ['contacts']),
+      both: await seed('Lin Both', ['gmail', 'linkedin']),
+      linkedin: await seed('Lee Linked', ['linkedin']),
+      none: await seed('Old Row', []),
+    };
+    // one statement for all of them, as the rebuild writes: the Google-only rows are left out, the rest go in
+    await t.db.query(
+      `insert into orbit.friend_shares (owner_user_id, person_id, display_name, linkedin_slug, closeness)
+       select p.user_id, p.id, p.display_name, p.linkedin_slug, 1 from orbit.people p where p.user_id = $1::uuid`,
+      [owner],
+    );
+    const rows = await t.db.sql<{ person_id: string }>`
+      select person_id from orbit.friend_shares where owner_user_id = ${owner}::uuid`;
+    expect(new Set(rows.map((r) => r.person_id))).toEqual(new Set([ids.both, ids.linkedin, ids.none]));
+    // someone who was shared and is now known from Gmail alone (their LinkedIn source went) cannot be written again
+    await t.db.sql`update orbit.people set sources = array['gmail'] where id = ${ids.linkedin}::uuid`;
+    await t.db.sql`
+      update orbit.friend_shares set display_name = 'Changed' where person_id = ${ids.linkedin}::uuid`;
+    const [kept] = await t.db.sql<{ display_name: string }>`
+      select display_name from orbit.friend_shares where person_id = ${ids.linkedin}::uuid`;
+    expect(kept!.display_name).toBe('Lee Linked');
+  });
+});

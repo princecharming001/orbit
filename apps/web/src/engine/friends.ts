@@ -25,7 +25,7 @@ import { newId } from '@orbit/core';
 import { db, type FriendAskRow, type FriendRow } from '../db/schema';
 import { callApi, isAccountMode, isServerUser } from '../integrations/orbitApi';
 import { forgetFriendPaths, keepPaths, type ServerPath } from './paths';
-import { queueChange } from './serverSync';
+import { queueChange, serverIdOf } from './serverSync';
 
 /** The empty state of the tab, word for word (plan 29 §A1). */
 export const FRIENDS_EMPTY =
@@ -325,14 +325,34 @@ export async function friendShares(
 /**
  * Hide a person from friends, or show them again (plan 29 §A1): a private person is never in the projection, and the
  * server drops their row the moment the flag lands. Local mode keeps the flag too, so it travels when an account comes.
+ * The flag is kept as true or false, never removed: a flag that was only deleted never reached the server, so someone
+ * shown again stayed hidden from every friend.
  */
 export async function markPrivate(personId: string, on: boolean, now = new Date()): Promise<boolean> {
   const person = await db.people.get(personId);
   if (!person) return false;
-  const n = await db.people.update(personId, { private: on || undefined, updatedAt: now.toISOString() });
+  const n = await db.people.update(personId, { private: on, updatedAt: now.toISOString() });
   // only an account has a server to tell; a local student's network never leaves this browser
   if (n > 0 && isServerUser(person.userId)) queueChange('people', personId);
   return n > 0;
+}
+
+/**
+ * The same for a row of the student's own preview, which names the person by the server's id: a person made in this
+ * browser keeps an id of its own here (`p_<uuid>`), so the row is found by the uuid inside it.
+ */
+export async function markSharedPrivate(
+  user: Pick<User, 'id'>,
+  sharedPersonId: string,
+  on: boolean,
+): Promise<boolean> {
+  if (await db.people.get(sharedPersonId)) return markPrivate(sharedPersonId, on);
+  const row = await db.people
+    .where('userId')
+    .equals(user.id)
+    .filter((p) => serverIdOf(p.id) === sharedPersonId.toLowerCase())
+    .first();
+  return row ? markPrivate(row.id, on) : false;
 }
 
 async function keepAsks(ownerId: string, asks: FriendIntroAsk[]): Promise<void> {

@@ -604,7 +604,13 @@ async function joinedLayer(
 ): Promise<FriendShareNode[]> {
   if (!rows.length) return [];
   const self = await selfKeys(db, userId);
-  const kept = rows.filter((x) => !hasKey(x.share, self));
+  // the strongest word first: where one friend has the same human twice (two rows never merged), the closer one is
+  // the hop
+  const kept = rows
+    .filter((x) => !hasKey(x.share, self))
+    .sort(
+      (a, b) => b.share.closeness - a.share.closeness || a.share.person_id.localeCompare(b.share.person_id),
+    );
   const matches = await matchShares(
     db,
     userId,
