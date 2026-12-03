@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { reportError } from '../errorReport';
-import { isOffline, onceOnline } from '../state/useOnline';
+import { isOffline, justReconnected, onceOnline } from '../state/useOnline';
 import { EmptyState, StateCard } from '../ui';
 
 const RELOAD_KEY = 'orbit.chunkReloadAt';
@@ -28,6 +28,16 @@ export function reloadOnce(): boolean {
   }
   window.location.reload();
   return true;
+}
+
+/**
+ * A part of the app that did not download (vite's `vite:preloadError`). Online, a deploy replaced it: load the new
+ * version once. Just after the connection came back it is the network settling: the file is asked for again by the
+ * import itself, so nothing reloads. Returns true when the error is handled (the caller stops it from throwing).
+ */
+export function handlePreloadError(): boolean {
+  if (justReconnected()) return true;
+  return reloadOnce();
 }
 
 /**

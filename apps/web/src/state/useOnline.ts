@@ -23,6 +23,8 @@ let failures = 0;
 let probing: Promise<void> | undefined;
 let recheck: ReturnType<typeof setTimeout> | undefined;
 let watching = false;
+/** when the connection last came back (the browser said so, or Orbit's own site answered again) */
+let backAt = 0;
 let probe: () => Promise<boolean> = defaultProbe;
 const listeners = new Set<() => void>();
 
@@ -30,7 +32,10 @@ function set(next: { browserOnline?: boolean; unreachable?: boolean }): void {
   const before = isOnline();
   if (next.browserOnline !== undefined) browserOnline = next.browserOnline;
   if (next.unreachable !== undefined) unreachable = next.unreachable;
-  if (isOnline() !== before) for (const l of [...listeners]) l();
+  if (isOnline() !== before) {
+    if (!before) backAt = Date.now();
+    for (const l of [...listeners]) l();
+  }
 }
 
 /** Orbit's own site, asked for a tiny file past every cache: an answer of any kind means there is a connection. */
@@ -99,6 +104,15 @@ export function watchOnline(): void {
 
 export function isOnline(): boolean {
   return browserOnline && !unreachable;
+}
+
+/**
+ * The connection came back a moment ago. The browser says "online" before the network carries anything, so a file
+ * asked for in these first seconds can fail once and work on the next try: that is the network settling, not a
+ * deploy that replaced the file.
+ */
+export function justReconnected(withinMs = 10_000): boolean {
+  return backAt > 0 && Date.now() - backAt < withinMs;
 }
 
 /**
@@ -183,6 +197,7 @@ export function resetOnlineForTests(opts: { probe?: () => Promise<boolean> } = {
   unreachable = false;
   failures = 0;
   probing = undefined;
+  backAt = 0;
   stopRecheck();
   probe = opts.probe ?? defaultProbe;
   listeners.clear();

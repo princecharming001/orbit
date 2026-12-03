@@ -8,8 +8,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetErrorReportingForTests } from '../errorReport';
 import { setOrbitApiBaseForTests } from '../integrations/orbitApi';
-import { resetOnlineForTests } from '../state/useOnline';
-import { ErrorBoundary, isStaleChunk, reloadOnce } from './ErrorBoundary';
+import { resetOnlineForTests, watchOnline } from '../state/useOnline';
+import { ErrorBoundary, handlePreloadError, isStaleChunk, reloadOnce } from './ErrorBoundary';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -76,6 +76,15 @@ describe('the page boundary', () => {
       'stack',
       'userAgent',
     ]);
+  });
+
+  it('a file that did not load in the first seconds back online is the network settling: no reload', () => {
+    watchOnline();
+    browser(false);
+    browser(true);
+    // handled (the import asks again), and nothing is reloaded or remembered as a reload
+    expect(handlePreloadError()).toBe(true);
+    expect(sessionStorage.length).toBe(0);
   });
 
   it('offline, a part of the app that cannot be fetched never reloads the page', async () => {

@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import { fakeEngineRequest } from './chat/testing/flag';
 import type { ChatEngine } from './chat/types';
-import { reloadOnce } from './components/ErrorBoundary';
+import { handlePreloadError } from './components/ErrorBoundary';
 import { CURRENT_USER_KEY } from './db/currentUser';
 import { db } from './db/schema';
 import { installErrorReporting } from './errorReport';
@@ -21,11 +21,12 @@ function startup(): void {
   installErrorReporting();
 
   // A part of the app this tab loads later was replaced by a deploy since the tab opened: load the new version once
-  // (a second miss within a minute is left to the page's own message, so it never loops). Offline, a file that did
-  // not load is the network, not a deploy: reloadOnce never reloads then (the idle preload of the other pages hits
-  // this the moment the wifi drops), and a page whose code is missing says it is offline in its place
+  // (a second miss within a minute is left to the page's own message, so it never loops). Offline, or in the first
+  // seconds after the connection came back, a file that did not load is the network, not a deploy: nothing reloads
+  // then (the idle preload of the other pages hits this the moment the wifi drops), and a page whose code is
+  // missing says it is offline in its place
   window.addEventListener('vite:preloadError', (e) => {
-    if (reloadOnce()) e.preventDefault();
+    if (handlePreloadError()) e.preventDefault();
   });
 
   // A tab left open across a deploy loads the new version when the student comes back to it (src/staleTab.ts)

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   isOffline,
   isOnline,
+  justReconnected,
   noteNetworkFailure,
   noteNetworkSuccess,
   onceOnline,
@@ -27,6 +28,22 @@ afterEach(() => {
 });
 
 describe('online state', () => {
+  it('knows the connection came back a moment ago, and forgets after a while', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-06T10:00:00Z'));
+    watchOnline();
+    // never offline: nothing came back
+    expect(justReconnected()).toBe(false);
+    browser(false);
+    expect(justReconnected()).toBe(false);
+    browser(true);
+    expect(justReconnected()).toBe(true);
+    vi.setSystemTime(new Date('2026-10-06T10:00:09Z'));
+    expect(justReconnected()).toBe(true);
+    vi.setSystemTime(new Date('2026-10-06T10:00:11Z'));
+    expect(justReconnected()).toBe(false);
+  });
+
   it("follows the browser's offline and online events, and tells whoever listens once per change", () => {
     const seen: boolean[] = [];
     subscribeOnline(() => seen.push(isOnline()));

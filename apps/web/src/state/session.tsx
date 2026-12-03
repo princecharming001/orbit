@@ -20,10 +20,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [userId, setUid] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   useEffect(() => {
+    // an answer that arrives after this provider is gone (a page left, a test finished) changes nothing
+    let gone = false;
     getCurrentUserId().then((id) => {
+      if (gone) return;
       setUid(id);
       setLoading(false);
     });
+    return () => {
+      gone = true;
+    };
   }, []);
   const user = useLiveQuery(() => (userId ? db.users.get(userId) : undefined), [userId]);
   const settings = useLiveQuery(() => (userId ? db.settings.get(userId) : undefined), [userId]);
