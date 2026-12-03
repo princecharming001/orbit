@@ -7,6 +7,7 @@ import { usePanel } from './PanelProvider';
 import { PanelRouter, PanelRoutes } from './PanelRouter';
 import { isAppPage, panelKey, pathOf } from './routes';
 import { usePanelTitle } from './usePanelTitle';
+import { useSheetFocus } from './useSheetFocus';
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -146,6 +147,7 @@ export function PanelHost() {
   const [width, setWidth] = useState(readWidth);
   const href = panel?.href;
   useEscapeToClose(!!href, panel?.close ?? (() => {}), !desktop);
+  useSheetFocus(!!href && !desktop, rootRef);
   // a click opened it: move focus into the panel so a keyboard student is not left behind in the thread
   useEffect(() => {
     if (href && panel?.focusOnOpen) rootRef.current?.focus();
