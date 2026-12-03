@@ -763,6 +763,7 @@ function DraftCard({ block, env, actions }: { block: ToolBlock; env: ResultEnvel
       <DraftHead draft={draft} name={name} person={person} />
       <DraftEditor
         draft={draft}
+        personName={name}
         busy={busy}
         compact
         thread

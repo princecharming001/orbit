@@ -1895,14 +1895,18 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // that spot in Settings ("where do I add my resume", "change my tone", "connect Calendly")
   {
     // bringing LinkedIn connections in is its own flow, just below
-    const importing = /linkedin/i.test(lower) && /\b(import|export|upload|csv|zip|load)\b/i.test(lower);
+    const importing =
+      /linkedin/i.test(lower) && /\b(import|export|upload|csv|zip|load|bring in)\b/i.test(lower);
     const spot = importing ? undefined : settingAsked(text);
     if (spot && has('open_page'))
       return viaTool('open_page', { page: 'settings', setting: spot.id }, undefined, `open ${spot.label}`);
   }
 
   // LinkedIn import
-  if (/linkedin/i.test(lower) && /\b(import|export|upload|connections|csv|zip|load|add)\b/i.test(lower)) {
+  if (
+    /linkedin/i.test(lower) &&
+    /\b(import|export|upload|connections|csv|zip|load|add|bring in)\b/i.test(lower)
+  ) {
     if (has('show_setup'))
       return setupLinkedin("Sure. Drop your LinkedIn export here and I'll bring your connections in.");
     return {

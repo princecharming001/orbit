@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CHIPS, STARTER_MESSAGE_CHIPS } from '../agent/chips';
 import type { MatchablePerson } from '../agent/people-match';
 import { type RouterContext, type RouterIntent, routeUtterance } from '../agent/router';
 import { registry } from '../registry';
@@ -438,6 +439,32 @@ describe('buttons typed work like the buttons (CA-11)', () => {
     const r = run('Find a route to a company');
     expect(toolOf(r)).toBe('offer_choices');
     expect(textOf(r)).toBe('Which company?');
+  });
+
+  it('every chip the app offers, typed as its label or as what it says for you, does what the chip does', () => {
+    for (const chip of [...CHIPS, ...STARTER_MESSAGE_CHIPS]) {
+      for (const said of [chip.label, chip.asUser]) {
+        const r = run(said);
+        // never the shrug the router gives to words it did not read
+        expect(textOf(r), said).not.toMatch(/^Got it\.?$/);
+        expect(textOf(r), said).not.toMatch(/did not follow|didn't follow/i);
+        // a chip that runs a tool with no condition runs the same tool when typed
+        // (the thank-you chip picks its target from the data when pressed, and the route chip asks which company)
+        if (
+          ['list_pipeline', 'get_today_brief', 'open_page'].includes(chip.tool) &&
+          !['route', 'thank-you'].includes(chip.id)
+        ) {
+          expect(toolOf(r), said).toBe(chip.tool);
+          if (chip.id !== 'prep') expect(inputOf(r), said).toEqual(chip.input);
+        }
+      }
+    }
+  });
+
+  it('"Bring in my LinkedIn" (the first chip of an empty account) opens the import', () => {
+    const r = run('Bring in my LinkedIn');
+    expect(toolOf(r)).toBe('show_setup');
+    expect(inputOf(r)).toEqual({ what: 'linkedin' });
   });
 });
 
