@@ -1419,7 +1419,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await loadDemo(page);
     await page.goto('people');
     await expect(page.getByTestId('people-view-board')).toHaveAttribute('aria-selected', 'true');
-    await page.getByTestId('stage-legend').locator('summary').click();
+    await page.getByTestId('stage-legend-toggle').click();
     await expect(page.getByTestId('stage-legend')).toContainText(/waiting for a reply/i);
     await expect(page.getByTestId('chat-card-warming').first()).toBeVisible();
     const filter = page.getByLabel('Filter people');
@@ -2182,6 +2182,13 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     // with an email on file, the time can go out as a Google Calendar invite (in the demo it is marked sent)
     const invite = page.getByTestId('schedule-invite');
     const invites = await invite.isVisible();
+    // the invite emails them: it is the student's tick, never there already, and Save alone sends nothing
+    if (invites) {
+      await expect(invite.getByRole('checkbox')).not.toBeChecked();
+      await expect(page.getByTestId('schedule-save')).toHaveText('Save the time');
+      await invite.getByRole('checkbox').check();
+      await expect(page.getByTestId('schedule-save')).toHaveText('Save and send invite');
+    }
     await page.getByTestId('schedule-save').click();
     await expect(page.getByTestId('person-chat-time')).toContainText(/^Chat /);
     if (invites) await expect(page.getByTestId('person-invite-sent')).toContainText(/Invite sent/);

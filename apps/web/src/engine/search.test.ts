@@ -113,6 +113,43 @@ describe('the best match first (PP-02)', () => {
     expect(byName).toEqual(['Jordan Fischer', 'Jordan Moreno']);
   });
 
+  it('"open chats first" puts the people with an open chat first, in pipeline order, then the closest (PP-26)', () => {
+    const byOpen = ids(
+      filterPeople(people, {
+        sort: 'open',
+        activeChat: new Set(),
+        targetNames: new Set(),
+        // Daniel and Priya are the least close people, and both have a chat: Priya's is further along
+        stageRank: new Map([
+          ['daniel-okafor', 3],
+          ['priya-rao', 1],
+        ]),
+      }),
+    );
+    expect(byOpen.slice(0, 2)).toEqual(['Priya Rao', 'Daniel Okafor']);
+    // everyone else by closeness, as before
+    expect(byOpen.slice(2, 4)).toEqual(['Jordan Fischer', 'Jordan Moreno']);
+    expect(byOpen).toHaveLength(people.length);
+    // "By closeness" is unchanged: the closest first, chat or not
+    const byCloseness = ids(
+      filterPeople(people, {
+        sort: 'strength',
+        activeChat: new Set(),
+        targetNames: new Set(),
+        stageRank: new Map([['daniel-okafor', 3]]),
+      }),
+    );
+    expect(byCloseness[0]).toBe('Jordan Fischer');
+    expect(byCloseness.at(-1)).not.toBe('Jordan Fischer');
+  });
+
+  it('without any open chat, "open chats first" is the closeness order', () => {
+    const opts = { activeChat: new Set<string>(), targetNames: new Set<string>() };
+    expect(ids(filterPeople(people, { ...opts, sort: 'open' }))).toEqual(
+      ids(filterPeople(people, { ...opts, sort: 'strength' })),
+    );
+  });
+
   it('the board and companies use the same words', () => {
     expect(matchesQuery(people[0]!, 'daniel stripe')).toBe(true);
     expect(matchesQuery(people[1]!, 'daniel stripe')).toBe(false);

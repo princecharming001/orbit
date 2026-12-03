@@ -439,6 +439,11 @@ function BoardCard({
 /** Where the board's sideways scroll is kept for this visit (state/viewState). */
 const BOARD_X = 'people:board:x';
 
+/** What the two notes above a board that scrolls sideways count, said so (audit PP-26: bare numbers were cryptic). */
+export const needsLabel = (n: number) =>
+  `${n} card${n === 1 ? '' : 's'} to the right ${n === 1 ? 'needs' : 'need'} you`;
+export const moreLabel = (n: number) => `${n} more stage${n === 1 ? '' : 's'} to the right`;
+
 /** The board scrolls sideways; a fade and a "More stages" button say so while columns are still hidden. */
 function Board({ children, count }: { children: React.ReactNode; count: number }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -489,7 +494,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
             className="h-8 px-2 rounded-md text-accent text-[12px] font-medium inline-flex items-center gap-0.5 hover:bg-accent-soft"
             data-testid="board-needs"
           >
-            {needs.count} next step{needs.count === 1 ? '' : 's'} off to the right <ChevronRight size={14} />
+            {needsLabel(needs.count)} <ChevronRight size={14} />
           </button>
         )}
         {more > 0 && (
@@ -498,7 +503,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
             className="h-8 px-2 rounded-md text-[12px] text-ink-3 inline-flex items-center gap-0.5 hover:text-ink hover:bg-canvas-2"
             data-testid="board-more"
           >
-            {more} more stage{more === 1 ? '' : 's'} <ChevronRight size={14} />
+            {moreLabel(more)} <ChevronRight size={14} />
           </button>
         )}
       </div>

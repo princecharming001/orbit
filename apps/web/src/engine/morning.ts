@@ -581,7 +581,8 @@ export function stageNoLabel(to: string | undefined, first: string): string {
 
 const TOMORROW: MorningAction = {
   id: 'tomorrow',
-  label: 'Tomorrow',
+  // not just "Tomorrow": the deck's other way out is "Skip", and the two read as the same thing (audit PP-27)
+  label: 'Remind me tomorrow',
   effect: 'snooze',
   hint: 'Hide it until tomorrow morning',
 };

@@ -14,7 +14,7 @@ import { ToastProvider } from '../../ui';
 vi.mock('../CompanyLogo', () => ({ LogoText: ({ text }: { text?: string }) => <span>{text}</span> }));
 
 import { PeopleList } from './PeopleList';
-import { COLUMN_CARDS, PipelineBoard } from './PipelineBoard';
+import { COLUMN_CARDS, moreLabel, needsLabel, PipelineBoard } from './PipelineBoard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -159,5 +159,14 @@ describe('a board stage with many chats', () => {
     expect(host.querySelector('[data-testid="board-more-replied"]')).toBeNull();
     // a stage with nothing in it has no button
     expect(host.querySelector('[data-testid="board-more-scheduling"]')).toBeNull();
+  });
+});
+
+describe('the notes above a board that scrolls sideways (PP-26)', () => {
+  it('say what they count and where', () => {
+    expect(needsLabel(1)).toBe('1 card to the right needs you');
+    expect(needsLabel(14)).toBe('14 cards to the right need you');
+    expect(moreLabel(1)).toBe('1 more stage to the right');
+    expect(moreLabel(4)).toBe('4 more stages to the right');
   });
 });

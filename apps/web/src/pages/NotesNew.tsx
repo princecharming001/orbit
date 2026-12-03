@@ -279,7 +279,12 @@ export function NotesNew() {
           </div>
         ) : (
           <div>
+            {/* the box's name for a screen reader: the placeholder is an example, and goes away as they type */}
+            <label htmlFor="capture-text" className="sr-only">
+              Your note
+            </label>
             <Textarea
+              id="capture-text"
               autoFocus
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -331,6 +336,11 @@ export function NotesNew() {
                 className="w-full mb-1.5"
                 data-testid="capture-person-filter"
               />
+            )}
+            {q && !matches.length && (
+              <p className="mb-1.5 text-[12px] text-ink-3" role="status" data-testid="capture-person-none">
+                Nobody in Orbit matches "{filter.trim()}". Try fewer letters, or add them below.
+              </p>
             )}
             <Select
               id="capture-person"

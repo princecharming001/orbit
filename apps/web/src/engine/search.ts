@@ -107,12 +107,15 @@ export type PeopleFilter =
   | 'recruiters'
   | 'quiet'
   | 'hidden';
-export type PeopleSort = 'strength' | 'recent' | 'name';
+/** `open`: the people with an open chat first, in the order of the pipeline, then everyone else by closeness. */
+export type PeopleSort = 'open' | 'strength' | 'recent' | 'name';
 
 /**
  * The People page's list: search, one filter, one sort. `activeChat` is the people with a non-archived chat, `quiet`
  * the people whose chat went quiet. A target company matches by its name as typed or normalized ("McKinsey" covers
- * "McKinsey & Company").
+ * "McKinsey & Company"). `stageRank` (for the `open` sort): where each person's open chat stands in the pipeline,
+ * lowest first; someone with no open chat is not in it and comes after all who are (audit PP-26: the people the
+ * student is talking to were rows 93 to 95 of 95).
  */
 export function filterPeople<P extends Person>(
   people: P[],
@@ -123,11 +126,13 @@ export function filterPeople<P extends Person>(
     activeChat: Set<string>;
     targetNames: Set<string>;
     quiet?: Set<string>;
+    stageRank?: Map<string, number>;
   },
 ): P[] {
   const terms = searchTerms(opts.query ?? '');
   const filter = opts.filter ?? 'all';
   const sort = opts.sort ?? 'strength';
+  const place = (p: P) => opts.stageRank?.get(p.id) ?? Number.MAX_SAFE_INTEGER;
   // a typed search lists the best matches first ("dan" finds Daniel before Jordan); the chosen order breaks ties
   const ranks = new Map<string, number>();
   return people
@@ -160,10 +165,12 @@ export function filterPeople<P extends Person>(
         // cold pitches stay in the list, after everyone else
         (isColdPitch(a) ? 1 : 0) - (isColdPitch(b) ? 1 : 0) ||
         (ranks.get(a.id) ?? 0) - (ranks.get(b.id) ?? 0) ||
-        (sort === 'strength'
-          ? b.strength - a.strength
-          : sort === 'recent'
-            ? (lastTouch(b) ?? '').localeCompare(lastTouch(a) ?? '')
-            : a.displayName.localeCompare(b.displayName)),
+        (sort === 'open'
+          ? place(a) - place(b) || b.strength - a.strength
+          : sort === 'strength'
+            ? b.strength - a.strength
+            : sort === 'recent'
+              ? (lastTouch(b) ?? '').localeCompare(lastTouch(a) ?? '')
+              : a.displayName.localeCompare(b.displayName)),
     );
 }

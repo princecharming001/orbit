@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CompaniesView, companyCount } from './CompaniesView';
+import { CompaniesView, companiesSummary, companyCount } from './CompaniesView';
 import type { ChatRow } from './PipelineBoard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,6 +52,18 @@ describe('the Companies view says what its count counts (PP-12)', () => {
     expect(rows[0]!.textContent).toContain('Figma');
     expect(rows[0]!.textContent).toContain('2 in your pipeline');
     expect(rows[1]!.textContent).toContain('1 in your pipeline');
+  });
+
+  it('the line under the title says how many chats at how many companies (PP-26)', () => {
+    const rows = [row(1, 'Figma', 'identified'), row(2, 'Figma', 'replied'), row(3, 'Stripe', 'identified')];
+    expect(companiesSummary(rows)).toBe('3 in your pipeline at 2 companies');
+    expect(companiesSummary([rows[0]!])).toBe('1 in your pipeline at 1 company');
+    expect(companiesSummary([])).toBe('0 in your pipeline at 0 companies');
+    const none = {
+      ...row(4, '', 'identified'),
+      person: { ...row(4, '', 'identified').person, currentOrganizationRaw: undefined },
+    };
+    expect(companiesSummary([none])).toBe('1 in your pipeline at 0 companies');
   });
 
   it('with only closed chats hidden, an empty view says where they went', async () => {

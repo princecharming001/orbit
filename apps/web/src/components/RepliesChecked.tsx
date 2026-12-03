@@ -54,6 +54,17 @@ export function LinePill({
 }
 
 /**
+ * What a check the student asked for found, in a few words for the end of the line: "Nothing new", or how many chats
+ * it moved (a reply read, a meeting over). Timed checks say nothing, so the line stays short (audit PP-28: Check now
+ * flipped to "Checked just now" with no word of what changed).
+ */
+export function checkResult(state?: Pick<ReplyCheckState, 'moved' | 'reason'>): string | undefined {
+  if (state?.reason !== 'manual') return undefined;
+  const n = state.moved;
+  return n > 0 ? `${n} chat${n === 1 ? '' : 's'} moved` : 'Nothing new';
+}
+
+/**
  * "Checked for replies 2 min ago · Check now": when Orbit last read Gmail, the calendar and LinkedIn for this
  * student, and a way to read them again this second. Shown under the board's title and in Drafts. With nothing
  * connected there is nothing to check, and the line says so instead (`fallback`), or shows nothing.
@@ -133,12 +144,13 @@ export function RepliesChecked({
     );
   }
   const problem = state?.problems?.[0];
+  const result = checking ? undefined : checkResult(state);
   return (
     <span
       className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-3', className)}
       data-testid="replies-checked"
     >
-      <span className="inline-flex items-center gap-1.5">
+      <span className="inline-flex items-center gap-1.5" aria-live="polite">
         <span
           aria-hidden
           className={cx(
@@ -152,6 +164,12 @@ export function RepliesChecked({
           <span data-testid="replies-checked-at">Checked for replies {checkedAgo(state.checkedAt, now)}</span>
         ) : (
           <span>Not checked for replies yet</span>
+        )}
+        {result && (
+          <span data-testid="replies-result">
+            <span aria-hidden>· </span>
+            {result}
+          </span>
         )}
       </span>
       {problem && !checking && (

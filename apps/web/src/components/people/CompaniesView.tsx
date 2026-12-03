@@ -23,6 +23,17 @@ interface Group {
 /** What a company's count says it counts: the people with a chat here, not everyone the student knows there. */
 export const companyCount = (n: number) => `${n} in your pipeline`;
 
+/** The line under the page's title in this view: how many chats, at how many companies (audit PP-26). */
+export function companiesSummary(rows: ChatRow[]): string {
+  const keys = new Set<string>();
+  for (const { person } of rows) {
+    const key = person.currentOrganizationId ?? person.currentOrganizationRaw;
+    if (key) keys.add(key);
+  }
+  const n = keys.size;
+  return `${companyCount(rows.length)} at ${n} ${n === 1 ? 'company' : 'companies'}`;
+}
+
 /**
  * The chats grouped by company: who is there, how far each chat has got (one bar, a segment per stage), and when
  * anything last happened. A row opens to the people themselves. `closedHidden`: chats left out because Show closed is
