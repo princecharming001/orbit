@@ -827,7 +827,10 @@ export interface CompanyReach {
   former: { person: Person; strength: number; endedAt?: string }[];
   /** alumni among `direct` (same people; the map shows them as a badge rather than a second list) */
   alumni: { person: Person; strength: number }[];
+  /** the three strongest routes through someone closer to people there the student knows only slightly, or not yet */
   twoHop: { target: Person; path: ReachPath }[];
+  /** every such route, strongest first (ten at most at a big company): the Map's panel lists them behind "Show all" */
+  twoHopAll: { target: Person; path: ReachPath }[];
   /**
    * Plan 23 §4.2: everyone there now in one list, each with their team, whether they are an alum, and the way in as
    * the Map shows it (a direct tie's score, the best warm route, or cold), sorted by team and then by route score.
@@ -1130,6 +1133,7 @@ export async function reachCompany(
     former,
     alumni,
     twoHop: twoHop.slice(0, 3),
+    twoHopAll: twoHop,
     people: companyPeople(
       g,
       [...direct, ...saved].map((d) => d.person),

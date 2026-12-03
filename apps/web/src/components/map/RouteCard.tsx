@@ -9,14 +9,13 @@
  */
 import type { Person, ReachHop } from '@orbit/core';
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
-import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { userTieWeight, type WarmReachPath } from '../../engine/graph';
 import { Avatar, cx } from '../../ui';
+import { firstOf, RouteChain } from './RouteChain';
 import { StrengthRing, strengthWord } from './StrengthRing';
 
-const firstOf = (p: Person | undefined) => p?.firstName || p?.displayName || '…';
 const capFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -203,35 +202,7 @@ export function RouteCard({
         </>
       ) : (
         <div className="flex items-center gap-3">
-          <ol className="min-w-0 flex-1 flex items-center flex-wrap gap-x-1.5 gap-y-1 text-[12.5px]">
-            <li className="inline-flex items-center h-[22px] px-2 rounded-full bg-ink text-white text-[11px] font-medium">
-              You
-            </li>
-            {path.hops.map((h, k) => {
-              const p = named(h.toId);
-              return (
-                <li key={k} className="inline-flex items-center gap-1.5 min-w-0" data-testid="reach-hop">
-                  <ChevronRight size={13} className="text-ink-3 shrink-0" aria-hidden />
-                  <Avatar name={p?.displayName ?? '…'} src={p?.photoUrl} id={p?.id ?? h.toId} size={22} />
-                  {p ? (
-                    <Link
-                      to={`/people/${p.id}`}
-                      className="text-ink hover:underline truncate"
-                      title={`${p.displayName}: ${h.text}`}
-                      data-name={p.displayName}
-                      data-testid="reach-hop-name"
-                    >
-                      {firstOf(p)}
-                    </Link>
-                  ) : (
-                    <span className="text-ink" data-testid="reach-hop-name">
-                      …
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+          <RouteChain hops={path.hops} named={named} />
           {ring}
         </div>
       )}

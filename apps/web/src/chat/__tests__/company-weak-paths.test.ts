@@ -99,6 +99,7 @@ describe('a company whose only ways in are faint', { timeout: 60_000 }, () => {
       former: [],
       alumni: [],
       twoHop: [],
+      twoHopAll: [],
       people: [
         row(blaise, {
           kind: 'warm',
@@ -145,6 +146,7 @@ describe('a company whose only ways in are faint', { timeout: 60_000 }, () => {
       former: [],
       alumni: [],
       twoHop: [],
+      twoHopAll: [],
       people: [row(blaise, { kind: 'direct', score: 0.6, band: 'strong', line: 'You know Blaise directly' })],
     } satisfies Omit<CompanyReach, 'org'>;
     const env = await execute('find_routes', { company: 'Triumph Arcade' }, makeCtx(user));

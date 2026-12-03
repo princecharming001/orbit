@@ -216,7 +216,11 @@ describe('with the demo network', () => {
     let checked = 0;
     for (const name of ['Stripe', 'Google', 'Figma', 'Linear', 'Vercel']) {
       const c = await reachCompany(user.id, name);
-      for (const t of c.twoHop) {
+      // the three strongest, and every one of them behind "Show all", strongest first
+      expect(c.twoHop).toEqual(c.twoHopAll.slice(0, 3));
+      const scores = c.twoHopAll.map((t) => t.path.score);
+      expect(scores).toEqual([...scores].sort((a, b) => b - a));
+      for (const t of c.twoHopAll) {
         // Reach for one person also asks LinkedIn for their mutuals, which a company's list does not do per person
         const first = (await reachPerson(user.id, t.target.id, 3, { external: false }))[0]!;
         expect(t.path.hops.map((h) => h.toId)).toEqual(first.hops.map((h) => h.toId));
