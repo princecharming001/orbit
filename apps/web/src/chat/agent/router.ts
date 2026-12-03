@@ -19,6 +19,7 @@ import {
   sharedName,
   shortVersion,
   splitCompanies,
+  termAsked,
   usableCompany,
 } from './routerAsks';
 import { followUp, pronounChoices, resolveReferences } from './routerFollowUp';
@@ -1947,7 +1948,12 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     const section = findPlaybookSection(text);
     // the thread draws a playbook lookup as one quiet line, so the short version is the answer itself, in words
     if (section)
-      return viaTool('lookup_playbook', { topic: text }, shortVersion(section.body), 'check the playbook');
+      return viaTool(
+        'lookup_playbook',
+        { topic: text },
+        shortVersion(section.body, undefined, termAsked(text)),
+        'check the playbook',
+      );
   }
 
   // something the student told Orbit about themselves, not a request: acknowledged, not "I didn't catch that".

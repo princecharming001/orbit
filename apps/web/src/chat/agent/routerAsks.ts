@@ -180,7 +180,21 @@ export function organizationIn(text: string, known: readonly string[] = []): str
 }
 
 /** The first paragraph's opening sentences, within a few dozen words: the playbook's short version, said in words. */
-export function shortVersion(body: string, maxWords = 42): string {
+export function shortVersion(body: string, maxWords = 42, term?: string): string {
+  // a glossary line is "Term: what it means." sentence after sentence: a question about one word gets that sentence
+  if (term) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const defines = new RegExp(`^${escaped}(?:\\s*\\([^)]*\\))?(?:\\s+or\\s+[^:]+)?\\s*:`, 'i');
+    const found = body
+      .split(/(?<=[.?!])\s+/)
+      .map((s) => s.trim())
+      .find((s) => defines.test(s));
+    if (found)
+      return found
+        .split(/\s+/)
+        .slice(0, maxWords + 8)
+        .join(' ');
+  }
   const para =
     body
       .split(/\n\s*\n/)
@@ -194,6 +208,16 @@ export function shortVersion(body: string, maxWords = 42): string {
     out = next;
   }
   return out || `${sentences[0]!.split(/\s+/).slice(0, maxWords).join(' ')}.`;
+}
+
+/** The word a question asks the meaning of: "what is a superday" gives "superday", "what does OA mean" gives "OA". */
+export function termAsked(text: string): string | undefined {
+  const m =
+    /^(?:what(?:'s| is| are)|whats|define|what does)\s+(?:an?\s+|the\s+)?(.+?)(?:\s+mean)?\s*\??$/i.exec(
+      text.trim(),
+    );
+  const term = m?.[1]?.trim();
+  return term && term.split(/\s+/).length <= 4 ? term : undefined;
 }
 
 /**

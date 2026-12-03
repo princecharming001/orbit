@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { clearPrefs } from '../../integrations/prefs';
 import type { MatchablePerson } from '../agent/people-match';
 import { type RouterContext, type RouterIntent, routeUtterance } from '../agent/router';
+import { termAsked } from '../agent/routerAsks';
 import type { ThreadContext } from '../agent/routerThread';
 import { CAPABILITIES } from '../capabilities';
 import { registry } from '../registry';
@@ -52,8 +53,18 @@ describe('a how-it-works question is answered in words', () => {
     expect(lead(i)).not.toMatch(/[—–!]/);
   });
 
-  it('what is a superday says what a superday is', () => {
-    expect(lead(run('what is a superday'))).toMatch(/superday/i);
+  it('what is a superday says what a superday is, in the glossary line that defines it', () => {
+    expect(lead(run('what is a superday'))).toMatch(/^Superday: a bank's final round/);
+    expect(lead(run('what does OA mean'))).toMatch(/^OA \(online assessment\): a timed test/);
+    expect(lead(run('what is a SAFE'))).toMatch(/^SAFE: a simple agreement/);
+  });
+
+  it('the word a question asks about', () => {
+    expect(termAsked('what is a superday')).toBe('superday');
+    expect(termAsked("what's the carry")).toBe('carry');
+    expect(termAsked('what does OA mean')).toBe('OA');
+    expect(termAsked('what is the difference between a seed and series a round for me')).toBeUndefined();
+    expect(termAsked('how does vc recruiting work')).toBeUndefined();
   });
 });
 
@@ -116,7 +127,7 @@ describe('small talk nudges once per conversation', () => {
 describe('Friends without an account says so and opens its own page', () => {
   it('no account: a line and the Friends page', () => {
     const i = run('who are my friends on orbit');
-    expect(i).toMatchObject({ kind: 'text', href: '/friends' });
+    expect(i).toMatchObject({ kind: 'tool', tool: 'open_page', input: { page: 'friends' } });
     expect(lead(i)).toBe('Friends needs an Orbit account. The Friends page says how it works.');
     expect(lead(i)).not.toMatch(/this copy of Orbit/i);
   });

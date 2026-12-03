@@ -2235,6 +2235,7 @@ const PAGES = {
   person: '/people/:id',
   company: '/companies/:id',
   map: '/map',
+  friends: '/friends',
   reach: '/map?reach=1',
   discover: '/discover',
   // plan 44: roles that fit (only while Roles is on for the student)

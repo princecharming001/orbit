@@ -334,11 +334,13 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
     // Friends works with an Orbit account: without one, the page that says how, never a link to somewhere else
     return h.account
       ? h.viaTool('list_friends', {}, undefined, 'list friends')
-      : {
-          kind: 'text',
-          text: 'Friends needs an Orbit account. The Friends page says how it works.',
-          href: '/friends',
-        };
+      : // open_page draws the link (a text answer's own link is not drawn in the thread)
+        h.viaTool(
+          'open_page',
+          { page: 'friends' },
+          'Friends needs an Orbit account. The Friends page says how it works.',
+          'open Friends',
+        );
   {
     const m = text.match(/^who do i know at (.+?) through (?:a )?friends?\??$/i);
     if (m) return h.viaTool('list_friends', { company: m[1]!.trim() }, undefined, 'list friends');
