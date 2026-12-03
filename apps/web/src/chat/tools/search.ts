@@ -25,7 +25,7 @@ import { z } from '../../zod';
 import { clarifyResult } from '../clarify';
 import type { ResultEnvelope, ToolContext } from '../types';
 import { defineTool, err, ok } from './_shared';
-import { readDraftAsk } from '../agent/draftAsk';
+import { draftAskRedirect } from './draftAskGuard';
 import { searchPeople } from './read';
 
 /**
@@ -855,10 +855,6 @@ export function resetTurnSearchesForTests(): void {
   turnSearches.clear();
 }
 
-/** What a draft request gets from a search tool: the way to the one tool that answers it. */
-export const DRAFT_ASK_REDIRECT =
-  'The student asked for drafts, not a list of people. Call draft_to_matching once with these filters: it searches, picks the people and writes the drafts in one step. Show no search.';
-
 async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnvelope> {
   // switched off (engine/flags): the plain name, company and title search, on the words the spec names
   if (!(await flagOn('networkSearch'))) {
@@ -936,7 +932,8 @@ export const searchNetwork = defineTool({
   async execute(input, ctx) {
     if (ctx.caller !== 'llm') return runSearch(specOfFlat(input), ctx);
     // a request for drafts ("draft messages to the bankers I know") is one draft_to_matching call: no list is shown
-    if (ctx.said && readDraftAsk(ctx.said)) return err(DRAFT_ASK_REDIRECT);
+    const elsewhere = draftAskRedirect(ctx);
+    if (elsewhere) return elsewhere;
     // never a criterion the student did not state: their own school is not part of "bankers I know"
     return runSearch(specOfFlat(withoutUnstatedSchool(input, await studentWordsInChat(ctx))), ctx);
   },

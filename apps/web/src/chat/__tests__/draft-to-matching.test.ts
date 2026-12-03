@@ -20,12 +20,8 @@ import { routerContextFor } from '../agent/routerContext';
 import { STABLE_SYSTEM_VERSION, stableSystemText } from '../agent/system';
 import { execute, registry } from '../registry';
 import { type FakeAnthropic, messageRequests, type ScriptTurn, scriptedFetch } from '../test/fakeAnthropic';
-import {
-  DRAFT_ASK_REDIRECT,
-  resetTurnSearchesForTests,
-  type FlatSearch,
-  withoutUnstatedSchool,
-} from '../tools/search';
+import { DRAFT_ASK_REDIRECT, resetDraftAskGuardForTests } from '../tools/draftAskGuard';
+import { type FlatSearch, resetTurnSearchesForTests, withoutUnstatedSchool } from '../tools/search';
 import type { ChatEngine, ResultEnvelope, TurnEvent } from '../types';
 import { readDrafts, readSkipped } from '../ui/cards/shapes';
 import { makeCtx, NOW } from './helpers';
@@ -207,6 +203,7 @@ async function freshDemo(): Promise<void> {
   await clearPrefs();
   resetSearchSetsForTests();
   resetTurnSearchesForTests();
+  resetDraftAskGuardForTests();
   user = await loadDemo({ reset: true, now: NOW });
 }
 
@@ -415,6 +412,33 @@ describe('with the model: the same answer, and no way to show a search for a dra
     expect(t.envs[0]!.summary).toBe(DRAFT_ASK_REDIRECT);
     expect(t.envs.some((e) => e.kind === 'people_table')).toBe(false);
     expect((await draftsOf(t.envs[1]!)).every((d) => d.channel === 'linkedin')).toBe(true);
+  });
+
+  it('one draft to someone the model picked is refused the same way, until the one tool has answered', async () => {
+    const said = 'draft linkedin messages to the bankers I know well enough to ask';
+    const ctx = llm(said);
+    const diego = await personNamed('Diego Silva');
+    const single = await execute('create_draft', { personId: diego.id }, ctx);
+    expect(single.kind).toBe('error');
+    expect(single.summary).toBe(DRAFT_ASK_REDIRECT);
+    const many = await execute('create_drafts', { personIds: [diego.id] }, { ...ctx, toolUseId: 'toolu_many' });
+    expect(many.summary).toBe(DRAFT_ASK_REDIRECT);
+    const env = await execute(
+      'draft_to_matching',
+      { ask: said, channel: 'linkedin', roles: ['banking'] },
+      { ...ctx, toolUseId: 'toolu_match' },
+    );
+    expect(env.kind, env.summary).toBe('drafts');
+    // after it, a draft for one person in the same turn is the model's to add
+    const after = await execute(
+      'create_draft',
+      { personId: diego.id, channel: 'linkedin' },
+      { ...ctx, toolUseId: 'toolu_after' },
+    );
+    expect(after.kind, after.summary).toBe('draft');
+    // a message to a named person was never a draft ask
+    const named = await execute('create_draft', { personId: diego.id }, llm('draft a note to Diego Silva'));
+    expect(named.kind).toBe('draft');
   });
 
   it('a research ask still returns the people', async () => {

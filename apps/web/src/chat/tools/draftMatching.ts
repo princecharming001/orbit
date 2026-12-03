@@ -17,6 +17,7 @@ import { runNetworkSearch } from '../../engine/networkSearch';
 import { climbLadder } from '../../engine/networkSearch/ladder';
 import { z } from '../../zod';
 import { defineTool, err, ok, type PersonRef, personRef } from './_shared';
+import { draftAskAnswered } from './draftAskGuard';
 import { channelInput, draftFor, draftOut, storedChannel } from './drafts';
 import {
   askedFor,
@@ -106,6 +107,8 @@ export const draftToMatching = defineTool({
   async execute(given, ctx) {
     if (!(await flagOn('networkSearch')))
       return err('Searching your network is switched off right now. Name the people and I can draft to each.');
+    // this turn's draft ask is answered here: a follow-up call (a draft for someone left out) may run after it
+    if (ctx.caller === 'llm') draftAskAnswered(ctx);
     const channel = storedChannel(given.channel);
     const { channel: _c, count: _n, kind: _k, ...filters } = given;
     // closest first, and never a criterion the student did not state (their own school is not part of "bankers")

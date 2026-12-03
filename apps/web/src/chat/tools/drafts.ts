@@ -54,6 +54,7 @@ import {
   toModel,
   wrapped,
 } from './_shared';
+import { draftAskRedirect } from './draftAskGuard';
 
 export const KINDS = Object.keys(MESSAGE_KIND_LABELS) as [MessageKind, ...MessageKind[]];
 
@@ -237,6 +238,9 @@ export const createDraft = defineTool({
   ],
   progress: 'Writing the draft',
   async execute(input, ctx) {
+    // "draft messages to the bankers I know" is draft_to_matching's: never one draft to someone the model picked
+    const elsewhere = draftAskRedirect(ctx);
+    if (elsewhere) return elsewhere;
     const person = await requirePerson(ctx, input.personId);
     if (person.hiddenAt)
       throw new Error(`${person.displayName} is hidden. Show them again before writing to them.`);
@@ -410,6 +414,8 @@ export const createDrafts = defineTool({
   capabilities: ['draft_start_message', 'person_write_to'],
   progress: 'Writing the drafts',
   async execute(input, ctx) {
+    const elsewhere = draftAskRedirect(ctx);
+    if (elsewhere) return elsewhere;
     const drafted: { draft: OutboundMessage; reopened: boolean; note?: string }[] = [];
     const skipped: { person: ReturnType<typeof personRef>; why: string }[] = [];
     const channel = storedChannel(input.channel);
