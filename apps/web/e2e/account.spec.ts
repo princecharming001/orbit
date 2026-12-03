@@ -839,7 +839,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       );
       const rhea = rows.filter({ hasText: 'Rhea Kapoor' });
       await expect(rhea.getByRole('link', { name: 'Saved, open' })).toBeVisible();
-      await toasts.getByRole('button', { name: 'Undo' }).click();
+      await toasts.getByRole('button', { name: 'Undo' }).last().click();
       await expect(toasts).toContainText('Not saved. 2 people are out of People.');
       await expect(rhea.getByTestId('find-add')).toHaveText('Connect');
       // Add to pipeline: everyone at To contact, the new ones saved first, and it says so with Undo
@@ -849,7 +849,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(toasts).toContainText('Added 4 people to your pipeline, under To contact.', {
         timeout: 30_000,
       });
-      await expect(toasts.getByRole('button', { name: 'Undo' })).toBeVisible();
+      await expect(toasts.getByRole('button', { name: 'Undo' }).last()).toBeVisible();
       // a second time, everyone is on it already: the line is greyed and says so
       await page.getByTestId('find-act').click();
       await expect(page.getByTestId('find-act-pipeline')).toHaveText('Add to pipelineOn it');

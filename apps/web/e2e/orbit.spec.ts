@@ -1304,6 +1304,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await page
       .getByTestId('toasts')
       .getByRole('button', { name: /^undo$/i })
+      .last()
       .click();
     await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: who })).toBeVisible();
   });
@@ -1624,7 +1625,7 @@ test.describe('Setup without Google', () => {
     await expect(page.getByTestId('fact-conflict')).toHaveCount(2);
     await page.getByRole('button', { name: 'Delete fact: She grew up in Chicago' }).click();
     await expect(page.getByTestId('fact-conflict')).toHaveCount(0);
-    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).click();
+    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
     await expect(page.getByRole('button', { name: 'Delete fact: She grew up in Chicago' })).toBeVisible();
     await expect(page.getByTestId('fact-conflict')).toHaveCount(2);
   });
@@ -1674,7 +1675,7 @@ async function addByHand(
   await page.getByTestId('add-person-save').click();
   // added to the Pipeline: the toast says where, with Undo, and their card opens their page
   await expect(page.getByTestId('toasts')).toContainText(`Added ${name} to your pipeline, under To contact.`);
-  await expect(page.getByTestId('toasts').getByRole('button', { name: 'Undo' })).toBeVisible();
+  await expect(page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last()).toBeVisible();
   await page.goto('people?view=list');
   await page.getByRole('link', { name }).first().click();
   await expect(page).toHaveURL(/\/people\//);
@@ -2580,6 +2581,7 @@ test.describe('Usability round 6', () => {
     await page
       .getByTestId('toasts')
       .getByRole('button', { name: /^undo$/i })
+      .last()
       .click();
     await expect(page.getByTestId('toasts')).toContainText(/not sent after all/i);
     await page.goto('inbox');
@@ -2687,6 +2689,7 @@ test.describe('People holds the board and the list; Drafts holds the day', () =>
     await page
       .getByTestId('toasts')
       .getByRole('button', { name: /^undo$/i })
+      .last()
       .click();
     await expect(stage).toHaveValue(from);
   });
@@ -2869,7 +2872,7 @@ test.describe('Discover: a feed of new people', () => {
       `Saved ${saved.split(' ')[0]} to People. Not added to your pipeline.`,
       { timeout: 15_000 },
     );
-    await expect(page.getByTestId('toasts').getByRole('button', { name: 'Undo' })).toBeVisible();
+    await expect(page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last()).toBeVisible();
     await expect(cards.filter({ hasText: saved })).toHaveCount(0);
     await page.goto('people?view=list');
     await expect(page.getByRole('link', { name: saved }).first()).toBeVisible();

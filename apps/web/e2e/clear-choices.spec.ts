@@ -67,7 +67,7 @@ test.describe('Add a person is a choice', () => {
     await page.getByTestId('add-person-email').fill('ines.calloway@example.com');
     await page.getByTestId('add-person-save-only').click();
     await expect(page.getByTestId('toasts')).toContainText('Saved Ines Calloway to People.');
-    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).click();
+    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
     await expect.poll(() => personNamed(page, 'Ines Calloway')).toBeNull();
   });
 
@@ -83,7 +83,7 @@ test.describe('Add a person is a choice', () => {
       'Added Tobias Renner to your pipeline, under To contact.',
     );
     expect(await personNamed(page, 'Tobias Renner')).toMatchObject({ chats: ['identified'] });
-    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).click();
+    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
     await expect.poll(() => personNamed(page, 'Tobias Renner')).toBeNull();
     await page.goto('pipeline');
     await expect(page.locator('[data-testid^="chat-card-"]').first()).toBeVisible();
