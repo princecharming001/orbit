@@ -74,7 +74,7 @@ export function PersonMore({ person, onFindIntro }: { person: Person; onFindIntr
         >
           More <ChevronDown size={14} aria-hidden />
         </summary>
-        <div className="pop-in absolute right-0 z-20 mt-1 w-72 rounded-[var(--radius-card)] border border-line bg-canvas p-1.5 shadow-[var(--shadow-card)]">
+        <div className="pop-in absolute right-0 z-20 mt-1 w-72 rounded-[var(--radius-card)] border border-line bg-canvas p-1.5 shadow-[var(--shadow-card)] max-sm:fixed max-sm:inset-x-4 max-sm:w-auto max-sm:max-h-[50dvh] max-sm:overflow-y-auto max-sm:overscroll-contain">
           <MenuItem
             label="Find an intro"
             hint={`Who you know that could introduce you to ${first}`}

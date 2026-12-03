@@ -148,10 +148,9 @@ describe('a search reaches what the row shows (PL-27)', () => {
       person('Alum Patel', { currentTitle: 'Analyst', currentOrganizationRaw: 'Ramp' }),
       person('Zed Quinn', { isAlumni: true, currentTitle: 'Analyst', currentOrganizationRaw: 'Ramp' }),
     ];
-    expect(ids(filterPeople(both, { query: 'alum', activeChat: new Set(), targetNames: new Set() }))).toEqual([
-      'Alum Patel',
-      'Zed Quinn',
-    ]);
+    expect(ids(filterPeople(both, { query: 'alum', activeChat: new Set(), targetNames: new Set() }))).toEqual(
+      ['Alum Patel', 'Zed Quinn'],
+    );
   });
 });
 

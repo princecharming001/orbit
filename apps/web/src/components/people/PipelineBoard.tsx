@@ -595,7 +595,8 @@ function CardWhen({
         Chat {chatTimeLabel(meetingAt)}
         <button
           type="button"
-          className="underline underline-offset-2 hover:text-ink"
+          // on a phone the tap area reaches 44 px (a pseudo-element past the words), so the card does not grow
+          className="relative underline underline-offset-2 hover:text-ink max-sm:before:absolute max-sm:before:-inset-x-3 max-sm:before:-inset-y-3.5 pointer-coarse:before:absolute pointer-coarse:before:-inset-x-3 pointer-coarse:before:-inset-y-3.5"
           onClick={onSetTime}
           aria-label="Change the time"
         >
@@ -607,7 +608,7 @@ function CardWhen({
         <span className="text-warn">Time not set</span>
         <button
           type="button"
-          className="h-6 px-2 rounded-full border border-line text-ink-2 hover:bg-canvas-2"
+          className="relative h-6 px-2 rounded-full border border-line text-ink-2 hover:bg-canvas-2 max-sm:before:absolute max-sm:before:-inset-x-2 max-sm:before:-inset-y-2.5 pointer-coarse:before:absolute pointer-coarse:before:-inset-x-2 pointer-coarse:before:-inset-y-2.5"
           onClick={onSetTime}
           data-testid="chat-card-set-time"
         >

@@ -78,7 +78,9 @@ describe('a row is the same height whatever the name, company or title (PL-28, N
     expect(name.className).toContain('line-clamp-2');
     expect(name.getAttribute('title')).toBe(long.displayName);
     // the company and the title are cut the same way, whole on hover
-    const cell = host.querySelector<HTMLElement>('[data-testid="people-table"] tbody tr td:nth-child(2) > span')!;
+    const cell = host.querySelector<HTMLElement>(
+      '[data-testid="people-table"] tbody tr td:nth-child(2) > span',
+    )!;
     expect(cell.getAttribute('title')).toContain(long.currentTitle!);
     expect(cell.getAttribute('title')).toContain(long.currentOrganizationRaw!);
     expect(cell.innerHTML).toContain('line-clamp-2');

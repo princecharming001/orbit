@@ -1207,7 +1207,11 @@ export function DraftEditor({
           // a reply keeps its thread's subject: shown, not editable
           <div className="flex items-center gap-3 border-b border-line-2 py-2 text-[14px]">
             <span className="w-[62px] shrink-0 text-[13px] text-ink-3">Subject</span>
-            <span className="min-w-0 flex-1 truncate font-medium" title={envelope.subject} data-testid="draft-subject-kept">
+            <span
+              className="min-w-0 flex-1 truncate font-medium"
+              title={envelope.subject}
+              data-testid="draft-subject-kept"
+            >
               {envelope.subject}
             </span>
           </div>
