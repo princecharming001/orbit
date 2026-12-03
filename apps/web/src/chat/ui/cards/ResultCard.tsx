@@ -266,7 +266,7 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
     case 'company':
       return <CompanyCard env={env} actions={actions} />;
     case 'settings':
-      return <SettingsCard env={env} />;
+      return <SettingsCard env={env} actions={actions} />;
     case 'setting':
       return <SettingLinkCard env={env} />;
     case 'import':
@@ -1551,11 +1551,12 @@ function NoteCard({ env, actions }: { env: ResultEnvelope; actions: CardActions 
     <GlassCard kind="note">
       <CardHead
         lead={
-          n.person ? (
+          n.person && !n.unmatched ? (
             <Avatar name={n.person.displayName} src={n.person.photoUrl} id={n.person.id} size={24} />
           ) : undefined
         }
-        title={n.person ? `Note on ${n.person.displayName}` : 'Note saved'}
+        // a guess is not a filing: "Note on Ethan Park" over "not on a person yet" said both (V-16c)
+        title={n.person && !n.unmatched ? `Note on ${n.person.displayName}` : 'Note saved'}
         chip={n.when ? <span className="text-[12.5px] text-ink-3 shrink-0">{n.when}</span> : undefined}
         href={env.href}
       />
@@ -1910,9 +1911,10 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
 
 // ---------- settings, import, prep, list ----------
 
-function SettingsCard({ env }: { env: ResultEnvelope }) {
+function SettingsCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
   const changes = readSettings(env.data);
   const fold = useFold(changes, 8);
+  const steps = cardSteps('manage_target_company', env);
   if (!changes.length) return <Summary env={env} />;
   return (
     <GlassCard kind="settings">
@@ -1929,6 +1931,7 @@ function SettingsCard({ env }: { env: ResultEnvelope }) {
         ))}
       </dl>
       {fold.more}
+      <NextSteps steps={steps} send={actions.send} />
     </GlassCard>
   );
 }

@@ -395,6 +395,14 @@ function expectHuman(utterance: string, r: RouterIntent, text: string) {
   expect(words(text), label).toBeLessThanOrEqual(48);
 }
 
+describe('a thinking-aloud "hmm" is given room, not agreed with (V-16b)', () => {
+  it.each(['Hmm', 'hmm', 'hm', 'Hmmm'])('%s is never answered "Yeah."', (u) => {
+    const text = say(u).text;
+    expect(text, u).not.toMatch(/^Yeah\b/);
+    expect(text, u).toMatch(/^(?:Take your time|No rush)\./);
+  });
+});
+
 describe('Orbi on the no-key router: small talk', () => {
   it('covers well over a hundred ways students talk', () => {
     expect(new Set(ALL_SOCIAL).size).toBe(ALL_SOCIAL.length);
@@ -439,9 +447,11 @@ describe('Orbi on the no-key router: small talk', () => {
         }
   });
 
-  it('introduces itself as Orbi and says plainly it runs on simple rules, never claiming an AI that is off', () => {
-    for (const u of IDENTITY) expect(say(u).text, u).toMatch(/Orbi/);
-    for (const u of AM_I_A_BOT) expect(say(u).text, u).toMatch(/\bAI\b|Orbi/);
+  it("introduces itself as Orbit's helper (the app is Orbit, never a second name) and says plainly it runs on simple rules, never claiming an AI that is off", () => {
+    for (const u of IDENTITY) expect(say(u).text, u).toMatch(/Orbit/);
+    for (const u of AM_I_A_BOT) expect(say(u).text, u).toMatch(/\bAI\b|Orbit/);
+    for (const u of [...IDENTITY, ...AM_I_A_BOT, 'whats good who are you', 'what model are you'])
+      expect(say(u).text, u).not.toMatch(/\bOrbi\b/);
     for (const u of [...IDENTITY, ...AM_I_A_BOT]) {
       // the no-key router has no model behind it: it never says it is an AI, only that it is not using one
       expect(say(u).text, u).not.toMatch(
@@ -465,7 +475,7 @@ describe('Orbi on the no-key router: small talk', () => {
     expect(say('good morning').text).toMatch(/^Good morning Alex\. /);
     expect(say('hola').text).toMatch(/^Hola Alex\. /);
     expect(say('whats good who are you').text).toMatch(
-      /^(?:Hey, not (?:much|a lot)|Not much)\. (?:I'm Orbi, Orbit's helper|Orbi, Orbit's helper)/,
+      /^(?:Hey, not (?:much|a lot)|Not much)\. (?:I'm Orbit's helper|Orbit's helper here)/,
     );
     expect(say('wsp').options.map((o) => o.label)).toEqual(['Show me', 'Not now']);
   });

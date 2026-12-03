@@ -10,6 +10,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { wipeDatabase } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
+import { addPersonByHand } from '../../engine/people';
 import { SessionProvider } from '../../state/session';
 import { ToastProvider } from '../../ui';
 import { execute } from '../registry';
@@ -113,6 +114,38 @@ describe('the add card asks where they met', () => {
     };
     const m = await mount(block);
     expect(m.host.querySelector('[data-testid="person-ask"]')).toBeNull();
+    m.unmount();
+  });
+});
+
+describe('a note card never says it is on a person when it is only a guess (V-16c)', () => {
+  it('"Ethan likes rock climbing" with no name given is titled Note saved, and the sentence asks who it is about', async () => {
+    const ethan = (await addPersonByHand(user.id, { name: 'Ethan Park', company: 'Datadog' }, user.school))!
+      .person;
+    const env = await execute(
+      'add_note',
+      { text: 'Ethan likes rock climbing' },
+      makeCtx(user, { caller: 'router' }),
+    );
+    expect(env.kind).toBe('note');
+    expect(env.summary).not.toMatch(/not on a person yet/);
+    const unmatched =
+      (env.data as { ui?: { matchStatus?: string } } | undefined)?.ui?.matchStatus === 'unmatched';
+    const block: ToolBlock = {
+      type: 'tool',
+      toolUseId: 'tn',
+      toolName: 'add_note',
+      envelope: env,
+      status: 'done',
+    };
+    const m = await mount(block);
+    const title = m.host.textContent ?? '';
+    expect(unmatched).toBe(true);
+    expect(env.summary).toBe(
+      "Saved in your notes. Is it about Ethan Park? Say yes and I will put it on Ethan's page.",
+    );
+    expect(title).toContain('Note saved');
+    expect(title).not.toContain('Note on Ethan Park');
     m.unmount();
   });
 });

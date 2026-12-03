@@ -154,6 +154,13 @@ export function routeWriting(
     if (m && has('manage_target_company')) {
       const company = m[1]!.trim();
       const set = routeUtterance(`I am interviewing at ${company}`, { ...ctx, thread: undefined });
+      if (set.kind === 'tool' && set.input.action === 'add')
+        // not a target yet: it is added first (and says so, with Undo on the card), then marked, then who they know
+        return {
+          ...set,
+          lead: `Congrats, that's big. ${company} was not on your targets, so I added it.`,
+          andThen: [`I am interviewing at ${company}`, `Who do I know at ${company}`],
+        };
       if (set.kind === 'tool')
         return {
           ...set,

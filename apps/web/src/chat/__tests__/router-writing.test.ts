@@ -562,4 +562,17 @@ describe('good news about a company (CA-25)', () => {
     );
     expect(r.kind === 'tool' && r.andThen).toEqual(['Who do I know at Stripe']);
   });
+
+  it('a company that is not a target yet is added first, and the line says so (V-16e)', () => {
+    const r = run('I got an interview at Stripe!', { targets: [] });
+    expect(toolOf(r)).toBe('manage_target_company');
+    expect(inputOf(r)).toMatchObject({ action: 'add', names: 'Stripe' });
+    expect(textOf(r)).toBe("Congrats, that's big. Stripe was not on your targets, so I added it.");
+    expect(textOf(r)).not.toMatch(/marked as interviewing/);
+    // then it is marked, then who they know there
+    expect(r.kind === 'tool' && r.andThen).toEqual([
+      'I am interviewing at Stripe',
+      'Who do I know at Stripe',
+    ]);
+  });
 });
