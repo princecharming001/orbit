@@ -58,10 +58,11 @@ describe('the line that says when Orbit last looked', () => {
     expect(rebuilt).toHaveBeenCalledTimes(1);
     // the page is still rebuilding: no second tap is offered
     expect($('replies-checking')).not.toBeNull();
-    expect($('replies-check-now')).toBeNull();
+    // the button stays, turning and not pressable, until the work is done
+    expect(($('replies-check-now') as HTMLButtonElement).disabled).toBe(true);
     await act(async () => done());
     await settle();
-    expect($('replies-check-now')).not.toBeNull();
+    expect(($('replies-check-now') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('the page’s work still runs when reading for replies failed', async () => {
@@ -73,7 +74,7 @@ describe('the line that says when Orbit last looked', () => {
     expect(rebuilt).toHaveBeenCalledTimes(1);
   });
 
-  it('a link of the page’s own sits on the same line, after a dot', async () => {
+  it('a button of the page’s own sits on the same line, after Check now', async () => {
     await show(
       <RepliesChecked
         more={
@@ -84,7 +85,7 @@ describe('the line that says when Orbit last looked', () => {
       />,
     );
     const line = $('replies-checked')!;
-    expect(line.textContent).toMatch(/Check now·Last week's review$/);
+    expect(line.textContent).toMatch(/Check nowLast week's review$/);
     expect(line.querySelector('[data-testid="drafts-last-review"]')).not.toBeNull();
   });
 

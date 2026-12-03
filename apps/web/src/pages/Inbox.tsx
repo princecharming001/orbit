@@ -7,7 +7,7 @@ import {
   warmUpProgress,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlarmClock, PenLine, Send } from 'lucide-react';
+import { AlarmClock, CalendarDays, PenLine, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
@@ -17,7 +17,7 @@ import { DraftsSplit } from '../components/DraftsSplit';
 import { NextActionStrip } from '../components/NextActionStrip';
 import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
-import { RepliesChecked } from '../components/RepliesChecked';
+import { LinePill, RepliesChecked } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { openWeekReview } from '../components/WeekReview';
@@ -359,14 +359,9 @@ export function InboxPage() {
             onChecked={visiblePeople > 0 ? rebuild : undefined}
             more={
               lastReview ? (
-                <button
-                  type="button"
-                  onClick={openWeekReview}
-                  className="underline underline-offset-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 rounded"
-                  data-testid="drafts-last-review"
-                >
+                <LinePill icon={CalendarDays} onClick={openWeekReview} data-testid="drafts-last-review">
                   Last week's review
-                </button>
+                </LinePill>
               ) : undefined
             }
           />

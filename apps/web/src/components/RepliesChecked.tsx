@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type LucideIcon, RefreshCw } from 'lucide-react';
+import { type ButtonHTMLAttributes, type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import {
@@ -14,6 +15,41 @@ import {
 import { subscribeSyncStatus, syncStatusNow } from '../engine/serverSync';
 import { useSession } from '../state/session';
 import { cx } from '../ui';
+
+/**
+ * A small rounded button for the line under a page's title (Check now, Last week's review): an outline pill with an
+ * icon, so it reads as something to press and not as more text. `spinning` turns the icon while the work runs.
+ */
+export function LinePill({
+  icon: Icon,
+  spinning,
+  className,
+  children,
+  ...rest
+}: { icon?: LucideIcon; spinning?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      className={cx(
+        'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-canvas px-2.5 text-[12.5px] font-medium text-ink-2 shadow-[var(--shadow-pill)] transition-colors',
+        'hover:border-ink-3/40 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+        'disabled:cursor-default disabled:opacity-70 disabled:hover:bg-canvas',
+        className,
+      )}
+    >
+      {Icon && (
+        <Icon
+          size={13}
+          strokeWidth={2}
+          aria-hidden
+          className={cx('shrink-0 text-ink-3', spinning && 'animate-spin motion-reduce:animate-none')}
+        />
+      )}
+      {children}
+    </button>
+  );
+}
 
 /**
  * "Checked for replies 2 min ago · Check now": when Orbit last read Gmail, the calendar and LinkedIn for this
@@ -59,8 +95,6 @@ export function RepliesChecked({
       setAfter(false);
     }
   };
-  const quiet =
-    'underline underline-offset-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 rounded';
   // "2 min ago" keeps up with the clock
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -72,81 +106,75 @@ export function RepliesChecked({
     // nothing to check for replies; the page can still rebuild itself, and its link stays
     if (!fallback && !onChecked && !more) return null;
     return (
-      <span className={cx('inline-flex flex-wrap items-center gap-x-1.5', className)}>
+      <span className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-1.5', className)}>
         {fallback ? <span>{fallback}</span> : null}
         {onChecked ? (
-          <>
-            {fallback ? <span aria-hidden>·</span> : null}
-            <button
-              type="button"
-              disabled={after}
-              onClick={async () => {
-                setAfter(true);
-                try {
-                  await onChecked();
-                } finally {
-                  setAfter(false);
-                }
-              }}
-              className={quiet}
-              data-testid="replies-check-now"
-            >
-              {after ? 'Updating…' : 'Update'}
-            </button>
-          </>
+          <LinePill
+            icon={RefreshCw}
+            spinning={after}
+            disabled={after}
+            onClick={async () => {
+              setAfter(true);
+              try {
+                await onChecked();
+              } finally {
+                setAfter(false);
+              }
+            }}
+            data-testid="replies-check-now"
+          >
+            {after ? 'Updating' : 'Update'}
+          </LinePill>
         ) : null}
-        {more ? (
-          <>
-            {fallback || onChecked ? <span aria-hidden>·</span> : null}
-            {more}
-          </>
-        ) : null}
+        {more}
       </span>
     );
   }
   const problem = state?.problems?.[0];
   return (
     <span
-      className={cx('inline-flex flex-wrap items-center gap-x-1.5', className)}
+      className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-1.5', className)}
       data-testid="replies-checked"
     >
-      {checking ? (
-        <span data-testid="replies-checking">Checking for replies…</span>
-      ) : state ? (
-        <span data-testid="replies-checked-at">Checked for replies {checkedAgo(state.checkedAt, now)}</span>
-      ) : (
-        <span>Not checked for replies yet</span>
-      )}
+      <span className="inline-flex items-center gap-1.5">
+        <span
+          aria-hidden
+          className={cx(
+            'h-1.5 w-1.5 shrink-0 rounded-full',
+            problem && !checking ? 'bg-warn' : state || checking ? 'bg-good' : 'bg-ink-3/50',
+          )}
+        />
+        {checking ? (
+          <span data-testid="replies-checking">Checking for replies…</span>
+        ) : state ? (
+          <span data-testid="replies-checked-at">Checked for replies {checkedAgo(state.checkedAt, now)}</span>
+        ) : (
+          <span>Not checked for replies yet</span>
+        )}
+      </span>
       {problem && !checking && (
-        <>
-          <span aria-hidden>·</span>
+        <span className="inline-flex items-center gap-1.5">
           <span className="text-warn" data-testid="replies-problem">
             {problem.message}
           </span>
-          <Link to="/settings/integrations" className="underline underline-offset-2 hover:text-ink">
+          <Link
+            to="/settings/integrations"
+            className="font-medium text-ink underline-offset-2 hover:underline"
+          >
             Fix
           </Link>
-        </>
+        </span>
       )}
-      {!checking && (
-        <>
-          <span aria-hidden>·</span>
-          <button
-            type="button"
-            onClick={() => void check()}
-            className={quiet}
-            data-testid="replies-check-now"
-          >
-            Check now
-          </button>
-        </>
-      )}
-      {more ? (
-        <>
-          <span aria-hidden>·</span>
-          {more}
-        </>
-      ) : null}
+      <LinePill
+        icon={RefreshCw}
+        spinning={checking}
+        disabled={checking}
+        onClick={() => void check()}
+        data-testid="replies-check-now"
+      >
+        Check now
+      </LinePill>
+      {more}
     </span>
   );
 }
