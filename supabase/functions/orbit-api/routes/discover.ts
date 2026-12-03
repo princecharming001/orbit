@@ -35,6 +35,22 @@ import { LINKEDIN_SEARCHES_PER_DAY } from './integrations.ts';
 export const DISCOVER_SEARCHES_PER_DAY = 15;
 /** One Refresh runs at most this many searches. */
 export const MAX_SEARCHES_PER_REFRESH = 4;
+/**
+ * People one refresh takes from one search at most, so what goes back is a mix (several companies, several roles)
+ * and never one search's whole answer. The rest of a search's people stay in the pool for the next refresh; when the
+ * mix comes up short and nothing else can be searched, the pool's others fill it.
+ */
+export const PER_QUERY_PER_REFRESH = 3;
+
+/**
+ * What a search's people count under for the mix: its company when it searched one (two searches at Stripe are one
+ * company on the page), else the search itself. A pool row kept before this remembers only its search's key, which
+ * the browser writes as `title=…&company=…&school=…`.
+ */
+export function mixGroup(queryKey: string, company?: string): string {
+  const co = (company ?? /(?:^|&)company=([^&]*)/.exec(queryKey)?.[1] ?? '').toLowerCase().trim();
+  return co ? `company:${co}` : `query:${queryKey}`;
+}
 /** Someone shown is not shown again for this long. */
 export const SHOWN_FOR_DAYS = 14;
 /** People found but not shown wait in the pool this long; after that a search finds them again if they still fit. */
@@ -186,12 +202,28 @@ async function refresh(ctx: Ctx): Promise<Response> {
   );
   const picked: PoolRow[] = [];
   const taken = new Set<string>();
+  // how many of the picked came from each company or search (a pool row remembers its search in candidate.queryKey
+  // and, since this was added, its search's company)
+  const perQuery = new Map<string, number>();
+  const queryOf = (r: PoolRow) =>
+    mixGroup(
+      typeof r.candidate.queryKey === 'string' ? r.candidate.queryKey : '',
+      typeof r.candidate.queryCompany === 'string' ? r.candidate.queryCompany : undefined,
+    );
+  const room = (key: string) => (perQuery.get(key) ?? 0) < PER_QUERY_PER_REFRESH;
+  const take = (r: PoolRow, key: string) => {
+    taken.add(r.external_id);
+    perQuery.set(key, (perQuery.get(key) ?? 0) + 1);
+    picked.push(r);
+  };
+  // the pool's people who may go back, and the ones left waiting because their search already gave its share
+  const waiting: PoolRow[] = [];
   for (const r of pool) {
-    if (picked.length >= want) break;
     if (exclude.has(r.external_id) || taken.has(r.external_id)) continue;
     if (isKnown(poolKnown, r.external_id, r.candidate.linkedinUrl as string | undefined)) continue;
-    taken.add(r.external_id);
-    picked.push(r);
+    const key = queryOf(r);
+    if (picked.length < want && room(key)) take(r, key);
+    else waiting.push(r);
   }
 
   // 2. LinkedIn, for the rest
@@ -220,6 +252,8 @@ async function refresh(ctx: Ctx): Promise<Response> {
       const batchId = crypto.randomUUID();
       for (const q of queries) {
         if (picked.length >= want || searches >= MAX_SEARCHES_PER_REFRESH) break;
+        // this company already gave its share: another search there adds nobody to the mix, so it is not spent
+        if (!room(mixGroup(q.key, q.company))) continue;
         if (mine >= DISCOVER_SEARCHES_PER_DAY) {
           stopped = 'budget';
           break;
@@ -284,6 +318,7 @@ async function refresh(ctx: Ctx): Promise<Response> {
             ...(p.distance !== undefined ? { distance: p.distance } : {}),
             ...(p.mutualCount !== undefined ? { mutualCount: p.mutualCount } : {}),
             queryKey: q.key,
+            ...(q.company ? { queryCompany: q.company } : {}),
             ...(q.why ? { why: q.why } : {}),
           };
           const [row] = await db.sql<{ id: string }>`
@@ -292,13 +327,19 @@ async function refresh(ctx: Ctx): Promise<Response> {
             values (${userId}::uuid, ${candidate}::jsonb, 'discover', ${p.memberId}, ${1 - i / 100}::real,
                     ${q.why ? [q.why] : []}::text[], 'new', ${batchId}::uuid, ${now}::timestamptz, ${now}::timestamptz)
             returning id`;
-          if (picked.length < want) {
-            taken.add(p.memberId);
-            picked.push({ id: row!.id, external_id: p.memberId, candidate });
-          }
+          const found = { id: row!.id, external_id: p.memberId, candidate };
+          const group = mixGroup(q.key, q.company);
+          if (picked.length < want && room(group)) take(found, group);
+          else waiting.push(found);
         }
       }
     }
+  }
+  // still short of a mix (few searches left to run, or one company is all there is): the pool's others fill it
+  for (const r of waiting) {
+    if (picked.length >= want) break;
+    if (taken.has(r.external_id)) continue;
+    take(r, queryOf(r));
   }
 
   // nobody, and no search could run: say why

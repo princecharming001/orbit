@@ -12,7 +12,13 @@ import { describe, expect, it } from 'vitest';
 import { BAD, buildDiscover, type DiscoverBuilt, discoverSpecs, GOOD_FOUND } from '../test/discoverAccounts';
 import { recommendationsRefresh } from './brief';
 import { loadDemo } from './demo';
-import { type DiscoverCard, type DiscoverView, discoverView, loadMoreDiscover } from './discoverFeed';
+import {
+  type DiscoverCard,
+  type DiscoverView,
+  discoverView,
+  FOUND_PER_COMPANY,
+  loadMoreDiscover,
+} from './discoverFeed';
 import { connectLinkedInLive } from './linkedinLive';
 
 // ---------- what a card says, as the page shows it ----------
@@ -104,7 +110,13 @@ const GENERIC_LEAD = [
 const THIN = /That's all Orbit knows|Only their (LinkedIn headline|title and company)|Not much known/;
 const DESCRIPTIVE = /\b(experienced|versatile|passionate|results-driven|seasoned|dynamic|helping)\b/i;
 
-function check(b: DiscoverBuilt, v: DiscoverView, problem: (what: string, detail?: string) => void) {
+function check(
+  b: DiscoverBuilt,
+  v: DiscoverView,
+  /** the same page without the per-company cap: everyone who clears the floor, shown now or on a later Refresh */
+  whole: DiscoverView,
+  problem: (what: string, detail?: string) => void,
+) {
   const picks = v.suggestions.map(shown);
   const feed = v.feed.map(shown);
   const all = [...picks, ...feed];
@@ -116,12 +128,23 @@ function check(b: DiscoverBuilt, v: DiscoverView, problem: (what: string, detail
     const a = b.archetype.get(s.key);
     if (a && BAD.has(a)) problem(`a ${a} person is suggested`, label(s));
   }
-  // the strong new people are all there
+  // the strong new people are all there: on the page, or waiting their turn behind two from their company
   // a person found twice counts as shown under either id
-  const keys = new Set(all.flatMap((s) => [s.key, b.dupOf.get(s.key) ?? s.key]));
+  const everyone = [...whole.suggestions, ...whole.feed].map(shown);
+  const keys = new Set(everyone.flatMap((s) => [s.key, b.dupOf.get(s.key) ?? s.key]));
   for (const e of b.found) {
     const a = b.archetype.get(e.memberId)!;
     if (GOOD_FOUND.has(a) && !keys.has(e.memberId)) problem(`a strong ${a} person is missing`, e.headline);
+  }
+  // a page of new people is a mix: past FOUND_MIN of them, never more than FOUND_PER_COMPANY from one company
+  if (v.found.length > 6) {
+    const per = new Map<string, number>();
+    for (const c of v.found) {
+      const k = normalizeCompany(c.entry.company);
+      if (k) per.set(k, (per.get(k) ?? 0) + 1);
+    }
+    for (const [k, n] of per)
+      if (n > FOUND_PER_COMPANY) problem('one company fills the page of new people', `${k} ${n}`);
   }
   // a friend at a company is named as the way in for a couple of the people there (the best two), and they are shown
   const colleagues = new Map<string, number>();
@@ -251,6 +274,7 @@ describe('hundreds of Discover pages', () => {
       const b = await buildDiscover(spec);
       await recommendationsRefresh(b.user, b.now, { batchSize: 20 });
       const v = await discoverView(b.user, b.now);
+      const whole = await discoverView(b.user, b.now, { perCompany: Number.POSITIVE_INFINITY });
       pages++;
       cards += v.feed.length + v.suggestions.length;
       for (const c of [...v.suggestions, ...v.feed]) {
@@ -264,7 +288,7 @@ describe('hundreds of Discover pages', () => {
         ] as const)
           metrics[m].push(x);
       }
-      check(b, v, (what, detail) => {
+      check(b, v, whole, (what, detail) => {
         const list = problems.get(what) ?? [];
         list.push(`${spec.name}${detail ? `: ${detail}` : ''}`);
         problems.set(what, list);

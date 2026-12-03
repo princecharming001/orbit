@@ -8,11 +8,13 @@ import {
   DISCOVER_SEARCHES_PER_DAY,
   discoverView,
   dismissFound,
+  FOUND_PER_COMPANY,
   type LoadMoreOutcome,
   loadMoreDiscover,
   readFeedState,
   restoreFound,
   rotateDiscover,
+  spreadByCompany,
   undoFoundSave,
   unrotateDiscover,
 } from './discoverFeed';
@@ -159,6 +161,49 @@ describe('the Discover feed of new people', () => {
     expect(viaSchool.length).toBeGreaterThan(0);
   });
 
+  it('a page is a mix of companies: two from one at most, the others wait and come with the next set', async () => {
+    // two target companies: one search at Stripe is never the whole page
+    await db.targetCompanies.put({
+      id: 'tc2',
+      userId: user.id,
+      nameRaw: 'Figma',
+      priority: 1,
+      status: 'researching',
+    } as never);
+    await loadMoreDiscover(user, { now: NOW });
+    // the load did not stop at the first company's page of people
+    expect(calls.some((c) => c.company === 'Stripe')).toBe(true);
+    expect(calls.some((c) => c.company === 'Figma')).toBe(true);
+    const whole = await discoverView(user, NOW, { perCompany: Number.POSITIVE_INFINITY, fill: false });
+    const per = (cards: { entry: { company?: string } }[]) => {
+      const m = new Map<string, number>();
+      for (const c of cards) m.set(c.entry.company ?? '', (m.get(c.entry.company ?? '') ?? 0) + 1);
+      return m;
+    };
+    // more than a page's share was found at a company
+    expect(Math.max(...per(whole.found).values())).toBeGreaterThan(FOUND_PER_COMPANY);
+    const page = await discoverView(user, NOW, { fill: false });
+    expect(per(page.found).size).toBeGreaterThan(1);
+    expect(Math.max(...per(page.found).values())).toBeLessThanOrEqual(FOUND_PER_COMPANY);
+    // the ones kept back show once the page's people moved out, with no new search
+    const shownIds = page.found.map((c) => c.entry.memberId);
+    await rotateDiscover(user.id, { memberIds: shownIds, recIds: [] }, NOW);
+    const next = await discoverView(user, NOW, { fill: false });
+    expect(next.found.length).toBeGreaterThan(0);
+    expect(next.found.some((c) => shownIds.includes(c.entry.memberId))).toBe(false);
+    expect(Math.max(...per(next.found).values())).toBeLessThanOrEqual(FOUND_PER_COMPANY);
+  });
+
+  it('spreadByCompany keeps the best of each company, and fills a short page from the ones kept back', () => {
+    const cards = ['a1', 'a2', 'a3', 'b1', 'a4', 'x'].map((id) => ({ id, co: id === 'x' ? '' : id[0]! }));
+    const ids = (per: number, min?: number) =>
+      spreadByCompany(cards, (c) => c.co, { per, min }).map((c) => c.id);
+    expect(ids(2)).toEqual(['a1', 'a2', 'b1', 'x']);
+    // a short page fills in rank order from who was kept back
+    expect(ids(2, 5)).toEqual(['a1', 'a2', 'a3', 'b1', 'x']);
+    expect(ids(Number.POSITIVE_INFINITY)).toEqual(['a1', 'a2', 'a3', 'b1', 'a4', 'x']);
+  });
+
   it('leaves out everyone already in Orbit: by member id, by profile link, and by name and company', async () => {
     const a = await addPersonByHand(user.id, { name: 'Someone Known', company: 'Stripe' }, user.school);
     await db.people.update(a!.person.id, { linkedinMemberId: 'm0' });
@@ -242,11 +287,12 @@ describe('the Discover feed of new people', () => {
     expect(after.found.some((c) => shownIds.includes(c.entry.memberId))).toBe(false);
     // two weeks on they may be suggested again
     const later = new Date(NOW.getTime() + 15 * 86_400_000);
-    const back = await discoverView(user, later);
+    // (read without the per-company cap: with more people found since, they may be waiting their turn)
+    const back = await discoverView(user, later, { perCompany: Number.POSITIVE_INFINITY });
     expect(back.found.some((c) => shownIds.includes(c.entry.memberId))).toBe(true);
     // put back as it was
     await unrotateDiscover(user.id, moved);
-    const restored = await discoverView(user, NOW);
+    const restored = await discoverView(user, NOW, { perCompany: Number.POSITIVE_INFINITY });
     expect(shownIds.every((id) => restored.found.some((c) => c.entry.memberId === id))).toBe(true);
   });
 
@@ -388,7 +434,8 @@ describe('the Discover feed of new people', () => {
     const friend = await addPersonByHand(user.id, { name: 'Maya Chen', company: 'Stripe' }, user.school);
     await db.people.update(friend!.person.id, { strength: 0.62, tieScore: 62, tieBand: 'strong' });
     for (let i = 0; i < 3; i++) await loadMoreDiscover(user, { now: NOW });
-    const v = await discoverView(user, NOW);
+    // everyone found at Stripe, read without the per-company cap of a page
+    const v = await discoverView(user, NOW, { perCompany: Number.POSITIVE_INFINITY });
     const atStripe = v.found.filter((c) => c.entry.company === 'Stripe');
     expect(atStripe.length).toBeGreaterThan(2);
     const intros = v.found.filter((c) => c.action === 'intro');

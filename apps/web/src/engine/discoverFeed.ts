@@ -335,15 +335,23 @@ async function loadMore(user: User, opts: { fetch?: typeof fetch; now?: Date }):
     ...state.acted.map((a) => a.memberId),
   ]);
   let added = 0;
+  // how many of them a page would show: at most FOUND_PER_COMPANY from a company, so one search at one company is
+  // never enough and the next search (another company, another role) runs too
+  let mixed = 0;
+  const perCompany = new Map<string, number>();
+  const ran = new Set<string>();
   let calls = 0;
   const at = now.toISOString();
-  while (calls < MAX_CALLS_PER_LOAD && added < ENOUGH_NEW) {
+  while (calls < MAX_CALLS_PER_LOAD && mixed < ENOUGH_NEW) {
     if (state.searches >= DISCOVER_SEARCHES_PER_DAY) {
       await saveLoaded(user.id, state, base);
       return added ? { status: 'ok', added } : { status: 'budget' };
     }
     const q = nextDiscoverQuery(queries, state.queries);
     if (!q) break;
+    // a second page of a search this load already ran adds no new company: it waits for the next load
+    if (ran.has(q.key) && added) break;
+    ran.add(q.key);
     const progress = state.queries[q.key] ?? { pages: 0 };
     const r = await searchLinkedInLive(user, q.keywords, {
       filters: { title: q.title, company: q.company, school: q.school, location: q.location },
@@ -378,6 +386,10 @@ async function loadMore(user: User, opts: { fetch?: typeof fetch; now?: Date }):
       skip.add(f.memberId);
       state.people.push(entry);
       added++;
+      const co = normalizeCompany(entry.company);
+      const n = co ? (perCompany.get(co) ?? 0) : 0;
+      if (co) perCompany.set(co, n + 1);
+      if (n < FOUND_PER_COMPANY) mixed++;
     }
   }
   await saveLoaded(user.id, state, base);
@@ -602,6 +614,39 @@ function knowsWell(p: Person): boolean {
 const PICKS = 4;
 const PICKS_PER_COMPANY = 2;
 
+/**
+ * New people on the page from one company at most, so a page is a mix and never one search's answer: the others wait
+ * their turn and come with a later Refresh. When that leaves the page short (a student with one target company),
+ * the best of the ones waiting fill it up to FOUND_MIN.
+ */
+export const FOUND_PER_COMPANY = 2;
+const FOUND_MIN = 6;
+
+/** The cards to show, best first, at most `per` from a company (a card with no company always shows). */
+export function spreadByCompany<T>(
+  cards: T[],
+  companyOf: (c: T) => string,
+  opts: { per?: number; min?: number } = {},
+): T[] {
+  const per = opts.per ?? FOUND_PER_COMPANY;
+  const count = new Map<string, number>();
+  const shown = new Set<T>();
+  for (const c of cards) {
+    const co = companyOf(c);
+    if (co) {
+      const n = count.get(co) ?? 0;
+      if (n >= per) continue;
+      count.set(co, n + 1);
+    }
+    shown.add(c);
+  }
+  for (const c of cards) {
+    if (shown.size >= (opts.min ?? 0)) break;
+    shown.add(c);
+  }
+  return cards.filter((c) => shown.has(c));
+}
+
 const cardCompany = (c: DiscoverCard) =>
   normalizeCompany(c.kind === 'found' ? c.entry.company : c.person.currentOrganizationRaw);
 const cardRole = (c: DiscoverCard) => (c.kind === 'found' ? c.role : c.person.currentTitle);
@@ -674,7 +719,16 @@ export async function discoverView(
    * many tables a LinkedIn sync writes to, so the page keeps it out of this one and passes `readContext: false`:
    * someone it does not cover yet is shown once it does). Without it the view reads it here.
    */
-  opts: { pointCtx?: LoadedPointContext; readContext?: boolean } = {},
+  opts: {
+    pointCtx?: LoadedPointContext;
+    readContext?: boolean;
+    /** new people to leave out, as a Refresh will once it moves the ones on screen out */
+    hide?: Iterable<string>;
+    /** false: no filling a short page past the per-company cap (a Refresh counts who is really new and mixed) */
+    fill?: boolean;
+    /** new people shown from one company at most (FOUND_PER_COMPANY); Infinity reads everyone who clears the floor */
+    perCompany?: number;
+  } = {},
 ): Promise<DiscoverView> {
   const [ctx, connected, settings, recs, chats] = await Promise.all([
     loadContext(user, now),
@@ -694,6 +748,7 @@ export async function discoverView(
     ...state.dismissed.map((d) => d.memberId),
     ...state.acted.map((a) => a.memberId),
     ...rotatedIds(state, now),
+    ...(opts.hide ?? []),
   ]);
   const byOrg = new Map<string, Person[]>();
   for (const p of people) {
@@ -796,6 +851,13 @@ export async function discoverView(
     });
   }
   found.sort((a, b) => b.metrics.score - a.metrics.score);
+  // a mix of companies: the rest of a company's people wait for a later Refresh
+  const mixed = spreadByCompany(found, cardCompany, {
+    per: opts.perCompany,
+    min: opts.fill === false ? 0 : FOUND_MIN,
+  });
+  found.length = 0;
+  found.push(...mixed);
 
   // ---- people in the network ----
   const byId = new Map(people.map((p) => [p.id, p]));
@@ -1002,18 +1064,21 @@ export async function refreshDiscover(
   const offline = opts.offline ?? isOffline();
   const seenMembers = new Set(shown.memberIds);
   const seenPeople = new Set(shown.personIds);
+  // who the page would show once the ones on screen moved out: the people of a company that were waiting behind
+  // them count, and only as many from one company as a page shows
   const fresh = (v: DiscoverView) =>
     v.found.filter((c) => !seenMembers.has(c.entry.memberId)).length +
     v.network.filter((c) => c.rec.status === 'new' && !seenPeople.has(c.person.id)).length;
+  const after = (fill: boolean) => discoverView(user, now, { hide: seenMembers, fill });
 
   await recommendationsRefresh(user, now, {
     batchSize: opts.batchSize ?? 20,
     exclude: shown.personIds,
     floor: { match: DISCOVER_MIN_MATCH, score: DISCOVER_MIN_SCORE },
   });
-  let count = fresh(await discoverView(user, now));
+  // a mix first: with fewer than REFRESH_ENOUGH across companies, LinkedIn is searched for more
   let search: LoadMoreOutcome | undefined;
-  if (count < REFRESH_ENOUGH) {
+  if (fresh(await after(false)) < REFRESH_ENOUGH) {
     if (isServerUser(user.id))
       search = offline
         ? { status: 'error', message: 'offline' }
@@ -1021,8 +1086,9 @@ export async function refreshDiscover(
     else if (await linkedInSearchReady(user))
       search = offline ? { status: 'error', message: 'offline' } : await loadMoreDiscover(user, { now });
     else search = { status: 'not_connected' };
-    if (search.status === 'ok' && search.added) count = fresh(await discoverView(user, now));
   }
+  // what the page will show (a short page fills from the same company rather than stay short)
+  const count = fresh(await after(true));
   if (count > 0) {
     await rotateDiscover(user.id, { memberIds: shown.memberIds, recIds: shown.recIds }, now);
     return { status: 'new', count };

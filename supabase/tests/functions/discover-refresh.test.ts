@@ -13,6 +13,7 @@ import {
   DISCOVER_SEARCHES_PER_DAY,
   type DiscoverRefreshResponse,
   MAX_SEARCHES_PER_REFRESH,
+  PER_QUERY_PER_REFRESH,
 } from '../../functions/orbit-api/routes/discover.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
@@ -46,8 +47,13 @@ const linked = (userId: string) =>
     insert into orbit.integration_accounts (user_id, provider, external_account_id, status)
     values (${userId}::uuid, 'linkedin', ${`acc-${userId.slice(0, 8)}`}, 'active')`;
 
-/** A fake Unipile people search: ten a page from `pool`, the next page by cursor; every call is kept. */
-function unipile(pool: { id: string; name: string; headline?: string }[]) {
+type Fake = { id: string; name: string; headline?: string };
+
+/**
+ * A fake Unipile people search: ten a page from `pool`, the next page by cursor; every call is kept. With `byCompany`
+ * a search at a company answers from that company's people.
+ */
+function unipile(all: Fake[], byCompany?: Record<string, Fake[]>) {
   const calls: { url: string; body: Record<string, unknown> }[] = [];
   let status = 200;
   const fetch: typeof globalThis.fetch = (async (u: RequestInfo | URL, init?: RequestInit) => {
@@ -55,6 +61,8 @@ function unipile(pool: { id: string; name: string; headline?: string }[]) {
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
     calls.push({ url, body });
     if (status !== 200) return new Response('{}', { status });
+    const company = (body.advanced_keywords as { company?: string } | undefined)?.company;
+    const pool = (company && byCompany?.[company]) || all;
     const from = Number(/cursor=p(\d+)/.exec(url)?.[1] ?? 0);
     const page = pool.slice(from, from + 10);
     return new Response(
@@ -132,6 +140,8 @@ describe('/discover/refresh', () => {
     const u = unipile(people(10));
     const h = api(u.fetch);
     const first = ok(await refresh(h, token, { queries: QUERIES, exclude: [], want: 4 }));
+    // three is a company's share of a refresh; with nobody else found (the search in New York brings the same
+    // people), the fourth fills the ask
     expect(first.people.map((p) => p.memberId)).toEqual(['ACo0', 'ACo1', 'ACo2', 'ACo3']);
     expect(first.people[0]).toMatchObject({
       name: 'Person 0',
@@ -141,8 +151,9 @@ describe('/discover/refresh', () => {
       queryKey: 'q-stripe',
       why: 'Software Engineer at Stripe',
     });
-    expect(first.searches).toBe(1);
-    expect(first.progress).toEqual({ 'q-stripe': { done: true } });
+    // the second search at Stripe is not spent (Stripe gave its share); the one in New York looks for a mix
+    expect(first.searches).toBe(2);
+    expect(first.progress).toEqual({ 'q-stripe': { done: true }, 'q-ny': { done: true } });
     // the student's own search, people they do not know yet, with LinkedIn's own fields for the goal
     expect(u.calls[0]!.url).toContain('/api/v1/linkedin/search?account_id=');
     expect(u.calls[0]!.body).toMatchObject({
@@ -158,11 +169,11 @@ describe('/discover/refresh', () => {
     expect(rows).toHaveLength(10);
     expect(rows.filter((r) => r.shown)).toHaveLength(4);
     expect(rows.every((r) => r.person_id === null)).toBe(true);
-    // the next Refresh: six more from what was found, none of the four, and no search
-    const second = ok(await refresh(h, token, { queries: QUERIES, exclude: [], want: 6 }));
+    // the next Refresh, with every search run out: six more from what was found, none of the four, and no search
+    const second = ok(await refresh(h, token, { queries: [], exclude: [], want: 6 }));
     expect(second.people.map((p) => p.memberId)).toEqual(['ACo4', 'ACo5', 'ACo6', 'ACo7', 'ACo8', 'ACo9']);
     expect(second.searches).toBe(0);
-    expect(u.calls).toHaveLength(1);
+    expect(u.calls).toHaveLength(2);
     // then nobody is left: the searches run (to their end) and nobody comes back
     const third = ok(await refresh(h, token, { queries: QUERIES.slice(1), exclude: [], want: 6 }));
     expect(third.people).toEqual([]);
@@ -174,6 +185,59 @@ describe('/discover/refresh', () => {
        where user_id = ${userId}::uuid and source = 'discover'`;
     const back = ok(await refresh(h, token, { queries: [], exclude: ['ACo0'], want: 3 }));
     expect(back.people.map((p) => p.memberId)).toEqual(['ACo1', 'ACo2', 'ACo3']);
+  });
+
+  it('a refresh is a mix: three from a company at most, the rest kept for the next one, which needs no search', async () => {
+    const { userId, token } = await signedIn();
+    await linked(userId);
+    const at = (co: string, from: number) =>
+      people(10, from).map((p) => ({ ...p, headline: `Software Engineer at ${co}` }));
+    const u = unipile([], { Stripe: at('Stripe', 0), Ramp: at('Ramp', 100), Figma: at('Figma', 200) });
+    const h = api(u.fetch);
+    const queries = [
+      {
+        key: 'title=&company=stripe&school=um&location=&keywords=',
+        company: 'Stripe',
+        school: 'UM',
+        why: 'a',
+      },
+      {
+        key: 'title=swe&company=stripe&school=&location=&keywords=',
+        company: 'Stripe',
+        title: 'SWE',
+        why: 'b',
+      },
+      { key: 'title=&company=ramp&school=um&location=&keywords=', company: 'Ramp', school: 'UM', why: 'c' },
+      { key: 'title=&company=figma&school=um&location=&keywords=', company: 'Figma', school: 'UM', why: 'd' },
+    ];
+    const companies = (r: Extract<DiscoverRefreshResponse, { ok: true }>) =>
+      r.people.map((p) => /at (\w+)$/.exec(p.headline ?? '')?.[1]);
+    const first = ok(await refresh(h, token, { queries, exclude: [], want: 8 }));
+    // one search answers with ten at Stripe: three go back, and Ramp and Figma are searched for the rest
+    expect(companies(first)).toEqual([
+      'Stripe',
+      'Stripe',
+      'Stripe',
+      'Ramp',
+      'Ramp',
+      'Ramp',
+      'Figma',
+      'Figma',
+    ]);
+    // the second search at Stripe was not spent
+    expect(first.searches).toBe(3);
+    const [kept] = await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.recommendations where user_id = ${userId}::uuid and source = 'discover'`;
+    expect(kept!.n).toBe(30);
+    // the next refresh is a mix from who was found, with no search
+    const second = ok(await refresh(h, token, { queries, exclude: [], want: 8 }));
+    expect(second.searches).toBe(0);
+    const n = (co: string) => companies(second).filter((c) => c === co).length;
+    expect([n('Stripe'), n('Ramp'), n('Figma')].every((x) => x >= 2 && x <= PER_QUERY_PER_REFRESH)).toBe(
+      true,
+    );
+    expect(second.people.some((p) => first.people.some((f) => f.memberId === p.memberId))).toBe(false);
+    expect(u.calls).toHaveLength(3);
   });
 
   it('never sends anyone in exclude or already in Orbit (the network and the pipeline)', async () => {

@@ -19933,6 +19933,11 @@ function unnamedProfile(name) {
 // supabase/functions/orbit-api/routes/discover.ts
 var DISCOVER_SEARCHES_PER_DAY = 15;
 var MAX_SEARCHES_PER_REFRESH = 4;
+var PER_QUERY_PER_REFRESH = 3;
+function mixGroup(queryKey, company) {
+  const co = (company ?? /(?:^|&)company=([^&]*)/.exec(queryKey)?.[1] ?? "").toLowerCase().trim();
+  return co ? `company:${co}` : `query:${queryKey}`;
+}
 var SHOWN_FOR_DAYS = 14;
 var POOL_DAYS = 30;
 var DISCOVER_SEARCH_TABLE = "discover";
@@ -20029,12 +20034,24 @@ async function refresh2(ctx) {
   );
   const picked = [];
   const taken = /* @__PURE__ */ new Set();
+  const perQuery = /* @__PURE__ */ new Map();
+  const queryOf = (r) => mixGroup(
+    typeof r.candidate.queryKey === "string" ? r.candidate.queryKey : "",
+    typeof r.candidate.queryCompany === "string" ? r.candidate.queryCompany : void 0
+  );
+  const room = (key2) => (perQuery.get(key2) ?? 0) < PER_QUERY_PER_REFRESH;
+  const take3 = (r, key2) => {
+    taken.add(r.external_id);
+    perQuery.set(key2, (perQuery.get(key2) ?? 0) + 1);
+    picked.push(r);
+  };
+  const waiting = [];
   for (const r of pool2) {
-    if (picked.length >= want) break;
     if (exclude.has(r.external_id) || taken.has(r.external_id)) continue;
     if (isKnown(poolKnown, r.external_id, r.candidate.linkedinUrl)) continue;
-    taken.add(r.external_id);
-    picked.push(r);
+    const key2 = queryOf(r);
+    if (picked.length < want && room(key2)) take3(r, key2);
+    else waiting.push(r);
   }
   let searches = 0;
   let stopped;
@@ -20061,6 +20078,7 @@ async function refresh2(ctx) {
       const batchId = crypto.randomUUID();
       for (const q of queries) {
         if (picked.length >= want || searches >= MAX_SEARCHES_PER_REFRESH) break;
+        if (!room(mixGroup(q.key, q.company))) continue;
         if (mine >= DISCOVER_SEARCHES_PER_DAY) {
           stopped = "budget";
           break;
@@ -20119,6 +20137,7 @@ async function refresh2(ctx) {
             ...p2.distance !== void 0 ? { distance: p2.distance } : {},
             ...p2.mutualCount !== void 0 ? { mutualCount: p2.mutualCount } : {},
             queryKey: q.key,
+            ...q.company ? { queryCompany: q.company } : {},
             ...q.why ? { why: q.why } : {}
           };
           const [row] = await db2.sql`
@@ -20127,13 +20146,18 @@ async function refresh2(ctx) {
             values (${userId}::uuid, ${candidate}::jsonb, 'discover', ${p2.memberId}, ${1 - i / 100}::real,
                     ${q.why ? [q.why] : []}::text[], 'new', ${batchId}::uuid, ${now}::timestamptz, ${now}::timestamptz)
             returning id`;
-          if (picked.length < want) {
-            taken.add(p2.memberId);
-            picked.push({ id: row.id, external_id: p2.memberId, candidate });
-          }
+          const found = { id: row.id, external_id: p2.memberId, candidate };
+          const group = mixGroup(q.key, q.company);
+          if (picked.length < want && room(group)) take3(found, group);
+          else waiting.push(found);
         }
       }
     }
+  }
+  for (const r of waiting) {
+    if (picked.length >= want) break;
+    if (taken.has(r.external_id)) continue;
+    take3(r, queryOf(r));
   }
   if (!picked.length && !searches && stopped)
     return json(200, { ok: false, reason: stopped });
