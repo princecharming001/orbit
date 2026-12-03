@@ -172,18 +172,31 @@ test.describe('Chat home', () => {
     // New chat clears the thread; the conversation stays in history
     await page.getByTestId('new-chat').click();
     await expect(page.getByTestId('greeting')).toBeVisible();
-    // the + menu reads a file and hands it to the engine
+    // "Add a note" in the + menu is a box to type or paste into (no file picker), and what is typed goes to the engine
     await page.getByTestId('composer-add').click();
-    const chooser = page.waitForEvent('filechooser');
     await page.getByRole('menuitem', { name: 'Add a note' }).click();
+    await expect(page.getByTestId('typed-box')).toBeVisible();
+    await expect(page.getByTestId('typed-save')).toBeDisabled();
+    await page.getByTestId('typed-input').fill('Priya said to ship in week one.');
+    await page.getByTestId('typed-save').click();
+    await expect(page.getByTestId('turn-user')).toHaveText('Note: Priya said to ship in week one.');
+    await expect(page.getByTestId('result-note')).toBeVisible();
+    await expect(page.getByTestId('typed-box')).toHaveCount(0);
+    const typed = (await calls(page)).find((c) => c.method === 'attach')!;
+    expect(typed.args[2]).toBe('note');
+    expect((typed.args[1] as { name: string }).name).toBe('Pasted note.txt');
+    // a file is one tap away from the same box, and still goes to the engine
+    await page.getByTestId('composer-add').click();
+    await page.getByRole('menuitem', { name: 'Add a note' }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByTestId('typed-file').click();
     await (await chooser).setFiles({
       name: 'chat-notes.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('Priya said to ship in week one.'),
     });
-    await expect(page.getByTestId('turn-user')).toHaveText('Attached a note: chat-notes.txt');
-    await expect(page.getByTestId('result-note')).toBeVisible();
-    const attach = (await calls(page)).find((c) => c.method === 'attach')!;
+    await expect(page.getByTestId('turn-user').last()).toHaveText('Attached a note: chat-notes.txt');
+    const attach = (await calls(page)).filter((c) => c.method === 'attach')[1]!;
     expect(attach.args[2]).toBe('note');
     expect((attach.args[1] as { name: string }).name).toBe('chat-notes.txt');
   });

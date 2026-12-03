@@ -159,7 +159,9 @@ describe('nurture', () => {
         ),
       );
       expect(d.body).not.toMatch(/take-private|raising|fund this fall/);
-      expect(d.body).toMatch(new RegExp(`Hope things are going well at ${org.replace('.', '\\.')}`));
+      // the stock "Hope things are going well at <firm>" is gone (CH-40): the note keeps the student's own update
+      expect(d.body).not.toMatch(/Hope things are going well/);
+      expect(d.body).toMatch(/spring research position/);
     }
   });
   it('a check-in with nothing to say is still ready to send, with a line about them', () => {

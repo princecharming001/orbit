@@ -27,6 +27,7 @@ import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
 import { PacedProgress } from '../components/PacedProgress';
 import { PacedSendDialog } from '../components/PacedSendDialog';
+import { previewText } from '../components/previewText';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
 import {
@@ -639,7 +640,9 @@ function OwnPreview({ rows, byId }: { rows: Row[]; byId: Map<string, OutboundMes
     <div className="mt-4 rounded-[10px] bg-canvas-2/60 p-3.5 text-[13.5px]" data-testid="send-many-preview">
       <div className="mb-1 text-[12.5px] text-ink-3">For {first.person.firstName}, it reads</div>
       {d.channel === 'gmail' && d.subject && <div className="font-medium">{d.subject}</div>}
-      <p className="whitespace-pre-line text-ink-2 line-clamp-6">{d.bodyFinal ?? d.bodyDraft}</p>
+      <p className="whitespace-pre-line text-ink-2 line-clamp-6">
+        {previewText(d.bodyFinal ?? d.bodyDraft, 360)}
+      </p>
       {short.length > 0 && (
         <p className="mt-2 text-[12.5px] text-warn">
           Orbit cannot fill in everything for {short.map((r) => r.person.firstName).join(', ')}. Show each
@@ -853,7 +856,7 @@ function MessageRow({
             {channel === 'gmail' && draft?.subject && (
               <span className="block font-medium text-ink">{draft.subject}</span>
             )}
-            <span className="line-clamp-4 whitespace-pre-line">{body}</span>
+            <span className="line-clamp-4 whitespace-pre-line">{previewText(body, 220)}</span>
           </button>
         )}
       </div>

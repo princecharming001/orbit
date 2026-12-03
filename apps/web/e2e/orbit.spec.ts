@@ -2159,6 +2159,11 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     // with an email on file, the time can go out as a Google Calendar invite (in the demo it is marked sent)
     const invite = page.getByTestId('schedule-invite');
     const invites = await invite.isVisible();
+    // the invite is the student's to tick: it is not ticked for them
+    if (invites) {
+      await expect(invite.getByRole('checkbox')).not.toBeChecked();
+      await invite.getByRole('checkbox').check();
+    }
     await page.getByTestId('schedule-save').click();
     await expect(page.getByTestId('person-chat-time')).toContainText(/^Chat /);
     if (invites) await expect(page.getByTestId('person-invite-sent')).toContainText(/Invite sent/);

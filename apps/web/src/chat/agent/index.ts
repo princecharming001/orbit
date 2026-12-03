@@ -21,6 +21,7 @@ import type {
 import { tapActionId } from '../types';
 import { recordToolAction } from './actions';
 import { acceptLearnedOffer, learnAfterTurn, takeLearnedOffer } from './afterTurn';
+import { isTyped, typedSaid, unusableFile } from './attachFile';
 import { chipsFor, resolveChip, setupChipsFor } from './chips';
 // the client and the loop carry the Anthropic SDK: loaded on the first turn that talks to Claude, not with the page
 import type { ChatClient } from './client';
@@ -35,6 +36,7 @@ import { routerContextFor } from './routerContext';
 import { threadContextFor } from './routerThread';
 import { isStrayKey, STRAY_KEY_LINE } from './smallTalk';
 import { ChatStore, conversationNonce, toolResultsOf } from './store';
+import { nothingSaved, SAVES_FROM_CHAT } from './temporary';
 
 export { chatMode, chatModeNote } from './mode';
 export { ChatStore } from './store';
@@ -63,8 +65,17 @@ const MODEL_CHANGED =
   'This chat was started on a different model, so it cannot continue. Start a new chat; your earlier chats stay in the list.';
 
 /** The engine the UI talks to: one object that fronts the Claude loop, the no-key router, chips and approvals. */
-export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
-  const store = deps.store ?? new ChatStore();
+export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
+  const store = rawDeps.store ?? new ChatStore();
+  // a temporary chat saves nothing: the tools that would write memory, notes or facts say so and write none
+  const deps: ChatEngineDeps = {
+    ...rawDeps,
+    store,
+    execute: (name, input, ctx) =>
+      SAVES_FROM_CHAT.has(name) && store.isTemporary(ctx.conversationId)
+        ? Promise.resolve(nothingSaved())
+        : rawDeps.execute(name, input, ctx),
+  };
   const clock = deps.now ?? (() => new Date());
   // a File does not survive every storage round trip, so an attachment waiting for approval keeps its live input here
   const liveInputs = new Map<string, unknown>();
@@ -674,19 +685,26 @@ export function createChatEngine(deps: ChatEngineDeps): ChatEngine {
           onEvent,
           `Orbit cannot take a ${kind} attachment from the chat yet. Use the app page instead.`,
         );
-      const asUser = `${ATTACH_LABEL[kind]}: ${file.name}`;
+      // text the student typed in the "+" box reads as what they wrote; a file reads as its name
+      const asUser = isTyped(file)
+        ? typedSaid(kind, await readText(file))
+        : `${ATTACH_LABEL[kind]}: ${file.name}`;
       await nameFrom(conversation, asUser);
       await store.append(
         conversation.id,
         { role: 'user', content: [{ type: 'text', text: asUser }] },
         clock(),
       );
+      // an empty file or a picture is turned away in plain words before any tool runs (nothing is saved)
+      const unusable = await unusableFile(file, kind);
+      if (unusable) return sayText(conversation, { kind: 'text', text: unusable }, onEvent);
       const input = await attachInput(spec, file, kind);
       const parsed = spec.input.safeParse(input);
       if (!parsed.success)
-        return emitError(
+        return sayText(
+          conversation,
+          { kind: 'text', text: 'Orbit could not read that file. Choose a different one.' },
           onEvent,
-          `Orbit could not hand this ${kind} to its ${tool.replace(/_/g, ' ')} tool.`,
         );
       await runToolDirect(conversation, tool, parsed.data, 'ui', onEvent);
     },
@@ -786,10 +804,12 @@ export async function attachInput(
   if (keys.has('text')) input.text = await readText(file);
   if (keys.has('csvText') && isText) input.csvText = await readText(file);
   else if (keys.has('base64')) input.base64 = await readBase64(file);
-  if (keys.has('source')) input.source = 'upload';
+  // text typed in the "+" box is a typed note, not an upload, and has no file name to be its title
+  const typed = isTyped(file);
+  if (keys.has('source')) input.source = typed ? 'manual' : 'upload';
   for (const k of ['fileName', 'filename', 'name']) if (keys.has(k)) input[k] = file.name;
   if (keys.has('mimeType') && file.type) input.mimeType = file.type;
-  if (keys.has('title') && kind === 'note') input.title = file.name.replace(/\.[a-z0-9]+$/i, '');
+  if (keys.has('title') && kind === 'note' && !typed) input.title = file.name.replace(/\.[a-z0-9]+$/i, '');
   return input;
 }
 

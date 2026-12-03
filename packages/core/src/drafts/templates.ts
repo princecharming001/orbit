@@ -743,20 +743,30 @@ export function nameCase(name: string | undefined): string | undefined {
 function ownLine(ctx: DraftContext, max = 22): string | undefined {
   const emoji = !!ctx.styleCard.emoji;
   for (const raw of [ctx.user.proudOf, ctx.user.story]) {
-    let t = typedClause(raw, max, { emoji });
-    if (!t || t.split(' ').length < 4) continue;
-    // a line in the third person or a bare noun phrase ("Organizing a 300-person hackathon ...") is said as theirs
-    if (/^(My|Our)\b/.test(t)) t = lower1(t).replace(/^my\b/, 'My');
-    else if (/^\p{L}+ing\b/u.test(t)) t = `I'm proud of ${lower1(t)}`;
-    else if (
-      /^(Built|Grew|Ran|Led|Won|Made|Started|Founded|Shipped|Created|Organized|Organised|Rebuilt|Launched|Raised|Wrote|Designed|Taught|Got|Finished|Placed)\b/.test(
-        t,
+    // a sentence at a time: the first may be a fragment or only who they are, and the second the one that says something
+    const sentences = (raw ?? '').split(/(?<=[.!?])\s+/).slice(0, 3);
+    for (const sentence of sentences) {
+      let t = typedClause(sentence, max, { emoji });
+      if (!t || t.split(' ').length < 4) continue;
+      // a bare fragment ("Shipping things people use") says nothing to a stranger: a line needs a number or enough
+      // words to name something real, else it is left out and the message is written without it
+      if (t.split(' ').length < 7 && !/\d/.test(t)) continue;
+      // who they are (school, year, major) is already said in the message: "I'm a junior at Cornell studying CS"
+      // twice is a form, not a person
+      if (/\b(freshman|sophomore|junior|senior)\b|\bstudying\b|\bmajor(ing)?\b/i.test(t)) continue;
+      // a line in the third person or a bare noun phrase ("Organizing a 300-person hackathon ...") is said as theirs
+      if (/^(My|Our)\b/.test(t)) t = lower1(t).replace(/^my\b/, 'My');
+      else if (/^\p{L}+ing\b/u.test(t)) t = `I'm proud of ${lower1(t)}`;
+      else if (
+        /^(Built|Grew|Ran|Led|Won|Made|Started|Founded|Shipped|Created|Organized|Organised|Rebuilt|Launched|Raised|Wrote|Designed|Taught|Got|Finished|Placed)\b/.test(
+          t,
+        )
       )
-    )
-      t = `I ${lower1(t)}`;
-    else if (/^(A|An|The)\b/.test(t) && !/\b(is|was|has|have|are|were)\b/.test(t)) continue;
-    else if (!/^(I|I'm|I've|I'd|My|We|Our)\b/.test(t) && !/\b(I|my)\b/.test(t)) continue;
-    return `${t}.`;
+        t = `I ${lower1(t)}`;
+      else if (/^(A|An|The)\b/.test(t) && !/\b(is|was|has|have|are|were)\b/.test(t)) continue;
+      else if (!/^(I|I'm|I've|I'd|My|We|Our)\b/.test(t) && !/\b(I|my)\b/.test(t)) continue;
+      return `${t}.`;
+    }
   }
   return undefined;
 }
@@ -1814,6 +1824,13 @@ const QUESTION_START =
 const RESUME_ASK = /\b(resume|cv|transcript|portfolio)\b/i;
 const TIMES_ASK =
   /\b(times?|availability|available|when works|what works|works for you|schedule a|find a time|free (to|for)|good day)\b/i;
+/** What they asked for is a thing to send ("send me the posting"), not a question to answer. */
+const HANDOVER_ASK =
+  /\b(send|share|forward) (me|over)\b|^(?:(?:could|can|would) you(?: please)?(?: just)? |please |just )?(send|share|forward|email)\b/i;
+/** A question the student answers (on a call, or in their own words); a request is "Will do". */
+const isQuestionAsk = (a: string) =>
+  !HANDOVER_ASK.test(a) &&
+  (/\?\s*$/.test(a) || QUESTION_START.test(a) || /\b(which|what|where|when|why|how|who)\b/i.test(a));
 
 /** A booking page the other person sent ("grab a slot here: calendly.com/..."), so the student books instead of proposing. */
 export function bookingLinkIn(text: string | undefined): boolean {
@@ -1903,6 +1920,11 @@ function writtenKind(ctx: DraftContext, now: Date): { kind: MessageKind; reopen?
   if (ctx.kind === 'outreach' && t?.firstOutboundAt && !t.lastInboundAt && !ctx.history?.repliedEver)
     return { kind: 'bump' };
   const upcoming = !!ctx.chat?.upcomingAt && new Date(ctx.chat.upcomingAt).getTime() > now.getTime();
+  // a "first" message is never opened with a cold intro to someone whose call is already booked, or who has already
+  // answered: it is about that call (a reply that confirms the time), or about their answer
+  if (ctx.kind === 'outreach' && upcoming) return { kind: 'reply' };
+  if (ctx.kind === 'outreach' && t?.lastInboundAt && answeredAfterOutreach(t))
+    return inboundNeedsAnswer(t, now) ? { kind: 'schedule' } : { kind: 'nurture', reopen: true };
   if (
     (ctx.kind === 'reply' || ctx.kind === 'schedule') &&
     t?.lastInboundAt &&
@@ -1995,9 +2017,14 @@ export function generateDraft(input: DraftContext): DraftOutput {
   // (a time Orbit already knows was missed is owned up to in the scheduling note itself)
   const theyProposed =
     !!ctx.thread?.proposedTimes?.length && ctx.thread.lastSignal !== 'reschedule' && !ctx.missedProposal;
+  // a call already on the calendar is confirmed, never answered with two new times
+  const alreadyBooked =
+    !!ctx.chat?.upcomingAt &&
+    new Date(ctx.chat.upcomingAt).getTime() > now.getTime() &&
+    ctx.thread?.lastSignal !== 'reschedule';
   const kind: MessageKind =
     ctx.kind === 'schedule' &&
-    ((asks.length && ctx.thread?.lastSignal !== 'reschedule') || booking || theyProposed)
+    ((asks.length && ctx.thread?.lastSignal !== 'reschedule') || booking || theyProposed || alreadyBooked)
       ? 'reply'
       : ctx.kind;
 
@@ -2224,6 +2251,9 @@ export function generateDraft(input: DraftContext): DraftOutput {
         claims.push({ text: `thanks ${op.introReply} for the introduction`, kind: 'shared' });
       }
       // Subject: the connection, then the topic, short enough for a phone.
+      // a name too long for "Question about <name>" (45 characters, six words) would be cut mid-name ("Question on The
+      // International Association"): the subject says "your work" (or the role) instead
+      const so = o && o.length <= 30 && o.split(' ').length <= 4 ? o : undefined;
       const subjectCandidates: string[] = [];
       if (c?.kind === 'referral' && c.referrerName && !c.introduced)
         subjectCandidates.push(`${c.referrerName} suggested I write to you`);
@@ -2236,18 +2266,18 @@ export function generateDraft(input: DraftContext): DraftOutput {
       if (c?.kind === 'event' && c.eventName)
         subjectCandidates.push(`From the ${c.eventName.replace(/^the\s+/i, '')}, one follow-up`);
       if (c?.kind === 'transition' && c.previous)
-        subjectCandidates.push(`Your move from ${c.previous} to ${o ?? 'your role'}`);
+        subjectCandidates.push(`Your move from ${c.previous} to ${so ?? 'your role'}`);
       if (c?.kind === 'met') subjectCandidates.push('One follow-up question');
-      if (friend) subjectCandidates.push(`Quick question about ${o ?? 'recruiting'}`);
-      if (hiring && o) subjectCandidates.push(`${school} ${yl}, ${possessive(o)} first interns`);
+      if (friend) subjectCandidates.push(`Quick question about ${so ?? 'recruiting'}`);
+      if (hiring && so) subjectCandidates.push(`${school} ${yl}, ${possessive(so)} first interns`);
       if (ctx.person.isAlumni)
         subjectCandidates.push(
-          `${school} ${yl}, quick question on ${o ?? 'your path'}`,
-          `Fellow ${school} student, your path to ${o ?? roleNoun(ctx.person.title) ?? 'your role'}`,
+          `${school} ${yl}, quick question on ${so ?? 'your path'}`,
+          `Fellow ${school} student, your path to ${so ?? roleNoun(ctx.person.title) ?? 'your role'}`,
         );
       subjectCandidates.push(
-        `Quick question about your path to ${o ?? roleNoun(ctx.person.title) ?? 'your role'}`,
-        `${school} ${yl}, question about ${o ?? 'your work'}`,
+        `Quick question about your path to ${so ?? roleNoun(ctx.person.title) ?? 'your role'}`,
+        `${school} ${yl}, question about ${so ?? 'your work'}`,
       );
       const named =
         !!c &&
@@ -2262,8 +2292,8 @@ export function generateDraft(input: DraftContext): DraftOutput {
         subjectCandidates[0]!;
       // finance subjects carry school, class year and their group, unless a named link (a referrer, an event, a
       // conversation) says more
-      if (sector === 'finance' && cy && o && !named && !friend)
-        subject = `${school} ${cy}, quick question on ${o}${ctx.person.group ? ` ${ctx.person.group}` : ''}`;
+      if (sector === 'finance' && cy && so && !named && !friend)
+        subject = `${school} ${cy}, quick question on ${so}${ctx.person.group ? ` ${ctx.person.group}` : ''}`;
       // picking an earlier exchange back up (or an introduction) replies in that thread
       if (threaded || introReply) subject = reSubject;
       // LinkedIn connection note (not yet connected) or message (connected)
@@ -2616,6 +2646,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
         parts.push(pick(['Thanks for getting back to me.', 'Thank you for the reply.'], seed, 'reply-open'));
       }
       const questions: string[] = [];
+      let willDo = false;
       for (const a of asks) {
         if (RESUME_ASK.test(a)) {
           // the resume goes with this reply, not "over today": the student attaches it (a reminder, not a line)
@@ -2635,6 +2666,13 @@ export function generateDraft(input: DraftContext): DraftOutput {
             );
             offeredTimes = true;
           }
+        } else if (!isQuestionAsk(a)) {
+          // "send me the posting once you've picked a team": a request is answered with a yes, never "good question"
+          if (!willDo) {
+            parts.push(pick(['Will do.', 'Will do, thank you.'], seed, 'reply-willdo'));
+            willDo = true;
+          }
+          claims.push({ text: `agrees to: ${a}`, kind: 'logistics' });
         } else questions.push(a.replace(/[.?]+$/, ''));
       }
       // what the student's profile already says is answered here: when they graduate, what they are looking for
@@ -2896,10 +2934,9 @@ export function generateDraft(input: DraftContext): DraftOutput {
           ? `Would you have ${minutes} minutes in the next couple of weeks to tell me what ${o ?? 'the team'} looks for in ${intern ? 'interns' : 'new grads'}? Happy to do it over email if that's easier.`
           : undefined;
       const newRole = na?.title ? roleNoun(na.title) : undefined;
+      // (no stock "Hope things are going well at X": it said nothing, and it was in every check-in)
       if (!hook && !congrats && !next && !ask && na?.org && newRole && knewIt && !na.observed)
         parts.push(`Hope the new role as ${article(newRole)} ${newRole} is going well.`);
-      else if (!hook && !congrats && !next && !ask && !hope && o)
-        parts.push(`Hope things are going well at ${o}.`);
       const close = next
         ? undefined
         : (ask ?? (congrats ? 'No need to reply. I wanted to say congratulations.' : 'No need to reply.'));

@@ -61,6 +61,7 @@ import { refreshColdPitches } from './coldPitch';
 import { conversationWith, latestReply, linkedInRepliesByPerson, newer } from './conversation';
 import { researchOpeners } from './deepResearch';
 import { draftPlaybookFor } from './draftKnowledge';
+import { withKeptResume } from './files';
 import { goalRegisterDraft } from './goalDrafts';
 import { bestPathStrength, buildReachGraph, reachPersonIn } from './graph';
 import {
@@ -1333,9 +1334,10 @@ export async function draftForSuggestion(
     holdUntil: out.holdUntil,
     createdAt: now.toISOString(),
   };
-  await db.outbound.add(msg);
+  const withFile = await withKeptResume(user.id, msg);
+  await db.outbound.add(withFile);
   await db.suggestions.update(s.id, { outboundMessageId: msg.id });
-  return msg;
+  return withFile;
 }
 
 /**
@@ -1457,8 +1459,9 @@ export async function draftMessage(
     holdUntil: out.holdUntil,
     createdAt: new Date().toISOString(),
   };
-  await db.outbound.add(msg);
-  return msg;
+  const withFile = await withKeptResume(user.id, msg);
+  await db.outbound.add(withFile);
+  return withFile;
 }
 
 /** Kinds whose draft leans on what the student knows about the person (what was said, their news). */
@@ -1564,6 +1567,9 @@ export async function regenerateDraft(
     needsInput: out.needsInput.length ? out.needsInput : undefined,
     opening: out.opening,
   };
+  // the new words may now say a file is attached: the kept resume goes with them
+  const withFile = await withKeptResume(user.id, { ...msg, ...changes } as OutboundMessage);
+  if (withFile.attachments !== msg.attachments) changes.attachments = withFile.attachments;
   // drafting takes a while: if the student approved it in the meantime, the approved text is theirs to keep
   const applied = await db.transaction('rw', db.outbound, async () => {
     const cur = await db.outbound.get(messageId);
