@@ -1769,15 +1769,17 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     const cards = strip.getByTestId('strip-card');
     await expect(cards).toHaveCount(2);
     // a quiet label, no menus: each tile says the exact action (LinkedIn only and not connected: a connection
-    // request), with its X and its check
+    // request), with its Not now and its Do it
     await expect(strip.getByRole('heading', { name: 'Next steps' })).toBeVisible();
     await expect(strip.getByRole('button', { name: /^more/i })).toHaveCount(0);
     const daniel = cards.filter({ hasText: 'Daniel Kim' });
     await expect(daniel.getByTestId('strip-action')).toHaveText('LinkedIn connection request to Daniel');
     await expect(daniel).toContainText('Added today');
     await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName(
-      'LinkedIn connection request to Daniel',
+      'Do it: LinkedIn connection request to Daniel',
     );
+    await expect(daniel.getByTestId('strip-do')).toHaveText('Do it');
+    await expect(daniel.getByTestId('strip-dismiss')).toHaveText('Not now');
     await daniel.getByTestId('strip-dismiss').click();
     await expect(cards).toHaveCount(1);
     await expect(strip).not.toContainText('Daniel Kim');
@@ -1823,7 +1825,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await openDrafts(page);
     const next = page.getByTestId('drafts-to-write');
     await expect(next).toContainText('Daniel Kim');
-    await expect(next.getByTestId('strip-do')).toHaveAccessibleName('LinkedIn connection request to Daniel');
+    await expect(next.getByTestId('strip-do')).toHaveAccessibleName(
+      'Do it: LinkedIn connection request to Daniel',
+    );
     // he is on the Pipeline at To contact (so Discover, which leaves out people already there, does not list him)
     await page.goto('pipeline');
     await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: 'Daniel Kim' })).toHaveCount(

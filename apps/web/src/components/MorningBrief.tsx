@@ -95,12 +95,39 @@ function writePill(x: SavedPill | undefined): void {
 }
 
 /**
+ * The one way to the morning brief that is always on Home once it has been put away (or not opened): a line of words
+ * with a small sun, no box and no close button. Fixed under the header on a phone and in the corner on a laptop, where
+ * the chat leaves room.
+ */
+function MorningLink({ onClick, left }: { onClick: () => void; left?: number }) {
+  return (
+    <div className="fixed z-30 right-3 top-[52px] md:right-6 md:top-4 fade-up" data-testid="morning-pill" data-kind="link">
+      <button
+        type="button"
+        onClick={onClick}
+        className="h-11 px-2 rounded-lg inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+        data-testid="morning-resume"
+        title="Open the morning brief"
+      >
+        <Sun size={14} className="text-warn" aria-hidden />
+        <span className="underline decoration-line underline-offset-4">Morning brief</span>
+        {left !== undefined && left > 0 && <span className="tabular">{left} left</span>}
+      </button>
+    </div>
+  );
+}
+
+/**
  * The morning debrief: once a day, after the brief time, a deck in the middle of the screen (a sheet from the bottom
  * on a phone). Click, swipe or use the arrow keys to move through it: the day in numbers, each decision on its own
  * with its buttons, what is worth doing today, and what got done. Every decision is finished inside the deck: drafts
- * are reviewed and approved here, LinkedIn opens in a new tab. A button that opens another page says so, and the deck
- * waits as a pill at the bottom of every page that brings the student back to the same step. Closing it (or reaching
- * the end) puts it away until tomorrow.
+ * are reviewed and approved here, LinkedIn opens in a new tab.
+ *
+ * It opens by itself at most once a day (the day is kept the moment it opens, so a reload never brings it back), only
+ * on Home, and only when Orbit was opened on Home: a student who followed a link to a page is never covered by it
+ * (PL-42). Put away, or not opened because they came by a link, it waits as one quiet "Morning brief" link on Home,
+ * never as a pill on every page. A button in the deck that opens another page says so, and a pill on that one page
+ * brings the student back to the same step.
  */
 export function MorningBrief() {
   const { user, userId, settings } = useSession();
@@ -117,26 +144,43 @@ export function MorningBrief() {
   const ready = !!user?.onboardingCompletedAt && !pathname.startsWith('/onboarding');
   // put away once in this visit: it never comes back by itself before tomorrow, even before the saved day loads
   const putAway = useRef(false);
+  // where Orbit was opened: the brief covers Home only when the student came to Home, never a page they came to by a
+  // link. `now` follows the page as it changes, for the checks that run later on a timer.
+  const openedOnHome = useRef(pathname === '/');
+  const now = useRef(pathname);
+  now.current = pathname;
+  // today's brief is due and waiting to be asked for (they came by a link): Home says so, quietly
+  const [due, setDue] = useState(false);
+  // the page the deck was left from, and the one it led to: the way back is a pill on that one page only
+  const awayFrom = useRef(pathname);
+  const [awayAt, setAwayAt] = useState<string>();
   const ref = useRef<HTMLElement>(null);
 
   // one build at a time: the morning's own check and a tap can both open it, and a second build finishing late would
   // put the student back on the first step after they moved on
   const opening = useRef(false);
-  const open = useCallback(async () => {
+  const open = useCallback(
+    async (byItself = false) => {
     if (!user || opening.current) return;
     opening.current = true;
     try {
       writePill(undefined);
+      setDue(false);
+      // opened by itself: today is used up now, so a reload or a second tab never opens it again
+      if (byItself) await markMorningSeen(user.id).catch(() => undefined);
       setDeck(await morningDeck(user));
       setI(0);
       setResults({});
       setLast(undefined);
       setAway(false);
+      setAwayAt(undefined);
       setMode('open');
     } finally {
       opening.current = false;
     }
-  }, [user]);
+    },
+    [user],
+  );
 
   // a pill from before a reload comes back as a pill, on the step it was on
   const restored = useRef(false);
@@ -164,6 +208,7 @@ export function MorningBrief() {
       );
       setResults({});
       setAway(saved.away);
+      setAwayAt(undefined);
       setMode('pill');
     });
   }, [ready, user]);
@@ -203,7 +248,10 @@ export function MorningBrief() {
       if (document.hidden || !userId || !morningDue(settings, new Date())) return;
       // nobody in the account yet: there is nothing to brief on, so it stays shut until there is
       void hasPeopleToBrief(userId).then((some) => {
-        if (live && some) void open();
+        if (!live || !some) return;
+        // by itself only on Home, and only when Orbit was opened there; anywhere else it waits as a link on Home
+        if (openedOnHome.current && now.current === '/') void open(true);
+        else setDue(true);
       });
     };
     check();
@@ -223,6 +271,7 @@ export function MorningBrief() {
       if (mode === 'open' && deck) return;
       if (mode === 'pill' && deck) {
         setAway(false);
+        setAwayAt(undefined);
         setMode('open');
       } else void open();
     };
@@ -253,6 +302,9 @@ export function MorningBrief() {
     (toPage = false) => {
       putAway.current = true;
       if (userId) void markMorningSeen(userId);
+      // led to another page: the way back is a pill on that page (the first one the student is on from here)
+      awayFrom.current = now.current;
+      setAwayAt(undefined);
       setAway(toPage);
       setMode('pill');
     },
@@ -269,8 +321,19 @@ export function MorningBrief() {
   );
   const resume = () => {
     setAway(false);
+    setAwayAt(undefined);
     setMode('open');
   };
+  // the way back is one pill on the one page the deck led to: leaving that page puts it away, and Home keeps its link
+  useEffect(() => {
+    if (mode !== 'pill' || !away) return;
+    if (awayAt === undefined) {
+      if (pathname !== awayFrom.current) setAwayAt(pathname);
+    } else if (pathname !== awayAt) {
+      setAway(false);
+      setAwayAt(undefined);
+    }
+  }, [mode, away, awayAt, pathname]);
 
   useDeckFocus(ref, mode === 'open', i);
 
@@ -293,6 +356,9 @@ export function MorningBrief() {
 
   const swipe = useDeckSwipe(i, go);
 
+  // due today but not opened (they came by a link): one quiet link on Home, never a deck over the page they came to
+  if (ready && user && mode === 'hidden' && due && pathname === '/')
+    return <MorningLink onClick={() => void open()} />;
   if (!ready || !user || mode === 'hidden' || !deck || !slide) return null;
   const outcomes = Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.o]));
   // still to decide: not reached, or skipped (it waits in Drafts too), and what the deck leaves in Drafts: the same
@@ -301,16 +367,16 @@ export function MorningBrief() {
     deck.decisions.filter((s) => !results[s.id] || results[s.id]!.o === 'skipped').length +
     deck.moreInDrafts +
     (deck.draftsWithoutCard ?? 0);
-  if (mode === 'pill')
+  if (mode === 'pill') {
+    // put away: on Home it is one quiet link, and on no other page at all
+    if (!away) return pathname === '/' ? <MorningLink left={left} onClick={resume} /> : null;
+    // led to another page by a button in the deck: a pill brings the student back, on that page only
+    if (awayAt !== undefined ? pathname !== awayAt : pathname !== awayFrom.current) return null;
     return (
       <div
-        className={cx(
-          'fixed z-40 right-3 bottom-[76px] md:bottom-5 md:right-5 h-11 pl-1 pr-1 rounded-full bg-canvas border border-line shadow-[0_12px_32px_-12px_rgba(0,0,0,0.3)] inline-flex items-center gap-0.5 text-[13px] fade-up',
-          // on a phone it would sit over a Save button or the last lines of a page: there it waits on Home only (or
-          // while it is the way back from a page the deck sent the student to)
-          pathname !== '/' && !away && 'max-md:hidden',
-        )}
+        className="fixed z-40 right-3 bottom-[76px] md:bottom-5 md:right-5 h-11 pl-1 pr-1 rounded-full bg-canvas border border-line shadow-[0_12px_32px_-12px_rgba(0,0,0,0.3)] inline-flex items-center gap-0.5 text-[13px] fade-up"
         data-testid="morning-pill"
+        data-kind="back"
       >
         <button
           onClick={resume}
@@ -319,7 +385,7 @@ export function MorningBrief() {
           title="Open the morning brief where you left it"
         >
           <Sun size={15} className="text-warn" aria-hidden />
-          <span className="font-medium">{away ? 'Back to your morning brief' : 'Morning brief'}</span>
+          <span className="font-medium">Back to your morning brief</span>
           {left > 0 && <span className="text-ink-3 tabular">{left} left</span>}
         </button>
         <button
@@ -333,6 +399,7 @@ export function MorningBrief() {
         </button>
       </div>
     );
+  }
 
   const record = (s: Suggestion, o: MorningOutcome, text?: string, undo?: () => Promise<void>) => {
     setResults((x) => ({ ...x, [s.id]: { o, text } }));

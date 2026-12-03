@@ -681,19 +681,20 @@ export function AppShell() {
               role="dialog"
               aria-label="More"
             >
-              <div className="flex items-center justify-between px-2 h-9">
-                <span className="label-mono">More</span>
+              <div className="flex items-center justify-between px-3 h-11">
+                <h2 className="text-[15px] font-semibold">More</h2>
                 <button
                   type="button"
                   onClick={() => setMore(false)}
-                  className="w-9 h-9 inline-flex items-center justify-center rounded-md"
+                  className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-md"
                   aria-label="Close"
                 >
-                  <X size={16} />
+                  <X size={16} aria-hidden />
                 </button>
               </div>
               <ReadinessChip className="px-0.5" />
               <ActivityLine below className="px-0.5 pb-1" />
+              {/* a word on every row, 44 px tall: a page is one tap from here */}
               {phoneMore.map(({ to, label, icon: Icon }) => (
                 <NavLink
                   key={to}
@@ -701,16 +702,17 @@ export function AppShell() {
                   onClick={() => setMore(false)}
                   className={({ isActive }) =>
                     cx(
-                      'h-12 px-3 rounded-[12px] flex items-center gap-3 text-[15px]',
+                      'min-h-11 px-3 rounded-[12px] flex items-center gap-3 text-[15px]',
                       isActive ? 'bg-[#f0efed] text-ink font-medium' : 'hover:bg-canvas-2',
                     )
                   }
+                  data-testid="more-row"
                 >
                   <Icon size={20} aria-hidden className="text-ink-3" /> {label}
                 </NavLink>
               ))}
               {user && (
-                <div className="mt-1 px-3 h-12 flex items-center gap-2.5 text-[13px] border-t border-line-2">
+                <div className="mt-1 px-3 min-h-12 flex items-center gap-2.5 text-[13px] border-t border-line-2">
                   <Avatar name={user.fullName} src={user.avatarUrl} id={user.id} size={28} />
                   <span className="min-w-0 truncate" title={user.fullName}>
                     {user.fullName}
@@ -718,7 +720,7 @@ export function AppShell() {
                   <button
                     type="button"
                     onClick={() => void logOut()}
-                    className="ml-auto h-8 shrink-0 whitespace-nowrap px-3 rounded-full inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
+                    className="ml-auto h-11 shrink-0 whitespace-nowrap px-3 rounded-full inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
                     data-testid="drawer-log-out"
                   >
                     <LogOut size={14} aria-hidden /> Log out
