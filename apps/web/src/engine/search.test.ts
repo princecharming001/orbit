@@ -5,6 +5,7 @@
 import type { Person } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import {
+  filterCounts,
   filterPeople,
   lastTouch,
   lastWarmUpStep,
@@ -185,7 +186,10 @@ describe('what a LinkedIn connect date says (NU-13) and a stopped warm-up leaves
   });
 
   it('a connect date is not a touch: the last touch stays empty, and the words never say met or contact', () => {
-    const p = person('Hannah Brooks', { linkedinConnectedOn: '2024-03-27', lastInteractionAt: '2024-03-27T12:00:00.000Z' });
+    const p = person('Hannah Brooks', {
+      linkedinConnectedOn: '2024-03-27',
+      lastInteractionAt: '2024-03-27T12:00:00.000Z',
+    });
     // lastInteractionAt holds the connect date here; the touch rule reads the strength breakdown, which has no conversation
     expect(linkedInConnectedWords(p)).not.toMatch(/\b(met|contact)\b/i);
     const withBreakdown = {
@@ -208,5 +212,39 @@ describe('what a LinkedIn connect date says (NU-13) and a stopped warm-up leaves
     expect(lastWarmUpStep(chat)).toEqual({ words: 'Liked their post', at: '2026-11-12T12:00:00.000Z' });
     expect(lastWarmUpStep({ warmUp: { actions: [{ kind: 'follow' }] } })).toBeUndefined();
     expect(lastWarmUpStep(undefined)).toBeUndefined();
+  });
+});
+
+describe('every choice of the People filter says how many it holds (PL-37)', () => {
+  it('counts each choice, the hidden people only under Hidden, and zero as 0', () => {
+    const crowd = [
+      person('Ana Cruz', { isAlumni: true, strength: 0.7 }),
+      person('Ben Ito', { isAlumni: true, strength: 0.2 }),
+      person('Cal Doe', { strength: 0.65, relationshipType: 'recruiter' }),
+      person('Dee Roe', { hiddenAt: at }),
+    ];
+    const known = crowd.filter((p) => !p.hiddenAt);
+    const counts = filterCounts(known, crowd, {
+      activeChat: new Set([crowd[0]!.id]),
+      targetNames: new Set(),
+      quiet: new Set(),
+    });
+    expect(counts).toEqual({
+      all: 3,
+      alumni: 2,
+      strong: 2,
+      chats: 1,
+      targets: 0,
+      recruiters: 1,
+      quiet: 0,
+      hidden: 1,
+    });
+  });
+
+  it('a count is the number of people the filter then lists', () => {
+    const crowd = [person('Ana Cruz', { isAlumni: true }), person('Ben Ito')];
+    const opts = { activeChat: new Set<string>(), targetNames: new Set<string>() };
+    const counts = filterCounts(crowd, crowd, opts);
+    expect(filterPeople(crowd, { ...opts, filter: 'alumni' })).toHaveLength(counts.alumni);
   });
 });

@@ -28,7 +28,7 @@ import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { createBatch } from '../engine/batch';
 import { oneCardEach } from '../engine/pipelineAdd';
-import { filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
+import { filterCounts, filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import {
@@ -194,7 +194,6 @@ export function People() {
   const visibleChats = chats.filter(
     (c) => byId.get(c.personId) && !keptOutOfSuggestions(byId.get(c.personId)),
   );
-  const quietCount = visibleChats.filter((c) => wentQuiet(c)).length;
   const hiddenCount = people.filter((p) => p.hiddenAt).length;
   // the list holds people the student really knows: named, with history both ways or a chat; a brand's account, a
   // newsletter or someone who only ever wrote in is left out
@@ -226,6 +225,18 @@ export function People() {
       stageRank,
     });
   }, [people, known, chats, chatByPerson, searched, filter, sort, showClosed, targetNames]);
+  // every choice of the filter says how many people it holds (audit PL-37)
+  const counts = useMemo(
+    () =>
+      filterCounts(known, people, {
+        activeChat: new Set(
+          chats.filter((c) => (showClosed ? true : !CLOSED_STAGES.includes(c.stage))).map((c) => c.personId),
+        ),
+        targetNames,
+        quiet: new Set(chats.filter((c) => wentQuiet(c)).map((c) => c.personId)),
+      }),
+    [people, known, chats, showClosed, targetNames],
+  );
   // plan 38: pick many people and write to them all from Send to many
   // kept while the student is away (state/viewState): a profile opened part way through costs no picks
   const [selecting, setSelecting] = useViewState(`people:selecting:${userId ?? ''}`, false);
@@ -262,7 +273,11 @@ export function People() {
   const subtitle =
     view === 'list' ? (
       filter === 'hidden' ? (
-        `${list.length} hidden ${list.length === 1 ? 'person' : 'people'}`
+        list.length === 0 ? (
+          'Nobody is hidden'
+        ) : (
+          `${list.length} hidden ${list.length === 1 ? 'person' : 'people'}`
+        )
       ) : filtering ? (
         `${list.length} of ${total} people`
       ) : (
@@ -273,7 +288,11 @@ export function People() {
     ) : (
       // with Gmail or LinkedIn connected Orbit reads replies and meetings itself, every few minutes while the
       // app is open; without them the student moves chats along
-      <RepliesChecked fallback="Orbit cannot see your inbox: move a card when someone replies." />
+      // Check now lives in Drafts, where it also rebuilds the day's cards; here the line only says when Orbit looked
+      <RepliesChecked
+        checkNow={false}
+        fallback="Orbit cannot see your inbox: move a card when someone replies."
+      />
     );
   return (
     <div ref={rootRef}>
@@ -378,20 +397,20 @@ export function People() {
             aria-label="Filter people"
             data-testid="people-filter"
           >
-            <option value="all">Everyone</option>
-            <option value="alumni">Your school</option>
-            <option value="strong">Close ties</option>
-            <option value="chats">With a chat</option>
-            <option value="targets">At target companies</option>
-            <option value="recruiters">Recruiters</option>
+            <option value="all">Everyone ({counts.all})</option>
+            <option value="alumni">Your school ({counts.alumni})</option>
+            <option value="strong">Close ties ({counts.strong})</option>
+            <option value="chats">With a chat ({counts.chats})</option>
+            <option value="targets">At target companies ({counts.targets})</option>
+            <option value="recruiters">Recruiters ({counts.recruiters})</option>
             <option
               value="quiet"
               data-testid="filter-quiet"
               title={`You wrote last, ${QUIET_DAYS} or more days ago, and they have not answered`}
             >
-              Went quiet{quietCount ? ` (${quietCount})` : ''}
+              Went quiet ({counts.quiet})
             </option>
-            <option value="hidden">Hidden{hiddenCount ? ` (${hiddenCount})` : ''}</option>
+            <option value="hidden">Hidden ({counts.hidden})</option>
           </Select>
           {view === 'list' && (
             <Select

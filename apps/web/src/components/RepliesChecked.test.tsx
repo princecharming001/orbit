@@ -19,6 +19,7 @@ vi.mock('../engine/checkReplies', async (orig) => ({
   replySources: async () => replies.sources,
   checkReplies: replies.checkReplies,
   checkingReplies: () => false,
+  checkingRepliesAskedFor: () => false,
   watchReplyCheck: () => () => {},
 }));
 vi.mock('../state/session', () => ({ useSession: () => ({ user: { id: 'u1' }, userId: 'u1' }) }));
@@ -136,6 +137,24 @@ describe('the line that says when Orbit last looked', () => {
     expect(checkResult({ moved: 0, reason: 'manual' })).toBe('Nothing new');
     expect(checkResult({ moved: 1, reason: 'manual' })).toBe('1 chat moved');
     expect(checkResult({ moved: 5, reason: 'manual' })).toBe('5 chats moved');
+  });
+
+  it('PL-36: a page can show when Orbit last looked without a second Check now beside it', async () => {
+    await db.kv.put({
+      key: replyCheckKey('u1'),
+      value: {
+        checkedAt: new Date().toISOString(),
+        sources: ['gmail'],
+        problems: [],
+        moved: 0,
+        reason: 'interval',
+      },
+    });
+    await show(<RepliesChecked checkNow={false} />);
+    expect($('replies-checked-at')!.textContent).toBe('Checked for replies just now');
+    expect($('replies-check-now')).toBeNull();
+    await show(<RepliesChecked />);
+    expect($('replies-check-now')).not.toBeNull();
   });
 
   it('with nothing connected and nothing of the page’s own, the line is the fallback or nothing', async () => {

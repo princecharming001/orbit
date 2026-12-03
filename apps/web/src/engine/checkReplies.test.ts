@@ -12,6 +12,7 @@ import {
   CHECK_ON_FOCUS_AFTER_MS,
   checkedAgo,
   checkingReplies,
+  checkingRepliesAskedFor,
   checkReplies,
   lastReplyCheck,
   nextCheckDelay,
@@ -362,6 +363,23 @@ describe('the reply check moves cards on its own', () => {
     expect(b).toBe(a);
     await a;
     expect(checkingReplies()).toBe(false);
+  });
+
+  it('PL-36: only a check the student asked for is "Checking"; the timer\'s check is not, until Check now joins it', async () => {
+    await seedChat({});
+    const timed = checkReplies(user, { now: NOW, reason: 'interval' });
+    expect(checkingReplies()).toBe(true);
+    expect(checkingRepliesAskedFor()).toBe(false);
+    // Check now while the timer's check runs waits for it, and from then on the line says so
+    const joined = checkReplies(user, { now: NOW, reason: 'manual' });
+    expect(joined).toBe(timed);
+    expect(checkingRepliesAskedFor()).toBe(true);
+    await timed;
+    expect(checkingRepliesAskedFor()).toBe(false);
+    const asked = checkReplies(user, { now: NOW, reason: 'manual' });
+    expect(checkingRepliesAskedFor()).toBe(true);
+    await asked;
+    expect(checkingRepliesAskedFor()).toBe(false);
   });
 
   it('the sample student has nothing to read: only the rules run, and nothing is fetched', async () => {

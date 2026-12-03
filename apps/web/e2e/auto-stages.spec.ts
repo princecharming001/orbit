@@ -89,23 +89,28 @@ test.describe('Automatic stages', () => {
     expect(move).toHaveLength(1);
     expect(move[0]).toMatchObject({ actor: 'system', status: 'applied', reason: 'calendar:event_ended' });
 
+    // the board only says when it checked (PL-36): Check now is a button on Drafts, where the day's work is
+    await expect(page.getByTestId('replies-check-now')).toHaveCount(0);
+
     // Check now runs a check this second, and the line says so; the clock then counts the minutes
+    await openDrafts(page);
+    const draftsLine = page.getByTestId('replies-checked');
     await page.getByTestId('replies-check-now').click();
-    await expect(line).toContainText('Checked for replies just now');
+    await expect(draftsLine).toContainText('Checked for replies just now');
     // (the words are refreshed every half minute)
     await page.clock.runFor(150_000);
-    await expect(line).toContainText('Checked for replies 2 min ago');
+    await expect(draftsLine).toContainText('Checked for replies 2 min ago');
     // the timer checks again on its own within 7 to 13 minutes, and nothing moves twice
     for (let i = 0; i < 14; i++) {
       await page.clock.runFor(60_000);
-      if (/Checked for replies (just now|1 min ago)/.test((await line.textContent()) ?? '')) break;
+      if (/Checked for replies (just now|1 min ago)/.test((await draftsLine.textContent()) ?? '')) break;
     }
-    await expect(line).toContainText(/Checked for replies (just now|1 min ago)/);
-    await expect(page.getByTestId('chat-card-completed').filter({ hasText: name })).toHaveCount(1);
-
-    // the thank-you is in Drafts, and Drafts shows the same line
-    await openDrafts(page);
-    await expect(page.getByTestId('replies-checked')).toContainText(/Checked for replies/);
+    await expect(draftsLine).toContainText(/Checked for replies (just now|1 min ago)/);
+    // the thank-you is in Drafts beside the line
     await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: name }).first()).toBeVisible();
+
+    // and the chat was finished exactly once
+    await page.goto('people');
+    await expect(page.getByTestId('chat-card-completed').filter({ hasText: name })).toHaveCount(1);
   });
 });

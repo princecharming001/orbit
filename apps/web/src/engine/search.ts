@@ -151,6 +151,29 @@ export type PeopleFilter =
   | 'recruiters'
   | 'quiet'
   | 'hidden';
+/**
+ * How many people each choice of the People filter holds, so every choice says so and not one alone (audit PL-37).
+ * `known` is the list the other choices read, `everyone` the pool "Hidden" reads (it holds the hidden people too).
+ */
+export function filterCounts<P extends Person>(
+  known: P[],
+  everyone: P[],
+  opts: { activeChat: Set<string>; targetNames: Set<string>; quiet?: Set<string> },
+): Record<PeopleFilter, number> {
+  const n = (filter: PeopleFilter) =>
+    filterPeople(filter === 'hidden' ? everyone : known, { ...opts, filter }).length;
+  return {
+    all: n('all'),
+    alumni: n('alumni'),
+    strong: n('strong'),
+    chats: n('chats'),
+    targets: n('targets'),
+    recruiters: n('recruiters'),
+    quiet: n('quiet'),
+    hidden: n('hidden'),
+  };
+}
+
 /** `open`: the people with an open chat first, in the order of the pipeline, then everyone else by closeness. */
 export type PeopleSort = 'open' | 'strength' | 'recent' | 'name';
 
