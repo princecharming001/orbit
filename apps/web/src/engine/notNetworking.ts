@@ -9,7 +9,7 @@
  */
 import type { ChatStage, CoffeeChat, User } from '@orbit/core';
 import { db } from '../db/schema';
-import { applyStage } from './stages';
+import { applyStage, type StageEventRow } from './stages';
 
 interface Blocked {
   threads: string[];
@@ -54,6 +54,8 @@ export interface NotNetworkingUndo {
   from: ChatStage;
   threadId?: string;
   personId?: string;
+  /** when the chat entered the stage it was in, so Undo does not reset its days in stage */
+  enteredAt?: string;
 }
 
 /** "Not a networking chat": archive the card and stop detecting it again. Returns what Undo needs. */
@@ -65,6 +67,7 @@ export async function markNotNetworking(
   const undo: NotNetworkingUndo = {
     chatId: chat.id,
     from: chat.stage,
+    enteredAt: chat.stageEnteredAt,
     ...(chat.threadId ? { threadId: chat.threadId } : { personId: chat.personId }),
   };
   const b = await read(user.id);
@@ -89,6 +92,14 @@ export async function undoNotNetworking(user: Pick<User, 'id'>, undo: NotNetwork
     },
   });
   const chat = await db.chats.get(undo.chatId);
-  if (chat && chat.stage === 'archived' && undo.from !== 'archived')
-    await applyStage(chat, undo.from, 'user', 'user:undo');
+  if (chat && chat.stage === 'archived' && undo.from !== 'archived') {
+    // an Undo from an older toast carries no time: the stage event of the archive holds it
+    const moved = undo.enteredAt
+      ? undefined
+      : ((await db.stageEvents.where('chatId').equals(chat.id).toArray()) as StageEventRow[])
+          .filter((e) => e.actor === 'user' && e.status === 'applied' && e.toStage === 'archived')
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    const restoreEnteredAt = undo.enteredAt ?? (moved?.fromStage === undo.from ? moved.fromEnteredAt : undefined);
+    await applyStage(chat, undo.from, 'user', 'user:undo', { restoreEnteredAt });
+  }
 }
