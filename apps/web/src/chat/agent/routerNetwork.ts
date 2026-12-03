@@ -1,6 +1,7 @@
 import type { GoalKind } from '@orbit/core';
 import type { MatchablePerson } from './people-match';
 import type { RouterIntent } from './router';
+import { organizationIn } from './routerAsks';
 import { inboxAsk } from './routerInbox';
 
 /**
@@ -18,6 +19,8 @@ export interface NetworkHelpers {
   paths: { id: string; firstHopName: string; targetId?: string }[];
   /** signed in to an Orbit account: "who replied" and "what's due" mean the server's lists, not the board */
   account: boolean;
+  /** the companies the student has people at, for a company typed in lower case */
+  companies?: readonly string[];
 }
 
 /** Words that say what a goal or a search is for. */
@@ -72,7 +75,7 @@ export function dateFrom(text: string, now = new Date()): string | undefined {
 
 /** The search purpose behind "find me seed investors in climate". */
 const FIND_WHO =
-  /^(?:find|source|look for|search for) (?:me )?(?:some |a few |more |new )?((?:seed |angel |climate |fintech )?(?:investors?|vcs?|angels?|customers?|clients?|candidates?|engineers? to hire|mentors?|advisors?|alumni|a co-?founder|co-?founders?|collaborators?|researchers?|professors?|faculty|pis?|labs?))\b(.*)$/i;
+  /^(?:find|source|look for|search for) (?:me )?(?:some |a few |an? |more |new )?((?:seed |angel |climate |fintech )?(?:investors?|vcs?|angels?|customers?|clients?|candidates?|engineers? to hire|mentors?|advisors?|alumni|a co-?founder|co-?founders?|collaborators?|researchers?|professors?|faculty|pis?|labs?))\b(.*)$/i;
 
 /** The one honest line for an ask to have Orbit send by itself: it drafts, and the student sends. */
 export const NO_AUTO_SEND = 'Orbit does not send on its own. It drafts, and you send.';
@@ -234,7 +237,11 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
       const kind = kindFrom(m[1]!) ?? 'advice';
       return h.viaTool(
         'find_people',
-        { purpose: kind, query: text.replace(/^(?:find|source|look for|search for) (?:me )?/i, '') },
+        {
+          purpose: kind,
+          query: text.replace(/^(?:find|source|look for|search for) (?:me )?/i, ''),
+          ...(organizationIn(text, h.companies) ? { organization: organizationIn(text, h.companies) } : {}),
+        },
         undefined,
         'find people',
       );

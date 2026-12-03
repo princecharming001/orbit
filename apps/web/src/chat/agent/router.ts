@@ -913,6 +913,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       goals: ctx.goals ?? [],
       paths: ctx.paths ?? [],
       account: !!ctx.account,
+      companies: ctx.companies,
     });
     if (r) return r;
   }

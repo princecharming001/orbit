@@ -9,7 +9,7 @@ import { rankPerson, type MatchablePerson } from './people-match';
 
 /** Everyday words and the words of Orbit's own asks: a remainder that holds one is a description, not a name. */
 const NOT_NAME_WORDS = new Set(
-  'closest best strongest nearest waiting wait expecting paths path routes route intros intro introductions introduction warm cold people person everyone anyone someone somebody nobody all any my me mine our the a an in at on for of with from and or to by is are was were do does did know knew met network contacts contact connections friends strangers alumni alums pipeline stage stages status drafts draft notes note today tomorrow week month year quiet recent new old latest top first last next more less most least other others rest same here there this that these those it them him her he she they we you i what who which when where why how engineers engineer pms designers recruiters consultants bankers investors founders analysts managers students interns professors researchers'.split(
+  'closest best strongest nearest waiting wait expecting paths path routes route intros intro introductions introduction warm cold people person everyone anyone someone somebody nobody all any my me mine our the a an in at on for of with from and or to by is are was were do does did know knew met network contacts contact connections friends strangers mentor mentors advisor advisors candidates customers clients faculty collaborators alumni alums pipeline stage stages status drafts draft notes note today tomorrow week month year quiet recent new old latest top first last next more less most least other others rest same here there this that these those it them him her he she they we you i what who which when where why how engineers engineer pms designers recruiters consultants bankers investors founders analysts managers students interns professors researchers'.split(
     ' ',
   ),
 );
@@ -158,4 +158,23 @@ export function asksSendMany(lower: string): boolean {
   return /^(?:send|approve|ship|fire off|blast)\s+(?:out\s+)?(?:(?:all|every|each|the rest)(?: of)?(?: my| the| these| those)?\s*(?:drafts?|messages?|emails?|notes?|them|of them|one)?|everything|to (?:everyone|everybody|all|all of them|all of my people|everyone on (?:the|my) list)|(?:all )?my (?:drafts|messages|emails)(?: at once)?|them all|(?:the )?drafts? (?:to )?(?:all|everyone))(?:\s+(?:now|at once|in one go|together))?$/.test(
     lower,
   );
+}
+
+/**
+ * The company a "find people at Goldman Sachs" or "find investors at Sequoia" names, or undefined. Only what could be a
+ * company: letters, no bracket or star, and not "my network" or a place in a sentence ("at the moment").
+ */
+export function organizationIn(text: string, known: readonly string[] = []): string | undefined {
+  const m = /\b(?:at|from)\s+(.+?)(?:\s+(?:who|that|in|and|working|doing|for)\b.*)?[?.]*$/i.exec(text.trim());
+  const name = m ? cleanTarget(m[1]!) : '';
+  if (
+    !name ||
+    !usableCompany(name) ||
+    /^(?:my|the|a|an|this|that|these|those|our|your|least|most|once|all)\b/i.test(name)
+  )
+    return undefined;
+  // typed in lower case it is a company only when it is one the student has people at ("dental clinics" is not)
+  const canonical = known.find((c) => c.toLowerCase() === name.toLowerCase());
+  if (canonical) return canonical;
+  return /^[A-Z0-9]/.test(name) ? name : undefined;
 }

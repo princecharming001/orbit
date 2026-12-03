@@ -11,6 +11,7 @@ import { CLOSENESS_LABELS, type Closeness, explainScore, rateCloseness } from '.
 import { resolveCompanyRef } from '../../engine/companyRef';
 import { allowanceLine, readAllowance, researchMode } from '../../engine/deepResearch';
 import { askFriendForIntro, friendRouteOf } from '../../engine/friends';
+import { reachCompany } from '../../engine/graph';
 import {
   archiveGoal,
   GOAL_KIND_LABELS,
@@ -711,12 +712,13 @@ export const findPeopleTool = defineTool({
       // plan 36: the sample student finds made-up people, like the rest of the demo's connectors; its mock LinkedIn
       // pool holds engineers and PMs, so an ask for investors, professors or a field it lacks goes to the mock sourcing
       const mock = usesMockConnectors(ctx.user.id);
-      if (mock && mockSourcingFits(input)) return mockSourcing(ctx, input);
+      if (mock && mockSourcingFits(input))
+        return mockSourcing(ctx, input, await knownAt(ctx, input.organization));
       if (await linkedInSearchReady(ctx.user)) {
         const env = await findOnLinkedIn(ctx, input.query, input.purpose);
         if ((env.data as Packed<unknown, { results?: unknown[] }>).forModel.results?.length) return env;
       }
-      if (mock) return mockSourcing(ctx, input);
+      if (mock) return mockSourcing(ctx, input, await knownAt(ctx, input.organization));
       return webRung(
         input,
         'This copy of Orbit has no people search of its own (that needs an Orbit account), so the next step is the web.',
@@ -945,13 +947,47 @@ function sourcedList(
       howToAnswer:
         'Someone with a knownPersonId is someone the student knows; everyone else is new to them: say so in one clause, then name the top two or three with their firm and what sets each apart. Never repeat for each person a reason all of them share (the school, company, place or kind of work the student asked for).',
     },
-    `${results.length ? `Found ${plural(results.length, 'person', 'people')}. None are in your People until you pick them` : 'No one matched yet'}.${note ? ` ${note}` : ''}${quiet ? ` ${quiet}` : ''}`,
+    `${foundLine(results)}.${note ? ` ${note}` : ''}${quiet ? ` ${quiet}` : ''}`,
     '/discover?tab=find',
   );
 }
 
+/** "Found 10 people. None are in your People until you pick them", or with some the student knows: "4 you know, 6 new". */
+function foundLine(results: SourcedCandidate[]): string {
+  if (!results.length) return 'No one matched yet';
+  const known = results.filter((c) => c.knownPersonId).length;
+  if (!known)
+    return `Found ${plural(results.length, 'person', 'people')}. None are in your People until you pick them`;
+  const fresh = results.length - known;
+  return fresh
+    ? `${known} you know, then ${fresh} new`
+    : `${plural(known, 'person', 'people')} you already know`;
+}
+
+/** The people the student already knows at the company the ask names, closest first: they lead the list. */
+async function knownAt(ctx: ToolContext, organization?: string): Promise<SourcedCandidate[]> {
+  const org = organization?.trim();
+  if (!org) return [];
+  const reach = await reachCompany(ctx.user.id, org, ctx.now).catch(() => undefined);
+  return (reach?.direct ?? []).slice(0, 5).map(({ person: p, strength }) => ({
+    id: `known-${p.id}`,
+    name: p.displayName,
+    title: p.currentTitle ?? undefined,
+    org: p.currentOrganizationRaw ?? reach?.org?.name ?? org,
+    tier: 1 as const,
+    why: 'You know them',
+    source: 'web' as const,
+    rank: 1 + strength,
+    fit: 1,
+    reach: 1,
+    responsiveness: 0.5,
+    reasons: ['You know them'],
+    knownPersonId: p.id,
+  }));
+}
+
 /** find_people on the sample student (plan 36): made-up candidates shaped like the server's, addable like LinkedIn finds. */
-function mockSourcing(ctx: ToolContext, input: FindInput): ResultEnvelope {
+function mockSourcing(ctx: ToolContext, input: FindInput, known: SourcedCandidate[] = []): ResultEnvelope {
   const found = mockSourcedPeople(input, 10);
   const results: SourcedCandidate[] = found.map((m, i) => ({
     id: rememberFound(m.found),
@@ -972,9 +1008,11 @@ function mockSourcing(ctx: ToolContext, input: FindInput): ResultEnvelope {
   return sourcedList(
     ctx,
     input.purpose,
-    results,
+    [...known, ...results],
     '',
-    'They are new people you do not know yet: sample people, made up like the rest of the demo.',
+    known.length
+      ? 'The new ones are sample people, made up like the rest of the demo, and are not in your People until you pick them.'
+      : 'They are new people you do not know yet: sample people, made up like the rest of the demo.',
   );
 }
 

@@ -133,7 +133,11 @@ export function FoundPeopleCard({
       title={
         <>
           {plural(items.length, 'person', 'people')}
-          <span className="font-normal text-ink-3">: outside your network</span>
+          <span className="font-normal text-ink-3">
+            {items.some((it) => it.known)
+              ? `: ${items.filter((it) => it.known).length} you know`
+              : ': outside your network'}
+          </span>
         </>
       }
       aside={<OpenInApp href={env.href} className="shrink-0 -mr-1.5" />}

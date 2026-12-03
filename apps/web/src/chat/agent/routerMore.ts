@@ -3,6 +3,7 @@ import { findSetting } from '../settingsMap';
 import type { ChoiceOption } from '../types';
 import { type MatchablePerson, resolvePerson } from './people-match';
 import type { RouterContext, RouterIntent } from './router';
+import { organizationIn } from './routerAsks';
 import { shortenMessage } from './shorten';
 
 /**
@@ -2345,7 +2346,12 @@ export function routeMore(
   )
     return h.viaTool(
       'find_people',
-      { purpose: 'advice', query: text.replace(/^(?:find|search for) /i, '') },
+      {
+        purpose: 'advice',
+        query: text.replace(/^(?:find|search for) /i, ''),
+        // the company the student named: the search is for people there, never for people at made-up or unrelated firms
+        ...(organizationIn(text, ctx.companies) ? { organization: organizationIn(text, ctx.companies) } : {}),
+      },
       undefined,
       'find people',
     );
