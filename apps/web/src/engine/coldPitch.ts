@@ -54,7 +54,11 @@ interface PitchRead {
  */
 async function readPitchInputs(userId: string, only?: ReadonlySet<string>): Promise<PitchRead[]> {
   const [allPeople, allThreads, outbound, events, notes, labels, chats, texts] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
+    only
+      ? db.people
+          .bulkGet([...only])
+          .then((rows) => rows.filter((p): p is Person => !!p && p.userId === userId))
+      : db.people.where('userId').equals(userId).toArray(),
     db.threads.where('userId').equals(userId).toArray(),
     db.outbound.where('userId').equals(userId).toArray(),
     db.events.where('userId').equals(userId).toArray(),
