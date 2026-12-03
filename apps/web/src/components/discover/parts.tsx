@@ -191,8 +191,9 @@ export function DismissMenu({
   );
 }
 
-/** How many lines a card shows before Show more: the summary and three reasons. */
+/** How many lines a card shows before Show more: the summary and three reasons (the Discover card: two). */
 const WHY_SHOWN = 4;
+const WHY_SHOWN_COMPACT = 3;
 
 /**
  * A reason's text with the people it names linked to their pages. Each name is linked once, where it first appears.
@@ -231,27 +232,32 @@ export function LinkedText({ text, people = [] }: { text: string; people?: WhyPe
 }
 
 /**
- * Why them: one sentence on why this person is worth writing to (core whySummary), then the reasons behind it as full
+ * Why them: one sentence on why this person is worth writing to (core whyCard), then the reasons behind it as full
  * sentences with the specifics, each from a signal in the account (core whyThem). The summary and three reasons show;
  * Show more opens the rest in place, with what else is worth knowing about them (the points). Discover shows nobody
  * without a specific reason, so no card fills the space with how little is known. The folded lines stay in the page
  * (hidden), so search and screen readers find them.
+ *
+ * `compact` (Discover): the sentence starts with the person and names the people it mentions as links, no line says
+ * it again, and the summary and two lines show, so a card stays short and no two cards open the same way.
  */
 export function WhyThem({
   reasons,
   points = [],
   firstName,
   testId,
+  compact,
 }: {
   reasons: WhyReason[];
   points?: PersonPoint[];
   /** their first name, for the summary sentence */
   firstName?: string;
   testId: string;
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const { summary, bullets } = whyCard(reasons, firstName);
-  const room = WHY_SHOWN - (summary ? 1 : 0);
+  const { summary, bullets, summaryPeople } = whyCard(reasons, firstName, { compact });
+  const room = (compact ? WHY_SHOWN_COMPACT : WHY_SHOWN) - (summary ? 1 : 0);
   const lead = bullets.slice(0, room);
   const rest = bullets.slice(room);
   // a point that says what a reason already says is left out: the same words, or a new role the reasons name
@@ -283,10 +289,12 @@ export function WhyThem({
   );
   return (
     <div data-testid={testId} className="min-w-0">
-      <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3 mb-1">Why them</p>
+      {!compact && (
+        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3 mb-1">Why them</p>
+      )}
       {summary && (
         <p className="text-[13.5px] leading-snug text-ink mb-1.5" data-testid="why-summary">
-          {summary}
+          {compact ? <LinkedText text={summary} people={summaryPeople} /> : summary}
         </p>
       )}
       <ul className="space-y-1 text-[13px] leading-snug">

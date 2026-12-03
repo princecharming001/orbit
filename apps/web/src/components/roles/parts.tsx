@@ -6,7 +6,7 @@ import type { DismissReason, RoleMatch } from '@orbit/core';
 import { Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BAND_WORDS, DISMISS_REASONS, partWords, type RolePath } from '../../engine/roles';
+import { BAND_WORDS, DISMISS_REASONS, partWords, type RolePath, tieWords } from '../../engine/roles';
 import { Avatar, cx } from '../../ui';
 import { Bars } from '../../ui/table';
 
@@ -128,14 +128,12 @@ export function FitCell({ match, stretch }: { match: RoleMatch; stretch?: boolea
   );
 }
 
-const CLOSE_WORDS = ['No tie yet', 'A light tie', 'A warm tie', 'A strong tie', 'A close tie'];
-
 /** "Priya Shah and 2 more" with the closeness bars, "2 alumni", or "No one yet". */
 export function PathCell({ path, compact }: { path: RolePath; compact?: boolean }) {
   const first = path.known[0];
   if (first) {
     const more = path.known.length - 1;
-    const words = `${CLOSE_WORDS[first.level] ?? CLOSE_WORDS[1]} with ${first.name}${more ? `, and ${more} more you know there` : ''}`;
+    const words = `${tieWords(first)} with ${first.name}${more ? `, and ${more} more you know there` : ''}`;
     return (
       <span className="flex min-w-0 items-center gap-2" data-testid="role-path" data-kind="known">
         {!compact && <Avatar name={first.name} src={first.photoUrl} id={first.id} size={20} />}

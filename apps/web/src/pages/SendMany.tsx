@@ -56,6 +56,7 @@ import { useSession } from '../state/session';
 import {
   Avatar,
   Button,
+  ButtonLink,
   ChannelMark,
   cx,
   Input,
@@ -949,28 +950,22 @@ function Done({
       )}
       <div className="mt-8 flex flex-wrap gap-2">
         {planned.length > 0 || pacedLi.length > 0 ? (
-          <Link to="/inbox?tab=scheduled">
-            <Button variant="primary" data-testid="send-many-see-queue">
-              See the queue
-            </Button>
-          </Link>
+          <ButtonLink to="/inbox?tab=scheduled" variant="primary" data-testid="send-many-see-queue">
+            See the queue
+          </ButtonLink>
         ) : (
-          <Link to="/inbox">
-            <Button variant="primary" data-testid="send-many-see-queue">
-              Open Drafts
-            </Button>
-          </Link>
+          <ButtonLink to="/inbox" variant="primary" data-testid="send-many-see-queue">
+            Open Drafts
+          </ButtonLink>
         )}
         {before ? (
           <Button variant="secondary" onClick={before.go} data-testid="send-many-back">
             {before.label}
           </Button>
         ) : (
-          <Link to="/people?view=list">
-            <Button variant="secondary" data-testid="send-many-back">
-              Back to People
-            </Button>
-          </Link>
+          <ButtonLink to="/people?view=list" variant="secondary" data-testid="send-many-back">
+            Back to People
+          </ButtonLink>
         )}
       </div>
     </div>

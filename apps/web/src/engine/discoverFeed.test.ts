@@ -10,6 +10,7 @@ import {
   dismissFound,
   FOUND_PER_COMPANY,
   type LoadMoreOutcome,
+  limitPerScreen,
   loadMoreDiscover,
   readFeedState,
   restoreFound,
@@ -202,6 +203,101 @@ describe('the Discover feed of new people', () => {
     // a short page fills in rank order from who was kept back
     expect(ids(2, 5)).toEqual(['a1', 'a2', 'a3', 'b1', 'x']);
     expect(ids(Number.POSITIVE_INFINITY)).toEqual(['a1', 'a2', 'a3', 'b1', 'a4', 'x']);
+  });
+
+  it('a card names an introducer only when its button asks them: someone the student knows is written to', async () => {
+    const mk = (id: string, first: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      userId: user.id,
+      displayName: `${first} Test`,
+      firstName: first,
+      lastName: 'Test',
+      nameNormalized: `${first.toLowerCase()} test`,
+      emails: [],
+      relationshipType: 'unknown',
+      strength: 0.05,
+      interactionCount: 0,
+      sources: [],
+      isHuman: true,
+      tags: [],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      currentTitle: 'Software Engineer',
+      currentOrganizationRaw: 'Stripe',
+      ...extra,
+    });
+    await db.people.bulkPut([
+      mk('ana', 'Ana', { currentOrganizationRaw: 'Figma', strength: 0.7, tieScore: 70, tieBand: 'strong' }),
+      // known from LinkedIn only: asking Ana is the way in
+      mk('cold', 'Cleo'),
+      // the student has written to him: a first message, whoever else could introduce them
+      mk('known', 'Kai', { strength: 0.3, tieScore: 30, tieBand: 'light', interactionCount: 3 }),
+    ] as never);
+    const path = (to: string) => ({
+      score: 0.6,
+      band: 'strong' as const,
+      hops: [
+        { fromId: 'user', toId: 'ana', weight: 0.7, type: 'strength' as const, text: 'You know Ana well.' },
+        { fromId: 'ana', toId: to, weight: 0.5, type: 'coworker' as const, text: 'Ana worked with them.' },
+      ],
+    });
+    const base = {
+      userId: user.id,
+      score: 0.8,
+      fitScore: 0.8,
+      reachScore: 0.6,
+      responsePrior: 0.5,
+      reasons: [],
+      status: 'new',
+      batchDate: NOW.toISOString(),
+    };
+    await db.recommendations.bulkPut([
+      { ...base, id: 'r-cold', personId: 'cold', bestPath: path('cold') },
+      { ...base, id: 'r-known', personId: 'known', bestPath: path('known') },
+    ] as never);
+    const v = await discoverView(user, NOW);
+    const cold = v.network.find((c) => c.person.id === 'cold');
+    const known = v.network.find((c) => c.person.id === 'known');
+    expect(cold?.action).toBe('intro');
+    expect(cold?.introducer?.firstName).toBe('Ana');
+    expect(cold?.why.some((w) => w.kind === 'warm_path' && /Ana/.test(w.text))).toBe(true);
+    expect(known?.action).toBe('write');
+    // no line that says someone could introduce them while the button says write
+    expect(known?.why.some((w) => /introduce|way in/i.test(w.text))).toBe(false);
+  });
+
+  it('limitPerScreen: no fourth card from one company in a screen; nobody is dropped, saved ones never wait', () => {
+    const cards = ['a1', 'a2', 'a3', 'a4', 'a5', 'b1', 'b2', 'c1', 'x'].map((id) => ({
+      id,
+      co: id === 'x' ? '' : id[0]!,
+    }));
+    const order = (o: { window?: number; per?: number }, keep?: (c: { id: string }) => boolean) =>
+      limitPerScreen(cards, (c) => c.co, keep, o).map((c) => c.id);
+    // a fourth Anthropic card waits for a gap; the others keep their order
+    expect(order({ window: 5, per: 3 })).toEqual(['a1', 'a2', 'a3', 'b1', 'b2', 'a4', 'a5', 'c1', 'x']);
+    // everyone is still there
+    expect(order({ window: 5, per: 3 }).sort()).toEqual(cards.map((c) => c.id).sort());
+    // when only one company is left it fills the rest
+    expect(
+      limitPerScreen(['a1', 'a2', 'a3', 'a4', 'a5'], () => 'a', undefined, { window: 4, per: 2 }),
+    ).toEqual(['a1', 'a2', 'a3', 'a4', 'a5']);
+    // a saved person is the student's own choice: never held back
+    expect(order({ window: 5, per: 1 }, (c) => c.id === 'a2')).toEqual([
+      'a1',
+      'a2',
+      'b1',
+      'c1',
+      'x',
+      'a3',
+      'a4',
+      'b2',
+      'a5',
+    ]);
+    // in every screen of the default size, no company has more than three
+    const big = Array.from({ length: 60 }, (_, i) => ({ co: i % 3 === 0 ? 'a' : `o${i}` }));
+    const shown = limitPerScreen(big, (c) => c.co);
+    for (let i = 0; i + 8 <= shown.length; i++)
+      expect(shown.slice(i, i + 8).filter((c) => c.co === 'a').length).toBeLessThanOrEqual(3);
   });
 
   it('leaves out everyone already in Orbit: by member id, by profile link, and by name and company', async () => {
@@ -446,7 +542,8 @@ describe('the Discover feed of new people', () => {
       /Stripe(,| is) (one of your top target companies|on your target list)\.$/,
     );
     const way = intros[0]!.why.find((w) => w.kind === 'colleague');
-    expect(way?.text).toBe('Maya Chen, whom you know well, also works at Stripe and could introduce you.');
+    // the same employer is all the data says, so the line does not say she could introduce them
+    expect(way?.text).toBe('Maya Chen, whom you know well, also works at Stripe.');
     expect(way?.people).toEqual([{ id: friend!.person.id, name: 'Maya Chen' }]);
     // the picks ask Maya once at most
     expect(v.suggestions.filter((c) => c.kind === 'found' && c.colleague).length).toBeLessThanOrEqual(1);

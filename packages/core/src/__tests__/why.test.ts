@@ -231,12 +231,16 @@ describe('each reason says something specific and true', () => {
     expect(solo.filter((t) => t.includes('Chaya'))).toHaveLength(1);
   });
 
-  it('a friend at their company, by full name and linked', () => {
+  it('a friend at their company, by full name and linked, said as what the data shows: the same employer', () => {
     expect(first({ colleague: { name: 'Sana Sato', company: 'Figma', id: 'p4' } })).toMatchObject({
-      text: 'Sana Sato, whom you know well, also works at Figma and could introduce you.',
-      clause: 'can be introduced by Sana, a colleague of theirs whom you know well',
+      text: 'Sana Sato, whom you know well, also works at Figma.',
+      clause: 'works at the same company as Sana, whom you know well',
       people: [{ id: 'p4', name: 'Sana Sato' }],
     });
+    // a large employer is not a route: nothing says the two know each other, so no line says she can introduce them
+    expect(first({ colleague: { name: 'Sana Sato', company: 'Figma', id: 'p4' } }).text).not.toMatch(
+      /introduce/,
+    );
   });
 
   it('what passed between you: dates, who wrote last, how many messages, the subject, never a body', () => {
@@ -519,6 +523,79 @@ describe('the summary: why this person, now, in one sentence', () => {
     expect(card.bullets[0]!.text).toBe('Lena Novak is your warmest way in and could introduce you.');
   });
 
+  it('a compact card: no "Worth writing to" lead, and no line that says the sentence again', () => {
+    const r = whyThem(
+      {
+        firstName: 'Isabel',
+        title: 'Software Engineer',
+        company: 'Ramp',
+        goal: { company: { name: 'Ramp', priority: 2 }, role: { title: 'Software Engineer' } },
+        mutuals: {
+          people: [
+            {
+              id: 'p1',
+              name: 'Rhea Iyer',
+              firstName: 'Rhea',
+              how: 'worked with Isabel at Vercel (2021 to 2023)',
+            },
+            { id: 'p2', name: 'Lena Novak', firstName: 'Lena' },
+          ],
+        },
+        school: { name: 'Cornell University', degree: 'BS', gradYear: 2021, myGradYear: 2027 },
+        now,
+      },
+      { filler: false },
+    );
+    const card = whyCard(r, 'Isabel', { compact: true });
+    expect(card.summary).toBe(
+      'Isabel is a Software Engineer at Ramp, a company on your target list, and knows Rhea and Lena, two people you know well.',
+    );
+    expect(card.summary).not.toMatch(/Worth writing/);
+    // the people line keeps only what the sentence leaves out: how one of them knows this person
+    expect(card.bullets.map((b) => b.text)).toEqual([
+      'Rhea worked with Isabel at Vercel (2021 to 2023).',
+      'Also went to Cornell University (BS, class of 2021), 6 years ahead of you.',
+    ]);
+    // the names in the sentence link to their pages, by the first name it writes
+    expect(card.summaryPeople).toEqual([
+      { id: 'p1', name: 'Rhea' },
+      { id: 'p2', name: 'Lena' },
+    ]);
+    wellWritten(card.bullets, card.summary);
+    // the default card is unchanged
+    expect(whyCard(r, 'Isabel').summary).toMatch(/^Worth writing to because Isabel is a Software Engineer/);
+    expect(whySummary(r, 'Isabel', { compact: true })).toBe(card.summary);
+  });
+
+  it('a compact card drops an introducer line that only repeats the sentence, and keeps one with the how', () => {
+    const base = {
+      firstName: 'Marcus',
+      title: 'Product Designer',
+      company: 'Ramp',
+      goal: { company: { name: 'Ramp', priority: 2 as const } },
+      now,
+    };
+    const bare = whyThem({ ...base, warmPath: { name: 'Lena', fullName: 'Lena Novak', id: 'p9' } });
+    const a = whyCard(bare, 'Marcus', { compact: true });
+    expect(a.summary).toBe(
+      'Marcus works at Ramp, a company on your target list, and is one introduction away through Lena.',
+    );
+    expect(a.bullets).toEqual([]);
+    expect(a.summaryPeople).toEqual([{ id: 'p9', name: 'Lena' }]);
+    const how = whyThem({
+      ...base,
+      warmPath: {
+        name: 'Lena',
+        fullName: 'Lena Novak',
+        id: 'p9',
+        how: 'works with Marcus at Ramp (since 2024)',
+      },
+    });
+    expect(whyCard(how, 'Marcus', { compact: true }).bullets.map((b) => b.text)).toEqual([
+      'Lena Novak, who works with Marcus at Ramp (since 2024), could introduce you.',
+    ]);
+  });
+
   it('never joins a line that is true of thousands, and leaves a long second part to its own line', () => {
     const r = whyThem({
       firstName: 'Ana',
@@ -651,14 +728,15 @@ describe('a new person from a search: the same block, from the reasons the score
     );
     expect(why.map((w) => w.text)).toEqual([
       'Went to Cornell University, like you, and now works at Stripe, one of your top target companies.',
-      'Maya Chen, whom you know well, also works at Stripe and could introduce you.',
+      // the same employer is all the data says: the line does not claim she can introduce them
+      'Maya Chen, whom you know well, also works at Stripe.',
       'Has the same kind of role as Ethan at Anthropic, who replied to you.',
       'Works as a Senior Software Engineer at Stripe, the kind of role you are aiming for.',
     ]);
     expect(why[1]!.people).toEqual([{ id: 'p2', name: 'Maya Chen' }]);
     const card = whyCard(why, 'Victor');
     expect(card.summary).toBe(
-      'Worth writing to because Victor is a fellow Cornell University alum at Stripe, one of your top target companies, and can be introduced by Maya, a colleague of theirs whom you know well.',
+      'Worth writing to because Victor is a fellow Cornell University alum at Stripe, one of your top target companies, and works at the same company as Maya, whom you know well.',
     );
     wellWritten(why, card.summary);
   });

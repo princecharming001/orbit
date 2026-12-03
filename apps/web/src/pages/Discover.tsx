@@ -676,14 +676,14 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
               <AddPersonButton variant={missing.people || !missing.goals ? 'primary' : 'secondary'} />
               <LinkedInImportButton />
               {missing.goals && (
-                <Link to="/settings/goals">
-                  <Button variant={missing.people ? 'secondary' : 'primary'}>Set your goals</Button>
-                </Link>
+                <ButtonLink to="/settings/goals" variant={missing.people ? 'secondary' : 'primary'}>
+                  Set your goals
+                </ButtonLink>
               )}
               {!missing.people && !missing.goals && inPipeline > 0 && (
-                <Link to="/people?view=board">
-                  <Button variant="secondary">Open the board</Button>
-                </Link>
+                <ButtonLink to="/people?view=board" variant="secondary">
+                  Open the board
+                </ButtonLink>
               )}
             </div>
           }

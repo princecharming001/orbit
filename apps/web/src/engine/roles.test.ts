@@ -18,6 +18,7 @@ import {
   DEFAULT_FILTERS,
   filterMatches,
   findWayIn,
+  forYouMatches,
   keptMatches,
   keptProfile,
   keptSearch,
@@ -38,6 +39,7 @@ import {
   setRolesStallForTests,
   sortMatches,
   tableMatches,
+  tieWords,
 } from './roles';
 import { createRolesSim, NOT_READ_NOTE } from './rolesSim';
 
@@ -579,6 +581,38 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     const sorted = sortMatches(rows, 'fit');
     for (let i = 1; i < sorted.length; i++)
       expect(sorted[i - 1]!.fit!.score).toBeGreaterThanOrEqual(sorted[i]!.fit!.score);
+  });
+
+  it('a tie reads in the words of the Map and the person page, from its score', () => {
+    expect(tieWords({ level: 1, score: 8 })).toBe('Faint tie');
+    expect(tieWords({ level: 1, score: 25 })).toBe('Light tie');
+    expect(tieWords({ level: 2, score: 44 })).toBe('Warm tie');
+    expect(tieWords({ level: 3, score: 65 })).toBe('Strong tie');
+    expect(tieWords({ level: 4, score: 89 })).toBe('Close tie');
+    // a path kept without a score reads from its bars
+    expect(tieWords({ level: 1 })).toBe('Light tie');
+    expect(tieWords({ level: 2 })).toBe('Warm tie');
+  });
+
+  it('a posting the student pasted is kept, and For you does not list it', async () => {
+    await saveProfile(user, await built(), { search: false });
+    await runSearch(user);
+    const s = await keptSearch(user.id);
+    const before = forYouMatches(await keptMatches(user.id), s).length;
+    // a role the search already lists stays in For you when its link is pasted
+    expect((await scorePosting(user, { url: 'https://boards.greenhouse.io/stripe/jobs/6120000' })).ok).toBe(
+      true,
+    );
+    expect(forYouMatches(await keptMatches(user.id), s).length).toBe(before);
+    // a new one is listed with the search while they search, never in For you, and kept so a link finds it again
+    const r = await scorePosting(user, {
+      text: 'Backend Engineer Intern at Acme Pay\nYou will write Go services and SQL. Kubernetes is a plus.',
+    });
+    expect(r.ok).toBe(true);
+    const rows = await keptMatches(user.id);
+    expect(tableMatches(rows, s).length).toBe(before + 1);
+    expect(forYouMatches(rows, s).length).toBe(before);
+    expect(rows.some((x) => x.searchId === 'pasted')).toBe(true);
   });
 
   it('a pasted posting is scored now; a site Orbit cannot read asks for the text', async () => {

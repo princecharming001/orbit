@@ -647,6 +647,44 @@ export function spreadByCompany<T>(
   return cards.filter((c) => shown.has(c));
 }
 
+/**
+ * A screen of the feed, and how many of its cards one company may have: no fourth card from the same company within
+ * a screen, so a page is a mix of places and not one employer's whole team.
+ */
+export const SCREEN_CARDS = 8;
+export const PER_COMPANY_PER_SCREEN = 3;
+
+/**
+ * The cards in their order, except that a card which would be one more than `per` from its company within `window`
+ * cards in a row waits for the next gap. Nobody is dropped: they come on a later screen. A card with no company, and
+ * one `keep` names (a saved person, who leads the list by the student's own choice), never wait.
+ */
+export function limitPerScreen<T>(
+  cards: T[],
+  companyOf: (c: T) => string,
+  keep: (c: T) => boolean = () => false,
+  o: { window?: number; per?: number } = {},
+): T[] {
+  const window = o.window ?? SCREEN_CARDS;
+  const per = o.per ?? PER_COMPANY_PER_SCREEN;
+  const out: T[] = [];
+  const waiting = [...cards];
+  while (waiting.length) {
+    const count = new Map<string, number>();
+    for (const c of out.slice(-(window - 1))) {
+      const co = companyOf(c);
+      if (co && !keep(c)) count.set(co, (count.get(co) ?? 0) + 1);
+    }
+    const next = waiting.findIndex((c) => {
+      const co = companyOf(c);
+      return !co || keep(c) || (count.get(co) ?? 0) < per;
+    });
+    // only one company is left: it fills what is left
+    out.push(...waiting.splice(next < 0 ? 0 : next, 1));
+  }
+  return out;
+}
+
 const cardCompany = (c: DiscoverCard) =>
   normalizeCompany(c.kind === 'found' ? c.entry.company : c.person.currentOrganizationRaw);
 const cardRole = (c: DiscoverCard) => (c.kind === 'found' ? c.role : c.person.currentTitle);
@@ -896,8 +934,15 @@ export async function discoverView(
       continue;
     const introId = introducerIdFor(rec);
     const introducer = introId ? byId.get(introId) : undefined;
+    const cold = isColdRecommendation(person, rec);
+    // the card names the introducer only when its button asks them: a card that says "Ines could introduce you" and
+    // offers "Write first message" says two things. Someone the student knows is written to, not reached through
+    // a third person.
+    const asksIntro = cold && !!introducer;
     const pctx = { ...pointCtx, dossier: pointCtx.dossiers.get(person.id) };
-    const why = whyThem(whySignalsFor(person, rec, pctx, introducer), { filler: false });
+    const why = whyThem(whySignalsFor(person, rec, pctx, asksIntro ? introducer : undefined), {
+      filler: false,
+    });
     const saved = rec.status === 'saved';
     if (!saved && (!worthSuggesting(why, true) || rec.fitScore < DISCOVER_MIN_MATCH)) continue;
     const metrics: CardMetrics = {
@@ -912,7 +957,6 @@ export async function discoverView(
       }),
     };
     if (!saved && metrics.score < DISCOVER_MIN_SCORE) continue;
-    const cold = isColdRecommendation(person, rec);
     network.push({
       kind: 'network',
       id: rec.id,
@@ -922,7 +966,7 @@ export async function discoverView(
       why,
       points: personPoints(person, rec, pctx),
       metrics,
-      action: cold && introducer ? 'intro' : cold && warmUpEnabled ? 'warm_up' : 'write',
+      action: asksIntro ? 'intro' : cold && warmUpEnabled ? 'warm_up' : 'write',
       reason: why[0] ? { code: why[0].kind, text: why[0].text } : undefined,
       introducer,
     });
@@ -935,7 +979,11 @@ export async function discoverView(
   // a short list keeps its full cards: one pick for every three people, four at most
   const suggestions = pickSuggestions(all, Math.min(PICKS, Math.floor(all.length / 3)));
   const picked = new Set(suggestions.map((c) => c.id));
-  const feed = all.filter((c) => !picked.has(c.id));
+  const feed = limitPerScreen(
+    all.filter((c) => !picked.has(c.id)),
+    cardCompany,
+    isSaved,
+  );
   const queries = discoverQueries(profile);
   return {
     found: all.filter((c): c is FoundCard => c.kind === 'found'),

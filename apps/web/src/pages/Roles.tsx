@@ -47,6 +47,7 @@ import {
   FEW_ROLES,
   filterMatches,
   fitFloor,
+  forYouMatches,
   keptMatches,
   keptProfile,
   keptSearch,
@@ -205,20 +206,35 @@ function RolesBody({ user }: { user: User }) {
     else if (online) void refreshMatches(user);
   }, [kept, search, user, userId, online, place.editing]);
 
-  const table = useMemo(() => tableMatches(rows ?? [], search ?? undefined), [rows, search]);
+  // "For you" is what the search listed. A role found by searching a company, filtering or pasting a link lists with
+  // them only while the student is searching, so a search never changes For you, its count or Companies.
+  const listedAll = useMemo(() => tableMatches(rows ?? [], search ?? undefined), [rows, search]);
+  const forYouOwn = useMemo(() => forYouMatches(rows ?? [], search ?? undefined), [rows, search]);
+  // "2 more at Stripe", opened by the student, adds the rest of that company's roles to the list
+  const forYouRows = useMemo(() => {
+    if (!place.expanded?.length) return forYouOwn;
+    const open = new Set(place.expanded);
+    const own = new Set(forYouOwn.map((m) => m.id));
+    return [
+      ...forYouOwn,
+      ...listedAll.filter((m) => !own.has(m.id) && open.has(normalizeCompany(m.job.companyName))),
+    ];
+  }, [forYouOwn, listedAll, place.expanded]);
+  const searching = narrows(place.filters);
+  const table = useMemo(() => (searching ? listedAll : forYouRows), [searching, listedAll, forYouRows]);
   const saved = useMemo(() => savedMatches(rows ?? []), [rows]);
   const savedOnly = useMemo(() => saved.filter((m) => m.status === 'saved'), [saved]);
   const applied = useMemo(() => saved.filter((m) => m.status !== 'saved'), [saved]);
   const companies = useMemo(
     () => [
       ...new Set([
-        ...table.map((m) => m.job.companyName),
+        ...listedAll.map((m) => m.job.companyName),
         ...saved.map((m) => m.job.companyName),
         ...targets.map((t) => t.nameRaw),
         ...watchList,
       ]),
     ],
-    [table, saved, targets, watchList],
+    [listedAll, saved, targets, watchList],
   );
   const companiesKey = companies.map((c) => normalizeCompany(c)).join('|');
   const paths = useLiveQuery(() => pathsFor(userId, companies), [userId, companiesKey]);
@@ -226,7 +242,7 @@ function RolesBody({ user }: { user: User }) {
   const [intros, setIntros] = useState<Map<string, RoleIntro[]>>(() => new Map());
   const introOrder = useMemo(
     () => sortMatches(table, 'fit').map((m) => m.job.companyName),
-    // biome-ignore lint/correctness/useExhaustiveDependencies: read again when the companies change, not each row
+    // read again when the companies change, not each row
     [companiesKey],
   );
   useEffect(() => {
@@ -279,8 +295,8 @@ function RolesBody({ user }: { user: User }) {
     // placesReady: the labels read the index
   }, [table, place.filters.place, placesReady]);
   const groups = useMemo(
-    () => companyGroups(table, paths, targets, watchList, fitFloor(place.filters.minFit)),
-    [table, paths, targets, watchList, place.filters.minFit],
+    () => companyGroups(forYouRows, paths, targets, watchList, fitFloor(place.filters.minFit)),
+    [forYouRows, paths, targets, watchList, place.filters.minFit],
   );
 
   // ---- plan 48: what the search box names: a posting's link, or a company ----
@@ -763,7 +779,7 @@ function RolesBody({ user }: { user: User }) {
         value={place.view}
         onChange={(v) => set({ view: v })}
         items={[
-          { value: 'roles', label: 'For you', count: table.length },
+          { value: 'roles', label: 'For you', count: forYouRows.length },
           { value: 'saved', label: 'Saved', count: savedOnly.length },
           { value: 'applied', label: 'Applied', count: applied.length },
           { value: 'companies', label: 'Companies', count: groups.open.length },

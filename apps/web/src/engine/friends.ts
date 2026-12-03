@@ -27,16 +27,16 @@ import { callApi, isAccountMode, isServerUser } from '../integrations/orbitApi';
 import { forgetFriendPaths, keepPaths, type ServerPath } from './paths';
 import { queueChange, serverIdOf } from './serverSync';
 
-/** The empty state of the tab, word for word (plan 29 §A1). */
+/** The empty state of the tab, in plain words: what a friend sees, what you see, and what never crosses. */
 export const FRIENDS_EMPTY =
-  'Friends pool their networks. You see who they know and how well, they see yours, and intros happen in one tap. Nothing else crosses: not your messages, notes or contact details.';
+  'Friends show each other who they know. You see the people a friend shares, they see the people you choose, and intros take one tap. Your messages, notes and contact details never cross.';
 
 /** What a friend sees of the student, said once for the tab, the chat and the privacy page. */
 export const FRIENDS_WHAT_CROSSES =
   'A friend sees name, title, company, public LinkedIn profile, school, whether someone is your alum, and a closeness word built from LinkedIn, your labels and your own answers. Never your emails, notes, drafts, scores, addresses or anyone you hid.';
 
 /** The tab in local mode: one paragraph, then the Google sign-in (plan 29 §A2.1). */
-export const FRIENDS_NEEDS_ACCOUNT = `${FRIENDS_EMPTY} Friends needs an Orbit account, because in this copy nothing leaves your browser: sign in with Google to pool your network with a friend's.`;
+export const FRIENDS_NEEDS_ACCOUNT = `${FRIENDS_EMPTY} Friends needs an Orbit account, because in this copy nothing leaves your browser: sign in with Google to share people with a friend.`;
 
 export const SHARE_MODE_LABELS: Record<FriendShareMode, string> = {
   all: 'Everyone I know',
@@ -111,6 +111,7 @@ export const NO_FRIEND_RECHECK_MS = 10 * 60_000;
 /** Test hook. */
 export function resetFriendRoutesForTests(): void {
   noSharingFriendUntil = 0;
+  shareDefaultSettled.clear();
 }
 
 /** The friends and what is pending either way, from the server; the list the tab reads is kept here too. */
@@ -188,11 +189,11 @@ export async function inviteLink(
   return { ok: true, value: r.value };
 }
 
-/** Accept a request or an invite code, sharing back in `mode` (everyone by default, plan 29 §A1). */
+/** Accept a request or an invite code, sharing back in `mode` (no one unless the student chose otherwise). */
 export async function acceptFriend(
   user: Pick<User, 'id'>,
   by: { code?: string; friendshipId?: string },
-  mode: FriendShareMode = 'all',
+  mode: FriendShareMode = 'none',
   companyDomains: string[] = [],
 ): Promise<FriendsResult<Friend>> {
   if (!friendsAvailable(user)) return needsAccount();
@@ -269,6 +270,43 @@ export async function setShareMode(
       .catch(() => 0);
   }
   return { ok: true as const, value: r.value };
+}
+
+/** Students whose first-friend default is already settled in this tab, so the check is not asked twice. */
+const shareDefaultSettled = new Set<string>();
+
+/**
+ * What a first friend sees when the student has not chosen: no one. Everyone is one tap on the friend's row, but
+ * nobody's people cross before the student means it. The server starts a new friendship at "everyone" until a mode
+ * is saved, so the choice is saved here, before the first request, invite or accept. It only runs before the first
+ * friend and only while the student has made no choice (a saved choice, even "everyone", is left alone), and it
+ * never guesses: if the server cannot be read, nothing changes. Returns the settings it saved, if it saved any.
+ */
+export async function ensureSafeShareDefault(
+  user: Pick<User, 'id'>,
+  known?: { friends: number; serverMode: FriendShareMode },
+) {
+  if (!friendsAvailable(user) || shareDefaultSettled.has(user.id)) return undefined;
+  const chosen = (await db.settings.get(user.id).catch(() => undefined))?.friendShareMode;
+  if (chosen !== undefined) {
+    shareDefaultSettled.add(user.id);
+    return undefined;
+  }
+  let seen = known;
+  if (!seen) {
+    const [l, p] = await Promise.all([listFriends(user), previewShares(user, undefined, { limit: 0 })]);
+    if (!l.ok || !p.ok) return undefined;
+    seen = { friends: l.value.friends.length, serverMode: p.value.mode };
+  }
+  shareDefaultSettled.add(user.id);
+  // a friend already (their row has its own mode), or a choice made on another device: both stand
+  if (seen.friends > 0 || seen.serverMode !== 'all') return undefined;
+  const r = await setShareMode(user, 'none');
+  if (!r.ok) {
+    shareDefaultSettled.delete(user.id);
+    return undefined;
+  }
+  return r.value;
 }
 
 /**

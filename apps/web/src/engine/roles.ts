@@ -46,6 +46,8 @@ import {
   type RolesListFilter,
   type RolesProfileResponse,
   type TargetPlan,
+  TIE_BAND_LABELS,
+  tieBand,
   type User,
 } from '@orbit/core';
 import { audit } from '../db/repo';
@@ -418,13 +420,15 @@ export type KeptMatchRow = RoleMatchRow;
 /**
  * Keep what the server answered: new rows are added, known ones replaced, the search they came from kept. With
  * `known: 'stay'` a row already kept stays under the search it is kept under (a role listed for a filter, or read
- * closely on its own, that the search also lists).
+ * closely on its own, that the search also lists). With `known: 'searched'` only a role kept for a search of the
+ * student's own (a company named, a filter) stays where it is kept: the server lists those with the search's own
+ * roles, and bringing the list up to date must not move them into "For you".
  */
 export async function keepMatches(
   userId: string,
   matches: RoleMatch[],
   searchId?: string,
-  opts: { known?: 'stay' } = {},
+  opts: { known?: 'stay' | 'searched' } = {},
 ): Promise<void> {
   if (!matches.length) return;
   const ids = matches.map((m) => rowId(userId, m.id));
@@ -440,7 +444,14 @@ export async function keepMatches(
         keptAt: at,
         // a posting the student scored themselves stays marked as theirs, whatever search lists it later; a role the
         // search lists is the search's, however else it was also listed
-        searchId: was === PASTED ? PASTED : opts.known === 'stay' && was ? was : (searchId ?? was),
+        searchId:
+          was === PASTED
+            ? PASTED
+            : opts.known === 'stay' && was
+              ? was
+              : opts.known === 'searched' && was?.endsWith(MORE_MARK)
+                ? was
+                : (searchId ?? was),
       };
     }) as KeptMatchRow[],
   );
@@ -450,7 +461,8 @@ export async function keepMatches(
  * The search the roles listed for a filter are kept under: the search's own id with a mark, so the table lists them
  * with the search's roles and the search's bookkeeping (what it listed, what has been taken down) leaves them alone.
  */
-export const moreOf = (searchId: string) => `${searchId}+more`;
+const MORE_MARK = '+more';
+export const moreOf = (searchId: string) => `${searchId}${MORE_MARK}`;
 
 /** The search a posting the student pasted or linked is kept under (the server lists it with every search). */
 export const PASTED = 'pasted';
@@ -502,6 +514,22 @@ export function tableMatches(rows: KeptMatchRow[], search: KeptSearch | undefine
         m.state !== 'gone' &&
         (m.state !== 'to_read' || !!m.fit || !!m.roughFit),
     );
+}
+
+/** A role kept because the student searched for it (a company named, a filter, a posting pasted), not listed for them. */
+const searchedRow = (r: KeptMatchRow, search: KeptSearch | undefined) =>
+  r.searchId === PASTED || (!!search && r.searchId === moreOf(search.searchId));
+
+/**
+ * "For you" with nothing typed or filtered: the roles the search itself listed. What the student searched for lists
+ * with these while they search (`tableMatches`), and goes when they stop; a search never changes this list or its
+ * count. Saving a role keeps it (Saved lists every saved role, wherever it was found).
+ */
+export function forYouMatches(rows: KeptMatchRow[], search: KeptSearch | undefined): RoleMatch[] {
+  return tableMatches(
+    rows.filter((r) => !searchedRow(r, search)),
+    search,
+  );
 }
 
 /** What Saved lists: saved, applied and interviewing, closed ones too (they say "No longer listed"). */
@@ -578,7 +606,8 @@ async function refreshNow(
   ]);
   if (!list.ok) return { ok: false, offline: list.reason === 'network' };
   const searchId = list.value.searchId ?? search?.searchId;
-  await keepMatches(user.id, list.value.matches, searchId);
+  // the server lists what the student searched for with the search's own roles: those stay out of "For you"
+  await keepMatches(user.id, list.value.matches, searchId, { known: 'searched' });
   if (saved.ok) await keepMatches(user.id, saved.value.matches);
   // a role taken down since: it leaves the table; Saved keeps it, marked as no longer listed
   const listed = new Set(list.value.matches.map((m) => m.id));
@@ -956,7 +985,8 @@ export async function scorePosting(
   const r = await rolesCall(user.id, '/roles/score', input);
   if (!r.ok) return { ok: false, message: r.message, ...(r.reason === 'network' ? { offline: true } : {}) };
   if (!r.value.match) return { ok: false, message: r.value.problem ?? 'Orbit could not score that posting.' };
-  await keepMatches(user.id, [r.value.match], PASTED);
+  // a role the search already lists stays one of its roles; a new one is marked as pasted, and For you leaves it out
+  await keepMatches(user.id, [r.value.match], PASTED, { known: 'stay' });
   void audit(user.id, 'roles.scored', {
     metadata: { company: r.value.match.job.companyName, score: r.value.match.fit?.score },
   });
@@ -1288,7 +1318,7 @@ export async function findWayIn(
 /** The Path column: the people the student knows there, alumni there, or no one yet (as the company page reads it). */
 export interface RolePath {
   /** people the student has a tie with, closest first */
-  known: { id: string; name: string; photoUrl?: string; level: number; title?: string }[];
+  known: { id: string; name: string; photoUrl?: string; level: number; score?: number; title?: string }[];
   alumni: { id: string; name: string; photoUrl?: string; title?: string }[];
   /** 0 to 4: the closest tie there */
   level: number;
@@ -1297,6 +1327,15 @@ export interface RolePath {
 }
 
 const NO_PATH: RolePath = { known: [], alumni: [], level: 0 };
+
+/**
+ * How close someone is, in the words the Map and the person page use ("Faint tie", "Light tie", "Warm tie", "Strong
+ * tie", "Close tie"), from their score. A path kept without a score reads from its bars.
+ */
+export function tieWords(k: { level: number; score?: number }): string {
+  const score = k.score ?? [0, 20, 40, 60, 80][k.level] ?? 20;
+  return `${TIE_BAND_LABELS[tieBand(score)]} tie`;
+}
 
 /** The Path for each company named (keyed by normalizeCompany), from the people in this browser. */
 export async function pathsFor(userId: string, companies: string[]): Promise<Map<string, RolePath>> {
@@ -1320,7 +1359,14 @@ export async function pathsFor(userId: string, companies: string[]): Promise<Map
     const knows = (p.tieScore ?? 0) > 0 || p.interactionCount > 0 || p.strength > 0.15;
     if (knows) {
       const level = Math.max(1, barsOfScore(p.tieScore ?? p.strength * 100));
-      path.known.push({ id: p.id, name: p.displayName, photoUrl: p.photoUrl, level, title: p.currentTitle });
+      path.known.push({
+        id: p.id,
+        name: p.displayName,
+        photoUrl: p.photoUrl,
+        level,
+        score: Math.round(p.tieScore ?? p.strength * 100),
+        title: p.currentTitle,
+      });
       path.level = Math.max(path.level, level);
     } else if (p.isAlumni)
       path.alumni.push({ id: p.id, name: p.displayName, photoUrl: p.photoUrl, title: p.currentTitle });
