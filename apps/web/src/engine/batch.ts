@@ -12,14 +12,14 @@
  * An account's drafts are written on the server (`/drafts/compose`, which also looks for a missing address) and held
  * there until their time, so they go with the tab closed; elsewhere they wait in this browser's outbox.
  */
-import type { OutboundMessage, Person, User } from '@orbit/core';
-import { isColdPitch, newId, SEND_CAPS } from '@orbit/core';
+import type { ChatStage, MessageKind, OutboundMessage, Person, User } from '@orbit/core';
+import { CLOSED_STAGES, isColdPitch, newId, SEND_CAPS } from '@orbit/core';
 import { type BatchRow, db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { addressUnconfirmed, UNCONFIRMED_NOTE } from './addressNote';
 import { fillTemplate } from './batchText';
 import { type BatchItem, type BatchPace, companyKey, planBatch, type TakenSend } from './batchTime';
-import { composeDraft, nextMessageKind, setDraftText } from './drafts';
+import { composeDraft, discardDraft, nextMessageKind, restoreDraft, setDraftText } from './drafts';
 import { linkedInSendWay } from './linkedinLive';
 import { blockForStatus } from './linkedinSendWords';
 import { approveAndSend, googleSendActive } from './send';
@@ -29,6 +29,21 @@ export type { BatchRow };
 
 /** Which way a batch tries first: LinkedIn (the default), or email (the pick menu's Email). */
 export type BatchVia = 'linkedin' | 'email';
+
+/** The kinds of message Send to many writes: a first message, a follow-up to one nobody answered, a check-in. */
+export const FIRST_KINDS: MessageKind[] = ['outreach', 'first_touch', 'warm_first_touch'];
+const BATCH_KINDS: MessageKind[] = [...FIRST_KINDS, 'bump', 'nurture'];
+/** A chat past "First message sent": the student and this person are already talking. */
+const TALKING_STAGES: ChatStage[] = [
+  'replied',
+  'scheduling',
+  'scheduled',
+  'completed',
+  'followed_up',
+  'nurturing',
+];
+/** A message to them is already out of the draft stage: scheduled, approved, sending, or opened elsewhere. */
+const ON_ITS_WAY = new Set(['approved', 'queued', 'sending', 'handed_off']);
 
 /** Where one person stands for a batch. */
 export type RecipientState =
@@ -46,27 +61,63 @@ export type RecipientState =
   /** they only ever pitched the student something (core text/coldPitch.ts): never a pick for Send to many */
   | { state: 'cold_pitch' }
   /** a message does not fit yet (they were written to and have not answered) */
-  | { state: 'wait'; until?: string };
+  | { state: 'wait'; until?: string }
+  /** the chat is past the first message (they replied, a call is booked, they are staying in touch): never a cold note */
+  | { state: 'talking' }
+  /** the chat ended: they said no, never answered the follow-ups, or the student put it away */
+  | { state: 'closed'; stage: 'declined' | 'no_response' | 'archived' }
+  /** a draft of another kind (a thank-you, a reply) is waiting for them: it stays as it is */
+  | { state: 'has_draft' }
+  /** a message to them is already scheduled, or opened elsewhere and waiting for "I sent it" */
+  | { state: 'in_flight' };
 
 /** Whether Orbit knows who someone is on LinkedIn. */
 export const onLinkedIn = (p: Pick<Person, 'linkedinSlug' | 'linkedinMemberId' | 'linkedinUrl'>): boolean =>
   !!(p.linkedinSlug || p.linkedinMemberId || p.linkedinUrl);
 
+type Next = Awaited<ReturnType<typeof nextMessageKind>>;
+
+/**
+ * Whether a first message or a follow-up fits this chat. Someone the student is already talking with, or whose chat
+ * ended, never gets a cold note from Send to many: the batch leaves them out and says why.
+ */
+function conversationState(next: Next): Extract<RecipientState, { state: 'talking' | 'closed' }> | undefined {
+  const stage = next.chat?.stage;
+  if (stage && TALKING_STAGES.includes(stage)) return { state: 'talking' };
+  if (stage && CLOSED_STAGES.includes(stage))
+    return { state: 'closed', stage: stage as 'declined' | 'no_response' | 'archived' };
+  // a reply, a scheduling note or a thank-you is for someone already in a conversation, whatever the chat says
+  if ('kind' in next && !BATCH_KINDS.includes(next.kind)) return { state: 'talking' };
+  return undefined;
+}
+
+/** A draft that would be reused for this next message: the same kind, or one of the first-message kinds. */
+const sameWay = (draft: MessageKind, next: MessageKind): boolean =>
+  draft === next || (FIRST_KINDS.includes(draft) && FIRST_KINDS.includes(next));
+
 /**
  * `linkedIn`: Orbit can send LinkedIn messages from the student's own LinkedIn here (`linkedInBatchReady`). `via`: the
- * way to try first; email first still goes on LinkedIn for someone without a working address.
+ * way to try first; email first still goes on LinkedIn for someone without a working address. `ownDraftIds`: the
+ * drafts the batch itself holds, which do not count as "already has a draft".
  */
 export async function recipientState(
   user: Pick<User, 'timezone'>,
   person: Person,
   now = new Date(),
-  opts: { linkedIn?: boolean; via?: BatchVia } = {},
+  opts: { linkedIn?: boolean; via?: BatchVia; ownDraftIds?: ReadonlySet<string> } = {},
 ): Promise<RecipientState> {
   if (person.hiddenAt) return { state: 'hidden' };
   if (isColdPitch(person)) return { state: 'cold_pitch' };
   if (person.doNotContact) return { state: 'do_not_contact' };
   const next = await nextMessageKind(user, person.id, now);
+  const conversation = conversationState(next);
+  if (conversation) return conversation;
   if ('wait' in next) return { state: 'wait', until: next.wait.until };
+  const mine = (await db.outbound.where('personId').equals(person.id).toArray()).filter(
+    (o) => !opts.ownDraftIds?.has(o.id),
+  );
+  if (mine.some((o) => ON_ITS_WAY.has(o.status))) return { state: 'in_flight' };
+  if (mine.some((o) => o.status === 'draft' && !sameWay(o.kind, next.kind))) return { state: 'has_draft' };
   const mailable = !!person.primaryEmail && person.emailConfidence !== 'invalid';
   if (opts.linkedIn && onLinkedIn(person) && (opts.via !== 'email' || !mailable))
     return { state: 'ready', channel: 'linkedin' };
@@ -112,9 +163,80 @@ export function stateWords(s: RecipientState, firstName: string): string | undef
       return s.until
         ? `A message fits from ${new Date(s.until).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`
         : 'You wrote recently';
+    case 'talking':
+      return 'Already talking';
+    case 'closed':
+      return s.stage === 'declined'
+        ? 'Said no or not now'
+        : s.stage === 'no_response'
+          ? 'Did not answer your follow-ups'
+          : 'You put the chat away';
+    case 'has_draft':
+      return 'Already has a draft';
+    case 'in_flight':
+      return 'A message is already on its way';
     default:
       return undefined;
   }
+}
+
+/** The few words for a group of people left out for the same reason ("26 no email"). */
+const GROUP_WORDS: Record<Exclude<RecipientState['state'], 'ready'>, string> = {
+  // in the order a tie is listed: the people the student is already dealing with first
+  talking: 'already talking',
+  closed: 'chat closed',
+  has_draft: 'already has a draft',
+  in_flight: 'already on its way',
+  wait: 'wrote recently',
+  no_email: 'no LinkedIn or email',
+  bad_email: 'address did not work',
+  do_not_contact: 'asked not to be contacted',
+  hidden: 'hidden',
+  cold_pitch: 'cold pitch',
+};
+
+/**
+ * Everyone left out, grouped by reason, biggest first, so the numbers add up to the total ("31 left out: 26 no email,
+ * 3 wrote recently, 1 cold pitch, 1 already talking"). Someone ready is not counted.
+ */
+export function leftOut(states: RecipientState[]): { total: number; parts: { n: number; words: string }[] } {
+  const count = new Map<string, number>();
+  for (const s of states) {
+    if (s.state === 'ready') continue;
+    const words =
+      s.state === 'no_email' && s.linkedInOff ? 'no email, LinkedIn not connected' : GROUP_WORDS[s.state];
+    count.set(words, (count.get(words) ?? 0) + 1);
+  }
+  const order = Object.values(GROUP_WORDS);
+  const rank = (words: string) => (order.includes(words) ? order.indexOf(words) : order.length);
+  const parts = [...count]
+    .map(([words, n]) => ({ n, words }))
+    .sort((a, b) => b.n - a.n || rank(a.words) - rank(b.words));
+  return { total: parts.reduce((t, p) => t + p.n, 0), parts };
+}
+
+/** The one line for them: "4 left out: 3 already talking, 1 no email". Undefined when nobody is left out. */
+export function leftOutLine(states: RecipientState[]): string | undefined {
+  const { total, parts } = leftOut(states);
+  if (!total) return undefined;
+  // one reason for everyone: the number once ("26 left out: no LinkedIn or email")
+  if (parts.length === 1) return `${total} left out: ${parts[0]!.words}`;
+  return `${total} left out: ${parts.map((p) => `${p.n} ${p.words}`).join(', ')}`;
+}
+
+/**
+ * The words on a batch's line in Drafts: "Messages to 66 people, Dec 3" with the number of messages still waiting
+ * (so the line and the page agree), and what else to say after it. A batch named for who is in it (Recruiters,
+ * a company) says how many are waiting after the name.
+ */
+export function batchLine(name: string, unsent: number): { title: string; more: string } {
+  const counted = /^\d+ (?:people|person), (.+)$/.exec(name);
+  if (counted)
+    return {
+      title: `${unsent === 1 ? 'Message' : 'Messages'} to ${unsent} ${unsent === 1 ? 'person' : 'people'}, ${counted[1]}`,
+      more: 'not approved yet',
+    };
+  return { title: `Messages to ${name}`, more: `${unsent} not approved yet` };
 }
 
 /** A name for a new batch: what the people have in common, and the day. */
@@ -145,6 +267,8 @@ export async function createBatch(
     createdAt: new Date().toISOString(),
     personIds: [...new Set(personIds)],
     draftIds: opts.draftIds ?? [],
+    // drafts handed in were there before the batch: the shared message leaves them as they are
+    ...(opts.draftIds?.length ? { keptDraftIds: [...opts.draftIds] } : {}),
     pace: 'steady',
   };
   await db.batches.add(row);
@@ -170,18 +294,28 @@ export async function batchCanSend(user: Pick<User, 'id'>): Promise<boolean> {
 /**
  * The draft for one person in a batch: the one already started, else a new one of the kind that fits (a first
  * message, a follow-up), written on the server for an account, by email or on LinkedIn. Undefined when nothing fits
- * or nothing could be written.
+ * or nothing could be written. Someone already in a conversation gets nothing written, and `reused` says the draft
+ * was there before the batch asked (it keeps its own words).
  */
 export async function draftForBatch(
   user: User,
   personId: string,
   now = new Date(),
   channel: 'gmail' | 'linkedin' = 'gmail',
-): Promise<{ draft?: OutboundMessage; why?: string }> {
+): Promise<{ draft?: OutboundMessage; why?: string; reused?: boolean }> {
   const person = await db.people.get(personId);
   if (!person) return { why: 'Not found' };
   const next = await nextMessageKind(user, personId, now);
+  const conversation = conversationState(next);
+  if (conversation) return { why: stateWords(conversation, person.firstName) };
   if ('wait' in next) return { why: 'A message does not fit yet' };
+  // what was waiting for them before this: a draft that turns up again afterwards was not written for the batch
+  const before = new Set(
+    (await db.outbound.where('personId').equals(personId).toArray())
+      .filter((o) => o.status === 'draft')
+      .map((o) => o.id),
+  );
+  const found = (draft: OutboundMessage) => ({ draft, reused: before.has(draft.id) });
   if (await serverWrites(user)) {
     const { serverIdOf, keepServerDraft } = await import('./serverSync');
     const sid = serverIdOf(personId);
@@ -192,7 +326,7 @@ export async function draftForBatch(
         .equals(personId)
         .filter((o) => o.status === 'draft' && o.channel === channel && !!serverIdOf(o.id))
         .first();
-      if (started) return { draft: started };
+      if (started) return found(started);
       const r = await callApi('/drafts/compose', {
         personId: sid,
         kind: next.kind,
@@ -202,7 +336,7 @@ export async function draftForBatch(
       if (!r.ok) return { why: r.message };
       await keepServerDraft(r.value.draft, user.id);
       const d = await db.outbound.get(r.value.draft.id);
-      if (d) return { draft: d };
+      if (d) return found(d);
     }
   }
   const r = await composeDraft(user, personId, next.kind, { confirmed: true, skipWarmUp: true, channel });
@@ -210,16 +344,41 @@ export async function draftForBatch(
   // a draft started another way stays where it is, for the student to send from Drafts
   if (r.draft.channel !== channel) return { why: 'A draft to them is already started in Drafts' };
   if (channel === 'gmail' && !person.primaryEmail) return { why: 'No email address' };
-  return { draft: r.draft };
+  return found(r.draft);
 }
 
-/** The student's own words for one person, written into their draft. */
+/** Remember that a draft was there before the batch asked for it: the shared message and Discard leave it alone. */
+export async function keepDraft(batchId: string, draftId: string): Promise<void> {
+  const b = await db.batches.get(batchId);
+  if (!b || b.keptDraftIds?.includes(draftId)) return;
+  await db.batches.update(batchId, { keptDraftIds: [...(b.keptDraftIds ?? []), draftId] });
+}
+
+/**
+ * Whether the shared message may be written into this draft: only a first message the batch wrote itself. A thank-you,
+ * a reply, a follow-up, or a draft that was there before the batch keeps its own words and its own subject.
+ */
+export function templateMayWrite(
+  draft: Pick<OutboundMessage, 'id' | 'kind' | 'status'>,
+  batch?: Pick<BatchRow, 'keptDraftIds'>,
+): boolean {
+  return (
+    draft.status === 'draft' && FIRST_KINDS.includes(draft.kind) && !batch?.keptDraftIds?.includes(draft.id)
+  );
+}
+
+/**
+ * The student's own words for one person, written into their draft. `kept` is true when the draft is one the shared
+ * message leaves alone (see `templateMayWrite`): nothing is written.
+ */
 export async function applyTemplate(
   user: Pick<User, 'school'>,
   draft: OutboundMessage,
   person: Person,
   template: { subject: string; body: string },
-): Promise<{ missing: string[] }> {
+  batch?: Pick<BatchRow, 'keptDraftIds'>,
+): Promise<{ missing: string[]; kept?: true }> {
+  if (!templateMayWrite(draft, batch)) return { missing: [], kept: true };
   const fill = { ...person, school: user.school };
   const body = fillTemplate(template.body, fill);
   const subject = fillTemplate(template.subject, fill);
@@ -380,4 +539,76 @@ export async function batchOf(userId: string, draftId: string): Promise<BatchRow
     .equals(userId)
     .filter((b) => b.draftIds.includes(draftId))
     .first();
+}
+
+/**
+ * Who in this list can get a message from Send to many now, and why the rest cannot: the People page says so before
+ * it opens the batch, and Send to many says it again at the top of its page.
+ */
+export async function batchReach(
+  user: Pick<User, 'id' | 'timezone'>,
+  personIds: string[],
+  now = new Date(),
+  opts: { linkedIn?: boolean; via?: BatchVia } = {},
+): Promise<{ ready: number; states: Map<string, RecipientState> }> {
+  const states = new Map<string, RecipientState>();
+  const linkedIn = opts.linkedIn ?? (await linkedInBatchReady(user).catch(() => false));
+  const people = await db.people.bulkGet([...new Set(personIds)]);
+  for (const p of people) {
+    if (!p) continue;
+    states.set(p.id, await recipientState(user, p, now, { linkedIn, via: opts.via }));
+  }
+  return { ready: [...states.values()].filter((s) => s.state === 'ready').length, states };
+}
+
+export interface DiscardedBatch {
+  /** the batch as it was, to put back */
+  batch: BatchRow;
+  /** the drafts Orbit wrote for it, set aside (a draft that was there before stays where it is) */
+  cancelled: string[];
+}
+
+/**
+ * Throw a half-built batch away: the drafts it wrote are set aside, and the batch goes with them when nothing in it
+ * was approved. A draft that was there before the batch (a card's, one the student started) stays a draft in Drafts,
+ * and anything already scheduled or sent stays. `undoDiscard` puts it all back.
+ */
+export async function discardBatch(batchId: string): Promise<DiscardedBatch | undefined> {
+  const batch = await db.batches.get(batchId);
+  if (!batch) return undefined;
+  const kept = new Set(batch.keptDraftIds ?? []);
+  const rows = (await db.outbound.bulkGet(batch.draftIds)).filter((o): o is OutboundMessage => !!o);
+  const cancelled: string[] = [];
+  for (const o of rows)
+    if (o.status === 'draft' && !kept.has(o.id) && (await discardDraft(o.id))) cancelled.push(o.id);
+  const approved = rows.filter((o) => o.status !== 'draft' && o.status !== 'cancelled');
+  if (approved.length || batch.scheduledAt || batch.pacedAt) {
+    // part of it already went: the rest of it is gone, what went stays
+    await db.batches.update(batchId, { draftIds: approved.map((o) => o.id) });
+  } else await db.batches.delete(batchId);
+  return { batch, cancelled };
+}
+
+/** "Undo" after `discardBatch`. */
+export async function undoDiscard(d: DiscardedBatch): Promise<void> {
+  for (const id of d.cancelled) await restoreDraft(id);
+  await db.batches.put(d.batch);
+}
+
+/**
+ * A batch left alone for a day with nothing approved cleans itself up: its drafts are set aside and the batch goes,
+ * so a half-built batch never sits in Drafts for good. Returns how many batches went.
+ */
+export async function cleanStaleBatches(userId: string, now = new Date()): Promise<number> {
+  const cutoff = now.getTime() - 86_400_000;
+  let n = 0;
+  for (const b of await db.batches.where('userId').equals(userId).toArray()) {
+    if (Date.parse(b.createdAt) > cutoff) continue;
+    if (b.scheduledAt || b.pacedAt || b.pacedIds?.length) continue;
+    const rows = (await db.outbound.bulkGet(b.draftIds)).filter((o): o is OutboundMessage => !!o);
+    if (rows.some((o) => o.status !== 'draft' && o.status !== 'cancelled')) continue;
+    await discardBatch(b.id);
+    n++;
+  }
+  return n;
 }

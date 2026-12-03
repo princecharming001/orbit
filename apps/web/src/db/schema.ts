@@ -510,6 +510,11 @@ export interface BatchRow {
   pacedAt?: string;
   /** the student's own words, when they wrote one message for everyone */
   template?: { subject: string; body: string };
+  /**
+   * Drafts that were already there before the batch asked for them (a card's draft, one the student started): the
+   * shared message and Discard leave them alone, and they keep their own words and subject.
+   */
+  keptDraftIds?: string[];
 }
 
 export class OrbitDB extends Dexie {

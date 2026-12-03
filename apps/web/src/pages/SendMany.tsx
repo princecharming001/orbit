@@ -20,11 +20,11 @@
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronRight, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
-import { BackLink, usePlaceBefore } from '../components/BackLink';
+import { usePlaceBefore } from '../components/BackLink';
 import { PacedProgress } from '../components/PacedProgress';
 import { PacedSendDialog } from '../components/PacedSendDialog';
 import { previewText } from '../components/previewText';
@@ -37,7 +37,11 @@ import {
   batchCanSend,
   createBatch,
   dailyEmailCap,
+  discardBatch,
   draftForBatch,
+  FIRST_KINDS,
+  keepDraft,
+  leftOutLine,
   linkedInBatchReady,
   type PlannedSend,
   planForBatch,
@@ -45,10 +49,12 @@ import {
   recipientState,
   scheduleBatch,
   stateWords,
+  templateMayWrite,
+  undoDiscard,
 } from '../engine/batch';
 import { FIELD_LABELS, fieldsIn, nearTwins, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
 import { BATCH_PACES, type BatchPace, perDayFor, planDays } from '../engine/batchTime';
-import { setDraftText } from '../engine/drafts';
+import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
 import { type PacedPlanItem, paceLinkedIn, planLinkedInFor, studentZone } from '../engine/linkedinPace';
 import { isServerUser } from '../integrations/orbitApi';
@@ -60,6 +66,7 @@ import {
   ChannelMark,
   cx,
   Input,
+  Modal,
   PageHeader,
   Skeleton,
   Textarea,
@@ -86,6 +93,8 @@ interface Row {
   missing?: TemplateField[];
   /** the student changed this one by hand: the shared message no longer writes over it */
   edited?: boolean;
+  /** the draft was there before the batch asked for it: it keeps its own words and subject */
+  kept?: boolean;
 }
 
 /**
@@ -159,6 +168,12 @@ export function SendManyPage() {
   // bumped when one message is written, so the next one starts (the row update can land before the flag is down)
   const [pump, setPump] = useState(0);
   const userId = user?.id ?? '';
+  const nav = useNavigate();
+  // the student's own goal for first messages in a week (Settings > Goals): a batch above it asks before it goes
+  const settings = useLiveQuery(() => (userId ? db.settings.get(userId) : undefined), [userId]);
+  const weeklyGoal = settings?.weeklyOutreachTarget ?? 4;
+  // the press waits on one plain confirm when the batch is bigger than the goal or the day's limit
+  const [confirming, setConfirming] = useState(false);
 
   // the people (or drafts, or a batch) asked for, once
   useEffect(() => {
@@ -181,6 +196,8 @@ export function SendManyPage() {
       const linkedIn = await linkedInBatchReady(user).catch(() => false);
       const people = (await db.people.bulkGet(b.personIds)).filter((p): p is Person => !!p);
       const drafts = (await db.outbound.bulkGet(b.draftIds)).filter((d): d is OutboundMessage => !!d);
+      const own = new Set(b.draftIds);
+      const kept = new Set(b.keptDraftIds ?? []);
       const out: Row[] = [];
       for (const p of people) {
         const d = drafts.find(
@@ -189,17 +206,24 @@ export function SendManyPage() {
             x.status === 'draft' &&
             (x.channel === 'gmail' || (x.channel === 'linkedin' && linkedIn)),
         );
+        // who they are to the student now: someone already talking, with a draft of another kind, or with a message
+        // on its way is left out, whatever was written for them before
+        const now = await recipientState(user, p, new Date(), { linkedIn, via, ownDraftIds: own });
         // a draft already written goes the way it was written; a draft to an address Orbit built says so
-        const state: RecipientState = d
+        const goes = !!d && ['ready', 'wait', 'no_email', 'bad_email'].includes(now.state);
+        const state: RecipientState = goes
           ? d.channel === 'linkedin'
             ? { state: 'ready', channel: 'linkedin' }
             : { state: 'ready', ...(addressUnconfirmed(p) ? { unconfirmed: true } : {}) }
-          : await recipientState(user, p, new Date(), { linkedIn, via });
+          : now;
+        // a message the batch wrote for someone now left out does not wait in Drafts for a cold note to go out
+        if (d && !goes && !kept.has(d.id)) await discardDraft(d.id);
         out.push({
           person: p,
           state,
           channel: state.state === 'ready' && state.channel === 'linkedin' ? 'linkedin' : 'gmail',
-          draftId: d?.id,
+          draftId: goes ? d.id : undefined,
+          kept: goes && kept.has(d.id),
         });
       }
       if (!live) return;
@@ -236,7 +260,9 @@ export function SendManyPage() {
       try {
         const r = await draftForBatch(user, next.person.id, new Date(), next.channel);
         if (r.draft) {
-          patch(next.person.id, { writing: false, draftId: r.draft.id });
+          // a draft that was there before the batch asked keeps its own words and subject
+          patch(next.person.id, { writing: false, draftId: r.draft.id, kept: !!r.reused });
+          if (r.reused) await keepDraft(batch.id, r.draft.id);
           const b = await db.batches.get(batch.id);
           if (b && !b.draftIds.includes(r.draft.id))
             await db.batches.update(batch.id, { draftIds: [...b.draftIds, r.draft.id] });
@@ -253,19 +279,22 @@ export function SendManyPage() {
   // the student's own message, written into each draft they have not changed by hand
   useEffect(() => {
     if (!user || mode !== 'own' || !rows) return;
+    const keptDraftIds = rows.filter((r) => r.kept && r.draftId).map((r) => r.draftId!);
     const t = setTimeout(() => {
       void (async () => {
         for (const r of rows) {
-          if (!r.draftId || r.edited) continue;
+          if (!r.draftId || r.edited || r.kept) continue;
           const d = await db.outbound.get(r.draftId);
           if (d?.status !== 'draft') continue;
-          const { missing } = await applyTemplate(user, d, r.person, template);
-          patch(r.person.id, { missing: missing as TemplateField[] });
+          // only a first message the batch wrote itself: a follow-up, a reply or a draft that was there before keeps
+          // its own words and its own subject
+          const { missing, kept } = await applyTemplate(user, d, r.person, template, { keptDraftIds });
+          patch(r.person.id, kept ? { kept: true } : { missing: missing as TemplateField[] });
         }
       })();
     }, 350);
     return () => clearTimeout(t);
-  }, [mode, template, rows?.map((r) => `${r.draftId}:${r.edited}`).join(','), userId]);
+  }, [mode, template, rows?.map((r) => `${r.draftId}:${r.edited}:${r.kept}`).join(','), userId]);
 
   // the messages that can go, by email on the plan and on LinkedIn at the pace, in the order listed; one a press
   // already took is not offered again while its new status is on its way
@@ -306,6 +335,17 @@ export function SendManyPage() {
   );
   const stillWriting = ready.some((r) => r.writing || (!r.draftId && !r.error));
   const needsLine = ready.filter((r) => r.draftId && byId.get(r.draftId) && gapIn(byId.get(r.draftId)!));
+  // the ones the shared message leaves alone: a follow-up, a reply, or a draft that was there before the batch
+  const keptIds = ready.filter((r) => r.kept && r.draftId).map((r) => r.draftId!);
+  const keepsOwn = ready.filter((r) => {
+    const d = r.draftId ? byId.get(r.draftId) : undefined;
+    return !!d && !templateMayWrite(d, { keptDraftIds: keptIds });
+  });
+  const canWrite = ready.length - keepsOwn.length;
+  // the first messages that go with this press against the student's goal for the week, and the emails against the day
+  const first = [...goEmails, ...goLinkedIn].filter((d) => FIRST_KINDS.includes(d.kind)).length;
+  const overGoal = first > weeklyGoal;
+  const overDay = goEmails.length > cap;
 
   if (!user) return null;
 
@@ -327,6 +367,8 @@ export function SendManyPage() {
       ? batch.name.replace(/^\d+ (people|person)/, `${n} ${n === 1 ? 'person' : 'people'}`)
       : batch.name;
     await db.batches.update(batch.id, { name, pace, ...(mode === 'own' ? { template } : {}) });
+    // the end screen reads the batch by this name: the same count the button had
+    setBatch({ ...batch, name, pace });
     // the times shown are worked out a beat after the list settles: a press before then (or after the list changed)
     // works them out now, so an email is never left out of the plan for being quick
     const planned = new Set(plan.map((p) => p.draftId));
@@ -391,7 +433,33 @@ export function SendManyPage() {
     }
   };
 
+  /** Throw the batch away: its messages are set aside, with Undo; the student goes back to where they came from. */
+  const discard = async () => {
+    if (!batch || sending) return;
+    const gone = await discardBatch(batch.id);
+    const n = gone?.cancelled.length ?? 0;
+    toast.push({
+      text: n ? `Discarded ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Batch discarded.',
+      action: {
+        label: 'Undo',
+        onClick: async () => {
+          if (gone) await undoDiscard(gone);
+          nav(`/send?batch=${batch.id}`);
+        },
+      },
+      ttl: 8000,
+    });
+    if (before) before.go();
+    else nav('/people?view=list');
+  };
+
+  /** The press: a batch above the goal or the day's limit waits for one plain yes first. */
   const press = async () => {
+    if (goLinkedIn.length <= 1 && (overGoal || overDay)) return setConfirming(true);
+    return go();
+  };
+
+  const go = async () => {
     if (goLinkedIn.length > 1) return askPaced();
     setSending(true);
     setEditing(undefined);
@@ -414,39 +482,58 @@ export function SendManyPage() {
   const perDay = perDayFor(pace, cap);
   const total = goEmails.length + goLinkedIn.length;
   const started = !!outcomes;
-  const label = total <= 1 ? 'Send' : `Send all ${total}`;
-  // one quiet line under the button: how the emails spread, and that LinkedIn goes one at a time
+  // while the messages are still being written the button already carries the number it is for, so it never counts up
+  const shown = stillWriting ? ready.length : total;
+  const label = shown <= 1 ? 'Send' : `Send all ${shown}`;
+  const goalWords = `more than your goal of ${weeklyGoal} first ${weeklyGoal === 1 ? 'message' : 'messages'} a week`;
+  // one quiet line under the button: the goal when the batch is above it, how the emails spread under the student's
+  // own daily limit, and that LinkedIn goes one at a time
   const paceLine = [
-    days.length > 1 ? `Goes out over ${days.length} days, up to ${perDay} a day.` : '',
+    overGoal ? `That is ${goalWords}.` : '',
+    days.length > 1
+      ? `Goes out over ${days.length} days, up to ${perDay} a day, ${perDay >= cap ? 'your limit' : `under your limit of ${cap}`}.`
+      : '',
     goLinkedIn.length > 1 ? 'LinkedIn messages go one at a time, a minute or two apart.' : '',
   ]
     .filter(Boolean)
     .join(' ');
   const count = rows ? ready.length : undefined;
-  // the reason, when everyone left out shares it ("no LinkedIn or email")
-  const reasons = new Set(aside.map((r) => stateWords(r.state, r.person.firstName)));
-  const shared = reasons.size === 1 ? [...reasons][0] : undefined;
-  // when the reasons differ, the biggest ones with their counts, so the line says why without opening the list
-  const tally = new Map<string, number>();
-  for (const r of aside) {
-    const w = stateWords(r.state, r.person.firstName);
-    if (w) tally.set(w, (tally.get(w) ?? 0) + 1);
-  }
-  const mixed = [...tally]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 2)
-    .map(([w, n]) => `${n} ${w.charAt(0).toLowerCase()}${w.slice(1)}`)
-    .join(', ');
+  // nobody can get a message: the page says so and shows who is left out and why, open
+  const nobody = !!rows?.length && ready.length === 0;
+  // everyone left out, grouped by reason; the numbers add up to the total
+  const leftOutWords = leftOutLine(aside.map((r) => r.state));
   return (
     <div className="max-w-[760px] pb-6" data-testid="send-many">
-      <BackLink />
+      {before && (
+        // the page before this one (People, a company, Find people): the shell's own back link would point at this page
+        <button
+          type="button"
+          onClick={before.go}
+          className="mb-3 -ml-1 inline-flex h-8 items-center gap-1.5 rounded-md px-1 text-[13px] text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 pointer-coarse:min-h-11"
+          data-testid="back-link"
+        >
+          <ArrowLeft size={14} aria-hidden />
+          {before.label}
+        </button>
+      )}
       <PageHeader
         title={
           count === undefined
             ? 'Messages'
-            : count === 1
-              ? 'Message to 1 person'
-              : `Messages to ${count} people`
+            : nobody
+              ? 'Nobody here can get a message now'
+              : count === 1
+                ? 'Message to 1 person'
+                : `Messages to ${count} people`
+        }
+        actions={
+          rows &&
+          batch &&
+          !started && (
+            <Button size="sm" variant="ghost" onClick={() => void discard()} data-testid="send-many-discard">
+              Discard
+            </Button>
+          )
         }
       />
       {canSend === false && emails.length > 0 && (
@@ -475,11 +562,43 @@ export function SendManyPage() {
         </p>
       ) : (
         <>
-          {mode === 'own' ? (
+          {aside.length > 0 && (
+            // who is left out and why, in one line first: the reasons add up to the number; the names are under it
+            <details className="mb-4 group" open={nobody || undefined} data-testid="send-many-aside">
+              <summary className="cursor-pointer list-none inline-flex items-start gap-1.5 text-[13px] text-ink-2 hover:text-ink">
+                <ChevronRight
+                  size={13}
+                  className="mt-[3px] shrink-0 group-open:rotate-90 transition-transform"
+                  aria-hidden
+                />
+                <span>{leftOutWords}</span>
+              </summary>
+              <ul className="mt-2 divide-y divide-line-2">
+                {aside.map((r) => (
+                  <li key={r.person.id} className="flex items-center gap-3 py-2 text-[13px]">
+                    <Avatar name={r.person.displayName} src={r.person.photoUrl} id={r.person.id} size={24} />
+                    <Link to={`/people/${r.person.id}`} className="font-medium hover:underline">
+                      {r.person.displayName}
+                    </Link>
+                    <span className="text-ink-3 text-[12.5px]" data-testid="send-many-aside-why">
+                      {stateWords(r.state, r.person.firstName)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {nobody ? null : mode === 'own' ? (
             // one message for all: the list gives way to one editor, and how it reads for the first person
             <>
               <TemplateEditor template={template} onChange={setTemplate} school={user.school} />
-              <OwnPreview rows={ready} byId={byId} />
+              <OwnPreview rows={ready} byId={byId} keptIds={keptIds} />
+              {keepsOwn.length > 0 && (
+                <p className="mt-2 text-[12.5px] text-ink-3" data-testid="send-many-keeps-own">
+                  {namesOf(keepsOwn.map((r) => r.person.firstName))}{' '}
+                  {keepsOwn.length === 1 ? 'keeps' : 'keep'} the message already written, not this one.
+                </p>
+              )}
             </>
           ) : (
             <ul className="divide-y divide-line-2 border-y border-line-2" data-testid="send-many-messages">
@@ -498,7 +617,12 @@ export function SendManyPage() {
               ))}
             </ul>
           )}
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3">
+          <div
+            className={cx(
+              'mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3',
+              nobody && 'hidden',
+            )}
+          >
             {stillWriting ? (
               <span className="inline-flex items-center gap-1.5" data-testid="send-many-writing">
                 <Working /> Writing {ready.filter((r) => r.draftId).length + 1} of {ready.length}
@@ -509,7 +633,7 @@ export function SendManyPage() {
                 go
               </span>
             ) : null}
-            {mode === 'orbit' && ready.length > 1 && !started && (
+            {mode === 'orbit' && canWrite > 1 && !started && (
               <button
                 type="button"
                 className="underline-offset-2 hover:text-ink hover:underline"
@@ -556,32 +680,10 @@ export function SendManyPage() {
             </p>
           )}
           {more && !started && <MorePanel pace={pace} setPace={setPace} cap={cap} />}
-          {aside.length > 0 && (
-            <details className="mt-5 group" data-testid="send-many-aside">
-              <summary className="cursor-pointer list-none inline-flex items-center gap-1.5 text-[12.5px] text-ink-3 hover:text-ink">
-                <ChevronRight size={13} className="group-open:rotate-90 transition-transform" aria-hidden />
-                {aside.length} could not be reached
-                {shared ? `: ${shared.charAt(0).toLowerCase()}${shared.slice(1)}` : mixed ? `: ${mixed}` : ''}
-              </summary>
-              <ul className="mt-2 divide-y divide-line-2">
-                {aside.map((r) => (
-                  <li key={r.person.id} className="flex items-center gap-3 py-2 text-[13px]">
-                    <Avatar name={r.person.displayName} src={r.person.photoUrl} id={r.person.id} size={24} />
-                    <Link to={`/people/${r.person.id}`} className="font-medium hover:underline">
-                      {r.person.displayName}
-                    </Link>
-                    <span className="text-ink-3 text-[12.5px]" data-testid="send-many-aside-why">
-                      {stateWords(r.state, r.person.firstName)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
         </>
       )}
 
-      {rows && rows.length > 0 && (
+      {rows && rows.length > 0 && !nobody && (
         <div
           // the page fades out under the button, so the line beside it never sits on a message scrolling past
           className="sticky bottom-0 z-20 -mx-1 mt-4 flex flex-col items-stretch gap-1.5 px-1 pt-6 pb-3 sm:flex-row sm:items-center sm:justify-end sm:gap-3"
@@ -616,13 +718,49 @@ export function SendManyPage() {
         zone={studentZone(user)}
         server={isServerUser(user.id)}
         busy={sending}
+        note={overGoal ? `That is ${goalWords}.` : undefined}
         onConfirm={() => void sendPaced()}
         onClose={() => {
           if (!sending) setAsking(undefined);
         }}
       />
+      <Modal open={confirming} onClose={() => setConfirming(false)} title={`Send all ${total}?`} width={440}>
+        <div className="space-y-3 text-[13.5px] leading-relaxed text-ink-2" data-testid="send-many-confirm">
+          <p>
+            {overGoal ? `That is ${goalWords}.` : `That is more than the ${cap} emails a day you allow.`}
+            {days.length > 1 && ` The emails go out over ${days.length} days, up to ${perDay} a day.`}
+          </p>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              variant="ghost"
+              onClick={() => setConfirming(false)}
+              data-testid="send-many-confirm-not-now"
+            >
+              Not now
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setConfirming(false);
+                void go();
+              }}
+              data-testid="send-many-confirm-send"
+            >
+              Send all {total}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
+}
+
+/** "Daniel, Ravi and Li": first names for a short line. */
+function namesOf(names: string[]): string {
+  const shown = names.slice(0, 3);
+  const more = names.length - shown.length;
+  if (more > 0) return `${shown.join(', ')} and ${more} more`;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : (shown[0] ?? '');
 }
 
 /** The rarely needed: the pace for the emails. */
@@ -644,8 +782,20 @@ function MorePanel(p: { pace: BatchPace; setPace: (p: BatchPace) => void; cap: n
 }
 
 /** How the one message reads for the first person, and who it cannot fill in for. */
-function OwnPreview({ rows, byId }: { rows: Row[]; byId: Map<string, OutboundMessage> }) {
-  const first = rows.find((r) => r.draftId && byId.get(r.draftId));
+function OwnPreview({
+  rows,
+  byId,
+  keptIds,
+}: {
+  rows: Row[];
+  byId: Map<string, OutboundMessage>;
+  /** drafts that were there before the batch: they keep their own words, so the preview is never theirs */
+  keptIds: string[];
+}) {
+  const first = rows.find(
+    (r) =>
+      r.draftId && byId.get(r.draftId) && templateMayWrite(byId.get(r.draftId)!, { keptDraftIds: keptIds }),
+  );
   const d = first?.draftId ? byId.get(first.draftId) : undefined;
   const short = rows.filter((r) => r.missing?.length);
   if (!first || !d) return null;
@@ -798,7 +948,8 @@ function MessageRow({
           {!sent && (
             <button
               type="button"
-              className="ml-auto -mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-canvas-2 hover:text-ink"
+              // 44 px square on a phone, where a thumb has to land on it (the row does not grow: the margin gives it back)
+              className="ml-auto -mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-canvas-2 hover:text-ink max-sm:-my-2 max-sm:h-11 max-sm:w-11 pointer-coarse:-my-2 pointer-coarse:h-11 pointer-coarse:w-11"
               aria-label={`Leave ${p.firstName} out`}
               title={`Leave ${p.firstName} out`}
               onClick={onRemove}
@@ -898,6 +1049,8 @@ function Done({
   const name = (draftId: string) => rows.find((r) => r.draftId === draftId)?.person;
   const first = [...planned].sort((a, b) => a.at.localeCompare(b.at))[0];
   const firstWho = first ? name(first.draftId) : undefined;
+  // the people the page left out, apart from the ones that went: the same words the page had at the top
+  const leftOutWords = leftOutLine(rows.filter((r) => r.state.state !== 'ready').map((r) => r.state));
   const title = [
     planned.length ? `${planned.length} ${planned.length === 1 ? 'email' : 'emails'} scheduled` : '',
     sentLi.length ? `${sentLi.length} sent on LinkedIn` : '',
@@ -928,6 +1081,11 @@ function Done({
             minute: '2-digit',
           })}
           . You can move or cancel any of them until then.
+        </p>
+      )}
+      {leftOutWords && (
+        <p className="mt-2 text-[13px] text-ink-3" data-testid="send-many-done-left-out">
+          {leftOutWords}
         </p>
       )}
       {bad.length > 0 && (
