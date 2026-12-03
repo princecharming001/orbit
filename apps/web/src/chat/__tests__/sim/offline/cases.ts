@@ -158,10 +158,13 @@ const BASES: Base[] = [
     'draft linkedin messages to people in my network who would be best to talk to land me a 2028 ib internship',
     { tool: 'draft_to_matching', kind: 'drafts', says: /3 LinkedIn drafts for the bankers you know/ },
   ),
-  B('demo', 'drafts', 'Draft emails to the consultants I know', { tool: 'draft_to_matching', kind: 'drafts' }),
+  B('demo', 'drafts', 'Draft emails to the consultants I know', {
+    tool: 'draft_to_matching',
+    kind: 'drafts',
+  }),
   B('student', 'drafts', 'Write notes to the bankers I know', { tool: 'draft_to_matching', kind: 'drafts' }),
   // a research ask stays a search for people
-  B('demo', 'people', 'Bankers in my network', { tool: 'search_network_spec', kind: 'people_table' }),
+  B('demo', 'people', 'Bankers in my network', { tool: 'search_network_spec', kind: 'people_table' }, true),
 ];
 
 /** Swap two letters inside the longest word that is not a name: "pipeline" -> "pipleine". */

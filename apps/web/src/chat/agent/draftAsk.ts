@@ -227,7 +227,13 @@ export function readDraftAsk(raw: string): DraftAsk | undefined {
     if (direct[1]) channel = 'linkedin';
     else if (/^e-?mail$/.test(verb)) channel = 'email';
     else if (verb === 'dm') channel = 'linkedin';
-    phrase = /follow up/.test(verb) ? 'follow-up' : /check in/.test(verb) ? 'check-in' : verb === 'thank' ? 'thank-you' : '';
+    phrase = /follow up/.test(verb)
+      ? 'follow-up'
+      : /check in/.test(verb)
+        ? 'check-in'
+        : verb === 'thank'
+          ? 'thank-you'
+          : '';
   } else return undefined;
   if (!who || SECOND_ASK.test(who) || ON_THE_TABLE.test(who)) return undefined;
   for (const [re, c] of CHANNEL_WORD) if (!channel && re.test(phrase)) channel = c;

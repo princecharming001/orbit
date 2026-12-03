@@ -22,9 +22,9 @@ import { tapActionId } from '../types';
 import { recordToolAction } from './actions';
 import { acceptLearnedOffer, learnAfterTurn, takeLearnedOffer } from './afterTurn';
 import { chipsFor, resolveChip, setupChipsFor } from './chips';
-import { readDraftAsk } from './draftAsk';
 // the client and the loop carry the Anthropic SDK: loaded on the first turn that talks to Claude, not with the page
 import type { ChatClient } from './client';
+import { readDraftAsk } from './draftAsk';
 import { type Effort, type EffortChoice, isPureSmallTalk, JUDGEMENT_TOOLS, pickEffort } from './effort';
 import { fastReply } from './fastReply';
 import type { ExecuteFn } from './loop';

@@ -4,12 +4,12 @@ import { flagOffInCode } from '../../engine/flags';
 import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
+import { readDraftAsk } from './draftAsk';
 import { type MatchablePerson, resolvePerson } from './people-match';
 import { followUp, resolveReferences } from './routerFollowUp';
 import { mentioned, routeEarly, routeMore } from './routerMore';
 import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
-import { readDraftAsk } from './draftAsk';
 import { compileSearch } from './searchCompile';
 import { peopleWaiting } from './setup';
 import {

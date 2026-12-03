@@ -885,7 +885,7 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
   const jobs = JSON.stringify(out.set.spec.positions ?? []);
   const recent = (turn ?? []).filter((t) => ctx.now.getTime() - t.at < TURN_MS);
   const before = recent.find((t) => t.hash === out.set.askHash);
-  const narrowed = !found && recent.find((t) => t.found > 0 && t.jobs === jobs && t.jobs !== "[]");
+  const narrowed = !found && recent.find((t) => t.found > 0 && t.jobs === jobs && t.jobs !== '[]');
   turn?.push({ hash: out.set.askHash, jobs, found, at: ctx.now.getTime() });
   if (before)
     return err(

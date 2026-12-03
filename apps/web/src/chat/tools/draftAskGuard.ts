@@ -17,7 +17,8 @@ export const DRAFT_ASK_REDIRECT =
 const answered = new Set<string>();
 const KEPT = 50;
 
-const turnOf = (ctx: Pick<ToolContext, 'conversationId' | 'said'>) => `${ctx.conversationId}|${ctx.said ?? ''}`;
+const turnOf = (ctx: Pick<ToolContext, 'conversationId' | 'said'>) =>
+  `${ctx.conversationId}|${ctx.said ?? ''}`;
 
 /** draft_to_matching ran for this turn: the tools it stands in for are free again (a draft for someone it skipped). */
 export function draftAskAnswered(ctx: Pick<ToolContext, 'conversationId' | 'said'>): void {

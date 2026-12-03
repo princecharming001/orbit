@@ -134,9 +134,7 @@ export async function onAskedChannel(
 }
 
 /** One person's draft, or the few words on why there is none. */
-export type DraftedOne =
-  | { draft: OutboundMessage; reopened: boolean; note?: string }
-  | { skipped: string };
+export type DraftedOne = { draft: OutboundMessage; reopened: boolean; note?: string } | { skipped: string };
 
 /**
  * One draft for one person, the way a batch writes it: the kind from where the chat stands unless one is given (a

@@ -128,7 +128,11 @@ describe('the system prompt and the tool list', () => {
   it('a school the student never mentioned is taken off the search; one they named stays', () => {
     const f: FlatSearch = { ask: 'bankers I know', roles: ['banking'], alumOfMySchool: true };
     expect(withoutUnstatedSchool(f, ASK)).toEqual({ ask: 'bankers I know', roles: ['banking'] });
-    const named: FlatSearch = { ask: 'x', roles: ['banking'], schools: ['University of California, Berkeley'] };
+    const named: FlatSearch = {
+      ask: 'x',
+      roles: ['banking'],
+      schools: ['University of California, Berkeley'],
+    };
     expect(withoutUnstatedSchool(named, ASK).schools).toBeUndefined();
     expect(withoutUnstatedSchool(named, 'bankers who went to Berkeley').schools).toEqual(named.schools);
     expect(withoutUnstatedSchool(f, 'alumni in banking I know').alumOfMySchool).toBe(true);
@@ -226,10 +230,18 @@ describe('without a key: the ask is answered with the drafts and nothing else', 
       ['write notes to the PMs I know', { roles: ['product'] }],
       ['message the 5 closest people in consulting', { count: 5, roles: ['consulting'] }],
     ] as const)
-      expect(routeUtterance(text, ctx), text).toMatchObject({ kind: 'tool', tool: 'draft_to_matching', input });
+      expect(routeUtterance(text, ctx), text).toMatchObject({
+        kind: 'tool',
+        tool: 'draft_to_matching',
+        input,
+      });
     // a research ask is still a search for people
     expect(routeUtterance('bankers in my network', ctx)).toMatchObject({ tool: 'search_network_spec' });
-    for (const t of ['who should I talk to for IB?', 'who are the bankers I know', 'draft a thank you to Lena'])
+    for (const t of [
+      'who should I talk to for IB?',
+      'who are the bankers I know',
+      'draft a thank you to Lena',
+    ])
       expect(routeUtterance(t, ctx), t).not.toMatchObject({ tool: 'draft_to_matching' });
   });
 
@@ -250,7 +262,11 @@ describe('without a key: the ask is answered with the drafts and nothing else', 
     expect(await db.outbound.where('userId').equals(user.id).count()).toBe(before + 3);
     // the kind from history: a check-in to someone the student has talked with, a first message to the others
     const kinds = Object.fromEntries(rows.map((r) => [r.personName, r.kindLabel]));
-    expect(kinds).toEqual({ 'Diego Silva': 'Check-in', 'Lucas Khan': 'First message', 'Mei Volkov': 'First message' });
+    expect(kinds).toEqual({
+      'Diego Silva': 'Check-in',
+      'Lucas Khan': 'First message',
+      'Mei Volkov': 'First message',
+    });
     // the card comes open, each draft in full; the summary names nobody the search looked at beyond them
     expect((env.data as { ui: { open?: boolean } }).ui.open).toBe(true);
     expect(env.summary).toMatch(/^Drafted 3 LinkedIn messages to Diego Silva \(check-in\)/);
@@ -400,11 +416,9 @@ describe('with the model: the same answer, and no way to show a search for a dra
     expect(readDraftAsk(open)?.confident).toBe(false);
     const search = call('search_network', { ask: open, roles: ['consulting'] });
     const draft = call('draft_to_matching', { ask: open, channel: 'linkedin', roles: ['consulting'] });
-    fake.push(
-      { toolCalls: [search] } satisfies ScriptTurn,
-      { toolCalls: [draft] } satisfies ScriptTurn,
-      { text: '3 LinkedIn drafts for the consultants you know.' },
-    );
+    fake.push({ toolCalls: [search] } satisfies ScriptTurn, { toolCalls: [draft] } satisfies ScriptTurn, {
+      text: '3 LinkedIn drafts for the consultants you know.',
+    });
     const t = await say(open);
     expect(fake.remaining()).toBe(0);
     // the search showed nothing: an error the thread hides, telling the model where to go
@@ -421,7 +435,11 @@ describe('with the model: the same answer, and no way to show a search for a dra
     const single = await execute('create_draft', { personId: diego.id }, ctx);
     expect(single.kind).toBe('error');
     expect(single.summary).toBe(DRAFT_ASK_REDIRECT);
-    const many = await execute('create_drafts', { personIds: [diego.id] }, { ...ctx, toolUseId: 'toolu_many' });
+    const many = await execute(
+      'create_drafts',
+      { personIds: [diego.id] },
+      { ...ctx, toolUseId: 'toolu_many' },
+    );
     expect(many.summary).toBe(DRAFT_ASK_REDIRECT);
     const env = await execute(
       'draft_to_matching',

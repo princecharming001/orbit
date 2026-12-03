@@ -48,8 +48,17 @@ const input = z
   .object({
     ask: z.string().describe("The student's sentence, as they said it."),
     channel: channelInput,
-    count: z.number().int().min(1).max(10).optional().describe('Only a number they said. Default: the best 3 to 5.'),
-    kind: z.enum(BATCH_KINDS).optional().describe('Only when named ("follow-ups": bump). Default: per person.'),
+    count: z
+      .number()
+      .int()
+      .min(1)
+      .max(10)
+      .optional()
+      .describe('Only a number they said. Default: the best 3 to 5.'),
+    kind: z
+      .enum(BATCH_KINDS)
+      .optional()
+      .describe('Only when named ("follow-ups": bump). Default: per person.'),
     roles: strings('Jobs or fields as said ("bankers", "IB", "PMs").'),
     companies: strings('Companies as said.'),
     industries: strings('Industries as said ("fintech").'),
@@ -106,7 +115,9 @@ export const draftToMatching = defineTool({
   progress: 'Writing the drafts',
   async execute(given, ctx) {
     if (!(await flagOn('networkSearch')))
-      return err('Searching your network is switched off right now. Name the people and I can draft to each.');
+      return err(
+        'Searching your network is switched off right now. Name the people and I can draft to each.',
+      );
     // this turn's draft ask is answered here: a follow-up call (a draft for someone left out) may run after it
     if (ctx.caller === 'llm') draftAskAnswered(ctx);
     const channel = storedChannel(given.channel);
@@ -180,7 +191,8 @@ export const draftToMatching = defineTool({
     const said = skipped.slice(0, SKIPPED_SHOWN);
     const n = rows.length;
     // the channel the drafts are on, said once: the one asked for, or the one they all share
-    const shared = channel ?? (rows.every((r) => r.channel === rows[0]?.channel) ? rows[0]?.channel : undefined);
+    const shared =
+      channel ?? (rows.every((r) => r.channel === rows[0]?.channel) ? rows[0]?.channel : undefined);
     const label = shared ? `${CHANNEL_LABELS[shared]} ` : '';
     // a draft that could not go on the channel asked for says so by name; a connection note says so on the draft
     const offChannel = rows.filter((r) => channel && r.channel !== channel && r.note);

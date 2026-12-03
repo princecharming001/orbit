@@ -221,7 +221,13 @@ export async function composeDraft(
 }
 
 /** Kinds that read the same wherever they are sent: one of these, untouched, can move to the channel asked for. */
-const MOVABLE_KINDS: ReadonlySet<MessageKind> = new Set(['outreach', 'bump', 'nurture', 'thank_you', 'schedule']);
+const MOVABLE_KINDS: ReadonlySet<MessageKind> = new Set([
+  'outreach',
+  'bump',
+  'nurture',
+  'thank_you',
+  'schedule',
+]);
 
 /**
  * Rewrite a started draft for the channel the student asked for ("draft LinkedIn messages" while an email to the same
