@@ -1,11 +1,14 @@
 import { expect, type Page } from '@playwright/test';
+import { DEMO_TIME, restoreDemo, savedDemoOn } from './demoSnapshot';
+
+export { DEMO_TIME, restoreDemo };
 
 /**
  * Shared e2e setup. `clock` pins the browser to a Tuesday morning (the demo is laid out on business days relative to
  * "now"); the performance tests leave it off, because a fake clock also fakes requestAnimationFrame.
  */
 export async function prep(page: Page, opts: { clock?: boolean } = {}) {
-  if (opts.clock !== false) await page.clock.install({ time: new Date('2026-10-06T10:00:00') });
+  if (opts.clock !== false) await page.clock.install({ time: new Date(DEMO_TIME) });
   await page.addInitScript(() => {
     // headless Chromium closes pages on mailto: popups; the app only uses window.open for hand-offs
     window.open = () => null;
@@ -20,29 +23,56 @@ export async function prep(page: Page, opts: { clock?: boolean } = {}) {
   });
 }
 
-export async function loadDemo(page: Page, opts: { clock?: boolean; timeout?: number } = {}) {
+/**
+ * The demo account, open on the chat home.
+ *
+ * By default the demo is not built again: the copy saved by the first test that needed it is put into this page's
+ * browser and the app opens on it, as it does after a reload (demoSnapshot.ts). The saved copy belongs to the pinned
+ * Tuesday morning, so a test without the fake clock (`clock: false`) always builds its own. `fresh: true` asks for the
+ * real load through the landing page's "Try the demo": for a test about that load itself, or about anything the app
+ * only does in the page that built the demo. `query` is added to the first address (`?fakeEngine=1`).
+ */
+export async function loadDemo(
+  page: Page,
+  opts: { clock?: boolean; timeout?: number; fresh?: boolean; query?: string } = {},
+) {
   await prep(page, opts);
-  await page.goto('');
+  await openDemo(page, { ...opts, fresh: opts.fresh || opts.clock === false });
+}
+
+/**
+ * `loadDemo` for a spec that prepares the page its own way (its own init scripts, routes or request log): the demo,
+ * open on the chat home, with no `prep`. Unless `fresh`, the page's clock must already be pinned to DEMO_TIME.
+ */
+export async function openDemo(page: Page, opts: { timeout?: number; fresh?: boolean; query?: string } = {}) {
   const greeting = page.getByTestId('greeting');
-  const timeout = opts.timeout ?? 90_000;
-  // on a busy machine a click can land before the page answers to it: while the landing page is still there, the
-  // button is pressed again
-  const until = Date.now() + timeout;
-  for (;;) {
-    const button = page.getByRole('button', { name: /^try the demo$/i }).first();
-    if (await button.isVisible().catch(() => false))
-      await button.click({ timeout: 10_000 }).catch(() => undefined);
-    const left = until - Date.now();
-    if (left <= 0) break;
-    const shown = await expect(greeting)
-      .toContainText(/^Hey /, { timeout: Math.min(left, 30_000) })
-      .then(() => true)
-      .catch(() => false);
-    if (shown) break;
+  if (opts.fresh || !savedDemoOn()) {
+    await page.goto(opts.query ?? '');
+    const timeout = opts.timeout ?? 90_000;
+    // on a busy machine a click can land before the page answers to it: while the landing page is still there, the
+    // button is pressed again
+    const until = Date.now() + timeout;
+    for (;;) {
+      const button = page.getByRole('button', { name: /^try the demo$/i }).first();
+      if (await button.isVisible().catch(() => false))
+        await button.click({ timeout: 10_000 }).catch(() => undefined);
+      const left = until - Date.now();
+      if (left <= 0) break;
+      const shown = await expect(greeting)
+        .toContainText(/^Hey /, { timeout: Math.min(left, 30_000) })
+        .then(() => true)
+        .catch(() => false);
+      if (shown) break;
+    }
+    // the demo lands on the chat, its home
+    await expect(greeting).toContainText(/^Hey /, { timeout: 1_000 });
+  } else {
+    await restoreDemo(page);
+    await page.goto(opts.query ?? '');
+    // the app opens on the demo, at the chat, its home
+    await expect(greeting).toContainText(/^Hey /, { timeout: opts.timeout ?? 30_000 });
   }
-  // the demo lands on the chat, its home
-  await expect(greeting).toContainText(/^Hey /, { timeout: 1_000 });
-  await expect(page).toHaveURL(/\/(orbit\/?)?$/);
+  await expect(page).toHaveURL(/\/(orbit\/?)?(\?.*)?$/);
 }
 
 /** Drafts, where the day's cards live: the messages to send and the other cards that need the student. */

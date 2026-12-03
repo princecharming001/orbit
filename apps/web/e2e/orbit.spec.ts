@@ -1,44 +1,15 @@
 import { deflateRawSync } from 'node:zlib';
 import { expect, type Page, type TestInfo, test } from '@playwright/test';
-import { briefWritten, clippedLabels, injectPeople, prepDeckTo, skipQuestions } from './helpers';
-
-async function prep(page: Page) {
-  // The demo is laid out on business days relative to "now" (a Monday chat is not "tomorrow" on a Friday), so pin
-  // the browser to a Tuesday morning; the clock keeps running from there.
-  await page.clock.install({ time: new Date('2026-10-06T10:00:00') });
-  await page.addInitScript(() => {
-    // headless Chromium closes pages on mailto: popups; the app only uses window.open for hand-offs
-    window.open = () => null;
-    // these tests were written around the demo's mail-app hand-off; the demo itself sends through Orbit
-    (window as unknown as { __ORBIT_DEMO_HANDOFF__?: boolean }).__ORBIT_DEMO_HANDOFF__ = true;
-    // the demo keeps Roles here; visitors to the live demo do not see it while it waits on the owner's account
-    (window as unknown as { __ORBIT_DEMO_FEATURES__?: string[] }).__ORBIT_DEMO_FEATURES__ = ['roles'];
-  });
-  page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
-  page.on('console', (m) => {
-    if (m.type() === 'error') console.log('CONSOLE', m.text().slice(0, 300));
-  });
-}
-
-async function loadDemo(page: Page) {
-  await prep(page);
-  await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  // the demo lands on the chat, its home
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, {
-    timeout: 90_000,
-  });
-  await expect(page).toHaveURL(/\/(orbit\/?)?$/);
-}
-
-/** Drafts, where the day's cards live: the messages to send and the other cards that need the student. */
-async function openDrafts(page: Page) {
-  await page.goto('inbox');
-  await expect(page.getByRole('heading', { name: 'Drafts', level: 1 })).toBeVisible();
-}
+import {
+  briefWritten,
+  clippedLabels,
+  injectPeople,
+  loadDemo,
+  openDrafts,
+  prep,
+  prepDeckTo,
+  skipQuestions,
+} from './helpers';
 
 /** A message just opened in the mail app or LinkedIn: a row at the top of To send, open, with "I sent it". */
 const handedOff = (page: Page) => page.getByTestId('drafts-messages');
