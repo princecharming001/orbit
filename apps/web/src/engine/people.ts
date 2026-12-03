@@ -1,4 +1,6 @@
 import type {
+  ChatStage,
+  CoffeeChat,
   Edge,
   IncomingIdentity,
   Organization,
@@ -511,6 +513,120 @@ function repoint<T>(row: T, mergedId: string, survivorId: string): { row: T; cha
   return { row: changed ? next : row, changed };
 }
 
+/** Chats that are still going: a second one for the same person is the same conversation counted twice. */
+const IN_MOTION: ReadonlySet<ChatStage> = new Set([
+  'identified',
+  'warming',
+  'outreach_sent',
+  'replied',
+  'scheduling',
+  'scheduled',
+]);
+const STAGE_RANK: Record<string, number> = {
+  identified: 0,
+  warming: 1,
+  outreach_sent: 2,
+  replied: 3,
+  scheduling: 4,
+  scheduled: 5,
+};
+const earlier = (a?: string, b?: string) => (a && b ? (a < b ? a : b) : (a ?? b));
+const later = (a?: string, b?: string) => (a && b ? (a > b ? a : b) : (a ?? b));
+
+/**
+ * After two people become one: their chats in motion become one chat (the furthest along wins, the others lend it
+ * their counts and dates), what pointed at a folded chat points at the winner, and a card the winner already has
+ * (the second "Follow-up: Hi Daniel") is retired with its untouched draft. Chats that were over (a chat that
+ * happened, a decline, an archive) are history and stay as they are. Runs inside mergePeople's transaction.
+ */
+async function collapseDuplicateChats(personId: string, now: string): Promise<void> {
+  const live = (await db.chats.where('personId').equals(personId).toArray())
+    .filter((c) => IN_MOTION.has(c.stage) && !c.archivedAt)
+    .sort(
+      (a, b) =>
+        (STAGE_RANK[b.stage] ?? 0) - (STAGE_RANK[a.stage] ?? 0) ||
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        a.id.localeCompare(b.id),
+    );
+  if (live.length < 2) return;
+  const winner = live[0]!;
+  for (const lost of live.slice(1)) {
+    // cards first: one the winner already has says the same thing, so the folded chat's copy goes
+    const winnerCards = await db.suggestions
+      .where('chatId')
+      .equals(winner.id)
+      .filter((x) => x.status === 'pending' || x.status === 'snoozed')
+      .toArray();
+    const lostCards = await db.suggestions
+      .where('chatId')
+      .equals(lost.id)
+      .filter((x) => x.status === 'pending' || x.status === 'snoozed')
+      .toArray();
+    for (const c of lostCards) {
+      if (!winnerCards.some((w) => w.kind === c.kind)) continue;
+      await db.suggestions.update(c.id, { status: 'expired', expiredReason: 'merged', decidedAt: now });
+      if (c.outboundMessageId) {
+        const out = await db.outbound.get(c.outboundMessageId);
+        if (out?.status === 'draft') await db.outbound.update(out.id, { status: 'cancelled' });
+      }
+    }
+    for (const t of [db.suggestions, db.outbound, db.stageEvents, db.notes, db.events, db.threads]) {
+      await (t as unknown as typeof db.suggestions)
+        .where('chatId')
+        .equals(lost.id)
+        .modify({ chatId: winner.id });
+    }
+    await db.actionItems.where('chatId').equals(lost.id).modify({ chatId: winner.id });
+    const fold: Partial<CoffeeChat> = {
+      bumpCount: Math.max(winner.bumpCount, lost.bumpCount),
+      firstOutreachAt: earlier(winner.firstOutreachAt, lost.firstOutreachAt),
+      lastOutboundAt: later(winner.lastOutboundAt, lost.lastOutboundAt),
+      lastInboundAt: later(winner.lastInboundAt, lost.lastInboundAt),
+      threadId: winner.threadId ?? lost.threadId,
+      scheduledEventId: winner.scheduledEventId ?? lost.scheduledEventId,
+      warmUp: winner.warmUp ?? lost.warmUp,
+      referrerPersonId: winner.referrerPersonId ?? lost.referrerPersonId,
+      referrerName: winner.referrerName ?? lost.referrerName,
+      introducedAt: winner.introducedAt ?? lost.introducedAt,
+      outreachChannel: winner.outreachChannel ?? lost.outreachChannel,
+      prepQuestions: winner.prepQuestions ?? lost.prepQuestions,
+      updatedAt: now,
+    };
+    await db.chats.update(winner.id, fold);
+    Object.assign(winner, fold);
+    await db.chats.delete(lost.id);
+  }
+}
+
+/**
+ * Two records with the same name told apart by what differs: their email, else their job. For "Merge Daniel Okafor into
+ * Daniel Okafor?", which reads as nonsense, this gives "Daniel Okafor (dan@old.com)" and "Daniel Okafor (dan@new.com)".
+ */
+export function mergeNames(
+  a: Pick<Person, 'displayName' | 'primaryEmail' | 'currentTitle' | 'currentOrganizationRaw' | 'linkedinUrl'>,
+  b: Pick<Person, 'displayName' | 'primaryEmail' | 'currentTitle' | 'currentOrganizationRaw' | 'linkedinUrl'>,
+): { a: string; b: string } {
+  if (a.displayName.trim().toLowerCase() !== b.displayName.trim().toLowerCase())
+    return { a: a.displayName, b: b.displayName };
+  const job = (p: typeof a) =>
+    [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' at ') || undefined;
+  const ways: ((p: typeof a) => string | undefined)[] = [
+    (p) => p.primaryEmail,
+    job,
+    (p) => p.linkedinUrl?.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, ''),
+  ];
+  for (const way of ways) {
+    const x = way(a);
+    const y = way(b);
+    if ((x || y) && x !== y)
+      return {
+        a: x ? `${a.displayName} (${x})` : a.displayName,
+        b: y ? `${b.displayName} (${y})` : b.displayName,
+      };
+  }
+  return { a: `${a.displayName} (this record)`, b: `${b.displayName} (the other record)` };
+}
+
 /**
  * Merge `mergedId` into `survivorId`: everything kept about the merged person moves to the survivor (touches, facts,
  * chats, drafts, cards, notes, threads, events, text history, affiliations, ties, the student's closeness rating,
@@ -558,6 +674,7 @@ export async function mergePeople(userId: string, survivorId: string, mergedId: 
       db.socialTies,
       db.warmups,
       db.actionDismissals,
+      db.stageEvents,
     ],
     async () => {
       // touches: one per source item and person, so a touch both records have is kept once
@@ -737,6 +854,8 @@ export async function mergePeople(userId: string, survivorId: string, mergedId: 
           if (changed) await table.put(row);
         }
       }
+      // one person, one chat in motion: two chats about the same human (each record had its own) become one
+      await collapseDuplicateChats(survivorId, now);
       await db.people.update(survivorId, mergedFields(s, m, now));
       await db.people.delete(mergedId);
     },

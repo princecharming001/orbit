@@ -124,6 +124,9 @@ function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
  * The board: one column per stage, a card per chat. Drag a card to another column, or use its Move to menu. On a
  * narrow box the stages stack, and the empty ones are named in one line above them instead of taking room.
  */
+/** Cards a column draws before "Show N more": a stage with hundreds of chats would draw all of them at once. */
+export const COLUMN_CARDS = 12;
+
 export function PipelineBoard({
   rows,
   stages,
@@ -149,6 +152,8 @@ export function PipelineBoard({
   const canAuto = useAutoWarmUp(user);
   const { drag, start, justDragged } = useCardDrag(move);
   const dragging = drag?.live ? drag : undefined;
+  // the stages the student opened up to every card
+  const [opened, setOpened] = useState<ReadonlySet<ChatStage>>(new Set());
   return (
     <>
       {narrow && !filtering && (
@@ -163,6 +168,7 @@ export function PipelineBoard({
         <Board count={stages.length}>
           {stages.map((stage) => {
             const items = rows.filter((r) => r.chat.stage === stage);
+            const drawn = opened.has(stage) ? items : items.slice(0, COLUMN_CARDS);
             // with a filter on, only the stages that hold a match; on a phone, empty stages are listed in one line
             if (!items.length && (filtering || narrow)) return null;
             return (
@@ -204,7 +210,7 @@ export function PipelineBoard({
                   )}
                   data-testid={`board-column-${stage}`}
                 >
-                  {items.map(({ chat, person }) => (
+                  {drawn.map(({ chat, person }) => (
                     <BoardCard
                       key={chat.id}
                       chat={chat}
@@ -223,6 +229,16 @@ export function PipelineBoard({
                       setTime={setTime}
                     />
                   ))}
+                  {drawn.length < items.length && (
+                    <button
+                      type="button"
+                      className="w-full h-9 rounded-md text-[12.5px] text-ink-2 hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+                      onClick={() => setOpened((cur) => new Set(cur).add(stage))}
+                      data-testid={`board-more-${stage}`}
+                    >
+                      Show {items.length - drawn.length} more
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -339,7 +355,7 @@ function BoardCard({
       onDragStart={(e) => e.preventDefault()}
       // pops in on mount, so a card moved to another stage lands visibly in its new column
       className={cx(
-        'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] focus-within:ring-2 focus-within:ring-accent/40 transition-[box-shadow,opacity]',
+        'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent transition-[box-shadow,opacity]',
         lifted && 'opacity-40',
       )}
       // a card Orbit opened from what it read says so on hover; the person's page has "Not a networking chat"
@@ -423,6 +439,11 @@ function BoardCard({
 /** Where the board's sideways scroll is kept for this visit (state/viewState). */
 const BOARD_X = 'people:board:x';
 
+/** What the two notes above a board that scrolls sideways count, said so (audit PP-26: bare numbers were cryptic). */
+export const needsLabel = (n: number) =>
+  `${n} card${n === 1 ? '' : 's'} to the right ${n === 1 ? 'needs' : 'need'} you`;
+export const moreLabel = (n: number) => `${n} more stage${n === 1 ? '' : 's'} to the right`;
+
 /** The board scrolls sideways; a fade and a "More stages" button say so while columns are still hidden. */
 function Board({ children, count }: { children: React.ReactNode; count: number }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -473,7 +494,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
             className="h-8 px-2 rounded-md text-accent text-[12px] font-medium inline-flex items-center gap-0.5 hover:bg-accent-soft"
             data-testid="board-needs"
           >
-            {needs.count} next step{needs.count === 1 ? '' : 's'} off to the right <ChevronRight size={14} />
+            {needsLabel(needs.count)} <ChevronRight size={14} />
           </button>
         )}
         {more > 0 && (
@@ -482,7 +503,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
             className="h-8 px-2 rounded-md text-[12px] text-ink-3 inline-flex items-center gap-0.5 hover:text-ink hover:bg-canvas-2"
             data-testid="board-more"
           >
-            {more} more stage{more === 1 ? '' : 's'} <ChevronRight size={14} />
+            {moreLabel(more)} <ChevronRight size={14} />
           </button>
         )}
       </div>
@@ -510,8 +531,8 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
  * The next step for a chat, on a board card and in the list's Next column. It looks like a chip and is a button: it
  * opens that step in place (NextStepPanel, on the People page), no longer in Drafts. Same name and props as before.
  */
-export function NextLink({ s }: { s: Suggestion }) {
-  return <NextStepPill s={s} />;
+export function NextLink({ s, wrap }: { s: Suggestion; wrap?: boolean }) {
+  return <NextStepPill s={s} wrap={wrap} />;
 }
 
 /** "Sending in 8s…" or "Sending…" while an approved message of this chat waits in the outbox; a clock keeps it true. */

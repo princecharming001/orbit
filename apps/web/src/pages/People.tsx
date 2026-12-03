@@ -11,12 +11,12 @@ import {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronDown, EyeOff, MessagesSquare, Search, SearchX, Users } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { StepDrawers, useWriteHere } from '../components/DraftDrawer';
 import { LinkedInImportButton } from '../components/LinkedInImport';
-import { CompaniesView } from '../components/people/CompaniesView';
+import { CompaniesView, companiesSummary } from '../components/people/CompaniesView';
 import { PeopleList, SelectionBar } from '../components/people/PeopleList';
 import { BoardSkeleton, type ChatRow, PipelineBoard } from '../components/people/PipelineBoard';
 import { QUIET_DAYS, STAGE_COLOR, useNarrow, wentQuiet } from '../components/people/shared';
@@ -28,14 +28,25 @@ import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { createBatch } from '../engine/batch';
 import { oneCardEach } from '../engine/pipelineAdd';
-import { filterPeople, type PeopleSort } from '../engine/search';
+import { filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { Button, cx, EmptyState, Input, PageHeader, Select, Skeleton, SkeletonRows, StateCard } from '../ui';
+import {
+  Button,
+  ButtonLink,
+  cx,
+  EmptyState,
+  Input,
+  PageHeader,
+  Select,
+  Skeleton,
+  SkeletonRows,
+  StateCard,
+} from '../ui';
 
 const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
 /** How many people the list draws at once; "Show more" adds as many again. */
-const PAGE = 300;
+const PAGE = 100;
 
 const VIEWS: { value: PeopleView; label: string }[] = [
   { value: 'board', label: 'Board' },
@@ -69,8 +80,11 @@ export function People() {
   // back shows the same search, the same order and the same length of list
   const [q, setQ] = useViewState(`people:q:${userId ?? ''}`, '');
   const [showClosed, setShowClosed] = useViewState(`people:closed:${userId ?? ''}`, false);
-  const [sort, setSort] = useViewState<PeopleSort | 'stage'>(`people:sort:${userId ?? ''}`, 'strength');
+  // the people the student is talking to come first; the rest by closeness (audit PP-26)
+  const [sort, setSort] = useViewState<PeopleSort>(`people:sort:${userId ?? ''}`, 'open');
   const [limit, setLimit] = useViewState(`people:limit:${userId ?? ''}`, PAGE);
+  // the legend of the stages, open on the student's say (it is a block under the controls, not part of their row)
+  const [stagesOpen, setStagesOpen] = useState(false);
   const peopleQ = useLiveQuery(
     () => (userId ? db.people.where('userId').equals(userId).toArray() : []),
     [userId],
@@ -147,12 +161,10 @@ export function People() {
   const [narrow, rootRef] = useNarrow();
   const nextFor = (chatId: string, personId: string) =>
     suggestions.find((s) => s.chatId === chatId || (s.personId === personId && !s.chatId));
-  const s = q.trim().toLowerCase();
-  const matches = (p: Person) =>
-    !s ||
-    p.displayName.toLowerCase().includes(s) ||
-    (p.currentOrganizationRaw ?? '').toLowerCase().includes(s) ||
-    (p.currentTitle ?? '').toLowerCase().includes(s);
+  // typing stays instant: the box shows every key at once, and the board and the list catch up when React has a moment
+  const searched = useDeferredValue(q);
+  const s = searched.trim().toLowerCase();
+  const matches = (p: Person) => matchesQuery(p, searched);
   // the board and the companies: one row per chat, the newest activity first
   const rows: ChatRow[] = oneCardEach(chats)
     .map((c) => ({ chat: c, person: byId.get(c.personId) }))
@@ -200,22 +212,20 @@ export function People() {
       chats.filter((c) => (showClosed ? true : !CLOSED_STAGES.includes(c.stage))).map((c) => c.personId),
     );
     const quiet = new Set(chats.filter((c) => wentQuiet(c)).map((c) => c.personId));
-    const found = filterPeople(filter === 'hidden' ? people : known, {
-      query: q,
+    // where each person's chat stands in the pipeline, for the "open chats first" order: a closed chat is not open
+    const stageRank = new Map<string, number>();
+    for (const [id, c] of chatByPerson)
+      if (ACTIVE_STAGES.includes(c.stage)) stageRank.set(id, STAGE_ORDER.indexOf(c.stage));
+    return filterPeople(filter === 'hidden' ? people : known, {
+      query: searched,
       filter,
-      sort: sort === 'stage' ? 'strength' : sort,
+      sort,
       activeChat: withChat,
       targetNames,
       quiet,
+      stageRank,
     });
-    if (sort !== 'stage') return found;
-    // pipeline order first, the people without a chat after them; closer people first within each
-    const rank = (p: Person) => {
-      const c = chatByPerson.get(p.id);
-      return c ? STAGE_ORDER.indexOf(c.stage) : STAGE_ORDER.length;
-    };
-    return found.slice().sort((a, b) => rank(a) - rank(b));
-  }, [people, known, chats, chatByPerson, q, filter, sort, showClosed, targetNames]);
+  }, [people, known, chats, chatByPerson, searched, filter, sort, showClosed, targetNames]);
   // plan 38: pick many people and write to them all from Send to many
   // kept while the student is away (state/viewState): a profile opened part way through costs no picks
   const [selecting, setSelecting] = useViewState(`people:selecting:${userId ?? ''}`, false);
@@ -247,6 +257,8 @@ export function People() {
   const stages = showClosed ? STAGE_ORDER : ACTIVE_STAGES;
   const filtering = !!s || filter !== 'all';
   const boardRows = rows.filter((r) => stages.includes(r.chat.stage));
+  // Companies follows Show closed like the board: a chat that ended is out of it until the switch is on
+  const companyRows = showClosed ? rows : rows.filter((r) => !CLOSED_STAGES.includes(r.chat.stage));
   const subtitle =
     view === 'list' ? (
       filter === 'hidden' ? (
@@ -256,7 +268,9 @@ export function People() {
       ) : (
         `${total} ${total === 1 ? 'person' : 'people'} in your orbit`
       )
-    ) : view === 'companies' ? undefined : (
+    ) : view === 'companies' ? (
+      companiesSummary(companyRows)
+    ) : (
       // with Gmail or LinkedIn connected Orbit reads replies and meetings itself, every few minutes while the
       // app is open; without them the student moves chats along
       <RepliesChecked fallback="Orbit cannot see your inbox: move a card when someone replies." />
@@ -265,7 +279,14 @@ export function People() {
     <div ref={rootRef}>
       <PageHeader
         title="People"
-        subtitle={loading ? <Skeleton className="h-3 w-40 mt-1" /> : nobody ? undefined : subtitle}
+        // one line's height in every view and while loading, so the controls under it do not move between views
+        subtitle={
+          nobody ? undefined : (
+            <span className="flex min-h-6 items-center">
+              {loading ? <Skeleton className="h-3 w-40 mt-1" /> : subtitle}
+            </span>
+          )
+        }
         actions={
           !nobody && (
             <>
@@ -310,46 +331,23 @@ export function People() {
           ))}
         </div>
         {view !== 'companies' && (
-          // closed, it sits beside the view switch; open on a phone, its legend takes the full width below
-          <details
-            className="group/stages text-[13px] open:w-full @[40rem]:open:w-auto"
-            data-testid="stage-legend"
+          // beside the view switch; what it opens is a block under the whole row, so opening it never moves the
+          // search and the filters onto another row (audit PP-26)
+          <button
+            type="button"
+            aria-expanded={stagesOpen}
+            aria-controls="stage-legend"
+            onClick={() => setStagesOpen((v) => !v)}
+            className="text-[13px] cursor-pointer h-9 px-3 rounded-full inline-flex items-center gap-1 text-ink-2 hover:text-ink hover:bg-canvas-2 w-fit transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+            data-testid="stage-legend-toggle"
           >
-            <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer h-9 px-3 rounded-full inline-flex items-center gap-1 text-ink-2 hover:text-ink hover:bg-canvas-2 w-fit transition-colors">
-              Stages
-              <ChevronDown
-                size={14}
-                className="transition-transform group-open/stages:rotate-180"
-                aria-hidden
-              />
-            </summary>
-            {/* the stages in the order a chat moves through them, down the first column then the second: one aligned
-              row each (dot, name, what it means), on the page itself, no grey box. The dot sits on the name's line;
-              the names share one width, so every description starts at the same place. On a phone the description
-              goes under its name. */}
-            <dl
-              className="mt-2 grid gap-x-8 gap-y-2 border-y border-line-2 px-3 py-3 @[40rem]:grid-flow-col @[40rem]:grid-cols-2 @[40rem]:gap-y-1.5"
-              style={{ gridTemplateRows: `repeat(${Math.ceil(STAGE_ORDER.length / 2)}, auto)` }}
-              data-testid="stage-legend-list"
-            >
-              {STAGE_ORDER.map((st) => (
-                <div
-                  key={st}
-                  className="grid grid-cols-[8px_minmax(0,1fr)] gap-x-2.5 leading-snug @[40rem]:grid-cols-[8px_8.5rem_minmax(0,1fr)]"
-                  data-testid="stage-legend-row"
-                >
-                  {/* as tall as one line, so the dot is centred on the first line whatever wraps */}
-                  <span className="flex h-[1.375em] items-center" aria-hidden>
-                    <span className="h-2 w-2 rounded-full" style={{ background: STAGE_COLOR[st] }} />
-                  </span>
-                  <dt className="font-medium whitespace-nowrap">{STAGE_LABELS[st]}</dt>
-                  <dd className="col-start-2 min-w-0 text-ink-2 @[40rem]:col-start-auto @[40rem]:whitespace-nowrap">
-                    {STAGE_HELP[st]}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </details>
+            Stages
+            <ChevronDown
+              size={14}
+              className={cx('transition-transform', stagesOpen && 'rotate-180')}
+              aria-hidden
+            />
+          </button>
         )}
         {/* views, then search and filters on the same line: one row of controls above the people */}
         <div className="flex flex-wrap items-center gap-2 @[56rem]:ml-auto" data-testid="people-filters">
@@ -399,34 +397,69 @@ export function People() {
             <Select
               className="h-9 rounded-full"
               value={sort}
-              onChange={(e) => setSort(e.target.value as never)}
+              onChange={(e) => setSort(e.target.value as PeopleSort)}
               aria-label="Sort people"
+              data-testid="people-sort"
             >
+              <option value="open">Open chats first</option>
               <option value="strength">By closeness</option>
               <option value="recent">Most recent</option>
               <option value="name">By name</option>
-              <option value="stage">By stage</option>
             </Select>
           )}
-          {/* a toggle pill, the same height as the fields beside it */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showClosed}
-            onClick={() => setShowClosed(!showClosed)}
-            className={cx(
-              'h-9 px-3.5 rounded-full text-[13px] inline-flex items-center gap-1.5 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
-              showClosed
-                ? 'bg-ink text-white border-ink'
-                : 'bg-canvas border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
-            )}
-            data-testid="show-closed"
-          >
-            {showClosed && <Check size={13} aria-hidden />}
-            Show closed
-          </button>
+          {/* a toggle pill, the same height as the fields beside it. Only where it changes something: the board's
+            columns, the companies' chats, and the list of people with a chat (Everyone lists a closed chat's person
+            either way) */}
+          {(view !== 'list' || filter === 'chats') && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showClosed}
+              onClick={() => setShowClosed(!showClosed)}
+              className={cx(
+                'h-9 px-3.5 rounded-full text-[13px] inline-flex items-center gap-1.5 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                showClosed
+                  ? 'bg-ink text-white border-ink'
+                  : 'bg-canvas border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
+              )}
+              data-testid="show-closed"
+            >
+              {showClosed && <Check size={13} aria-hidden />}
+              Show closed
+            </button>
+          )}
         </div>
       </div>
+      {stagesOpen && view !== 'companies' && !nobody && (
+        // the stages in the order a chat moves through them, down the first column then the second: one aligned
+        // row each (dot, name, what it means), on the page itself, no grey box. The dot sits on the name's line; the
+        // names share one width, so every description starts at the same place. On a phone the description goes
+        // under its name.
+        <div id="stage-legend" className="-mt-3 mb-5" data-testid="stage-legend">
+          <dl
+            className="grid gap-x-8 gap-y-2 border-y border-line-2 px-3 py-3 text-[13px] @[40rem]:grid-flow-col @[40rem]:grid-cols-2 @[40rem]:gap-y-1.5"
+            style={{ gridTemplateRows: `repeat(${Math.ceil(STAGE_ORDER.length / 2)}, auto)` }}
+            data-testid="stage-legend-list"
+          >
+            {STAGE_ORDER.map((st) => (
+              <div
+                key={st}
+                className="grid grid-cols-[8px_minmax(0,1fr)] gap-x-2.5 leading-snug @[40rem]:grid-cols-[8px_8.5rem_minmax(0,1fr)]"
+                data-testid="stage-legend-row"
+              >
+                {/* as tall as one line, so the dot is centred on the first line whatever wraps */}
+                <span className="flex h-[1.375em] items-center" aria-hidden>
+                  <span className="h-2 w-2 rounded-full" style={{ background: STAGE_COLOR[st] }} />
+                </span>
+                <dt className="font-medium whitespace-nowrap">{STAGE_LABELS[st]}</dt>
+                <dd className="col-start-2 min-w-0 text-ink-2 @[40rem]:col-start-auto @[40rem]:whitespace-nowrap">
+                  {STAGE_HELP[st]}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
       {loading ? (
         // the shape of the view that is coming: rows for the list and the companies, columns for the board
         view !== 'board' ? (
@@ -494,7 +527,7 @@ export function People() {
             icon={s ? SearchX : filter === 'hidden' ? EyeOff : Users}
             title={
               s
-                ? `Nobody matches "${q.trim()}"`
+                ? `Nobody matches "${searched.trim()}"`
                 : filter === 'hidden'
                   ? 'Nobody is hidden'
                   : filter === 'quiet'
@@ -538,14 +571,16 @@ export function People() {
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <AddPersonButton variant="primary" />
-              <Link to="/discover">
-                <Button>Find people to meet</Button>
-              </Link>
+              <ButtonLink to="/discover">Find people to meet</ButtonLink>
             </div>
           }
         />
       ) : view === 'companies' ? (
-        <CompaniesView rows={rows} targetNames={targetNames} />
+        <CompaniesView
+          rows={companyRows}
+          targetNames={targetNames}
+          closedHidden={rows.length - companyRows.length}
+        />
       ) : boardRows.length ? (
         <PipelineBoard
           rows={boardRows}

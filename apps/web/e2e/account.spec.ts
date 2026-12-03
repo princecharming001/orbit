@@ -279,11 +279,11 @@ test.describe('account mode (mocked orbit-api)', () => {
       const api = await signedIn(page);
       api.state.researchQueue.set(P1, fakeDossier(api.state.user.id, P1));
       await page.goto(`people/${P1}`);
-      await expect(page.getByTestId('person-score')).toHaveText('78 · Strong');
+      await expect(page.getByTestId('person-score')).toHaveText('Strong');
       await expect(page.getByTestId('person-score-why')).toContainText('3 meetings in the last 2 years');
       await page.getByTestId('person-score-not-right').click();
       await page.getByTestId('person-score-card').getByTestId('closeness-5').click();
-      await expect(page.getByTestId('person-score')).toHaveText('90 · Close');
+      await expect(page.getByTestId('person-score')).toHaveText('Close');
       await expect.poll(() => api.state.labels.get(P1)).toBe(5);
       // research: queued, then ready, with numbered sources
       await page.getByTestId('dossier-research').click();

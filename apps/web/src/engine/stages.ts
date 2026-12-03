@@ -1,4 +1,4 @@
-import type { Actor, ChatStage, CoffeeChat, StageTrigger, Suggestion } from '@orbit/core';
+import type { Actor, ChatStage, CoffeeChat, StageEvent, StageTrigger, Suggestion } from '@orbit/core';
 import {
   addBusinessDays,
   businessDaysBetween,
@@ -23,6 +23,12 @@ import { db } from '../db/schema';
  */
 /** Events the student entered by hand ("When is the chat?") rather than read from a calendar. */
 export const MANUAL_EVENT_PREFIX = 'manual:';
+
+/**
+ * A stage event as this browser stores it. `fromEnteredAt` is when the chat entered the stage it left, so Undo can put
+ * the days in stage back; it is not a column on the server, so it stays on this device.
+ */
+export type StageEventRow = StageEvent & { fromEnteredAt?: string };
 
 export async function retireSuggestions(rows: Suggestion[], reason: string, now = new Date()): Promise<void> {
   for (const s of rows) {
@@ -175,6 +181,8 @@ export async function applyStage(
      * at ingest; an invalid or missing time means `now`.
      */
     at?: Date | string;
+    /** An Undo: the chat goes back with the time it first entered that stage, so its days in stage are not reset. */
+    restoreEnteredAt?: string;
   } = {},
 ): Promise<'applied' | 'proposed' | 'rejected'> {
   const now = opts.now ?? new Date();
@@ -192,7 +200,13 @@ async function decideAndRecord(
   to: ChatStage,
   actor: Actor,
   reason: string,
-  opts: { confidence?: number; evidenceTable?: string; evidenceId?: string; at?: Date | string },
+  opts: {
+    confidence?: number;
+    evidenceTable?: string;
+    evidenceId?: string;
+    at?: Date | string;
+    restoreEnteredAt?: string;
+  },
   now: Date,
 ): Promise<'applied' | 'proposed' | 'rejected'> {
   // the stored row wins over a copy held across other work (two readers at once, the reply check and a sync): a
@@ -208,7 +222,10 @@ async function decideAndRecord(
   const at = new Date(evidenceMs).toISOString();
   // days-in-stage cannot run backwards past the previous stage change
   const floor = new Date(chat.stageEnteredAt).getTime();
-  const enteredAt = new Date(Math.max(evidenceMs, Number.isNaN(floor) ? 0 : floor)).toISOString();
+  const restored = opts.restoreEnteredAt ? new Date(opts.restoreEnteredAt).getTime() : Number.NaN;
+  const enteredAt = Number.isFinite(restored)
+    ? new Date(Math.min(restored, now.getTime())).toISOString()
+    : new Date(Math.max(evidenceMs, Number.isNaN(floor) ? 0 : floor)).toISOString();
   if (chat.stage === to) return 'rejected';
   if (!canTransition(chat.stage, to, actor)) return 'rejected';
   const confidence = opts.confidence ?? 1;
@@ -221,7 +238,7 @@ async function decideAndRecord(
       .first();
     if (dup) return 'proposed';
   }
-  await db.stageEvents.add({
+  const event: StageEventRow = {
     id: newId('se'),
     userId: chat.userId,
     chatId: chat.id,
@@ -235,7 +252,9 @@ async function decideAndRecord(
     confidence,
     createdAt: now.toISOString(),
     decidedAt: status === 'applied' ? now.toISOString() : undefined,
-  });
+    fromEnteredAt: chat.stageEnteredAt,
+  };
+  await db.stageEvents.add(event);
   if (status === 'applied') {
     const changes: Partial<CoffeeChat> = {
       stage: to,
@@ -245,6 +264,9 @@ async function decideAndRecord(
     if (to === 'completed' && !chat.completedAt) changes.completedAt = at;
     if (to === 'followed_up' && !chat.followedUpAt) changes.followedUpAt = at;
     if (to === 'archived') changes.archivedAt = at;
+    // out of Archived by any route (Undo, "Move to"): the chat is live again, so every screen that reads archivedAt
+    // (Chats, the morning deck, the week review, the target plan) agrees with the board
+    else if (chat.archivedAt) changes.archivedAt = undefined;
     await db.chats.update(chat.id, changes);
     Object.assign(chat, changes);
   }
@@ -397,6 +419,12 @@ async function runTimedStageRulesOnce(userId: string, settingsMaxBumps: number, 
   const chats = await db.chats.where('userId').equals(userId).toArray();
   const tz = (await db.users.get(userId))?.timezone;
   for (const c of chats) {
+    // rows an earlier build left half archived (moved out of Archived, archivedAt kept): clear the stale date so the
+    // chat is live on every screen again. No migration: it heals at the next reply check or brief.
+    if (c.archivedAt && c.stage !== 'archived') {
+      await db.chats.update(c.id, { archivedAt: undefined });
+      c.archivedAt = undefined;
+    }
     // a warm-up the student fell behind on moves its steps left forward, so no card lists a day already over
     if (c.stage === 'warming' && c.warmUp) {
       const re = replanWarmUp(c.warmUp, now, tz);

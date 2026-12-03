@@ -237,7 +237,7 @@ export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
     cards.push({
       kind: 'openers',
       title: 'Openers',
-      lead: openers.length ? undefined : 'Nothing to open with from research yet. A look at these helps.',
+      lead: openers.length ? undefined : 'No openers yet. Read these first and pick one that fits you.',
       lines: [...openers, ...reading],
     });
 

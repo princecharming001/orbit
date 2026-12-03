@@ -1,7 +1,7 @@
 import type { ChatStage, CoffeeChat, StageEvent, User } from '@orbit/core';
 import { db } from '../db/schema';
 import { moveChat, upcomingMeeting } from './move';
-import { applyStage } from './stages';
+import { applyStage, type StageEventRow } from './stages';
 
 // went-quiet is a cadence rule (plan 16 §9.2) and lives in core with the rest of the cadence scan
 export { QUIET_DAYS, wentQuiet } from '@orbit/core';
@@ -50,8 +50,14 @@ export async function lastUserMove(chatId: string): Promise<StageEvent | undefin
 export async function undoStageMove(chatId: string, from?: ChatStage): Promise<ChatStage | undefined> {
   const chat = await db.chats.get(chatId);
   if (!chat) return undefined;
-  const back = from ?? (await lastUserMove(chatId))?.fromStage;
+  const last = await lastUserMove(chatId);
+  const back = from ?? last?.fromStage;
   if (!back || back === chat.stage) return chat.stage;
-  await applyStage(chat, back, 'user', 'user:undo');
+  // the move being taken back: the chat returns with the days it had already spent in that stage
+  const restoreEnteredAt =
+    last && last.fromStage === back && last.toStage === chat.stage
+      ? (last as StageEventRow).fromEnteredAt
+      : undefined;
+  await applyStage(chat, back, 'user', 'user:undo', { restoreEnteredAt });
   return (await db.chats.get(chatId))?.stage;
 }

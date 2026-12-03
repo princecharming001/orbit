@@ -52,26 +52,53 @@ export function useAutoWarmUp(user: Pick<User, 'id'> | undefined): boolean {
   return on;
 }
 
-/** Stop a warm-up from anywhere it is listed; says what happened in a toast. */
+/** How long "Stop warm-up" waits, with an Undo, before it stops anything (a stop on LinkedIn cannot be taken back). */
+export const STOP_WARMUP_GRACE_MS = 6000;
+/** Warm-ups with a stop on its way, by chat: a second tap on the same one does nothing. */
+const stopsOnTheWay = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Stop a warm-up from anywhere it is listed. Nothing is stopped for the first few seconds: the toast says so and has
+ * Undo, because a warm-up Orbit runs cannot be started again where it left off. Then it is stopped and the toast says
+ * what happened.
+ */
 export function useStopWarmUp(user: Pick<User, 'id'> | undefined) {
   const toast = useToast();
   const [stopping, setStopping] = useState<string>();
-  const stop = async (chat: Pick<CoffeeChat, 'id'>, firstName: string) => {
-    if (!user) return;
+  const stop = (chat: Pick<CoffeeChat, 'id'>, firstName: string) => {
+    if (!user || stopsOnTheWay.has(chat.id)) return;
     setStopping(chat.id);
-    try {
-      const r = await stopWarmUp(user, chat.id);
-      toast.push(
-        r.ok
-          ? {
-              text: `Stopped the warm-up for ${firstName}. Nothing more will be done on LinkedIn.`,
-              tone: 'good',
-            }
-          : { text: r.message, tone: 'bad' },
-      );
-    } finally {
-      setStopping(undefined);
-    }
+    const timer = setTimeout(() => {
+      stopsOnTheWay.delete(chat.id);
+      void (async () => {
+        try {
+          const r = await stopWarmUp(user, chat.id);
+          toast.push(
+            r.ok
+              ? {
+                  text: `Stopped the warm-up for ${firstName}. Nothing more will be done on LinkedIn.`,
+                  tone: 'good',
+                }
+              : { text: r.message, tone: 'bad' },
+          );
+        } finally {
+          setStopping((id) => (id === chat.id ? undefined : id));
+        }
+      })();
+    }, STOP_WARMUP_GRACE_MS);
+    stopsOnTheWay.set(chat.id, timer);
+    toast.push({
+      text: `Stopping the warm-up for ${firstName}.`,
+      ttl: STOP_WARMUP_GRACE_MS,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          clearTimeout(timer);
+          stopsOnTheWay.delete(chat.id);
+          setStopping((id) => (id === chat.id ? undefined : id));
+        },
+      },
+    });
   };
   return { stop, stopping };
 }
@@ -244,7 +271,7 @@ export function WarmUpCard({
               loading={stopping === chat.id}
               data-testid="warmup-stop"
             >
-              Stop
+              Stop warm-up
             </Button>
             {usesMockConnectors(user.id) && (
               <button
@@ -305,7 +332,7 @@ export function WarmUpCard({
               target="_blank"
               rel="noreferrer"
             >
-              Their activity
+              See their activity on LinkedIn
             </a>
           )}
         </p>
@@ -329,7 +356,7 @@ export function WarmUpCard({
             loading={stopping === chat.id}
             data-testid="warmup-stop"
           >
-            Stop
+            Stop warm-up
           </Button>
         </div>
       )}

@@ -15,6 +15,7 @@ import type {
   MeetingNote,
   Person,
   PersonFact,
+  ProposedTime,
   Suggestion,
 } from '@orbit/core';
 import { callAppOfUrl } from '@orbit/core';
@@ -48,6 +49,11 @@ export interface ChatRow {
   /** the disclosure's three lines; each only when there is a stored row behind it */
   lines: { goal?: string; lastSaid?: string; fact?: string };
   after?: ChatAfter;
+  /**
+   * For a chat agreed to with no time on the calendar: the card Drafts already shows about its time, so this page says
+   * the same thing (confirm the time they suggested, or propose times) and opens that card, never a second draft.
+   */
+  timeCard?: { id: string; kind: 'schedule_confirm' | 'schedule_propose'; startIso?: string; label?: string };
 }
 
 export interface ChatDay {
@@ -102,6 +108,17 @@ export function dayLabel(key: string, now: Date, tz: string): string {
   const days = Math.round((Date.parse(`${key}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY);
   if (days > 0 && days < 7) return d.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+/** "Thursday 2pm", "Thursday 2:30pm": a time said the way a student would say it, in their zone. */
+export function timeWords(iso: string, tz: string): string {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString('en-US', { weekday: 'long', timeZone: tz });
+  const parts = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })
+    .formatToParts(d)
+    .reduce<Record<string, string>>((o, p) => ({ ...o, [p.type]: p.value }), {});
+  const clock = `${parts.hour}${parts.minute === '00' ? '' : `:${parts.minute}`}${(parts.dayPeriod ?? '').toLowerCase()}`;
+  return `${day} ${clock}`;
 }
 
 /** The first sentence of what they last wrote, short enough for one line. */
@@ -218,11 +235,37 @@ export function upcomingChats(input: ChatsInput, now: Date, tz: string): ChatsVi
     if (hasEvent) continue;
     const person = people.get(c.personId);
     if (!person || person.hiddenAt) continue;
+    // the time card Drafts shows for them (their suggested time to confirm, or times to propose), while it is true
+    const card = input.suggestions
+      .filter(
+        (s) =>
+          s.status === 'pending' &&
+          (s.kind === 'schedule_confirm' || s.kind === 'schedule_propose') &&
+          (s.chatId === c.id || (!s.chatId && s.personId === person.id)) &&
+          !(
+            s.kind === 'schedule_confirm' &&
+            Date.parse((s.payload.time as ProposedTime | undefined)?.startIso ?? '') <= t
+          ),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    const proposed =
+      card?.kind === 'schedule_confirm' ? (card.payload.time as ProposedTime | undefined) : undefined;
     noTime.push({
       key: c.id,
       person,
       chat: c,
       lines: { goal: goalFor(c), lastSaid: lastSaid(person.id), fact: factFor(person.id) },
+      ...(card
+        ? {
+            timeCard: {
+              id: card.id,
+              kind: card.kind as 'schedule_confirm' | 'schedule_propose',
+              ...(proposed?.startIso
+                ? { startIso: proposed.startIso, label: timeWords(proposed.startIso, tz) }
+                : {}),
+            },
+          }
+        : {}),
     });
   }
   rows.sort((a, b) => (a.startAt ?? '').localeCompare(b.startAt ?? ''));

@@ -14,6 +14,7 @@ import { runApproval } from '../components/approve';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
 import { MessageRow, useOpenRows } from '../components/DraftMessage';
 import { DraftsSplit } from '../components/DraftsSplit';
+import { EmailTypoHint } from '../components/EmailTypoHint';
 import { NextActionStrip } from '../components/NextActionStrip';
 import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
@@ -29,7 +30,9 @@ import { useNextActions } from '../engine/nextActions';
 import { wentQuiet } from '../engine/pipeline';
 import { isScheduled } from '../engine/queue';
 import { lastTouch } from '../engine/search';
-import { draftLists, startedDrafts, todayCards } from '../engine/today';
+import { dismissFailedSend, fixDraftAddress, outboxTabLabel } from '../engine/send';
+import { draftLists, SUGGESTION_KIND_LABELS, todayCards } from '../engine/today';
+import { type WaitingBatch, waitingFrom } from '../engine/waiting';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { openWarmUpPlan } from '../state/warmUpPlan';
@@ -40,6 +43,7 @@ import {
   Chip,
   cx,
   EmptyState,
+  Input,
   PageHeader,
   relDate,
   Skeleton,
@@ -202,7 +206,14 @@ export function InboxPage() {
   const latest = (briefs ?? []).sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
   const { forToday, later } = draftLists(suggestions, outbound, latest, now, byId);
   const pending = [...forToday, ...later];
-  const started = startedDrafts(outbound).filter((o) => !byId.get(o.personId)?.hiddenAt);
+  // what waits on the student, counted the way the badge and the morning brief count it (engine/waiting.ts): the drafts
+  // of a Send to many batch are not among the drafts the student started, they wait in their batch
+  const batchesQ = useLiveQuery(
+    () => (userId ? db.batches.where('userId').equals(userId).toArray() : []),
+    [userId],
+  );
+  const waiting = waitingFrom({ suggestions, outbound, latest, batches: batchesQ ?? [], people: byId, now });
+  const started = waiting.started;
   // the cards that are not a message to send (prep, a warm-up step, a question to answer), the brief's first
   const live = suggestions.filter(
     (s) =>
@@ -246,6 +257,7 @@ export function InboxPage() {
   const snoozed = suggestions
     .filter((s) => s.status === 'snoozed')
     .sort((a, b) => (a.snoozedUntil ?? '').localeCompare(b.snoozedUntil ?? ''));
+  const kindOfCard = new Map(suggestions.map((s) => [s.id, s.kind]));
   const sent = outbound
     .filter((o) => o.status === 'sent')
     .sort((a, b) => (b.sentAt ?? '').localeCompare(a.sentAt ?? ''));
@@ -306,12 +318,24 @@ export function InboxPage() {
           : 'pending');
   // an empty tab is noise: only To send, tabs with something in them, and the open one show
   const tabItems = [
-    { value: 'pending' as const, label: 'To send', count: forToday.length + messages.length },
+    { value: 'pending' as const, label: 'To send', count: waiting.count },
     { value: 'scheduled' as const, label: 'Scheduled', count: scheduled.length },
-    { value: 'outbox' as const, label: 'Not sent', count: notSent.length },
+    {
+      value: 'outbox' as const,
+      label: outboxTabLabel(notSent),
+      count: notSent.length,
+    },
     { value: 'snoozed' as const, label: 'Snoozed', count: snoozed.length },
     { value: 'sent' as const, label: 'Sent', count: sent.length },
   ].filter((t) => t.value === 'pending' || t.value === shown || t.count !== 0);
+  // Not sent was kept open by "Try again" so the page did not jump; coming back to it empty is a dead end, so the
+  // first look at the data lets it go (and the page opens on To send again)
+  const checkedTab = useRef(false);
+  useEffect(() => {
+    if (checkedTab.current || outboundQ === undefined) return;
+    checkedTab.current = true;
+    if (tab === 'outbox' && notSent.length === 0) setTab(undefined);
+  }, [outboundQ, tab, notSent.length, setTab]);
   // today's cards again, from the latest email, calendar and notes ("Check now" runs it after reading for replies)
   const rebuild = async () => {
     if (!user) return;
@@ -320,7 +344,8 @@ export function InboxPage() {
       toast.push({ text: 'Updated from your latest email, calendar and notes.' });
     });
   };
-  const nothingToSend = !pending.length && !messages.length && !actions.length && !otherCards.length;
+  const nothingToSend =
+    !pending.length && !messages.length && !actions.length && !otherCards.length && !waiting.batches.length;
   // still reading: the page shows its shape (tabs and cards), never "No drafts right now"
   // the strip of next steps sits above the cards: the page waits for it too, so it never pushes the cards down after
   // they are drawn (that move would also shift a scroll place kept for Back)
@@ -401,6 +426,7 @@ export function InboxPage() {
           {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
               says it twice, so it shows once there is a second tab to choose */}
           {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
+          {shown === 'pending' && waiting.batches.length > 0 && <BatchesWaiting batches={waiting.batches} />}
           {shown === 'pending' && actions.length > 0 && <NextActionStrip actions={actions} byId={byId} />}
           {shown === 'pending' &&
             split &&
@@ -540,7 +566,12 @@ export function InboxPage() {
             (notSent.length ? (
               <div className="space-y-3">
                 {notSent.map((o) => (
-                  <OutboxItem key={o.id} o={o} person={byId.get(o.personId)} />
+                  <OutboxItem
+                    key={o.id}
+                    o={o}
+                    person={byId.get(o.personId)}
+                    onRetry={() => setTab('outbox')}
+                  />
                 ))}
               </div>
             ) : (
@@ -551,7 +582,12 @@ export function InboxPage() {
             (sent.length ? (
               <ul className="divide-y divide-line border border-line rounded-[var(--radius-card)]">
                 {sent.map((o) => (
-                  <SentRow key={o.id} o={o} person={byId.get(o.personId)} />
+                  <SentRow
+                    key={o.id}
+                    o={o}
+                    person={byId.get(o.personId)}
+                    cardKind={o.suggestionId ? kindOfCard.get(o.suggestionId) : undefined}
+                  />
                 ))}
               </ul>
             ) : (
@@ -725,10 +761,10 @@ function ComingUp({
                   className="shrink-0 text-[12px] text-ink-3 underline underline-offset-2 hover:text-ink disabled:cursor-progress"
                   onClick={() => void stop(chat, p.firstName)}
                   disabled={stopping === chat.id}
-                  aria-label={`Stop the warm-up for ${p.displayName}`}
+                  aria-label={`Stop warm-up for ${p.displayName}`}
                   data-testid="upcoming-warmup-stop"
                 >
-                  Stop
+                  Stop warm-up
                 </button>
               )}
             </li>
@@ -749,11 +785,67 @@ function ComingUp({
   );
 }
 
-function OutboxItem({ o, person }: { o: OutboundMessage; person?: Person }) {
+/** Messages written for a Send to many batch and not approved: one line each, with the way back into the batch. */
+export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
+  return (
+    <ul
+      className="mb-3 divide-y divide-line border border-line rounded-[var(--radius-card)]"
+      data-testid="drafts-batches"
+    >
+      {batches.map((b) => (
+        <li
+          key={b.id}
+          className="flex items-center gap-3 px-3 py-2.5 text-[13.5px]"
+          data-testid="drafts-batch"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">Messages to {b.name}</span>
+            <span className="text-ink-3"> · {b.unsent} not approved yet</span>
+          </span>
+          <Link to={`/send?batch=${b.id}`} className="shrink-0 font-medium text-accent hover:underline">
+            Open
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function OutboxItem({
+  o,
+  person,
+  onRetry,
+}: {
+  o: OutboundMessage;
+  person?: Person;
+  /** "Try again" was pressed: the page stays on this tab instead of following the message to To send */
+  onRetry?: () => void;
+}) {
   const { user } = useSession();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [address, setAddress] = useState('');
+  const [addressError, setAddressError] = useState<string>();
   if (!user) return null;
+  const first = person?.firstName ?? 'them';
+  const failed = o.status === 'failed';
+  const dismiss = async () => {
+    const way = await dismissFailedSend(user.id, o.id);
+    if (!way) return;
+    toast.push({
+      text: `Dismissed the message to ${first}.`,
+      action: { label: 'Undo', onClick: () => void way.undo() },
+      ttl: 6000,
+    });
+  };
+  const saveAddress = async () => {
+    const r = await fixDraftAddress(o.id, address);
+    if (!r.ok) return setAddressError(r.message);
+    setEditing(false);
+    setAddressError(undefined);
+    toast.push({ text: `Address changed to ${r.address}. Press Try again to send it.` });
+  };
   return (
     <div className="border border-line rounded-[var(--radius-card)] p-3" data-testid="outbox-item">
       <div className="flex items-center gap-2 text-[13.5px] mb-2">
@@ -762,22 +854,82 @@ function OutboxItem({ o, person }: { o: OutboundMessage; person?: Person }) {
           {person?.displayName ?? 'Unknown'}
         </Link>
         <Chip>{draftKindLabel(o.kind, person && lastTouch(person))}</Chip>
-        {o.status === 'failed' && <Chip tone="bad">Not sent</Chip>}
+        {failed && <Chip tone="bad">Not sent</Chip>}
       </div>
-      {o.status === 'failed' ? (
-        <DraftEditor
-          draft={o}
-          busy={busy}
-          approveLabel="Try again"
-          onApprove={async (body, subject) => {
-            setBusy(true);
-            try {
-              return await runApproval(user, o, body, subject, toast, person?.firstName);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
+      {failed ? (
+        <>
+          <DraftEditor
+            draft={o}
+            busy={busy}
+            approveLabel="Try again"
+            onApprove={async (body, subject) => {
+              setBusy(true);
+              onRetry?.();
+              try {
+                return await runApproval(user, o, body, subject, toast, person?.firstName);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+          <div
+            className="mt-2 flex flex-wrap items-center gap-1 text-[12.5px]"
+            data-testid="outbox-failed-actions"
+          >
+            {o.channel === 'gmail' && (
+              <button
+                type="button"
+                className="px-2 h-10 @[40rem]:h-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                onClick={() => {
+                  setAddress(o.toEmail ?? person?.primaryEmail ?? '');
+                  setAddressError(undefined);
+                  setEditing((v) => !v);
+                }}
+                aria-expanded={editing}
+                data-testid="outbox-edit-address"
+              >
+                Edit address
+              </button>
+            )}
+            <button
+              type="button"
+              className="px-2 h-10 @[40rem]:h-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              onClick={() => void dismiss()}
+              title="Drop this message"
+              data-testid="outbox-dismiss"
+            >
+              Dismiss
+            </button>
+          </div>
+          {editing && (
+            <form
+              className="mt-2"
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveAddress();
+              }}
+              data-testid="outbox-address-form"
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  type="email"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  aria-label={`Email address for ${first}`}
+                  aria-invalid={!!addressError}
+                  autoFocus
+                  data-testid="outbox-address-input"
+                />
+                <Button size="sm" type="submit" data-testid="outbox-address-save">
+                  Save
+                </Button>
+              </div>
+              <EmailTypoHint email={address} onFix={setAddress} />
+              {addressError && <p className="mt-1 text-[12px] text-bad">{addressError}</p>}
+            </form>
+          )}
+        </>
       ) : (
         <OutboxStatus draft={o} />
       )}
@@ -792,7 +944,16 @@ function OutboxItem({ o, person }: { o: OutboundMessage; person?: Person }) {
  * two lines with the line breaks run together (so "Hi John," and a blank line never hide the rest); a click on the row
  * or Show more opens the whole message as written, with its subject, and closes it again.
  */
-function SentRow({ o, person: p }: { o: OutboundMessage; person?: Person }) {
+export function SentRow({
+  o,
+  person: p,
+  cardKind,
+}: {
+  o: OutboundMessage;
+  person?: Person;
+  /** the card this message was written for: the row says what the card said (Find a time, Confirm time) */
+  cardKind?: Suggestion['kind'];
+}) {
   const [open, setOpen] = useState(false);
   const body = (o.bodyFinal ?? o.bodyDraft ?? '').trim();
   const flat = body.replace(/\s+/g, ' ');
@@ -806,7 +967,7 @@ function SentRow({ o, person: p }: { o: OutboundMessage; person?: Person }) {
           <Link to={p ? `/people/${p.id}` : '#'} className="font-medium hover:underline underline-offset-4">
             {p?.displayName ?? 'Unknown'}
           </Link>
-          <Chip>{MESSAGE_KIND_LABELS[o.kind]}</Chip>
+          <Chip>{cardKind ? SUGGESTION_KIND_LABELS[cardKind].label : MESSAGE_KIND_LABELS[o.kind]}</Chip>
           <span className="ml-auto text-[12px] text-ink-3">{relDate(o.sentAt)}</span>
         </div>
         {open ? (

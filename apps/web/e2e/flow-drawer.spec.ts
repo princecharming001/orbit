@@ -103,11 +103,12 @@ test.describe('Drafts open over the page you are on', () => {
     await expect(page).toHaveURL(/\/chats$/);
 
     await page.getByTestId('chats-propose').click();
-    await expect(draftPanel(page)).toBeVisible({ timeout: 20_000 });
-    await expect(page).toHaveURL(/\/chats\?compose=/);
-    await expect(page.getByTestId('draft-panel-title')).toHaveText('Write to Omar');
-    await draftPanel(page).getByRole('button', { name: 'Send to Omar' }).click();
-    await expect(draftPanel(page)).toHaveCount(0);
+    // Omar suggested a time: the button confirms it, in the step panel, not a blank draft (PP-03)
+    await expect(stepPanel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/chats\?next=/);
+    await expect(page.getByTestId('next-panel-title')).toHaveText('Confirm a time with Omar');
+    await stepPanel(page).getByRole('button', { name: 'Send to Omar' }).click();
+    await expect(stepPanel(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/chats$/);
     await expect(page.getByTestId('chats-page')).toBeVisible();
   });

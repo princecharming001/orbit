@@ -175,6 +175,57 @@ describe('a card in Drafts', () => {
     expect(q('card-dismiss-why', q('card-actions', card)!)?.textContent).toContain('Not now');
   });
 
+  const pickWhy = async (card: HTMLElement, label: string) => {
+    await act(async () => q('card-dismiss', card)!.click());
+    await settle();
+    const why = q('card-dismiss-why', card)!;
+    const btn = [...why.querySelectorAll('button')].find((x) => x.textContent?.trim() === label)!;
+    await act(async () => btn.click());
+  };
+
+  it('Not now puts the card off until tomorrow and says so, with Undo (PP-06)', async () => {
+    const { b, s } = await firstMessage();
+    const card = await mount(b, s);
+    await pickWhy(card, 'Not now');
+    await until(
+      () => document.body.textContent?.includes('comes back to Drafts tomorrow') ?? false,
+      'the toast',
+    );
+    const row = (await db.suggestions.get(s.id))!;
+    expect(row.status).toBe('snoozed');
+    expect(Date.parse(row.snoozedUntil!)).toBeGreaterThan(Date.now());
+    // the draft stays with the card: nothing was cancelled
+    expect((await db.outbound.get('out-ravi'))!.status).toBe('draft');
+    const undo = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'Undo')!;
+    await act(async () => undo.click());
+    await settle();
+    expect((await db.suggestions.get(s.id))!.status).toBe('pending');
+  });
+
+  it('Bad draft writes another one and keeps the card (PP-06)', async () => {
+    const { b, s } = await firstMessage();
+    const card = await mount(b, s);
+    await db.outbound.update('out-ravi', { bodyDraft: 'A bad draft with no name.' });
+    await pickWhy(card, 'Bad draft');
+    await until(() => document.body.textContent?.includes('New draft for Ravi') ?? false, 'the toast');
+    expect((await db.suggestions.get(s.id))!.status).toBe('pending');
+    const out = (await db.outbound.get('out-ravi'))!;
+    expect(out.status).toBe('draft');
+    expect(out.bodyDraft).not.toBe('A bad draft with no name.');
+    expect(out.bodyDraft).toContain('Ravi');
+  });
+
+  it('Wrong person removes the card and says it will not come back (PP-06)', async () => {
+    const { b, s } = await firstMessage();
+    const card = await mount(b, s);
+    await pickWhy(card, 'Wrong person');
+    await until(
+      () => document.body.textContent?.includes('will not suggest this for Ravi again') ?? false,
+      'the toast',
+    );
+    expect((await db.suggestions.get(s.id))!.status).toBe('dismissed');
+  });
+
   it('a card about a reply keeps its own reason and the same one row of actions', async () => {
     const { b } = await firstMessage();
     const bump = (await db.suggestions.where('userId').equals(b.user.id).toArray()).find(

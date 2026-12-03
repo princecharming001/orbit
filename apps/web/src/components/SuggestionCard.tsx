@@ -4,12 +4,14 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronUp, Copy, ExternalLink, Sparkles } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { feedback } from '../db/repo';
 import { db } from '../db/schema';
 import {
   ensureDrafts,
   isMessageSuggestion,
   markWarmUpAction,
   needsWarmUp,
+  regenerateDraft,
   startWarmUpOrOutreach,
 } from '../engine/brief';
 import { quotedMessageFor, wroteWhen } from '../engine/conversation';
@@ -18,11 +20,12 @@ import { markActionItemDone } from '../engine/facts';
 import { answerHeldMeeting } from '../engine/fathom';
 import { answerIntroductionQuestion } from '../engine/introductions';
 import { stageNoLabel } from '../engine/morning';
-import { decideMerge, mergeEvidence } from '../engine/people';
+import { decideMerge, mergeEvidence, mergeNames } from '../engine/people';
 import { whyForRecommendation } from '../engine/personPoints';
+import { undoStageMove } from '../engine/pipeline';
 import { currentResumeFacets, sharesOrgNow } from '../engine/resume';
-import { dismissSuggestion, restoreSuggestion } from '../engine/send';
-import { applyStage, decideProposedStage } from '../engine/stages';
+import { dismissSuggestion, restoreSuggestion, snoozeSuggestion } from '../engine/send';
+import { decideProposedStage } from '../engine/stages';
 import { RETIRED_CARD_KINDS, SUGGESTION_KIND_LABELS } from '../engine/today';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
@@ -172,16 +175,58 @@ export function SuggestionCard({
   };
   const inFlight = !!draft && ['queued', 'sending', 'handed_off'].includes(draft.status);
   const first = person?.firstName ?? 'them';
+  // why a card was put away decides what happens next, and the toast says which (audit PP-06)
   const dismiss = async (reason: string) => {
-    const draftWas: OutboundStatus | undefined = draft?.status;
-    await dismissSuggestion(user.id, s, reason);
     setDismissing(false);
+    const draftWas: OutboundStatus | undefined = draft?.status;
+    if (reason === 'not_now') {
+      // put off, not gone: it comes back in Drafts tomorrow (the Snoozed tab lists it until then)
+      await snoozeSuggestion(user.id, s, 1);
+      toast.push({
+        text: `Not now. This comes back to Drafts tomorrow.`,
+        action: { label: 'Undo', onClick: () => restoreSuggestion(s) },
+        ttl: 6000,
+      });
+      return;
+    }
+    if (reason === 'bad_draft' && draft?.status === 'draft') {
+      // the only way to answer this person must not vanish with a bad draft: write another one, keep the card
+      await feedback(user.id, 'dismiss', {
+        suggestionId: s.id,
+        reason: `bad_draft|${s.kind}:${s.personId ?? ''}`,
+      });
+      const before = {
+        bodyDraft: draft.bodyDraft,
+        bodyFinal: draft.bodyFinal,
+        subject: draft.subject,
+        claims: draft.claims,
+        needsInput: draft.needsInput,
+        opening: draft.opening,
+      };
+      await working.run('rewrite', `Writing a new draft for ${first}…`, async () => {
+        const next = await regenerateDraft(user, draft.id, {});
+        toast.push(
+          next
+            ? {
+                text: `New draft for ${first}. The old one is gone.`,
+                action: { label: 'Undo', onClick: () => void db.outbound.update(draft.id, before) },
+                ttl: 6000,
+              }
+            : { text: `Could not write a new draft. The old one is still here.`, tone: 'bad' },
+        );
+      });
+      return;
+    }
+    await dismissSuggestion(user.id, s, reason);
     // "Already did this" also logs what was done, so it is not offered back
     toast.push(
       reason === 'already_did'
         ? { text: 'Marked as done.' }
         : {
-            text: 'Card removed.',
+            text:
+              reason === 'wrong_person'
+                ? `Removed. Orbit will not suggest this for ${first} again.`
+                : 'Card removed.',
             action: { label: 'Undo', onClick: () => restoreSuggestion(s, draftWas) },
             ttl: 6000,
           },
@@ -200,10 +245,7 @@ export function SuggestionCard({
         accept && r === 'applied' && from && s.chatId
           ? {
               label: 'Undo',
-              onClick: async () => {
-                const now = s.chatId ? await db.chats.get(s.chatId) : undefined;
-                if (now) await applyStage(now, from, 'user', 'user:undo');
-              },
+              onClick: () => void undoStageMove(s.chatId!, from),
             }
           : undefined,
       ttl: accept ? 6000 : undefined,
@@ -563,7 +605,8 @@ export function SuggestionCard({
       {/* who it is about, with what kind of card this is as a quiet label on the same row */}
       <div className="flex items-center gap-2.5 min-w-0" data-testid="card-head">
         {person ? (
-          <Link to={`/people/${person.id}`} className="shrink-0">
+          // the name beside it is the same link: this one is not a second stop and has no name of its own
+          <Link to={`/people/${person.id}`} className="shrink-0" tabIndex={-1} aria-hidden>
             <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={36} />
           </Link>
         ) : loadingPerson ? (
@@ -779,7 +822,7 @@ export function SuggestionCard({
 
 /** The small secondary buttons along a card's foot (Dismiss): quiet text until hovered, so the draft leads. */
 const CARD_SMALL_BUTTON =
-  'px-2 h-10 @[40rem]:h-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
+  'px-2 h-10 @[40rem]:h-7 rounded-md text-ink-2 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
 
 /** "Title · Company" where a long title gives way first: the company is the part that matters. */
 export function RoleLine({
@@ -858,14 +901,16 @@ function MergeChoice({
   onAsk: (v: boolean) => void;
   onDecide: (accept: boolean) => void;
 }) {
+  // two records with one name are told apart by their email or job
+  const names = mergeNames(a, b);
   return (
     <div className="mt-2 text-[13px]" data-testid="merge-choice">
       <MergePair a={a} b={b} />
       {asking ? (
         <div className="mt-2 rounded-lg border border-line p-3" role="alertdialog" aria-label="Confirm merge">
           <p>
-            Merge {b.displayName} into {a.displayName}? Their emails, notes and chats are combined under{' '}
-            {a.displayName}. This cannot be undone.
+            Merge {names.b} into {names.a}? Their emails, notes and chats are combined under {a.displayName}.
+            This cannot be undone.
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => onDecide(true)} data-testid="merge-confirm">

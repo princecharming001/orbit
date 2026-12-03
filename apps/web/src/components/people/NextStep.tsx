@@ -43,13 +43,17 @@ export function useOpenNextStep(): (suggestionId: string) => void {
  * The next step for a chat, on a board card or a list row. It looks like a chip and is a button: it opens that step
  * right here, in a panel over the page (NextStepPanel, which the page renders once), with the same card Drafts shows.
  */
-export function NextStepPill({ s }: { s: Suggestion }) {
+export function NextStepPill({ s, wrap }: { s: Suggestion; wrap?: boolean }) {
   const { open, expanded } = useStepButton(s);
   return (
     <button
       type="button"
       onClick={open}
-      className="relative z-10 inline-flex items-center gap-1 rounded-full bg-accent-soft text-accent px-2 h-6 text-[12px] font-medium whitespace-nowrap cursor-pointer hover:bg-accent hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+      className={cx(
+        'relative z-10 inline-flex items-center gap-1 bg-accent-soft text-accent px-2 text-[12px] font-medium cursor-pointer hover:bg-accent hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+        // a table cell lets a long step take a second line rather than cut it off at the edge
+        wrap ? 'rounded-[12px] min-h-6 py-0.5 text-left leading-tight' : 'rounded-full h-6 whitespace-nowrap',
+      )}
       title="Do this here"
       aria-haspopup="dialog"
       aria-expanded={expanded}

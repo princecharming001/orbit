@@ -32,6 +32,7 @@ import { MutualConnections } from '../components/MutualConnections';
 import { NeedWayToReach } from '../components/NeedWayToReach';
 import { ColdPitchAction, ColdPitchLine } from '../components/people/ColdPitchLine';
 import { DetectedMark } from '../components/people/DetectedMark';
+import { DismissDetails } from '../components/people/DismissDetails';
 import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
@@ -84,6 +85,7 @@ import { useSession } from '../state/session';
 import {
   Avatar,
   Button,
+  ButtonLink,
   Card,
   Chip,
   cx,
@@ -612,16 +614,21 @@ export function PersonPage() {
   const summary = person.summary ?? liveSummary?.summary;
   const talkingPoints = person.summary ? person.talkingPoints : liveSummary?.talkingPoints;
   return (
-    <div>
+    // overflow-wrap is inherited: a fact, a note or a subject that is one long word or link breaks where it is
+    <div className="[overflow-wrap:anywhere]">
       <BackLink />
       <div className="flex flex-col @4xl:flex-row @4xl:items-start gap-4 mb-5" data-testid="person-header">
         <div className="flex items-start gap-4 min-w-0 flex-1">
           <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={56} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-[22px] font-semibold tracking-[-0.01em] break-words">
-                {person.displayName}
-              </h1>
+              <h1 className="text-[22px] font-semibold tracking-[-0.01em]">{person.displayName}</h1>
+              {/* a hidden person's page looks like any other without this; Show again is under More */}
+              {person.hiddenAt && (
+                <Chip tone="warn" data-testid="person-hidden">
+                  Hidden
+                </Chip>
+              )}
               {/* an alum whose school is already in the line below needs no chip saying it again */}
               {person.isAlumni && !person.school && <Chip tone="accent">{user.school} alum</Chip>}
               {chat && (
@@ -700,9 +707,9 @@ export function PersonPage() {
               <SocialHandles user={user} person={person} />
               <span
                 className="inline-flex items-center gap-1.5 whitespace-nowrap"
-                title="How well you know them, from how often and how recently you have emailed, met and written notes. It grows as you talk."
+                title={`How well you know them, from how often and how recently you have emailed, met and written notes: ${Math.round(person.strength * 100)} of 100. It grows as you talk.`}
               >
-                Closeness <StrengthDots v={person.strength} /> {closenessWord(person.strength)}
+                Closeness {closenessWord(person.strength)}
               </span>
               <span className="whitespace-nowrap">{lastTouchLabel(person, tps)}</span>
             </div>
@@ -777,9 +784,9 @@ export function PersonPage() {
                     <span data-testid="person-chat-past">
                       Your chat was <span className="font-medium">{chatTimeLabel(pastEvent.startAt)}</span>.
                     </span>
-                    <Link to={`/notes/new?person=${person.id}`}>
-                      <Button size="sm">Add notes</Button>
-                    </Link>
+                    <ButtonLink to={`/notes/new?person=${person.id}`} size="sm">
+                      Add notes
+                    </ButtonLink>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -843,7 +850,7 @@ export function PersonPage() {
           </div>
           <div className="contents text-[12px]">
             {/* the less frequent actions wait behind More, so the header leads with writing to them */}
-            <details className="relative group/more" data-testid="person-more">
+            <DismissDetails className="relative group/more" data-testid="person-more">
               <summary
                 className="list-none cursor-pointer h-8 px-3 rounded-full inline-flex items-center gap-1 text-[13px] text-ink-2 hover:text-ink hover:bg-canvas-2 [&::-webkit-details-marker]:hidden"
                 aria-label="More actions"
@@ -935,7 +942,20 @@ export function PersonPage() {
                             key={k}
                             type="button"
                             aria-pressed={on}
-                            onClick={() => setRelationshipType(person.id, (on ? 'unknown' : k) as never)}
+                            onClick={() => {
+                              const before = person.relationshipType;
+                              void setRelationshipType(person.id, (on ? 'unknown' : k) as never);
+                              toast.push({
+                                text: on
+                                  ? `Cleared how you know ${person.firstName}.`
+                                  : `${l} saved. Drafts to ${person.firstName} will fit.`,
+                                action: {
+                                  label: 'Undo',
+                                  onClick: () => void setRelationshipType(person.id, before),
+                                },
+                                ttl: 6000,
+                              });
+                            }}
                             className={cx(
                               'h-7 px-2.5 rounded-full text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
                               on
@@ -950,7 +970,7 @@ export function PersonPage() {
                   </div>
                 </div>
               </div>
-            </details>
+            </DismissDetails>
           </div>
         </div>
       </div>
@@ -1359,7 +1379,7 @@ export function PersonPage() {
                             <button
                               className="shrink-0 -my-1 p-1.5 opacity-100 @3xl:opacity-0 @3xl:group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 text-ink-3 hover:text-bad rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                               title="Delete this fact (it won't come back)"
-                              aria-label={`Delete fact: ${f.text}`}
+                              aria-label={`Delete fact: ${toYou(f.text)}`}
                               onClick={async () => {
                                 await deleteFact(user.id, f.id);
                                 toast.push({
@@ -1450,6 +1470,7 @@ export function PersonPage() {
           )}
         </div>
         <div className="rail-flat">
+          {chat?.warmUp && <WarmUpCard user={user} person={person} chat={chat} />}
           <PersonNoteCard
             user={user}
             person={person}
@@ -1491,7 +1512,6 @@ export function PersonPage() {
             </button>
           </Card>
           <MutualConnections user={user} person={person} />
-          {chat?.warmUp && <WarmUpCard user={user} person={person} chat={chat} />}
           {items.filter((i) => i.status === 'open').length > 0 && (
             <Card>
               <div className="font-medium mb-2">You promised</div>

@@ -1,6 +1,6 @@
 import type { CalendarEvent, CoffeeChat, MeetingNote, Person, PersonFact, Suggestion } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
-import { afterText, clockOf, upcomingChats } from './chatsView';
+import { afterText, clockOf, timeWords, upcomingChats } from './chatsView';
 
 const TZ = 'America/Detroit';
 // Tuesday Oct 20 2026, 1 pm in Detroit
@@ -199,5 +199,70 @@ describe('the chats view (plan 23 §4.4)', () => {
       fact: 'leads the payments API team',
     });
     expect(v.next?.key).toBe('e5');
+  });
+});
+
+describe('a chat agreed to with no time set reads the same card Drafts shows (audit PP-03)', () => {
+  const card = (kind: Suggestion['kind'], extra: Partial<Suggestion> = {}) =>
+    ({
+      id: `s_${kind}`,
+      userId: 'u',
+      kind,
+      personId: dana.id,
+      chatId: 'c1',
+      priorityScore: 50,
+      reasonText: '',
+      signals: {},
+      payload: {},
+      status: 'pending',
+      createdAt: NOW.toISOString(),
+      ...extra,
+    }) as Suggestion;
+  const input = (suggestions: Suggestion[]) => ({
+    events: [],
+    chats: [chat('c1', dana.id, 'scheduling')],
+    people: [dana],
+    notes: [] as MeetingNote[],
+    facts: [] as PersonFact[],
+    suggestions,
+  });
+
+  it('names the time they suggested and points at the existing card', () => {
+    // Thursday Oct 22, 2 pm in Detroit
+    const startIso = '2026-10-22T18:00:00.000Z';
+    const v = upcomingChats(
+      input([card('schedule_confirm', { payload: { time: { startIso, raw: 'Thursday at 2pm' } } })]),
+      NOW,
+      TZ,
+    );
+    expect(v.noTime).toHaveLength(1);
+    expect(v.noTime[0]!.timeCard).toEqual({
+      id: 's_schedule_confirm',
+      kind: 'schedule_confirm',
+      startIso,
+      label: 'Thursday 2pm',
+    });
+  });
+
+  it('times to propose point at that card; a time already past is not offered; no card, no timeCard', () => {
+    expect(upcomingChats(input([card('schedule_propose')]), NOW, TZ).noTime[0]!.timeCard).toMatchObject({
+      id: 's_schedule_propose',
+      kind: 'schedule_propose',
+    });
+    const past = upcomingChats(
+      input([
+        card('schedule_confirm', { payload: { time: { startIso: '2026-10-19T18:00:00.000Z', raw: 'x' } } }),
+      ]),
+      NOW,
+      TZ,
+    );
+    expect(past.noTime[0]!.timeCard).toBeUndefined();
+    expect(upcomingChats(input([]), NOW, TZ).noTime[0]!.timeCard).toBeUndefined();
+  });
+
+  it('says a time the way a student would', () => {
+    expect(timeWords('2026-10-22T18:00:00.000Z', TZ)).toBe('Thursday 2pm');
+    expect(timeWords('2026-10-22T18:30:00.000Z', TZ)).toBe('Thursday 2:30pm');
+    expect(timeWords('2026-10-22T16:00:00.000Z', TZ)).toBe('Thursday 12pm');
   });
 });

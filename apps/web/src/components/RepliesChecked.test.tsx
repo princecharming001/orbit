@@ -3,10 +3,12 @@
  * Drafts) last week's review. Drafts used to carry a Refresh button and a "Last week's review" button beside its
  * title as well, which said the same thing twice: "Check now" now also rebuilds the day's cards.
  */
+import 'fake-indexeddb/auto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../db/schema';
 
 const replies = vi.hoisted(() => ({
   sources: { gmail: true, linkedin: false, demo: false } as Record<string, boolean>,
@@ -21,12 +23,14 @@ vi.mock('../engine/checkReplies', async (orig) => ({
 }));
 vi.mock('../state/session', () => ({ useSession: () => ({ user: { id: 'u1' }, userId: 'u1' }) }));
 
-import { RepliesChecked } from './RepliesChecked';
+import { replyCheckKey } from '../engine/checkReplies';
+import { checkResult, RepliesChecked } from './RepliesChecked';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
 let root: Root;
-beforeEach(() => {
+beforeEach(async () => {
+  await db.kv.clear();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -102,6 +106,36 @@ describe('the line that says when Orbit last looked', () => {
     expect(rebuilt).toHaveBeenCalledTimes(1);
     expect(replies.checkReplies).not.toHaveBeenCalled();
     expect($('more')).not.toBeNull();
+  });
+
+  it('says what a check the student asked for found, and a timed check says nothing (PP-28)', async () => {
+    const put = (moved: number, reason: 'manual' | 'interval') =>
+      db.kv.put({
+        key: replyCheckKey('u1'),
+        value: { checkedAt: new Date().toISOString(), sources: ['gmail'], problems: [], moved, reason },
+      });
+    await put(0, 'manual');
+    await show(<RepliesChecked />);
+    expect($('replies-result')!.textContent).toBe('· Nothing new');
+    // the line still starts with the same words
+    expect($('replies-checked-at')!.textContent).toBe('Checked for replies just now');
+    await act(async () => void (await put(2, 'manual')));
+    await settle();
+    expect($('replies-result')!.textContent).toBe('· 2 chats moved');
+    await act(async () => void (await put(1, 'manual')));
+    await settle();
+    expect($('replies-result')!.textContent).toBe('· 1 chat moved');
+    await act(async () => void (await put(3, 'interval')));
+    await settle();
+    expect($('replies-result')).toBeNull();
+  });
+
+  it('checkResult: nothing before the first check, "Nothing new" or a count after one the student asked for', () => {
+    expect(checkResult(undefined)).toBeUndefined();
+    expect(checkResult({ moved: 4, reason: 'focus' })).toBeUndefined();
+    expect(checkResult({ moved: 0, reason: 'manual' })).toBe('Nothing new');
+    expect(checkResult({ moved: 1, reason: 'manual' })).toBe('1 chat moved');
+    expect(checkResult({ moved: 5, reason: 'manual' })).toBe('5 chats moved');
   });
 
   it('with nothing connected and nothing of the page’s own, the line is the fallback or nothing', async () => {

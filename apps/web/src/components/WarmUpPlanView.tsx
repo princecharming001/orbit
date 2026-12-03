@@ -427,7 +427,7 @@ export function WarmUpPlanView({
             loading={stopping === chat.id}
             data-testid="warmup-plan-stop"
           >
-            Stop
+            Stop warm-up
           </Button>
         )}
         <Link

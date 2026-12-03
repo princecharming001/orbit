@@ -1,3 +1,4 @@
+import type { Person } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -7,6 +8,11 @@ import { rankPeople } from '../engine/search';
 import { taglineOf } from '../engine/tagline';
 import { useSession } from '../state/session';
 import { Avatar, cx, Modal } from '../ui';
+import { matchActions, type PaletteAction, paletteActions } from './commandActions';
+import { openMorningBrief } from './MorningBrief';
+
+/** In an empty box, the people nearest to you come after the pages, so the pages are never pushed out of sight. */
+const IDLE_PEOPLE = 3;
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { userId } = useSession();
@@ -28,46 +34,53 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     ) ?? [];
   const results = useMemo(() => {
     const s = q.trim().toLowerCase();
-    const actions = [
-      { kind: 'action', id: 'people', label: 'Go to People', to: '/people' },
-      { kind: 'action', id: 'drafts', label: 'Go to Drafts', to: '/inbox' },
-      { kind: 'action', id: 'note', label: 'Add a note', to: '/notes/new' },
-      { kind: 'action', id: 'map', label: 'Open the map', to: '/map' },
-      { kind: 'action', id: 'reach', label: 'Find someone who can introduce you', to: '/map?reach=1' },
-      { kind: 'action', id: 'discover', label: 'Discover people to meet', to: '/discover' },
-      // plan 44: only while Roles is on for the student
-      ...(featureOn('roles', userId)
-        ? [{ kind: 'action', id: 'roles', label: 'Roles that fit you', to: '/roles' }]
-        : []),
-      { kind: 'action', id: 'settings', label: 'Settings', to: '/settings' },
-    ].filter((a) => !s || a.label.toLowerCase().includes(s));
+    // every page and settings section, found by the words a student would type (plan 44: Roles only while it is on)
+    const actions = matchActions(paletteActions({ roles: featureOn('roles', userId) }), s);
     // a name that starts with what was typed ranks first ("Lena" finds Lena Novak before Elena Cohen), then a word
     // in the name that starts with it, then anything else that contains it (company, title); closer people first
-    const ppl = rankPeople(people, s, 8);
-    return [
-      ...ppl.map((p) => ({
-        kind: 'person' as const,
-        id: p.id,
-        label: p.displayName,
-        sub:
-          taglineOf({ headline: p.headline }) ??
-          [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · '),
-        to: `/people/${p.id}`,
-        person: p,
-      })),
-      ...actions.map((a) => ({ ...a, kind: 'action' as const, sub: undefined, person: undefined })),
-    ];
+    const ppl = rankPeople(people, s, s ? 8 : IDLE_PEOPLE);
+    const personRows = ppl.map((p) => ({
+      kind: 'person' as const,
+      id: p.id,
+      label: p.displayName,
+      sub:
+        taglineOf({ headline: p.headline }) ??
+        [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · '),
+      action: undefined as PaletteAction | undefined,
+      person: p,
+    }));
+    const actionRows = actions.map((a) => ({
+      kind: 'action' as const,
+      id: a.id,
+      label: a.label,
+      sub: undefined,
+      action: a as PaletteAction | undefined,
+      person: undefined,
+    }));
+    // an empty box lists the pages first, and a word that names a page puts it first ("chats" is the Chats page, not
+    // a person at Chats Inc); any other word is a person first
+    const pagesFirst = !s || actions.some((a) => a.label.toLowerCase().includes(s));
+    return pagesFirst ? [...actionRows, ...personRows] : [...personRows, ...actionRows];
   }, [q, people, userId]);
+  // where the student was before the palette opened: Escape, or choosing a page, gives that place back
+  const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (open) {
+      before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQ('');
       setIdx(0);
       setTimeout(() => ref.current?.focus(), 10);
+      return;
     }
+    const back = before.current;
+    before.current = null;
+    if (back) setTimeout(() => back.isConnected && back.focus({ preventScroll: true }), 0);
   }, [open]);
-  const go = (to: string) => {
+  const go = (r: { person?: Person; action?: PaletteAction; id: string }) => {
     onClose();
-    nav(to);
+    if (r.action?.run === 'morning') openMorningBrief();
+    else if (r.action?.to) nav(r.action.to);
+    else if (r.person) nav(`/people/${r.person.id}`);
   };
   return (
     <Modal open={open} onClose={onClose} title="Search people and actions" width={560}>
@@ -88,7 +101,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             e.preventDefault();
             setIdx((i) => Math.max(i - 1, 0));
           }
-          if (e.key === 'Enter' && results[idx]) go(results[idx]!.to);
+          if (e.key === 'Enter' && results[idx]) go(results[idx]!);
         }}
         placeholder="Type a name, a company they work at, or an action…"
         className="w-full h-10 rounded-lg border border-line px-3 text-[14px] focus:outline-none focus:ring-2 focus:ring-accent/30"
@@ -98,7 +111,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           <li key={`${r.kind}-${r.id}`}>
             <button
               onMouseEnter={() => setIdx(i)}
-              onClick={() => go(r.to)}
+              onClick={() => go(r)}
               className={cx(
                 'w-full text-left px-2 h-11 rounded-lg flex items-center gap-3',
                 i === idx ? 'bg-canvas-2' : '',

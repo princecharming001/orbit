@@ -20,11 +20,34 @@ interface Group {
   last?: string;
 }
 
+/** What a company's count says it counts: the people with a chat here, not everyone the student knows there. */
+export const companyCount = (n: number) => `${n} in your pipeline`;
+
+/** The line under the page's title in this view: how many chats, at how many companies (audit PP-26). */
+export function companiesSummary(rows: ChatRow[]): string {
+  const keys = new Set<string>();
+  for (const { person } of rows) {
+    const key = person.currentOrganizationId ?? person.currentOrganizationRaw;
+    if (key) keys.add(key);
+  }
+  const n = keys.size;
+  return `${companyCount(rows.length)} at ${n} ${n === 1 ? 'company' : 'companies'}`;
+}
+
 /**
  * The chats grouped by company: who is there, how far each chat has got (one bar, a segment per stage), and when
- * anything last happened. A row opens to the people themselves.
+ * anything last happened. A row opens to the people themselves. `closedHidden`: chats left out because Show closed is
+ * off, so an empty view can say where they went.
  */
-export function CompaniesView({ rows, targetNames }: { rows: ChatRow[]; targetNames: Set<string> }) {
+export function CompaniesView({
+  rows,
+  targetNames,
+  closedHidden = 0,
+}: {
+  rows: ChatRow[];
+  targetNames: Set<string>;
+  closedHidden?: number;
+}) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const groups = new Map<string, Group>();
   for (const row of rows) {
@@ -50,7 +73,14 @@ export function CompaniesView({ rows, targetNames }: { rows: ChatRow[]; targetNa
       b.rows.length - a.rows.length ||
       (b.last ?? '').localeCompare(a.last ?? ''),
   );
-  if (!list.length) return <EmptyState icon={Building2} title="No companies yet" />;
+  if (!list.length)
+    return (
+      <EmptyState
+        icon={Building2}
+        title="No companies yet"
+        body={closedHidden ? 'Closed chats are hidden. Turn on Show closed to see them.' : undefined}
+      />
+    );
   const toggle = (key: string) =>
     setOpen((cur) => {
       const next = new Set(cur);
@@ -97,8 +127,7 @@ export function CompaniesView({ rows, targetNames }: { rows: ChatRow[]; targetNa
                   )}
                 </span>
                 <span className="block text-[12px] text-ink-3">
-                  {g.rows.length} {g.rows.length === 1 ? 'person' : 'people'} · last activity{' '}
-                  {relDate(g.last)}
+                  {companyCount(g.rows.length)} · last activity {relDate(g.last)}
                 </span>
               </span>
               {/* how far the chats here have got: one segment per stage, sized by how many */}

@@ -64,6 +64,13 @@ export function openHandoff(url: string): boolean {
   return true;
 }
 
+/** "Sending to Daniel in 7 seconds." the one way the toast and the line on the page say it. */
+export function sendingLine(name: string, secs: number): string {
+  return secs > 0
+    ? `Sending to ${name} in ${secs} ${secs === 1 ? 'second' : 'seconds'}.`
+    : `Sending to ${name} now.`;
+}
+
 export function handoffToast(via: HandoffVia, copied: boolean, _threaded: boolean): string {
   // the card underneath says what to do next, so the toast only says what just happened
   if (via === 'mailto') return 'Opened in your mail app.';
@@ -152,9 +159,12 @@ export async function runApproval(
         action: { label: 'Open LinkedIn', onClick: () => openHandoff(url) },
       });
   } else if (r.status === 'queued') {
+    // counts down with the line on the page, and stays until the message goes, so Undo is there the whole window
+    const until = Date.parse(r.sendAt);
     toast.push({
-      text: `Sending to ${name} in ${Math.round(UNDO_WINDOW_MS / 1000)} seconds.`,
-      ttl: UNDO_WINDOW_MS - 2000,
+      text: sendingLine(name, Math.round(UNDO_WINDOW_MS / 1000)),
+      live: { until, text: (secs) => sendingLine(name, secs) },
+      ttl: Math.max(1000, until - Date.now()) + 1500,
       action: {
         label: 'Undo',
         onClick: () => {
@@ -175,13 +185,15 @@ export async function runApproval(
     });
     // a LinkedIn message the server could not hand over at once (LinkedIn was busy): it tries again within a minute
     const busy = draft.channel === 'linkedin';
+    const until = Date.parse(r.sendAt);
     toast.push({
       text: busy
         ? `LinkedIn is busy. Orbit sends it to ${name} in about a minute.`
         : soon
-          ? `Sending to ${name} in ${Math.round(UNDO_WINDOW_MS / 1000)} seconds.`
+          ? sendingLine(name, Math.max(0, Math.ceil((until - Date.now()) / 1000)))
           : `Approved. Gmail sends it to ${name} ${at}, in their morning.`,
-      ttl: busy ? 10_000 : soon ? UNDO_WINDOW_MS - 2000 : 10_000,
+      ...(soon && !busy ? { live: { until, text: (secs: number) => sendingLine(name, secs) } } : {}),
+      ttl: busy ? 10_000 : soon ? Math.max(1000, until - Date.now()) + 1500 : 10_000,
       action: {
         label: soon && !busy ? 'Undo' : 'Stop it',
         onClick: () => {

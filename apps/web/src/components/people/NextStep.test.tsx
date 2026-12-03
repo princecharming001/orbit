@@ -345,12 +345,12 @@ describe('the next step panel', () => {
         [...panel.querySelectorAll<HTMLElement>('button')].find((x) => x.textContent?.trim() === text);
       const lines = doneLines();
       await click(button('Dismiss')!);
-      await click(button('Not now')!);
+      await click(button('Wrong person')!);
       await until(() => !q('next-panel'), 'the panel to close');
       lines.stop();
       // the card's own toast said it; the panel did not say it again
       expect(lines.seen).toEqual([]);
-      expect(q('toasts')!.textContent).toContain('Card removed.');
+      expect(q('toasts')!.textContent).toContain('Removed. Orbit will not suggest this');
       expect((await db.suggestions.get(s.id))!.status).toBe('dismissed');
       expect(where.path).toBe('/people?view=board');
       expect(pill('schedule_propose')).toBeNull();

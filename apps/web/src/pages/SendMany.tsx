@@ -24,7 +24,7 @@ import { ChevronRight, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
-import { usePlaceBefore } from '../components/BackLink';
+import { BackLink, usePlaceBefore } from '../components/BackLink';
 import { PacedProgress } from '../components/PacedProgress';
 import { PacedSendDialog } from '../components/PacedSendDialog';
 import { previewText } from '../components/previewText';
@@ -425,8 +425,20 @@ export function SendManyPage() {
   // the reason, when everyone left out shares it ("no LinkedIn or email")
   const reasons = new Set(aside.map((r) => stateWords(r.state, r.person.firstName)));
   const shared = reasons.size === 1 ? [...reasons][0] : undefined;
+  // when the reasons differ, the biggest ones with their counts, so the line says why without opening the list
+  const tally = new Map<string, number>();
+  for (const r of aside) {
+    const w = stateWords(r.state, r.person.firstName);
+    if (w) tally.set(w, (tally.get(w) ?? 0) + 1);
+  }
+  const mixed = [...tally]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([w, n]) => `${n} ${w.charAt(0).toLowerCase()}${w.slice(1)}`)
+    .join(', ');
   return (
     <div className="max-w-[760px] pb-6" data-testid="send-many">
+      <BackLink />
       <PageHeader
         title={
           count === undefined
@@ -548,7 +560,7 @@ export function SendManyPage() {
               <summary className="cursor-pointer list-none inline-flex items-center gap-1.5 text-[12.5px] text-ink-3 hover:text-ink">
                 <ChevronRight size={13} className="group-open:rotate-90 transition-transform" aria-hidden />
                 {aside.length} could not be reached
-                {shared ? `: ${shared.charAt(0).toLowerCase()}${shared.slice(1)}` : ''}
+                {shared ? `: ${shared.charAt(0).toLowerCase()}${shared.slice(1)}` : mixed ? `: ${mixed}` : ''}
               </summary>
               <ul className="mt-2 divide-y divide-line-2">
                 {aside.map((r) => (

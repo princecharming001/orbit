@@ -83,7 +83,7 @@ test.describe('Orbit demo flow', () => {
     await loadDemo(page);
     await openDrafts(page);
     const card = page.getByTestId('suggestion-thank_you').first();
-    const name = await card.getByRole('link').nth(1).innerText();
+    const name = await card.getByRole('link').first().innerText();
     await card.getByTestId('draft-review').click();
     const textarea = card.getByLabel('Message body');
     await expect(textarea).toBeVisible();
@@ -129,7 +129,7 @@ test.describe('Orbit demo flow', () => {
     await expect(card).toHaveCount(1);
     const question = await card.getByText(/^Did \S+ introduce you to \S+\?$/).innerText();
     const [, introducer, person] = /^Did (\S+) introduce you to (\S+)\?$/.exec(question)!;
-    const fullName = await card.getByRole('link').nth(1).innerText();
+    const fullName = await card.getByRole('link').first().innerText();
     // a low-key question: two answers, no snooze or dismiss row
     await expect(card.getByRole('button', { name: /snooze/i })).toHaveCount(0);
     await card.getByRole('button', { name: 'Yes', exact: true }).click();
@@ -199,7 +199,8 @@ test.describe('Orbit demo flow', () => {
   test('person profile shows summary, facts and prep', async ({ page }) => {
     await loadDemo(page);
     await openDrafts(page);
-    await page.getByTestId('suggestion-thank_you').first().getByRole('link').nth(1).click();
+    // the card's avatar is a picture for the eye (hidden from a screen reader and the Tab key); the name is the link
+    await page.getByTestId('suggestion-thank_you').first().getByRole('link').first().click();
     await expect(page).toHaveURL(/\/people\//);
     await expect(page.getByText(/summary/i).first()).toBeVisible();
     await page.getByRole('tab', { name: /^about/i }).click();
@@ -245,7 +246,8 @@ test.describe('Orbit demo flow', () => {
   }) => {
     await loadDemo(page);
     await openDrafts(page);
-    await page.getByTestId('suggestion-thank_you').first().getByRole('link').nth(1).click();
+    // the card's avatar is a picture for the eye (hidden from a screen reader and the Tab key); the name is the link
+    await page.getByTestId('suggestion-thank_you').first().getByRole('link').first().click();
     await expect(page).toHaveURL(/\/people\//);
     // a chat that happened: the deck opens on After the call
     await page.getByRole('tab', { name: /^about/i }).click();
@@ -1290,7 +1292,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await expect(merge.getByTestId('merge-confirm')).toHaveCount(0);
     // dismiss shows a toast with Undo, and Undo puts the card back
     const card = page.getByTestId('suggestion-thank_you').first();
-    const who = await card.getByRole('link').nth(1).innerText();
+    const who = await card.getByRole('link').first().innerText();
     await card.getByRole('button', { name: /^dismiss$/i }).click();
     await card.getByRole('button', { name: /not now/i }).click();
     await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: who })).toHaveCount(0);
@@ -1396,7 +1398,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await loadDemo(page);
     await page.goto('people');
     await expect(page.getByTestId('people-view-board')).toHaveAttribute('aria-selected', 'true');
-    await page.getByTestId('stage-legend').locator('summary').click();
+    await page.getByTestId('stage-legend-toggle').click();
     await expect(page.getByTestId('stage-legend')).toContainText(/waiting for a reply/i);
     await expect(page.getByTestId('chat-card-warming').first()).toBeVisible();
     const filter = page.getByLabel('Filter people');
@@ -2159,10 +2161,12 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     // with an email on file, the time can go out as a Google Calendar invite (in the demo it is marked sent)
     const invite = page.getByTestId('schedule-invite');
     const invites = await invite.isVisible();
-    // the invite is the student's to tick: it is not ticked for them
+    // the invite emails them: it is the student's tick, never there already, and Save alone sends nothing
     if (invites) {
       await expect(invite.getByRole('checkbox')).not.toBeChecked();
+      await expect(page.getByTestId('schedule-save')).toHaveText('Save the time');
       await invite.getByRole('checkbox').check();
+      await expect(page.getByTestId('schedule-save')).toHaveText('Save and send invite');
     }
     await page.getByTestId('schedule-save').click();
     await expect(page.getByTestId('person-chat-time')).toContainText(/^Chat /);
@@ -2684,16 +2688,17 @@ test.describe('People holds the board and the list; Drafts holds the day', () =>
     await expect(stage).toHaveValue(from);
   });
 
-  test('the list draws 300 people at a time, and Show more draws the rest', async ({ page }) => {
+  test('the list draws 100 people at a time, and Show more draws the next 100 (PP-04)', async ({ page }) => {
     await loadDemo(page);
     await briefWritten(page);
     await injectPeople(page, 400);
     await page.goto('people?view=list');
     const rows = page.getByTestId('people-row');
-    await expect(rows).toHaveCount(300);
-    await expect(page.getByText(/^Showing 300 of \d+$/)).toBeVisible();
+    await expect(rows).toHaveCount(100);
+    await expect(page.getByText(/^Showing 100 of \d+$/)).toBeVisible();
     await page.getByTestId('people-show-more').click();
-    expect(await rows.count()).toBeGreaterThan(400);
+    await expect(rows).toHaveCount(200);
+    await expect(page.getByText(/^Showing 200 of \d+$/)).toBeVisible();
   });
 
   test('old Today and Pipeline addresses land where their content lives now', async ({ page }) => {

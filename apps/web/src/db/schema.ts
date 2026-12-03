@@ -794,6 +794,15 @@ export class OrbitDB extends Dexie {
     this.version(23).stores({
       chatFeedback: 'id, userId, conversationId, updatedAt',
     });
+    // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
+    // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37)
+    this.people.hook('reading', (p) => {
+      const r = p as unknown as Record<string, unknown> | undefined;
+      if (!r || typeof r !== 'object') return p;
+      for (const k of ['emails', 'tags', 'sources']) if (!Array.isArray(r[k])) r[k] = [];
+      if (typeof r.displayName !== 'string') r.displayName = '';
+      return p;
+    });
   }
 }
 

@@ -7,11 +7,14 @@ import { detectedLabel, markNotNetworking, undoNotNetworking } from '../../engin
 import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 
+const TALKED: CoffeeChat['stage'][] = ['completed', 'followed_up', 'nurturing'];
+
 export function DetectedMark({ chat, firstName }: { chat: CoffeeChat; firstName: string }) {
   const { user } = useSession();
   const toast = useToast();
   const label = detectedLabel(chat);
-  if (!user || !label || chat.stage === 'archived') return null;
+  // once the student has talked to them it is a chat they had, whoever opened the card
+  if (!user || !label || chat.stage === 'archived' || TALKED.includes(chat.stage)) return null;
   const not = async () => {
     const undo = await markNotNetworking(user, chat);
     toast.push({

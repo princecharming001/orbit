@@ -78,8 +78,9 @@ export function TieScoreCard({ person, userId }: { person: Person; userId: strin
     <Card data-testid="person-score-card">
       <div className="flex items-baseline justify-between gap-2">
         <div className="font-medium">How close you are</div>
-        <div className="text-[15px] font-semibold tabular-nums" data-testid="person-score">
-          {v.label}
+        {/* the word, as the person's header says it; the number alone says nothing, so it is the tooltip */}
+        <div className="text-[15px] font-semibold" title={`${v.score} of 100`} data-testid="person-score">
+          {v.bandLabel}
         </div>
       </div>
       <ScoreMeter score={v.score} />

@@ -6,8 +6,13 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CalendarClock, ChevronDown, Video } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { WeekCalendar } from '../components/chats/WeekCalendar';
+import {
+  type CalView,
+  calendarOffsetKey,
+  calendarViewKey,
+  readView,
+  WeekCalendar,
+} from '../components/chats/WeekCalendar';
 import { StepDrawers, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { PersonRow } from '../components/PersonRow';
 import { useOpenNextStep } from '../components/people/NextStep';
@@ -26,7 +31,8 @@ import {
 import { useFlag } from '../engine/flags';
 import { checkNotes, connectedNotetaker } from '../engine/notesCheck';
 import { useSession } from '../state/session';
-import { Button, cx, PageHeader, SkeletonRows, StateCard } from '../ui';
+import { useViewState } from '../state/viewState';
+import { Button, ButtonLink, buttonLook, cx, PageHeader, SkeletonRows, StateCard } from '../ui';
 
 /** Everything the view reads, live, so a note landing or a time booked updates the page at once. */
 export function useChatsView() {
@@ -90,6 +96,12 @@ export function ChatsPage() {
     return (await callsBetween(user.id, new Date(t - 30 * 86_400_000), new Date(t + 60 * 86_400_000))).length;
   }, [user?.id]);
   const tz = user?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // what the calendar above shows: the sections below say the same days, never a second copy of them (PP-20)
+  const [calView] = useViewState<CalView>(calendarViewKey(user?.id ?? ''), readView);
+  const [calOffset] = useViewState(calendarOffsetKey(user?.id ?? ''), 0);
+  // the list already holds these calls, and another week or month is not "this week": only the chats with no time
+  // yet belong to neither, so they stay
+  const showDays = calView !== 'list' && calOffset === 0;
   // chats that just ended: ask the notetaker now, not only on its schedule
   const justIds = useMemo(() => view?.justHappened.map((r) => r.key).join(',') ?? '', [view]);
   useEffect(() => {
@@ -121,14 +133,14 @@ export function ChatsPage() {
           testId="chats-empty"
         />
       )}
-      {view.justHappened.length > 0 && (
+      {showDays && view.justHappened.length > 0 && (
         <Group title="Just happened" testId="chats-just-happened">
           {view.justHappened.map((r) => (
             <Row key={r.key} row={r} tz={tz} past />
           ))}
         </Group>
       )}
-      {view.days.map((d) => (
+      {(showDays ? view.days : []).map((d) => (
         <Group key={d.key} title={d.label} testId="chats-day">
           {d.rows.map((r) => (
             <Row key={r.key} row={r} tz={tz} />
@@ -159,9 +171,13 @@ function Group({ title, testId, children }: { title: string; testId: string; chi
 function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
   const [open, setOpen] = useState(false);
   const p = row.person;
+  const timeCard = row.timeCard;
+  const confirming = timeCard?.kind === 'schedule_confirm' && !!timeCard.label;
   const when = row.startAt
     ? `${clockOf(row.startAt, tz)}${row.minutes ? ` · ${row.minutes} min` : ''}`
-    : 'Agreed to talk, no time set';
+    : confirming
+      ? `${p.firstName} suggested ${timeCard!.label}`
+      : 'Agreed to talk, no time set';
   const lines = [
     row.lines.goal,
     row.lines.lastSaid && `Last said: “${row.lines.lastSaid}”`,
@@ -206,41 +222,63 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
           </Button>
         ) : (
           // the card belongs to the chat, not the person: Drafts shows it, with this person's cards outlined
-          <Link to={`/inbox?person=${p.id}`}>
-            <Button size="sm" variant="primary" className={button} data-testid="chats-thank-you">
-              Thank-you
-            </Button>
-          </Link>
+          // (a link that looks like a button, never a button inside a link: one tab stop, one name)
+          <ButtonLink
+            to={`/inbox?person=${p.id}`}
+            size="sm"
+            variant="primary"
+            className={button}
+            data-testid="chats-thank-you"
+          >
+            Thank-you
+          </ButtonLink>
         )
       ) : null
     ) : (
-      <Link to={`/people/${p.id}?note=${row.startAt ? encodeURIComponent(row.startAt) : '1'}`}>
-        <Button
-          size="sm"
-          variant={after?.kind === 'waiting' ? 'secondary' : 'primary'}
-          className={button}
-          data-testid="chats-add-note"
-        >
-          {after?.kind === 'waiting' ? 'Add a note' : 'Log this chat'}
-        </Button>
-      </Link>
+      <ButtonLink
+        to={`/people/${p.id}?note=${row.startAt ? encodeURIComponent(row.startAt) : '1'}`}
+        size="sm"
+        variant={after?.kind === 'waiting' ? 'secondary' : 'primary'}
+        className={button}
+        data-testid="chats-add-note"
+      >
+        {after?.kind === 'waiting' ? 'Add a note' : 'Log this chat'}
+      </ButtonLink>
     )
   ) : (
     <div className="flex items-center gap-1.5">
       {row.joinUrl && (
-        <a href={row.joinUrl} target="_blank" rel="noreferrer" data-testid="chats-join">
-          <Button size="sm" className={button}>
-            <Video size={14} aria-hidden /> Join
-          </Button>
+        <a
+          href={row.joinUrl}
+          target="_blank"
+          rel="noreferrer"
+          className={cx(buttonLook('secondary', 'sm'), button)}
+          data-testid="chats-join"
+        >
+          <Video size={14} aria-hidden /> Join
         </a>
       )}
       {row.startAt ? (
         // the deck opens over Chats, and closing it leaves the student here
-        <PrepLink personId={p.id} data-testid="chats-prep">
-          <Button size="sm" variant="primary" className={button}>
-            Prep
-          </Button>
+        <PrepLink
+          personId={p.id}
+          className={cx(buttonLook('primary', 'sm'), button)}
+          data-testid="chats-prep"
+        >
+          Prep
         </PrepLink>
+      ) : timeCard ? (
+        // Drafts already holds this one's card (the time they suggested, or times to offer): it opens here, as its own
+        // card, so no second draft is made for the same chat
+        <Button
+          size="sm"
+          variant="primary"
+          className={button}
+          onClick={() => openStep(timeCard.id)}
+          data-testid="chats-propose"
+        >
+          {confirming ? `Confirm ${timeCard.label}` : 'Propose times'}
+        </Button>
       ) : (
         <Button
           size="sm"
@@ -279,7 +317,7 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
                 className={cx('transition-transform', open && 'rotate-180')}
                 aria-hidden
               />
-              {open ? 'Less' : 'Before you talk'}
+              {open ? 'Less' : past ? 'Before you talked' : 'Before you talk'}
             </button>
             {open && (
               <ul className="mt-1 space-y-0.5 text-[12.5px] text-ink-2" data-testid="chats-lines">

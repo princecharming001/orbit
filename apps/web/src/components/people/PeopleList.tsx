@@ -1,6 +1,7 @@
 import type { ChatStage, CoffeeChat, Person, Suggestion } from '@orbit/core';
 import { ACTIVE_STAGES, CLOSED_STAGES, RELATIONSHIP_LABELS, STAGE_LABELS } from '@orbit/core';
 import { Send } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { unhidePerson } from '../../engine/people';
 import { lastTouch } from '../../engine/search';
@@ -97,6 +98,33 @@ function Check({
   );
 }
 
+/** The width (of the box the page sits in) from which the list is a table: the page's `@4xl` (56rem). */
+const TABLE_FROM = 896;
+
+/**
+ * Whether the box this sits in is wide enough for the table. Only one of the two layouts is drawn: both at once (one
+ * of them hidden by CSS) doubled the page's elements, which is what made a few hundred people slow.
+ */
+function useTableWidth(): [boolean | undefined, React.RefObject<HTMLDivElement | null>] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [wide, setWide] = useState<boolean>();
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // a box with no width yet (nothing laid out) gets the table, the way a wide page reads
+    const measure = () => {
+      const w = el.getBoundingClientRect().width;
+      setWide(w === 0 || w >= TABLE_FROM);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [wide, ref];
+}
+
 export function PeopleList({
   people,
   chatFor,
@@ -115,6 +143,7 @@ export function PeopleList({
   selection?: Selection;
 }) {
   const nav = useNavigate();
+  const [wide, box] = useTableWidth();
   const toggle = (id: string) => {
     if (!selection) return;
     const next = new Set(selection.selected);
@@ -126,262 +155,275 @@ export function PeopleList({
     !!selection && selection.all.length > 0 && selection.all.every((id) => selection.selected.has(id));
   const someOn = !!selection && !allOn && selection.selected.size > 0;
   return (
-    <>
+    <div ref={box}>
       {/* phones get a list: one person per row, nothing cut mid-word, nothing off to the side */}
-      <ul
-        className="@4xl:hidden divide-y divide-line border border-line rounded-[var(--radius-card)]"
-        data-testid="people-list"
-      >
-        {people.map((p) => {
-          const c = chatFor(p.id);
-          return (
-            <li key={p.id} className={selection ? 'flex items-start gap-1 pl-3' : undefined}>
-              {selection && (
-                <span className="pt-4">
-                  <Check
-                    on={selection.selected.has(p.id)}
-                    onToggle={() => toggle(p.id)}
-                    label={`Select ${p.displayName}`}
-                  />
-                </span>
-              )}
-              <Link
-                to={`/people/${p.id}`}
-                className="flex flex-1 min-w-0 items-start gap-3 p-3 hover:bg-canvas-2/60"
-                onClick={(e) => {
-                  if (selection) {
-                    e.preventDefault();
-                    toggle(p.id);
-                  }
-                }}
-              >
-                <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={32} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-medium">{p.displayName}</span>
-                    {p.isAlumni && (
-                      <Chip tone="accent" className="h-5">
-                        Alum
-                      </Chip>
-                    )}
-                  </span>
-                  {p.currentTitle || p.currentOrganizationRaw ? (
-                    <LogoText person={p} className="text-[12.5px] text-ink-2" wrap>
-                      {[p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' at ')}
-                    </LogoText>
-                  ) : (
-                    p.headline && (
-                      // no title read yet: their LinkedIn headline says what they do
-                      <span className="text-[12.5px] text-ink-2 line-clamp-1" title={p.headline}>
-                        {p.headline}
-                      </span>
-                    )
-                  )}
-                  <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
-                    <span className="inline-flex items-center gap-1">
-                      Closeness <StrengthDots v={p.strength} />
-                    </span>
-                    {/* "Alum" already sits by the name: said once */}
-                    {role(p) && !(p.isAlumni && role(p) === 'Alum') && <span>{role(p)}</span>}
-                    {c && <Chip className="h-5">{STAGE_LABELS[c.stage]}</Chip>}
-                    {c && wentQuiet(c) && <span className="text-warn">quiet</span>}
-                  </span>
-                </span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-      <TableBox className="hidden @4xl:block">
-        {/* fixed layout: each column takes its share of the width and cuts what is longer with an ellipsis, so the
-            sheet is never wider than the page, whatever the font or the longest title */}
-        <Table data-testid="people-table" className="table-fixed [&_td]:overflow-hidden">
-          <thead>
-            <tr>
-              <Th className="w-[23%]">
-                <span className="flex items-center gap-3">
-                  {selection && (
+      {wide === false && (
+        <ul
+          className="divide-y divide-line border border-line rounded-[var(--radius-card)]"
+          data-testid="people-list"
+        >
+          {people.map((p) => {
+            const c = chatFor(p.id);
+            return (
+              <li key={p.id} className={selection ? 'flex items-start gap-1 pl-3' : undefined}>
+                {selection && (
+                  <span className="pt-4">
                     <Check
-                      on={allOn}
-                      mixed={someOn}
-                      onToggle={() => selection.onChange(allOn ? new Set() : new Set(selection.all))}
-                      label={allOn ? 'Select nobody' : `Select all ${selection.all.length}`}
-                      testId="people-select-all"
+                      on={selection.selected.has(p.id)}
+                      onToggle={() => toggle(p.id)}
+                      label={`Select ${p.displayName}`}
                     />
-                  )}
-                  Name
-                </span>
-              </Th>
-              <Th className="w-[23%]">Title · Company</Th>
-              {/* on a laptop the table keeps to the width it has: how you know them shows from a wide screen up */}
-              <Th wrap className="hidden @6xl:table-cell w-[12%]">
-                How you know them
-              </Th>
-              <Th className="w-[9%]">Closeness</Th>
-              <Th className="w-[19%]">Stage</Th>
-              <Th wrap className="w-[12%]">
-                Last touch
-              </Th>
-              <Th className="w-[14%]">Next</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {people.map((p) => {
-              const c = chatFor(p.id);
-              const next = c ? nextFor(c.id, p.id) : undefined;
-              const how = role(p);
-              return (
-                // the whole row opens the person, like it looks; the name stays the link for keyboard and screen readers
-                <Tr
-                  key={p.id}
-                  className="cursor-pointer"
-                  data-testid="people-row"
+                  </span>
+                )}
+                <Link
+                  to={`/people/${p.id}`}
+                  className="flex flex-1 min-w-0 items-start gap-3 p-3 hover:bg-canvas-2/60"
                   onClick={(e) => {
-                    if ((e.target as HTMLElement).closest('a,button,select,input')) return;
-                    if (selection) toggle(p.id);
-                    else nav(`/people/${p.id}`);
+                    if (selection) {
+                      e.preventDefault();
+                      toggle(p.id);
+                    }
                   }}
-                  data-selected={selection?.selected.has(p.id) || undefined}
                 >
-                  <Td>
-                    <span className="flex items-center gap-2 min-w-0">
-                      {selection && (
-                        <Check
-                          on={selection.selected.has(p.id)}
-                          onToggle={() => toggle(p.id)}
-                          label={`Select ${p.displayName}`}
-                          testId="people-row-select"
-                        />
+                  <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={32} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-medium">{p.displayName}</span>
+                      {p.isAlumni && (
+                        <Chip tone="accent" className="h-5">
+                          Alum
+                        </Chip>
                       )}
-                      <Link
-                        to={`/people/${p.id}`}
-                        className="inline-flex min-w-0 items-center gap-2 font-medium hover:underline"
-                        // while picking people the name picks too: a slip onto it must not open a page and lose the picks
-                        onClick={(e) => {
-                          if (!selection) return;
-                          e.preventDefault();
-                          toggle(p.id);
-                        }}
-                      >
-                        <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={24} />
-                        <span className="min-w-0 truncate" data-testid="person-name">
-                          {p.displayName}
-                        </span>
-                        {/* why Orbit set them aside, said on the row: they only ever pitched the student */}
-                        {p.hiddenAt && p.hiddenReason === 'marketer' && (
-                          <Chip
-                            className="h-5"
-                            title="They only ever wrote to sell you something, and you never answered"
-                          >
-                            Marketer
-                          </Chip>
-                        )}
-                        {/* an organisation, an event or a system that came in as mail: Orbit set it aside */}
-                        {p.hiddenAt && p.hiddenReason === 'not_person' && (
-                          <Chip
-                            className="h-5"
-                            title="An organisation, an event or a system, not someone you know"
-                          >
-                            Not a person
-                          </Chip>
-                        )}
-                        {p.isAlumni && (
-                          <Chip tone="accent" className="h-5">
-                            Alum
-                          </Chip>
-                        )}
-                      </Link>
-                      {p.linkedinUrl ? (
-                        <LinkedInMark url={p.linkedinUrl} name={p.displayName} testId="people-row-linkedin" />
-                      ) : null}
                     </span>
-                  </Td>
-                  <Td>
                     {p.currentTitle || p.currentOrganizationRaw ? (
-                      <span
-                        className="flex min-w-0 items-center gap-1.5"
-                        title={[p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ')}
-                      >
-                        {p.currentTitle && (
-                          <span className="min-w-0 truncate text-ink-3">{p.currentTitle}</span>
-                        )}
-                        {p.currentTitle && p.currentOrganizationRaw && (
-                          <span className="text-ink-3" aria-hidden>
-                            ·
-                          </span>
-                        )}
-                        {p.currentOrganizationRaw && (
-                          <LogoText person={p} size={14} className="min-w-0 max-w-[60%] shrink-0">
-                            {p.currentOrganizationRaw}
-                          </LogoText>
-                        )}
-                      </span>
-                    ) : p.headline ? (
-                      // no title read yet: their LinkedIn headline says what they do
-                      <Clip title={p.headline} max={9999} className="text-ink-3">
-                        <span data-testid="people-row-headline">{p.headline}</span>
-                      </Clip>
-                    ) : null}
-                  </Td>
-                  <Td className="hidden @6xl:table-cell text-ink-2">
-                    <Clip title={how ?? undefined} max={9999}>
-                      {how ?? ''}
-                    </Clip>
-                  </Td>
-                  <Td>
-                    <StrengthDots v={p.strength} />
-                  </Td>
-                  <Td>
-                    {c ? (
-                      <Select
-                        value={c.stage}
-                        onChange={(e) => move(c, e.target.value as ChatStage)}
-                        className="h-7 w-full max-w-[170px] text-[12px]"
-                        aria-label={`Stage for ${p.displayName}`}
-                        data-testid="list-stage"
-                      >
-                        {[...ACTIVE_STAGES, ...CLOSED_STAGES].map((s) => (
-                          <option key={s} value={s}>
-                            {STAGE_LABELS[s]}
-                          </option>
-                        ))}
-                      </Select>
-                    ) : p.hiddenAt ? (
-                      // someone hidden comes back in one tap; Orbit never sets them aside again
-                      <button
-                        type="button"
-                        onClick={() => void unhidePerson(p.id)}
-                        className="text-[12.5px] font-medium text-ink-2 underline decoration-line underline-offset-4 hover:text-ink"
-                        data-testid="list-bring-back"
-                      >
-                        Bring back
-                      </button>
+                      <LogoText person={p} className="text-[12.5px] text-ink-2" wrap>
+                        {[p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' at ')}
+                      </LogoText>
                     ) : (
-                      <Link
-                        to={`/people/${p.id}?draft=outreach`}
-                        className="text-[12.5px] text-accent font-medium hover:underline"
-                        // the first message opens over the list (the page passes how); the link still works without it
-                        onClick={(e) => {
-                          if (!onStartChat || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                          e.preventDefault();
-                          onStartChat(p.id);
-                        }}
-                        data-testid="list-start-chat"
-                      >
-                        Start a chat
-                      </Link>
+                      p.headline && (
+                        // no title read yet: their LinkedIn headline says what they do
+                        <span className="text-[12.5px] text-ink-2 line-clamp-1" title={p.headline}>
+                          {p.headline}
+                        </span>
+                      )
                     )}
-                  </Td>
-                  <Td wrap className="text-ink-2 leading-snug py-1.5">
-                    <LastTouch person={p} chat={c} />
-                  </Td>
-                  <Td className="[&>*]:max-w-full [&>*]:truncate">{next ? <NextLink s={next} /> : null}</Td>
-                </Tr>
-              );
-            })}
-          </tbody>
-        </Table>
-      </TableBox>
-    </>
+                    <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
+                      <span className="inline-flex items-center gap-1">
+                        Closeness <StrengthDots v={p.strength} />
+                      </span>
+                      {/* "Alum" already sits by the name: said once */}
+                      {role(p) && !(p.isAlumni && role(p) === 'Alum') && <span>{role(p)}</span>}
+                      {c && <Chip className="h-5">{STAGE_LABELS[c.stage]}</Chip>}
+                      {c && wentQuiet(c) && <span className="text-warn">quiet</span>}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {wide === true && (
+        <TableBox>
+          {/* fixed layout: each column takes its share of the width and cuts what is longer with an ellipsis, so the
+            sheet is never wider than the page, whatever the font or the longest title */}
+          <Table data-testid="people-table" className="table-fixed [&_td]:overflow-hidden">
+            <thead>
+              <tr>
+                <Th className="w-[20%]">
+                  <span className="flex items-center gap-3">
+                    {selection && (
+                      <Check
+                        on={allOn}
+                        mixed={someOn}
+                        onToggle={() => selection.onChange(allOn ? new Set() : new Set(selection.all))}
+                        label={allOn ? 'Select nobody' : `Select all ${selection.all.length}`}
+                        testId="people-select-all"
+                      />
+                    )}
+                    Name
+                  </span>
+                </Th>
+                <Th className="w-[28%]">Title · Company</Th>
+                {/* on a laptop the table keeps to the width it has: how you know them shows from a wide screen up */}
+                <Th wrap className="hidden @6xl:table-cell w-[12%]">
+                  How you know them
+                </Th>
+                <Th className="w-[8%]">Closeness</Th>
+                <Th className="w-[17%]">Stage</Th>
+                <Th wrap className="w-[12%]">
+                  Last touch
+                </Th>
+                <Th className="w-[15%]">Next</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {people.map((p) => {
+                const c = chatFor(p.id);
+                const next = c ? nextFor(c.id, p.id) : undefined;
+                const how = role(p);
+                return (
+                  // the whole row opens the person, like it looks; the name stays the link for keyboard and screen readers
+                  <Tr
+                    key={p.id}
+                    className="cursor-pointer"
+                    data-testid="people-row"
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest('a,button,select,input')) return;
+                      if (selection) toggle(p.id);
+                      else nav(`/people/${p.id}`);
+                    }}
+                    data-selected={selection?.selected.has(p.id) || undefined}
+                  >
+                    <Td wrap className="py-1.5">
+                      <span className="flex items-center gap-2 min-w-0">
+                        {selection && (
+                          <Check
+                            on={selection.selected.has(p.id)}
+                            onToggle={() => toggle(p.id)}
+                            label={`Select ${p.displayName}`}
+                            testId="people-row-select"
+                          />
+                        )}
+                        <Link
+                          to={`/people/${p.id}`}
+                          className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-medium hover:underline"
+                          // while picking people the name picks too: a slip onto it must not open a page and lose the picks
+                          onClick={(e) => {
+                            if (!selection) return;
+                            e.preventDefault();
+                            toggle(p.id);
+                          }}
+                        >
+                          <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={24} />
+                          {/* a long name takes a second line: cut to "Keiko ..." two people look the same */}
+                          <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="person-name">
+                            {p.displayName}
+                          </span>
+                          {/* why Orbit set them aside, said on the row: they only ever pitched the student */}
+                          {p.hiddenAt && p.hiddenReason === 'marketer' && (
+                            <Chip
+                              className="h-5"
+                              title="They only ever wrote to sell you something, and you never answered"
+                            >
+                              Marketer
+                            </Chip>
+                          )}
+                          {/* an organisation, an event or a system that came in as mail: Orbit set it aside */}
+                          {p.hiddenAt && p.hiddenReason === 'not_person' && (
+                            <Chip
+                              className="h-5"
+                              title="An organisation, an event or a system, not someone you know"
+                            >
+                              Not a person
+                            </Chip>
+                          )}
+                          {p.isAlumni && (
+                            <Chip tone="accent" className="h-5">
+                              Alum
+                            </Chip>
+                          )}
+                        </Link>
+                        {p.linkedinUrl ? (
+                          <LinkedInMark
+                            url={p.linkedinUrl}
+                            name={p.displayName}
+                            testId="people-row-linkedin"
+                          />
+                        ) : null}
+                      </span>
+                    </Td>
+                    <Td wrap className="py-1.5">
+                      {p.currentTitle || p.currentOrganizationRaw ? (
+                        <span
+                          className="flex min-w-0 items-start gap-1.5"
+                          title={[p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ')}
+                        >
+                          {p.currentTitle && (
+                            <span className="min-w-0 line-clamp-2 text-ink-3 [overflow-wrap:anywhere]">
+                              {p.currentTitle}
+                            </span>
+                          )}
+                          {p.currentTitle && p.currentOrganizationRaw && (
+                            <span className="text-ink-3" aria-hidden>
+                              ·
+                            </span>
+                          )}
+                          {p.currentOrganizationRaw && (
+                            <LogoText person={p} size={14} wrap className="min-w-0 max-w-[55%] shrink-0">
+                              {p.currentOrganizationRaw}
+                            </LogoText>
+                          )}
+                        </span>
+                      ) : p.headline ? (
+                        // no title read yet: their LinkedIn headline says what they do
+                        <Clip title={p.headline} max={9999} className="text-ink-3">
+                          <span data-testid="people-row-headline">{p.headline}</span>
+                        </Clip>
+                      ) : null}
+                    </Td>
+                    <Td className="hidden @6xl:table-cell text-ink-2">
+                      <Clip title={how ?? undefined} max={9999}>
+                        {how ?? ''}
+                      </Clip>
+                    </Td>
+                    <Td>
+                      <StrengthDots v={p.strength} />
+                    </Td>
+                    <Td>
+                      {c ? (
+                        <Select
+                          value={c.stage}
+                          onChange={(e) => move(c, e.target.value as ChatStage)}
+                          className="h-7 w-full max-w-[170px] text-[12px]"
+                          aria-label={`Stage for ${p.displayName}`}
+                          data-testid="list-stage"
+                        >
+                          {[...ACTIVE_STAGES, ...CLOSED_STAGES].map((s) => (
+                            <option key={s} value={s}>
+                              {STAGE_LABELS[s]}
+                            </option>
+                          ))}
+                        </Select>
+                      ) : p.hiddenAt ? (
+                        // someone hidden comes back in one tap; Orbit never sets them aside again
+                        <button
+                          type="button"
+                          onClick={() => void unhidePerson(p.id)}
+                          className="text-[12.5px] font-medium text-ink-2 underline decoration-line underline-offset-4 hover:text-ink"
+                          data-testid="list-bring-back"
+                        >
+                          Bring back
+                        </button>
+                      ) : (
+                        <Link
+                          to={`/people/${p.id}?draft=outreach`}
+                          className="text-[12.5px] text-accent font-medium hover:underline"
+                          // the first message opens over the list (the page passes how); the link still works without it
+                          onClick={(e) => {
+                            if (!onStartChat || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                            e.preventDefault();
+                            onStartChat(p.id);
+                          }}
+                          data-testid="list-start-chat"
+                        >
+                          Start a chat
+                        </Link>
+                      )}
+                    </Td>
+                    <Td wrap className="text-ink-2 leading-snug py-1.5">
+                      <LastTouch person={p} chat={c} />
+                    </Td>
+                    <Td wrap className="py-1.5">
+                      {next ? <NextLink s={next} wrap /> : null}
+                    </Td>
+                  </Tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        </TableBox>
+      )}
+    </div>
   );
 }
