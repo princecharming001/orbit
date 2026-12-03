@@ -171,6 +171,7 @@ describe('every tool parses and executes its example input against the demo', ()
         connection: 'I read your post about payments onboarding',
       },
       create_drafts: { personIds: [ids.person.id, ids.noChat.id] },
+      draft_to_matching: { ask: 'draft notes to the consultants I know', roles: ['consulting'], count: 2 },
       update_draft_body: {
         draftId: ids.draft.id,
         body: 'Hi there, thank you again for the conversation this morning. Your advice to lead with a project story is exactly what I needed.\n\nThanks,\nAlex',

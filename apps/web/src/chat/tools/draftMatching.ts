@@ -10,14 +10,14 @@
  */
 import type { MessageKind, OutboundMessage, Person } from '@orbit/core';
 import { CHANNEL_LABELS, MESSAGE_KIND_LABELS } from '@orbit/core';
-import { COMPANY_KINDS, type QuerySpec } from '@orbit/core/search';
+import type { QuerySpec } from '@orbit/core/search';
 import { db } from '../../db/schema';
 import { flagOn } from '../../engine/flags';
 import { runNetworkSearch } from '../../engine/networkSearch';
 import { climbLadder } from '../../engine/networkSearch/ladder';
 import { z } from '../../zod';
 import { defineTool, err, ok, type PersonRef, personRef } from './_shared';
-import { channelInput, draftFor, draftOut, KINDS, storedChannel } from './drafts';
+import { channelInput, draftFor, draftOut, storedChannel } from './drafts';
 import {
   askedFor,
   type FlatSearch,
@@ -39,40 +39,23 @@ const SKIPPED_SHOWN = 4;
 
 const strings = (what: string) => z.array(z.string()).optional().describe(what);
 
+/** The kinds a batch can be asked for by name; anything else is picked per person from their history. */
+const BATCH_KINDS = ['outreach', 'bump', 'nurture', 'thank_you'] as const satisfies readonly MessageKind[];
+
+// short on purpose: this tool is loaded on every turn (the context budget), and search_network says the rest
 const input = z
   .object({
     ask: z.string().describe("The student's sentence, as they said it."),
     channel: channelInput,
-    count: z
-      .number()
-      .int()
-      .min(1)
-      .max(10)
-      .optional()
-      .describe('How many people, only when the student said a number. Otherwise the best 3 to 5.'),
-    kind: z
-      .enum(KINDS)
-      .optional()
-      .describe(
-        'One kind for all, only when they named it ("follow-ups", "thank-yous"). Otherwise picked per person.',
-      ),
-    roles: strings('Jobs or fields of work as said ("bankers", "IB", "PMs", "consulting"). OR.'),
-    companies: strings('Companies as said ("Stripe"). OR; with roles, the same job.'),
-    companyKinds: z.array(z.enum(COMPANY_KINDS)).optional().describe('Kinds of company.'),
+    count: z.number().int().min(1).max(10).optional().describe('Only a number they said. Default: the best 3 to 5.'),
+    kind: z.enum(BATCH_KINDS).optional().describe('Only when named ("follow-ups": bump). Default: per person.'),
+    roles: strings('Jobs or fields as said ("bankers", "IB", "PMs").'),
+    companies: strings('Companies as said.'),
     industries: strings('Industries as said ("fintech").'),
-    yc: strings('YC batches as said ("W26"); [] for any YC company.'),
-    schools: strings('Schools the student named ("Berkeley").'),
-    places: strings('Places ("SF").'),
-    topics: strings('Topics in what they wrote ("robotics").'),
-    alumOfMySchool: z
-      .boolean()
-      .optional()
-      .describe('true only when the student said alumni, classmates or my school.'),
-    warmthAtLeast: z
-      .enum(['light', 'warm', 'strong', 'close'])
-      .optional()
-      .describe('At least this close, only when they said so ("people I know well": strong).'),
-    criteria: strings('At most 3 things no field can say, checked by reading each person.'),
+    schools: strings('Schools they named.'),
+    places: strings('Places they named.'),
+    alumOfMySchool: z.boolean().optional().describe('Only when they said alumni, classmates or my school.'),
+    criteria: strings('At most 3 things no field can say.'),
   })
   .strict();
 
@@ -116,7 +99,7 @@ export const draftToMatching = defineTool({
   name: 'draft_to_matching',
   kind: 'write',
   description:
-    'Call this when the student asks for messages to people they describe instead of name ("draft LinkedIn messages to the bankers I know", "write emails to alumni at Stripe", "message the 5 closest people in consulting", "draft notes to whoever is best to talk to for an IB internship"). It is the whole answer in one call: it searches their network, picks the best few (closest first) and writes each a draft on the channel they named, of the kind their history calls for. Never call search_network, search_people or create_draft first for such an ask, and never list the people: the answer is the drafts card and one short line. Put each part of the description in its field, and add nothing the student did not say. Who was written to in the last few days is skipped and named. Nothing is sent.',
+    'Call this when the student asks for messages to people they describe instead of name ("draft LinkedIn messages to the bankers I know", "email alumni at Stripe", "message the 5 closest people in consulting"). One call is the whole answer: it searches their network, picks the best few (closest first) and writes each a draft on the channel named, of the kind their history calls for; who was written to days ago is skipped and named. Never search or list people first. Add no filter they did not say. Nothing is sent.',
   input,
   capabilities: ['draft_to_matching'],
   progress: 'Writing the drafts',
@@ -176,7 +159,7 @@ export const draftToMatching = defineTool({
       // hidden, or asked not to be contacted: never written to, and not worth a line
       if (!person || person.hiddenAt || person.doNotContact) continue;
       const one = await draftFor(ctx, person, {
-        kind: given.kind as MessageKind | undefined,
+        kind: given.kind,
         ...(channel ? { channel } : {}),
         writeNow: true,
       });

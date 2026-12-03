@@ -33,10 +33,7 @@ export interface DraftAskInput {
   industries?: string[];
   schools?: string[];
   places?: string[];
-  topics?: string[];
-  yc?: string[];
   alumOfMySchool?: boolean;
-  warmthAtLeast?: 'light' | 'warm' | 'strong' | 'close';
   criteria?: string[];
 }
 
@@ -171,7 +168,6 @@ function readWho(who: string): Omit<DraftAskInput, 'ask' | 'channel' | 'count' |
     if (p.negate) continue;
     if (p.role?.founder) roles.push('founders');
     roles.push(...(p.role?.families ?? []));
-    if (p.company?.yc) out.yc = p.company.yc.batches ?? [];
   }
   for (const [re, family] of FIELDS) if (re.test(who)) roles.push(family);
   // "product designers" is design, "sales engineers" engineering: the noun the phrase ends on wins over its modifier
@@ -201,8 +197,6 @@ function readWho(who: string): Omit<DraftAskInput, 'ask' | 'channel' | 'count' |
   );
   if (industries.length) out.industries = industries;
   if (spec?.criteria?.length) out.criteria = spec.criteria.map((c) => c.text);
-  // "the closest" is the order (closest first, always); "people I know well" is a floor
-  if (/\b(know well|close friends?|i'?m close (?:to|with))\b/i.test(who)) out.warmthAtLeast = 'strong';
   return out;
 }
 
@@ -264,8 +258,7 @@ export function readDraftAsk(raw: string): DraftAsk | undefined {
       filters.companies?.length ||
       filters.industries?.length ||
       filters.schools?.length ||
-      filters.alumOfMySchool ||
-      filters.yc
+      filters.alumOfMySchool
     ) && !filters.criteria?.length;
   return {
     input: {

@@ -298,7 +298,6 @@ describe('the kind of each draft comes from the history with that person', () =>
     );
     // Lucas was written to twelve days ago and never answered; Mei answered yesterday; Diego has no chat at all
     await db.chats.where('personId').equals(diego!.id).delete();
-    await db.people.update(diego!.id, { lastInteractionAt: undefined, lastOutboundAt: undefined });
     await chatWith(lucas!.id, 'outreach_sent', { out: 12 });
     await chatWith(mei!.id, 'replied', { out: 6, inbound: 1 });
     const env = await execute(
