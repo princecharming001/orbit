@@ -83,7 +83,7 @@ function firstScreen(): Promise<unknown> {
   if (path === '/welcome') return landing!.catch(() => undefined);
   return db.kv
     .get(CURRENT_USER_KEY)
-    .then((row) => (row ? loadApp() : landing))
+    .then((row): Promise<unknown> | undefined => (row ? loadApp() : landing))
     .catch(() => undefined);
 }
 
