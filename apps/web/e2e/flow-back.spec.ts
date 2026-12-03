@@ -10,7 +10,24 @@ import { loadDemo } from './helpers';
 const main = (page: Page) => page.locator('main');
 const scrollTop = (page: Page) => main(page).evaluate((m) => Math.round(m.scrollTop));
 
+/** The page has stopped filling in: its height has held for half a second (cards and drafts arrive one by one). */
+async function settled(page: Page) {
+  let last = -1;
+  let since = Date.now();
+  const until = Date.now() + 20_000;
+  while (Date.now() < until) {
+    const h = await main(page).evaluate((m) => m.scrollHeight);
+    if (h !== last) {
+      last = h;
+      since = Date.now();
+    } else if (Date.now() - since >= 500) return;
+    await page.waitForTimeout(100);
+  }
+}
+
 async function scrollMainTo(page: Page, y: number) {
+  // a page still growing would move under the click that follows, and the place left would not be the place set
+  await settled(page);
   await main(page).evaluate((m, y) => m.scrollTo(0, y), y);
   await expect.poll(() => scrollTop(page)).toBe(y);
   // the shell keeps the place as the student scrolls
