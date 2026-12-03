@@ -882,6 +882,8 @@ export function readText(d: unknown): {
   file?: { name: string; json: string };
   /** create_draft asks first: warm up a LinkedIn-only stranger, or write now */
   warmUpFor?: Person;
+  /** create_draft asks first: this person has no email and no LinkedIn link, so what is theirs? */
+  needsWay?: Person;
   /** create_draft says a message should wait: who, from when, and why ("too_soon", "away") */
   wait?: { person: Person; until?: string; reason?: string };
 } {
@@ -895,6 +897,7 @@ export function readText(d: unknown): {
     quote,
     file,
     warmUpFor: o.choice === 'warmup' ? person : undefined,
+    needsWay: o.choice === 'reach' ? person : undefined,
     wait: person && o.wait ? { person, until: str(w.until), reason: str(w.reason) } : undefined,
   };
 }

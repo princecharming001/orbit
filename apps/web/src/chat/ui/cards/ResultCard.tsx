@@ -64,6 +64,7 @@ import { ClarifyCard } from './Clarify';
 import { companyView } from './companyView';
 import { ChatsCard, WeekCard } from './goalCards';
 import { MessagesCard, readMessages } from './MessagesCard';
+import { NeedsWayCard } from './NeedsWay';
 import { addPicked, askForIntro, type Picked, writeTo } from './next';
 import {
   ClosenessSignal,
@@ -2165,8 +2166,9 @@ function ListCard({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
 
 /** A plain answer, with the words to copy or the file to save when the result carries one. */
 function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const { quote, file, warmUpFor, wait } = readText(env.data);
+  const { quote, file, warmUpFor, needsWay, wait } = readText(env.data);
   const [copied, setCopied] = useState(false);
+  if (needsWay) return <NeedsWayCard person={needsWay} href={env.href} send={actions.send} />;
   // create_draft asks first: these say it to the student, in place of the sentence written for the model
   if (warmUpFor)
     return (

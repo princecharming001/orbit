@@ -483,10 +483,21 @@ export const createDraft = defineTool({
       ...(channel ? { channel } : {}),
     });
     if (r.kind === 'no_person') throw new Error('Orbit has no such person.');
-    if (r.kind === 'no_way_to_reach')
-      throw new Error(
-        `Add an email or a LinkedIn link so Orbit can reach ${person.firstName}. No draft was saved. Ask the student for one (or they can add it on ${person.firstName}'s page), then write the message.`,
+    if (r.kind === 'no_way_to_reach') {
+      // not a failure: the card asks the student for one (a field and Add), and writing carries on once it is saved
+      const out = { choice: 'reach' as const, person: personRef(person) };
+      return ok(
+        'text',
+        out,
+        {
+          needsWayToReach: true,
+          person: personRef(person),
+          note: `${person.firstName} has no email or LinkedIn link, so no draft was saved. The card asks the student for one; wait for their answer.`,
+        },
+        `What is ${person.firstName}'s email or LinkedIn link? You can skip this.`,
+        `/people/${person.id}`,
       );
+    }
     if (r.kind === 'warmup_choice') {
       const out = { choice: 'warmup' as const, person: personRef(person) };
       return ok(
