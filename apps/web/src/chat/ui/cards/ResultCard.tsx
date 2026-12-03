@@ -59,7 +59,7 @@ import { rememberPanelResult, resultHref } from '../../panel/results';
 import type { ResultEnvelope, StepRun } from '../../types';
 import { Markdown } from '../Markdown';
 import type { ToolBlock } from '../threadStore';
-import { Choices } from './Choices';
+import { Choices, ChoicesContext } from './Choices';
 import { ClarifyCard } from './Clarify';
 import { companyView } from './companyView';
 import { ChatsCard, WeekCard } from './goalCards';
@@ -441,8 +441,20 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
           {noteFold.more}
         </Section>
       )}
+      {r.ask && <AskOnce ask={r.ask} actions={actions} />}
       <NextSteps steps={steps} send={actions.send} />
     </GlassCard>
+  );
+}
+
+/** The one question under a person just added by hand: its pills while open, then only what was chosen. */
+function AskOnce({ ask, actions }: { ask: NonNullable<PersonView['ask']>; actions: CardActions }) {
+  const { laterUserText } = useContext(ChoicesContext);
+  return (
+    <div data-testid="person-ask">
+      {laterUserText === undefined && <p className="mt-2 text-[13.5px] text-ink">{ask.question}</p>}
+      <Choices options={ask.options} actions={actions} />
+    </div>
   );
 }
 

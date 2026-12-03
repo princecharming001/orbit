@@ -387,7 +387,7 @@ describe('adding someone by hand, then where you met (NU-3, NU-4, NU-5)', () => 
     expect(toolOf(r)).toBe('add_note');
     expect(inputOf(r)).toMatchObject({
       personId: 'p9',
-      text: 'Where we met: at the career fair',
+      text: 'Met at the career fair',
       talked: false,
     });
   });
@@ -396,7 +396,7 @@ describe('adding someone by hand, then where you met (NU-3, NU-4, NU-5)', () => 
     const r = run('we met at the career fair', {
       thread: { justAdded: { id: 'p9', name: 'Jordan Fischer' } },
     });
-    expect(inputOf(r)).toMatchObject({ text: 'Where we met: at the career fair' });
+    expect(inputOf(r)).toMatchObject({ text: 'Met at the career fair' });
   });
 
   it('"skip" leaves it', () => {

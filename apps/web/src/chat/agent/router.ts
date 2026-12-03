@@ -1,10 +1,11 @@
 import type { ChatStage, MessageKind } from '@orbit/core';
-import { findPlaybookSection, isColdPitch, mayHoldFacts } from '@orbit/core';
+import { extractStatements, findPlaybookSection, isColdPitch, mayHoldFacts } from '@orbit/core';
 import { flagOffInCode } from '../../engine/flags';
 import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
 import { readDraftAsk } from './draftAsk';
+import { ADD_SOMEONE } from './metNote';
 import { type MatchablePerson, rankPerson, resolvePerson } from './people-match';
 import { WHO_TODAY_LEAD } from './routePick';
 import {
@@ -367,8 +368,6 @@ const NOT_NOW =
   /^(not now|maybe later|later|no|nope|no thanks|nah|nah i'?m good|i'?m good|im good|all good|nothing|never ?mind|nvm|not yet|skip|pass)$/;
 const YES =
   /^(show me|yes|yeah|yep|yup|sure|ok show me|go ahead|let'?s do it|let'?s go|do it|sounds good show me)$/;
-const ADD_SOMEONE =
-  /^(add|new|log) (someone|somebody|a person|a contact|a new person)( (i|we) (met|know|talked to|spoke to))?$|^(i )?(met|know) (someone|somebody)( new)?$/;
 
 /** Patterns that only a model could serve: say so instead of guessing. */
 const NEEDS_MODEL =
@@ -2067,7 +2066,17 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
 
   // something the student told Orbit about themselves, not a request: acknowledged, not "I didn't catch that".
   // What Orbit keeps of it (a memory, a goal to track) is said under the reply, after the turn (afterTurn.ts).
-  if (mayHoldFacts(text)) return { kind: 'text', text: 'Got it.' };
+  if (mayHoldFacts(text)) {
+    // "Got it." only when the turn keeps something (afterTurn.ts says what); otherwise nothing was stored and it says so
+    const kept = extractStatements(text);
+    if (kept.memories.length || kept.recruiting || kept.profile) return { kind: 'text', text: 'Got it.' };
+    // "we met at the Hartwell club fair" with nobody on screen: the person comes first
+    if (/\bmet\b/i.test(text))
+      return {
+        kind: 'text',
+        text: 'Who did you meet? Say their name and where they work, like: Jordan Lee at Figma.',
+      };
+  }
 
   // a keyboard mash, or frustration inside a longer message: a person would answer it, not offer a menu
   {
