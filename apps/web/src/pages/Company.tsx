@@ -202,6 +202,8 @@ export function CompanyPage() {
       <CompanyBackLink />
       <StepDrawers />
       <PageHeader
+        // the five status chips are wider than a phone leaves beside the name: they take their own row there
+        stack
         title={
           <span className="inline-flex items-center gap-3">
             <CompanyLogo name={org.name} orgId={org.id} size={32} decorative />

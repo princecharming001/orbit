@@ -142,13 +142,14 @@ export function ChatHome() {
       )}
     </div>
   );
-  // in a conversation the pill sits in a row above the thread; on phones it shrinks to its icon
-  const temporaryPill = (compact = false) => (
+  // in a conversation the pill sits in a row above the thread; it keeps its word on a phone too (the icon alone is not
+  // a word a student knows)
+  const temporaryPill = () => (
     <button
       type="button"
       className={cx(
         'glass glass-hover h-10 rounded-[6px] inline-flex items-center justify-center gap-2 text-[13.5px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-        compact ? 'w-10 sm:w-auto sm:px-3.5' : 'px-3.5',
+        'px-3.5',
         // on, it is filled so the mode is plain at a glance
         thread.temporary ? 'bg-ink! border-ink! text-white hover:bg-ink-2!' : 'text-ink-2',
       )}
@@ -171,8 +172,7 @@ export function ChatHome() {
       }
       data-testid="temporary-toggle"
     >
-      <CircleDashed size={16} aria-hidden />{' '}
-      <span className={compact ? 'max-sm:sr-only' : undefined}>Temporary</span>
+      <CircleDashed size={16} aria-hidden /> <span>Temporary</span>
     </button>
   );
   if (!inConversation)
@@ -315,7 +315,7 @@ export function ChatHome() {
       data-testid="chat-thread"
     >
       {/* its own row above the thread, so it never sits on top of a card as the thread scrolls under it */}
-      <div className="shrink-0 flex justify-end px-4 sm:px-6 pt-3 sm:pt-4 pb-1">{temporaryPill(true)}</div>
+      <div className="shrink-0 flex justify-end px-4 sm:px-6 pt-3 sm:pt-4 pb-1">{temporaryPill()}</div>
       <div
         ref={scrollRef}
         onScroll={onScroll}

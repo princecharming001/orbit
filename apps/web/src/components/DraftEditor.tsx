@@ -1214,7 +1214,12 @@ export function DraftEditor({
           />
         )}
       </div>
-      <div className="mt-3 flex items-center gap-3 text-[12px] text-ink-3 flex-wrap">
+      {/* on a phone the row stays at the foot of the screen while a long draft is read, so Send is never below the
+          fold (CA-23); it settles back into place when the draft ends */}
+      <div
+        className="mt-3 flex items-center gap-3 text-[12px] text-ink-3 flex-wrap max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:bg-canvas max-sm:py-2"
+        data-testid="draft-actions"
+      >
         {/* Send first, as in Gmail, with the paperclip beside it */}
         <span className="flex items-center gap-2">
           {primaryButton}
