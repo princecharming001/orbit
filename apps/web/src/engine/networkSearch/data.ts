@@ -40,6 +40,49 @@ function fromWire(f: CompanyFactWire): CompanyFact {
   return f.source === 'linkedin' && f.teamSize !== undefined ? { ...f, sizeFromLinkedIn: true } : { ...f };
 }
 
+/**
+ * Whether a page with this Content-Security-Policy may open a connection to `url`: its `connect-src` (or `default-src`
+ * when it has none) lists the origin, `'self'` for this site, a scheme such as `https:`, or `*`. No policy, no limit.
+ * Reads the policy meta tag of the open page unless one is passed.
+ */
+export function pageMayConnect(url: string, policy?: string): boolean {
+  let csp = policy;
+  if (csp === undefined) {
+    try {
+      csp =
+        document.querySelector('meta[http-equiv="Content-Security-Policy" i]')?.getAttribute('content') ??
+        undefined;
+    } catch {
+      return true;
+    }
+  }
+  if (!csp) return true;
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return false;
+  }
+  const directives = new Map<string, string[]>();
+  for (const part of csp.split(';')) {
+    const [name, ...sources] = part.trim().split(/\s+/);
+    if (name && !directives.has(name.toLowerCase())) directives.set(name.toLowerCase(), sources);
+  }
+  const sources = directives.get('connect-src') ?? directives.get('default-src');
+  if (!sources) return true;
+  return sources.some((s) => {
+    const source = s.toLowerCase();
+    if (source === '*') return true;
+    if (source === "'self'") return typeof location !== 'undefined' && target.origin === location.origin;
+    if (/^[a-z][a-z0-9+.-]*:$/.test(source)) return target.protocol === source;
+    try {
+      return new URL(source).origin === target.origin;
+    } catch {
+      return false;
+    }
+  });
+}
+
 async function pullFacts(userId: string, prev: FactsCache | undefined): Promise<FactsCache | undefined> {
   if (isServerUser(userId)) {
     const r = await callApi('/companies/facts', prev?.at ? { since: prev.at } : {});
@@ -51,6 +94,9 @@ async function pullFacts(userId: string, prev: FactsCache | undefined): Promise<
     for (const f of got) byKey.set(`${f.key}|${f.name}`, f);
     return { facts: [...byKey.values()], at: r.value.at, fetchedAt: Date.now() };
   }
+  // the page's own policy decides: a host it does not list is never asked, so a search does not end in a blocked request
+  // (and a console error) every time, and the YC checks rest on headlines alone
+  if (!pageMayConnect(YC_OSS_URL)) return undefined;
   try {
     const res = await fetch(YC_OSS_URL, { headers: { accept: 'application/json' } });
     if (!res.ok) return undefined;
