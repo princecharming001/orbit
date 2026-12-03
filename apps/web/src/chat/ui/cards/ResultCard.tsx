@@ -498,7 +498,21 @@ function DraftsCard({
   const steps = cardSteps('create_drafts', env);
   const skippedLine = skipped.length > 0 && (
     <p className="mt-2 text-[12.5px] text-ink-3" data-testid="drafts-skipped">
-      Skipped {skipped.map((s) => `${s.name} (${s.why})`).join(', ')}.
+      Skipped{' '}
+      {skipped.map((s, i) => (
+        <Frag key={s.id ?? s.name}>
+          {i > 0 && ', '}
+          {s.id ? (
+            <Link to={`/people/${s.id}`} className="underline underline-offset-2 hover:text-ink">
+              {s.name}
+            </Link>
+          ) : (
+            s.name
+          )}{' '}
+          ({s.why})
+        </Frag>
+      ))}
+      .
     </p>
   );
   // what create_drafts wrote: every draft in full, to change and send from here (one by one, or all now)
