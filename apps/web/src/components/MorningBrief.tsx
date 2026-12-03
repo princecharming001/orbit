@@ -285,8 +285,12 @@ export function MorningBrief() {
 
   if (!ready || !user || mode === 'hidden' || !deck || !slide) return null;
   const outcomes = Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.o]));
-  // still to decide: not reached, or skipped (it waits in Drafts too)
-  const left = deck.decisions.filter((s) => !results[s.id] || results[s.id]!.o === 'skipped').length;
+  // still to decide: not reached, or skipped (it waits in Drafts too), and what the deck leaves in Drafts: the same
+  // total the headline says (messages to send and things to decide), less what was done here (audit PL-5)
+  const left =
+    deck.decisions.filter((s) => !results[s.id] || results[s.id]!.o === 'skipped').length +
+    deck.moreInDrafts +
+    (deck.draftsWithoutCard ?? 0);
   if (mode === 'pill')
     return (
       <div
@@ -534,7 +538,7 @@ function Overview({ deck, onLeave }: { deck: MorningDeck; onLeave: (to?: string)
         </p>
       ) : null}
       <div className="mt-5">
-        <WeekPaceCard pace={stats.pace} line={stats.paceLine} />
+        <WeekPaceCard pace={stats.pace} line={stats.paceLine} target={stats.weeklyTarget} />
       </div>
       <div className="grid grid-cols-3 gap-2 mt-2">
         <Stat label="Replies, last day" value={stats.replies} />

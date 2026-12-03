@@ -30,9 +30,21 @@ function useGrown(): boolean {
  * (the tick on the bar), which days carry messages (the dots under it: grey gone by, today green, open to come), and
  * what today needs, in one line.
  */
-export function WeekPaceCard({ pace, line }: { pace: WeekPace; line: string }) {
+export function WeekPaceCard({
+  pace,
+  line,
+  target: saved,
+}: {
+  pace: WeekPace;
+  line: string;
+  /**
+   * The weekly goal the student saved (Settings > Goals). The number shown is always this one: `pace.target` is cut to
+   * the working days left in the first week, which read as a second, smaller goal ("0 / 2" next to "4 a week").
+   */
+  target?: number;
+}) {
   const grown = useGrown();
-  const target = pace.target;
+  const target = saved ?? pace.target;
   const pct = target ? Math.min(1, pace.sent / target) : 0;
   const tick = target ? Math.min(1, pace.expected / target) : 0;
   const status = STATUS[pace.status];

@@ -17,7 +17,7 @@ export interface HomeStatus {
   ready: boolean;
   /** nobody in the account yet */
   empty: boolean;
-  /** how many people have a message waiting on the student today */
+  /** how many messages wait on the student: the Drafts badge's number (engine/waiting.ts `count`) */
   waiting: number;
   /** LinkedIn is in (an export uploaded, or connected live) */
   linkedin: boolean;
@@ -61,7 +61,7 @@ export async function readHomeStatus(userId: string, now: Date = new Date()): Pr
   const status: HomeStatus = {
     ready: true,
     empty: people === 0,
-    waiting: waiting.people,
+    waiting: waiting.count,
     linkedin: integrations.some(
       (i) =>
         i.provider === 'linkedin_csv' ||
@@ -79,14 +79,16 @@ export async function readHomeStatus(userId: string, now: Date = new Date()): Pr
 
 const NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
-/** The optional line under the greeting: only when someone is waiting (what to connect is the strip's job). */
+/**
+ * The optional line under the greeting: only when a message is waiting (what to connect is the strip's job). It says
+ * the number the Drafts badge and the To send tab show, in the same unit (messages), so the three never differ
+ * (audit PL-5).
+ */
 export function homeStatusLine(status: HomeStatus): string | undefined {
   if (!status.ready || status.empty || status.waiting <= 0) return undefined;
   const n = status.waiting;
   const count = n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : String(n);
-  return n === 1
-    ? 'One person is waiting on a message from you.'
-    : `${count} people are waiting on a message from you.`;
+  return n === 1 ? 'One message is waiting for you in Drafts.' : `${count} messages are waiting for you in Drafts.`;
 }
 
 export function useHomeStatus(): HomeStatus {

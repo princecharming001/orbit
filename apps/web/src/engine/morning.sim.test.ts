@@ -182,21 +182,30 @@ function check(b: Built, deck: MorningDeck, problem: (what: string, detail?: str
   if (deck.stats.replyRate !== undefined && (deck.stats.replyRate < 0 || deck.stats.replyRate > 100))
     problem('reply rate out of range');
 
-  // the headline says what the deck shows, and nothing more
+  // the headline says the numbers the rest of the app shows (PL-5): the messages are the Drafts badge's, the other
+  // cards are named apart
   const h = deck.headline;
   const n = deck.decisions.length;
-  if (n && !h.startsWith(`${n} thing${n === 1 ? '' : 's'} to decide`))
-    problem('headline miscounts the decisions', h);
-  if (!n && /to decide/.test(h) && !/^Nothing to decide/.test(h))
+  const messages = deck.messagesWaiting ?? 0;
+  const others = expected.filter((s) => !isMessageSuggestion(s.kind)).length;
+  if (messages + others) {
+    if (messages && !h.includes(`${messages} message${messages === 1 ? '' : 's'} to send`))
+      problem('headline miscounts the messages', h);
+    if (!messages && /message/.test(h)) problem('headline promises messages there are none of', h);
+    if (others && !h.includes(`${others} thing${others === 1 ? '' : 's'} to decide`))
+      problem('headline miscounts the questions', h);
+    if (!others && /to decide/.test(h)) problem('headline promises decisions there are none of', h);
+  }
+  if (!n && !messages && /to decide/.test(h) && !/^Nothing to decide/.test(h))
     problem('headline promises decisions there are none of', h);
-  if (n && /^Nothing/.test(h)) problem('headline says nothing is waiting while decisions are', h);
-  if (deck.moreInDrafts && !h.includes(`${deck.moreInDrafts} more in Drafts`))
+  if ((n || messages) && /^Nothing/.test(h)) problem('headline says nothing is waiting while decisions are', h);
+  if (messages + others > n && !h.includes('the rest are in Drafts'))
     problem('headline hides the cards left in Drafts', h);
   if (/chat/.test(h) !== deck.stats.chatsToday > 0) problem('headline and chats today disagree', h);
   if (deck.stats.chatsToday && !h.includes(`${deck.stats.chatsToday} chat`))
     problem('headline miscounts chats', h);
   if (/repl/.test(h) !== deck.stats.replies > 0) problem('headline and replies disagree', h);
-  if (/^Nothing is waiting/.test(h) && (n || deck.stats.replies || deck.stats.chatsToday))
+  if (/^Nothing is waiting/.test(h) && (n || messages || deck.stats.replies || deck.stats.chatsToday))
     problem('headline says nothing is waiting', h);
   if (!b.people.length && !/Add a few people/.test(h))
     problem('an empty account is not told how to start', h);
@@ -216,7 +225,7 @@ function check(b: Built, deck: MorningDeck, problem: (what: string, detail?: str
     const untouched = deck.decisions.filter((s) => !outcomes[s.id]).length;
     if (sum.sent + sum.done + sum.later + sum.skipped + untouched !== deck.decisions.length)
       problem('the last slide does not add up');
-    if (sum.waitingInDrafts !== sum.skipped + untouched + deck.moreInDrafts)
+    if (sum.waitingInDrafts !== sum.skipped + untouched + deck.moreInDrafts + (deck.draftsWithoutCard ?? 0))
       problem('the last slide counts cards put off until tomorrow as waiting in Drafts');
     if (sum.waitingInDrafts && /^Nothing/.test(sum.rest))
       problem('the last slide says nothing is left while cards are');

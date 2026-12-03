@@ -1,5 +1,5 @@
 /**
- * CH-25: the line under the greeting ("Six people are waiting on a message from you") counts what the Drafts badge
+ * CH-25, PL-5: the line under the greeting ("Six messages are waiting for you in Drafts") counts what the Drafts badge
  * counts (engine/waiting.ts), so the two never tell the student different things.
  */
 import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
@@ -74,7 +74,7 @@ describe('the home line and the Drafts badge agree (CH-25)', () => {
     // a card for A, a draft for B, a hand-off for C: three people, and the badge counts three messages
     expect(await waitingCount(U, NOW)).toBe(3);
     expect(status.waiting).toBe(3);
-    expect(homeStatusLine(status)).toBe('Three people are waiting on a message from you.');
+    expect(homeStatusLine(status)).toBe('Three messages are waiting for you in Drafts.');
   });
 
   it('leaves out the drafts of a batch nobody approved yet, as the badge does', async () => {
@@ -93,6 +93,17 @@ describe('the home line and the Drafts badge agree (CH-25)', () => {
     const status = await readHomeStatus(U, NOW);
     expect(await waitingCount(U, NOW)).toBe(1);
     expect(status.waiting).toBe(1);
-    expect(homeStatusLine(status)).toBe('One person is waiting on a message from you.');
+    expect(homeStatusLine(status)).toBe('One message is waiting for you in Drafts.');
+  });
+
+  it('PL-5: two messages for one person are two messages on the home line, as on the badge and the tab', async () => {
+    await db.people.bulkAdd([person('a'), person('b')]);
+    // a card for A, and a draft the student started for A too, and a draft for B
+    await db.suggestions.add(card('s1', 'a'));
+    await db.outbound.bulkAdd([draft('o1', 'a'), draft('o2', 'b')]);
+    const status = await readHomeStatus(U, NOW);
+    expect(await waitingCount(U, NOW)).toBe(3);
+    expect(status.waiting).toBe(3);
+    expect(homeStatusLine(status)).toBe('Three messages are waiting for you in Drafts.');
   });
 });

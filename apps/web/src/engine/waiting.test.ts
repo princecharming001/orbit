@@ -5,8 +5,8 @@
 import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
-import { type MorningOutcome, morningSummary } from './morning';
-import { readWaiting, waitingCount, waitingFrom } from './waiting';
+import { type MorningOutcome, morningHeadline, morningSummary } from './morning';
+import { newestCardsBrief, readWaiting, waitingCount, waitingFrom } from './waiting';
 
 const U = 'u1';
 const NOW = new Date('2026-10-06T10:00:00.000Z');
@@ -129,6 +129,35 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
     expect(w.count).toBe(1);
   });
 
+  it('PL-7: the messages in unapproved batches are summed apart and never counted', () => {
+    const a = Array.from({ length: 3 }, (_, i) => `a${i}`);
+    const b = Array.from({ length: 2 }, (_, i) => `b${i}`);
+    const w = waitingFrom({
+      suggestions: [card('s1', 'x')],
+      outbound: [...a, ...b].map((id) => draft(id, `p-${id}`)),
+      batches: [
+        { id: 'one', name: '3 people, Oct 6', draftIds: a, createdAt: AT },
+        { id: 'two', name: '2 people, Oct 6', draftIds: b, createdAt: AT },
+      ],
+      now: NOW,
+    });
+    expect(w.count).toBe(1);
+    expect(w.batchUnsent).toBe(5);
+    expect(w.batches.map((x) => x.unsent)).toEqual([3, 2]);
+  });
+
+  it('PL-5: a recap brief does not change which cards count as worth sending today', () => {
+    const daily = { kind: 'daily' as const, generatedAt: '2026-10-06T07:00:00.000Z', suggestionIds: ['s1'] };
+    const recap = { kind: 'recap' as const, generatedAt: '2026-10-06T09:00:00.000Z', suggestionIds: [] };
+    expect(newestCardsBrief([daily, recap])).toBe(daily);
+    const rows = {
+      suggestions: [card('s1', 'a'), card('s2', 'b', { deferred: true })],
+      outbound: [],
+      now: NOW,
+    };
+    expect(waitingFrom({ ...rows, latest: newestCardsBrief([daily, recap]) }).count).toBe(1);
+  });
+
   it('waitingCount reads the same number from the database', async () => {
     await wipeDatabase();
     await db.people.bulkAdd([person('a'), person('c')]);
@@ -169,5 +198,30 @@ describe('the morning brief says the same number (PP-05)', () => {
     expect(morningSummary({ decisions, moreInDrafts: 0 }, { a: 'sent' }).rest).toBe(
       'Nothing else is waiting on you.',
     );
+  });
+});
+
+describe('the brief headline reads the Drafts badge number (PL-5)', () => {
+  const base = { shown: 6, chatsToday: 0, replies: 0, peopleCount: 20 };
+
+  it('says the messages and the questions apart, each with its own number', () => {
+    expect(morningHeadline({ ...base, messages: 6, others: 2, shown: 6, chatsToday: 1 })).toBe(
+      '6 messages to send, 2 things to decide, 1 chat today. The first 6 are here, the rest are in Drafts.',
+    );
+    expect(morningHeadline({ ...base, messages: 3, others: 0, shown: 3 })).toBe('3 messages to send.');
+    expect(morningHeadline({ ...base, messages: 0, others: 1, shown: 1 })).toBe('1 thing to decide.');
+  });
+
+  it('a draft with no card still counts as a message to send, though the deck shows fewer', () => {
+    expect(morningHeadline({ ...base, messages: 4, others: 0, shown: 3 })).toBe(
+      '4 messages to send. The first 3 are here, the rest are in Drafts.',
+    );
+  });
+
+  it('the last slide counts the drafts that have no card among those waiting in Drafts', () => {
+    const decisions = [card('a', 'p-a')];
+    const sum = morningSummary({ decisions, moreInDrafts: 0, moreMessages: 0, draftsWithoutCard: 2 }, { a: 'sent' });
+    expect(sum.waitingInDrafts).toBe(2);
+    expect(sum.rest).toBe('2 messages more wait in Drafts whenever you are ready.');
   });
 });

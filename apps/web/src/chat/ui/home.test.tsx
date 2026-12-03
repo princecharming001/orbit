@@ -144,12 +144,12 @@ describe('the home: gentle for an empty account, the full set once there are peo
     expect($('[data-testid="chips"]')?.children).toHaveLength(1);
   });
 
-  it('says how many people are waiting when there is something real to say', async () => {
+  it('says how many messages are waiting when there is something real to say', async () => {
     await db.people.bulkPut([0, 1, 2].map((i) => fixturePerson(i, { userId })));
     await addCards(3);
     await mount();
     expect($('[data-testid="home-status"]')?.textContent).toBe(
-      'Three people are waiting on a message from you.',
+      'Three messages are waiting for you in Drafts.',
     );
   });
 
@@ -335,10 +335,10 @@ describe('home helpers', () => {
     expect(homeStatusLine({ ready: false, empty: true, waiting: 0, ...all })).toBeUndefined();
     expect(homeStatusLine({ ready: true, empty: false, waiting: 0, ...all })).toBeUndefined();
     expect(homeStatusLine({ ready: true, empty: false, waiting: 1, ...all })).toBe(
-      'One person is waiting on a message from you.',
+      'One message is waiting for you in Drafts.',
     );
     expect(homeStatusLine({ ready: true, empty: false, waiting: 12, ...all })).toBe(
-      '12 people are waiting on a message from you.',
+      '12 messages are waiting for you in Drafts.',
     );
     expect(homeStatusLine({ ready: true, empty: true, waiting: 0, ...all })).toBeUndefined();
   });
