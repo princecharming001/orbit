@@ -124,6 +124,7 @@ import {
 } from './shapes';
 import { useStepGo } from './stepGo';
 import { cardSteps } from './steps';
+import { readThread, ThreadCard } from './ThreadCard';
 
 export { GlassCard, hrefLabel, OpenInApp } from './parts';
 export { StrengthBars } from './RoutesPlan';
@@ -259,6 +260,8 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
       return <RolesCard env={env} send={actions.send} />;
     case 'messages':
       return readMessages(d) ? <MessagesCard env={env} send={actions.send} /> : <Summary env={env} />;
+    case 'thread':
+      return readThread(d) ? <ThreadCard env={env} send={actions.send} /> : <Summary env={env} />;
     case 'list':
       return <ListCard env={env} block={block} actions={actions} />;
     case 'needs_confirmation':

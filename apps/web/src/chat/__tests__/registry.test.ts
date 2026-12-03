@@ -102,6 +102,7 @@ describe('every tool parses and executes its example input against the demo', ()
         personId: ids.person.id,
         include: ['facts', 'timeline', 'conversation', 'prep', 'drafts', 'connections', 'notes', 'promises'],
       },
+      show_conversation: { personId: ids.person.id },
       list_drafts: { list: 'all' },
       get_draft: { draftId: ids.draft.id },
       find_routes: { personId: ids.noChat.id },

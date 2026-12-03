@@ -1,5 +1,5 @@
 import type { ChatStage, MessageKind } from '@orbit/core';
-import { findPlaybookSection, mayHoldFacts } from '@orbit/core';
+import { findPlaybookSection, isColdPitch, mayHoldFacts } from '@orbit/core';
 import { flagOffInCode } from '../../engine/flags';
 import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';
@@ -11,7 +11,16 @@ import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork'
 import type { ThreadContext } from './routerThread';
 import { compileSearch } from './searchCompile';
 import { peopleWaiting } from './setup';
-import { answerSocial, isNoise, readSocial, type SmallTalkKit, soundsFrustrated } from './smallTalk';
+import {
+  answerSocial,
+  isNoise,
+  isStrayKey,
+  type Nudge,
+  readSocial,
+  type SmallTalkKit,
+  STRAY_KEY_LINE,
+  soundsFrustrated,
+} from './smallTalk';
 import { fixTypos } from './typos';
 
 /**
@@ -73,6 +82,11 @@ export interface RouterContext {
   firstName?: string;
   /** how many people have a message waiting on the student today (default: counted from `cards`) */
   waiting?: number;
+  /**
+   * People whose newest message is theirs and unanswered (engine/waitingOn.ts), newest first, cold pitches never in
+   * it; `when` is said the way a person would ("today", "yesterday", "3 d ago").
+   */
+  replyWaiting?: { personId: string; name: string; firstName?: string; when: string }[];
   /** what is connected (LinkedIn by export or live, Gmail), when known; the sample student has nothing to set up */
   setup?: { linkedin: boolean; linkedinLive: boolean; google: boolean; demo?: boolean };
   /** the student's active goals (plan 16), for "archive my sales goal" */
@@ -346,6 +360,8 @@ export function fillExamples(text: string, ctx: Pick<RouterContext, 'people' | '
 }
 
 function routeInner(raw: string, ctx: RouterContext): RouterIntent {
+  // one key on its own ("a") is a slip: a short neutral line, never a nudge about someone
+  if (isStrayKey(raw)) return { kind: 'text', text: STRAY_KEY_LINE };
   // small talk is read on the whole message first; a greeting in front of an ask ("yo show my pipeline") drops off
   const social = readSocial(raw);
   if (social.rest) raw = social.rest;
@@ -597,7 +613,23 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       `${statement} Use the + button and choose Import LinkedIn connections.`,
     );
   /** The one most useful thing to do right now, as a sentence, a question and its answers. */
-  const bestMove = () => {
+  const bestMove = (): Nudge => {
+    // one person wrote and waits on the student, and nobody else does: say who, and show what they said right there
+    const wrote = ctx.replyWaiting ?? [];
+    const cardIds = new Set((ctx.cards ?? []).map((c) => c.personId).filter(Boolean));
+    const only = wrote.length === 1 ? wrote[0]! : undefined;
+    if (only && has('show_conversation') && [...cardIds].every((id) => id === only.personId)) {
+      const first = only.firstName || only.name.split(' ')[0] || only.name;
+      return {
+        statement: `${first} wrote to you ${only.when}.`,
+        question: 'Want to reply?',
+        options: [
+          { label: `Reply to ${first}`, message: `Draft a reply to ${only.name}` },
+          { label: 'Not now', message: 'Not now' },
+        ],
+        show: { tool: 'show_conversation', input: { personId: only.personId } },
+      };
+    }
     if (waiting > 0) {
       // one person waiting, and the card says who: their name, the way a friend would say it
       const ids = [...new Set((ctx.cards ?? []).map((c) => c.personId).filter(Boolean))];
@@ -655,7 +687,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       : setupLinkedin(`${lead} ${EMPTY_START}`);
   const casual = text0(raw);
   const closest = [...ctx.people]
-    .filter((p) => p.isHuman && !p.hiddenAt && p.firstName)
+    .filter((p) => p.isHuman && !p.hiddenAt && p.firstName && !isColdPitch(p))
     .sort((x, y) => y.strength - x.strength);
   const move = bestMove();
   const kit: SmallTalkKit = {
@@ -841,6 +873,28 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         );
       if (r.candidates.length) return ambiguous(m[1]!, r.candidates);
       return nobody(m[1]!);
+    }
+  }
+
+  // what someone actually said: their last messages, as a thread card with Reply
+  if (has('show_conversation')) {
+    const m =
+      text.match(
+        /^(?:so |and |ok |okay )?what (?:did|has)\s+(.+?)\s+(?:say|said|write|wrote|send|sent|ask|asked|want|message|reply|replied)(?:\s+(?:me|to me|back))?(?:\s+(?:on linkedin|by email|in (?:the|their|his|her) (?:email|message)))?\s*\??$/i,
+      ) ??
+      text.match(
+        /^(?:show|open|read|pull up|see)\s+(?:me\s+)?(?:my|the|our)?\s*(?:chat|conversation|messages?|thread|emails?|dms?)\s+(?:with|from)\s+(.+?)\s*\??$/i,
+      ) ??
+      text.match(
+        /^(?:what (?:was|is) )?(?:the )?(?:last|latest|newest) (?:message|email|dm|note|reply) (?:from|with)\s+(.+?)\s*\??$/i,
+      ) ??
+      text.match(/^(?:read me|show me)\s+(.+?)(?:'s|’s)\s+(?:message|email|reply|dm)s?\s*\??$/i);
+    if (m) {
+      const r = person(m[1]!);
+      if (r.person)
+        return viaTool('show_conversation', { personId: r.person.id }, undefined, 'show what they said');
+      if (r.candidates.length) return ambiguous(m[1]!, r.candidates);
+      // nobody by that name: the other readings get their turn ("what did people say back" is the replies)
     }
   }
 

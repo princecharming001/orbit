@@ -4,7 +4,8 @@
  * is as current as Gmail itself and costs no Claude; LinkedIn is what the sync stored (the ten-minute poll keeps it
  * current). Each conversation is one row: its newest message from someone else, how many they sent in the window, and
  * the person Orbit knows them as (name, face, LinkedIn page) when the address or member matches.
- * Newsletters and notifications are left out unless asked for. Nothing here logs content, names or addresses.
+ * Newsletters and notifications are left out unless asked for, and so is anyone flagged as a cold pitch unless the
+ * student searched for them. Nothing here logs content, names or addresses.
  */
 
 import type { InboxItem, InboxListRequest, InboxListResponse } from '@orbit/core/server/api';
@@ -94,6 +95,8 @@ interface Known {
   name: string | null;
   photoUrl: string | null;
   linkedinUrl: string | null;
+  /** flagged as a cold pitch */
+  coldPitch?: true;
 }
 
 /** People the student knows by these addresses (person_identities kind email). */
@@ -111,8 +114,10 @@ async function peopleByEmail(
     display_name: string | null;
     photo_url: string | null;
     linkedin_url: string | null;
+    cold_pitch: boolean;
   }>`
-    select pi.value_norm, p.id, p.display_name, p.photo_url, p.linkedin_url
+    select pi.value_norm, p.id, p.display_name, p.photo_url, p.linkedin_url,
+           coalesce(p.cold_pitch->>'verdict' = 'pitch', false) as cold_pitch
       from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
      where pi.user_id = ${userId}::uuid and pi.kind = 'email' and pi.value_norm = any(${emails}::text[])
        and not p.is_self and orbit.person_in_use(p.sources, p.source_account, ${[...hidden]}::text[])`;
@@ -123,6 +128,7 @@ async function peopleByEmail(
         name: r.display_name,
         photoUrl: r.photo_url,
         linkedinUrl: r.linkedin_url,
+        ...(r.cold_pitch ? { coldPitch: true } : {}),
       });
   return out;
 }
@@ -186,7 +192,9 @@ async function readEmail(
     deps.hidden,
   );
   const account = own ? `?authuser=${encodeURIComponent(own)}` : '';
-  const items = threads.map(([threadId, t]): InboxItem => {
+  // someone flagged as a cold pitch is not listed unless the student searched for them (core text/coldPitch.ts)
+  const shown = o.query ? threads : threads.filter(([, t]) => !known.get(t.row.from.email)?.coldPitch);
+  const items = shown.map(([threadId, t]): InboxItem => {
     const p = known.get(t.row.from.email);
     return {
       key: `gmail:${threadId}`,
@@ -255,6 +263,8 @@ async function readLinkedIn(
         left join orbit.people p on p.id = m.from_person_id
        where m.user_id = ${userId}::uuid and m.provider = 'linkedin' and m.direction = 'in'
          and (p.id is null or orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[]))
+         -- a cold pitch is listed only when the student searched for them
+         and (${like}::text is not null or p.id is null or p.cold_pitch->>'verdict' is distinct from 'pitch')
          and m.sent_at >= ${since}::timestamptz
          and (${like}::text is null or m.body_text ilike ${like} or m.snippet ilike ${like}
               or p.display_name ilike ${like})

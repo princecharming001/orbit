@@ -15260,6 +15260,9 @@ var DECISIVE_MORE = [
     "Pitches crypto or trading"
   ]
 ];
+var WEAK_FINANCE = "Sells financial services";
+var WEAK_OWNER = "Writes as if to a business owner";
+var WEAK = /* @__PURE__ */ new Set([WEAK_FINANCE, WEAK_OWNER]);
 var SELLING_MORE = [
   [
     /\bi help (\w+ ){0,3}(companies|founders|businesses|brands|teams|startups|agencies|coaches|creators|professionals|executives|clients|leaders|ceos|students|job ?seekers)\b/i,
@@ -15275,9 +15278,18 @@ var SELLING_MORE = [
   ],
   [/\bbook (a|your) (quick )?(demo|call with (me|us|our team))\b/i, "Asks to book a demo"],
   [
-    /\b(our|my) clients?\b[^.!?\n]{0,80}\b(results?|increase[ds]?|grew|saw|achieved|generated|booked|roi)\b|\bcase stud(y|ies)\b/i,
+    /\b(our|my) clients?\b[^.!?\n]{0,80}(\b(results?|increase[ds]?|grew|saw|achieved|generated|booked|roi|sav(e|ed|es|ing|ings))\b|\$\s?\d)|\bcase stud(y|ies)\b/i,
     "Cites results for clients"
   ],
+  [
+    /\b(investment (opportunit(y|ies)|returns)|wealth (management|building|planning)|financial (planning|plan|advis(or|er|ory)|wellness|independence)|retirement (planning|plans?|accounts?)|life insurance|whole life (policy|insurance)|annuit(y|ies)|tax (strateg(y|ies)|savings|credits?|planning|relief|resolution|deductions)|credit (repair|restoration)|business (funding|loans?|line of credit)|merchant (services|cash advance)|working capital|payment processing)\b/i,
+    WEAK_FINANCE
+  ],
+  [
+    /\b(your|ur) (business|company|startup|firm|brand|practice)\b[^.!?\n]{0,80}\b(grow|scale|save|increase|boost|streamline|fund(ing)?|automate|cut|reduce|lower|maximi[sz]e|optimi[sz]e|protect)\b|\bhelp (you|your (team|business|company|family)) (save|cut|reduce|lower|maximi[sz]e|boost|protect) (\w+ ){0,2}(money|costs?|taxes|revenue|profits?|wealth|savings|income)\b/i,
+    "Offers to save or make your business money"
+  ],
+  [/\b(fellow )?business owners?\b|\bowners like you\b/i, WEAK_OWNER],
   [
     /\b(website (re)?design|app development|mvp development|custom software development|hire (dedicated |remote )?developers|staff augmentation|software outsourcing|nearshore|dedicated development team)\b/i,
     "Sells development work"
@@ -15293,14 +15305,17 @@ var BUMP = /\b(bump(ing)? (this|it|my)|circling back|circle back|just following 
 var PUSHING_MORE = [
   /\bopen to a (quick |brief |short )?(call|chat|conversation|zoom)\b/i,
   /\bdo you have (10|15|20|30) ?min/i,
-  /\b(grab|book) (some )?time (on|in) my calendar\b/i
+  /\b(grab|book) (some )?time (on|in) my calendar\b/i,
+  /\bwould you be (open|interested) (to|in) (a |an )?(quick |brief |short )?(call|chat|conversation|meeting|demo|learning more|hearing more)\b/i,
+  /\bi(?:'d| would) love to (share|show you|walk you through|tell you) (how|what|more)\b/i
 ];
 var SALES_TITLE = /\b(sdr|bdr|sales development|business development (rep|representative|manager|executive|associate)|account executive|sales (manager|director|lead|rep|representative|executive|consultant|specialist)|head of sales|vp,? (of )?sales|growth (hacker|marketer|consultant|partner|strategist|expert)|lead gen(eration)?|demand gen(eration)?|appointment setter|outbound (specialist|expert|consultant)|helping (b2b|saas|founders|companies|businesses|brands|coaches|agencies|startups)|(founder|ceo|owner|director|partner)\b[^|,]{0,40}\b(agency|outsourcing|lead gen\w*|marketing studio|dev shop))\b/i;
 var BRUSH_OFF = /\b(not interested|no thanks|no, thanks|not (a|the) (good )?fit|not looking|not at this time|not right now|unsubscribe|remove me|please stop|stop messaging|i(?:'?m| am) (just )?a student|we(?:'?re| are) all set|i'?ll pass|pass for now)\b/i;
 var words = (t) => t.split(/\s+/).filter(Boolean).length;
 function isBriefReply(text4) {
   const n = words(text4);
-  return n <= 15 || n <= 40 && BRUSH_OFF.test(text4) && !text4.includes("?");
+  const asks = text4.includes("?");
+  return n <= 15 || n <= 20 && !asks || n <= 40 && BRUSH_OFF.test(text4) && !asks;
 }
 function openingKey(text4) {
   const body2 = text4.toLowerCase().replace(/^\s*(hi|hey|hello|dear|good (morning|afternoon|evening))\b[^\n,!.]{0,40}[,!.\n]/, "").replace(/https?:\/\/\S+/g, " ").replace(/[0-9]+/g, "#").replace(/[^a-z#\s]/g, " ").replace(/\s+/g, " ").trim();
@@ -15316,6 +15331,7 @@ function coldPitchVerdict(inp) {
   if (outs.length >= 3 || outs.some((m) => !isBriefReply(m.text ?? ""))) return NONE;
   const decisive = [];
   const selling = [];
+  const weak = [];
   const support = [];
   const add2 = (list3, why) => {
     if (!list3.includes(why)) list3.push(why);
@@ -15327,7 +15343,7 @@ function coldPitchVerdict(inp) {
     const text4 = (m.text ?? "").slice(0, READ2);
     for (const [re, why] of SELLING) if (re.test(text4)) add2(DECISIVE.includes(why) ? decisive : selling, why);
     for (const [re, why] of DECISIVE_MORE) if (re.test(text4)) add2(decisive, why);
-    for (const [re, why] of SELLING_MORE) if (re.test(text4)) add2(selling, why);
+    for (const [re, why] of SELLING_MORE) if (re.test(text4)) add2(WEAK.has(why) ? weak : selling, why);
     if (PUSHING.some((re) => re.test(text4)) || PUSHING_MORE.some((re) => re.test(text4))) pushing = true;
   }
   let bumps = 0;
@@ -15338,15 +15354,28 @@ function coldPitchVerdict(inp) {
   if (bumps >= 1 && bumped || bumps >= 2) add2(support, "Kept writing with no answer");
   if (SALES_TITLE.test(`${inp.title ?? ""} | ${inp.headline ?? ""}`)) add2(support, "Works in sales");
   if (inbound.some((m) => m.inmail)) add2(support, "Came as an InMail");
+  if ((inp.sameOpeningElsewhere ?? 0) >= 2) add2(support, "Sent the same words to other people");
+  const unanswered = [
+    "Kept writing with no answer",
+    "Came as an InMail",
+    "Sent the same words to other people"
+  ];
+  if (selling.length || weak.length >= 2 || support.some((r) => unanswered.includes(r)))
+    for (const why of weak) add2(selling, why);
   if (inp.connectedAt && selling.length && new Date(inbound[0].at).getTime() - new Date(inp.connectedAt).getTime() < 2 * 864e5 && new Date(inbound[0].at).getTime() >= new Date(inp.connectedAt).getTime() - 36e5)
     add2(support, "Pitched right after connecting");
-  if ((inp.sameOpeningElsewhere ?? 0) >= 2) add2(support, "Sent the same words to other people");
   const pitch = decisive.length > 0 || selling.length >= 2 || selling.length === 1 && support.length >= 1 || // no selling words, but every other sign: a sales title, a call pushed, bumps or a template
   support.includes("Works in sales") && pushing && (support.includes("Kept writing with no answer") || support.includes("Sent the same words to other people"));
   const reasons = [...decisive, ...selling, ...support].slice(0, 4);
-  if (pitch) return { pitch: true, unsure: false, reasons };
-  const unsure = selling.length === 1 || support.length >= 2;
-  return { pitch: false, unsure, reasons: unsure ? reasons : [] };
+  const sells = decisive.length + selling.length + weak.length > 0;
+  if (pitch) return { pitch: true, unsure: false, reasons, sells };
+  const unsure = selling.length === 1 || weak.length > 0 || support.length >= 2;
+  return {
+    pitch: false,
+    unsure,
+    reasons: unsure ? [.../* @__PURE__ */ new Set([...reasons, ...weak])].slice(0, 4) : [],
+    sells
+  };
 }
 function isColdPitch(p2) {
   return p2?.coldPitch?.verdict === "pitch";

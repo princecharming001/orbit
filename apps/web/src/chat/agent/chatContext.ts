@@ -12,6 +12,7 @@
  */
 import MiniSearch from 'minisearch';
 import { db } from '../../db/schema';
+import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { neutralizeTags } from '../../integrations/anthropic';
 import type { ChatAction, ChatConversation, ChatMessage } from '../types';
 import { isOrbitNote, isOrbitText } from './orbitNote';
@@ -148,7 +149,10 @@ export function earlierChatsLine(
 export const ACTIVITY_DAYS = 14;
 const ACTIVITY_ROWS = 6;
 
-/** Who the student wrote to lately and who wrote back: names, channels and days only, never anyone's words. */
+/**
+ * Who the student wrote to lately and who wrote back: names, channels and days only, never anyone's words. Cold pitches
+ * are left out: Orbit never brings them up on its own.
+ */
 export async function recentActivityLine(
   userId: string,
   now: Date,
@@ -207,8 +211,16 @@ export async function recentActivityLine(
         channel: o.channel === 'linkedin' ? 'LinkedIn' : 'email',
       });
   }
-  const sent = [...sentBy.values()].sort((a, b) => b.at.localeCompare(a.at));
-  const heard = latest('inbound');
+  // a cold pitch (flagged, or reading as selling) is never raised on Orbit's own: not here, so the model cannot name
+  // them as someone who wrote or is waiting (engine/coldPitch.ts)
+  const quiet = await notVolunteeredAmong(userId, [
+    ...sentBy.keys(),
+    ...latest('inbound').map((r) => r.personId),
+  ]);
+  const sent = [...sentBy.values()]
+    .filter((r) => !quiet.has(r.personId))
+    .sort((a, b) => b.at.localeCompare(a.at));
+  const heard = latest('inbound').filter((r) => !quiet.has(r.personId));
   if (!sent.length && !heard.length) return undefined;
   const heardAt = new Map(heard.map((r) => [r.personId, r.at]));
   const sentAt = new Map(sent.map((r) => [r.personId, r.at]));
@@ -223,7 +235,7 @@ export async function recentActivityLine(
   });
   const more = (n: number) => (n > ACTIVITY_ROWS ? ` (+${n - ACTIVITY_ROWS} more)` : '');
   return [
-    `Recent messages, last ${ACTIVITY_DAYS} days (names and days only; call get_person for what was said).`,
+    `Recent messages, last ${ACTIVITY_DAYS} days (names and days only; call show_conversation for what was said).`,
     sentBits.length
       ? `Student wrote to: ${sentBits.join('; ')}${more(sent.length)}.`
       : 'Student wrote to nobody.',

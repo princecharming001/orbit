@@ -1,8 +1,11 @@
 import { db } from '../../db/schema';
+import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { DEMO_USER_ID } from '../../engine/demo';
 import { activeGoals } from '../../engine/goals';
 import { recentPaths } from '../../engine/paths';
+import { waitingOnYou } from '../../engine/waitingOn';
 import { isServerUser } from '../../integrations/orbitApi';
+import { ago } from './chatContext';
 import { chatModeNote, SETTINGS_ROUTE } from './mode';
 import type { RouterContext } from './router';
 import { peopleWaitingNow } from './setup';
@@ -48,6 +51,10 @@ async function companiesFor(userId: string): Promise<string[]> {
   return [...names];
 }
 
+/** "3 d ago" said in words: "3 days ago". */
+const saidWhen = (s: string) =>
+  s.replace(/^(\d+) d ago$/, '$1 days ago').replace(/^(\d+) wk ago$/, '$1 weeks ago');
+
 /** The open cards, unsent drafts and next booked chat the router can name. */
 async function routerExtras(userId: string, now: Date) {
   const [cards, drafts, events, briefs, integrations] = await Promise.all([
@@ -73,10 +80,20 @@ async function routerExtras(userId: string, now: Date) {
     (i) => i.provider === 'linkedin_live' && i.status !== 'revoked' && !!i.externalAccountId,
   );
   const latestBrief = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+  // a cold pitch is never named or counted as waiting: Orbit does not bring them up on its own
+  const quiet = await notVolunteeredAmong(
+    userId,
+    cards.map((c) => c.personId),
+  ).catch(() => new Set<string>());
+  const open = cards.filter((c) => !c.personId || !quiet.has(c.personId));
+  const [wrote, user] = await Promise.all([
+    waitingOnYou(userId, now, { limit: 6 }).catch(() => []),
+    db.users.get(userId),
+  ]);
   const next = events.sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
   const nextChat = next?.chatId ? await db.chats.get(next.chatId) : undefined;
   return {
-    cards: cards
+    cards: open
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((c) => ({ id: c.id, personId: c.personId, kind: c.kind })),
     drafts: drafts
@@ -94,7 +111,13 @@ async function routerExtras(userId: string, now: Date) {
     goals: (await activeGoals(userId)).map((g) => ({ id: g.id, kind: g.kind, title: g.title })),
     paths: recentPaths(),
     account: isServerUser(userId),
-    waiting: peopleWaitingNow(cards, latestBrief, now),
+    waiting: peopleWaitingNow(open, latestBrief, now),
+    replyWaiting: wrote.map((w) => ({
+      personId: w.personId,
+      name: w.name,
+      firstName: w.firstName,
+      when: saidWhen(ago(w.at, now, user?.timezone || undefined)),
+    })),
     // what is connected, the same way the snapshot's Setup line counts it
     setup: {
       linkedin: live || integrations.some((i) => i.provider === 'linkedin_csv'),
