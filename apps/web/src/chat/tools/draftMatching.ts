@@ -160,7 +160,7 @@ export const draftToMatching = defineTool({
           ...none,
           nextStep: `Say in one line that nobody they know fits, and offer to find ${who} beyond their network (find_people). Draft nothing.`,
         },
-        `Nobody in your network fits ${who} yet, so there is nobody to draft to.`,
+        `No ${who} in your network yet, so there is nobody to draft to.`,
       );
     }
     const known = candidates.filter((c) => (people.get(c.personId)?.strength ?? 0) >= KNOWN).length;
@@ -193,7 +193,8 @@ export const draftToMatching = defineTool({
     // the channel the drafts are on, said once: the one asked for, or the one they all share
     const shared =
       channel ?? (rows.every((r) => r.channel === rows[0]?.channel) ? rows[0]?.channel : undefined);
-    const label = shared ? `${CHANNEL_LABELS[shared]} ` : '';
+    // "3 LinkedIn drafts", "3 email drafts": a name keeps its capital, a common word does not
+    const label = shared ? `${shared === 'gmail' ? 'email' : CHANNEL_LABELS[shared]} ` : '';
     // a draft that could not go on the channel asked for says so by name; a connection note says so on the draft
     const offChannel = rows.filter((r) => channel && r.channel !== channel && r.note);
     const line = [

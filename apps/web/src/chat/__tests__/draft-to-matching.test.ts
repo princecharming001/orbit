@@ -286,7 +286,7 @@ describe('without a key: the ask is answered with the drafts and nothing else', 
     const drafts = await draftsOf(emails.envs[0]!);
     expect(drafts.length).toBe(3);
     expect(new Set(drafts.map((d) => d.channel))).toEqual(new Set(['gmail']));
-    expect(emails.text).toBe('3 Email drafts for the consultants you know, closest first.');
+    expect(emails.text).toBe('3 email drafts for the consultants you know, closest first.');
   });
 
   it('nobody fits and nobody is near: one honest line, no drafts, no table', async () => {
@@ -296,9 +296,7 @@ describe('without a key: the ask is answered with the drafts and nothing else', 
       makeCtx(user, { caller: 'router' }),
     );
     expect(env.kind, env.summary).toBe('text');
-    expect(env.summary).toBe(
-      'Nobody in your network fits people at Zzyzx Labs yet, so there is nobody to draft to.',
-    );
+    expect(env.summary).toBe('No people at Zzyzx Labs in your network yet, so there is nobody to draft to.');
   });
 });
 
