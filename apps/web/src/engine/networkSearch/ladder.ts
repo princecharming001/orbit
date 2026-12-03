@@ -43,6 +43,8 @@ export interface Ladder {
   rungs: LadderRung[];
   /** someone in rung 1 or 2 nearly fits; otherwise only people who could introduce the student */
   nearFit: boolean;
+  /** which part of the ask nobody fits, counted one requirement at a time ("Nobody you know went to Berkeley. 11 are at Stripe.") */
+  missed?: string;
 }
 
 export const RUNG_LABELS: Record<LadderTier, string> = {
@@ -322,6 +324,7 @@ async function connectors(
   world: SearchWorld,
   skip: Set<string>,
   max = CONNECTORS,
+  about?: string,
 ): Promise<LadderRow[]> {
   const edges = await db.edges
     .where('userId')
@@ -348,13 +351,15 @@ async function connectors(
     if (broad) reasons.push(broad[1]);
     else if (deg >= 6) reasons.push(`they connect to ${deg} people in your network`);
     else if (p.isAlumni) reasons.push('they went to your school');
+    // the reason is about the ask: why this person might know the one the student is after
+    const why = reasons.join('; ');
     scored.push({
       personId: p.id,
       name: p.displayName,
       title: p.currentTitle,
       company: p.currentOrganizationRaw,
       tier: 'connector',
-      why: reasons.join('; '),
+      why: about ? `${why}, so they may know ${about}` : why,
       warmth: band,
       score,
     });
@@ -363,6 +368,159 @@ async function connectors(
     .sort((a, b) => b.score - a.score)
     .slice(0, max)
     .map(({ score: _s, ...r }) => r);
+}
+
+// ---------- what could not be matched (CH-09) ----------
+
+/** One thing an ask requires, as a search of its own, and how it reads after "you know": "is at Stripe". */
+interface AskPart {
+  /** after "Nobody you know ..." and, for a count, after "3 ..." */
+  one: string;
+  many: string;
+  sub: QuerySpec;
+}
+
+const NOUN_OF: Partial<Record<string, string>> = {
+  product: 'a PM',
+  engineering: 'an engineer',
+  investing: 'an investor',
+  design: 'a designer',
+  banking: 'a banker',
+  consulting: 'a consultant',
+  people_recruiting: 'a recruiter',
+  marketing: 'in marketing',
+  sales: 'in sales',
+  legal: 'a lawyer',
+  research: 'a researcher',
+};
+
+const orList = (xs: readonly string[]) => xs.join(' or ');
+const plural = (noun: string) =>
+  noun.startsWith('a ') || noun.startsWith('an ') ? noun.replace(/^an? /, '').replace(/$/, 's') : noun;
+
+/** Each requirement of the ask on its own, so each can be counted: the company, the kind of work, the school, the place. */
+export function partsOf(spec: QuerySpec): AskPart[] {
+  const parts: AskPart[] = [];
+  const base = { ask: spec.ask };
+  for (const p of (spec.positions ?? []).filter((x) => !x.negate)) {
+    const past = p.when === 'past';
+    const company = p.company;
+    if (company?.yc) {
+      const role = p.role?.founder ? 'a YC founder' : 'at a YC company';
+      parts.push({
+        one: `is ${role}`,
+        many: p.role?.founder ? 'are YC founders' : 'are at YC companies',
+        sub: { ...base, positions: [{ ...p, role: p.role?.founder ? p.role : undefined }] },
+      });
+    } else if (p.role?.founder) {
+      parts.push({
+        one: 'is a founder',
+        many: 'are founders',
+        sub: { ...base, positions: [{ role: p.role, when: p.when }] },
+      });
+    }
+    if (company?.names?.length) {
+      const where = orList(company.names);
+      parts.push({
+        one: past ? `used to work at ${where}` : `is at ${where}`,
+        many: past ? `used to work at ${where}` : `are at ${where}`,
+        sub: { ...base, positions: [{ company: { names: company.names }, when: p.when }] },
+      });
+    }
+    const role = p.role;
+    if (role && !role.founder && (role.families?.length || role.titles?.length)) {
+      const family = role.families?.find((f) => NOUN_OF[f]);
+      const title = role.titles?.[0];
+      const noun = family
+        ? NOUN_OF[family]!
+        : title
+          ? `${/^[aeiou]/i.test(title) ? 'an' : 'a'} ${title}`
+          : undefined;
+      if (noun) {
+        const inField = noun.startsWith('in ');
+        parts.push({
+          one: inField ? `works ${noun}` : `is ${noun}`,
+          many: inField ? `work ${noun}` : `are ${plural(noun)}`,
+          sub: { ...base, positions: [{ role, when: p.when }] },
+        });
+      }
+    }
+  }
+  for (const s of (spec.schools ?? []).filter((x) => !x.negate)) {
+    const where = orList(s.names);
+    parts.push({
+      one: `went to ${where}`,
+      many: `went to ${where}`,
+      sub: { ...base, schools: [{ names: s.names }] },
+    });
+  }
+  for (const pl of (spec.places ?? []).filter((x) => !x.negate)) {
+    const where = orList(pl.names);
+    parts.push({
+      one: `is in ${where}`,
+      many: `are in ${where}`,
+      sub: { ...base, places: [{ names: pl.names }] },
+    });
+  }
+  if (spec.keywords && !spec.keywords.negate && spec.keywords.terms.length) {
+    const what = orList(spec.keywords.terms.slice(0, 2));
+    parts.push({
+      one: `works in ${what}`,
+      many: `work in ${what}`,
+      sub: { ...base, keywords: { terms: spec.keywords.terms } },
+    });
+  }
+  const quiet = spec.relationship?.quietForDays;
+  if (quiet) {
+    const span = quiet >= 365 ? 'a year' : quiet >= 60 ? `${Math.round(quiet / 30)} months` : `${quiet} days`;
+    parts.push({
+      one: `has been out of touch for ${span}`,
+      many: `have been out of touch for ${span}`,
+      sub: { ...base, relationship: { quietForDays: quiet } },
+    });
+  }
+  return parts;
+}
+
+/** Who the ask is after, as a person to know: "a YC founder", "someone at Stripe", "someone who went to Berkeley". */
+export function aboutOf(spec: QuerySpec): string | undefined {
+  const first = partsOf(spec)[0]?.one;
+  if (!first || /out of touch/.test(first)) return undefined;
+  if (/^is an? /.test(first)) return first.replace(/^is /, '');
+  if (/^is /.test(first)) return `someone ${first.replace(/^is /, '')}`;
+  return `someone who ${first}`;
+}
+
+/**
+ * Which part of an ask nobody you know fits, in plain words: "Nobody you know went to Berkeley. 11 are at Stripe, and
+ * 3 are in San Francisco." Counted on the same people the search read, one requirement at a time. Undefined when there
+ * is nothing to say (a single requirement that people do meet, or an ask with no parts to count).
+ */
+export function explainMiss(set: SearchSet, world: SearchWorld): string | undefined {
+  const parts = partsOf(set.spec);
+  if (!parts.length) return undefined;
+  const counted = parts.map((p) => {
+    const r = runSpec(p.sub, world.docs, world.ctx, { judged: set.judged });
+    return { ...p, n: r.counts.strong + r.counts.likely };
+  });
+  const none = counted.filter((p) => p.n === 0);
+  const some = counted.filter((p) => p.n > 0);
+  const countLine = (list: typeof counted) =>
+    list.map((p) => `${p.n} ${p.n === 1 ? p.one : p.many}`).join(', ');
+  if (none.length) {
+    const said =
+      none.length === 1
+        ? none[0]!.one
+        : `${none
+            .slice(0, -1)
+            .map((p) => p.one)
+            .join(', ')} or ${none.at(-1)!.one}`;
+    const head = `Nobody you know ${said}.`;
+    return some.length ? `${head} ${countLine(some)}.` : head;
+  }
+  if (some.length === 1) return `Nobody you know fits that, though ${countLine(some)}.`;
+  const all = some.length === 2 ? 'both' : `all ${some.length}`;
+  return `Nobody you know fits all of it. ${countLine(some)}, but none ${all === 'both' ? 'is both' : `is all ${some.length}`}.`;
 }
 
 /**
@@ -391,7 +549,8 @@ export async function climbLadder(
   const nearFit = rungs.some((r) => r.tier === 'related' || r.tier === 'former');
   const listed = rungs.reduce((n, r) => n + r.rows.length, 0);
   // someone to ask is always worth a line; fewer when the rungs above already show people
-  if (listed < 6) push('connector', await connectors(user.id, world, shown, listed ? 2 : CONNECTORS));
+  if (listed < 6)
+    push('connector', await connectors(user.id, world, shown, listed ? 2 : CONNECTORS, aboutOf(set.spec)));
   // a card the student reads at a glance: the best tiers first, LADDER_ROWS people in all
   let room = LADDER_ROWS;
   const kept = rungs
@@ -401,7 +560,7 @@ export async function climbLadder(
       return { ...r, rows };
     })
     .filter((r) => r.rows.length);
-  return { topic, rungs: kept, nearFit };
+  return { topic, rungs: kept, nearFit, missed: explainMiss(set, world) };
 }
 
 // own keys only: a word like "constructor" or "toString" in someone's data must not find a built-in

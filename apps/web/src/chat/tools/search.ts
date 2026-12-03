@@ -411,12 +411,27 @@ async function tableData(o: Outcome, ladder?: Ladder) {
     /** someone in a related field or who used to work there: close to a match, not only someone to ask */
     nearFit: ladder?.nearFit,
     fallback: await fallbackSections(ladder),
+    /** which part of the ask nobody fits ("Nobody you know went to Berkeley. 11 are at Stripe."), when nobody fits */
+    missed: ladder?.missed,
+    /** a filter the list was cut by that nothing in it shows ("Only people you have not talked to in a year.") */
+    applied: appliedLine(o.set.spec),
     /** the reply line of an ask about who someone is, read from names ("10 people at Berkeley you know whose ...") */
     nameRead: undefined as string | undefined,
   };
 }
 
 const nameWord = whoWord;
+
+/** What a filter on the student's own contact did to the list, said once under the heading so it is never a guess. */
+function appliedLine(spec: QuerySpec): string | undefined {
+  const quiet = spec.relationship?.quietForDays;
+  if (quiet) {
+    const span = quiet >= 365 ? 'a year' : quiet >= 60 ? `${Math.round(quiet / 30)} months` : `${quiet} days`;
+    return `Only people you have not talked to in ${span}.`;
+  }
+  if (spec.relationship?.everTalked === false) return 'Only people you have never talked to.';
+  return undefined;
+}
 
 const ROLE_NOUN: Partial<Record<string, string>> = {
   product: 'PMs',
@@ -522,11 +537,11 @@ function countsLine(d: TableData): string {
   const likely = c.likely;
   // plan 36: an empty answer is never the whole answer; the next tier comes first
   if (!sure && !likely && d.fallback?.length)
-    return `No exact match for ${d.topic ?? 'that'} yet. Closest: ${fallbackLine(d)}.`;
+    return `${d.missed ?? `No exact match for ${d.topic ?? 'that'} yet.`} Closest: ${fallbackLine(d)}.`;
   const parts: string[] = [];
   if (sure) parts.push(`${sure} ${sure === 1 ? 'person matches' : 'people match'}`);
   if (likely) parts.push(`${likely} likely`);
-  if (!sure && !likely) parts.push('No exact match in your network yet');
+  if (!sure && !likely) parts.push(d.missed?.replace(/\.$/, '') ?? 'No exact match in your network yet');
   let s = parts.join(', ');
   // who could not be checked stays out of the answer when someone matched: the student asked who fits
   if (!sure && !likely && d.unknownBy[0])
