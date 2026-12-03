@@ -438,8 +438,8 @@ describe('buttons typed work like the buttons (CA-11)', () => {
   it('"Find a route to a company" asks which company with real choices', () => {
     const r = run('Find a route to a company', {
       targets: [
-        { name: 'Stripe', priority: 1 },
-        { name: 'Ramp', priority: 2 },
+        { id: 'tc1', name: 'Stripe', priority: 1 },
+        { id: 'tc2', name: 'Ramp', priority: 2 },
       ],
     });
     expect(toolOf(r)).toBe('offer_choices');
