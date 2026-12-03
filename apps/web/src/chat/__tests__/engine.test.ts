@@ -77,7 +77,7 @@ describe('mode', () => {
   it('is router without a key, with a note that points at Settings, and llm once a key is saved', () => {
     expect(engine.mode()).toBe('router');
     expect(engine.modeNote()).toMatchObject({ href: '/settings/integrations' });
-    expect(engine.modeNote()?.text).toMatch(/Without a Claude key/);
+    expect(engine.modeNote()?.text).toMatch(/Claude is not set up in this copy of Orbit/);
     expect(engine.modeNote()?.text).not.toMatch(/[—–!]/);
     writePrefs({ anthropicApiKey: 'sk-ant-test' });
     expect(engine.mode()).toBe('llm');
