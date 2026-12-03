@@ -45,6 +45,34 @@ export interface ThreadConversation {
 }
 
 /** The thread: a Today divider, user bubbles on the right, assistant text and cards on the left. */
+/** a message this long is a paste: the bubble shows the start, and "Show more" opens the rest */
+export const LONG_MESSAGE = 400;
+
+export function UserBubble({ text }: { text: string }) {
+  const long = text.length > LONG_MESSAGE;
+  const [open, setOpen] = useState(false);
+  const shown = long && !open ? `${text.slice(0, LONG_MESSAGE).trimEnd()}...` : text;
+  return (
+    <div
+      className="max-w-[85%] rounded-[8px] px-4 py-2.5 whitespace-pre-wrap break-words bg-[rgba(14,20,36,0.06)]"
+      data-testid="turn-user"
+    >
+      {shown}
+      {long && (
+        <button
+          type="button"
+          className="mt-1.5 block text-[12.5px] font-medium text-ink-2 underline decoration-[#cfcdc9] underline-offset-4 hover:text-ink hover:decoration-ink"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          data-testid="turn-user-more"
+        >
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Thread({
   turns,
   actions,
@@ -89,12 +117,7 @@ export function Thread({
               )}
               {t.role === 'user' ? (
                 <div className="flex justify-end">
-                  <div
-                    className="max-w-[85%] rounded-[8px] px-4 py-2.5 whitespace-pre-wrap break-words bg-[rgba(14,20,36,0.06)]"
-                    data-testid="turn-user"
-                  >
-                    {withoutRefs(t.text)}
-                  </div>
+                  <UserBubble text={withoutRefs(t.text)} />
                 </div>
               ) : t.role === 'assistant' ? (
                 <Assistant

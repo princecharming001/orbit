@@ -282,7 +282,11 @@ describe('every tool parses and executes its example input against the demo', ()
       expect(env.summary.trim().length, `${name} summary`).toBeGreaterThan(0);
       expect(env.summary, `${name} summary has a dash`).not.toMatch(DASHES);
       expect(env.summary, `${name} summary shouts`).not.toMatch(/!/);
-      if (spec.kind === 'risky') {
+      if (name === 'disconnect_google') {
+        // the demo has no Google account: nothing to disconnect, so nothing to approve (CA-22)
+        expect(env.kind, `${name}: ${env.summary}`).toBe('text');
+        expect(env.summary).toMatch(/nothing to disconnect/);
+      } else if (spec.kind === 'risky') {
         expect(env.kind, `${name}: ${env.summary}`).toBe('needs_confirmation');
         expect(env.confirmationId).toMatch(/^conf_/);
       } else {

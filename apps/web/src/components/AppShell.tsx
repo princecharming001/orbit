@@ -26,6 +26,7 @@ import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 're
 import { useChatEngine } from '../chat/engineContext';
 import type { ChatConversation } from '../chat/types';
 import { withoutRefs } from '../chat/ui/cards/next';
+import { sentenceCase, tidyRecent } from '../chat/ui/recentChats';
 import { anyTurnRunning, isRunning, threadActions, useThread } from '../chat/ui/threadStore';
 import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
@@ -893,7 +894,7 @@ function Recent({
       Yesterday: [],
       Earlier: [],
     };
-    for (const c of items ?? []) {
+    for (const c of tidyRecent(items ?? [], thread.conversation?.id)) {
       if (c.pinnedAt) {
         g.Pinned.push(c);
         continue;
@@ -902,7 +903,7 @@ function Recent({
       g[d <= 0 ? 'Today' : d === 1 ? 'Yesterday' : 'Earlier'].push(c);
     }
     return g;
-  }, [items]);
+  }, [items, thread.conversation?.id]);
   const toast = useToast();
   const open = async (id: string) => {
     try {
@@ -974,7 +975,7 @@ function Recent({
                               : 'h-8 text-[13.5px] group-hover:pr-24 group-focus-within:pr-24',
                             thread.conversation?.id === c.id && 'bg-[#f0efed] text-ink font-medium',
                           )}
-                          title={withoutRefs(c.title)}
+                          title={sentenceCase(withoutRefs(c.title))}
                           data-testid="recent-item"
                         >
                           {isRunning(c.id) && !watching(c.id) && (
@@ -984,7 +985,7 @@ function Recent({
                               data-testid="recent-running"
                             />
                           )}
-                          {withoutRefs(c.title)}
+                          {sentenceCase(withoutRefs(c.title))}
                         </button>
                         <span
                           className={cx(

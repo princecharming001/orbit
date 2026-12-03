@@ -1,6 +1,6 @@
 import type { MessageKind } from '@orbit/core';
 import type { MatchablePerson } from './people-match';
-import type { RouterContext, RouterIntent } from './router';
+import { type RouterContext, type RouterIntent, routeUtterance } from './router';
 import { companyIn, usableCompany } from './routerAsks';
 import { NOTHING_TO_CONFIRM } from './routerFollowUp';
 import { mentioned, whenFrom } from './routerMore';
@@ -97,6 +97,65 @@ export function routeWriting(
     return (ctx.thread?.list?.length ?? 0) > 1
       ? { kind: 'text', text: 'Which one? Tap a name in the list above, or say their full name.' }
       : { kind: 'text', text: 'There is nothing to switch yet. Say who you mean, like: write to {name}.' };
+
+  // ---- the AI is off: "turn on the AI" goes to its setting, with a button ----
+  if (
+    /^(?:please |can you |could you |how do i |how can i |i want to |i'?d like to |let'?s )?(?:turn|switch|enable|activate|set up|start) (?:on |up )?(?:the |your |orbit'?s )?(?:ai|claude|smart mode|the model)(?: on| up)?(?: please)?$/.test(
+      clean,
+    ) &&
+    has('open_page')
+  )
+    return viaTool(
+      'open_page',
+      { page: 'settings', setting: 'claude' },
+      'The AI turns on in Settings, under Integrations. Add your key there.',
+      'open the AI setting',
+    );
+
+  // ---- changes to a draft on screen: the rules can shorten it, but only the AI rewrites, so say that once ----
+  {
+    const draftShown = !!(ctx.thread?.drafts?.length || ctx.thread?.lastKind === 'draft');
+    if (draftShown) {
+      const rewrite =
+        /^(?:(?:can|could|would) you )?(?:please )?(?:make (?:it|this|that|the (?:draft|message|email|note)) |sound |rewrite it |reword it |rephrase it )?(?:a (?:bit|little|lot) |much |way |slightly )?(?:warmer|friendlier|punchier|funnier|simpler|softer|stronger|longer|more (?:casual|direct|formal|personal|polite|professional|confident|enthusiastic|friendly|warm|specific|upbeat|natural|human|detailed)|less (?:formal|stiff|salesy|wordy|robotic|pushy|corporate|generic))(?: please)?$|^(?:rewrite|reword|rephrase|redo|polish|improve) (?:it|this|that|the (?:draft|message|email))(?: please)?$|^(?:add|include|mention|put in|throw in) (?:a line|a sentence|something|a bit|a note) (?:about|on|for|that) .+$|^(?:add|mention|include) (?:my |our )?(?!resume\b|cv\b).{3,60}? (?:to|in) (?:it|the (?:draft|message|email))$/.test(
+          clean,
+        );
+      if (rewrite && has('open_page'))
+        return viaTool(
+          'open_page',
+          { page: 'settings', setting: 'claude' },
+          'Rewriting a message needs the AI, which is off in this copy of Orbit. You can edit the text in the card yourself, or turn the AI on.',
+          'open the AI setting',
+        );
+      if (
+        /^(?:please |can you |could you )?(?:add|attach|include|put|use)(?: in)? (?:my |the |a )?(?:resume|cv)(?: (?:to|on|in|with) (?:it|this|that|the (?:draft|message|email)))?(?: please)?$/.test(
+          clean,
+        )
+      )
+        return {
+          kind: 'text',
+          text: 'Press Attach resume under the message in the card, and your saved resume goes with it. If none is saved yet, it asks for the file.',
+        };
+    }
+  }
+
+  // ---- good news about a company: "I got an interview at Stripe" marks it interviewing and says what comes next ----
+  {
+    const m =
+      /^i (?:just )?(?:got|have|landed|booked|scored|received)(?: an?)?(?: (?:first[- ]round|second[- ]round|final[- ]round|final|phone|video|superday|onsite|on-site))? interview(?:s)? (?:at|with|for)\s+(.+?)[.!]*$/i.exec(
+        text.trim(),
+      );
+    if (m && has('manage_target_company')) {
+      const company = m[1]!.trim();
+      const set = routeUtterance(`I am interviewing at ${company}`, { ...ctx, thread: undefined });
+      if (set.kind === 'tool')
+        return {
+          ...set,
+          lead: `Congrats, that's big. ${company} is marked as interviewing. Next, see who you know there.`,
+          andThen: [`Who do I know at ${company}`],
+        };
+    }
+  }
 
   // ---- a reminder: "remind me to follow up with Daniel on Monday" ----
   {

@@ -621,7 +621,10 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       (() => {
         const m = mentioned(text, ctx.people);
         return !!m.person || m.candidates.length > 0;
-      })() || !!companyIn(text, ctx.companies);
+      })() ||
+      !!companyIn(text, ctx.companies) ||
+      // "all 3 at Jane Street": a company said in the message, known or not, is never the list on screen
+      /\b(?:all|every(?:one|body)|each|the top \d|the first \d)\b.{0,16}\b(?:at|from)\s+[a-z]/i.test(text);
     if (!named) {
       // "draft to him" with two people in play, or after a list: which of them, as buttons
       const unsure = pronounChoices(text, thread);
@@ -851,6 +854,14 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         'show the brief',
       );
     }
+    // nobody wrote and waits, but drafts are ready to read: those are what is left on the student's side
+    if (unsent > 0 && has('list_drafts'))
+      return viaTool(
+        'list_drafts',
+        { list: 'to_send' },
+        `Nobody is waiting on a reply from you. ${unsent === 1 ? 'One draft is' : `${unsent} drafts are`} ready to look at.`,
+        'list drafts',
+      );
     return choose(
       'Nobody is waiting on a reply from you right now.',
       'Want to see who has gone quiet instead?',
@@ -1169,7 +1180,19 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       lower,
     )
   )
+    return choose(
+      'That erases everything Orbit keeps in this browser: your people, chats, notes and drafts. It cannot be undone, and Orbit starts over.',
+      'Export a copy first, or delete now?',
+      [
+        { label: 'Export my data first', message: 'Export my data' },
+        { label: 'Yes, delete everything', message: 'Yes, delete everything now' },
+        { label: 'Keep my data', message: 'Keep my data' },
+      ],
+    );
+  // the second, plainer yes: the card after it is the approval
+  if (/^(?:yes,? )?(?:delete|erase|wipe) (?:all|everything)(?: of my data)? now$/i.test(lower))
     return viaTool('delete_all_data', {}, undefined, 'delete your data');
+  if (/^keep my data$/i.test(lower)) return { kind: 'text', text: 'Okay. Nothing was deleted.' };
   if (/^(?:disconnect|unlink|remove)(?: my)? (?:google|gmail)(?: account)?$/i.test(lower))
     return viaTool('disconnect_google', {}, undefined, 'disconnect Google');
 

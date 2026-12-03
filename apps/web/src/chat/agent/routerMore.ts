@@ -2272,7 +2272,15 @@ export function routeMore(
   if (/^(?:download a backup|give me everything orbit stores|export everything)$/.test(lower))
     return h.viaTool('export_data', {}, undefined, 'export your data');
   if (/^(?:wipe orbit from this browser|delete orbit|erase everything)$/.test(lower))
-    return h.viaTool('delete_all_data', {}, undefined, 'delete your data');
+    return h.choose(
+      'That erases everything Orbit keeps in this browser: your people, chats, notes and drafts. It cannot be undone, and Orbit starts over.',
+      'Export a copy first, or delete now?',
+      [
+        { label: 'Export my data first', message: 'Export my data' },
+        { label: 'Yes, delete everything', message: 'Yes, delete everything now' },
+        { label: 'Keep my data', message: 'Keep my data' },
+      ],
+    );
   if (/^(?:sign me out|log out(?: of orbit)?|end my session|sign out)$/.test(lower))
     return {
       kind: 'text',

@@ -297,7 +297,7 @@ export function questionsFor(
           `how you ended up at ${org ?? 'a startup'} so early, and what that stage has been like`,
           `joining ${org ?? 'a startup'} early`,
         ),
-        q("what you'd focus on if you were recruiting again"),
+        q("what you'd focus on if you were going through recruiting again"),
       ];
     case 'big_tech':
     case 'tech': {
@@ -333,7 +333,7 @@ export function questionsFor(
             )
           : q(`how you ended up ${where || 'where you are'}`),
         q(`what your first few months${org ? ` at ${org}` : ''} were like`),
-        q("what you'd focus on if you were recruiting again"),
+        q("what you'd focus on if you were going through recruiting again"),
       ];
     }
     case 'academic': {
