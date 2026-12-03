@@ -26,6 +26,7 @@ vi.mock('../../engine/graph', async (orig) => ({
     former: [],
     alumni: [],
     twoHop: [],
+    twoHopAll: [],
   })),
 }));
 
@@ -154,7 +155,15 @@ const heldAnswers = new Set<() => void>();
 /** Counts tests torn down. A test that ran out of time goes on running in the background; its waits see this move and
  * stop, rather than clicking through the next test's page. */
 let testsOver = 0;
-const NO_REACH = async () => ({ people: [], direct: [], saved: [], former: [], alumni: [], twoHop: [] });
+const NO_REACH = async () => ({
+  people: [],
+  direct: [],
+  saved: [],
+  former: [],
+  alumni: [],
+  twoHop: [],
+  twoHopAll: [],
+});
 afterEach(async () => {
   testsOver++;
   for (const letGo of heldAnswers) letGo();
@@ -1016,6 +1025,7 @@ describe('one role, opened', () => {
       former: [],
       alumni: [],
       twoHop: [],
+      twoHopAll: [],
     }));
     await buildAndSearch();
     await choose($('roles-min-fit'), '1');

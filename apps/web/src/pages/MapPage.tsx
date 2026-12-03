@@ -31,6 +31,7 @@ import { CompanyLogo, LogoText } from '../components/CompanyLogo';
 import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
+import { CompanyRoutes, PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
 import { LensList } from '../components/map/LensList';
 import { MapPersonCard } from '../components/map/MapPersonCard';
 import { ReachMutuals } from '../components/map/ReachMutuals';
@@ -1755,10 +1756,7 @@ export function MapPage() {
                   .filter(([, list]) => list.length > 0)
                   .map(([title, list]) => (
                     <div key={title} data-testid="company-list" data-count={list.length}>
-                      <div className="flex items-baseline gap-1.5 text-[12.5px] mb-1.5">
-                        <span className="font-medium text-ink-2">{title}</span>
-                        <span className="text-ink-3 tabular">{list.length}</span>
-                      </div>
+                      <PanelLabel title={title} count={list.length} />
                       <ul className="space-y-1.5">
                         {(showAll === title ? list : list.slice(0, 6)).map((d) => (
                           <li key={d.person.id} className="flex items-center gap-2 text-[13px]">
@@ -1783,10 +1781,7 @@ export function MapPage() {
                       </ul>
                       {list.length > 6 && showAll !== title && (
                         <button
-                          className={cx(
-                            'mt-1.5 text-[12px] text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink',
-                            TAP,
-                          )}
+                          className={cx(SHOW_ALL, TAP)}
                           onClick={() => setShowAll(title)}
                           data-testid="company-show-all"
                         >
@@ -1795,38 +1790,13 @@ export function MapPage() {
                       )}
                     </div>
                   ))}
-                {company.twoHop.length > 0 && (
-                  <div>
-                    <div className="text-[12.5px] font-medium text-ink-2 mb-1">
-                      Routes through people you know
-                    </div>
-                    {reasons && (
-                      <p className="text-[12px] text-ink-3 mb-1.5" data-testid="company-routes-why">
-                        {WARMER_ROUTES_WHY}
-                      </p>
-                    )}
-                    <ul className="space-y-1 text-[13px]" data-testid="company-routes">
-                      {company.twoHop.map((t) => (
-                        <li key={t.target.id}>
-                          <button
-                            className={cx('hover:underline font-medium', TAP)}
-                            onClick={() => setParams({ reach: t.target.id })}
-                          >
-                            {t.target.displayName}
-                          </button>{' '}
-                          {/* the route Reach finds for this person in Orbit's own records (Reach adds LinkedIn mutuals) */}
-                          <span className="text-ink-3">
-                            {plural(t.path.hops.length, 'hop')}, via{' '}
-                            {t.path.hops
-                              .slice(0, -1)
-                              .map((h) => byId.get(h.toId)?.firstName ?? 'someone')
-                              .join(' then ')}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                {/* the route Reach finds for each person in Orbit's own records (Reach adds LinkedIn mutuals) */}
+                <CompanyRoutes
+                  routes={company.twoHopAll}
+                  named={(id) => byId.get(id) ?? peopleById.get(id)}
+                  onOpen={(id) => setParams({ reach: id })}
+                  why={reasons ? WARMER_ROUTES_WHY : undefined}
+                />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
                   {user && (
                     <Button

@@ -468,14 +468,19 @@ test.describe('Map motion', () => {
     await loadDemo(page);
     await openMap(page);
     await search(page, 'Stripe');
-    const row = page.getByTestId('company-routes').locator('li').first();
+    const row = page.getByTestId('company-route').first();
     await expect(row).toBeVisible();
     await expect(page.getByText(/two-hop/i)).toHaveCount(0);
-    const text = await row.innerText();
-    const hops = Number(/(\d+) hops?, via/.exec(text)?.[1]);
+    // the route is drawn as its people in order, not said as "2 hops, via"
+    await expect(row).not.toContainText(/hops?, via/);
+    await expect(row.getByTestId('company-route-score')).toHaveAttribute('data-score', /^\d+$/);
+    const hops = Number(await row.getAttribute('data-hops'));
     expect(hops).toBeGreaterThan(1);
-    const vias = text.split(', via ')[1]!.split(' then ');
-    await row.getByRole('button').click();
+    const names = await row.getByTestId('reach-hop-name').allInnerTexts();
+    expect(names).toHaveLength(hops);
+    const vias = names.slice(0, -1);
+    // a click on the row, away from the names, opens that person's reach
+    await row.click({ position: { x: 6, y: 6 } });
     const first = page.getByTestId('reach-path').first();
     await expect(first).toContainText(`Route 1 · ${hops} hops`);
     for (const v of vias) await expect(first).toContainText(v.trim());
