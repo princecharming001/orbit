@@ -1,0 +1,161 @@
+import { rankPerson, type MatchablePerson } from './people-match';
+
+/**
+ * Small readings the no-key router uses to tell what a message is NOT: a name, a company, a place. They exist so that a
+ * message nothing matched is never taken for a person's name ("who is waiting on me" is not someone called "waiting on
+ * me"), a company typed with a slipped letter is offered back as the company it is close to, and a string with no
+ * letters in it is never offered as a company to target.
+ */
+
+/** Everyday words and the words of Orbit's own asks: a remainder that holds one is a description, not a name. */
+const NOT_NAME_WORDS = new Set(
+  'closest best strongest nearest waiting wait expecting paths path routes route intros intro introductions introduction warm cold people person everyone anyone someone somebody nobody all any my me mine our the a an in at on for of with from and or to by is are was were do does did know knew met network contacts contact connections friends strangers alumni alums pipeline stage stages status drafts draft notes note today tomorrow week month year quiet recent new old latest top first last next more less most least other others rest same here there this that these those it them him her he she they we you i what who which when where why how engineers engineer pms designers recruiters consultants bankers investors founders analysts managers students interns professors researchers'.split(
+    ' ',
+  ),
+);
+
+const CJK = /[぀-ヿ㐀-鿿가-힯]/u;
+
+/**
+ * Whether what is left of "find X" or "who is X" could be someone's name: one to four words of letters, none of them
+ * an everyday word or the word of a kind of person, and no mix of scripts. Anything else is a request Orbit did not
+ * understand, and it says so rather than reporting that nobody has that name.
+ */
+export function looksLikeName(rest: string): boolean {
+  const t = rest.trim();
+  if (!t || !/\p{L}/u.test(t)) return false;
+  if (CJK.test(t)) return t.length <= 4 && !/[A-Za-z0-9\s]/.test(t);
+  if (/[()[\]{}<>*@#$%^&=+|\\/~`"?!;:]/.test(t)) return false;
+  const words = t.split(/\s+/);
+  if (words.length > 4) return false;
+  return words.every((w) => {
+    const bare = w.toLowerCase().replace(/[.,']/g, '');
+    return /^[\p{L}][\p{L}.'-]*$/u.test(w) && !NOT_NAME_WORDS.has(bare);
+  });
+}
+
+/** The company a message names, cleaned of the brackets, quotes and stars a slip leaves around it. */
+export function cleanTarget(raw: string): string {
+  return raw
+    .replace(/^[\s"'“‘(\[{*<]+/, '')
+    .replace(/[\s"'”’)\]}*>]+$/, '')
+    .trim();
+}
+
+/** A company or organization name Orbit can look up: letters in it, and nothing that is not part of a name. */
+export function usableCompany(name: string): boolean {
+  const t = name.trim();
+  return /\p{L}/u.test(t) && !/[()[\]{}<>*\\|^$~`]/.test(t) && !CJK.test(t) && t.length <= 60;
+}
+
+/** "Datadog and Linear", "Anthropic, Stripe and Ramp": the companies in one message, or one when it names one. */
+export function splitCompanies(target: string, known: readonly string[]): string[] {
+  const whole = target.trim();
+  if (known.some((c) => c.toLowerCase() === whole.toLowerCase())) return [whole];
+  const parts = whole
+    .split(/\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+|\s*&\s*/i)
+    .map(cleanTarget)
+    .filter(Boolean);
+  if (parts.length < 2 || parts.length > 4) return [whole];
+  // each part is a company on its own: a known one, or a short run of capitalized words
+  const ok = parts.every(
+    (p) =>
+      known.some((c) => c.toLowerCase() === p.toLowerCase()) ||
+      (usableCompany(p) && /^[A-Z0-9]/.test(p) && p.split(/\s+/).length <= 3),
+  );
+  return ok ? parts : [whole];
+}
+
+/** Edit distance with a swap of two letters counted as one slip ("stirpe" for "stripe"). */
+function distance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [
+    i,
+    ...Array.from({ length: b.length }, () => 0),
+  ]);
+  for (let j = 0; j <= b.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      d[i]![j] = Math.min(
+        d[i - 1]![j]! + 1,
+        d[i]![j - 1]! + 1,
+        d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  return d[a.length]![b.length]!;
+}
+
+/**
+ * The known company a typed name is a slip of ("strpe" for Stripe), when it is not one itself. Four letters or more, one
+ * slipped letter (two for a long name), and never a name that starts another known company.
+ */
+export function nearCompany(typed: string, known: readonly string[]): string | undefined {
+  const t = cleanTarget(typed).toLowerCase();
+  if (t.length < 4 || !/^[a-z0-9 .&'-]+$/.test(t)) return undefined;
+  if (known.some((c) => c.toLowerCase() === t || c.toLowerCase().startsWith(`${t} `))) return undefined;
+  let best: { name: string; d: number } | undefined;
+  for (const c of known) {
+    const k = c.toLowerCase();
+    const d = distance(t, k);
+    const allowed = k.length >= 8 ? 2 : 1;
+    if (d <= allowed && d > 0 && (!best || d < best.d)) best = { name: c, d };
+  }
+  return best?.name;
+}
+
+/** The known company a message names as a whole word (next to Chinese letters too), for the chip that leads the fallback. */
+export function companyIn(text: string, known: readonly string[]): string | undefined {
+  const esc = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return [...known]
+    .sort((a, b) => b.length - a.length)
+    .find((c) => c.length >= 3 && new RegExp(`(?<![A-Za-z0-9])${esc(c)}(?![A-Za-z0-9])`, 'i').test(text));
+}
+
+/**
+ * Candidates for "Which Priya?": the name they share. "Priya follow-up" with two Priyas asks about Priya, never about
+ * a person called "Priya follow-up".
+ */
+export function sharedName(typed: string, candidates: readonly MatchablePerson[]): string | undefined {
+  const words = typed.split(/[^\p{L}'-]+/u).filter((w) => w.length >= 2);
+  const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const nameWords = (p: MatchablePerson) => fold(p.displayName).split(/[^a-z'-]+/);
+  const hit = words.find((w) => {
+    const f = fold(w);
+    return candidates.length > 0 && candidates.every((p) => nameWords(p).some((n) => n.startsWith(f)));
+  });
+  if (!hit) return undefined;
+  const asName = candidates[0]!.displayName.split(/\s+/).find((n) => fold(n).startsWith(fold(hit)));
+  return asName ?? hit;
+}
+
+/** Candidates that match by name, not only by the company or title they hold. */
+export function byName(typed: string, candidates: readonly MatchablePerson[]): MatchablePerson[] {
+  return candidates.filter((p) => rankPerson(p, typed) < 4);
+}
+
+/** "who is waiting on me", "who do I owe a reply": the people whose message is unanswered. */
+export function asksWhoIsWaiting(lower: string): boolean {
+  return (
+    /^(?:who(?:'s| is| are)?|which people|is anyone|does anyone|anyone|how many people(?: are)?|how many)\s*(?:is |are )?(?:waiting|expecting|needs?|needing|wants?)\b.*\b(?:on me|for me|from me|me to|my (?:reply|answer|response)|(?:a |the )?(?:reply|response|answer)|to hear)\b$/.test(
+      lower,
+    ) ||
+    /^who do i owe (?:a |an )?(?:reply|response|answer|message)$/.test(lower) ||
+    /^who am i (?:keeping waiting|leaving hanging|ignoring)$/.test(lower) ||
+    /^(?:who|which people) (?:is|are) (?:still )?waiting (?:on|for) (?:me|my)\b/.test(lower)
+  );
+}
+
+/** "who is the closest", "my closest people": the strongest ties, with no list to pick from. */
+export function asksClosest(lower: string): boolean {
+  return /^(?:who(?:'s| is| are) (?:my |the )?(?:closest|strongest|best)(?: (?:people|ones|contacts|connections|ties|to me))?|(?:my |the )?(?:closest|strongest) (?:people|contacts|connections|ties)|who do i know (?:the )?best)$/.test(
+    lower,
+  );
+}
+
+/** "send all my drafts", "send to everyone": sending many at once happens with buttons, one tap each. */
+export function asksSendMany(lower: string): boolean {
+  return /^(?:send|approve|ship|fire off|blast)\s+(?:out\s+)?(?:(?:all|every|each|the rest)(?: of)?(?: my| the| these| those)?\s*(?:drafts?|messages?|emails?|notes?|them|of them|one)?|everything|to (?:everyone|everybody|all|all of them|all of my people|everyone on (?:the|my) list)|(?:all )?my (?:drafts|messages|emails)(?: at once)?|them all|(?:the )?drafts? (?:to )?(?:all|everyone))(?:\s+(?:now|at once|in one go|together))?$/.test(
+    lower,
+  );
+}

@@ -1586,18 +1586,14 @@ function weakLead(name: string, people: CompanyFind[], faint: string[]): string 
 }
 
 /** What the company lookup on LinkedIn found, as a sentence of the answer. */
-function linkedInLine(name: string, lookup: CompanyLookup, people: CompanyFind[]): string {
+function linkedInLine(name: string, _lookup: CompanyLookup, people: CompanyFind[]): string {
   const fresh = people.filter((p) => !p.personId);
   if (fresh.length)
     return ` Orbit found ${plural(fresh.length, 'person', 'people')} at ${name} on LinkedIn, best fit first: ${fresh
       .slice(0, 3)
       .map((p) => (p.title ? `${p.name} (${p.title})` : p.name))
       .join(', ')}. None are in your People until you pick one.`;
-  if (lookup.status === 'none')
-    return ` Orbit found nobody at ${name} on LinkedIn yet. It looks again next week.`;
-  if (lookup.status === 'not_connected') return ` Connect LinkedIn and Orbit finds people at ${name}.`;
-  if (lookup.status === 'budget' || lookup.status === 'limit')
-    return ` Orbit has used today's LinkedIn searches. It looks for people at ${name} tomorrow.`;
+  // nobody found: the company card draws that line itself, under the summary, so saying it here too repeated it
   return '';
 }
 

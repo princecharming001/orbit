@@ -5,9 +5,22 @@ import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../..
 import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
 import { readDraftAsk } from './draftAsk';
-import { type MatchablePerson, resolvePerson } from './people-match';
+import { type MatchablePerson, rankPerson, resolvePerson } from './people-match';
+import {
+  asksClosest,
+  asksSendMany,
+  asksWhoIsWaiting,
+  byName,
+  cleanTarget,
+  companyIn,
+  looksLikeName,
+  nearCompany,
+  sharedName,
+  splitCompanies,
+  usableCompany,
+} from './routerAsks';
 import { followUp, resolveReferences } from './routerFollowUp';
-import { mentioned, routeEarly, routeMore } from './routerMore';
+import { mentioned, NOT_A_NAME, routeEarly, routeMore } from './routerMore';
 import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
 import { compileSearch, unreadWhoLine } from './searchCompile';
@@ -211,6 +224,9 @@ export function helpText(
   return HELP_TEXT.replaceAll('Priya', a).replaceAll('Dan', b!);
 }
 
+/** The one short line a refusal or a miss ends on: three things to say, never the whole list. */
+const SHORT_HELP = 'Try "what is on today", "show my pipeline" or "who do I know at {company}".';
+
 const HELP_TEXT =
   'Try: "what is on today", "show my pipeline", "who went quiet", "who is Priya", "draft a thank you to Priya", "send my draft to Priya", "follow up with Dan", "note about Priya: she suggested the PM team", "move Dan to scheduling", "who can introduce me to Stripe", "unsent drafts", "show my recommendations", "set my tone to direct", or a settings question.';
 
@@ -401,7 +417,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   const HELP = helpText(ctx.people);
   const missing = (what: string): RouterIntent => ({
     kind: 'refuse',
-    text: `I can't ${what} from the chat yet. ${HELP}`,
+    text: `I can't ${what} from the chat yet. ${SHORT_HELP}`,
   });
   const viaTool = (
     tool: string,
@@ -416,7 +432,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     if (!parsed.success)
       return {
         kind: 'refuse',
-        text: `Orbit's command list is out of step with its ${tool.replace(/_/g, ' ')} tool, so this cannot run right now. ${HELP}`,
+        text: `Orbit's command list is out of step with its ${tool.replace(/_/g, ' ')} tool, so this cannot run right now. ${SHORT_HELP}`,
       };
     return { kind: 'tool', tool, input: parsed.data as Record<string, unknown>, lead };
   };
@@ -514,6 +530,9 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     const n = stripName(name);
     if (REFERENCE.test(n)) return { candidates: [] };
     const r = resolvePerson(ctx.people, n);
+    // an everyday word ("more", "all", "best") starts some surnames ("Moreno"): it is a name only when it is one whole
+    if (NOT_A_NAME.has(n.toLowerCase()) && !r.candidates.some((p) => rankPerson(p, n) === 0))
+      return { candidates: [] };
     if (r.person || r.candidates.length) return r;
     // "Tomas for the chat", "Priya, wrong role", "Priya's stage", "Lena directly": the name, without what follows it
     const cuts = [
@@ -542,13 +561,17 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
           text: `I could not find anyone called "${stripName(name)}" in your people. Check the spelling, or add them from the People page.`,
           href: '/people?view=list',
         };
-  const ambiguous = (name: string, candidates: MatchablePerson[]): RouterIntent =>
-    has('search_people')
-      ? viaTool('search_people', { query: stripName(name) }, `Which ${stripName(name)}?`)
+  const ambiguous = (name: string, candidates: MatchablePerson[]): RouterIntent => {
+    // "the Priya follow-up" with two Priyas asks which Priya, never for a person called "Priya follow-up"
+    const asked = stripName(name);
+    const query = sharedName(asked, candidates) ?? asked;
+    return has('search_people')
+      ? viaTool('search_people', { query }, `Which ${query}?`)
       : {
           kind: 'text',
-          text: `More than one person matches "${stripName(name)}": ${candidates.map((p) => p.displayName).join(', ')}. Say the full name.`,
+          text: `More than one person matches "${query}": ${candidates.map((p) => p.displayName).join(', ')}. Say the full name.`,
         };
+  };
 
   // ---- what the conversation just showed: follow-ups ("send it", "and Dan?") and references ("her", "the top 3") ----
   if (ctx.thread) {
@@ -726,7 +749,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       text: 'Nice. Who did you meet? Give me their name and where they work, like: add Jordan Lee at Figma.',
     };
 
-  if (!text) return { kind: 'text', text: HELP };
+  if (!text) return didYouMean('', ctx, choose, withTool, HELP);
 
   // help
   if (/^(commands?|options|menu|list of commands)$/i.test(lower)) return { kind: 'text', text: HELP };
@@ -753,6 +776,80 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       if (first.kind === 'tool' && intents.slice(1).some((i) => i.kind === 'tool'))
         return { ...first, andThen: parts.slice(1).filter((_, k) => intents[k + 1]!.kind === 'tool') };
     }
+  }
+
+  // "who is waiting on me": the people whose message the student has not answered, the list the home screen counts
+  if (asksWhoIsWaiting(lower)) {
+    const wrote = ctx.replyWaiting ?? [];
+    const count = Math.max(waiting, wrote.length);
+    if (count > 0 && has('get_today_brief')) {
+      const one = count === 1 ? wrote[0] : undefined;
+      return viaTool(
+        'get_today_brief',
+        {},
+        one?.firstName
+          ? `${one.firstName} is waiting to hear from you.`
+          : count === 1
+            ? 'One person is waiting to hear from you.'
+            : `${count} people are waiting to hear from you.`,
+        'show the brief',
+      );
+    }
+    return choose(
+      'Nobody is waiting on a reply from you right now.',
+      'Want to see who has gone quiet instead?',
+      [
+        { label: 'Who went quiet', message: 'Who went quiet?' },
+        { label: 'Show my pipeline', message: 'Show my pipeline' },
+      ],
+    );
+  }
+
+  // "who is the closest", with nothing shown to pick from: the strongest ties
+  if (asksClosest(lower) && has('search_network_spec') && !flagOffInCode('networkSearch'))
+    return viaTool(
+      'search_network_spec',
+      { ask: text, relationship: { warmthAtLeast: 'strong' }, sort: 'warmth', limit: 5 },
+      'The people you are closest to, nearest first.',
+      'show your closest people',
+    );
+
+  // "find warm paths": a way in needs a someone or a somewhere, so ask with the places to start
+  if (
+    /^(?:find|get)(?: me)?(?: some| the| a few)? (?:warm )?(?:paths?|routes?|intros?|introductions?|ways in)$|^(?:show|list)(?: me)?(?: some| the)? warm (?:paths?|routes?|intros?)$/.test(
+      lower,
+    )
+  ) {
+    const [a, b] = ctx.companies;
+    const options: ChoiceOption[] = a
+      ? [
+          { label: `Ways in to ${a}`, message: `Who can introduce me to ${a}` },
+          ...(b ? [{ label: `Ways in to ${b}`, message: `Who can introduce me to ${b}` }] : []),
+          { label: `Who I know at ${a}`, message: `Who do I know at ${a}` },
+        ]
+      : [];
+    if (options.length >= 2)
+      return choose('A warm path is a way in through someone you know.', 'Where do you want one?', options);
+    return {
+      kind: 'text',
+      text: 'A warm path is a way in through someone you know. Say where, like: who can introduce me to {company}.',
+    };
+  }
+
+  // "send all my drafts", "send to everyone": sending many happens with buttons on the drafts card, a tap each
+  if (asksSendMany(lower)) {
+    const open = unsent;
+    if (open > 0 && has('list_drafts'))
+      return viaTool(
+        'list_drafts',
+        { list: 'to_send' },
+        'Sending is done with the buttons on the drafts, not by typing: each draft has its own Send, and a card of several drafts has Send all. Nothing goes out before you press one. Here are your drafts.',
+        'list drafts',
+      );
+    return {
+      kind: 'text',
+      text: 'There are no drafts to send yet. Say who to write to, like: write to {name}.',
+    };
   }
 
   // today's brief
@@ -1569,21 +1666,45 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       /^(?:who (?:can|could) (?:warmly )?(?:introduce|intro|connect) me (?:to|with|at)|who (?:can|could) get me (?:a |an )?(?:warm )?(?:intro|introduction) (?:to|at|into)|(?:find |show |any |get )?(?:a |an |the |my )?(?:warm )?(?:routes?|paths?|way|intros?|introductions?) (?:to|into|at)|how (?:do|can|could|would) i (?:reach|get to|get into|get an intro to|get introduced to|get a warm intro to|connect with)|who do i know at|anyone (?:i know )?at|do i know anyone at|reach|get me (?:to|into))\s+(.+)$/i,
     );
     if (m) {
-      // "a route to someone at Bain" is a route into Bain
-      const target = stripName(
-        m[1]!.replace(/^(?:someone|somebody|anyone|people|a person) (?:at|in|from|on) /i, ''),
+      // "a route to someone at Bain" is a route into Bain; a bracket or a star left around it is not part of the name
+      const target = cleanTarget(
+        stripName(m[1]!.replace(/^(?:someone|somebody|anyone|people|a person) (?:at|in|from|on) /i, '')),
       );
+      const quoted = /^\s*["“'‘].+["”'’]\s*$/.test(m[1]!);
       const r = person(target);
+      // nothing to look up (no letters, only a bracket or a star): not a company to search and never one to target
+      if (!r.person && !r.candidates.length && !usableCompany(target))
+        return didYouMean(text, ctx, choose, withTool, HELP);
       if (r.person)
         return viaTool('find_routes', { personId: r.person.id }, undefined, 'find routes to a person');
+      const asIf = (c: string) => (text.includes(target) ? text.replace(target, c) : `Who do I know at ${c}`);
+      const canonical = (c: string) => ctx.companies.find((k) => k.toLowerCase() === c.toLowerCase()) ?? c;
+      // two companies in one message ("Datadog and Linear"): the first now, the rest after it
+      const pair = splitCompanies(target, ctx.companies);
+      if (pair.length > 1) {
+        const first = viaTool(
+          'find_routes',
+          { company: canonical(pair[0]!) },
+          undefined,
+          'find routes to a company',
+        );
+        return first.kind === 'tool' ? { ...first, andThen: pair.slice(1).map(asIf) } : first;
+      }
       const t = target.toLowerCase();
-      const company = ctx.companies.find((c) => c.toLowerCase() === t) ?? target;
+      const company = canonical(target);
       // a name that starts companies the student knows ("Juniper" for Juniper Health and Juniper Capital) goes to
       // find_routes, which asks which one (plan 37), never to a list of people who merely match the word
       const companyish = ctx.companies.some(
         (c) => c.toLowerCase() === t || c.toLowerCase().startsWith(`${t} `),
       );
       if (r.candidates.length && !companyish) return ambiguous(target, r.candidates);
+      // one slipped letter in a company Orbit knows ("strpe"): offered back, never searched as it was typed
+      const near = quoted || companyish ? undefined : nearCompany(target, ctx.companies);
+      if (near)
+        return choose(`I don't have a company called ${target}.`, `Did you mean ${near}?`, [
+          { label: `Yes, ${near}`, message: asIf(near) },
+          { label: `No, ${target}`, message: asIf(`"${target}"`) },
+        ]);
       return viaTool('find_routes', { company }, undefined, 'find routes to a company');
     }
   }
@@ -1709,7 +1830,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         lower,
       );
     if (
-      /^(my |the |show |show me |list |open |see )*(pipeline|chats|stages|all (my )?chats|everything)$/i.test(
+      /^(my |the |show |show me |list |open |see )*(pipeline|chats|stages|all (my )?chats|everything)( by (stage|status|step)s?)?$/i.test(
         lower,
       )
     )
@@ -1767,11 +1888,25 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     if (r.person) return viaTool('get_person', { personId: r.person.id }, undefined, 'open a person');
     const company = ctx.companies.find((c) => c.toLowerCase() === stripName(name).toLowerCase());
     if (company) return viaTool('find_routes', { company }, undefined, 'open a company');
-    if (r.candidates.length) return ambiguous(name, r.candidates);
+    {
+      // people who match only by the company or title they hold are not "the people called that": a name-like word
+      // ("Fintech") still lists who holds it, a sentence that merely contains one is not a name
+      const asked = stripName(name);
+      if (byName(asked, r.candidates).length || (r.candidates.length && looksLikeName(asked)))
+        return ambiguous(name, r.candidates);
+    }
     if (m) {
-      if (has('search_people') && stripName(name).length >= 2)
-        return viaTool('search_people', { query: stripName(name) }, undefined, 'search people');
-      return nobody(name);
+      const asked = stripName(name);
+      // "someone at Stripe": the company is the search
+      const at = /^(?:someone|somebody|anyone|a person|people)\s+(?:at|from|in|working at)\s+(.+)$/i.exec(
+        asked,
+      );
+      if (at && has('search_people') && usableCompany(cleanTarget(at[1]!)))
+        return viaTool('search_people', { query: cleanTarget(at[1]!) }, undefined, 'search people');
+      // only what could be a name is searched as one: "who is waiting on me" was never someone called "waiting on me",
+      // so it falls through to the answer that says it was not understood
+      if (has('search_people') && looksLikeName(asked))
+        return viaTool('search_people', { query: asked }, undefined, 'search people');
     }
   }
 
@@ -1905,7 +2040,7 @@ function didYouMean(
     lead: string,
     fallback: string,
   ) => RouterIntent,
-  help: string,
+  _help: string,
 ): RouterIntent {
   const m = mentioned(text, ctx.people);
   if (m.person) {
@@ -1930,13 +2065,25 @@ function didYouMean(
   const scored = SUGGESTIONS.map((s) => ({ s, n: s.words.filter((w) => words.has(w)).length }))
     .filter((x) => x.n > 0)
     .sort((a, b) => b.n - a.n)
-    .slice(0, 3)
     .map((x) => x.s);
-  const picks = scored.length ? scored : SUGGESTIONS.slice(0, 3);
+  // a company in the message leads: that is the thing most likely meant ("我在Stripe认识谁")
+  const company = companyIn(text, ctx.companies);
+  const known: { label: string; message: string }[] = company
+    ? [{ label: `Who do I know at ${company}`, message: `Who do I know at ${company}` }]
+    : [];
+  // always exactly three, so the tap is the same everywhere: what the message sounded like, then the usual starts
+  const picks = [...known, ...scored, ...SUGGESTIONS.slice(0, 3)]
+    .filter((x, i, all) => all.findIndex((y) => y.label === x.label) === i)
+    .slice(0, 3)
+    .map((x) => ({ label: x.label, message: x.message }));
+  const typed = company ?? '{company}';
+  const english = /[^\u0000-\u024f\u2000-\u206f\s\p{N}\p{P}]/u.test(text)
+    ? ' I can only follow English here.'
+    : '';
   return withTool(
     'offer_choices',
-    { options: picks.map((s) => ({ label: s.label, message: s.message })) },
-    `${NOT_FOLLOWED} Is it one of these?`,
-    `${NOT_FOLLOWED} ${help}`,
+    { options: picks },
+    `${NOT_FOLLOWED}${english} Tap one, or type: who do I know at ${typed}.`,
+    `${NOT_FOLLOWED}${english} Try "what is on today", "show my pipeline" or "who do I know at ${typed}".`,
   );
 }

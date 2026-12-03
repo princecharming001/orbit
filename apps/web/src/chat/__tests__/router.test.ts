@@ -404,8 +404,8 @@ describe('router: honest refusals', () => {
     expect(routeUtterance(utterance, ctx())).toMatchObject({ kind: 'tool', tool });
   });
 
-  it('an empty message gets the command list', () => {
-    expect(routeUtterance('   ', ctx())).toMatchObject({ kind: 'text' });
+  it('an empty message gets the three-chip fallback; asking for the commands gets the list', () => {
+    expect(routeUtterance('   ', ctx())).toMatchObject({ kind: 'tool', tool: 'offer_choices' });
     expect(routeUtterance('commands', ctx())).toMatchObject({ kind: 'text' });
   });
 });
