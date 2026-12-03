@@ -63,7 +63,9 @@ export function useWriteHere(user: User | null | undefined, working?: ReturnType
             ttl: 8000,
             action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${personId}`) },
           });
-        else if (r.kind === 'warmup_choice') nav(`/people/${personId}?draft=${kind}`);
+        // their page asks which way, or for an email or a LinkedIn link when there is none
+        else if (r.kind === 'warmup_choice' || r.kind === 'no_way_to_reach')
+          nav(`/people/${personId}?draft=${kind}`);
         else toast.push({ text: 'Orbit could not find them to write to.', tone: 'bad' });
       });
     },

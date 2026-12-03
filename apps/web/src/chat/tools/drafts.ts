@@ -237,6 +237,7 @@ export async function draftFor(
   });
   if (r.kind === 'warmup_choice') return { skipped: 'LinkedIn only: warm up first, or write now?' };
   if (r.kind === 'warmup_started') return { skipped: 'warm-up started' };
+  if (r.kind === 'no_way_to_reach') return { skipped: 'no email or LinkedIn on file' };
   if (r.kind !== 'draft') return { skipped: 'not found' };
   const on = await onAskedChannel(ctx, person, r.draft, opts.channel);
   return { draft: on.draft, reopened: r.reopened, ...(on.note ? { note: on.note } : {}) };
@@ -404,6 +405,10 @@ export const createDraft = defineTool({
       ...(channel ? { channel } : {}),
     });
     if (r.kind === 'no_person') throw new Error('Orbit has no such person.');
+    if (r.kind === 'no_way_to_reach')
+      throw new Error(
+        `Add an email or a LinkedIn link so Orbit can reach ${person.firstName}. No draft was saved. Ask the student for one (or they can add it on ${person.firstName}'s page), then write the message.`,
+      );
     if (r.kind === 'warmup_choice') {
       const out = { choice: 'warmup' as const, person: personRef(person) };
       return ok(

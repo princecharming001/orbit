@@ -19,6 +19,7 @@ import {
 } from './brief';
 import { latestReply, newer } from './conversation';
 import { type AskPosting, introNoteBase, noteForAsk, withNoteInline, withoutNotePointer } from './introNote';
+import { canReach } from './reach';
 import { currentResumeFacets, sharesOrgNow } from './resume';
 import { lastTouch } from './search';
 
@@ -194,6 +195,8 @@ export type ComposeOutcome =
   | { kind: 'warmup_started'; chat: CoffeeChat }
   /** a cold LinkedIn-only contact: the student chooses between a warm-up and writing now before anything starts */
   | { kind: 'warmup_choice' }
+  /** no email and no LinkedIn: nothing to send to, so nothing is written (and no draft is saved) until there is */
+  | { kind: 'no_way_to_reach' }
   | { kind: 'no_person' };
 
 /**
@@ -222,6 +225,7 @@ export async function composeDraft(
   const chat = opts.chat === undefined ? await liveChatOf(personId) : (opts.chat ?? undefined);
   const started = await unsentDraftOf(personId, kind);
   if (started) return { kind: 'draft', draft: started, reopened: true };
+  if (!canReach(person)) return { kind: 'no_way_to_reach' };
   // a card at To contact (Add a person puts one there) with nothing sent is not a started chat: the first message
   // still asks about a warm-up, and still opens through startWarmUpOrOutreach
   const fresh = !chat || chat.stage === 'identified';
