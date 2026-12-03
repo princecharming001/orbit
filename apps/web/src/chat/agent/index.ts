@@ -215,7 +215,8 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
       clock(),
     );
     onEvent({ type: 'text', delta: intent.text });
-    if (intent.href) {
+    // a refusal in a copy with no Claude has no Settings to send the student to (mode.ts PLAIN_NOTE): no link under it
+    if (intent.href && (intent.kind !== 'refuse' || chatModeNote()?.href)) {
       onEvent({
         type: 'tool_result',
         toolUseId: row.id,

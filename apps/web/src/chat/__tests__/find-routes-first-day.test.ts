@@ -113,3 +113,19 @@ describe('who leads a company the student has a LinkedIn file for (F-3)', () => 
     expect(env.summary.match(/only slightly/g)).toHaveLength(1);
   });
 });
+
+describe('the first day, through the tools (F-4 and F-1)', () => {
+  it('who went quiet, with nobody written to yet, says why and what to ask next', async () => {
+    const env = await execute('list_pipeline', { quietOnly: true }, makeCtx(user, { caller: 'llm' }));
+    expect(env.summary).toBe(
+      'Nobody has gone quiet, because you have not written to anyone yet. Ask what to do first.',
+    );
+    expect(env.summary).not.toMatch(/[—–!]/);
+  });
+
+  it('what should I do first is Today, which names the recruiter and has the draft ready', async () => {
+    const env = await execute('get_today_brief', {}, makeCtx(user, { caller: 'llm' }));
+    expect(env.summary).toContain('Start with Chloe Muller, University Recruiter at Google');
+    expect(env.summary).not.toMatch(/[—–!]/);
+  });
+});

@@ -23,6 +23,7 @@ import { Link } from 'react-router-dom';
 import { useOnline } from '../../state/useOnline';
 import { cx } from '../../ui';
 import { type AttachKind, TYPED_KINDS, typedFile, typedSaid } from '../agent/attachFile';
+import { PLAIN_NOTE } from '../agent/mode';
 import { prewarmChat } from '../agent/prewarm';
 import { readComposerDraft, writeComposerDraft } from './composerDraft';
 import { ModeIcon } from './modeIcons';
@@ -436,14 +437,17 @@ export function Composer({
                 <p className="mt-0.5">
                   {modeNote?.text
                     ? (modeNote.text.match(/^.+?[.?](?=\s|$)/)?.[0] ?? modeNote.text)
-                    : 'Orbit is not using AI in this copy, so replies come from simple rules.'}
+                    : PLAIN_NOTE}
                 </p>
-                <Link
-                  to={modeNote?.href ?? '/settings/integrations'}
-                  className="inline-block mt-1.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
-                >
-                  Turn on AI in Settings
-                </Link>
+                {/* a link only where Settings can turn something on: with no Claude in this copy it cannot */}
+                {modeNote?.href && (
+                  <Link
+                    to={modeNote.href}
+                    className="inline-block mt-1.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
+                  >
+                    Turn on AI in Settings
+                  </Link>
+                )}
               </div>
             )}
           </div>

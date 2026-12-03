@@ -613,7 +613,11 @@ export const listPipeline = defineTool({
         : `${n} in your pipeline`;
     const summary = total
       ? `${what}${total > list.length ? `, showing ${list.length}` : ''}.`
-      : 'No chats match that.';
+      : input.quietOnly && !input.stage
+        ? chats.some((c) => c.lastOutboundAt)
+          ? 'Nobody has gone quiet yet.'
+          : 'Nobody has gone quiet, because you have not written to anyone yet. Ask what to do first.'
+        : 'No chats match that.';
     // the stage counts belong on the whole pipeline, not on one stage or the quiet ones
     const ui = { rows: list, counts, byCompany, view, total, whole: !input.stage && !input.quietOnly };
     const model = {
