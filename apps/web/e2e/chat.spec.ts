@@ -86,7 +86,7 @@ test.describe('Chat home', () => {
     expect(await greeting.evaluate((el) => getComputedStyle(el).fontSize)).toBe('36px');
     expect((await greeting.boundingBox())!.height).toBeLessThan(50);
     // the composer with its controls
-    await expect(composer(page)).toHaveAttribute('placeholder', 'Message Orbi');
+    await expect(composer(page)).toHaveAttribute('placeholder', 'Message Orbit');
     await expect(composer(page)).toBeFocused();
     await expect(page.getByTestId('composer-add')).toBeVisible();
     await expect(page.getByTestId('composer-mode')).toHaveText(/AI off/);
@@ -492,12 +492,12 @@ test.describe('Chat home', () => {
     await expect(page.getByTestId('result-pipeline')).toBeVisible();
     const today = rail.getByTestId('recent-today');
     await expect(today.getByTestId('recent-item')).toHaveCount(1);
-    await expect(today.getByTestId('recent-item')).toHaveText('show my pipeline');
+    await expect(today.getByTestId('recent-item')).toHaveText('Show my pipeline');
     await page.getByTestId('new-chat').click();
     await ask(page, 'who went quiet');
     await expect(page.getByTestId('result-people')).toBeVisible();
     await expect(today.getByTestId('recent-item')).toHaveCount(2);
-    await expect(today.getByTestId('recent-item').first()).toHaveText('who went quiet');
+    await expect(today.getByTestId('recent-item').first()).toHaveText('Who went quiet');
     await shot(page, 'e2e-laptop-sidebar');
     // open the older one: its thread comes back from the engine
     await today.getByTestId('recent-item').last().click();
@@ -517,7 +517,7 @@ test.describe('Chat home', () => {
     await today.getByTestId('recent-pin').last().click();
     const pinned = page.getByTestId('recent-pinned');
     await expect(pinned.getByTestId('recent-item')).toHaveText(['Pipeline check']);
-    await expect(today.getByTestId('recent-item')).toHaveText(['who went quiet']);
+    await expect(today.getByTestId('recent-item')).toHaveText(['Who went quiet']);
     expect((await calls(page)).some((c) => c.method === 'pinConversation' && c.args[1] === true)).toBe(true);
     await pinned.getByTestId('recent-item').hover();
     await pinned.getByTestId('recent-unpin').click();
