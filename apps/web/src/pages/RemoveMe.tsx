@@ -3,6 +3,17 @@ import { Link } from 'react-router-dom';
 import { Logo } from '../components/AppShell';
 import { removeMe } from '../integrations/researchProxy';
 import { Button, Input, Label } from '../ui';
+import { checkRemoveMe } from './removeMeCheck';
+
+/** The note under a field that is wrong, shown once the field has been left. */
+function FieldNote({ id, show, text }: { id: string; show?: boolean; text?: string }) {
+  if (!show || !text) return null;
+  return (
+    <p id={id} className="mt-1.5 text-[12.5px] text-bad" role="alert" data-testid={id}>
+      {text}
+    </p>
+  );
+}
 
 /**
  * The public "remove me" page (docs/plan/20 §5): anyone can ask Orbit never to research them. Orbit's research reads
@@ -18,7 +29,12 @@ export function RemoveMePage() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string>();
   const [error, setError] = useState<string>();
-  const ready = name.trim().length >= 2 && (linkedinUrl.trim() || email.trim() || company.trim());
+  // a field is judged once it has been left, so nobody is told off for a half typed address
+  const [left, setLeft] = useState<Record<string, boolean>>({});
+  const leave = (id: string) => setLeft((l) => (l[id] ? l : { ...l, [id]: true }));
+  const check = checkRemoveMe({ name, linkedinUrl, email, company });
+  const { ready } = check;
+  const anyTyped = !!(name.trim() || linkedinUrl.trim() || email.trim() || company.trim());
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;
@@ -27,7 +43,8 @@ export function RemoveMePage() {
     try {
       const r = await removeMe({
         name: name.trim(),
-        linkedinUrl: linkedinUrl.trim() || undefined,
+        // the address in the form Orbit matches on, not as it was typed
+        linkedinUrl: check.linkedinClean,
         email: email.trim() || undefined,
         company: company.trim() || undefined,
       });
@@ -69,18 +86,24 @@ export function RemoveMePage() {
             {done}
           </p>
         ) : (
-          <form className="mt-8 space-y-4" onSubmit={submit}>
+          // noValidate: the notes below say what is wrong in plain words, in place of the browser's own bubble
+          <form className="mt-8 space-y-4" onSubmit={submit} noValidate>
             <div>
               <Label htmlFor="rm-name">Your name</Label>
               <Input
                 id="rm-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                onBlur={() => leave('name')}
                 autoComplete="name"
+                aria-invalid={left.name && check.problems.name ? true : undefined}
+                aria-describedby={left.name && check.problems.name ? 'rm-name-note' : undefined}
               />
+              <FieldNote id="rm-name-note" show={left.name} text={check.problems.name} />
             </div>
             <p className="text-[13px] text-ink-3">
-              And at least one of these, so a namesake is not removed by mistake:
+              And at least one of these, so a namesake is not removed by mistake. Orbit finds you by exactly
+              what you type, so a wrong one matches nobody.
             </p>
             <div>
               <Label htmlFor="rm-li">Your LinkedIn address</Label>
@@ -88,8 +111,12 @@ export function RemoveMePage() {
                 id="rm-li"
                 value={linkedinUrl}
                 onChange={(e) => setLinkedinUrl(e.target.value)}
+                onBlur={() => leave('li')}
                 placeholder="https://www.linkedin.com/in/…"
+                aria-invalid={left.li && check.problems.linkedinUrl ? true : undefined}
+                aria-describedby={left.li && check.problems.linkedinUrl ? 'rm-li-note' : undefined}
               />
+              <FieldNote id="rm-li-note" show={left.li} text={check.problems.linkedinUrl} />
             </div>
             <div>
               <Label htmlFor="rm-email">Your work email</Label>
@@ -98,8 +125,12 @@ export function RemoveMePage() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onBlur={() => leave('email')}
                 autoComplete="email"
+                aria-invalid={left.email && check.problems.email ? true : undefined}
+                aria-describedby={left.email && check.problems.email ? 'rm-email-note' : undefined}
               />
+              <FieldNote id="rm-email-note" show={left.email} text={check.problems.email} />
             </div>
             <div>
               <Label htmlFor="rm-company">Your company</Label>
@@ -108,7 +139,17 @@ export function RemoveMePage() {
                 value={company}
                 onChange={(e) => setCompany(e.target.value)}
                 autoComplete="organization"
+                aria-describedby={check.companyOnly ? 'rm-company-note' : undefined}
               />
+              {check.companyOnly && (
+                <p
+                  id="rm-company-note"
+                  className="mt-1.5 text-[12px] text-ink-3"
+                  data-testid="remove-me-company-note"
+                >
+                  A company alone is the weakest match. Add a LinkedIn address or an email if you can.
+                </p>
+              )}
             </div>
             {error && (
               <p className="text-[13px] text-bad" role="alert">
@@ -118,6 +159,11 @@ export function RemoveMePage() {
             <Button type="submit" variant="primary" disabled={!ready || busy} data-testid="remove-me-submit">
               {busy ? 'Saving' : 'Never research me'}
             </Button>
+            {anyTyped && check.blocker && (
+              <p className="text-[12.5px] text-ink-2" role="status" data-testid="remove-me-blocker">
+                {check.blocker}
+              </p>
+            )}
             <p className="text-[12px] text-ink-3">
               Orbit keeps only a scrambled form (a hash) of what you type here, enough to recognise you,
               nothing more.

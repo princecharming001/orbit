@@ -133,7 +133,8 @@ export async function loadContact(user: Pick<User, 'id' | 'email'>): Promise<Con
     email: user.email ?? null,
     phone: saved.phone ?? null,
     country: saved.country ?? null,
-    emailOn: saved.emailOn ?? true,
+    // nothing is sent from a browser-only copy, so nothing is switched on until the student switches it on
+    emailOn: saved.emailOn ?? false,
     smsOn: saved.smsOn ?? !!saved.phone,
   };
 }

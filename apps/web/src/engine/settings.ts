@@ -7,6 +7,7 @@ import type {
   UserSettings,
 } from '@orbit/core';
 import { cleanAnswer, cleanCurrentJob, OWN_WORDS_KEYS, ownWordsOf, SEND_CAPS } from '@orbit/core';
+import { cleanLinkedInUrl, isEmailShape } from '../data/profileInput';
 import { recomputeAllStrengths } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
@@ -79,10 +80,22 @@ export async function updateProfile(userId: string, patch: ProfilePatch): Promis
     if (!patch.fullName.trim()) return undefined;
     Object.assign(changes, splitFullName(patch.fullName));
   }
-  if (patch.email !== undefined) changes.email = patch.email.trim();
+  // an email that is not shaped like one is never stored: the saved address stays as it was
+  if (patch.email !== undefined) {
+    if (isEmailShape(patch.email)) changes.email = patch.email.trim();
+    else delete changes.email;
+  }
   if (patch.school !== undefined) changes.school = patch.school.trim();
   if ('schoolDomain' in patch) changes.schoolDomain = patch.schoolDomain?.trim().toLowerCase() || undefined;
-  if ('linkedinUrl' in patch) changes.linkedinUrl = patch.linkedinUrl?.trim() || undefined;
+  // only a LinkedIn profile address is kept (a "javascript:" value or another site is never stored); empty clears it,
+  // and anything else leaves the saved link as it was
+  if ('linkedinUrl' in patch) {
+    const raw = patch.linkedinUrl?.trim();
+    const clean = cleanLinkedInUrl(raw);
+    if (!raw) changes.linkedinUrl = undefined;
+    else if (clean) changes.linkedinUrl = clean;
+    else delete changes.linkedinUrl;
+  }
   if ('graduationYear' in patch) changes.graduationYear = patch.graduationYear || undefined;
   if ('degree' in patch) changes.degree = patch.degree?.trim() || undefined;
   if ('currentCity' in patch) changes.currentCity = patch.currentCity?.trim() || undefined;

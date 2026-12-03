@@ -81,7 +81,9 @@ export const OPTIONAL_STEPS: ReadonlySet<number> = new Set([
 /**
  * The steps shown, in order. Gmail is a step only on a copy of Orbit where Google sign-in is set up: a step that could
  * only say "not available" is not shown. Signed in to an Orbit account (`account`), Google is already connected by the
- * sign-in, so there is no Gmail step. Texts follow LinkedIn only on a Mac when this Orbit offers them (`texts`).
+ * sign-in, so there is no Gmail step. Texts follow LinkedIn only on a Mac when this Orbit offers them (`texts`). The
+ * Phone step is shown only with an account: the text and the email when Orbit is ready are sent by the account's server,
+ * and a browser-only setup has nothing to send them with, so it never asks for a number it cannot use.
  */
 export interface SocialSteps {
   instagram?: boolean;
@@ -103,7 +105,7 @@ export function visibleSteps(
     ...(texts ? [STEP.texts] : []),
     ...(social.instagram ? [STEP.instagram] : []),
     ...(social.x ? [STEP.x] : []),
-    STEP.phone,
+    ...(account ? [STEP.phone] : []),
   ];
   if (account) return [...start, STEP.ready];
   return google ? [...start, STEP.gmail, STEP.ready] : [...start, STEP.ready];

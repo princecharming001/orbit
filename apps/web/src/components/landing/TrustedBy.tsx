@@ -1,3 +1,5 @@
+import { Pause, Play } from 'lucide-react';
+import { useState } from 'react';
 import { cx } from '../../ui';
 
 /** [logo file in /logos, name] */
@@ -73,11 +75,13 @@ function Column({
   label,
   down,
   testId,
+  paused,
 }: {
   items: [string, string][];
   label: string;
   down?: boolean;
   testId: string;
+  paused: boolean;
 }) {
   const list = (hidden?: boolean) => (
     <ul className="flex flex-col gap-2.5 pb-2.5" aria-hidden={hidden || undefined}>
@@ -108,13 +112,16 @@ function Column({
         {label}
       </p>
       <div className="trusted-column relative h-[300px] overflow-hidden lg:h-[380px]" data-testid={testId}>
-        {/* "Studying @" reads as "Studying at sign": screen readers get the words */}
         <span className="sr-only">
-          {label.replace('@', 'at')}: {items.map(([, n]) => n).join(', ')}
+          {label}: {items.map(([, n]) => n).join(', ')}
         </span>
         <div
           className={cx('trusted-climb', down && 'trusted-climb-down')}
-          style={{ animationDuration: `${items.length * 3.2}s` }}
+          style={{
+            animationDuration: `${items.length * 3.2}s`,
+            animationPlayState: paused ? 'paused' : undefined,
+          }}
+          data-paused={paused || undefined}
         >
           {list()}
           {list(true)}
@@ -124,24 +131,50 @@ function Column({
   );
 }
 
+/** Whether the student asked their device for less motion: the columns then start still. */
+function prefersReducedMotion(): boolean {
+  try {
+    return (
+      typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Who uses Orbit: a Live mark, then two columns drifting past each other, the universities students study at going
- * up and the companies they have offers from coming down. Sits beside the hero's headline on a wide screen and under
- * it on a phone.
+ * The universities students study at, going up, and the companies they recruit for roles at, coming down: two columns
+ * drifting past each other. It claims nothing about who uses Orbit: the marks are only the places students aim for.
+ * Moving content that starts by itself needs a way to stop it, so a button pauses both columns, and they start still
+ * for anyone who asked their device for less motion. Sits beside the hero's headline on a wide screen and under it on
+ * a phone.
  */
 export function TrustedBy() {
+  const [paused, setPaused] = useState(prefersReducedMotion);
   return (
-    <div className="min-w-0" data-testid="trusted-by" role="group" aria-label="Who uses Orbit">
-      <div className="flex items-center gap-2 px-1 text-[12.5px] text-ink-3">
-        <span className="relative flex h-2 w-2" aria-hidden>
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-good opacity-40" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-good" />
-        </span>
-        Live
+    <div className="min-w-0" data-testid="trusted-by" role="group" aria-label="Schools and companies">
+      <div className="flex items-center justify-end px-1">
+        <button
+          type="button"
+          onClick={() => setPaused((p) => !p)}
+          aria-pressed={paused}
+          className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[12.5px] text-ink-3 hover:text-ink"
+          data-testid="trusted-pause"
+        >
+          {paused ? <Play size={12} aria-hidden /> : <Pause size={12} aria-hidden />}
+          {paused ? 'Play' : 'Pause'}
+          <span className="sr-only"> the moving logos</span>
+        </button>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2.5 sm:gap-3">
-        <Column items={SCHOOLS} label="Studying @" testId="trusted-schools" />
-        <Column items={COMPANIES} label="With offers @" down testId="trusted-companies" />
+      <div className="mt-1 grid grid-cols-2 gap-2.5 sm:gap-3">
+        <Column items={SCHOOLS} label="Studying at" testId="trusted-schools" paused={paused} />
+        <Column
+          items={COMPANIES}
+          label="Students recruit for roles at"
+          down
+          testId="trusted-companies"
+          paused={paused}
+        />
       </div>
     </div>
   );

@@ -7,13 +7,13 @@ import {
   currentJobLabel,
   FUNCTION_LABELS,
   GOAL_KINDS,
+  isPersonalEmailDomain,
   OWN_WORDS_MAX,
   OWN_WORDS_QUESTIONS,
   OWN_WORDS_TOTAL,
   ownWordsOf,
   parseCurrentJob,
   schoolShort,
-  yearLabel,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -47,6 +47,8 @@ import { Logo } from '../components/AppShell';
 import { ImportProgress } from '../components/account/ImportProgress';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
+import { EmailTypoHint } from '../components/EmailTypoHint';
+import { fileImportLine } from '../components/onboarding/fileImportLine';
 import {
   ObBack,
   ObHeader,
@@ -65,16 +67,25 @@ import { InstagramSetup, XConsent } from '../components/SocialRows';
 import { ReadyChecklist } from '../components/sync/ReadyChecklist';
 import { importSummary, TextsSetup, useTextsOffered } from '../components/TextsRow';
 import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
+import { clip } from '../data/clip';
 import { suggestCompanies } from '../data/companies';
-import { suggestSchools } from '../data/schools';
-import { db } from '../db/schema';
+import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
+import { defaultCycle, gradYearChoices, yearChoiceLabel } from '../data/options';
+import { emailProblem, isEmailShape } from '../data/profileInput';
+import { schoolDomainFor, suggestSchools } from '../data/schools';
+import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import { LINKEDIN_RISK_SENTENCE } from '../engine/consent';
 import { DEMO_USER_ID } from '../engine/demo';
 import { archiveGoal, GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
 import { connectAndSyncGoogle } from '../engine/integrations';
-import { connectionsText, importLinkedInExport } from '../engine/linkedin';
+import {
+  connectionsText,
+  dropEmptyLinkedInImports,
+  importLinkedInExport,
+  isEmptyLinkedInImport,
+} from '../engine/linkedin';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
 import { saveContact } from '../engine/notify';
 import { type OwnWordsPatch, saveOwnWords } from '../engine/ownWords';
@@ -104,6 +115,7 @@ import {
   stepStatuses,
   visibleSteps,
 } from './onboardingSteps';
+import { clearSetupDrafts, useStepDraft } from './setupDraft';
 
 export { onboardingPath } from './onboardingPath';
 
@@ -117,8 +129,9 @@ function connectionsImported(n: number): string {
   return `${n} ${n === 1 ? 'connection' : 'connections'} imported`;
 }
 
-function isLinkedIn(provider: string): boolean {
-  return provider === 'linkedin_csv' || provider === 'linkedin_live';
+/** A LinkedIn connection that holds something: an export record with nobody in it (a wrong file) is not one. */
+function isLinkedIn(i: Pick<IntegrationAccount, 'provider' | 'syncState'>): boolean {
+  return (i.provider === 'linkedin_csv' || i.provider === 'linkedin_live') && !isEmptyLinkedInImport(i);
 }
 
 export function Onboarding() {
@@ -141,7 +154,7 @@ export function Onboarding() {
       [STEP.people]: !!w.wantToMeet,
       [STEP.style]: !!(w.networkingHard || w.neverDo),
       [STEP.job]: !!w.currentJob,
-      [STEP.linkedin]: ints.some((i) => isLinkedIn(i.provider)),
+      [STEP.linkedin]: ints.some(isLinkedIn),
       [STEP.texts]: ints.some((i) => i.provider === 'imessage' && i.status === 'active'),
       [STEP.instagram]: (await sourceState('instagram', user.id)) === 'on',
       [STEP.x]: (await sourceState('x', user.id)) === 'on',
@@ -163,6 +176,12 @@ export function Onboarding() {
     void step;
     window.scrollTo(0, 0);
   }, [step]);
+  // a LinkedIn "connection" an older version saved for a file with nobody in it does not count: LinkedIn reads as
+  // not connected again, here and on the first screen
+  const userId = user?.id;
+  useEffect(() => {
+    if (userId) void dropEmptyLinkedInImports(userId).catch(() => undefined);
+  }, [userId]);
   if (!user) return null;
   // whether the Texts step is shown is still being read: wait, rather than send the student past it
   if (textsOffered === undefined || igOffered === undefined || xOffered === undefined) return null;
@@ -200,6 +219,7 @@ export function Onboarding() {
     // Orbit opens at once; the first brief is built behind it (account mode: from what the server has read so far,
     // pulled first) and shows up on Home as soon as it is ready
     const fresh = await markOnboardingDone(user.id);
+    void clearSetupDrafts(user.id).catch(() => undefined);
     nav('/');
     if (!fresh) return;
     void (async () => {
@@ -408,6 +428,7 @@ function StepWelcome({
           >
             Get started without Google
           </ObQuiet>
+          {terms.box && !terms.ok && <Missing>Tick the box to continue.</Missing>}
           <p className="mt-4 text-[13px] text-ink-3 text-balance">
             Orbit reads your email and calendar to find who you know. You approve every message before it goes
             anywhere.
@@ -425,6 +446,7 @@ function StepWelcome({
           >
             {signedIn ? 'Continue' : 'Get started'}
           </ObPrimary>
+          {terms.box && !terms.ok && <Missing>Tick the box to continue.</Missing>}
           {!signedIn && (
             <p className="mt-4 text-[13px] text-ink-3">
               Takes about three minutes. Everything stays in this browser.
@@ -474,7 +496,11 @@ function StepYou({ onNext }: { onNext: () => void }) {
     // no default: a guessed year would call a sophomore a junior in every message
     graduationYear: user.graduationYear ? String(user.graduationYear) : '',
   });
+  // what was typed is kept as they type, so a reload or the browser's Back brings it back
+  const draft = useStepDraft(user.id, 'you', f, (saved) => setF((cur) => ({ ...cur, ...saved })));
   const [busy, setBusy] = useState(false);
+  // what is wrong with the email is said once they leave the field, not on every letter
+  const [emailTouched, setEmailTouched] = useState(false);
   // 18 or older, and the terms: asked here when Welcome was not where they started (most students land on this step)
   const terms = useAgeTerms(user.id);
   // the resume is optional and saved as soon as it is picked, so Back and Continue never lose it
@@ -491,7 +517,7 @@ function StepYou({ onNext }: { onNext: () => void }) {
   const domain = autoDomain(f.email);
   const missing = [
     !f.fullName.trim() && 'name',
-    !f.email.includes('@') && 'email',
+    !isEmailShape(f.email) && 'email',
     !f.school.trim() && 'school',
     !f.graduationYear && 'graduation year',
   ].filter(Boolean) as string[];
@@ -500,27 +526,41 @@ function StepYou({ onNext }: { onNext: () => void }) {
     if (missing.length || busy || !terms.ok) return;
     setBusy(true);
     await terms.confirm();
+    // a school address says the school; a gmail one does not, so the school's own domain stands in for it
+    const fromEmail = domain || (isPersonalEmailDomain(emailDomain(f.email)) ? '' : emailDomain(f.email));
+    const schoolDomain = ownDomain ?? (fromEmail || (await schoolDomainFor(f.school).catch(() => undefined)));
     // saved here at once; the copy on the account goes up behind the next step, so Continue never waits on the server
     void updateProfile(user.id, {
       fullName: f.fullName,
       email: f.email.trim().toLowerCase(),
       school: f.school,
-      schoolDomain: ownDomain ?? (domain || emailDomain(f.email) || undefined),
+      schoolDomain: schoolDomain || undefined,
       graduationYear: Number(f.graduationYear),
     }).catch((err) => console.warn('profile', err));
+    await draft.discard();
     onNext();
   };
   const now = new Date();
-  const firstYear = now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
-  // the years someone in a program now can graduate in: four for a bachelor's, more for a PhD
-  const degree = user.degree ?? '';
-  const grad = /\b(MBA|MS|MENG|PHD)\b/i.test(degree);
-  const span = /PHD/i.test(degree) ? 6 : grad ? 2 : 4;
-  const years = Array.from({ length: span }, (_, i) => firstYear + i);
-  // a year saved earlier stays selectable, even one outside this list
-  if (f.graduationYear && !years.includes(Number(f.graduationYear))) years.unshift(Number(f.graduationYear));
+  // seniors and recent graduates are here too, and so are the years a master's or a PhD runs to
+  const degree = user.degree || undefined;
+  const years = gradYearChoices(now, degree, Number(f.graduationYear) || undefined);
+  // the cursor starts in the first empty field, so someone at a keyboard can type at once (a phone is left alone: the
+  // keyboard would cover the page before it was read)
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!draft.ready || focused.current) return;
+    focused.current = true;
+    if (!window.matchMedia?.('(pointer: fine)').matches) return;
+    const first = [
+      ['ob-name', f.fullName],
+      ['ob-email', f.email],
+      ['ob-school', f.school],
+    ].find(([, v]) => !v?.trim());
+    if (first) document.getElementById(first[0]!)?.focus({ preventScroll: true });
+  }, [draft.ready]);
+  if (!draft.ready) return null;
   return (
-    <form onSubmit={save} noValidate>
+    <form onSubmit={save} noValidate {...draft.touch}>
       <ObHeader title="Tell us about you" />
       <div className="space-y-5">
         <div>
@@ -536,7 +576,7 @@ function StepYou({ onNext }: { onNext: () => void }) {
           />
         </div>
         <div>
-          <ObLabel htmlFor="ob-email" hint="The one you recruit from">
+          <ObLabel htmlFor="ob-email" hint="Your school email is best">
             Email
           </ObLabel>
           <ObInput
@@ -544,12 +584,27 @@ function StepYou({ onNext }: { onNext: () => void }) {
             type="email"
             value={f.email}
             onChange={(e) => setF({ ...f, email: e.target.value })}
+            onBlur={() => setEmailTouched(true)}
             placeholder="alex@cornell.edu"
             autoComplete="email"
             aria-required="true"
-            aria-describedby={domain ? 'ob-school-domain' : undefined}
+            aria-invalid={emailTouched && !!emailProblem(f.email)}
+            aria-describedby={
+              emailTouched && emailProblem(f.email)
+                ? 'ob-email-error'
+                : domain
+                  ? 'ob-school-domain'
+                  : undefined
+            }
             data-testid="ob-email"
           />
+          {emailTouched && emailProblem(f.email) ? (
+            <p id="ob-email-error" className="mt-1.5 text-[12.5px] text-bad" data-testid="ob-email-error">
+              {emailProblem(f.email)}
+            </p>
+          ) : (
+            <EmailTypoHint email={f.email} onFix={(email) => setF({ ...f, email })} />
+          )}
           {domain && !ownDomain ? (
             <p
               id="ob-school-domain"
@@ -568,7 +623,8 @@ function StepYou({ onNext }: { onNext: () => void }) {
               input={ObInput}
               value={f.school}
               onChange={(school) => setF({ ...f, school })}
-              suggest={suggestSchools}
+              // the school the email above belongs to comes first (umich.edu: Ann Arbor, not Dearborn)
+              suggest={(q) => suggestSchools(q, 8, { email: f.email })}
               minChars={2}
               placeholder="Start typing your school"
               aria-required="true"
@@ -588,7 +644,7 @@ function StepYou({ onNext }: { onNext: () => void }) {
               <option value="">Choose</option>
               {years.map((y) => (
                 <option key={y} value={String(y)} className="text-ink">
-                  {y} ({yearLabel(y, degree, now)})
+                  {y} ({yearChoiceLabel(y, degree, now)})
                 </option>
               ))}
             </ObSelect>
@@ -755,7 +811,7 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     kindsLoaded.current = true;
     listGoals(user.id).then((gs) => {
       const active = gs.filter((g) => g.status === 'active').map((g) => g.kind);
-      if (active.length) setKinds([...new Set(active)]);
+      if (active.length && !draftFound.current) setKinds([...new Set(active)]);
     });
   }, [user.id]);
   const recruiting = kinds.includes('recruiting');
@@ -768,6 +824,16 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
   const [companyNote, setCompanyNote] = useState('');
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // what was picked and typed is kept as it is, so a reload or the browser's Back brings it back; a draft wins over
+  // what is stored, whichever of the two arrives first
+  const draftFound = useRef(false);
+  const draft = useStepDraft(user.id, 'goals', { fns, kinds, weekly, company }, (saved) => {
+    draftFound.current = true;
+    if (saved.fns) setFns(saved.fns);
+    if (saved.kinds?.length) setKinds(saved.kinds);
+    if (typeof saved.weekly === 'number') setWeekly(saved.weekly);
+    if (typeof saved.company === 'string') setCompany(saved.company);
+  });
   // one component for the whole step: a new one each render would remount the field and lose the cursor
   const CompanyInput = useMemo(
     () =>
@@ -787,14 +853,14 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     // fill the form once from what is stored; later saves (Back, Continue) must not reset what is being chosen
     if (goals === undefined || loaded.current) return;
     loaded.current = true;
-    if (goals) setFns(goals.targetFunctions);
+    if (goals && !draftFound.current) setFns(goals.targetFunctions);
   }, [goals]);
   // the weekly goal is read on its own: it lives in the settings, which can arrive after the goals
   const weeklyLoaded = useRef(false);
   useEffect(() => {
     if (storedWeekly === undefined || weeklyLoaded.current) return;
     weeklyLoaded.current = true;
-    setWeekly(storedWeekly);
+    if (!draftFound.current) setWeekly(storedWeekly);
   }, [storedWeekly]);
   // "Evercore, Lazard" adds two companies
   const addCompany = async (picked?: string) => {
@@ -802,18 +868,18 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     const value = picked ?? company;
     if (!value.trim()) return;
     setCompany('');
+    // a name longer than a company's is not added (a pasted paragraph is not a company)
+    const { ok, tooLong } = splitCompanyInput(value);
     let r: Awaited<ReturnType<typeof addTargetCompanies>>;
     try {
-      r = await addTargetCompanies(user.id, value);
+      r = await addTargetCompanies(user.id, ok.join('\n'));
     } catch (e) {
       setCompany((current) => current || value);
       throw e;
     }
-    setCompanyNote(
-      r.duplicates.length
-        ? `${r.duplicates.join(', ')} ${r.duplicates.length === 1 ? 'is' : 'are'} already on your list.`
-        : '',
-    );
+    // one that Orbit has never heard of is added as typed, with a word to check the spelling (a pick is a known one)
+    const unknown = picked ? [] : await unknownCompanies(r.added);
+    setCompanyNote(companyNoteFor({ duplicates: r.duplicates, tooLong, unknown }));
   };
   /** One goal per kind picked (a kind unpicked again is archived), on the server in account mode. */
   const saveKinds = async () => {
@@ -838,19 +904,22 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     if (company.trim()) await addCompany();
     await saveGoals(user.id, {
       // the rest of the goals (roles, industries, places) are asked later, in Settings or by the chat
-      cycleLabel: goals?.cycleLabel ?? `Summer ${new Date().getFullYear() + 1} internship`,
+      // what fits today's date and their year: a senior looks for full-time work, not for next summer
+      cycleLabel: goals?.cycleLabel ?? defaultCycle(new Date(), user.graduationYear),
       targetFunctions: fns,
       ambition: ambitionFor(weekly),
     });
     await updateLimits(user.id, { weeklyOutreachTarget: weekly });
   };
   const example = COMPANY_EXAMPLE[fns[0] ?? ''] ?? 'Stripe';
+  if (!draft.ready) return null;
   return (
-    <div>
+    <div {...draft.touch}>
       <BackArrow
         onClick={async () => {
           // Back always goes back, even if saving the picks failed
           await persist().catch((err) => console.warn('goals', err));
+          await draft.discard();
           onBack();
         }}
       />
@@ -902,13 +971,15 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
             {tcs.map((t) => (
               <span
                 key={t.id}
-                className="inline-flex items-center h-7 rounded-md bg-canvas-2 pl-1.5 pr-0.5 text-[13.5px] text-ink"
+                className="inline-flex max-w-full items-center h-7 rounded-md bg-canvas-2 pl-1.5 pr-0.5 text-[13.5px] text-ink"
+                title={t.nameRaw}
               >
                 <CompanyLogo name={t.nameRaw} size={16} decorative />
-                <span className="px-1">{t.nameRaw}</span>
+                {/* a long name is cut with an ellipsis, so the remove button beside it is always on screen */}
+                <span className="min-w-0 truncate px-1">{t.nameRaw}</span>
                 <button
                   type="button"
-                  className="h-6 w-6 inline-flex items-center justify-center rounded text-ink-3 hover:text-ink hover:bg-black/[0.06]"
+                  className="h-6 w-6 shrink-0 inline-flex items-center justify-center rounded text-ink-3 hover:text-ink hover:bg-black/[0.06]"
                   onClick={() => removeTargetCompany(t.id)}
                   aria-label={`Remove ${t.nameRaw}`}
                   title={`Remove ${t.nameRaw}`}
@@ -973,6 +1044,7 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
           try {
             await persist();
             await saveKinds();
+            await draft.discard();
             onNext();
           } catch (e) {
             setGoalError(String((e as Error).message ?? e));
@@ -1170,6 +1242,11 @@ function StepQuestions({
   const [error, setError] = useState<string>();
   const first = useRef<HTMLTextAreaElement>(null);
   const loaded = useRef(false);
+  // what was typed is kept as it is typed, so a reload, Skip or the browser's Back never throws it away
+  const draft = useStepDraft(user.id, stepAddress(step), f, (saved) => {
+    loaded.current = true;
+    setF((cur) => ({ ...cur, ...saved }));
+  });
   useEffect(() => {
     // filled once from what is stored, so a save never resets what is being typed
     if (goals === undefined || loaded.current) return;
@@ -1190,6 +1267,7 @@ function StepQuestions({
     setError(undefined);
     try {
       await persist();
+      await draft.discard();
       onNext();
     } catch (err) {
       setError(String((err as Error).message ?? err));
@@ -1197,6 +1275,7 @@ function StepQuestions({
     }
   };
   const fns = goals?.targetFunctions ?? [];
+  if (!draft.ready) return null;
   return (
     <form
       onSubmit={save}
@@ -1204,10 +1283,12 @@ function StepQuestions({
       noValidate
       data-testid="ob-q"
       data-step={stepAddress(step)}
+      {...draft.touch}
     >
       <BackArrow
         onClick={async () => {
           await persist().catch(() => undefined);
+          await draft.discard();
           onBack();
         }}
       />
@@ -1257,7 +1338,15 @@ function StepQuestions({
         <ObPrimary type="submit" disabled={busy} data-testid="ob-q-next">
           Continue
         </ObPrimary>
-        <ObQuiet onClick={onNext} data-testid="ob-q-skip">
+        <ObQuiet
+          onClick={async () => {
+            // Skip goes on without asking for more, but keeps what is already typed
+            await persist().catch(() => undefined);
+            await draft.discard();
+            onNext();
+          }}
+          data-testid="ob-q-skip"
+        >
           Skip
         </ObQuiet>
       </div>
@@ -1288,6 +1377,10 @@ function StepJob({
   const [error, setError] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
   const loaded = useRef(false);
+  const draft = useStepDraft(user.id, stepAddress(step), { v }, (saved) => {
+    loaded.current = true;
+    if (typeof saved.v === 'string') setV(saved.v);
+  });
   useEffect(() => {
     if (goals === undefined || loaded.current) return;
     loaded.current = true;
@@ -1333,6 +1426,7 @@ function StepJob({
     setError(undefined);
     try {
       await persist();
+      await draft.discard();
       onNext();
     } catch (err) {
       setError(String((err as Error).message ?? err));
@@ -1340,11 +1434,13 @@ function StepJob({
     }
   };
   const host = job?.url ? currentJobLabel({ url: job.url }) : undefined;
+  if (!draft.ready) return null;
   return (
-    <form onSubmit={save} noValidate data-testid="ob-q" data-step={stepAddress(step)}>
+    <form onSubmit={save} noValidate data-testid="ob-q" data-step={stepAddress(step)} {...draft.touch}>
       <BackArrow
         onClick={async () => {
           await persist().catch(() => undefined);
+          await draft.discard();
           onBack();
         }}
       />
@@ -1414,7 +1510,15 @@ function StepJob({
         <ObPrimary type="submit" disabled={busy} data-testid="ob-q-next">
           Continue
         </ObPrimary>
-        <ObQuiet onClick={onNext} data-testid="ob-q-skip">
+        <ObQuiet
+          onClick={async () => {
+            // Skip goes on without asking for more, but keeps what is already typed
+            await persist().catch(() => undefined);
+            await draft.discard();
+            onNext();
+          }}
+          data-testid="ob-q-skip"
+        >
           Skip
         </ObQuiet>
       </div>
@@ -1440,12 +1544,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
   const [error, setError] = useState<string>();
   // an import done earlier (before Back, or on another visit) still shows, so the step never looks undone
   const earlier = useLiveQuery(
-    () =>
-      db.integrations
-        .where('userId')
-        .equals(user.id)
-        .filter((i) => isLinkedIn(i.provider))
-        .first(),
+    () => db.integrations.where('userId').equals(user.id).filter(isLinkedIn).first(),
     [user.id],
   );
   const connectLive = async () => {
@@ -1483,9 +1582,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
         );
         return;
       }
-      setResult(
-        `${r.imported} people added${r.updated ? `, ${r.updated} updated` : ''}${r.skipped ? `, ${r.skipped} rows skipped` : ''}.`,
-      );
+      setResult(fileImportLine(r));
     } catch (e) {
       setError(String((e as Error).message ?? e));
     } finally {
@@ -1797,7 +1894,8 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
         </p>
       )}
       <p className="mt-3 text-[12.5px] leading-[1.5] text-ink-3">
-        Only for telling you Orbit is ready. You can remove it any time in Settings, Profile.
+        Only for telling you Orbit is ready. Use a mobile number: Orbit cannot text an extension. You can
+        remove it any time in Settings, Profile.
       </p>
       <ObPrimary type="submit" className="mt-8" disabled={!phone?.valid || busy} data-testid="ob-phone-save">
         {busy ? (
@@ -1808,6 +1906,10 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
           'Continue'
         )}
       </ObPrimary>
+      {/* a number that is not whole yet says why Continue waits, as every other step does */}
+      {phone && !phone.empty && !phone.valid && (
+        <Missing>Enter the whole number, with its area code, to continue.</Missing>
+      )}
       <ObQuiet className="mt-3" type="button" onClick={onNext} data-testid="ob-phone-skip">
         Skip, just email me
       </ObQuiet>
@@ -1960,7 +2062,8 @@ function StepGmail({ onNext }: { onNext: () => void }) {
 function aimSnippet(aim: string | undefined): string | undefined {
   const t = aim?.replace(/\s+/g, ' ').trim();
   if (!t) return undefined;
-  return `\u201c${t.length > 44 ? `${t.slice(0, 43).trimEnd()}\u2026` : t}\u201d`;
+  // cut by characters as a reader sees them: slicing UTF-16 units ended an emoji answer in half a glyph
+  return `\u201c${clip(t, 44)}\u201d`;
 }
 
 function StepReady({
@@ -1992,7 +2095,7 @@ function StepReady({
       goals,
       kinds: [...new Set(kinds.filter((g) => g.status === 'active').map((g) => g.kind))],
       companies,
-      linkedin: ints.find((i) => isLinkedIn(i.provider)),
+      linkedin: ints.find(isLinkedIn),
       google: ints.find((i) => i.provider === 'google'),
     };
   }, [user.id]);

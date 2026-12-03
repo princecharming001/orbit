@@ -24,7 +24,7 @@ export function useLogOut(): () => Promise<void> {
     toast.push({
       text: isAccountMode()
         ? 'Logged out. Log in with Google to pick up where you left off.'
-        : 'Logged out. Your data stays in this browser; Log in on the home page to pick up where you left off.',
+        : 'Logged out. Your data stays in this browser. Log in on the home page to pick it up again.',
     });
   };
 }

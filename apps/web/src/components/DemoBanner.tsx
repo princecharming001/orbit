@@ -18,7 +18,8 @@ export function DemoBanner() {
     try {
       const u = await leaveDemoForOwnSetup();
       await setUserId(u.id);
-      nav(onboardingPath(2));
+      // replace, so the browser's Back from Welcome leaves setup rather than returning to a page that sends it back
+      nav(onboardingPath(2), { replace: true });
     } catch (e) {
       console.error(e);
       setBusy(false);
@@ -50,8 +51,7 @@ export function DemoBanner() {
         <div className="space-y-3 text-[13.5px] text-ink-2">
           <p>
             Orbit clears the demo data from this browser and walks you through your own setup. It takes about
-            two minutes. To see the demo again later, use Reset to demo in Settings under Data &amp; privacy;
-            it replaces what you entered, so Orbit asks first.
+            three minutes, and you can skip the optional steps.
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Button variant="primary" onClick={start} disabled={busy} data-testid="demo-start-confirm">
