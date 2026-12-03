@@ -45,11 +45,13 @@ import { PlatformMark, SocialCheckButton, SocialCheckResult } from '../../../com
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
+import { isMessageSuggestion } from '../../../engine/brief';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
 import { lastTouch as lastTouchOf, lastWarmUpStep, linkedInConnectedWords } from '../../../engine/search';
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
+import { waitingLine } from '../../../engine/waiting';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
@@ -1390,9 +1392,10 @@ function briefTitle(summary: string, left: number): string {
 
 /**
  * The day's cards as one compact list, read live from the database; a row opens the full card in place. The title
- * counts today's cards (not the ones that can wait), and the link says how many of them are not listed here: shown
- * plus the link is the title. A question someone asked is never behind the link, since Drafts does not list it: those
- * rows come first and all show.
+ * says what the Drafts badge, the Home line and the morning brief say, from the same count: "6 messages to send, 4
+ * things to decide" (engine/waiting.ts). A thing to decide (a stage to confirm, a question someone asked, a chat to
+ * prep) is not in Drafts, so those rows come first and all show; of the messages the first few show and the link says
+ * how many more are in Drafts: the message rows shown plus the link add up to the messages in the title.
  */
 function BriefCard({ env }: { env: ResultEnvelope }) {
   const { suggestions, ids, todayIds, summary } = readSuggestions(env.data);
@@ -1409,15 +1412,28 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
     (x) => x.status === 'pending' && (!todayIds.length || today.has(x.id)) && !RETIRED_CARD_KINDS.has(x.kind),
   );
   const asks = pending.filter((x) => x.kind === 'needs_you');
-  const rows = [...asks, ...pending.filter((x) => x.kind !== 'needs_you')];
-  const shown = rows.slice(0, Math.max(3, asks.length));
-  const rest = rows.length - shown.length;
-  const { nextUp, waiting, week } = readBriefExtras(env.data);
+  const decisions = [
+    ...asks,
+    ...pending.filter((x) => x.kind !== 'needs_you' && !isMessageSuggestion(x.kind)),
+  ];
+  const messages = pending.filter((x) => isMessageSuggestion(x.kind));
+  const { nextUp, waiting, week, toSend } = readBriefExtras(env.data);
+  // messages with no card here (one started, one opened, a batch) are in the title's count and in Drafts, not in rows
+  const messageCount = messages.length + (toSend?.extra ?? 0);
+  const shownMessages = messages.slice(0, Math.max(2, 3 - decisions.length));
+  const shown = [...decisions, ...shownMessages];
+  const rest = messageCount - shownMessages.length;
   if (!pending.length) return <Summary env={env} />;
+  const title = toSend
+    ? waitingLine({ messages: messageCount, batches: toSend.batches, decisions: decisions.length }).replace(
+        /^./,
+        (c) => c.toUpperCase(),
+      )
+    : briefTitle(summary ?? env.summary, pending.length);
   return (
     <GlassCard kind="brief">
       <CardHead
-        title={<span data-testid="brief-title">{briefTitle(summary ?? env.summary, pending.length)}</span>}
+        title={<span data-testid="brief-title">{title}</span>}
         aside={
           rest > 0 ? (
             <Link

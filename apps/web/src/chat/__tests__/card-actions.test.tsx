@@ -526,19 +526,39 @@ describe('the brief card', () => {
     }
   }, 60_000);
 
-  it('counts today and what is not listed so they add up, and lists the questions first', async () => {
+  it('says the Drafts badge number, names the decisions once, and the rows plus the link add up (V-3)', async () => {
     const { block, env } = await run('get_today_brief', {});
-    const ui = (env.data as { ui: { cards: unknown[]; more: unknown[] } }).ui;
+    const ui = (
+      env.data as {
+        ui: {
+          cards: { kind: string }[];
+          toSend: { messages: number; decisions: number; extra: number };
+          badge: number;
+        };
+      }
+    ).ui;
     const m = await mountCard(block);
     const title = m.host.querySelector('[data-testid="brief-title"]')!.textContent!;
-    const n = Number(title.match(/^(\d+) things? for today/)?.[1]);
-    expect(n).toBe(ui.cards.length);
+    const messages = Number(title.match(/(\d+) messages? to send/)?.[1] ?? 0);
+    const decisions = Number(title.match(/(\d+) things? to decide/)?.[1] ?? 0);
+    // the Drafts badge's number, and the cards that are not messages named once beside it
+    expect(messages).toBe(ui.badge);
+    expect(messages).toBe(ui.toSend.messages);
+    expect(decisions).toBe(ui.toSend.decisions);
+    expect(title).not.toMatch(/things? for today/);
     const rows = [...m.host.querySelectorAll('[data-testid^="suggestion-"]')];
+    // the questions come first, and every thing to decide is a row (Drafts does not list them)
     expect(rows[0]!.getAttribute('data-testid')).toBe('suggestion-needs_you');
+    const isMessageRow = (r: Element) =>
+      !/(needs_you|confirm_|prep_brief|warm_up|schedule_confirm|book_call|action_item|new_person|intro)/.test(
+        r.getAttribute('data-testid') ?? '',
+      );
+    const messageRows = rows.filter(isMessageRow);
+    expect(rows.length - messageRows.length).toBe(decisions);
     const more = m.host.querySelector('[data-testid="brief-more"]')?.textContent ?? '';
     const rest = Number(more.match(/^(\d+) more in Drafts/)?.[1] ?? 0);
-    // the ones that can wait are not in "more"
-    expect(rows.length + rest).toBe(n);
+    // the message rows shown plus "more in Drafts" are the messages in the title; the ones that can wait are not
+    expect(messageRows.length + rest).toBe(messages);
     m.unmount();
   }, 60_000);
 });

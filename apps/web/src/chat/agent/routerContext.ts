@@ -1,17 +1,17 @@
 import type { CalendarEvent, ChatStage, CoffeeChat, OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { db } from '../../db/schema';
-import { outreachFunnel } from '../../engine/callsWeek';
+import { outreachFunnelWho } from '../../engine/callsWeek';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { DEMO_USER_ID } from '../../engine/demo';
 import { thankedOn } from '../../engine/drafts';
 import { activeGoals } from '../../engine/goals';
 import { recentPaths } from '../../engine/paths';
+import { readWaiting } from '../../engine/waiting';
 import { waitingOnYou } from '../../engine/waitingOn';
 import { isServerUser } from '../../integrations/orbitApi';
 import { ago } from './chatContext';
 import { chatModeNote, SETTINGS_ROUTE } from './mode';
 import type { RouterContext } from './router';
-import { peopleWaitingNow } from './setup';
 
 /**
  * What the no-key router knows about the student when it reads a message: their people and companies, open cards,
@@ -30,9 +30,13 @@ export async function routerContextFor(
     routerMore(userId),
     db.settings.get(userId),
     db.organizations.toArray(),
-    outreachFunnel(userId, now).catch(() => undefined),
+    outreachFunnelWho(userId, now).catch(() => undefined),
   ]);
   const humans = all.filter((p) => p.isHuman);
+  const firstName = (id: string) => {
+    const p = all.find((x) => x.id === id);
+    return p?.firstName || p?.displayName.split(' ')[0] || undefined;
+  };
   const named = new Set(companies.map((c) => c.toLowerCase()));
   return {
     people: humans.filter((p) => !p.hiddenAt),
@@ -42,7 +46,12 @@ export async function routerContextFor(
     orgs: orgs
       .filter((o) => !!o.industry && named.has(o.name.toLowerCase()))
       .map((o) => ({ name: o.name, industry: o.industry })),
-    funnel,
+    funnel: funnel && {
+      wrote: funnel.wrote,
+      replied: funnel.replied,
+      booked: funnel.booked,
+      repliedNames: funnel.repliedIds.map(firstName).filter((n): n is string => !!n),
+    },
     ...extra,
     ...more,
     now,
@@ -70,7 +79,7 @@ const saidWhen = (s: string) =>
 
 /** The open cards, unsent drafts and next booked chat the router can name. */
 async function routerExtras(userId: string, now: Date) {
-  const [cards, drafts, events, briefs, integrations, allChats, allEvents, targetRows] = await Promise.all([
+  const [cards, drafts, events, integrations, allChats, allEvents, targetRows] = await Promise.all([
     db.suggestions
       .where('userId')
       .equals(userId)
@@ -86,7 +95,6 @@ async function routerExtras(userId: string, now: Date) {
       .equals(userId)
       .filter((e) => e.status !== 'cancelled' && !!e.chatId && new Date(e.startAt).getTime() > now.getTime())
       .toArray(),
-    db.briefs.where('userId').equals(userId).toArray(),
     db.integrations.where('userId').equals(userId).toArray(),
     db.chats.where('userId').equals(userId).toArray(),
     db.events.where('userId').equals(userId).toArray(),
@@ -95,16 +103,17 @@ async function routerExtras(userId: string, now: Date) {
   const live = integrations.some(
     (i) => i.provider === 'linkedin_live' && i.status !== 'revoked' && !!i.externalAccountId,
   );
-  const latestBrief = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
   // a cold pitch is never named or counted as waiting: Orbit does not bring them up on its own
   const quiet = await notVolunteeredAmong(
     userId,
     cards.map((c) => c.personId),
   ).catch(() => new Set<string>());
   const open = cards.filter((c) => !c.personId || !quiet.has(c.personId));
-  const [wrote, user] = await Promise.all([
+  const [wrote, user, waiting] = await Promise.all([
     waitingOnYou(userId, now, { limit: 6 }).catch(() => []),
     db.users.get(userId),
+    // the one definition of what is waiting (engine/waiting.ts): the Drafts badge, the Home line and every answer
+    readWaiting(userId, now),
   ]);
   const next = events.sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
   const nextChat = next?.chatId ? await db.chats.get(next.chatId) : undefined;
@@ -133,7 +142,8 @@ async function routerExtras(userId: string, now: Date) {
     goals: (await activeGoals(userId)).map((g) => ({ id: g.id, kind: g.kind, title: g.title })),
     paths: recentPaths(),
     account: isServerUser(userId),
-    waiting: peopleWaitingNow(open, latestBrief, now),
+    waiting: waiting.count,
+    toSend: { messages: waiting.count, batches: waiting.batches.length, decisions: waiting.decisions.length },
     replyWaiting: wrote.map((w) => ({
       personId: w.personId,
       name: w.name,

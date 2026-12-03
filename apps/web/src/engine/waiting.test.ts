@@ -6,7 +6,14 @@ import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { type MorningOutcome, morningHeadline, morningSummary } from './morning';
-import { newestCardsBrief, readWaiting, waitingCount, waitingFrom } from './waiting';
+import {
+  newestCardsBrief,
+  readWaiting,
+  waitingCount,
+  waitingFrom,
+  waitingLine,
+  waitingStatement,
+} from './waiting';
 
 const U = 'u1';
 const NOW = new Date('2026-10-06T10:00:00.000Z');
@@ -92,7 +99,7 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
     // a card, a draft the student started, and the batch: 3, not 92
     expect(w.count).toBe(3);
     expect(w.people).toBe(2);
-    expect(w.batches).toEqual([{ id: 'batch1', name: '90 people, Oct 6', unsent: 90 }]);
+    expect(w.batches).toEqual([{ id: 'batch1', name: '90 people, Oct 6', unsent: 90, kept: 0 }]);
     expect(w.batchUnsent).toBe(90);
   });
 
@@ -131,7 +138,7 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
     expect(w.cards.map((s) => s.id)).toEqual(['s1']);
     expect(w.started.map((o) => o.id)).toEqual(['o-mine']);
     // the batch says four messages, as its page lists them; the borrowed two are still a card and a started draft
-    expect(w.batches).toEqual([{ id: 'batch1', name: '4 people, Oct 6', unsent: 4 }]);
+    expect(w.batches).toEqual([{ id: 'batch1', name: '4 people, Oct 6', unsent: 4, kept: 2 }]);
     // the card, the started draft and the batch
     expect(w.count).toBe(3);
   });
@@ -295,5 +302,95 @@ describe('the brief headline reads the Drafts badge number (PL-5)', () => {
     );
     expect(sum.waitingInDrafts).toBe(2);
     expect(sum.rest).toBe('2 messages more wait in Drafts whenever you are ready.');
+  });
+});
+
+describe('one line for what is waiting, on every screen (audit V-3)', () => {
+  const question = (id: string, personId: string, over: Partial<Suggestion> = {}) =>
+    card(id, personId, { kind: 'confirm_stage', ...over });
+
+  it('names the decisions apart from the messages, and a batch as one of the messages', () => {
+    expect(waitingLine({ messages: 6, decisions: 4 })).toBe('6 messages to send, 4 things to decide');
+    expect(waitingLine({ messages: 7, batches: 1, decisions: 1 })).toBe(
+      '6 messages and 1 batch to send, 1 thing to decide',
+    );
+    expect(waitingLine({ messages: 1 })).toBe('1 message to send');
+    expect(waitingLine({ messages: 0, decisions: 2 })).toBe('2 things to decide');
+    expect(waitingLine({ messages: 0 })).toBe('');
+  });
+
+  it('says the same number as a sentence for the greeting', () => {
+    expect(waitingStatement({ messages: 6 })).toBe('6 messages are waiting for you.');
+    expect(waitingStatement({ messages: 1 })).toBe('1 message is waiting for you.');
+    expect(waitingStatement({ messages: 3, batches: 1 })).toBe('2 messages and 1 batch are waiting for you.');
+  });
+
+  it('counts the cards that are not messages as decisions, never in the messages', () => {
+    const w = waitingFrom({
+      suggestions: [
+        card('s1', 'a'),
+        question('q1', 'b'),
+        question('q2', 'c', { kind: 'confirm_intro' }),
+        card('later', 'd', { deferred: true }),
+        question('gone', 'e', { status: 'dismissed' }),
+      ],
+      outbound: [],
+      now: NOW,
+    });
+    expect(w.count).toBe(1);
+    expect(w.decisions.map((s) => s.id).sort()).toEqual(['q1', 'q2']);
+    expect(waitingLine({ messages: w.count, batches: w.batches.length, decisions: w.decisions.length })).toBe(
+      '1 message to send, 2 things to decide',
+    );
+  });
+
+  it('leaves out a decision about someone kept out of suggestions, and a snoozed one that is not due', () => {
+    const people = new Map([['h', person('h', { hiddenAt: AT })]]);
+    const w = waitingFrom({
+      suggestions: [
+        question('q1', 'h'),
+        question('q2', 'b', { status: 'snoozed', snoozedUntil: '2026-10-09T10:00:00.000Z' }),
+        question('q3', 'c', { status: 'snoozed', snoozedUntil: '2026-10-06T08:00:00.000Z' }),
+      ],
+      outbound: [],
+      people,
+      now: NOW,
+    });
+    expect(w.decisions.map((s) => s.id)).toEqual(['q3']);
+  });
+
+  it('a "same person?" question about two different LinkedIn profiles is not a decision', () => {
+    const a = person('a', { linkedinSlug: 'ann-1' });
+    const b = person('b', { linkedinSlug: 'ann-2' });
+    const w = waitingFrom({
+      suggestions: [card('m1', 'a', { kind: 'confirm_merge', payload: { otherPersonId: 'b' } })],
+      outbound: [],
+      people: new Map([
+        ['a', a],
+        ['b', b],
+      ]),
+      now: NOW,
+    });
+    expect(w.decisions).toEqual([]);
+  });
+
+  it('the morning headline is built from the same line', () => {
+    const base = { shown: 10, chatsToday: 0, replies: 0, peopleCount: 9 };
+    expect(morningHeadline({ ...base, messages: 6, others: 4 })).toBe(
+      `${waitingLine({ messages: 6, decisions: 4 }).replace(/^./, (c) => c.toUpperCase())}.`,
+    );
+  });
+
+  it('readWaiting counts the decisions from the database, the other profile of a merge included', async () => {
+    await wipeDatabase();
+    await db.people.bulkAdd([person('a'), person('b'), person('c')]);
+    await db.suggestions.bulkAdd([
+      card('s1', 'a'),
+      question('q1', 'b'),
+      card('m1', 'a', { kind: 'confirm_merge', payload: { otherPersonId: 'c' } }),
+    ]);
+    const w = await readWaiting(U, NOW);
+    expect(w.count).toBe(1);
+    expect(w.decisions.map((s) => s.id).sort()).toEqual(['m1', 'q1']);
   });
 });

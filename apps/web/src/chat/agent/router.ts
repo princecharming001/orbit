@@ -1,6 +1,8 @@
-import type { ChatStage, MessageKind } from '@orbit/core';
+import type { ChatStage, MessageKind, SuggestionKind } from '@orbit/core';
 import { findPlaybookSection, isColdPitch, mayHoldFacts } from '@orbit/core';
+import { isMessageSuggestion } from '../../engine/brief';
 import { flagOffInCode } from '../../engine/flags';
+import { waitingLine, waitingStatement } from '../../engine/waiting';
 import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
@@ -74,7 +76,13 @@ export interface RouterContext {
   /** what each of those companies does ("Investment banking"), for an ask by field ("who do I know in finance") */
   orgs?: { name: string; industry?: string }[];
   /** the Chats page's strip: first messages written, replies and calls booked in the last 30 days */
-  funnel?: { wrote: number; replied: number; booked: number };
+  funnel?: {
+    wrote: number;
+    replied: number;
+    booked: number;
+    /** first names of the people who replied, in the order they are counted (the answer names up to three) */
+    repliedNames?: string[];
+  };
   /** open cards (the ones in Drafts), so "snooze Priya's card" can name one */
   cards?: { id: string; personId?: string; kind: string }[];
   /** the student's drafts that are not sent yet (draft, failed, handed_off), newest first, with their text */
@@ -105,8 +113,10 @@ export interface RouterContext {
   nextChat?: { personId: string };
   /** the student's first name, for a warm greeting */
   firstName?: string;
-  /** how many people have a message waiting on the student today (default: counted from `cards`) */
+  /** the messages waiting on the student: the Drafts badge's number (default: counted from `cards`) */
   waiting?: number;
+  /** what is waiting, the way every screen counts it (engine/waiting.ts): messages, of them batches, and decisions */
+  toSend?: { messages: number; batches?: number; decisions?: number };
   /** first messages a week the student aims for, for "what is my weekly target" */
   weeklyTarget?: number;
   /**
@@ -661,7 +671,8 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   const name = ctx.firstName?.trim();
   const humans = ctx.people.filter((p) => !p.hiddenAt).length;
   const empty = humans === 0;
-  const waiting = ctx.waiting ?? peopleWaiting(ctx.cards ?? []);
+  const toSend = ctx.toSend ?? { messages: ctx.waiting ?? peopleWaiting(ctx.cards ?? []) };
+  const waiting = toSend.messages;
   const unsent = (ctx.drafts ?? []).filter((d) => d.status === 'draft').length;
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -715,15 +726,21 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       };
     }
     if (waiting > 0) {
-      // one person waiting, and the card says who: their name, the way a friend would say it
-      const ids = [...new Set((ctx.cards ?? []).map((c) => c.personId).filter(Boolean))];
+      // one message waiting, and its card says who: their name, the way a friend would say it
+      const ids = [
+        ...new Set(
+          (ctx.cards ?? [])
+            .filter((c) => isMessageSuggestion(c.kind as SuggestionKind))
+            .map((c) => c.personId)
+            .filter(Boolean),
+        ),
+      ];
       const one = waiting === 1 && ids.length === 1 ? ctx.people.find((p) => p.id === ids[0]) : undefined;
       return {
+        // the number is the Drafts badge's: messages, never people (audit V-3)
         statement: one?.firstName
           ? `${one.firstName} is waiting to hear from you.`
-          : waiting === 1
-            ? 'Someone is waiting to hear from you.'
-            : `${waiting} people are waiting to hear from you.`,
+          : waitingStatement(toSend),
         question: 'Want to start there?',
         options: [
           { label: 'Show me', message: "What's on today?" },
@@ -846,17 +863,19 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // "who is waiting on me": the people whose message the student has not answered, the list the home screen counts
   if (asksWhoIsWaiting(lower)) {
     const wrote = ctx.replyWaiting ?? [];
-    const count = Math.max(waiting, wrote.length);
-    if (count > 0 && has('get_today_brief')) {
-      const one = count === 1 ? wrote[0] : undefined;
+    const decisions = toSend.decisions ?? 0;
+    // the answer says what the badge, the Home line and the brief card say: "6 messages to send, 4 things to decide"
+    const said = waitingLine(toSend);
+    if ((said || wrote.length > 0) && has('get_today_brief')) {
+      const one = wrote.length === 1 && waiting + decisions <= 1 ? wrote[0] : undefined;
       return viaTool(
         'get_today_brief',
         {},
         one?.firstName
           ? `${one.firstName} is waiting to hear from you.`
-          : count === 1
-            ? 'One person is waiting to hear from you.'
-            : `${count} people are waiting to hear from you.`,
+          : said
+            ? `${said.replace(/^./, (c) => c.toUpperCase())}.`
+            : `${wrote.length} ${wrote.length === 1 ? 'person has' : 'people have'} written and ${wrote.length === 1 ? 'is' : 'are'} waiting for your answer.`,
         'show the brief',
       );
     }
