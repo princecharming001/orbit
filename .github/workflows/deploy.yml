@@ -41,13 +41,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
-  # the browser tests, split four ways and run at once: each machine takes a quarter of them, test by test
-  e2e:
+  # The build the browser tests run against, made once and handed to every machine that tests it (it used to be made
+  # five times, once per machine). The same job downloads the test browser once, so the machines below find it saved.
+  e2e-build:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -65,7 +62,66 @@ jobs:
           VITE_ORBIT_CLAUDE_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-claude
           VITE_ORBIT_LINKEDIN_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-connectors
           VITE_ORBIT_VILLAGE_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-connectors
+      - name: Hand the build to the test machines
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-dist
+          path: apps/web/dist
+          # dist/.well-known is part of the site, and hidden files are left out unless asked for
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      # The browser Playwright downloads (about 280 MB) is kept between runs, under the Playwright version: a new
+      # version downloads its own browser once.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('./apps/web/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Saved Playwright browser
+        id: browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu-24.04-chromium-${{ steps.playwright.outputs.version }}
+      - name: Download the Playwright browser
+        if: steps.browser.outputs.cache-hit != 'true'
+        run: pnpm --filter @orbit/web exec playwright install chromium
+
+  # the browser tests, split four ways and run at once: each machine takes a quarter of them, test by test
+  e2e:
+    needs: e2e-build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The build made for the end-to-end tests
+        uses: actions/download-artifact@v4
+        with:
+          name: e2e-dist
+          path: apps/web/dist
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('./apps/web/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Saved Playwright browser
+        id: browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu-24.04-chromium-${{ steps.playwright.outputs.version }}
+      # the saved browser still needs the system libraries and fonts it runs with: those are installed on every machine
+      - name: Install the browser's system libraries
+        if: steps.browser.outputs.cache-hit == 'true'
+        run: pnpm --filter @orbit/web exec playwright install-deps chromium
       - name: Install Playwright browsers
+        if: steps.browser.outputs.cache-hit != 'true'
         run: pnpm --filter @orbit/web exec playwright install --with-deps chromium
       - name: End-to-end tests (part ${{ matrix.shard }} of 4)
         run: pnpm --filter @orbit/web exec playwright test --project=app --fully-parallel --shard=${{ matrix.shard }}/4
@@ -82,6 +138,7 @@ jobs:
   # Frame times depend on the machine, so on shared CI runners they are measured and reported but never block the
   # deploy. Run `pnpm e2e` locally for the enforced limits.
   perf:
+    needs: e2e-build
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
@@ -92,14 +149,25 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build for the frame-time check
-        run: pnpm build
-        env:
-          ORBIT_BASE: /${{ github.event.repository.name }}/
-          VITE_ORBIT_CLAUDE_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-claude
-          VITE_ORBIT_LINKEDIN_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-connectors
-          VITE_ORBIT_VILLAGE_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-connectors
+      - name: The build made for the end-to-end tests
+        uses: actions/download-artifact@v4
+        with:
+          name: e2e-dist
+          path: apps/web/dist
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('./apps/web/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Saved Playwright browser
+        id: browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu-24.04-chromium-${{ steps.playwright.outputs.version }}
+      - name: Install the browser's system libraries
+        if: steps.browser.outputs.cache-hit == 'true'
+        run: pnpm --filter @orbit/web exec playwright install-deps chromium
       - name: Install Playwright browsers
+        if: steps.browser.outputs.cache-hit != 'true'
         run: pnpm --filter @orbit/web exec playwright install --with-deps chromium
       - name: Map frame times (reported)
         run: pnpm --filter @orbit/web exec playwright test --project=perf --no-deps
