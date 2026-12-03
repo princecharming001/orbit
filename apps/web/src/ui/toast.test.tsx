@@ -2,7 +2,15 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_ACTION_TOASTS, stackToasts, ToastProvider, toastLife, UNDO_MIN_MS, useToast } from './index';
+import {
+  MAX_ACTION_TOASTS,
+  stackToasts,
+  ToastProvider,
+  ToastTimer,
+  toastLife,
+  UNDO_MIN_MS,
+  useToast,
+} from './index';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -158,5 +166,71 @@ describe('toast rules', () => {
     expect(stackToasts([mk(1, true), mk(2, true), mk(3, true)], mk(4, true)).map((x) => x.id)).toEqual([
       2, 3, 4,
     ]);
+  });
+});
+
+describe('the time of one toast (ToastTimer)', () => {
+  it('goes after its life, and not before', async () => {
+    const done = vi.fn();
+    const t = new ToastTimer(5000, done);
+    t.start();
+    await wait(4999);
+    expect(done).not.toHaveBeenCalled();
+    await wait(2);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('a toast raised under a pointer that is already there keeps its time: the pointer came before the start', async () => {
+    // the Save button sits where the toast appears, and on a slow machine the first effect runs after the pointer
+    // has entered; the time used to become minus the whole clock and the toast went at once, with the pointer on it
+    const done = vi.fn();
+    const t = new ToastTimer(5000, done);
+    t.hold('pointer', true);
+    t.start();
+    await wait(60_000);
+    expect(done).not.toHaveBeenCalled();
+    t.hold('pointer', false);
+    await wait(4900);
+    expect(done).not.toHaveBeenCalled();
+    await wait(200);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps what was left when the pointer arrives later, and gives a moment more after it leaves', async () => {
+    const done = vi.fn();
+    const t = new ToastTimer(5000, done);
+    t.start();
+    await wait(4500);
+    t.hold('pointer', true);
+    await wait(60_000);
+    expect(done).not.toHaveBeenCalled();
+    t.hold('pointer', false);
+    await wait(2900);
+    expect(done).not.toHaveBeenCalled();
+    await wait(200);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('pointer and focus together hold it until both have left', async () => {
+    const done = vi.fn();
+    const t = new ToastTimer(5000, done);
+    t.start();
+    t.hold('pointer', true);
+    t.hold('focus', true);
+    t.hold('pointer', false);
+    await wait(60_000);
+    expect(done).not.toHaveBeenCalled();
+    t.hold('focus', false);
+    await wait(5100);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('stop ends it for good: nothing is dismissed once the toast has left the screen', async () => {
+    const done = vi.fn();
+    const t = new ToastTimer(5000, done);
+    t.start();
+    t.stop();
+    await wait(60_000);
+    expect(done).not.toHaveBeenCalled();
   });
 });
