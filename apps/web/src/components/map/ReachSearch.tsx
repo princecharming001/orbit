@@ -313,11 +313,11 @@ export function ReachSearch({
                 </p>
               ) : null;
             const name =
-              r.kind === 'ask' ? `People matching “${q}”` : r.kind === 'network' ? r.c.label : r.f.name;
+              r.kind === 'ask' ? 'People in your network' : r.kind === 'network' ? r.c.label : r.f.name;
             // who they say they are, as LinkedIn finds below show it; a company keeps its own line
             const sub =
               r.kind === 'ask'
-                ? `Read as ${r.reading}`
+                ? r.reading
                 : r.kind === 'network'
                   ? ((r.person ? taglineOf({ headline: r.person.headline }) : undefined) ?? r.c.sub)
                   : r.f.headline;

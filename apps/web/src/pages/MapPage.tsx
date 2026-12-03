@@ -1251,7 +1251,7 @@ export function MapPage() {
   );
   // on a narrow screen with something open, the map stays at the top while the routes scroll under it, with a way
   // out and the route it shows in words: choosing another route never leaves the student looking at the wrong map
-  const stuck = wide === false && resultOpen;
+  const stuck = wide === false && !!(target || companyFocus || choices || job || answer?.kind === 'ask');
   return (
     <div className="flex flex-col lg:flex-1 lg:min-h-0" data-testid="map-page">
       {/* an intro request or a message started here opens over the map, and closes when it is sent */}
@@ -1284,7 +1284,12 @@ export function MapPage() {
           )}
         </div>
         {!resultOpen && (
-          <div className="w-full flex flex-wrap gap-1.5 mt-1" role="group" aria-label="Show">
+          <div
+            // on a narrow screen the lenses are one row to swipe, not three rows pushing the search and the map down
+            className="w-full flex flex-wrap gap-1.5 mt-1 @max-[44rem]:-mx-4 @max-[44rem]:w-[calc(100%+2rem)] @max-[44rem]:flex-nowrap @max-[44rem]:overflow-x-auto @max-[44rem]:px-4 @max-[44rem]:[scrollbar-width:none]"
+            role="group"
+            aria-label="Show"
+          >
             {FILTERS.map(([k, l]) => (
               <button
                 key={k}
@@ -1323,16 +1328,18 @@ export function MapPage() {
             ))}
           </div>
         )}
-        {!stuck && (
-          <p
-            className="w-full min-h-[18px] text-[12px] text-ink-3"
-            aria-live="polite"
-            data-testid="map-legend-line"
-          >
-            {legend}
-          </p>
-        )}
-        {legendHelp.open && <MapLegend onClose={legendHelp.close} />}
+        <div className="w-full">
+          {!stuck && (
+            <p
+              className="min-h-[18px] text-[12px] text-ink-3"
+              aria-live="polite"
+              data-testid="map-legend-line"
+            >
+              {legend}
+            </p>
+          )}
+          {legendHelp.open && <MapLegend onClose={legendHelp.close} />}
+        </div>
       </div>
       {/* a narrow screen's search: above the map, where it is the first thing in reach */}
       <div ref={setSearchSlot} className="@[44rem]:hidden" />
@@ -1346,12 +1353,12 @@ export function MapPage() {
           className={cx(
             'relative min-w-0 flex flex-col overflow-hidden @[44rem]:min-h-[420px] bg-[radial-gradient(circle_at_center,_#fff_0%,_#fbfaf9_70%)]',
             // beside the panel the map is as tall as the page leaves it (the whole window from 1024 px up)
-            '@[44rem]:h-[min(72vh,640px)] lg:h-auto',
+            '@[44rem]:max-lg:h-[min(72vh,640px)]',
             // a phone's orbit is as wide as the screen, so the canvas is only as tall as that orbit needs (with
             // room for the top and bottom labels): no empty band above it pushing its bottom under the tab bar. With
             // a route open it is shorter and stays at the top while the routes scroll under it
             stuck
-              ? 'sticky top-0 z-20 h-[min(40vh,360px)] min-h-[280px] border-b border-line'
+              ? 'sticky top-0 z-20 h-[min(36vh,320px)] min-h-[260px] border-b border-line'
               : 'h-[min(72vh,560px,calc(100vw_+_60px))] min-h-[340px]',
           )}
           data-testid="orbit-stage"
