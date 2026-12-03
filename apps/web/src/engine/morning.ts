@@ -35,6 +35,7 @@ import {
 } from '@orbit/core';
 import { db } from '../db/schema';
 import { isMessageSuggestion } from './brief';
+import { outreachFunnel } from './callsWeek';
 import { loadPointContext, whySignalsFor } from './personPoints';
 import { introducerIdFor } from './recommend';
 import { type PersonSnapshot, restorePerson, snapshotPerson } from './send';
@@ -328,6 +329,7 @@ export async function morningDeck(
     settings?.weeklyOutreachTarget ?? 4,
     now,
     newestByPerson(answers),
+    await outreachFunnel(user.id, now).catch(() => undefined),
   );
   const paced = paceFor(user, settings, firstsThisWeek(outbound, now), now);
   const dayAgo = now.getTime() - 86_400_000;
@@ -530,6 +532,7 @@ export type MorningActionId =
   | 'pick_person'
   | 'review'
   | 'start_warm_up'
+  | 'answer'
   | 'tomorrow';
 
 export interface MorningAction {
@@ -675,6 +678,18 @@ export function decisionActions(
     case 'action_item_reminder':
       return [
         { id: 'item_done', label: 'Done', effect: 'resolve', primary: true, hint: 'Marks the promise kept' },
+        TOMORROW,
+      ];
+    // someone asked a question: their messages, where the answer drafts the reply (never a slide with only Tomorrow)
+    case 'needs_you':
+      return [
+        {
+          id: 'answer',
+          label: 'Answer',
+          effect: 'page',
+          primary: true,
+          hint: `Opens your messages with ${first}, to answer. This brief waits at the bottom of the screen`,
+        },
         TOMORROW,
       ];
     case 'confirm_note_match':

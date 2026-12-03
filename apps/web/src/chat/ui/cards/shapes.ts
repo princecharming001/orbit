@@ -430,19 +430,30 @@ export function readRoutesMany(d: unknown): ReturnType<typeof readRoutes>[] {
 }
 
 /** brief / suggestion: domain Suggestions, or card references `{ id, kind, reason }` (alone or as `{ card }`) */
-export function readSuggestions(d: unknown): { suggestions: Suggestion[]; ids: string[]; summary?: string } {
+export function readSuggestions(d: unknown): {
+  suggestions: Suggestion[];
+  ids: string[];
+  /** today's cards (the brief's `cards`), without the ones that can wait (`more`); empty when the result has no split */
+  todayIds: string[];
+  summary?: string;
+} {
   const u = unpack(d);
   const o = obj(u);
-  if (isSuggestion(u)) return { suggestions: [u], ids: [] };
-  if (isSuggestion(o.suggestion)) return { suggestions: [o.suggestion], ids: [] };
+  if (isSuggestion(u)) return { suggestions: [u], ids: [], todayIds: [] };
+  if (isSuggestion(o.suggestion)) return { suggestions: [o.suggestion], ids: [], todayIds: [] };
   const domain = arr(Array.isArray(u) ? u : o.suggestions).filter(isSuggestion);
-  const refs = [o.card, ...arr(o.cards), ...arr(o.more)]
-    .map((x) => {
-      const r = obj(x);
-      return str(obj(r.card).id) ?? (str(r.reason) !== undefined || str(r.kind) ? str(r.id) : undefined);
-    })
-    .filter(present);
-  return { suggestions: domain, ids: [...new Set(refs)], summary: str(o.summary) };
+  const refOf = (x: unknown) => {
+    const r = obj(x);
+    return str(obj(r.card).id) ?? (str(r.reason) !== undefined || str(r.kind) ? str(r.id) : undefined);
+  };
+  const today = [o.card, ...arr(o.cards)].map(refOf).filter(present);
+  const refs = [...today, ...arr(o.more).map(refOf).filter(present)];
+  return {
+    suggestions: domain,
+    ids: [...new Set(refs)],
+    todayIds: Array.isArray(o.more) ? [...new Set(today)] : [],
+    summary: str(o.summary),
+  };
 }
 
 /** brief extras: `{ nextUp?: { startAt, title?, person? }, quiet: CoffeeChat[] }`, for the "Coming up" line and the count of chats waiting on a reply */

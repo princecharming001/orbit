@@ -25,7 +25,7 @@ import type {
   Suggestion,
   User,
 } from '@orbit/core';
-import { classifyReply, extractProposedTimes, newId, REPLY_NEXT_ACTION } from '@orbit/core';
+import { classifyReply, extractProposedTimes, newId, REPLY_NEXT_ACTION, stripQuotedReply } from '@orbit/core';
 import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { calendarInvitesAvailable, sendCalendarInvite } from './calendarInvite';
@@ -106,6 +106,49 @@ export function questionIn(text: string): string {
     .map((s) => s.trim())
     .find((s) => s.endsWith('?'));
   return (sentence ?? text.trim().slice(0, 200)).replace(/\s+/g, ' ');
+}
+
+/** A question kept in Orbit's words about the reply ("asks whether he needs help"), not the person's own. */
+const SUMMARY_WORDS =
+  /(?:^|[;,.]\s*|\s)(?:asks?|asked|asking|wants to know|wondering|wonders|inquires?)\s+(?:whether|if|about|what|how|when|where|why|who)\b/i;
+
+/** Whether a kept question reads as a summary of the reply rather than its words. */
+export function readsAsSummary(q: string): boolean {
+  return SUMMARY_WORDS.test(q);
+}
+
+/** A summary cut to one clean line: its first clause, with "asks whether he ..." said to the student. */
+function gistOf(q: string): string {
+  let first = q
+    .split(/\s*;\s*|\s+-\s+/)[0]!
+    .replace(/(?:\.{3}|\u2026)$/, '')
+    .trim();
+  first = first.replace(
+    /^asks?\s+(?:whether|if)\s+(?:he|she|they)\s+(\w+?)s?\b/i,
+    (_m, verb: string) => `Whether you ${verb}`,
+  );
+  first = first.replace(/[.;,]+$/, '');
+  return first ? first[0]!.toUpperCase() + first.slice(1) : q;
+}
+
+/**
+ * What a reply asked, in the person's own words where Orbit has them: the question in their message, else the
+ * question kept on the card when it reads as theirs, else the start of their message, else a one-line gist of the
+ * kept summary (never "asks whether he ...").
+ */
+export function askedInTheirWords(body: string | undefined, kept: string | undefined): string {
+  const own = body ? stripQuotedReply(body).replace(/\s+/g, ' ').trim() : '';
+  const sentence = own
+    ? own
+        .split(/(?<=[.!?])\s+/)
+        .map((x) => x.trim())
+        .find((x) => x.endsWith('?'))
+    : undefined;
+  if (sentence) return sentence.slice(0, 240);
+  const q = (kept ?? '').replace(/\s+/g, ' ').trim();
+  if (q && !readsAsSummary(q)) return q;
+  if (own) return own.length > 200 ? `${own.slice(0, 200).replace(/\s+\S*$/, '')}...` : own;
+  return q ? gistOf(q) : '';
 }
 
 /** The offered slot a reply names, when one does. */
@@ -711,7 +754,7 @@ export async function runAccountFunnel(user: User, now = new Date()): Promise<Fu
         chat,
         messageId: r.messageId,
         draftId: r.draftId ?? undefined,
-        question: r.question ?? questionIn(r.snippet),
+        question: askedInTheirWords(r.snippet, r.question ?? undefined) || questionIn(r.snippet),
         now,
       });
       out.needsYou++;
