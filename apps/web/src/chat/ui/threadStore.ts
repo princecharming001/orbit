@@ -596,14 +596,15 @@ export function threadActions(engine: ChatEngine) {
     connect(what: 'linkedin' | 'google') {
       return this.runChip(what === 'linkedin' ? 'connect-linkedin' : 'connect-gmail');
     },
-    attach(file: File, kind: 'note' | 'resume' | 'linkedin' | 'email') {
+    /** `said`: what the student typed in the "+" box, shown as their message in place of a file name */
+    attach(file: File, kind: 'note' | 'resume' | 'linkedin' | 'email', said?: string) {
       const label = {
         note: 'a note',
         resume: 'my resume',
         linkedin: 'my LinkedIn connections',
         email: 'an email',
       }[kind];
-      return turn(`Attached ${label}: ${file.name}`, (cid, on) => engine.attach(cid, file, kind, on));
+      return turn(said ?? `Attached ${label}: ${file.name}`, (cid, on) => engine.attach(cid, file, kind, on));
     },
     stop() {
       if (state.conversation) live.get(state.conversation.id)?.controller.abort();

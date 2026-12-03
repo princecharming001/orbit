@@ -22,6 +22,7 @@ import {
 import { Link } from 'react-router-dom';
 import { useOnline } from '../../state/useOnline';
 import { cx } from '../../ui';
+import { type AttachKind, TYPED_KINDS, typedFile, typedSaid } from '../agent/attachFile';
 import { prewarmChat } from '../agent/prewarm';
 import { readComposerDraft, writeComposerDraft } from './composerDraft';
 import { ModeIcon } from './modeIcons';
@@ -37,7 +38,7 @@ import {
 /** what the composer says while there is no connection and the answer needs one */
 export const OFFLINE_HINT = "You're offline. What you type stays here until you're back.";
 
-type AttachKind = 'note' | 'resume' | 'linkedin' | 'email';
+/** a note or an email is typed or pasted in a box; a resume or an import is a file */
 const ATTACH: { kind: AttachKind; label: string; accept: string; icon: typeof Plus }[] = [
   { kind: 'note', label: 'Add a note', accept: '.txt,.md,text/plain,text/markdown', icon: NotebookPen },
   { kind: 'resume', label: 'Upload resume', accept: '.pdf,.docx,.txt,application/pdf', icon: FileText },
@@ -83,7 +84,8 @@ export function Composer({
 }: {
   onSend: (text: string) => void;
   onStop: () => void;
-  onAttach: (file: File, kind: AttachKind) => void;
+  /** `said`: what the student typed, when the text came from the box and not a file */
+  onAttach: (file: File, kind: AttachKind, said?: string) => void;
   running: boolean;
   mode: 'llm' | 'router';
   modeNote?: { text: string; href?: string };
@@ -123,6 +125,13 @@ export function Composer({
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pendingKind = useRef<AttachKind>('note');
+  // the box for a note or an email typed or pasted (the "+" menu): open while text is being written
+  const [typing, setTyping] = useState<{ kind: AttachKind; text: string } | undefined>();
+  const typingRef = useRef<HTMLTextAreaElement>(null);
+  const typingKind = typing?.kind;
+  useEffect(() => {
+    if (typingKind) typingRef.current?.focus({ preventScroll: true });
+  }, [typingKind]);
   const recog = useRef<Recognition>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -207,6 +216,12 @@ export function Composer({
     input.value = '';
     input.click();
   };
+  const saveTyped = () => {
+    const t = typing?.text.trim();
+    if (!typing || !t) return;
+    onAttach(typedFile(t, typing.kind), typing.kind, typedSaid(typing.kind, t));
+    setTyping(undefined);
+  };
   return (
     <div
       ref={rootRef}
@@ -221,6 +236,67 @@ export function Composer({
       <label htmlFor={`${menuId}-input`} className="sr-only">
         Message Orbi
       </label>
+      {typing && (
+        <div className="mb-2 rounded-[6px] border border-line bg-canvas/60 p-3" data-testid="typed-box">
+          <label htmlFor={`${menuId}-typed`} className="block text-[13px] font-medium text-ink mb-1.5">
+            {typing.kind === 'email' ? 'Paste the email' : 'Add a note'}
+          </label>
+          <textarea
+            id={`${menuId}-typed`}
+            ref={typingRef}
+            value={typing.text}
+            onChange={(e) => setTyping({ kind: typing.kind, text: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setTyping(undefined);
+              } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                saveTyped();
+              }
+            }}
+            rows={4}
+            placeholder={
+              typing.kind === 'email'
+                ? 'Paste the whole email here.'
+                : 'Who you talked to, and what you talked about.'
+            }
+            className="block w-full resize-y min-h-[88px] max-h-[240px] bg-transparent border-0 outline-none text-[15px] leading-[1.5] placeholder:text-ink-3 px-0 py-0.5 scroll-thin"
+            data-testid="typed-input"
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <button
+              type="button"
+              onClick={saveTyped}
+              disabled={!typing.text.trim()}
+              className="h-11 sm:h-9 px-4 rounded-[6px] bg-ink text-white text-[14px] font-medium hover:bg-[#262626] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:bg-[#c9c7c2] disabled:cursor-not-allowed"
+              data-testid="typed-save"
+            >
+              {typing.kind === 'email' ? 'Add email' : 'Save note'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTyping(undefined)}
+              className="h-11 sm:h-9 px-3 rounded-[6px] border border-line text-[14px] text-ink hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              data-testid="typed-cancel"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const kind = typing.kind;
+                setTyping(undefined);
+                pickFile(kind);
+              }}
+              className="ml-auto min-h-11 sm:min-h-0 text-[13px] text-ink-3 underline decoration-[#cfcdc9] underline-offset-4 hover:text-ink hover:decoration-ink"
+              data-testid="typed-file"
+            >
+              Choose a file instead
+            </button>
+          </div>
+        </div>
+      )}
       <textarea
         id={`${menuId}-input`}
         ref={ref}
@@ -279,7 +355,11 @@ export function Composer({
                 role="menuitem"
                 type="button"
                 className="w-full h-11 sm:h-10 px-2.5 rounded-[6px] flex items-center gap-2.5 text-[14px] hover:bg-canvas-2 focus-visible:outline-none focus-visible:bg-accent-soft"
-                onClick={() => pickFile(kind)}
+                onClick={() => {
+                  if (!TYPED_KINDS.has(kind)) return pickFile(kind);
+                  setMenu(undefined);
+                  setTyping({ kind, text: '' });
+                }}
               >
                 <Icon size={16} className="text-ink-3" aria-hidden /> {label}
               </button>
