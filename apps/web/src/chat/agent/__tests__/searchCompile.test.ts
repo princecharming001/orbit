@@ -1,3 +1,4 @@
+import { keysFor } from '@orbit/core/search';
 import { describe, expect, it } from 'vitest';
 import { compileSearch } from '../searchCompile';
 
@@ -70,10 +71,14 @@ describe('compileSearch', () => {
       positions: [{ role: { families: ['engineering'] } }],
       criteria: [{ text: 'Has a Korean name' }],
     });
+    // "PMs at stripe" is a search over the student's own people on its face, so a name typed in lower case gets its
+    // capital (the same way "in austin" does); the engine matches the company by the same key either way
     expect(compileSearch('women PMs at stripe')).toMatchObject({
-      positions: [{ role: { families: ['product'] }, company: { names: ['stripe'] } }],
+      positions: [{ role: { families: ['product'] }, company: { names: ['Stripe'] } }],
       criteria: [{ text: 'Is a woman' }],
     });
+    expect(keysFor('Stripe')).toEqual(keysFor('stripe'));
+    expect(keysFor('Stripe').length).toBeGreaterThan(0);
     // a school by that name is the school, not who someone is
     const brownU = compileSearch('Brown alums I know');
     expect(brownU?.schools).toEqual([{ names: ['Brown'] }]);

@@ -795,12 +795,15 @@ export class OrbitDB extends Dexie {
       chatFeedback: 'id, userId, conversationId, updatedAt',
     });
     // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
-    // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37)
+    // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37). Only a field
+    // that is there with a bad value is mended: a field the row simply does not have is left alone, so reading
+    // never adds a key and what sync pushes about a person is exactly what is stored (engine/serverSync.ts picks
+    // the keys a row has).
     this.people.hook('reading', (p) => {
       const r = p as unknown as Record<string, unknown> | undefined;
       if (!r || typeof r !== 'object') return p;
-      for (const k of ['emails', 'tags', 'sources']) if (!Array.isArray(r[k])) r[k] = [];
-      if (typeof r.displayName !== 'string') r.displayName = '';
+      for (const k of ['emails', 'tags', 'sources']) if (k in r && !Array.isArray(r[k])) r[k] = [];
+      if ('displayName' in r && typeof r.displayName !== 'string') r.displayName = '';
       return p;
     });
   }

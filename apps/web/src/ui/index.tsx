@@ -1090,36 +1090,72 @@ export function stackToasts(items: ToastItem[], next: ToastItem): ToastItem[] {
   return stacked.filter((x) => !over.includes(x));
 }
 
+/** The shortest a toast runs on once the pointer or focus leaves it (ms). */
+const TOAST_AFTER_HOLD_MS = 3000;
+/**
+ * The time one toast has left. It starts once the toast is on screen and stops while a pointer is over it or focus is
+ * inside it; once they leave it runs on for what was left, and for at least a moment. A hold can come before the
+ * start: a toast raised where the pointer already rests (the Save button sat at the bottom right, where toasts
+ * appear) is entered before its first effect has run. It then waits for the pointer to leave, instead of reading
+ * "time already spent" from a start that has not happened (which once made the time minus 1.7 trillion
+ * milliseconds, and the toast went at once).
+ */
+export class ToastTimer {
+  private left: number;
+  private since: number | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private held = { pointer: false, focus: false };
+  constructor(
+    life: number,
+    private done: () => void,
+  ) {
+    this.left = life;
+  }
+  private get isHeld() {
+    return this.held.pointer || this.held.focus;
+  }
+  /** The toast is on screen: the time runs, unless the pointer is already on it. */
+  start() {
+    if (!this.isHeld) this.run();
+  }
+  /** The toast is gone from the screen. */
+  stop() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.since = undefined;
+  }
+  hold(kind: 'pointer' | 'focus', on: boolean) {
+    const was = this.isHeld;
+    this.held[kind] = on;
+    if (!was && this.isHeld) {
+      // time spent so far only counts if the time had started
+      if (this.since !== undefined) this.left = Math.max(0, this.left - (Date.now() - this.since));
+      this.stop();
+    } else if (was && !this.isHeld) {
+      this.left = Math.max(this.left, TOAST_AFTER_HOLD_MS);
+      this.run();
+    }
+  }
+  private run() {
+    clearTimeout(this.timer);
+    this.since = Date.now();
+    this.timer = setTimeout(this.done, this.left);
+  }
+}
+
 /**
  * One toast on screen. It goes by itself after `toastLife`, but never while a pointer is over it or focus is inside
  * it: the time stops there and runs on, for at least a moment, once they leave.
  */
 function ToastCard({ t, dismiss }: { t: ToastItem; dismiss: (id: number) => void }) {
-  const left = useRef(toastLife(t));
-  const started = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const holds = useRef({ pointer: false, focus: false });
-  const run = useCallback(() => {
-    clearTimeout(timer.current);
-    started.current = Date.now();
-    timer.current = setTimeout(() => dismiss(t.id), left.current);
-  }, [dismiss, t.id]);
+  const clock = useRef<ToastTimer | undefined>(undefined);
+  if (!clock.current) clock.current = new ToastTimer(toastLife(t), () => dismiss(t.id));
   useEffect(() => {
-    run();
-    return () => clearTimeout(timer.current);
-  }, [run]);
-  const hold = (kind: 'pointer' | 'focus', on: boolean) => {
-    const was = holds.current.pointer || holds.current.focus;
-    holds.current[kind] = on;
-    const now = holds.current.pointer || holds.current.focus;
-    if (!was && now) {
-      clearTimeout(timer.current);
-      left.current -= Date.now() - started.current;
-    } else if (was && !now) {
-      left.current = Math.max(left.current, 3000);
-      run();
-    }
-  };
+    const c = clock.current;
+    c?.start();
+    return () => c?.stop();
+  }, []);
+  const hold = (kind: 'pointer' | 'focus', on: boolean) => clock.current?.hold(kind, on);
   return (
     <div
       className="pointer-events-auto fade-up flex items-start gap-3 w-full md:w-[380px] max-w-full rounded-[14px] border border-line-2 bg-canvas pl-3.5 pr-2 py-3 shadow-[0_12px_32px_rgba(20,20,15,0.10),0_2px_6px_rgba(20,20,15,0.05)]"

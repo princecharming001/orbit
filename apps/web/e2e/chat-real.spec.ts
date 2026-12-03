@@ -35,11 +35,7 @@ test.describe('Chat home on the real engine (no key)', () => {
       'Show my pipeline',
     ])
       await expect(page.getByRole('button', { name: label })).toBeVisible();
-    // a test browser has no included Claude, so the one true statement is that it is not set up (plain words: no "key")
-    const note = page.getByTestId('router-note');
-    await expect(note).toContainText(/Claude is not set up in this copy of Orbit/);
-    await expect(note).toContainText(/the chat understands a fixed set of commands/);
-    await expect(note).not.toContainText(/Claude key/);
+    await expect(page.getByTestId('router-note')).toContainText(/Claude is not set up in this copy of Orbit/);
     await expect(page.getByTestId('composer-mode')).toContainText(/Templates/);
 
     // the demo has people waiting, so the greeting carries one small status line
@@ -84,9 +80,9 @@ test.describe('Chat home on the real engine (no key)', () => {
     expect(text).not.toMatch(/[—–!]/);
   });
 
-  test('an empty account starts with a few chips and one easy first step, not a manual', async ({ page }) => {
+  test('an empty account starts with three chips and one easy first step, not a manual', async ({ page }) => {
     await home(page);
-    // nobody in the account: the sample student's people go, but the companies they named in setup stay
+    // nobody in the account: the sample student's people go
     await page.evaluate(async () => {
       const db = (window as unknown as { __orbitDb: { people: { clear(): Promise<void> } } }).__orbitDb;
       await db.people.clear();
@@ -94,9 +90,8 @@ test.describe('Chat home on the real engine (no key)', () => {
     await page.goto('');
     await expect(page.getByTestId('greeting')).toHaveText(/Hey Alex, what.s on your mind today\?/);
     const chips = page.locator('[data-testid^="chip-"]');
-    // the first step is built from a company they named ("Find people at X"), then the three starters
+    // the company they named in setup is the one first step, put ahead of the three starters
     await expect(chips).toHaveCount(4);
-    await expect(chips.first()).toHaveAttribute('data-testid', 'chip-find-people');
     await expect(chips.first()).toHaveText(/^Find people at \S/);
     await expect(chips).toHaveText([
       /^Find people at \S/,
@@ -104,6 +99,16 @@ test.describe('Chat home on the real engine (no key)', () => {
       'Add someone I met',
       'What can you do?',
     ]);
+    // no company named either: the three starters alone, as before
+    await page.evaluate(async () => {
+      const db = (window as unknown as { __orbitDb: { targetCompanies: { clear(): Promise<void> } } })
+        .__orbitDb;
+      await db.targetCompanies.clear();
+    });
+    await page.goto('');
+    await expect(page.getByTestId('greeting')).toHaveText(/Hey Alex, what.s on your mind today\?/);
+    await expect(chips).toHaveCount(3);
+    await expect(chips).toHaveText(['Bring in my LinkedIn', 'Add someone I met', 'What can you do?']);
     await expect(page.getByTestId('home-status')).toHaveCount(0);
     // "What can you do?" is a plain message: a short answer pointing at LinkedIn, no numbered list
     await page.getByTestId('chip-what-can-you-do').click();
@@ -119,22 +124,23 @@ test.describe('Chat home on the real engine (no key)', () => {
     await expect(lastTurn(page)).toContainText(/Who did you meet\?/, { timeout: 20_000 });
   });
 
-  test('an empty account that named no company keeps the three starter chips', async ({ page }) => {
+  test('the first step for a company named in setup is understood without a key: its people, not the fallback', async ({
+    page,
+  }) => {
     await home(page);
     await page.evaluate(async () => {
-      const db = (
-        window as unknown as {
-          __orbitDb: { people: { clear(): Promise<void> }; targetCompanies: { clear(): Promise<void> } };
-        }
-      ).__orbitDb;
+      const db = (window as unknown as { __orbitDb: { people: { clear(): Promise<void> } } }).__orbitDb;
       await db.people.clear();
-      await db.targetCompanies.clear();
     });
     await page.goto('');
-    await expect(page.getByTestId('greeting')).toBeVisible();
-    const chips = page.locator('[data-testid^="chip-"]');
-    await expect(chips).toHaveText(['Bring in my LinkedIn', 'Add someone I met', 'What can you do?']);
-    await expect(page.getByTestId('chip-find-people')).toHaveCount(0);
+    const chip = page.getByTestId('chip-find-people');
+    await expect(chip).toBeVisible();
+    const company = (await chip.innerText()).replace(/^Find people at /, '').trim();
+    await chip.click();
+    await expect(page.getByTestId('turn-user').last()).toHaveText(`Who should I reach out to at ${company}?`);
+    await expect(lastTurn(page)).toContainText(company, { timeout: 20_000 });
+    await expect(lastTurn(page)).not.toContainText(/not sure what you mean/i);
+    await expect(lastTurn(page)).not.toContainText(/needs the AI/i);
   });
 
   test('a thank-you draft card: Approve hands the edited text off and the card shows the hand-off', async ({

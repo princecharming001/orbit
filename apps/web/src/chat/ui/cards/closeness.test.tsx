@@ -69,13 +69,15 @@ const chooser = (): ResultEnvelope => ({
 });
 
 describe('closeness on a person tile', () => {
-  it('shows 0 to 100, never the number times a hundred', async () => {
+  it('reads a tie score of 0 to 100 as a word, never the number times a hundred', async () => {
+    // closeness is a word on the tile (Close, Warm, Met once, New), not a score; the 0 to 100 tie score only picks the word
     await render(chooser(), 'search_people');
-    const numbers = [...host.querySelectorAll('[data-testid="closeness-signal"] .tabular')].map(
-      (n) => n.textContent,
-    );
-    expect(numbers).toEqual(['87', '20', '20', '11']);
-    expect(host.textContent).not.toMatch(/\b\d{4,}\b/);
+    const signals = [...host.querySelectorAll('[data-testid="closeness-signal"]')];
+    expect(signals.map((n) => n.textContent)).toEqual(['Close', 'Met once', 'Met once', 'Met once']);
+    expect(signals[0]!.getAttribute('title')).toBe('How well you know them: close');
+    // the old bug: a closeness of 87 was multiplied again and drawn as 8700
+    expect(host.textContent).not.toMatch(/\b\d{3,}\b/);
+    expect(host.textContent).not.toMatch(/\b(?:87|20|11)\b/);
   });
 
   it('calls only the close ties Strong (from 60), the same rule as the other cards', async () => {
