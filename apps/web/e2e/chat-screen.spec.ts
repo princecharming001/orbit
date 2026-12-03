@@ -284,6 +284,50 @@ test.describe('the thread lands on the question (CH-14, CH-29)', () => {
   });
 });
 
+test.describe('the phone layout (CH-28)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the Templates note fits under the header, the thread has the room, tables say they go on, buttons fit a thumb', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    await home(page);
+    // the footer link is a target a thumb can hit
+    const link = await page.getByTestId('router-note').getByRole('link').boundingBox();
+    expect(link!.height).toBeGreaterThanOrEqual(44);
+    // the Templates note opens inside the page, its title under the banner and not half covered by it
+    await page.getByTestId('composer-mode').click();
+    const menu = page.getByTestId('mode-menu');
+    await expect(menu).toBeVisible();
+    const main = (await page.locator('main').boundingBox())!;
+    await expect.poll(async () => (await menu.boundingBox())!.y).toBeGreaterThanOrEqual(main.y);
+    await shot(page, 'ch28-after-templates-390');
+    await page.getByTestId('composer-mode').click();
+    await expect(menu).toHaveCount(0);
+    // drafts: Send and Remove are 44px on a phone
+    await ask(page, 'write emails to people at Stripe');
+    const send = page.getByTestId('send-list-send').first();
+    await expect(send).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+    for (const id of ['send-list-send', 'send-list-remove', 'send-list-send-all']) {
+      const b = (await page.getByTestId(id).first().boundingBox())!;
+      expect(b.height, id).toBeGreaterThanOrEqual(44);
+    }
+    // in a conversation the fixed-commands line is gone, and the thread keeps the room
+    await expect(page.getByTestId('router-note')).toBeHidden();
+    await shot(page, 'ch28-after-drafts-390');
+    // a table wider than its card fades at its right edge until it is scrolled to the end
+    await page.getByTestId('mobile-new-chat').click();
+    await ask(page, 'Cornell alumni at Stripe');
+    const table = page.getByTestId('find-results');
+    await expect(table).toBeVisible({ timeout: 60_000 });
+    await expect(table).toHaveAttribute('data-more', 'true');
+    await shot(page, 'ch28-after-table-390');
+    await table.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+    await expect(table).not.toHaveAttribute('data-more', /.*/);
+  });
+});
+
 test.describe('Retry and Copy (CH-24)', () => {
   test('Retry asks again in the answer place, and Copy takes the whole answer', async ({ page }) => {
     test.setTimeout(120_000);

@@ -101,7 +101,7 @@ export function ChatHome() {
             type="button"
             onClick={() => void actions.runChip('fix-claude-key')}
             disabled={thread.running}
-            className="font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink disabled:opacity-50"
+            className="inline-block py-3.5 -my-3.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink disabled:opacity-50"
             data-testid="key-note-fix"
           >
             Fix it
@@ -109,12 +109,14 @@ export function ChatHome() {
         </p>
       )}
       {mode === 'router' && modeNote && !modeNote.fixKey && (
-        <p data-testid="router-note">
+        // on a phone the home says it once; in a conversation the room is the thread's (CH-28)
+        <p className={cx(inConversation && 'max-sm:hidden')} data-testid="router-note">
           {firstSentence(modeNote.text)}{' '}
           {modeNote.href && (
             <Link
               to={modeNote.href}
-              className="font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
+              // a tap target a thumb can hit: the line is 18px tall, the link's hit area is not
+              className="inline-block py-3.5 -my-3.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
             >
               Open Settings
             </Link>

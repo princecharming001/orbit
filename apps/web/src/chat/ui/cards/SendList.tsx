@@ -169,7 +169,7 @@ export function DraftItem({
           <button
             type="button"
             onClick={onRemove}
-            className="shrink-0 -mr-1 inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            className="shrink-0 -mr-1 inline-flex h-7 w-7 max-sm:h-11 max-sm:w-11 items-center justify-center rounded-[6px] text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
             aria-label={`Remove the draft to ${name}`}
             title="Remove"
             data-testid="send-list-remove"
@@ -220,6 +220,8 @@ export function DraftItem({
               onClick={onSend}
               loading={sending}
               disabled={locked || !text.body.trim()}
+              // a thumb's size on a phone: the small button was about 58 by 32 (CH-28)
+              className="max-sm:min-h-11 max-sm:min-w-20 max-sm:px-5"
               data-testid="send-list-send"
             >
               Send
@@ -373,6 +375,7 @@ export function SendList({
               size="md"
               onClick={() => void sendAll()}
               disabled={sender.busy || sendable.length === 0}
+              className="max-sm:min-h-11"
               data-testid="send-list-send-all"
             >
               {sender.busy && sendingNow && <Loader2 size={14} className="animate-spin" aria-hidden />}

@@ -69,6 +69,18 @@ function speechApi(): (new () => Recognition) | undefined {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
+/**
+ * A menu that opens upward stays inside the page: as tall as the room between the top of the page's own area (under
+ * the header and the demo banner) and its button, and it scrolls past that. Its title used to sit half under the
+ * banner on a phone (CH-28).
+ */
+function fitAbove(el: HTMLElement | null) {
+  if (!el?.parentElement) return;
+  const top = (el.closest('main') ?? document.body).getBoundingClientRect().top;
+  const room = el.parentElement.getBoundingClientRect().top - top - 16;
+  el.style.maxHeight = `${Math.max(140, Math.floor(room))}px`;
+}
+
 export function Composer({
   onSend,
   onStop,
@@ -135,6 +147,19 @@ export function Composer({
   const recog = useRef<Recognition>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  // the Templates note keeps inside the page when the page moves under it (the lines under the greeting arrive a
+  // moment after the first paint, and a phone turns)
+  const modeMenu = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (menu !== 'mode') return;
+    const fit = () => fitAbove(modeMenu.current);
+    const later = window.setTimeout(fit, 450);
+    window.addEventListener('resize', fit);
+    return () => {
+      window.clearTimeout(later);
+      window.removeEventListener('resize', fit);
+    };
+  }, [menu]);
   // grows with the message up to a few lines, then scrolls inside
   useLayoutEffect(() => {
     const el = ref.current;
@@ -369,7 +394,11 @@ export function Composer({
         {menu === 'mode' && (
           <div
             role="menu"
-            className="glass glass-strong absolute left-0 bottom-[calc(100%+8px)] z-20 w-[300px] max-w-[calc(100vw-48px)] p-1.5 rounded-[6px] fade-up"
+            ref={(el) => {
+              modeMenu.current = el;
+              fitAbove(el);
+            }}
+            className="glass glass-strong absolute left-0 bottom-[calc(100%+8px)] z-20 w-[300px] max-w-[calc(100vw-48px)] overflow-y-auto p-1.5 rounded-[6px] fade-up"
             data-testid="mode-menu"
           >
             {mode === 'llm' ? (
