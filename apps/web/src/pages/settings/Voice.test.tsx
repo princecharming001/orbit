@@ -1,7 +1,7 @@
 /**
- * Settings, Voice (plan 29 §B5) against the fake orbit-api: the card in sentences, the notes Orbit learned with Keep
- * and Forget calling /voice/notes, the score, and "Relearn from my sent mail" calling /voice/relearn. No dash and no
- * exclamation mark anywhere on the page.
+ * Settings, Writing style, "Teach Orbit your voice" (plan 29 §B5) against the fake orbit-api: the style in two
+ * sentences, the notes Orbit learned with Keep and Forget calling /voice/notes, the score as a phrase, and "Learn
+ * again" calling /voice/relearn. No dash and no exclamation mark anywhere in the group.
  */
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -89,10 +89,15 @@ const button = (row: Element, name: RegExp) =>
   )!;
 
 describe('Settings, Voice', () => {
-  it('shows the card in sentences, the score and the three notes, with no dash or exclamation mark', async () => {
+  it('shows the style in two sentences, the score in words and the three notes, with no dash or exclamation mark', async () => {
     await until(() => notes().length === 3, 'the notes');
     expect(host.querySelector('[data-testid="voice-card"]')!.textContent).toContain('You greet with Hi');
-    expect(host.querySelector('[data-testid="voice-score"]')!.textContent).toContain('2.6 of 3');
+    expect(host.querySelectorAll('[data-testid="voice-summary"] p:not([data-testid])').length).toBe(2);
+    // a plain phrase, not a number out of three
+    const score = host.querySelector('[data-testid="voice-score"]')!.textContent!;
+    expect(score).toBe('Your recent drafts sound like you.');
+    expect(host.textContent).not.toMatch(/of 3/);
+    expect(host.querySelector('[data-testid="voice-own-words"]')!.textContent).toContain('Edit in Goals');
     expect(notes()[0]!.textContent).toContain('from 3 edits');
     expect(host.textContent).not.toMatch(/[!–—]/);
   });
@@ -118,7 +123,7 @@ describe('Settings, Voice', () => {
     expect(copy.find((n) => n.id === 'vn_thanks')!.forgottenAt).toBeTruthy();
   });
 
-  it('Relearn from my sent mail asks the server to read it all again', async () => {
+  it('Learn again asks the server to read it all again', async () => {
     await until(() => notes().length === 3, 'the notes');
     const relearn = host.querySelector<HTMLButtonElement>('[data-testid="voice-relearn"]')!;
     await act(async () => relearn.click());

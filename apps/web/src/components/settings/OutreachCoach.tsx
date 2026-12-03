@@ -1,11 +1,12 @@
 /**
- * The outreach coach: how the student's messages sound, tuned by talking to it. For each kind of outreach (cold
- * email, LinkedIn note, LinkedIn message, reply, follow-up) it shows a sample written by the real draft engine in
- * their current style, takes feedback in their own words ("shorter", "never say 'circle back'"), keeps a log of every
- * change with an undo, and reviews what they actually sent the way an expert cold outreacher would: reply rate, then
- * what to change, with the exact line it comes from and a fix that updates the style.
+ * Settings, Writing style, the top of the page: how the student's messages will sound, and how to change it. One
+ * example message, written by the real draft engine in their current style and switchable between the kinds of
+ * outreach (cold email, LinkedIn note, LinkedIn message, reply, follow-up); under it the controls, each one changing
+ * the example at once: tone, length, and anything else in their own words ("never say 'circle back'"). Every change
+ * says "Saved" with an Undo, and the full list of changes sits folded underneath. When what they actually sent shows
+ * something worth changing, one line says so and opens to the fixes.
  */
-import type { CoachFinding, CoachSample, CoachType, StyleCard, User } from '@orbit/core';
+import type { CoachFinding, CoachSample, CoachType, User } from '@orbit/core';
 import {
   applyStyleChange,
   COACH_SAMPLE_RECIPIENT,
@@ -14,47 +15,41 @@ import {
   coachTypeInfo,
   defaultStyleCard,
   reviewOutreach,
-  STYLE_SOURCE_WORDS,
+  type StylePreset,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ChevronDown, X } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
+import { type FormEvent, useMemo, useState } from 'react';
 import { db } from '../../db/schema';
 import { applyCoachFeedback, claudeSampleFor, coachSampleUser, sentForCoach } from '../../engine/coach';
-import { FEEDBACK_CHIPS } from '../../engine/coachTuning';
 import {
-  addStyleSample,
-  applyStylePreset,
-  learnStyle,
-  removeStyleSample,
+  lengthOfCard,
+  STYLE_TONES,
+  type StyleLength,
   type StyleTuningEntry,
+  setStyleLength,
+  setStyleTone,
   styleTuningLog,
+  toneOfCard,
   tuneStyle,
   undoStyleTuning,
+  undoStyleTunings,
 } from '../../engine/style';
 import { llmEnabled, toLlmError } from '../../integrations/anthropic';
 import { Button, cx, relDate, Tabs, Textarea, useToast } from '../../ui';
-import { SectionHead } from './kit';
+import { Segmented, SettingsCard, SettingsRow } from './kit';
 
-const BY_WORDS: Record<StyleTuningEntry['by'], string> = { you: 'You', coach: 'Coach', claude: 'Claude' };
 const LOG_PREVIEW = 6;
 
-/** The few changes most asked for, as one-tap chips; anything else is typed. */
-const CHIPS = FEEDBACK_CHIPS.filter((c) =>
-  (['Shorter', 'More casual', 'Get to the ask faster', 'Different greeting'] as string[]).includes(c),
-);
+/** Things often asked for that tone and length do not cover; a tap adds the words to the box. */
+const CHIPS = ['Different greeting', 'Different sign-off', 'Get to the ask faster', 'No exclamation marks'];
 
-function provenance(card: StyleCard): string {
-  const learned = card.builtFromCount > 0;
-  const from = card.sources
-    ? (Object.entries(card.sources) as [keyof typeof STYLE_SOURCE_WORDS, number][])
-        .filter(([, n]) => n > 0)
-        .map(([k, n]) => `${n} ${STYLE_SOURCE_WORDS[k]}`)
-        .join(', ')
-    : `${card.builtFromCount} sent emails`;
-  if (learned) return `Learned from ${from}${card.custom ? ', tuned by you' : ''}`;
-  return card.custom ? 'Tuned by you' : 'A starting style';
-}
+const TONE_LABEL: Record<StylePreset, string> = { warm: 'Warm', direct: 'Direct', formal: 'Formal' };
+const LENGTHS: { value: StyleLength; label: string }[] = [
+  { value: 'shorter', label: 'Shorter' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'longer', label: 'Longer' },
+];
 
 const NOUNS: Record<CoachType, [string, string]> = {
   cold_email: ['cold email', 'cold emails'],
@@ -66,6 +61,9 @@ const NOUNS: Record<CoachType, [string, string]> = {
 /** "a cold email", "3 LinkedIn notes" */
 const noun = (type: CoachType, n = 1) => NOUNS[type][n === 1 ? 0 : 1];
 
+/** The last change, said back with an Undo. */
+type Saved = { ids: string[]; what: string } | { ids: []; what: 'already' };
+
 export function OutreachCoach({ user }: { user: User }) {
   const toast = useToast();
   const [type, setType] = useState<CoachType>('cold_email');
@@ -76,7 +74,7 @@ export function OutreachCoach({ user }: { user: User }) {
   const log = useLiveQuery(() => styleTuningLog(user.id), [user.id]) ?? [];
   const card = profile?.card ?? defaultStyleCard(settings?.tonePreset ?? 'warm', user.firstName);
 
-  // the sample, from the real draft engine, rewritten whenever the card or the kind changes
+  // the example, from the real draft engine, rewritten whenever the card or the kind changes
   const sample = useMemo(
     () =>
       coachSample(type, {
@@ -87,13 +85,8 @@ export function OutreachCoach({ user }: { user: User }) {
     [type, card, user, goals, settings],
   );
   const review = useMemo(() => reviewOutreach(type, sent ?? [], sample), [type, sent, sample]);
-  const counts = useMemo(() => {
-    const c: Partial<Record<CoachType, number>> = {};
-    for (const m of sent ?? []) c[m.type] = (c[m.type] ?? 0) + 1;
-    return c;
-  }, [sent]);
 
-  // Claude's version of the sample, on request; any change to the card or the kind goes back to the template's
+  // Claude's version of the example, on request; any change to the card or the kind goes back to the template's
   const [claude, setClaude] = useState<{ key: string; sample: CoachSample }>();
   const [writing, setWriting] = useState(false);
   const sampleKey = `${type}:${profile?.updatedAt ?? ''}`;
@@ -102,23 +95,43 @@ export function OutreachCoach({ user }: { user: User }) {
 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const say = async (words: string) => {
-    if (!words.trim() || busy) return;
+  const [saved, setSaved] = useState<Saved>();
+  const note = (entries: StyleTuningEntry[], what: string) =>
+    setSaved(entries.length ? { ids: entries.map((e) => e.id), what } : { ids: [], what: 'already' });
+
+  const run = async (fn: () => Promise<void>) => {
+    if (busy) return;
     setBusy(true);
     try {
-      const r = await applyCoachFeedback(user, words, type);
-      if (r.claudeError)
-        toast.push({ text: `${r.claudeError} Saved it as a note for your drafts.`, ttl: 7000 });
-      else if (!r.entries.length) toast.push({ text: 'Your style already does that.' });
-      setText('');
+      await fn();
     } finally {
       setBusy(false);
     }
   };
+  const apply = (words: string) =>
+    run(async () => {
+      if (!words.trim()) return;
+      const r = await applyCoachFeedback(user, words, type);
+      if (r.claudeError)
+        toast.push({ text: `${r.claudeError} Saved it as a note for your drafts.`, ttl: 7000 });
+      note(r.entries, r.entries.map((e) => e.summary).join('; '));
+      setText('');
+    });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void say(text);
+    void apply(text);
   };
+  const tone = (t: StylePreset) =>
+    run(async () => note(await setStyleTone(user, t), `${TONE_LABEL[t]} tone`));
+  const length = (l: StyleLength) =>
+    run(async () =>
+      note(await setStyleLength(user, l), `${LENGTHS.find((x) => x.value === l)!.label} messages`),
+    );
+  const undo = () =>
+    run(async () => {
+      if (saved?.ids.length) await undoStyleTunings(user, saved.ids);
+      setSaved(undefined);
+    });
   const fix = async (f: CoachFinding) => {
     if (!f.fix) return;
     await tuneStyle(user, [f.fix.change], { by: 'coach', said: f.title, type });
@@ -136,21 +149,6 @@ export function OutreachCoach({ user }: { user: User }) {
     }
   };
 
-  const [learning, setLearning] = useState(false);
-  const learn = async () => {
-    setLearning(true);
-    try {
-      const r = await learnStyle(user, { force: true });
-      toast.push(
-        r.ok
-          ? { text: `Learned your voice from ${r.learnedFrom} messages. Your tuning is kept.`, tone: 'good' }
-          : { text: r.reason, ttl: 8000 },
-      );
-    } finally {
-      setLearning(false);
-    }
-  };
-
   const info = coachTypeInfo(type);
   const overLimit = info.maxChars
     ? shown.chars > info.maxChars
@@ -160,38 +158,22 @@ export function OutreachCoach({ user }: { user: User }) {
 
   return (
     <div className="min-w-0 space-y-12" data-testid="outreach-coach">
+      {/* the example: what a message sounds like now */}
       <section>
-        <SectionHead
-          title="Outreach coach"
-          aside={
-            <span className="text-[12.5px] text-ink-3" data-testid="coach-provenance">
-              {provenance(card)}
-            </span>
-          }
+        <Tabs
+          value={type}
+          onChange={(t) => setType(t)}
+          items={COACH_TYPES.map((t) => ({ value: t.id, label: t.label }))}
         />
-        <div className="mt-3">
-          <Tabs
-            variant="line"
-            value={type}
-            onChange={(t) => setType(t)}
-            items={COACH_TYPES.map((t) => ({
-              value: t.id,
-              label: t.label,
-              count: counts[t.id] || undefined,
-            }))}
-          />
-        </div>
-        {info.blurb && <p className="-mt-2 mb-3 text-[12.5px] text-ink-3">{info.blurb}</p>}
-
-        {/* the sample, as a preview: one tinted block, so it reads apart from the controls around it */}
         <section className="rounded-[10px] bg-canvas-2/70 px-4" data-testid="coach-sample">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-line-2 py-2.5 text-[12px] text-ink-3">
-            <span className="min-w-0 truncate">
-              Preview · to {COACH_SAMPLE_RECIPIENT.name}, {COACH_SAMPLE_RECIPIENT.title} at{' '}
+            <span className="min-w-0">
+              Example {noun(type)} to {COACH_SAMPLE_RECIPIENT.name}, {COACH_SAMPLE_RECIPIENT.title} at{' '}
               {COACH_SAMPLE_RECIPIENT.org}
             </span>
             <span
               className={cx('tabular shrink-0', overLimit && 'text-warn')}
+              title={info.blurb}
               data-testid="coach-sample-size"
             >
               {info.maxChars ? `${shown.chars} / ${info.maxChars} characters` : `${shown.words} words`}
@@ -235,92 +217,29 @@ export function OutreachCoach({ user }: { user: User }) {
             </div>
           )}
         </section>
+        {info.blurb && <p className="mt-2 text-[12.5px] text-ink-3">{info.blurb}</p>}
 
-        {/* feedback */}
-        <section className="pt-6" data-testid="coach-feedback">
-          <form onSubmit={submit}>
-            <label htmlFor="coach-feedback" className="text-[14px] text-ink">
-              Tell your coach what to change
-            </label>
-            <Textarea
-              id="coach-feedback"
-              rows={2}
-              className="mt-1"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void say(text);
-                }
-              }}
-              placeholder={`e.g. shorter, and never say "I hope this email finds you well"`}
-              data-testid="coach-feedback-input"
-            />
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                {CHIPS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => void say(c)}
-                    disabled={busy}
-                    className="h-7 rounded-full border border-line px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink disabled:opacity-50"
-                    data-testid={`coach-chip-${c.toLowerCase().replace(/[^a-z]+/g, '-')}`}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-              <Button
-                size="sm"
-                variant="primary"
-                type="submit"
-                disabled={!text.trim() || busy}
-                data-testid="coach-apply"
-              >
-                {busy ? 'Tuning…' : 'Apply'}
-              </Button>
-            </div>
-          </form>
-          <ExampleMessages user={user} samples={profile?.samples ?? []} onLearn={learn} learning={learning} />
-        </section>
-
-        {/* the tuning log */}
-        <TuningLog user={user} log={log} />
-      </section>
-
-      {/* the review: its own group, one line until opened */}
-      <section data-testid="coach-review">
-        <SectionHead
-          title="Coach’s review"
-          aside={
-            review.basis === 'sent' ? (
-              <span className="text-[12.5px] text-ink-3 tabular" data-testid="coach-reply-rate">
-                {review.sent} {noun(type, review.sent)} sent · {review.replied} replied
-                {review.replyRate !== undefined && ` (${Math.round(review.replyRate * 100)}%)`}
-              </span>
-            ) : undefined
-          }
-        />
-        {review.findings.length === 0 ? (
-          <p className="mt-2 flex items-start gap-2 text-[13.5px] text-ink-2" data-testid="coach-all-good">
-            <Check size={15} className="mt-0.5 shrink-0 text-good" />
-            Nothing to fix.
-          </p>
-        ) : (
-          <details className="group/review mt-2" data-testid="coach-findings">
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13.5px] text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+        {/* what they sent, read back: only when there is something to change */}
+        {review.findings.length > 0 && (
+          <details className="group/review mt-4" data-testid="coach-review">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13px] text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+              <span className="mr-0.5 h-1.5 w-1.5 rounded-full bg-warn" aria-hidden />
               {review.findings.length === 1
-                ? 'One thing to change'
-                : `${review.findings.length} things to change`}
+                ? `One thing to change in your ${noun(type, 2)}`
+                : `${review.findings.length} things to change in your ${noun(type, 2)}`}
+              {review.basis === 'sent' && (
+                <span className="text-ink-3 tabular" data-testid="coach-reply-rate">
+                  {' '}
+                  · {review.replied} of {review.sent} replied
+                </span>
+              )}
               <ChevronDown
                 size={14}
                 className="transition-transform group-open/review:rotate-180"
                 aria-hidden
               />
             </summary>
-            <ul className="mt-2 divide-y divide-line-2">
+            <ul className="mt-2 divide-y divide-line-2" data-testid="coach-findings">
               {review.findings.map((f) => (
                 <FindingRow
                   key={f.id}
@@ -331,36 +250,120 @@ export function OutreachCoach({ user }: { user: User }) {
                 />
               ))}
             </ul>
-            {review.strengths.length > 0 && (
-              <p className="mt-3 text-[12.5px] text-ink-3">
-                Working: {review.strengths.map((s) => s.toLowerCase()).join(', ')}.
-              </p>
-            )}
           </details>
         )}
-        {/* start over: rarely wanted, one quiet line */}
-        <div className="mt-4 text-[12.5px] text-ink-3">
-          <span className="mr-1">Start over from</span>
-          {(['warm', 'direct', 'formal'] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              className="h-7 rounded-full px-2 capitalize hover:bg-canvas-2 hover:text-ink"
-              onClick={async () => {
-                if (
-                  (card.custom || card.builtFromCount > 0) &&
-                  !confirm(`Start over from the ${p} style? Your "never say" list and notes stay.`)
-                )
-                  return;
-                await applyStylePreset(user, p);
-              }}
-              data-testid={`coach-preset-${p}`}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
       </section>
+
+      {/* the controls, each changing the example above */}
+      <SettingsCard title="Change how it sounds" data-testid="style-controls">
+        <SettingsRow
+          label="Tone"
+          data-testid="settings-tone"
+          control={
+            <Segmented
+              label="Tone"
+              value={toneOfCard(card)}
+              onChange={(t) => void tone(t)}
+              disabled={busy}
+              options={STYLE_TONES.map((t) => ({
+                value: t,
+                label: TONE_LABEL[t],
+                testId: `style-tone-${t}`,
+              }))}
+            />
+          }
+        />
+        <SettingsRow
+          label="Length"
+          data-testid="settings-length"
+          control={
+            <Segmented
+              label="Length"
+              value={lengthOfCard(card)}
+              onChange={(l) => void length(l)}
+              disabled={busy}
+              options={LENGTHS.map((l) => ({ ...l, testId: `style-length-${l.value}` }))}
+            />
+          }
+        />
+        <form onSubmit={submit} className="py-3.5" data-testid="coach-feedback">
+          <label htmlFor="coach-feedback" className="block text-[14px] text-ink">
+            Anything else?
+          </label>
+          <Textarea
+            id="coach-feedback"
+            rows={2}
+            className="mt-2"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void apply(text);
+              }
+            }}
+            placeholder={`e.g. never say "I hope this finds you well"`}
+            data-testid="coach-feedback-input"
+          />
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+              {CHIPS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() =>
+                    setText((t) => (t.trim() ? `${t.trim().replace(/[,.]$/, '')}, ${c.toLowerCase()}` : c))
+                  }
+                  disabled={busy}
+                  className="h-7 rounded-full border border-line px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink disabled:opacity-50"
+                  data-testid={`coach-chip-${c.toLowerCase().replace(/[^a-z]+/g, '-')}`}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              type="submit"
+              disabled={!text.trim() || busy}
+              data-testid="coach-apply"
+            >
+              {busy && text.trim() ? 'Applying…' : 'Apply'}
+            </Button>
+          </div>
+          {/* the last change, said back, and every change behind a fold */}
+          {saved && (
+            <p
+              className="mt-3 flex flex-wrap items-baseline gap-x-2 text-[13px]"
+              aria-live="polite"
+              data-testid="style-saved"
+            >
+              {saved.what === 'already' ? (
+                <span className="text-ink-3">Already set that way.</span>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1 self-center text-good">
+                    <Check size={14} aria-hidden />
+                    Saved
+                  </span>
+                  <span className="min-w-0 break-words text-ink-2">{saved.what}</span>
+                  <button
+                    type="button"
+                    className="text-ink-3 underline underline-offset-2 hover:text-ink"
+                    onClick={() => void undo()}
+                    disabled={busy}
+                    data-testid="style-saved-undo"
+                  >
+                    Undo
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+          <TuningLog user={user} log={log} />
+        </form>
+      </SettingsCard>
     </div>
   );
 }
@@ -412,14 +415,26 @@ function FindingRow({
   );
 }
 
+const plain = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+const same = (a: string, b: string) => plain(a) === plain(b);
+
+/** Every change made here, newest first, each with its own Undo; folded to one line. */
 function TuningLog({ user, log }: { user: User; log: StyleTuningEntry[] }) {
   const [all, setAll] = useState(false);
   if (!log.length) return null;
   const shown = all ? log : log.slice(0, LOG_PREVIEW);
+  const live = log.filter((e) => !e.undoneAt).length;
   return (
-    <section className="mt-6" data-testid="coach-log">
-      <h3 className="text-[13px] text-ink-3">Tuning log</h3>
-      <ul className="mt-2 divide-y divide-line-2">
+    <details className="group/log mt-3" data-testid="coach-log">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12.5px] text-ink-3 hover:text-ink [&::-webkit-details-marker]:hidden">
+        Your changes ({live})
+        <ChevronDown size={13} className="transition-transform group-open/log:rotate-180" aria-hidden />
+      </summary>
+      <ul className="mt-1 divide-y divide-line-2">
         {shown.map((e) => (
           <li
             key={e.id}
@@ -430,9 +445,8 @@ function TuningLog({ user, log }: { user: User; log: StyleTuningEntry[] }) {
             data-testid="coach-log-entry"
           >
             <span className={cx('min-w-0 break-words', e.undoneAt && 'line-through')}>
-              <span className="text-ink-3">{BY_WORDS[e.by]}: </span>
-              {e.by === 'coach' ? e.said : `“${e.said}”`}
-              <span className="text-ink-3"> → </span>
+              {/* what was asked, only where it says more than what changed ("Direct tone", not a repeat) */}
+              {same(e.said, e.summary) ? null : <span className="text-ink-3">{e.said} · </span>}
               {e.summary}
             </span>
             <span className="flex shrink-0 items-center gap-2 text-[12px] text-ink-3">
@@ -462,92 +476,6 @@ function TuningLog({ user, log }: { user: User; log: StyleTuningEntry[] }) {
           {all ? 'Show fewer' : `Show all ${log.length}`}
         </button>
       )}
-    </section>
-  );
-}
-
-/** Teaching by example: paste a message they wrote, or learn again from everything they sent. */
-function ExampleMessages({
-  user,
-  samples,
-  onLearn,
-  learning,
-}: {
-  user: User;
-  samples: string[];
-  onLearn: () => void;
-  learning: boolean;
-}) {
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [paste, setPaste] = useState('');
-  useEffect(() => {
-    if (!open) setPaste('');
-  }, [open]);
-  return (
-    <div className="mt-3 text-[12.5px] text-ink-3">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <button
-          type="button"
-          className="hover:text-ink"
-          onClick={() => setOpen((v) => !v)}
-          data-testid="coach-paste-open"
-        >
-          {open
-            ? 'Close examples'
-            : `Paste a message you wrote${samples.length ? ` (${samples.length})` : ''}`}
-        </button>
-        <span aria-hidden>·</span>
-        <button
-          type="button"
-          className="hover:text-ink disabled:opacity-50"
-          onClick={onLearn}
-          disabled={learning}
-          data-testid="coach-learn"
-        >
-          {learning ? 'Learning…' : 'Learn from my sent messages'}
-        </button>
-      </div>
-      {open && (
-        <div className="mt-2 space-y-2">
-          <Textarea
-            rows={4}
-            value={paste}
-            onChange={(e) => setPaste(e.target.value)}
-            placeholder="Paste an email or LinkedIn message you wrote and liked"
-            aria-label="Paste an example message"
-            data-testid="coach-paste"
-          />
-          <div className="flex justify-end">
-            <Button
-              size="sm"
-              disabled={!paste.trim()}
-              onClick={async () => {
-                const r = await addStyleSample(user, paste);
-                if (!r.ok) return toast.push({ text: r.reason });
-                setPaste('');
-                toast.push({ text: 'Added. Press "Learn from my sent messages" to use it.', tone: 'good' });
-              }}
-              data-testid="coach-paste-add"
-            >
-              Add example
-            </Button>
-          </div>
-          {samples.map((s, i) => (
-            <div key={s} className="flex items-start gap-2 text-ink-2">
-              <span className="line-clamp-2 flex-1">{s}</span>
-              <button
-                type="button"
-                className="text-ink-3 hover:text-ink"
-                onClick={() => removeStyleSample(user.id, i)}
-                aria-label="Remove this example"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    </details>
   );
 }
