@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { DEMO_TIME, openDemo } from './helpers';
 
 /**
  * A draft opens where the student is. "Ask X for an intro" and "Write to X" on the Map, a company's page, Chats,
@@ -8,16 +9,11 @@ import { expect, type Page, test } from '@playwright/test';
 
 /** The demo as a visitor has it: a send goes through Orbit (with its Undo), not the mail-app hand-off. */
 async function demo(page: Page) {
-  await page.clock.install({ time: new Date('2026-10-06T10:00:00') });
+  await page.clock.install({ time: new Date(DEMO_TIME) });
   await page.addInitScript(() => {
     window.open = () => null;
   });
-  await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
+  await openDemo(page);
 }
 
 const stepPanel = (page: Page) => page.getByTestId('next-panel');

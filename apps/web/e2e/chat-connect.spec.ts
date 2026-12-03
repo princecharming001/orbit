@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { DEMO_TIME, openDemo } from './helpers';
 
 /**
  * Connecting LinkedIn and Gmail from the chat, and live LinkedIn (Unipile) plus warm intros (Village) across the app.
@@ -8,7 +9,7 @@ import { expect, type Page, test } from '@playwright/test';
 
 /** A Tuesday morning (the demo is laid out on business days around "now"), no popups, and a log of requests. */
 async function prep(page: Page): Promise<string[]> {
-  await page.clock.install({ time: new Date('2026-10-06T10:00:00') });
+  await page.clock.install({ time: new Date(DEMO_TIME) });
   await page.addInitScript(() => {
     window.open = () => null;
   });
@@ -26,12 +27,8 @@ async function prep(page: Page): Promise<string[]> {
 /** Load the demo and wait for it, wherever the demo lands. */
 async function loadDemo(page: Page): Promise<string[]> {
   const external = await prep(page);
-  await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  await expect(page.getByTestId('demo-banner')).toBeVisible({ timeout: 90_000 });
+  await openDemo(page);
+  await expect(page.getByTestId('demo-banner')).toBeVisible();
   return external;
 }
 

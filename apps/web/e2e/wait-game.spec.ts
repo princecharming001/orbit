@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { withFakeApi } from './fakeApi';
-import { prep, skipQuestions } from './helpers';
+import { loadDemo, skipQuestions } from './helpers';
 
 /**
  * The space game that keeps a student company while Orbit works: in the chat (the FakeChatEngine's "slow tool" reply
@@ -17,13 +17,7 @@ const score = async (page: Page) => Number(await game(page).getAttribute('data-s
 
 async function demoChat(page: Page) {
   // no fake clock: the game runs on real animation frames
-  await prep(page, { clock: false });
-  await page.goto('?fakeEngine=1');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
-  await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
+  await loadDemo(page, { clock: false, query: '?fakeEngine=1' });
 }
 
 test.describe('the wait game', () => {

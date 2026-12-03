@@ -16,6 +16,7 @@ import {
   googleScopeWarning,
 } from '../integrations/google';
 import { writePrefs } from '../integrations/prefs';
+import { loadDemoOnce } from '../test/demoOnce';
 import {
   draftForSuggestion,
   draftMessage,
@@ -23,7 +24,6 @@ import {
   generateBrief,
   startWarmUpOrOutreach,
 } from './brief';
-import { loadDemo } from './demo';
 import { ingestEmails } from './ingest';
 import {
   approveAndSend,
@@ -196,7 +196,8 @@ beforeEach(async () => {
   // the demo is laid out on business days around "now"; pin a Tuesday afternoon so its cards exist whenever this runs
   vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
   vi.setSystemTime(new Date('2026-10-06T14:00:00'));
-  user = await loadDemo({ reset: true });
+  // every test starts from the demo as loadDemo leaves it: built once for this file, then put back (test/demoOnce.ts)
+  user = await loadDemoOnce();
   sent = [];
   failSends = 0;
   sessionStorage.clear();
