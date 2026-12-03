@@ -407,12 +407,12 @@ export function SendManyPage() {
       interested: 'slots',
       createdAt: batch.createdAt,
     });
-    // a name that only counted who was picked now counts who it goes to (a batch that is only part sent keeps its own)
-    const n = emails.length + linkedIn.length;
-    const name =
-      !partial && /^\d+ (people|person), /.test(batch.name)
-        ? batch.name.replace(/^\d+ (people|person)/, `${n} ${n === 1 ? 'person' : 'people'}`)
-        : batch.name;
+    // a name that only counted who was picked now counts who the batch holds to go (a press of only the first few
+    // leaves the rest in it, so the name still counts all of them)
+    const n = goable.length;
+    const name = /^\d+ (people|person), /.test(batch.name)
+      ? batch.name.replace(/^\d+ (people|person)/, `${n} ${n === 1 ? 'person' : 'people'}`)
+      : batch.name;
     await db.batches.update(batch.id, { name, pace, ...(mode === 'own' ? { template } : {}) });
     // the end screen reads the batch by this name: the same count the button had
     setBatch({ ...batch, name, pace });
@@ -830,17 +830,22 @@ export function SendManyPage() {
               spreadWeeks > 1 &&
               ` Spread to match your goal, they take about ${spreadWeeks} weeks.`}
           </p>
-          <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <div className="flex flex-col gap-2 pt-1">
             <Button
-              variant="ghost"
-              onClick={() => setConfirming(false)}
-              data-testid="send-many-confirm-not-now"
+              variant="primary"
+              className="w-full"
+              onClick={() => {
+                setConfirming(false);
+                void go();
+              }}
+              data-testid="send-many-confirm-send"
             >
-              Not now
+              Send all {total}
             </Button>
             {canSpread && (
               <Button
                 variant="secondary"
+                className="w-full"
                 onClick={() => {
                   setConfirming(false);
                   void go({ perWeek: weeklyGoal });
@@ -853,6 +858,7 @@ export function SendManyPage() {
             {canFirst && (
               <Button
                 variant="secondary"
+                className="w-full"
                 onClick={() => {
                   setConfirming(false);
                   void go({ first: firstN });
@@ -863,14 +869,12 @@ export function SendManyPage() {
               </Button>
             )}
             <Button
-              variant="primary"
-              onClick={() => {
-                setConfirming(false);
-                void go();
-              }}
-              data-testid="send-many-confirm-send"
+              variant="ghost"
+              className="w-full"
+              onClick={() => setConfirming(false)}
+              data-testid="send-many-confirm-not-now"
             >
-              Send all {total}
+              Not now
             </Button>
           </div>
         </div>

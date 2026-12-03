@@ -43,6 +43,7 @@ import {
   Skeleton,
   SkeletonRows,
   StateCard,
+  useToast,
 } from '../ui';
 
 const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
@@ -62,6 +63,7 @@ const VIEWS: { value: PeopleView; label: string }[] = [
  */
 export function People() {
   const { userId, user } = useSession();
+  const toast = useToast();
   const nav = useNavigate();
   // the school list, so "UC Berkeley" in a headline and the student's "University of California, Berkeley" match
   const [, setSchoolsReady] = useState(false);
@@ -305,9 +307,12 @@ export function People() {
       else p.set('f', f);
     });
   const stages = showClosed ? STAGE_ORDER : ACTIVE_STAGES;
-  // Check now builds today's cards again from what it read (the cards show in Drafts)
+  // Check now builds today's cards again from what it read (the cards show in Drafts, so the toast says it is done)
   const rebuildToday = async () => {
-    if (user) await generateBrief(user, 'daily').catch(() => undefined);
+    if (!user) return;
+    await generateBrief(user, 'daily')
+      .then(() => toast.push({ text: 'Updated from your latest email, calendar and notes.' }))
+      .catch(() => undefined);
   };
   const filtering = !!s || filter !== 'all';
   const boardRows = rows.filter((r) => stages.includes(r.chat.stage));

@@ -151,10 +151,14 @@ test.describe('Orbit demo flow', () => {
     await expect(card).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Drafts', level: 1 })).toBeVisible();
-    // "Check now" reads for replies and rebuilds the day's cards; it is offered again once both are done
+    // Check now is on People and nowhere else (PL-36): it reads for replies and builds the day's cards again, and is
+    // offered again once both are done
+    await expect(page.getByTestId('replies-check-now')).toHaveCount(0);
+    await page.goto('people');
     await page.getByTestId('replies-check-now').click();
     await expect(page.getByTestId('toasts')).toContainText(/updated/i, { timeout: 20_000 });
-    await expect(page.getByTestId('replies-check-now')).toBeVisible();
+    await expect(page.getByTestId('replies-check-now')).toBeEnabled();
+    await openDrafts(page);
     await expect(page.getByTestId('suggestion-confirm_intro')).toHaveCount(0);
   });
 
@@ -1247,12 +1251,13 @@ test.describe('First-run guidance and plain next steps', () => {
       });
       idb.close();
     });
-    // "Check now" reads for replies and then rebuilds the day's cards
+    // Check now (on People, PL-36) reads for replies and then builds the day's cards again
+    await page.goto('people');
     await page.getByTestId('replies-check-now').click();
     // a refresh rebuilds the day's cards, which a loaded machine can take a while over
-    await expect(page.getByTestId('toasts')).toContainText(/updated/i, {
-      timeout: 20_000,
-    });
+    await expect(page.getByTestId('toasts')).toContainText(/updated/i, { timeout: 20_000 });
+    await expect(page.getByTestId('replies-check-now')).toBeEnabled();
+    await openDrafts(page);
     if (await page.getByTestId('drafts-more').isVisible()) await page.getByTestId('drafts-more').click();
     const merge = page.getByTestId('suggestion-confirm_merge').first();
     await expect(merge.getByTestId('merge-choice')).toContainText(/both have/i);
