@@ -315,7 +315,7 @@ describe("CA-19: the student's own numbers and who to ask", () => {
 
   it('without the numbers it points at the Chats page', () => {
     expect(text(ask('how many replies have I got', ctx({ funnel: undefined })))).toMatch(
-      /^The Chats page counts/,
+      /^The Conversations page counts/,
     );
   });
 

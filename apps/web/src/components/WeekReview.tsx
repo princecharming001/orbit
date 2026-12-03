@@ -381,7 +381,7 @@ function NextCard({ r, onClose }: { r: WeekReview; onClose: () => void }) {
             onClick={onClose}
             className="mt-1 inline-block text-[13px] underline underline-offset-2"
           >
-            Your chats
+            Your conversations
           </Link>
         </div>
       )}

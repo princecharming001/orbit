@@ -26,12 +26,43 @@ describe('the palette actions', () => {
 
   it('every page a student might type for is found, not "No matches"', () => {
     expect(ids('chats')).toContain('chats');
+    expect(ids('conversations')).toContain('chats');
     expect(ids('calendar')).toContain('chats');
     expect(ids('friends')).toContain('friends');
     expect(ids('morning')).toContain('morning');
     expect(ids('resume')).toContain('settings-integrations');
     expect(ids('goals')).toContain('settings-goals');
     expect(ids('home')).toContain('chat');
+  });
+
+  it('the things done often are one typed word away (PL-21)', () => {
+    expect(ids('person')).toContain('add-person');
+    expect(ids('add a person')).toEqual(['add-person']);
+    expect(ids('many')).toContain('send-many');
+    expect(ids('batch')).toContain('send-many');
+    expect(ids('queue')).toEqual(expect.arrayContaining(['scheduled', 'drafts']));
+    expect(ids('scheduled actions')).toEqual(['scheduled']);
+    expect(ids('import')).toContain('import');
+    expect(ids('connections')).toContain('import');
+    expect(ids('sending limits')).toEqual(['settings-limits']);
+    expect(ids('writing style')).toContain('settings-style');
+    // each one leads somewhere that exists
+    const byId = Object.fromEntries(all.map((a) => [a.id, a]));
+    expect(byId['add-person']?.run).toBe('add-person');
+    expect(byId['send-many']?.to).toBe('/send');
+    expect(byId.scheduled?.to).toBe('/inbox?tab=scheduled');
+    expect(byId.import?.to).toBe('/settings/integrations#linkedin');
+    expect(byId['settings-limits']?.to).toBe('/settings/limits');
+    expect(byId['settings-goals']?.label).toBe('Settings: Goals');
+  });
+
+  it('a word with no page says so and a student can try again ("dark")', () => {
+    expect(ids('dark')).toEqual([]);
+  });
+
+  it('Friends is offered only with an Orbit account', () => {
+    expect(paletteActions({ roles: false, account: false }).map((a) => a.id)).not.toContain('friends');
+    expect(paletteActions({ roles: false, account: true }).map((a) => a.id)).toContain('friends');
   });
 
   it('an empty box lists everything, a nonsense word nothing, and Roles only while it is on', () => {
@@ -99,7 +130,7 @@ afterEach(() => {
   host?.remove();
 });
 
-async function openPalette() {
+async function openPalette(props: Partial<React.ComponentProps<typeof CommandPalette>> = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -108,7 +139,7 @@ async function openPalette() {
       <MemoryRouter>
         <SessionProvider>
           <ToastProvider>
-            <CommandPalette open onClose={() => undefined} />
+            <CommandPalette open onClose={() => undefined} {...props} />
             <Where />
           </ToastProvider>
         </SessionProvider>
@@ -124,17 +155,17 @@ describe('the palette', () => {
   it('an empty box lists the pages first and only three people after them', async () => {
     await openPalette();
     const list = rows();
-    expect(list[0]).toBe('→Chat with Orbit');
+    expect(list[0]).toBe('→Ask Orbit');
     const person = (r: string) => /Person \d/.test(r);
     expect(list.filter(person)).toHaveLength(3);
     expect(list.slice(-3).every(person)).toBe(true);
-    expect(list.some((r) => r.includes('Go to Chats'))).toBe(true);
+    expect(list.some((r) => r.includes('Go to Conversations'))).toBe(true);
   });
 
-  it('"chats" finds the Chats page and Enter goes there', async () => {
+  it('"chats" finds the Conversations page and Enter goes there', async () => {
     const input = await openPalette();
     await type(input, 'chats');
-    expect(rows()[0]).toContain('Go to Chats');
+    expect(rows()[0]).toContain('Go to Conversations');
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
@@ -157,5 +188,41 @@ describe('the palette', () => {
     });
     expect(asked).toHaveBeenCalledTimes(1);
     window.removeEventListener(MORNING_EVENT, asked);
+  });
+
+  it('"person" offers Add a person, and Enter opens the dialog through the shell', async () => {
+    const add = vi.fn();
+    const input = await openPalette({ onAddPerson: add });
+    await type(input, 'person');
+    expect(rows()[0]).toContain('Add a person');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(q('where')!.textContent).toBe('/');
+  });
+
+  it('"many" and "batch" find Send to many, which goes to /send', async () => {
+    for (const word of ['many', 'batch']) {
+      const input = await openPalette();
+      await type(input, word);
+      expect(rows().some((r) => r.includes('Send to many')), word).toBe(true);
+      expect(rows()[0], word).toContain('Send to many');
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      expect(q('where')!.textContent, word).toBe('/send');
+      act(() => root?.unmount());
+      host?.remove();
+    }
+  });
+
+  it('a word nothing matches says what to try, instead of "No matches"', async () => {
+    const input = await openPalette();
+    await type(input, 'dark');
+    expect(rows()).toEqual([]);
+    const none = q('palette-none')!;
+    expect(none.textContent).toMatch(/Try a name, a company, or a page/);
+    expect(none.textContent).not.toMatch(/[—–!]/);
   });
 });

@@ -15,13 +15,23 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Search,
   Settings,
   SquarePen,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useChatEngine } from '../chat/engineContext';
 import type { ChatConversation } from '../chat/types';
@@ -33,6 +43,7 @@ import { requestPersistentStorage } from '../db/storageHealth';
 import { DEMO_USER_ID } from '../engine/demo';
 import { useFeature } from '../engine/features';
 import { dailyMaintenance } from '../engine/sync';
+import { friendsAvailable } from '../engine/friends';
 import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
 import { PageLoading, preloadPages } from '../pages/lazyPages';
@@ -62,14 +73,19 @@ import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WarmUpWatch } from './WarmUpWatch';
 import { WeekReviewLauncher } from './WeekReview';
 
+/** What the page of calls with people is called, everywhere (the address stays /chats). */
+export const CONVERSATIONS = 'Conversations';
+
 // the chat is home (New chat and the logo open it); People holds the board and the list, Drafts what waits to be sent
 const NAV_TOP = [
   { to: '/people', label: 'People', icon: Users },
-  // plan 29 §A1: friends pool their networks; between People and Drafts on the laptop, inside More on the phone
+  // plan 29 §A1: friends pool their networks; between People and Drafts on the laptop, inside More on the phone.
+  // An Orbit account feature: a student whose data stays in this browser is not shown it (NU-15)
   { to: '/friends', label: 'Friends', icon: UserPlus },
   { to: '/inbox', label: 'Drafts', icon: Inbox },
-  // plan 23 §4.4: the page a student opens at 2:50 pm, one tap from anywhere
-  { to: '/chats', label: 'Chats', icon: CalendarClock },
+  // plan 23 §4.4: the page a student opens at 2:50 pm, one tap from anywhere. It lists the calls and coffee chats
+  // with real people, so it is Conversations: "chat" is only ever the assistant (NU-15)
+  { to: '/chats', label: CONVERSATIONS, icon: CalendarClock },
 ];
 const NAV_MORE = [
   { to: '/map', label: 'Map', icon: MapIcon },
@@ -77,14 +93,15 @@ const NAV_MORE = [
 ];
 /** plan 44: Roles, after Discover, only while the owner's switch has it on for the student (engine/features) */
 const NAV_ROLES = { to: '/roles', label: 'Roles', icon: Briefcase };
+// the first tab is the assistant: it is called Orbit, as everywhere else ("Chat" also meant a talk with a person)
 const PHONE_TABS = [
-  { to: '/', label: 'Chat', icon: MessageSquare },
+  { to: '/', label: 'Orbit', icon: MessageSquare },
   ...NAV_TOP.filter((n) => n.to !== '/chats' && n.to !== '/friends'),
   { to: '/map', label: 'Map', icon: MapIcon },
 ];
 /** The phone's More sheet: what does not fit in the tab bar. */
 const PHONE_MORE = [
-  { to: '/chats', label: 'Chats', icon: CalendarClock },
+  { to: '/chats', label: CONVERSATIONS, icon: CalendarClock },
   { to: '/friends', label: 'Friends', icon: UserPlus },
   { to: '/discover', label: 'Discover', icon: Compass },
   NAV_ROLES,
@@ -93,6 +110,11 @@ const PHONE_MORE = [
 ];
 
 const SIDEBAR_KEY = 'orbit:sidebar';
+
+// opened from the search ("Add a person") and from nowhere else in the shell, so its code waits until it is asked for
+const AddPersonDialog = lazy(() =>
+  import('./AddPerson').then((m) => ({ default: m.AddPersonDialog })),
+);
 
 /** Narrower than a small laptop (a tablet, or a window pulled narrow), live as the window changes. */
 function useNarrowScreen(): boolean {
@@ -111,6 +133,22 @@ function useNarrowScreen(): boolean {
   return narrow;
 }
 
+/** "/" is a shortcut only where it is not a character being typed: not in a field, not with a modifier, not in a dialog. */
+export function opensSearch(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'defaultPrevented' | 'target'>): boolean {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return false;
+  const t = e.target;
+  if (!(t instanceof HTMLElement)) return true;
+  if (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName)) return false;
+  // a dialog or a sheet is open: the slash belongs to it
+  return !t.closest('[role="dialog"],[role="menu"],[role="listbox"]');
+}
+
+/** The shortcut as it reads on this machine: Cmd K on a Mac, Ctrl K elsewhere. */
+export function searchShortcut(): string {
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  return mac ? '⌘K' : 'Ctrl K';
+}
+
 /** How long a place the student came back to is held once the page is tall enough for it. */
 const HOLD_PLACE_MS = 400;
 /** How long a page may take to grow tall enough for the place it is brought back to (a slow machine, a long list). */
@@ -121,7 +159,11 @@ export function AppShell() {
   const [palette, setPalette] = useState(false);
   const roles = useFeature('roles', userId);
   const navMore = roles ? [...NAV_MORE, NAV_ROLES] : NAV_MORE;
-  const phoneMore = roles ? PHONE_MORE : PHONE_MORE.filter((n) => n !== NAV_ROLES);
+  // Friends needs an Orbit account: with none (everything kept in this browser) it is not in the nav at all
+  const hasFriends = friendsAvailable(user ?? undefined);
+  const navTop = hasFriends ? NAV_TOP : NAV_TOP.filter((n) => n.to !== '/friends');
+  const phoneMore = PHONE_MORE.filter((n) => (roles || n !== NAV_ROLES) && (hasFriends || n.to !== '/friends'));
+  const [adding, setAdding] = useState(false);
   const [more, setMore] = useState(false);
   // the phone's chat history: the sidebar's Recent list, which a phone has no sidebar for (audit CH-10)
   const [history, setHistory] = useState(false);
@@ -302,6 +344,12 @@ export function AppShell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPalette((p) => !p);
+        return;
+      }
+      // "/" opens the search from anywhere the student is not typing (PL-21)
+      if (e.key === '/' && opensSearch(e)) {
+        e.preventDefault();
+        setPalette(true);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -375,7 +423,7 @@ export function AppShell() {
           ? 'ml-auto text-[11px] min-w-[22px] h-[20px] px-1.5 bg-canvas-2 text-ink-2 border border-line'
           : 'absolute top-1 right-1 text-[10px] min-w-[16px] h-[16px] px-1 bg-ink text-white',
       )}
-      title={`${chatsToday} chat${chatsToday === 1 ? '' : 's'} today`}
+      title={`${chatsToday} conversation${chatsToday === 1 ? '' : 's'} today`}
       data-testid="chats-badge"
     >
       {chatsToday}
@@ -484,14 +532,32 @@ export function AppShell() {
         </div>
         <nav className="flex flex-col gap-0.5" aria-label="Main">
           {!expanded && railButton('Expand sidebar', PanelLeft, toggleSidebar, 'sidebar-toggle')}
-          {expanded && <div className="h-2" aria-hidden />}
+          {/* the search is a button with its shortcut on it, so it is found without knowing the keys (PL-21) */}
+          {expanded ? (
+            <button
+              type="button"
+              onClick={() => setPalette(true)}
+              className="mb-1 mt-1 flex h-9 w-full items-center gap-2 rounded-[10px] border border-line bg-canvas px-2.5 text-left text-[13.5px] text-ink-3 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+              aria-label="Search"
+              aria-keyshortcuts="Control+K Meta+K /"
+              data-testid="search-button"
+            >
+              <Search size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Search</span>
+              <kbd className="rounded border border-line px-1.5 text-[11px] font-sans text-ink-3">
+                {searchShortcut()}
+              </kbd>
+            </button>
+          ) : (
+            railButton(`Search (${searchShortcut()})`, Search, () => setPalette(true), 'search-button')
+          )}
           {railButton('New chat', SquarePen, newChat, 'new-chat')}
-          {NAV_TOP.map(({ to, label, icon }) =>
+          {navTop.map(({ to, label, icon }) =>
             railLink(
               to,
               label,
               icon,
-              label === 'Drafts' ? badge : label === 'Chats' ? chatsBadge : undefined,
+              label === 'Drafts' ? badge : label === CONVERSATIONS ? chatsBadge : undefined,
             ),
           )}
           <div className="my-2 h-px bg-line mx-2.5" role="separator" />
@@ -515,10 +581,21 @@ export function AppShell() {
           </NavLink>
           <button
             type="button"
-            onClick={() => setHistory(true)}
+            onClick={() => setPalette(true)}
             className="ml-auto w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2"
-            aria-label="Chat history"
-            title="Chat history"
+            aria-label="Search"
+            title="Search"
+            aria-haspopup="dialog"
+            data-testid="mobile-search"
+          >
+            <Search size={18} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => setHistory(true)}
+            className="w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2"
+            aria-label="History"
+            title="History"
             aria-haspopup="dialog"
             data-testid="mobile-history"
           >
@@ -699,7 +776,19 @@ export function AppShell() {
         </nav>
       </div>
       {/* mounted only while open: its live query reads every person and would re-run on every write */}
-      {palette && <CommandPalette open onClose={() => setPalette(false)} />}
+      {palette && (
+        <CommandPalette
+          open
+          onClose={() => setPalette(false)}
+          account={hasFriends}
+          onAddPerson={() => setAdding(true)}
+        />
+      )}
+      {adding && (
+        <Suspense fallback={null}>
+          <AddPersonDialog onClose={() => setAdding(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -827,7 +916,7 @@ function HistorySheet({
         ref={ref}
         role="dialog"
         aria-modal="true"
-        aria-label="Chat history"
+        aria-label="History"
         tabIndex={-1}
         className="glass glass-strong absolute inset-x-2 top-3 bottom-16 flex flex-col overflow-hidden rounded-[18px] sheet-in focus:outline-none"
       >
@@ -935,7 +1024,7 @@ function Recent({
       className={cx('flex-1 min-h-0 overflow-y-auto scroll-thin', sheet ? 'px-2 pb-3' : 'mt-4 -mx-1 px-1')}
       data-testid="recent"
     >
-      {!sheet && <div className="label-mono px-2.5 mb-1">Recent</div>}
+      {!sheet && <div className="label-mono px-2.5 mb-1">History</div>}
       {items === undefined && (
         <div className="px-2.5 pt-1 space-y-2.5 loading-in" aria-hidden data-testid="recent-loading">
           {['78%', '62%', '70%'].map((w) => (

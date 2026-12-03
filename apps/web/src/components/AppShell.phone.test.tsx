@@ -88,14 +88,15 @@ describe('the phone header: history and a New chat on purpose (CH-10)', () => {
     resetThread();
   });
 
-  it('the header has a History and a New chat button, and the Chat tab keeps the conversation', async () => {
+  it('the header has a History and a New chat button, and the Orbit tab keeps the conversation', async () => {
     await mount();
-    expect($('[data-testid="mobile-history"]')?.getAttribute('aria-label')).toBe('Chat history');
+    expect($('[data-testid="mobile-history"]')?.getAttribute('aria-label')).toBe('History');
     expect($('[data-testid="mobile-new-chat"]')?.getAttribute('aria-label')).toBe('New chat');
     // every icon-only header button has a name, and the New chat one says it in words too
     expect($('[data-testid="mobile-settings"]')?.getAttribute('aria-label')).toBe('Settings');
+    expect($('[data-testid="mobile-search"]')?.getAttribute('aria-label')).toBe('Search');
     expect($('[data-testid="mobile-new-chat"]')?.textContent?.trim()).toBe('New chat');
-    for (const id of ['mobile-history', 'mobile-new-chat', 'mobile-settings'])
+    for (const id of ['mobile-search', 'mobile-history', 'mobile-new-chat', 'mobile-settings'])
       expect($(`[data-testid="${id}"] svg`)?.getAttribute('aria-hidden')).toBe('true');
     const chat = threadActions(engine);
     await act(async () => {
@@ -106,7 +107,7 @@ describe('the phone header: history and a New chat on purpose (CH-10)', () => {
     // go to another page and come back through the Chat tab: the conversation is still there
     await click(tab('People'));
     expect($('[data-testid="people-page"]')).toBeTruthy();
-    await click(tab('Chat'));
+    await click(tab('Orbit'));
     expect($('[data-testid="chat-page"]')).toBeTruthy();
     expect(getThread().turns.length).toBeGreaterThan(0);
   });
@@ -128,7 +129,7 @@ describe('the phone header: history and a New chat on purpose (CH-10)', () => {
     expect(sheet).toBeTruthy();
     const dialog = sheet!.querySelector('[role="dialog"]');
     expect(dialog?.getAttribute('aria-modal')).toBe('true');
-    expect(dialog?.getAttribute('aria-label')).toBe('Chat history');
+    expect(dialog?.getAttribute('aria-label')).toBe('History');
     const rows = [...sheet!.querySelectorAll<HTMLElement>('[data-testid="recent-item"]')];
     expect(rows.map((r) => r.textContent)).toEqual(
       expect.arrayContaining([expect.stringMatching(/quiet/i), expect.stringMatching(/pipeline/i)]),

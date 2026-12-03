@@ -21,15 +21,15 @@ describe('the tab title follows the page', () => {
     expect(routeTitle('/friends/join/abcdefghijklmnopqrstuv', true)).toBe('Friends, Orbit');
     // the nav calls the inbox page Drafts
     expect(routeTitle('/inbox', true)).toBe('Drafts, Orbit');
-    expect(routeTitle('/chats', true)).toBe('Chats, Orbit');
+    expect(routeTitle('/chats', true)).toBe('Conversations, Orbit');
     expect(routeTitle('/notes/new', true)).toBe('Add note, Orbit');
     expect(routeTitle('/send', true)).toBe('Send to many, Orbit');
     expect(routeTitle('/login', false)).toBe('Log in, Orbit');
     expect(routeTitle('/remove-me', false)).toBe('Remove me, Orbit');
   });
 
-  it('is the chat at "/" for a student and plain Orbit for a visitor', () => {
-    expect(routeTitle('/', true)).toBe('Chat, Orbit');
+  it('is Home at "/" for a student and plain Orbit for a visitor', () => {
+    expect(routeTitle('/', true)).toBe('Home, Orbit');
     expect(routeTitle('/', false)).toBe('Orbit');
     expect(routeTitle('/welcome', true)).toBe('Orbit');
   });
@@ -37,11 +37,12 @@ describe('the tab title follows the page', () => {
   it('names the Settings section, and the setup step', () => {
     expect(routeTitle('/settings', true)).toBe('Profile, Settings, Orbit');
     expect(routeTitle('/settings/goals', true)).toBe('Goals, Settings, Orbit');
+    expect(routeTitle('/settings/limits', true)).toBe('Sending limits, Settings, Orbit');
     expect(routeTitle('/settings/integrations', true)).toBe('Integrations, Settings, Orbit');
     expect(routeTitle('/settings/style', true)).toBe('Writing style, Settings, Orbit');
     expect(routeTitle('/settings/privacy', true)).toBe('Data & privacy, Settings, Orbit');
     // an old address is sent on by the page, and the title follows it there
-    expect(routeTitle('/settings/limits', true)).toBe('Settings, Orbit');
+    expect(routeTitle('/settings/autopilot', true)).toBe('Settings, Orbit');
     expect(routeTitle('/onboarding/0', true)).toBe('Welcome, Set up, Orbit');
     expect(routeTitle('/onboarding/1', true)).toBe('About you, Set up, Orbit');
     expect(routeTitle('/onboarding/2', true)).toBe('What you want, Set up, Orbit');
@@ -51,6 +52,13 @@ describe('the tab title follows the page', () => {
     expect(routeTitle('/onboarding/nonsense', true)).toBe('Set up, Orbit');
     // the plain pages written without their slash pass through to the page they lead to
     for (const p of ['/privacy', '/terms', '/about']) expect(routeTitle(p, false)).toBe('Orbit');
+  });
+
+  it('titles a profile with the name on it, never a dash or a bang', () => {
+    expect(routeTitle('/people/p_123', true, 'Maya Chen')).toBe('Maya Chen, Orbit');
+    expect(routeTitle('/people/p_123', true, 'Maya Chen!')).not.toMatch(/!/);
+    // other pages ignore a name
+    expect(routeTitle('/people', true, 'Maya Chen')).toBe('People, Orbit');
   });
 
   it('ignores case and a trailing slash, as the router does', () => {

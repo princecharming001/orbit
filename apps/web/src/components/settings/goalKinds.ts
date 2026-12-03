@@ -3,7 +3,7 @@
  * Fundraising, Sales and so on), as in setup. At least one stays on, because a student who works toward nothing has
  * nothing for Orbit to plan.
  */
-import type { GoalKind, User } from '@orbit/core';
+import { GOAL_KINDS, type GoalKind, type User } from '@orbit/core';
 import { db } from '../../db/schema';
 import { archiveGoal, GOAL_KIND_TITLES, listGoals, saveGoal } from '../../engine/goals';
 
@@ -21,6 +21,17 @@ export function toggleKind(current: GoalKind[], kind: GoalKind): { next: GoalKin
   if (!current.includes(kind)) return { next: [...current, kind], blocked: false };
   if (current.length === 1) return { next: current, blocked: true };
   return { next: current.filter((k) => k !== kind), blocked: false };
+}
+
+/**
+ * The goals a first-year student works toward. The rest (a startup's fundraising, sales and hiring, a co-founder)
+ * wait behind "More goals" until the student opens them, or already has one on (an on goal is never hidden).
+ */
+export const FIRST_KINDS: readonly GoalKind[] = ['recruiting', 'advice', 'community', 'collaboration'];
+
+/** The kinds to draw, in the order goals list them: every kind once "More goals" is open, else the first ones and any that is on. */
+export function visibleKinds(on: readonly GoalKind[], expanded: boolean): GoalKind[] {
+  return GOAL_KINDS.filter((k) => expanded || FIRST_KINDS.includes(k) || on.includes(k));
 }
 
 /** The word under the kinds when the last one was tapped. */

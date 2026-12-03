@@ -1,9 +1,11 @@
 /**
- * The tab's title, kept to the page: "People, Orbit", "Goals, Settings, Orbit". History, tabs and a screen reader can
- * then tell the pages apart (every page used to be "Orbit"). The landing page keeps plain "Orbit".
+ * The tab's title, kept to the page: "People, Orbit", "Goals, Settings, Orbit", "Maya Chen, Orbit". History, tabs and
+ * a screen reader can then tell the pages apart (every page used to be "Orbit"). The landing page keeps plain "Orbit".
  */
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { db } from './db/schema';
 import { isAccountMode } from './integrations/orbitApi';
 import { STEP_TITLES, stepFromAddress } from './pages/onboardingSteps';
 import { useSession } from './state/session';
@@ -23,7 +25,8 @@ const PAGES: [RegExp, string][] = [
   [/^\/friends(\/join\/[^/]+)?$/, 'Friends'],
   // the nav calls this page Drafts
   [/^\/inbox$/, 'Drafts'],
-  [/^\/chats$/, 'Chats'],
+  // the nav calls this page Conversations (the address is still /chats)
+  [/^\/chats$/, 'Conversations'],
   [/^\/notes\/new$/, 'Add note'],
   [/^\/send$/, 'Send to many'],
   [/^\/login$/, 'Log in'],
@@ -38,6 +41,8 @@ function settingsSection(section: string | undefined): string | undefined {
       return 'Profile';
     case 'goals':
       return 'Goals';
+    case 'limits':
+      return 'Sending limits';
     case 'integrations':
       return 'Integrations';
     case 'style':
@@ -52,11 +57,11 @@ function settingsSection(section: string | undefined): string | undefined {
   }
 }
 
-/** The title of the page at `pathname`; `signedIn` tells the landing page from the chat at "/". */
-export function routeTitle(pathname: string, signedIn: boolean): string {
+/** The title of the page at `pathname`; `signedIn` tells the landing page from Home at "/". `person`: who a profile is. */
+export function routeTitle(pathname: string, signedIn: boolean, person?: string): string {
   const path = pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const named = (...parts: string[]) => [...parts, SITE_TITLE].join(', ');
-  if (path === '/') return signedIn ? named('Chat') : SITE_TITLE;
+  if (path === '/') return signedIn ? named('Home') : SITE_TITLE;
   if (path === '/welcome' || PASS_THROUGH.has(path)) return SITE_TITLE;
   const settings = path.match(/^\/settings(?:\/([^/]+))?$/);
   if (settings) {
@@ -68,6 +73,8 @@ export function routeTitle(pathname: string, signedIn: boolean): string {
     const title = STEP_TITLES[stepFromAddress(step[1])];
     return title ? named(title, 'Set up') : named('Set up');
   }
+  // a profile is titled with the name on it, so two profile tabs can be told apart
+  if (person && /^\/people\/[^/]+$/.test(path)) return named(person.replace(/[\u2013\u2014!]/g, ' ').trim());
   for (const [pattern, title] of PAGES) if (pattern.test(path)) return named(title);
   return named('Page not found');
 }
@@ -77,8 +84,13 @@ export function RouteTitle() {
   const { pathname } = useLocation();
   const { userId } = useSession();
   const signedIn = !!userId;
+  const personId = /^\/people\/([^/]+)\/?$/i.exec(pathname)?.[1];
+  const person = useLiveQuery(async () => {
+    if (!personId) return undefined;
+    return (await db.people.get(personId))?.displayName;
+  }, [personId]);
   useEffect(() => {
-    document.title = routeTitle(pathname, signedIn);
-  }, [pathname, signedIn]);
+    document.title = routeTitle(pathname, signedIn, person);
+  }, [pathname, signedIn, person]);
   return null;
 }

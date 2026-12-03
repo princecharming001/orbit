@@ -582,7 +582,7 @@ function Overview({ deck, onLeave }: { deck: MorningDeck; onLeave: (to?: string)
       </div>
       <div className="grid grid-cols-3 gap-2 mt-2">
         <Stat label="Replies, last day" value={stats.replies} />
-        <Stat label="Chats today" value={stats.chatsToday} />
+        <Stat label="Conversations today" value={stats.chatsToday} />
         {stats.replyRate === undefined ? (
           <Stat label="Reply rate" value="Not yet" sub="After 3 first messages" />
         ) : (

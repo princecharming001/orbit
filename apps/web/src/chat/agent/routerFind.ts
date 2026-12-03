@@ -344,7 +344,7 @@ export function routeFind(raw: string, ctx: RouterContext, h: FindHelpers): Rout
     if (!f)
       return {
         kind: 'text',
-        text: `The Chats page counts your replies and your reply rate for the last 30 days.${rest}`,
+        text: `The Conversations page counts your replies and your reply rate for the last 30 days.${rest}`,
         href: '/chats',
       };
     if (!f.wrote)

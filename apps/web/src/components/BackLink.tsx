@@ -63,7 +63,7 @@ export function backLabel(path: string): string {
   if (p.startsWith('/discover')) return 'Back to Discover';
   if (p.startsWith('/roles')) return 'Back to Roles';
   if (p.startsWith('/inbox')) return 'Back to Drafts';
-  if (p.startsWith('/chats')) return 'Back to Chats';
+  if (p.startsWith('/chats')) return 'Back to Conversations';
   if (p.startsWith('/friends')) return 'Back to Friends';
   if (p.startsWith('/send')) return 'Back to Send to many';
   if (p.startsWith('/companies')) return 'Back to the company';
