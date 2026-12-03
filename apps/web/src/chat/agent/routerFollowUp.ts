@@ -1,4 +1,5 @@
 import type { MessageKind } from '@orbit/core';
+import type { ChoiceOption } from '../types';
 import type { MatchablePerson } from './people-match';
 import type { RouterIntent } from './router';
 import type { ThreadContext } from './routerThread';
@@ -117,6 +118,34 @@ export function resolveReferences(text: string, t: ThreadContext): string {
     if (!t.listIsNewest) out = out.replace(/\bthem\b(?!\s+(?:all|both))/i, name);
   }
   return out;
+}
+
+/** A pronoun for a person in the message: "him", "she", "his", and "her" when it is not "her draft". */
+function hasPersonPronoun(text: string): boolean {
+  if (/\b(?:he|she|him|his|hers)\b/i.test(text)) return true;
+  const m = /\bher\b(?:\s+(\S+))?/i.exec(text);
+  if (!m) return false;
+  const next = m[1]?.replace(/[^\w']/g, '');
+  return !next || OBJECT_NEXT.test(next);
+}
+
+/**
+ * "draft to him" when two people are in play (the person asked about and the one just written to) or when a list was
+ * just shown and nobody is the one it is about: the people it may mean, as buttons that say the whole message with a
+ * name in it. Never a guess between a man and a woman, and never "Say their name".
+ */
+export function pronounChoices(text: string, t: ThreadContext): ChoiceOption[] | undefined {
+  if (!hasPersonPronoun(text)) return undefined;
+  const pool = t.focus
+    ? t.others?.length
+      ? [t.focus, ...t.others]
+      : []
+    : (t.list?.length ?? 0) > 1
+      ? (t.list ?? [])
+      : [];
+  const people = pool.slice(0, 3);
+  if (people.length < 2) return undefined;
+  return people.map((p) => ({ label: p.name, message: resolveReferences(text, { focus: p }) }));
 }
 
 /** "looks good" about a draft: send it (Approve still decides) */
@@ -297,6 +326,29 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
     )
       return h.viaTool('undo_stage_move', { personId }, undefined, 'undo a move');
   }
+
+  // ---- "show more", "the others", "the rest", "why": about the list of people just shown ----
+  if (t.table) {
+    if (
+      /^(?:and |what about |how about |show |see |give me |any )?(?:the )?(?:more|others?|rest|rest of them|remaining(?: ones)?|other ones|other people|more people|more of them)$/.test(
+        lower,
+      )
+    )
+      return h.viaTool(
+        'search_network_more',
+        { setId: t.table.setId, action: 'more' },
+        undefined,
+        'show more people',
+      );
+    if (/^why(?: (?:them|these|those|are they (?:here|listed)|is that|are these))?$/.test(lower))
+      return { kind: 'text', text: 'The line under each name says why they are in the list.' };
+  } else if (
+    (t.list?.length ?? 0) > 1 &&
+    /^(?:and |what about |how about )?(?:the )?(?:others?|rest|rest of them|other ones|remaining(?: ones)?)$/.test(
+      lower,
+    )
+  )
+    return { kind: 'text', text: 'That was everyone on the list above.' };
 
   // ---- "and Dan?", "what about Lena?": the same question about someone else ----
   {

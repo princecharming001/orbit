@@ -19,7 +19,7 @@ import {
   splitCompanies,
   usableCompany,
 } from './routerAsks';
-import { followUp, resolveReferences } from './routerFollowUp';
+import { followUp, pronounChoices, resolveReferences } from './routerFollowUp';
 import { mentioned, NOT_A_NAME, routeEarly, routeMore } from './routerMore';
 import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
@@ -590,6 +590,9 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         }),
     });
     if (f) return f;
+    // "draft to him" with two people in play, or after a list: which of them, as buttons
+    const unsure = pronounChoices(text, thread);
+    if (unsure) return viaTool('offer_choices', { options: unsure }, 'Who do you mean?', 'ask who');
     const resolved = resolveReferences(text, thread);
     if (resolved !== text) {
       text = resolved;
@@ -806,6 +809,21 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   }
 
   // "who is the closest", with nothing shown to pick from: the strongest ties
+  if (asksClosest(lower)) {
+    // after a list: the closest of those shown
+    const shown = (ctx.thread?.list ?? [])
+      .map((r) => ctx.people.find((p) => p.id === r.id))
+      .filter((p): p is MatchablePerson => !!p);
+    if (shown.length > 1 && has('get_person')) {
+      const top = shown.reduce((a, b) => ((b.strength ?? 0) > (a.strength ?? 0) ? b : a));
+      return viaTool(
+        'get_person',
+        { personId: top.id },
+        `${top.firstName || top.displayName} is the closest of the ${shown.length} above.`,
+        'open a person',
+      );
+    }
+  }
   if (asksClosest(lower) && has('search_network_spec') && !flagOffInCode('networkSearch'))
     return viaTool(
       'search_network_spec',

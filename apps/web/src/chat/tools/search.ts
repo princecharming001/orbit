@@ -1031,12 +1031,9 @@ export const searchNetworkMore = defineTool({
     const out = await moreOfSet(input.setId, { page: input.page, signal: ctx.signal });
     if (!out.ok) return err(out.message);
     const d = await tableData(out);
-    return ok(
-      'people_table',
-      d,
-      forModel(d),
-      d.rows.length ? summaryOf(d) : 'That is everyone in this search.',
-    );
+    // nothing more to show: a line, not a second table that says "No exact match" under the first
+    if (!d.rows.length) return ok('text', {}, forModel(d), 'That is everyone this search found.');
+    return ok('people_table', d, forModel(d), summaryOf(d));
   },
   toModel: (data: unknown) => (data as { forModel: unknown }).forModel,
 });
