@@ -79,6 +79,11 @@ function parseMime(raw: string): { headers: Record<string, string>; body: string
 
 function fakeGmail() {
   return vi.fn(async (url: string, init: RequestInit = {}) => {
+    // a provider that is down fails a message with files the same as one without (the demo's thank-you now holds the resume)
+    if (failSends > 0 && /\/messages\/send(\?|$)/.test(url)) {
+      failSends--;
+      return new Response('backend error', { status: 500 });
+    }
     if (url.includes('/upload/gmail/v1/users/me/messages/send')) {
       // a message with files: multipart/related, the thread in a JSON part and the message itself after it
       const text = String(init.body);
@@ -97,10 +102,6 @@ function fakeGmail() {
       return Response.json({ id, threadId: meta.threadId ?? `gth-${id}` });
     }
     if (url.endsWith('/messages/send')) {
-      if (failSends > 0) {
-        failSends--;
-        return new Response('backend error', { status: 500 });
-      }
       const req = JSON.parse(String(init.body)) as { raw: string; threadId?: string };
       const raw = b64urlToUtf8(req.raw);
       const id = `gm-${sent.length + 1}`;
