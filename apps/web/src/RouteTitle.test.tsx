@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { inviteCodeProblem } from './components/friends/inviteCode';
 import { NotFoundPage } from './pages/NotFound';
-import { RouteTitle, routeTitle } from './RouteTitle';
+import { RouteTitle, routeTitle, usePageName } from './RouteTitle';
 import { SessionProvider } from './state/session';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -65,6 +65,14 @@ describe('the tab title follows the page', () => {
     expect(routeTitle('/drafts', true)).toBe('Orbit');
   });
 
+  it('a person or company page says the name once it knows it (audit V-17)', () => {
+    expect(routeTitle('/people/p_123', true, 'Hannah Brooks')).toBe('Hannah Brooks, Orbit');
+    expect(routeTitle('/companies/stripe', true, 'Stripe')).toBe('Stripe, Orbit');
+    // a name given for any other page is not used
+    expect(routeTitle('/people', true, 'Hannah Brooks')).toBe('People, Orbit');
+    expect(routeTitle('/map', true, 'Hannah Brooks')).toBe('Map, Orbit');
+  });
+
   it('has no dash or exclamation mark in any title', () => {
     for (const p of ['/people', '/settings/privacy', '/onboarding/0', '/nonexistent'])
       expect(routeTitle(p, true)).not.toMatch(/[—–!]/);
@@ -118,6 +126,46 @@ describe('RouteTitle in the app', () => {
     const link = page.querySelector('a')!;
     expect(link.getAttribute('href')).toBe('/');
     expect(page.textContent).not.toMatch(/[—–!]/);
+  });
+});
+
+describe('the person page names the tab (audit V-17)', () => {
+  it('the title is the name while the page is open, and "Person" before it is read or after it closes', async () => {
+    document.title = 'Orbit';
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let go: (to: string) => void = () => undefined;
+    function Nav() {
+      const nav = useNavigate();
+      go = (to) => nav(to);
+      return null;
+    }
+    function PersonStub() {
+      usePageName(' Hannah   Brooks ');
+      return <p>Hannah</p>;
+    }
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/people/p1']}>
+          <SessionProvider>
+            <RouteTitle />
+            <Nav />
+            <Routes>
+              <Route path="/people/:id" element={<PersonStub />} />
+              <Route path="/people" element={<p>People page</p>} />
+            </Routes>
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    expect(document.title).toBe('Hannah Brooks, Orbit');
+    await act(async () => go('/people'));
+    expect(document.title).toBe('People, Orbit');
+    await act(async () => go('/people/p2'));
+    expect(document.title).toBe('Hannah Brooks, Orbit');
+    act(() => root.unmount());
+    host.remove();
   });
 });
 

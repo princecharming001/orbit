@@ -972,6 +972,24 @@ export function OutboxItem({
 
 /** One message scheduled to go: who, when, the first line, and Cancel (it goes back to a draft). */
 
+/** How a sent message went, in the words the row says it: "by email", "on LinkedIn". */
+export function sentVia(o: Pick<OutboundMessage, 'channel'>): string {
+  switch (o.channel) {
+    case 'gmail':
+      return 'by email';
+    case 'linkedin':
+      return 'on LinkedIn';
+    case 'imessage':
+      return 'as a text';
+    case 'instagram':
+      return 'on Instagram';
+    case 'x':
+      return 'on X';
+    default:
+      return '';
+  }
+}
+
 /**
  * One message the student sent, in Drafts' Sent list: who, what kind, when, and the words. Folded it reads as one or
  * two lines with the line breaks run together (so "Hi John," and a blank line never hide the rest); a click on the row
@@ -1001,6 +1019,10 @@ export function SentRow({
             {p?.displayName ?? 'Unknown'}
           </Link>
           <Chip>{cardKind ? SUGGESTION_KIND_LABELS[cardKind].label : MESSAGE_KIND_LABELS[o.kind]}</Chip>
+          {/* which channel it went by, so a row never leaves the student guessing whether it was email or LinkedIn */}
+          <span className="text-[12px] text-ink-3" data-testid="sent-via">
+            {sentVia(o)}
+          </span>
           <span className="ml-auto text-[12px] text-ink-3">{relDate(o.sentAt)}</span>
         </div>
         {open ? (

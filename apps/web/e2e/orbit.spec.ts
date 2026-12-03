@@ -1255,12 +1255,10 @@ test.describe('First-run guidance and plain next steps', () => {
     if (await page.getByTestId('drafts-more').isVisible()) await page.getByTestId('drafts-more').click();
     const merge = page.getByTestId('suggestion-confirm_merge').first();
     await expect(merge.getByTestId('merge-choice')).toContainText(/both have/i);
-    // both records are shown, each name a link to see who it is (LinkedIn when known, else their page)
+    // both records are shown, each name a link to their page in Orbit (LinkedIn is the small mark beside it)
     const names = merge.getByTestId('merge-record-name');
     await expect(names).toHaveCount(2);
-    for (const n of await names.all())
-      expect(await n.getAttribute('href')).toMatch(/linkedin\.com|\/people\//);
-    await expect(merge.getByTestId('merge-record-open')).toHaveCount(2);
+    for (const n of await names.all()) expect(await n.getAttribute('href')).toMatch(/\/people\//);
     await merge.getByTestId('merge-ask').click();
     await expect(merge.getByRole('alertdialog')).toContainText(/cannot be undone/i);
     await merge.getByRole('button', { name: /^cancel$/i }).click();
@@ -2138,7 +2136,7 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     // the invite emails them: it is the student's tick, never there already, and Save alone sends nothing
     if (invites) {
       await expect(invite.getByRole('checkbox')).not.toBeChecked();
-      await expect(page.getByTestId('schedule-save')).toHaveText('Save the time');
+      await expect(page.getByTestId('schedule-save')).toHaveText('Save time');
       await invite.getByRole('checkbox').check();
       await expect(page.getByTestId('schedule-save')).toHaveText('Save and send invite');
     }
@@ -3344,11 +3342,10 @@ test.describe('Morning brief', () => {
     await expect(pair).toBeVisible();
     const names = pair.getByTestId('merge-record-name');
     await expect(names).toHaveCount(2);
-    expect(await names.first().getAttribute('href')).toMatch(/linkedin\.com/);
-    expect(await names.first().getAttribute('target')).toBe('_blank');
+    expect(await names.first().getAttribute('href')).toMatch(/\/people\//);
     expect(await names.nth(1).getAttribute('href')).toMatch(/\/people\//);
-    // the name at the top of the card is a link too
-    expect(await decision.getByTestId('morning-person-name').getAttribute('href')).toMatch(/linkedin\.com/);
+    // the name at the top of the card goes to their page too, with LinkedIn as its own small mark
+    expect(await decision.getByTestId('morning-person-name').getAttribute('href')).toMatch(/\/people\//);
     // merging asks first, since it cannot be undone; the safe answer is the main button
     await expect(decision.locator('[data-primary="true"]')).toHaveText('Different people');
     await decision.getByTestId('morning-action-merge').click();
@@ -3356,7 +3353,7 @@ test.describe('Morning brief', () => {
     await decision.getByRole('button', { name: /^cancel$/i }).click();
     const at = (await decision.getByTestId('morning-count').textContent())!;
     // opening the second record in Orbit puts the brief away as a pill and shows their page; one click comes back
-    await pair.getByTestId('merge-record-open').nth(1).click();
+    await names.nth(1).click();
     await expect(page).toHaveURL(/\/people\//);
     await expect(page.getByTestId('morning-pill')).toContainText('Back to your morning brief');
     await page.getByTestId('morning-resume').click();

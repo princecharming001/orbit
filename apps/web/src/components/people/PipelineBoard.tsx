@@ -370,8 +370,9 @@ function BoardCard({
           {/* The name link stretches over the whole card, so the card is one tab stop and opens on Enter. */}
           <Link
             to={`/people/${person.id}?tab=conversation`}
+            title={person.displayName}
             // a long name takes a second line rather than being cut to a first name and a letter
-            className="block pr-6 text-[13.5px] font-medium leading-snug line-clamp-2 break-words focus:outline-none after:absolute after:inset-0 after:content-['']"
+            className="block pr-6 max-sm:pr-8 pointer-coarse:pr-8 text-[13.5px] font-medium leading-snug line-clamp-2 break-words focus:outline-none after:absolute after:inset-0 after:content-['']"
           >
             {person.displayName}
           </Link>
@@ -408,7 +409,8 @@ function BoardCard({
         </div>
       )}
       {/* Move to: a quiet menu in the corner, shown on hover (always on touch); dragging the card does the same */}
-      <div className="absolute top-2 right-2 z-10 h-7 w-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-within:ring-2 focus-within:ring-accent/40 @3xl:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+      {/* 44 px square on a phone, where a thumb has to land on it: it sits in the card's corner over the padding, so the card does not grow */}
+      <div className="absolute top-2 right-2 z-10 h-7 w-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-within:ring-2 focus-within:ring-accent/40 @3xl:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity max-sm:top-0 max-sm:right-0 max-sm:h-11 max-sm:w-11 pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:h-11 pointer-coarse:w-11">
         <MoreHorizontal size={16} className="absolute inset-0 m-auto pointer-events-none" aria-hidden />
         <div className="absolute inset-0 opacity-0">
           <Select
@@ -593,7 +595,8 @@ function CardWhen({
         Chat {chatTimeLabel(meetingAt)}
         <button
           type="button"
-          className="underline underline-offset-2 hover:text-ink"
+          // on a phone the tap area reaches 44 px (a pseudo-element past the words), so the card does not grow
+          className="relative underline underline-offset-2 hover:text-ink max-sm:before:absolute max-sm:before:-inset-x-3 max-sm:before:-inset-y-3.5 pointer-coarse:before:absolute pointer-coarse:before:-inset-x-3 pointer-coarse:before:-inset-y-3.5"
           onClick={onSetTime}
           aria-label="Change the time"
         >
@@ -605,7 +608,7 @@ function CardWhen({
         <span className="text-warn">Time not set</span>
         <button
           type="button"
-          className="h-6 px-2 rounded-full border border-line text-ink-2 hover:bg-canvas-2"
+          className="relative h-6 px-2 rounded-full border border-line text-ink-2 hover:bg-canvas-2 max-sm:before:absolute max-sm:before:-inset-x-2 max-sm:before:-inset-y-2.5 pointer-coarse:before:absolute pointer-coarse:before:-inset-x-2 pointer-coarse:before:-inset-y-2.5"
           onClick={onSetTime}
           data-testid="chat-card-set-time"
         >

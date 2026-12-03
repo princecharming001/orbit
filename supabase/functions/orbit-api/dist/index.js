@@ -8006,6 +8006,63 @@ var IRREGULAR = {
 };
 for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
 
+// packages/core/src/drafts/zone.ts
+var STATES = [
+  ["CT", "connecticut", "America/New_York"],
+  ["DE", "delaware", "America/New_York"],
+  ["DC", "district of columbia", "America/New_York"],
+  ["FL", "florida", "America/New_York"],
+  ["GA", "georgia", "America/New_York"],
+  ["IN", "indiana", "America/New_York"],
+  ["KY", "kentucky", "America/New_York"],
+  ["ME", "maine", "America/New_York"],
+  ["MD", "maryland", "America/New_York"],
+  ["MA", "massachusetts", "America/New_York"],
+  ["MI", "michigan", "America/New_York"],
+  ["NH", "new hampshire", "America/New_York"],
+  ["NJ", "new jersey", "America/New_York"],
+  ["NY", "new york", "America/New_York"],
+  ["NC", "north carolina", "America/New_York"],
+  ["OH", "ohio", "America/New_York"],
+  ["PA", "pennsylvania", "America/New_York"],
+  ["RI", "rhode island", "America/New_York"],
+  ["SC", "south carolina", "America/New_York"],
+  ["VT", "vermont", "America/New_York"],
+  ["VA", "virginia", "America/New_York"],
+  ["WV", "west virginia", "America/New_York"],
+  ["AL", "alabama", "America/Chicago"],
+  ["AR", "arkansas", "America/Chicago"],
+  ["IL", "illinois", "America/Chicago"],
+  ["IA", "iowa", "America/Chicago"],
+  ["KS", "kansas", "America/Chicago"],
+  ["LA", "louisiana", "America/Chicago"],
+  ["MN", "minnesota", "America/Chicago"],
+  ["MS", "mississippi", "America/Chicago"],
+  ["MO", "missouri", "America/Chicago"],
+  ["NE", "nebraska", "America/Chicago"],
+  ["ND", "north dakota", "America/Chicago"],
+  ["OK", "oklahoma", "America/Chicago"],
+  ["SD", "south dakota", "America/Chicago"],
+  ["TN", "tennessee", "America/Chicago"],
+  ["TX", "texas", "America/Chicago"],
+  ["WI", "wisconsin", "America/Chicago"],
+  ["CO", "colorado", "America/Denver"],
+  ["ID", "idaho", "America/Denver"],
+  ["MT", "montana", "America/Denver"],
+  ["NM", "new mexico", "America/Denver"],
+  ["UT", "utah", "America/Denver"],
+  ["WY", "wyoming", "America/Denver"],
+  ["AZ", "arizona", "America/Phoenix"],
+  ["CA", "california", "America/Los_Angeles"],
+  ["NV", "nevada", "America/Los_Angeles"],
+  ["OR", "oregon", "America/Los_Angeles"],
+  ["WA", "washington", "America/Los_Angeles"],
+  ["AK", "alaska", "America/Anchorage"],
+  ["HI", "hawaii", "Pacific/Honolulu"]
+];
+var BY_ABBR = new Map(STATES.map(([a, , z13]) => [a, z13]));
+var BY_NAME = new Map(STATES.map(([, n, z13]) => [n, z13]));
+
 // packages/core/src/drafts/templates.ts
 var MAX_WORDS = {
   outreach: 100,
@@ -47454,13 +47511,13 @@ async function list10(ctx) {
   const out = { offered: offered2, states };
   return json(200, out);
 }
-var STATES = ["on", "off", "removed"];
+var STATES2 = ["on", "off", "removed"];
 async function put(ctx, raw) {
   const source2 = raw.toLowerCase();
   if (!OPTIONAL_SOURCES.includes(source2) || !await isOffered(ctx.db, source2, ctx.offered))
     throw new HttpError(404, "not_found", "no such source");
   const b = await body(ctx);
-  if (typeof b.state !== "string" || !STATES.includes(b.state))
+  if (typeof b.state !== "string" || !STATES2.includes(b.state))
     throw badRequest("state is on, off or removed");
   if (b.shareFollows !== void 0 && typeof b.shareFollows !== "boolean")
     throw badRequest("shareFollows is true or false");

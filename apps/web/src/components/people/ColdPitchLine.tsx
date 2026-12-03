@@ -5,7 +5,8 @@
 import type { Person } from '@orbit/core';
 import { isColdPitch } from '@orbit/core';
 import { markColdPitch, restoreColdPitch } from '../../engine/coldPitch';
-import { Button, useToast } from '../../ui';
+import { useToast } from '../../ui';
+import { MenuItem } from './MenuItem';
 
 export function ColdPitchLine({ person }: { person: Pick<Person, 'id' | 'firstName' | 'coldPitch'> }) {
   const toast = useToast();
@@ -25,7 +26,7 @@ export function ColdPitchLine({ person }: { person: Pick<Person, 'id' | 'firstNa
       className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-3"
       data-testid="person-cold-pitch"
     >
-      <span title={why ? `${why}.` : undefined}>Cold pitch. Orbit keeps them out of suggestions.</span>
+      <span title={why ? `${why}.` : undefined}>Selling to you. Orbit keeps them out of suggestions.</span>
       <span aria-hidden>·</span>
       <button
         type="button"
@@ -34,13 +35,13 @@ export function ColdPitchLine({ person }: { person: Pick<Person, 'id' | 'firstNa
         title="Orbit will suggest them like anyone else, and not flag them again"
         data-testid="person-not-cold-pitch"
       >
-        Not a cold pitch
+        Not selling to me
       </button>
     </span>
   );
 }
 
-/** "This is a cold pitch" under More, for anyone not flagged yet. */
+/** "Selling to me" under More, for anyone not flagged yet, with what it does in one line. */
 export function ColdPitchAction({
   person,
   onDone,
@@ -61,15 +62,11 @@ export function ColdPitchAction({
     });
   };
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="w-full justify-start"
-      title="Keep them out of follow-ups, drafts, Discover and the brief. They stay in People"
+    <MenuItem
+      label="Selling to me"
+      hint="Orbit stops suggesting them. They stay in People"
       onClick={() => void mark()}
-      data-testid="person-mark-cold-pitch"
-    >
-      This is a cold pitch
-    </Button>
+      testId="person-mark-cold-pitch"
+    />
   );
 }

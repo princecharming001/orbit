@@ -750,7 +750,7 @@ describe('scheduling', () => {
       }),
     );
     expect(d.body).toMatch(
-      /Thursday, Oct 8 at 3pm works\. I'll send a calendar invite for 3pm EDT with a video link; if you meant another time zone, just say so\./,
+      /Thursday, Oct 8 at 3pm works\. I'll send a calendar invite for 3pm Eastern with a video link; if you meant another time zone, just say so\./,
     );
     expect(d.body).not.toMatch(/phone/);
   });

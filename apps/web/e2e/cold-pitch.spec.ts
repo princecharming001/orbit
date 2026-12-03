@@ -3,8 +3,8 @@ import { loadDemo, openDrafts } from './helpers';
 
 /**
  * The demo's cold pitch: a lead-generation rep who connected, pitched, got a quick no and bumped. Orbit flags him,
- * keeps him out of Drafts and Discover, and says so on his page in one quiet line, with "Not a cold pitch" to take it
- * back and "This is a cold pitch" under More to say it again.
+ * keeps him out of Drafts and Discover, and says so on his page in one quiet line, with "Not selling to me" to take it
+ * back and "Selling to me" under More to say it again.
  */
 test.describe('Cold pitches', () => {
   test('flagged quietly on the person page, out of Drafts and Discover, and the student has the last word', async ({
@@ -22,7 +22,7 @@ test.describe('Cold pitches', () => {
 
     await page.goto('people/p905');
     const line = page.getByTestId('person-cold-pitch');
-    await expect(line).toContainText('Cold pitch. Orbit keeps them out of suggestions.');
+    await expect(line).toContainText('Selling to you. Orbit keeps them out of suggestions.');
     await expect(line).not.toContainText(/[!—]/);
 
     await page.getByTestId('person-not-cold-pitch').click();

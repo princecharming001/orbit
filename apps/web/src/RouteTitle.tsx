@@ -2,7 +2,7 @@
  * The tab's title, kept to the page: "People, Orbit", "Goals, Settings, Orbit". History, tabs and a screen reader can
  * then tell the pages apart (every page used to be "Orbit"). The landing page keeps plain "Orbit".
  */
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router-dom';
 import { isAccountMode } from './integrations/orbitApi';
 import { STEP_TITLES, stepFromAddress } from './pages/onboardingSteps';
@@ -52,8 +52,30 @@ function settingsSection(section: string | undefined): string | undefined {
   }
 }
 
+/** The name a page gives itself once it knows it: a person's or a company's, instead of "Person" or "Company". */
+let pageName: string | undefined;
+const nameListeners = new Set<() => void>();
+const setPageName = (name: string | undefined) => {
+  if (pageName === name) return;
+  pageName = name;
+  for (const l of nameListeners) l();
+};
+const subscribeName = (l: () => void) => {
+  nameListeners.add(l);
+  return () => void nameListeners.delete(l);
+};
+
+/** A page that is about one named thing says the name, so the tab reads "Hannah Brooks, Orbit" (audit V-17). */
+export function usePageName(name: string | undefined): void {
+  const clean = name?.replace(/\s+/g, ' ').trim() || undefined;
+  useEffect(() => {
+    setPageName(clean);
+    return () => setPageName(undefined);
+  }, [clean]);
+}
+
 /** The title of the page at `pathname`; `signedIn` tells the landing page from the chat at "/". */
-export function routeTitle(pathname: string, signedIn: boolean): string {
+export function routeTitle(pathname: string, signedIn: boolean, name?: string): string {
   const path = pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const named = (...parts: string[]) => [...parts, SITE_TITLE].join(', ');
   if (path === '/') return signedIn ? named('Chat') : SITE_TITLE;
@@ -68,7 +90,8 @@ export function routeTitle(pathname: string, signedIn: boolean): string {
     const title = STEP_TITLES[stepFromAddress(step[1])];
     return title ? named(title, 'Set up') : named('Set up');
   }
-  for (const [pattern, title] of PAGES) if (pattern.test(path)) return named(title);
+  for (const [pattern, title] of PAGES)
+    if (pattern.test(path)) return named(name && (title === 'Person' || title === 'Company') ? name : title);
   return named('Page not found');
 }
 
@@ -77,8 +100,9 @@ export function RouteTitle() {
   const { pathname } = useLocation();
   const { userId } = useSession();
   const signedIn = !!userId;
+  const name = useSyncExternalStore(subscribeName, () => pageName);
   useEffect(() => {
-    document.title = routeTitle(pathname, signedIn);
-  }, [pathname, signedIn]);
+    document.title = routeTitle(pathname, signedIn, name);
+  }, [pathname, signedIn, name]);
   return null;
 }

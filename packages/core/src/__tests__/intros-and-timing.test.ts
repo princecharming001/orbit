@@ -129,7 +129,7 @@ describe('a missed proposed time (PS-2 follow-up)', () => {
     );
     expect(out.body).toContain("I'm sorry I didn't get back to you in time for Thursday, Oct 8 at 2pm.");
     expect(out.body).toContain(
-      'Would either of these work instead? Monday, Oct 12 at 10am or Tuesday, Oct 13 at 10am (EDT).',
+      'Would either of these work instead? Monday, Oct 12 at 10am or Tuesday, Oct 13 at 10am (Eastern).',
     );
     expect(out.body).not.toMatch(/that would be great/);
     const issues = validateDraft(out, {
@@ -152,7 +152,7 @@ describe('a missed proposed time (PS-2 follow-up)', () => {
     expect(out.body).toContain(
       'Thank you for suggesting Monday, Oct 12 at 9am. Unfortunately I have a conflict then.',
     );
-    expect(out.body).toContain('Would Monday, Oct 12 at 10am (EDT) work instead?');
+    expect(out.body).toContain('Would Monday, Oct 12 at 10am (Eastern) work instead?');
   });
 });
 

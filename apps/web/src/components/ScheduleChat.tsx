@@ -8,6 +8,7 @@ import {
   canInviteFor,
   sendCalendarInvite,
 } from '../engine/calendarInvite';
+import { googleAccount } from '../engine/integrations';
 import { scheduleChatAt } from '../engine/move';
 import { useSession } from '../state/session';
 import { Button, Input, Label, Modal, Select, useToast } from '../ui';
@@ -15,6 +16,21 @@ import { Button, Input, Label, Modal, Select, useToast } from '../ui';
 /** "2026-10-08T15:00" for a datetime-local input, in the browser's clock. */
 function localInput(d: Date): string {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/**
+ * A time in the app's own words, not the browser's field format: "Today at 2:00 PM", "Tomorrow at 9:30 AM", "Wed, Dec 9
+ * at 12:00 PM" (audit PL-33). Undefined for a time that is not one.
+ */
+export function whenWords(at: Date, now: Date = new Date()): string | undefined {
+  if (Number.isNaN(at.getTime())) return undefined;
+  const time = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(at) - day(now)) / 86_400_000);
+  if (days === 0) return `Today at ${time}`;
+  if (days === 1) return `Tomorrow at ${time}`;
+  const date = at.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return `${date} at ${time}`;
 }
 
 /**
@@ -60,6 +76,12 @@ export function ScheduleChatDialog({
     async () => (user ? ((await db.settings.get(user.id))?.meetingLink ?? 'meet') : 'meet'),
     [user?.id],
   );
+  // the line about Google Calendar is only true when the student connected it
+  const calendarOn = useLiveQuery(async () => {
+    if (!user) return false;
+    const g = await googleAccount(user.id);
+    return g?.status === 'active';
+  }, [user?.id]);
   if (!chat || !user) return null;
   const canInvite = !!email && !onCalendar && calendarInvitesAvailable(user);
   const at = new Date(when);
@@ -101,7 +123,16 @@ export function ScheduleChatDialog({
               value={when}
               onChange={(e) => setWhen(e.target.value)}
               className="w-full"
+              aria-describedby="schedule-when-words"
             />
+            {/* what the field says in the app's own words, since the field itself follows the browser's format */}
+            <p
+              id="schedule-when-words"
+              className="mt-1 text-[12px] text-ink-3"
+              data-testid="schedule-when-words"
+            >
+              {whenWords(at) ?? 'Pick a date and time.'}
+            </p>
           </div>
           <div>
             <Label htmlFor="schedule-length">Length</Label>
@@ -133,16 +164,18 @@ export function ScheduleChatDialog({
             </span>
           </label>
         )}
-        {onCalendar && current && (
-          <p className="text-[12px] text-ink-3">It is on your Google Calendar: move it there too.</p>
+        {onCalendar && current && calendarOn && (
+          <p className="text-[12px] text-ink-3" data-testid="schedule-on-calendar">
+            It is on your Google Calendar: move it there too.
+          </p>
         )}
         {past && <p className="text-[12px] text-warn">Pick a time that has not passed yet.</p>}
         <div className="flex flex-wrap gap-2 pt-1">
           <Button variant="primary" onClick={save} disabled={past} loading={busy} data-testid="schedule-save">
-            {canInvite && invite ? 'Save and send invite' : 'Save the time'}
+            {canInvite && invite ? 'Save and send invite' : 'Save time'}
           </Button>
           <Button variant="ghost" onClick={onClose}>
-            {current ? 'Keep the time' : 'Not set yet'}
+            {current ? 'Cancel' : 'Not set yet'}
           </Button>
         </div>
       </div>

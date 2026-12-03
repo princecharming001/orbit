@@ -6,6 +6,19 @@ import { STAGE_COLOR } from './stageColor';
 // the rule lives in the engine so the chat, Drafts and People share it; re-exported for the pages that show it
 export { QUIET_DAYS, STAGE_COLOR, wentQuiet };
 
+/** A short rule where a title has not been read yet: a row never goes blank or shows the company in the title's place. */
+export function NoTitle({ className }: { className?: string }) {
+  return (
+    <span
+      role="img"
+      aria-label="No title yet"
+      title="No title yet"
+      className={cx('inline-block h-px w-3 bg-ink-3 align-middle', className)}
+      data-testid="no-title"
+    />
+  );
+}
+
 export function StrengthDots({
   v,
   label = 'How well you know them',

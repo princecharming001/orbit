@@ -162,3 +162,82 @@ describe('Add a person by hand', () => {
     expect(await db.chats.count()).toBe(0);
   });
 });
+
+describe('the by-hand form checks the link and the name (PL-22, NU-27)', () => {
+  const saveOn = () => !(q('add-person-save') as HTMLButtonElement).disabled;
+  const saveOnlyOn = () => !(q('add-person-save-only') as HTMLButtonElement).disabled;
+
+  it('a LinkedIn link that is a bare word says so beside the field and holds both Save buttons', async () => {
+    await open();
+    await type(q('add-person-name')!, 'Priya Shah');
+    await type(q('add-person-linkedin')!, 'hello');
+    await until(() => !!q('add-person-linkedin-error'), 'the message');
+    expect(q('add-person-linkedin-error')!.textContent).toBe(
+      'That is not a LinkedIn profile link. It looks like linkedin.com/in/your-name.',
+    );
+    expect(q('add-person-linkedin')!.getAttribute('aria-invalid')).toBe('true');
+    expect(saveOn()).toBe(false);
+    expect(saveOnlyOn()).toBe(false);
+  });
+
+  it('another site, or a script address, is not a LinkedIn link either', async () => {
+    await open();
+    await type(q('add-person-name')!, 'Priya Shah');
+    for (const bad of ['https://example.com/in/priya', 'javascript:alert(1)', 'twitter.com/priya']) {
+      await type(q('add-person-linkedin')!, bad);
+      expect(!!q('add-person-linkedin-error'), bad).toBe(true);
+      expect(saveOn(), bad).toBe(false);
+    }
+  });
+
+  it('a good link, with or without the scheme, and an empty one with an email are fine', async () => {
+    await open();
+    await type(q('add-person-name')!, 'Priya Shah');
+    await type(q('add-person-linkedin')!, 'linkedin.com/in/priya-shah');
+    expect(q('add-person-linkedin-error')).toBeNull();
+    expect(saveOn()).toBe(true);
+    await type(q('add-person-linkedin')!, 'https://www.linkedin.com/in/priya-shah/');
+    expect(saveOn()).toBe(true);
+    await type(q('add-person-linkedin')!, '');
+    expect(q('add-person-linkedin-error')).toBeNull();
+    // no link and no email: still nothing to reach them by
+    expect(saveOn()).toBe(false);
+    await type(q('add-person-email')!, 'priya@evercore.com');
+    expect(saveOn()).toBe(true);
+  });
+
+  it('a wrong link does not count as a way to reach them, even with the rest filled in', async () => {
+    await open();
+    await type(q('add-person-name')!, 'Priya Shah');
+    await type(q('add-person-linkedin')!, 'hello');
+    expect(q('add-person-missing')).not.toBeNull();
+    await type(q('add-person-email')!, 'priya@evercore.com');
+    // the email would do, but the wrong link is still said no to
+    expect(saveOn()).toBe(false);
+    await type(q('add-person-linkedin')!, '');
+    expect(saveOn()).toBe(true);
+  });
+
+  it('a web address typed as the name is refused and says where it goes', async () => {
+    await open();
+    await type(q('add-person-email')!, 'priya@evercore.com');
+    await type(q('add-person-name')!, 'https://linkedin.com/in/priya-shah');
+    await until(() => !!q('add-person-name-error'), 'the message');
+    expect(q('add-person-name-error')!.textContent).toBe(
+      'That looks like a link. Type their name here, and the link in LinkedIn link.',
+    );
+    expect(saveOn()).toBe(false);
+    await type(q('add-person-name')!, 'www.priya.com');
+    expect(saveOn()).toBe(false);
+    await type(q('add-person-name')!, 'Priya Shah');
+    expect(q('add-person-name-error')).toBeNull();
+    expect(saveOn()).toBe(true);
+  });
+
+  it('the messages use no dash and no exclamation mark', async () => {
+    await open();
+    await type(q('add-person-name')!, 'www.priya.com');
+    await type(q('add-person-linkedin')!, 'hello');
+    expect(q('add-person-form')!.textContent).not.toMatch(/[—–!]/);
+  });
+});

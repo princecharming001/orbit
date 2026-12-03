@@ -24,6 +24,13 @@ interface Group {
 /** "5 people": how many of them are on the board at a company (plain words, not "in your pipeline", PL-26/NU-16). */
 export const companyCount = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
 
+/** A number on the stage bar's legend, said as what it counts: "2 people", never a bare 2. */
+export const stageCount = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
+
+/** Where a company's name goes: its page when Orbit knows the company, else the map's reach for it by name. */
+export const companyPath = (g: { name: string; orgId?: string }) =>
+  g.orgId ? `/companies/${g.orgId}` : `/map?reach=1&company=${encodeURIComponent(g.name)}`;
+
 /** The line under the page's title in this view: how many chats, at how many companies (audit PP-26). */
 export function companiesSummary(rows: ChatRow[]): string {
   const keys = new Set<string>();
@@ -100,17 +107,28 @@ export function CompaniesView({
         const target = g.key !== NO_COMPANY && targetNames.has(normalizeCompany(g.name));
         return (
           <li key={g.key} data-testid="company-row">
-            <button
-              type="button"
-              onClick={() => toggle(g.key)}
-              aria-expanded={expanded}
-              className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-canvas-2/60 transition-colors"
+            {/* the row opens its people; the company's name is a link to the company's page, so the row is not one button */}
+            <div
+              className="w-full px-4 py-3 flex items-center gap-3 hover:bg-canvas-2/60 transition-colors cursor-pointer"
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest('a,button')) return;
+                toggle(g.key);
+              }}
             >
-              <ChevronRight
-                size={14}
-                aria-hidden
-                className={cx('shrink-0 text-ink-3 transition-transform', expanded && 'rotate-90')}
-              />
+              <button
+                type="button"
+                onClick={() => toggle(g.key)}
+                aria-expanded={expanded}
+                aria-label={`${expanded ? 'Hide' : 'Show'} the people at ${g.name}`}
+                className="shrink-0 -m-2 p-2 text-ink-3 hover:text-ink rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                data-testid="company-toggle"
+              >
+                <ChevronRight
+                  size={14}
+                  aria-hidden
+                  className={cx('transition-transform', expanded && 'rotate-90')}
+                />
+              </button>
               {g.key === NO_COMPANY ? (
                 <NoCompanyIcon size={22} />
               ) : (
@@ -118,11 +136,20 @@ export function CompaniesView({
               )}
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5 min-w-0">
-                  <span className={cx('font-medium truncate', g.key === NO_COMPANY && 'text-ink-2')}>
-                    {g.name}
-                  </span>
+                  {g.key === NO_COMPANY ? (
+                    <span className="font-medium truncate text-ink-2">{g.name}</span>
+                  ) : (
+                    <Link
+                      to={companyPath(g)}
+                      className="font-medium truncate hover:underline underline-offset-2"
+                      title={`${g.name}: open the company`}
+                      data-testid="company-link"
+                    >
+                      {g.name}
+                    </Link>
+                  )}
                   {target && (
-                    <Chip tone="accent" className="h-5" data-testid="company-target">
+                    <Chip tone="accent" className="h-5 shrink-0" data-testid="company-target">
                       Target
                     </Chip>
                   )}
@@ -131,28 +158,35 @@ export function CompaniesView({
                   {companyCount(g.rows.length)} · last activity {relDate(g.last)}
                 </span>
               </span>
-              {/* how far the chats here have got: one segment per stage, sized by how many */}
-              <span className="hidden @2xl:flex w-56 shrink-0 flex-col gap-1.5" aria-hidden>
-                <span className="flex h-1.5 w-full overflow-hidden rounded-full bg-canvas-2">
+              {/* how far the chats here have got: one segment per stage, sized by how many, and each number says what it counts */}
+              <span
+                className="hidden @2xl:flex w-56 shrink-0 flex-col gap-1.5"
+                title="People at each step"
+                data-testid="company-stages"
+              >
+                <span className="flex h-1.5 w-full overflow-hidden rounded-full bg-canvas-2" aria-hidden>
                   {stages.map((st) => (
                     <span
                       key={st}
                       style={{ flexGrow: g.byStage.get(st), background: STAGE_COLOR[st] }}
-                      title={`${STAGE_LABELS[st]}: ${g.byStage.get(st)}`}
+                      title={`${STAGE_LABELS[st]}: ${stageCount(g.byStage.get(st)!)}`}
                     />
                   ))}
                 </span>
                 <span className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11.5px] text-ink-3">
                   {stages.map((st) => (
                     <span key={st} className="inline-flex items-center gap-1 whitespace-nowrap">
-                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: STAGE_COLOR[st] }} />
-                      {STAGE_LABELS[st]}
-                      {g.byStage.get(st)! > 1 && <span className="tabular">{g.byStage.get(st)}</span>}
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ background: STAGE_COLOR[st] }}
+                        aria-hidden
+                      />
+                      {STAGE_LABELS[st]}: <span className="tabular">{stageCount(g.byStage.get(st)!)}</span>
                     </span>
                   ))}
                 </span>
               </span>
-            </button>
+            </div>
             {expanded && (
               <ul className="pb-2 pl-[52px] pr-4" data-testid="company-people">
                 {g.rows
@@ -161,16 +195,6 @@ export function CompaniesView({
                   .map(({ chat, person }) => (
                     <PersonLine key={chat.id} person={person} stage={chat.stage} />
                   ))}
-                {g.orgId && (
-                  <li className="pt-1">
-                    <Link
-                      to={`/companies/${g.orgId}`}
-                      className="text-[12px] text-ink-3 hover:text-ink underline"
-                    >
-                      Open {g.name}
-                    </Link>
-                  </li>
-                )}
               </ul>
             )}
           </li>
@@ -188,11 +212,15 @@ function PersonLine({ person, stage }: { person: Person; stage: ChatStage }) {
         <Link
           to={`/people/${person.id}`}
           className="block text-[13.5px] font-medium truncate hover:underline"
+          title={person.displayName}
         >
           {person.displayName}
         </Link>
         {(person.currentTitle || person.headline) && (
-          <span className="block text-[12px] text-ink-3 truncate">
+          <span
+            className="block text-[12px] text-ink-3 truncate"
+            title={person.currentTitle ?? person.headline}
+          >
             {person.currentTitle ?? person.headline}
           </span>
         )}

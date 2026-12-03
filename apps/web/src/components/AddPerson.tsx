@@ -1,8 +1,9 @@
-import type { Person } from '@orbit/core';
+import { looksLikeSentence, type Person } from '@orbit/core';
 import { ChevronDown, Linkedin, Search, UserPlus } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { suggestCompanies } from '../data/companies';
+import { hasLink, linkedInLinkProblem } from '../data/profileInput';
 import { db } from '../db/schema';
 import { addLinkedInFound, type FoundView, lookUpLinkedInPeople } from '../engine/linkedinSearch';
 import { addPersonByHand } from '../engine/people';
@@ -61,14 +62,41 @@ export const typedEmail = (text: string): string | undefined => {
   return EMAIL_SHAPE.test(t) ? t : undefined;
 };
 
-/** What the by-hand form starts with, from what was typed in the search box: a name, an address or a profile link. */
-export function handSeed(text: string): { name: string; email: string; linkedinUrl: string } {
+/** Words that make "Software Engineer" a job and not a person's name. */
+const ROLE_WORD =
+  /\b(engineer|engineering|manager|intern|analyst|associate|director|recruiter|designer|developer|scientist|pm|apm|swe|vp|founder|ceo|cto|consultant|banker|trader|researcher|product|software|data|marketing|sales|finance|student)\b/i;
+
+export interface HandSeed {
+  name: string;
+  email: string;
+  linkedinUrl: string;
+  /** a role and company typed as a search ("PM at Stripe") go in their own fields, never in the name */
+  title?: string;
+  company?: string;
+}
+
+/**
+ * What the by-hand form starts with, from what was typed in the search box: a name, an address or a profile link. A
+ * sentence or a search ("PM at Stripe") is never carried into the name: its role and company go in their own fields.
+ */
+export function handSeed(text: string): HandSeed {
   const t = text.trim();
   const email = typedEmail(t);
   if (email) return { name: '', email, linkedinUrl: '' };
   const url = linkedInProfileLink(t);
   if (url) return { name: '', email: '', linkedinUrl: url };
-  return { name: t, email: '', linkedinUrl: '' };
+  if (!looksLikeSentence(t) && !ROLE_WORD.test(t)) return { name: t, email: '', linkedinUrl: '' };
+  const at = t.match(/^(.{2,60}?)\s+(?:at|@)\s+(.{2,60})$/i);
+  if (!at) return { name: '', email: '', linkedinUrl: '' };
+  const left = at[1]!.trim();
+  const right = at[2]!.trim();
+  const isName =
+    !looksLikeSentence(left) &&
+    !ROLE_WORD.test(left) &&
+    /^(\p{Lu}[\p{L}'’.-]*)(\s+\p{Lu}[\p{L}'’.-]*)+$/u.test(left);
+  return isName
+    ? { name: left, email: '', linkedinUrl: '', company: right }
+    : { name: '', email: '', linkedinUrl: '', title: left, company: right };
 }
 
 /**
@@ -499,7 +527,7 @@ function ByHand({
   userId: string;
   school?: string;
   /** what the search box held: a name, an address or a profile link, each in its own field */
-  seed: { name: string; email: string; linkedinUrl: string };
+  seed: HandSeed;
   company?: string;
   /** false in a note's picker, where adding only picks the person and nothing goes on the pipeline */
   pipelineChoice: boolean;
@@ -508,17 +536,23 @@ function ByHand({
 }) {
   const [f, setF] = useState({
     name: seed.name,
-    company: company ?? '',
-    title: '',
+    company: company ?? seed.company ?? '',
+    title: seed.title ?? '',
     email: seed.email,
     linkedinUrl: seed.linkedinUrl,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const emailBad = !!f.email.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim());
+  // a link that is not a LinkedIn profile (a bare word, another site) says so beside the field and is never saved
+  const linkMessage = linkedInLinkProblem(f.linkedinUrl);
+  // a web address typed as the name belongs in the link field
+  const nameMessage = hasLink(f.name.trim(), true)
+    ? 'That looks like a link. Type their name here, and the link in LinkedIn link.'
+    : undefined;
   // a way to reach them: without one, Orbit could draft a message but never send or open it anywhere
-  const reachable = !!f.email.trim() || !!f.linkedinUrl.trim();
-  const ok = !!f.name.trim() && !emailBad && reachable;
+  const reachable = !!f.email.trim() || (!!f.linkedinUrl.trim() && !linkMessage);
+  const ok = !!f.name.trim() && !nameMessage && !emailBad && !linkMessage && reachable;
   /** `pipeline`: the button pressed, Add to pipeline (true) or Save to People only (false). */
   const save = async (pipeline: boolean) => {
     if (!ok) return;
@@ -549,8 +583,15 @@ function ByHand({
           value={f.name}
           onChange={(e) => setF({ ...f, name: e.target.value })}
           placeholder="Priya Shah"
+          aria-invalid={!!nameMessage}
+          aria-describedby={nameMessage ? 'ap-name-error' : undefined}
           data-testid="add-person-name"
         />
+        {nameMessage && (
+          <p id="ap-name-error" className="text-[12px] text-bad mt-1" data-testid="add-person-name-error">
+            {nameMessage}
+          </p>
+        )}
       </div>
       <div className="grid sm:grid-cols-2 gap-3">
         <div>
@@ -603,8 +644,15 @@ function ByHand({
             value={f.linkedinUrl}
             onChange={(e) => setF({ ...f, linkedinUrl: e.target.value })}
             placeholder="linkedin.com/in/priya-shah"
+            aria-invalid={!!linkMessage}
+            aria-describedby={linkMessage ? 'ap-li-error' : undefined}
             data-testid="add-person-linkedin"
           />
+          {linkMessage && (
+            <p id="ap-li-error" className="text-[12px] text-bad mt-1" data-testid="add-person-linkedin-error">
+              {linkMessage}
+            </p>
+          )}
         </div>
       </div>
       {emailBad && <p className="text-[12px] text-bad">That does not look like an email address.</p>}

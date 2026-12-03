@@ -143,6 +143,7 @@ function Row({
         </>
       }
       to={`/map?reach=${encodeURIComponent(p.id)}`}
+      profileTo={`/people/${p.id}`}
       goLabel="Warm path"
       linkLabel={`Warm path to ${p.displayName}`}
       pick={onPick ? { picking, picked, onPick } : undefined}

@@ -98,7 +98,21 @@ const clausesOf = (text: string) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-function clauseSaysMet(c: string): boolean {
+/** Stages where "we talked" changes something: the chat is not done yet. */
+export const STAGES_BEFORE_TALK: ReadonlySet<string> = new Set([
+  'identified',
+  'warming',
+  'outreach_sent',
+  'replied',
+  'scheduling',
+  'scheduled',
+]);
+
+/** "he said to email him in the fall": what someone told the student to do next is no sign they talked (audit V-8). */
+const SAID_TO = /\b(?:said|says|told me|tells me) to\b/gi;
+
+function clauseSaysMet(clause: string): boolean {
+  const c = clause.replace(SAID_TO, ' ');
   for (const [re, noun] of [
     [PAST_MET, false],
     [NAME_SAID, false],
@@ -740,6 +754,83 @@ export async function refileNoteAsMention(user: User, noteId: string, now = new 
       .modify({ status: d.status });
   for (const id of note.personIds) await recomputePersonStrength(id, now);
   return true;
+}
+
+/**
+ * The student rewrites a note they saved (audit V-1): what Orbit took from the old words goes, and the new words are
+ * read the way any note is. A note that said they talked keeps that kind; one that only mentioned the person stays one.
+ * Returns the note as it was, for Undo, or undefined when it is gone or the new text is empty.
+ */
+export async function editNoteText(
+  user: User,
+  noteId: string,
+  text: string,
+  now = new Date(),
+): Promise<MeetingNote | undefined> {
+  const body = text.trim();
+  const note = await db.notes.get(noteId);
+  if (!note || note.userId !== user.id || !body) return undefined;
+  if (note.rawText.trim() === body) return note;
+  if (note.personIds.length) await retireNoteEffects(note, now);
+  await db.notes.update(noteId, {
+    rawText: body,
+    rawSummary: undefined,
+    extraction: undefined,
+    summary: undefined,
+    processedAt: undefined,
+  });
+  const fresh = (await db.notes.get(noteId))!;
+  await processNote(user, fresh, now);
+  for (const id of note.personIds) {
+    await recomputePersonStrength(id, now);
+    await refreshPersonSummary(user, id);
+  }
+  return note;
+}
+
+/** Put a note back as it was before an edit: its words, what it took from them and what it moved. */
+export async function restoreNoteText(user: User, before: MeetingNote, now = new Date()): Promise<void> {
+  const note = await db.notes.get(before.id);
+  if (!note) return;
+  if (note.personIds.length) await retireNoteEffects(note, now);
+  await db.notes.put(before);
+  await processNote(user, before, now, { reuseExtraction: true });
+  for (const id of before.personIds) {
+    await recomputePersonStrength(id, now);
+    await refreshPersonSummary(user, id);
+  }
+}
+
+/**
+ * The student deletes a note (audit V-1): the note goes with what Orbit took from it (facts, promises, a meeting it
+ * counted, a stage it moved). Returns the note, for Undo.
+ */
+export async function deleteNote(
+  user: User,
+  noteId: string,
+  now = new Date(),
+): Promise<MeetingNote | undefined> {
+  const note = await db.notes.get(noteId);
+  if (!note || note.userId !== user.id) return undefined;
+  if (note.personIds.length) await retireNoteEffects(note, now);
+  await db.notes.delete(noteId);
+  await db.suggestions.where('dedupeKey').equals(`note:${noteId}`).modify({ status: 'done' });
+  for (const id of note.personIds) {
+    await recomputePersonStrength(id, now);
+    await refreshPersonSummary(user, id);
+  }
+  return note;
+}
+
+/** Undo a delete: the note comes back and is filed again from what it already held. */
+export async function restoreDeletedNote(user: User, note: MeetingNote, now = new Date()): Promise<void> {
+  if (await db.notes.get(note.id)) return;
+  await db.notes.add(note);
+  await processNote(user, note, now, { reuseExtraction: true });
+  for (const id of note.personIds) {
+    await recomputePersonStrength(id, now);
+    await refreshPersonSummary(user, id);
+  }
 }
 
 /**

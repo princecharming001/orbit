@@ -123,6 +123,26 @@ describe('what the box holds becomes the form', () => {
     expect(link.name).toBe('');
     expect(link.linkedinUrl).toContain('linkedin.com/in/priya-shah-12345');
   });
+
+  it('a role and company typed as a search go in their own fields, never in the name (audit PL-44)', () => {
+    expect(handSeed('PM at Stripe')).toEqual({
+      name: '',
+      email: '',
+      linkedinUrl: '',
+      title: 'PM',
+      company: 'Stripe',
+    });
+    expect(handSeed('Software Engineer at Stripe')).toMatchObject({
+      name: '',
+      title: 'Software Engineer',
+      company: 'Stripe',
+    });
+    // a name and where they work keeps the name
+    expect(handSeed('Maya Chen at Stripe')).toMatchObject({ name: 'Maya Chen', company: 'Stripe' });
+    // a sentence with no place in it is not carried into the name either
+    expect(handSeed('Quick intro to someone').name).toBe('');
+    expect(handSeed('Quick Priya').name).toBe('Quick Priya');
+  });
 });
 
 describe('Add a person: an email or a link typed in the box (PP-11)', () => {
