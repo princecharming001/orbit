@@ -103,7 +103,7 @@ async function signedIn(page: Page, pool: number): Promise<FakeOrbitApi> {
 async function names(page: Page): Promise<string[]> {
   const all = await page
     .locator(
-      '[data-testid="found-card"] a[id^="found-"], [data-testid="rec-card"] a.font-medium, [data-testid="suggest-card"] .min-w-0 > p.font-medium, [data-testid="suggest-card"] .min-w-0 > a.font-medium',
+      '[data-testid="found-card"] a[id^="found-"], [data-testid="rec-card"] a.font-medium:not([data-testid="rec-intro"]), [data-testid="suggest-card"] .min-w-0 > p.font-medium, [data-testid="suggest-card"] .min-w-0 > a.font-medium',
     )
     .allInnerTexts();
   return [...new Set(all.map((n) => n.trim()).filter(Boolean))].sort();
@@ -112,7 +112,11 @@ async function names(page: Page): Promise<string[]> {
 /** The people the student saved: they stay on Discover through a Refresh, by design. */
 async function saved(page: Page): Promise<string[]> {
   return (
-    await page.locator('[data-testid="rec-card"]:has([aria-pressed="true"]) a.font-medium').allInnerTexts()
+    await page
+      .locator(
+        '[data-testid="rec-card"]:has([aria-pressed="true"]) a.font-medium:not([data-testid="rec-intro"])',
+      )
+      .allInnerTexts()
   ).map((n) => n.trim());
 }
 

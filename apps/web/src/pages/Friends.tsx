@@ -484,12 +484,13 @@ export function FriendsPage() {
           )}
         </Card>
       )}
+      {/* before any Add or Invite, on every screen: what a friend sees, and what a new friend sees by default */}
+      <p className="mb-8 max-w-[62ch] text-[14px] text-ink-2" data-testid="friends-explain">
+        Friends see the name, title and company of each person you share, and how well you know them. Never
+        your emails or notes. {youShare(mode)}
+      </p>
       <div className="grid grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-[minmax(0,1fr)_300px] items-start">
         <div className="min-w-0 space-y-10">
-          <p className="text-[14px] text-ink-2 max-w-[62ch]" data-testid="friends-explain">
-            Friends see the name, title and company of each person you share, and how well you know them.
-            Never your emails or notes. {youShare(mode)}
-          </p>
           <FriendSearch onSearch={(q) => void search(q)} />
           {searching && (
             <section data-testid="friends-search-results">

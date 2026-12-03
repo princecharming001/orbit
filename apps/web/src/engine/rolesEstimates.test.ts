@@ -22,10 +22,12 @@ import { setFeatureForTests } from './features';
 import { ensureRolePlaces, resetRolePlacesForTests } from './rolePlaces';
 import {
   capPerCompany,
+  companyRoles,
   DEFAULT_FILTERS,
   ESTIMATED_WORDS,
   FEW_ROLES,
   filterMatches,
+  forYouMatches,
   inPlace,
   keptMatches,
   keptSearch,
@@ -46,6 +48,7 @@ import {
   rolesCall,
   runSearch,
   saveProfile,
+  setCompanyPollForTests,
   sortMatches,
   tableMatches,
   whereWords,
@@ -412,6 +415,25 @@ describe('estimates, more roles for a filter, and a close read when a role is op
     // a role already read is never asked about
     expect(await readClosely(user, now)).toBeUndefined();
     expect(calls('/roles/score')).toHaveLength(1);
+  });
+
+  it('a company searched for and a role read closely stays out of For you when the list is brought up to date', async () => {
+    await saveProfile(user, await built(), { search: false });
+    await runSearch(user);
+    const s = await keptSearch(user.id);
+    const own = forYouMatches(await keptMatches(user.id), s).map((m) => m.id);
+    setCompanyPollForTests(20);
+    const got = await companyRoles(user, 'Google');
+    expect(got.ok && got.ids.length).toBeGreaterThan(0);
+    const est = (await table()).find((m) => m.job.companyName === 'Google' && onlyEstimated(m))!;
+    expect(own).not.toContain(est.id);
+    await readClosely(user, est);
+    // the server lists a role read on its own with the search's roles: the kept copy still says it was searched for
+    expect(await refreshMatches(user)).toEqual({ ok: true });
+    const rows = await keptMatches(user.id);
+    expect(forYouMatches(rows, s).map((m) => m.id)).toEqual(own);
+    expect(tableMatches(rows, s).some((m) => m.id === est.id)).toBe(true);
+    expect(rows.find((r) => r.match.id === est.id)?.searchId).toBe(moreOf(s!.searchId));
   });
 
   it('with no close read to be had the estimate stays, and the role is not asked about again this visit', async () => {

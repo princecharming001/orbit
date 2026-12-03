@@ -66,7 +66,7 @@ import { RowMenu } from '../../ui/RowMenu';
 import { CompanyLogo } from '../CompanyLogo';
 import { MessagePane } from '../DraftMessage';
 import { useStartWarmUp } from '../StartWarmUp';
-import { FitRing, factsOf } from './RoleCards';
+import { FitRing, factsOf, REFER_LEVEL } from './RoleCards';
 import { companyHref } from './RolesTable';
 import { useRolePeople } from './useRolePeople';
 
@@ -691,16 +691,21 @@ function WayIn({
     run: () => Promise<WayInResult>;
   };
   const rows: Row[] = [
-    ...path.known.slice(0, 3).map((p) => ({
-      key: `k:${p.id}`,
-      person: p,
-      // how close they are first: it is why this person, and the part that must not be cut off
-      line: [tieWords(p), p.title].filter(Boolean).join(' · '),
-      action: `Ask ${firstName(p.name)} to refer you`,
-      testId: 'role-panel-known',
-      buttonId: 'role-ask-referral',
-      run: () => askReferral(user, match, p.id),
-    })),
+    ...path.known.slice(0, 3).map((p) => {
+      // only someone the student knows well enough (a Warm tie or closer) is asked to refer them, the same line the
+      // card above says; a fainter tie gets a first message, the way an alum does
+      const refers = p.level >= REFER_LEVEL;
+      return {
+        key: `k:${p.id}`,
+        person: p,
+        // how close they are first: it is why this person, and the part that must not be cut off
+        line: [tieWords(p), p.title].filter(Boolean).join(' · '),
+        action: refers ? `Ask ${firstName(p.name)} to refer you` : `Write to ${firstName(p.name)}`,
+        testId: 'role-panel-known',
+        buttonId: refers ? 'role-ask-referral' : 'role-write',
+        run: () => (refers ? askReferral(user, match, p.id) : writeFirst(user, match, p.id)),
+      };
+    }),
     ...path.alumni.slice(0, 2).map((p) => ({
       key: `a:${p.id}`,
       person: p,

@@ -420,13 +420,15 @@ export type KeptMatchRow = RoleMatchRow;
 /**
  * Keep what the server answered: new rows are added, known ones replaced, the search they came from kept. With
  * `known: 'stay'` a row already kept stays under the search it is kept under (a role listed for a filter, or read
- * closely on its own, that the search also lists).
+ * closely on its own, that the search also lists). With `known: 'searched'` only a role kept for a search of the
+ * student's own (a company named, a filter) stays where it is kept: the server lists those with the search's own
+ * roles, and bringing the list up to date must not move them into "For you".
  */
 export async function keepMatches(
   userId: string,
   matches: RoleMatch[],
   searchId?: string,
-  opts: { known?: 'stay' } = {},
+  opts: { known?: 'stay' | 'searched' } = {},
 ): Promise<void> {
   if (!matches.length) return;
   const ids = matches.map((m) => rowId(userId, m.id));
@@ -442,7 +444,14 @@ export async function keepMatches(
         keptAt: at,
         // a posting the student scored themselves stays marked as theirs, whatever search lists it later; a role the
         // search lists is the search's, however else it was also listed
-        searchId: was === PASTED ? PASTED : opts.known === 'stay' && was ? was : (searchId ?? was),
+        searchId:
+          was === PASTED
+            ? PASTED
+            : opts.known === 'stay' && was
+              ? was
+              : opts.known === 'searched' && was?.endsWith(MORE_MARK)
+                ? was
+                : (searchId ?? was),
       };
     }) as KeptMatchRow[],
   );
@@ -452,7 +461,8 @@ export async function keepMatches(
  * The search the roles listed for a filter are kept under: the search's own id with a mark, so the table lists them
  * with the search's roles and the search's bookkeeping (what it listed, what has been taken down) leaves them alone.
  */
-export const moreOf = (searchId: string) => `${searchId}+more`;
+const MORE_MARK = '+more';
+export const moreOf = (searchId: string) => `${searchId}${MORE_MARK}`;
 
 /** The search a posting the student pasted or linked is kept under (the server lists it with every search). */
 export const PASTED = 'pasted';
@@ -596,7 +606,8 @@ async function refreshNow(
   ]);
   if (!list.ok) return { ok: false, offline: list.reason === 'network' };
   const searchId = list.value.searchId ?? search?.searchId;
-  await keepMatches(user.id, list.value.matches, searchId);
+  // the server lists what the student searched for with the search's own roles: those stay out of "For you"
+  await keepMatches(user.id, list.value.matches, searchId, { known: 'searched' });
   if (saved.ok) await keepMatches(user.id, saved.value.matches);
   // a role taken down since: it leaves the table; Saved keeps it, marked as no longer listed
   const listed = new Set(list.value.matches.map((m) => m.id));

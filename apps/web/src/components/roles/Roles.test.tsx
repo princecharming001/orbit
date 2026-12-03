@@ -40,6 +40,7 @@ import {
   keptMatches,
   keptProfile,
   keptSearch,
+  refreshMatches,
   resetRolesForTests,
   rolesSettledForTests,
   setCompanyPollForTests,
@@ -993,6 +994,25 @@ describe('one role, opened', () => {
     expect(await db.targetCompanies.count()).toBe(0);
   }, 12_000);
 
+  it('a faint tie is named as one, and is written to, not asked to refer: only a Warm tie or closer is asked', async () => {
+    await knows(user.id, 'p_dana', 'Dana Whitfield', 'Stripe');
+    await knows(user.id, 'p_faint', 'Fay Nolan', 'Stripe', { tieScore: 8, strength: 0.08 });
+    await buildAndSearch();
+    const stripe = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Stripe')!;
+    // the card counts only people who can refer
+    expect($('role-path', stripe)!.textContent).toMatch(/Dana at Stripe can refer you$/);
+    expect($('role-path', stripe)!.textContent).not.toMatch(/more|Fay/);
+    await click($('role-title', stripe));
+    await until(() => $$('role-panel-known').length === 2);
+    const [close, faint] = $$('role-panel-known');
+    expect(close!.textContent).toContain('Close tie · Engineer');
+    expect(close!.textContent).toContain('Ask Dana to refer you');
+    // the words of the Map and the person page: Faint, not Light
+    expect(faint!.textContent).toContain('Faint tie · Engineer');
+    expect(faint!.textContent).toContain('Write to Fay');
+    expect(faint!.textContent).not.toContain('refer you');
+  }, 12_000);
+
   it('no one there, but a friend knows someone: the card says so, and the ask is written in place', async () => {
     await knows(user.id, 'p_kenji', 'Kenji Mori', 'Acme');
     await knows(user.id, 'p_priya', 'Priya Shah', 'Ramp', {
@@ -1586,6 +1606,12 @@ describe('plan 48: the search box takes a job link or a company', () => {
     await search('');
     await until(() => !companies().includes('Google') && $$('role-row').length === before.rows);
     expect(tab(0)).toBe(before.forYou);
+    expect(tab(3)).toBe(before.companies);
+    // the next visit brings the list up to date: the server lists what was searched for with the search's own roles,
+    // and For you is still what the search listed
+    await refreshMatches(user);
+    await rolesSettledForTests();
+    await until(() => tab(0) === before.forYou && $$('role-row').length === before.rows);
     expect(tab(3)).toBe(before.companies);
   }, 20_000);
 
