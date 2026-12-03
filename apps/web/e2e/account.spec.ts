@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { createFakeOrbitApi, type FakeOrbitApi, fakeDossier } from '../src/test/fakeOrbitApi';
-import { prep, QUESTION_ADDRESSES, skipQuestions } from './helpers';
+import { prep } from './helpers';
 
 /**
  * Account mode (plan 16 §17, §19 P6) against a mocked orbit-api, on the same build as every other test.
@@ -140,43 +140,31 @@ test.describe('account mode (mocked orbit-api)', () => {
     await expect(page.getByTestId('ob-email')).toHaveValue('maya@cornell.edu');
     await page.getByTestId('ob-year').selectOption('2027');
     await page.getByRole('button', { name: /^continue$/i }).click();
-    // Goals: every kind is offered; recruiting starts picked
-    await expect(page.getByTestId('ob-goal-recruiting')).toHaveAttribute('aria-pressed', 'true');
-    for (const k of ['fundraising', 'sales', 'hiring', 'advice', 'cofounder', 'community', 'collaboration'])
-      await expect(page.getByTestId(`ob-goal-${k}`)).toBeVisible();
-    await page.getByTestId('ob-goal-fundraising').click();
+    // What you want: the goal is recruiting (the other goals are in Settings), and what Maya is going for goes to the
+    // server in her own words
+    await expect(page.getByTestId('ob-goal-recruiting')).toHaveCount(0);
+    await expect(page.getByTestId('ob-note')).toContainText('Settings, Goals');
     await page.getByTestId('ob-fn-pm').click();
-    await page.getByRole('button', { name: /^continue$/i }).click();
-    // the written questions: what Maya is going for goes to the server and onto her recruiting goal
     await page
-      .getByTestId('ob-q-aim')
+      .getByTestId('ob-aim')
       .fill('Product roles at climate startups, because I want my work to cut emissions.');
-    await page.getByTestId('ob-q-success').fill('Three PM conversations by December.');
     await page.getByRole('button', { name: /^continue$/i }).click();
     await expect
       .poll(() => api.state.profile.about)
       .toEqual({
         aim: 'Product roles at climate startups, because I want my work to cut emissions.',
-        success: 'Three PM conversations by December.',
       });
-    await expect
-      .poll(() => api.state.goals.find((g) => g.kind === 'recruiting')?.successMetric)
-      .toBe('Three PM conversations by December.');
-    for (const step of QUESTION_ADDRESSES.slice(1)) {
-      await expect(page.locator(`[data-testid="ob-q"][data-step="${step}"]`)).toBeVisible();
-      await page.getByTestId('ob-q-skip').click();
-    }
     // LinkedIn: the risk in one sentence before connecting live, and no export anywhere
     await expect(page.getByTestId('ob-linkedin-risk')).toContainText("LinkedIn's terms");
     await expect(page.getByTestId('ob-linkedin-live')).toBeVisible();
     await expect(page.getByTestId('ob-linkedin-upload')).toHaveCount(0);
     await expect(page.locator('main')).not.toContainText(/export/i);
-    await expect.poll(() => api.state.goals.map((g) => g.kind).sort()).toEqual(['fundraising', 'recruiting']);
+    await expect.poll(() => api.state.goals.map((g) => g.kind).sort()).toEqual(['recruiting']);
     await page.getByTestId('ob-skip').click();
     await page.getByTestId('ob-phone-skip').click();
     // no Rate step in setup: it is asked in a popup a couple of days later, once Orbit has read enough email
     await expect(page.getByTestId('ob-ready-gmail')).toContainText('Connected as maya@cornell.edu');
-    await expect(page.getByTestId('ob-ready-goals')).toContainText(/Product management and Fundraising/i);
+    await expect(page.getByTestId('ob-ready-goals')).toContainText(/Product management/i);
     await page.getByRole('button', { name: /open orbit/i }).click();
     await expect(page.getByTestId('greeting')).toContainText(/Hey Maya/, { timeout: 30_000 });
     // the first brief is built in the browser from what the server sent, and Gmail counts as connected
@@ -265,7 +253,6 @@ test.describe('account mode (mocked orbit-api)', () => {
       await page.getByRole('button', { name: /^continue$/i }).click();
       await page.getByTestId('ob-fn-pm').click();
       await page.getByRole('button', { name: /^continue$/i }).click();
-      await skipQuestions(page);
       await page.getByTestId('ob-skip').click();
       await page.getByTestId('ob-phone-skip').click();
       await page.getByRole('button', { name: /open orbit/i }).click();

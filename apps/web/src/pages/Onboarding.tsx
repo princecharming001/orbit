@@ -458,14 +458,25 @@ function StepYou({ onNext }: { onNext: () => void }) {
   const nameMessage = f.fullName.trim() ? nameProblem(f.fullName) : undefined;
   const emailMessage = f.email.trim() ? emailProblem(f.email) : undefined;
   // what is still to do, said for the button above: a field that is there but wrong says so, not "add"
-  const missing = [
-    !f.fullName.trim() && 'your name',
-    !!nameMessage && 'a name, not a link',
-    !f.email.trim() && 'your email',
-    !!emailMessage && 'an email that works',
-    !f.school.trim() && 'your school',
-    !f.graduationYear && 'your graduation year',
+  const absent = [
+    !f.fullName.trim() && 'name',
+    !f.email.trim() && 'email',
+    !f.school.trim() && 'school',
+    !f.graduationYear && 'graduation year',
   ].filter(Boolean) as string[];
+  const wrong = [!!nameMessage && 'use a name, not a link', !!emailMessage && 'fix your email'].filter(
+    Boolean,
+  ) as string[];
+  const missing = [...absent, ...wrong];
+  // "Add your name, email, school and graduation year", "Fix your email", or both
+  const missingLine = (): string => {
+    const parts = [
+      absent.length ? `add your ${absent.join(', ').replace(/, ([^,]*)$/, ' and $1')}` : '',
+      ...wrong,
+    ].filter(Boolean);
+    const line = parts.join(' and ');
+    return `${line.charAt(0).toUpperCase()}${line.slice(1)} to continue.`;
+  };
   const save = async (e?: FormEvent) => {
     e?.preventDefault();
     if (missing.length || busy || !terms.ok) return;
@@ -613,7 +624,7 @@ function StepYou({ onNext }: { onNext: () => void }) {
         Continue
       </ObPrimary>
       {missing.length > 0 ? (
-        <Missing>Add {missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to continue.</Missing>
+        <Missing>{missingLine()}</Missing>
       ) : terms.box && !terms.ok ? (
         <Missing>Tick the box to continue.</Missing>
       ) : null}

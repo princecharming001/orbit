@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { withFakeApi } from './fakeApi';
-import { loadDemo, skipQuestions } from './helpers';
+import { loadDemo } from './helpers';
 
 /**
  * The space game that keeps a student company while Orbit works: in the chat (the FakeChatEngine's "slow tool" reply
@@ -131,7 +131,6 @@ test.describe('the wait game', () => {
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByTestId('ob-fn-pm').click();
     await page.getByRole('button', { name: /^continue$/i }).click();
-    await skipQuestions(page);
     await page.getByTestId('ob-skip').click();
     await page.getByTestId('ob-phone-skip').click();
     await page.getByRole('button', { name: /open orbit/i }).click();

@@ -43,9 +43,14 @@ describe('the tab title follows the page', () => {
     // an old address is sent on by the page, and the title follows it there
     expect(routeTitle('/settings/limits', true)).toBe('Settings, Orbit');
     expect(routeTitle('/onboarding/0', true)).toBe('Welcome, Set up, Orbit');
-    expect(routeTitle('/onboarding/1', true)).toBe('You, Set up, Orbit');
-    expect(routeTitle('/onboarding/aim', true)).toBe('Your aim, Set up, Orbit');
+    expect(routeTitle('/onboarding/1', true)).toBe('About you, Set up, Orbit');
+    expect(routeTitle('/onboarding/2', true)).toBe('What you want, Set up, Orbit');
+    expect(routeTitle('/onboarding/3', true)).toBe('Add people, Set up, Orbit');
+    // the older written questions are not steps now: the page sends them on, the title says only Set up
+    expect(routeTitle('/onboarding/aim', true)).toBe('Set up, Orbit');
     expect(routeTitle('/onboarding/nonsense', true)).toBe('Set up, Orbit');
+    // the plain pages written without their slash pass through to the page they lead to
+    for (const p of ['/privacy', '/terms', '/about']) expect(routeTitle(p, false)).toBe('Orbit');
   });
 
   it('ignores case and a trailing slash, as the router does', () => {

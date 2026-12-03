@@ -1,15 +1,6 @@
 import { deflateRawSync } from 'node:zlib';
 import { expect, type Page, type TestInfo, test } from '@playwright/test';
-import {
-  briefWritten,
-  clippedLabels,
-  injectPeople,
-  loadDemo,
-  openDrafts,
-  prep,
-  prepDeckTo,
-  skipQuestions,
-} from './helpers';
+import { briefWritten, clippedLabels, injectPeople, loadDemo, openDrafts, prep, prepDeckTo } from './helpers';
 
 /** A message just opened in the mail app or LinkedIn: a row at the top of To send, open, with "I sent it". */
 const handedOff = (page: Page) => page.getByTestId('drafts-messages');
@@ -852,6 +843,11 @@ test.describe('Manual onboarding', () => {
     await startSetup(page);
     await fillYou(page, 'Sam Okafor', 'sam@umich.edu');
     await expect(page).toHaveURL(/\/onboarding\/2$/);
+    // What you want: the goal in words (never read as a company), the kind of work, and companies in their own field
+    await expect(page.getByTestId('ob-progress')).toHaveText(/step 2 of 3/i);
+    await page
+      .getByTestId('ob-aim')
+      .fill('A summer internship at a design tool company or a startup, because I love building for makers.');
     await page.getByTestId('ob-fn-pm').click();
     await page.getByTestId('ob-company').fill('Figma');
     await page.getByRole('button', { name: /^add$/i }).click();
@@ -862,44 +858,15 @@ test.describe('Manual onboarding', () => {
     await expect(page.getByText(/already on your list/i)).toBeVisible();
     await expect(page.getByRole('button', { name: /remove figma/i })).toHaveCount(1);
     await page.getByRole('button', { name: /^continue$/i }).click();
-    // the written questions (plan 24): each optional, two at most on a screen, saved on Continue
-    await expect(page).toHaveURL(/\/onboarding\/aim$/);
-    await expect(page.getByTestId('ob-eyebrow')).toHaveText(/in your words · 1 of 5/i);
-    await expect(page.getByTestId('ob-progress')).toHaveText(/step 4 of 10 · optional/i);
-    await expect(page.getByRole('heading', { name: 'Start with your why' })).toBeVisible();
-    await page
-      .getByTestId('ob-q-aim')
-      .fill('Product roles at design tool companies, because I love building for makers.');
-    await page.getByRole('button', { name: /^continue$/i }).click();
-    await expect(page).toHaveURL(/\/onboarding\/story$/);
-    await page
-      .getByTestId('ob-q-story')
-      .fill(
-        "I'm a junior at Michigan studying information science. I built a Figma plugin 2,000 designers use.",
-      );
-    await page.getByRole('button', { name: /^continue$/i }).click();
-    // who to meet: a starter taps itself into the answer, and out again
-    await expect(page).toHaveURL(/\/onboarding\/people$/);
-    const pms = page.getByTestId('ob-starter-wantToMeet').filter({ hasText: /^PMs$/ });
-    await pms.click();
-    await expect(page.getByTestId('ob-q-wantToMeet')).toHaveValue('PMs');
-    await page.getByTestId('ob-starter-wantToMeet').filter({ hasText: 'Michigan alumni' }).click();
-    await expect(page.getByTestId('ob-q-wantToMeet')).toHaveValue('PMs, Michigan alumni');
-    await expect(pms).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: /^continue$/i }).click();
-    await expect(page).toHaveURL(/\/onboarding\/style$/);
-    await page.getByTestId('ob-q-neverDo').fill('No exclamation marks.');
-    await page.getByRole('button', { name: /^continue$/i }).click();
-    // a job: the posting's link and the words are told apart
-    await expect(page).toHaveURL(/\/onboarding\/job$/);
-    await page
-      .getByTestId('ob-q-job')
-      .fill('Figma, Product Management Intern https://boards.greenhouse.io/figma/jobs/123');
-    await expect(page.getByTestId('ob-job-preview')).toContainText('Figma, Product Management Intern');
-    await expect(page.getByTestId('ob-job-preview')).toContainText('boards.greenhouse.io/figma');
-    await page.getByRole('button', { name: /^continue$/i }).click();
     // LinkedIn (no Gmail step: Google sign-in is not set up on this build): upload a tiny CSV
     await expect(page).toHaveURL(/\/onboarding\/3$/);
+    await expect(page.getByTestId('ob-progress')).toHaveText(/step 3 of 3 · optional/i);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Upload your LinkedIn connections file' }),
+    ).toBeVisible();
+    await expect(page.getByTestId('ob-note')).toHaveText(
+      'You can add your connections any time in Settings, Integrations.',
+    );
     // live LinkedIn is not switched on in this build, so there is no button that could only fail
     await expect(page.getByTestId('ob-linkedin-live')).toHaveCount(0);
     const csv =
@@ -909,15 +876,16 @@ test.describe('Manual onboarding', () => {
       mimeType: 'text/csv',
       buffer: Buffer.from(csv),
     });
-    await expect(page.getByText(/2 people added/i)).toBeVisible();
+    await expect(page.getByTestId('ob-linkedin-done')).toHaveText('2 added.');
     await page.getByRole('button', { name: /^continue$/i }).click();
     // a browser-only setup has no phone step: nothing could be texted or emailed from it
     // the last step sums up what is set up
     await expect(page).toHaveURL(/\/onboarding\/5$/);
+    await expect(page.getByTestId('ob-progress')).toHaveCount(0);
     await expect(page.getByTestId('ob-ready-linkedin')).toHaveAttribute('data-status', 'done');
-    await expect(page.getByTestId('ob-ready-linkedin')).toContainText(/2 connections imported/);
+    await expect(page.getByTestId('ob-ready-linkedin')).toContainText('2 added.');
     await expect(page.getByTestId('ob-ready-goals')).toContainText(/Product management · 1 target company/);
-    await expect(page.getByTestId('ob-ready-words')).toContainText('5 of 8 answered');
+    await expect(page.getByTestId('ob-ready-words')).toHaveCount(0);
     await expect(page.getByTestId('ob-ready-gmail')).toHaveCount(0);
     await page.getByRole('button', { name: /open orbit/i }).click();
     // setup ends on the chat home
@@ -937,15 +905,11 @@ test.describe('Manual onboarding', () => {
     ).toBeVisible();
     await page.goto('discover');
     await expect(page.getByTestId('rec-card').first()).toBeVisible();
-    // every written answer is in Settings, under Goals, to edit later
+    // the goal typed in setup is in Settings, under Goals, with the questions setup no longer asks, to fill in later
     await page.goto('settings/goals');
-    await expect(page.getByTestId('goals-story')).toHaveValue(/Figma plugin 2,000 designers use/);
-    await expect(page.getByTestId('goals-wantToMeet')).toHaveValue('PMs, Michigan alumni');
-    await expect(page.getByTestId('goals-neverDo')).toHaveValue('No exclamation marks.');
-    await expect(page.getByTestId('goals-currentJob')).toHaveValue(
-      'Figma, Product Management Intern https://boards.greenhouse.io/figma/jobs/123',
-    );
-    await expect(page.getByTestId('goals-success')).toHaveValue('');
+    await expect(page.getByTestId('goals-aim')).toHaveValue(/summer internship at a design tool company/);
+    await expect(page.getByTestId('goals-story')).toHaveValue('');
+    await expect(page.getByTestId('goals-currentJob')).toHaveValue('');
     // Coming back to the landing page never offers to wipe this profile, not even while it is being read.
     for (const state of await landingHeaderStates(page)) expect(state).toBe('Open Orbit');
     // signed in, the home route is the chat, not the landing page
@@ -975,17 +939,22 @@ test.describe('Manual onboarding', () => {
     for (const state of await landingHeaderStates(page))
       expect(state).not.toMatch(/try the demo|get started/i);
     await page.goto('welcome');
-    const dialogs: string[] = [];
+    // the question is the app's own dialog, never a browser's
+    const native: string[] = [];
     page.on('dialog', (d) => {
-      dialogs.push(d.message());
+      native.push(d.message());
       d.dismiss();
     });
     await page
       .getByRole('button', { name: /^try the demo$/i })
       .first()
       .click();
-    await expect.poll(() => dialogs.length).toBe(1);
-    expect(dialogs[0]).toMatch(/discards the setup you started for Real Person/);
+    const ask = page.getByTestId('landing-demo-ask');
+    await expect(ask).toContainText(/discards the setup you started for Real Person/);
+    expect(native).toEqual([]);
+    // leaving the dialog changes nothing
+    await ask.getByRole('button', { name: /continue setup/i }).click();
+    await expect(ask).toHaveCount(0);
     await page
       .getByRole('button', { name: /continue setup/i })
       .first()
@@ -1445,16 +1414,16 @@ test.describe('Setup without Google', () => {
       .getByRole('button', { name: /^get started/i })
       .first()
       .click();
-    // without Google sign-in there are ten steps: Welcome, You, Goals, five written questions, LinkedIn, Ready
-    await expect(page.getByTestId('ob-progress')).toHaveText(/step 1 of 10/i);
+    // three steps: About you, What you want, Add people. Welcome and the last screen are not counted
+    await expect(page.getByTestId('ob-progress')).toHaveCount(0);
     // 18 or older, and the terms: setup does not go on without the tick
     await page.getByTestId('ob-age-terms').check();
     await page
       .getByTestId('ob-welcome')
       .getByRole('button', { name: /get started/i })
       .click();
-    await expect(page.getByTestId('ob-progress')).toHaveText(/step 2 of 10/i);
-    await expect(page.getByTestId('ob-step-1')).toHaveAttribute('data-status', 'done');
+    await expect(page.getByTestId('ob-progress')).toHaveText(/step 1 of 3/i);
+    await expect(page.getByTestId('ob-step-1')).toHaveAttribute('data-status', 'current');
     // Continue says what is missing while it is disabled
     await expect(page.getByRole('button', { name: /^continue$/i })).toBeDisabled();
     await expect(page.getByTestId('ob-missing')).toContainText(
@@ -1471,9 +1440,10 @@ test.describe('Setup without Google', () => {
     await page.getByTestId('ob-year').selectOption({ index: 4 });
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByTestId('ob-fn-consulting').click();
-    // the weekly goal is a slider from 1 to 350; the last stop is 350
-    await page.getByTestId('ob-pace').fill('58');
-    await expect(page.getByTestId('ob-pace-value')).toHaveText('350 a week');
+    // the weekly goal is a slider from 1 to 20 that starts at 4; the last stop is 20
+    await expect(page.getByTestId('ob-pace-value')).toHaveText('4 a week');
+    await page.getByTestId('ob-pace').fill('19');
+    await expect(page.getByTestId('ob-pace-value')).toHaveText('20 a week');
     // a company typed but not added is kept, not thrown away
     await page.getByTestId('ob-company').fill('Evercore');
     await page.getByRole('button', { name: /^back$/i }).click();
@@ -1481,24 +1451,23 @@ test.describe('Setup without Google', () => {
     await expect(page.getByTestId('ob-name')).toHaveValue('Sam Okafor');
     await page.getByRole('button', { name: /^continue$/i }).click();
     await expect(page.getByTestId('ob-fn-consulting')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('ob-pace-value')).toHaveText('350 a week');
+    await expect(page.getByTestId('ob-pace-value')).toHaveText('20 a week');
     await expect(page.getByRole('button', { name: /remove evercore/i })).toBeVisible();
     await page.getByRole('button', { name: /^continue$/i }).click();
-    await skipQuestions(page);
     // without a Google sign-in set up on this build there is no Gmail step that could only say "not available"
     await expect(page.getByTestId('ob-google-unavailable')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: /linkedin/i })).toBeVisible();
-    await expect(page.getByTestId('ob-progress')).toHaveText(/step 9 of 10 · optional/i);
-    await expect(page.getByTestId('ob-step-3')).toHaveAttribute('data-status', 'done');
-    // a written question passed with nothing written is skipped, not done
-    await expect(page.getByTestId('ob-step-4')).toHaveAttribute('data-status', 'skipped');
-    await expect(page.getByTestId('ob-step-9')).toHaveAttribute('data-status', 'current');
+    await expect(page.getByTestId('ob-progress')).toHaveText(/step 3 of 3 · optional/i);
+    await expect(page.getByTestId('ob-step-2')).toHaveAttribute('data-status', 'done');
+    await expect(page.getByTestId('ob-step-3')).toHaveAttribute('data-status', 'current');
+    // the skip is a quiet link and says where to come back
+    await expect(page.getByTestId('ob-skip')).toHaveText('Skip for now');
+    await expect(page.getByTestId('ob-note')).toContainText('Settings, Integrations');
     await page.getByTestId('ob-skip').click(); // linkedin
-    await expect(page.getByTestId('ob-step-9')).toHaveAttribute('data-status', 'skipped');
+    // passed without doing it: skipped, not done
+    await expect(page.getByTestId('ob-step-3')).toHaveAttribute('data-status', 'skipped');
     // no phone step without an account: the last step comes straight after LinkedIn
-    await expect(page.getByTestId('ob-step-10')).toHaveAttribute('data-status', 'current');
     await expect(page.getByTestId('ob-phone')).toHaveCount(0);
-    await expect(page.getByTestId('ob-ready-words')).toHaveAttribute('data-status', 'skipped');
     await expect(page.getByTestId('ob-ready-linkedin')).toHaveAttribute('data-status', 'skipped');
     await expect(page.getByTestId('ob-ready-goals')).toContainText(/Consulting · 1 target company/);
     await page.getByRole('button', { name: /open orbit/i }).click();
@@ -1549,7 +1518,6 @@ test.describe('Setup without Google', () => {
     await page.getByTestId('ob-fn-ib').click();
     await page.getByTestId('ob-company').fill('Goldman Sachs');
     await page.getByRole('button', { name: /^continue$/i }).click();
-    await skipQuestions(page);
     // LinkedIn (no Gmail step on this build)
     await expect(page.getByRole('heading', { name: /linkedin/i })).toBeVisible();
     await page.getByTestId('ob-skip').click();
@@ -1575,7 +1543,7 @@ test.describe('Setup without Google', () => {
       ),
     });
     const toast = page.getByTestId('toasts');
-    await expect(toast).toContainText(/3 people added.*worth a coffee chat are on Discover/i, {
+    await expect(toast).toContainText(/3 added.*worth a coffee chat are on Discover/i, {
       timeout: 30_000,
     });
     await toast.getByRole('button', { name: /see who to meet/i }).click();
@@ -1641,7 +1609,6 @@ async function newStudent(page: Page) {
   await page.getByTestId('ob-company').fill('Goldman Sachs');
   await page.getByRole('button', { name: /^add$/i }).click();
   await page.getByRole('button', { name: /^continue$/i }).click();
-  await skipQuestions(page);
   await page.getByTestId('ob-skip').click(); // linkedin
   await page.getByRole('button', { name: /open orbit/i }).click();
   await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, {
@@ -2246,14 +2213,13 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await expect(page.getByRole('button', { name: /^remove evercore$/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /^remove lazard$/i })).toBeVisible();
     await page.getByRole('button', { name: /^continue$/i }).click();
-    await expect(page).toHaveURL(/\/onboarding\/aim$/);
+    await expect(page).toHaveURL(/\/onboarding\/3$/);
     await page.getByRole('button', { name: /^back$/i }).click();
     await expect(page).toHaveURL(/\/onboarding\/2$/);
     await page.goBack();
     await expect(page).toHaveURL(/\/onboarding\/1$/);
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByRole('button', { name: /^continue$/i }).click();
-    await skipQuestions(page);
     const csv =
       'First Name,Last Name,URL,Email Address,Company,Position,Connected On\nPriya,Patel,https://www.linkedin.com/in/priya-patel-lz,,Lazard,Analyst,12 Mar 2025\nMarcus,Bell,https://www.linkedin.com/in/marcus-bell-ev,marcus.bell@gmail.com,Evercore,Analyst,03 Jan 2024\n';
     await page.getByTestId('ob-linkedin').setInputFiles({
@@ -2261,12 +2227,12 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
       mimeType: 'application/zip',
       buffer: linkedInZip(csv),
     });
-    await expect(page.getByText(/2 people added/i)).toBeVisible();
+    await expect(page.getByTestId('ob-linkedin-done')).toHaveText('2 added.');
     // leaving the step and coming back still shows the import
     await page.getByRole('button', { name: /^back$/i }).click();
-    await expect(page).toHaveURL(/\/onboarding\/job$/);
+    await expect(page).toHaveURL(/\/onboarding\/2$/);
     await page.getByRole('button', { name: /^continue$/i }).click();
-    await expect(page.getByTestId('ob-linkedin-done')).toContainText(/2 connections imported/i);
+    await expect(page.getByTestId('ob-linkedin-done')).toHaveText('2 added.');
     await expect(page.getByTestId('ob-skip')).toHaveCount(0);
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByRole('button', { name: /open orbit/i }).click();
@@ -2410,8 +2376,9 @@ test.describe('Usability round 5 on a phone', () => {
       .click();
     const progress = page.getByTestId('ob-progress');
     await expect(progress).toBeVisible();
-    await expect(progress).toContainText('1 of 10');
-    await expect(page.getByTestId('ob-progress-bar')).toBeVisible();
+    // Welcome is before the first step, so it has no count; the thin bar is still drawn
+    await expect(progress).toHaveCount(0);
+    await expect(page.getByTestId('ob-progress-bar')).toBeAttached();
     await fits();
     // 18 or older, and the terms: setup does not go on without the tick
     await page.getByTestId('ob-age-terms').check();
@@ -2427,13 +2394,10 @@ test.describe('Usability round 5 on a phone', () => {
     await page.getByRole('button', { name: /^add$/i }).click();
     await fits();
     await page.getByRole('button', { name: /^continue$/i }).click();
-    // the written questions are optional, with a Skip, and fit too
-    await expect(progress).toContainText(/4 of 10 · optional/i);
-    await expect(page.getByTestId('ob-q-skip')).toBeVisible();
-    await fits();
-    await skipQuestions(page);
-    await expect(progress).toContainText(/9 of 10 · optional/i);
+    // adding people is optional, with a quiet Skip, and fits too
+    await expect(progress).toContainText(/3 of 3 · optional/i);
     await expect(page.getByTestId('ob-skip')).toBeVisible();
+    await fits();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
   test("a person's tabs fit one row, and the Prep deck is a sheet that fits the phone", async ({ page }) => {

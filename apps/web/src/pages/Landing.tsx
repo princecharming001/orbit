@@ -7,7 +7,6 @@ import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
 import { Logo } from '../components/Logo';
 import { BoardPreview, DraftsPreview, Point, PrepShowcase, Stage } from '../components/landing/Showcase';
 import { TrustedBy } from '../components/landing/TrustedBy';
-import { claudeFaqAnswer } from '../components/settings/claudeAvailability';
 import { db } from '../db/schema';
 import { demoFace } from '../engine/demoFaces';
 import { DEMO_USER_ID, demoResetPrompt } from '../engine/demoUser';
@@ -19,6 +18,7 @@ import { useAccount } from '../state/useAccount';
 import { isOffline, whenOnline } from '../state/useOnline';
 import { Avatar, Button, Chip, cx, Modal, Spinner, useToast } from '../ui';
 import { loadApp } from './lazyPages';
+import { connectText, faqItems, type PromiseKey, privacyLine, promises } from './landingCopy';
 import { onboardingPath } from './onboardingPath';
 
 // the interactive map draws on a canvas with the app's map engine: loaded after the page itself (and, with no
@@ -55,6 +55,8 @@ export function Landing() {
   const resolving = loading || !stored || stored.for !== userId || saved === undefined;
   const user = resolving ? undefined : (stored?.user ?? undefined);
   const [askingNew, setAskingNew] = useState(false);
+  // what loading the demo would discard, asked in the app's own dialog before it goes ahead
+  const [askingDemo, setAskingDemo] = useState<string | undefined>();
   const [busy, setBusy] = useState<string | undefined>();
   const toast = useToast();
   // A visitor who stays on the page (not one who leaves within seconds) on a connection that is not slow or metered has
@@ -96,12 +98,13 @@ export function Landing() {
   const onboarded = !!(userId && user?.onboardingCompletedAt);
   const midSetup = !!(userId && user && !user.onboardingCompletedAt);
   const isDemo = user?.id === DEMO_USER_ID;
-  const demo = async () => {
+  const demo = async (opts: { confirmed?: boolean } = {}) => {
     if (resolving) return;
     if (isDemo && onboarded) return nav('/');
     // Never wipe what someone has already set up without saying so.
     const prompt = demoResetPrompt(user);
-    if (prompt && !window.confirm(prompt)) return;
+    if (prompt && !opts.confirmed) return setAskingDemo(prompt);
+    setAskingDemo(undefined);
     setBusy('Preparing demo…');
     // the app's own code downloads while the demo is built, so it is here when the demo opens
     void loadApp().catch(() => undefined);
@@ -166,7 +169,7 @@ export function Landing() {
       <Button
         size={size}
         variant="secondary"
-        onClick={demo}
+        onClick={() => void demo()}
         onPointerEnter={warm}
         onFocus={warm}
         disabled={!!busy}
@@ -232,6 +235,30 @@ export function Landing() {
           </div>
         </div>
       </Modal>
+      {/* Try the demo over a profile with something in it: said in the app's own dialog, never a browser's */}
+      <Modal
+        open={!!askingDemo}
+        onClose={() => setAskingDemo(undefined)}
+        title={
+          user?.onboardingCompletedAt ? 'Replace your data with the demo?' : 'Leave your setup for the demo?'
+        }
+      >
+        <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="landing-demo-ask">
+          <p>{askingDemo?.replace(/ Continue\?$/, '')}</p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button
+              variant="danger"
+              onClick={() => void demo({ confirmed: true })}
+              data-testid="landing-demo-confirm"
+            >
+              Load the demo
+            </Button>
+            <Button onClick={() => setAskingDemo(undefined)} data-testid="landing-demo-cancel">
+              {midSetup ? 'Continue setup' : 'Keep my data'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
       <header className="sticky top-0 z-40 bg-page/85 backdrop-blur-md">
         <div className="max-w-[1280px] mx-auto px-5 md:px-8 h-16 flex items-center gap-3">
           <a href="#top" className="inline-flex items-center gap-2" aria-label="Orbit">
@@ -276,7 +303,7 @@ export function Landing() {
                 {/* below 400 px the three buttons are wider than the screen: the hero has the demo button too */}
                 {!midSetup && (
                   <span className="hidden min-[400px]:inline">
-                    <Button variant="secondary" onClick={demo} disabled={!!busy}>
+                    <Button variant="secondary" onClick={() => void demo()} disabled={!!busy}>
                       Try the demo
                     </Button>
                   </span>
@@ -419,28 +446,28 @@ export function Landing() {
                 </h2>
               </div>
               <p className="text-[15px] md:text-[16px] leading-[1.6] text-ink-3 max-w-[520px]">
-                The people, notes and drafts you keep in Orbit live in your browser.{' '}
-                {google
-                  ? "Gmail, Calendar and LinkedIn connect only if you choose, through each one's own sign-in."
-                  : 'It does not connect to your email or calendar: you send each message yourself.'}
+                {privacyLine(google)}
               </p>
             </div>
           </Reveal>
           <Reveal delay={80}>
             <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-3" data-testid="lp-promises">
-              {PROMISES.map(({ icon: Icon, title, text }) => (
-                <div
-                  key={title}
-                  className="rounded-[16px] border border-line bg-canvas p-5 md:p-6"
-                  data-testid="lp-promise"
-                >
-                  <span className="w-9 h-9 rounded-full bg-accent-soft text-accent inline-flex items-center justify-center">
-                    <Icon size={17} strokeWidth={1.75} />
-                  </span>
-                  <h3 className="mt-5 text-[16px] font-medium tracking-[-0.01em]">{title}</h3>
-                  <p className="mt-2 text-[14px] leading-[1.55] text-ink-3">{text}</p>
-                </div>
-              ))}
+              {promises(google).map(({ key, title, text }) => {
+                const Icon = PROMISE_ICONS[key];
+                return (
+                  <div
+                    key={title}
+                    className="rounded-[16px] border border-line bg-canvas p-5 md:p-6"
+                    data-testid="lp-promise"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-accent-soft text-accent inline-flex items-center justify-center">
+                      <Icon size={17} strokeWidth={1.75} />
+                    </span>
+                    <h3 className="mt-5 text-[16px] font-medium tracking-[-0.01em]">{title}</h3>
+                    <p className="mt-2 text-[14px] leading-[1.55] text-ink-3">{text}</p>
+                  </div>
+                );
+              })}
             </div>
           </Reveal>
         </section>
@@ -458,35 +485,7 @@ export function Landing() {
             </h2>
           </Reveal>
           <Reveal delay={80}>
-            <Faq
-              items={[
-                [
-                  'Does Orbit send messages for me?',
-                  'Never on its own. Orbit writes the draft; you read it, change what you like, and send it from your own account.',
-                ],
-                [
-                  'Who should I reach out to first?',
-                  'Orbit ranks people by how well their role and company fit your goals and how easy they are to reach: alumni, people you already know, and people one introduction away.',
-                ],
-                [
-                  'Is it safe for my LinkedIn account?',
-                  "Orbit keeps to a person's pace: at most 10 LinkedIn messages a day (you can set it lower), three days between messages to one person, and it slows down the moment LinkedIn asks.",
-                ],
-                [
-                  'What happens to my LinkedIn data?',
-                  'You connect your LinkedIn account. Your connections are kept in your browser and only used to find people worth meeting.',
-                ],
-                [
-                  'Can I look around before connecting anything?',
-                  "Yes. Try the demo opens Orbit on a made-up student's season: their network, drafts, board and prep, with nothing real in it.",
-                ],
-                ['Do I need an AI key?', claudeFaqAnswer()],
-                [
-                  'Why would I use this when I have Claude?',
-                  'Claude starts every chat knowing nothing about you. Orbit reads your LinkedIn, and Gmail and Calendar if you connect them, so it knows who you actually know and how well. It finds the warmest way in to the person you want to meet, writes from your real history with them, and remembers every follow-up.',
-                ],
-              ]}
-            />
+            <Faq items={faqItems(google)} />
           </Reveal>
         </section>
 
@@ -805,9 +804,7 @@ function HowItWorks({ google }: { google: boolean }) {
   const steps: { title: string; text: string; visual: ReactNode }[] = [
     {
       title: 'Connect',
-      text: google
-        ? 'Sign in to LinkedIn, and Gmail and Calendar if you like. Orbit learns who you know and how well.'
-        : 'Sign in to LinkedIn. Orbit learns who you know and how well.',
+      text: connectText(google),
       visual: (
         <StepPanel>
           <ul className="space-y-1.5">
@@ -949,28 +946,12 @@ function HowItWorks({ google }: { google: boolean }) {
   );
 }
 
-const PROMISES = [
-  {
-    icon: ShieldCheck,
-    title: 'Nothing is sent without you',
-    text: 'Orbit drafts; you read, edit and send. What goes out is exactly the text you approved.',
-  },
-  {
-    icon: Gauge,
-    title: 'LinkedIn-safe pace',
-    text: 'At most 10 LinkedIn messages a day (you can set it lower), three days between messages to one person, and a warm-up before writing to a stranger.',
-  },
-  {
-    icon: HardDrive,
-    title: 'Kept in your browser',
-    text: 'Your people, notes and drafts stay on this device. Orbit reads your network only to find people worth meeting.',
-  },
-  {
-    icon: Trash2,
-    title: 'Yours to take or wipe',
-    text: 'Export or delete everything from Settings, any time. Anyone can ask to be left out of research.',
-  },
-] as const;
+const PROMISE_ICONS: Record<PromiseKey, typeof ShieldCheck> = {
+  sent: ShieldCheck,
+  pace: Gauge,
+  browser: HardDrive,
+  wipe: Trash2,
+};
 
 /** The demo's made-up people, as a row of faces beside the last call to action. */
 function DemoFaces() {
