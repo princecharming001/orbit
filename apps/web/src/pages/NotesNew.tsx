@@ -1,13 +1,19 @@
-import { STAGE_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonDialog } from '../components/AddPerson';
 import { chatTimeLabel } from '../components/ScheduleChat';
 import { db } from '../db/schema';
-import { ingestNote, namedPeopleLabel, previewNoteMatch, rematchNote } from '../engine/notes';
+import {
+  ingestNote,
+  movedWords,
+  namedPeopleLabel,
+  previewNoteMatch,
+  refileNoteAsMention,
+  rematchNote,
+} from '../engine/notes';
 import { useSession } from '../state/session';
-import { Avatar, Button, Input, Label, PageHeader, Select, Textarea, useToast } from '../ui';
+import { Button, Input, Label, PageHeader, Select, Textarea, useToast } from '../ui';
 
 const DRAFT_KEY = 'orbit.capture.draft';
 const readDraft = () => {
@@ -157,6 +163,7 @@ export function NotesNew() {
   // who the note will be filed with, and their chat on the calendar in the last few days: the note is dated to it
   // (unless the student set a time), so it adds to that chat instead of logging a second one at "now"
   const filedWith = personId || (preview?.kind === 'person' ? preview.person.id : '');
+  const filedPerson = person ?? (preview?.kind === 'person' ? preview.person : undefined);
   const chatEvent = existing
     ? undefined
     : filedWith
@@ -183,33 +190,46 @@ export function NotesNew() {
   );
 
   if (!user) return null;
+  // Undo for a note that moved a chat: it becomes a plain note on the person's page (what it said stays)
+  const takeBack = async (id: string) => {
+    if (await refileNoteAsMention(user, id)) toast.push({ text: 'Kept as a note only.', tone: 'good' });
+  };
   const save = async () => {
     setBusy(true);
     try {
-      if (existing) {
-        await rematchNote(user, existing.id, personId || undefined);
-        // filed to nobody: the student stays on the note (Drafts has nothing about it), and the toast says so
-        toast.push({
-          text: personId
-            ? 'Note matched.'
-            : 'Saved without a person. Pick who it was with here whenever you know.',
-          tone: 'good',
-        });
-        if (personId) nav(`/people/${personId}`);
-        return;
-      }
       const stageOf = async (pid?: string) =>
         pid
           ? (await db.chats.where('personId').equals(pid).toArray()).sort((a, b) =>
               b.updatedAt.localeCompare(a.updatedAt),
             )[0]?.stage
           : undefined;
-      const guessed = personId || (preview?.kind === 'person' ? preview.person.id : undefined);
+      if (existing) {
+        const stageBefore = await stageOf(personId || undefined);
+        await rematchNote(user, existing.id, personId || undefined);
+        const who = people.find((p) => p.id === personId);
+        const stageAfter = await stageOf(personId || undefined);
+        // filed to nobody: the student stays on the note (Drafts has nothing about it), and the toast says so
+        toast.push({
+          text: who
+            ? `Saved for ${who.displayName}.${movedWords(who.firstName, stageBefore, stageAfter)}`
+            : 'Saved without a person. Pick who it was with here whenever you know.',
+          tone: 'good',
+          about: `note:${existing.id}`,
+          // a note that moved a chat can be taken back to a plain note
+          ...(who && stageAfter !== stageBefore
+            ? { action: { label: 'Undo', onClick: () => void takeBack(existing.id) }, ttl: 10_000 }
+            : {}),
+        });
+        if (personId) nav(`/people/${personId}`);
+        return;
+      }
+      // who the note is filed with: the person picked, or the one person the note names (the button says who)
+      const guessed = filedWith || undefined;
       const before = await stageOf(guessed);
       const n = await ingestNote(user, {
         text,
         source,
-        personIds: personId ? [personId] : undefined,
+        personIds: guessed ? [guessed] : undefined,
         occurredAt: new Date(when).toISOString(),
       });
       writeDraft('');
@@ -248,12 +268,15 @@ export function NotesNew() {
       ].filter(Boolean);
       const who = people.find((p) => p.id === n.personIds[0]);
       const after = await stageOf(n.personIds[0]);
-      const moved =
-        after && after !== before && who ? ` Moved ${who.firstName} to ${STAGE_LABELS[after]}.` : '';
+      const moved = who ? movedWords(who.firstName, before, after) : '';
       toast.push({
         text: `Saved${who ? ` for ${who.displayName}` : ''}.${found.length ? ` Orbit noted ${found.join(' and ')}.` : ''}${moved}${thanks ? ' Your thank-you draft is at the top of the page.' : ''}${n.personIds[0] ? '' : ' It is not filed to anyone yet: pick who it was with here.'}`,
         tone: 'good',
-        ttl: 8000,
+        about: `note:${n.id}`,
+        // a note that moved a chat on is said in the toast, and can be taken back to a plain note
+        ...(moved
+          ? { action: { label: 'Undo', onClick: () => void takeBack(n.id) }, ttl: 10_000 }
+          : { ttl: 8000 }),
       });
       // the person page shows the thank-you draft at its top, so the student lands on it; a note filed to nobody
       // stays open here, where who it was with can be picked
@@ -385,14 +408,7 @@ export function NotesNew() {
                       : preview.why === 'recent'
                         ? ', who the note names and you had a chat with.'
                         : ', who the note names.'}{' '}
-                    <button
-                      type="button"
-                      className="underline underline-offset-2"
-                      onClick={() => setPersonId(preview.person.id)}
-                    >
-                      Pick {preview.person.firstName}
-                    </button>{' '}
-                    to be sure, or choose someone else above.
+                    Choose someone else above to change it.
                   </>
                 ) : preview.kind === 'several' ? (
                   <>
@@ -484,16 +500,12 @@ export function NotesNew() {
             ))}
           </div>
         )}
-        <div className="flex items-center gap-3">
-          {person && (
-            <span className="inline-flex items-center gap-2 text-[13px] text-ink-2">
-              <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={22} />{' '}
-              {person.displayName}
-            </span>
-          )}
+        {/* one button that says who the note is saved for: the person picked, or the one person the note names. On a
+            phone it is the full width, and on any screen it has room under it, so the floating morning brief never covers it */}
+        <div className="flex items-center gap-3 pb-28">
           <Button
             variant={existing && !personId ? 'secondary' : 'primary'}
-            className="ml-auto"
+            className="w-full md:w-auto md:ml-auto"
             disabled={busy || (!existing && !text.trim())}
             onClick={save}
             data-testid="capture-save"
@@ -502,9 +514,11 @@ export function NotesNew() {
               ? 'Saving…'
               : existing
                 ? personId
-                  ? `Save note for ${person?.firstName ?? 'them'}`
+                  ? `Save note for ${person?.displayName ?? 'them'}`
                   : 'Save without a person'
-                : 'Save note'}
+                : filedPerson
+                  ? `Save for ${filedPerson.displayName}`
+                  : 'Save note'}
           </Button>
         </div>
       </div>

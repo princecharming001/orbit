@@ -156,14 +156,14 @@ describe('the pipeline reads as sentences (CH-39)', () => {
 });
 
 describe('closeness is a word (CH-39)', () => {
-  it('reads Close, Warm, Met once or New, never a number and "closeness"', async () => {
+  it('reads Close, Warm, Barely or New, never a number and "closeness"', async () => {
     expect([80, 60, 59, 35, 34, 1, 0].map(knowsWord)).toEqual([
       'Close',
       'Close',
       'Warm',
       'Warm',
-      'Met once',
-      'Met once',
+      'Barely',
+      'Barely',
       'New',
     ]);
     await mount(<ClosenessSignal value={0} />);

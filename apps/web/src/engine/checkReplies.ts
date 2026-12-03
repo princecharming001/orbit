@@ -93,14 +93,25 @@ export async function lastReplyCheck(userId: string): Promise<ReplyCheckState | 
 }
 
 let running: Promise<ReplyCheckState> | undefined;
+/** The running check was asked for by the student (Check now), as opposed to one Orbit runs on its own. */
+let askedFor = false;
 const watchers = new Set<() => void>();
 function changed() {
   for (const w of watchers) w();
 }
 
-/** True while a check is running: the line says "Checking for replies". */
+/** True while a check is running, whoever started it. */
 export function checkingReplies(): boolean {
   return !!running;
+}
+
+/**
+ * True while a check the student asked for is running: only then does the line under the title say "Checking for
+ * replies". The checks Orbit runs on its own when a page opens and on a timer change the time they say they were done,
+ * quietly, so the line does not flip between two sentences on every visit (audit PL-36).
+ */
+export function checkingRepliesAskedFor(): boolean {
+  return !!running && askedFor;
 }
 
 export function watchReplyCheck(onChange: () => void): () => void {
@@ -119,7 +130,15 @@ export function checkReplies(
   user: User,
   opts: { now?: Date; reason?: ReplyCheckState['reason']; fetch?: typeof fetch } = {},
 ): Promise<ReplyCheckState> {
-  if (running) return running;
+  if (running) {
+    // "Check now" while the timer's check is running waits for it, and is the student's check from then on
+    if ((opts.reason ?? 'manual') === 'manual' && !askedFor) {
+      askedFor = true;
+      changed();
+    }
+    return running;
+  }
+  askedFor = (opts.reason ?? 'manual') === 'manual';
   startActivity('replies', 'Checking for replies');
   const run = checkOnce(user, opts)
     .then(async (s) => {
@@ -128,6 +147,7 @@ export function checkReplies(
     })
     .finally(() => {
       running = undefined;
+      askedFor = false;
       endActivity('replies');
       changed();
     });

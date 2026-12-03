@@ -45,25 +45,26 @@ const draw = async (rows: ChatRow[], closedHidden = 0) => {
 
 describe('the Companies view says what its count counts (PP-12)', () => {
   it('the count is the people on the pipeline, in words that say so', async () => {
-    expect(companyCount(5)).toBe('5 in your pipeline');
+    expect(companyCount(5)).toBe('5 people');
+    expect(companyCount(1)).toBe('1 person');
     await draw([row(1, 'Figma', 'identified'), row(2, 'Figma', 'replied'), row(3, 'Stripe', 'identified')]);
     const rows = [...document.querySelectorAll('[data-testid="company-row"]')];
     expect(rows).toHaveLength(2);
     expect(rows[0]!.textContent).toContain('Figma');
-    expect(rows[0]!.textContent).toContain('2 in your pipeline');
-    expect(rows[1]!.textContent).toContain('1 in your pipeline');
+    expect(rows[0]!.textContent).toContain('2 people');
+    expect(rows[1]!.textContent).toContain('1 person');
   });
 
   it('the line under the title says how many chats at how many companies (PP-26)', () => {
     const rows = [row(1, 'Figma', 'identified'), row(2, 'Figma', 'replied'), row(3, 'Stripe', 'identified')];
-    expect(companiesSummary(rows)).toBe('3 in your pipeline at 2 companies');
-    expect(companiesSummary([rows[0]!])).toBe('1 in your pipeline at 1 company');
-    expect(companiesSummary([])).toBe('0 in your pipeline at 0 companies');
+    expect(companiesSummary(rows)).toBe('3 people at 2 companies');
+    expect(companiesSummary([rows[0]!])).toBe('1 person at 1 company');
+    expect(companiesSummary([])).toBe('0 people at 0 companies');
     const none = {
       ...row(4, '', 'identified'),
       person: { ...row(4, '', 'identified').person, currentOrganizationRaw: undefined },
     };
-    expect(companiesSummary([none])).toBe('1 in your pipeline at 0 companies');
+    expect(companiesSummary([none])).toBe('1 person at 0 companies');
   });
 
   it('with only closed chats hidden, an empty view says where they went', async () => {

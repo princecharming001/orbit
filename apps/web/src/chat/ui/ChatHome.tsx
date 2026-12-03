@@ -205,7 +205,9 @@ export function ChatHome() {
               className="text-center text-[14px] text-ink-3 -mt-3 mb-5 sm:-mt-4 sm:mb-6"
               data-testid="home-status"
             >
-              {statusLine}
+              <Link to="/inbox" className="underline decoration-[#cfcdc9] underline-offset-4 hover:text-ink">
+                {statusLine}
+              </Link>
             </p>
           )}
           {!thread.temporary && emptyLine && (

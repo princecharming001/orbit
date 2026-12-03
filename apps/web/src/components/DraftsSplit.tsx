@@ -183,6 +183,15 @@ function DraftRow({
             </span>
             <span className="text-[12px] text-ink-3 truncate">· {s.reasonText}</span>
           </span>
+          {/* the first two lines of the message itself, so a row says what is in it (audit NU-19) */}
+          {body && (
+            <span
+              className="text-[12px] leading-snug text-ink-3 mt-0.5 line-clamp-2"
+              data-testid="drafts-row-preview"
+            >
+              {body.replace(/\s+/g, ' ').trim()}
+            </span>
+          )}
           {gap && (
             <span className="block text-[11.5px] text-warn mt-0.5 truncate" data-testid="drafts-row-gap">
               Needs a line: {gap}

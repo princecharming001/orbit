@@ -7,7 +7,7 @@ import type { Person, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { db } from '../../db/schema';
-import { ingestNote } from '../../engine/notes';
+import { ingestNote, movedWords, refileNoteAsMention } from '../../engine/notes';
 import { updatePersonDetails } from '../../engine/people';
 import { Button, Card, cx, useToast, useWorking } from '../../ui';
 
@@ -56,7 +56,7 @@ export function PersonNoteCard({
   const typed = useRef(false);
   const toast = useToast();
   const { busy, run } = useWorking();
-  // what Orbit last read from this note, so "Save and update Orbit" reads only what is new
+  // what Orbit last read from this note, so "Save note" reads only what is new
   const read = useLiveQuery(
     async () => ((await db.kv.get(readKey(person.id)))?.value as string) ?? '',
     [person.id],
@@ -69,12 +69,20 @@ export function PersonNoteCard({
       const part = fresh;
       if (!part) return;
       await updatePersonDetails(person.id, { notes: text });
+      const stageOf = async () =>
+        (await db.chats.where('personId').equals(person.id).toArray()).sort((a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt),
+        )[0]?.stage;
+      const before = await stageOf();
       // Orbit reads the new part the way it reads any note (facts, promises, the chat moved on, a thank-you), and
       // keeps it with the person: the student only ever sees this one note
       const n = await ingestNote(user, {
         text: part,
         source: 'manual',
         personIds: [person.id],
+        // a note opened for a call is about a call that happened; any other note records only what it says
+        // (engine/notes.ts, THE RULE)
+        ...(callAt ? { talked: true } : {}),
         ...(callAt && !Number.isNaN(Date.parse(callAt))
           ? { occurredAt: new Date(callAt).toISOString() }
           : {}),
@@ -92,10 +100,24 @@ export function PersonNoteCard({
           .filter((x) => x.status === 'pending' && x.kind === 'thank_you' && x.personId === person.id)
           .first(),
       ]);
+      const moved = movedWords(first, before, await stageOf());
       toast.push({
-        text: `Saved.${facts ? ` Orbit noted ${facts} thing${facts === 1 ? '' : 's'} to remember.` : ''}${thanks ? ' Your thank-you draft is at the top of the page.' : ''}`,
+        text: `Saved.${facts ? ` Orbit noted ${facts} thing${facts === 1 ? '' : 's'} to remember.` : ''}${moved}${thanks ? ' Your thank-you draft is at the top of the page.' : ''}`,
         tone: 'good',
-        ttl: 7000,
+        about: `note:${n.id}`,
+        // a note that moved the chat on says so, and can be taken back to a plain note
+        ...(moved
+          ? {
+              action: {
+                label: 'Undo',
+                onClick: () =>
+                  void refileNoteAsMention(user, n.id).then(
+                    (ok) => ok && toast.push({ text: 'Kept as a note only.', tone: 'good' }),
+                  ),
+              },
+              ttl: 10_000,
+            }
+          : { ttl: 7000 }),
       });
     });
 
@@ -177,10 +199,10 @@ export function PersonNoteCard({
             variant="primary"
             loading={busy === 'learn'}
             onClick={() => void learn()}
-            title="Orbit picks out what to remember and drafts your thank-you."
+            title="Orbit picks out what to remember from the note."
             data-testid="person-note-done"
           >
-            Save and update Orbit
+            Save note
           </Button>
         </div>
       )}

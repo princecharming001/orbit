@@ -1,14 +1,22 @@
 /**
  * What is waiting on the student: one definition for the Drafts badge, the To send tab, the morning brief and the home
- * line "Six people are waiting on a message from you" (audit PP-05, CH-25).
+ * line "Six messages are waiting for you in Drafts" (audit PP-05, CH-25, PL-5).
  *
  * Waiting on you is a message the student has to send or finish:
  * - a message card worth sending today (the To send tab's cards, not the ones that can wait),
  * - a draft the student started themselves and has not sent, and
- * - a message opened in the mail app or LinkedIn and not yet marked as sent.
+ * - a message opened in the mail app or LinkedIn and not yet marked as sent, and
+ * - a Send to many batch with messages the student has not approved yet.
  *
- * A draft written for a Send to many batch is none of these until the student opens the batch and approves it: ninety
- * drafts written at once are one thing to look at, so they are listed apart (`batches`) and never counted.
+ * A batch is ONE item, however many messages are in it: ninety drafts written at once are one thing to look at and one
+ * decision to make (approve the batch or throw it away), so the badge and the tab say "6 cards and a batch" as 7, not
+ * 96 (audit PL-7). The Drafts page lists the batch apart, with how many messages are in it (`batches`, `batchUnsent`),
+ * and a draft that was there before the batch asked for it (`keptDraftIds`) is not part of the batch: it stays what it
+ * was, a card or a draft the student started, and is counted once, as that.
+ *
+ * One number, one meaning (audit PL-5): `count` is the items waiting, and the Drafts badge, the To send tab, the Home
+ * line and the morning brief's "to send" all read it from here. The brief names the questions it also asks (a stage
+ * to confirm, a chat to prep) apart, and its pill adds them to `count`.
  */
 import type { Brief, OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { db } from '../db/schema';
@@ -30,11 +38,13 @@ export interface WaitingOnYou {
   started: OutboundMessage[];
   /** opened in the mail app or LinkedIn, waiting for "I sent it" */
   handedOff: OutboundMessage[];
-  /** Send to many batches with drafts not approved yet: not counted */
+  /** Send to many batches with messages not approved yet: one item each in `count` */
   batches: WaitingBatch[];
-  /** cards + started + handed off: the number the badge, the tab and the morning brief show */
+  /** messages in those batches not approved yet, all batches together: said beside the batch, not in `count` */
+  batchUnsent: number;
+  /** cards + started + handed off + batches: the number the badge, the tab, the Home line and the morning brief show */
   count: number;
-  /** the different people those are for: the number the home line shows */
+  /** the different people those are for (never more than `count`) */
   people: number;
 }
 
@@ -43,6 +53,16 @@ const BATCH_DAYS = 30;
 
 type PersonKept = Pick<Person, 'hiddenAt' | 'coldPitch'>;
 
+/**
+ * The brief that picks today's cards: the newest daily or welcome one. The week's recap is not one (it has no cards),
+ * so a Sunday recap must not change which cards count as worth sending today.
+ */
+export function newestCardsBrief<B extends Pick<Brief, 'kind' | 'generatedAt'>>(briefs: B[]): B | undefined {
+  return briefs
+    .filter((b) => b.kind !== 'recap')
+    .sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+}
+
 /** The same answer from rows already read (the Drafts page has them); `waitingCount` reads them itself. */
 export function waitingFrom(input: {
   suggestions: Suggestion[];
@@ -50,14 +70,24 @@ export function waitingFrom(input: {
   /** the newest brief, which picks the cards worth sending today */
   latest?: Pick<Brief, 'suggestionIds'>;
   /** the student's Send to many batches */
-  batches?: { id: string; name: string; draftIds: string[]; createdAt: string }[];
+  batches?: {
+    id: string;
+    name: string;
+    draftIds: string[];
+    createdAt: string;
+    /** drafts that were there before the batch: not its messages, counted as what they are */
+    keptDraftIds?: string[];
+  }[];
   /** the people the rows are for, so someone hidden or a cold pitch is left out */
   people?: ReadonlyMap<string, PersonKept>;
   now?: Date;
 }): WaitingOnYou {
   const now = input.now ?? new Date();
   const batches = input.batches ?? [];
-  const inBatch = new Set(batches.flatMap((b) => b.draftIds));
+  // the batch's own messages; a draft it only borrowed stays a card or a started draft
+  const ownOf = (b: { draftIds: string[]; keptDraftIds?: string[] }) =>
+    b.draftIds.filter((id) => !b.keptDraftIds?.includes(id));
+  const inBatch = new Set(batches.flatMap(ownOf));
   const hidden = (personId: string) => !!input.people?.get(personId)?.hiddenAt;
   const { forToday, later } = draftLists(input.suggestions, input.outbound, input.latest, now, input.people);
   const started = startedDrafts(input.outbound).filter((o) => !hidden(o.personId) && !inBatch.has(o.id));
@@ -66,7 +96,7 @@ export function waitingFrom(input: {
   const byId = new Map(input.outbound.map((o) => [o.id, o]));
   for (const b of batches) {
     if (now.getTime() - Date.parse(b.createdAt) > BATCH_DAYS * 86_400_000) continue;
-    const unsent = b.draftIds.filter((id) => byId.get(id)?.status === 'draft').length;
+    const unsent = ownOf(b).filter((id) => byId.get(id)?.status === 'draft').length;
     if (unsent) waitingBatches.push({ id: b.id, name: b.name, unsent });
   }
   const people = new Set<string>();
@@ -78,7 +108,9 @@ export function waitingFrom(input: {
     started,
     handedOff,
     batches: waitingBatches,
-    count: forToday.length + started.length + handedOff.length,
+    batchUnsent: waitingBatches.reduce((n, b) => n + b.unsent, 0),
+    // a batch is one item: the student approves or throws away the whole of it
+    count: forToday.length + started.length + handedOff.length + waitingBatches.length,
     people: people.size,
   };
 }
@@ -91,7 +123,7 @@ export async function readWaiting(userId: string, now = new Date()): Promise<Wai
     db.briefs.where('userId').equals(userId).toArray(),
     db.batches.where('userId').equals(userId).toArray(),
   ]);
-  const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+  const latest = newestCardsBrief(briefs);
   // only the people the rows are for: reading the whole address book on every change would be the slow part
   const ids = [
     ...new Set([

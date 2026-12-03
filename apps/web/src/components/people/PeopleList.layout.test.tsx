@@ -162,11 +162,39 @@ describe('a board stage with many chats', () => {
   });
 });
 
-describe('the notes above a board that scrolls sideways (PP-26)', () => {
-  it('say what they count and where', () => {
-    expect(needsLabel(1)).toBe('1 card to the right needs you');
-    expect(needsLabel(14)).toBe('14 cards to the right need you');
-    expect(moreLabel(1)).toBe('1 more stage to the right');
-    expect(moreLabel(4)).toBe('4 more stages to the right');
+describe('the notes above a board that scrolls sideways (PP-26, PL-26)', () => {
+  it('say what they count in the fewest plain words, the arrow beside them says where', () => {
+    expect(needsLabel(1)).toBe('1 needs you');
+    expect(needsLabel(14)).toBe('14 need you');
+    expect(moreLabel(1)).toBe('1 more');
+    expect(moreLabel(4)).toBe('4 more');
+  });
+});
+
+describe('a phone board names its empty stages in one plain line (PL-26)', () => {
+  it('says "Empty: Completed", not "Nobody in: Completed"', async () => {
+    const rows = [{ chat: chat(0, 'replied'), person: people[0]! }];
+    await db.people.bulkAdd(people);
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <SessionProvider>
+            <ToastProvider>
+              <PipelineBoard
+                rows={rows}
+                stages={['replied', 'completed']}
+                filtering={false}
+                narrow
+                nextFor={() => undefined}
+                meetingFor={() => undefined}
+                move={() => {}}
+                setTime={() => {}}
+              />
+            </ToastProvider>
+          </SessionProvider>
+        </MemoryRouter>,
+      ),
+    );
+    expect(host.querySelector('[data-testid="board-empty-stages"]')!.textContent).toBe('Empty: Completed.');
   });
 });

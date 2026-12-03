@@ -1265,12 +1265,13 @@ test.describe('First-run guidance and plain next steps', () => {
     await expect(merge.getByRole('alertdialog')).toContainText(/cannot be undone/i);
     await merge.getByRole('button', { name: /^cancel$/i }).click();
     await expect(merge.getByTestId('merge-confirm')).toHaveCount(0);
-    // dismiss shows a toast with Undo, and Undo puts the card back
+    // Dismiss is one click (PL-18): the card goes at once, the toast has Undo and "Say why", and Undo puts the card back
     const card = page.getByTestId('suggestion-thank_you').first();
     const who = await card.getByRole('link').first().innerText();
     await card.getByRole('button', { name: /^dismiss$/i }).click();
-    await card.getByRole('button', { name: /not now/i }).click();
     await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: who })).toHaveCount(0);
+    await expect(page.getByTestId('toasts')).toContainText('Removed.');
+    await expect(page.getByTestId('toasts').getByRole('button', { name: /^say why$/i })).toBeVisible();
     await page
       .getByTestId('toasts')
       .getByRole('button', { name: /^undo$/i })
@@ -1939,7 +1940,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(table).toBeVisible();
     const fits = await table.evaluate((t) => t.scrollWidth <= (t.parentElement as HTMLElement).clientWidth);
     expect(fits).toBe(true);
-    await expect(table.getByText('Closeness', { exact: true })).toBeInViewport();
+    await expect(table.getByText('How close', { exact: true })).toBeInViewport();
     await expect(table.getByText('Next', { exact: true })).toBeInViewport();
     await page.goto('people');
     const needs = page.getByTestId('board-needs');
@@ -2742,7 +2743,6 @@ test.describe('People holds the board and the list; Drafts holds the day', () =>
     // Daniel has not answered in over a week; his follow-up card speaks for the chat until it is dismissed
     const bump = page.getByTestId('suggestion-follow_up_bump').filter({ hasText: 'Daniel Okafor' });
     await bump.getByRole('button', { name: /^dismiss$/i }).click();
-    await bump.getByRole('button', { name: /not now/i }).click();
     await expect(bump).toHaveCount(0);
     const who = 'Daniel Okafor';
     const quiet = page.getByTestId('drafts-quiet');

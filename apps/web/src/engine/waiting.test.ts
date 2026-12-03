@@ -1,12 +1,12 @@
 /**
  * What is waiting on the student: one count for the Drafts badge, the To send tab, the morning brief and the home line
- * (audit PP-05, CH-25). A batch of drafts written for Send to many is not part of it until the student approves.
+ * (audit PP-05, CH-25). A batch of drafts written for Send to many is one item in it until the student approves (PL-7).
  */
 import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
-import { type MorningOutcome, morningSummary } from './morning';
-import { readWaiting, waitingCount, waitingFrom } from './waiting';
+import { type MorningOutcome, morningHeadline, morningSummary } from './morning';
+import { newestCardsBrief, readWaiting, waitingCount, waitingFrom } from './waiting';
 
 const U = 'u1';
 const NOW = new Date('2026-10-06T10:00:00.000Z');
@@ -79,7 +79,9 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
     expect(w.people).toBe(4);
   });
 
-  it('ninety drafts written for a batch are not waiting until the student approves them', () => {
+  // PL-7 (changed by the coordinator): the batch used to be left out of the count altogether, which left the badge at
+  // 0 beside a banner saying 66 messages were not approved. It is ONE item now, so the badge and the tab show it.
+  it('ninety drafts written for a batch are one item until the student approves them', () => {
     const ids = Array.from({ length: 90 }, (_, i) => `b${i}`);
     const w = waitingFrom({
       suggestions: [card('s1', 'a')],
@@ -87,9 +89,64 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
       batches: [{ id: 'batch1', name: '90 people, Oct 6', draftIds: ids, createdAt: AT }],
       now: NOW,
     });
-    expect(w.count).toBe(2);
+    // a card, a draft the student started, and the batch: 3, not 92
+    expect(w.count).toBe(3);
     expect(w.people).toBe(2);
     expect(w.batches).toEqual([{ id: 'batch1', name: '90 people, Oct 6', unsent: 90 }]);
+    expect(w.batchUnsent).toBe(90);
+  });
+
+  it('six cards and a batch are 7 on the badge and the tab', () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `b${i}`);
+    const w = waitingFrom({
+      suggestions: Array.from({ length: 6 }, (_, i) => card(`s${i}`, `p${i}`)),
+      outbound: ids.map((id) => draft(id, `q-${id}`)),
+      batches: [{ id: 'batch1', name: '40 people, Oct 6', draftIds: ids, createdAt: AT }],
+      now: NOW,
+    });
+    expect(w.count).toBe(7);
+  });
+
+  it('a draft that was there before the batch is counted as what it was, once, and is not a message of the batch', () => {
+    // o-card belongs to a card; o-mine is one the student started; b0 and b1 were written by the batch
+    const w = waitingFrom({
+      suggestions: [card('s1', 'a', { outboundMessageId: 'o-card' })],
+      outbound: [
+        draft('o-card', 'a', { suggestionId: 's1' }),
+        draft('o-mine', 'm'),
+        draft('b0', 'x'),
+        draft('b1', 'y'),
+      ],
+      batches: [
+        {
+          id: 'batch1',
+          name: '4 people, Oct 6',
+          draftIds: ['o-card', 'o-mine', 'b0', 'b1'],
+          keptDraftIds: ['o-card', 'o-mine'],
+          createdAt: AT,
+        },
+      ],
+      now: NOW,
+    });
+    expect(w.cards.map((s) => s.id)).toEqual(['s1']);
+    expect(w.started.map((o) => o.id)).toEqual(['o-mine']);
+    // the batch says two messages, its own
+    expect(w.batches).toEqual([{ id: 'batch1', name: '4 people, Oct 6', unsent: 2 }]);
+    // the card, the started draft and the batch
+    expect(w.count).toBe(3);
+  });
+
+  it('a batch whose only drafts left are ones it borrowed is not waiting', () => {
+    const w = waitingFrom({
+      suggestions: [],
+      outbound: [draft('o-mine', 'm'), draft('b0', 'x', { status: 'sent' })],
+      batches: [
+        { id: 'batch1', name: 'x', draftIds: ['o-mine', 'b0'], keptDraftIds: ['o-mine'], createdAt: AT },
+      ],
+      now: NOW,
+    });
+    expect(w.batches).toEqual([]);
+    expect(w.count).toBe(1);
   });
 
   it('a batch with nothing left to approve, or an old one, is not listed', () => {
@@ -103,7 +160,7 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
       now: NOW,
     });
     expect(w.batches).toEqual([]);
-    // an old batch's draft is a draft of its own, once the batch is let go; a recent one it belongs to never counts
+    // an old batch is let go, and a draft that belonged to it is not counted as the student's own
     expect(w.count).toBe(0);
   });
 
@@ -129,6 +186,36 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
     expect(w.count).toBe(1);
   });
 
+  it('PL-7: each unapproved batch is one item, and the messages in them are summed apart', () => {
+    const a = Array.from({ length: 3 }, (_, i) => `a${i}`);
+    const b = Array.from({ length: 2 }, (_, i) => `b${i}`);
+    const w = waitingFrom({
+      suggestions: [card('s1', 'x')],
+      outbound: [...a, ...b].map((id) => draft(id, `p-${id}`)),
+      batches: [
+        { id: 'one', name: '3 people, Oct 6', draftIds: a, createdAt: AT },
+        { id: 'two', name: '2 people, Oct 6', draftIds: b, createdAt: AT },
+      ],
+      now: NOW,
+    });
+    // the card, and two batches
+    expect(w.count).toBe(3);
+    expect(w.batchUnsent).toBe(5);
+    expect(w.batches.map((x) => x.unsent)).toEqual([3, 2]);
+  });
+
+  it('PL-5: a recap brief does not change which cards count as worth sending today', () => {
+    const daily = { kind: 'daily' as const, generatedAt: '2026-10-06T07:00:00.000Z', suggestionIds: ['s1'] };
+    const recap = { kind: 'recap' as const, generatedAt: '2026-10-06T09:00:00.000Z', suggestionIds: [] };
+    expect(newestCardsBrief([daily, recap])).toBe(daily);
+    const rows = {
+      suggestions: [card('s1', 'a'), card('s2', 'b', { deferred: true })],
+      outbound: [],
+      now: NOW,
+    };
+    expect(waitingFrom({ ...rows, latest: newestCardsBrief([daily, recap]) }).count).toBe(1);
+  });
+
   it('waitingCount reads the same number from the database', async () => {
     await wipeDatabase();
     await db.people.bulkAdd([person('a'), person('c')]);
@@ -143,7 +230,8 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
       draftIds: ['o2'],
       pace: 'steady',
     });
-    expect(await waitingCount(U, NOW)).toBe(2);
+    // the card, o1 the student started, and the batch with o2
+    expect(await waitingCount(U, NOW)).toBe(3);
     expect((await readWaiting(U, NOW)).batches).toHaveLength(1);
   });
 });
@@ -169,5 +257,43 @@ describe('the morning brief says the same number (PP-05)', () => {
     expect(morningSummary({ decisions, moreInDrafts: 0 }, { a: 'sent' }).rest).toBe(
       'Nothing else is waiting on you.',
     );
+  });
+});
+
+describe('the brief headline reads the Drafts badge number (PL-5)', () => {
+  const base = { shown: 6, chatsToday: 0, replies: 0, peopleCount: 20 };
+
+  it('says the messages and the questions apart, each with its own number', () => {
+    expect(morningHeadline({ ...base, messages: 6, others: 2, shown: 6, chatsToday: 1 })).toBe(
+      '6 messages to send, 2 things to decide, 1 chat today. The first 6 are here, the rest are in Drafts.',
+    );
+    expect(morningHeadline({ ...base, messages: 3, others: 0, shown: 3 })).toBe('3 messages to send.');
+    expect(morningHeadline({ ...base, messages: 0, others: 1, shown: 1 })).toBe('1 thing to decide.');
+  });
+
+  it('a Send to many batch is one of the items, said as a batch, so the headline adds up to the badge', () => {
+    // 6 cards and a batch: 7 on the badge
+    expect(morningHeadline({ ...base, messages: 7, batches: 1, others: 0, shown: 6 })).toBe(
+      '6 messages and 1 batch to send. The first 6 are here, the rest are in Drafts.',
+    );
+    expect(morningHeadline({ ...base, messages: 2, batches: 2, others: 1, shown: 3 })).toBe(
+      '2 batches to send, 1 thing to decide.',
+    );
+  });
+
+  it('a draft with no card still counts as a message to send, though the deck shows fewer', () => {
+    expect(morningHeadline({ ...base, messages: 4, others: 0, shown: 3 })).toBe(
+      '4 messages to send. The first 3 are here, the rest are in Drafts.',
+    );
+  });
+
+  it('the last slide counts the drafts that have no card among those waiting in Drafts', () => {
+    const decisions = [card('a', 'p-a')];
+    const sum = morningSummary(
+      { decisions, moreInDrafts: 0, moreMessages: 0, draftsWithoutCard: 2 },
+      { a: 'sent' },
+    );
+    expect(sum.waitingInDrafts).toBe(2);
+    expect(sum.rest).toBe('2 messages more wait in Drafts whenever you are ready.');
   });
 });

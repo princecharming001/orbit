@@ -61,6 +61,7 @@ import {
   personPoints,
   whySignalsFor,
 } from './personPoints';
+import { reachOutCandidates, reachOutWorthIt } from './reachOut';
 import { introducerIdFor, isColdRecommendation, loadDiscoverSignals, waitingOnThem } from './recommend';
 import { currentResumeFacets } from './resume';
 
@@ -900,18 +901,9 @@ export async function discoverView(
   // ---- people in the network ----
   const byId = new Map(people.map((p) => [p.id, p]));
   const inChat = new Set(chats.map((c) => c.personId));
-  const candidatesNet = recs
-    .map((rec) => ({ rec, person: byId.get(rec.personId) }))
-    .filter(
-      (x): x is { rec: Recommendation; person: Person } =>
-        !!x.person &&
-        // never a cold pitch, even a pick ranked before Orbit knew
-        !keptOutOfSuggestions(x.person) &&
-        !x.person.doNotContact &&
-        x.person.isHuman &&
-        // already in a chat (to contact, waiting, declined, archived): the board has them, Discover does not
-        !inChat.has(x.person.id),
-    );
+  // who is eligible, and the rank, are the Home brief's too (engine/reachOut.ts, audit NU-14): never a cold pitch,
+  // nobody already in a chat (the board has them), nobody below the Match and rank floors
+  const candidatesNet = reachOutCandidates(recs, byId, inChat);
   const given = opts.pointCtx;
   const covered = (id: string) => opts.readContext !== false || !!given?.forIds.has(id);
   const pointCtx = !candidatesNet.length
@@ -925,13 +917,12 @@ export async function discoverView(
           people,
         );
   const network: NetworkCard[] = [];
-  for (const { rec, person } of candidatesNet) {
+  for (const { rec, person, rank } of candidatesNet) {
     if (!pointCtx) break;
     if (!covered(person.id)) continue;
-    if (waitingOnThem(person.id, pointCtx.touchpoints, now)) continue;
+    const waiting = waitingOnThem(person.id, pointCtx.touchpoints, now);
+    if (waiting) continue;
     const n = cleanName(person.displayName);
-    if (n.quality === 'junk' || (!person.currentTitle?.trim() && !person.currentOrganizationRaw?.trim()))
-      continue;
     const introId = introducerIdFor(rec);
     const introducer = introId ? byId.get(introId) : undefined;
     const cold = isColdRecommendation(person, rec);
@@ -943,20 +934,13 @@ export async function discoverView(
     const why = whyThem(whySignalsFor(person, rec, pctx, asksIntro ? introducer : undefined), {
       filler: false,
     });
-    const saved = rec.status === 'saved';
-    if (!saved && (!worthSuggesting(why, true) || rec.fitScore < DISCOVER_MIN_MATCH)) continue;
+    if (!reachOutWorthIt({ rec }, why, waiting)) continue;
     const metrics: CardMetrics = {
       match: rec.fitScore,
       reach: rec.reachScore,
       odds: rec.responsePrior,
-      score: rankScore({
-        match: rec.fitScore,
-        reach: rec.reachScore,
-        odds: rec.responsePrior,
-        initialName: n.quality === 'initial',
-      }),
+      score: rank,
     };
-    if (!saved && metrics.score < DISCOVER_MIN_SCORE) continue;
     network.push({
       kind: 'network',
       id: rec.id,

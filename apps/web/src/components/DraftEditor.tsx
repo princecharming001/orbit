@@ -460,6 +460,8 @@ export function DraftEditor({
     close();
     toast.push({
       text: 'Your changes are kept in the draft.',
+      // one Undo for the draft's wording at a time: a newer toast about it replaces this one (PL-23)
+      about: `draft-text:${draft.id}`,
       action: {
         label: 'Undo changes',
         // written as is: the draft held in this closure still has the text from before, so a diff would skip it
@@ -529,6 +531,7 @@ export function DraftEditor({
     setInputs({});
     toast.push({
       text: keepsMine ? 'Added your line to your message.' : 'Redrafted with your line.',
+      about: `draft-text:${draft.id}`,
       action: {
         label: 'Undo',
         onClick: () =>
@@ -731,7 +734,10 @@ export function DraftEditor({
             : 'Confirm you will attach the file first'
           : blocked
             ? 'Add the missing line first'
-            : undefined)
+            : // which address it goes from is on the button, not a line of its own beside it (PL-43)
+              !isLinkedIn && direct && user?.email
+              ? `Sends from ${user.email}`
+              : undefined)
       }
       onClick={async () => {
         setError(undefined);
@@ -982,11 +988,6 @@ export function DraftEditor({
         )}
         <div className="mt-3 flex items-center gap-x-2 gap-y-1.5 flex-wrap text-[12px] text-ink-3">
           <span className="flex items-center gap-2 min-w-0 mr-auto">
-            {!isLinkedIn && direct && user?.email && (
-              <span className="truncate" data-testid="draft-sends-from">
-                Sends from {user.email}
-              </span>
-            )}
             {note && (
               <span
                 className={cx(
@@ -1022,6 +1023,7 @@ export function DraftEditor({
                   setBody(draft.bodyDraft);
                   toast.push({
                     text: 'Back to the suggested text.',
+                    about: `draft-text:${draft.id}`,
                     action: { label: 'Undo', onClick: () => setBody(mine) },
                     ttl: 8000,
                   });
@@ -1267,6 +1269,7 @@ export function DraftEditor({
               setBody(draft.bodyDraft);
               toast.push({
                 text: 'Back to the suggested text.',
+                about: `draft-text:${draft.id}`,
                 action: { label: 'Undo', onClick: () => setBody(mine) },
                 ttl: 8000,
               });

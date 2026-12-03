@@ -120,14 +120,15 @@ const key = (el: Element, k: string) =>
   act(() => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })));
 
 describe('MessageRow', () => {
-  it('is a compact row: name, kind, one line of the text, and no buttons until it is opened', () => {
+  it('is a compact row: name, kind, the first two lines of the text, and no buttons until it is opened', () => {
     const [first] = rows();
     expect(toggle(first!).getAttribute('aria-expanded')).toBe('false');
     expect(editor(first!)).toBeNull();
-    // the blank line after "Hey Meghana," does not push the text out of the one-line preview
-    expect(first!.querySelector('[data-testid="started-draft-preview"]')!.textContent).toBe(
-      'Hey Meghana, It has been a while since we talked.',
-    );
+    // the blank line after "Hey Meghana," does not push the text out of the preview, which keeps two lines (NU-19)
+    const preview = first!.querySelector('[data-testid="started-draft-preview"]')!;
+    expect(preview.textContent).toBe('Hey Meghana, It has been a while since we talked.');
+    expect(preview.className).toContain('line-clamp-2');
+    expect(preview.className).not.toContain('truncate');
     expect(first!.textContent).toMatch(/started 4 days ago/);
     expect(first!.textContent).not.toMatch(/continue writing|discard draft/i);
   });

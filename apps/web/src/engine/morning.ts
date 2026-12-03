@@ -37,11 +37,11 @@ import { db } from '../db/schema';
 import { isMessageSuggestion } from './brief';
 import { outreachFunnel } from './callsWeek';
 import { loadPointContext, whySignalsFor } from './personPoints';
-import { introducerIdFor } from './recommend';
+import { reachOutCandidates, reachOutWorthIt } from './reachOut';
+import { introducerIdFor, isColdRecommendation, waitingOnThem } from './recommend';
 import { type PersonSnapshot, restorePerson, snapshotPerson } from './send';
 import {
   answersSince,
-  draftLists,
   firstsThisWeek,
   newestByPerson,
   notYetWritten,
@@ -49,6 +49,7 @@ import {
   weekStats,
   wroteBack,
 } from './today';
+import { newestCardsBrief, waitingFrom } from './waiting';
 
 /** At most this many decisions; the rest wait in Drafts, and the overview and the last slide say how many. */
 export const MORNING_MAX_DECISIONS = 6;
@@ -114,6 +115,10 @@ export interface MorningDeck {
   moreInDrafts: number;
   /** of those, the messages to send: the part of Drafts' To send count that the decisions do not show */
   moreMessages?: number;
+  /** the drafts waiting that have no card to decide here (started by the student, or opened and not marked sent) */
+  draftsWithoutCard?: number;
+  /** the Drafts badge's number (engine/waiting.ts): the headline's "messages to send" */
+  messagesWaiting?: number;
   moves: MorningMove[];
   /** people the student has in Orbit (an empty account gets a different first line) */
   peopleCount: number;
@@ -192,10 +197,18 @@ export function reasonHolds(
   return true;
 }
 
-/** The line under the greeting, from the same numbers the deck shows. */
+/**
+ * The line under the greeting, from the same numbers the rest of the app shows: `messages` is the Drafts badge's
+ * number (engine/waiting.ts), `others` the questions and prep the deck asks on top of it, named apart so neither
+ * number is stretched to mean the other (audit PL-5). `shown` is how many the deck walks through; the rest are in
+ * Drafts.
+ */
 export function morningHeadline(x: {
-  decisions: number;
-  moreInDrafts: number;
+  messages: number;
+  /** of `messages`, the Send to many batches not approved yet: one item each, said as batches (PL-7) */
+  batches?: number;
+  others: number;
+  shown: number;
   chatsToday: number;
   replies: number;
   peopleCount: number;
@@ -204,9 +217,23 @@ export function morningHeadline(x: {
     x.chatsToday ? `${plural(x.chatsToday, 'chat')} today` : '',
     x.replies ? plural(x.replies, 'new reply', 'new replies') : '',
   ].filter(Boolean);
-  if (x.decisions) {
-    const first = `${plural(x.decisions, 'thing')} to decide${x.moreInDrafts ? ` first, ${x.moreInDrafts} more in Drafts` : ''}`;
-    return `${capitalize([first, ...extras].join(', '))}.`;
+  const total = x.messages + x.others;
+  if (total) {
+    // a batch is one item among the messages: "6 messages and 1 batch to send", the Drafts badge's 7
+    const batches = Math.min(x.batches ?? 0, x.messages);
+    const single = x.messages - batches;
+    const toSend = !batches
+      ? plural(x.messages, 'message')
+      : single
+        ? `${plural(single, 'message')} and ${plural(batches, 'batch', 'batches')}`
+        : plural(batches, 'batch', 'batches');
+    const parts = [
+      x.messages ? `${toSend} to send` : '',
+      x.others ? `${plural(x.others, 'thing')} to decide` : '',
+      ...extras,
+    ].filter(Boolean);
+    const rest = total > x.shown ? ` The first ${x.shown} are here, the rest are in Drafts.` : '';
+    return `${capitalize(parts.join(', '))}.${rest}`;
   }
   if (extras.length) return `Nothing to decide. ${capitalize(extras.join(', '))}.`;
   if (x.peopleCount === 0)
@@ -280,7 +307,7 @@ export async function morningDeck(
     Partial<Pick<User, 'school' | 'graduationYear' | 'majors' | 'currentCity' | 'homeCity'>>,
   now = new Date(),
 ): Promise<MorningDeck> {
-  const [settings, suggestions, outbound, chats, people, briefs, events, recs, goals, answers] =
+  const [settings, suggestions, outbound, chats, people, briefs, events, recs, goals, batches, answers] =
     await Promise.all([
       db.settings.get(user.id),
       db.suggestions.where('userId').equals(user.id).toArray(),
@@ -295,6 +322,7 @@ export async function morningDeck(
         .filter((r) => r.status === 'new')
         .toArray(),
       db.goals.get(user.id),
+      db.batches.where('userId').equals(user.id).toArray(),
       // what people wrote the student this month: a reply the chat does not show yet (its lastInboundAt unset on an
       // account, or no chat at all) counts from these
       answersSince(user.id, new Date(now.getTime() - 30 * 86_400_000)),
@@ -302,9 +330,8 @@ export async function morningDeck(
   const byId = new Map(people.map((p) => [p.id, p]));
   // hidden people and cold pitches are never in the deck
   const visible = (id?: string) => !id || (byId.has(id) && !keptOutOfSuggestions(byId.get(id)));
-  const latest = briefs
-    .filter((b) => b.kind === 'daily')
-    .sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+  // the brief that picks the day's cards: the one the badge, the tab and the Home line use (engine/waiting.ts)
+  const latest = newestCardsBrief(briefs);
   // two LinkedIn profiles are two people: a duplicate question about them is never asked
   const twoProfiles = (s: Suggestion) => {
     if (s.kind !== 'confirm_merge' || !s.personId) return false;
@@ -320,8 +347,10 @@ export async function morningDeck(
         (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now)),
   );
   const { cards } = todayCards(live, latest, now);
-  const { forToday } = draftLists(suggestions, outbound, latest, now, byId);
-  const messages = forToday.filter((s) => visible(s.personId));
+  // the messages waiting come from the one function the Drafts badge reads (audit PL-5): its count is the headline's
+  // "messages to send", whether or not a card for each fits in the deck (a draft the student started has no card)
+  const waiting = waitingFrom({ suggestions, outbound, latest, batches, people: byId, now });
+  const messages = waiting.cards.filter((s) => visible(s.personId));
   const nonMessages = cards.filter((s) => !isMessageSuggestion(s.kind));
   // a time today first (a chat to prep, someone waiting on a time), then the quick questions, then the messages,
   // then the rest; each group keeps its priority order
@@ -447,31 +476,37 @@ export async function morningDeck(
       href: `/people/${p.id}`,
       personId: p.id,
     });
-  // Discover's best picks fill what is left, while the list is short
-  const picks = recs
-    .filter((r) => visible(r.personId) && byId.has(r.personId))
-    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
-  // each pick says why in the sentence its Discover card leads with, read from the person as Orbit knows them now
+  // Discover's best picks fill what is left, while the list is short: the same people in the same order as the cards
+  // on Discover for people already in Orbit (one rank, one set of rules: engine/reachOut.ts, audit NU-14)
+  const inChat = new Set(chats.map((c) => c.personId));
+  const picks = reachOutCandidates(
+    recs.filter((r) => visible(r.personId)),
+    byId,
+    inChat,
+  );
+  // each pick says why in the sentence its Discover card leads with, read from the person as Orbit knows them now;
+  // a few more than there is room for are read, since one without a reason to be suggested is skipped as it is there
   const room = Math.max(0, MORNING_MAX_MOVES - moves.length);
-  const pickIds = picks.slice(0, room + 4).map((r) => r.personId);
-  const pointCtx = pickIds.length
-    ? await loadPointContext({ ...user, school: user.school ?? '' }, pickIds, now, people)
+  const looked = picks.slice(0, room + 8);
+  const pointCtx = looked.length
+    ? await loadPointContext(
+        { ...user, school: user.school ?? '' },
+        looked.map((c) => c.person.id),
+        now,
+        people,
+      )
     : undefined;
-  for (const r of picks) {
+  for (const { rec: r, person: p } of looked) {
     if (moves.length >= MORNING_MAX_MOVES) break;
-    const p = byId.get(r.personId)!;
+    if (!pointCtx) break;
+    // the introducer is named only for someone Orbit would ask them about, as on Discover's card
     const introId = introducerIdFor(r);
-    const why =
-      pointCtx?.forIds.has(p.id) &&
-      whyThem(
-        whySignalsFor(
-          p,
-          r,
-          { ...pointCtx, dossier: pointCtx.dossiers.get(p.id) },
-          introId ? byId.get(introId) : undefined,
-        ),
-        { filler: false },
-      );
+    const introducer = introId && isColdRecommendation(p, r) ? byId.get(introId) : undefined;
+    const why = whyThem(
+      whySignalsFor(p, r, { ...pointCtx, dossier: pointCtx.dossiers.get(p.id) }, introducer),
+      { filler: false },
+    );
+    if (!reachOutWorthIt({ rec: r }, why, waitingOnThem(p.id, pointCtx.touchpoints, now))) continue;
     // without it, a reason saved with the recommendation, said only while it still holds (an alum label taken off
     // since), the most specific one first (a target company or an alum in the field before the role alone)
     const reason = cardReason(r.reasons.filter((x) => reasonHolds(x, p)));
@@ -489,13 +524,20 @@ export async function morningDeck(
   for (const m of moves) if (byId.has(m.personId)) deckPeople[m.personId] = byId.get(m.personId)!;
   const moreInDrafts = Math.max(0, ordered.length - decisions.length);
   const moreMessages = ordered.slice(decisions.length).filter((s) => isMessageSuggestion(s.kind)).length;
+  // the drafts that have no card (one the student started, one waiting for "I sent it"): the deck cannot walk through
+  // them, and they are part of the badge's number
+  const draftsWithoutCard = Math.max(0, waiting.count - messages.length);
+  const messagesWaiting = waiting.count;
+  const questionsWaiting = nonMessages.length;
   const peopleCount = people.filter((p) => p.isHuman && !p.hiddenAt).length;
   return {
     greeting: `${partOfDay(now)}, ${user.firstName}`,
     dateLabel: now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }),
     headline: morningHeadline({
-      decisions: decisions.length,
-      moreInDrafts,
+      messages: messagesWaiting,
+      batches: waiting.batches.length,
+      others: questionsWaiting,
+      shown: decisions.length,
       chatsToday: todays.length,
       replies,
       peopleCount,
@@ -513,6 +555,8 @@ export async function morningDeck(
     people: deckPeople,
     moreInDrafts,
     moreMessages,
+    draftsWithoutCard,
+    messagesWaiting,
     moves: moves.slice(0, MORNING_MAX_MOVES),
     peopleCount,
     ...(goalLine(goals?.success) ? { goal: goalLine(goals?.success) } : {}),
@@ -774,7 +818,7 @@ export interface MorningSummary {
 }
 
 export function morningSummary(
-  deck: Pick<MorningDeck, 'decisions' | 'moreInDrafts' | 'moreMessages'>,
+  deck: Pick<MorningDeck, 'decisions' | 'moreInDrafts' | 'moreMessages' | 'draftsWithoutCard'>,
   outcomes: Record<string, MorningOutcome | undefined>,
 ): MorningSummary {
   const ids = new Set(deck.decisions.map((s) => s.id));
@@ -785,10 +829,12 @@ export function morningSummary(
   const later = count('later');
   const skipped = count('skipped');
   const untouched = deck.decisions.length - sent - done - later - skipped;
-  const waitingInDrafts = skipped + untouched + deck.moreInDrafts;
+  // drafts with no card (one the student started, one waiting for "I sent it") wait in Drafts too, and the badge counts them
+  const noCard = deck.draftsWithoutCard ?? 0;
+  const waitingInDrafts = skipped + untouched + deck.moreInDrafts + noCard;
   // the messages among them are the ones the Drafts badge counts: said apart, so the two numbers can be told apart
   const left = deck.decisions.filter((s) => !outcomes[s.id] || outcomes[s.id] === 'skipped');
-  const messages = left.filter((s) => isMessageSuggestion(s.kind)).length + (deck.moreMessages ?? 0);
+  const messages = left.filter((s) => isMessageSuggestion(s.kind)).length + (deck.moreMessages ?? 0) + noCard;
   const others = waitingInDrafts - messages;
   const what =
     messages > 0 && others > 0

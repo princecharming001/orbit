@@ -33,7 +33,7 @@ import { isScheduled } from '../engine/queue';
 import { lastTouch } from '../engine/search';
 import { dismissFailedSend, fixDraftAddress, outboxTabLabel } from '../engine/send';
 import { draftLists, SUGGESTION_KIND_LABELS, todayCards } from '../engine/today';
-import { type WaitingBatch, waitingFrom } from '../engine/waiting';
+import { newestCardsBrief, type WaitingBatch, waitingFrom } from '../engine/waiting';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { openWarmUpPlan } from '../state/warmUpPlan';
@@ -204,7 +204,7 @@ export function InboxPage() {
   );
   const byId = new Map(people.map((p) => [p.id, p]));
   // A draft already opened in the mail app or LinkedIn is under "Opened, not marked sent", not under To send as well.
-  const latest = (briefs ?? []).sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+  const latest = newestCardsBrief(briefs ?? []);
   const { forToday, later } = draftLists(suggestions, outbound, latest, now, byId);
   const pending = [...forToday, ...later];
   // what waits on the student, counted the way the badge and the morning brief count it (engine/waiting.ts): the drafts

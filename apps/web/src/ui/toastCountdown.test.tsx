@@ -76,6 +76,30 @@ describe('a toast with a countdown (PP-21)', () => {
     expect(toasts().textContent).not.toContain('Sending to Daniel');
   });
 
+  it('PL-25: the seconds are drawn for the eye only; a screen reader hears the sentence once', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <MemoryRouter>
+          <ToastProvider>
+            <Raise windowMs={10_000} />
+          </ToastProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="raise"]')!.click());
+    const heard = () => toasts().querySelector('.sr-only')!.textContent;
+    const drawn = () => toasts().querySelector('p [aria-hidden="true"]')!.textContent;
+    expect(heard()).toBe('Sending to Daniel in 10 seconds.');
+    expect(drawn()).toBe('Sending to Daniel in 10 seconds.');
+    await advance(4_100);
+    expect(drawn()).toBe('Sending to Daniel in 6 seconds.');
+    // what is announced did not change with the count
+    expect(heard()).toBe('Sending to Daniel in 10 seconds.');
+  });
+
   it('the one wording for the toast and the page', () => {
     expect(sendingLine('Daniel', 10)).toBe('Sending to Daniel in 10 seconds.');
     expect(sendingLine('Daniel', 1)).toBe('Sending to Daniel in 1 second.');

@@ -1,4 +1,12 @@
-import type { Actor, ChatStage, CoffeeChat, StageEvent, StageTrigger, Suggestion } from '@orbit/core';
+import type {
+  Actor,
+  ChatStage,
+  CoffeeChat,
+  OutboundMessage,
+  StageEvent,
+  StageTrigger,
+  Suggestion,
+} from '@orbit/core';
 import {
   addBusinessDays,
   businessDaysBetween,
@@ -132,6 +140,58 @@ async function recordStageEvidence(chat: CoffeeChat, to: ChatStage, now: Date, a
   if (changed) await recomputePersonStrength(chat.personId, now);
 }
 
+/** How far along a chat is, for "the chat moved past what this message was for". The closed stages are past all of it. */
+const STAGE_RANK: Record<ChatStage, number> = {
+  identified: 0,
+  warming: 1,
+  outreach_sent: 2,
+  replied: 3,
+  scheduling: 4,
+  scheduled: 5,
+  completed: 6,
+  followed_up: 7,
+  nurturing: 8,
+  declined: 9,
+  no_response: 9,
+  archived: 9,
+};
+/** The stage a message of this kind leaves its chat in once it went out. */
+const LANDS_IN: Partial<Record<OutboundMessage['kind'], ChatStage>> = {
+  outreach: 'outreach_sent',
+  first_touch: 'outreach_sent',
+  warm_first_touch: 'outreach_sent',
+  bump: 'outreach_sent',
+  schedule: 'scheduling',
+  thank_you: 'followed_up',
+};
+
+/**
+ * A message opened in LinkedIn waits as "Did it go out?" until the student says so. When the chat moves to or past the
+ * stage that message would have put it in (a note said they talked, a reply came, the student moved the card), the
+ * question is moot: it goes, with the card that raised it, instead of sitting beside the next step (audit PL-15). It is
+ * not marked sent: Orbit never claims a message went out that nobody confirmed.
+ */
+async function retireHandOffs(chat: CoffeeChat, to: ChatStage, now: Date): Promise<void> {
+  const stale = await db.outbound
+    .where('personId')
+    .equals(chat.personId)
+    .filter((o) => {
+      if (o.status !== 'handed_off' || (o.chatId && o.chatId !== chat.id)) return false;
+      const lands = LANDS_IN[o.kind];
+      return !!lands && STAGE_RANK[to] >= STAGE_RANK[lands];
+    })
+    .toArray();
+  if (!stale.length) return;
+  const ids = new Set(stale.map((o) => o.id));
+  for (const o of stale) await db.outbound.update(o.id, { status: 'cancelled' });
+  const cards = await db.suggestions
+    .where('personId')
+    .equals(chat.personId)
+    .filter((c) => !!c.outboundMessageId && ids.has(c.outboundMessageId))
+    .toArray();
+  await retireSuggestions(cards, `stage:${to}`, now);
+}
+
 async function settleAfterStageChange(
   chat: CoffeeChat,
   to: ChatStage,
@@ -164,6 +224,7 @@ async function settleAfterStageChange(
     )
     .toArray();
   await retireSuggestions(open, `stage:${to}`, now);
+  await retireHandOffs(chat, to, now);
 }
 
 export async function applyStage(

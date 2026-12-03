@@ -110,6 +110,14 @@ describe('Add a note', () => {
     expect(box.labels?.[0]?.textContent).toBe('Your note');
   });
 
+  it('Save has room under it on every screen, so the floating morning brief never covers it (PL-16, NU-22)', async () => {
+    await open();
+    const row = q('capture-save')!.parentElement!;
+    expect(row.className).toContain('pb-28');
+    // not only on a phone: the brief's pill sits at the bottom right of a laptop screen too
+    expect(row.className).not.toContain('md:pb-0');
+  });
+
   it('the list of people can be narrowed by typing, and says when nobody matches (SH-34)', async () => {
     await open();
     expect(options()).toHaveLength(NAMES.length + 1);

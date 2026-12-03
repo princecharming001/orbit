@@ -17,8 +17,10 @@ export interface HomeStatus {
   ready: boolean;
   /** nobody in the account yet */
   empty: boolean;
-  /** how many people have a message waiting on the student today */
+  /** how many items wait on the student: the Drafts badge's number (engine/waiting.ts `count`) */
   waiting: number;
+  /** of those, the Send to many batches not approved yet: one item each, said as batches */
+  batches?: number;
   /** LinkedIn is in (an export uploaded, or connected live) */
   linkedin: boolean;
   /** Gmail (Google) is connected */
@@ -61,7 +63,8 @@ export async function readHomeStatus(userId: string, now: Date = new Date()): Pr
   const status: HomeStatus = {
     ready: true,
     empty: people === 0,
-    waiting: waiting.people,
+    waiting: waiting.count,
+    batches: waiting.batches.length,
     linkedin: integrations.some(
       (i) =>
         i.provider === 'linkedin_csv' ||
@@ -79,14 +82,22 @@ export async function readHomeStatus(userId: string, now: Date = new Date()): Pr
 
 const NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
-/** The optional line under the greeting: only when someone is waiting (what to connect is the strip's job). */
+/**
+ * The optional line under the greeting: only when a message is waiting (what to connect is the strip's job). It says
+ * the number the Drafts badge and the To send tab show, so the three never differ (audit PL-5). A Send to many batch
+ * not approved yet is one of them, said as a batch, never as its ninety messages (PL-7): "Six messages and one batch".
+ */
 export function homeStatusLine(status: HomeStatus): string | undefined {
   if (!status.ready || status.empty || status.waiting <= 0) return undefined;
-  const n = status.waiting;
-  const count = n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : String(n);
-  return n === 1
-    ? 'One person is waiting on a message from you.'
-    : `${count} people are waiting on a message from you.`;
+  const word = (n: number) => NUMBER_WORDS[n] ?? String(n);
+  const batches = Math.min(status.batches ?? 0, status.waiting);
+  const messages = status.waiting - batches;
+  const m = messages === 1 ? 'One message' : `${word(messages)} messages`;
+  const b = batches === 1 ? 'one batch' : `${word(batches).toLowerCase()} batches`;
+  if (!batches) return `${m} ${messages === 1 ? 'is' : 'are'} waiting for you in Drafts.`;
+  if (!messages)
+    return `${batches === 1 ? 'One batch is' : `${word(batches)} batches are`} waiting for you in Drafts.`;
+  return `${m} and ${b} are waiting for you in Drafts.`;
 }
 
 export function useHomeStatus(): HomeStatus {

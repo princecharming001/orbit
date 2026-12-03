@@ -47,6 +47,7 @@ import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
+import { lastTouch as lastTouchOf, lastWarmUpStep, linkedInConnectedWords } from '../../../engine/search';
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
 import { useSession } from '../../../state/session';
@@ -345,7 +346,15 @@ function Summary({ env }: { env: ResultEnvelope }) {
 function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; actions: CardActions }) {
   const { person, chat, facts, lastTouch, stageLabel, questions, summary, timeline, connections, notes } = r;
   const stage = chat ? STAGE_LABELS[chat.stage] : stageLabel;
-  const last = person.lastInteractionAt ? relDate(person.lastInteractionAt) : lastTouch;
+  // the same words as the People list and the person page: a last touch only when one was logged, else the warm-up
+  // step that was done, else the day they connected on LinkedIn (never "last contact" from a connect date, NU-13)
+  const touched = lastTouchOf(person);
+  const step = lastWarmUpStep(chat);
+  const last = touched
+    ? `last touch ${relDate(touched)}`
+    : step
+      ? `${step.words.toLowerCase()} ${relDate(step.at)}`
+      : (linkedInConnectedWords(person) ?? (lastTouch ? `last touch ${lastTouch}` : undefined));
   const role =
     person.currentTitle && person.currentOrganizationRaw
       ? `${person.currentTitle}, ${person.currentOrganizationRaw}`
@@ -363,9 +372,7 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
         chip={<Chip tone={stage ? 'accent' : 'neutral'}>{stage ?? closeness(person.strength)}</Chip>}
         sub={
           <LogoText person={person} size={13}>
-            {[role, r.nextMeeting ? `meeting ${r.nextMeeting}` : last ? `last contact ${last}` : undefined]
-              .filter(Boolean)
-              .join(' · ')}
+            {[role, r.nextMeeting ? `meeting ${r.nextMeeting}` : last].filter(Boolean).join(' · ')}
           </LogoText>
         }
         href={env.href ?? `/people/${person.id}`}

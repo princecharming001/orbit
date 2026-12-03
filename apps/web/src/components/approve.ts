@@ -31,6 +31,35 @@ export async function laterTime(
   return nextBatchOpen(from, zone, 'steady', seeded(draft.id.length * 13 + now.getUTCHours()));
 }
 
+/**
+ * "Sent to Daniel." once the message has gone, in place of the countdown (audit PL-25): the countdown is announced to
+ * a screen reader once, and this is the second and last thing it hears. It says it only when the message is really
+ * sent (a failure has its own message), checking for a few seconds after the time it was due.
+ */
+export function announceSent(
+  toast: Toaster,
+  draft: Pick<OutboundMessage, 'id' | 'channel'>,
+  name: string,
+  dueAt: number,
+): void {
+  const text = draft.channel === 'linkedin' ? `Sent to ${name} on LinkedIn.` : `Sent to ${name}.`;
+  let tries = 0;
+  const look = async () => {
+    const { db } = await import('../db/schema');
+    const row = await db.outbound.get(draft.id);
+    if (row?.status === 'sent') {
+      toast.push({ text, tone: 'good', about: sendAbout(draft.id), ttl: 3000 });
+      return;
+    }
+    // still on its way (the pager picks it up at its time) or taken back: look a few more times, then leave it
+    if (row && ['queued', 'sending', 'approved'].includes(row.status) && ++tries < 8) setTimeout(look, 1500);
+  };
+  setTimeout(look, Math.max(0, dueAt - Date.now()) + 1500);
+}
+
+/** The toast key a send's countdown and its "Sent" share, so the second replaces the first. */
+export const sendAbout = (draftId: string) => `send:${draftId}`;
+
 /** Write to the clipboard; true only when the browser confirmed the write. */
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -164,6 +193,7 @@ export async function runApproval(
     toast.push({
       text: sendingLine(name, Math.round(UNDO_WINDOW_MS / 1000)),
       live: { until, text: (secs) => sendingLine(name, secs) },
+      about: sendAbout(draft.id),
       ttl: Math.max(1000, until - Date.now()) + 1500,
       action: {
         label: 'Undo',
@@ -174,6 +204,7 @@ export async function runApproval(
         },
       },
     });
+    announceSent(toast, draft, name, until);
   } else if (r.status === 'scheduled') {
     // an account's email, approved on the server (plan 29 §B2.1): it goes after the undo window, or in their morning
     const soon = Date.parse(r.sendAt) - Date.now() <= 60_000;
@@ -192,7 +223,9 @@ export async function runApproval(
         : soon
           ? sendingLine(name, Math.max(0, Math.ceil((until - Date.now()) / 1000)))
           : `Approved. Gmail sends it to ${name} ${at}, in their morning.`,
-      ...(soon && !busy ? { live: { until, text: (secs: number) => sendingLine(name, secs) } } : {}),
+      ...(soon && !busy
+        ? { live: { until, text: (secs: number) => sendingLine(name, secs) }, about: sendAbout(draft.id) }
+        : {}),
       ttl: busy ? 10_000 : soon ? Math.max(1000, until - Date.now()) + 1500 : 10_000,
       action: {
         label: soon && !busy ? 'Undo' : 'Stop it',
@@ -203,6 +236,7 @@ export async function runApproval(
         },
       },
     });
+    if (soon && !busy) announceSent(toast, draft, name, until);
   } else
     toast.push({
       text: draft.channel === 'linkedin' ? `Sent to ${name} on LinkedIn.` : `Sent to ${name}.`,

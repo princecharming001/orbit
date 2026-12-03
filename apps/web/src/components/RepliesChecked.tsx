@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import {
   checkedAgo,
-  checkingReplies,
+  checkingRepliesAskedFor,
   checkReplies,
   type ReplyCheckState,
   replyCheckKey,
@@ -77,11 +77,14 @@ export function RepliesChecked({
   className,
   onChecked,
   more,
+  checkNow = true,
 }: {
   fallback?: string;
   className?: string;
   onChecked?: () => Promise<void> | void;
   more?: ReactNode;
+  /** the Check now button; one page has it (Drafts, which rebuilds its cards), the others only say when it last looked */
+  checkNow?: boolean;
 }) {
   const { user, userId } = useSession();
   // an Orbit account's Google is what the server says, as on Settings' Google row: asked again when it changes
@@ -92,8 +95,9 @@ export function RepliesChecked({
     async () => (userId ? ((await db.kv.get(replyCheckKey(userId)))?.value as ReplyCheckState) : undefined),
     [userId],
   );
-  const [reading, setReading] = useState(checkingReplies());
-  useEffect(() => watchReplyCheck(() => setReading(checkingReplies())), []);
+  // only a check the student asked for turns the line into "Checking"; Orbit's own checks just move the time (PL-36)
+  const [reading, setReading] = useState(checkingRepliesAskedFor());
+  useEffect(() => watchReplyCheck(() => setReading(checkingRepliesAskedFor())), []);
   // the page's own work after the check (Drafts rebuilding its cards) is part of "checking" to the student
   const [after, setAfter] = useState(false);
   const checking = reading || after;
@@ -185,15 +189,17 @@ export function RepliesChecked({
           </Link>
         </span>
       )}
-      <LinePill
-        icon={RefreshCw}
-        spinning={checking}
-        disabled={checking}
-        onClick={() => void check()}
-        data-testid="replies-check-now"
-      >
-        Check now
-      </LinePill>
+      {checkNow && (
+        <LinePill
+          icon={RefreshCw}
+          spinning={checking}
+          disabled={checking}
+          onClick={() => void check()}
+          data-testid="replies-check-now"
+        >
+          Check now
+        </LinePill>
+      )}
       {more}
     </span>
   );

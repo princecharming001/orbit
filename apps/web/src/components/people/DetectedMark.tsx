@@ -18,14 +18,14 @@ export function DetectedMark({ chat, firstName }: { chat: CoffeeChat; firstName:
   const not = async () => {
     const undo = await markNotNetworking(user, chat);
     toast.push({
-      text: `Archived. Orbit will not add ${firstName} to your pipeline from this again.`,
+      text: `Archived. Orbit will not add ${firstName} to your board from this again.`,
       action: { label: 'Undo', onClick: () => void undoNotNetworking(user, undo) },
       ttl: 8000,
     });
   };
   return (
     <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-3" data-testid="person-detected">
-      <span title="Orbit put this on your pipeline from what it read. You did not add it">{label}</span>
+      <span title="Orbit put this on your board from what it read. You did not add it">{label}</span>
       <span aria-hidden>·</span>
       <button
         type="button"

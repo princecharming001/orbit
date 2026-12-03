@@ -75,7 +75,7 @@ import { loadPersonHistory } from '../engine/personHistory';
 import { moveChatGuarded, undoStageMove } from '../engine/pipeline';
 import { personSummary, toYou } from '../engine/prep';
 import { SUMMARY_RULES_AT } from '../engine/repair';
-import { lastTouch } from '../engine/search';
+import { lastTouch, lastWarmUpStep, linkedInConnectedWords } from '../engine/search';
 import { useSources } from '../engine/sources';
 import { pullUntilHere } from '../engine/sourcing';
 import { conversationCounts, groupTimeline, type TimelineRow } from '../engine/timeline';
@@ -119,18 +119,20 @@ function positionLine(
 }
 
 /**
- * "Last touch 3 days ago", or "Connected on LinkedIn Mar 27" when accepting a connection is all there has been: a
- * connection is not a conversation.
+ * "Last touch 3 days ago"; else the warm-up step that was done ("Followed them on LinkedIn 2 days ago"); else "Connected
+ * on LinkedIn in March 2024" when accepting a connection is all there has been: a connection is not a conversation, and
+ * the People list and the chat say it in the same words (engine/search.ts, audit NU-13, PL-24).
  */
 function lastTouchLabel(
   person: Pick<Person, 'lastInteractionAt' | 'linkedinConnectedOn'>,
   tps: { kind: string }[],
+  chat?: Parameters<typeof lastWarmUpStep>[0],
 ): string {
-  const talked = tps.some((t) => t.kind !== 'linkedin_connected');
-  if (!talked && person.linkedinConnectedOn)
-    return `Connected on LinkedIn ${shortDate(person.linkedinConnectedOn).replace(/, \d{4}$/, '')}`;
-  if (!talked) return 'Not in touch yet';
-  return `Last touch ${relDate(person.lastInteractionAt)}`;
+  const talked = tps.some((t) => t.kind !== 'linkedin_connected' && t.kind !== 'linkedin_engaged');
+  if (talked) return `Last touch ${relDate(person.lastInteractionAt)}`;
+  const step = lastWarmUpStep(chat);
+  if (step) return `${step.words} ${relDate(step.at)}`;
+  return linkedInConnectedWords(person) ?? 'Not in touch yet';
 }
 
 const shortDate = (iso: string) =>
@@ -709,9 +711,9 @@ export function PersonPage() {
                 className="inline-flex items-center gap-1.5 whitespace-nowrap"
                 title={`How well you know them, from how often and how recently you have emailed, met and written notes: ${Math.round(person.strength * 100)} of 100. It grows as you talk.`}
               >
-                Closeness {closenessWord(person.strength)}
+                How close: {closenessWord(person.strength)}
               </span>
-              <span className="whitespace-nowrap">{lastTouchLabel(person, tps)}</span>
+              <span className="whitespace-nowrap">{lastTouchLabel(person, tps, chat)}</span>
             </div>
             {chat && (chat.stage === 'scheduled' || nextEvent) && (
               <div

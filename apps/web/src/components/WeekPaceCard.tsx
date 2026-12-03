@@ -16,8 +16,8 @@ const DAY_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const weekdayOf = (key: string) => new Date(`${key}T00:00:00Z`).getUTCDay();
 
 /**
- * The week setup ended in has fewer working days left, so its count is a share of the student's goal ("0 of 1"
- * while Settings says 4 a week). Say so in one line, so the two numbers do not look like a mistake.
+ * The week setup ended in has fewer working days left, so the plan for it is smaller than the student's goal (1
+ * message while Settings says 4 a week). The card shows the goal; this one line says why the week asks for less.
  */
 export function shortWeek(pace: Pick<WeekPace, 'target'>, goal: number | undefined): string | undefined {
   if (!goal || pace.target <= 0 || pace.target >= goal) return undefined;
@@ -42,15 +42,19 @@ function useGrown(): boolean {
 export function WeekPaceCard({
   pace,
   line,
-  goal,
+  target: saved,
 }: {
   pace: WeekPace;
   line: string;
-  /** the student's own weekly target (Settings, Goals): the card's count is cut below it in the week setup ended */
-  goal?: number;
+  /**
+   * The weekly goal the student saved (Settings > Goals). The number shown is always this one: `pace.target` is cut to
+   * the working days left in the first week, which read as a second, smaller goal ("0 of 2" next to "4 a week"); the
+   * first week says why it is shorter instead.
+   */
+  target?: number;
 }) {
   const grown = useGrown();
-  const target = pace.target;
+  const target = saved ?? pace.target;
   const pct = target ? Math.min(1, pace.sent / target) : 0;
   const tick = target ? Math.min(1, pace.expected / target) : 0;
   const status = STATUS[pace.status];
@@ -64,9 +68,9 @@ export function WeekPaceCard({
             {pace.sent}
             {target > 0 && <span className="text-[14px] text-ink-3"> of {target}</span>}
           </div>
-          {shortWeek(pace, goal) && (
+          {shortWeek(pace, saved) && (
             <div className="text-[12px] text-ink-3 mt-0.5" data-testid="morning-pace-short">
-              {shortWeek(pace, goal)}
+              {shortWeek(pace, saved)}
             </div>
           )}
         </div>

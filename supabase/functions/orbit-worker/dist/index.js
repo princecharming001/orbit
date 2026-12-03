@@ -15003,6 +15003,7 @@ var SCHOOL_SHORT = {
   "universidad de los andes": "Los Andes",
   "london school of economics and political science": "LSE"
 };
+var KIND_OF_SCHOOL = /\b(community|technical|junior|city|career|business|art|arts|design|music|medical|nursing|theological|bible|baptist|christian|catholic|lutheran|methodist|maritime|military|naval|agricultural|polytechnic|liberal arts)$/i;
 function schoolShort(school) {
   const t = (school ?? "").replace(/\s+/g, " ").trim();
   if (!t) return "";
@@ -15016,7 +15017,7 @@ function schoolShort(school) {
   const of = t.match(/^(?:The )?University of ([A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*?)(?:,.*| at .*| in .*)?$/);
   if (of) return of[1];
   const suffix = t.match(/^(?:The )?(.+?) (?:University|College)$/);
-  if (suffix && suffix[1].length >= 3) return suffix[1];
+  if (suffix && suffix[1].length >= 3 && !KIND_OF_SCHOOL.test(suffix[1])) return suffix[1];
   return t;
 }
 var FUNCTION_LABEL = {

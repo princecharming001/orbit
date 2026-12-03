@@ -1,5 +1,5 @@
 /**
- * CH-25: the line under the greeting ("Six people are waiting on a message from you") counts what the Drafts badge
+ * CH-25, PL-5: the line under the greeting ("Six messages are waiting for you in Drafts") counts what the Drafts badge
  * counts (engine/waiting.ts), so the two never tell the student different things.
  */
 import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
@@ -74,10 +74,12 @@ describe('the home line and the Drafts badge agree (CH-25)', () => {
     // a card for A, a draft for B, a hand-off for C: three people, and the badge counts three messages
     expect(await waitingCount(U, NOW)).toBe(3);
     expect(status.waiting).toBe(3);
-    expect(homeStatusLine(status)).toBe('Three people are waiting on a message from you.');
+    expect(homeStatusLine(status)).toBe('Three messages are waiting for you in Drafts.');
   });
 
-  it('leaves out the drafts of a batch nobody approved yet, as the badge does', async () => {
+  // PL-7 (changed by the coordinator): the batch is one item on the badge now, so the line says it as a batch too; it
+  // used to be left out, and the line said one message while the Drafts banner said two were not approved
+  it('says a batch nobody approved yet as one batch, the way the badge counts it', async () => {
     await db.people.bulkAdd([person('a'), person('b'), person('c')]);
     await db.suggestions.add(card('s1', 'a'));
     await db.outbound.bulkAdd([draft('o1', 'b'), draft('o2', 'c')]);
@@ -91,8 +93,32 @@ describe('the home line and the Drafts badge agree (CH-25)', () => {
       pace: 'steady',
     });
     const status = await readHomeStatus(U, NOW);
-    expect(await waitingCount(U, NOW)).toBe(1);
-    expect(status.waiting).toBe(1);
-    expect(homeStatusLine(status)).toBe('One person is waiting on a message from you.');
+    // the card and the batch of two
+    expect(await waitingCount(U, NOW)).toBe(2);
+    expect(status.waiting).toBe(2);
+    expect(status.batches).toBe(1);
+    expect(homeStatusLine(status)).toBe('One message and one batch are waiting for you in Drafts.');
+  });
+
+  it('only batches waiting reads as batches', () => {
+    const s = { ready: true, empty: false, linkedin: true, gmail: true, demo: false };
+    expect(homeStatusLine({ ...s, waiting: 1, batches: 1 })).toBe('One batch is waiting for you in Drafts.');
+    expect(homeStatusLine({ ...s, waiting: 3, batches: 2 })).toBe(
+      'One message and two batches are waiting for you in Drafts.',
+    );
+    expect(homeStatusLine({ ...s, waiting: 2, batches: 2 })).toBe(
+      'Two batches are waiting for you in Drafts.',
+    );
+  });
+
+  it('PL-5: two messages for one person are two messages on the home line, as on the badge and the tab', async () => {
+    await db.people.bulkAdd([person('a'), person('b')]);
+    // a card for A, and a draft the student started for A too, and a draft for B
+    await db.suggestions.add(card('s1', 'a'));
+    await db.outbound.bulkAdd([draft('o1', 'a'), draft('o2', 'b')]);
+    const status = await readHomeStatus(U, NOW);
+    expect(await waitingCount(U, NOW)).toBe(3);
+    expect(status.waiting).toBe(3);
+    expect(homeStatusLine(status)).toBe('Three messages are waiting for you in Drafts.');
   });
 });

@@ -21,7 +21,8 @@ interface Group {
 }
 
 /** What a company's count says it counts: the people with a chat here, not everyone the student knows there. */
-export const companyCount = (n: number) => `${n} in your pipeline`;
+/** "5 people": how many of them are on the board at a company (plain words, not "in your pipeline", PL-26/NU-16). */
+export const companyCount = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
 
 /** The line under the page's title in this view: how many chats, at how many companies (audit PP-26). */
 export function companiesSummary(rows: ChatRow[]): string {

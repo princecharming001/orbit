@@ -389,6 +389,8 @@ describe('the warm-up on the person’s page', () => {
     const chat = (await db.chats.where('personId').equals(P).first())!;
     expect(chat.stage).toBe('identified');
     expect(toasts()).toContain('Stopped the warm-up for Priya. Nothing more will be done on LinkedIn.');
+    // PL-23: the toast that said "Stopping" (with its Undo) is replaced, not left beside the new one
+    expect(toasts()).not.toContain('Stopping the warm-up');
     expect(q('warmup-stopped-line')?.textContent).toBe('You stopped this warm-up.');
   }, 30_000);
 

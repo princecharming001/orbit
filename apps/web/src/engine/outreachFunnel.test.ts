@@ -7,7 +7,7 @@
 import type { CalendarEvent, CoffeeChat, EmailMessage, OutboundMessage } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
-import { outreachFunnel } from './callsWeek';
+import { FUNNEL_NOTE, outreachFunnel } from './callsWeek';
 
 const NOW = new Date('2026-12-02T09:00:00Z');
 const HOUR = 3_600_000;
@@ -149,5 +149,27 @@ describe('outreachFunnel', () => {
       isCoffeeChat: true,
     } as CalendarEvent);
     expect(await outreachFunnel(USER, NOW)).toEqual({ wrote: 2, replied: 1, booked: 1 });
+  });
+
+  it('PL-4: replies from chats started outside Orbit are not in the strip, and the note under it says what is counted', async () => {
+    // one message sent through Orbit with no reply; a chat on the board that replied to a message sent elsewhere
+    await db.outbound.bulkPut([sent('o1', 'p_orbit', 48)]);
+    await db.chats.put({
+      id: 'c_elsewhere',
+      userId: USER,
+      personId: 'p_elsewhere',
+      stage: 'replied',
+      stageEnteredAt: at(30),
+      lastInboundAt: at(30),
+      source: 'detected',
+      goalTags: [],
+      bumpCount: 0,
+      priority: 2,
+      createdAt: at(300),
+      updatedAt: at(30),
+    } as CoffeeChat);
+    expect(await outreachFunnel(USER, NOW)).toEqual({ wrote: 1, replied: 0, booked: 0 });
+    expect(FUNNEL_NOTE).toMatch(/through Orbit/);
+    expect(FUNNEL_NOTE).not.toMatch(/—|!/);
   });
 });

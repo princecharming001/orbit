@@ -94,8 +94,52 @@ export function rankPeople<P extends Person>(people: P[], query: string, limit =
  */
 export function lastTouch(p: Person): string | undefined {
   const b = p.strengthBreakdown;
-  if (!b) return p.lastInteractionAt;
+  if (!b) {
+    // before closeness is worked out, the connect date can sit in "last interaction": it is the one thing on that day
+    // (a single interaction, on the day they connected), so it is not a touch (audit NU-13)
+    const day = p.linkedinConnectedOn?.slice(0, 10);
+    if (day && p.lastInteractionAt?.slice(0, 10) === day && (p.interactionCount ?? 0) <= 1) return undefined;
+    return p.lastInteractionAt;
+  }
   return b.lastConversationAt ?? (interactionCount(b.counts) > 0 ? p.lastInteractionAt : undefined);
+}
+
+/** "March 2024": the month a LinkedIn connection began, or undefined for a date that is not one. */
+function monthAndYear(iso: string | undefined): string | undefined {
+  if (!iso || !/^\d{4}-\d{2}/.test(iso) || Number.isNaN(Date.parse(iso))) return undefined;
+  // a bare date ("2024-03-27") is a day, not a moment: read it in UTC so it never slips to the day before
+  return new Date(iso).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+/**
+ * What a LinkedIn connect date says, and no more: "Connected on LinkedIn in March 2024". Accepting a connection is not
+ * meeting someone and not being in touch, so nothing built from this date says "met" or "contact" (audit NU-13). The
+ * People list, the person page and the chat's cards all say it this way.
+ */
+export function linkedInConnectedWords(p: Pick<Person, 'linkedinConnectedOn'>): string | undefined {
+  const when = monthAndYear(p.linkedinConnectedOn);
+  return when ? `Connected on LinkedIn in ${when}` : undefined;
+}
+
+const WARM_UP_DONE: Record<string, string> = {
+  view_profile: 'Viewed their LinkedIn',
+  react_post: 'Liked their post',
+  comment_post: 'Commented on their post',
+  follow: 'Followed them on LinkedIn',
+};
+
+/**
+ * The newest warm-up step the student (or Orbit for them) did on LinkedIn, in plain words with its time: "Followed
+ * them on LinkedIn" and the day. It is a touch even when no message was sent, so a warm-up that was stopped after two
+ * steps never reads "last touch: never" (audit PL-24).
+ */
+export function lastWarmUpStep(
+  chat: { warmUp?: { actions: { kind: string; doneAt?: string }[] } } | undefined,
+): { words: string; at: string } | undefined {
+  const done = (chat?.warmUp?.actions ?? [])
+    .filter((a): a is { kind: string; doneAt: string } => !!a.doneAt)
+    .sort((a, b) => b.doneAt.localeCompare(a.doneAt))[0];
+  return done ? { words: WARM_UP_DONE[done.kind] ?? 'Engaged on LinkedIn', at: done.doneAt } : undefined;
 }
 
 export type PeopleFilter =
@@ -107,6 +151,29 @@ export type PeopleFilter =
   | 'recruiters'
   | 'quiet'
   | 'hidden';
+/**
+ * How many people each choice of the People filter holds, so every choice says so and not one alone (audit PL-37).
+ * `known` is the list the other choices read, `everyone` the pool "Hidden" reads (it holds the hidden people too).
+ */
+export function filterCounts<P extends Person>(
+  known: P[],
+  everyone: P[],
+  opts: { activeChat: Set<string>; targetNames: Set<string>; quiet?: Set<string> },
+): Record<PeopleFilter, number> {
+  const n = (filter: PeopleFilter) =>
+    filterPeople(filter === 'hidden' ? everyone : known, { ...opts, filter }).length;
+  return {
+    all: n('all'),
+    alumni: n('alumni'),
+    strong: n('strong'),
+    chats: n('chats'),
+    targets: n('targets'),
+    recruiters: n('recruiters'),
+    quiet: n('quiet'),
+    hidden: n('hidden'),
+  };
+}
+
 /** `open`: the people with an open chat first, in the order of the pipeline, then everyone else by closeness. */
 export type PeopleSort = 'open' | 'strength' | 'recent' | 'name';
 
