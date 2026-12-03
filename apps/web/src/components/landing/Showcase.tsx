@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { demoFace } from '../../engine/demoFaces';
 import { Avatar, Chip, cx } from '../../ui';
 import { useDeckSwipe } from '../../ui/Deck';
-import { STAGE_COLOR } from '../people/shared';
+import { STAGE_COLOR } from '../people/stageColor';
 
 /**
  * The landing page's still pictures of the product: Drafts, the board and the Prep deck, drawn with the app's own

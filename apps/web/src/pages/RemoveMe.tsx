@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Logo } from '../components/AppShell';
+import { Logo } from '../components/Logo';
 import { removeMe } from '../integrations/researchProxy';
 import { Button, Input, Label } from '../ui';
 import { checkRemoveMe } from './removeMeCheck';

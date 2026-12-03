@@ -1,17 +1,17 @@
 import { Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { ChatEngineProvider } from './chat/engineContext';
+import { ChatEngineOverride } from './chat/engineOverride';
 import type { ChatEngine } from './chat/types';
-import { ChatWithPanel } from './chat/ui/ChatWithPanel';
-import { AppShell } from './components/AppShell';
-import { AccountSync } from './components/account/AccountSync';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { StorageNotice } from './components/StorageNotice';
 import { LegacyRedirect } from './legacyRoutes';
-import { AuthApp } from './pages/AuthApp';
-import { AuthDone } from './pages/AuthDone';
 import {
+  AccountSync,
+  AppShellRoot,
+  AuthApp,
+  AuthDone,
   ChatsPage,
+  ChatWithPanel,
   CompanyPage,
   Discover,
   FriendsPage,
@@ -33,6 +33,7 @@ import { NotFoundPage } from './pages/NotFound';
 import { onboardingPath } from './pages/onboardingPath';
 import { RouteTitle } from './RouteTitle';
 import { SessionProvider, useSession } from './state/session';
+import { useAccount } from './state/useAccount';
 import { Spinner, ToastProvider } from './ui';
 
 function Gate({ children }: { children: React.ReactNode }) {
@@ -67,8 +68,30 @@ function Home() {
     return loc.pathname === '/' ? <Landing /> : <Navigate to="/" replace state={{ from: loc.pathname }} />;
   return (
     <Gate>
-      <AppShell />
+      {/* the app's code is downloaded after the landing page's: meanwhile the page's own background, never a blank screen */}
+      <Suspense fallback={<AppLoading />}>
+        <AppShellRoot />
+      </Suspense>
     </Gate>
+  );
+}
+
+function AppLoading() {
+  return (
+    <div className="h-full bg-page flex items-center justify-center" data-testid="app-loading">
+      <Spinner />
+    </div>
+  );
+}
+
+/** Account sync runs only in a build with Orbit accounts and only while signed in: nothing else downloads its code. */
+function AccountSyncWhenSignedIn() {
+  const account = useAccount();
+  if (!account.mode || !account.signedIn) return null;
+  return (
+    <Suspense fallback={null}>
+      <AccountSync />
+    </Suspense>
   );
 }
 
@@ -82,9 +105,9 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
   return (
     <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '')}>
       <SessionProvider>
-        <ChatEngineProvider engine={chatEngine}>
+        <ChatEngineOverride engine={chatEngine}>
           <ToastProvider>
-            <AccountSync />
+            <AccountSyncWhenSignedIn />
             {/* the tab's title follows the page ("People, Orbit") */}
             <RouteTitle />
             {/* the browser ran out of space, or another tab changed the database: said plainly, with Reload */}
@@ -140,7 +163,7 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
               </RoutesBoundary>
             </Suspense>
           </ToastProvider>
-        </ChatEngineProvider>
+        </ChatEngineOverride>
       </SessionProvider>
     </BrowserRouter>
   );

@@ -8,7 +8,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Laptop } from 'lucide-react';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Logo } from '../components/AppShell';
+import { Logo } from '../components/Logo';
 import { savedProfiles } from '../engine/account';
 import { DEMO_USER_ID } from '../engine/demo';
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';

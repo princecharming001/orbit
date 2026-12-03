@@ -2,7 +2,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
-import * as logoQueue from '../engine/logoQueue';
+// wantCompanyLogo lives in logoWant (the landing page's tiles use it without the queue's engine, SH-02); logoQueue re-exports it
+import * as logoWant from '../engine/logoWant';
 import { CompanyLogo, NoCompanyIcon, PersonCompanyLogo } from './CompanyLogo';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -100,7 +101,7 @@ describe('CompanyLogo', () => {
   });
 
   it('a well-known university shows the logo shipped with the app until LinkedIn answers, and asks LinkedIn', async () => {
-    const asked = vi.spyOn(logoQueue, 'wantCompanyLogo');
+    const asked = vi.spyOn(logoWant, 'wantCompanyLogo');
     const { host, unmount } = await mount(<CompanyLogo name="UC Berkeley" size={22} />);
     const img = host.querySelector('img')!;
     expect(img.getAttribute('src')).toMatch(/\/logos\/berkeley\.png$/);
@@ -132,7 +133,7 @@ describe('CompanyLogo', () => {
   });
 
   it('never makes a logo up: no name turned into a ".com", no work address, no icon service for a company', async () => {
-    const asked = vi.spyOn(logoQueue, 'wantCompanyLogo');
+    const asked = vi.spyOn(logoWant, 'wantCompanyLogo');
     const images: string[] = [];
     const real = globalThis.Image;
     globalThis.Image = class extends real {

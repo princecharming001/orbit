@@ -15,6 +15,7 @@ import {
   researchBlocker,
   startResearch,
 } from '../../engine/deepResearch';
+import { iconKnownMissing, noteIconMissing } from '../../engine/logoImage';
 import { type Claim, type DossierView, dossierView, getDossier, researchPerson } from '../../engine/research';
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
@@ -62,7 +63,9 @@ function host(url?: string): string | undefined {
 function SiteIcon({ url, size = 14 }: { url?: string; size?: number }) {
   const h = host(url);
   const [failed, setFailed] = useState(false);
-  if (!h || failed) return <Globe size={size} className="text-ink-3 shrink-0" aria-hidden />;
+  // a site the icon service had no icon for on an earlier visit is not asked again (kept a week, engine/logoImage)
+  if (!h || failed || iconKnownMissing(h))
+    return <Globe size={size} className="text-ink-3 shrink-0" aria-hidden />;
   return (
     <img
       src={companyLogoUrl(h)}
@@ -73,7 +76,10 @@ function SiteIcon({ url, size = 14 }: { url?: string; size?: number }) {
       loading="lazy"
       referrerPolicy="no-referrer"
       className="shrink-0 rounded-[3px]"
-      onError={() => setFailed(true)}
+      onError={() => {
+        noteIconMissing(h);
+        setFailed(true);
+      }}
     />
   );
 }

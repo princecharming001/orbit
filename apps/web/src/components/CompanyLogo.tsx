@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
 import { db } from '../db/schema';
 import { bundledLogo } from '../engine/logoImage';
-import { wantCompanyLogo } from '../engine/logoQueue';
+import { wantCompanyLogo } from '../engine/logoWant';
 import { linkedInImageExpired } from '../engine/photos';
 import { cx } from '../ui';
 
