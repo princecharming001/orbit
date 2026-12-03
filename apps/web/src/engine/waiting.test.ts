@@ -130,8 +130,8 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
     });
     expect(w.cards.map((s) => s.id)).toEqual(['s1']);
     expect(w.started.map((o) => o.id)).toEqual(['o-mine']);
-    // the batch says two messages, its own
-    expect(w.batches).toEqual([{ id: 'batch1', name: '4 people, Oct 6', unsent: 2 }]);
+    // the batch says four messages, as its page lists them; the borrowed two are still a card and a started draft
+    expect(w.batches).toEqual([{ id: 'batch1', name: '4 people, Oct 6', unsent: 4 }]);
     // the card, the started draft and the batch
     expect(w.count).toBe(3);
   });

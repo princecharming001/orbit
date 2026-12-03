@@ -96,8 +96,10 @@ export function waitingFrom(input: {
   const byId = new Map(input.outbound.map((o) => [o.id, o]));
   for (const b of batches) {
     if (now.getTime() - Date.parse(b.createdAt) > BATCH_DAYS * 86_400_000) continue;
-    const unsent = ownOf(b).filter((id) => byId.get(id)?.status === 'draft').length;
-    if (unsent) waitingBatches.push({ id: b.id, name: b.name, unsent });
+    const waitingIn = (ids: string[]) => ids.filter((id) => byId.get(id)?.status === 'draft').length;
+    // listed only while it has messages of its own; the number is the messages the batch page lists (a draft it
+    // borrowed is one of them), so the Drafts line and the page it opens say the same
+    if (waitingIn(ownOf(b))) waitingBatches.push({ id: b.id, name: b.name, unsent: waitingIn(b.draftIds) });
   }
   const people = new Set<string>();
   for (const s of forToday) if (s.personId) people.add(s.personId);
