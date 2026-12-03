@@ -1,8 +1,14 @@
 import { ChatEngineProvider } from '../chat/engineContext';
 import { useChatEngineOverride } from '../chat/engineOverride';
 import { ChatWithPanel } from '../chat/ui/ChatWithPanel';
+import { installOutboxHooks } from '../engine/serverSync';
+import { isAccountMode } from '../integrations/orbitApi';
 import { AppShell } from './AppShell';
 import { AccountSync } from './account/AccountSync';
+
+// With Orbit accounts the student's tables are watched for changes to send up from the moment the app opens (main.tsx
+// does it earlier for a student already signed in; a sign-in in another tab is caught here). Installed once.
+if (isAccountMode()) installOutboxHooks();
 
 /**
  * The signed-in app as one piece that is downloaded when someone starts the demo, opens setup or signs in, and not

@@ -8,9 +8,9 @@ import { CURRENT_USER_KEY } from './db/currentUser';
 import { db } from './db/schema';
 import { installErrorReporting } from './errorReport';
 import { framedByAnotherSite, showOpenOrbitLink } from './frameGuard';
-import { isAccountMode, loadSession } from './integrations/orbitApi';
+import { isAccountMode, isSignedIn, loadSession } from './integrations/orbitApi';
 import { loadPrefs } from './integrations/prefs';
-import { loadApp } from './pages/lazyPages';
+import { loadApp, loadLanding } from './pages/lazyPages';
 import { watchForNewVersion } from './staleTab';
 import './styles/index.css';
 
@@ -30,19 +30,6 @@ function startup(): void {
 
   // A tab left open across a deploy loads the new version when the student comes back to it (src/staleTab.ts)
   if (import.meta.env.PROD && !navigator.webdriver) watchForNewVersion();
-
-  // A student who is already signed in opens straight into the app, whose code is not part of this first download:
-  // it starts now, beside the page starting, instead of after the first screen has found out who is signed in. The
-  // landing page and the pages before sign-in do not need it, so they do not ask for it.
-  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-  const path = location.pathname.startsWith(base)
-    ? location.pathname.slice(base.length) || '/'
-    : location.pathname;
-  if (!/^\/(welcome|login|remove-me|auth|onboarding)(\/|$)/.test(path))
-    void db.kv
-      .get(CURRENT_USER_KEY)
-      .then((row) => (row ? loadApp() : undefined))
-      .catch(() => undefined);
 
   // End-to-end tests drive live changes (someone new, a stage change) through the same database the app reads.
   if (navigator.webdriver) (window as unknown as { __orbitDb: typeof db }).__orbitDb = db;
@@ -76,6 +63,30 @@ async function chatEngine(): Promise<ChatEngine | undefined> {
   return createFakeChatEngine({ mode: fake.mode });
 }
 
+/**
+ * What this visit draws first, downloaded while the page starts and waited for before it is drawn, so the start-up
+ * splash gives way to the screen itself and not to a spinner first. A student who is already signed in opens straight
+ * into the app, whose code is not part of the first download; anyone else at the front door gets the landing page,
+ * which is small and is asked for at once (on a first visit the browser has yet to create the database, a second or
+ * more on a phone). Log in, setup and the sign-in hand-backs ask for neither. Never an error: a file that cannot be had
+ * is left to the page's own message.
+ */
+function firstScreen(): Promise<unknown> {
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+  const path = location.pathname.startsWith(base)
+    ? location.pathname.slice(base.length) || '/'
+    : location.pathname;
+  // with no connection nothing can be fetched, and waiting for it would hold the splash for good
+  if (navigator.onLine === false || /^\/(login|remove-me|auth|onboarding)(\/|$)/.test(path))
+    return Promise.resolve();
+  const landing = path === '/' || path === '/welcome' ? loadLanding() : undefined;
+  if (path === '/welcome') return landing!.catch(() => undefined);
+  return db.kv
+    .get(CURRENT_USER_KEY)
+    .then((row) => (row ? loadApp() : landing))
+    .catch(() => undefined);
+}
+
 // Local prefs (API key, client id, AI settings) live in IndexedDB; load them before the first render
 // so synchronous readers see them.
 // Account mode only: the stored Orbit session (its refresh token), and the hooks that queue the student's own changes
@@ -83,6 +94,10 @@ async function chatEngine(): Promise<ChatEngine | undefined> {
 async function account(): Promise<void> {
   if (!isAccountMode()) return;
   await loadSession().catch(() => undefined);
+  // The sync engine is among the largest parts of the app, and only a student who is already signed in has changes to
+  // queue at the start: a visitor who is not does not download it. It watches the tables from the moment sign-in ends
+  // (pages/AuthDone.tsx) or the app opens (components/AppShellRoot.tsx).
+  if (!isSignedIn()) return;
   const { installOutboxHooks } = await import('./engine/serverSync');
   installOutboxHooks();
 }
@@ -98,6 +113,7 @@ else {
       .then(liveKey),
     chatEngine(),
     account(),
+    firstScreen(),
   ]).then(([, engine]) => {
     ReactDOM.createRoot(document.getElementById('root')!).render(
       <React.StrictMode>

@@ -29,6 +29,8 @@ const load = {
   AuthDone: whenOnline(() => import('./AuthDone').then((m) => ({ default: m.AuthDone }))),
 };
 export const Landing = lazy(load.Landing);
+/** Start the landing page's download without drawing it (main.tsx does, beside the page starting). */
+export const loadLanding = load.Landing;
 export const LogInPage = lazy(load.LogInPage);
 export const RemoveMePage = lazy(load.RemoveMePage);
 export const Onboarding = lazy(load.Onboarding);

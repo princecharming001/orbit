@@ -53,8 +53,9 @@ export function Landing() {
   const user = resolving ? undefined : (stored?.user ?? undefined);
   const [busy, setBusy] = useState<string | undefined>();
   const toast = useToast();
-  // Once the page is up and the browser idle, on a connection that is not slow or metered, the code behind the buttons
-  // downloads in the background; otherwise it waits for a press (or the pointer arriving on a button).
+  // A visitor who stays on the page (not one who leaves within seconds) on a connection that is not slow or metered has
+  // the code behind the buttons downloaded in the background, once the browser is idle, so the demo and setup open
+  // quickly; otherwise it waits for a press (or the pointer arriving on a button).
   useEffect(() => {
     if (!import.meta.env.PROD) return;
     const c = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
@@ -62,7 +63,7 @@ export function Landing() {
     const w = window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
     const t = setTimeout(
       () => (w.requestIdleCallback ? w.requestIdleCallback(warm, { timeout: 4000 }) : warm()),
-      1500,
+      6000,
     );
     return () => clearTimeout(t);
   }, []);
