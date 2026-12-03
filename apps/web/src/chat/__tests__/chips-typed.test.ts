@@ -4,8 +4,8 @@
  * listed with the tool they reach so a chip and its words cannot drift apart unseen.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db, wipeDatabase } from '../../db/schema';
 import { firstRunChips, withFirstStep } from '../../components/onboarding/firstStep';
+import { db, wipeDatabase } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
 import { clearPrefs } from '../../integrations/prefs';
 import { CHIPS, homeChips, resolveChip } from '../agent/chips';

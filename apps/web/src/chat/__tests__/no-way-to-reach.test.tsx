@@ -5,6 +5,7 @@
 import type { Person, User } from '@orbit/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NeedWayToReach } from '../../components/NeedWayToReach';
 import { db, wipeDatabase } from '../../db/schema';
@@ -12,7 +13,6 @@ import { createLocalUser } from '../../engine/account';
 import { composeDraft } from '../../engine/drafts';
 import { canReach, readWayToReach, saveWayToReach } from '../../engine/reach';
 import { setOrbitApiBaseForTests } from '../../integrations/orbitApi';
-import { MemoryRouter } from 'react-router-dom';
 import { execute, modelResult } from '../registry';
 import { NeedsWayCard } from '../ui/cards/NeedsWay';
 import { readText } from '../ui/cards/shapes';
