@@ -124,6 +124,9 @@ function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
  * The board: one column per stage, a card per chat. Drag a card to another column, or use its Move to menu. On a
  * narrow box the stages stack, and the empty ones are named in one line above them instead of taking room.
  */
+/** Cards a column draws before "Show N more": a stage with hundreds of chats would draw all of them at once. */
+export const COLUMN_CARDS = 12;
+
 export function PipelineBoard({
   rows,
   stages,
@@ -149,6 +152,8 @@ export function PipelineBoard({
   const canAuto = useAutoWarmUp(user);
   const { drag, start, justDragged } = useCardDrag(move);
   const dragging = drag?.live ? drag : undefined;
+  // the stages the student opened up to every card
+  const [opened, setOpened] = useState<ReadonlySet<ChatStage>>(new Set());
   return (
     <>
       {narrow && !filtering && (
@@ -163,6 +168,7 @@ export function PipelineBoard({
         <Board count={stages.length}>
           {stages.map((stage) => {
             const items = rows.filter((r) => r.chat.stage === stage);
+            const drawn = opened.has(stage) ? items : items.slice(0, COLUMN_CARDS);
             // with a filter on, only the stages that hold a match; on a phone, empty stages are listed in one line
             if (!items.length && (filtering || narrow)) return null;
             return (
@@ -204,7 +210,7 @@ export function PipelineBoard({
                   )}
                   data-testid={`board-column-${stage}`}
                 >
-                  {items.map(({ chat, person }) => (
+                  {drawn.map(({ chat, person }) => (
                     <BoardCard
                       key={chat.id}
                       chat={chat}
@@ -223,6 +229,16 @@ export function PipelineBoard({
                       setTime={setTime}
                     />
                   ))}
+                  {drawn.length < items.length && (
+                    <button
+                      type="button"
+                      className="w-full h-9 rounded-md text-[12.5px] text-ink-2 hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+                      onClick={() => setOpened((cur) => new Set(cur).add(stage))}
+                      data-testid={`board-more-${stage}`}
+                    >
+                      Show {items.length - drawn.length} more
+                    </button>
+                  )}
                 </div>
               </div>
             );

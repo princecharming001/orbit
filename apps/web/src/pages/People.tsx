@@ -11,7 +11,7 @@ import {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronDown, EyeOff, MessagesSquare, Search, SearchX, Users } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { StepDrawers, useWriteHere } from '../components/DraftDrawer';
@@ -28,14 +28,14 @@ import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { createBatch } from '../engine/batch';
 import { oneCardEach } from '../engine/pipelineAdd';
-import { filterPeople, type PeopleSort } from '../engine/search';
+import { filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { Button, cx, EmptyState, Input, PageHeader, Select, Skeleton, SkeletonRows, StateCard } from '../ui';
 
 const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
 /** How many people the list draws at once; "Show more" adds as many again. */
-const PAGE = 300;
+const PAGE = 100;
 
 const VIEWS: { value: PeopleView; label: string }[] = [
   { value: 'board', label: 'Board' },
@@ -147,12 +147,10 @@ export function People() {
   const [narrow, rootRef] = useNarrow();
   const nextFor = (chatId: string, personId: string) =>
     suggestions.find((s) => s.chatId === chatId || (s.personId === personId && !s.chatId));
-  const s = q.trim().toLowerCase();
-  const matches = (p: Person) =>
-    !s ||
-    p.displayName.toLowerCase().includes(s) ||
-    (p.currentOrganizationRaw ?? '').toLowerCase().includes(s) ||
-    (p.currentTitle ?? '').toLowerCase().includes(s);
+  // typing stays instant: the box shows every key at once, and the board and the list catch up when React has a moment
+  const searched = useDeferredValue(q);
+  const s = searched.trim().toLowerCase();
+  const matches = (p: Person) => matchesQuery(p, searched);
   // the board and the companies: one row per chat, the newest activity first
   const rows: ChatRow[] = oneCardEach(chats)
     .map((c) => ({ chat: c, person: byId.get(c.personId) }))
@@ -201,7 +199,7 @@ export function People() {
     );
     const quiet = new Set(chats.filter((c) => wentQuiet(c)).map((c) => c.personId));
     const found = filterPeople(filter === 'hidden' ? people : known, {
-      query: q,
+      query: searched,
       filter,
       sort: sort === 'stage' ? 'strength' : sort,
       activeChat: withChat,
@@ -215,7 +213,7 @@ export function People() {
       return c ? STAGE_ORDER.indexOf(c.stage) : STAGE_ORDER.length;
     };
     return found.slice().sort((a, b) => rank(a) - rank(b));
-  }, [people, known, chats, chatByPerson, q, filter, sort, showClosed, targetNames]);
+  }, [people, known, chats, chatByPerson, searched, filter, sort, showClosed, targetNames]);
   // plan 38: pick many people and write to them all from Send to many
   // kept while the student is away (state/viewState): a profile opened part way through costs no picks
   const [selecting, setSelecting] = useViewState(`people:selecting:${userId ?? ''}`, false);
@@ -494,7 +492,7 @@ export function People() {
             icon={s ? SearchX : filter === 'hidden' ? EyeOff : Users}
             title={
               s
-                ? `Nobody matches "${q.trim()}"`
+                ? `Nobody matches "${searched.trim()}"`
                 : filter === 'hidden'
                   ? 'Nobody is hidden'
                   : filter === 'quiet'
