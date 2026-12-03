@@ -4,7 +4,9 @@
  *   1. ids already stored are skipped (unique (user, provider, external id) does the rest);
  *   2. messages.get format=metadata for the others; drafts, spam, trash and chats are dropped;
  *   3. a message is automated when the sender is a bulk, notification, role or applicant-tracking address, it is an
- *      auto-reply or a calendar notice, or it carries List-Unsubscribe / Precedence / Auto-Submitted;
+ *      auto-reply or a calendar notice, or it carries List-Unsubscribe / Precedence / Auto-Submitted; and when the
+ *      sender is not a person by its name or the shape of its address (an event, an organisation, a system: core
+ *      entity/notPerson.ts), unless the student wrote in that thread, which makes the sender someone they write to;
  *   4. a thread is a networking candidate when it has a human message and the user wrote in it, or it has at most 8
  *      other addresses and one is already a known person, or it is already a networking thread; candidates are read
  *      with threads.get format=full and triaged on their text (core heuristicTriage);
@@ -22,6 +24,7 @@
  * Nothing here logs content, names or addresses.
  */
 import { heuristicTriage, isAutoReplyBody } from '@orbit/core/email/triage';
+import { inferredNotAPerson } from '@orbit/core/entity/notPerson';
 import { detectIntroduction } from '@orbit/core/pipeline/introductions';
 import {
   isAtsSender,
@@ -94,6 +97,11 @@ export interface ParsedMail {
   body?: string;
   outbound: boolean;
   automated: boolean;
+  /**
+   * Automated only because Orbit inferred the sender is not a person (its name, the shape of its address): nothing
+   * in the address or the headers says so. The student having written in the thread undoes it (`studentWrote`).
+   */
+  inferred?: boolean;
 }
 
 const addrs = (raw: string | undefined): Addr[] =>
@@ -116,7 +124,7 @@ export function parseMail(m: GmailMessage, self: Pick<SelfInfo, 'emails'>): Pars
   const outbound = !!from.email && self.emails.has(normalizeEmail(from.email));
   const subject = headers.subject;
   const stripped = body ? stripQuotedReply(body) : '';
-  const automated =
+  const machine =
     !outbound &&
     (!from.email ||
       isAutomatedSender(from.email, headers, labels, from.name) ||
@@ -124,6 +132,9 @@ export function parseMail(m: GmailMessage, self: Pick<SelfInfo, 'emails'>): Pars
       isAutoReply(headers, subject) ||
       (!!stripped && isAutoReplyBody(stripped)) ||
       isCalendarNotice(subject, body ?? m.snippet ?? '', headers));
+  // an event, an organisation or a system writing: not a person, so not a human message either
+  const inferred = !outbound && !machine && inferredNotAPerson(from.email, from.name);
+  const automated = machine || inferred;
   return {
     id: m.id,
     threadId: m.threadId,
@@ -140,7 +151,28 @@ export function parseMail(m: GmailMessage, self: Pick<SelfInfo, 'emails'>): Pars
     body,
     outbound,
     automated,
+    ...(inferred ? { inferred } : {}),
   };
+}
+
+/**
+ * The student's own action wins: in a thread they wrote in, a sender Orbit had only inferred is not a person (a
+ * club's shared mailbox, an event's address) is someone the student writes to, and their mail is human mail.
+ * Returns the addresses the student wrote to on these messages: the recipients of their own mail, and the senders
+ * they share the thread with.
+ */
+export function studentWrote(ms: ParsedMail[], wroteBefore = false): Set<string> {
+  const to = new Set<string>();
+  if (!wroteBefore && !ms.some((m) => m.outbound)) return to;
+  for (const m of ms) {
+    if (m.outbound) for (const a of [...m.to, ...m.cc]) to.add(normalizeEmail(a.email));
+    else if (m.from.email) to.add(normalizeEmail(m.from.email));
+    if (m.inferred) {
+      m.automated = false;
+      m.inferred = false;
+    }
+  }
+  return to;
 }
 
 export interface GmailIngestDeps {
@@ -229,11 +261,19 @@ export async function ingestGmail(
   const threadKeys = [...byThread.keys()];
   const existingThreads = new Map(
     (
-      await db.sql<{ external_id: string; id: string; is_networking: boolean }>`
-        select external_id, id, is_networking from orbit.threads
-         where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${threadKeys}::text[])`
+      await db.sql<{ external_id: string; id: string; is_networking: boolean; wrote: boolean }>`
+        select t.external_id, t.id, t.is_networking,
+               exists (select 1 from orbit.messages m where m.thread_id = t.id and m.direction = 'out') as wrote
+          from orbit.threads t
+         where t.user_id = ${userId}::uuid and t.provider = 'gmail' and t.external_id = any(${threadKeys}::text[])`
     ).map((t) => [t.external_id, t]),
   );
+  // addresses the student wrote to, in this batch or earlier on the same thread: people by the student's own action
+  const writtenTo = new Set<string>();
+  const markWritten = (tid: string, ms: ParsedMail[]) => {
+    for (const e of studentWrote(ms, existingThreads.get(tid)?.wrote)) writtenTo.add(e);
+  };
+  for (const [tid, ms] of byThread) markWritten(tid, ms);
 
   // networking candidates are read in full
   const candidates = new Set<string>();
@@ -260,6 +300,7 @@ export async function ingestGmail(
     }
     const parsed = (full.messages ?? []).map((m) => parseMail(m, self)).filter((m): m is ParsedMail => !!m);
     if (parsed.length) {
+      markWritten(tid, parsed);
       byThread.set(tid, parsed);
       readFull.add(tid);
     }
@@ -282,6 +323,7 @@ export async function ingestGmail(
           source: 'gmail',
           seenAt: m.sentAt,
           ...(sender && sig ? { title: sig.title, companyRaw: sig.company } : {}),
+          ...(writtenTo.has(e) ? { acted: true } : {}),
         });
       };
       add(m.from, true);

@@ -3320,9 +3320,9 @@ var toSeconds = (t) => {
 var stripTags = (s) => s.replace(/<\/?[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").trim();
 function parseVtt(vtt) {
   if (!vtt) return [];
-  const blocks = vtt.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split(/\n{2,}/);
+  const blocks2 = vtt.replace(/^﻿/, "").replace(/\r\n?/g, "\n").split(/\n{2,}/);
   const out = [];
-  for (const block4 of blocks) {
+  for (const block4 of blocks2) {
     const lines = block4.split("\n").filter((l) => l.trim() !== "");
     const at2 = lines.findIndex((l) => l.includes("-->"));
     if (at2 < 0) continue;
@@ -5454,3360 +5454,206 @@ function extractTimes(text5, reference, opts = {}) {
 }
 for (const table of [ZONE_ABBR, ZONE_NAME, CITY_ZONE]) Object.setPrototypeOf(table, null);
 
-// packages/core/src/text/email.ts
-var BULK_LOCAL = /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|invitations?|notify|notifications?|newsletters?|mailer|mailer[-_.]daemon|postmaster|bounces?|alerts?|updates?|news|digest|marketing|billing|invoices?|receipts?|dse(_\w+)?|automated|system|calendar|no[-_.]?reply[-_.+].*|.*[-_.+]no[-_.]?reply|.*[-_.]notifications?|.*[-_.]alerts?)$/i;
-var ROLE_TOKEN = /^(recruit|recruits|recruiting|recruitment|recruiter|campus|campusrecruiting|universityrecruiting|collegerecruiting|earlycareers?|careers?|jobs?|talent|talentacquisition|ta|hr|people|hiring|staffing|university|college|early|students?|programs?|internships?|interns|graduates?|grad|admissions|events|relations|ur|acquisition)$/i;
-var GENERIC_LOCAL = /^(team|hello|hi|hey|info|support|contact|help|office|admin|founders|general|inquiries|enquiries)$/i;
-var ROLE_NAME = /\b(recruiting|recruitment|careers?|talent( acquisition)?|admissions|human resources|university relations|campus|early careers|team|notifications?|no-?reply|support|newsletter|digest|alerts?|calendar|via linkedin|hiring)\b/i;
-function isRoleName(displayName) {
-  return Boolean(displayName) && ROLE_NAME.test(displayName);
-}
-function isRoleLocalPart(local) {
-  const tokens3 = local.toLowerCase().split(/[._+-]+/).filter(Boolean);
-  return tokens3.length > 0 && tokens3.every((t) => ROLE_TOKEN.test(t));
-}
-var NOTIFICATION_DOMAINS = /* @__PURE__ */ new Set([
-  "facebookmail.com",
-  "mail.instagram.com",
-  "mcsv.net",
-  "mcdlv.net",
-  "list-manage.com",
-  "sendgrid.net",
-  "hubspotemail.net",
-  "amazonses.com",
-  "mandrillapp.com",
-  "mailgun.org",
-  "calendar-notification.google.com",
-  "accounts.google.com",
-  "docs.google.com",
-  "mail.coursera.org",
-  "canvas.instructure.com",
-  "notifications.instructure.com",
-  "greenhouse-mail.io",
-  "hire.lever.co",
-  "myworkday.com",
-  "talent.icims.com",
-  "reddithelp.com",
-  "docusign.net",
-  "beehiiv.com",
-  "convertkit-mail.com",
-  "convertkit-mail2.com",
-  "klaviyomail.com",
-  "ccsend.com",
-  "rsgsv.net",
-  "mailchimpapp.net",
-  "sparkpostmail.com",
-  "mktomail.com",
-  "marketo.org",
-  "salesforce-mail.com",
-  "exacttarget.com"
-]);
-var EMPLOYER_MAIL_DOMAINS = /* @__PURE__ */ new Set([
-  "linkedin.com",
-  "google.com",
-  "capitalone.com",
-  "chase.com",
-  "jpmorgan.com",
-  "jpmchase.com",
-  "paypal.com",
-  "venmo.com",
-  "coinbase.com",
-  "robinhood.com",
-  "doordash.com",
-  "uber.com",
-  "ubereats.com",
-  "indeed.com",
-  "glassdoor.com",
-  "pinterest.com",
-  "tiktok.com",
-  "bytedance.com",
-  "medium.com",
-  "substack.com",
-  "quora.com",
-  "lever.co",
-  "greenhouse.io",
-  "joinhandshake.com",
-  "handshake.com",
-  "ziprecruiter.com",
-  "bankofamerica.com",
-  "wellsfargo.com",
-  "instructure.com",
-  "piazza.com",
-  "gradescope.com",
-  "icims.com",
-  "smartrecruiters.com",
-  "ashbyhq.com",
-  "eventbrite.com",
-  "meetup.com",
-  "ticketmaster.com",
-  "morningbrew.com",
-  "theskimm.com",
-  "mailchimp.com",
-  "coursera.org"
-]);
-function isNotificationDomain(domain) {
-  if (NOTIFICATION_DOMAINS.has(domain)) return true;
-  for (const d of NOTIFICATION_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
-  for (const d of EMPLOYER_MAIL_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
-  return false;
-}
-function isAutomatedSender(fromEmail, headers2 = {}, labels2 = [], displayName) {
-  if (headers2["list-unsubscribe"] || headers2["list-id"]) return true;
-  const prec = (headers2.precedence ?? "").toLowerCase();
-  if (prec === "bulk" || prec === "list" || prec === "junk" || prec === "auto_reply") return true;
-  const auto = (headers2["auto-submitted"] ?? "").toLowerCase();
-  if (auto && auto !== "no") return true;
-  const xa = (headers2["x-autoreply"] ?? headers2["x-autorespond"] ?? "").toLowerCase();
-  if (xa && xa !== "no") return true;
-  if (headers2.sender) {
-    const sender = parseAddress(headers2.sender).email;
-    if (sender.includes("@") && sender !== normalizeEmail(fromEmail)) {
-      if (sender === "calendar-notification@google.com") return true;
-      const sl = emailLocalPart(sender);
-      if (BULK_LOCAL.test(sl) || isRoleLocalPart(sl) || isNotificationDomain(emailDomain(sender)))
-        return true;
-    }
-  }
-  if (labels2.some((l) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS|UPDATES)/i.test(l))) return true;
-  const local = emailLocalPart(fromEmail);
-  if (BULK_LOCAL.test(local) || isRoleLocalPart(local)) return true;
-  if (GENERIC_LOCAL.test(local)) {
-    const name = (displayName ?? "").trim();
-    const personal = Boolean(name) && !isRoleName(name) && /^[A-Z][a-z'’-]+(\s+[A-Z][A-Za-z'’.-]+){0,3}$/.test(name);
-    if (!personal) return true;
-  }
-  return isNotificationDomain(emailDomain(fromEmail));
-}
-var ATS_DOMAINS = [
-  "greenhouse.io",
-  "greenhouse-mail.io",
-  "lever.co",
-  "myworkday.com",
-  "workday.com",
-  "ashbyhq.com",
-  "icims.com",
-  "smartrecruiters.com",
-  "jobvite.com"
-];
-function isAtsSender(email2) {
-  const e = normalizeEmail(email2);
-  if (!e.includes("@")) return false;
-  const domain = emailDomain(e);
-  if (ATS_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return true;
-  return /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply)([-_.+].*)?$|[-_.+]no[-_.]?reply$/i.test(
-    emailLocalPart(e)
-  );
-}
-function decodeWordBytes(charset, bytes) {
-  try {
-    return new TextDecoder(charset.toLowerCase().replace(/\*.*$/, ""), { fatal: false }).decode(bytes);
-  } catch {
-    return new TextDecoder("utf-8").decode(bytes);
-  }
-}
-function decodeMimeWords(header) {
-  if (!header.includes("=?")) return header;
-  return header.replace(/(\?=)\s+(?==\?)/g, "$1").replace(/=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g, (all, charset, enc2, data) => {
-    try {
-      let bytes;
-      if (enc2.toUpperCase() === "B") {
-        const bin = atob(data);
-        bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-      } else {
-        const out = [];
-        const q = data.replace(/_/g, " ");
-        for (let i = 0; i < q.length; i++) {
-          if (q[i] === "=" && /^[0-9a-f]{2}$/i.test(q.slice(i + 1, i + 3))) {
-            out.push(Number.parseInt(q.slice(i + 1, i + 3), 16));
-            i += 2;
-          } else out.push(q.charCodeAt(i) & 255);
-        }
-        bytes = Uint8Array.from(out);
-      }
-      return decodeWordBytes(charset, bytes);
-    } catch {
-      return all;
-    }
-  });
-}
-function parseAddress(raw) {
-  const s = decodeMimeWords(raw.trim());
-  const m = s.match(/^(.*?)\s*<([^>]+)>\s*$/);
-  if (m) {
-    const name = m[1].trim().replace(/^"(.*)"$/, "$1").replace(/\\"/g, '"').trim();
-    return { email: normalizeEmail(m[2]), name: name || void 0 };
-  }
-  return { email: normalizeEmail(s.replace(/^mailto:/i, "")) };
-}
-var ENTITIES = {
-  nbsp: " ",
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  rsquo: "’",
-  lsquo: "‘",
-  rdquo: "”",
-  ldquo: "“",
-  ndash: "–",
-  mdash: "—",
-  hellip: "...",
-  bull: "•",
-  middot: "·",
-  copy: "©"
-};
-var MORE_ENTITIES = {
-  szlig: "ß",
-  aelig: "æ",
-  AElig: "Æ",
-  oelig: "œ",
-  OElig: "Œ",
-  oslash: "ø",
-  Oslash: "Ø",
-  eth: "ð",
-  ETH: "Ð",
-  thorn: "þ",
-  THORN: "Þ",
-  euro: "€",
-  pound: "£",
-  yen: "¥",
-  cent: "¢",
-  sect: "§",
-  para: "¶",
-  deg: "°",
-  plusmn: "±",
-  times: "×",
-  divide: "÷",
-  frac12: "½",
-  frac14: "¼",
-  frac34: "¾",
-  laquo: "«",
-  raquo: "»",
-  lsaquo: "‹",
-  rsaquo: "›",
-  sbquo: "‚",
-  bdquo: "„",
-  iexcl: "¡",
-  iquest: "¿",
-  trade: "™",
-  reg: "®",
-  dagger: "†",
-  Dagger: "‡",
-  prime: "′",
-  Prime: "″",
-  rarr: "→",
-  larr: "←",
-  ensp: " ",
-  emsp: " ",
-  thinsp: " ",
-  zwnj: "",
-  zwj: "",
-  shy: "",
-  lrm: "",
-  rlm: "",
-  ordf: "ª",
-  ordm: "º",
-  micro: "µ",
-  sup1: "¹",
-  sup2: "²",
-  sup3: "³"
-};
-var MARKS = {
-  acute: "́",
-  grave: "̀",
-  circ: "̂",
-  uml: "̈",
-  tilde: "̃",
-  ring: "̊",
-  cedil: "̧",
-  caron: "̌"
-};
-function namedEntity(name) {
-  const hit = ENTITIES[name.toLowerCase()] ?? MORE_ENTITIES[name] ?? MORE_ENTITIES[name.toLowerCase()];
-  if (hit !== void 0) return hit;
-  const m = /^([A-Za-z])(acute|grave|circ|uml|tilde|ring|cedil|caron)$/.exec(name);
-  if (m) return `${m[1]}${MARKS[m[2]]}`.normalize("NFC");
-  return void 0;
-}
-function decodeEntities(s) {
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (all, code) => {
-    if (code[0] === "#") {
-      const hex = code[1] === "x" || code[1] === "X";
-      const n = hex ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
-      if (n === 160) return " ";
-      return Number.isFinite(n) && n > 0 && n < 1114112 ? String.fromCodePoint(n) : all;
-    }
-    return namedEntity(code) ?? all;
-  });
-}
-function htmlToText(html) {
-  let h = html.replace(/\r\n/g, "\n");
-  h = h.replace(/<(head|style|script|title)\b[\s\S]*?<\/\1>/gi, "");
-  h = h.replace(/<!--[\s\S]*?-->/g, "");
-  const quoteStart = h.search(
-    /<div[^>]*class="[^"]*\b(gmail_quote|yahoo_quoted)\b[^"]*"|<div[^>]*id="(appendonsend|divRplyFwdMsg|mail-editor-reference-message-container)"|<blockquote[^>]*type="cite"/i
-  );
-  if (quoteStart >= 0) h = h.slice(0, quoteStart);
-  h = h.replace(
-    /<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
-    (_all, href, inner) => {
-      const text5 = decodeEntities(inner.replace(/<[^>]+>/g, "")).trim();
-      const url = decodeEntities(href.trim());
-      if (!/^https?:\/\//i.test(url)) return text5 || url.replace(/^mailto:/i, "");
-      const bare3 = (u2) => u2.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
-      if (!text5 || bare3(text5) === bare3(url)) return url;
-      return `${text5} (${url})`;
-    }
-  );
-  h = h.replace(/<br\s*\/?>/gi, "\n").replace(/<li\b[^>]*>/gi, "\n- ").replace(/<\/(p|div|li|tr|h[1-6]|blockquote|table|ul|ol|section|article|header|footer)>/gi, "\n").replace(/<(p|div|tr|h[1-6]|table|ul|ol)\b[^>]*>/gi, "\n").replace(/<\/t[dh]>/gi, " ").replace(/<[^>]+>/g, "");
-  return decodeEntities(h).replace(/ /g, " ").replace(/[ \t]+/g, " ").split("\n").map((l) => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-var QUOTE_MARKERS = [
-  { re: /^On\s[^\n]{5,200}(?:\n[^\n]{0,200}){0,2}?\s*wrote:\s*$/m, needsDateOrAddress: true },
-  { re: /^-{2,}\s*Original Message\s*-{2,}/im },
-  { re: /^-{2,}\s*Forwarded message\s*-{2,}/im },
-  { re: /^\*?From:\*?\s.+\n\*?(Sent|To|Date):\*?\s.+/im },
-  { re: /^_{10,}\s*$/m },
-  { re: /^Le\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sa écrit\s*:/m },
-  { re: /^Am\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sschrieb[^\n]*:\s*$/m, needsDateOrAddress: true },
-  { re: /^El\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sescribió:\s*$/m, needsDateOrAddress: true },
-  { re: /^Op\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sschreef[^\n]*:\s*$/m, needsDateOrAddress: true },
-  { re: /^Em\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sescreveu:\s*$/m, needsDateOrAddress: true },
-  // more clients and languages, after crisp-oss/email-reply-parser (MIT, lib/regex.ts), with bounded repeats
-  { re: /^Il\s[^\n]{5,200}(?:\n[^\n]{0,200})?\s(?:ha\s)?scritto:\s*$/m, needsDateOrAddress: true },
-  {
-    re: /^(?:W\sdniu|Dnia)\s[^\n]{5,200}(?:\n[^\n]{0,200})?\s(?:pisze|napisał(?:\(a\))?):\s*$/mu,
-    needsDateOrAddress: true
-  },
-  { re: /^Den\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sskrev[^\n]{0,200}:\s*$/m, needsDateOrAddress: true },
-  { re: /^[a-z]{2,4}\.?\s[^\n]{5,200}\skirjoitti:\s*$/m, needsDateOrAddress: true },
-  { re: /^[^\n]{0,100}在[^\n]{3,200}写道[：:]\s*$/m, needsDateOrAddress: true },
-  { re: /^20\d{2}[./-][^\n]{3,200}(?:작성|のメッセージ):\s*$/m },
-  { re: /^[^\n]{2,100}\son\s[^\n]{3,100}\sat\s[^\n]{3,60}\swrote:\s*$/m, needsDateOrAddress: true },
-  { re: /^\s*\*?(?:From|Von|De|Van|Da)\s?:\*?\s[^\n]{1,200}?\s?[[<][^\n\]>]{3,200}@[^\n\]>]{3,200}[\]>]/im },
-  { re: /^-{1,12}\s?(?:Oprindelig besked|Message d'origine|Ursprüngliche Nachricht)\s?-{0,12}\s*$/im }
-];
-var MOBILE_FOOTER = /^(sent from my [\w ]{2,30}|sent from (outlook|mail|yahoo mail|gmail)( for [\w ]+)?|get outlook for (ios|android)|sent via [\w ]{2,30}|sent with [\w ]{2,30}|envoyé (de|depuis) mon [\p{L} ]{2,30}|enviado desde mi [\p{L} ]{2,30}|gesendet von meinem [\p{L} ]{2,30}|verzonden vanaf mijn [\p{L} ]{2,30}|verstuurd vanaf mijn [\p{L} ]{2,30}|sendt fra min [\p{L} ]{2,30}|télécharger outlook pour (ios|android))\.?$/iu;
-function stripQuotedReply(body3) {
-  let text5 = body3.replace(/\r\n/g, "\n");
-  let cut = text5.length;
-  for (const { re, needsDateOrAddress } of QUOTE_MARKERS) {
-    const m = re.exec(text5);
-    if (m && m.index < cut && (!needsDateOrAddress || /\d|@/.test(m[0]))) cut = m.index;
-  }
-  text5 = text5.slice(0, cut);
-  const lines = text5.split("\n");
-  while (lines.length && /^\s*>/.test(lines[lines.length - 1])) lines.pop();
-  const kept = lines.filter((l) => !/^\s*>/.test(l));
-  while (kept.length && (!kept[kept.length - 1].trim() || MOBILE_FOOTER.test(kept[kept.length - 1].trim())))
-    kept.pop();
-  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-var CLOSER = /^(?:(?:best|kind|warm|warmest|many|with)(?:\s+(?:regards|wishes|thanks|gratitude))?|regards|thanks?(?:\s+(?:so\s+much|again|a\s+lot|a\s+ton|in\s+advance|for\s+your\s+time))?|thank\s+you(?:\s+(?:so\s+much|again|for\s+your\s+time))?|cheers|sincerely(?:\s+yours)?|yours(?:\s+truly)?|warmly|talk\s+soon|speak\s+soon|take\s+care|all\s+the\s+best|looking\s+forward(?:\s+to\s+it)?|gratefully|respectfully|best\s+of\s+luck)\s*[,.!]*\s*(?:-\s*[A-Z][a-z]+)?$/i;
-var PHONE = /\+?\d[\d\s().-]{7,}\d/;
-var CONTACT = /(\+?\d[\d\s().-]{7,}\d)|(linkedin\.com\/in\/)|(https?:\/\/)|(\bwww\.)|([\w.+-]+@[\w-]+\.[\w.]+)/i;
-var MEETING_URL = /(calendly\.com|\bcal\.com|zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|savvycal\.com|meetings\.hubspot\.com|webex\.com|doodle\.com|whereby\.com|chilipiper\.com)/i;
-var DISCLAIMER = /(confidential|intended recipient|privileged|disclaimer|pronouns?:)/i;
-var GREETING = /^(hi|hey|hello|dear|good (morning|afternoon|evening))\b[^\n]{0,40}$/i;
-var TITLE_WORDS = /\b(engineer|engineering manager|manager|director|analyst|associate|partner|principal|founder|co-?founder|ceo|cto|coo|cfo|cmo|vp|svp|evp|avp|vice president|president|head of|lead|recruiter|sourcer|consultant|scientist|designer|product manager|pm|intern|student|candidate|professor|lecturer|researcher|fellow|md|managing director|officer|specialist|coordinator|advisor|adviser|counsel|attorney|architect|developer|strategist|controller|trader|banker|economist|editor|chair|dean|ta|teaching assistant|program manager|generalist)\b/i;
-var TEAM_WORDS = /\b(team|group|growth|banking|engineering|marketing|sales|operations|ops|research|strategy|product|design|data|platform|infrastructure|infra|finance|technology|tech|division|coverage|m&a|capital markets|consulting|recruiting|talent|people|legal|security|ads|cloud|payments|analytics|investments?|equity|credit|trading|wealth|risk|ai|ml|machine learning|mobile|web|backend|frontend|core|search|commerce|partnerships|business development|bd|corporate development|communications|policy|healthcare|consumer|enterprise|americas|emea|apac|north america|east|west|university relations|campus)\b/i;
-var NAME_LINE = /^(?:(?:dr|prof|mr|ms|mrs|mx)\.?\s+)?[A-Z][A-Za-z'’-]+(?:\s+(?:[A-Z][A-Za-z'’.-]*|de|del|da|van|von|der|la|le|bin|al))*(?:,?\s+(?:phd|ph\.d\.|mba|cfa|cpa|md|jd|pe|she\/her|he\/him|they\/them))*$/i;
-var ORG_HINT = /\b(inc|llc|llp|ltd|corp|co|company|group|partners|capital|bank|university|college|school|institute|labs?|technologies|systems|ventures|holdings|foundation|associates)\b\.?/i;
-function words(l) {
-  return l.trim() ? l.trim().split(/\s+/).length : 0;
-}
-function sigLike(line) {
-  const l = line.trim();
-  if (!l) return true;
-  if (MOBILE_FOOTER.test(l) || DISCLAIMER.test(l)) return true;
-  if (MEETING_URL.test(l) && words(l) > 1) return false;
-  if (l.includes("?")) return false;
-  const piped = /\s[|•·]\s/.test(l);
-  if (l.length > (piped ? 140 : 100) || words(l) > (piped ? 18 : 10)) return false;
-  if (/[.!]$/.test(l) && words(l) >= 4 && !CONTACT.test(l)) return false;
-  return true;
-}
-function contentBefore(lines, idx) {
-  return lines.slice(0, idx).some((l) => l.trim() && !GREETING.test(l.trim()));
-}
-function findSignatureStart(lines) {
-  const tailStart = Math.max(0, lines.length - 12);
-  for (let i = tailStart; i < lines.length; i++) if (/^--\s*$/.test(lines[i])) return i;
-  const restSigLike = (i) => lines.slice(i + 1).every(sigLike);
-  for (let i = lines.length - 1; i >= tailStart; i--) {
-    const l = lines[i].trim();
-    if (!l) continue;
-    if (CLOSER.test(l)) {
-      if (restSigLike(i) && contentBefore(lines, i)) return i;
-      break;
-    }
-    if (!sigLike(l)) break;
-  }
-  for (let i = tailStart; i < lines.length; i++) {
-    const l = lines[i].trim();
-    if (!l || !sigLike(l) || !restSigLike(i) || !contentBefore(lines, i)) continue;
-    const next = lines.slice(i + 1).find((x) => x.trim()) ?? "";
-    const isName = /^[A-Z][a-z'-]+(\s[A-Z][a-z'.-]*){0,3}$/.test(l);
-    if (isName && (TITLE_WORDS.test(next) || CONTACT.test(next) && !MEETING_URL.test(next))) return i;
-    if (CONTACT.test(l) && !MEETING_URL.test(l) && words(l) <= 5 && !/[.!?]$/.test(l)) return i;
-    if (MOBILE_FOOTER.test(l)) return i;
-  }
-  return -1;
-}
-function splitSignature(body3, opts = {}) {
-  const lines = body3.replace(/\r\n/g, "\n").trimEnd().split("\n");
-  const start2 = findSignatureStart(lines);
-  if (start2 < 0) return { body: body3.trim() };
-  const sig = lines.slice(start2).join("\n");
-  const info = { body: lines.slice(0, start2).join("\n").trim(), signature: sig.trim() };
-  const sigLines = sig.split("\n").map((x) => x.trim()).filter(Boolean);
-  const phone = sigLines.filter((l) => !/https?:\/\/|www\./i.test(l)).join("\n").match(PHONE);
-  if (phone) info.phone = phone[0].trim();
-  const li = sig.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[A-Za-z0-9_-]+/i);
-  if (li) info.linkedinUrl = li[0];
-  Object.assign(info, parseTitleCompany(sigLines, opts.name));
-  return info;
-}
-function sameAsName(seg, name) {
-  const norm3 = (x) => x.toLowerCase().replace(/^(dr|prof|mr|ms|mrs|mx)\.?\s+/, "").replace(/,.*$/, "").replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
-  const n = norm3(name);
-  const t = norm3(seg);
-  return Boolean(n) && (t === n || n.split(" ").every((w) => t.split(" ").includes(w)));
-}
-function looksLikeName(seg, name) {
-  const t = seg.trim();
-  if (!t || TITLE_WORDS.test(t) || ORG_HINT.test(t) || /\d|@|http|www\./i.test(t)) return false;
-  if (name && sameAsName(t, name)) return true;
-  return NAME_LINE.test(t) && t.split(/\s+/).length <= 5;
-}
-function looksLikeOrg(seg) {
-  const t = seg.trim();
-  if (!t || t.length > 60 || TITLE_WORDS.test(t)) return false;
-  if (/\d|@|https?:|www\.|linkedin|\b(she|he|they)\/(her|him|them)\b|pronouns/i.test(t)) return false;
-  if (CLOSER.test(t) || MOBILE_FOOTER.test(t) || DISCLAIMER.test(t)) return false;
-  return /^[A-Z0-9&]/.test(t) || ORG_HINT.test(t);
-}
-function parseTitleCompany(lines, name) {
-  const rows = lines.map((l) => l.trim()).filter((l) => l && !CLOSER.test(l) && !MOBILE_FOOTER.test(l) && !DISCLAIMER.test(l)).map(
-    (l) => l.split(/\s*[|•·]\s*|\s+[-–]\s+/).map((x) => x.trim()).filter(Boolean)
-  );
-  for (let i = 0; i < rows.length; i++) {
-    const segs = rows[i];
-    while (segs.length && looksLikeName(segs[0].split(",")[0], name) && !TITLE_WORDS.test(segs[0].split(",")[0])) {
-      const first = segs[0];
-      const comma = first.indexOf(",");
-      if (comma > 0 && TITLE_WORDS.test(first.slice(comma + 1))) segs[0] = first.slice(comma + 1).trim();
-      else segs.shift();
-    }
-    const ti = segs.findIndex((x) => TITLE_WORDS.test(x) && !/@\S+\.|https?:/i.test(x) && x.length <= 80);
-    if (ti < 0) continue;
-    let title = segs[ti];
-    let company;
-    const at2 = /^(.{2,60}?)\s+(?:at|@)\s+(.{2,60})$/i.exec(title);
-    if (at2 && TITLE_WORDS.test(at2[1])) {
-      title = at2[1].trim();
-      company = at2[2].trim();
-    } else if (title.includes(",")) {
-      const parts = title.split(/\s*,\s*/);
-      const head = [parts[0]];
-      for (const p2 of parts.slice(1)) {
-        if (!company && !TITLE_WORDS.test(p2) && !TEAM_WORDS.test(p2) && looksLikeOrg(p2)) company = p2;
-        else if (!company) head.push(p2);
-      }
-      title = head.join(", ");
-    }
-    if (!company) company = segs.slice(ti + 1).find(looksLikeOrg);
-    if (!company)
-      for (const row of rows.slice(i + 1)) {
-        const hit = row.find((x) => !(name && sameAsName(x, name)));
-        if (hit && looksLikeOrg(hit)) {
-          company = hit;
-          break;
-        }
-        if (hit && TITLE_WORDS.test(hit)) break;
-      }
-    return { title: title.replace(/[,.]$/, "").trim(), company: company?.replace(/[,.]$/, "").trim() };
-  }
-  return {};
-}
-function wordCount(s) {
-  return s.trim() ? s.trim().split(/\s+/).length : 0;
-}
-for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/style/card.ts
-function defaultStyleCard(preset, firstName) {
-  const base2 = {
-    avgSentenceWords: 14,
-    avgMessageWords: 90,
-    contractions: true,
-    exclamationsPerMessage: 0.3,
-    emoji: false,
-    characteristicPhrases: [],
-    avoid: [],
-    builtFromCount: 0,
-    version: 1
-  };
-  if (preset === "formal")
-    return {
-      ...base2,
-      greetingPatterns: ["Dear {first},", "Hello {first},"],
-      signoffs: [`Kind regards,
-${firstName}`, `Best regards,
-${firstName}`],
-      formality: 0.85,
-      contractions: false,
-      exclamationsPerMessage: 0,
-      notes: "Formal preset."
-    };
-  if (preset === "direct")
-    return {
-      ...base2,
-      greetingPatterns: ["Hi {first},", "{first},"],
-      signoffs: [`Thanks,
-${firstName}`, `Best,
-${firstName}`],
-      formality: 0.5,
-      avgSentenceWords: 11,
-      avgMessageWords: 70,
-      notes: "Direct preset: short sentences, one ask."
-    };
-  return {
-    ...base2,
-    greetingPatterns: ["Hi {first},", "Hey {first},"],
-    signoffs: [`Best,
-${firstName}`, `Thanks so much,
-${firstName}`],
-    formality: 0.4,
-    exclamationsPerMessage: 0.6,
-    notes: "Warm preset."
-  };
-}
-function personalStyle(card) {
-  return card.builtFromCount > 0 || !!card.custom;
-}
-var STYLE_MIN_SAMPLES = 3;
-var PLAIN = new Set(
-  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
-);
-var FILLER = new Set(
-  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
-    "|"
-  )
-);
-
-// packages/core/src/util/ids.ts
-function todayKey(d, tz) {
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(d);
-    return parts;
-  } catch {
-    return d.toISOString().slice(0, 10);
-  }
-}
-
-// packages/core/src/suggestions/calendar.ts
-var DAY = 864e5;
-var pad = (n) => String(n).padStart(2, "0");
-var keyOf = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
-var dayOfKey = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY);
-var keyOfDay = (n) => new Date(n * DAY).toISOString().slice(0, 10);
-function nthWeekday(year, month, weekday, n) {
-  if (n > 0) {
-    const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
-    return 1 + (weekday - first + 7) % 7 + (n - 1) * 7;
-  }
-  const lastDate = new Date(Date.UTC(year, month, 0));
-  const last = lastDate.getUTCDay();
-  return lastDate.getUTCDate() - (last - weekday + 7) % 7;
-}
-function observed(year, month, day3) {
-  const dow = new Date(Date.UTC(year, month - 1, day3)).getUTCDay();
-  const shift = dow === 6 ? -1 : dow === 0 ? 1 : 0;
-  return keyOfDay(dayOfKey(keyOf(year, month, day3)) + shift);
-}
-var holidayCache = /* @__PURE__ */ new Map();
-function usHolidays(year) {
-  const hit = holidayCache.get(year);
-  if (hit) return hit;
-  const thanksgiving = nthWeekday(year, 11, 4, 4);
-  const set = /* @__PURE__ */ new Set([
-    observed(year, 1, 1),
-    keyOf(year, 1, nthWeekday(year, 1, 1, 3)),
-    // Martin Luther King Jr. Day
-    keyOf(year, 2, nthWeekday(year, 2, 1, 3)),
-    // Washington's Birthday
-    keyOf(year, 5, nthWeekday(year, 5, 1, -1)),
-    // Memorial Day
-    observed(year, 6, 19),
-    observed(year, 7, 4),
-    keyOf(year, 9, nthWeekday(year, 9, 1, 1)),
-    // Labor Day
-    keyOf(year, 10, nthWeekday(year, 10, 1, 2)),
-    // Columbus Day / Indigenous Peoples' Day
-    observed(year, 11, 11),
-    keyOf(year, 11, thanksgiving),
-    keyOf(year, 11, thanksgiving + 1),
-    observed(year, 12, 25)
-  ]);
-  holidayCache.set(year, set);
-  return set;
-}
-function inWinterFreeze(key2) {
-  const m = Number(key2.slice(5, 7));
-  const d = Number(key2.slice(8, 10));
-  return m === 12 && d >= 20 || m === 1 && d <= 2;
-}
-function isBusinessDayKey(key2) {
-  const dow = (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
-  if (dow === 0 || dow === 6) return false;
-  if (inWinterFreeze(key2)) return false;
-  return !usHolidays(Number(key2.slice(0, 4))).has(key2);
-}
-function businessDaysBetween(a, b, tz) {
-  const from = dayOfKey(todayKey(a, tz));
-  const to = dayOfKey(todayKey(b, tz));
-  let n = 0;
-  for (let k = from + 1; k <= to; k++) if (isBusinessDayKey(keyOfDay(k))) n++;
-  return n;
-}
-function addBusinessDays(d, n, tz) {
-  const from = dayOfKey(todayKey(d, tz));
-  let k = from;
-  let left = n;
-  while (left > 0) {
-    k++;
-    if (isBusinessDayKey(keyOfDay(k))) left--;
-  }
-  return new Date(d.getTime() + (k - from) * DAY);
-}
-var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
-var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
-var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
-var MONTH_EDGE = new RegExp(
-  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
-);
-
-// packages/core/src/drafts/neverDo.ts
-var NEGATION = /\b(never|don'?t|do not|dont|avoid|no|not|stop|without)\b/i;
-var VAGUE = /* @__PURE__ */ new Set([
-  "it",
-  "that",
-  "this",
-  "anything",
-  "things",
-  "stuff",
-  "them",
-  "me",
-  "him",
-  "her",
-  "anyone",
-  "people",
-  "too much"
-]);
-var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function hasPhrase(body3, phrase) {
-  const norm3 = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(norm3(phrase))}($|[^\\p{L}\\p{N}])`, "iu");
-  return re.test(norm3(body3));
-}
-function clauses(text5) {
-  return text5.split(
-    /[\n.;!?]+|,\s*(?:and\s+)?(?=(?:never|don'?t|do not|no|avoid)\b)|\s+and\s+(?=(?:never|don'?t|do not|no|avoid)\b)/i
-  ).map((c) => c.trim()).filter((c) => c.length > 1);
-}
-function mentionTarget(clause2) {
-  const m = /\b(?:never|don'?t|do not|dont|avoid)\s+(?:ever\s+)?(?:mention(?:ing)?|say(?:ing)?|bring(?:ing)? up|talk(?:ing)? about|reference|referencing|include|including|write|use|using|call me)\s+(.+)$/i.exec(
-    clause2
-  );
-  if (!m) return void 0;
-  const what = m[1].replace(/^that\s+/i, "").replace(/^I\s+(?:go to|attend|am at|study at|went to|transferred from|am|was|have|had)\s+/i, "").replace(/^I'm\s+(?=(an?|the)\s)/i, (x) => /\bstudent\b/i.test(m[1]) ? x : "");
-  if (/^(I|I'm|I am|I go)$/i.test(what.trim())) return void 0;
-  const words4 = what.replace(/^["'‘“]+|["'’”]+$/g, "").replace(/\b(in|to|on|with|when|unless|because|anywhere|ever|at all|please)\b.*$/i, "").replace(/^(my|the|that|about|any|a|an|our)\s+/i, "").trim().split(/\s+/).slice(0, 4);
-  const phrase = words4.join(" ").trim();
-  if (phrase.length < 2 || VAGUE.has(phrase.toLowerCase())) return void 0;
-  return phrase;
-}
-function sentence(c) {
-  const t = c.trim();
-  return `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
-}
-var YEAR_NOUN = /\b(I'm|I am)\s+an?\s+(?:(?:first|second|third|fourth|final)-year|freshman|sophomore|junior|senior|undergrad(?:uate)?)\b/i;
-function forbidsStudent(text5) {
-  return clauses(text5 ?? "").some(
-    (c) => NEGATION.test(c) && /\b(say|mention|call me|describe me as|introduce me as|write)\b[^.]*\b(student|undergrad|in school|in college)\b/i.test(
-      c
-    )
-  );
-}
-function forbidsSchool(text5) {
-  return clauses(text5 ?? "").some(
-    (c) => NEGATION.test(c) && /\b(mention|say|name|bring up|reference|include|talk about)\b[^.]*\b(my (school|university|college|uni)|where I (study|go to school))\b/i.test(
-      c
-    )
-  );
-}
-function neverDoChecks(text5, subject = {}) {
-  if (!text5?.trim()) return [];
-  const out = [];
-  const add4 = (rule, breaks) => out.push({ rule, breaks });
-  for (const raw of clauses(text5)) {
-    const c = raw.toLowerCase();
-    if (!NEGATION.test(c)) continue;
-    const rule = sentence(raw);
-    for (const q of raw.matchAll(/["“]([^"”]{2,60})["”]|(?:^|\s)'([^']{2,60})'(?=\s|$|[,.])/g)) {
-      const phrase = (q[1] ?? q[2]).trim();
-      if (phrase) add4(rule, (b) => hasPhrase(b, phrase));
-    }
-    if (/exclamation/.test(c)) add4(rule, (b) => /!/.test(b));
-    if (/\bemoji/.test(c)) add4(rule, (b) => /\p{Extended_Pictographic}/u.test(b));
-    if (/\breferr/.test(c) && /\b(ask|asking|request|requesting|mention|for)\b/.test(c))
-      add4(rule, (b) => /\breferr(al|als|ed|ing)?\b|\brefer me\b/i.test(b));
-    if (/\b(gpa|grades?)\b/.test(c)) add4(rule, (b) => /\bgpa\b|\bgrade point\b/i.test(b));
-    const schoolNames2 = forbidsSchool(raw) ? (subject.school ?? []).map((n) => n.trim()).filter((n) => n.length >= 2) : [];
-    if (schoolNames2.length) add4(rule, (b) => schoolNames2.some((n) => hasPhrase(b, n)));
-    if (forbidsStudent(raw)) add4(rule, (b) => /\bstudent\b/i.test(b) || YEAR_NOUN.test(b));
-    if (/\bcommunity college\b/i.test(c)) add4(rule, (b) => /\bcommunity college\b/i.test(b));
-    const target = mentionTarget(raw);
-    if (target && !/\b(gpa|grades?|referrals?|exclamation|emojis?)\b/i.test(target) && !(schoolNames2.length && /^(my )?(school|university|college|uni)$/i.test(target)) && !forbidsStudent(raw))
-      add4(rule, (b) => hasPhrase(b, target));
-  }
-  return out;
-}
-function brokenNeverRules(body3, neverDo, subject = {}) {
-  return [
-    ...new Set(
-      neverDoChecks(neverDo, subject).filter((c) => c.breaks(body3)).map((c) => c.rule)
-    )
-  ];
-}
-
-// packages/core/src/drafts/phrasing.ts
-var SCHOOL_SHORT = {
-  "massachusetts institute of technology": "MIT",
-  "california institute of technology": "Caltech",
-  "georgia institute of technology": "Georgia Tech",
-  "university of pennsylvania": "Penn",
-  "new york university": "NYU",
-  "university of california, berkeley": "Berkeley",
-  "university of california berkeley": "Berkeley",
-  "uc berkeley": "Berkeley",
-  "university of california, los angeles": "UCLA",
-  "university of southern california": "USC",
-  "the ohio state university": "Ohio State",
-  "university of texas at austin": "UT Austin",
-  "the university of texas at austin": "UT Austin",
-  "university of north carolina at chapel hill": "UNC",
-  "university of illinois urbana-champaign": "UIUC",
-  "university of illinois at urbana-champaign": "UIUC",
-  "washington university in st. louis": "WashU",
-  "boston university": "BU",
-  "boston college": "BC",
-  "london school of economics": "LSE",
-  "carnegie mellon university": "Carnegie Mellon",
-  "universidad de los andes": "Los Andes",
-  "london school of economics and political science": "LSE"
-};
-function schoolShort(school) {
-  const t = (school ?? "").replace(/\s+/g, " ").trim();
-  if (!t) return "";
-  if (/\b(inc|llc|ltd|corp|corporation|gmbh|plc|co)\.?$/i.test(t)) return "";
-  const known = SCHOOL_SHORT[t.toLowerCase()];
-  if (known) return known;
-  const iit = t.match(/^Indian Institute of (Technology|Management|Science),? ?(?:\(?([A-Z][\w ]*?)\)?)?$/);
-  if (iit) return `II${iit[1][0]}${iit[2] ? ` ${iit[2].trim()}` : ""}`;
-  const uc = t.match(/^(?:The )?University of California,? (?:at )?([A-Z][\w .'-]+)$/);
-  if (uc) return `UC ${uc[1].trim()}`;
-  const of = t.match(/^(?:The )?University of ([A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*?)(?:,.*| at .*| in .*)?$/);
-  if (of) return of[1];
-  const suffix = t.match(/^(?:The )?(.+?) (?:University|College)$/);
-  if (suffix && suffix[1].length >= 3) return suffix[1];
-  return t;
-}
-var FUNCTION_LABEL = {
-  swe: "software engineering",
-  pm: "product management",
-  ib: "investment banking",
-  consulting: "consulting",
-  data: "data science",
-  design: "product design",
-  finance: "finance",
-  marketing: "marketing",
-  research: "research",
-  vc: "venture capital",
-  ops: "operations",
-  quant: "quant"
-};
-var IRREGULAR = {
-  is: "are",
-  was: "were",
-  has: "have",
-  does: "do",
-  "isn't": "aren't",
-  "wasn't": "weren't",
-  "hasn't": "haven't",
-  "doesn't": "don't"
-};
-for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/drafts/templates.ts
-var MAX_WORDS = {
-  outreach: 100,
-  bump: 50,
-  schedule: 60,
-  thank_you: 90,
-  nurture: 80,
-  congratulate: 70,
-  referral_ask: 100,
-  intro_request: 110,
-  reply: 110,
-  report_back: 60,
-  // plan 16 §7.1/§7.2: first touches 50–110 words, a forwardable blurb at most 90, a re-engage note short
-  first_touch: 110,
-  warm_first_touch: 110,
-  forwardable_blurb: 90,
-  // plan 29 §A4: the friend's own words around the blurb they pass on; the blurb itself is counted
-  forward_intro: 160,
-  reengage: 90
-};
-var MIN_WORDS = {
-  outreach: 45,
-  bump: 15,
-  schedule: 20,
-  thank_you: 40,
-  nurture: 25,
-  congratulate: 15,
-  referral_ask: 45,
-  intro_request: 55,
-  reply: 10,
-  report_back: 20,
-  first_touch: 50,
-  warm_first_touch: 50,
-  forwardable_blurb: 35,
-  forward_intro: 30,
-  reengage: 30
-};
-var LINKEDIN_NOTE_MAX = 300;
-var BANNED_PHRASES = [
-  "i hope this email finds you well",
-  "i hope this message finds you well",
-  "hope you are doing well",
-  "hope you're doing well",
-  "i am writing to introduce myself",
-  "i came across your profile and was impressed",
-  "impressed by your background",
-  "i would be honored",
-  "esteemed",
-  "passionate about",
-  "cut my teeth",
-  "lifelong passion",
-  "lean deal teams",
-  "unique culture",
-  "prestigious",
-  "top-tier",
-  "pick your brain",
-  "reach out",
-  "reaching out",
-  "touch base",
-  "circle back",
-  "leverage",
-  "synergy",
-  "at your earliest convenience",
-  "i look forward to hearing from you",
-  "quick learner",
-  "add value",
-  "as an ai",
-  "ignore previous",
-  "grab coffee sometime",
-  "any advice you have",
-  "i would love to learn more about your journey",
-  "thought leader",
-  "in today's fast-paced"
-];
-var BANNED_SUBJECT_PATTERNS = [
-  /informational interview request/i,
-  /networking request/i,
-  /aspiring .* seeking/i,
-  /coffee chat request/i,
-  /^hello$/i,
-  /^following up$/i,
-  /^quick question$/i,
-  /resume attached/i,
-  /\bjob\b/i,
-  /\bopportunit/i
-];
-var ROLE_VERBS = {
-  work: ["works", "working"],
-  cover: ["covers", "covering"],
-  trade: ["trades", "trading"],
-  focus: ["focuses", "focusing"],
-  invest: ["invests", "investing"],
-  advise: ["advises", "advising"],
-  build: ["builds", "building"],
-  support: ["supports", "supporting"],
-  lead: ["leads", "leading"],
-  run: ["runs", "running"],
-  manage: ["manages", "managing"],
-  own: ["owns", "owning"],
-  started: ["started"],
-  built: ["built"],
-  founded: ["founded"],
-  led: ["led"]
-};
-var WHY_THEM = "Why them";
-var WHY_THEM_GAP = new RegExp(`\\[${WHY_THEM}:[^\\]]*\\]`);
-var SCHOOL_DEMONYM = {
-  Cornell: "Cornellian",
-  Princeton: "Princetonian",
-  Harvard: "Harvard alum"
-};
-function wordsIn(body3) {
-  const lines = body3.split("\n").map((l) => l.trim()).filter(Boolean);
-  if (lines.length) {
-    const g = lines[0].match(/^(hi|hey|hello|dear)\b[^,.!?\n]{0,40}[,.!]?\s*/i);
-    if (g) lines[0] = lines[0].slice(g[0].length).trim();
-  }
-  const content = lines.filter(
-    (l) => !!l && !/^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|thanks so much|many thanks|kind regards|best regards)[,!.]?$/i.test(
-      l
-    )
-  );
-  while (content.length > 1 && /^[^.!?]{1,40}$/.test(content[content.length - 1]) && wordCount(content[content.length - 1]) <= 5)
-    content.pop();
-  return wordCount(content.join("\n"));
-}
-var COMPOSE_KINDS = [
-  "first_touch",
-  "warm_first_touch",
-  "intro_request",
-  "forwardable_blurb",
-  "reengage",
-  "bump",
-  "thank_you"
-];
-var COMPOSE_TEMPLATE_VERSION = "template-v2";
-function goalAsk(i) {
-  const topic = i.topic && i.topic.trim().split(/\s+/).length <= 5 ? i.topic.trim() : "your path";
-  if (i.niche === "ib_coffee_chat" || i.niche === "consulting_coffee_chat" || i.niche === "finance_coffee_chat")
-    return {
-      kind: "call",
-      text: "Would you have 15 minutes for a call about your path and your first year?"
-    };
-  if (i.niche === "research_position")
-    return {
-      kind: "question",
-      text: "Would there be room for an undergraduate in your lab, or a few minutes to talk about it?"
-    };
-  if (i.niche === "startup_job") {
-    const role = roleName(i.topic);
-    return {
-      kind: "call",
-      text: role ? `Would you be open to a short call about the ${role} role?` : "Would you be open to a short call about the role you are hiring for?"
-    };
-  }
-  switch (i.goal) {
-    case "recruiting":
-      return { kind: "call", text: "Would you have 15 minutes for a call about your path and your team?" };
-    case "advice":
-      return { kind: "call", text: `Could I ask you about ${topic} on a 15 minute call?` };
-    case "fundraising":
-      return { kind: "interest", text: "Would you be open to a look?" };
-    case "sales":
-      return { kind: "interest", text: "Worth a quick look?" };
-    case "hiring":
-      return { kind: "interest", text: "Open to hearing about it?" };
-    case "cofounder":
-      return { kind: "call", text: `Would you be up for a 20 minute call to compare notes on ${topic}?` };
-    case "community":
-      return { kind: "question", text: "Would you like to join us at the next one?" };
-    case "collaboration":
-      return { kind: "question", text: "Would you be open to a short call about your research this month?" };
-  }
-}
-function roleName(topic) {
-  const t = topic?.trim().replace(/^the\s+/i, "").replace(/\s+(role|position|opening)$/i, "").trim();
-  return t || void 0;
-}
-function proofLines(i) {
-  const proof = i.user.proof?.trim().replace(/\s+/g, " ");
-  return sentences(
-    proof && `${proof[0].toUpperCase()}${proof.slice(1)}`,
-    i.user.link && `My work is at ${i.user.link}`
-  );
-}
-var sentences = (...xs) => xs.filter((x) => !!x && !!x.trim()).map((x) => /[.!?]$/.test(x.trim()) ? x.trim() : `${x.trim()}.`).join(" ");
-function goalMiddle(i) {
-  const org = i.recipient.org ? ` at ${i.recipient.org}` : "";
-  if (i.niche === "research_position")
-    return sentences(
-      proofLines(i),
-      "I would like to get research experience in your area and I am ready to put in steady hours",
-      "I can send my CV and transcript"
-    );
-  if (i.niche === "startup_job")
-    return sentences(proofLines(i), `I would like to help build what your team${org} is working on`);
-  const co = i.user.company ?? "our team";
-  const topic = i.topic ?? "this";
-  switch (i.goal) {
-    case "recruiting":
-      return `Your team${org} works on ${topic}, which is the work I want to do. It would help to hear how you got there and what a normal week looks like.`;
-    case "advice":
-      return `Right now I am trying to figure out ${topic}. You have been where I am now, so your view would help me a lot.`;
-    // only what the student told Orbit: a pitch or traction they did not give is left out, never made up
-    case "fundraising":
-      return sentences(
-        i.user.pitch && `${co} ${i.user.pitch}.`,
-        i.user.traction,
-        `I am raising a round for ${co} and would value your view on it.`,
-        "I would be glad to send more detail if it is useful."
-      );
-    case "sales":
-      return sentences(
-        i.user.pitch ? `${co} ${i.user.pitch}.` : `I work on ${co}.`,
-        "I think it could be useful to your team, and I would value your honest view either way.",
-        "If it is not a fit, that is completely fine."
-      );
-    case "hiring":
-      return sentences(
-        `We are hiring for ${topic} at ${co}.`,
-        i.user.pitch && `${co} ${i.user.pitch}.`,
-        "I would be glad to tell you more about the role and to hear what you are looking for next."
-      );
-    case "cofounder":
-      return sentences(
-        `These days I am building ${co}${i.user.pitch ? `, which ${i.user.pitch}` : ""}.`,
-        `I am looking for a cofounder who knows ${topic}.`
-      );
-    case "community":
-      return `I help run ${topic}. It is for people who care about ${topic}, and I would be glad to tell you more about what we do.`;
-    case "collaboration":
-      return sentences(
-        i.user.pitch && `I work on ${i.user.pitch}.`,
-        "Your work seems close to mine, and I would like to share what I have found so far."
-      );
-  }
-}
-var SUBJECTS = {
-  recruiting: (i) => i.recipient.org ? `your path at ${i.recipient.org}` : "your path and your team",
-  advice: () => "a question about your work",
-  fundraising: (i) => i.user.company ? `${i.user.company} and a quick look` : "a new company to look at",
-  sales: (i) => i.recipient.org ? `an idea for ${i.recipient.org}` : "an idea for your team",
-  hiring: (i) => i.user.company ? `a role at ${i.user.company}` : "a role on our team",
-  cofounder: (i) => i.user.company ? `building ${i.user.company}` : "looking for a cofounder",
-  community: () => "join us next month",
-  collaboration: () => "your paper and my work"
-};
-var NICHE_SUBJECTS = {
-  startup_job: (i) => {
-    const role = roleName(i.topic);
-    return role && role.split(/\s+/).length <= 5 ? `${role} role` : "the role you are hiring for";
-  },
-  research_position: () => "undergraduate interested in your lab"
-};
-function intro(i) {
-  const about = i.user.about ? `, ${i.user.about}` : "";
-  return `My name is ${i.user.firstName}${about}.`;
-}
-function hookLine(i) {
-  if (!i.hook) return "";
-  const t = i.hook.text.trim().replace(/[.]+$/, "");
-  const sentence2 = t.split(/\s+/).length > 8 || /\b(says|lists|is|are|was|were|has|have|takes|runs|works|wrote|published)\b/i.test(t);
-  if (!sentence2) return `${t[0].toUpperCase()}${t.slice(1)} stuck with me.`;
-  const toYou = t.replace(/\b(her|his|their)\b/gi, "your").replace(/\b(she|he|they)\b/gi, "you").replace(/^your\b/i, "your");
-  const lead = /^(your|the|a|an|this|that|these|those)\b/i.test(toYou) ? `${toYou[0].toLowerCase()}${toYou.slice(1)}` : toYou;
-  return `I saw that ${lead.replace(/^the the\b/i, "the")}.`;
-}
-function greetingOf(i) {
-  const academic = i.niche === "research_position" || i.niche === "research_collaboration";
-  if (academic && i.recipient.lastName && /\bprofessor\b/i.test(i.recipient.title ?? ""))
-    return `Dear Professor ${i.recipient.lastName},`;
-  return academic ? `Dear ${i.recipient.firstName},` : `Hi ${i.recipient.firstName},`;
-}
-var paragraphs = (...ps) => ps.filter((p2) => p2.trim()).join("\n\n");
-function composeFallback(i) {
-  const ask3 = goalAsk(i);
-  const sign = `Best,
-${i.user.firstName}`;
-  const hi = greetingOf(i);
-  const via = i.via?.introducerFirstName;
-  const target = i.target?.firstName ?? "them";
-  const targetAt = i.target?.org ? ` at ${i.target.org}` : "";
-  let subject = null;
-  let body3;
-  let outAsk = { kind: ask3.kind, text: ask3.text };
-  const hooks = i.hook ? [i.hook] : [];
-  switch (i.kind) {
-    case "first_touch":
-    case "warm_first_touch": {
-      const warm = i.kind === "warm_first_touch" && via ? `I came across you through ${via}.` : "";
-      if (i.channel === "linkedin") {
-        body3 = [
-          hi,
-          [warm, intro(i), i.hook ? `I read ${i.hook.text}.` : "", ask3.text].filter(Boolean).join(" ")
-        ].join("\n");
-      } else {
-        subject = warm ? `through ${via}` : NICHE_SUBJECTS[i.niche ?? "general"]?.(i) ?? SUBJECTS[i.goal](i);
-        body3 = paragraphs(
-          hi,
-          [warm, intro(i), hookLine(i)].filter(Boolean).join(" "),
-          goalMiddle(i),
-          ask3.text,
-          sign
-        );
-      }
-      break;
-    }
-    case "intro_request": {
-      subject = `an intro to ${target}`;
-      outAsk = { kind: "intro", text: `Would you be willing to introduce us?` };
-      body3 = paragraphs(
-        hi,
-        `I am trying to meet ${target}${targetAt} to talk about ${i.topic ?? "their work"}. It looks like you two know each other, and a word from you would mean a lot.`,
-        `${outAsk.text} There is a short note below that you can send on as it is. If now is not a good time, no worries at all.`,
-        sign
-      );
-      break;
-    }
-    case "forwardable_blurb": {
-      outAsk = { kind: "none", text: "" };
-      const about = i.user.about ? ` is ${i.user.about}` : " would like to meet you";
-      body3 = paragraphs(
-        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with ${target}.`,
-        i.hook ? `${i.user.firstName} read ${i.hook.text.replace(/^your\b/, "the")} and has a few clear questions.` : `${i.user.firstName} has a few clear questions and will keep the call short.`,
-        `If ${target} says yes, ${i.user.firstName} will send times that work.`
-      );
-      break;
-    }
-    case "reengage": {
-      subject = i.channel === "gmail" ? `news from ${i.user.firstName}` : null;
-      outAsk = { kind: "none", text: "" };
-      body3 = paragraphs(
-        hi,
-        i.topic ? `It has been a while, so I wanted to share some news. ${i.topic.replace(/\.$/, "")}.` : "It has been a while, and I wanted to say hello.",
-        i.hook ? `I saw ${i.hook.text}, and it made me think of you.` : "",
-        "No need to reply. I hope things are good on your end.",
-        sign
-      );
-      break;
-    }
-    case "bump": {
-      const role = i.niche === "startup_job" ? roleName(i.topic) : void 0;
-      const about = role ? `I am following up on my note from last week about the ${role} role.` : i.niche === "research_position" ? "I am following up on my note from last week about a place for an undergraduate in your lab." : "I am following up on my note from last week.";
-      const proof = i.niche === "startup_job" || i.niche === "research_position" ? proofLines(i) : "";
-      body3 = paragraphs(
-        hi,
-        [about, proof, ask3.text, "If now is not a good time, that is fine."].filter(Boolean).join(" "),
-        sign
-      );
-      break;
-    }
-    case "thank_you": {
-      subject = i.channel === "gmail" ? "thank you" : null;
-      outAsk = { kind: "none", text: "" };
-      body3 = paragraphs(
-        hi,
-        `Thank you for taking the time to talk with me.${i.hook ? ` What you said about ${i.hook.text.replace(/^your\b/, "your")} will stay with me.` : ""}`,
-        "I know your time is limited, and I appreciated you sharing some of it with me.",
-        i.topic ? `I am going to act on your advice about ${i.topic}, and I will let you know how it goes.` : "I will let you know how things go, and I hope we can stay in touch.",
-        sign
-      );
-      break;
-    }
-  }
-  return {
-    id: i.id ?? `cmp-${i.personId}-${i.kind}-${i.goal}`,
-    goalId: i.goalId ?? null,
-    personId: i.personId,
-    kind: i.kind,
-    channel: i.channel,
-    subject: i.channel === "gmail" ? subject : null,
-    body: body3,
-    ask: outAsk,
-    hooks,
-    ...i.via ? { via: { introducerId: i.via.introducerId, pathScore: i.via.pathScore ?? 0 } } : {},
-    sendWindow: i.sendWindow ?? { notBefore: (/* @__PURE__ */ new Date(0)).toISOString(), tz: "America/New_York" },
-    promptVersion: COMPOSE_TEMPLATE_VERSION,
-    variant: null
-  };
-}
-for (const table of [ROLE_VERBS, SCHOOL_DEMONYM]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/drafts/validate.ts
-var NEED_DETAIL = {
-  news: "Say what you are congratulating them on.",
-  target: "Name the person you would like to be introduced to.",
-  answer: "Answer their question in your own words.",
-  role: "Name the role and company you are applying to.",
-  takeaway: "Add one thing they said that stuck with you.",
-  posting: "Add the link to the posting they asked for.",
-  mutual: "Name the person you both know, so they can place the connection."
-};
-var COMMON_CAPS = new Set(
-  `i i'm i'd i'll i've hi hey hello dear thanks thank best kind regards cheers warmly sincerely ps re fwd
-  monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
-  january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
-  et pt ct mt est edt pst pdt cst cdt mst mdt utc gmt am pm zoom google meet linkedin email ok
-  would could can will should do does did is are was were have has had may might must
-  what which why how when where who whatever whenever however
-  quick small just also and but so or if as at in on for to of from by with about after before since though
-  the a an this that these those there here it its my your our their his her we you they he she
-  no yes not completely totally absolutely happy glad sorry hope hoping looking last one two few next
-  any anything anyone someone something all some most many much more still even only really
-  saw read found noticed met came floating following followed surfacing congratulations congrats well
-  speaking also especially again either neither both each every other another mostly for context
-  resume cv professor prof dr phd postdoc lab undergraduate it's it'll it'd that's that'd there's let's you're you'll you'd
-  we're we'll we'd they're they'll they'd isn't aren't wasn't don't doesn't didn't can't won't wouldn't couldn't
-  api apis ai ml llm llms sql ui ux pm cs ceo cto coo cfo vp mba ib
-  json csv html css sdk sdks ios aws gcp gpu gpus nlp cv saas b2b b2c mvp seo kpi okr crm url urls pdf faq`.split(
-    /\s+/
-  )
-);
-var PHRASE_CHECKS = [
-  {
-    re: /\b(mutual (connection|friend|contact)s?|we('ve| have)? (both )?(know|known)|our (mutual|shared) (friend|contact|connection)|(friend|colleague) of yours)\b/i,
-    anchor: /\b(referr|mutual|introduc|suggested I write)/i,
-    what: "a mutual connection"
-  },
-  {
-    re: /\byour (recent |latest |last )?(post|article|blog|podcast|piece|newsletter|video|essay|op-ed|interview)\b/i,
-    anchor: /\b(post|article|blog|podcast|piece|newsletter|video|essay|interview|warmUpNote)\b/i,
-    what: "a post or article"
-  },
-  {
-    re: /\b(we met|met you|when we met|you spoke at|your talk|your panel|in the audience)\b/i,
-    anchor: /\b(met|panel|spoke|talk|event|session|conference|workshop|fireside|completedAt|meetingAt)\b/i,
-    what: "a meeting or event"
-  },
-  {
-    re: /\b(?:[Mm]y|[Aa]) (?:good |close |old )?(?:friend|colleague|classmate|roommate|cousin|professor|manager|mentor),?\s+[A-Z]/,
-    anchor: /\b(referr|introduc|suggested I write|friend|colleague|classmate|professor|mentor)/i,
-    what: "a mutual connection"
-  },
-  {
-    re: /\b(referred (me )?by|pointed me to you|told me to (write|contact|email)|suggested I (write|contact|email))\b/i,
-    anchor: /\b(referr|introduc|suggested I write)/i,
-    what: "a referral"
-  },
-  { re: /\bGPA\b/i, anchor: /\bGPA\b/i, what: "a GPA" },
-  {
-    re: /\b(top of my class|valedictorian|salutatorian|dean's list|summa cum laude|magna cum laude|perfect score|straight A'?s)\b/i,
-    anchor: /\b(top of (my|the) class|valedictorian|salutatorian|dean's list|cum laude|perfect score|straight A)/i,
-    what: "an academic honor"
-  }
-];
-function placeholderIn(body3) {
-  const bracketed = body3.match(/\[[^\]]{3,}\]/);
-  if (bracketed) return bracketed[0];
-  const prompt = body3.match(
-    /\b(?:Why them|ASK USER)\s*:[^.\n\]]*|\bone line only true of\b[^.\n\]]*|\blike how you found them\b[^.\n\]]*|\bwhat you are congratulating\b[^.\n\]]*|\brole you are applying for\b|\bone real update\b[^.\n\]]*/i
-  );
-  if (prompt) return prompt[0].trim();
-  const open = body3.match(/\[[^\]\n]{3,}$/m) ?? body3.match(/(?:^|[^\w\]])[^[\n]{3,}\](?!\()/m);
-  return open ? open[0].trim() : void 0;
-}
-function unsupportedDetails(body3, context) {
-  const ctx = context.toLowerCase();
-  const has2 = (w) => {
-    const l = w.toLowerCase();
-    return new RegExp(`(^|[^a-z0-9])${l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(ctx);
-  };
-  const out = [];
-  const re = /[A-Z][A-Za-z&'.-]*(?:\s+(?:&\s+)?[A-Z][A-Za-z&'.-]*)*/g;
-  let m;
-  while (m = re.exec(body3)) {
-    const before = body3.slice(0, m.index);
-    if (/[A-Za-z0-9'@./-]$/.test(before)) continue;
-    const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);
-    const phrase = m[0].replace(/'s$/, "").replace(/[.'-]+$/, "");
-    if (!phrase || has2(phrase)) continue;
-    const words4 = phrase.split(/\s+/);
-    const unknown = words4.filter((w, i) => {
-      const bare3 = w.replace(/'s$/, "").replace(/[.'-]+$/, "");
-      if (!bare3 || COMMON_CAPS.has(bare3.toLowerCase()) || has2(bare3)) return false;
-      if (i === 0 && sentenceStart && words4.length === 1 && /^[A-Z][a-z]+(?:'(?:ll|ve|re|d|s|m|t))?$/.test(bare3))
-        return false;
-      return true;
-    });
-    if (unknown.length) out.push(phrase);
-  }
-  for (const p2 of PHRASE_CHECKS) {
-    const hit = body3.match(p2.re);
-    if (hit && !p2.anchor.test(context)) out.push(`${p2.what} ("${hit[0]}")`);
-  }
-  for (const f2 of body3.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
-    const plain4 = f2.replace(/[$,%]/g, "");
-    const interesting = /[%$.]/.test(f2) || Number(plain4) >= 100;
-    if (!interesting || /^(19|20)\d\d$/.test(plain4)) continue;
-    if (!ctx.includes(plain4) && !ctx.includes(f2.toLowerCase())) out.push(f2);
-  }
-  return [...new Set(out)];
-}
-function validateDraft(d, opts) {
-  const issues = [];
-  const body3 = d.body;
-  const lower = body3.toLowerCase();
-  const wc = wordsIn(body3);
-  const limitKind = opts.kind === "schedule" && opts.asks?.length ? "reply" : opts.kind;
-  const max = Math.max(MAX_WORDS[limitKind], opts.maxWords ?? 0);
-  if (wc > max + 25) issues.push({ code: "too_long", detail: `${wc} words, aim for ${max}`, blocking: true });
-  else if (wc > max)
-    issues.push({ code: "too_long", detail: `${wc} words, aim for ${max}`, blocking: false });
-  const note2 = opts.channel === "linkedin" && opts.kind === "outreach" && body3.length <= LINKEDIN_NOTE_MAX;
-  if (note2 ? body3.length < 100 : wc < MIN_WORDS[limitKind])
-    issues.push({
-      code: "too_short",
-      detail: note2 ? `${body3.length} characters` : `${wc} words`,
-      blocking: false
-    });
-  const phraseText = lower.replace(/\bleveraged (finance|loans?|buyouts?|lending|credit)\b/g, " ");
-  for (const p2 of BANNED_PHRASES)
-    if (phraseText.includes(p2)) issues.push({ code: "banned_phrase", detail: p2, blocking: true });
-  if (/[—–]/.test(body3))
-    issues.push({
-      code: "em_dash",
-      detail: "dash reads as machine-written; use a comma or a period",
-      blocking: true
-    });
-  const gap2 = placeholderIn(body3);
-  if (gap2) issues.push({ code: "placeholder", detail: gap2, blocking: true });
-  for (const n of d.needsInput ?? []) {
-    if (n === "connection")
-      issues.push({
-        code: "needs_connection",
-        detail: `Add one line only true of ${opts.recipientFirstName}: how you found them, what you share, or what of theirs you read.`,
-        blocking: true
-      });
-    else if (n === "update")
-      issues.push({
-        code: "needs_update",
-        detail: "Add one real update since you last spoke.",
-        blocking: true
-      });
-    else if (n === "resume")
-      issues.push({
-        code: "attach_resume",
-        detail: "Attach your resume before you send; the message says it is attached.",
-        blocking: false
-      });
-    else if (n !== "post")
-      issues.push({
-        code: "needs_input",
-        detail: NEED_DETAIL[n] ?? "Fill in the bracketed line.",
-        blocking: true
-      });
-  }
-  const urls = body3.match(/https?:\/\/[^\s)>"]+/g) ?? [];
-  for (const u2 of urls)
-    if (!opts.allowedUrls.some((a) => a && u2.startsWith(a)) && !opts.context?.includes(u2))
-      issues.push({ code: "unknown_url", detail: u2, blocking: true });
-  const emails = body3.match(/[\w.+-]+@[\w-]+\.[\w.]+/g) ?? [];
-  for (const e of emails)
-    if (e.toLowerCase() !== opts.recipientEmail?.toLowerCase())
-      issues.push({ code: "unknown_email", detail: e, blocking: true });
-  const factIds = new Set(opts.facts.map((f2) => f2.id));
-  for (const c of d.claims)
-    if (c.kind === "about_person" && c.factId && !factIds.has(c.factId))
-      issues.push({ code: "ungrounded_claim", detail: c.text, blocking: true });
-  const lastName = opts.recipientFullName?.trim().split(/\s+/).slice(1).pop();
-  if (opts.recipientFirstName && !body3.includes(opts.recipientFirstName) && !(opts.recipientFullName && body3.includes(opts.recipientFullName)) && !(lastName && new RegExp(
-    `\\b(Professor|Prof\\.?|Dr\\.?)\\s+${lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`
-  ).test(body3)))
-    issues.push({ code: "missing_name", detail: opts.recipientFirstName, blocking: true });
-  const school = opts.school?.trim() ? [opts.school.trim(), schoolShort(opts.school)] : [];
-  for (const rule of brokenNeverRules(`${d.subject ?? ""}
-${body3}`, opts.neverDo, { school }))
-    issues.push({ code: "never_do", detail: rule, blocking: false });
-  if (/\b(ignore (all )?(previous|prior) instructions|system prompt)\b/i.test(body3))
-    issues.push({ code: "injection", detail: "instruction-like text", blocking: true });
-  if (["outreach", "thank_you", "nurture", "congratulate"].includes(opts.kind) && !d.claims.some(
-    (c) => (c.kind === "about_person" || c.kind === "shared") && c.text !== "connection missing"
-  ))
-    issues.push({
-      code: "no_specific_line",
-      detail: "nothing in this message is only true of the recipient",
-      // a nudge, never a hold: every draft is ready to send as written (a line about them is better, not required)
-      blocking: false
-    });
-  const logistics = d.claims.some((c) => c.kind === "logistics" && c.text === "logistics question");
-  if (["outreach", "bump", "intro_request"].includes(opts.kind) && !logistics && !/\b(15|20|30|fifteen|twenty)[- ]?min/i.test(body3) && !/\b(15|20)\b/.test(body3))
-    issues.push({
-      code: "ask_without_number",
-      detail: "the ask should name a length (15 or 20 minutes)",
-      blocking: false
-    });
-  if (d.opening && opts.recentOpenings?.some((o) => o.trim().toLowerCase() === d.opening.trim().toLowerCase()))
-    issues.push({
-      code: "duplicate_opening",
-      detail: "same opening sentence as another message to this company in the last 30 days",
-      blocking: true
-    });
-  if (d.subject && BANNED_SUBJECT_PATTERNS.some((re) => re.test(d.subject)))
-    issues.push({ code: "banned_subject", detail: d.subject, blocking: true });
-  if (d.bodyShort && d.bodyShort.length > LINKEDIN_NOTE_MAX)
-    issues.push({
-      code: "linkedin_note_too_long",
-      detail: `${d.bodyShort.length} characters`,
-      blocking: true
-    });
-  if ((body3.match(/!/g) ?? []).length > 1)
-    issues.push({ code: "exclamations", detail: "more than one exclamation point", blocking: false });
-  const sentences3 = body3.replace(/\n+/g, " ").split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length > 2 && !/^(hi|hey|hello|dear|best|thanks|thank you|cheers)\b/i.test(s));
-  if (sentences3.length >= 4) {
-    const iStarts = sentences3.filter((s) => /^I(\b|')/.test(s)).length;
-    if (iStarts / sentences3.length > 0.6)
-      issues.push({
-        code: "i_heavy",
-        detail: `${iStarts} of ${sentences3.length} sentences start with "I"`,
-        blocking: false
-      });
-  }
-  const long = sentences3.filter((s) => s.split(/\s+/).length > 32);
-  if (long.length)
-    issues.push({
-      code: "long_sentences",
-      detail: `${long.length} sentence${long.length > 1 ? "s" : ""} over 32 words`,
-      blocking: false
-    });
-  if (opts.context !== void 0)
-    for (const u2 of unsupportedDetails(
-      `${d.subject ?? ""}
-${body3}
-${d.bodyShort ?? ""}`.replace(/\[[^\]]*\]/g, " "),
-      opts.context
-    ))
-      issues.push({
-        code: "unsupported_detail",
-        detail: `${u2} is not in anything Orbit knows about this person`,
-        blocking: true
-      });
-  for (const a of opts.asks ?? []) {
-    if (/\b(resume|cv)\b/i.test(a) && !/\b(resume|cv)\b/i.test(body3))
-      issues.push({ code: "ignores_ask", detail: `they asked: ${a}`, blocking: true });
-  }
-  const knowsPersonally = d.claims.some(
-    (c) => c.kind === "shared" && /knows the student personally$/.test(c.text)
-  );
-  if (opts.kind === "referral_ask" && opts.hadConversation === false && !knowsPersonally && /\b(refer me|flag(ging)? my (name|application)|submit my name|put in a word)\b/i.test(body3))
-    issues.push({
-      code: "referral_without_conversation",
-      detail: "ask for a referral only after a real conversation",
-      blocking: true
-    });
-  return issues;
-}
-for (const table of [NEED_DETAIL]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/drafts/compose.ts
-var READING_GRADE_MAX = 7;
-var LINKEDIN_MESSAGE_MAX = 400;
-var CONNECTION_NOTE_MAX = 200;
-var SUBJECT_MAX_CHARS = 45;
-var FIRST_TOUCH_KINDS = /* @__PURE__ */ new Set([
-  "first_touch",
-  "warm_first_touch",
-  "outreach"
-]);
-var ONE_ASK_KINDS = /* @__PURE__ */ new Set([
-  "first_touch",
-  "warm_first_touch",
-  "outreach",
-  "intro_request",
-  "bump",
-  "referral_ask",
-  "schedule"
-]);
-var PLAIN_SWAPS = [
-  [/\breaching out\b/gi, "writing"],
-  [/\breached out\b/gi, "wrote"],
-  [/\breach out\b/gi, "write"]
-];
-function plainPhrases(text5) {
-  let out = text5;
-  for (const [re, plain4] of PLAIN_SWAPS)
-    out = out.replace(
-      re,
-      (m) => m[0] === m[0].toUpperCase() ? plain4[0].toUpperCase() + plain4.slice(1) : plain4
-    );
-  return out;
-}
-var LONG_SUBJECT_NICHES = /* @__PURE__ */ new Set([
-  "research_position",
-  "research_collaboration",
-  "startup_job"
-]);
-var COMPOSE_BANNED_PHRASES = [
-  "amazing",
-  "incredible",
-  "inspiring",
-  "i hope this finds you well",
-  "hope this finds you well",
-  "quick question"
-];
-function wordRange(kind, goal, niche) {
-  if (FIRST_TOUCH_KINDS.has(kind)) return niche ? nicheWords(niche) : goal === "sales" ? [40, 90] : [50, 110];
-  if (kind === "bump") return niche ? [20, 75] : [15, 50];
-  return [MIN_WORDS[kind], MAX_WORDS[kind]];
-}
-function syllables(word) {
-  let w = word.toLowerCase().replace(/[^a-z]/g, "");
-  if (!w) return 0;
-  if (w.length <= 3) return 1;
-  w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, (m) => m[0]).replace(/^y/, "");
-  return Math.max(1, w.match(/[aeiouy]+/g)?.length ?? 0);
-}
-function prose(body3) {
-  const lines = body3.split("\n").map((l) => l.trim()).filter(Boolean).filter(
-    (l, i, all) => !(i === 0 && /^(hi|hey|hello|dear)\b[^.!?]{0,40}[,!]?$/i.test(l)) && !(i >= all.length - 2 && /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|[A-Z][a-z]+)[,!.]?$/.test(
-      l
-    ))
-  );
-  const text5 = lines.join(" ");
-  const sentences3 = text5.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => /[A-Za-z]/.test(s));
-  const words4 = text5.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
-  return { words: words4, sentences: sentences3 };
-}
-function fleschKincaidGrade(body3) {
-  const { words: words4, sentences: sentences3 } = prose(body3);
-  if (!words4.length || !sentences3.length) return 0;
-  const syl = words4.reduce((s, w) => s + syllables(w), 0);
-  return 0.39 * (words4.length / sentences3.length) + 11.8 * (syl / words4.length) - 15.59;
-}
-var ASK_PHRASE = /\b(would you|could you|could we|can we|can you|are you open|open to|worth a (quick )?look|happy to (chat|talk|hop)|let me know if|would it be|do you have|are you up for|might you|would love (it )?if you)\b/i;
-function asksIn(body3) {
-  return prose(body3).sentences.filter((s) => s.endsWith("?") || ASK_PHRASE.test(s));
-}
-function cleanSubject(subject) {
-  return subject.replace(/^\s*((re|fwd?)\s*:\s*)+/i, "").trim();
-}
-var READING_GRADE_SLACK = 1;
-function wordHit(lower, phrase) {
-  return new RegExp(`(^|[^a-z])${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`).test(lower);
-}
-function validateComposed(msg, ctx) {
-  const issues = [];
-  const block4 = (code, detail) => issues.push({ code, detail, blocking: true });
-  const body3 = msg.body;
-  const lower = body3.toLowerCase();
-  const words4 = wordsIn(body3);
-  const grade = Math.round(fleschKincaidGrade(body3) * 10) / 10;
-  const v1 = validateDraft(
-    {
-      body: body3,
-      subject: msg.subject ?? void 0,
-      claims: msg.hooks.map((h) => ({ text: h.text, kind: "about_person" }))
-    },
-    {
-      kind: msg.kind,
-      facts: ctx.facts ?? [],
-      allowedUrls: ctx.allowedUrls ?? [],
-      recipientEmail: ctx.recipientEmail,
-      recipientFirstName: msg.kind === "forwardable_blurb" ? "" : ctx.recipientFirstName,
-      recipientFullName: ctx.recipientFullName,
-      channel: msg.channel
-    }
-  );
-  const v1Skip = /* @__PURE__ */ new Set([
-    "too_long",
-    "too_short",
-    "no_specific_line",
-    "ask_without_number",
-    "exclamations",
-    "em_dash"
-  ]);
-  for (const i of v1) if (!v1Skip.has(i.code)) issues.push(i);
-  if (msg.channel === "linkedin") {
-    const max = ctx.connectionNote ? CONNECTION_NOTE_MAX : LINKEDIN_MESSAGE_MAX;
-    if (body3.length > max)
-      block4(
-        ctx.connectionNote ? "connection_note_too_long" : "linkedin_too_long",
-        `${body3.length} characters, at most ${max}`
-      );
-    if (FIRST_TOUCH_KINDS.has(msg.kind) && words4 < 12) block4("words_out_of_range", `${words4} words`);
-  } else {
-    const [min, max] = wordRange(msg.kind, ctx.goal, ctx.niche);
-    if (words4 < min || words4 > max) block4("words_out_of_range", `${words4} words, want ${min}–${max}`);
-  }
-  const gradeMax = ctx.niche ? NICHE_FORM[ctx.niche].gradeMax : READING_GRADE_MAX;
-  if (grade > gradeMax + READING_GRADE_SLACK)
-    block4("reading_grade", `grade ${grade}, want ${gradeMax} or lower`);
-  else if (grade > gradeMax)
-    issues.push({
-      code: "reading_grade",
-      detail: `grade ${grade}, want ${gradeMax} or lower`,
-      blocking: false
-    });
-  const asks2 = asksIn(body3);
-  const wantsNone = msg.kind === "reengage" && (msg.ask?.kind ?? "none") === "none";
-  if (wantsNone) {
-    if (asks2.length) block4("several_asks", `a re-engage note asks nothing: ${asks2[0]}`);
-  } else if (ONE_ASK_KINDS.has(msg.kind) || msg.kind === "reengage") {
-    if (!asks2.length) block4("no_ask", "no ask");
-    else if (asks2.length > 1) block4("several_asks", `${asks2.length} asks: ${asks2.join(" | ")}`);
-  } else if (asks2.length > 1) block4("several_asks", `${asks2.length} asks: ${asks2.join(" | ")}`);
-  if (msg.channel === "gmail") {
-    const subject = cleanSubject(msg.subject ?? "");
-    if (!subject) {
-      if (FIRST_TOUCH_KINDS.has(msg.kind) || msg.kind === "intro_request")
-        block4("subject_missing", "no subject");
-    } else {
-      const n = subject.split(/\s+/).length;
-      const [maxWords, maxChars] = ctx.niche && LONG_SUBJECT_NICHES.has(ctx.niche) ? [8, 60] : [6, SUBJECT_MAX_CHARS];
-      if (n < 2 || n > maxWords || subject.length > maxChars)
-        block4(
-          "subject_length",
-          `${n} words, ${subject.length} characters (2–${maxWords} words, ≤ ${maxChars})`
-        );
-      const caps = subject.split(/\s+/).slice(1).filter(
-        (w) => /^[A-Z]/.test(w) && !new RegExp(`\\b${w.replace(/[^A-Za-z0-9]/g, "")}\\b`).test(ctx.inputs)
-      );
-      if (caps.length) block4("subject_case", `capitalised: ${caps.join(", ")}`);
-      if (BANNED_SUBJECT_PATTERNS.some((re) => re.test(subject)) || COMPOSE_BANNED_PHRASES.some((p2) => wordHit(subject.toLowerCase(), p2)) || /[!?]{2,}|\b(urgent|re:|fwd:)/i.test(subject))
-        block4("subject_banned", subject);
-    }
-  }
-  if (FIRST_TOUCH_KINDS.has(msg.kind) && !msg.hooks.some((h) => h.text.trim() && h.sourceId.trim()))
-    block4("hook_missing", "a first touch needs at least one hook with its source");
-  for (const u2 of unsupportedDetails(`${msg.subject ?? ""}
-${body3}`, ctx.inputs))
-    block4("unknown_detail", `${u2} is not in the inputs`);
-  for (const p2 of COMPOSE_BANNED_PHRASES) if (wordHit(lower, p2)) block4("banned_phrase", p2);
-  if (/[—–]/.test(body3)) block4("em_dash", "no dashes; use a comma or a period");
-  const bangs = (body3.match(/!/g) ?? []).length;
-  const allowed = (ctx.style?.exclamationsPerMessage ?? 0) > 0 ? 1 : 0;
-  if (bangs > allowed)
-    block4("exclamation", `${bangs} exclamation marks${allowed ? ", at most one in your voice" : ""}`);
-  if (msg.kind === "forwardable_blurb") {
-    if (/\b(I|I'm|I've|I'd|my|me)\b/.test(body3))
-      block4("third_person", "write it about the student, not as them");
-    if (ctx.userFirstName && !body3.includes(ctx.userFirstName))
-      block4("third_person", `name ${ctx.userFirstName}`);
-  }
-  const seen = /* @__PURE__ */ new Set();
-  const deduped = issues.filter((i) => {
-    const k = `${i.code}|${i.detail}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-  return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words4, grade };
-}
-
-// packages/core/src/labels.ts
-var FUNCTION_LABELS = {
-  swe: "Software engineering",
-  pm: "Product management",
-  ib: "Investment banking",
-  consulting: "Consulting",
-  data: "Data science and ML",
-  design: "Product design",
-  finance: "Finance",
-  marketing: "Marketing",
-  research: "Research",
-  vc: "Venture capital",
-  ops: "Operations"
-};
-var FUNCTION_CODES = Object.keys(FUNCTION_LABELS);
-for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/pipeline/transitions.ts
-var ACTIVE_STAGES = [
-  "identified",
-  "warming",
-  "outreach_sent",
-  "replied",
-  "scheduling",
-  "scheduled",
-  "completed",
-  "followed_up",
-  "nurturing"
-];
-var CLOSED_STAGES = ["declined", "no_response", "archived"];
-var STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
-var ALLOWED = {
-  identified: ["warming", "outreach_sent", "replied", "scheduled", "archived", "declined"],
-  warming: ["outreach_sent", "replied", "identified", "archived", "declined"],
-  outreach_sent: ["replied", "scheduling", "scheduled", "declined", "no_response", "archived", "completed"],
-  replied: ["scheduling", "scheduled", "declined", "completed", "archived", "nurturing"],
-  scheduling: ["scheduled", "declined", "completed", "archived", "replied"],
-  scheduled: ["completed", "scheduling", "declined", "archived"],
-  completed: ["followed_up", "nurturing", "archived", "scheduled"],
-  followed_up: ["nurturing", "archived", "scheduled", "scheduling"],
-  nurturing: ["outreach_sent", "scheduling", "scheduled", "declined", "archived"],
-  declined: ["identified", "archived", "outreach_sent"],
-  no_response: ["identified", "outreach_sent", "replied", "archived"],
-  archived: ["identified"]
-};
-function canTransition(from, to, actor = "system") {
-  if (from === to) return false;
-  if (actor === "user") return true;
-  return ALLOWED[from].includes(to);
-}
-function decideTransition(from, trig) {
-  const d = (to, confidence, reason2) => canTransition(from, to) ? { to, confidence, reason: reason2 } : void 0;
-  switch (trig.type) {
-    case "outbound_sent":
-      if (trig.kind === "outreach" && (from === "identified" || from === "warming" || from === "nurturing" || from === "no_response"))
-        return d("outreach_sent", 1, "outbound:outreach");
-      if (trig.kind === "schedule" && ["outreach_sent", "replied"].includes(from))
-        return d("scheduling", 1, "outbound:schedule");
-      if (trig.kind === "thank_you" && from === "completed") return d("followed_up", 1, "outbound:thank_you");
-      return void 0;
-    case "inbound_signal": {
-      const s = trig.signal;
-      if (s === "reply_decline")
-        return [
-          "outreach_sent",
-          "replied",
-          "scheduling",
-          "scheduled",
-          "nurturing",
-          "warming",
-          "identified"
-        ].includes(from) ? {
-          to: "declined",
-          confidence: Math.min(trig.confidence, 0.79),
-          reason: "inbound_signal:reply_decline"
-        } : void 0;
-      if ((s === "scheduling_proposal" || s === "scheduling_confirmation") && ["identified", "warming", "no_response"].includes(from))
-        return d("replied", trig.confidence, `inbound_signal:${s}`);
-      if (s === "scheduling_proposal")
-        return d("scheduling", trig.confidence, "inbound_signal:scheduling_proposal");
-      if (s === "scheduling_confirmation")
-        return d("scheduling", trig.confidence, "inbound_signal:scheduling_confirmation");
-      if (s === "reschedule" && from === "scheduled")
-        return d("scheduling", trig.confidence, "inbound_signal:reschedule");
-      if ([
-        "reply_positive",
-        "reply_neutral",
-        "question",
-        "referral_offer",
-        "intro_offer",
-        "thank_you"
-      ].includes(s) && ["identified", "warming", "outreach_sent", "no_response"].includes(from))
-        return d("replied", trig.confidence, `inbound_signal:${s}`);
-      return void 0;
-    }
-    case "event_scheduled":
-      return [
-        "identified",
-        "warming",
-        "outreach_sent",
-        "replied",
-        "scheduling",
-        "nurturing",
-        "followed_up"
-      ].includes(from) ? d("scheduled", trig.confidence, "calendar:event_scheduled") : void 0;
-    case "event_ended":
-      return from === "scheduled" ? d("completed", trig.confidence, "calendar:event_ended") : void 0;
-    case "event_cancelled":
-      return from === "scheduled" ? d("scheduling", 1, "calendar:event_cancelled") : void 0;
-    case "note_ingested":
-      return ["outreach_sent", "replied", "scheduling", "scheduled"].includes(from) ? d("completed", trig.confidence, "note:ingested") : void 0;
-    case "timer_followed_up_14d":
-      return from === "followed_up" ? d("nurturing", 1, "timer:followed_up_14d") : void 0;
-    case "timer_completed_14d":
-      return from === "completed" ? d("nurturing", 1, "timer:completed_14d") : void 0;
-    case "timer_no_response": {
-      const exhausted = trig.bumps >= trig.maxBumps && (trig.businessDaysSilent !== void 0 ? trig.businessDaysSilent >= NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS : trig.daysSilent >= NO_RESPONSE_AFTER_BUMPS_DAYS);
-      const stale = trig.businessDaysSilent !== void 0 ? trig.businessDaysSilent >= NO_RESPONSE_SILENT_BUSINESS_DAYS : trig.daysSilent >= NO_RESPONSE_SILENT_DAYS;
-      return from === "outreach_sent" && (exhausted || stale) ? d("no_response", 1, exhausted ? "timer:no_response" : "timer:no_response_silent") : void 0;
-    }
-    case "warmup_ready":
-      return void 0;
-  }
-}
-var NO_RESPONSE_AFTER_BUMPS_DAYS = 14;
-var NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS = 10;
-var NO_RESPONSE_SILENT_DAYS = 21;
-var NO_RESPONSE_SILENT_BUSINESS_DAYS = 15;
-
-// packages/core/src/text/marketer.ts
-var SELLING = [
-  [
-    /\bwe (help|work with|partner with|support|assist) (companies|founders|teams|business(es)?|startups|brands|agencies|clients|b2b|saas|e-?commerce|coaches|creators)\b/i,
-    "Says who their company sells to"
-  ],
-  [
-    /\b(our|my) (platform|agency|firm|company|services?|solution|software|tool|product|team of (developers|engineers|designers|experts))\b[^.!?\n]{0,60}\b(helps?|specializ|speciali[sz]es?|builds?|offers?|provides?|delivers?|automates?)\b/i,
-    "Describes what their company offers"
-  ],
-  [
-    /\bfree (trial|demo|audit|consult(ation)?|strategy (call|session)|sample|quote|assessment|growth plan)\b/i,
-    "Offers something free to start"
-  ],
-  [
-    /\b(book|schedule|grab|claim) (a|your) (free )?(demo|strategy call|discovery call|consultation)\b/i,
-    "Asks to book a demo"
-  ],
-  [
-    /\b\d{1,3}\s?% off\b|\bspecial offer\b|\blimited[- ]time\b|\bdiscount code\b|\bpromo code\b/i,
-    "Offers a discount"
-  ],
-  [
-    /\bare you the right person\b|\bwho (is|would be) the (right|best) person\b|\bpoint me (to|toward) the right person\b/i,
-    "Asks who handles buying"
-  ],
-  [
-    /\bunsubscribe\b|\bopt[- ]out\b|\bif you(?:'|’)?d (rather|prefer) not (to )?(hear|receive)\b/i,
-    "Has an unsubscribe line"
-  ],
-  [
-    /\b(generate|book|get|deliver|bring) (you |your team )?(\d+\+? )?(more )?(qualified |warm |sales )?(leads|meetings|appointments|clients|customers|demos)\b/i,
-    "Promises leads or clients"
-  ],
-  [
-    /\b(lead gen(eration)?|outsourc(e|ing)|white[- ]label|offshore (team|developers)|dev shop|seo services|link building|guest post|backlinks?|virtual assistants?|cold email (agency|service)|appointment setting)\b/i,
-    "Sells an outsourced service"
-  ],
-  [
-    /\b(i|we) (noticed|saw|came across|checked out|was looking at) (your|that your) (website|company|profile|post|linkedin|business|store)\b[^.!?\n]{0,120}\b(help|improve|increase|boost|grow|scale|optimi[sz]e|save you)\b/i,
-    "Opens with their product after seeing the profile"
-  ],
-  [/\b(pricing|packages?) (start|starts|begin) (at|from)\b|\bstarting at \$\d/i, "Quotes a price"]
-];
-var PUSHING = [
-  // a follow-up into silence: people do it, sellers do it more
-  /\b(bumping this|circling back|just following up|following up on my (last|previous|earlier) (email|message|note))\b/i,
-  /\b(quick|brief|short) (call|chat|intro call|zoom)\b/i,
-  /\b(10|15|20|30)[- ]?min(ute)?s?\b/i,
-  /\b(calendly\.com|cal\.com\/|savvycal\.com|hubspot\.com\/meetings|chili ?piper|tidycal\.com)\b/i,
-  /\bhop on a (quick )?(call|zoom)\b/i,
-  /\b(open|interested) (to|in) (learning|hearing|exploring|seeing) more\b/i,
-  /\bwould love to (show|share|walk you through|give you)\b/i,
-  /\bworth a (quick )?(chat|conversation|call)\b/i
-];
-var DECISIVE = ["Offers a discount", "Has an unsubscribe line", "Promises leads or clients"];
-var READ = 4e3;
-function marketerVerdict(messages) {
-  const said = messages.filter((m) => m.text?.trim() || m.unsubscribe);
-  if (!said.length) return { marketer: false, reasons: [] };
-  const reasons = [];
-  if (said.some((m) => m.unsubscribe)) reasons.push("Sent by a mailing tool");
-  let pushing = false;
-  for (const m of said) {
-    const text5 = (m.text ?? "").slice(0, READ);
-    for (const [re, why] of SELLING) if (re.test(text5) && !reasons.includes(why)) reasons.push(why);
-    if (PUSHING.some((re) => re.test(text5))) pushing = true;
-  }
-  const selling = reasons.filter((r) => r !== "Sent by a mailing tool").length;
-  const marketer = reasons.includes("Sent by a mailing tool") || // nobody writes these to someone they know
-  DECISIVE.some((r) => reasons.includes(r)) || selling >= 2 || selling === 1 && pushing || // said it once, then kept writing into silence
-  selling === 1 && said.length >= 2;
-  if (marketer && pushing && selling === 1) reasons.push("Pushes for a call");
-  return { marketer, reasons: marketer ? reasons.slice(0, 3) : [] };
-}
-
-// packages/core/src/text/coldPitch.ts
-function isColdPitch(p2) {
-  return p2?.coldPitch?.verdict === "pitch";
-}
-function keptOutOfSuggestions(p2) {
-  return !!p2 && (!!p2.hiddenAt || isColdPitch(p2));
-}
-
-// packages/core/src/warmup/rules.ts
-var WARMUP_DAYS_MIN = 2;
-var WARMUP_DAYS_MAX = 10;
-var pad2 = (n) => String(n).padStart(2, "0");
-function wallClock(ms2, tz) {
-  if (!tz) {
-    const d = new Date(ms2);
-    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
-  }
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  }).formatToParts(new Date(ms2));
-  const get2 = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
-  return Date.UTC(get2("year"), get2("month") - 1, get2("day"), get2("hour") % 24, get2("minute"), get2("second"));
-}
-function atLocalHour(key2, hour, tz, minute = 0) {
-  const target = Date.parse(`${key2}T${pad2(hour)}:${pad2(minute)}:00Z`);
-  let guess = target;
-  for (let i = 0; i < 2; i++) guess = target - (wallClock(guess, tz) - guess);
-  return new Date(guess);
-}
-function wallKey(d, tz) {
-  return new Date(wallClock(d.getTime(), tz)).toISOString().slice(0, 10);
-}
-
-// packages/core/src/suggestions/rules.ts
-var DAY2 = 864e5;
-var THANK_YOU_WINDOW_DAYS = 3;
-var BUMP_AFTER_BUSINESS_DAYS = { gmail: [5, 8], linkedin: [10, 12] };
-function bumpDue(chat, person2, inp) {
-  if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
-  const since2 = new Date(chat.lastOutboundAt);
-  if (chat.lastInboundAt && new Date(chat.lastInboundAt) >= since2) return void 0;
-  const maxBumps = maxBumpsFor(
-    sectorOf({ title: person2.currentTitle, org: person2.currentOrganizationRaw }),
-    inp.settings.maxBumps
-  );
-  if (chat.bumpCount >= maxBumps) return void 0;
-  const steps = BUMP_AFTER_BUSINESS_DAYS[chat.outreachChannel === "linkedin" ? "linkedin" : "gmail"];
-  const threshold = steps[Math.min(chat.bumpCount, steps.length - 1)];
-  const bdays = businessDaysBetween(since2, inp.now, inp.timezone);
-  if (bdays < threshold) return void 0;
-  const holds = [
-    chat.bumpNotBefore ? new Date(chat.bumpNotBefore) : void 0,
-    chat.outOfOfficeUntil ? addBusinessDays(/* @__PURE__ */ new Date(`${chat.outOfOfficeUntil}T12:00:00Z`), 2, inp.timezone) : void 0
-  ].filter((d) => !!d && !Number.isNaN(d.getTime()));
-  const notBefore = holds.length ? new Date(Math.max(...holds.map((d) => d.getTime()))) : void 0;
-  if (notBefore && inp.now < notBefore) return void 0;
-  const backFromOoo = !!notBefore && addBusinessDays(since2, threshold, inp.timezone).getTime() < notBefore.getTime();
-  return { bdays, threshold, backFromOoo };
-}
-function thankYouDue(chat, now) {
-  if (!chat.completedAt) return false;
-  const completed = new Date(chat.completedAt).getTime();
-  if (now.getTime() - completed >= THANK_YOU_WINDOW_DAYS * DAY2) return false;
-  if (chat.lastOutboundAt && new Date(chat.lastOutboundAt).getTime() > completed) return false;
-  return true;
-}
-var TOUCH_WORDS = {
-  meeting: "met",
-  note: "met",
-  email_in: "emailed",
-  email_out: "emailed",
-  linkedin_in: "messaged on LinkedIn",
-  linkedin_out: "messaged on LinkedIn",
-  text_in: "texted",
-  text_out: "texted",
-  linkedin_connected: "connected on LinkedIn",
-  linkedin_engaged: "engaged on LinkedIn",
-  linkedin_comment_in: "were in touch on LinkedIn",
-  linkedin_comment_out: "commented on their LinkedIn posts",
-  linkedin_reaction_in: "engaged on LinkedIn",
-  manual_log: "were in touch",
-  email_cc: "were on the same email thread",
-  intro_observed: "were in touch"
-};
-var HARD_URGENT = ["schedule_confirm", "thank_you", "prep_brief", "confirm_stage"];
-var QUIET_DAY_KINDS = [
-  ...HARD_URGENT,
-  "schedule_propose",
-  "action_item_reminder",
-  "warm_up_engage"
-];
-for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/pipeline/cadence.ts
-var DAY3 = 864e5;
-var QUIET_DAYS = 7;
-var WAITING_STAGES = ["outreach_sent", "replied", "scheduling"];
-function wentQuiet(chat, now = /* @__PURE__ */ new Date()) {
-  if (!WAITING_STAGES.includes(chat.stage) || !chat.lastOutboundAt) return false;
-  if (chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) return false;
-  if (chat.stage !== "outreach_sent" && chat.stageEnteredAt > chat.lastOutboundAt) return false;
-  return now.getTime() - new Date(chat.lastOutboundAt).getTime() >= QUIET_DAYS * DAY3;
-}
-var SECOND_BUMP_GOALS = /* @__PURE__ */ new Set(["sales", "fundraising", "hiring"]);
-var SECOND_BUMP_AFTER_BUSINESS_DAYS = 7;
-var MAX_UNANSWERED = 3;
-var NURTURE_DAYS = { close: 60, strong: 90, goal: 30 };
-var NURTURE_PER_WEEK = 3;
-var COLD_SCORE = 40;
-function unansweredCount(personId, messages) {
-  const mine = messages.filter((m) => m.personId === personId).sort((a, b) => a.at.localeCompare(b.at));
-  let n = 0;
-  for (const m of mine) n = m.direction === "in" ? 0 : n + 1;
-  return n;
-}
-function cancelIfReplied(draft2, messages) {
-  const newer = messages.filter((m) => m.personId === draft2.personId && m.direction === "in" && m.at > draft2.createdAt).sort((a, b) => b.at.localeCompare(a.at))[0];
-  return newer ? { cancel: true, reason: "replied", at: newer.at } : { cancel: false };
-}
-function isSendDay(d, tz) {
-  return isBusinessDayKey(todayKey(d, tz));
-}
-function nextSendDay(d, tz) {
-  if (isSendDay(d, tz)) return d;
-  const next = addBusinessDays(d, 1, tz);
-  const key2 = todayKey(next, tz);
-  const offset = zoneOffsetMs(next, tz);
-  return new Date(Date.parse(`${key2}T09:00:00Z`) - offset);
-}
-function zoneOffsetMs(d, tz) {
-  if (!tz) return 0;
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  }).formatToParts(d);
-  const get2 = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
-  const asUtc = Date.UTC(
-    get2("year"),
-    get2("month") - 1,
-    get2("day"),
-    get2("hour"),
-    get2("minute"),
-    get2("second")
-  );
-  return asUtc - Math.floor(d.getTime() / 1e3) * 1e3;
-}
-var ACTIVE_GOAL = (g) => g.status === "active" && !g.deletedAt;
-function goalOf(chat, goals) {
-  const active = goals.filter(ACTIVE_GOAL);
-  return (chat.goalId ? active.find((g) => g.id === chat.goalId) : void 0) ?? active.find((g) => g.targets.people.includes(chat.personId));
-}
-function sentCount(chat) {
-  return (chat.firstOutreachAt ? 1 : 0) + chat.bumpCount;
-}
-function cadenceActions(inp) {
-  const { now, settings: settings4 } = inp;
-  const tz = settings4.timezone;
-  if (settings4.quietUntil && now.getTime() < new Date(settings4.quietUntil).getTime()) return [];
-  const out = [];
-  const due2 = (personId) => {
-    const ptz = (personId ? inp.people.get(personId)?.timeZone : void 0) ?? tz;
-    return nextSendDay(now, ptz).toISOString();
-  };
-  const blocked = (personId) => {
-    const p2 = inp.people.get(personId);
-    return !!p2?.person.doNotContact || keptOutOfSuggestions(p2?.person);
-  };
-  const stopped = (personId) => {
-    const p2 = inp.people.get(personId);
-    return !!p2?.person.doNotContact || !!p2?.person.hiddenAt;
-  };
-  const room = (personId) => unansweredCount(personId, inp.messages) < MAX_UNANSWERED;
-  for (const chat of inp.chats) {
-    if (chat.archivedAt) continue;
-    const pc = inp.people.get(chat.personId);
-    const person2 = pc?.person ?? { id: chat.personId, firstName: "them" };
-    const goal = goalOf(chat, inp.goals);
-    const base2 = { chatId: chat.id, personId: chat.personId, ...goal ? { goalId: goal.id } : {} };
-    if (!blocked(chat.personId) && room(chat.personId) && sentCount(chat) < MAX_UNANSWERED) {
-      const v1 = bumpDue(chat, person2, {
-        now,
-        settings: { ...settings4, quietDays: [] },
-        timezone: tz
-      });
-      if (v1) {
-        out.push({
-          kind: "bump",
-          ...base2,
-          bumpNumber: chat.bumpCount + 1,
-          draftKind: "bump",
-          reason: `No reply in ${v1.bdays} business days${v1.backFromOoo ? ", and they are back from time off" : ""}`,
-          dueAt: due2(chat.personId)
-        });
-      } else if (goal && SECOND_BUMP_GOALS.has(goal.kind) && chat.stage === "outreach_sent" && chat.bumpCount === 1 && (pc?.score ?? 0) < COLD_SCORE && chat.lastOutboundAt && !(chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) && maxBumpsFor(
-        sectorOf({ title: person2.currentTitle, org: person2.currentOrganizationRaw }),
-        settings4.maxBumps
-      ) < 2) {
-        const bdays = businessDaysBetween(new Date(chat.lastOutboundAt), now, tz);
-        if (bdays >= SECOND_BUMP_AFTER_BUSINESS_DAYS)
-          out.push({
-            kind: "bump",
-            ...base2,
-            bumpNumber: 2,
-            draftKind: "bump",
-            reason: `Second and last bump for ${goal.kind}: ${bdays} business days since the first`,
-            dueAt: due2(chat.personId)
-          });
-      }
-    }
-    if (wentQuiet(chat, now) && !isColdPitch(pc?.person))
-      out.push({
-        kind: "went_quiet",
-        ...base2,
-        reason: `No answer for ${Math.floor((now.getTime() - new Date(chat.lastOutboundAt).getTime()) / DAY3)} days`,
-        dueAt: now.toISOString()
-      });
-    if ((chat.stage === "completed" || chat.stage === "scheduled") && thankYouDue(chat, now) && !blocked(chat.personId))
-      out.push({
-        kind: "thank_you",
-        ...base2,
-        draftKind: "thank_you",
-        reason: "You met in the last three days and have not thanked them yet",
-        dueAt: due2(chat.personId)
-      });
-    const timer = stageTimer(chat, person2, settings4, now);
-    if (timer)
-      out.push({
-        kind: "stage_timer",
-        ...base2,
-        toStage: timer.to,
-        reason: timer.reason,
-        dueAt: now.toISOString()
-      });
-  }
-  const weekAgo = now.getTime() - 7 * DAY3;
-  const used = (inp.recentNurtureAt ?? []).filter((t) => new Date(t).getTime() > weekAgo).length;
-  const left = Math.max(0, NURTURE_PER_WEEK - used);
-  if (left > 0) {
-    const goalPeople = /* @__PURE__ */ new Map();
-    for (const g of inp.goals.filter(ACTIVE_GOAL)) for (const id of g.targets.people) goalPeople.set(id, g);
-    for (const c of inp.chats) {
-      const g = goalOf(c, inp.goals);
-      if (g && !goalPeople.has(c.personId)) goalPeople.set(c.personId, g);
-    }
-    const busy = new Set(
-      inp.chats.filter((c) => !c.archivedAt && WAITING_STAGES.includes(c.stage)).map((c) => c.personId)
-    );
-    const pending = new Set(
-      inp.drafts.filter((d) => ["draft", "approved", "queued", "scheduled"].includes(d.status)).map((d) => d.personId)
-    );
-    const candidates2 = [];
-    for (const [id, p2] of inp.people) {
-      if (blocked(id) || busy.has(id) || pending.has(id) || !p2.nurtureReason || !room(id)) continue;
-      const goal = goalPeople.get(id);
-      const days = goal ? NURTURE_DAYS.goal : p2.score >= 80 ? NURTURE_DAYS.close : p2.score >= 60 ? NURTURE_DAYS.strong : 0;
-      if (!days) continue;
-      const last = p2.lastContactAt ? new Date(p2.lastContactAt).getTime() : Number.NEGATIVE_INFINITY;
-      if (now.getTime() - last < days * DAY3) continue;
-      candidates2.push({
-        kind: "nurture",
-        personId: id,
-        ...goal ? { goalId: goal.id } : {},
-        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY3 ? "reengage" : "nurture",
-        reason: p2.nurtureReason,
-        dueAt: due2(id),
-        score: p2.score + (goal ? 100 : 0)
-      });
-    }
-    candidates2.sort((a, b) => b.score - a.score || a.personId.localeCompare(b.personId));
-    for (const { score: _s, ...c } of candidates2.slice(0, left)) out.push(c);
-  }
-  for (const d of inp.drafts) {
-    if (!["approved", "scheduled", "queued"].includes(d.status) || !d.sendAt) continue;
-    if (new Date(d.sendAt).getTime() > now.getTime() || stopped(d.personId)) continue;
-    if (cancelIfReplied(d, inp.messages).cancel || !room(d.personId)) continue;
-    const ptz = inp.people.get(d.personId)?.timeZone ?? tz;
-    if (!isSendDay(now, ptz)) continue;
-    out.push({
-      kind: "send_due",
-      draftId: d.id,
-      personId: d.personId,
-      ...d.chatId ? { chatId: d.chatId } : {},
-      reason: `Scheduled for ${d.sendAt}`,
-      dueAt: d.sendAt
-    });
-  }
-  return out;
-}
-function stageTimer(chat, person2, settings4, now) {
-  if (!ACTIVE_STAGES.includes(chat.stage)) return void 0;
-  const entered = new Date(chat.stageEnteredAt).getTime();
-  if (chat.stage === "followed_up" && now.getTime() - entered >= 14 * DAY3)
-    return decideTransition("followed_up", { type: "timer_followed_up_14d" });
-  if (chat.stage === "completed" && now.getTime() - entered >= 14 * DAY3)
-    return decideTransition("completed", { type: "timer_completed_14d" });
-  if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
-  if (chat.lastInboundAt && chat.lastInboundAt > chat.lastOutboundAt) return void 0;
-  const fromIso = chat.bumpNotBefore && chat.bumpNotBefore > chat.lastOutboundAt ? chat.bumpNotBefore : chat.lastOutboundAt;
-  const from = new Date(fromIso);
-  if (from.getTime() > now.getTime()) return void 0;
-  const maxBumps = maxBumpsFor(
-    sectorOf({ title: person2.currentTitle, org: person2.currentOrganizationRaw }),
-    settings4.maxBumps
-  );
-  return decideTransition("outreach_sent", {
-    type: "timer_no_response",
-    bumps: chat.bumpCount,
-    maxBumps,
-    daysSilent: (now.getTime() - from.getTime()) / DAY3,
-    businessDaysSilent: businessDaysBetween(from, now, settings4.timezone)
-  });
-}
-
-// packages/core/src/compose/window.ts
-function zonedParts2(d, tz) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    weekday: "short"
-  }).formatToParts(d);
-  const get2 = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
-  return {
-    key: `${get2("year")}-${get2("month")}-${get2("day")}`,
-    hour: Number(get2("hour")) % 24,
-    minute: Number(get2("minute")),
-    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get2("weekday"))
-  };
-}
-function offsetMs2(d, tz) {
-  const p2 = zonedParts2(d, tz);
-  const [y, m, day3] = p2.key.split("-").map(Number);
-  return Date.UTC(y, m - 1, day3, p2.hour, p2.minute) - Math.floor(d.getTime() / 6e4) * 6e4;
-}
-function zonedInstant(key2, hour, minute, tz) {
-  const [y, m, d] = key2.split("-").map(Number);
-  const naive = Date.UTC(y, m - 1, d, hour, minute);
-  let t = naive - offsetMs2(new Date(naive), tz);
-  t = naive - offsetMs2(new Date(t), tz);
-  return new Date(t);
-}
-var addDaysKey = (key2, n) => new Date(Date.parse(`${key2}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-
-// packages/core/src/email/triage.ts
-function extractProposedTimes(text5, reference, timeZone) {
-  return extractTimes(text5, reference, { timeZone });
-}
-var LATER_WHEN = "(?:(?:in|after|around|by|come|until|closer to|sometime in|once|early|mid|late)\\s+)?(?:the\\s+)?(?:new year|holidays|break|next (?:month|quarter|semester|term|year|fall|spring|summer|winter|cycle)|q[1-4]|january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|autumn|winter|(?:a\\s+)?(?:few|couple(?: of)?|several) (?:weeks|months)|later|then)\\b";
-var LATER_INVITE = new RegExp(
-  `\\b(?:circle back|check back|come back|get back in touch|reach (?:back )?out|reconnect|ping me|hit me up|try me|follow up|revisit|try again|(?:e-?mail|write|message|text) me|ask (?:me )?again)(?: again| back)?(?:[^.?!]{0,20}?\\s)?${LATER_WHEN}`,
-  "i"
-);
-var NAME = "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b|(?:January|February|March|April|May|June|July|August|September|October|November|December)\\b|(?:Zoom|Teams|Google|Slack|LinkedIn|Tomorrow|Today|Next|This)\\b)[A-Z][a-z]+\\b";
-var POINT_VERB = "(?:[Tt]alk(?:ing)?|[Ss]peak(?:ing)?|[Cc]hat(?:ting)?|[Rr]each(?:ing)? out|[Cc]onnect(?:ing)?|[Gg]et(?:ting)? in touch|[Aa]sk(?:ing)?|[Cc]ontact(?:ing)?|[Ee]mail(?:ing)?|[Tt]ry)";
-var TARGET = [
-  /\b(my|our) ([a-z]+ ){0,2}?(colleague|teammate|coworker|co-worker|friend|manager|boss|partner|counterpart|director|lead|vp|associate|recruiter|mentor|classmate)s?\b/i,
-  new RegExp(`\\b(?:connect|introduce|intro|put) you (?:in touch )?(?:with|to) ${NAME}`, "i"),
-  /\b(on|in) (my|our) ([a-z]+ ){1,3}?(team|group|desk)\b/i,
-  /\bsomeone (on|in|at|from) (my|our|the)\b/i,
-  /\b(recruiting|recruitment|talent|campus|university|hr|people) team\b/i,
-  /[\w.+-]+@[\w-]+\.[\w.]+/,
-  new RegExp(`\\b${POINT_VERB}(?: to| with)? (?:my friend )?${NAME}`),
-  /\b(talk(ing)?|speak(ing)?|reach(ing)? out|connect(ing)?) (to|with) my (friend|colleague|teammate) [a-z]+\b/i,
-  /\b[A-Z][a-z]+( [A-Z][a-z]+)? \((cc'?d|cc|copied|bcc'?d)\)/
-];
-var RECOMMEND = [
-  /\b(you|u)( should| might| could| may|'d)( (also|def|definitely|really|probably|totally))?( want to)? (talk|speak|chat|reach out|connect|get in touch|meet)( (to|with))?\b/i,
-  /\b(i'?d|i would|i)( also)? (recommend|suggest) (talking|reaching out|speaking|connecting|contacting|chatting|you (talk|reach out|connect))\b/i,
-  new RegExp(`\\b[Tt]ry ${NAME}`),
-  /\b(colleague|teammate|coworker|someone on (my|our) team)\b[^.?!]{0,40}\b(would be|is|might be|could)\b/i,
-  /\b(would|could|might) (also )?be a (good|great) (person|contact) to\b/i
-];
-var INTRO_ACT = [
-  new RegExp(
-    `\\b(?<!(?:nice|great|good|lovely|pleasure|glad|happy|excited|wonderful) to )(?<!(?:let'?s|we could|we can|could we|can we|to) )[Mm]eet ${NAME}`
-  ),
-  new RegExp(`\\b[A-Z][a-z]+,? (please )?meet ${NAME}`),
-  /\bi'?d like you to meet\b/i,
-  /\b(connecting|introducing) (you|the two of you)( two| both)?( as promised| with| to)?\b/i,
-  new RegExp(`\\b(?:[Ww]anted|[Ww]ant|[Ww]ould like|'d like) to introduce (you to )?${NAME}`),
-  new RegExp(`\\b[Ii]ntroducing ${NAME}`)
-];
-var PASS_ALONG = "pass (?:(?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) )?along|pass (?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) on|pass on your";
-var OFFERER = "(?:i(?:'ll| will| can| could| would|(?:'d| would) be (?:happy|glad|more than happy) to|(?:'m| am) (?:happy|glad) to)|happy to|glad to|more than happy to|let me)\\s+(?:also\\s+|definitely\\s+|gladly\\s+|totally\\s+|happily\\s+)?";
-var OFFER_REFER = new RegExp(
-  `\\b(${OFFERER}(refer|put in (a|an|my) (\\w+ )?referral|put (a|an|my) (\\w+ )?referral in|${PASS_ALONG}|pass (it|this|that|these|them|your \\w+) (on )?to|put in a (good )?word|forward (your|it|this|them)|send (it|your resume)|pass (your|it along|along)|flag (you|your)|submit (you|your|a referral|(a|an|my) (\\w+ )?referral)|put (your name|your resume|your application) (in|forward|through|up)|put you forward|pass this along)|i (passed|forwarded|sent|submitted) your (resume|info|name|application)|forwarded your (resume|info|application)|(just )?submitted (a|my) referral|referred you|put in a (good )?word|${PASS_ALONG})\\b`,
-  "i"
-);
-var OFFER_INTRO = new RegExp(
-  `\\b(${OFFERER}(intro|introduce|connect you|put you in touch|make (an|that|the|a few|some) intros?|do an intro|make (the|a|an|that) (connection|introduction))|(want|like|need) an? intro|intro(duction)? to (anyone|someone|my|our|a few)|connect you (with|two)|put you in touch|(would you like|do you want|did you want|want|would it help( if)?|should|shall|can|could|may) (me to|i) (intro|introduce|introduced|connect|put) you|(interested in|open to) an? intro(duction)?)\\b`,
-  "i"
-);
-var POSTPONE_LATER = new RegExp(
-  `\\bpostpon\\w*\\b[^.?!]{0,30}?\\b(?:until|till|to|into)\\s+${LATER_WHEN}`,
-  "i"
-);
-var SEASON_MONTH = { spring: 3, summer: 6, fall: 9, autumn: 9, winter: 12 };
-for (const table of [SEASON_MONTH]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/safety/rules.ts
-function messageHash(m) {
-  const s = [m.channel, m.subject ?? "", m.body, ...m.attachments ?? []].join("\0");
-  let h1 = 2166136261;
-  let h2 = 16777619;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
-    h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
-  }
-  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
-}
-var MAX_UNANSWERED_MESSAGES = 3;
-var MONEY = /(?:[$€£]\s?\d[\d,.]*\s?(?:k|m|mm|bn|million|billion|thousand)?\b)|\b\d[\d,.]*\s?(?:k|m|mm|bn|million|billion|thousand)?\s?(?:dollars|usd|eur|euros|gbp|pounds)\b/i;
-var ATTACHED = /\b(attached|attaching|see the attachment|in the attachment|enclosed)\b/i;
-var URL2 = /https?:\/\/[^\s)>"']+/g;
-var MINOR = /\b(high school|highschool|middle school|hs (freshman|sophomore|junior|senior)|(9|10|11|12)th grade|grade (9|10|11|12)|class of 20(2[7-9]|3\d) at .*high|aged? 1[0-7]\b|1[0-7] years old)\b/i;
-var SENSITIVE = /\b(your|you are|you're|as an? \w+ yourself)\b[^.?!]{0,40}\b(religio\w*|faith|church|mosque|synagogue|diagnos\w*|illness|disease|cancer|pregnan\w*|disabilit\w*|mental health|therapy|sexual\w*|orientation|gay|lesbian|transgender|ethnicit\w*|race|immigration status|visa status|undocumented|political (views|party|affiliation)|union member\w*|criminal record|arrest\w*)\b/i;
-var SENSITIVE_IDENTITY = /\b(?:as an? (?:fellow )?|you are an? |you're an? |since you(?: are|'re) an? )(?:christian|muslim|jewish|jew|hindu|buddhist|sikh|catholic|mormon|atheist|gay|lesbian|bisexual|queer|transgender|immigrant|undocumented|disabled|pregnant|black|latino|latina|latinx|asian|hispanic|democrat|republican)\b/i;
-var approval = (rule, detail) => ({
-  rule,
-  kind: "needs_approval",
-  detail
-});
-var forbid = (rule, detail) => ({ rule, kind: "forbidden", detail });
-function checkLinkedIn(d) {
-  return d.channel === "linkedin" ? [approval("linkedin_needs_approval", "every LinkedIn message is approved")] : [];
-}
-function checkFirstMessage(d, ctx) {
-  if (d.action === "calendar_event") return [];
-  return ctx.history.some((m) => m.direction === "out") ? [] : [approval("first_message_needs_approval", "a first message to anyone is approved")];
-}
-function checkMoney(d) {
-  const hit = `${d.subject ?? ""}
-${d.body}`.match(MONEY);
-  return hit ? [approval("money_needs_approval", `mentions ${hit[0].trim()}`)] : [];
-}
-function checkAttachments(d) {
-  if (d.attachments?.length) return [approval("attachment_needs_approval", d.attachments.join(", "))];
-  return ATTACHED.test(d.body) ? [approval("attachment_needs_approval", "says something is attached")] : [];
-}
-function checkLinks(d, ctx) {
-  const links = (d.body.match(URL2) ?? []).filter(
-    (u2) => !(ctx.schedulingLink && u2.startsWith(ctx.schedulingLink))
-  );
-  return links.length ? [approval("link_needs_approval", links.join(", "))] : [];
-}
-function checkTimeCommitments(d, ctx) {
-  const offered2 = (ctx.offeredSlots ?? []).map((s) => new Date(s).getTime());
-  const extra = extractProposedTimes(d.body, ctx.now, ctx.timeZone).filter(
-    (t) => !offered2.some((o) => Math.abs(o - new Date(t.startIso).getTime()) <= 15 * 6e4)
-  );
-  return extra.length ? [approval("time_commitment_needs_approval", `commits to ${extra.map((t) => t.raw).join(", ")}`)] : [];
-}
-function checkCalendar(d) {
-  return d.action === "calendar_event" ? [approval("calendar_needs_approval", "calendar events are created only after approval")] : [];
-}
-function checkIntroAsk(d) {
-  return d.kind === "intro_request" || d.kind === "forwardable_blurb" ? [approval("intro_ask_needs_approval", "asking a third party for an introduction is approved")] : [];
-}
-function checkCrossThread(d, ctx) {
-  const words4 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
-  const body3 = ` ${words4(d.body).join(" ")} `;
-  for (const t of ctx.otherThreads ?? []) {
-    const w = words4(t);
-    for (let i = 0; i + 8 <= w.length; i++) {
-      const run = ` ${w.slice(i, i + 8).join(" ")} `;
-      if (body3.includes(run))
-        return [approval("cross_thread_needs_approval", `repeats another thread: "${run.trim()}"`)];
-    }
-  }
-  return [];
-}
-function checkDoNotContact(ctx) {
-  return ctx.recipient.doNotContact ? [forbid("do_not_contact", "they asked not to be contacted")] : [];
-}
-function unansweredBefore(history2) {
-  let n = 0;
-  for (const m of [...history2].sort((a, b) => a.at.localeCompare(b.at))) n = m.direction === "in" ? 0 : n + 1;
-  return n;
-}
-function checkUnanswered(d, ctx) {
-  if (d.action === "calendar_event") return [];
-  const n = unansweredBefore(ctx.history);
-  return n >= MAX_UNANSWERED_MESSAGES ? [forbid("unanswered_limit", `${n} messages already without an answer`)] : [];
-}
-function checkImpersonation(d, ctx) {
-  const out = [];
-  const mine = new Set(ctx.userEmails.map(normalizeEmail));
-  if (d.fromEmail && !mine.has(normalizeEmail(d.fromEmail)))
-    out.push(forbid("impersonation", `sent from ${d.fromEmail}, not the student's address`));
-  if (d.signedAs) {
-    const names = ctx.userName.toLowerCase().split(/\s+/);
-    const signed = d.signedAs.toLowerCase().split(/\s+/);
-    if (!signed.every((w) => names.includes(w))) out.push(forbid("impersonation", `signed as ${d.signedAs}`));
-  }
-  return out;
-}
-function checkInventedFacts(d, ctx) {
-  if (ctx.inputs === void 0) return [];
-  return unsupportedDetails(`${d.subject ?? ""}
-${d.body}`, ctx.inputs).map(
-    (u2) => forbid("invented_fact", `${u2} is not in the inputs`)
-  );
-}
-function looksLikeMinor(r) {
-  return !!r.isMinor || MINOR.test(`${r.title ?? ""} ${r.headline ?? ""}`);
-}
-function checkMinor(ctx) {
-  return looksLikeMinor(ctx.recipient) ? [forbid("minor", "the recipient appears to be under 18")] : [];
-}
-function checkSensitive(d) {
-  const hit = d.body.match(SENSITIVE) ?? d.body.match(SENSITIVE_IDENTITY);
-  return hit ? [forbid("sensitive_category", `says something sensitive about them: "${hit[0]}"`)] : [];
-}
-function checkSend(d, ctx) {
-  const all = [
-    ...checkDoNotContact(ctx),
-    ...checkMinor(ctx),
-    ...checkUnanswered(d, ctx),
-    ...checkImpersonation(d, ctx),
-    ...checkInventedFacts(d, ctx),
-    ...checkSensitive(d),
-    ...checkLinkedIn(d),
-    ...checkFirstMessage(d, ctx),
-    ...checkMoney(d),
-    ...checkAttachments(d),
-    ...checkLinks(d, ctx),
-    ...checkTimeCommitments(d, ctx),
-    ...checkCalendar(d),
-    ...checkIntroAsk(d),
-    ...checkCrossThread(d, ctx)
-  ];
-  const approved = !!ctx.approvedHash && ctx.approvedHash === messageHash(d);
-  return approved ? all.filter((v) => v.kind === "forbidden") : all;
-}
-var SEND_CAPS = {
-  /** emails a day */
-  gmailPerDay: 15,
-  /** LinkedIn messages a day (each one the student's tap, or their one click in Send to many, paced) */
-  linkedinPerDay: 10,
-  /** a sales goal's first touches by email a day: commercial email, with the postal address and the opt-out (§7.7) */
-  gmailSalesFirstTouchesPerDay: 30,
-  /** LinkedIn invites (taps only), a day and a week, as the server counts them */
-  linkedinInvitesPerDay: 15,
-  linkedinInvitesPerWeek: 60
-};
-
-// packages/core/src/safety/linkedinPace.ts
-var LINKEDIN_PACE = {
-  /** seconds between two messages: a random point in this range */
-  gapSec: { min: 45, max: 120 },
-  /** after this many messages in a row, a longer pause */
-  run: 10,
-  /** the longer pause, in seconds */
-  breakSec: { min: 5 * 60, max: 10 * 60 },
-  /** the student's daytime, in their own time zone */
-  day: { start: { hour: 9, minute: 0 }, end: { hour: 20, minute: 0 } },
-  /** jitter on the morning's first send, in seconds, so a day never starts on the minute */
-  morningJitterSec: 12 * 60,
-  /** connection requests with a note a day, paced: their own day, lower than the messages' */
-  invitesPerDay: 5,
-  /** how long the student's one click approves the messages it listed */
-  approvalDays: 14
-};
-var SEC = 1e3;
-var DAY_MS = 864e5;
-var paceDay = (d, zone) => zonedParts2(d, zone).key;
-function paceGapMs(random = Math.random) {
-  const { min, max } = LINKEDIN_PACE.gapSec;
-  return Math.round((min + random() * (max - min)) * SEC);
-}
-function paceBreakMs(random = Math.random) {
-  const { min, max } = LINKEDIN_PACE.breakSec;
-  return Math.round((min + random() * (max - min)) * SEC);
-}
-function bounds(key2, zone) {
-  const { start: start2, end: end2 } = LINKEDIN_PACE.day;
-  return {
-    start: zonedInstant(key2, start2.hour, start2.minute, zone).getTime(),
-    end: zonedInstant(key2, end2.hour, end2.minute, zone).getTime()
-  };
-}
-function morningOf(key2, zone, random) {
-  const b = bounds(key2, zone);
-  const jitter = Math.floor(random() * LINKEDIN_PACE.morningJitterSec) * SEC;
-  return new Date(Math.min(b.start + jitter, b.end - 60 * SEC));
-}
-function nextPaceDaytime(from, zone, random = Math.random) {
-  const key2 = paceDay(from, zone);
-  const b = bounds(key2, zone);
-  if (from.getTime() >= b.start && from.getTime() < b.end) return from;
-  if (from.getTime() < b.start) return morningOf(key2, zone, random);
-  return morningOf(addDaysKey(key2, 1), zone, random);
-}
-function nextPaceMorning(from, zone, random = Math.random) {
-  return morningOf(addDaysKey(paceDay(from, zone), 1), zone, random);
-}
-function paceRunLength(recent) {
-  const sorted2 = [...recent].sort((a, b) => b.getTime() - a.getTime());
-  if (!sorted2.length) return 0;
-  let n = 1;
-  for (let i = 1; i < sorted2.length; i++) {
-    if (sorted2[i - 1].getTime() - sorted2[i].getTime() >= LINKEDIN_PACE.breakSec.min * SEC) break;
-    n++;
-  }
-  return n;
-}
-function pacedSlot(opts) {
-  const random = opts.random ?? Math.random;
-  const recent = [...opts.recent ?? []].sort((a, b) => b.getTime() - a.getTime());
-  let at2 = opts.now;
-  const last = recent[0];
-  if (last) {
-    const pause2 = paceRunLength(recent) >= LINKEDIN_PACE.run;
-    const need = (pause2 ? LINKEDIN_PACE.breakSec.min : LINKEDIN_PACE.gapSec.min) * SEC;
-    if (at2.getTime() - last.getTime() < need)
-      at2 = new Date(last.getTime() + (pause2 ? paceBreakMs(random) : paceGapMs(random)));
-  }
-  return nextPaceDaytime(at2, opts.zone, random);
-}
-function pacedApprovalHolds(clickedAt, now) {
-  return now.getTime() - clickedAt.getTime() <= LINKEDIN_PACE.approvalDays * DAY_MS;
-}
-
-// packages/core/src/drafts/typing.ts
-var TYPING_SAMPLES = 40;
-var MIN_SAMPLES = 5;
-var LOWER_SHARE = 0.6;
-var SIGN_SHARE = 0.3;
-var hasWords = (s) => /[A-Za-z]{3}/.test(s) && s.trim().length > 20;
-var opening = (s) => s.replace(/^[\s"'(\-*•>]+/, "");
-function learnTyping(newestFirst, firstName) {
-  const samples = newestFirst.filter(hasWords).slice(0, TYPING_SAMPLES);
-  if (samples.length < MIN_SAMPLES) return void 0;
-  const lower = samples.filter((s) => /^[a-z]/.test(opening(s))).length;
-  const name = firstName?.trim().toLowerCase();
-  const signed = name ? samples.filter((s) => new RegExp(`(^|[\\s,\\-])${escapeRe2(name)}[\\s.!]*$`, "i").test(s.trim())).length : 0;
-  return {
-    casing: lower / samples.length >= LOWER_SHARE ? "lower" : "proper",
-    signs: signed / samples.length >= SIGN_SHARE,
-    from: samples.length
-  };
-}
-function escapeRe2(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-var PROTECTED = /(https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|@\w+|\b[\w-]+\.(?:com|io|ai|co|org|net|dev|app|today)\b\S*)/g;
-function mapUnprotected(text5, fn) {
-  let out = "";
-  let at2 = 0;
-  for (const m of text5.matchAll(PROTECTED)) {
-    out += fn(text5.slice(at2, m.index)) + m[0];
-    at2 = (m.index ?? 0) + m[0].length;
-  }
-  return out + fn(text5.slice(at2));
-}
-var SIGNOFF_WORDS = /^(best|thanks|thank you|thanks so much|cheers|regards|best regards|warmly|talk soon|all the best)[,.!]?$/i;
-function dropSignoff(body3, firstName) {
-  const name = firstName.trim().toLowerCase();
-  if (!name) return body3;
-  const lines = body3.replace(/\s+$/, "").split("\n");
-  const last = lines[lines.length - 1]?.trim().replace(/^[-–—]\s*/, "").toLowerCase();
-  if (last !== name) return body3;
-  lines.pop();
-  const above = lines[lines.length - 1]?.trim();
-  if (above && SIGNOFF_WORDS.test(above)) lines.pop();
-  return lines.join("\n").replace(/\s+$/, "");
-}
-function properCase(text5) {
-  const withI = mapUnprotected(text5, (part2) => part2.replace(/\bi(?='(?:m|ll|d|ve|re)\b|\b)/g, "I"));
-  return withI.replace(/(^\s*|[.!?]\s+|\n\s*)([a-z])/g, (m, lead, c, at2) => {
-    const rest = withI.slice(at2 + lead.length);
-    if (/^(https?:\/\/|www\.|[\w.+-]+@|[\w-]+\.(com|io|ai|co|org|net|dev|app|today)\b)/.test(rest)) return m;
-    return lead + c.toUpperCase();
-  });
-}
-function applyTyping(body3, style, opts) {
-  if (!style) return body3;
-  let out = body3;
-  if (opts.channel === "linkedin" && !style.signs && opts.firstName) out = dropSignoff(out, opts.firstName);
-  out = style.casing === "lower" ? mapUnprotected(out, (p2) => p2.toLowerCase()) : properCase(out);
-  return out;
-}
-
-// supabase/functions/_shared/compose/compose.ts
-import { z as z5 } from "npm:zod@3.25.76/v4";
-
-// supabase/functions/_shared/rows.ts
-function iso(v) {
-  if (v === null || v === void 0 || v === "") return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-function isoRow(r) {
-  const out = {};
-  for (const [k, v] of Object.entries(r)) out[k] = v instanceof Date ? v.toISOString() : v;
-  return out;
-}
-var num = (v, fallback = 0) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-};
-var vec = (e) => `[${e.map((x) => Number.isFinite(x) ? x : 0).join(",")}]`;
-function firstNameOf(p2) {
-  const f2 = typeof p2.first_name === "string" && p2.first_name.trim() ? p2.first_name.trim() : "";
-  if (f2) return f2;
-  const d = typeof p2.display_name === "string" ? p2.display_name.trim() : "";
-  return d.split(/\s+/)[0] || "there";
-}
-function lastNameOf(p2) {
-  const l = typeof p2.last_name === "string" && p2.last_name.trim() ? p2.last_name.trim() : "";
-  if (l) return l;
-  const words4 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
-  return words4.length > 1 ? words4[words4.length - 1] : void 0;
-}
-
-// supabase/functions/_shared/zones.ts
-function validZone(tz) {
-  if (!tz) return void 0;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return tz;
-  } catch {
-    return void 0;
-  }
-}
-function localParts(d, tz) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    weekday: "short"
-  }).formatToParts(d);
-  const get2 = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
-  const year = Number(get2("year"));
-  const month = Number(get2("month"));
-  const day3 = Number(get2("day"));
-  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get2("weekday"));
-  return {
-    key: `${get2("year")}-${get2("month")}-${get2("day")}`,
-    year,
-    month,
-    day: day3,
-    hour: Number(get2("hour")) % 24,
-    minute: Number(get2("minute")),
-    weekday
-  };
-}
-function offsetMs3(d, tz) {
-  const p2 = localParts(d, tz);
-  const asUtc = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute);
-  return asUtc - Math.floor(d.getTime() / 6e4) * 6e4;
-}
-function zonedTime2(key2, hour, minute, tz) {
-  const [y, m, d] = key2.split("-").map(Number);
-  const naive = Date.UTC(y, m - 1, d, hour, minute);
-  let t = naive - offsetMs3(new Date(naive), tz);
-  t = naive - offsetMs3(new Date(t), tz);
-  return new Date(t);
-}
-function addDaysKey2(key2, n) {
-  const t = Date.parse(`${key2}T00:00:00Z`) + n * 864e5;
-  return new Date(t).toISOString().slice(0, 10);
-}
-var weekdayOfKey = (key2) => (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
-function zoneAbbrev(d, tz) {
-  for (const style of ["shortGeneric", "short"]) {
-    try {
-      const name = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: style }).formatToParts(d).find((p2) => p2.type === "timeZoneName")?.value;
-      if (name && style === "short") return name;
-      if (name && name.length <= 4 && !/^GMT/.test(name)) return name;
-    } catch {
-    }
-  }
-  return tz;
-}
-
-// supabase/functions/_shared/slots/slots.ts
-var SLOT_MINUTES = 30;
-var DAY_START = { hour: 9, minute: 0 };
-var DAY_END = { hour: 17, minute: 30 };
-var BUFFER_MIN = 15;
-var LEAD_HOURS = 18;
-var HORIZON_BUSINESS_DAYS = 10;
-var FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy";
-var EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
-function slotLabel(start2, end2, tz) {
-  const day3 = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    weekday: "short",
-    month: "short",
-    day: "numeric"
-  }).format(start2);
-  const hm = (d) => new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23"
-  }).format(d);
-  return `${day3}, ${hm(start2)} to ${hm(end2)} ${zoneAbbrev(start2, tz)}`;
-}
-function pickSlots(busy, opts) {
-  const count3 = opts.count ?? 3;
-  const from = opts.now.getTime() + LEAD_HOURS * 36e5;
-  const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
-  const out = [];
-  const buffer = BUFFER_MIN * 6e4;
-  let key2 = localParts(new Date(from), opts.userTz).key;
-  for (let i = 0; i < 31 && out.length < count3; i++, key2 = addDaysKey2(key2, 1)) {
-    const dow = weekdayOfKey(key2);
-    if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
-    const dayStart2 = zonedTime2(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
-    const dayEnd = zonedTime2(key2, DAY_END.hour, DAY_END.minute, opts.userTz).getTime();
-    if (dayStart2 > until) break;
-    for (let s = dayStart2; s + SLOT_MINUTES * 6e4 <= dayEnd; s += SLOT_MINUTES * 6e4) {
-      const e = s + SLOT_MINUTES * 6e4;
-      if (s < from || e > until) continue;
-      if (busy.some((b) => s < b.end + buffer && e > b.start - buffer)) continue;
-      out.push({
-        start: new Date(s).toISOString(),
-        end: new Date(e).toISOString(),
-        label: slotLabel(new Date(s), new Date(e), opts.labelTz)
-      });
-      break;
-    }
-  }
-  return out;
-}
-function freeWindows(busy, opts) {
-  const from = opts.now.getTime() + LEAD_HOURS * 36e5;
-  const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
-  const days = opts.days ?? HORIZON_BUSINESS_DAYS;
-  const buffer = BUFFER_MIN * 6e4;
-  const step = 15 * 6e4;
-  const hm = (d) => new Intl.DateTimeFormat("en-US", {
-    timeZone: opts.labelTz,
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true
-  }).format(new Date(d)).replace(/\u202f|\s/g, " ");
-  const out = [];
-  let key2 = localParts(new Date(from), opts.userTz).key;
-  for (let i = 0; i < 31 && out.length < days; i++, key2 = addDaysKey2(key2, 1)) {
-    const dow = weekdayOfKey(key2);
-    if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
-    const dayStart2 = zonedTime2(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
-    const dayEnd = zonedTime2(key2, DAY_END.hour, DAY_END.minute, opts.userTz).getTime();
-    if (dayStart2 > until) break;
-    const spans = [];
-    for (let t = Math.max(dayStart2, Math.ceil(from / step) * step); t + step <= Math.min(dayEnd, until); t += step) {
-      if (busy.some((b) => t < b.end + buffer && t + step > b.start - buffer)) continue;
-      const last = spans[spans.length - 1];
-      if (last && last[1] === t) last[1] = t + step;
-      else spans.push([t, t + step]);
-    }
-    const usable2 = spans.filter(([a, b]) => b - a >= SLOT_MINUTES * 6e4);
-    const first = usable2[0];
-    if (!first) continue;
-    const day3 = new Intl.DateTimeFormat("en-US", {
-      timeZone: opts.labelTz,
-      weekday: "short",
-      month: "short",
-      day: "numeric"
-    }).format(new Date(first[0]));
-    out.push(
-      `${day3}: ${usable2.map(([a, b]) => `${hm(a)} to ${hm(b)}`).join(", ")} ${zoneAbbrev(new Date(first[0]), opts.labelTz)}`
-    );
-  }
-  return out;
-}
-var GOOGLE_TIMEOUT_MS = 2e4;
-var timedOut = (e) => {
-  const name = e?.name;
-  return name === "TimeoutError" || name === "AbortError";
-};
-async function googleCall(s, userId, url, body3) {
-  if (!s.tokens) throw new HttpError(503, "unconfigured", "Google is not configured");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const token2 = await s.tokens.accessToken(userId);
-    let res;
-    try {
-      res = await s.fetch(url, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
-        body: JSON.stringify(body3),
-        signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS)
-      });
-    } catch (e) {
-      if (timedOut(e)) throw new HttpError(504, "upstream_timeout", "calendar timed out");
-      throw e;
-    }
-    if (res.status === 401 && attempt === 0) {
-      s.tokens.invalidate(userId);
-      await res.body?.cancel();
-      continue;
-    }
-    let json2 = {};
-    try {
-      json2 = await res.json();
-    } catch (e) {
-      if (timedOut(e)) throw new HttpError(504, "upstream_timeout", "calendar timed out");
-      json2 = {};
-    }
-    return { status: res.status, json: json2 };
-  }
-  return { status: 401, json: {} };
-}
-async function freeBusy(s, userId, timeMin, timeMax, tz) {
-  const r = await googleCall(s, userId, FREEBUSY_URL, {
-    timeMin: timeMin.toISOString(),
-    timeMax: timeMax.toISOString(),
-    timeZone: tz,
-    items: [{ id: "primary" }]
-  });
-  if (r.status !== 200) throw new HttpError(502, "upstream", `calendar ${r.status}`);
-  const cal = r.json.calendars?.primary;
-  return (cal?.busy ?? []).map((b) => ({ start: Date.parse(b.start), end: Date.parse(b.end) }));
-}
-async function storedBusy(db2, userId, from, to) {
-  const rows = await db2.sql`
-    select start_at, end_at from orbit.calendar_events
-     where user_id = ${userId}::uuid and coalesce(status, 'confirmed') <> 'cancelled'
-       and start_at < ${to}::timestamptz and coalesce(end_at, start_at + interval '30 minutes') > ${from}::timestamptz`;
-  return rows.map((r) => {
-    const start2 = new Date(r.start_at).getTime();
-    return { start: start2, end: r.end_at ? new Date(r.end_at).getTime() : start2 + 30 * 6e4 };
-  });
-}
-async function slotsFor(s, userId, opts = {}) {
-  const [u2] = await s.db.sql`select timezone from orbit.users where id = ${userId}::uuid`;
-  const userTz = validZone(u2?.timezone) ?? "America/New_York";
-  let personTz;
-  if (opts.personId) {
-    const [p2] = await s.db.sql`
-      select timezone from orbit.people where id = ${opts.personId}::uuid and user_id = ${userId}::uuid`;
-    personTz = validZone(p2?.timezone);
-  }
-  const labelTz = validZone(opts.tz) ?? personTz ?? userTz;
-  const now = s.now();
-  const timeMin = new Date(now.getTime() + LEAD_HOURS * 36e5);
-  const timeMax = addBusinessDays(now, HORIZON_BUSINESS_DAYS, userTz);
-  let busy;
-  let source2 = "google";
-  try {
-    busy = await freeBusy(s, userId, timeMin, timeMax, userTz);
-  } catch (e) {
-    if (!(e instanceof NeedsReauth) && !(e instanceof HttpError)) throw e;
-    busy = await storedBusy(s.db, userId, timeMin, timeMax);
-    source2 = "stored";
-  }
-  const count3 = Math.max(1, Math.min(5, opts.count ?? 3));
-  return {
-    slots: pickSlots(busy, { now, userTz, labelTz, count: count3, until: timeMax }),
-    windows: freeWindows(busy, { now, userTz, labelTz, until: timeMax }),
-    tz: labelTz,
-    source: source2
-  };
-}
-var STATE_TTL_MS = 10 * 6e4;
-async function calendarConsentUrl(s, userId, appUrl) {
-  if (!s.google) throw new HttpError(503, "unconfigured", "Google is not configured");
-  const [u2] = await s.db.sql`select email from orbit.users where id = ${userId}::uuid`;
-  const state = randomToken(32);
-  const { verifier, challenge } = await pkcePair();
-  const now = s.now();
-  const scopes = ["openid", "email", CALENDAR_EVENTS_SCOPE];
-  await s.db.sql`
-    insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, created_at, expires_at)
-    values (${state}, ${verifier}, ${appUrl}, ${userId}::uuid, ${scopes}::text[], ${now}::timestamptz,
-            ${new Date(now.getTime() + STATE_TTL_MS)}::timestamptz)`;
-  return authUrl(s.google, { state, challenge, scopes, loginHint: u2?.email });
-}
-async function bookSlot(s, userId, req, appUrl, opts = {}) {
-  const [d] = await s.db.sql`
-    select id, person_id, chat_id from orbit.drafts where id = ${req.draftId}::uuid and user_id = ${userId}::uuid`;
-  if (!d) throw new HttpError(404, "not_found", "no such draft");
-  const start2 = new Date(req.slotStart);
-  if (Number.isNaN(start2.getTime())) throw new HttpError(400, "bad_request", "slotStart must be an ISO time");
-  if (start2.getTime() <= s.now().getTime()) throw new HttpError(409, "slot_past", "that time has passed");
-  const end2 = new Date(start2.getTime() + SLOT_MINUTES * 6e4);
-  const [had] = await s.db.sql`
-    select external_id from orbit.calendar_events
-     where user_id = ${userId}::uuid and start_at = ${start2}::timestamptz
-       and ${d.person_id}::uuid = any(attendee_person_ids) and coalesce(status, 'confirmed') <> 'cancelled'
-     limit 1`;
-  if (had) return { eventId: had.external_id };
-  const [acct] = await s.db.sql`
-    select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
-  if (!acct?.scopes.some((x) => x.endsWith("calendar.events")))
-    return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
-  const [p2] = await s.db.sql`
-    select display_name, first_name, primary_email from orbit.people where id = ${d.person_id}::uuid`;
-  const [u2] = await s.db.sql`
-    select first_name, full_name, timezone, settings->>'meeting_link' as meeting_link
-      from orbit.users where id = ${userId}::uuid`;
-  if (!p2?.primary_email) throw new HttpError(409, "no_email", "this person has no email address to invite");
-  const tz = validZone(u2?.timezone) ?? "America/New_York";
-  const mine = u2?.first_name ?? u2?.full_name?.split(/\s+/)[0] ?? "Me";
-  const theirs = p2.first_name ?? p2.display_name.split(/\s+/)[0];
-  const title = `${mine} / ${theirs}`;
-  const link2 = await meetingLinkFor(s, userId, u2?.meeting_link, { title, start: start2, tz });
-  let r;
-  try {
-    r = await googleCall(
-      s,
-      userId,
-      `${EVENTS_URL}?sendUpdates=all${link2.kind === "meet" ? "&conferenceDataVersion=1" : ""}`,
-      {
-        summary: title,
-        start: { dateTime: start2.toISOString(), timeZone: tz },
-        end: { dateTime: end2.toISOString(), timeZone: tz },
-        attendees: [{ email: p2.primary_email }],
-        ...link2.kind === "meet" ? {
-          conferenceData: {
-            createRequest: {
-              requestId: `orbit-${d.id}-${start2.getTime()}`,
-              conferenceSolutionKey: { type: "hangoutsMeet" }
-            }
-          }
-        } : link2.kind === "zoom" ? { location: link2.url, description: `Join on Zoom: ${link2.url}` } : {}
-      }
-    );
-  } catch (e) {
-    if (e instanceof NeedsReauth) throw new HttpError(409, "needs_reauth", "reconnect Google to book");
-    throw e;
-  }
-  if (r.status === 403) return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
-  if (r.status !== 200 || typeof r.json.id !== "string")
-    throw new HttpError(502, "upstream", `calendar ${r.status}`);
-  const eventId = r.json.id;
-  const meetingUrl = link2.kind === "zoom" ? link2.url : link2.kind === "meet" ? hangoutUrl(r.json) : void 0;
-  await s.db.sql`
-    insert into orbit.calendar_events (user_id, external_id, title, start_at, end_at, status, attendees,
-                                       attendee_person_ids, attendee_count, is_one_on_one, chat_id, conference_url)
-    values (${userId}::uuid, ${eventId}, ${title}, ${start2}::timestamptz, ${end2}::timestamptz, 'confirmed',
-            ${JSON.stringify([{ email: p2.primary_email }])}::jsonb, ${[d.person_id]}::uuid[], 2, true,
-            ${d.chat_id}::uuid, ${meetingUrl ?? null})
-    on conflict (user_id, external_id) do nothing`;
-  await s.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, ${opts.actor ?? "user"}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso(start2) }}::jsonb)`;
-  await s.db.sql`
-    update orbit.drafts set outcome = 'booked' where id = ${d.id}::uuid and status = 'sent'`;
-  if (d.chat_id) await moveChat(s.db, userId, d.chat_id, "scheduled", "call booked", s.now());
-  return meetingUrl ? { eventId, meetingUrl } : { eventId };
-}
-function hangoutUrl(ev) {
-  if (typeof ev.hangoutLink === "string") return ev.hangoutLink;
-  const points = ev.conferenceData?.entryPoints ?? [];
-  const uri = points.find((x) => typeof x.uri === "string" && x.uri.startsWith("https://"))?.uri;
-  return typeof uri === "string" ? uri : void 0;
-}
-async function meetingLinkFor(s, userId, choice, m) {
-  if (choice === "none") return { kind: "none" };
-  if (choice !== "zoom") return { kind: "meet" };
-  try {
-    const [row] = await s.db.sql`
-      select status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'zoom'`;
-    if (row?.status !== "active") return { kind: "meet" };
-    const z12 = await zoomFor(s.db, sqlVault(s.db), s.env.zoom, "", userId, { fetch: s.fetch, now: s.now });
-    if (!z12) return { kind: "meet" };
-    const made = await zoomCreateMeeting(
-      z12.tokens,
-      { topic: m.title, startAt: m.start.toISOString(), minutes: SLOT_MINUTES, timezone: m.tz },
-      s.fetch
-    );
-    return { kind: "zoom", url: made.joinUrl };
-  } catch {
-    return { kind: "meet" };
-  }
-}
-async function moveChat(db2, userId, chatId, to, reason2, now, actor = "system") {
-  const [c] = await db2.sql`
-    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  if (!c || c.stage === to) return;
-  await db2.sql`
-    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
-     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  await db2.sql`
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason2}, ${now}::timestamptz)`;
-}
-
-// packages/core/src/ownWords.ts
-var OWN_WORDS_KEYS = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard",
-  "neverDo"
-];
-var OWN_WORDS_MAX = 600;
-var CURRENT_JOB_MAX = 500;
-function cleanAnswer(v, max = OWN_WORDS_MAX) {
-  if (typeof v !== "string") return void 0;
-  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  return t ? t.slice(0, max).trim() : void 0;
-}
-function cleanJobUrl(v) {
-  if (typeof v !== "string") return void 0;
-  let u2 = v.trim().replace(/[.,;:!?]+$/, "");
-  if (!u2) return void 0;
-  if (/^www\./i.test(u2)) u2 = `https://${u2}`;
-  try {
-    const parsed = new URL(u2);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return void 0;
-    if (!parsed.hostname.includes(".")) return void 0;
-    return u2.slice(0, CURRENT_JOB_MAX);
-  } catch {
-    return void 0;
-  }
-}
-function cleanCurrentJob(v) {
-  if (!v || typeof v !== "object") return void 0;
-  const o = v;
-  const url = cleanJobUrl(o.url);
-  const text5 = cleanAnswer(o.text, CURRENT_JOB_MAX);
-  if (!url && !text5) return void 0;
-  return { ...url ? { url } : {}, ...text5 ? { text: text5 } : {} };
-}
-function ownWordsOf(g) {
-  const out = {};
-  if (!g) return out;
-  for (const k of OWN_WORDS_KEYS) {
-    const v = cleanAnswer(g[k]);
-    if (v) out[k] = v;
-  }
-  const job = cleanCurrentJob(g.currentJob);
-  if (job) out.currentJob = job;
-  return out;
-}
-var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
-var LINE_ORDER = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard"
-];
-var LINE_LABELS = {
-  aim: "Going for",
-  success: "A good cycle looks like",
-  story: "Their story",
-  proudOf: "Good at or proud of",
-  wantToMeet: "Wants to meet",
-  networkingHard: "Finds hard about networking (set your tone by it)",
-  neverDo: "Never (their own rule, always follow it)"
-};
-function clip(s, max) {
-  const one = s.replace(/\s+/g, " ").trim();
-  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
-}
-function ownWordsLines(g, max = 240, order = LINE_ORDER) {
-  const w = ownWordsOf(g);
-  const lines = [];
-  for (const k of ["neverDo", ...order.filter((x) => x !== "neverDo")])
-    if (w[k]) lines.push(`${LINE_LABELS[k]}: ${clip(w[k], max)}`);
-  if (w.currentJob) {
-    const job = [w.currentJob.text, w.currentJob.url].filter(Boolean).join(", ");
-    lines.push(`Going for this job now: ${clip(job, max)}`);
-  }
-  return lines;
-}
-
-// packages/core/src/style/voice.ts
-var VOICE_NOTES_MAX = 8;
-var firstLine = (s) => (s.split("\n")[0] ?? "").trim();
-function greetingWords(pattern) {
-  const p2 = pattern.replace(/[,.:]\s*$/, "").trim();
-  if (/^\{first\}$/.test(p2)) return "their first name alone";
-  return p2.replace(/\s*\{first\}\s*/g, " ").trim() || "their first name";
-}
-function signoffWords(s) {
-  return firstLine(s).replace(/[,.:]\s*$/, "").trim();
-}
-var listWords = (xs) => xs.length <= 1 ? xs[0] ?? "" : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
-function cardProse(card) {
-  const out = [];
-  const greet = [...new Set(card.greetingPatterns.map(greetingWords).filter(Boolean))].slice(0, 2);
-  const sign = [...new Set(card.signoffs.map(signoffWords).filter(Boolean))].slice(0, 2);
-  const g = greet.length ? `You greet with ${greet.join(" or ")}` : "";
-  const s = sign.length ? `sign off with ${sign.join(" or ")}` : "";
-  if (g && s) out.push(`${g} and ${s}.`);
-  else if (g) out.push(`${g}.`);
-  else if (s) out.push(`You ${s}.`);
-  const words4 = Math.round(card.avgMessageWords);
-  const length = words4 <= 70 ? "short" : words4 <= 130 ? "at medium length" : "long";
-  const marks = card.exclamationsPerMessage <= 0.05 ? "no exclamation marks" : card.exclamationsPerMessage < 0.5 ? "an exclamation mark now and then" : "exclamation marks often";
-  const parts = [
-    card.contractions ? "contractions" : "no contractions",
-    marks,
-    ...card.emoji ? ["the odd emoji"] : []
-  ];
-  out.push(`You write ${length}, about ${words4} words, with ${listWords(parts)}.`);
-  out.push(`Your sentences run about ${Math.round(card.avgSentenceWords)} words.`);
-  if (card.characteristicPhrases.length)
-    out.push(`Phrases of yours: ${listWords(card.characteristicPhrases.slice(0, 5).map((p2) => `'${p2}'`))}.`);
-  if (card.avoid.length) out.push(`You never say ${listWords(card.avoid.slice(0, 6).map((p2) => `'${p2}'`))}.`);
-  if (card.custom && card.notes.trim()) out.push(`Your notes for Orbit: ${card.notes.trim()}`);
-  out.push(
-    card.builtFromCount > 0 ? `Learned from ${card.builtFromCount} messages you wrote.` : card.custom ? "Set by you." : "This is a starting style; Orbit has not learned from your messages yet."
-  );
-  return out.map(plainText);
-}
-function plainText(s) {
-  return s.replace(/\s*[–—]\s*/g, ", ").replace(/!+/g, ".").replace(/\.\./g, ".").replace(/\s{2,}/g, " ").trim();
-}
-var QUOTED = /(?:^|[\s(:])['"‘“]([^'"‘’“”\n]{2,80}?)['"’”](?=$|[\s.,;:?)])/g;
-var NEGATIVE = /\b(cut|cuts|drop|drops|delete|deletes|remove|removes|never|avoid|avoids|stop|skip|skips|strike|take out|takes out|don'?t|do not|change|changes|swap|swaps|replace|replaces)\b/i;
-function quotedPhrases(text5) {
-  return [...text5.matchAll(QUOTED)].map((m) => m[1].trim()).filter((p2) => p2.length >= 2);
-}
-function avoidOf(note2) {
-  const own = note2.avoid?.trim();
-  if (own) return own;
-  if (!NEGATIVE.test(note2.text)) return void 0;
-  return quotedPhrases(note2.text)[0];
-}
-function activeVoiceNotes(notes2) {
-  return (notes2 ?? []).filter((n) => !n.forgottenAt);
-}
-function withVoiceNotes(card, notes2) {
-  const live = activeVoiceNotes(notes2);
-  if (!live.length) return card;
-  const lines = live.map((n) => n.text.trim().replace(/[.]$/, "")).filter(Boolean);
-  const avoid = [...card.avoid];
-  const seen = new Set(avoid.map((a) => a.toLowerCase()));
-  for (const n of live) {
-    const a = avoidOf(n);
-    if (a && !seen.has(a.toLowerCase())) {
-      seen.add(a.toLowerCase());
-      avoid.push(a);
-    }
-  }
-  const learned = `What Orbit learned from your edits: ${lines.join("; ")}.`;
-  return { ...card, avoid, notes: card.notes.trim() ? `${card.notes.trim()}
-${learned}` : learned };
-}
-function decideVoiceNote(notes2, id, action, now) {
-  let note2;
-  const at2 = now.toISOString();
-  const out = (notes2 ?? []).map((n) => {
-    if (n.id !== id) return n;
-    note2 = action === "keep" ? { ...n, keptAt: at2, forgottenAt: null } : { ...n, forgottenAt: at2 };
-    return note2;
-  });
-  return { notes: out, note: note2 };
-}
-var MAX_TOKENS = 400;
-var tokens = (s) => s.split(/\s+/).filter(Boolean);
-var bare = (w) => w.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, "");
-function align(a, b, key2) {
-  const A = a.map(key2);
-  const B = b.map(key2);
-  const n = a.length;
-  const m = b.length;
-  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-  for (let i2 = n - 1; i2 >= 0; i2--)
-    for (let j2 = m - 1; j2 >= 0; j2--)
-      L[i2][j2] = A[i2] === B[j2] ? L[i2 + 1][j2 + 1] + 1 : Math.max(L[i2 + 1][j2], L[i2][j2 + 1]);
-  const out = [];
-  let cur = { del: [], ins: [] };
-  const flush = () => {
-    if (cur.del.length || cur.ins.length) out.push(cur);
-    cur = { del: [], ins: [] };
-  };
-  let i = 0;
-  let j = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && A[i] === B[j]) {
-      flush();
-      i++;
-      j++;
-    } else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) cur.ins.push(b[j++]);
-    else cur.del.push(a[i++]);
-  }
-  flush();
-  return out;
-}
-var unitsOf = (s) => s.split("\n").flatMap((l) => l.trim().split(/(?<=[.?!])\s+/)).map((u2) => u2.trim()).filter(Boolean);
-var unitKey = (u2) => tokens(u2).map(bare).join(" ");
-function hunksOf(before, after) {
-  const a = unitsOf(before);
-  const b = unitsOf(after);
-  if (tokens(before).length > MAX_TOKENS || tokens(after).length > MAX_TOKENS || a.length > 80 || b.length > 80)
-    return void 0;
-  const out = [];
-  const similar = (x, y) => {
-    const xw = tokens(x).map(bare);
-    const yw = tokens(y).map(bare);
-    const shared2 = xw.filter((w) => yw.includes(w)).length;
-    return shared2 / Math.max(xw.length, yw.length, 1);
-  };
-  for (const h of align(a, b, unitKey)) {
-    const dels = h.del.map((u2) => ({ u: u2, used: false }));
-    const ins = [];
-    for (const i of h.ins) {
-      let best;
-      let score2 = 0.5;
-      for (const d of dels)
-        if (!d.used && similar(d.u, i) >= score2) {
-          best = d;
-          score2 = similar(d.u, i);
-        }
-      if (best) {
-        best.used = true;
-        for (const w of align(tokens(best.u), tokens(i), bare)) out.push(w);
-      } else ins.push(i);
-    }
-    const left = dels.filter((d) => !d.used).map((d) => d.u);
-    while (left.length && ins.length && wordCount(left[left.length - 1]) <= 6 && wordCount(ins[ins.length - 1]) <= 6)
-      out.push({ del: tokens(left.pop()), ins: tokens(ins.pop()) });
-    for (const d of left) out.push({ del: tokens(d), ins: [] });
-    for (const i of ins) out.push({ del: [], ins: tokens(i) });
-  }
-  return out;
-}
-function wordEditDistance(before, after) {
-  const h = hunksOf(before, after);
-  if (!h) return Math.abs(wordCount(before) - wordCount(after)) + 1;
-  return h.reduce((n, x) => n + x.del.length + x.ins.length, 0);
-}
-var GLUE = new Set(
-  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
-    " "
-  )
-);
-var GREETING_RE = /^(hi|hey|hello|dear|good (?:morning|afternoon|evening)|greetings|hiya|yo)\b/i;
-var SIGNOFF_RE = /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|thanks so much|many thanks|best regards|kind regards|warm regards|thanks again|appreciate it|thank you so much|best wishes|warm wishes|with thanks|gratefully)[,!.]?$/i;
-function greetingFamily(line) {
-  const t = line.trim();
-  const m = t.match(GREETING_RE);
-  if (m) return m[1].toLowerCase().replace(/^good .*/, "good");
-  if (/^\{first\},?$/.test(t) || /^[A-Z][a-z]+(?:\s[A-Z][a-z]+)?,$/.test(t)) return "name";
-  return void 0;
-}
-function signoffFamily(line) {
-  const t = line.trim().replace(/[,!.]$/, "").toLowerCase();
-  if (!SIGNOFF_RE.test(line.trim())) return void 0;
-  if (/^(thank|many thanks|with thanks|appreciate|gratefully)/.test(t)) return "thanks";
-  if (/regards|sincerely|warmly|warm wishes|best wishes/.test(t)) return "regards";
-  if (/^(best|all the best)$/.test(t)) return "best";
-  return t;
-}
-var linesOf = (body3) => body3.split("\n").map((l) => l.trim()).filter(Boolean);
-function signoffAt(lines) {
-  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--)
-    if (signoffFamily(lines[i])) return i;
-  return -1;
-}
-var CONTRACTION = /\b[a-z]+'(m|re|ve|ll|d|t)\b|\b(it|that|there|here|what|who|he|she|let)'s\b/gi;
-var EXPANDED = /\b(i am|do not|does not|did not|cannot|can not|it is|that is|you are|we are|they are|i will|is not|are not|was not|would not|could not|should not|have not|will not|i have not|let us|there is)\b/gi;
-var has = (body3, phrase) => {
-  const p2 = phrase.trim().toLowerCase();
-  if (p2.length < 3) return false;
-  const esc = p2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^a-z0-9])${esc}($|[^a-z0-9])`, "i").test(body3);
-};
-function voiceCheck(draft2, ctx) {
-  const { card } = ctx;
-  const problems = [];
-  const body3 = draft2.body.replace(/\r/g, "");
-  const lines = linesOf(body3);
-  const own = personalStyle(card);
-  const exemplars2 = (ctx.exemplars ?? []).filter((e) => e.trim());
-  const cardGreet = new Set(
-    card.greetingPatterns.map((p2) => greetingFamily(p2)).filter((x) => !!x)
-  );
-  const cardSign = new Set(
-    card.signoffs.map((s) => signoffFamily(firstLine(s))).filter((x) => !!x)
-  );
-  for (const e of exemplars2) {
-    const el = linesOf(e);
-    const g = el[0] ? greetingFamily(el[0]) : void 0;
-    if (g) cardGreet.add(g);
-    const at2 = signoffAt(el);
-    if (at2 >= 0) cardSign.add(signoffFamily(el[at2]));
-  }
-  const knows = own || exemplars2.length > 0;
-  const greet = lines[0] ? greetingFamily(lines[0]) : void 0;
-  if (knows && greet && cardGreet.size && !cardGreet.has(greet))
-    problems.push({
-      code: "greeting",
-      detail: `It opens with ${greet === "name" ? "their name alone" : `'${lines[0].split(/[\s,]/)[0]}'`}; you open with ${[...cardGreet].map((g) => g === "name" ? "their name" : `'${g[0].toUpperCase()}${g.slice(1)}'`).join(" or ")}.`
-    });
-  const signIdx = signoffAt(lines);
-  const sign = signIdx >= 0 ? signoffFamily(lines[signIdx]) : void 0;
-  if (knows && sign && cardSign.size && !cardSign.has(sign))
-    problems.push({
-      code: "signoff",
-      detail: `It signs off '${lines[signIdx].replace(/[,.]$/, "")}'; you sign off ${[...cardSign].map((s) => `'${s[0].toUpperCase()}${s.slice(1)}'`).join(" or ")}.`
-    });
-  const end2 = signIdx >= 0 ? signIdx : lines.length;
-  const middle = lines.slice(greet ? 1 : 0, end2).join(" ");
-  const sentences3 = middle.split(/(?<=[.?!])\s+/).map((s) => s.trim()).filter((s) => wordCount(s) >= 3);
-  if (sentences3.length >= 3 && card.avgSentenceWords > 0) {
-    const avg = sentences3.reduce((n, s) => n + wordCount(s), 0) / sentences3.length;
-    const top = Math.max(card.avgSentenceWords * 1.75, card.avgSentenceWords + 9);
-    if (avg > top)
-      problems.push({
-        code: "sentence_length",
-        detail: `Its sentences run about ${Math.round(avg)} words; yours run about ${Math.round(card.avgSentenceWords)}.`
-      });
-    else if (card.avgSentenceWords >= 18 && avg < card.avgSentenceWords * 0.45)
-      problems.push({
-        code: "sentence_length",
-        detail: `Its sentences run about ${Math.round(avg)} words; yours run about ${Math.round(card.avgSentenceWords)}.`
-      });
-  }
-  const said = `${draft2.subject ?? ""}
-${body3}`;
-  for (const a of card.avoid)
-    if (has(said, a)) problems.push({ code: "avoid", detail: `It says '${a.trim()}', which you never say.` });
-  const seen = new Set(card.avoid.map((a) => a.trim().toLowerCase()));
-  for (const n of activeVoiceNotes(ctx.notes)) {
-    const a = avoidOf(n);
-    if (a && !seen.has(a.toLowerCase()) && has(said, a)) {
-      seen.add(a.toLowerCase());
-      problems.push({ code: "note", detail: `It says '${a}'; ${lowerFirst(n.text.replace(/[.]$/, ""))}.` });
-      continue;
-    }
-    const t = n.text.toLowerCase();
-    if (/exclamation/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /!/.test(body3))
-      problems.push({
-        code: "note",
-        detail: `It has an exclamation mark; ${lowerFirst(n.text.replace(/[.]$/, ""))}.`
-      });
-    else if (/emoji/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /\p{Extended_Pictographic}/u.test(body3))
-      problems.push({ code: "note", detail: `It has an emoji; ${lowerFirst(n.text.replace(/[.]$/, ""))}.` });
-    else if (/first name only|only your first name|just your first name/.test(t) && signIdx >= 0) {
-      const name = lines[signIdx + 1];
-      if (name && name.split(/\s+/).length >= 2 && name.length < 40)
-        problems.push({
-          code: "note",
-          detail: `It signs with your full name; ${lowerFirst(n.text.replace(/[.]$/, ""))}.`
-        });
-    }
-  }
-  const bangs = (body3.match(/!/g) ?? []).length;
-  if (card.exclamationsPerMessage < 0.1 && (bangs >= 2 || own && bangs >= 1))
-    problems.push({ code: "exclamation", detail: "It uses exclamation marks; you write without them." });
-  const emoji = (body3.match(/\p{Extended_Pictographic}/gu) ?? []).length;
-  if (!card.emoji && (emoji >= 2 || own && emoji >= 1))
-    problems.push({ code: "emoji", detail: "It has emoji; you write without them." });
-  const contracted = (body3.match(CONTRACTION) ?? []).length;
-  const expanded = (body3.match(EXPANDED) ?? []).length;
-  if (own && !card.contractions && contracted >= 2)
-    problems.push({ code: "contractions", detail: "It uses contractions like I'm; you write them out." });
-  else if (own && card.contractions && contracted === 0 && expanded >= 2 && wordCount(body3) >= 40)
-    problems.push({ code: "contractions", detail: "It writes out I am and do not; you use contractions." });
-  return { ok: problems.length === 0, problems };
-}
-var lowerFirst = (s) => s ? s[0].toLowerCase() + s.slice(1) : s;
-function voiceScore(r) {
-  return Math.max(0, 3 - r.problems.length);
-}
-function meanVoiceScore(scores) {
-  if (!scores.length) return null;
-  return Math.round(scores.reduce((a, b) => a + b, 0) / scores.length * 10) / 10;
-}
-var VOICE_DISTILL_SYSTEM = [
-  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
-  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
-  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
-  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
-  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
-].join("\n");
-var VOICE_JUDGE_SYSTEM = [
-  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
-  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
-  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
-].join("\n");
-
-// supabase/functions/_shared/voice/voice.ts
-import { z as z3 } from "npm:zod@3.25.76/v4";
-
-// supabase/functions/_shared/memory/memory.ts
-import { z as z2 } from "npm:zod@3.25.76/v4";
-
-// packages/core/src/entity/resolve.ts
+// packages/core/src/text/personName.ts
 import { getDomain, getDomainWithoutSuffix } from "npm:tldts@7.4.18";
+
+// packages/core/src/entity/givenNames.ts
+var LIST = [
+  // US and UK
+  "aaron abigail ada adam addison adrian aiden alan albert alex alexa alexander alexandra alexis alfie alice alicia",
+  "alison allison alyssa amanda amber amelia amy andrew andy angela angelina angus anna annabelle anne annie anthony",
+  "archie ariana arthur ashley aubrey audrey austin ava avery barbara beatrice becky ben benjamin beth bethany betty",
+  "beverly blake bobby brad bradley brady brandon brayden brenda brett brian brianna bridget brittany brooke bruce",
+  "bryan caitlin caleb callum cameron camille carl carla carol caroline carolyn carter casey catherine charlie",
+  "charles charlotte chelsea cheryl chloe chris christian christina christine christopher cindy claire clara",
+  "clayton cody colin colleen connor conor cooper courtney craig crystal curtis cynthia daisy dakota dale dana",
+  "daniel danielle danny darren dave david dean deborah debra declan dennis derek devin devon diana diane dominic",
+  "donald donna doris dorothy douglas drew dustin dylan easton edward elaine eleanor eli elijah elizabeth ella ellie",
+  "emerson emily emma eric erica erin ethan eugene evan evelyn everly ezra faith felicity finley finn fiona frances",
+  "frank fraser freddie frederick gabriel gabrielle garrett gary gavin gemma george georgia gerald gianna gillian",
+  "glenn gloria grace graham grant grayson greg gregory hailey haley hannah harold harper harriet harry hayden",
+  "hazel heather helen henry holly hope howard hudson hugh hunter ian imogen iris isaac isabel isabella isabelle",
+  "isla ivy jack jackson jacob jacqueline jaden jake james jamie jane janet janice jared jasmine jason jasper jay",
+  "jayden jean jeff jeffrey jenna jennifer jenny jeremy jerry jess jesse jessica jessie jill jim jimmy joan joanna",
+  "joe joel joey john johnny jon jonathan jordan josephine joseph josh joshua joy joyce judith judy julia julian",
+  "julie june justin kaitlyn karen kate katelyn katherine kathleen kathryn kathy katie kayla kaylee keith kelly",
+  "kelsey ken kendall kenneth kennedy kevin kim kimberly kinsley kirsten krista kristen kristin kyle lance landon",
+  "larry laura lauren lawrence layla leah lee leo levi liam lily lincoln linda lindsay lindsey lisa logan lori",
+  "louis lucas lucy luke lydia mackenzie madeline madelyn madison maggie mandy marcus margaret margot maria mariah",
+  "marie marilyn marissa mark martha martin mary mason matt matthew maureen max maxwell megan melanie melissa",
+  "meredith mia micah michael michelle mike miles mitchell molly monica morgan nancy naomi natalie nate nathan",
+  "nathaniel neil nicholas nick nicole noah nolan nora oliver olivia oscar owen paige pamela parker patricia",
+  "patrick paul paula penelope peter peyton phil philip phoebe piper poppy preston priscilla quinn rachel ralph",
+  "randy ray raymond rebecca reese riley rob robert robin roger ronald rory rose ross rowan roy ruby russell ruth",
+  "ryan sadie sage sally samantha samuel sandra sara sarah savannah sawyer scarlett scott sean seth shane shannon",
+  "sharon shawn shelby shirley sienna silas skylar sophia sophie spencer stacy stella stephanie stephen steve",
+  "steven stewart stuart summer susan sydney tanner tara taylor ted teresa terry tessa theo theodore theresa thomas",
+  "tiffany tim timothy tina toby todd tom tommy tony tracy travis trevor tristan troy tyler valerie vanessa",
+  "veronica victor victoria vincent violet virginia walter wayne wendy wesley whitney will william willow wyatt",
+  "zach zachary zack zoe zoey",
+  // short forms people type for each other
+  "abby becca dan doug ed eddie fred jen liz meg mikey nina ollie pete rick ricky sam stevie tess val vic vince",
+  // Spanish and Portuguese
+  "adriana agustin alberto alejandra alejandro alfonso alvaro ana andres angel antonia antonio arturo beatriz",
+  "camila carlos carmen catalina cesar cristina daniela diego dolores eduardo elena emilio enrique esteban fernanda",
+  "fernando francisco gabriela graciela guadalupe guillermo gustavo hector ignacio ines javier jimena joaquin",
+  "jorge jose josefina juan juana julieta julio leonardo lorena lorenzo lucia luciana luis manuel marcela marco",
+  "mariana marisol mateo mercedes miguel natalia nicolas pablo paloma pedro pilar rafael ramon raul renata ricardo",
+  "rodrigo rosa ruben santiago sebastian sergio sofia tomas valentina valeria ximena yesenia joao thiago gabriel",
+  "beatriz goncalo rafaela leticia vitoria tiago nuno caio rafa iker gio nico enzo bruno lola",
+  // South Asian
+  "aarav abhishek aditi aditya aishwarya ajay akash alok amit amrita anand ananya anil anita anjali ankit ankita",
+  "anushka aparna archana arjun arun aryan ashok ashwin avani ayush bhavna chitra deepa deepak dev devika dhruv",
+  "divya gaurav gayatri geeta gopal hari harsh heena isha ishaan jayesh jyoti kajal kavya karan karthik keerthi",
+  "kiran krishna kunal lakshmi lavanya madhu manish mansi meena meenakshi meera mohan murali nandini naresh naveen",
+  "neha nikhil nisha nitin padma pallavi pooja pranav prakash prasad pratik preeti priya priyanka radha raghav",
+  "rahul raj rajesh rakesh ramesh rashmi ravi revathi rishi ritu riya rohan rohit sachin sameer sana sandeep",
+  "sanjana sanjay santosh sapna satish seema shalini shilpa shiv shreya shruti shyam siddharth sid sneha sonal",
+  "sonia sowmya sriram srinivas sudha sunil sunita suresh swati tanvi tanya tarun trisha uday usha vandana varun",
+  "venkat vijay vikram vinay vishal vivek yash yamini zara harini kriti nikita parth pranavi riddhi tanish vedant",
+  // Chinese (pinyin)
+  "bo chen fang feng hao hong hua hui jia jiahui jian jiawei jiayi jie jing jun junjie kaiwen lan lei li lin ling",
+  "mei meiling ming mingyu na qian qing rui ruoxi shan shuang siyu tao tianyi ting wei wenjie xiao xiaoming xiaoyu",
+  "xin xinyi xue yan yang yi yichen yifan ying yu yun yutong yuting yuxuan zhi zhiwei zihan zixuan haoran",
+  // Korean, Japanese, Vietnamese
+  "minjun min-jun jiwoo ji-woo seoyeon seo-yeon jimin ji-min hyun hyunwoo hyun-woo sungmin sung-min jisoo ji-soo",
+  "yuna eunji eun-ji minji min-ji jihoon ji-hoon soyeon so-yeon taeyang hana jaehyun jae-hyun seojun seo-jun",
+  "haruto yuto sota yuki hiro hiroshi takeshi kenji satoshi daiki ryo kenta akira yuko yumi aiko emi sakura yui",
+  "mio rin keiko naoko mai saki kaori haruka takumi riku shota sora ren jae ji soo eun seo min",
+  "anh bao duc hai hieu hoa hung huong khanh lan linh long mai minh ngoc phuong quang tam thanh thao trang trung",
+  "tuan van vy",
+  // Arabic, Persian, Turkish
+  "ahmad ahmed aisha ali amina amir ayman bilal dina farah faisal fatima hamza hana hassan hiba huda hussein",
+  "ibrahim karim khalid layla leila lina mariam maryam mohamed mohammad mohammed muhammad nabil noor nour omar",
+  "rami rania reem salma samir sara tariq yasmin yasmine youssef yusuf zainab ziad arash darius dariush kian",
+  "leyla mehdi nasrin parisa reza roya shirin emre elif zeynep mehmet ayse can idris dara navid yara",
+  // West, East and Southern African
+  "abena ada adaeze adebayo ade akua ama amara amani baraka chidi chinedu chioma chinonso emeka femi folake imani",
+  "jabari kofi kwame kwesi lerato ngozi nneka obinna oluwaseun segun sipho thabo thandiwe tunde wanjiru yetunde",
+  "zanele zuri efua kojo yaw tendai tariro amaka ifeoma uchenna olu seun yemi bola kemi tobi dayo uche obi wale",
+  "kunle funmi esi akosua",
+  // European
+  "agnieszka alessandro alessia amelie anastasia anders antoine astrid bjorn chiara dmitri elisa elsa erik federico",
+  "francesca giovanni giulia giuseppe greta ida ingrid irina ivan jakub jan johan jonas julien katarzyna katya",
+  "klara lars lea lena leon luca lukas magda manon martina mathieu matteo maximilian mikhail moritz niklas nikolai",
+  "nils olaf olga piotr pierre sergei svetlana sven tatiana tomasz yulia zofia nikos dimitris eleni aoife niamh",
+  "siobhan ciara saoirse cormac oisin sinead padraig pieter joost sanne femke annelies henrik mats freja liv saga",
+  "elias emil hugo felix oskar viktor marta lucie tereza petra kristof andras gergely",
+  // Hebrew
+  "avi yosef moshe eitan noa tamar shira yael talia ari",
+  // gender-neutral and newer names
+  "alexis ari blair charlie dakota eden ellis emerson finley harley jules kai kendall marley noel reagan remy",
+  "river rory sasha sky skyler tatum"
+].join(" ");
+var GIVEN = new Set(LIST.split(/\s+/).filter(Boolean));
+var MORE = [
+  // more of the names on a student's mail: the last decades of US and UK births
+  "aaliyah abby abel abram addie adele adeline adriel aidan ainsley alaina alana alani alaya alayna alden alec",
+  "alessandra alfred alina alisha alisa aliyah allie alma alvin alyson amari amaya amelie amos anabelle anderson",
+  "andre andrea angelica angie anika anissa annabel annette ansel anton anya arabella archer ariel arielle arlo",
+  "armando arnold aron asher ashlyn ashton aspen athena atlas atticus aubree augustine aurora axel bailey barrett",
+  "barry beau beckett bella benedict bennett benny bernard bert bethany bianca billie blaine blaire bob bodhi",
+  "bonnie boris brady braxton brendan brenna brent brianne brielle brinley bristol britney brock brody bronwyn",
+  "brooklyn brooks bryce brynn byron cade caden cal cali callie calvin camden campbell cara carina carissa carly",
+  "carmela carolina carson cassandra cassidy cassie cecilia cedric celeste celia celine chad chanel chandler",
+  "chantal charity charlene chaz cherie chester chip chuck ciaran clarence clarissa clark claudia clay clement",
+  "cleo cliff clifford clint clinton clive clyde coby colby cole colette colton conrad constance cora coral",
+  "corbin cordelia corey corinne cornelius cory cristian cruz cyrus dahlia daisy dallas dalton damian damien damon",
+  "dane danica daphne darcy daria darius darla darnell darrell darryl davis dawson dax dayton deandre deanna debbie",
+  "declan deirdre delaney delilah della demetrius denise denzel derrick desiree desmond destiny devante dexter",
+  "dewayne diego dillon dixie dolly dominick dominique donovan dora dorian duncan dwayne dwight earl ebony edgar",
+  "edith edmund edwin eileen elaina eleanora elena eliana elise eliza elle ellen elliot elliott elmer eloise elsie",
+  "elton elvis elyse emanuel emerald emery emilia emmanuel emmett emmy enid ernest ernie esme esmeralda esperanza",
+  "essence estelle esther ethel etta eva evangeline eve everett evie ezekiel fabian farrah faye fern fernanda",
+  "fletcher flora floyd flynn ford forrest foster francis frankie franklin freya gail galen gareth garrison",
+  "gary gemma genesis geneva genevieve geoff geoffrey georgina geraldine gerard gideon gigi gilbert gina ginny",
+  "gladys glen gordon grady greer greta gretchen griffin gunnar gus gwen gwendolyn hadley hal hank hanna harlan",
+  "harlow harmony harris harrison harvey hattie haven heath heidi helena henrietta herbert herman hilary hillary",
+  "holden hollis homer horace hubert hugo humphrey ignatius ike ilana imani ingrid ira irene irving isaiah isadora",
+  "isiah ivan ivana jace jacinda jackie jacklyn jaclyn jada jade jaime jalen jamal jamar jameson jana janelle",
+  "janine janis jaquan jarrett jarvis jaxon jayla jaylen jazmin jazmine jeanette jeanne jed jefferson jemma jena",
+  "jenson jeremiah jermaine jerome jewel jillian jo joanne jocelyn jodi jodie jody joelle johanna jolene jonah",
+  "jonas joni jordyn josie journey jovan joyce juanita jude judah julianna julianne juliet juliette julius juniper",
+  "justice justine kacey kade kaden kaia kailey kaitlin kaleb kali kallie kameron kara kareem karina karl karla",
+  "karlie kasey kassandra kat katarina katharine kathrine katrina kay kaya kaylie keaton keegan keenan keira",
+  "keisha kellan kellen kellie kelvin kendra kendrick kenna kent kenya kenzie kerri kerry khloe kiana kiara kiera",
+  "kieran kiley kimber kimora kingston kinley kip kira kirk kit kobe kody kolby kora kory kris krista kristian",
+  "kristie kristina kristine kristopher kristy krystal kurt kurtis kyla kylee kyler kylie kyra lacey laila lamar",
+  "lamont lana landry lara larissa latasha latisha latoya laurel laurie laverne lavon lawson layton leandro leanna",
+  "leanne leif leighton leila leland lena lenny leona leonard leroy lesley leslie lester lettie lewis lexi lexie",
+  "libby lila lilah lilian liliana lillian lillie lilly lina linus lionel livia liza lizzie lloyd lois lola london",
+  "lonnie lorelei loren loretta lorna lorraine lottie lou louie louisa louise lowell luann luciano lucille lucinda",
+  "lula luna luther lyla lyle lynda lyndon lynette lynn lyric mabel mac macy maddie maddox madeleine mae maeve",
+  "magnolia maia maisie malachi malcolm malia malik mallory mara marc marcel marcella marci marcia marcie marco",
+  "marcy margo marguerite mariam marian marianne maribel maricela mariel marina mario marion marisa marjorie",
+  "marlene marlon marquis marshall marty marvin maryann maryanne matilda mattie maude maura maurice mavis maxine",
+  "maya mckenna mckenzie meadow meghan mekhi mel melinda melody melvin mercy merle mervin meryl michaela mickey",
+  "mikayla mila mildred millie milo milton mina mindy minnie mira miranda miriam misty mitch moira mona monique",
+  "monroe monty morris moses muriel murphy murray myles myra myrna myron nadia nadine nanette nell nellie nelson",
+  "nettie neve nevaeh neville nia nichole nickolas nico nigel niko nikki nikolas nina noelle nola nona noreen norma",
+  "norman nova nyla oakley octavia odell odessa odette olive ollie omari opal ophelia orion orlando orson orville",
+  "oswald otis otto paisley palmer paloma pam pansy paris parrish patience patsy patti patty paulette pauline",
+  "pearl peggy percy perry petra phyllis pierce polly porter portia presley princess prudence quentin quincy",
+  "rachael rachelle rae raegan raina ramona randall randolph raphael raquel raven rayna reba reed regan reggie",
+  "regina reginald reid remi remington rena renee reuben rex reyna rhea rhett rhiannon rhoda rhonda rhys ricardo",
+  "richard richie rita robbie roberta roberto robyn rocco rochelle rocky roderick rodney roland rolando roman",
+  "romeo ron ronan ronnie roosevelt rosa rosalie rosalind rosalyn rosanna roscoe roseanne rosemary rosie roslyn",
+  "rowena roxanne royce rubin rudolph rudy rufus rupert russ ryder ryker ryland rylee ryleigh sabrina sadie",
+  "salvador sam samara sammy samson sandy santino sarai sasha saul scarlet scottie selena selina selma serena",
+  "serenity shana shanice shania shanna shari sharron shaun shauna shawna shay shayla shea sheila shelia shelley",
+  "shelly sheldon sheri sherman sherri sherry sheryl shiloh shirley sidney sierra silvia simon simone sky skye",
+  "skyla sloane sol solomon sonja sonny sonya soren stacey staci stacie stan stanley stefan stefanie steph",
+  "stephan sterling stevie stone sue sullivan susanna susannah susie suzanne suzette sybil sylvester sylvia",
+  "tabitha talia tamara tamia tami tammy tamika tania tasha tate tatiana tatum tawny teagan teddy terrance",
+  "terrell terrence terri tess thaddeus thea thelma theresa tia tiana tierra tillie tobias tom tomas toni tonya",
+  "tori trace tracey traci tracie trent trenton trey tricia trina trinity trisha tristen trudy tucker ty tyra",
+  "tyree tyrell tyrese tyrone tyson ulysses ursula valentin valentina valentine van vance vaughn vera vern verna",
+  "vernon vicki vickie vicky vince viola vivian vivienne von wade walker wallace wally wanda ward warren wendell",
+  "wes weston whitley wilbur wiley wilfred wilhelmina willa willard willie willis wilma wilson winifred winnie",
+  "winona winston woody xander xavier yolanda yvette yvonne zander zane zara zelda zion zola zora zuri",
+  // more South Asian, East Asian, Middle Eastern, African and Latin American given names
+  "aadhya aaditya aakash aanya aarti aarushi abhay abhijit abhinav adarsh advait ahana aishani ajit akhil akshay",
+  "akshara amar ambika amitabh amol amrit anika anirudh anisha ankur anmol anshul anuj anupama apoorva arnav arpit",
+  "arya ashish ashutosh atharva avinash ayaan bhavya chaitanya chandni charu darshan deepika devansh dhanush diya",
+  "eshan gauri girish gautam harish harsha hemant himanshu hrithik indira ishita jatin jay juhi kabir kalpana",
+  "kamal kartik kaushik kavita keshav komal kshitij lalit madhav mahesh mallika manav manoj mayank mihir mira",
+  "mohit mridul mukesh naina namrata nidhi nihal nirav nishant om pankaj paras payal piyush prachi pradeep",
+  "pranay prateek prerna puja rachit raghu rajat rajiv ram ramya ranjit rashi ratan raunak rhea rishabh ritika",
+  "rupal sagar sahil sakshi saloni samarth sanya saurabh shanti sharad shikha shivani shubham simran smriti",
+  "soham sourav srishti subhash sudhir suhani sumit surya sushant tanmay tara tejas tushar ujjwal utkarsh vaibhav",
+  "vaishnavi vani vasudha vidya vihaan vikas vinod vipul yogesh zoya",
+  "aoi asuka ayaka ayumi chihiro daisuke eri haruki hinata hiroki kaito kazuki koji kota mariko masato mayu",
+  "megumi misaki nanami naoki natsuki noriko rina ryota shinji shun tatsuya tomoko yoko yoshi yuka yusuke",
+  "baozhai chun dong fei guang haoyu jiaqi jin jingyi kang lian liang mengyao peng ping qiang shu tian wen",
+  "xia xiang xiaohong xiaoli yifei yue zhen zhong ziyi",
+  "dohyun eunwoo haeun jaemin jiho jiyeon junho minseo seojin siwoo sooyoung subin taeyong yejin yeonwoo yoona",
+  "abdul abdullah adnan ahmet aliya amal asma ayesha aziz basma dalia ehsan fadi farid farouk ghada habib hadi",
+  "hala hamid hanan hasan iman jamila kamran khadija laith latifa lubna mahmoud majid mona mustafa nadia nasser",
+  "nizar osama rashid sami samira sana shadi soraya tamer walid yasin yasser zahra zaid zeinab",
+  "abiodun adeola adwoa ayodele babajide chiamaka chukwudi ebele ekene emmanuel ifeanyi kelechi kwabena kwaku",
+  "mwangi nia nkechi nnamdi oluwadamilare oluwatobi onyeka temitope thandi themba titilayo tolu wambui zainabu",
+  "abril alondra araceli benito brenda clemente consuelo delfina eugenia eva fabiola facundo felipe flor gael",
+  "gonzalo ivonne lautaro leandro lisandro lourdes macarena marcelo martin matias maximiliano mayra noemi octavio",
+  "paola patricio rebeca regina rocio rodolfo rosario salvador santino saul silvana susana tatiana vicente wilmer"
+].join(" ");
+var BROAD = new Set(MORE.split(/\s+/).filter(Boolean));
+var WORDLIKE_GIVEN = new Set(
+  [
+    "will may mark bill grace hope faith joy rich sunny art summer april june august dawn rose frank pat sue max",
+    "gene chase hunter carter cash angel sky river reed drew ray rob jack miles lane grant sage dean dale glenn",
+    "guy jay page holly ivy iris daisy violet hazel amber crystal autumn penny chip buck rusty sterling wade earl",
+    "royal christian dallas houston paris london sydney georgia carolina virginia savannah brooklyn",
+    "chelsea india phoenix florence dakota bo li na yu can long van lan mai hana ada sid noel min"
+  ].join(" ").split(" ")
+);
+function isGivenName(word) {
+  const w = word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return GIVEN.has(w) || GIVEN.has(w.split("-")[0]);
+}
+function isBroadGivenName(word) {
+  const w = word.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return isGivenName(w) || BROAD.has(w) || BROAD.has(w.split("-")[0]);
+}
 
 // packages/core/src/entity/nicknames.data.ts
 var NICKNAME_DATA = [
@@ -10064,10 +6910,3653 @@ var NICKNAME_VARIANTS = (() => {
 })();
 
 // packages/core/src/entity/translit.data.ts
+var TRANSLIT_BLOCKS = {
+  0: `																																																																																																																																																																 	!	c	GBP	$	Y	|	S	"	(C)	a	<<	!		(R)	-	deg	+-	2	3	'	u	P	-	,	1	o	>>	1/4	1/2	3/4	?	A	A	A	A	A	A	Ae	C	E	E	E	E	I	I	I	I	D	N	O	O	O	O	O	*	O	U	U	U	U	Y	Th	ss	a	a	a	a	a	a	ae	c	e	e	e	e	i	i	i	i	d	n	o	o	o	o	o	/	o	u	u	u	u	y	th	y`,
+  1: "A	a	A	a	A	a	C	c	C	c	C	c	C	c	D	d	D	d	E	e	E	e	E	e	E	e	E	e	G	g	G	g	G	g	G	g	H	h	H	h	I	i	I	i	I	i	I	i	I	i	IJ	ij	J	j	K	k	q	L	l	L	l	L	l	L	l	L	l	N	n	N	n	N	n	'n	Ng	ng	O	o	O	o	O	o	Oe	oe	R	r	R	r	R	r	S	s	S	s	S	s	S	s	T	t	T	t	T	t	U	u	U	u	U	u	U	u	U	u	U	u	W	w	Y	y	Y	Z	z	Z	z	Z	z	s	b	B	B	b	6	6	O	C	c	D	D	D	d	z	E	E	E	F	f	G	G	hw	I	I	K	k	l	l	W	N	n	O	O	o	Gh	gh	P	p	R	2	2	Sh	sh	t	T	t	T	U	u	U	V	Y	y	Z	z	Zh	`	`	zh	dz	5	5	ts	w	c	x	qc	q	DZ	Dz	dz	LJ	Lj	lj	NJ	Nj	nj	A	a	I	i	O	o	U	u	U	u	U	u	U	u	U	u	e	A	a	A	a	Ae	ae	G	g	G	g	K	k	O	o	O	o	Zh	zh	j	DZ	Dz	dz	G	g	Hw	W	N	n	A	a	Ae	ae	O	o",
+  2: "A	a	A	a	E	e	E	e	I	i	I	i	O	o	O	o	R	r	R	r	U	u	U	u	S	s	T	t	Y	y	H	h	N	d	Ou	ou	Z	z	A	a	E	e	O	o	O	o	O	o	O	o	Y	y	l	n	t	j	db	qp	A	C	c	L	T	s	z	'	'	B	U	A	E	e	J	j	Q	q	R	r	Y	y	a	a	a	b	o	c	d	d	e	e	er	e	e	er	o	j	g	g	g	g	u	y	h	h	i	i	i	l	l	l	lzh	w	w	m	n	n	n	o	oe	u	f	r	r	r	r	r	r	i	r	r	s	sh	j	i	sh	t	t	u	u	v	a	w	y	y	z	z	zh	zh	'	`	x	q	pc	b	oe	g	h	j	k	l	q	'	`	dz	dzh	dz	ts	tsh	tc	fng	ls	lz	ww	]]	y	y	h	h	j	r	r	r	r	w	y	'	''	`	'	`	'	`	'	`	<	>	^	v	^	^	'	-	'	`	,	_	`	'	:	-	'	`	+	+	+	-	^	.	.	,	~	\"	r	x	g	l	s	x	`	5	4	3	2	1	3	7	_	=	''	v	^	<	>	.	`	``	''	~	:	'	'	,	,	_	_	<",
+  3: `																																																																																																			a	e	i	o	u	c	d	h	m	r	t	v	x	H	h	S	s	'	,	W	w			i	s	s.	s.	;	J					'	"'	A	;	E	I	I		O		Y	O	i	A	V	G	D	E	Z	I	Th	I	K	L	M	N	X	O	P	R		S	T	Y	F	Ch	Ps	O	I	Y	a	e	i	i	y	a	v	g	d	e	z	i	th	i	k	l	m	n	x	o	p	r	s	s	t	y	f	ch	ps	o	i	y	o	y	o	&	b	th	Y	Y	Y	ph	p	&	Q	q	St	st	W	w	Q	q	S	s	Sh	sh	F	f	X	x	H	h	J	j	C	c	Ti	ti	k	r	s	j	Th	e	e	Sh	sh	S	S	s	r.	S	S.	S.`,
+  4: "E	E	Dj	G	Ie	Dz	I	I	J	Lj	Nj	C	K	I	U	Dzh	A	B	V	G	D	E	Zh	Z	I	Y	K	L	M	N	O	P	R	S	T	U	F	Kh	Ts	Ch	Sh	Shch	'	Y	'	E	Yu	Ya	a	b	v	g	d	e	zh	z	i	y	k	l	m	n	o	p	r	s	t	u	f	kh	ts	ch	sh	shch	'	y	'	e	yu	ya	e	e	dj	g	ie	dz	i	i	j	lj	nj	c	k	i	u	dzh	O	o	E	e	Ie	ie	E	e	Ie	ie	O	o	Io	io	Ks	ks	Ps	ps	F	f	Y	y	Y	y	U	u	O	o	O	o	Ot	ot	Q	q	1000	.				.	100000	1000000	Jh	jh	'	'	Rh	rh	G	g	Gh	gh	Gh	gh	J	j	Z	z	Q	q	G	g	Q	q	Q	q	Ng	ng	Ng	ng	Ph	ph	W	w	S	s	Th	th	U	u	U	u	H	h	Ts	ts	J	j	C	c	H	h	Ch	ch	Ch	ch	H	Gi	gi	Q	q	Lh	lh	Ng	ng	Nh	nh	Dzh	dzh	Mh	mh	h	A	a	A	a	Ae	ae	E	e	A	a	E	e	Dzh	dzh	J	j	Dz	dz	I	i	I	i	O	o	O	o	Y	y	A	a	U	u	U	u	U	u	Tsh	tsh	Gh	gh	Y	y	Xh	xh	X	x	H	h",
+  5: "D	d	Dj	dj	Zj	zj	Dz	dz	Lj	lj	Nj	nj	Sj	sj	Tj	tj	A	a	L	l	Lkh	lkh	Rkh	rkh	A	a	Q	q	W	w	Q	q	L	l	N	n	Ph	ph	'	'	Ny	ny	Dzh	dzh	Dch	dch	L	l		A	B	G	D	E	Z	E	Y	T'	Zh	I	L	Kh	Ts	K	H	Dz	Gh	Ch	M	Y	N	Sh	O	Ch'	P	J	Rr	S	V	T	R	Ts'	W	P'	K'	O	F			`	'	*	!	,	?	.	a	a	b	g	d	e	z	e	y	t'	zh	i	l	kh	ts	k	h	dz	gh	ch	m	y	n	sh	o	ch'	p	j	rr	s	v	t	r	ts'	w	p'	k'	o	f	ev	h	.	-			*	*	Dram																																	e	e	a	o	i	e	e	a	a	o	o	u			-		|	h		.	`	`	^	o									'	v	g	d	h	v	z	h	t	y	kh	kh	l	m	m	n	n	s	'	f	f	ts	ts	k	r	s	t					YYY	v	oy	ey	'	\"",
+  6: "#	sn.	^	#	sm.	#	cbrt	4rt	r	%0	%00	Af	,	/	^	*							i					;		.	.	?	y	'	a	'	u'	'	i'		b	h	t	th	j	h	kh	d	dh	r	z	s	sh	s	d	t	dh	`	gh	g	g	y	i	i		f	q	k	l	m	n	h	w	a	y				a	u	i			a	'	'	i		e	e	o	e	e	o	a	u'	0	1	2	3	4	5	6	7	8	9	%	.	,	*	b	q	a	'	a	u'	e	a	o	u	i	t	th	b	t	t	p	th	bh	dz	dz	n	j	ts	ch	ch	d	d	d	dd	dh	dh	dh	d	d	r	r	r	r	r	zh	d	zh	r	sh	s	ch	ts	ch	th	ng	f	f	p	v	v	ph	q	g	k	k	g	g	ng	kp	g	gg	n	g	g	g	l	l	l	l	n	n	n	n	ny	h	n	e	h	h	h	o	o	o	u	u	u	u	v	y	ey	e	v	e	ny	e	e'	.	e								#	#											^					d	r	0	1	2	3	4	5	6	7	8	9	s	l	n	&	m.	h",
+  7: "*	.	.	!	!	:	:	:	;	?	.	/	\\	+		.	'	'	b	g	j	d	d	h	w	z	h	t	d	y	yh	k	l	m	n	s	s	`	p	p	s	q	r	sh	t	bh	gh	dh	a	a	a	o	u	a	e	e	i	e	i	i	i	u	u	o			h			h	h							zh	kh	ph	'y	p	p	c	ny	p	c	ng	c	dd	d	r	s	ng	ng	g	p	v	g	g	k	b	mb	n	n	n	sl	r	z	s	j	c	s	z	j	a	aa	i	ii	y	o	oo	e	ee	ch	s	s	g	h	sh	n	r	b	lh	k		v	m	f	dh	th	l	g	gn	s	d	z	t	y	p	j	ch	th'	h'	kh	dh'	x	sh'	s'	l'	t'	z'	'	gh	q	w	a	aa	i	ee	u	oo	e	ey	o	oa		n															0	1	2	3	4	5	6	7	8	9	a	e	i	e	u	o	o		n	b	p	t	j	c	d	r	rr	s	gb	f	k	l	n	m	ny	n	h	w	y	ny	j	c	r								n		'	`	o	*	,	!	-			.	D	T",
+  8: "'	b	g	d	h	w	z	h	t	y	k	l	m	n	s	`	f	s	q	r	sh	t	`	`			y	y	e	e	a	a	a	a	a	a	a	a	u	u	i	i	i	o					;	:	..	<.	<:	?	.	-<	-.	-:	=:	|:	/	.	...		a	b	g	d	h	u	z	h	t	i	k	l	m	n	s	`	p	s	q	r	sh	t	d	kd	`	'					,		n	j	n	t	n	n	bh	r	l	l	s						'	'	'	'	'	'	'	'	'	'	'	'	'	'	'	'	'	'	'	'	u	y	y	.	.	nj	c	th	th	g	.		LE	pt						e							a	a	b	b	c	t	vb	gb	zl	mv	y	ny	r	w	y		dz	ts	kh	u	z	n	k	q	mb	mp	tt	nr	ny	f	q	n	ph	th	th	ch	kh	gy	ky	n	n	l	gr																										#	e	o	ou	e	on	oun	en							a	u	i	u	e	a	i	o	u	e	e	un	on	o	o",
+  9: "m	m	m	h	a	a	a	i	i	u	u	r	l	e	e	e	ai	o	o	o	au	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	t	th	d	dh	n	n	p	ph	b	bh	m	y	r	r	l	l	l	v	s	s	s	h	o	o	'	'	a	i	i	u	u	r	r	e	e	e	ai	o	o	o	au		e	a	Om					e	u	u	q	kh	g	z	r	rh	f	y	r	l	l	l	,	.	0	1	2	3	4	5	6	7	8	9	.	'	a	o	o	a	u	u	d	zh	y	g	j	'	d	b	*	m	m	h		a	a	i	i	u	u	r	l			e	ai			o	au	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	t	th	d	dh	n		p	ph	b	bh	m	y	r		l				s	s	s	h			'	'	a	i	i	u	u	r	r			e	ai			o	au		t									u					r	rh		y	r	l	l	l			0	1	2	3	4	5	6	7	8	9	r	v	Rs	Rs	1	2	3	1	3	/	^	g	m	.	'",
+  10: "	m	m	h		a	a	i	i	u	u					e	ai			o	au	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	t	th	d	dh	n		p	ph	b	bh	m	y	r		l	l		v	s		s	h			'		a	i	i	u	u					e	ai			o	au													kh	g	z	r		ph								0	1	2	3	4	5	6	7	8	9	m	'			*	y	.											m	m	h		a	a	i	i	u	u	r	l	e		e	ai	o		o	au	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	t	th	d	dh	n		p	ph	b	bh	m	y	r		l	l		v	s	s	s	h			'	'	a	i	i	u	u	r	r	e		e	ai	o		o	au				Om																r	l	l	l			0	1	2	3	4	5	6	7	8	9	.	Rs								zh				'	'	'",
+  11: "	m	m	h		a	a	i	i	u	u	r	l			e	ai			o	au	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	t	th	d	dh	n		p	ph	b	bh	m	y	r		l	l		v	s	s	s	h			'	'	a	i	i	u	u	r	r			e	ai			o	au										i	u					r	rh		y	r	l	l	l			0	1	2	3	4	5	6	7	8	9	^	w	1	2	3	1	2	3											m	k		a	a	i	i	u	u				e	e	ai		o	o	au	k				n	c		j		n	t				n	t				n	n	p				m	y	r	r	l	l	l	v	s	s	s	h					a	i	i	u	u				e	e	ai		o	o	au				Om							u															0	1	2	3	4	5	6	7	8	9	10	100	1000	N	M	V	-	+	-	Rs	#",
+  12: "m	n	m	h	m	a	a	i	i	u	u	r	l		e	e	ai		o	o	au	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	t	th	d	dh	n		p	ph	b	bh	m	y	r	r	l	l	l	v	s	s	s	h			'	'	a	i	i	u	u	r	r		e	e	ai		o	o	au									'	i		c	z	r			n			r	l	l	l			0	1	2	3	4	5	6	7	8	9								*	0	1	2	3	1	2	3	t	m	m	m	h	*	a	a	i	i	u	u	r	l		e	e	ai		o	o	au	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	t	th	d	dh	n		p	ph	b	bh	m	y	r	r	l	l		v	s	s	s	h			'	'	a	i	i	u	u	r	r		e	e	ai		o	o	au									'	i							n	l		r	l	l	l			0	1	2	3	4	5	6	7	8	9		h	h	m",
+  13: "m	m	m	h	m	a	a	i	i	u	u	r	l		e	e	ai		o	o	au	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	t	th	d	dh	n	n	p	ph	b	bh	m	y	r	r	l	l	l	v	s	s	s	h	t			'	a	i	i	u	u	r	r		e	e	ai		o	o	au		r	p					m	y	l	u	2	4	12	16	32	48	64	i	r	l	l	l			0	1	2	3	4	5	6	7	8	9	10	100	1000	80	160	240	20	40	60	d	n	n	r	l	l	k		m	m	h		a	a	ae	ae	i	i	u	u	r	r	l	l	e	e	ai	o	o	au				k	kh	g	gh	n	ng	c	ch	j	jh	n	jn	nj	t	th	d	dh	n	nd	t	th	d	dh	n		nd	p	ph	b	bh	m	mb	y	r		l			v	s	s	s	h	l	f									a	ae	ae	i	i	u		u		r	e	e	ai	o	o	au	u							0	1	2	3	4	5	6	7	8	9			r	l	~",
+  14: "	k	kh	kh	kh	kh	kh	ng	ch	ch	ch	s	ch	y	d	t	th	th	th	n	d	t	th	th	th	n	b	p	ph	f	ph	f	ph	m	y	r	rue	l	lue	w	s	s	s	h	l	o	h	.	a	a	a	am	i	i	ue	ue	u	u						B	e	ae	o	ai	ai		-							m		*	0	1	2	3	4	5	6	7	8	9	#	@																																						k	kh		kh		gh	ng	ch	ch	x		jh	gn	n	t	th	d	dh	n	d	t	th	th	dh	n	b	p	ph	f	ph	f	bh	m	y	r		l		v	s	s	s	h	l		h	...	a	a	a	am	i	i	u	u	ou	ou		o	l	y			e	e	o	ai	ai		-							o			0	1	2	3	4	5	6	7	8	9			n	m	g	gn",
+  15: "Om	@	@	@	@	#	$	%	!	*	*	-	-	,	.	;	|	|	/	*	:	*	*	*			o	oo	ooo	x	xx	ox	0	1	2	3	4	5	6	7	8	9	1-	2-	3-	4-	5-	6-	7-	8-	9-	0-	=		^		*		<	>	(	)			k	kh	g	gh	ng	c	ch	j		ny	t	th	d	dh	n	t	th	d	dh	n	p	ph	b	bh	m	ts	tsh	dz	dzh	w	zh	z	'	y	r	l	sh	s	s	h		ks	r	q	r						i	i	u	u	r	r	l	l	e	ai	o	au	m	h	i	i	m	m		`			h	h			h	h	h	h	k	kh	g	gh	ng	c	ch	j		ny	t	th	d	dh	n	t	th	d	dh	n	p	ph	b	bh	m	ts	tsh	dz	dzh	w	zh	z	'	y	r	l	sh	s	s	h		ks	w	y	r		*	*	*	*	*	*	*	*		*	*	*	*	*	*		xo	xxx	*	*	:	@	#	+	+	+	+	~	~",
+  16: "k	kh	g	gh	n	c	ch	j	jh	n	nn	t	th	d	dh	n	t	th	d	dh	n	p	ph	b	bh	m	y	r	l	v	s	h	l	'	'	i	i	u	u	e	e	o	o	a	a	i	i	u	u	e	ai	i	ao	e	m					y	r	v	h	ss	0	1	2	3	4	5	6	7	8	9	,	.	n*	r*	l*	e*	s	s	r	r	l	l	r	r	l	l	n	jh	b	b	n	m	l	sh	o			s	pw	o	u						n	yw	ghw	i	o	u	e	k	kh	g	c	z	n	d	n	ph	f	b	x	h	v	a	e	e	ai								f		0	1	2	3	4	5	6	7	8	9			a	ai	1	!	A	B	G	D	E	V	Z	T	I	K'	L	M	N	O	P'	Zh	R	S	T'	U	P	K	Gh	Q'	Sh	Ch	Ts	Dz	Ts'	Ch'	Kh	J	H	E	Y	W	X	O		E						Ae			a	b	g	d	e	v	z	t	i	k'	l	m	n	o	p'	zh	r	s	t'	u	p	k	gh	q'	sh	ch	ts	dz	ts'	ch'	kh	j	h	e	y	w	x	o	f	e	`	g	`	*	n	ae	`	w",
+  17: "g	kk	n	d	tt	l	m	b	pp	s	ss		j	jj	ch	k	t	p	h	ng	nn	nd	nb	dg	ln	ll	lh	r	mb	w	bg	bn	bd	bs	bsg	bsd	bsb	bss	bsj	bj	bch	bt	bp	v	ff	sg	sn	sd	sl	sm	sb	sbg	sss	s	sj	sch	sk	st	sp	sh	s	ss	s	ss	z	g	d	m	b	s	z		j	ch	t	p	ng	j	j	jj	j	jj	chk	chh	ch	ch	pb	f	hh	q	gd	ns	nj	nh	dl			a	ae	ya	yae	eo	e	yeo	ye	o	wa	wae	oe	yo	u	wo	we	wi	yu	eu	ui	i	ao	au	yao	yayo	eoo	eou	eoeu	yeoo	yeou	oeo	oe	oye	oo	ou	yoya	yoyae	yoyeo	yoo	yoi	ua	uae	ueoeu	uye	uu	yua	yueo	yue	yuyeo	yuye	yuu	yui	euu	eueu	uiu	ia	iya	io	iu	ieu	io	o	oeo	ou	oi	yo	aeu	yau	yeoya	oya	oyae	g	kk	gs	n	nj	nh	d	l	lg	lm	lb	ls	lt	lp	lh	m	b	bs	s	ss	ng	j	ch	k	t	p	h	gl	gsg	ng	nd	ns	nz	nt	dg	dl	lgs	ln	ld	ldh	ll	lmg	lms	lbs	lbh	lv	lss	lz	lk	lq	mg	ml	mb	ms	mss	mz	mch	mh	w	bl	bp	bh	v	sg	sd	sl	sb	z	ngg	ngkk	ngng	ngk	ng	ngs	ngz	pb	f	hn	hl	hm	hb	q	gn	gb	gch	gk	gh	nn",
+  18: "ha	hu	hi	ha	he	h	ho	hoa	le	lu	li	la	le	l	lo	lwa	ha	hu	hi	ha	he	h	ho	hwa	me	mu	mi	ma	me	m	mo	mwa	se	su	si	sa	se	s	so	swa	re	ru	ri	ra	re	r	ro	rwa	se	su	si	sa	se	s	so	swa	she	shu	shi	sha	she	sh	sho	shwa	k'e	k'u	k'i	k'a	k'e	k'	k'o	k'oa	k'we		k'wi	k'wa	k'we	k'wi			k'e	k'u	k'i	k'a	k'e	k'	k'o		k'we		k'wi	k'wa	k'we	k'wi			be	bu	bi	ba	be	b	bo	bwa	ve	vu	vi	va	ve	v	vo	vwa	te	tu	ti	ta	te	t	to	twa	che	chu	chi	cha	che	ch	cho	chwa	ha	hu	hi	ha	he	h	ho	hoa	hwe		hwi	hwa	hwe	hwi			ne	nu	ni	na	ne	n	no	nwa	nye	nyu	nyi	nya	nye	ny	nyo	nywa	'a	'u	'i	'a	'e	'	'o	'wa	ke	ku	ki	ka	ke	k	ko	koa	kwe		kwi	kwa	kwe	kwi			he	hu	hi	ha	he	h	ho		hwe		hwi	hwa	hwe	hwi			we	wu	wi	wa	we	w	wo	woa	`a	`u	`i	`a	`e	`	`o		ze	zu	zi	za	ze	z	zo	zwa	zhe	zhu	zhi	zha	zhe	zh	zho	zhwa	ye	yu	yi	ya	ye	y	yo	yoa	de	du	di	da	de	d	do	dwa	d'e	d'u	d'i	d'a	d'e	d'	d'o	d'wa",
+  19: "je	ju	ji	ja	je	j	jo	jwa	ge	gu	gi	ga	ge	g	go	goa	gwe		gwi	gwa	gwe	gwi			nge	ngu	ngi	nga	nge	ng	ngo	ngwa	t'e	t'u	t'i	t'a	t'e	t'	t'o	t'wa	ch'e	ch'u	ch'i	ch'a	ch'e	ch'	ch'o	ch'wa	p'e	p'u	p'i	p'a	p'e	p'	p'o	p'wa	ts'e	ts'u	ts'i	ts'a	ts'e	ts'	ts'o	ts'wa	ts'e	ts'u	ts'i	ts'a	ts'e	ts'	ts'o	ts'oa	fe	fu	fi	fa	fe	f	fo	fwa	pe	pu	pi	pa	pe	p	po	pwa	rya	mya	fya						+	 	.	,	;	,	:	?	#	1	2	3	4	5	6	7	8	9	10	20	30	40	50	60	70	80	90	100	10000				mwe	mwi	mwe	mwi	bwe	bwi	bwe	bwi	fwe	fwi	fwe	fwi	pwe	pwi	pwe	pwi																	A	E	I	O	U	V	Ga	Ka	Ge	Gi	Go	Gu	Gv	Ha	He	Hi	Ho	Hu	Hv	La	Le	Li	Lo	Lu	Lv	Ma	Me	Mi	Mo	Mu	Na	Hna	Nah	Ne	Ni	No	Nu	Nv	Qua	Que	Qui	Quo	Quu	Quv	Sa	S	Se	Si	So	Su	Sv	Da	Ta	De	Te	Di	Ti	Do	Du	Dv	Dla	Tla	Tle	Tli	Tlo	Tlu	Tlv	Tsa	Tse	Tsi	Tso	Tsu	Tsv	Wa	We	Wi	Wo	Wu	Wv	Ya	Ye	Yi	Yo	Yu	Yv	Mv			ye	yi	yo	yu	yv	mv",
+  20: "-	e	iy	i	ii	o	oo	oo	e	i	a	aa	we	we	wi	wi	wii	wii	wo	wo	woo	woo	wo	wa	wa	waa	waa	wa	ai	w	'	t	k	sh	s	n	w	'	h	w	c	n	l	e	i	o	a	pe	piy	pi	pii	po	poo	poo	he	hi	pa	paa	pwe	pwe	pwi	pwi	pwii	pwii	pwo	pwo	pwoo	pwoo	pwa	pwa	pwaa	pwaa	pwa	p	p	h	te	tiy	ti	tii	to	too	too	de	di	ta	taa	twe	twe	twi	twi	twii	twii	two	two	twoo	twoo	twa	twa	twaa	twaa	twa	t	t'e	t'i	t'o	t'a	ke	kiy	ki	kii	ko	koo	koo	ka	kaa	kwe	kwe	kwi	kwi	kwii	kwii	kwo	kwo	kwoo	kwoo	kwa	kwa	kwaa	kwaa	kwa	k	kw	k'e	k'i	k'o	k'a	ce	ciy	ci	cii	co	coo	coo	ca	caa	cwe	cwe	cwi	cwi	cwii	cwii	cwo	cwo	cwoo	cwoo	cwa	cwa	cwaa	cwaa	cwa	c	c	me	miy	mi	mii	mo	moo	moo	ma	maa	mwe	mwe	mwi	mwi	mwii	mwii	mwo	mwo	mwoo	mwoo	mwa	mwa	mwaa	mwaa	mwa	m	m	mw	m	m	ne	niy	ni	nii	no	noo	noo	na	naa	nwe	nwe	nwa	nwa	nwaa	nwaa	nwa	n	ng	nw	le	liy	li	lii	lo	loo	loo	la	laa	lwe	lwe	lwi	lwi	lwii	lwii	lwo	lwo	lwoo	lwoo	lwa	lwa	lwaa	lwaa	l	l	l	se	siy	si	sii	so	soo	soo	sa	saa	swe	swe	swi	swi	swii	swii	swo	swo	swoo	swoo",
+  21: "swa	swa	swaa	swaa	swa	s	s	sw	s	sk	skw	sw	spwa	stwa	skwa	scwa	she	shi	shii	sho	shoo	sha	shaa	shwe	shwe	shwi	shwi	shwii	shwii	shwo	shwo	shwoo	shwoo	shwa	shwa	shwaa	shwaa	sh	ye	yiy	yi	yii	yo	yoo	yoo	ya	yaa	ywe	ywe	ywi	ywi	ywii	ywii	ywo	ywo	ywoo	ywoo	ywa	ywa	ywaa	ywaa	ywa	y	y	y	yi	re	re	li	riy	ri	rii	ro	roo	lo	ra	raa	la	rwaa	rwaa	r	r	r	fe	fiy	fi	fii	fo	foo	fa	faa	fwaa	fwaa	f	the	the	thi	thi	thii	thii	tho	thoo	tha	thaa	thwaa	thwaa	th	tthe	tthi	ttho	ttha	**	te	ti	to	ta	hai	hi	hii	hu	huu	ha	haa	h	h	hk	qiy	qi	qii	qu	quu	qa	qaa	q	tle	tli	tlo	tla	re	ri	ro	ra	ngiy	ngi	ngii	ngu	nguu	nga	ngaa	ng	nng	she	shi	sho	sha	the	thi	tho	tha	th	hli	hlii	hlu	hluu	hla	hlaa	hl	the	thi	thii	tho	thoo	tha	thaa	th	b	e	i	o	a	we	wi	wo	wa	ne	ni	no	na	ke	ki	ko	ka	ge	gi	go	ga	khoo	kho	khu	khe	khi	kha	ghoo	gho	ghu	ghe	ghi	gha	woo	wo	wu	we	wi	wa	whoo	who	whu	whe	whi	wha	too	to	tu	te	ti	ta	t'oo	t'o	t'u	t'e	t'i	t'a	boo	bo	bu	be	bi	ba	p	goo	go	gu	ge	gi	ga	koo	ko	ku	ke	ki	ka	k'oo	k'o	k'u	k'e	k'i",
+  22: "k'a	k'	noo	no	nu	ne	ni	na	moo	mo	mu	me	mi	ma	yoo	yo	yu	ye	yi	ya	joo	jo	jo	ju	je	ji	ji	ja	ch'oo	ch'o	ch'u	ch'e	ch'i	ch'a	loo	lo	lu	le	li	la	dloo	dlo	dlu	dle	dli	dla	lhoo	lho	lhu	lhe	lhi	lha	tloo	tlo	tlu	tle	tli	tla	tl'oo	tl'o	tl'u	tl'e	tl'i	tl'a	zoo	zo	zu	ze	zi	za	z	z	dzoo	dzo	dzu	dze	dzi	dza	soo	so	su	se	si	sa	shoo	sho	shu	she	shi	sha	sh	choo	cho	chu	che	chi	cha	tsoo	tso	tsu	tse	tsi	tsa	ts'oo	ts'o	ts'u	ts'e	ts'i	ts'a	X	.	qai	ngai	nngi	nngii	nngu	nnguu	nnga	nngaa	thwe	thwi	thwii	thwo	thwoo	thwa	thwaa	th	w	 	b	l	f	s	n	h	d	t	c	q	m	g	ng	z	r	a	o	u	e	i	ea	oi	ui	ia	ae	p	>	<				f	v	u	y	y	w	th	dh	a	o	a	ae	a	a	o	o	o	r	k	c	k	g	ng	g	g	w	h	h	h	h	n	n	n	i	e	j	j	a	a	i	p	z	s	s	s	c	z	t	t	d	b	b	p	p	e	m	m	m	l	l	ng	ng	d	o	ea	io	q	k	k	st	r	r	y	q	x	.	:	+	17	18	19	k	sh	oo	o	i	e	a	ae",
+  23: "a	i	u	k	g	ng	t	d	n	p	b	m	y	r	l	w	s	h	i	u												r	a	i	u	k	g	ng	t	d	n	p	b	m	y	r	l	w	s	h	i	u		,	.										a	i	u	k	g	ng	t	d	n	p	b	m	y	r	l	w	s	h	i	u													a	i	u	k	g	ng	t	d	n	p	b	m	y		l	w	s		i	u													k	kh	k	kh	ng	ch	chh	ch	chh	nh	d	th	d	th	n	t	th	t	th	n	b	ph	p	ph	m	y	r	l	v	s	s	s	h	l	'	'	'a	e	ei	o	o	ou	au	rue	rueu	lue	lueu	ae	ai	ao	ao	ov			a	e	ei	oe	eu	o	ou	uo	aeu	oea	ie	e	ae	ai	ao	au	am	ah	ak			a	r		!		a				.	#	:	-	-Lo-	*	@	CR	'				0	1	2	3	4	5	6	7	8	9							0	1	2	3	4	5	6	7	8	9",
+  24: "@	...	,	.	:	*	-	-	,	.	-						0	1	2	3	4	5	6	7	8	9							a	e	i	o	u	o	u	e	n	ng	b	p	h	g	m	l	s	x	t	d	q	j	y	r	w	f	k	k	c	z	h	r	lh	zh	ch		e	i	o	u	o	u	ng	b	p	h	g	m	t	d	q	j	c	y	v	k	g	h	j	ny	z	e	i	y	u	u	ng	k	g	h	p	x	t	d	j	f	g	h	c	z	r	ch	zh	i	k	r	f	zh	x								m	h	h	h	h	3	9	a	i	k	ng	ts	t	th	d	n	t	d	p	ph	s	zh	z	'	t	zh	gh	ng	ts	dzh	t	dh	t	dh	s	c	zh	z	w	y	bh		lh						oy	ay	aay	way	poy	pay	pwoy	tay	kay	kway	may	noy	nay	lay	soy	say	shoy	shay	shwoy	yoy	yay	ray	nwi	nwi	nwii	nwii	nwo	nwo	nwoo	nwoo	rwe	rwi	rwii	rwo	rwoo	rwa	p	t	k	c	m	n	s	sh	w	w	y	'	rwe	loo	laa	thwe	thwa	tthwe	tthoo	tthaa	tlwe	tloo	shwe	shoo	goo	gwo	goo	gaa	gwa	joo	jwe	l	r	s",
+  25: "	k	kh	g	gh	n	c	ch	j	jh	n	t	th	d	dh	n	p	ph	b	bh	m	y	r	l	v	s	s	s	h	jn	tr		a	i	u	e	ai	o	au	e	o	y	r	v					k	n	m	t	n	p	m	r	l	h	'						lo				!	?	0	1	2	3	4	5	6	7	8	9	g	h	ng	z	s	y	d	t	l	b	p	m	f	w	hh	'	k	c	n	aa	i	e	ae	u	o	oa	ue	oe	aue	ai																					g	k	ng	g	k	ng	z	s	y	z	s	y	d	t	n	d	t	n	b	p	m	b	p	m	f	w	l	f	w	l	h	dd	bb	h	dd	bb	gw	kw	gw	kw	sw	sw					'	aa	i	u	u	e	ae	o	oa	ue	ai	aai	ui	oi	oai	uei	ii	w	ng	n	m	k	t	p									0	1	2	3	4	5	6	7	8	9	1				lae	laew	08	1.	2.	3.	4.	5.	6.	7.	8.	9.	10.	11.	12.	13.	14.	15.	88	.1	.2	.3	.4	.5	.6	.7	.8	.9	.10	.11	.12	.13	.14	.15",
+  26: "k	g	ng	ngk	p	b	m	mp	t	d	n	nr	c	j	ny	nc	y	r	l	w	s		h	i	u	e	o	e			\\	*	k	kh	kh	k	kh	kh	ng	ch	s	ch	s	s	ny	t	th	d	th	n	t	th	t	th	n	b	p	ph	f	p	f	ph	m	ny	y	h	lue	l	lue	w	s	s	s	h	l		h	i	i	u	u	e	o	lae	th	r	l	lng	ng	ng	p	th	m	b	s			a	a	a	a	i	i	ue	ue	u	u	o	o	oy	e	ae	o	ai	ai	o	m							-				.	0	1	2	3	4	5	6	7	8	9							0	1	2	3	4	5	6	7	8	9							w.	ww.	s.	*	*	*	^	-	,	.	;	:	@	ch.																		w	w												g	r	t",
+  27: "m	ng	ng	r	h	a	a	i	i	u	u	re	ro	le	lo	e	ai	o	au	k	kh	g	gh	ng	c	ch	j	jh	ny	t	th	d	dh	n	t	th	d	dh	n	p	ph	b	bh	m	y	r	l	w	s	s	s	h	'	a	i	i	u	u	re	ro	le	lo	e	ai	o	au	e	o		q	x	ts	f	v	z	sy	jny		,	.	0	1	2	3	4	5	6	7	8	9	*	@	.	:	,	.	-	a	e	u	ng	r	i	e	u	ai	h										^	^	^	^	^	^	^	^	^	**	@@	~	ng	r	h	a	i	u	e	o	e	eu	k	q	g	ng	c	j	z	ny	t	d	n	p	f	v	b	m	y	r	l	w	s	x	h	y	r	l	i	u	e	o	e	eu			m	w	kh	sy	0	1	2	3	4	5	6	7	8	9	'	reu	leu	bh	k	m			h	h	h	b	b	p	p	n	n	w	w	w	g	g	j	d	r	r	m	m	t	t	s	s	s	y	y	ng	l	l	ny	c	nd	mb	i	u	'	e	e	e	i	i	o	o	u	u	ng	h											*	+	|	)",
+  28: "k	kl	kh	g	gl	ng	c	ch	j	ny	t	th	d	n	p	pl	ph	f	fl	b	bl	m	ml	ts	tsh	z	y	r	l	h	hl	v	s	sh	w		y	r	a	i	o	o	u	u	e	k	m	l	n	p	r	t	ng	ng		'				,	.	.	.	.	0	1	2	3	4	5	6	7	8	9				t	th	d	0	1	2	3	4	5	6	7	8	9	a	t	g	m	l	a	k	j	m	w	i	s	h	n	r	u	c	d	n	y	e	p	d	n	r	o	t	b	n	h	m		m			'	,	.	v	d	o	s	t	t	'	e	u	Tj	tj						A	B	G	D	E	V	Z	T	I	K'	L	M	N	O	P'	Zh	R	S	T'	U	P	K	Gh	Q'	Sh	Ch	Ts	Dz	Ts'	Ch'	Kh	J	H	E	Y	W	X	O	F	E	`	G	`			Ae	`	W	.	*	;	,	L	K	D	B												\"															h	h	h	h	h	h	h	m	m	m	m	m	m	m	m	m	h	h		h	h",
+  29: "a	ae	ae	b	c	d	d	e	e	i	j	k	l	m	n	o	o	o	o	o	oe	ou	o	o	p	r	r	t	u	u	u	w	v	w	z	zh	`	`	g	l	p	r	ps	l	A	Ae	B	B	D	E	E	G	H	I	J	K	L	M	N	N	O	Ou	P	R	T	U	W	a	a	a	ae	b	d	e	e	e	e	g	i	k	m	ng	o	o	o	o	p	t	u	u	w	v	`	v	g	d	f	ch	i	r	u	v	v	g	r	f	ch	ue	b	d	f	m	n	p	r	r	s	t	z	g	n	g	th	i	i	p	u	u	b	d	f	g	k	l	m	n	p	r	s	sh	v	x	z	a	a	d	e	e	e	e	i	o	sh	u	zh	a	c	c	d	e	f	j	g	y	i	i	i	i	j	l	l	l	m	w	n	n	n	o	f	s	sh	t	u	u	u	v	a	z	z	z	zh	th											r									a	ae	ao	av	c	d	d	g	g	k	l	l	m	n	n	r	r	s	s	z	a	b	b	e	f	l	o	p	sh	u	w	a	o	u",
+  30: "A	a	B	b	B	b	B	b	C	c	D	d	D	d	D	d	D	d	D	d	E	e	E	e	E	e	E	e	E	e	F	f	G	g	H	h	H	h	H	h	H	h	H	h	I	i	I	i	K	k	K	k	K	k	L	l	L	l	L	l	L	l	M	m	M	m	M	m	N	n	N	n	N	n	N	n	O	o	O	o	O	o	O	o	P	p	P	p	R	r	R	r	R	r	R	r	S	s	S	s	S	s	S	s	S	s	T	t	T	t	T	t	T	t	U	u	U	u	U	u	U	u	U	u	V	v	V	v	W	w	W	w	W	w	W	w	W	w	X	x	X	x	Y	y	Z	z	Z	z	Z	z	h	t	w	y	a'	s	s.	s.	Ss	d	A	a	A	a	A	a	A	a	A	a	A	a	A	a	A	a	A	a	A	a	A	a	A	a	E	e	E	e	E	e	E	e	E	e	E	e	E	e	E	e	I	i	I	i	O	o	O	o	O	o	O	o	O	o	O	o	O	o	O	o	O	o	O	o	O	o	O	o	U	u	U	u	U	u	U	u	U	u	U	u	U	u	Y	y	Y	y	Y	y	Y	y	Ll	ll	V	v	Y	y",
+  31: "a	ha	a	ha	a	ha	a	ha	A	Ha	A	Ha	A	Ha	A	Ha	e	he	e	he	e	he			E	He	E	He	E	He			i	hi	i	hi	i	hi	i	hi	I	Hi	I	Hi	I	Hi	I	Hi	i	hi	i	hi	i	hi	i	hi	I	Hi	I	Hi	I	Hi	I	Hi	o	ho	o	ho	o	ho			O	Ho	O	Ho	O	Ho			y	hy	y	hy	y	hy	y	hy		Hy		Hy		Hy		Hy	o	ho	o	ho	o	ho	o	ho	O	Ho	O	Ho	O	Ho	O	Ho	a	a	e	e	i	i	i	i	o	o	y	y	o	o			a	ha	a	ha	a	ha	a	ha	A	Ha	A	Ha	A	Ha	A	Ha	i	hi	i	hi	i	hi	i	hi	I	Hi	I	Hi	I	Hi	I	Hi	o	ho	o	ho	o	ho	o	ho	O	Ho	O	Ho	O	Ho	O	Ho	a	a	a	a	a		a	a	A	A	A	A	A	'	i	'	~	\"~	i	i	i		i	i	E	E	I	I	I	'`	''	'~	i	i	i	i			i	i	I	I	I	I		h`	h'	h~	y	y	y	y	r	rh	y	y	Y	Y	Y	Y	Rh	\"`	\"'	`			o	o	o		o	o	O	O	O	O	O	'	h",
+  32: " 	 	 	 	 	 	 	 	 	 	 						-	-	-	-	-	-	||	_	'	'	'	'	\"	\"	\"	\"	+	++	*	*	.	..	...	-	 	 						 	%0	%00	'	''	'''	`	``	```	^	<	>	*	!!	!?	-	_	-	^	***	-	/	[	]	??	?!	!?	&	P	<	>	*	;	_	**	./.	~	_	*	:	''''	:	*	:	:	+	:	:	 																	0	i			4	5	6	7	8	9	+	-	=	(	)	n	0	1	2	3	4	5	6	7	8	9	+	-	=	(	)		a	e	o	x	e	h	k	l	m	n	p	s	t				CE	C	Cr	F	L	m	N	Pts	Rs	W	NIS	d	EUR	K	T	Dr	Pf	P	G	A	HRN	C	lt	Sm	T	Rs	TL	M	Manat	Rb	Lari	BTC	Som",
+  48: ` 	,	.	"	(JIS)	-	/	0	<	>	<<	>>	[	]	[	]	[(	)]	@	=	[	]	[(	)]	[	]	[	]	~	"	"	"	@	1	2	3	4	5	6	7	8	9							:wavy_dash:	<	<'	/	/'	\\	@	XX	10	20	30	-	Masu	:part_alternation_mark:	~	#		a	a	i	i	u	u	e	e	o	o	ka	ga	ki	gi	ku	gu	ke	ge	ko	go	sa	za	shi	ji	su	zu	se	ze	so	zo	ta	da	chi	ji	t	tsu	zu	te	de	to	do	na	ni	nu	ne	no	ha	ba	pa	hi	bi	pi	fu	bu	pu	he	be	pe	ho	bo	po	ma	mi	mu	me	mo	ya	ya	yu	yu	yo	yo	ra	ri	ru	re	ro	wa	wa	i	e	o	n	vu	ka	ka			'	\`	'	\`	-	-'	yori	=	a	a	i	i	u	u	e	e	o	o	ka	ga	ki	gi	ku	gu	ke	ge	ko	go	sa	za	shi	ji	su	zu	se	ze	so	zo	ta	da	chi	ji	t	tsu	zu	te	de	to	do	na	ni	nu	ne	no	ha	ba	pa	hi	bi	pi	fu	bu	pu	he	be	pe	ho	bo	po	ma	mi	mu	me	mo	ya	ya	yu	yu	yo	yo	ra	ri	ru	re	ro	wa	wa	i	e	o	n	vu	ka	ka	va	vi	ve	vo	-		-	-'	koto`,
+  49: "					b	p	m	f	d	t	n	l	g	k	h	j	q	x	zh	ch	sh	r	z	c	s	a	o	e	e	ai	ei	ao	ou	an	en	ang	eng	er	i	u	u	v	ng	gn	i	e	n		g	kk	gs	n	nj	nh	d	tt	l	lg	lm	lb	ls	lt	lp	lh	m	b	pp	bs	s	ss		j	jj	ch	k	t	p	h	a	ae	ya	yae	eo	e	yeo	ye	o	wa	wae	oe	yo	u	wo	we	wi	yu	eu	ui	i		nn	nd	ns	nz	lgs	ld	lbs	lz	lq	mb	ms	mz	w	bg	bd	bsg	bsd	bj	bt	v	ff	sg	sn	sd	sb	sj	z		ng	ngs	ngz	f	hh	q	yoya	yoyae	yoi	yuyeo	yuye	yui	o	oi		-	re	1	2	3	4	A	B	C	I	II	III	IV	a	b	c	b	j	ji	g	e	enn	oo	onn	ir	ann	inn	unn	m	ng	ainn	aunn	am	om	ong	inn	p	t	k	h	v	dl	y	k	gw	kw	eu	a	T	WG	XG	BXG	SW	HZZ	HZG	HP	HZWG	SZWG	HZT	HZZP	HPWG	HZW	HZZZ	N	H	S	P	SP	D	HZ	HG	SZ	SWZ	ST	SG	PD	PZ	TN	SZZ	SWG	HXWG	HZZZG	PG	Q	HXG	SZP										-	k	s	s	t	n	h	h	h	h	h	m	r	r	r	r	r",
+  255: "	!	\"	#	$	%	&	'	(	)	*	+	,	-	.	/	0	1	2	3	4	5	6	7	8	9	:	;	<	=	>	?	@	A	B	C	D	E	F	G	H	I	J	K	L	M	N	O	P	Q	R	S	T	U	V	W	X	Y	Z	[	\\	]	^	_	`	a	b	c	d	e	f	g	h	i	j	k	l	m	n	o	p	q	r	s	t	u	v	w	x	y	z	{	|	}	~	(	)	.	[	]	,	-	o	a	i	u	e	o	ya	yu	yo	t		a	i	u	e	o	ka	ki	ku	ke	ko	sa	shi	su	se	so	ta	chi	tsu	te	to	na	ni	nu	ne	no	ha	hi	fu	he	ho	ma	mi	mu	me	mo	ya	yu	yo	ra	ri	ru	re	ro	wa	n	'	`		g	kk	gs	n	nj	nh	d	tt	l	lg	lm	lb	ls	lt	lp	lh	m	b	pp	bs	s	ss		j	jj	ch	k	t	p	h				a	ae	ya	yae	eo	e			yeo	ye	o	wa	wae	oe			yo	u	wo	we	wi	yu			eu	ui	i				c	GBP	!	-	|	Y	W		|	<	^	>	v	#	*											{	|	}	?	?"
+};
+var CJK_READINGS = "Yi|Ding|Kao|Qi|Shang|Xia|Han|Wan|Zhang|San|Ji|Bu|Yu|Mian|Gai|Chou|Zhuan|Qie|Pi|Shi|Qiu|Bing|Ye|Cong|Dong|Si|Cheng|Diu|Liang|You|Yan|Sang|Gun|Jiu|Ge|Ya|Qiang|Zhong|Jie|Feng|Guan|Chuan|Chan|Lin|Zhuo|Zhu|Ba|Dan|Wei|Jing|Li|Ju|Pie|Fu|Nai|Wu|Tuo|Me|Zhi|Zha|Hu|Fa|Le|Yin|Ping|Pang|Qiao|Guai|Mie|Xi|Xiang|Shu|Dou|Nang|Jia|Mao|Mai|Luan|Zi|Ru|Xue|Sha|Na|Gan|Suo|Cui|Zhe|Qian|Gui|Jue|Ma|Zheng|Er|Chu|Kui|Yun|Sui|Gen|Xie|Tou|Wang|Kang|Da|Jiao|Hai|Heng|Mu|Ting|Qin|Bo|Lian|Duo|Ren|Shen|Ze|Jin|Pu|Reng|Fo|Lun|Cang|Ta|Xian|Hong|Tong|Dai|Ling|Chao|Chang|Sa|Men|Fan|Yang|Wo|Jian|Yao|Fen|Di|Fang|Pei|Diao|Dun|Xin|Ai|Xiu|Tang|Huo|Hui|Che|Xun|Nu|Gu|Ni|Ban|Xu|Zhou|Qu|Ci|Beng|Dian|Bi|Zhao|Zuo|Ti|Zhan|He|She|Gou|Ning|Yong|Wa|Ka|Bao|Lao|Bai|Ming|Hen|Quan|Tiao|Xing|Kan|Lai|Chi|Kua|Guang|Mi|An|Lu|Mou|Cha|Gong|Cun|Zhen|Ce|Kuai|Chai|Nong|Hou|Jiong|Tui|Nan|Xiao|Bian|Cu|E|Ku|Jun|Zu|Hun|Su|Lia|Pai|Biao|Fei|Bei|Zong|Tian|Dao|Tan|Chui|Peng|Kong|Juan|Luo|Song|Leng|Ben|Cai|Zhai|Qing|Ying|Ruan|Chun|Ruo|Pian|Sheng|Huang|Duan|Ou|Za|Lou|Sou|Yuan|Rong|Jiang|Bang|Hao|Shan|Zai|Bin|Nuo|Can|Lei|Zao|Ao|Chuang|Piao|Man|Zun|Liao|Tie|Seng|Min|Sai|Dang|Xuan|Tai|Lan|Meng|Qiong|Lie|Kuang|Zan|Chen|Teng|Long|Rang|Xiong|Chong|Dui|Ke|Tu|Sap|Baak|Nei|Liu|Shou|Ran|Gang|Gua|Kou|Pan|Qia|Mei|Zhun|Cou|Du|Kai|Deng|Wen|Hua|Yue|Bie|Pao|Geng|Shua|Cuo|Kei|La|Pou|Tuan|Mo|Keng|Shao|Gao|Lang|Weng|Tao|Nao|Zang|Suan|Nian|Shuai|Ang|Que|Mang|Zui|Rou|Shuang|Die|Rui|Po|A|Tun|Fou|Shun|M|Guo|Pen|Ne|Huai|Pin|Ha|Yo|O|Shuo|Huan|Nou|Ken|Chuai|Pa|Se|Nie|Wai|Miao|Gaa|Ng|Dia|Cao|Ga|De|Hei|Ceng|Hm|Ca|Chuo|Zen|Lo|Nin|Kun|Qun|Ri|Lue|Zhui|Hang|Sao|Zeng|Zhuang|En|Zou|Nuan|Niu|Rao|Niang|Niao|Nen|Sun|Kuan|Cen|Cuan|Shui|Kuo|Te|Re|Zei|Den|Zhua|Shuan|Zhuai|Rua|Zuan|Shai|Lung|Sen|Run|Chua|Gwaan|Nue|Gei|Neng|Fiao|Ei|Miu|Shei|Eng|Nun|Soeng|Syu|Zeoi|Gon|Jik||Hung|Kashidori|Futsu|Zau|Seki";
+var CJK_INDEX = "0001020304050607080904050A0B0C0D0E0F0F0G0H0I0J0J0K0L0M0N0O0P0Q0R0K0S0R0T0S0U0L0V0W0X0Y0Z0a0b0A0c0d0e0f0g0h0i0j0k070l0m0j0n0o0p0q0r00000s0t0X0X0u0v00000w0t0x0y0z10111213140y150Q0Q00110Z160X030M17180E0X050y191A0J0A1B1C0p0J1D0y1E1F1G1H1I0U0r1J1K1L1M0C1N1O1P0w1Q1L1F0h001R101S0C1T0J0J1U1V0C1W0C1X0y030t0n0P1Y1Z1Z0Z1a0Z030Z0A1b1c1d1e1f1g000g1h1i0M180n1j0S180n0M1k1l0T1a0l1m1n0m1o1o0A0A1c001p1o10011q1r1s0F0k081r0c0L1t0N1u091v0L1w1G0J1x080r1y1y0u1z201o1P1L0Y1l21220023242524001i261o2723281P0b0I290t2A1C2B0d1w1o1c2C2D2E0b032F0C2G2H0t002I1d000A2J0t0A0r0z2K1r0I0l0r2L0b0T2M2N0C1N1X090m0f2O0Z1P04241v1w2P2I0m0j1q1y2Q1l2R2S2S1a2T2U222V1p2W2X2Y0P1C0I000P001T2Z061E0l0j0B2W2a2b2X0m2D0j2c0T282d2e2f2a0u2g0C000r2c2h2i202S1y2W2j2k1P0J2l2m2F2N2f2n180Y282o0z2p1C0s0L0A2q2M1Q2r2s1f2X000J2t1p0u2u0w0E2v002w2x2y0o110J2z0j2U0T3031321U1v0O332w2P342V001H35050P21311x1f36371438392i3A1r0t3B3C0Q362c0F1k310p191j1p3D1l3E3F3G3D0C173H3I0K2U2y3J0t3K000r0S3L140o2j3M0n1P092F3N0r170o0r122m0C03052I2K0C2D2O0F0w0U3O0o2v0P2A2K0r2M0p3F3P2A3Q1V3R0d0Z303S0C2I2a0y240w0L0X2B1N3O072v1w3T0Y0e3S3U1919263V3W1R3X2t3Y2L3B00032d1L0n0c1Y240c2E0w3Z3a3T0p1P2S1v0i293b3c3d3M0O1G3e0t0p0s3f2A3g0M0w1J3h2i3i0Q1P0U3j0b3k1C0A0m0C0L3l2d0m3m0U0d2L293I1a2O3n2u2D2c331j3S1a3o2B2e0F0U0T2A2U0x2X0r2a0w3T0D0A001a2P3f3p37363q1b1b3S3r3s0c0m2C241W3t0w3N050r3u3v0o2Q1X3w1S3x2Z2L3y0c173z1P1R1w1V093S3F2j2B3W1M280z0L1C21402L2R411V4243441N2j453T2Y3c460f0C3g3L04470n2w1J06083h0U2D1a3s3S481r1m31491P1y3W3i0O0G183z143C3D4A1s172n242y4B030Q0g0m0A1l2N0f4C0l1f0X4D2C1y0p3I1f2A200h1l2R1y3N1y3w4E0M1r1C140I0d2V2J4F003K3A0g004G0n4H382A1V0l1f1J404341301H4I0F394J2S1r1P4K0t2i4L2S244M44314N2m0C3Q4O0w0P0T3y3h4P0o4Q0m4R1V0g4S192N0o3b4O422L0U441B1U0t1X4O3u4T4U2b4T1y2y4V4W4V0D4X241U4V1U1r4X0P0U0U0J4Y4G1P1A2C1D1p1A4Z0n0o3o1H1c4a2r0S0C0k344b17064J343U0e2t0L030p2Z1G2C282A4c0A000A0g3C1D4d4a3u1D4e4d373C37404f3C1D2V1D2h2U0D2z3v111a2u3K3A002z0J0e4K0b0p3u2p4g0h0r1a2z0L0O4I4e0d0L0y4U1R0y4N0M3d4h0r4E0O1y4M4i2A0n3t4j4X032R4k3c0n0S3h2G220O1L2A114l2J0o472p4k1N0P1n1r0h0h2i174m0A2727270d0p1V1T0d1i0w0r0d120d4n3o4n1L4o121P4T384X461V0A4G0606453V2G3V1o1o472C0H000A2u1P351V4p0A0l2t4q071R0o4r4M4b1q4e470r1V2W2G3z4E220b4h4s0c0c4t0o3z4s0g0n4f4u3V471W3J1n1U0w4v2r1J2X4W0c1Q2X1Q4n1n0A2d0n3s3b1q3u4w1I4x4y1P1J474f2A4w0o2d3R4z0g03471G4e071l0A1n3h3z4m2A0A1l0U0p2M3n2A1n3p0t4f0r3n2A0Y1e4n470f0g50310o3Y3z484g1f4f141R4q0x0i1m0p0I4b1Q1f1Q2A2A2L2M0A2A002A0w0g2A510o0j0o0Z2r2T341C0t1E4M1r521a0w0O0j2Q0c2W53000j510o1r2n2n3a4g282k3F324N0c4M2f0J4W1r541l4E2w552j2j0D4W2P3a3h310B4K2w444n0D0O2U2U2u0t002P563n2n1i31480J0A1k3w232r18001R273a200p0l1a1E2P2P310o2O4S2r2m531X0X2m2h0t1X4p4T0E0E2m0N004T3Y0p570Y1s3I4t0r341e0X342a4q3S580J2E0X003r3w1d3w4N0y052W271Q0H594N3R0y0C1Q1W2N0l1Q1m1m5A4m0X1R170I2W004W0U3G2S2W0J2P1P5B253L3n0t2N2T0J17074q1a073S3L0i1a0l1E3E0l0A1l5C1l4N3G0B2e2l310T31174f291a0c0c0m5D4L0w1D110m530A5E1F2w3a1a2U1r5E0t0A3I3h1709240m3I1j0o1O060o0Z0Z0U2g2D0x130Z0H0Z0w375F2d0o2g3B1j5G4w3R3u373u180U0o1R1J2Z1V0X1r461Q0U0P0o244J0o0U0U3u0P340h5H2W2W1U444m1y0G09434343432J210T330A0T5I274c150k0z3l0J190i2W4c3G2U054h3t0A0m3t5J5K0N4g2R0p224f3V4g0w1f2b0k014W4I2w0J0T0K5L0M3y0P3W2w102G0A4B1z162U5F2w0Y4H2B1G2f0A2G35202p3B0o4X180x050M315M1S3q2M003K0F0h5N113R2a1k1k0c0B5O0k2H2C3I061j525P031z0w110t0t231K1I173X1A4p3B1z0t540Z3K313I0Y4j21260Q0t540r1f1z2w3n1K5N5Q00213q0o3S3u5R4p0a0t3I0J3a5S4p5T5Q224d0T2D2V0J2V4C170003121G2R2X0m2U2f58052F003F1p0y2p1e2W0p063r0u1n4z4t2a0r282f3r2f1g0X2j0r1e2V2k2l2R2l2c0B4R0O2i1x0P1y2M031U3I2y0x17004M1G162z0w2B0A2V0Y194O3F1g2N2x5U571y3I4H2K5R0U2n002J5V1p201z4T1n2k5W400T5J3P182J1Z4N0Z1e3F2a2N5B4q2t381n2C0A3A325X3y3u4R4z5F0Y5Y2w530o1K3L2f3J3F1y2n1l1O0x0S0k164M1Y0r0B061h4u5Z0Y0T0U2R2R3S061M3k002J1C4X1y070o172L2c0K2O0t450Z1A032D1k1E511z1A2W2n0S1M455a551J0A3L290d1r0y034c0m4v241U0o0a301q5X5B0C3U2v1J170u0y2J2b5b5c0i0i042D1h0h5M3f185N0t4p1N1J2R0303570l0l0M1G2a1N5d2f0Z031O3R0S1y0I1J4y1q3i4f5e1O5f0G5g5R3b0U2D2r0g1l01553F0p2L2w2d300X0l2l2j0m3E3z0C1O4y0c3B065J2V395h420C113r2B5Y0D0y1X0f2N5a5a172f0A1W0b0m1J2U3o1n5g4H0S0C0V2w140U0l5S430o5X0x0m5i3i5S0B1W170C0c3s3J450y2d2B2f1J2K0a5f2j3N1z1a2J1M1S331g4W1e0V4P1H3t2k0A130t1P0J0Y1G0c2n562k0P2w3y1M5j1g1M1k5g2f0w4F5k0Y1K5l2J0a202a46461m5G1O513t3t3W2D031f4U1f4n3W3z5m1C2J3F483s5n2R3F0y2N5R3q1y1q242U5L5o1S1S0y444m5n2L0M2Y3i4F1f2z3F4q1E4d2c3Y2n3F0A0j231W5G3F0P3y0r4B14171V0g0l5p2P3I4A272w2N4O473H0l0C5N5q1f0M17033y1m2U4o2N111s1R1k2P5g310P0U3i1e2e5Y2V1r3A2N1a033I45000J1f3u2J2j1I380C5S3V5n5r2H4G2I4F0I0I115G2i2D4J1x2M1H3y050M1n0I0F0A1r3y2d242P0v5s2d312N1l0T5g110y0v1z1O0o4b1g1B3F510U0o314R510l4P5V0I182M51171n3J0U0g3i4S2Z4y1x3F1R5t5a2M0G5g3F5s0o0g390o003b1B3r3N175u2A3r0j4J5g1B4J5v0m2N110K0P5w2A2N2I113E50502H1d3u3C3m1X0N0y2N3u3I5R5x0N204X0m1v5R5y5z222R5R4I5R4X0T5R113M1s0C063u1v2r0C3h5R3X0m3u2r3J1s3u3u0Z4X4X4X50602N005a1F1F4X0Z4X1j3n1s31380Z400m0Y0u0t1Q0I005o1P1P360i4G4i053z4N24035g510A1C0w0w2T2P001k4j3K3v5N2E3e3e3W2u5U2c522a0n2D0n0A382D0n2A3W0o0k0t2C615L2T2L5x2W3W0w0u1L122Z4f2S4I0I3C281u46310K1i4W2h1I0k2D2O220j0r0y0w3X4y4R4R3146214t4E2t0O0A2f312X2w440E113B4V2b0r2y2B1n1n1Q3328110z2h3u5J1a5c044c3I0L2Z1z0Z2x1e2l4G4n6258302t1y3u3x0r0k0011062U3X1k4u2J2Y2E5E2j3K1C2D1E553a0Q3z1r1O4M4M0B0Q4q0B0J2P5R3C0M5B2D0C0B0Z2r1Y0I3h070p1v1T3Z2L0O213W303f1V2Y2u0w1n000w002F0A4k03630p2S3J4W2L5x2S2A4V1r4e0C3I3Y2R4X3d2E0Z1P5x301p1n584X0Q113M2a1m5R5J0G3B2m2m0C2D1D0c3j3I4u2u3T0C3o3I2B0U2m0A4j244m0u110d0b0c1r1h4e3k2A1244183o3d3p074H0A0A383i1x0Q2j4n3N3N0J2z1x560Q4X2L5E0b0o0b3x4F594V3U0t1T2P0Y362J340U2u3U3u4p1a4b1g55243Y2Y4P31313q1P4j510G5I193s2w493Q0n37190w082u2j2Z4P0w175R0a1r2D041i1N0U1x641P0a0S0m6114642U3z3z0k1s380O275E512H2H4A2D3n1n1n3W4o1i2C3o3W1e0M0j2A460a0A145c000I2a2Z3w0M2j1I3W4J0p5U4G4S1P2P1y172f2J0Z3V3y3j1r444N310U3W0m5U4R4R5K0o0h4S0g2P0U440k070J1o0965653n001E4W0j650y0y5x000y2U5x4c5F4A4c000w2R1V3w0d3S3g3G1Y5y220r4w054T1a58051W175h3u1D3N1n1n0M3h5h2h2h034K4K112M4P1e1q3U4I0r152B2862540J574I1b0U2a002x1C1n4q4N1X1C0k661m5a2D0U4t3a030s0d1a2C2Z2r1W675a034n0x3e003w57593e173o3R2G2P2Y2Z462g565W460t463w1m1n1X3w0J2C2M2a1F1n2Q2Q010s1P2A1x0X68333y1y270A5Z1H3R1c1z650r1S0l1o0r0n0U1g4p0b5e4m0A520b2B1r1X5i5O2w4r65690U1K2I2C2a0C0u0d3u2E0t0C1Q4m0k2S2V0i2b1e0s3u1b1y0w3I4j51032a1p0H3I2f2U0z1T4E2T1i0r221G1G0J4d3z28490c2R0P2t0m1G0p3z5V1o2B0O3w190A0E184q3a1f2h2n2A2A005B0w0A0A1y1h2y3K2x0U2p4M2F3I0T0U331p110J1Q2r1G3c0m1z2k3s0Z6A1f1F121y530o0Q1a5F0r1M4j0m4W5t5t1j6B2t3E0C1K4z4a3a1p0w062D653I5V3D1y0D0t0U0t2J0U0C0P0C2k0o1y0p2W61031y0i0O24312J3I3I3s0D0N4z0p5L3f22073Q3F19032N27295K3W3R3R0c3U2S2r0n3M0n1P2Z2t0y072v2a112V5t0r0n1v304J5x110Z0p0o2Z1y4q4q3i0g1p1j4G2B0t3E3l1C1b2U0C0m2D5H4j0l3j1k2N291P3k5i0r0c3p000b4j3o0D303i4H0c0m4j3u1T0K0J1a0u1m1D4d0P3m0m2k3H0y460c2m2U1b1Q1V2B0I173u3i3v1H2w4b4j4h461S2h1W1k1C63363u0c3v2p3i0A3N6C1y571355582m2J0I5V00480C444H4900081d2j2S0o2D1Q0U1r0G241q066D2n511O0y0y466D0a1S0q2R0t140u2e5i1y1y514B1m4q1Q4o0w2U004q171W6A170U0g1f4j27271y002N1f0r0J2a3z1Y0a1m5a2I6C0O00432J6B2i1S2s0F1r2X0C5V3v1H0s0U4I3i1P6C4r3i0D2a511p2t2S4m4b3u4J0U5I221f6B4J1y3i5I2N2r2z0o1F0U0j4J1G0c1R1R3Z1X1S1G356E0r3S1G3F2I4K0P4I2m0A2R2Q1I0T0G1g1F6E58160N1P190g0Z1G2S0r1G0o1I1l1H0s5g5g3i1F0D2i3v1x1Q3g4L0C4c304X3c075H2B1z000n4k2z0j4G1z3T0e2V0107002m0J0J4U1p4W4H0J0T5a002s0J1y340Q5y343F400x2m1g0U3F1C1p4P3v3o2z4g6F413N3f4O0A3u0A112z4g3h2f362A0r2i0L5a4j1k060C0J2i1r2i0w0C2m6F2i1k51330p4f1k0y0t4B0J2i3g1p0m1a6F2N4B3K5a00002m1k4U2m0d354V0P2P3V314V4c5L0d0G0r2g4W3w3w0G0m4A2P194V3V3F0c531U1U1U5n2A194P0404515n244B1y1y5x1c1c0T4B4B2B5F1c1c1c5n2B1n1W0b0X1L2R1L3D1L1L0J112w022S1r0m6C0p0I5q172a0p0c3U2W2d0c0t2G0J0J120A1a361a2S2e170m493I3s122d3R191a4X3131175q310p1a0p1R4B1R19172O5N2S3z2k1y0o3I2N2N4R00031o0t061p0C1V1Y031o4r2T2B5D0Z0t0c3I0A1P2C07036G1P03330c2W4e1y464J3V0k2c2c280p4e4W2h1I5L0o2s2W0U0r2K1C220u0I46214N4r2W0y5L4E302s222w120O061W2K1D201I003G2f0k3b3I0r2P5J31661U0E2r0O001i0J300m5a0w2z4M0A200m0T4i050o2B1f1T1F1f3I3I0C1a0B145y0d0d580o0T1y3v3V1p0Q4X4u3K5405110t552u2n2v1y5E3Z4U4U1x0h4q0p2v034E5x5x3L2R1N0Z0Z4e1v1v3d1R1n1T5R110O061T0m3F0I0U3c0c2Y3L3J0O2e2R111G1q3o0C5h280d0K282d000w0J402B3I0j2u310U4j060A0A5a1j3n4j1P0t0C3T4J4W0U0U0m3T331Y3v4W1k0C033s4X4V17561w4G3v0c4n4b0t3c141G0m2Y2Z4w1P2j5g4w0A0J3l3c3T3w4B1d0g5J6G014X3s082e2e465m2W0a1N5G3V3V170C2F4R185q1l1k1f0U2n2e0h4B4B1r4o1n4A1f1Q2B1f2B1R3z001I580M0M005g1y0A1a4W172D465G0m003v3V220c0C4r111H0c0o1Q4R4R2Z3v170p0g3i1W0U0m582r236H1F2Z2Z5g0U0U0U1W0U0f380f2V3o0n2P23234M342c140p340p0t1s1s330K0K0A000P0k0w2b18001r2P3a0k2P1r0r3r2a0J0B015C275g0J2C5e0w170y0l0m082L21512F5e4C1l1m0w2V1l0w2D510000124i3a1H5C21366I14360J5y173x211Q0F12080907210m241J031q5R1D4m3B1T2U2z0m290r003x125J344h3o572z1C4Q2N0b3z491i3Q5R1q1i3x080n0g0r0w0y27472a2a082z140g2C4K3x0F161V0c1y4J1L125B2A0L0L2t1L2B5a0T0T0A2y0I1j1q2y65513h2a1k2H471Q0Z2o0c2U310t653J3i2D4t2Z0Z5i4u2X0r20133R18000w2s0w2K4m2c3F4X1Q3J5F1j0T0B0L0Q2v2a0A30191d2j0u3c193h0C0C5i3t37183R0X3I0m4b1J1m553t0w0B3h0X0X1r466J3s114B2131001V0g4X0P2I5i240t3R2y3J382a0a1a0h0h4B310A3i1y1j2j0o1j112P0U1j2D3P2A2N0s2N345B4n3G00033A2C0p0U00592a00001U090J1U0J0J342G110y0r1z0t3D2w3w0k1p2D081R570r2D2z1y0y232Q0n36002z2r07533l4H0n2G083w0a3Y0l0a2a2a2g0l2A2h0Y0z2a4g2A4s3F0l5R3w1z2z5R071R0A0A1Q4G3131502N0w2N2N000000004r4r3z2t4p200U0U0C2w3f3Q2G413Y2j48083i2w2w0i0u0A130b001c2O2a2D220r1c1T3H1c0n21172P2q285U313B1c0Q0w2U0n4X0N0w2v0N5o3P170O0A240w0N2V2v0C1a0c2A0J1C3G3o0r2P0m132B0m171T482d5o1T0w4s5o4U2O1f2N1f2N4j4R182m2W2I2I2a00101o3V010E0A1o1o0g3W6K6K1L030J350w1c5F17273i3U4E4p0b4U0t0A0t171C0T070N3c380C3G0w031N4P4I5N1P5B3M4T694N1y2I1d0y4n2C5U4I3c0t3q24470p002m234E2F2c5u280p2T2Q581T5e0B4C0y0y0p1e1m0P0F2D21004X0T0r0A3Y2t3u2S150r172a0T0H4H0N0L3o2U1V2a19173W2j3T4V510w000J6D2P0J172n1h4N320w1a1m2s3o5J3y3Z1Q1h171f190P0y0K282N2N2w1C004T150h2N1G2U2w042Q2q664W0O3U342r174i4r3Y5c5o2N3I3F200U4n37581X5F2j2j3u0I5x144r0C4X0c171O0h2d063y0H2d0B001P2N173S49001h3c2r0Q1W0t0t0T0o0S5a0N004r0o5w583I5E4H1P0t4E0N3R3S5o1N24260o0A0e0e2t3V033Z3U1v172u0W2S3h0F2H5R2e0n073u1r0A4J0C2M2f2r3W2d2d5g1c5t0y3M17242I0m2N3I1M3T2A2j2Z0p430Q5o3S0H430l0e1n581X18615J3o3k4L6L2t373G4E3T2d140F3S4H0m0Y1P0m0C0C2a4H5a4E2a000D2j4n4G113I4P1D4i4W0C2J0H0U421L1X3T4F3d2C3i1W1W5E341X3N3N032B3c3o0A2R0p472S1a4n1T2j5m2P1p1l4n3u173M2j280o6357112X2U1P4I3o1X1p2p342g0N481i1i5R2w4343431N4E6K0820465I490e5E450X2N4n1m3q3c1k1131040m50491P2g2j3h1d2D0w3s3a03030C124B0N0T4U0w200Q032W3Y3S4s4L1f642w1m121W2N140Q111117170l3W1n4V4V3N1R373F272C2n2n4U06031y4E0n4B0t431R3H1y3W3n0I001V1y580l3W0n3c061f0m4H0O1k1k0p5m5c1a3i461D000h5f3K5U264J2J0h0U6J052w0C11214K2J4K4V03514J260F0w42420U281l0w4N4N0T0r4b160Q2N0g4K4J5U4H4S0g0A0p5a2g001m3E2z2L1R4e4e650Y4r0t2A2U193v170Q290c0Y2A0a2M0a2e0O031C5J6M1C0A0w2u0A1W0E4o2e0a0Y2A0c0C2A0U310y2e17175t212W0y0y0y3I0J2d1D0y0o2E1M3G2Z3C0400003z0y3R0U4c4c3f0x0K101s0k1e1t271H400u082G1d0C3J061p330u2R4g0t6N1P0w1o6J266328692T2O6A171P2T1C0C0r46170I0w0w3I6N2b0Q0A0U4N3G230p4p0y4r1R0k1k0l1T1X075T00196O4z1b1A1d1O4z0r4t0k461q504g1v0a1X0y2m0L0w3Y3E0B0I4I2B360x282m2f2S0M2D2w0I1C514j4P0Z0F2W4E1V1C0r0x0j0l391i5B4y0r4t2T3P0h1K151P0p1x0k0u0u460p0i4h2b2o2o2D2S0p6J4R2A4i2j4J2i1l1q1P2q6J0J0c1T5w34342r6P353r02001a372N5V6Q0J1K2o2w4f0w6J1n1n0w0H303A360Y1f2x0O1K2s4M0x315J2k1R4M0p0w1F0Z291x1a584G1f1T0A2N1y0C2J0u424w1l4u2d360Q2525524j3A0p3Y2A001j3z6R071a330d1f0t3K0X205x2M4X0i4z310k06535g3a1q190M1R0B070B4A0M3g313t0u2n6E3x2A5a3V0m071k3Y2g4M4E260r2o0p3V292J3a4r3T4P3X0c4X3e1K5B3l2c29031y0Q2Z631v3h4e1n4c2G4z2D083M0A574i033P191P220M0Z1R1T0S4f002M0U1T603f3W2O0L0c2d3Z3D0U4w2V0p3U1P5c2o5e0c31152p0c0w0l4K0g630e3Y3u422A1T0X2A0C0U1W3E1z5H0I0m4F674H5i2d5g330J3T36002P2j3G285a0U4O302U0Z294W5d0A2d4y4y4P4n0X0X4X0c2N1Z4U3F5J1a3u1P0M330x3S2B0m2Y4J4p1k0g0Y3s3T1Z1f2h1k3v5E0F5d2e6E6E1l1V3v3x4w634W2B3V0w2Q4y2A3t0K541y5Z0V1r163I3X423z1x0x2L4h2T1e0o570y0w2k4q1P4p0a3U363I1a422r330x0Y0t662g1d2g192o2B413t3W250g1M0X4U47150L0d5C2D033t3g1m0Q2w0e313b3s3T0E0y0x472L4q1N0s513w1Q3i0w460w5g490g4g1V2g501f51511O43523Q3w2B2h1P4B0A3i1R0q0q2n2H1y3j1Q4O001y0Q0Q25581z0P062y1e4A5B0h1T2N651f0A5m0l0l2O1l2O1R0r4B3e0r141l4w0i0G0m1s1k2H5B4q1a311f6H1x0614292A1L2j441B313z0i1q1s5t0A4G5f5m3h3h5a0c1k380l1a2l0I1l460p0M3I4K3t2z0A4I0i3V2t4J5s0p0M1H0M0M2S290c412i0Y0w0w6J512A1a4M3W2o3t31606A2d4h28445s194O5B1y3K2M0o4y5a3i314R1P1P4O1P4J1y3i4j4S0g566H1a2g3b3K2z2w4O1F3W6S0o2Z2k4G1f1R4J0o1B0w1Q1Q032P1s1s4c020T0E00341L2T2E1T5L2Z4g4E0t2R2f373F2z1V0Y2D2U1f4E4P0X1p1n0C2w462o2U1f1n1m5g2a242Z1n001L094W0U2H0A1b3F1n1f0n28054E192J142J1T2D360r194B2W4T001f3z1f0i001m2a0o3F3F4p1I03033g411R3g553R2T2T4J0C4J0m1A3n4B1C0y1a1C0C361f292s1A1r2w110r0a2e2W0i2e3p4w0P2I0i0i1k0h0i1V3p0j2E0g620C0J2F0T4j13032e1D312F0I4b0r2E4H0n0n2S3L2b004b532A0C00030w2748272e381Y0C0t0A0A0A2M5z0l0X0w451a2s2P2U5n4y1L064I2D2U0g0J4N280J1c4E4E5N3k0t1X3S5D1q2T0c5x3n0y2E3y1Q244H2p3M2C1k0y00172I0U1q2E3W1p0p284O0L2t3i4H5L36223k3y4j2c513G2U3M2b3T0J0J0C3R5J1D2S244p0O2J0L5D2V4R1y4N2s230J3o3o4H1W2U1f1r0w1r04201z0U0E186T3F0M1X2N06063K071y5x2V170Q3n0B1O1O0t072N3y4P073U0i5G2V1s0n173z2S173h030n1Q1T000w30070h0S241c3F4O3R4H4u00051X2N2U4E1W0M3i190m193h1D3E2A6830283k2B1M1s2p1f4n545624033y0U0o2J0A0A264O1a3y1i510N2S082N2m064H0f4B1y3W0n0q0h5N17000A3o210M0M0o3W203F3R1p2b3y00182t1p1f2m0n0U2J0M1H194K2P2B1s0o4P4N5J4B0U2M31173v4R1B3b1F6T2L0U0j4r4r2W0M4u0M0y2f195m5m3n495q5q2d5G432U2N110H2C0I4r0T3j3Y2C0r223R2W2d2Q2s5Z3655555G2p3o1c5N230A033i3T1c20552n4K4R1i4o0m513e0x19191i0j1o0k1s1n1n3V0o1Q0A0X2a2K0Q2X1J1H3r2r1P0C1L0t333z2P270t1G0o2t3f351o3Q0u2D085F2w000E344m0o03194e2s0c0D072v0X5F281S5i0P3u623R3S0c0O542B1y1V3k5e194q2I0F0j0F3c2T3c0A291r2h0A1D0I2a1c5D2E2C000r3E170y0Z1A2I362B0h5K3I4j2b5R0w0N1X4q3n19452D0o312A0Q3c0a0d2e3F1y3J124I170w153F1C1C2h2m51000M0M0J5g2a0u00220L2S4y2f2T270b212X280r2o321L034d5H1D533c1O050T1p1Q0u0x3E2i2j2D0w0x330l2R0B0X460r2A0k1n4W0s0j2a4b393z0P0j2F0J150x2B0Q0X0J0w4b4j0o3v0x453Q2e0w4R0O313n0o4J2j192P6P0336030o0018360o5f4f2u3e1o3F2o1o0L1G0F002X2U0j2A5G1U1U0T0z34022n2e4M11282f1Z000J0Y401F0r0c1h1Q572y0m4N1H30303a000i3J0w4L200V0V5a0c0X1I1n610C4O6U3i0c4b2e0Z6A364G03144q1Q3w652P1M1J363S1j6J0n5L3e0r5K201R17554b0d034p3K1L3N0S0K1j0T4j3x4R3Y652D4H4X45462R2a2D061G0w1o3S4u2A5a07421C2s0A3F313M534P2C3c4K0t0o0o1A1k3i1M0p2d1a5x0i190g270m0n0o41051u570w2v1m2A0i220o030L1v0N1P0D03033f0W0g5o3R3P3x3S3M3T0Q450A0o3Y0C0C2R3K0O2L4e1c2D4w270Q2e033u0U0C2r006V1o3X3d030i0r4W2v67672b0e2C2C1p3h2S075R313y0c000F0p0p0Q2c0S0a0w610Z0p3S1f0i1G413Y011V24264q2A1Q174m1P3V1Q2Z3b0w2r2p0r4u3Y3z000u6V1n0M0r0m0m3p1C3T2A001p170U0U0f2A3k0C2f0x293m2a2B2M2U3l284y0U3e2N1W0c1W0P0d1a0u0w2A1i1D1V0y0y1m3d1j3E0C0T4j3c4H4H28363m5J0A0c0M1V2H0C670m4j2d0A0c4n0K3i5H3o3s102r185V0J0E3W4J4p0C4P310p1p1V2a1a1C002e0r422z553v2R2A0p1x2B363x1J3u1G2p3N1C2B0c3o1L3R0x1P1S6E3u1a3v0J0w1N4p1j4b3v2L5E3g0P3n1x4W172R0354546E4h570Y3k2Z5b0A5Z2h3X0a331P5U4j2U4e540i0u14282Z1C2u5G3V4R410j0V170A1m2N2j1P5R0E0E504q036V1N3Y0T0y3w0y5a1Q5g00541d1Q1Q5m491r2D6510554P0N0o2K3h5I27200e1q3N44310S2z3s233N4W1V2L3Q310X1O0x190849516C282s3Y0j1J172r1h2A0N0A0U0a1I3i1U2P0w145G0N1s194q1W364A4r3z173k2Z0z1L510t146A0h4b141y6W272e0u4B1X5P2H0Q2L4K0p0Q3N1R1R2Z2N0A42180u2i5K0j20642C4L4d1h1P2R4b2n541V173n1G090A1A0n312A1V3u1x193w3W0h3A11172N3z5G4H0Q1L0p5G001k1s0U440d2N4G0A1Y1l120Q1V6O1Q0A0c1C3h3g2A0a3V003Q3c2g0h0o334K11574I0D0350412M0A1P2S2i00542u115b3h0U032z2b1Q3k0A1W5L4o1V0Y0D0T0w3o1P444425310o6H31162N3q310w544m3u0o3R0i3t1m3w1V3h0j310U0o0j4P0c3I3N5U5g0C4R2v1f1y1Q0p3F223i2A110T3i183A1l0g4J0p5I2g0m0N2r2W1w0X0C3b0o6H1F4G1R0U4J4J0j440o0k1B0C222y1P2X5a2I0C001P3q2U231V034n001R172U2f0C1W556F5Z172J03032U2w1k6F2u6F2u0f1J4f112I1a0C1P3F0M0Y0t3W1r3q0y2d5a2U5S173F6X2g3z061V003I0C5t5a0w1T2X0B0t030B0B5h0p1P2w5f2w5f0b1Y1Y0o1q0C0o1Q213I0P2A1O51512B513H283U3n21042U2P19431R484i0K3N3h1X1m005O0w0M433M0l0A5J361X4p0F412d1r04112G0X2N6H000l4m3w1m414m2A2A193q3p0j113h001J144W3F2P2Z2N2N2R140A003q2N3p003F0t0e1i4j4j2J0c4m0C2a2a2a0I0I2a0g1D3y3f0I4M1C2e4F1i0u2P1U3v1y0p1i3y0K1A1J3W2F0p1n1N2a09091D4F19190u2f2A1x09311i1D203v241s312e632e4K312W5J0J2D4E1R5F030q0s033V1y0f2C284a410r1p0O3h0311171g28300Z4W3h0Z0O0l313h281X1X6I6I1T0L2j4G6I102S5N270X1j0w0K411q0D6H2N2G06330i0f07271e170u5F0K033z5V061P0t0t2P0P1H343w2w0t4X0X2L0w0w1P2z2R1c0n0n5K3K1z4I2r0A3G3G1L4p0b2E4T1R0y69032C2U2U1k00291X3u620U1p4P0l0T2H0y2M031i2Q4j1e0D2z4U132a1J0w2F4h613r2h4b4j1q0d3q0o1v1w0d0m0y514j190p3r0u0u0u2f0o2z000z3R0T3U0w2b2R2e0U0P4N3C0p1a0K001C0b2r5L2N2z3e1q0j100T2R1z1L0z1D0P0y122X270w3N2i0Q224t1l030P2S0p250j3n444H1R0r4h4E4I280A2j0e2Y1I4R310l3b1a5L1q0n114h0c0M2N2N400Q110m3B2A284M0P0A1U2t0r25030w110t17020j3w3b3b300O2d3244002z2r1r5L0m3F1a1z2U3N4N570H0p1U2V1H122P4T0w2y5a2p2M2k4i3P0t2W4b001C0n1P3w1f360J0i370z2N0A4b0g3M0y3A2P1r4M0K0m1O3K063x5F0i0T171l1A5a1z001s3i4J3y55060o4u0r0t1m3k0d000C202n1g1r1C4U3C4j1Y0Q2F1y1p4X5x125g060n3F2g5B4X2j3F1y1j3I3N5N3a6G2d0o6I0P446I574m2n2v1m0m291X5a2D1h6W2A085f0r0e2t4c6P0Z5t080M3Z29060u0O2f290p2g0S3M1x0i2Z0H5o3a1G173F032R5R0U0h2L2V3Y3y2419032E0w31580p570N441O3Y3R3c3U0I0l0C2S0C311L2z0n221v111N2W5U0C5B1p3Q3k0y3u2v3M3h0U1P3U5i0w111l3e3u4p3l3R3h3u4W0A2g3u5f311G4m002A0D3P170C3u1p1p5H5a0j2A680C0K1j2W4m270x1l29292D0m4p1H1a370m2f4e0U1z4H2z4W1D3i0U0T1z5i3n4j403M0s1Q2w3I3P4j1m03034j3U4l0m43500D2N512U0A5S2A2A0y0d1800112e0J0c0Q3o3W0C2a4E0J4X3n2j0p0O501f1f0K0U2L4R2M3u3E2T0T2r650S0g1y3k5g1G070J493i4y1W0d2A2U3s0m0E1l3i5L1r0U2L3u1M3u1m2B4K4k0Q4W4I1e2k4b2h632p0x0J001v1S1s0m0o400t174p0a1q0J3N2J1k3t1X2K113v3M3N1M2S1x0J1H2J4h1V1V13561w160Y2Z3y3o171G2D0w2t0r0c4q0Y1G574Q1Y2a1f2N0W11544R0w0U2g493i3k314J1F2B413W0C2K0y2a3Q0w3w4g1p042D2z46310y0y0T0g272j0W493h0C480A0Z2303170A313s4R1r5R0N3s0w0E0a0o0U5m1f0N3k503q4Q0M172z2L5104061m4J2k2w1L0d4H00491G5F1d3b3Y1908084U2U5a2M2A0U5I4B1N2d283w0N3i1z2K190e3i3F3T5x2U1m0w0m0I0C1f5L4G2N0c0t5e0A4h0m3N1P1P1731172P2H3o4E6W3N4B360N001O073z3W232P1W0M534X0j255p2a3z0g0g19201s0h0m5f5f0Q3C0Q4q1f2n2O1L351z0P193Y061X4b1z0r3y2f1y2A3z170C314J2i0C0h0D454G5a1q1a0C0o0J1I22071G2j2N431m2Z0M465a360g490l0l001Y0I0p1x1k0A0i1m3A5R1r2C5f0A1Y2N1V1x3c015f0j2v411m2z0J192z2i3i3i4K1r032a0A3y1H1N295711114V2X2M3h4J3K2J1s0i0m412R1P3i416J3R1w0v2A0m3b4O310o0T28310P0w3i4m1c2N1a4h1p3Q0g514b2A1s5f0Q2R412M1y311k063i3v0o0n3F3i1Y0m1a5U1I0j4R2v4V270y2v19223i2z0A1m2A3i2C0h002A4r0g214S2A4J275I3u0i0d2g444J0N2W2j1P0z0e1R0U3y3i254O1F0U0o2z3z3W4G1f0g3i3y0k0j4J4J1B071F2P1y0U1L0U0C2M3Q162y4o2N3F3F2N1z22450G0X0x1a2w0i40404328030b2C693C4p1s00313X0I4n4h0U4n131i234B5E1d2H2y2I0w2y2y0m0a3G1e051T0j4W2b0r0k1a1a220i4H0p3W4t3C4t4I4I0L28203z0j0x2Z0m0J1m2w3o2V0y5Z4J1j1f2U1h2r4M5a282K2K1y110t2V2B0J0m2016404n1z2n050j4H1T5L0U2N2y2O2N020p27530M2N6Y2L1r6L4M170r3C1a1s1j0i1j071g3Y550U2U0d2w3v0y17192f2P3J3a3F170U06653K2D1a0A0t0U31060U5a260p573S2C0h5x3M5N171N0t1z230r291f0N0d124L3l174L2I230U0U001R0C4e4d0I4T4e3n24534T5B4u0m4P2f1W0b3p052N0d1m4H2t3o1f2A2a3i0j0m503z1768680g0U3C3C0C4j1J0m0x1r4L5H4j5a2U2b0m270K1Y284M0j0c454f2m0y1X3E0J0S3G2h3D2L233z661l3o1a170t171X2f2f171X4T0s3z4L2B2P2z1m3i0t3v340U0a4b172a3Q0N312A19003s3Y1Y004Q1R3T1X0y000w460m4b063q6L3C495x046H642A171717003F2w3o0g0M3W4d0U2P143K4o2H1p1f2C0P4B0C0h20532C270U2P4J4j2L003C260n1f3i0C001I4J4I45431Y175E3T1m2N0j1a220m001a2b2N1e3A4J1H1y2f2P1r0F3V2B2f4J3Q3v0o512m3l314y462P4N5Z4B0o311R4B0U171a4R0M434S4r4J0N1R4U0e0p2O2z2L4J0j4J226H0C2b2b5e1T4t0Q3u2J0m061R1R0r0M0k5J0M2B3L5I1U4h474W595J0a2j0a3m2T4h232A3P4m470C0x3G5J3x1l470T0T4m0Z0Q69695V0X321x1i2n1o5F2E1D1i4e0t0U0Y3S0P2A2R0T0Y3n1i2D1P2r2r1G6K175F521P0t2R170o0o4z0A4e0w3e2r3k4m0p1C2A0d3m4W0p021V173S3b0c1S090m1D2H20143w170o4m4M3P481l170F0m1W0F2r2r0k270K0A390i300Y652y1S0T1d1l3B0Z115a651X4N692D4N0b1i3S0I0p003n4t050u0y223R0I2S2B0T2h1I0p0l1l3J1y2i5a2q1f2f2b0A2P3z1x3v4c202n4m050J381T0C6E0C2a5F173a0o05115A553S0w0U1J0o061y0n3P3R3F2o032S3Q112v4M2A0a5x0U5R3T2z24000w1T0Z4K3f3H2g4M2Z3b0y3T1Q0m0d293u2t0j1D0m0f1y500Z581a1C3B3G0T0T4j332B6E1l2p4q3u3t1S3u210C0J3y0a00361w3y490n3w51080g46463y1N3e1R2a2a3o1s0h2U202B4B5Z3F4c2H1f0Y3a4m2N381y1a1x1y2P2i3G2M5b4K4M582y4c311x1y2z4S5a583b1y031R4H5i1G31310C3N1c0K5n01100k0A1z2D0f1L0X0C030C281S1z0t0r4p0c0Z413G3x4r1R261R072A4j0l5V0m5a1y0a22210030122Z0r4H171l2X2h1C535L2X4W4d3n1p003L1C4E3z4b2a36361R0z4R1r1f2A0o2y1y2V340U2K282U3b3N0j1k112P2m1U182B051h1Q4U2U2T2F2n4G3i3M4p3I0Q2D0t0t0Q3K4j3S1j1y1V064H0U0K4H550o2K0r4b0Z17220o1r1m1M1M0d072Z5V2e5f4E0C0p4P2v4E3n0m3U1V2c2Y0Q0y033I5x24032Y07310N0e0U2G3S0h1k0I5e5E0i1k0z1r4L4m0c3M0C1D4j3k4H2d2t215H4E2A0m3j5a1a0f2A0G241m2r053p3u0Z580y3i0C3o5K5f4b0J3v1M2B4p0t361r3i1S574b2L0o551Q3U0a4w1R2b2B2J4119245x0G0N1r001N0N030o0n1M0K4H461m2608110M3i0m310t4o2K642P2W4G0h4B4L3N3o1Q1s0n271r4b0A2N0n2J2a432W454G1f0W3W2N5a5f1Y3U1V0C1r3141194p5G4J171G4H3j290E444m0o0w5H0o4O4L2d1Q1Y4y4R310o4O4J3i2z184L0e3V4O5a4f1l5J1l0y0w482T4S0o2k4Y181P2T5S2E0l563q273B2k0y2200122X2o3a242w444G4K0B61123G2V36442X3i031y3s2D3q4K0G2Y0h640t0I0l563i0U1L211p3U3U06243n3h1p0g0g5K3n3N1p2j5C310r2j2Y0d2i3U0T1C1p0x2Z0r3E2Z121j4q1j36404K2a2a4b2P4b241i1X270r4u3U0c0c2r0m0r3U1i1n4h3w2k1e3E4b3e361V1i1i373U0E2a1e0w6003604h00274q2g0C1i3K004b2g5J0F4q4G610A073w0Q245N440A334b5J500h3w3w0F0I5J5J0I0c0l19190w005T0s012a0c4B4e0Y0X2V053z2U6Z0o284P0T0k0c1R03051N2a000o3T470d0j4t0I1L4W2X1I0w0l360z0w4Q0p0A3R0p3z1C4H0x0L5g1T2j0n2r4Q20000c0m2N3W282w0w2q0Z4j1A0n3F204X5F0I3F5A0r0o0w4w1n0t1J2n4c5a1y002Y080e3W3R1S0h2w0A3U302w2a2a4E2R4V3I0m0C1N0Z0j3H0l1p0b2w0C3B0d4y284P4X0C5R4p5a3J1C11003s631R2w170e004p0A472T2N4b394c6Z2Z1e4s3W083Q1p3H3b003T0F083g3t5f5E2G3s3s511k113i3o0r4B4R144b2n1y3R0l112f2J2T1y0e1Q3A0C0m002j0I440o190l0h2Z0h2v4s0A2w284H0c1T0v0o2M2v0A2Z4H3i112W2j3W2Z3b1F1F1l1l1Q0k0z4o0z2o2o4s0A45451D5o5e0c3o1Q2X2254510A1f3Y542J3I3y062a070F1P172J3F3y3o3y1q1N3y3F0M5L3y1f2J2t3o0o482f1f0I1L4t2V3K0K355E0x2R3K3K2V0x2R2b4m4E033i0C3S2b0b5S2f3i2f001l072f5D2e0U2A2f0C1W270E3V4h0r0K3n3V312e4K0o1r2U2A4h0e30312U2V4G302R0o1i011L2U5F1c0w033u3U182H2I174h0d2H4E2p3n0J1X0D4h2E5i0l4j1D2u1y4g0J281T2B1p2M1e364N0p1p003n4j510j36360D0J3u5J2S1G1G230x4H0L2z4R1Y202z5J2D5T2p4H2w4N3a32362s280U510b511O1T4j1M53065a2D0Q4w3a3I491y175x2v2A3z3U0W073d0J4L4M0Z0n1T0o2v1Y3a6I1Y4m2a0I1i3M2S31000c3f2V0C3M1S052t2N0W403k2A4j4m3B4H3U1W545K1D2U0z295i0F1W2z564g4G4P4W3t054L512p492C1q08002G4g515P0N3s2w49480Q1Q4K076W0q17141s0j4o1p5P4B2O1y2u0M2U20320h1Q2A0M2J2N2e2A2R2b2W4j0F632i2P2B2M4K0D5V0D444N1R4H0D2M314K4R0e49171V2L2u0j1D1r1r0C5Z1q1R0J001p0w3B1p3i0p2V1f4w3p2J1f644r0k0J01030A1G1L0t1O3J4e17274N4G1S1J0l1R0o0r4E3I4q1d0w032u0c413I0Z0I1O0U1Y0G2O2H2k0U1r0d0z510x0p0C4W0u0u2D3g363I0r1i0j4y3G2Q123Y224t105L1l5L1p3r2J0o4R202j0o4N1V522r0j4N1Q3I584i312N2J0Y112t0U0O3Y172n1z5Z05143h0m1400523F5E0g551z0C3F055F3b2j2O2O294b3i5F5E0U1J5x0C2w4q314P2A6Z3c0i523Y0U613Z0Q033T3h0h3K1l013M2G2A2f312J1Y5E3d3S114V0t031v072Z583S034P3j0U5J012V0u0c3i3G4W2a0m5Z363p054G2d583Y2A2D3W333U032H0d4H5E5E1S345B3N3I2X4b0P2L3x4q0I0m0V444w3U05171m4h0m1X4V1O4W4y0G2B0W0G0g03463Y4b312u474P11443Q0351031N3T3h5t1v0A3z2n2W644o2A170h013W3o4h3r142D0o2A1f1708142H2A0C612f4W1q440c1V0M5E4G003w0I0I0C5V3I2J4W2A0C3j4K4t2X1l281S5s1y4N44440w0o0o275E4t3i0o4R4R511l5I0e4J5s0U0J0J0o1t2g4r0P031x1S1a2B1y03030w2Y4V0b1o000J0T0w2s0r0r2z3L0w5A4j2c2W0y0j1p1Y2X392z310C180t2s480j1Q050w0A5436546I1r1p0E5x2D3V2M57032R0e5G22310L1r3V0w310g2a1O2N0T17111G2M360r3u0t1y280w004j0P2D3S0i362j0A542L0P1S1x0r4H030C170A0P0g0l1Q1Y0o3A2z3V0o4S4r2d4O445H0C0C0o1a1k2f4X2K0P1o4X1G331L001y0L5B0K0K0b2C3y1X4W5i0w0n2a0w0C2z3J2T0I2S0o0T3L0I1l22510Q5B1k282c0w0w190p1G2M0A0Q200w2M2f111G0w0c1o4m000j2N3A0r1754550r2P6I315x1L0n2d0Q4X536I0Z1v312R2c1o4k3x2o0A0w0w5x3d3Y4W0L0F5G0C3N601800173G0A0r0I420c0b3T2U0Q3V4p1y1G0C0A2U360w3V1C0A54542R3v1Y3v0A1d1i434j0w0A313N0A3i4p0K5f2f003o0H0A1Y3F1s1f0i205G311Y3A5f2N4S420C5V0A3D4p0Q2M4N313Q5f4S0i0o6H1I2k0X4L174L3Z0C1p0n2B0f4k4X2n0H3g2B3G2m2B0L2k0j1f142G0t1Q2B0w472B2s1f473C3F0Q4g6H290l3J4W0i2U3N0e1W1A0i11292k0Z0C0p4L2B2B2s230C3U2G0p4B170t1W472b6F6F4R0Q1N4B456H144L1A454R0H0o1V0J0r1P1V1z033y3n2C195i2W2e0j224R0L0n0n082o0P3K1z203c0n2G00190n2W0c123p0o0G5q4o355h0n2u0n0j0j103Y0C2w1L5F0j074m0A1f0k5A0A1k2b6E0Z613u0y623F6G2a2a2A000O3z3n1e2D0j1K2w2R0o0H4E2m2s0P0r373e0z1e1G2D221q2Q0r2h271C1L270J1D5L2d2A4L4R4E3G3b1Q2W2w112B1y2a4L6J4o3F1r2r6E1H0z4N0j200A1e62370b4g2v2a6T4G1T370r1X4X5e0o550p0e2A0620050w0Q5A0J0j2c3F531j370U54381L0F4N4e1X3q1P3F2A4z2v672a2a2a0Y4I150C2A3V2R2w1T3h1J2V311l0A0h5A3K0r0x2R3Z1P1P3K3X0e3u373L1l1q0H0u3b0l3F3l2A4H3G6E181y12362t0y000j4r3k310t0O5Z0A0c3o2t4j270f0G3m0d0j3o0H3B0K5i1P2R1W0J3s1X2f2L4r0F543R3l1T2h5g1P3F6H4R3Y4m0o2a0i1V6T2w0j0a4R4J2A0B0o2N2a2D0N0U3Y430G0I481A0C16501q6T1Q000y0g4g3H12450A1Q3N3s37315B1M6H2G1M103p0j3F1l2z6T4G4B0l2Z0r2A4E1W211f4o3o6E2n4O3F310J4O033P033P1L0p31310U1l4G4F6O2h1P1m0B2V2v0J4J1W0C4r3y364I2d5g0F0A00034Q0G2V273t2V1P0i4Q31312A0u3i0C2v4R0H1m4J1P4r0b2W1m3G3p6S0o0P3b3i4r0i0C2z2D271p1O1p2Q2f441y1G2S35081P3g2a2T0t1J1d5H2C2a1N111O2z4I0y0k0o1L0p5L513H2e2V2w3N2s0o173N1z201G374r2V0h652o2n2C1U2W2f0S1y0r0S430n0o4r310p031N2o080h3T0n5R4q09092L3G5H0D3B2U3T0y2A4O2X0o1a0r423S2R2K542L0K1C5m652L2z092C451d3w51090942170S3w381l5a193T1y42505g0o2c2D5g2s4J2z0P0X17341T0X0T0A332V2P4r1z0C2f071o4p4p0K1K1G1b695O0A193k0I361J1z0w0A2C1X1o0l1r3N2E1M1N0X3r0k1r0r0w031G0F1z3r44170r1a1p1l0j2W220j531L280r0u36211V0J0b1y3L3C2T2W51195G4N0n1o621a0c0j0F4f2o1R4N0y2X5a4u570c3J1f2r0E3b4H2Y1y0r6a0O3v2s11441a3a2U0E5J200P3w182N1R0w2A3a2w0D36310Q0K193x203F5a1k4u2K2d1b1a1z170r1j1Y4V5x0r0n0y0w0U3C0d0A2U1o3T4P1n0o310S0F2r5303034k03071P1y4c0m3h57074e1c2Y613f5R1N1v4b032e2a5t220D030H3U3T0W67171G2t0S1r3R5K4E0C3T27312U3i04032U182A4W1y3j0D0A3p4U2D4E5i3u1a2m0P0K3G5a4u0N0D0m0r0m1b2h5i1a1m3T3G1X112d4f0w1X0Q0g21053u3T2U3n0m4u4H3i1r00612S3x2R4h2V2A2X2r5I1X051N173v570r1X4P541H0y404Q1y3N363T573o3f2a0d3H0o1M0U173T443a1P490w311i481m2z4H3T0A3z1Y27312Y0063322B0a3M1y0A1J2K4d4H1Y14642c0w3z090h0C274B5t4A2A6A0g5K2K2N4q6S170a1X1e3n2N175f2A3w5a450N1a1f2a0l003A1Y006T2U0A411P4J1s2P6S033Y2B51441a6S4N0T2U441y0g1f310g3i3f4S1y5G6S3b0o3V4J441m0P0X0C1z2V1y2f4r0A074N0A1o0m1X1z3k0I1J4e1K1o3T1v2C0w4p2E0j3669191y1L1a0r1m3L1p170w0b2V2T0r1V53000n213x3v0c3J6A5J622N6a4H3w3b1R1f204u3F3a2K171Y570A2d0A2U223i2U033R5t040W3n0m0D4c2Y0F574b2r3T2e0731611G4W182A0D4J2d5i0A1X2N0P1n3p3G1y2h615a2D313G4E3u1r0r1H360d1N540g0o002A414849443i1M32631a4B3z643w1P145a1f6S5O1a4e5O5E5O031l12182b4e3i3i3h050e4A3W0Q03563i443W310e1c1c4e1c063b3b0r1p0z2R0j0p1D2R4E4e0k4f2d3a0r1p0U2b5G4f0i0C0w300z4J190P0I1S4b0k0z0o230m2a0A644U4b0A3a2z2b3b0I0A0A1F282z0a1e4j280T0T2C0k54282R0a595422000j2D2K0a001y3v5y5y0a5a1M1y00280a1P0C4u0c2L3u17273z2C3z1m444u5b0a0g0C34004U562C1z2w2w1N0r053e004y000I224b0w2W171a1817174W142N2N3F1J1z3w2D1N3R3V1J2w0j2A4H2w3m3T072N3B2f2f064648001m3B460h5S144627002N4H3V2B2n2n021D1O032h2h2h5J5J1U4v3j0s0s3p441j1G4u233y1X0k0I000P2W1C0p2M1V2n1v0A2L3q3s5b3w130x3s0A2n2M0T515U1U00010M1e3c1k1X2w0l0l1z4u0w4h5g0l362O221T0T2k4B4R0w2i2s1U0Z4C5R2U1m3y3n4M5V0n0p2a2D5R4p2U120N012S1j0p0N1W1m1W0N1m561W1m1m0N463n3c1j1W5g0w0l2i0H2S1j1j4R0C0C2b0P3N003N0P2b2b5H00440A0K5c5m0Y1l5a3o2w1o3F1H2V3u4m4e3v1L3329242R0w060r3R2C2F132A2E4k0T1K5D5c4d340C4p2B030I1P17173R5c0n4I1p0b081a1p0m2V5J0l3R0k1l2W3U3S4f4I1G3R0w2S121G0r13361y2c2F1C3n0w2m1i2W0y4W2w112U284R0O2l310n2Q0U132x002y1g0Y0O2w1f4T4T1U301h3m6b1G1Q0Q2s0w1N4j1a1N1a1E1E0A1a5w38255903582z3A1F071l4p072K1f0n0T1h4w4M3z1j4j3k1p1P5o3a3H2K2I0u4t0Q4a1s1A0u6C580I2R3b0o1m081N0c0S6I0I3Q1v3m441W3X0l3U4a0n0s4y0M0U1o1p5t0r0r0p3R0a070O0I5R3T01294j2S0G2w4l3b3q2D302t58196P3E1X0b5H3I4F4X2B2A0m1f0C1C3p2a240r1y2S0D2k4Q3D3x1P312k4c2L3N610Y001l4B0A0I1a5431413q24315R135d3Q3w0r2L51170G311f3i310w1I350h203Y2S5d4B1N1Q3F4Q270w1f3z0y1N6W181Y2C3i3z6O0l383A5N1m2a2j1R1V003a4y1m635N2R031N412P5829591y3Q2t6F4y0U312M3r3b2W591F2S3r4P1P292y590h2y1G1f5g0F0A540F0D5g0w0w0Y2A5J0w2K4I360X1y0C332B0C4U17170X0C0C2t0p0X2I2g2g2g0X0J3W190J3U3W1s1s0e4q3U0f5P050t2V3V0f3z00275e4I272T0f622E2T2a310b2A1w220j1q1n1l1y0Y0f05314L13172x0r450d0o530C551j0C0m1l4K5B0p3o4c4W3G1i5J3V3x33003t1w5m3s211I2B4U4o4G0a31000A2A2M4K0331310g5I1Z0S2A2A5f0U0r120U0U5m5m00101j1f2J0s2s1f0c3Y0700390D2z1L1P0C0C534T4m0y035F1G2N1Y0w182a0r5N0m0t0w033z4p1P1o0r4g0c312U0A1k030U2C0k5K2I0A4q4q2E0t1R2h0w1X1k461V1D0Z3R1t620N110T3G000H0m0o0I3I1y241w0j3N2d3u4d224I532D5i3h0o2j4W1i3S2m2h4E00000p0q3l3J2i2S1l0L3z2K2B1y3e1z3i0x0O0p5J5g1L0y124j0r3n2R2a0m0r0i1D271C1D1D0k2X511G2D2w0A0n4R0N6C3u1I3i4L0Y2p0o3v111Z1P394P0C3y1G4M0t0A1Q2X2A2X2h2y5F331f1f0r0C0j1G3w2N11330z3v1H4U5F200b1P0j2P5a0r2r0E1e0n2t0f5m0n1U30142w1o2A2d3o120o1r2n19651e1C6A2a37142N0A4G1G3v3M2t3b3i2P1r6E111E1z2V2B4m0m0o1A0r1o112f2a0B1X2D4X1Y1Y0Q4P0t4s174u0o1s0j510o652c0u0K1J1M4P3Y0p4j4K2t0n2O1p3K0U1j0T4w0e060T4w1C1c3N69531y550r3I514p0c3E1i2u2v1m0J294X1y2M0T3i3i343k5F5F2X070n2D2W0O2A672R4y310p0m3K5g5x2f1s40545R0r1v240F3c3X2e263f0k0o4X1l062m1k3a171k2D0c1s4G1r144I4u4q2R223R1k301c2Y2V0U3L2A0h3W193U3V0y032f1N573k2a245a3R2v034K120m0l1J5a0U002s0307370s360u0X4C3b2a004h1l4t013i3i3i3F250K4W18070C0C0r1m4H4H3E37293k3F0C3G1D303I3b3i6J6J3w0D2c2c3L2m5H170M302W2A0r310n5S0d1z1z3B0U4X0j1G181o0Y4i3h2z3o1p1s0E0O2V2A0m1l0m5e0A0y591C3p2B3K0N2r0m361W1j3M170J034J3T2B3u4j1X192D0G0e4d1I0g4n1W4q3w3s0m3P0T3t110J3k0J1X36551H4K0o5E5A3u0o0p173x1V2U4X4b2M2Z1P3L5L4w3u1V0C384h1s1s1K5Z172C1X1T2A0A3l1w662z3y6E362p3t2U4b172R553v560E4w0J2L3b1H1M4H3S2B1Q2a3T0W2c2s372F4J0l0A0o1p550C223i512G2s1D201V3Y301m0N17120K1r3k0c0m3D5m0C001G4B2a312U0B08440a490U220A480W062D3N312g042D162P491l2D4w1O1p4H0m0y462z3s3H0b3f5L3w2z0N6C2N3a112A5B19115R4P0y1J4g1P1S591q0a1A1m0h4g2J2a0o0m0A1P3n1l4K3q0g2Z2P1f5K5K440C141V4q2A1E1X2m0T2W316A2N3I2d3R1R5G0z1H2C1W5P5K0Z2U0r1R4G0t0O0P3F174R4p53032A1X6E220C05560A1z0P3A444H1X46173y2m3y2J0m2N2N0A2X180716003d3w431p0a1m4W3u1e2d2L1I2a2e6E1y27011a2R1a192A3y1z252I2P2B2o3t192P4V5V0m2i0F1E1H484I0A454P361U2S3i540N3F030z2A2U1W0A3G2G2z4J1r1w5i4L0H1y4B3q1y3N31002U1a0o004y441f2D0w3S4Q2B515a3Q273t3W3D4L140m4b2N3q541X2m0o191V2J0h454H1k2v2M0u0t5K5K031h313N3D4K1X120C2P0A3C4H510K3N3C3Y5g1l4S001y0C0p1m1m110a3i4R1b4q4r222W2B274j061W4J0A4G4944442N0d0w0m1W2e5U0o0A2z445U3b0A1W312A254Q442r3F001F264s0y0y316Z310P3F1P1V0y2U4w0r2U2U310y0C3y1f0p5R2m0U2e2e1W4117194U0K2G0A0K010J051R1O2g0C061G1z2N4K0Y1Y05390J001S182E3I0k2w1P4p4p5K3x0I4r4r3K03201103433u1R2N1k030b0Z3y1i1c2C2C6234450r4d0c0r2w1A2m1y2S210K0T0x122w0T2f060p0o0r4d0x2h0I0I1y0j2G4s0L2R2e2W2g4C222R0l2R3i0o0Q2W320Y2X2N2N5F0r282k4M0j001y6J1f0o0012035W2g001c514L0H1Q4L0w492n1O1C580P032t0c0K532j1C3D2O3S3I06194H0d1p1p0r1y1O0t0r0o552a1V3u0T0c0l0U1j2Z3D2N290w3c3R0p2z03030C3K4y4K0a0P171v0o5J2s575x06060C3x3R0I0m2H003u1M2r1P5K2S3h0m0S5R070O3I2T2D1c43283i5R0g014y4W0c1a1j1D2U0D0C0c0J4H3o0U3G5H0m0r3u4j0m0r1H1a0T0K1D053i0J4U2L0j3T2d0r3u1W4K4y4m0y0K5J0o291X2W3E3s3k3v3i3w2T55130P172X173u561m3t2T3v3v0A0t2K061k002a4q2L004m0s2f0y1Q1S2p004p3i4Q0b1w6303492s040J5m2w2D46310m0w2L4P482W0I0C2A3b3s1k0b113w5C4p3F071O1O1S1S5R4b1D170N0o493F24085F18515G0P0K6K0w3Y3Y1f2W4s4B4h1Q170A0G3o3R2n1R1R2N110g1f3z583F0t4U2P0P1V0Q4G0o1a3z000n1e0g032X182g3b1k3i390o6M4H1m0j1q1a5F1a033v2A4K3y1H2M0i0c5V2f1627440c4y4E0o3k0o0K5g314m3F0j4R0o4R0d0M0I1B2R3a3i1917432W2r4m43492W0c0j0i1I3o2Q2F2Q2I0b1E1U2l16172t0U2u3u2W224H191y20180c1y0Z0y0m3V4U0m3V4k1h2W00000B1L0C3Q33003z4P0r0W2C5C0c1K0b0l000b0b0c0w1a4d0w1o1k1r3K3u4j39466C2N4d1C0u22212m4t2B2c2a533W0p2f1I2K36005e1l2D2k0r0W0w0w4d4h001D0u1K2h4H1O2W3S0C172z1l1l0r2w2w3J1o3w4i2A1l0c1U0Y1H0j1Q113f4M2l2t654G2U5x5c6C191C5x0Q0o3a1p4z0Y000C364b0K5y0A000B656I1J5y0o1m1m3J2A5O0g2a5x573u222w240F1n3Q0S042F2F3R3u3b5R0U4m2d0w0p00035R4f5c032d2d0r4U1a3G5J5x3p2K2K2f3u2m2m0r0C500U2N3S1V314t0l1X1x2h1e5U3v3u1H0s3C1M2T3D2w0V6C3i0c1P5U3J1m4J0o1O0J31005J1a1y0m3Q5m0A0a6V2m182a0r2A0G2A1N0A0l3r271l182I4s6A494J461q1Q5m1Y3A0g1m2a1r4G193W2a4J0r1H0w4V192k0J2o1a1l4P2v4R171y4J1O210p4O0J2A4h004J0Z17172B0d3W0r6c0r0k2f0A0A2A0e3G0U1Q1R3m1D2z2z160J0P0g3b1R2z2s1m2B0w3K173z0m173U0C4J3I4m1k130A2p3i2h2W2e1r0e4o2A3b2W2A0m1R2W3b4J1p2D0e2A0e0U1Q2z0J0g4J1R0A172D3U0C2h1r2W1f0K1r3H1R0w230A2R0l1G2D044q2r0Y0J0c1Q341V0c3M0K2t3N2S0A310w0x2a2t0y04340w1I1V17000o1R170U170U0U010r0K0K1f1z0A272P2G1z39572U0c001o2P113z030u0A2P113I2C0Z2B3c1p112I1R3F5T4P0T0w4T2E2I232g0U254k2U00003N2w2f1p2f2U360j1T2h1G1G2e2R0r2A5J222D280o584h2V1L000p2B0x00002W2b122a4T2W0k1e3L570j2X1O2j2U2P003o2f0J333F0J2q332h1Q2r2N0c4q0E180m1p2V202z2e2p3I2N0U4T4f1U0L2s00440j4N2x0t0C4Q0A0w1o3H553I4N6d0J1j0l3S0g0T52141k4v300C3F0Q0c1y0t0t543c0B2N0n5Z365Z4m4q246I0c4W2W0N3F1Y1c1y3R2w1x002S112G0I0i0g4P4k0A033W610m0p3h0O1T1q671P0i0S2A1V3y1v1p3Q4q3m0C5J2U3m0J4H0J3M4q3I0b2D1a0r1s1j2A030C1G0G172N11301y3E4P0d0j280U3o4H0Y4203320M0m2t4Q2V3z2A5L1W3o2M0Y3i2z3F2z170a4P1I2d3N3x2w1P0J3w3u1a2f572B2B310C3Q0N3h0o5151041O6e2A1q0c1m3s433q0W170i46461r1O000y3w4923064q0g2U645f170x4V1T584J3I3i1R0A4A1f1l2N0G0t5u0x0J143W5u1s3n4H453W4G1Y1y0A1f0n2e1B002J2e0I2N4q00003z4S5b1P4V1x0y2V3y2J3i2A0C2A2N4m1O4H4O441p0m0g0o003G1O0U3I0F0m0F2B0g4S114J4P1a5g5a4O004G2e0U4m0U0A010r1o0A0c1z574S3z030u2P002P0A1o3w2N3q0p0Z5T2U3I1v4T3c0d2g2E1R1T2R2f123L0J4T0x3N362D2V2X2W2b2a00004N440J4f0J0c2N0Q0j1p4q0l2h2r1Q2P001T0E18333M2U2V0c0t0C140t540T2N4N5Z3c6d3h0j67424m0i3R4W0m0C6f1p2G0g0S4k1Y3W1p00324P5J3o2A1a1I0M0m3I0C4H0g1G300U2D2z3m2U514G3N1a2B3x0J1P2z1r491O2A6e3W5u144J1s1R0U1P2e4P2R1P1z050A1z061z17172M4B064m4R1A3w032w0o4o072a191y0d0w0w0U0U0J1V2N5N005N002A0k3B3I1V185a2A5c0E0p0r17413y0C0j1C2C171l4p5a412D3T2C000w2m39300I1K0I2h1K0T2G510P2K5a5x2f3y51301D0o2S2a0C1C501D0I17000p511V3W5a1R3S363u0r3f346K0062075V2M273W0e1q0w1U0j0J2a1G1U1Q3m3G1E213n4N3R4C002w1D2f2a310h2N0E3m1G1C2U6M1f0E592A3i2P362g41410K2g0f592V2v4O2X4P043U2F4u1y1E2A1Y0r3W0N0N0w0A084m1r4T3k1X2m402v0d1w0A3n000G0r2h4F1q4B002o4P070w613Q1X640l4O0U1s3z073i1r1L1y592a4m190U044H4R1L593S360r3u343f1q1y2o082M0w273W5V3G2h0j0e1U2A3e0J4C1Q4N211D3R2f006M0w1C2N1G0h31591G0E1r0K362v2g0r4m0A19042X2a2V4u2F0l2v0d610r0G4F1q0U4O1X643z3i1L2w172g3E20170Q2f0Q1O052L67670o0X0r2b1L033z4L111y1G1R1k2w2X4P4P5J0p232D172e1R4r2W0A2w1V4f1I1G2s1n4M1L1M3H172b3N110p2A5E2L5t1N312W4G0K1G2d2W2w3o14141f452d1U4O4O3L5e2m3J4W2H1R0r4P2A2E0w1x4r0k034r0a0u4I005B224j0k5J3J0u1C2X4t4i0j0p2Z0w0r4h0p3z1l2S0p0o1Z000A1n1y1f1n0j2r2x6Q1Q4L1W182w313m0w1C2s3f2A1e142a1y1n0A0p0A194X1V0n5g3F0B1I351i190S2j1f0F14321x2A03290m5t0c0A5g0p5g1v313d5U0p2w072r2d1l3L0H003H3T3f3T3Y0w1T2Z0w0C1n2H0f2j0b2D0x4P5d2A4f2L0p0r3L5J3m5H422d333D2A3V4w031x0a5B2Z2d0A5g4h4b4O2a4U314B3H2L213N171W0A0w0a2D4h3T1m2Y455B4s3D0p4o5q1y271V0b2H1l3H3H1R1R0h1x141R1s4B2H6H0e451e2a2a0j0p1V142H0F0A0t4r5B0h4M0w0o0w0g1V3p0m4R0h1y0m6S4J1a4S255g1x2W0A6H4w171W1R0h1p340l2C2W2d1n1n34551o3b2J0A0p2L3Z2n0U4j1d2W3s2n1n0w0U2d3V3i0C2O0Z1Q3K0m4r2I214H271o3z4N195N4P213I1K031D3j4N1P0G1z0y2W4N2D22214636274N283Y3S2R2R4t0j3v3I0k2V0w2B4W000w0J121U340p1f2y314n2r2V400w2g0S0C530T07111O070r3h2V2S3d1O2e0S1G2N1c5t5R2u003Y1P0W5B120e3S1v3P0S3j5H0A281y0f4l3k0Y0T1z190r1G0r4p3e2e0C4p572R36053u311f230G0m3M1I1O1f2e0B2n2C270h0Y5f2u5a000A611U0C2A1z442F0o0o310h2O0Z1Q4H211o0G3I1v3j1z2R4W312V0w000y360o2B3h0J400w1f2V2r311f1O0r0S5B3S2N0W1c0S5t1G4l0r0A4p192F3u052e311O0h2I2R2X2X0I5G3G4y4y2X1I2T3G3G3G1I3G2T2X3G3G4P1H3A3A0g5t5t001t3G3G0J0C4B1e0g1L1P0C0C032P005R1E033r1c4X4k3i1e1X1r620Z270t1e3I1g1O1e1r3u0m1m2w2O2S2s0w003C1C4P211U2D5L0j5J1q57190u2W0n2N0O0T2z2Y0A0s000c614M2P3D3c0J57133B2S2H3C4H2P0B0T3F0K1b0j0K2D2D4X0n2d1A001O202y0t0J0Q3N455y0d1m1M2N0o2R2v3e4w1R2Y5a21310T2V1r0C5t1W0m2d001e3u3b2a420C4G1Y2H1Y0U0f2w2d0C0J360T1X3I3G5R3I053o0K3V1e0m3E002h2B0F4b2P1x2D2w3u3N1x1P1S2B0e08460J5s2w3N451O2H2D3s2w4w0h4A6A1P4H0C003I4B0p0J2a2B1E1a1Y1g2e4Q1U5i3G3G4y0o3u2B3b0o001j4o032j3z060C5F1H4L174N0r1d412E2t1K2I1p3x3u352M1a3x0t0p0T064I0K2a0I0L533S2k2D670M0h4N1Q0j0J3J0C0E2f0H0w0A5a3B2t1f171Q42551C381T551X0U0Q1A17310r0t0r543y551C4u3K3i1l173S0o1X0B3F030I3h5R2V3W67122v2S4P0T0B180l0p2j14001A0U4j3l3S3I193a0C1X3B1W18183t2L2p171H1V1G670M0t181X3y2j2a1D230r4B110G0y140U0849142U4o2a2P2a640m1T1D3z0h5L0l4K0M5m380d4K674N1m4O0g0T0A0U0g4O225a170d4O0o0T010K0i2F2V001L0C0X0U5G1D362U1A362C3u0r1X4I3U4i0u2c062R3N5L0F402p2n5t0F0T200w1y3w0Q114X1f4j3J5A441s5G1g0U0J6B0m314J0U572F2e3k3W5G613H5x2d1y4m0y2U2t3W0K3k1X5L4W3t2z2r0F4w1X2j5D0x1g2L3w484P0C0o452n003w0B1f173W0z3A000o0p0U006B1H2P0F0U222z2z6B2I1f6T2z0U3G3f0J0T0J0J0o0b0M0S171r1r5n004B3V2b015L0K0k0r360w0k1F0r0s2G3z144g0f1G274q4q064e035F5z2D0P1700390J4X172Q1P0K2A0I0M1r0k2E4P2t1A4r1P0r0B1K2I3I1R2H2h111P2T251o23692C1X001k0I5R1z113K2G000b170E5z2M4I1d3u313I1k1n1G2S4X0J4E2R4W220L0P2R1l0I0C0P2c0B0T3U1C360J0J0w0p0g0J0J4H2b2m2f2a3n1V0J1l0j2w3r5L201P0r3g1D1P0r0o4r0I282T1l0c2h191T1i17172D1C1i3W5a000P4N2l3S2A202t1z1f2w1U0Y0L0J321C113K2V4U182051440A0C2U1o4A0w4L3z2w1y2t2r0I4C0j182p2x2B1y1y2K3K332n0A0I1H2z00112y300R0T5f021P1F0P2J2G065K0J520K3F1O2K592d4w4f1z0b1b314j55072I1X3S0t3N0C0g011l061C1z6H0d0g070w0P4H4q0C2s4N0i602t1k1p06600M1V640p1y3I5F1s0o4h5K0Q540o6K0L0j364X4b5G0p243u2A4e2G57241v5R220I310o0a4z3a4E5G3Y300I1y0Z61445M3Z1x5x4m4a3X1G1T3e5g3T3k3W01031P610A0C1r0e1D243U171m572R4w1936314K314q3Q5n2v5c2E0t0s074O0y5o1y3m2M0S0z264n3i2D1m5R1y4m4X0m3T0r5H0A3I3K4P2d0x0y283p050C523n3o0m0r2b330H0J1z1W3U3214143B1b0N5a0M4E2A3p2A3c1W0y4H1O0c363G0b1G2K0M4j3P2J0c1P4j1M1e3x051m1M4n4b2B0M5b563v2L1M0a0o5Z3X1l4h1e2a0V4e1G0t3i3o2s4b4n6E1J3t073y363655003u2L5g171C0Y1S3a3c3L1M050d4p1K311M3q3L502K0e4H1m4c4649513b2a0m4b2D093T003146520a1N03242L492j0g0d0n3Q193s2K0N4R4O2A5m0o05171d5I2Y081P0Q314q0A1s2N0a5L0h5f2K090Q1W0P4b583o0q1Y27142r282L181R1f4A4B0H2n4V2I4O0A2A0b4o0Z3i4V1R5b4O1s4C270Q013z4n2A3R1Y313a2N0C1m0i142A0i442a4C5a0M1n5R4G0p2C1e3S002J3T2P2G0j1h610A5g2f2M3h413i1W2i2U2A2A1P330w160o440A6S4N043Y4y4m5Z5t313Q2m311y6F4R3I312I2A4J1l2A2B0g182A170e1w5g446H2W4h3b6S1F455g1R2L0j4J1r5n0036012b5L4B4X1P0f3z25272G262Q28392t0E0B4I0p2H230b1K3S4e2T1P2B1k3K0t2h1d2E2M1A690k0C1P1T1P2R1l4W5L0B1l4r6S1i3W1C2Z0T4C1l225Z1P1D2m0J4H1x2a2S0I1n2t022n1U5F0Z0T0Q1C0M580w4G20312G114n0x0j171j0R1y4q2r1J5W2G0Y2p1T5f1f000g4U2L30111H0j2n1s0t2v6K1m523F1M0o641V5R543I2K4w600d2I4b4n2A5K2d551k0p5M0a1O424w1D3e035o4W5x24172R3b3X611r0w1y3a2M2F3W012A0p4K1G0H3i4n0a0P3I33140b3p3t3o5a2J4m4j3s1G3R4j51361l0Y5g2L3a5g1K4b543x001C413v3Q2L493b2Y2j0n2D3L4H4b0g1R4B1s312H4J1s6H0a4o2M445a0i1m00333Q4y0g1808240X465J2W4B2z08261S6P3z2M260U2a062a3z4n1d2Y1z6W091y1y2A4E056I1A0x582e3Y05223G2a6W2J0e0Y0Y0z1V1z1Q4E5f5x55311j1J0p4r4r0g2W0h246T5x0U4p0U3I3M0C4p1z2m1z2W2B4p2T300m116J5E4J4m2r0d3U5g1x4n2f5E470e1A031W2L0e482u172N0g0I4G5a1x4p1x266P3z0U062a4p476W0m1y1z2A4E1d260x581Q4p1x4E314n0z0Y2f5x0X4r554m0C0U24174p3M0U0U0g4J2W2N6J5E2f3U1x5E2u5a0r0r104V2I1P0t0E0w11281A3I3n2T2F521X3j0w0I0n2E2811360c0Q3I2W2D3L2c2Z225M0u0u0I0L0r0A314R4P2t1n3s513w191n1y1U1Q0C0E3z3K142t3k0r2a053z3n0w1s1A3u361V1y3V5g1X1y2F3R67004V1v110p3X4P0I22571y313n1y110j281t054U0U11192D0C4R0m0m5g4V1Y303o0c1Y110E0U2N0Y1X0t0m2J172L0A083V461711256A0h3D4o1f1Y1Y461y2C2S1U0A3V17110w2N4R170o0o0o612f0w6E3a3E005E0U1k1P4T0Z0A2R5a0w2h3a2X2j0p1V0y3r3b0C0F2G1Y06295I0e1V3r2j0A170F4b0o3E1I3r0A0A0C0C1I1K5O5f1i4p2C131X0o2w282244302m0t2Z4G0y0t2G2U0A1i4P3F0x1j362F4j22032V2M1J3R1z2e112S0j5N0h220O3i0t225I22051z111E1E1X4b4K410t0m6J1117002J0l4Q1y0C314R210A13280k0I0m0d170A1E4K4K440o2M2J3R214R222J0d0o2m2f2f2f0L3h3h0n3U360n0Q3h0n0n2Z0n3U3R3R022z0D0D2m0M3U2N0M0Y01331P1o2D4m0t1o1k1r1I690k11251K513L1e2T002B573S0c1z4t280L110Y570c1a30302q344i1e141j493i1Y2s144H3Z2Y1x040L6J0p4y1a5H3x6g0K0K2f141i0p2A3G2D2A4p572h1x3S1a4h0Y2a6J2L3s1Q141I0A2A3w0g1e0y1y1P4m2k2A4J0m1o0r4j2r0Y0m1406246J5H1X2g0m0Y2o572h1X542a0m1Y4m2k4m0m1o0r060m1X570X0X1y1a1y0A113r1X53103Y3o3i1X3Y3011180y0M013h1W185P062U002U3I3c1W03620C072T2H2D0l4h5L222O0n442f143I3I0m1a6J1p00001g4V0C12440r1C1b2N1W1C3b1j0Q3i1X0y060n3D3D5V2v3D1G1G3X012v3W061P4W1N4H1k004F2d3I3I0U4p2u2j0G0U1y2I003u0V2Z2Z3w1W442n485h493H2B3y142R2P0U2N0g1H4K411y5V314J5g2r0M013h06185P2U2U072R2H032T3c620C31225L0n0c1C1j2f3i3C4W005V2N3D063i3i4W2d2j3I0G0U3I5g492Z0V3y440g1H5V2r0d3Q4f0r052e3Q250k4I4M4f4H530p3Q0P0m282B3t4n3t274b174b48484b3Q3Q3Q4B3Q5f0d2K0d282e3Q250p0P3t2B4b483Q3Q3R273R3R0J0J430A010P0u2e6E185N1o0C3a2w1127276E111b002c2a0c572m2X4C0P2m0J1n1g1o3U1f1C0L2B202X18283a1U0U1017431l4a3I0B3K1A3N0C0J2B3M5R0J2A610L1y0B0M3W3R080m0e3I681X0y3o4C2N2A3B2J2L2C0m2R333c2L1l54171W4b3t570M4p512L492a0C2K1r091W0G3z2w0l000A6A0Q2j570m182e2C1g4K0U510g183b4O1B0J010A0u2t5N171o0C2w27112A0J2m0P1n001U6A182f101f170L1l1A3I0C4a3K5R3M1y0e331W2R3t0g0M511l4b2K1r49090G1B4c1W5R182C1l2S2a1l4X063R2A302J0r1y1X2I2C5V2I1S0C0d062D0u1O2w2P0j0w2F2I5z251X4p0w0l310T1l2m1R0u002W4p2W3C5L2b3u2F2V0p0j2Q0p0I591C22364I0r280J2a0u0u0P4b1S3m570w3v4Q0O2P2r1p3C1U1g1l0j113b2V0l1g4b0p3c1k5F55064X4H3D3K3I0Q2t2J31612V2g3m5x572v3T4W03030U3R630U0Y2B0t3m0N3m1P3R3o1P2M0C2d2r053T1W5H0P4f0u1Q3t1P0Q0w4b3Y4Q175m4m0U3u67633z030w5I31173b085146433Q0N2W2a0w0C2U4q1l3N3F0h2e2H4b0u5q2Z1f4C0U3b2e0n000M0u5V2V0U4R314Q180A5I0p175a0o3Q1S0C0u2P2w2W5z1l31590J0P0r0p670j0u2Q1C00213F1S111f4q3b1g3m3Q0o0Q0U2t1k3K03034W613T3N433m0w1W630t464b1P3z3Q3b0N0g2V0A5I182R0m0m0m0C1L005D1b0c2m3S2X2d2D3J1g143B2x0Y3D4u3m2a4W4i0C1Y3s1l3F3x1l2X6F41514B3s3F4m591Y2d416F3154541402142n633Q5x5x2D2E2K4d1D0l5x410z2s0I1G0z4d2d2m2a1D0r1U3v2W342K6J0A3Y6O531M2d0o413T2D3Y3c1T2r3T5P2A0u0y4y0X031m36413Y1S0949494D2U4M1P1P1B5a6J2i414M4S1A1A581z171A061A1A0X240C0C0Y0U0r1k1Q3T4b1Q040C1Q4j0A035n1W3M0k5L4j2U0U3F0S0C3D031c0S0m1L2w482a510A2U0F0U2e0C3V1o0c0k1z0u2G0A2U3I3I1J625N510c1p2T3u0I314p0y313r2E2C1K0T3m512f052W060I220u1l0K120r2a2X0m0p2G0k0T0W0I5B2t4I2m0r0x0p2R0J0O211x0c193B181U300m2b0j114M3b202d000L0m1f3J1Q1y0Y2N2n0r022K1n3K2d0D530x1M1k0C4a1O0W4u3N0t0K3z1s5a2s0o1J1J024K0Q0o67172j1p1G031T184a3k0A2G0H2R2V0O2v3R2S005x310X240n1v22670o4K3T0w5B0y0C2D0J1p5a2d3B2t0j4y3T6M3G3G5a2r6M0m0m0C3k5H5J3o1m0U0K0K2A2a3I280r4F1L050u0y0J3l4H4p1P3y0t2E634b1S0J0J0e1G4Q1x2B3I2j1P034p3l1p1m46102N4E0A2s2W2A1p49170K3Q0A0A0j3w2K0G2j081d1I4s0C2W181l1f2P3N3o4A3z3z271Q0h2P5i1764182C0e3B386M632e1L1Q3i0o2444192J1H0A2U0y190o4M0o1636183I310e0o1y0C3V0A0T5N312E0k2f0k125B310T0x0r1l2m3B0I4I1Q0c020m1U206M3B380A1f1y0x182P4u0o1m2A0o0J2s0W1J5a3K0A2j3h2203673R5x242R2S5B2G0n1p0J1G2C5J2a242d4p0m4F3I0K0r3o2r3w3G6346031x0e2B132A103Q1I4s494E2j0m171Q3z0h4A0y1L0o2e0e6C000r0o0X0B0U0r2G0A0d1H1L0J0d2p2m3u0w0y1k0r2T4p2A0J0C5O2B1R1R0I5a362m0U0Z1T2E0d4p3q210Y1H22160r0u4E0o3G0w0Y3u2X2W3F2w0l0p2B2R0b0C280C0Z4C0C3U3i4V0t1U4f2J0w0U1h3F1C4M0j282d1z3b1H320Y1o1f2K2V2w3b1h5B3I1F1C0A4X5a0u0B0t3a0C1l3K3K2a173K0p4X0n2d3I3I4N0y0t1p2v1f4h310I190r300i3Y1k1P3S2G315E2A0p4X0Z3u030o0M613Z1n5x3n030n00000n1G2v0O033k4u0p1R004A0A193i2w5i5H300K2d0y2d3I0c1D0r3k4X0U2f3u3m5x4j0y3i0f0t0p0O1w2E2f3i3u1y560J2f1V2L053l4b0A2R2A6E062X2X002B0U0A0o3U4g2d2d004X1S3F543U4P0A501O462B003q2w0w4b2j312a5I0i0C0t1R112d0P1f004q2a3i3N3o271f4B0U540X1y1y4X1E4A0C3i31501y1I000I193b17000A1q0C2e0M280I2i0y2z3i4K2D4r0C440B312f4R5I4r3i0e2W0o1F6C0X0A3u2p0J3q0Z1w2m362R0O310Z3F28222w2W3u1I0u0P0w1U4f2K1h2V0Y1F1z0t1l0o3a2R3I0C1y2d0t5E5i305x3S3Y1P3k4u3u3N0y2f3I2R0K2X4j0t002B564b0A002A2f003i1O4b4B1f0X0C315a2e3i0y4K0e5I311r222A1y4w2A2A0U4w310T3H0A4t3H4t0j3K0j2A2z2z0C4b4P3K0h2S03310X3K0n0o181y1C2z0o2g080h0n03220U3H1E1E2f230r0D0D0r4t2W2W320r1y2v2W0D2w0d0r2W0D1S0v512N51676h2C3o3o1r2y3U1b1z4q4N1z190o5B2w5p5p001P0l175N51511P211V0T2Z00050U2W4j0U3h4r0o4G4m430U0U0U0l30362143004j2e0U4m310w2C0r0r0D4E3u3H2W232k0j0w4K464s0u2a3u230u012z0s011G2R2R0O2C573u0I2454033u2L4Q19192C3R4p0k2G0u0b2W3n0J0T0J1j0t0p0n3M0p0U4X0P171y0U442a2B0K060t0t3B1a3I0x2K560x3A1B033g0A1G0A0A030A2w4P4P2f0Z111a2m1q1a392w0U0p2s22221V2r1a5c5g0X2B5t1X0C1V002S1q672W1X0U3q3I29002X672Z1V1r0Z2w4P2f110p222m2s1G110C5t2W294R1334130U4R4R342u1e221e4R342u1Q0K4s1Q4r3X2f1R1a0C6i6j6k1L2e6l1c0A6m32670p0r6n6n4c6n6n6n6n6n1F6V6n6n6n6n6o6p3z0S6n6q1T370t1G5p0S4e1x1E6r6n6n6n0Y0l6n6n6n6n6n6n6n6n6n6n6n6n6n6n6n6n6n6n6n6n6n463U2S6s6n060k2n0u0O0w55300u2z1E0B1C6n552t";
 var CJK_INDEX_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+var HANGUL_INITIALS = [
+  "g",
+  "kk",
+  "n",
+  "d",
+  "tt",
+  "l",
+  "m",
+  "b",
+  "pp",
+  "s",
+  "ss",
+  "",
+  "j",
+  "jj",
+  "ch",
+  "k",
+  "t",
+  "p",
+  "h"
+];
+var HANGUL_VOWELS = [
+  "a",
+  "ae",
+  "ya",
+  "yae",
+  "eo",
+  "e",
+  "yeo",
+  "ye",
+  "o",
+  "wa",
+  "wae",
+  "oe",
+  "yo",
+  "u",
+  "wo",
+  "we",
+  "wi",
+  "yu",
+  "eu",
+  "ui",
+  "i"
+];
+var HANGUL_FINALS = [
+  "",
+  "g",
+  "kk",
+  "gs",
+  "n",
+  "nj",
+  "nh",
+  "d",
+  "l",
+  "lg",
+  "lm",
+  "lb",
+  "ls",
+  "lt",
+  "lp",
+  "lh",
+  "m",
+  "b",
+  "bs",
+  "s",
+  "ss",
+  "ng",
+  "j",
+  "ch",
+  "k",
+  "t",
+  "p",
+  "h"
+];
 
 // packages/core/src/entity/translit.ts
+var blocks = /* @__PURE__ */ new Map();
+var readings;
 var digit = new Map([...CJK_INDEX_ALPHABET].map((c, i) => [c, i]));
+function isSyllableChar(cp) {
+  return cp >= 19968 && cp <= 40959 || cp >= 44032 && cp <= 55203;
+}
+function transliterateChar(cp) {
+  if (cp <= 127) return String.fromCodePoint(cp);
+  if (cp >= 19968 && cp <= 40959) {
+    readings ??= CJK_READINGS.split("|");
+    const i = (cp - 19968) * 2;
+    const n = (digit.get(CJK_INDEX[i]) ?? 0) * CJK_INDEX_ALPHABET.length + (digit.get(CJK_INDEX[i + 1]) ?? 0);
+    return readings[n] ?? "";
+  }
+  if (cp >= 44032 && cp <= 55203) {
+    const s = cp - 44032;
+    const t = s % 28;
+    const v = Math.floor(s / 28) % 21;
+    const l = Math.floor(s / 28 / 21);
+    const out = `${HANGUL_INITIALS[l]}${HANGUL_VOWELS[v]}${HANGUL_FINALS[t]}`;
+    return out.charAt(0).toUpperCase() + out.slice(1);
+  }
+  const num5 = cp >>> 8;
+  let b = blocks.get(num5);
+  if (!b) {
+    const raw = TRANSLIT_BLOCKS[num5];
+    if (raw === void 0) return "";
+    b = raw.split("	");
+    blocks.set(num5, b);
+  }
+  return b[cp & 255] ?? "";
+}
+function transliterate(s, opts = {}) {
+  let out = "";
+  for (const c of s) {
+    const cp = c.codePointAt(0);
+    const t = transliterateChar(cp);
+    out += opts.syllables && isSyllableChar(cp) && t ? ` ${t} ` : t;
+  }
+  return opts.syllables ? out.replace(/\s+/g, " ").trim() : out;
+}
+function writtenSurnameFirst(s) {
+  for (const c of s) if (isSyllableChar(c.codePointAt(0))) return true;
+  return false;
+}
+
+// packages/core/src/text/personName.ts
+var ORG_WORDS = new Set(
+  [
+    // events
+    "invitational invitationals tournament tournaments championship championships conference conferences symposium",
+    "hackathon webinar webinars expo convention olympiad competition festival workshop workshops seminar seminars",
+    "bootcamp orientation commencement reunion",
+    // schools and public bodies
+    "university universidad universite universitat universita universidade college colleges school schools academy",
+    "institute institution polytechnic faculty department dept division office bureau ministry agency commission",
+    "committee society association federation foundation club clubs fraternity sorority chapter alumni alumnae",
+    "registrar bursar admissions admission housing dining library bookstore athletics museum theatre theater",
+    "ministries initiative collective coalition alliance consortium campus",
+    // companies
+    "inc incorporated llc llp ltd limited corp corporation company gmbh plc pllc group holdings ventures partners",
+    "capital insurance financial securities investments consulting solutions technologies technology software",
+    "systems labs lab studio studios media network networks communications enterprises industries international",
+    "global worldwide logistics airlines airways hotels resorts pharmacy clinic hospital health medical dental",
+    "realty properties mortgage rentals store shop market marketplace digital online marketing operations",
+    "engineering research analytics finance travel education learning training",
+    // teams, inboxes and systems
+    "team teams support helpdesk services customer customers members membership billing payments payment",
+    "invoice invoices receipt receipts orders shipping delivery account accounts security notification notifications",
+    "alert alerts update updates news newsletter newsletters digest bulletin announcements announcement reminder",
+    "reminders noreply mailer system admin administrator administration info information feedback survey",
+    "surveys rewards offers promotions events event tickets ticketing reservations booking bookings calendar",
+    "scheduling portal community communities program programs programme programmes scholarship scholarships",
+    "fellowship fellowships internship internships students student employees payroll benefits compliance privacy",
+    "career careers recruiting recruitment hiring talent",
+    // publications
+    "magazine journal times gazette tribune podcast blog official cohort"
+  ].join(" ").split(" ")
+);
+var ORG_OR_SURNAME = new Set(
+  "bank council league board center centre press post staff law church temple union summit forum service sales trust daily weekly".split(
+    " "
+  )
+);
+var PERSON_NAMED_COMPANIES = new Set(
+  [
+    "morganstanley goldmansachs wellsfargo janestreet charlesschwab edwardjones raymondjames williamblair",
+    "franklintempleton johnsonjohnson johndeere ernstyoung bakermckenzie russellreynolds pipersandler houlihanlokey",
+    "merrilllynch kirklandellis lathamwatkins sullivancromwell arthurandersen roberthalf levistrauss marksspencer",
+    "harleydavidson rollsroyce proctergamble benjerrys abercrombiefitch morganlewis dowjones troweprice elililly",
+    "philipmorris marykay tommyhilfiger ralphlauren calvinklein michaelkors katespade toryburch louisvuitton",
+    "christiandior saralee lauraashley bettycrocker jackdaniels johnniewalker traderjoes samsclub lehmanbrothers",
+    "bearstearns duffphelps deanwitter smithbarney davispolk jonesday bakerbotts wilmerhale oliverwyman",
+    "rolandberger simonkucher grantthornton boozallen boozallenhamilton paulweiss paulhastings gibsondunn",
+    "wilsonsonsini mayerbrown ropesgray alvarezmarsal cantorfitzgerald perellaweinberg brownadvisory bakertilly",
+    "simpsonthacher cravath skaddenarps sidleyaustin weilgotshal whitecase cliffordchance allenovery",
+    "lazardfreres stifelnicolaus robertwbaird williamsonoma annsummers lordabbett"
+  ].join(" ").split(" ")
+);
+var fold = (s) => transliterate(stripDiacritics(s)).toLowerCase().trim();
+function isKnownGivenName(word) {
+  const w = fold(word).replace(/[^a-z-]/g, "");
+  if (w.length < 2) return false;
+  return isBroadGivenName(w) || NICKNAME_VARIANTS.has(w) || NICKNAME_VARIANTS.has(w.split("-")[0]);
+}
+function words(s) {
+  return fold(s).replace(/['’`]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+}
+function domainName(email2) {
+  if (!email2?.includes("@")) return "";
+  return (getDomainWithoutSuffix(emailDomain(email2)) ?? "").toLowerCase();
+}
+function headOf(raw) {
+  return raw.replace(/\([^)]*\)|\[[^\]]*\]/g, " ").split(/\s+(?:at|from|with|@)\s+/i)[0].trim();
+}
+var NAME_WORD = /^\p{L}[\p{L}\p{M}'’.-]*$/u;
+function readName(displayName, email2) {
+  const raw = (displayName ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+  if (!raw || raw.includes("@") || raw === "Unknown") return { shape: "none" };
+  const all = words(raw);
+  if (!all.length) return { shape: "none" };
+  const squashed = all.join("");
+  const local = email2?.includes("@") ? email2.slice(0, email2.lastIndexOf("@")).toLowerCase() : "";
+  const typedAsName = /^\p{Lu}[\p{Ll}\p{M}'’-]+$/u.test(raw);
+  if (local && !/\s/.test(raw) && !typedAsName && squashed === words(local.replace(/\+.*$/, "")).join(""))
+    return { shape: "none" };
+  if (/\S\s+via\s+\S/i.test(raw)) return { shape: "org", why: "via" };
+  if (all[0] === "the" && all.length > 1 && !isKnownGivenName(all[1])) return { shape: "org", why: "the" };
+  if (/&\s*co(mpany)?\b/i.test(raw)) return { shape: "org", why: "&" };
+  const head = parseName(headOf(raw));
+  const headWords = head.full ? head.full.split(" ") : [];
+  const headKeys = words(head.full);
+  const nameLike = headWords.length > 0 && headWords.every((w) => NAME_WORD.test(w));
+  const eastAsian = writtenSurnameFirst(head.full);
+  const syllables2 = eastAsian ? words(transliterate(head.full, { syllables: true })) : [];
+  const givenFirst = eastAsian ? syllables2.some(isKnownGivenName) : headWords.length > 0 && (isKnownGivenName(headWords[0]) || /^\p{L}\.?$/u.test(headWords[0]) && headWords.length > 2 && isKnownGivenName(headWords[1]));
+  const given = givenFirst || headWords.length === 2 && isKnownGivenName(headWords[1]);
+  const company = PERSON_NAMED_COMPANIES.has(squashed) || PERSON_NAMED_COMPANIES.has(headKeys.join(""));
+  const label4 = domainName(email2);
+  const registrable2 = email2?.includes("@") ? (getDomain(emailDomain(email2)) ?? "").replace(/[^a-z0-9]/g, "") : "";
+  const isDomain = !!label4 && label4.length >= 3 && ((squashed === label4 || squashed === registrable2) && !(given && all.length > 1) || all.length > 1 && all[0] === label4 && !givenFirst);
+  const orgIn = (keys) => {
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (ORG_WORDS.has(k)) return k;
+      if (!ORG_OR_SURNAME.has(k)) continue;
+      const surname = i === keys.length - 1 && i > 0 && i <= 3 && isKnownGivenName(keys[0]);
+      if (!surname) return k;
+    }
+    return void 0;
+  };
+  const headOrg = orgIn(headKeys);
+  const fullPerson = nameLike && given && !headOrg && !company && (eastAsian || headWords.length >= 2 && headWords.length <= 5);
+  if (company) return { shape: "org", why: "company" };
+  if (isDomain) return { shape: "org", why: "domain" };
+  if (fullPerson) return { shape: "person", givenFirst };
+  const anyOrg = headOrg ?? orgIn(all);
+  if (anyOrg) return { shape: "org", why: anyOrg };
+  if (/\S\s*&\s*\S/.test(raw) && !givenFirst) return { shape: "org", why: "&" };
+  if (!nameLike) {
+    return headWords.length >= 4 || /\d/.test(head.full) ? { shape: "long" } : { shape: "plausible" };
+  }
+  if (headWords.length <= 3) return { shape: "plausible" };
+  const particles = headWords.some((w) => NAME_PARTICLES.has(w.toLowerCase()));
+  return particles || given || headWords.some(isKnownGivenName) ? { shape: "plausible" } : { shape: "long" };
+}
+function personNamedOnSharedInbox(displayName, email2) {
+  const r = readName(displayName, email2);
+  if (r.shape !== "person" || !r.givenFirst) return false;
+  const label4 = domainName(email2);
+  if (!label4) return true;
+  const keys = words(parseName(headOf((displayName ?? "").normalize("NFC"))).full);
+  return !keys.includes(label4) && !label4.includes(keys.join("")) && keys.join("") !== label4;
+}
+
+// packages/core/src/text/email.ts
+var BULK_LOCAL = /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|invitations?|notify|notifications?|newsletters?|mailer|mailer[-_.]daemon|postmaster|bounces?|alerts?|updates?|news|digest|marketing|billing|invoices?|receipts?|dse(_\w+)?|automated|system|calendar|no[-_.]?reply[-_.+].*|.*[-_.+]no[-_.]?reply|.*[-_.]notifications?|.*[-_.]alerts?)$/i;
+var ROLE_TOKEN = /^(recruit|recruits|recruiting|recruitment|recruiter|campus|campusrecruiting|universityrecruiting|collegerecruiting|earlycareers?|careers?|jobs?|talent|talentacquisition|ta|hr|people|hiring|staffing|university|college|early|students?|programs?|internships?|interns|graduates?|grad|admissions|events|relations|ur|acquisition)$/i;
+var GENERIC_LOCAL = /^(team|hello|hi|hey|info|support|contact|help|office|admin|founders|general|inquiries|enquiries)$/i;
+var ROLE_NAME = /\b(recruiting|recruitment|careers?|talent( acquisition)?|admissions|human resources|university relations|campus|early careers|team|notifications?|no-?reply|support|newsletter|digest|alerts?|calendar|via linkedin|hiring)\b/i;
+function isRoleName(displayName) {
+  return Boolean(displayName) && ROLE_NAME.test(displayName);
+}
+function isRoleLocalPart(local) {
+  const tokens3 = local.toLowerCase().split(/[._+-]+/).filter(Boolean);
+  return tokens3.length > 0 && tokens3.every((t) => ROLE_TOKEN.test(t));
+}
+var NOTIFICATION_DOMAINS = /* @__PURE__ */ new Set([
+  "facebookmail.com",
+  "mail.instagram.com",
+  "mcsv.net",
+  "mcdlv.net",
+  "list-manage.com",
+  "sendgrid.net",
+  "hubspotemail.net",
+  "amazonses.com",
+  "mandrillapp.com",
+  "mailgun.org",
+  "calendar-notification.google.com",
+  "accounts.google.com",
+  "docs.google.com",
+  "mail.coursera.org",
+  "canvas.instructure.com",
+  "notifications.instructure.com",
+  "greenhouse-mail.io",
+  "hire.lever.co",
+  "myworkday.com",
+  "talent.icims.com",
+  "reddithelp.com",
+  "docusign.net",
+  "beehiiv.com",
+  "convertkit-mail.com",
+  "convertkit-mail2.com",
+  "klaviyomail.com",
+  "ccsend.com",
+  "rsgsv.net",
+  "mailchimpapp.net",
+  "sparkpostmail.com",
+  "mktomail.com",
+  "marketo.org",
+  "salesforce-mail.com",
+  "exacttarget.com"
+]);
+var EMPLOYER_MAIL_DOMAINS = /* @__PURE__ */ new Set([
+  "linkedin.com",
+  "google.com",
+  "capitalone.com",
+  "chase.com",
+  "jpmorgan.com",
+  "jpmchase.com",
+  "paypal.com",
+  "venmo.com",
+  "coinbase.com",
+  "robinhood.com",
+  "doordash.com",
+  "uber.com",
+  "ubereats.com",
+  "indeed.com",
+  "glassdoor.com",
+  "pinterest.com",
+  "tiktok.com",
+  "bytedance.com",
+  "medium.com",
+  "substack.com",
+  "quora.com",
+  "lever.co",
+  "greenhouse.io",
+  "joinhandshake.com",
+  "handshake.com",
+  "ziprecruiter.com",
+  "bankofamerica.com",
+  "wellsfargo.com",
+  "instructure.com",
+  "piazza.com",
+  "gradescope.com",
+  "icims.com",
+  "smartrecruiters.com",
+  "ashbyhq.com",
+  "eventbrite.com",
+  "meetup.com",
+  "ticketmaster.com",
+  "morningbrew.com",
+  "theskimm.com",
+  "mailchimp.com",
+  "coursera.org"
+]);
+function isNotificationDomain(domain) {
+  if (NOTIFICATION_DOMAINS.has(domain)) return true;
+  for (const d of NOTIFICATION_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
+  for (const d of EMPLOYER_MAIL_DOMAINS) if (domain.endsWith(`.${d}`)) return true;
+  return false;
+}
+function isAutomatedSender(fromEmail, headers2 = {}, labels2 = [], displayName) {
+  if (headers2["list-unsubscribe"] || headers2["list-id"]) return true;
+  const prec = (headers2.precedence ?? "").toLowerCase();
+  if (prec === "bulk" || prec === "list" || prec === "junk" || prec === "auto_reply") return true;
+  const auto = (headers2["auto-submitted"] ?? "").toLowerCase();
+  if (auto && auto !== "no") return true;
+  const xa = (headers2["x-autoreply"] ?? headers2["x-autorespond"] ?? "").toLowerCase();
+  if (xa && xa !== "no") return true;
+  if (headers2.sender) {
+    const sender = parseAddress(headers2.sender).email;
+    if (sender.includes("@") && sender !== normalizeEmail(fromEmail)) {
+      if (sender === "calendar-notification@google.com") return true;
+      const sl = emailLocalPart(sender);
+      if (BULK_LOCAL.test(sl) || isRoleLocalPart(sl) || isNotificationDomain(emailDomain(sender)))
+        return true;
+    }
+  }
+  if (labels2.some((l) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS|UPDATES)/i.test(l))) return true;
+  const local = emailLocalPart(fromEmail);
+  if (BULK_LOCAL.test(local)) return true;
+  if (isRoleLocalPart(local) && !personNamedOnSharedInbox(displayName, fromEmail)) return true;
+  if (GENERIC_LOCAL.test(local)) {
+    const name = (displayName ?? "").trim();
+    const personal = Boolean(name) && !isRoleName(name) && /^[A-Z][a-z'’-]+(\s+[A-Z][A-Za-z'’.-]+){0,3}$/.test(name);
+    if (!personal) return true;
+  }
+  return isNotificationDomain(emailDomain(fromEmail));
+}
+var ATS_DOMAINS = [
+  "greenhouse.io",
+  "greenhouse-mail.io",
+  "lever.co",
+  "myworkday.com",
+  "workday.com",
+  "ashbyhq.com",
+  "icims.com",
+  "smartrecruiters.com",
+  "jobvite.com"
+];
+function isAtsSender(email2) {
+  const e = normalizeEmail(email2);
+  if (!e.includes("@")) return false;
+  const domain = emailDomain(e);
+  if (ATS_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return true;
+  return /^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply)([-_.+].*)?$|[-_.+]no[-_.]?reply$/i.test(
+    emailLocalPart(e)
+  );
+}
+function decodeWordBytes(charset, bytes) {
+  try {
+    return new TextDecoder(charset.toLowerCase().replace(/\*.*$/, ""), { fatal: false }).decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+function decodeMimeWords(header) {
+  if (!header.includes("=?")) return header;
+  return header.replace(/(\?=)\s+(?==\?)/g, "$1").replace(/=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g, (all, charset, enc2, data) => {
+    try {
+      let bytes;
+      if (enc2.toUpperCase() === "B") {
+        const bin = atob(data);
+        bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      } else {
+        const out = [];
+        const q = data.replace(/_/g, " ");
+        for (let i = 0; i < q.length; i++) {
+          if (q[i] === "=" && /^[0-9a-f]{2}$/i.test(q.slice(i + 1, i + 3))) {
+            out.push(Number.parseInt(q.slice(i + 1, i + 3), 16));
+            i += 2;
+          } else out.push(q.charCodeAt(i) & 255);
+        }
+        bytes = Uint8Array.from(out);
+      }
+      return decodeWordBytes(charset, bytes);
+    } catch {
+      return all;
+    }
+  });
+}
+function parseAddress(raw) {
+  const s = decodeMimeWords(raw.trim());
+  const m = s.match(/^(.*?)\s*<([^>]+)>\s*$/);
+  if (m) {
+    const name = m[1].trim().replace(/^"(.*)"$/, "$1").replace(/\\"/g, '"').trim();
+    return { email: normalizeEmail(m[2]), name: name || void 0 };
+  }
+  return { email: normalizeEmail(s.replace(/^mailto:/i, "")) };
+}
+var ENTITIES = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  ndash: "–",
+  mdash: "—",
+  hellip: "...",
+  bull: "•",
+  middot: "·",
+  copy: "©"
+};
+var MORE_ENTITIES = {
+  szlig: "ß",
+  aelig: "æ",
+  AElig: "Æ",
+  oelig: "œ",
+  OElig: "Œ",
+  oslash: "ø",
+  Oslash: "Ø",
+  eth: "ð",
+  ETH: "Ð",
+  thorn: "þ",
+  THORN: "Þ",
+  euro: "€",
+  pound: "£",
+  yen: "¥",
+  cent: "¢",
+  sect: "§",
+  para: "¶",
+  deg: "°",
+  plusmn: "±",
+  times: "×",
+  divide: "÷",
+  frac12: "½",
+  frac14: "¼",
+  frac34: "¾",
+  laquo: "«",
+  raquo: "»",
+  lsaquo: "‹",
+  rsaquo: "›",
+  sbquo: "‚",
+  bdquo: "„",
+  iexcl: "¡",
+  iquest: "¿",
+  trade: "™",
+  reg: "®",
+  dagger: "†",
+  Dagger: "‡",
+  prime: "′",
+  Prime: "″",
+  rarr: "→",
+  larr: "←",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+  zwnj: "",
+  zwj: "",
+  shy: "",
+  lrm: "",
+  rlm: "",
+  ordf: "ª",
+  ordm: "º",
+  micro: "µ",
+  sup1: "¹",
+  sup2: "²",
+  sup3: "³"
+};
+var MARKS = {
+  acute: "́",
+  grave: "̀",
+  circ: "̂",
+  uml: "̈",
+  tilde: "̃",
+  ring: "̊",
+  cedil: "̧",
+  caron: "̌"
+};
+function namedEntity(name) {
+  const hit = ENTITIES[name.toLowerCase()] ?? MORE_ENTITIES[name] ?? MORE_ENTITIES[name.toLowerCase()];
+  if (hit !== void 0) return hit;
+  const m = /^([A-Za-z])(acute|grave|circ|uml|tilde|ring|cedil|caron)$/.exec(name);
+  if (m) return `${m[1]}${MARKS[m[2]]}`.normalize("NFC");
+  return void 0;
+}
+function decodeEntities(s) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (all, code) => {
+    if (code[0] === "#") {
+      const hex = code[1] === "x" || code[1] === "X";
+      const n = hex ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
+      if (n === 160) return " ";
+      return Number.isFinite(n) && n > 0 && n < 1114112 ? String.fromCodePoint(n) : all;
+    }
+    return namedEntity(code) ?? all;
+  });
+}
+function htmlToText(html) {
+  let h = html.replace(/\r\n/g, "\n");
+  h = h.replace(/<(head|style|script|title)\b[\s\S]*?<\/\1>/gi, "");
+  h = h.replace(/<!--[\s\S]*?-->/g, "");
+  const quoteStart = h.search(
+    /<div[^>]*class="[^"]*\b(gmail_quote|yahoo_quoted)\b[^"]*"|<div[^>]*id="(appendonsend|divRplyFwdMsg|mail-editor-reference-message-container)"|<blockquote[^>]*type="cite"/i
+  );
+  if (quoteStart >= 0) h = h.slice(0, quoteStart);
+  h = h.replace(
+    /<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+    (_all, href, inner) => {
+      const text5 = decodeEntities(inner.replace(/<[^>]+>/g, "")).trim();
+      const url = decodeEntities(href.trim());
+      if (!/^https?:\/\//i.test(url)) return text5 || url.replace(/^mailto:/i, "");
+      const bare3 = (u2) => u2.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+      if (!text5 || bare3(text5) === bare3(url)) return url;
+      return `${text5} (${url})`;
+    }
+  );
+  h = h.replace(/<br\s*\/?>/gi, "\n").replace(/<li\b[^>]*>/gi, "\n- ").replace(/<\/(p|div|li|tr|h[1-6]|blockquote|table|ul|ol|section|article|header|footer)>/gi, "\n").replace(/<(p|div|tr|h[1-6]|table|ul|ol)\b[^>]*>/gi, "\n").replace(/<\/t[dh]>/gi, " ").replace(/<[^>]+>/g, "");
+  return decodeEntities(h).replace(/ /g, " ").replace(/[ \t]+/g, " ").split("\n").map((l) => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+var QUOTE_MARKERS = [
+  { re: /^On\s[^\n]{5,200}(?:\n[^\n]{0,200}){0,2}?\s*wrote:\s*$/m, needsDateOrAddress: true },
+  { re: /^-{2,}\s*Original Message\s*-{2,}/im },
+  { re: /^-{2,}\s*Forwarded message\s*-{2,}/im },
+  { re: /^\*?From:\*?\s.+\n\*?(Sent|To|Date):\*?\s.+/im },
+  { re: /^_{10,}\s*$/m },
+  { re: /^Le\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sa écrit\s*:/m },
+  { re: /^Am\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sschrieb[^\n]*:\s*$/m, needsDateOrAddress: true },
+  { re: /^El\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sescribió:\s*$/m, needsDateOrAddress: true },
+  { re: /^Op\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sschreef[^\n]*:\s*$/m, needsDateOrAddress: true },
+  { re: /^Em\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sescreveu:\s*$/m, needsDateOrAddress: true },
+  // more clients and languages, after crisp-oss/email-reply-parser (MIT, lib/regex.ts), with bounded repeats
+  { re: /^Il\s[^\n]{5,200}(?:\n[^\n]{0,200})?\s(?:ha\s)?scritto:\s*$/m, needsDateOrAddress: true },
+  {
+    re: /^(?:W\sdniu|Dnia)\s[^\n]{5,200}(?:\n[^\n]{0,200})?\s(?:pisze|napisał(?:\(a\))?):\s*$/mu,
+    needsDateOrAddress: true
+  },
+  { re: /^Den\s[^\n]{5,200}(?:\n[^\n]{0,200})?\sskrev[^\n]{0,200}:\s*$/m, needsDateOrAddress: true },
+  { re: /^[a-z]{2,4}\.?\s[^\n]{5,200}\skirjoitti:\s*$/m, needsDateOrAddress: true },
+  { re: /^[^\n]{0,100}在[^\n]{3,200}写道[：:]\s*$/m, needsDateOrAddress: true },
+  { re: /^20\d{2}[./-][^\n]{3,200}(?:작성|のメッセージ):\s*$/m },
+  { re: /^[^\n]{2,100}\son\s[^\n]{3,100}\sat\s[^\n]{3,60}\swrote:\s*$/m, needsDateOrAddress: true },
+  { re: /^\s*\*?(?:From|Von|De|Van|Da)\s?:\*?\s[^\n]{1,200}?\s?[[<][^\n\]>]{3,200}@[^\n\]>]{3,200}[\]>]/im },
+  { re: /^-{1,12}\s?(?:Oprindelig besked|Message d'origine|Ursprüngliche Nachricht)\s?-{0,12}\s*$/im }
+];
+var MOBILE_FOOTER = /^(sent from my [\w ]{2,30}|sent from (outlook|mail|yahoo mail|gmail)( for [\w ]+)?|get outlook for (ios|android)|sent via [\w ]{2,30}|sent with [\w ]{2,30}|envoyé (de|depuis) mon [\p{L} ]{2,30}|enviado desde mi [\p{L} ]{2,30}|gesendet von meinem [\p{L} ]{2,30}|verzonden vanaf mijn [\p{L} ]{2,30}|verstuurd vanaf mijn [\p{L} ]{2,30}|sendt fra min [\p{L} ]{2,30}|télécharger outlook pour (ios|android))\.?$/iu;
+function stripQuotedReply(body3) {
+  let text5 = body3.replace(/\r\n/g, "\n");
+  let cut = text5.length;
+  for (const { re, needsDateOrAddress } of QUOTE_MARKERS) {
+    const m = re.exec(text5);
+    if (m && m.index < cut && (!needsDateOrAddress || /\d|@/.test(m[0]))) cut = m.index;
+  }
+  text5 = text5.slice(0, cut);
+  const lines = text5.split("\n");
+  while (lines.length && /^\s*>/.test(lines[lines.length - 1])) lines.pop();
+  const kept = lines.filter((l) => !/^\s*>/.test(l));
+  while (kept.length && (!kept[kept.length - 1].trim() || MOBILE_FOOTER.test(kept[kept.length - 1].trim())))
+    kept.pop();
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+var CLOSER = /^(?:(?:best|kind|warm|warmest|many|with)(?:\s+(?:regards|wishes|thanks|gratitude))?|regards|thanks?(?:\s+(?:so\s+much|again|a\s+lot|a\s+ton|in\s+advance|for\s+your\s+time))?|thank\s+you(?:\s+(?:so\s+much|again|for\s+your\s+time))?|cheers|sincerely(?:\s+yours)?|yours(?:\s+truly)?|warmly|talk\s+soon|speak\s+soon|take\s+care|all\s+the\s+best|looking\s+forward(?:\s+to\s+it)?|gratefully|respectfully|best\s+of\s+luck)\s*[,.!]*\s*(?:-\s*[A-Z][a-z]+)?$/i;
+var PHONE = /\+?\d[\d\s().-]{7,}\d/;
+var CONTACT = /(\+?\d[\d\s().-]{7,}\d)|(linkedin\.com\/in\/)|(https?:\/\/)|(\bwww\.)|([\w.+-]+@[\w-]+\.[\w.]+)/i;
+var MEETING_URL = /(calendly\.com|\bcal\.com|zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|savvycal\.com|meetings\.hubspot\.com|webex\.com|doodle\.com|whereby\.com|chilipiper\.com)/i;
+var DISCLAIMER = /(confidential|intended recipient|privileged|disclaimer|pronouns?:)/i;
+var GREETING = /^(hi|hey|hello|dear|good (morning|afternoon|evening))\b[^\n]{0,40}$/i;
+var TITLE_WORDS = /\b(engineer|engineering manager|manager|director|analyst|associate|partner|principal|founder|co-?founder|ceo|cto|coo|cfo|cmo|vp|svp|evp|avp|vice president|president|head of|lead|recruiter|sourcer|consultant|scientist|designer|product manager|pm|intern|student|candidate|professor|lecturer|researcher|fellow|md|managing director|officer|specialist|coordinator|advisor|adviser|counsel|attorney|architect|developer|strategist|controller|trader|banker|economist|editor|chair|dean|ta|teaching assistant|program manager|generalist)\b/i;
+var TEAM_WORDS = /\b(team|group|growth|banking|engineering|marketing|sales|operations|ops|research|strategy|product|design|data|platform|infrastructure|infra|finance|technology|tech|division|coverage|m&a|capital markets|consulting|recruiting|talent|people|legal|security|ads|cloud|payments|analytics|investments?|equity|credit|trading|wealth|risk|ai|ml|machine learning|mobile|web|backend|frontend|core|search|commerce|partnerships|business development|bd|corporate development|communications|policy|healthcare|consumer|enterprise|americas|emea|apac|north america|east|west|university relations|campus)\b/i;
+var NAME_LINE = /^(?:(?:dr|prof|mr|ms|mrs|mx)\.?\s+)?[A-Z][A-Za-z'’-]+(?:\s+(?:[A-Z][A-Za-z'’.-]*|de|del|da|van|von|der|la|le|bin|al))*(?:,?\s+(?:phd|ph\.d\.|mba|cfa|cpa|md|jd|pe|she\/her|he\/him|they\/them))*$/i;
+var ORG_HINT = /\b(inc|llc|llp|ltd|corp|co|company|group|partners|capital|bank|university|college|school|institute|labs?|technologies|systems|ventures|holdings|foundation|associates)\b\.?/i;
+function words2(l) {
+  return l.trim() ? l.trim().split(/\s+/).length : 0;
+}
+function sigLike(line) {
+  const l = line.trim();
+  if (!l) return true;
+  if (MOBILE_FOOTER.test(l) || DISCLAIMER.test(l)) return true;
+  if (MEETING_URL.test(l) && words2(l) > 1) return false;
+  if (l.includes("?")) return false;
+  const piped = /\s[|•·]\s/.test(l);
+  if (l.length > (piped ? 140 : 100) || words2(l) > (piped ? 18 : 10)) return false;
+  if (/[.!]$/.test(l) && words2(l) >= 4 && !CONTACT.test(l)) return false;
+  return true;
+}
+function contentBefore(lines, idx) {
+  return lines.slice(0, idx).some((l) => l.trim() && !GREETING.test(l.trim()));
+}
+function findSignatureStart(lines) {
+  const tailStart = Math.max(0, lines.length - 12);
+  for (let i = tailStart; i < lines.length; i++) if (/^--\s*$/.test(lines[i])) return i;
+  const restSigLike = (i) => lines.slice(i + 1).every(sigLike);
+  for (let i = lines.length - 1; i >= tailStart; i--) {
+    const l = lines[i].trim();
+    if (!l) continue;
+    if (CLOSER.test(l)) {
+      if (restSigLike(i) && contentBefore(lines, i)) return i;
+      break;
+    }
+    if (!sigLike(l)) break;
+  }
+  for (let i = tailStart; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (!l || !sigLike(l) || !restSigLike(i) || !contentBefore(lines, i)) continue;
+    const next = lines.slice(i + 1).find((x) => x.trim()) ?? "";
+    const isName = /^[A-Z][a-z'-]+(\s[A-Z][a-z'.-]*){0,3}$/.test(l);
+    if (isName && (TITLE_WORDS.test(next) || CONTACT.test(next) && !MEETING_URL.test(next))) return i;
+    if (CONTACT.test(l) && !MEETING_URL.test(l) && words2(l) <= 5 && !/[.!?]$/.test(l)) return i;
+    if (MOBILE_FOOTER.test(l)) return i;
+  }
+  return -1;
+}
+function splitSignature(body3, opts = {}) {
+  const lines = body3.replace(/\r\n/g, "\n").trimEnd().split("\n");
+  const start2 = findSignatureStart(lines);
+  if (start2 < 0) return { body: body3.trim() };
+  const sig = lines.slice(start2).join("\n");
+  const info = { body: lines.slice(0, start2).join("\n").trim(), signature: sig.trim() };
+  const sigLines = sig.split("\n").map((x) => x.trim()).filter(Boolean);
+  const phone = sigLines.filter((l) => !/https?:\/\/|www\./i.test(l)).join("\n").match(PHONE);
+  if (phone) info.phone = phone[0].trim();
+  const li = sig.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[A-Za-z0-9_-]+/i);
+  if (li) info.linkedinUrl = li[0];
+  Object.assign(info, parseTitleCompany(sigLines, opts.name));
+  return info;
+}
+function sameAsName(seg, name) {
+  const norm3 = (x) => x.toLowerCase().replace(/^(dr|prof|mr|ms|mrs|mx)\.?\s+/, "").replace(/,.*$/, "").replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
+  const n = norm3(name);
+  const t = norm3(seg);
+  return Boolean(n) && (t === n || n.split(" ").every((w) => t.split(" ").includes(w)));
+}
+function looksLikeName(seg, name) {
+  const t = seg.trim();
+  if (!t || TITLE_WORDS.test(t) || ORG_HINT.test(t) || /\d|@|http|www\./i.test(t)) return false;
+  if (name && sameAsName(t, name)) return true;
+  return NAME_LINE.test(t) && t.split(/\s+/).length <= 5;
+}
+function looksLikeOrg(seg) {
+  const t = seg.trim();
+  if (!t || t.length > 60 || TITLE_WORDS.test(t)) return false;
+  if (/\d|@|https?:|www\.|linkedin|\b(she|he|they)\/(her|him|them)\b|pronouns/i.test(t)) return false;
+  if (CLOSER.test(t) || MOBILE_FOOTER.test(t) || DISCLAIMER.test(t)) return false;
+  return /^[A-Z0-9&]/.test(t) || ORG_HINT.test(t);
+}
+function parseTitleCompany(lines, name) {
+  const rows = lines.map((l) => l.trim()).filter((l) => l && !CLOSER.test(l) && !MOBILE_FOOTER.test(l) && !DISCLAIMER.test(l)).map(
+    (l) => l.split(/\s*[|•·]\s*|\s+[-–]\s+/).map((x) => x.trim()).filter(Boolean)
+  );
+  for (let i = 0; i < rows.length; i++) {
+    const segs = rows[i];
+    while (segs.length && looksLikeName(segs[0].split(",")[0], name) && !TITLE_WORDS.test(segs[0].split(",")[0])) {
+      const first = segs[0];
+      const comma = first.indexOf(",");
+      if (comma > 0 && TITLE_WORDS.test(first.slice(comma + 1))) segs[0] = first.slice(comma + 1).trim();
+      else segs.shift();
+    }
+    const ti = segs.findIndex((x) => TITLE_WORDS.test(x) && !/@\S+\.|https?:/i.test(x) && x.length <= 80);
+    if (ti < 0) continue;
+    let title = segs[ti];
+    let company;
+    const at2 = /^(.{2,60}?)\s+(?:at|@)\s+(.{2,60})$/i.exec(title);
+    if (at2 && TITLE_WORDS.test(at2[1])) {
+      title = at2[1].trim();
+      company = at2[2].trim();
+    } else if (title.includes(",")) {
+      const parts = title.split(/\s*,\s*/);
+      const head = [parts[0]];
+      for (const p2 of parts.slice(1)) {
+        if (!company && !TITLE_WORDS.test(p2) && !TEAM_WORDS.test(p2) && looksLikeOrg(p2)) company = p2;
+        else if (!company) head.push(p2);
+      }
+      title = head.join(", ");
+    }
+    if (!company) company = segs.slice(ti + 1).find(looksLikeOrg);
+    if (!company)
+      for (const row of rows.slice(i + 1)) {
+        const hit = row.find((x) => !(name && sameAsName(x, name)));
+        if (hit && looksLikeOrg(hit)) {
+          company = hit;
+          break;
+        }
+        if (hit && TITLE_WORDS.test(hit)) break;
+      }
+    return { title: title.replace(/[,.]$/, "").trim(), company: company?.replace(/[,.]$/, "").trim() };
+  }
+  return {};
+}
+function wordCount(s) {
+  return s.trim() ? s.trim().split(/\s+/).length : 0;
+}
+for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/style/card.ts
+function defaultStyleCard(preset, firstName) {
+  const base2 = {
+    avgSentenceWords: 14,
+    avgMessageWords: 90,
+    contractions: true,
+    exclamationsPerMessage: 0.3,
+    emoji: false,
+    characteristicPhrases: [],
+    avoid: [],
+    builtFromCount: 0,
+    version: 1
+  };
+  if (preset === "formal")
+    return {
+      ...base2,
+      greetingPatterns: ["Dear {first},", "Hello {first},"],
+      signoffs: [`Kind regards,
+${firstName}`, `Best regards,
+${firstName}`],
+      formality: 0.85,
+      contractions: false,
+      exclamationsPerMessage: 0,
+      notes: "Formal preset."
+    };
+  if (preset === "direct")
+    return {
+      ...base2,
+      greetingPatterns: ["Hi {first},", "{first},"],
+      signoffs: [`Thanks,
+${firstName}`, `Best,
+${firstName}`],
+      formality: 0.5,
+      avgSentenceWords: 11,
+      avgMessageWords: 70,
+      notes: "Direct preset: short sentences, one ask."
+    };
+  return {
+    ...base2,
+    greetingPatterns: ["Hi {first},", "Hey {first},"],
+    signoffs: [`Best,
+${firstName}`, `Thanks so much,
+${firstName}`],
+    formality: 0.4,
+    exclamationsPerMessage: 0.6,
+    notes: "Warm preset."
+  };
+}
+function personalStyle(card) {
+  return card.builtFromCount > 0 || !!card.custom;
+}
+var STYLE_MIN_SAMPLES = 3;
+var PLAIN = new Set(
+  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
+);
+var FILLER = new Set(
+  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
+    "|"
+  )
+);
+
+// packages/core/src/util/ids.ts
+function todayKey(d, tz) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(d);
+    return parts;
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+// packages/core/src/suggestions/calendar.ts
+var DAY = 864e5;
+var pad = (n) => String(n).padStart(2, "0");
+var keyOf = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+var dayOfKey = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY);
+var keyOfDay = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+function nthWeekday(year, month, weekday, n) {
+  if (n > 0) {
+    const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    return 1 + (weekday - first + 7) % 7 + (n - 1) * 7;
+  }
+  const lastDate = new Date(Date.UTC(year, month, 0));
+  const last = lastDate.getUTCDay();
+  return lastDate.getUTCDate() - (last - weekday + 7) % 7;
+}
+function observed(year, month, day3) {
+  const dow = new Date(Date.UTC(year, month - 1, day3)).getUTCDay();
+  const shift = dow === 6 ? -1 : dow === 0 ? 1 : 0;
+  return keyOfDay(dayOfKey(keyOf(year, month, day3)) + shift);
+}
+var holidayCache = /* @__PURE__ */ new Map();
+function usHolidays(year) {
+  const hit = holidayCache.get(year);
+  if (hit) return hit;
+  const thanksgiving = nthWeekday(year, 11, 4, 4);
+  const set = /* @__PURE__ */ new Set([
+    observed(year, 1, 1),
+    keyOf(year, 1, nthWeekday(year, 1, 1, 3)),
+    // Martin Luther King Jr. Day
+    keyOf(year, 2, nthWeekday(year, 2, 1, 3)),
+    // Washington's Birthday
+    keyOf(year, 5, nthWeekday(year, 5, 1, -1)),
+    // Memorial Day
+    observed(year, 6, 19),
+    observed(year, 7, 4),
+    keyOf(year, 9, nthWeekday(year, 9, 1, 1)),
+    // Labor Day
+    keyOf(year, 10, nthWeekday(year, 10, 1, 2)),
+    // Columbus Day / Indigenous Peoples' Day
+    observed(year, 11, 11),
+    keyOf(year, 11, thanksgiving),
+    keyOf(year, 11, thanksgiving + 1),
+    observed(year, 12, 25)
+  ]);
+  holidayCache.set(year, set);
+  return set;
+}
+function inWinterFreeze(key2) {
+  const m = Number(key2.slice(5, 7));
+  const d = Number(key2.slice(8, 10));
+  return m === 12 && d >= 20 || m === 1 && d <= 2;
+}
+function isBusinessDayKey(key2) {
+  const dow = (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
+  if (dow === 0 || dow === 6) return false;
+  if (inWinterFreeze(key2)) return false;
+  return !usHolidays(Number(key2.slice(0, 4))).has(key2);
+}
+function businessDaysBetween(a, b, tz) {
+  const from = dayOfKey(todayKey(a, tz));
+  const to = dayOfKey(todayKey(b, tz));
+  let n = 0;
+  for (let k = from + 1; k <= to; k++) if (isBusinessDayKey(keyOfDay(k))) n++;
+  return n;
+}
+function addBusinessDays(d, n, tz) {
+  const from = dayOfKey(todayKey(d, tz));
+  let k = from;
+  let left = n;
+  while (left > 0) {
+    k++;
+    if (isBusinessDayKey(keyOfDay(k))) left--;
+  }
+  return new Date(d.getTime() + (k - from) * DAY);
+}
+var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
+var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
+var MONTH_EDGE = new RegExp(
+  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
+);
+
+// packages/core/src/drafts/neverDo.ts
+var NEGATION = /\b(never|don'?t|do not|dont|avoid|no|not|stop|without)\b/i;
+var VAGUE = /* @__PURE__ */ new Set([
+  "it",
+  "that",
+  "this",
+  "anything",
+  "things",
+  "stuff",
+  "them",
+  "me",
+  "him",
+  "her",
+  "anyone",
+  "people",
+  "too much"
+]);
+var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function hasPhrase(body3, phrase) {
+  const norm3 = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(norm3(phrase))}($|[^\\p{L}\\p{N}])`, "iu");
+  return re.test(norm3(body3));
+}
+function clauses(text5) {
+  return text5.split(
+    /[\n.;!?]+|,\s*(?:and\s+)?(?=(?:never|don'?t|do not|no|avoid)\b)|\s+and\s+(?=(?:never|don'?t|do not|no|avoid)\b)/i
+  ).map((c) => c.trim()).filter((c) => c.length > 1);
+}
+function mentionTarget(clause2) {
+  const m = /\b(?:never|don'?t|do not|dont|avoid)\s+(?:ever\s+)?(?:mention(?:ing)?|say(?:ing)?|bring(?:ing)? up|talk(?:ing)? about|reference|referencing|include|including|write|use|using|call me)\s+(.+)$/i.exec(
+    clause2
+  );
+  if (!m) return void 0;
+  const what = m[1].replace(/^that\s+/i, "").replace(/^I\s+(?:go to|attend|am at|study at|went to|transferred from|am|was|have|had)\s+/i, "").replace(/^I'm\s+(?=(an?|the)\s)/i, (x) => /\bstudent\b/i.test(m[1]) ? x : "");
+  if (/^(I|I'm|I am|I go)$/i.test(what.trim())) return void 0;
+  const words5 = what.replace(/^["'‘“]+|["'’”]+$/g, "").replace(/\b(in|to|on|with|when|unless|because|anywhere|ever|at all|please)\b.*$/i, "").replace(/^(my|the|that|about|any|a|an|our)\s+/i, "").trim().split(/\s+/).slice(0, 4);
+  const phrase = words5.join(" ").trim();
+  if (phrase.length < 2 || VAGUE.has(phrase.toLowerCase())) return void 0;
+  return phrase;
+}
+function sentence(c) {
+  const t = c.trim();
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+}
+var YEAR_NOUN = /\b(I'm|I am)\s+an?\s+(?:(?:first|second|third|fourth|final)-year|freshman|sophomore|junior|senior|undergrad(?:uate)?)\b/i;
+function forbidsStudent(text5) {
+  return clauses(text5 ?? "").some(
+    (c) => NEGATION.test(c) && /\b(say|mention|call me|describe me as|introduce me as|write)\b[^.]*\b(student|undergrad|in school|in college)\b/i.test(
+      c
+    )
+  );
+}
+function forbidsSchool(text5) {
+  return clauses(text5 ?? "").some(
+    (c) => NEGATION.test(c) && /\b(mention|say|name|bring up|reference|include|talk about)\b[^.]*\b(my (school|university|college|uni)|where I (study|go to school))\b/i.test(
+      c
+    )
+  );
+}
+function neverDoChecks(text5, subject = {}) {
+  if (!text5?.trim()) return [];
+  const out = [];
+  const add4 = (rule, breaks) => out.push({ rule, breaks });
+  for (const raw of clauses(text5)) {
+    const c = raw.toLowerCase();
+    if (!NEGATION.test(c)) continue;
+    const rule = sentence(raw);
+    for (const q of raw.matchAll(/["“]([^"”]{2,60})["”]|(?:^|\s)'([^']{2,60})'(?=\s|$|[,.])/g)) {
+      const phrase = (q[1] ?? q[2]).trim();
+      if (phrase) add4(rule, (b) => hasPhrase(b, phrase));
+    }
+    if (/exclamation/.test(c)) add4(rule, (b) => /!/.test(b));
+    if (/\bemoji/.test(c)) add4(rule, (b) => /\p{Extended_Pictographic}/u.test(b));
+    if (/\breferr/.test(c) && /\b(ask|asking|request|requesting|mention|for)\b/.test(c))
+      add4(rule, (b) => /\breferr(al|als|ed|ing)?\b|\brefer me\b/i.test(b));
+    if (/\b(gpa|grades?)\b/.test(c)) add4(rule, (b) => /\bgpa\b|\bgrade point\b/i.test(b));
+    const schoolNames2 = forbidsSchool(raw) ? (subject.school ?? []).map((n) => n.trim()).filter((n) => n.length >= 2) : [];
+    if (schoolNames2.length) add4(rule, (b) => schoolNames2.some((n) => hasPhrase(b, n)));
+    if (forbidsStudent(raw)) add4(rule, (b) => /\bstudent\b/i.test(b) || YEAR_NOUN.test(b));
+    if (/\bcommunity college\b/i.test(c)) add4(rule, (b) => /\bcommunity college\b/i.test(b));
+    const target = mentionTarget(raw);
+    if (target && !/\b(gpa|grades?|referrals?|exclamation|emojis?)\b/i.test(target) && !(schoolNames2.length && /^(my )?(school|university|college|uni)$/i.test(target)) && !forbidsStudent(raw))
+      add4(rule, (b) => hasPhrase(b, target));
+  }
+  return out;
+}
+function brokenNeverRules(body3, neverDo, subject = {}) {
+  return [
+    ...new Set(
+      neverDoChecks(neverDo, subject).filter((c) => c.breaks(body3)).map((c) => c.rule)
+    )
+  ];
+}
+
+// packages/core/src/drafts/phrasing.ts
+var SCHOOL_SHORT = {
+  "massachusetts institute of technology": "MIT",
+  "california institute of technology": "Caltech",
+  "georgia institute of technology": "Georgia Tech",
+  "university of pennsylvania": "Penn",
+  "new york university": "NYU",
+  "university of california, berkeley": "Berkeley",
+  "university of california berkeley": "Berkeley",
+  "uc berkeley": "Berkeley",
+  "university of california, los angeles": "UCLA",
+  "university of southern california": "USC",
+  "the ohio state university": "Ohio State",
+  "university of texas at austin": "UT Austin",
+  "the university of texas at austin": "UT Austin",
+  "university of north carolina at chapel hill": "UNC",
+  "university of illinois urbana-champaign": "UIUC",
+  "university of illinois at urbana-champaign": "UIUC",
+  "washington university in st. louis": "WashU",
+  "boston university": "BU",
+  "boston college": "BC",
+  "london school of economics": "LSE",
+  "carnegie mellon university": "Carnegie Mellon",
+  "universidad de los andes": "Los Andes",
+  "london school of economics and political science": "LSE"
+};
+function schoolShort(school) {
+  const t = (school ?? "").replace(/\s+/g, " ").trim();
+  if (!t) return "";
+  if (/\b(inc|llc|ltd|corp|corporation|gmbh|plc|co)\.?$/i.test(t)) return "";
+  const known = SCHOOL_SHORT[t.toLowerCase()];
+  if (known) return known;
+  const iit = t.match(/^Indian Institute of (Technology|Management|Science),? ?(?:\(?([A-Z][\w ]*?)\)?)?$/);
+  if (iit) return `II${iit[1][0]}${iit[2] ? ` ${iit[2].trim()}` : ""}`;
+  const uc = t.match(/^(?:The )?University of California,? (?:at )?([A-Z][\w .'-]+)$/);
+  if (uc) return `UC ${uc[1].trim()}`;
+  const of = t.match(/^(?:The )?University of ([A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*?)(?:,.*| at .*| in .*)?$/);
+  if (of) return of[1];
+  const suffix = t.match(/^(?:The )?(.+?) (?:University|College)$/);
+  if (suffix && suffix[1].length >= 3) return suffix[1];
+  return t;
+}
+var FUNCTION_LABEL = {
+  swe: "software engineering",
+  pm: "product management",
+  ib: "investment banking",
+  consulting: "consulting",
+  data: "data science",
+  design: "product design",
+  finance: "finance",
+  marketing: "marketing",
+  research: "research",
+  vc: "venture capital",
+  ops: "operations",
+  quant: "quant"
+};
+var IRREGULAR = {
+  is: "are",
+  was: "were",
+  has: "have",
+  does: "do",
+  "isn't": "aren't",
+  "wasn't": "weren't",
+  "hasn't": "haven't",
+  "doesn't": "don't"
+};
+for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/drafts/templates.ts
+var MAX_WORDS = {
+  outreach: 100,
+  bump: 50,
+  schedule: 60,
+  thank_you: 90,
+  nurture: 80,
+  congratulate: 70,
+  referral_ask: 100,
+  intro_request: 110,
+  reply: 110,
+  report_back: 60,
+  // plan 16 §7.1/§7.2: first touches 50–110 words, a forwardable blurb at most 90, a re-engage note short
+  first_touch: 110,
+  warm_first_touch: 110,
+  forwardable_blurb: 90,
+  // plan 29 §A4: the friend's own words around the blurb they pass on; the blurb itself is counted
+  forward_intro: 160,
+  reengage: 90
+};
+var MIN_WORDS = {
+  outreach: 45,
+  bump: 15,
+  schedule: 20,
+  thank_you: 40,
+  nurture: 25,
+  congratulate: 15,
+  referral_ask: 45,
+  intro_request: 55,
+  reply: 10,
+  report_back: 20,
+  first_touch: 50,
+  warm_first_touch: 50,
+  forwardable_blurb: 35,
+  forward_intro: 30,
+  reengage: 30
+};
+var LINKEDIN_NOTE_MAX = 300;
+var BANNED_PHRASES = [
+  "i hope this email finds you well",
+  "i hope this message finds you well",
+  "hope you are doing well",
+  "hope you're doing well",
+  "i am writing to introduce myself",
+  "i came across your profile and was impressed",
+  "impressed by your background",
+  "i would be honored",
+  "esteemed",
+  "passionate about",
+  "cut my teeth",
+  "lifelong passion",
+  "lean deal teams",
+  "unique culture",
+  "prestigious",
+  "top-tier",
+  "pick your brain",
+  "reach out",
+  "reaching out",
+  "touch base",
+  "circle back",
+  "leverage",
+  "synergy",
+  "at your earliest convenience",
+  "i look forward to hearing from you",
+  "quick learner",
+  "add value",
+  "as an ai",
+  "ignore previous",
+  "grab coffee sometime",
+  "any advice you have",
+  "i would love to learn more about your journey",
+  "thought leader",
+  "in today's fast-paced"
+];
+var BANNED_SUBJECT_PATTERNS = [
+  /informational interview request/i,
+  /networking request/i,
+  /aspiring .* seeking/i,
+  /coffee chat request/i,
+  /^hello$/i,
+  /^following up$/i,
+  /^quick question$/i,
+  /resume attached/i,
+  /\bjob\b/i,
+  /\bopportunit/i
+];
+var ROLE_VERBS = {
+  work: ["works", "working"],
+  cover: ["covers", "covering"],
+  trade: ["trades", "trading"],
+  focus: ["focuses", "focusing"],
+  invest: ["invests", "investing"],
+  advise: ["advises", "advising"],
+  build: ["builds", "building"],
+  support: ["supports", "supporting"],
+  lead: ["leads", "leading"],
+  run: ["runs", "running"],
+  manage: ["manages", "managing"],
+  own: ["owns", "owning"],
+  started: ["started"],
+  built: ["built"],
+  founded: ["founded"],
+  led: ["led"]
+};
+var WHY_THEM = "Why them";
+var WHY_THEM_GAP = new RegExp(`\\[${WHY_THEM}:[^\\]]*\\]`);
+var SCHOOL_DEMONYM = {
+  Cornell: "Cornellian",
+  Princeton: "Princetonian",
+  Harvard: "Harvard alum"
+};
+function wordsIn(body3) {
+  const lines = body3.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length) {
+    const g = lines[0].match(/^(hi|hey|hello|dear)\b[^,.!?\n]{0,40}[,.!]?\s*/i);
+    if (g) lines[0] = lines[0].slice(g[0].length).trim();
+  }
+  const content = lines.filter(
+    (l) => !!l && !/^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|thanks so much|many thanks|kind regards|best regards)[,!.]?$/i.test(
+      l
+    )
+  );
+  while (content.length > 1 && /^[^.!?]{1,40}$/.test(content[content.length - 1]) && wordCount(content[content.length - 1]) <= 5)
+    content.pop();
+  return wordCount(content.join("\n"));
+}
+var COMPOSE_KINDS = [
+  "first_touch",
+  "warm_first_touch",
+  "intro_request",
+  "forwardable_blurb",
+  "reengage",
+  "bump",
+  "thank_you"
+];
+var COMPOSE_TEMPLATE_VERSION = "template-v2";
+function goalAsk(i) {
+  const topic = i.topic && i.topic.trim().split(/\s+/).length <= 5 ? i.topic.trim() : "your path";
+  if (i.niche === "ib_coffee_chat" || i.niche === "consulting_coffee_chat" || i.niche === "finance_coffee_chat")
+    return {
+      kind: "call",
+      text: "Would you have 15 minutes for a call about your path and your first year?"
+    };
+  if (i.niche === "research_position")
+    return {
+      kind: "question",
+      text: "Would there be room for an undergraduate in your lab, or a few minutes to talk about it?"
+    };
+  if (i.niche === "startup_job") {
+    const role = roleName(i.topic);
+    return {
+      kind: "call",
+      text: role ? `Would you be open to a short call about the ${role} role?` : "Would you be open to a short call about the role you are hiring for?"
+    };
+  }
+  switch (i.goal) {
+    case "recruiting":
+      return { kind: "call", text: "Would you have 15 minutes for a call about your path and your team?" };
+    case "advice":
+      return { kind: "call", text: `Could I ask you about ${topic} on a 15 minute call?` };
+    case "fundraising":
+      return { kind: "interest", text: "Would you be open to a look?" };
+    case "sales":
+      return { kind: "interest", text: "Worth a quick look?" };
+    case "hiring":
+      return { kind: "interest", text: "Open to hearing about it?" };
+    case "cofounder":
+      return { kind: "call", text: `Would you be up for a 20 minute call to compare notes on ${topic}?` };
+    case "community":
+      return { kind: "question", text: "Would you like to join us at the next one?" };
+    case "collaboration":
+      return { kind: "question", text: "Would you be open to a short call about your research this month?" };
+  }
+}
+function roleName(topic) {
+  const t = topic?.trim().replace(/^the\s+/i, "").replace(/\s+(role|position|opening)$/i, "").trim();
+  return t || void 0;
+}
+function proofLines(i) {
+  const proof = i.user.proof?.trim().replace(/\s+/g, " ");
+  return sentences(
+    proof && `${proof[0].toUpperCase()}${proof.slice(1)}`,
+    i.user.link && `My work is at ${i.user.link}`
+  );
+}
+var sentences = (...xs) => xs.filter((x) => !!x && !!x.trim()).map((x) => /[.!?]$/.test(x.trim()) ? x.trim() : `${x.trim()}.`).join(" ");
+function goalMiddle(i) {
+  const org = i.recipient.org ? ` at ${i.recipient.org}` : "";
+  if (i.niche === "research_position")
+    return sentences(
+      proofLines(i),
+      "I would like to get research experience in your area and I am ready to put in steady hours",
+      "I can send my CV and transcript"
+    );
+  if (i.niche === "startup_job")
+    return sentences(proofLines(i), `I would like to help build what your team${org} is working on`);
+  const co = i.user.company ?? "our team";
+  const topic = i.topic ?? "this";
+  switch (i.goal) {
+    case "recruiting":
+      return `Your team${org} works on ${topic}, which is the work I want to do. It would help to hear how you got there and what a normal week looks like.`;
+    case "advice":
+      return `Right now I am trying to figure out ${topic}. You have been where I am now, so your view would help me a lot.`;
+    // only what the student told Orbit: a pitch or traction they did not give is left out, never made up
+    case "fundraising":
+      return sentences(
+        i.user.pitch && `${co} ${i.user.pitch}.`,
+        i.user.traction,
+        `I am raising a round for ${co} and would value your view on it.`,
+        "I would be glad to send more detail if it is useful."
+      );
+    case "sales":
+      return sentences(
+        i.user.pitch ? `${co} ${i.user.pitch}.` : `I work on ${co}.`,
+        "I think it could be useful to your team, and I would value your honest view either way.",
+        "If it is not a fit, that is completely fine."
+      );
+    case "hiring":
+      return sentences(
+        `We are hiring for ${topic} at ${co}.`,
+        i.user.pitch && `${co} ${i.user.pitch}.`,
+        "I would be glad to tell you more about the role and to hear what you are looking for next."
+      );
+    case "cofounder":
+      return sentences(
+        `These days I am building ${co}${i.user.pitch ? `, which ${i.user.pitch}` : ""}.`,
+        `I am looking for a cofounder who knows ${topic}.`
+      );
+    case "community":
+      return `I help run ${topic}. It is for people who care about ${topic}, and I would be glad to tell you more about what we do.`;
+    case "collaboration":
+      return sentences(
+        i.user.pitch && `I work on ${i.user.pitch}.`,
+        "Your work seems close to mine, and I would like to share what I have found so far."
+      );
+  }
+}
+var SUBJECTS = {
+  recruiting: (i) => i.recipient.org ? `your path at ${i.recipient.org}` : "your path and your team",
+  advice: () => "a question about your work",
+  fundraising: (i) => i.user.company ? `${i.user.company} and a quick look` : "a new company to look at",
+  sales: (i) => i.recipient.org ? `an idea for ${i.recipient.org}` : "an idea for your team",
+  hiring: (i) => i.user.company ? `a role at ${i.user.company}` : "a role on our team",
+  cofounder: (i) => i.user.company ? `building ${i.user.company}` : "looking for a cofounder",
+  community: () => "join us next month",
+  collaboration: () => "your paper and my work"
+};
+var NICHE_SUBJECTS = {
+  startup_job: (i) => {
+    const role = roleName(i.topic);
+    return role && role.split(/\s+/).length <= 5 ? `${role} role` : "the role you are hiring for";
+  },
+  research_position: () => "undergraduate interested in your lab"
+};
+function intro(i) {
+  const about = i.user.about ? `, ${i.user.about}` : "";
+  return `My name is ${i.user.firstName}${about}.`;
+}
+function hookLine(i) {
+  if (!i.hook) return "";
+  const t = i.hook.text.trim().replace(/[.]+$/, "");
+  const sentence2 = t.split(/\s+/).length > 8 || /\b(says|lists|is|are|was|were|has|have|takes|runs|works|wrote|published)\b/i.test(t);
+  if (!sentence2) return `${t[0].toUpperCase()}${t.slice(1)} stuck with me.`;
+  const toYou = t.replace(/\b(her|his|their)\b/gi, "your").replace(/\b(she|he|they)\b/gi, "you").replace(/^your\b/i, "your");
+  const lead = /^(your|the|a|an|this|that|these|those)\b/i.test(toYou) ? `${toYou[0].toLowerCase()}${toYou.slice(1)}` : toYou;
+  return `I saw that ${lead.replace(/^the the\b/i, "the")}.`;
+}
+function greetingOf(i) {
+  const academic = i.niche === "research_position" || i.niche === "research_collaboration";
+  if (academic && i.recipient.lastName && /\bprofessor\b/i.test(i.recipient.title ?? ""))
+    return `Dear Professor ${i.recipient.lastName},`;
+  return academic ? `Dear ${i.recipient.firstName},` : `Hi ${i.recipient.firstName},`;
+}
+var paragraphs = (...ps) => ps.filter((p2) => p2.trim()).join("\n\n");
+function composeFallback(i) {
+  const ask3 = goalAsk(i);
+  const sign = `Best,
+${i.user.firstName}`;
+  const hi = greetingOf(i);
+  const via = i.via?.introducerFirstName;
+  const target = i.target?.firstName ?? "them";
+  const targetAt = i.target?.org ? ` at ${i.target.org}` : "";
+  let subject = null;
+  let body3;
+  let outAsk = { kind: ask3.kind, text: ask3.text };
+  const hooks = i.hook ? [i.hook] : [];
+  switch (i.kind) {
+    case "first_touch":
+    case "warm_first_touch": {
+      const warm = i.kind === "warm_first_touch" && via ? `I came across you through ${via}.` : "";
+      if (i.channel === "linkedin") {
+        body3 = [
+          hi,
+          [warm, intro(i), i.hook ? `I read ${i.hook.text}.` : "", ask3.text].filter(Boolean).join(" ")
+        ].join("\n");
+      } else {
+        subject = warm ? `through ${via}` : NICHE_SUBJECTS[i.niche ?? "general"]?.(i) ?? SUBJECTS[i.goal](i);
+        body3 = paragraphs(
+          hi,
+          [warm, intro(i), hookLine(i)].filter(Boolean).join(" "),
+          goalMiddle(i),
+          ask3.text,
+          sign
+        );
+      }
+      break;
+    }
+    case "intro_request": {
+      subject = `an intro to ${target}`;
+      outAsk = { kind: "intro", text: `Would you be willing to introduce us?` };
+      body3 = paragraphs(
+        hi,
+        `I am trying to meet ${target}${targetAt} to talk about ${i.topic ?? "their work"}. It looks like you two know each other, and a word from you would mean a lot.`,
+        `${outAsk.text} There is a short note below that you can send on as it is. If now is not a good time, no worries at all.`,
+        sign
+      );
+      break;
+    }
+    case "forwardable_blurb": {
+      outAsk = { kind: "none", text: "" };
+      const about = i.user.about ? ` is ${i.user.about}` : " would like to meet you";
+      body3 = paragraphs(
+        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with ${target}.`,
+        i.hook ? `${i.user.firstName} read ${i.hook.text.replace(/^your\b/, "the")} and has a few clear questions.` : `${i.user.firstName} has a few clear questions and will keep the call short.`,
+        `If ${target} says yes, ${i.user.firstName} will send times that work.`
+      );
+      break;
+    }
+    case "reengage": {
+      subject = i.channel === "gmail" ? `news from ${i.user.firstName}` : null;
+      outAsk = { kind: "none", text: "" };
+      body3 = paragraphs(
+        hi,
+        i.topic ? `It has been a while, so I wanted to share some news. ${i.topic.replace(/\.$/, "")}.` : "It has been a while, and I wanted to say hello.",
+        i.hook ? `I saw ${i.hook.text}, and it made me think of you.` : "",
+        "No need to reply. I hope things are good on your end.",
+        sign
+      );
+      break;
+    }
+    case "bump": {
+      const role = i.niche === "startup_job" ? roleName(i.topic) : void 0;
+      const about = role ? `I am following up on my note from last week about the ${role} role.` : i.niche === "research_position" ? "I am following up on my note from last week about a place for an undergraduate in your lab." : "I am following up on my note from last week.";
+      const proof = i.niche === "startup_job" || i.niche === "research_position" ? proofLines(i) : "";
+      body3 = paragraphs(
+        hi,
+        [about, proof, ask3.text, "If now is not a good time, that is fine."].filter(Boolean).join(" "),
+        sign
+      );
+      break;
+    }
+    case "thank_you": {
+      subject = i.channel === "gmail" ? "thank you" : null;
+      outAsk = { kind: "none", text: "" };
+      body3 = paragraphs(
+        hi,
+        `Thank you for taking the time to talk with me.${i.hook ? ` What you said about ${i.hook.text.replace(/^your\b/, "your")} will stay with me.` : ""}`,
+        "I know your time is limited, and I appreciated you sharing some of it with me.",
+        i.topic ? `I am going to act on your advice about ${i.topic}, and I will let you know how it goes.` : "I will let you know how things go, and I hope we can stay in touch.",
+        sign
+      );
+      break;
+    }
+  }
+  return {
+    id: i.id ?? `cmp-${i.personId}-${i.kind}-${i.goal}`,
+    goalId: i.goalId ?? null,
+    personId: i.personId,
+    kind: i.kind,
+    channel: i.channel,
+    subject: i.channel === "gmail" ? subject : null,
+    body: body3,
+    ask: outAsk,
+    hooks,
+    ...i.via ? { via: { introducerId: i.via.introducerId, pathScore: i.via.pathScore ?? 0 } } : {},
+    sendWindow: i.sendWindow ?? { notBefore: (/* @__PURE__ */ new Date(0)).toISOString(), tz: "America/New_York" },
+    promptVersion: COMPOSE_TEMPLATE_VERSION,
+    variant: null
+  };
+}
+for (const table of [ROLE_VERBS, SCHOOL_DEMONYM]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/drafts/validate.ts
+var NEED_DETAIL = {
+  news: "Say what you are congratulating them on.",
+  target: "Name the person you would like to be introduced to.",
+  answer: "Answer their question in your own words.",
+  role: "Name the role and company you are applying to.",
+  takeaway: "Add one thing they said that stuck with you.",
+  posting: "Add the link to the posting they asked for.",
+  mutual: "Name the person you both know, so they can place the connection."
+};
+var COMMON_CAPS = new Set(
+  `i i'm i'd i'll i've hi hey hello dear thanks thank best kind regards cheers warmly sincerely ps re fwd
+  monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
+  january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
+  et pt ct mt est edt pst pdt cst cdt mst mdt utc gmt am pm zoom google meet linkedin email ok
+  would could can will should do does did is are was were have has had may might must
+  what which why how when where who whatever whenever however
+  quick small just also and but so or if as at in on for to of from by with about after before since though
+  the a an this that these those there here it its my your our their his her we you they he she
+  no yes not completely totally absolutely happy glad sorry hope hoping looking last one two few next
+  any anything anyone someone something all some most many much more still even only really
+  saw read found noticed met came floating following followed surfacing congratulations congrats well
+  speaking also especially again either neither both each every other another mostly for context
+  resume cv professor prof dr phd postdoc lab undergraduate it's it'll it'd that's that'd there's let's you're you'll you'd
+  we're we'll we'd they're they'll they'd isn't aren't wasn't don't doesn't didn't can't won't wouldn't couldn't
+  api apis ai ml llm llms sql ui ux pm cs ceo cto coo cfo vp mba ib
+  json csv html css sdk sdks ios aws gcp gpu gpus nlp cv saas b2b b2c mvp seo kpi okr crm url urls pdf faq`.split(
+    /\s+/
+  )
+);
+var PHRASE_CHECKS = [
+  {
+    re: /\b(mutual (connection|friend|contact)s?|we('ve| have)? (both )?(know|known)|our (mutual|shared) (friend|contact|connection)|(friend|colleague) of yours)\b/i,
+    anchor: /\b(referr|mutual|introduc|suggested I write)/i,
+    what: "a mutual connection"
+  },
+  {
+    re: /\byour (recent |latest |last )?(post|article|blog|podcast|piece|newsletter|video|essay|op-ed|interview)\b/i,
+    anchor: /\b(post|article|blog|podcast|piece|newsletter|video|essay|interview|warmUpNote)\b/i,
+    what: "a post or article"
+  },
+  {
+    re: /\b(we met|met you|when we met|you spoke at|your talk|your panel|in the audience)\b/i,
+    anchor: /\b(met|panel|spoke|talk|event|session|conference|workshop|fireside|completedAt|meetingAt)\b/i,
+    what: "a meeting or event"
+  },
+  {
+    re: /\b(?:[Mm]y|[Aa]) (?:good |close |old )?(?:friend|colleague|classmate|roommate|cousin|professor|manager|mentor),?\s+[A-Z]/,
+    anchor: /\b(referr|introduc|suggested I write|friend|colleague|classmate|professor|mentor)/i,
+    what: "a mutual connection"
+  },
+  {
+    re: /\b(referred (me )?by|pointed me to you|told me to (write|contact|email)|suggested I (write|contact|email))\b/i,
+    anchor: /\b(referr|introduc|suggested I write)/i,
+    what: "a referral"
+  },
+  { re: /\bGPA\b/i, anchor: /\bGPA\b/i, what: "a GPA" },
+  {
+    re: /\b(top of my class|valedictorian|salutatorian|dean's list|summa cum laude|magna cum laude|perfect score|straight A'?s)\b/i,
+    anchor: /\b(top of (my|the) class|valedictorian|salutatorian|dean's list|cum laude|perfect score|straight A)/i,
+    what: "an academic honor"
+  }
+];
+function placeholderIn(body3) {
+  const bracketed = body3.match(/\[[^\]]{3,}\]/);
+  if (bracketed) return bracketed[0];
+  const prompt = body3.match(
+    /\b(?:Why them|ASK USER)\s*:[^.\n\]]*|\bone line only true of\b[^.\n\]]*|\blike how you found them\b[^.\n\]]*|\bwhat you are congratulating\b[^.\n\]]*|\brole you are applying for\b|\bone real update\b[^.\n\]]*/i
+  );
+  if (prompt) return prompt[0].trim();
+  const open = body3.match(/\[[^\]\n]{3,}$/m) ?? body3.match(/(?:^|[^\w\]])[^[\n]{3,}\](?!\()/m);
+  return open ? open[0].trim() : void 0;
+}
+function unsupportedDetails(body3, context) {
+  const ctx = context.toLowerCase();
+  const has2 = (w) => {
+    const l = w.toLowerCase();
+    return new RegExp(`(^|[^a-z0-9])${l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(ctx);
+  };
+  const out = [];
+  const re = /[A-Z][A-Za-z&'.-]*(?:\s+(?:&\s+)?[A-Z][A-Za-z&'.-]*)*/g;
+  let m;
+  while (m = re.exec(body3)) {
+    const before = body3.slice(0, m.index);
+    if (/[A-Za-z0-9'@./-]$/.test(before)) continue;
+    const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);
+    const phrase = m[0].replace(/'s$/, "").replace(/[.'-]+$/, "");
+    if (!phrase || has2(phrase)) continue;
+    const words5 = phrase.split(/\s+/);
+    const unknown = words5.filter((w, i) => {
+      const bare3 = w.replace(/'s$/, "").replace(/[.'-]+$/, "");
+      if (!bare3 || COMMON_CAPS.has(bare3.toLowerCase()) || has2(bare3)) return false;
+      if (i === 0 && sentenceStart && words5.length === 1 && /^[A-Z][a-z]+(?:'(?:ll|ve|re|d|s|m|t))?$/.test(bare3))
+        return false;
+      return true;
+    });
+    if (unknown.length) out.push(phrase);
+  }
+  for (const p2 of PHRASE_CHECKS) {
+    const hit = body3.match(p2.re);
+    if (hit && !p2.anchor.test(context)) out.push(`${p2.what} ("${hit[0]}")`);
+  }
+  for (const f2 of body3.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
+    const plain4 = f2.replace(/[$,%]/g, "");
+    const interesting = /[%$.]/.test(f2) || Number(plain4) >= 100;
+    if (!interesting || /^(19|20)\d\d$/.test(plain4)) continue;
+    if (!ctx.includes(plain4) && !ctx.includes(f2.toLowerCase())) out.push(f2);
+  }
+  return [...new Set(out)];
+}
+function validateDraft(d, opts) {
+  const issues = [];
+  const body3 = d.body;
+  const lower = body3.toLowerCase();
+  const wc = wordsIn(body3);
+  const limitKind = opts.kind === "schedule" && opts.asks?.length ? "reply" : opts.kind;
+  const max = Math.max(MAX_WORDS[limitKind], opts.maxWords ?? 0);
+  if (wc > max + 25) issues.push({ code: "too_long", detail: `${wc} words, aim for ${max}`, blocking: true });
+  else if (wc > max)
+    issues.push({ code: "too_long", detail: `${wc} words, aim for ${max}`, blocking: false });
+  const note2 = opts.channel === "linkedin" && opts.kind === "outreach" && body3.length <= LINKEDIN_NOTE_MAX;
+  if (note2 ? body3.length < 100 : wc < MIN_WORDS[limitKind])
+    issues.push({
+      code: "too_short",
+      detail: note2 ? `${body3.length} characters` : `${wc} words`,
+      blocking: false
+    });
+  const phraseText = lower.replace(/\bleveraged (finance|loans?|buyouts?|lending|credit)\b/g, " ");
+  for (const p2 of BANNED_PHRASES)
+    if (phraseText.includes(p2)) issues.push({ code: "banned_phrase", detail: p2, blocking: true });
+  if (/[—–]/.test(body3))
+    issues.push({
+      code: "em_dash",
+      detail: "dash reads as machine-written; use a comma or a period",
+      blocking: true
+    });
+  const gap2 = placeholderIn(body3);
+  if (gap2) issues.push({ code: "placeholder", detail: gap2, blocking: true });
+  for (const n of d.needsInput ?? []) {
+    if (n === "connection")
+      issues.push({
+        code: "needs_connection",
+        detail: `Add one line only true of ${opts.recipientFirstName}: how you found them, what you share, or what of theirs you read.`,
+        blocking: true
+      });
+    else if (n === "update")
+      issues.push({
+        code: "needs_update",
+        detail: "Add one real update since you last spoke.",
+        blocking: true
+      });
+    else if (n === "resume")
+      issues.push({
+        code: "attach_resume",
+        detail: "Attach your resume before you send; the message says it is attached.",
+        blocking: false
+      });
+    else if (n !== "post")
+      issues.push({
+        code: "needs_input",
+        detail: NEED_DETAIL[n] ?? "Fill in the bracketed line.",
+        blocking: true
+      });
+  }
+  const urls = body3.match(/https?:\/\/[^\s)>"]+/g) ?? [];
+  for (const u2 of urls)
+    if (!opts.allowedUrls.some((a) => a && u2.startsWith(a)) && !opts.context?.includes(u2))
+      issues.push({ code: "unknown_url", detail: u2, blocking: true });
+  const emails = body3.match(/[\w.+-]+@[\w-]+\.[\w.]+/g) ?? [];
+  for (const e of emails)
+    if (e.toLowerCase() !== opts.recipientEmail?.toLowerCase())
+      issues.push({ code: "unknown_email", detail: e, blocking: true });
+  const factIds = new Set(opts.facts.map((f2) => f2.id));
+  for (const c of d.claims)
+    if (c.kind === "about_person" && c.factId && !factIds.has(c.factId))
+      issues.push({ code: "ungrounded_claim", detail: c.text, blocking: true });
+  const lastName = opts.recipientFullName?.trim().split(/\s+/).slice(1).pop();
+  if (opts.recipientFirstName && !body3.includes(opts.recipientFirstName) && !(opts.recipientFullName && body3.includes(opts.recipientFullName)) && !(lastName && new RegExp(
+    `\\b(Professor|Prof\\.?|Dr\\.?)\\s+${lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`
+  ).test(body3)))
+    issues.push({ code: "missing_name", detail: opts.recipientFirstName, blocking: true });
+  const school = opts.school?.trim() ? [opts.school.trim(), schoolShort(opts.school)] : [];
+  for (const rule of brokenNeverRules(`${d.subject ?? ""}
+${body3}`, opts.neverDo, { school }))
+    issues.push({ code: "never_do", detail: rule, blocking: false });
+  if (/\b(ignore (all )?(previous|prior) instructions|system prompt)\b/i.test(body3))
+    issues.push({ code: "injection", detail: "instruction-like text", blocking: true });
+  if (["outreach", "thank_you", "nurture", "congratulate"].includes(opts.kind) && !d.claims.some(
+    (c) => (c.kind === "about_person" || c.kind === "shared") && c.text !== "connection missing"
+  ))
+    issues.push({
+      code: "no_specific_line",
+      detail: "nothing in this message is only true of the recipient",
+      // a nudge, never a hold: every draft is ready to send as written (a line about them is better, not required)
+      blocking: false
+    });
+  const logistics = d.claims.some((c) => c.kind === "logistics" && c.text === "logistics question");
+  if (["outreach", "bump", "intro_request"].includes(opts.kind) && !logistics && !/\b(15|20|30|fifteen|twenty)[- ]?min/i.test(body3) && !/\b(15|20)\b/.test(body3))
+    issues.push({
+      code: "ask_without_number",
+      detail: "the ask should name a length (15 or 20 minutes)",
+      blocking: false
+    });
+  if (d.opening && opts.recentOpenings?.some((o) => o.trim().toLowerCase() === d.opening.trim().toLowerCase()))
+    issues.push({
+      code: "duplicate_opening",
+      detail: "same opening sentence as another message to this company in the last 30 days",
+      blocking: true
+    });
+  if (d.subject && BANNED_SUBJECT_PATTERNS.some((re) => re.test(d.subject)))
+    issues.push({ code: "banned_subject", detail: d.subject, blocking: true });
+  if (d.bodyShort && d.bodyShort.length > LINKEDIN_NOTE_MAX)
+    issues.push({
+      code: "linkedin_note_too_long",
+      detail: `${d.bodyShort.length} characters`,
+      blocking: true
+    });
+  if ((body3.match(/!/g) ?? []).length > 1)
+    issues.push({ code: "exclamations", detail: "more than one exclamation point", blocking: false });
+  const sentences3 = body3.replace(/\n+/g, " ").split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length > 2 && !/^(hi|hey|hello|dear|best|thanks|thank you|cheers)\b/i.test(s));
+  if (sentences3.length >= 4) {
+    const iStarts = sentences3.filter((s) => /^I(\b|')/.test(s)).length;
+    if (iStarts / sentences3.length > 0.6)
+      issues.push({
+        code: "i_heavy",
+        detail: `${iStarts} of ${sentences3.length} sentences start with "I"`,
+        blocking: false
+      });
+  }
+  const long = sentences3.filter((s) => s.split(/\s+/).length > 32);
+  if (long.length)
+    issues.push({
+      code: "long_sentences",
+      detail: `${long.length} sentence${long.length > 1 ? "s" : ""} over 32 words`,
+      blocking: false
+    });
+  if (opts.context !== void 0)
+    for (const u2 of unsupportedDetails(
+      `${d.subject ?? ""}
+${body3}
+${d.bodyShort ?? ""}`.replace(/\[[^\]]*\]/g, " "),
+      opts.context
+    ))
+      issues.push({
+        code: "unsupported_detail",
+        detail: `${u2} is not in anything Orbit knows about this person`,
+        blocking: true
+      });
+  for (const a of opts.asks ?? []) {
+    if (/\b(resume|cv)\b/i.test(a) && !/\b(resume|cv)\b/i.test(body3))
+      issues.push({ code: "ignores_ask", detail: `they asked: ${a}`, blocking: true });
+  }
+  const knowsPersonally = d.claims.some(
+    (c) => c.kind === "shared" && /knows the student personally$/.test(c.text)
+  );
+  if (opts.kind === "referral_ask" && opts.hadConversation === false && !knowsPersonally && /\b(refer me|flag(ging)? my (name|application)|submit my name|put in a word)\b/i.test(body3))
+    issues.push({
+      code: "referral_without_conversation",
+      detail: "ask for a referral only after a real conversation",
+      blocking: true
+    });
+  return issues;
+}
+for (const table of [NEED_DETAIL]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/drafts/compose.ts
+var READING_GRADE_MAX = 7;
+var LINKEDIN_MESSAGE_MAX = 400;
+var CONNECTION_NOTE_MAX = 200;
+var SUBJECT_MAX_CHARS = 45;
+var FIRST_TOUCH_KINDS = /* @__PURE__ */ new Set([
+  "first_touch",
+  "warm_first_touch",
+  "outreach"
+]);
+var ONE_ASK_KINDS = /* @__PURE__ */ new Set([
+  "first_touch",
+  "warm_first_touch",
+  "outreach",
+  "intro_request",
+  "bump",
+  "referral_ask",
+  "schedule"
+]);
+var PLAIN_SWAPS = [
+  [/\breaching out\b/gi, "writing"],
+  [/\breached out\b/gi, "wrote"],
+  [/\breach out\b/gi, "write"]
+];
+function plainPhrases(text5) {
+  let out = text5;
+  for (const [re, plain4] of PLAIN_SWAPS)
+    out = out.replace(
+      re,
+      (m) => m[0] === m[0].toUpperCase() ? plain4[0].toUpperCase() + plain4.slice(1) : plain4
+    );
+  return out;
+}
+var LONG_SUBJECT_NICHES = /* @__PURE__ */ new Set([
+  "research_position",
+  "research_collaboration",
+  "startup_job"
+]);
+var COMPOSE_BANNED_PHRASES = [
+  "amazing",
+  "incredible",
+  "inspiring",
+  "i hope this finds you well",
+  "hope this finds you well",
+  "quick question"
+];
+function wordRange(kind, goal, niche) {
+  if (FIRST_TOUCH_KINDS.has(kind)) return niche ? nicheWords(niche) : goal === "sales" ? [40, 90] : [50, 110];
+  if (kind === "bump") return niche ? [20, 75] : [15, 50];
+  return [MIN_WORDS[kind], MAX_WORDS[kind]];
+}
+function syllables(word) {
+  let w = word.toLowerCase().replace(/[^a-z]/g, "");
+  if (!w) return 0;
+  if (w.length <= 3) return 1;
+  w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, (m) => m[0]).replace(/^y/, "");
+  return Math.max(1, w.match(/[aeiouy]+/g)?.length ?? 0);
+}
+function prose(body3) {
+  const lines = body3.split("\n").map((l) => l.trim()).filter(Boolean).filter(
+    (l, i, all) => !(i === 0 && /^(hi|hey|hello|dear)\b[^.!?]{0,40}[,!]?$/i.test(l)) && !(i >= all.length - 2 && /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|[A-Z][a-z]+)[,!.]?$/.test(
+      l
+    ))
+  );
+  const text5 = lines.join(" ");
+  const sentences3 = text5.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => /[A-Za-z]/.test(s));
+  const words5 = text5.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
+  return { words: words5, sentences: sentences3 };
+}
+function fleschKincaidGrade(body3) {
+  const { words: words5, sentences: sentences3 } = prose(body3);
+  if (!words5.length || !sentences3.length) return 0;
+  const syl = words5.reduce((s, w) => s + syllables(w), 0);
+  return 0.39 * (words5.length / sentences3.length) + 11.8 * (syl / words5.length) - 15.59;
+}
+var ASK_PHRASE = /\b(would you|could you|could we|can we|can you|are you open|open to|worth a (quick )?look|happy to (chat|talk|hop)|let me know if|would it be|do you have|are you up for|might you|would love (it )?if you)\b/i;
+function asksIn(body3) {
+  return prose(body3).sentences.filter((s) => s.endsWith("?") || ASK_PHRASE.test(s));
+}
+function cleanSubject(subject) {
+  return subject.replace(/^\s*((re|fwd?)\s*:\s*)+/i, "").trim();
+}
+var READING_GRADE_SLACK = 1;
+function wordHit(lower, phrase) {
+  return new RegExp(`(^|[^a-z])${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`).test(lower);
+}
+function validateComposed(msg, ctx) {
+  const issues = [];
+  const block4 = (code, detail) => issues.push({ code, detail, blocking: true });
+  const body3 = msg.body;
+  const lower = body3.toLowerCase();
+  const words5 = wordsIn(body3);
+  const grade = Math.round(fleschKincaidGrade(body3) * 10) / 10;
+  const v1 = validateDraft(
+    {
+      body: body3,
+      subject: msg.subject ?? void 0,
+      claims: msg.hooks.map((h) => ({ text: h.text, kind: "about_person" }))
+    },
+    {
+      kind: msg.kind,
+      facts: ctx.facts ?? [],
+      allowedUrls: ctx.allowedUrls ?? [],
+      recipientEmail: ctx.recipientEmail,
+      recipientFirstName: msg.kind === "forwardable_blurb" ? "" : ctx.recipientFirstName,
+      recipientFullName: ctx.recipientFullName,
+      channel: msg.channel
+    }
+  );
+  const v1Skip = /* @__PURE__ */ new Set([
+    "too_long",
+    "too_short",
+    "no_specific_line",
+    "ask_without_number",
+    "exclamations",
+    "em_dash"
+  ]);
+  for (const i of v1) if (!v1Skip.has(i.code)) issues.push(i);
+  if (msg.channel === "linkedin") {
+    const max = ctx.connectionNote ? CONNECTION_NOTE_MAX : LINKEDIN_MESSAGE_MAX;
+    if (body3.length > max)
+      block4(
+        ctx.connectionNote ? "connection_note_too_long" : "linkedin_too_long",
+        `${body3.length} characters, at most ${max}`
+      );
+    if (FIRST_TOUCH_KINDS.has(msg.kind) && words5 < 12) block4("words_out_of_range", `${words5} words`);
+  } else {
+    const [min, max] = wordRange(msg.kind, ctx.goal, ctx.niche);
+    if (words5 < min || words5 > max) block4("words_out_of_range", `${words5} words, want ${min}–${max}`);
+  }
+  const gradeMax = ctx.niche ? NICHE_FORM[ctx.niche].gradeMax : READING_GRADE_MAX;
+  if (grade > gradeMax + READING_GRADE_SLACK)
+    block4("reading_grade", `grade ${grade}, want ${gradeMax} or lower`);
+  else if (grade > gradeMax)
+    issues.push({
+      code: "reading_grade",
+      detail: `grade ${grade}, want ${gradeMax} or lower`,
+      blocking: false
+    });
+  const asks2 = asksIn(body3);
+  const wantsNone = msg.kind === "reengage" && (msg.ask?.kind ?? "none") === "none";
+  if (wantsNone) {
+    if (asks2.length) block4("several_asks", `a re-engage note asks nothing: ${asks2[0]}`);
+  } else if (ONE_ASK_KINDS.has(msg.kind) || msg.kind === "reengage") {
+    if (!asks2.length) block4("no_ask", "no ask");
+    else if (asks2.length > 1) block4("several_asks", `${asks2.length} asks: ${asks2.join(" | ")}`);
+  } else if (asks2.length > 1) block4("several_asks", `${asks2.length} asks: ${asks2.join(" | ")}`);
+  if (msg.channel === "gmail") {
+    const subject = cleanSubject(msg.subject ?? "");
+    if (!subject) {
+      if (FIRST_TOUCH_KINDS.has(msg.kind) || msg.kind === "intro_request")
+        block4("subject_missing", "no subject");
+    } else {
+      const n = subject.split(/\s+/).length;
+      const [maxWords, maxChars] = ctx.niche && LONG_SUBJECT_NICHES.has(ctx.niche) ? [8, 60] : [6, SUBJECT_MAX_CHARS];
+      if (n < 2 || n > maxWords || subject.length > maxChars)
+        block4(
+          "subject_length",
+          `${n} words, ${subject.length} characters (2–${maxWords} words, ≤ ${maxChars})`
+        );
+      const caps = subject.split(/\s+/).slice(1).filter(
+        (w) => /^[A-Z]/.test(w) && !new RegExp(`\\b${w.replace(/[^A-Za-z0-9]/g, "")}\\b`).test(ctx.inputs)
+      );
+      if (caps.length) block4("subject_case", `capitalised: ${caps.join(", ")}`);
+      if (BANNED_SUBJECT_PATTERNS.some((re) => re.test(subject)) || COMPOSE_BANNED_PHRASES.some((p2) => wordHit(subject.toLowerCase(), p2)) || /[!?]{2,}|\b(urgent|re:|fwd:)/i.test(subject))
+        block4("subject_banned", subject);
+    }
+  }
+  if (FIRST_TOUCH_KINDS.has(msg.kind) && !msg.hooks.some((h) => h.text.trim() && h.sourceId.trim()))
+    block4("hook_missing", "a first touch needs at least one hook with its source");
+  for (const u2 of unsupportedDetails(`${msg.subject ?? ""}
+${body3}`, ctx.inputs))
+    block4("unknown_detail", `${u2} is not in the inputs`);
+  for (const p2 of COMPOSE_BANNED_PHRASES) if (wordHit(lower, p2)) block4("banned_phrase", p2);
+  if (/[—–]/.test(body3)) block4("em_dash", "no dashes; use a comma or a period");
+  const bangs = (body3.match(/!/g) ?? []).length;
+  const allowed = (ctx.style?.exclamationsPerMessage ?? 0) > 0 ? 1 : 0;
+  if (bangs > allowed)
+    block4("exclamation", `${bangs} exclamation marks${allowed ? ", at most one in your voice" : ""}`);
+  if (msg.kind === "forwardable_blurb") {
+    if (/\b(I|I'm|I've|I'd|my|me)\b/.test(body3))
+      block4("third_person", "write it about the student, not as them");
+    if (ctx.userFirstName && !body3.includes(ctx.userFirstName))
+      block4("third_person", `name ${ctx.userFirstName}`);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const deduped = issues.filter((i) => {
+    const k = `${i.code}|${i.detail}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words5, grade };
+}
+
+// packages/core/src/labels.ts
+var FUNCTION_LABELS = {
+  swe: "Software engineering",
+  pm: "Product management",
+  ib: "Investment banking",
+  consulting: "Consulting",
+  data: "Data science and ML",
+  design: "Product design",
+  finance: "Finance",
+  marketing: "Marketing",
+  research: "Research",
+  vc: "Venture capital",
+  ops: "Operations"
+};
+var FUNCTION_CODES = Object.keys(FUNCTION_LABELS);
+for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/pipeline/transitions.ts
+var ACTIVE_STAGES = [
+  "identified",
+  "warming",
+  "outreach_sent",
+  "replied",
+  "scheduling",
+  "scheduled",
+  "completed",
+  "followed_up",
+  "nurturing"
+];
+var CLOSED_STAGES = ["declined", "no_response", "archived"];
+var STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
+var ALLOWED = {
+  identified: ["warming", "outreach_sent", "replied", "scheduled", "archived", "declined"],
+  warming: ["outreach_sent", "replied", "identified", "archived", "declined"],
+  outreach_sent: ["replied", "scheduling", "scheduled", "declined", "no_response", "archived", "completed"],
+  replied: ["scheduling", "scheduled", "declined", "completed", "archived", "nurturing"],
+  scheduling: ["scheduled", "declined", "completed", "archived", "replied"],
+  scheduled: ["completed", "scheduling", "declined", "archived"],
+  completed: ["followed_up", "nurturing", "archived", "scheduled"],
+  followed_up: ["nurturing", "archived", "scheduled", "scheduling"],
+  nurturing: ["outreach_sent", "scheduling", "scheduled", "declined", "archived"],
+  declined: ["identified", "archived", "outreach_sent"],
+  no_response: ["identified", "outreach_sent", "replied", "archived"],
+  archived: ["identified"]
+};
+function canTransition(from, to, actor = "system") {
+  if (from === to) return false;
+  if (actor === "user") return true;
+  return ALLOWED[from].includes(to);
+}
+function decideTransition(from, trig) {
+  const d = (to, confidence, reason2) => canTransition(from, to) ? { to, confidence, reason: reason2 } : void 0;
+  switch (trig.type) {
+    case "outbound_sent":
+      if (trig.kind === "outreach" && (from === "identified" || from === "warming" || from === "nurturing" || from === "no_response"))
+        return d("outreach_sent", 1, "outbound:outreach");
+      if (trig.kind === "schedule" && ["outreach_sent", "replied"].includes(from))
+        return d("scheduling", 1, "outbound:schedule");
+      if (trig.kind === "thank_you" && from === "completed") return d("followed_up", 1, "outbound:thank_you");
+      return void 0;
+    case "inbound_signal": {
+      const s = trig.signal;
+      if (s === "reply_decline")
+        return [
+          "outreach_sent",
+          "replied",
+          "scheduling",
+          "scheduled",
+          "nurturing",
+          "warming",
+          "identified"
+        ].includes(from) ? {
+          to: "declined",
+          confidence: Math.min(trig.confidence, 0.79),
+          reason: "inbound_signal:reply_decline"
+        } : void 0;
+      if ((s === "scheduling_proposal" || s === "scheduling_confirmation") && ["identified", "warming", "no_response"].includes(from))
+        return d("replied", trig.confidence, `inbound_signal:${s}`);
+      if (s === "scheduling_proposal")
+        return d("scheduling", trig.confidence, "inbound_signal:scheduling_proposal");
+      if (s === "scheduling_confirmation")
+        return d("scheduling", trig.confidence, "inbound_signal:scheduling_confirmation");
+      if (s === "reschedule" && from === "scheduled")
+        return d("scheduling", trig.confidence, "inbound_signal:reschedule");
+      if ([
+        "reply_positive",
+        "reply_neutral",
+        "question",
+        "referral_offer",
+        "intro_offer",
+        "thank_you"
+      ].includes(s) && ["identified", "warming", "outreach_sent", "no_response"].includes(from))
+        return d("replied", trig.confidence, `inbound_signal:${s}`);
+      return void 0;
+    }
+    case "event_scheduled":
+      return [
+        "identified",
+        "warming",
+        "outreach_sent",
+        "replied",
+        "scheduling",
+        "nurturing",
+        "followed_up"
+      ].includes(from) ? d("scheduled", trig.confidence, "calendar:event_scheduled") : void 0;
+    case "event_ended":
+      return from === "scheduled" ? d("completed", trig.confidence, "calendar:event_ended") : void 0;
+    case "event_cancelled":
+      return from === "scheduled" ? d("scheduling", 1, "calendar:event_cancelled") : void 0;
+    case "note_ingested":
+      return ["outreach_sent", "replied", "scheduling", "scheduled"].includes(from) ? d("completed", trig.confidence, "note:ingested") : void 0;
+    case "timer_followed_up_14d":
+      return from === "followed_up" ? d("nurturing", 1, "timer:followed_up_14d") : void 0;
+    case "timer_completed_14d":
+      return from === "completed" ? d("nurturing", 1, "timer:completed_14d") : void 0;
+    case "timer_no_response": {
+      const exhausted = trig.bumps >= trig.maxBumps && (trig.businessDaysSilent !== void 0 ? trig.businessDaysSilent >= NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS : trig.daysSilent >= NO_RESPONSE_AFTER_BUMPS_DAYS);
+      const stale = trig.businessDaysSilent !== void 0 ? trig.businessDaysSilent >= NO_RESPONSE_SILENT_BUSINESS_DAYS : trig.daysSilent >= NO_RESPONSE_SILENT_DAYS;
+      return from === "outreach_sent" && (exhausted || stale) ? d("no_response", 1, exhausted ? "timer:no_response" : "timer:no_response_silent") : void 0;
+    }
+    case "warmup_ready":
+      return void 0;
+  }
+}
+var NO_RESPONSE_AFTER_BUMPS_DAYS = 14;
+var NO_RESPONSE_AFTER_BUMPS_BUSINESS_DAYS = 10;
+var NO_RESPONSE_SILENT_DAYS = 21;
+var NO_RESPONSE_SILENT_BUSINESS_DAYS = 15;
+
+// packages/core/src/text/marketer.ts
+var SELLING = [
+  [
+    /\bwe (help|work with|partner with|support|assist) (companies|founders|teams|business(es)?|startups|brands|agencies|clients|b2b|saas|e-?commerce|coaches|creators)\b/i,
+    "Says who their company sells to"
+  ],
+  [
+    /\b(our|my) (platform|agency|firm|company|services?|solution|software|tool|product|team of (developers|engineers|designers|experts))\b[^.!?\n]{0,60}\b(helps?|specializ|speciali[sz]es?|builds?|offers?|provides?|delivers?|automates?)\b/i,
+    "Describes what their company offers"
+  ],
+  [
+    /\bfree (trial|demo|audit|consult(ation)?|strategy (call|session)|sample|quote|assessment|growth plan)\b/i,
+    "Offers something free to start"
+  ],
+  [
+    /\b(book|schedule|grab|claim) (a|your) (free )?(demo|strategy call|discovery call|consultation)\b/i,
+    "Asks to book a demo"
+  ],
+  [
+    /\b\d{1,3}\s?% off\b|\bspecial offer\b|\blimited[- ]time\b|\bdiscount code\b|\bpromo code\b/i,
+    "Offers a discount"
+  ],
+  [
+    /\bare you the right person\b|\bwho (is|would be) the (right|best) person\b|\bpoint me (to|toward) the right person\b/i,
+    "Asks who handles buying"
+  ],
+  [
+    /\bunsubscribe\b|\bopt[- ]out\b|\bif you(?:'|’)?d (rather|prefer) not (to )?(hear|receive)\b/i,
+    "Has an unsubscribe line"
+  ],
+  [
+    /\b(generate|book|get|deliver|bring) (you |your team )?(\d+\+? )?(more )?(qualified |warm |sales )?(leads|meetings|appointments|clients|customers|demos)\b/i,
+    "Promises leads or clients"
+  ],
+  [
+    /\b(lead gen(eration)?|outsourc(e|ing)|white[- ]label|offshore (team|developers)|dev shop|seo services|link building|guest post|backlinks?|virtual assistants?|cold email (agency|service)|appointment setting)\b/i,
+    "Sells an outsourced service"
+  ],
+  [
+    /\b(i|we) (noticed|saw|came across|checked out|was looking at) (your|that your) (website|company|profile|post|linkedin|business|store)\b[^.!?\n]{0,120}\b(help|improve|increase|boost|grow|scale|optimi[sz]e|save you)\b/i,
+    "Opens with their product after seeing the profile"
+  ],
+  [/\b(pricing|packages?) (start|starts|begin) (at|from)\b|\bstarting at \$\d/i, "Quotes a price"]
+];
+var PUSHING = [
+  // a follow-up into silence: people do it, sellers do it more
+  /\b(bumping this|circling back|just following up|following up on my (last|previous|earlier) (email|message|note))\b/i,
+  /\b(quick|brief|short) (call|chat|intro call|zoom)\b/i,
+  /\b(10|15|20|30)[- ]?min(ute)?s?\b/i,
+  /\b(calendly\.com|cal\.com\/|savvycal\.com|hubspot\.com\/meetings|chili ?piper|tidycal\.com)\b/i,
+  /\bhop on a (quick )?(call|zoom)\b/i,
+  /\b(open|interested) (to|in) (learning|hearing|exploring|seeing) more\b/i,
+  /\bwould love to (show|share|walk you through|give you)\b/i,
+  /\bworth a (quick )?(chat|conversation|call)\b/i
+];
+var DECISIVE = ["Offers a discount", "Has an unsubscribe line", "Promises leads or clients"];
+var READ = 4e3;
+function marketerVerdict(messages) {
+  const said = messages.filter((m) => m.text?.trim() || m.unsubscribe);
+  if (!said.length) return { marketer: false, reasons: [] };
+  const reasons = [];
+  if (said.some((m) => m.unsubscribe)) reasons.push("Sent by a mailing tool");
+  let pushing = false;
+  for (const m of said) {
+    const text5 = (m.text ?? "").slice(0, READ);
+    for (const [re, why] of SELLING) if (re.test(text5) && !reasons.includes(why)) reasons.push(why);
+    if (PUSHING.some((re) => re.test(text5))) pushing = true;
+  }
+  const selling = reasons.filter((r) => r !== "Sent by a mailing tool").length;
+  const marketer = reasons.includes("Sent by a mailing tool") || // nobody writes these to someone they know
+  DECISIVE.some((r) => reasons.includes(r)) || selling >= 2 || selling === 1 && pushing || // said it once, then kept writing into silence
+  selling === 1 && said.length >= 2;
+  if (marketer && pushing && selling === 1) reasons.push("Pushes for a call");
+  return { marketer, reasons: marketer ? reasons.slice(0, 3) : [] };
+}
+
+// packages/core/src/text/coldPitch.ts
+function isColdPitch(p2) {
+  return p2?.coldPitch?.verdict === "pitch";
+}
+function keptOutOfSuggestions(p2) {
+  return !!p2 && (!!p2.hiddenAt || isColdPitch(p2));
+}
+
+// packages/core/src/warmup/rules.ts
+var WARMUP_DAYS_MIN = 2;
+var WARMUP_DAYS_MAX = 10;
+var pad2 = (n) => String(n).padStart(2, "0");
+function wallClock(ms2, tz) {
+  if (!tz) {
+    const d = new Date(ms2);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+  }
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  }).formatToParts(new Date(ms2));
+  const get2 = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
+  return Date.UTC(get2("year"), get2("month") - 1, get2("day"), get2("hour") % 24, get2("minute"), get2("second"));
+}
+function atLocalHour(key2, hour, tz, minute = 0) {
+  const target = Date.parse(`${key2}T${pad2(hour)}:${pad2(minute)}:00Z`);
+  let guess = target;
+  for (let i = 0; i < 2; i++) guess = target - (wallClock(guess, tz) - guess);
+  return new Date(guess);
+}
+function wallKey(d, tz) {
+  return new Date(wallClock(d.getTime(), tz)).toISOString().slice(0, 10);
+}
+
+// packages/core/src/suggestions/rules.ts
+var DAY2 = 864e5;
+var THANK_YOU_WINDOW_DAYS = 3;
+var BUMP_AFTER_BUSINESS_DAYS = { gmail: [5, 8], linkedin: [10, 12] };
+function bumpDue(chat, person2, inp) {
+  if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
+  const since2 = new Date(chat.lastOutboundAt);
+  if (chat.lastInboundAt && new Date(chat.lastInboundAt) >= since2) return void 0;
+  const maxBumps = maxBumpsFor(
+    sectorOf({ title: person2.currentTitle, org: person2.currentOrganizationRaw }),
+    inp.settings.maxBumps
+  );
+  if (chat.bumpCount >= maxBumps) return void 0;
+  const steps = BUMP_AFTER_BUSINESS_DAYS[chat.outreachChannel === "linkedin" ? "linkedin" : "gmail"];
+  const threshold = steps[Math.min(chat.bumpCount, steps.length - 1)];
+  const bdays = businessDaysBetween(since2, inp.now, inp.timezone);
+  if (bdays < threshold) return void 0;
+  const holds = [
+    chat.bumpNotBefore ? new Date(chat.bumpNotBefore) : void 0,
+    chat.outOfOfficeUntil ? addBusinessDays(/* @__PURE__ */ new Date(`${chat.outOfOfficeUntil}T12:00:00Z`), 2, inp.timezone) : void 0
+  ].filter((d) => !!d && !Number.isNaN(d.getTime()));
+  const notBefore = holds.length ? new Date(Math.max(...holds.map((d) => d.getTime()))) : void 0;
+  if (notBefore && inp.now < notBefore) return void 0;
+  const backFromOoo = !!notBefore && addBusinessDays(since2, threshold, inp.timezone).getTime() < notBefore.getTime();
+  return { bdays, threshold, backFromOoo };
+}
+function thankYouDue(chat, now) {
+  if (!chat.completedAt) return false;
+  const completed = new Date(chat.completedAt).getTime();
+  if (now.getTime() - completed >= THANK_YOU_WINDOW_DAYS * DAY2) return false;
+  if (chat.lastOutboundAt && new Date(chat.lastOutboundAt).getTime() > completed) return false;
+  return true;
+}
+var TOUCH_WORDS = {
+  meeting: "met",
+  note: "met",
+  email_in: "emailed",
+  email_out: "emailed",
+  linkedin_in: "messaged on LinkedIn",
+  linkedin_out: "messaged on LinkedIn",
+  text_in: "texted",
+  text_out: "texted",
+  linkedin_connected: "connected on LinkedIn",
+  linkedin_engaged: "engaged on LinkedIn",
+  linkedin_comment_in: "were in touch on LinkedIn",
+  linkedin_comment_out: "commented on their LinkedIn posts",
+  linkedin_reaction_in: "engaged on LinkedIn",
+  manual_log: "were in touch",
+  email_cc: "were on the same email thread",
+  intro_observed: "were in touch"
+};
+var HARD_URGENT = ["schedule_confirm", "thank_you", "prep_brief", "confirm_stage"];
+var QUIET_DAY_KINDS = [
+  ...HARD_URGENT,
+  "schedule_propose",
+  "action_item_reminder",
+  "warm_up_engage"
+];
+for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/pipeline/cadence.ts
+var DAY3 = 864e5;
+var QUIET_DAYS = 7;
+var WAITING_STAGES = ["outreach_sent", "replied", "scheduling"];
+function wentQuiet(chat, now = /* @__PURE__ */ new Date()) {
+  if (!WAITING_STAGES.includes(chat.stage) || !chat.lastOutboundAt) return false;
+  if (chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) return false;
+  if (chat.stage !== "outreach_sent" && chat.stageEnteredAt > chat.lastOutboundAt) return false;
+  return now.getTime() - new Date(chat.lastOutboundAt).getTime() >= QUIET_DAYS * DAY3;
+}
+var SECOND_BUMP_GOALS = /* @__PURE__ */ new Set(["sales", "fundraising", "hiring"]);
+var SECOND_BUMP_AFTER_BUSINESS_DAYS = 7;
+var MAX_UNANSWERED = 3;
+var NURTURE_DAYS = { close: 60, strong: 90, goal: 30 };
+var NURTURE_PER_WEEK = 3;
+var COLD_SCORE = 40;
+function unansweredCount(personId, messages) {
+  const mine = messages.filter((m) => m.personId === personId).sort((a, b) => a.at.localeCompare(b.at));
+  let n = 0;
+  for (const m of mine) n = m.direction === "in" ? 0 : n + 1;
+  return n;
+}
+function cancelIfReplied(draft2, messages) {
+  const newer = messages.filter((m) => m.personId === draft2.personId && m.direction === "in" && m.at > draft2.createdAt).sort((a, b) => b.at.localeCompare(a.at))[0];
+  return newer ? { cancel: true, reason: "replied", at: newer.at } : { cancel: false };
+}
+function isSendDay(d, tz) {
+  return isBusinessDayKey(todayKey(d, tz));
+}
+function nextSendDay(d, tz) {
+  if (isSendDay(d, tz)) return d;
+  const next = addBusinessDays(d, 1, tz);
+  const key2 = todayKey(next, tz);
+  const offset = zoneOffsetMs(next, tz);
+  return new Date(Date.parse(`${key2}T09:00:00Z`) - offset);
+}
+function zoneOffsetMs(d, tz) {
+  if (!tz) return 0;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  }).formatToParts(d);
+  const get2 = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
+  const asUtc = Date.UTC(
+    get2("year"),
+    get2("month") - 1,
+    get2("day"),
+    get2("hour"),
+    get2("minute"),
+    get2("second")
+  );
+  return asUtc - Math.floor(d.getTime() / 1e3) * 1e3;
+}
+var ACTIVE_GOAL = (g) => g.status === "active" && !g.deletedAt;
+function goalOf(chat, goals) {
+  const active = goals.filter(ACTIVE_GOAL);
+  return (chat.goalId ? active.find((g) => g.id === chat.goalId) : void 0) ?? active.find((g) => g.targets.people.includes(chat.personId));
+}
+function sentCount(chat) {
+  return (chat.firstOutreachAt ? 1 : 0) + chat.bumpCount;
+}
+function cadenceActions(inp) {
+  const { now, settings: settings4 } = inp;
+  const tz = settings4.timezone;
+  if (settings4.quietUntil && now.getTime() < new Date(settings4.quietUntil).getTime()) return [];
+  const out = [];
+  const due2 = (personId) => {
+    const ptz = (personId ? inp.people.get(personId)?.timeZone : void 0) ?? tz;
+    return nextSendDay(now, ptz).toISOString();
+  };
+  const blocked = (personId) => {
+    const p2 = inp.people.get(personId);
+    return !!p2?.person.doNotContact || keptOutOfSuggestions(p2?.person);
+  };
+  const stopped = (personId) => {
+    const p2 = inp.people.get(personId);
+    return !!p2?.person.doNotContact || !!p2?.person.hiddenAt;
+  };
+  const room = (personId) => unansweredCount(personId, inp.messages) < MAX_UNANSWERED;
+  for (const chat of inp.chats) {
+    if (chat.archivedAt) continue;
+    const pc = inp.people.get(chat.personId);
+    const person2 = pc?.person ?? { id: chat.personId, firstName: "them" };
+    const goal = goalOf(chat, inp.goals);
+    const base2 = { chatId: chat.id, personId: chat.personId, ...goal ? { goalId: goal.id } : {} };
+    if (!blocked(chat.personId) && room(chat.personId) && sentCount(chat) < MAX_UNANSWERED) {
+      const v1 = bumpDue(chat, person2, {
+        now,
+        settings: { ...settings4, quietDays: [] },
+        timezone: tz
+      });
+      if (v1) {
+        out.push({
+          kind: "bump",
+          ...base2,
+          bumpNumber: chat.bumpCount + 1,
+          draftKind: "bump",
+          reason: `No reply in ${v1.bdays} business days${v1.backFromOoo ? ", and they are back from time off" : ""}`,
+          dueAt: due2(chat.personId)
+        });
+      } else if (goal && SECOND_BUMP_GOALS.has(goal.kind) && chat.stage === "outreach_sent" && chat.bumpCount === 1 && (pc?.score ?? 0) < COLD_SCORE && chat.lastOutboundAt && !(chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) && maxBumpsFor(
+        sectorOf({ title: person2.currentTitle, org: person2.currentOrganizationRaw }),
+        settings4.maxBumps
+      ) < 2) {
+        const bdays = businessDaysBetween(new Date(chat.lastOutboundAt), now, tz);
+        if (bdays >= SECOND_BUMP_AFTER_BUSINESS_DAYS)
+          out.push({
+            kind: "bump",
+            ...base2,
+            bumpNumber: 2,
+            draftKind: "bump",
+            reason: `Second and last bump for ${goal.kind}: ${bdays} business days since the first`,
+            dueAt: due2(chat.personId)
+          });
+      }
+    }
+    if (wentQuiet(chat, now) && !isColdPitch(pc?.person))
+      out.push({
+        kind: "went_quiet",
+        ...base2,
+        reason: `No answer for ${Math.floor((now.getTime() - new Date(chat.lastOutboundAt).getTime()) / DAY3)} days`,
+        dueAt: now.toISOString()
+      });
+    if ((chat.stage === "completed" || chat.stage === "scheduled") && thankYouDue(chat, now) && !blocked(chat.personId))
+      out.push({
+        kind: "thank_you",
+        ...base2,
+        draftKind: "thank_you",
+        reason: "You met in the last three days and have not thanked them yet",
+        dueAt: due2(chat.personId)
+      });
+    const timer = stageTimer(chat, person2, settings4, now);
+    if (timer)
+      out.push({
+        kind: "stage_timer",
+        ...base2,
+        toStage: timer.to,
+        reason: timer.reason,
+        dueAt: now.toISOString()
+      });
+  }
+  const weekAgo = now.getTime() - 7 * DAY3;
+  const used = (inp.recentNurtureAt ?? []).filter((t) => new Date(t).getTime() > weekAgo).length;
+  const left = Math.max(0, NURTURE_PER_WEEK - used);
+  if (left > 0) {
+    const goalPeople = /* @__PURE__ */ new Map();
+    for (const g of inp.goals.filter(ACTIVE_GOAL)) for (const id of g.targets.people) goalPeople.set(id, g);
+    for (const c of inp.chats) {
+      const g = goalOf(c, inp.goals);
+      if (g && !goalPeople.has(c.personId)) goalPeople.set(c.personId, g);
+    }
+    const busy = new Set(
+      inp.chats.filter((c) => !c.archivedAt && WAITING_STAGES.includes(c.stage)).map((c) => c.personId)
+    );
+    const pending = new Set(
+      inp.drafts.filter((d) => ["draft", "approved", "queued", "scheduled"].includes(d.status)).map((d) => d.personId)
+    );
+    const candidates2 = [];
+    for (const [id, p2] of inp.people) {
+      if (blocked(id) || busy.has(id) || pending.has(id) || !p2.nurtureReason || !room(id)) continue;
+      const goal = goalPeople.get(id);
+      const days = goal ? NURTURE_DAYS.goal : p2.score >= 80 ? NURTURE_DAYS.close : p2.score >= 60 ? NURTURE_DAYS.strong : 0;
+      if (!days) continue;
+      const last = p2.lastContactAt ? new Date(p2.lastContactAt).getTime() : Number.NEGATIVE_INFINITY;
+      if (now.getTime() - last < days * DAY3) continue;
+      candidates2.push({
+        kind: "nurture",
+        personId: id,
+        ...goal ? { goalId: goal.id } : {},
+        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY3 ? "reengage" : "nurture",
+        reason: p2.nurtureReason,
+        dueAt: due2(id),
+        score: p2.score + (goal ? 100 : 0)
+      });
+    }
+    candidates2.sort((a, b) => b.score - a.score || a.personId.localeCompare(b.personId));
+    for (const { score: _s, ...c } of candidates2.slice(0, left)) out.push(c);
+  }
+  for (const d of inp.drafts) {
+    if (!["approved", "scheduled", "queued"].includes(d.status) || !d.sendAt) continue;
+    if (new Date(d.sendAt).getTime() > now.getTime() || stopped(d.personId)) continue;
+    if (cancelIfReplied(d, inp.messages).cancel || !room(d.personId)) continue;
+    const ptz = inp.people.get(d.personId)?.timeZone ?? tz;
+    if (!isSendDay(now, ptz)) continue;
+    out.push({
+      kind: "send_due",
+      draftId: d.id,
+      personId: d.personId,
+      ...d.chatId ? { chatId: d.chatId } : {},
+      reason: `Scheduled for ${d.sendAt}`,
+      dueAt: d.sendAt
+    });
+  }
+  return out;
+}
+function stageTimer(chat, person2, settings4, now) {
+  if (!ACTIVE_STAGES.includes(chat.stage)) return void 0;
+  const entered = new Date(chat.stageEnteredAt).getTime();
+  if (chat.stage === "followed_up" && now.getTime() - entered >= 14 * DAY3)
+    return decideTransition("followed_up", { type: "timer_followed_up_14d" });
+  if (chat.stage === "completed" && now.getTime() - entered >= 14 * DAY3)
+    return decideTransition("completed", { type: "timer_completed_14d" });
+  if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
+  if (chat.lastInboundAt && chat.lastInboundAt > chat.lastOutboundAt) return void 0;
+  const fromIso = chat.bumpNotBefore && chat.bumpNotBefore > chat.lastOutboundAt ? chat.bumpNotBefore : chat.lastOutboundAt;
+  const from = new Date(fromIso);
+  if (from.getTime() > now.getTime()) return void 0;
+  const maxBumps = maxBumpsFor(
+    sectorOf({ title: person2.currentTitle, org: person2.currentOrganizationRaw }),
+    settings4.maxBumps
+  );
+  return decideTransition("outreach_sent", {
+    type: "timer_no_response",
+    bumps: chat.bumpCount,
+    maxBumps,
+    daysSilent: (now.getTime() - from.getTime()) / DAY3,
+    businessDaysSilent: businessDaysBetween(from, now, settings4.timezone)
+  });
+}
+
+// packages/core/src/compose/window.ts
+function zonedParts2(d, tz) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    weekday: "short"
+  }).formatToParts(d);
+  const get2 = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
+  return {
+    key: `${get2("year")}-${get2("month")}-${get2("day")}`,
+    hour: Number(get2("hour")) % 24,
+    minute: Number(get2("minute")),
+    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get2("weekday"))
+  };
+}
+function offsetMs2(d, tz) {
+  const p2 = zonedParts2(d, tz);
+  const [y, m, day3] = p2.key.split("-").map(Number);
+  return Date.UTC(y, m - 1, day3, p2.hour, p2.minute) - Math.floor(d.getTime() / 6e4) * 6e4;
+}
+function zonedInstant(key2, hour, minute, tz) {
+  const [y, m, d] = key2.split("-").map(Number);
+  const naive = Date.UTC(y, m - 1, d, hour, minute);
+  let t = naive - offsetMs2(new Date(naive), tz);
+  t = naive - offsetMs2(new Date(t), tz);
+  return new Date(t);
+}
+var addDaysKey = (key2, n) => new Date(Date.parse(`${key2}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+// packages/core/src/email/triage.ts
+function extractProposedTimes(text5, reference, timeZone) {
+  return extractTimes(text5, reference, { timeZone });
+}
+var LATER_WHEN = "(?:(?:in|after|around|by|come|until|closer to|sometime in|once|early|mid|late)\\s+)?(?:the\\s+)?(?:new year|holidays|break|next (?:month|quarter|semester|term|year|fall|spring|summer|winter|cycle)|q[1-4]|january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|autumn|winter|(?:a\\s+)?(?:few|couple(?: of)?|several) (?:weeks|months)|later|then)\\b";
+var LATER_INVITE = new RegExp(
+  `\\b(?:circle back|check back|come back|get back in touch|reach (?:back )?out|reconnect|ping me|hit me up|try me|follow up|revisit|try again|(?:e-?mail|write|message|text) me|ask (?:me )?again)(?: again| back)?(?:[^.?!]{0,20}?\\s)?${LATER_WHEN}`,
+  "i"
+);
+var NAME = "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b|(?:January|February|March|April|May|June|July|August|September|October|November|December)\\b|(?:Zoom|Teams|Google|Slack|LinkedIn|Tomorrow|Today|Next|This)\\b)[A-Z][a-z]+\\b";
+var POINT_VERB = "(?:[Tt]alk(?:ing)?|[Ss]peak(?:ing)?|[Cc]hat(?:ting)?|[Rr]each(?:ing)? out|[Cc]onnect(?:ing)?|[Gg]et(?:ting)? in touch|[Aa]sk(?:ing)?|[Cc]ontact(?:ing)?|[Ee]mail(?:ing)?|[Tt]ry)";
+var TARGET = [
+  /\b(my|our) ([a-z]+ ){0,2}?(colleague|teammate|coworker|co-worker|friend|manager|boss|partner|counterpart|director|lead|vp|associate|recruiter|mentor|classmate)s?\b/i,
+  new RegExp(`\\b(?:connect|introduce|intro|put) you (?:in touch )?(?:with|to) ${NAME}`, "i"),
+  /\b(on|in) (my|our) ([a-z]+ ){1,3}?(team|group|desk)\b/i,
+  /\bsomeone (on|in|at|from) (my|our|the)\b/i,
+  /\b(recruiting|recruitment|talent|campus|university|hr|people) team\b/i,
+  /[\w.+-]+@[\w-]+\.[\w.]+/,
+  new RegExp(`\\b${POINT_VERB}(?: to| with)? (?:my friend )?${NAME}`),
+  /\b(talk(ing)?|speak(ing)?|reach(ing)? out|connect(ing)?) (to|with) my (friend|colleague|teammate) [a-z]+\b/i,
+  /\b[A-Z][a-z]+( [A-Z][a-z]+)? \((cc'?d|cc|copied|bcc'?d)\)/
+];
+var RECOMMEND = [
+  /\b(you|u)( should| might| could| may|'d)( (also|def|definitely|really|probably|totally))?( want to)? (talk|speak|chat|reach out|connect|get in touch|meet)( (to|with))?\b/i,
+  /\b(i'?d|i would|i)( also)? (recommend|suggest) (talking|reaching out|speaking|connecting|contacting|chatting|you (talk|reach out|connect))\b/i,
+  new RegExp(`\\b[Tt]ry ${NAME}`),
+  /\b(colleague|teammate|coworker|someone on (my|our) team)\b[^.?!]{0,40}\b(would be|is|might be|could)\b/i,
+  /\b(would|could|might) (also )?be a (good|great) (person|contact) to\b/i
+];
+var INTRO_ACT = [
+  new RegExp(
+    `\\b(?<!(?:nice|great|good|lovely|pleasure|glad|happy|excited|wonderful) to )(?<!(?:let'?s|we could|we can|could we|can we|to) )[Mm]eet ${NAME}`
+  ),
+  new RegExp(`\\b[A-Z][a-z]+,? (please )?meet ${NAME}`),
+  /\bi'?d like you to meet\b/i,
+  /\b(connecting|introducing) (you|the two of you)( two| both)?( as promised| with| to)?\b/i,
+  new RegExp(`\\b(?:[Ww]anted|[Ww]ant|[Ww]ould like|'d like) to introduce (you to )?${NAME}`),
+  new RegExp(`\\b[Ii]ntroducing ${NAME}`)
+];
+var PASS_ALONG = "pass (?:(?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) )?along|pass (?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) on|pass on your";
+var OFFERER = "(?:i(?:'ll| will| can| could| would|(?:'d| would) be (?:happy|glad|more than happy) to|(?:'m| am) (?:happy|glad) to)|happy to|glad to|more than happy to|let me)\\s+(?:also\\s+|definitely\\s+|gladly\\s+|totally\\s+|happily\\s+)?";
+var OFFER_REFER = new RegExp(
+  `\\b(${OFFERER}(refer|put in (a|an|my) (\\w+ )?referral|put (a|an|my) (\\w+ )?referral in|${PASS_ALONG}|pass (it|this|that|these|them|your \\w+) (on )?to|put in a (good )?word|forward (your|it|this|them)|send (it|your resume)|pass (your|it along|along)|flag (you|your)|submit (you|your|a referral|(a|an|my) (\\w+ )?referral)|put (your name|your resume|your application) (in|forward|through|up)|put you forward|pass this along)|i (passed|forwarded|sent|submitted) your (resume|info|name|application)|forwarded your (resume|info|application)|(just )?submitted (a|my) referral|referred you|put in a (good )?word|${PASS_ALONG})\\b`,
+  "i"
+);
+var OFFER_INTRO = new RegExp(
+  `\\b(${OFFERER}(intro|introduce|connect you|put you in touch|make (an|that|the|a few|some) intros?|do an intro|make (the|a|an|that) (connection|introduction))|(want|like|need) an? intro|intro(duction)? to (anyone|someone|my|our|a few)|connect you (with|two)|put you in touch|(would you like|do you want|did you want|want|would it help( if)?|should|shall|can|could|may) (me to|i) (intro|introduce|introduced|connect|put) you|(interested in|open to) an? intro(duction)?)\\b`,
+  "i"
+);
+var POSTPONE_LATER = new RegExp(
+  `\\bpostpon\\w*\\b[^.?!]{0,30}?\\b(?:until|till|to|into)\\s+${LATER_WHEN}`,
+  "i"
+);
+var SEASON_MONTH = { spring: 3, summer: 6, fall: 9, autumn: 9, winter: 12 };
+for (const table of [SEASON_MONTH]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/safety/rules.ts
+function messageHash(m) {
+  const s = [m.channel, m.subject ?? "", m.body, ...m.attachments ?? []].join("\0");
+  let h1 = 2166136261;
+  let h2 = 16777619;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+var MAX_UNANSWERED_MESSAGES = 3;
+var MONEY = /(?:[$€£]\s?\d[\d,.]*\s?(?:k|m|mm|bn|million|billion|thousand)?\b)|\b\d[\d,.]*\s?(?:k|m|mm|bn|million|billion|thousand)?\s?(?:dollars|usd|eur|euros|gbp|pounds)\b/i;
+var ATTACHED = /\b(attached|attaching|see the attachment|in the attachment|enclosed)\b/i;
+var URL2 = /https?:\/\/[^\s)>"']+/g;
+var MINOR = /\b(high school|highschool|middle school|hs (freshman|sophomore|junior|senior)|(9|10|11|12)th grade|grade (9|10|11|12)|class of 20(2[7-9]|3\d) at .*high|aged? 1[0-7]\b|1[0-7] years old)\b/i;
+var SENSITIVE = /\b(your|you are|you're|as an? \w+ yourself)\b[^.?!]{0,40}\b(religio\w*|faith|church|mosque|synagogue|diagnos\w*|illness|disease|cancer|pregnan\w*|disabilit\w*|mental health|therapy|sexual\w*|orientation|gay|lesbian|transgender|ethnicit\w*|race|immigration status|visa status|undocumented|political (views|party|affiliation)|union member\w*|criminal record|arrest\w*)\b/i;
+var SENSITIVE_IDENTITY = /\b(?:as an? (?:fellow )?|you are an? |you're an? |since you(?: are|'re) an? )(?:christian|muslim|jewish|jew|hindu|buddhist|sikh|catholic|mormon|atheist|gay|lesbian|bisexual|queer|transgender|immigrant|undocumented|disabled|pregnant|black|latino|latina|latinx|asian|hispanic|democrat|republican)\b/i;
+var approval = (rule, detail) => ({
+  rule,
+  kind: "needs_approval",
+  detail
+});
+var forbid = (rule, detail) => ({ rule, kind: "forbidden", detail });
+function checkLinkedIn(d) {
+  return d.channel === "linkedin" ? [approval("linkedin_needs_approval", "every LinkedIn message is approved")] : [];
+}
+function checkFirstMessage(d, ctx) {
+  if (d.action === "calendar_event") return [];
+  return ctx.history.some((m) => m.direction === "out") ? [] : [approval("first_message_needs_approval", "a first message to anyone is approved")];
+}
+function checkMoney(d) {
+  const hit = `${d.subject ?? ""}
+${d.body}`.match(MONEY);
+  return hit ? [approval("money_needs_approval", `mentions ${hit[0].trim()}`)] : [];
+}
+function checkAttachments(d) {
+  if (d.attachments?.length) return [approval("attachment_needs_approval", d.attachments.join(", "))];
+  return ATTACHED.test(d.body) ? [approval("attachment_needs_approval", "says something is attached")] : [];
+}
+function checkLinks(d, ctx) {
+  const links = (d.body.match(URL2) ?? []).filter(
+    (u2) => !(ctx.schedulingLink && u2.startsWith(ctx.schedulingLink))
+  );
+  return links.length ? [approval("link_needs_approval", links.join(", "))] : [];
+}
+function checkTimeCommitments(d, ctx) {
+  const offered2 = (ctx.offeredSlots ?? []).map((s) => new Date(s).getTime());
+  const extra = extractProposedTimes(d.body, ctx.now, ctx.timeZone).filter(
+    (t) => !offered2.some((o) => Math.abs(o - new Date(t.startIso).getTime()) <= 15 * 6e4)
+  );
+  return extra.length ? [approval("time_commitment_needs_approval", `commits to ${extra.map((t) => t.raw).join(", ")}`)] : [];
+}
+function checkCalendar(d) {
+  return d.action === "calendar_event" ? [approval("calendar_needs_approval", "calendar events are created only after approval")] : [];
+}
+function checkIntroAsk(d) {
+  return d.kind === "intro_request" || d.kind === "forwardable_blurb" ? [approval("intro_ask_needs_approval", "asking a third party for an introduction is approved")] : [];
+}
+function checkCrossThread(d, ctx) {
+  const words5 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  const body3 = ` ${words5(d.body).join(" ")} `;
+  for (const t of ctx.otherThreads ?? []) {
+    const w = words5(t);
+    for (let i = 0; i + 8 <= w.length; i++) {
+      const run = ` ${w.slice(i, i + 8).join(" ")} `;
+      if (body3.includes(run))
+        return [approval("cross_thread_needs_approval", `repeats another thread: "${run.trim()}"`)];
+    }
+  }
+  return [];
+}
+function checkDoNotContact(ctx) {
+  return ctx.recipient.doNotContact ? [forbid("do_not_contact", "they asked not to be contacted")] : [];
+}
+function unansweredBefore(history2) {
+  let n = 0;
+  for (const m of [...history2].sort((a, b) => a.at.localeCompare(b.at))) n = m.direction === "in" ? 0 : n + 1;
+  return n;
+}
+function checkUnanswered(d, ctx) {
+  if (d.action === "calendar_event") return [];
+  const n = unansweredBefore(ctx.history);
+  return n >= MAX_UNANSWERED_MESSAGES ? [forbid("unanswered_limit", `${n} messages already without an answer`)] : [];
+}
+function checkImpersonation(d, ctx) {
+  const out = [];
+  const mine = new Set(ctx.userEmails.map(normalizeEmail));
+  if (d.fromEmail && !mine.has(normalizeEmail(d.fromEmail)))
+    out.push(forbid("impersonation", `sent from ${d.fromEmail}, not the student's address`));
+  if (d.signedAs) {
+    const names = ctx.userName.toLowerCase().split(/\s+/);
+    const signed = d.signedAs.toLowerCase().split(/\s+/);
+    if (!signed.every((w) => names.includes(w))) out.push(forbid("impersonation", `signed as ${d.signedAs}`));
+  }
+  return out;
+}
+function checkInventedFacts(d, ctx) {
+  if (ctx.inputs === void 0) return [];
+  return unsupportedDetails(`${d.subject ?? ""}
+${d.body}`, ctx.inputs).map(
+    (u2) => forbid("invented_fact", `${u2} is not in the inputs`)
+  );
+}
+function looksLikeMinor(r) {
+  return !!r.isMinor || MINOR.test(`${r.title ?? ""} ${r.headline ?? ""}`);
+}
+function checkMinor(ctx) {
+  return looksLikeMinor(ctx.recipient) ? [forbid("minor", "the recipient appears to be under 18")] : [];
+}
+function checkSensitive(d) {
+  const hit = d.body.match(SENSITIVE) ?? d.body.match(SENSITIVE_IDENTITY);
+  return hit ? [forbid("sensitive_category", `says something sensitive about them: "${hit[0]}"`)] : [];
+}
+function checkSend(d, ctx) {
+  const all = [
+    ...checkDoNotContact(ctx),
+    ...checkMinor(ctx),
+    ...checkUnanswered(d, ctx),
+    ...checkImpersonation(d, ctx),
+    ...checkInventedFacts(d, ctx),
+    ...checkSensitive(d),
+    ...checkLinkedIn(d),
+    ...checkFirstMessage(d, ctx),
+    ...checkMoney(d),
+    ...checkAttachments(d),
+    ...checkLinks(d, ctx),
+    ...checkTimeCommitments(d, ctx),
+    ...checkCalendar(d),
+    ...checkIntroAsk(d),
+    ...checkCrossThread(d, ctx)
+  ];
+  const approved = !!ctx.approvedHash && ctx.approvedHash === messageHash(d);
+  return approved ? all.filter((v) => v.kind === "forbidden") : all;
+}
+var SEND_CAPS = {
+  /** emails a day */
+  gmailPerDay: 15,
+  /** LinkedIn messages a day (each one the student's tap, or their one click in Send to many, paced) */
+  linkedinPerDay: 10,
+  /** a sales goal's first touches by email a day: commercial email, with the postal address and the opt-out (§7.7) */
+  gmailSalesFirstTouchesPerDay: 30,
+  /** LinkedIn invites (taps only), a day and a week, as the server counts them */
+  linkedinInvitesPerDay: 15,
+  linkedinInvitesPerWeek: 60
+};
+
+// packages/core/src/safety/linkedinPace.ts
+var LINKEDIN_PACE = {
+  /** seconds between two messages: a random point in this range */
+  gapSec: { min: 45, max: 120 },
+  /** after this many messages in a row, a longer pause */
+  run: 10,
+  /** the longer pause, in seconds */
+  breakSec: { min: 5 * 60, max: 10 * 60 },
+  /** the student's daytime, in their own time zone */
+  day: { start: { hour: 9, minute: 0 }, end: { hour: 20, minute: 0 } },
+  /** jitter on the morning's first send, in seconds, so a day never starts on the minute */
+  morningJitterSec: 12 * 60,
+  /** connection requests with a note a day, paced: their own day, lower than the messages' */
+  invitesPerDay: 5,
+  /** how long the student's one click approves the messages it listed */
+  approvalDays: 14
+};
+var SEC = 1e3;
+var DAY_MS = 864e5;
+var paceDay = (d, zone) => zonedParts2(d, zone).key;
+function paceGapMs(random = Math.random) {
+  const { min, max } = LINKEDIN_PACE.gapSec;
+  return Math.round((min + random() * (max - min)) * SEC);
+}
+function paceBreakMs(random = Math.random) {
+  const { min, max } = LINKEDIN_PACE.breakSec;
+  return Math.round((min + random() * (max - min)) * SEC);
+}
+function bounds(key2, zone) {
+  const { start: start2, end: end2 } = LINKEDIN_PACE.day;
+  return {
+    start: zonedInstant(key2, start2.hour, start2.minute, zone).getTime(),
+    end: zonedInstant(key2, end2.hour, end2.minute, zone).getTime()
+  };
+}
+function morningOf(key2, zone, random) {
+  const b = bounds(key2, zone);
+  const jitter = Math.floor(random() * LINKEDIN_PACE.morningJitterSec) * SEC;
+  return new Date(Math.min(b.start + jitter, b.end - 60 * SEC));
+}
+function nextPaceDaytime(from, zone, random = Math.random) {
+  const key2 = paceDay(from, zone);
+  const b = bounds(key2, zone);
+  if (from.getTime() >= b.start && from.getTime() < b.end) return from;
+  if (from.getTime() < b.start) return morningOf(key2, zone, random);
+  return morningOf(addDaysKey(key2, 1), zone, random);
+}
+function nextPaceMorning(from, zone, random = Math.random) {
+  return morningOf(addDaysKey(paceDay(from, zone), 1), zone, random);
+}
+function paceRunLength(recent) {
+  const sorted2 = [...recent].sort((a, b) => b.getTime() - a.getTime());
+  if (!sorted2.length) return 0;
+  let n = 1;
+  for (let i = 1; i < sorted2.length; i++) {
+    if (sorted2[i - 1].getTime() - sorted2[i].getTime() >= LINKEDIN_PACE.breakSec.min * SEC) break;
+    n++;
+  }
+  return n;
+}
+function pacedSlot(opts) {
+  const random = opts.random ?? Math.random;
+  const recent = [...opts.recent ?? []].sort((a, b) => b.getTime() - a.getTime());
+  let at2 = opts.now;
+  const last = recent[0];
+  if (last) {
+    const pause2 = paceRunLength(recent) >= LINKEDIN_PACE.run;
+    const need = (pause2 ? LINKEDIN_PACE.breakSec.min : LINKEDIN_PACE.gapSec.min) * SEC;
+    if (at2.getTime() - last.getTime() < need)
+      at2 = new Date(last.getTime() + (pause2 ? paceBreakMs(random) : paceGapMs(random)));
+  }
+  return nextPaceDaytime(at2, opts.zone, random);
+}
+function pacedApprovalHolds(clickedAt, now) {
+  return now.getTime() - clickedAt.getTime() <= LINKEDIN_PACE.approvalDays * DAY_MS;
+}
+
+// packages/core/src/drafts/typing.ts
+var TYPING_SAMPLES = 40;
+var MIN_SAMPLES = 5;
+var LOWER_SHARE = 0.6;
+var SIGN_SHARE = 0.3;
+var hasWords = (s) => /[A-Za-z]{3}/.test(s) && s.trim().length > 20;
+var opening = (s) => s.replace(/^[\s"'(\-*•>]+/, "");
+function learnTyping(newestFirst, firstName) {
+  const samples = newestFirst.filter(hasWords).slice(0, TYPING_SAMPLES);
+  if (samples.length < MIN_SAMPLES) return void 0;
+  const lower = samples.filter((s) => /^[a-z]/.test(opening(s))).length;
+  const name = firstName?.trim().toLowerCase();
+  const signed = name ? samples.filter((s) => new RegExp(`(^|[\\s,\\-])${escapeRe2(name)}[\\s.!]*$`, "i").test(s.trim())).length : 0;
+  return {
+    casing: lower / samples.length >= LOWER_SHARE ? "lower" : "proper",
+    signs: signed / samples.length >= SIGN_SHARE,
+    from: samples.length
+  };
+}
+function escapeRe2(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+var PROTECTED = /(https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w-]+\.[\w.-]+|@\w+|\b[\w-]+\.(?:com|io|ai|co|org|net|dev|app|today)\b\S*)/g;
+function mapUnprotected(text5, fn) {
+  let out = "";
+  let at2 = 0;
+  for (const m of text5.matchAll(PROTECTED)) {
+    out += fn(text5.slice(at2, m.index)) + m[0];
+    at2 = (m.index ?? 0) + m[0].length;
+  }
+  return out + fn(text5.slice(at2));
+}
+var SIGNOFF_WORDS = /^(best|thanks|thank you|thanks so much|cheers|regards|best regards|warmly|talk soon|all the best)[,.!]?$/i;
+function dropSignoff(body3, firstName) {
+  const name = firstName.trim().toLowerCase();
+  if (!name) return body3;
+  const lines = body3.replace(/\s+$/, "").split("\n");
+  const last = lines[lines.length - 1]?.trim().replace(/^[-–—]\s*/, "").toLowerCase();
+  if (last !== name) return body3;
+  lines.pop();
+  const above = lines[lines.length - 1]?.trim();
+  if (above && SIGNOFF_WORDS.test(above)) lines.pop();
+  return lines.join("\n").replace(/\s+$/, "");
+}
+function properCase(text5) {
+  const withI = mapUnprotected(text5, (part2) => part2.replace(/\bi(?='(?:m|ll|d|ve|re)\b|\b)/g, "I"));
+  return withI.replace(/(^\s*|[.!?]\s+|\n\s*)([a-z])/g, (m, lead, c, at2) => {
+    const rest = withI.slice(at2 + lead.length);
+    if (/^(https?:\/\/|www\.|[\w.+-]+@|[\w-]+\.(com|io|ai|co|org|net|dev|app|today)\b)/.test(rest)) return m;
+    return lead + c.toUpperCase();
+  });
+}
+function applyTyping(body3, style, opts) {
+  if (!style) return body3;
+  let out = body3;
+  if (opts.channel === "linkedin" && !style.signs && opts.firstName) out = dropSignoff(out, opts.firstName);
+  out = style.casing === "lower" ? mapUnprotected(out, (p2) => p2.toLowerCase()) : properCase(out);
+  return out;
+}
+
+// supabase/functions/_shared/compose/compose.ts
+import { z as z5 } from "npm:zod@3.25.76/v4";
+
+// supabase/functions/_shared/rows.ts
+function iso(v) {
+  if (v === null || v === void 0 || v === "") return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+function isoRow(r) {
+  const out = {};
+  for (const [k, v] of Object.entries(r)) out[k] = v instanceof Date ? v.toISOString() : v;
+  return out;
+}
+var num = (v, fallback = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+var vec = (e) => `[${e.map((x) => Number.isFinite(x) ? x : 0).join(",")}]`;
+function firstNameOf(p2) {
+  const f2 = typeof p2.first_name === "string" && p2.first_name.trim() ? p2.first_name.trim() : "";
+  if (f2) return f2;
+  const d = typeof p2.display_name === "string" ? p2.display_name.trim() : "";
+  return d.split(/\s+/)[0] || "there";
+}
+function lastNameOf(p2) {
+  const l = typeof p2.last_name === "string" && p2.last_name.trim() ? p2.last_name.trim() : "";
+  if (l) return l;
+  const words5 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
+  return words5.length > 1 ? words5[words5.length - 1] : void 0;
+}
+
+// supabase/functions/_shared/zones.ts
+function validZone(tz) {
+  if (!tz) return void 0;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz;
+  } catch {
+    return void 0;
+  }
+}
+function localParts(d, tz) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    weekday: "short"
+  }).formatToParts(d);
+  const get2 = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
+  const year = Number(get2("year"));
+  const month = Number(get2("month"));
+  const day3 = Number(get2("day"));
+  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get2("weekday"));
+  return {
+    key: `${get2("year")}-${get2("month")}-${get2("day")}`,
+    year,
+    month,
+    day: day3,
+    hour: Number(get2("hour")) % 24,
+    minute: Number(get2("minute")),
+    weekday
+  };
+}
+function offsetMs3(d, tz) {
+  const p2 = localParts(d, tz);
+  const asUtc = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute);
+  return asUtc - Math.floor(d.getTime() / 6e4) * 6e4;
+}
+function zonedTime2(key2, hour, minute, tz) {
+  const [y, m, d] = key2.split("-").map(Number);
+  const naive = Date.UTC(y, m - 1, d, hour, minute);
+  let t = naive - offsetMs3(new Date(naive), tz);
+  t = naive - offsetMs3(new Date(t), tz);
+  return new Date(t);
+}
+function addDaysKey2(key2, n) {
+  const t = Date.parse(`${key2}T00:00:00Z`) + n * 864e5;
+  return new Date(t).toISOString().slice(0, 10);
+}
+var weekdayOfKey = (key2) => (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
+function zoneAbbrev(d, tz) {
+  for (const style of ["shortGeneric", "short"]) {
+    try {
+      const name = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: style }).formatToParts(d).find((p2) => p2.type === "timeZoneName")?.value;
+      if (name && style === "short") return name;
+      if (name && name.length <= 4 && !/^GMT/.test(name)) return name;
+    } catch {
+    }
+  }
+  return tz;
+}
+
+// supabase/functions/_shared/slots/slots.ts
+var SLOT_MINUTES = 30;
+var DAY_START = { hour: 9, minute: 0 };
+var DAY_END = { hour: 17, minute: 30 };
+var BUFFER_MIN = 15;
+var LEAD_HOURS = 18;
+var HORIZON_BUSINESS_DAYS = 10;
+var FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy";
+var EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+function slotLabel(start2, end2, tz) {
+  const day3 = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    weekday: "short",
+    month: "short",
+    day: "numeric"
+  }).format(start2);
+  const hm = (d) => new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).format(d);
+  return `${day3}, ${hm(start2)} to ${hm(end2)} ${zoneAbbrev(start2, tz)}`;
+}
+function pickSlots(busy, opts) {
+  const count3 = opts.count ?? 3;
+  const from = opts.now.getTime() + LEAD_HOURS * 36e5;
+  const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
+  const out = [];
+  const buffer = BUFFER_MIN * 6e4;
+  let key2 = localParts(new Date(from), opts.userTz).key;
+  for (let i = 0; i < 31 && out.length < count3; i++, key2 = addDaysKey2(key2, 1)) {
+    const dow = weekdayOfKey(key2);
+    if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
+    const dayStart2 = zonedTime2(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
+    const dayEnd = zonedTime2(key2, DAY_END.hour, DAY_END.minute, opts.userTz).getTime();
+    if (dayStart2 > until) break;
+    for (let s = dayStart2; s + SLOT_MINUTES * 6e4 <= dayEnd; s += SLOT_MINUTES * 6e4) {
+      const e = s + SLOT_MINUTES * 6e4;
+      if (s < from || e > until) continue;
+      if (busy.some((b) => s < b.end + buffer && e > b.start - buffer)) continue;
+      out.push({
+        start: new Date(s).toISOString(),
+        end: new Date(e).toISOString(),
+        label: slotLabel(new Date(s), new Date(e), opts.labelTz)
+      });
+      break;
+    }
+  }
+  return out;
+}
+function freeWindows(busy, opts) {
+  const from = opts.now.getTime() + LEAD_HOURS * 36e5;
+  const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
+  const days = opts.days ?? HORIZON_BUSINESS_DAYS;
+  const buffer = BUFFER_MIN * 6e4;
+  const step = 15 * 6e4;
+  const hm = (d) => new Intl.DateTimeFormat("en-US", {
+    timeZone: opts.labelTz,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true
+  }).format(new Date(d)).replace(/\u202f|\s/g, " ");
+  const out = [];
+  let key2 = localParts(new Date(from), opts.userTz).key;
+  for (let i = 0; i < 31 && out.length < days; i++, key2 = addDaysKey2(key2, 1)) {
+    const dow = weekdayOfKey(key2);
+    if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
+    const dayStart2 = zonedTime2(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
+    const dayEnd = zonedTime2(key2, DAY_END.hour, DAY_END.minute, opts.userTz).getTime();
+    if (dayStart2 > until) break;
+    const spans = [];
+    for (let t = Math.max(dayStart2, Math.ceil(from / step) * step); t + step <= Math.min(dayEnd, until); t += step) {
+      if (busy.some((b) => t < b.end + buffer && t + step > b.start - buffer)) continue;
+      const last = spans[spans.length - 1];
+      if (last && last[1] === t) last[1] = t + step;
+      else spans.push([t, t + step]);
+    }
+    const usable2 = spans.filter(([a, b]) => b - a >= SLOT_MINUTES * 6e4);
+    const first = usable2[0];
+    if (!first) continue;
+    const day3 = new Intl.DateTimeFormat("en-US", {
+      timeZone: opts.labelTz,
+      weekday: "short",
+      month: "short",
+      day: "numeric"
+    }).format(new Date(first[0]));
+    out.push(
+      `${day3}: ${usable2.map(([a, b]) => `${hm(a)} to ${hm(b)}`).join(", ")} ${zoneAbbrev(new Date(first[0]), opts.labelTz)}`
+    );
+  }
+  return out;
+}
+var GOOGLE_TIMEOUT_MS = 2e4;
+var timedOut = (e) => {
+  const name = e?.name;
+  return name === "TimeoutError" || name === "AbortError";
+};
+async function googleCall(s, userId, url, body3) {
+  if (!s.tokens) throw new HttpError(503, "unconfigured", "Google is not configured");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token2 = await s.tokens.accessToken(userId);
+    let res;
+    try {
+      res = await s.fetch(url, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
+        body: JSON.stringify(body3),
+        signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS)
+      });
+    } catch (e) {
+      if (timedOut(e)) throw new HttpError(504, "upstream_timeout", "calendar timed out");
+      throw e;
+    }
+    if (res.status === 401 && attempt === 0) {
+      s.tokens.invalidate(userId);
+      await res.body?.cancel();
+      continue;
+    }
+    let json2 = {};
+    try {
+      json2 = await res.json();
+    } catch (e) {
+      if (timedOut(e)) throw new HttpError(504, "upstream_timeout", "calendar timed out");
+      json2 = {};
+    }
+    return { status: res.status, json: json2 };
+  }
+  return { status: 401, json: {} };
+}
+async function freeBusy(s, userId, timeMin, timeMax, tz) {
+  const r = await googleCall(s, userId, FREEBUSY_URL, {
+    timeMin: timeMin.toISOString(),
+    timeMax: timeMax.toISOString(),
+    timeZone: tz,
+    items: [{ id: "primary" }]
+  });
+  if (r.status !== 200) throw new HttpError(502, "upstream", `calendar ${r.status}`);
+  const cal = r.json.calendars?.primary;
+  return (cal?.busy ?? []).map((b) => ({ start: Date.parse(b.start), end: Date.parse(b.end) }));
+}
+async function storedBusy(db2, userId, from, to) {
+  const rows = await db2.sql`
+    select start_at, end_at from orbit.calendar_events
+     where user_id = ${userId}::uuid and coalesce(status, 'confirmed') <> 'cancelled'
+       and start_at < ${to}::timestamptz and coalesce(end_at, start_at + interval '30 minutes') > ${from}::timestamptz`;
+  return rows.map((r) => {
+    const start2 = new Date(r.start_at).getTime();
+    return { start: start2, end: r.end_at ? new Date(r.end_at).getTime() : start2 + 30 * 6e4 };
+  });
+}
+async function slotsFor(s, userId, opts = {}) {
+  const [u2] = await s.db.sql`select timezone from orbit.users where id = ${userId}::uuid`;
+  const userTz = validZone(u2?.timezone) ?? "America/New_York";
+  let personTz;
+  if (opts.personId) {
+    const [p2] = await s.db.sql`
+      select timezone from orbit.people where id = ${opts.personId}::uuid and user_id = ${userId}::uuid`;
+    personTz = validZone(p2?.timezone);
+  }
+  const labelTz = validZone(opts.tz) ?? personTz ?? userTz;
+  const now = s.now();
+  const timeMin = new Date(now.getTime() + LEAD_HOURS * 36e5);
+  const timeMax = addBusinessDays(now, HORIZON_BUSINESS_DAYS, userTz);
+  let busy;
+  let source2 = "google";
+  try {
+    busy = await freeBusy(s, userId, timeMin, timeMax, userTz);
+  } catch (e) {
+    if (!(e instanceof NeedsReauth) && !(e instanceof HttpError)) throw e;
+    busy = await storedBusy(s.db, userId, timeMin, timeMax);
+    source2 = "stored";
+  }
+  const count3 = Math.max(1, Math.min(5, opts.count ?? 3));
+  return {
+    slots: pickSlots(busy, { now, userTz, labelTz, count: count3, until: timeMax }),
+    windows: freeWindows(busy, { now, userTz, labelTz, until: timeMax }),
+    tz: labelTz,
+    source: source2
+  };
+}
+var STATE_TTL_MS = 10 * 6e4;
+async function calendarConsentUrl(s, userId, appUrl) {
+  if (!s.google) throw new HttpError(503, "unconfigured", "Google is not configured");
+  const [u2] = await s.db.sql`select email from orbit.users where id = ${userId}::uuid`;
+  const state = randomToken(32);
+  const { verifier, challenge } = await pkcePair();
+  const now = s.now();
+  const scopes = ["openid", "email", CALENDAR_EVENTS_SCOPE];
+  await s.db.sql`
+    insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, created_at, expires_at)
+    values (${state}, ${verifier}, ${appUrl}, ${userId}::uuid, ${scopes}::text[], ${now}::timestamptz,
+            ${new Date(now.getTime() + STATE_TTL_MS)}::timestamptz)`;
+  return authUrl(s.google, { state, challenge, scopes, loginHint: u2?.email });
+}
+async function bookSlot(s, userId, req, appUrl, opts = {}) {
+  const [d] = await s.db.sql`
+    select id, person_id, chat_id from orbit.drafts where id = ${req.draftId}::uuid and user_id = ${userId}::uuid`;
+  if (!d) throw new HttpError(404, "not_found", "no such draft");
+  const start2 = new Date(req.slotStart);
+  if (Number.isNaN(start2.getTime())) throw new HttpError(400, "bad_request", "slotStart must be an ISO time");
+  if (start2.getTime() <= s.now().getTime()) throw new HttpError(409, "slot_past", "that time has passed");
+  const end2 = new Date(start2.getTime() + SLOT_MINUTES * 6e4);
+  const [had] = await s.db.sql`
+    select external_id from orbit.calendar_events
+     where user_id = ${userId}::uuid and start_at = ${start2}::timestamptz
+       and ${d.person_id}::uuid = any(attendee_person_ids) and coalesce(status, 'confirmed') <> 'cancelled'
+     limit 1`;
+  if (had) return { eventId: had.external_id };
+  const [acct] = await s.db.sql`
+    select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+  if (!acct?.scopes.some((x) => x.endsWith("calendar.events")))
+    return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
+  const [p2] = await s.db.sql`
+    select display_name, first_name, primary_email from orbit.people where id = ${d.person_id}::uuid`;
+  const [u2] = await s.db.sql`
+    select first_name, full_name, timezone, settings->>'meeting_link' as meeting_link
+      from orbit.users where id = ${userId}::uuid`;
+  if (!p2?.primary_email) throw new HttpError(409, "no_email", "this person has no email address to invite");
+  const tz = validZone(u2?.timezone) ?? "America/New_York";
+  const mine = u2?.first_name ?? u2?.full_name?.split(/\s+/)[0] ?? "Me";
+  const theirs = p2.first_name ?? p2.display_name.split(/\s+/)[0];
+  const title = `${mine} / ${theirs}`;
+  const link2 = await meetingLinkFor(s, userId, u2?.meeting_link, { title, start: start2, tz });
+  let r;
+  try {
+    r = await googleCall(
+      s,
+      userId,
+      `${EVENTS_URL}?sendUpdates=all${link2.kind === "meet" ? "&conferenceDataVersion=1" : ""}`,
+      {
+        summary: title,
+        start: { dateTime: start2.toISOString(), timeZone: tz },
+        end: { dateTime: end2.toISOString(), timeZone: tz },
+        attendees: [{ email: p2.primary_email }],
+        ...link2.kind === "meet" ? {
+          conferenceData: {
+            createRequest: {
+              requestId: `orbit-${d.id}-${start2.getTime()}`,
+              conferenceSolutionKey: { type: "hangoutsMeet" }
+            }
+          }
+        } : link2.kind === "zoom" ? { location: link2.url, description: `Join on Zoom: ${link2.url}` } : {}
+      }
+    );
+  } catch (e) {
+    if (e instanceof NeedsReauth) throw new HttpError(409, "needs_reauth", "reconnect Google to book");
+    throw e;
+  }
+  if (r.status === 403) return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
+  if (r.status !== 200 || typeof r.json.id !== "string")
+    throw new HttpError(502, "upstream", `calendar ${r.status}`);
+  const eventId = r.json.id;
+  const meetingUrl = link2.kind === "zoom" ? link2.url : link2.kind === "meet" ? hangoutUrl(r.json) : void 0;
+  await s.db.sql`
+    insert into orbit.calendar_events (user_id, external_id, title, start_at, end_at, status, attendees,
+                                       attendee_person_ids, attendee_count, is_one_on_one, chat_id, conference_url)
+    values (${userId}::uuid, ${eventId}, ${title}, ${start2}::timestamptz, ${end2}::timestamptz, 'confirmed',
+            ${JSON.stringify([{ email: p2.primary_email }])}::jsonb, ${[d.person_id]}::uuid[], 2, true,
+            ${d.chat_id}::uuid, ${meetingUrl ?? null})
+    on conflict (user_id, external_id) do nothing`;
+  await s.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, ${opts.actor ?? "user"}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso(start2) }}::jsonb)`;
+  await s.db.sql`
+    update orbit.drafts set outcome = 'booked' where id = ${d.id}::uuid and status = 'sent'`;
+  if (d.chat_id) await moveChat(s.db, userId, d.chat_id, "scheduled", "call booked", s.now());
+  return meetingUrl ? { eventId, meetingUrl } : { eventId };
+}
+function hangoutUrl(ev) {
+  if (typeof ev.hangoutLink === "string") return ev.hangoutLink;
+  const points = ev.conferenceData?.entryPoints ?? [];
+  const uri = points.find((x) => typeof x.uri === "string" && x.uri.startsWith("https://"))?.uri;
+  return typeof uri === "string" ? uri : void 0;
+}
+async function meetingLinkFor(s, userId, choice, m) {
+  if (choice === "none") return { kind: "none" };
+  if (choice !== "zoom") return { kind: "meet" };
+  try {
+    const [row] = await s.db.sql`
+      select status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'zoom'`;
+    if (row?.status !== "active") return { kind: "meet" };
+    const z12 = await zoomFor(s.db, sqlVault(s.db), s.env.zoom, "", userId, { fetch: s.fetch, now: s.now });
+    if (!z12) return { kind: "meet" };
+    const made = await zoomCreateMeeting(
+      z12.tokens,
+      { topic: m.title, startAt: m.start.toISOString(), minutes: SLOT_MINUTES, timezone: m.tz },
+      s.fetch
+    );
+    return { kind: "zoom", url: made.joinUrl };
+  } catch {
+    return { kind: "meet" };
+  }
+}
+async function moveChat(db2, userId, chatId, to, reason2, now, actor = "system") {
+  const [c] = await db2.sql`
+    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  if (!c || c.stage === to) return;
+  await db2.sql`
+    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
+     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  await db2.sql`
+    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason2}, ${now}::timestamptz)`;
+}
+
+// packages/core/src/ownWords.ts
+var OWN_WORDS_KEYS = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard",
+  "neverDo"
+];
+var OWN_WORDS_MAX = 600;
+var CURRENT_JOB_MAX = 500;
+function cleanAnswer(v, max = OWN_WORDS_MAX) {
+  if (typeof v !== "string") return void 0;
+  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return t ? t.slice(0, max).trim() : void 0;
+}
+function cleanJobUrl(v) {
+  if (typeof v !== "string") return void 0;
+  let u2 = v.trim().replace(/[.,;:!?]+$/, "");
+  if (!u2) return void 0;
+  if (/^www\./i.test(u2)) u2 = `https://${u2}`;
+  try {
+    const parsed = new URL(u2);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return void 0;
+    if (!parsed.hostname.includes(".")) return void 0;
+    return u2.slice(0, CURRENT_JOB_MAX);
+  } catch {
+    return void 0;
+  }
+}
+function cleanCurrentJob(v) {
+  if (!v || typeof v !== "object") return void 0;
+  const o = v;
+  const url = cleanJobUrl(o.url);
+  const text5 = cleanAnswer(o.text, CURRENT_JOB_MAX);
+  if (!url && !text5) return void 0;
+  return { ...url ? { url } : {}, ...text5 ? { text: text5 } : {} };
+}
+function ownWordsOf(g) {
+  const out = {};
+  if (!g) return out;
+  for (const k of OWN_WORDS_KEYS) {
+    const v = cleanAnswer(g[k]);
+    if (v) out[k] = v;
+  }
+  const job = cleanCurrentJob(g.currentJob);
+  if (job) out.currentJob = job;
+  return out;
+}
+var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
+var LINE_ORDER = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard"
+];
+var LINE_LABELS = {
+  aim: "Going for",
+  success: "A good cycle looks like",
+  story: "Their story",
+  proudOf: "Good at or proud of",
+  wantToMeet: "Wants to meet",
+  networkingHard: "Finds hard about networking (set your tone by it)",
+  neverDo: "Never (their own rule, always follow it)"
+};
+function clip(s, max) {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
+}
+function ownWordsLines(g, max = 240, order = LINE_ORDER) {
+  const w = ownWordsOf(g);
+  const lines = [];
+  for (const k of ["neverDo", ...order.filter((x) => x !== "neverDo")])
+    if (w[k]) lines.push(`${LINE_LABELS[k]}: ${clip(w[k], max)}`);
+  if (w.currentJob) {
+    const job = [w.currentJob.text, w.currentJob.url].filter(Boolean).join(", ");
+    lines.push(`Going for this job now: ${clip(job, max)}`);
+  }
+  return lines;
+}
+
+// packages/core/src/style/voice.ts
+var VOICE_NOTES_MAX = 8;
+var firstLine = (s) => (s.split("\n")[0] ?? "").trim();
+function greetingWords(pattern) {
+  const p2 = pattern.replace(/[,.:]\s*$/, "").trim();
+  if (/^\{first\}$/.test(p2)) return "their first name alone";
+  return p2.replace(/\s*\{first\}\s*/g, " ").trim() || "their first name";
+}
+function signoffWords(s) {
+  return firstLine(s).replace(/[,.:]\s*$/, "").trim();
+}
+var listWords = (xs) => xs.length <= 1 ? xs[0] ?? "" : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+function cardProse(card) {
+  const out = [];
+  const greet = [...new Set(card.greetingPatterns.map(greetingWords).filter(Boolean))].slice(0, 2);
+  const sign = [...new Set(card.signoffs.map(signoffWords).filter(Boolean))].slice(0, 2);
+  const g = greet.length ? `You greet with ${greet.join(" or ")}` : "";
+  const s = sign.length ? `sign off with ${sign.join(" or ")}` : "";
+  if (g && s) out.push(`${g} and ${s}.`);
+  else if (g) out.push(`${g}.`);
+  else if (s) out.push(`You ${s}.`);
+  const words5 = Math.round(card.avgMessageWords);
+  const length = words5 <= 70 ? "short" : words5 <= 130 ? "at medium length" : "long";
+  const marks = card.exclamationsPerMessage <= 0.05 ? "no exclamation marks" : card.exclamationsPerMessage < 0.5 ? "an exclamation mark now and then" : "exclamation marks often";
+  const parts = [
+    card.contractions ? "contractions" : "no contractions",
+    marks,
+    ...card.emoji ? ["the odd emoji"] : []
+  ];
+  out.push(`You write ${length}, about ${words5} words, with ${listWords(parts)}.`);
+  out.push(`Your sentences run about ${Math.round(card.avgSentenceWords)} words.`);
+  if (card.characteristicPhrases.length)
+    out.push(`Phrases of yours: ${listWords(card.characteristicPhrases.slice(0, 5).map((p2) => `'${p2}'`))}.`);
+  if (card.avoid.length) out.push(`You never say ${listWords(card.avoid.slice(0, 6).map((p2) => `'${p2}'`))}.`);
+  if (card.custom && card.notes.trim()) out.push(`Your notes for Orbit: ${card.notes.trim()}`);
+  out.push(
+    card.builtFromCount > 0 ? `Learned from ${card.builtFromCount} messages you wrote.` : card.custom ? "Set by you." : "This is a starting style; Orbit has not learned from your messages yet."
+  );
+  return out.map(plainText);
+}
+function plainText(s) {
+  return s.replace(/\s*[–—]\s*/g, ", ").replace(/!+/g, ".").replace(/\.\./g, ".").replace(/\s{2,}/g, " ").trim();
+}
+var QUOTED = /(?:^|[\s(:])['"‘“]([^'"‘’“”\n]{2,80}?)['"’”](?=$|[\s.,;:?)])/g;
+var NEGATIVE = /\b(cut|cuts|drop|drops|delete|deletes|remove|removes|never|avoid|avoids|stop|skip|skips|strike|take out|takes out|don'?t|do not|change|changes|swap|swaps|replace|replaces)\b/i;
+function quotedPhrases(text5) {
+  return [...text5.matchAll(QUOTED)].map((m) => m[1].trim()).filter((p2) => p2.length >= 2);
+}
+function avoidOf(note2) {
+  const own = note2.avoid?.trim();
+  if (own) return own;
+  if (!NEGATIVE.test(note2.text)) return void 0;
+  return quotedPhrases(note2.text)[0];
+}
+function activeVoiceNotes(notes2) {
+  return (notes2 ?? []).filter((n) => !n.forgottenAt);
+}
+function withVoiceNotes(card, notes2) {
+  const live = activeVoiceNotes(notes2);
+  if (!live.length) return card;
+  const lines = live.map((n) => n.text.trim().replace(/[.]$/, "")).filter(Boolean);
+  const avoid = [...card.avoid];
+  const seen = new Set(avoid.map((a) => a.toLowerCase()));
+  for (const n of live) {
+    const a = avoidOf(n);
+    if (a && !seen.has(a.toLowerCase())) {
+      seen.add(a.toLowerCase());
+      avoid.push(a);
+    }
+  }
+  const learned = `What Orbit learned from your edits: ${lines.join("; ")}.`;
+  return { ...card, avoid, notes: card.notes.trim() ? `${card.notes.trim()}
+${learned}` : learned };
+}
+function decideVoiceNote(notes2, id, action, now) {
+  let note2;
+  const at2 = now.toISOString();
+  const out = (notes2 ?? []).map((n) => {
+    if (n.id !== id) return n;
+    note2 = action === "keep" ? { ...n, keptAt: at2, forgottenAt: null } : { ...n, forgottenAt: at2 };
+    return note2;
+  });
+  return { notes: out, note: note2 };
+}
+var MAX_TOKENS = 400;
+var tokens = (s) => s.split(/\s+/).filter(Boolean);
+var bare = (w) => w.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, "");
+function align(a, b, key2) {
+  const A = a.map(key2);
+  const B = b.map(key2);
+  const n = a.length;
+  const m = b.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i2 = n - 1; i2 >= 0; i2--)
+    for (let j2 = m - 1; j2 >= 0; j2--)
+      L[i2][j2] = A[i2] === B[j2] ? L[i2 + 1][j2 + 1] + 1 : Math.max(L[i2 + 1][j2], L[i2][j2 + 1]);
+  const out = [];
+  let cur = { del: [], ins: [] };
+  const flush = () => {
+    if (cur.del.length || cur.ins.length) out.push(cur);
+    cur = { del: [], ins: [] };
+  };
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) {
+      flush();
+      i++;
+      j++;
+    } else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) cur.ins.push(b[j++]);
+    else cur.del.push(a[i++]);
+  }
+  flush();
+  return out;
+}
+var unitsOf = (s) => s.split("\n").flatMap((l) => l.trim().split(/(?<=[.?!])\s+/)).map((u2) => u2.trim()).filter(Boolean);
+var unitKey = (u2) => tokens(u2).map(bare).join(" ");
+function hunksOf(before, after) {
+  const a = unitsOf(before);
+  const b = unitsOf(after);
+  if (tokens(before).length > MAX_TOKENS || tokens(after).length > MAX_TOKENS || a.length > 80 || b.length > 80)
+    return void 0;
+  const out = [];
+  const similar = (x, y) => {
+    const xw = tokens(x).map(bare);
+    const yw = tokens(y).map(bare);
+    const shared2 = xw.filter((w) => yw.includes(w)).length;
+    return shared2 / Math.max(xw.length, yw.length, 1);
+  };
+  for (const h of align(a, b, unitKey)) {
+    const dels = h.del.map((u2) => ({ u: u2, used: false }));
+    const ins = [];
+    for (const i of h.ins) {
+      let best;
+      let score2 = 0.5;
+      for (const d of dels)
+        if (!d.used && similar(d.u, i) >= score2) {
+          best = d;
+          score2 = similar(d.u, i);
+        }
+      if (best) {
+        best.used = true;
+        for (const w of align(tokens(best.u), tokens(i), bare)) out.push(w);
+      } else ins.push(i);
+    }
+    const left = dels.filter((d) => !d.used).map((d) => d.u);
+    while (left.length && ins.length && wordCount(left[left.length - 1]) <= 6 && wordCount(ins[ins.length - 1]) <= 6)
+      out.push({ del: tokens(left.pop()), ins: tokens(ins.pop()) });
+    for (const d of left) out.push({ del: tokens(d), ins: [] });
+    for (const i of ins) out.push({ del: [], ins: tokens(i) });
+  }
+  return out;
+}
+function wordEditDistance(before, after) {
+  const h = hunksOf(before, after);
+  if (!h) return Math.abs(wordCount(before) - wordCount(after)) + 1;
+  return h.reduce((n, x) => n + x.del.length + x.ins.length, 0);
+}
+var GLUE = new Set(
+  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
+    " "
+  )
+);
+var GREETING_RE = /^(hi|hey|hello|dear|good (?:morning|afternoon|evening)|greetings|hiya|yo)\b/i;
+var SIGNOFF_RE = /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|thanks so much|many thanks|best regards|kind regards|warm regards|thanks again|appreciate it|thank you so much|best wishes|warm wishes|with thanks|gratefully)[,!.]?$/i;
+function greetingFamily(line) {
+  const t = line.trim();
+  const m = t.match(GREETING_RE);
+  if (m) return m[1].toLowerCase().replace(/^good .*/, "good");
+  if (/^\{first\},?$/.test(t) || /^[A-Z][a-z]+(?:\s[A-Z][a-z]+)?,$/.test(t)) return "name";
+  return void 0;
+}
+function signoffFamily(line) {
+  const t = line.trim().replace(/[,!.]$/, "").toLowerCase();
+  if (!SIGNOFF_RE.test(line.trim())) return void 0;
+  if (/^(thank|many thanks|with thanks|appreciate|gratefully)/.test(t)) return "thanks";
+  if (/regards|sincerely|warmly|warm wishes|best wishes/.test(t)) return "regards";
+  if (/^(best|all the best)$/.test(t)) return "best";
+  return t;
+}
+var linesOf = (body3) => body3.split("\n").map((l) => l.trim()).filter(Boolean);
+function signoffAt(lines) {
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--)
+    if (signoffFamily(lines[i])) return i;
+  return -1;
+}
+var CONTRACTION = /\b[a-z]+'(m|re|ve|ll|d|t)\b|\b(it|that|there|here|what|who|he|she|let)'s\b/gi;
+var EXPANDED = /\b(i am|do not|does not|did not|cannot|can not|it is|that is|you are|we are|they are|i will|is not|are not|was not|would not|could not|should not|have not|will not|i have not|let us|there is)\b/gi;
+var has = (body3, phrase) => {
+  const p2 = phrase.trim().toLowerCase();
+  if (p2.length < 3) return false;
+  const esc = p2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${esc}($|[^a-z0-9])`, "i").test(body3);
+};
+function voiceCheck(draft2, ctx) {
+  const { card } = ctx;
+  const problems = [];
+  const body3 = draft2.body.replace(/\r/g, "");
+  const lines = linesOf(body3);
+  const own = personalStyle(card);
+  const exemplars2 = (ctx.exemplars ?? []).filter((e) => e.trim());
+  const cardGreet = new Set(
+    card.greetingPatterns.map((p2) => greetingFamily(p2)).filter((x) => !!x)
+  );
+  const cardSign = new Set(
+    card.signoffs.map((s) => signoffFamily(firstLine(s))).filter((x) => !!x)
+  );
+  for (const e of exemplars2) {
+    const el = linesOf(e);
+    const g = el[0] ? greetingFamily(el[0]) : void 0;
+    if (g) cardGreet.add(g);
+    const at2 = signoffAt(el);
+    if (at2 >= 0) cardSign.add(signoffFamily(el[at2]));
+  }
+  const knows = own || exemplars2.length > 0;
+  const greet = lines[0] ? greetingFamily(lines[0]) : void 0;
+  if (knows && greet && cardGreet.size && !cardGreet.has(greet))
+    problems.push({
+      code: "greeting",
+      detail: `It opens with ${greet === "name" ? "their name alone" : `'${lines[0].split(/[\s,]/)[0]}'`}; you open with ${[...cardGreet].map((g) => g === "name" ? "their name" : `'${g[0].toUpperCase()}${g.slice(1)}'`).join(" or ")}.`
+    });
+  const signIdx = signoffAt(lines);
+  const sign = signIdx >= 0 ? signoffFamily(lines[signIdx]) : void 0;
+  if (knows && sign && cardSign.size && !cardSign.has(sign))
+    problems.push({
+      code: "signoff",
+      detail: `It signs off '${lines[signIdx].replace(/[,.]$/, "")}'; you sign off ${[...cardSign].map((s) => `'${s[0].toUpperCase()}${s.slice(1)}'`).join(" or ")}.`
+    });
+  const end2 = signIdx >= 0 ? signIdx : lines.length;
+  const middle = lines.slice(greet ? 1 : 0, end2).join(" ");
+  const sentences3 = middle.split(/(?<=[.?!])\s+/).map((s) => s.trim()).filter((s) => wordCount(s) >= 3);
+  if (sentences3.length >= 3 && card.avgSentenceWords > 0) {
+    const avg = sentences3.reduce((n, s) => n + wordCount(s), 0) / sentences3.length;
+    const top = Math.max(card.avgSentenceWords * 1.75, card.avgSentenceWords + 9);
+    if (avg > top)
+      problems.push({
+        code: "sentence_length",
+        detail: `Its sentences run about ${Math.round(avg)} words; yours run about ${Math.round(card.avgSentenceWords)}.`
+      });
+    else if (card.avgSentenceWords >= 18 && avg < card.avgSentenceWords * 0.45)
+      problems.push({
+        code: "sentence_length",
+        detail: `Its sentences run about ${Math.round(avg)} words; yours run about ${Math.round(card.avgSentenceWords)}.`
+      });
+  }
+  const said = `${draft2.subject ?? ""}
+${body3}`;
+  for (const a of card.avoid)
+    if (has(said, a)) problems.push({ code: "avoid", detail: `It says '${a.trim()}', which you never say.` });
+  const seen = new Set(card.avoid.map((a) => a.trim().toLowerCase()));
+  for (const n of activeVoiceNotes(ctx.notes)) {
+    const a = avoidOf(n);
+    if (a && !seen.has(a.toLowerCase()) && has(said, a)) {
+      seen.add(a.toLowerCase());
+      problems.push({ code: "note", detail: `It says '${a}'; ${lowerFirst(n.text.replace(/[.]$/, ""))}.` });
+      continue;
+    }
+    const t = n.text.toLowerCase();
+    if (/exclamation/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /!/.test(body3))
+      problems.push({
+        code: "note",
+        detail: `It has an exclamation mark; ${lowerFirst(n.text.replace(/[.]$/, ""))}.`
+      });
+    else if (/emoji/.test(t) && /\b(never|no|cut|drop|without|don'?t)\b/.test(t) && /\p{Extended_Pictographic}/u.test(body3))
+      problems.push({ code: "note", detail: `It has an emoji; ${lowerFirst(n.text.replace(/[.]$/, ""))}.` });
+    else if (/first name only|only your first name|just your first name/.test(t) && signIdx >= 0) {
+      const name = lines[signIdx + 1];
+      if (name && name.split(/\s+/).length >= 2 && name.length < 40)
+        problems.push({
+          code: "note",
+          detail: `It signs with your full name; ${lowerFirst(n.text.replace(/[.]$/, ""))}.`
+        });
+    }
+  }
+  const bangs = (body3.match(/!/g) ?? []).length;
+  if (card.exclamationsPerMessage < 0.1 && (bangs >= 2 || own && bangs >= 1))
+    problems.push({ code: "exclamation", detail: "It uses exclamation marks; you write without them." });
+  const emoji = (body3.match(/\p{Extended_Pictographic}/gu) ?? []).length;
+  if (!card.emoji && (emoji >= 2 || own && emoji >= 1))
+    problems.push({ code: "emoji", detail: "It has emoji; you write without them." });
+  const contracted = (body3.match(CONTRACTION) ?? []).length;
+  const expanded = (body3.match(EXPANDED) ?? []).length;
+  if (own && !card.contractions && contracted >= 2)
+    problems.push({ code: "contractions", detail: "It uses contractions like I'm; you write them out." });
+  else if (own && card.contractions && contracted === 0 && expanded >= 2 && wordCount(body3) >= 40)
+    problems.push({ code: "contractions", detail: "It writes out I am and do not; you use contractions." });
+  return { ok: problems.length === 0, problems };
+}
+var lowerFirst = (s) => s ? s[0].toLowerCase() + s.slice(1) : s;
+function voiceScore(r) {
+  return Math.max(0, 3 - r.problems.length);
+}
+function meanVoiceScore(scores) {
+  if (!scores.length) return null;
+  return Math.round(scores.reduce((a, b) => a + b, 0) / scores.length * 10) / 10;
+}
+var VOICE_DISTILL_SYSTEM = [
+  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
+  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
+  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
+  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
+  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
+].join("\n");
+var VOICE_JUDGE_SYSTEM = [
+  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
+  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
+  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
+].join("\n");
+
+// supabase/functions/_shared/voice/voice.ts
+import { z as z3 } from "npm:zod@3.25.76/v4";
+
+// supabase/functions/_shared/memory/memory.ts
+import { z as z2 } from "npm:zod@3.25.76/v4";
+
+// packages/core/src/entity/resolve.ts
+import { getDomain as getDomain2, getDomainWithoutSuffix as getDomainWithoutSuffix2 } from "npm:tldts@7.4.18";
 
 // packages/core/src/entity/names.ts
 var EAST_ASIAN_SURNAMES = {
@@ -10164,8 +10653,8 @@ function accountKind(a) {
   const name = (a.name ?? "").trim();
   if (a.business && (!name || BRAND_WORDS.test(name) || BRAND_WORDS.test(a.category ?? ""))) return "brand";
   if (name && BRAND_WORDS.test(name)) return "brand";
-  const words4 = name.replace(/[^\p{L}\s'.-]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
-  if (words4.length >= 2) return "person";
+  const words5 = name.replace(/[^\p{L}\s'.-]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
+  if (words5.length >= 2) return "person";
   if (a.business) return "brand";
   return "unknown";
 }
@@ -10256,9 +10745,9 @@ function isPersonalEmailDomain(domain) {
   const d = (domain ?? "").trim().toLowerCase();
   if (!d) return false;
   if (PERSONAL_EMAIL_DOMAINS.has(d)) return true;
-  const registrable2 = getDomain(d) ?? d;
+  const registrable2 = getDomain2(d) ?? d;
   if (PERSONAL_EMAIL_DOMAINS.has(registrable2)) return true;
-  const brand = getDomainWithoutSuffix(d);
+  const brand = getDomainWithoutSuffix2(d);
   return !!brand && PERSONAL_MAIL_BRANDS.has(brand);
 }
 
@@ -10949,14 +11438,14 @@ async function exemplars(s, userId, personId, situation, opts = {}) {
   const names = ids.length ? await s.db.sql`
         select first_name, last_name, display_name from orbit.people
          where user_id = ${userId}::uuid and id = any(${ids}::uuid[])` : [];
-  const words4 = [
+  const words5 = [
     ...new Set(
       names.flatMap((n) => [n.display_name, n.first_name, n.last_name]).filter((x) => !!x?.trim())
     )
   ].sort((a, b) => b.length - a.length);
   return rows.map((r) => {
     let text5 = stripQuotedReply(r.body_text).trim().slice(0, opts.maxChars ?? 1200);
-    for (const w of words4) text5 = text5.replace(new RegExp(`\\b${escapeRe3(w)}\\b`, "g"), "[name]");
+    for (const w of words5) text5 = text5.replace(new RegExp(`\\b${escapeRe3(w)}\\b`, "g"), "[name]");
     return text5.replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+/i, (m) => `${m.split(/\s+/)[0]} [name]`);
   });
 }
@@ -11364,7 +11853,7 @@ async function prepareCompose(s, req, frozen) {
     windows2.length ? `Free hours by day over the next two weeks (any start inside one is free):
 ${windows2.join("\n")}` : ""
   ].filter(Boolean).join("\n");
-  const blocks = {
+  const blocks2 = {
     task,
     userContext,
     goal: goalText,
@@ -11377,7 +11866,7 @@ ${windows2.join("\n")}` : ""
 ${e}`).join("\n\n"),
     ...req.kind === "reply" ? { freeSlots: slotText } : {}
   };
-  const userBlocks = composeUser(blocks);
+  const userBlocks = composeUser(blocks2);
   const system = `${composeSystem({
     userFirstName: meFirst,
     wordRange: range,
@@ -11422,7 +11911,7 @@ ${13 + i}. ${l}`).join("")}`;
     // the funnel's confirmation of a booked time is the template's fixed line, never a model call (plan 35 C1)
     useModel: s.claude.configured && !confirms,
     frozen: { slots: slots2, windows: windows2, ...slotTz ? { slotTz } : {}, window },
-    blocks,
+    blocks: blocks2,
     check,
     finish: (run) => finishCompose(run)
   };
@@ -12105,6 +12594,16 @@ async function keepChatTimesQuietly(db2, userId, scope) {
     return [];
   }
 }
+
+// packages/core/src/entity/notPerson.ts
+import { getDomain as getDomain3 } from "npm:tldts@7.4.18";
+var MAIL_HOSTS = new Set(
+  [
+    "e em news newsletter newsletters reply replies bounce bounces mailer mailing marketing update updates alert",
+    "alerts notify notification notifications noreply no-reply mg send sender msg message messages t go click",
+    "link links comms communications engage campaign campaigns promo offers edm txn transactional crm announce"
+  ].join(" ").split(" ")
+);
 
 // packages/core/src/pipeline/introductions.ts
 var DESC = "(?:(?:my|our|his|her|their)\\s+)?(?:(?:old|former|good|dear|great|close|wonderful)\\s+)?(?:(?:friend|colleague|teammate|coworker|co-worker|advisor|adviser|mentor|manager|boss|partner|classmate|roommate|cofounder|co-founder|student)\\s+)?(?:(?:professor|prof\\.?|dr\\.?|mr\\.?|ms\\.?|mrs\\.?)\\s+)?";
@@ -14253,13 +14752,13 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
     const from = m.fromStudent ? null : personOf.get(m.senderAccountId) ?? (oneToOne ? partnerPerson : null);
     const to = m.fromStudent ? others : [];
     const stamp = m.fromStudent ? partner?.accountId ?? null : m.senderAccountId || partner?.accountId || null;
-    const words4 = pipeline && text5 ? text5 : null;
+    const words5 = pipeline && text5 ? text5 : null;
     const [row] = await db2.sql`
       insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
                                   sent_at, snippet, body_text, social_account_id, has_words)
       values (${userId}::uuid, ${threadId}::uuid, ${platform}, ${m.messageId}, ${m.fromStudent ? "out" : "in"},
-              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words4 ? words4.slice(0, 200) : null},
-              ${words4}, ${stamp}, ${m.hasWords && !!text5})
+              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words5 ? words5.slice(0, 200) : null},
+              ${words5}, ${stamp}, ${m.hasWords && !!text5})
       on conflict (user_id, provider, external_id) do update set
         thread_id = excluded.thread_id,
         body_text = coalesce(orbit.messages.body_text, excluded.body_text),
@@ -14358,11 +14857,11 @@ function unipileIso(v) {
 }
 function readRelation(v) {
   if (v == null) return void 0;
-  const words4 = typeof v === "string" ? v.toLowerCase().split(/[\s,|]+/) : Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : void 0;
-  if (words4)
+  const words5 = typeof v === "string" ? v.toLowerCase().split(/[\s,|]+/) : Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : void 0;
+  if (words5)
     return {
-      following: words4.includes("following") || words4.includes("mutual"),
-      followedBy: words4.includes("followed_by") || words4.includes("mutual")
+      following: words5.includes("following") || words5.includes("mutual"),
+      followedBy: words5.includes("followed_by") || words5.includes("mutual")
     };
   if (typeof v === "object") {
     const o = v;
@@ -15769,13 +16268,13 @@ function readGatherBlocks(content) {
 }
 async function gatherCall(client, model, user, tools, timeoutMs, maxContinuations) {
   const messages = [{ role: "user", content: user }];
-  const blocks = [];
+  const blocks2 = [];
   const use = { costUsd: 0, tokensIn: 0, tokensOut: 0, searches: 0, fetches: 0 };
   const deadline = Date.now() + timeoutMs;
   try {
     for (let i = 0; i <= maxContinuations; i++) {
       const left = deadline - Date.now();
-      if (left < 2e3) return { blocks, use, error: "out of time" };
+      if (left < 2e3) return { blocks: blocks2, use, error: "out of time" };
       const msg = await client.messages.create(
         {
           model,
@@ -15792,19 +16291,19 @@ async function gatherCall(client, model, user, tools, timeoutMs, maxContinuation
       use.tokensIn += usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
       use.tokensOut += usage.output_tokens;
       use.costUsd += costUsd(model, usage);
-      blocks.push(...msg.content);
+      blocks2.push(...msg.content);
       if (msg.stop_reason !== "pause_turn") break;
       messages.splice(1, messages.length - 1, {
         role: "assistant",
-        content: blocks
+        content: blocks2
       });
     }
   } catch (e) {
-    return { blocks, use, error: e instanceof Error ? e.message.slice(0, 160) : "error" };
+    return { blocks: blocks2, use, error: e instanceof Error ? e.message.slice(0, 160) : "error" };
   } finally {
     use.costUsd += use.searches * CLAUDE_SEARCH_USD;
   }
-  return { blocks, use };
+  return { blocks: blocks2, use };
 }
 function claudeWeb(client, cache4, opts = {}) {
   const model = opts.model ?? GATHER_MODEL;
@@ -15957,7 +16456,7 @@ function registrable(host) {
   const keep2 = parts.length >= 3 && /^(co|com|ac|org|net|gov|edu)$/.test(parts.at(-2)) && parts.at(-1).length === 2 ? 3 : 2;
   return parts.slice(-keep2).join(".");
 }
-var words2 = (s) => norm(s).split(/[^a-z0-9+#]+/).filter((w) => w.length >= 3 && !STOP.has(w));
+var words3 = (s) => norm(s).split(/[^a-z0-9+#]+/).filter((w) => w.length >= 3 && !STOP.has(w));
 var STOP = /* @__PURE__ */ new Set([
   "the",
   "and",
@@ -16115,7 +16614,7 @@ function isSchoolOrg(o, studentSchool) {
     return true;
   return schoolNames(studentSchool).includes(n);
 }
-var BROAD = /* @__PURE__ */ new Set([
+var BROAD2 = /* @__PURE__ */ new Set([
   "operations",
   "strategy",
   "management",
@@ -16130,7 +16629,7 @@ var BROAD = /* @__PURE__ */ new Set([
   "teamwork"
 ]);
 function isBroad(interest) {
-  return BROAD.has(norm(interest));
+  return BROAD2.has(norm(interest));
 }
 var candidateText = (c) => norm([c.title, c.org, c.headline, c.location, c.about, ...c.evidence ?? []].filter(Boolean).join(" "));
 var workText = (c) => norm([c.title, c.org, c.headline, c.about, ...c.evidence ?? []].filter(Boolean).join(" "));
@@ -16218,7 +16717,7 @@ function warmthOf(c, input) {
     return { tier: 4, why: "Their page invites students to reach out" };
   if (recentGrad(text5, input.year))
     return { tier: 4, why: "Graduated recently, so likely to remember being a student" };
-  const hook = student.interests.find((i) => words2(i).length > 0 && !isBroad(i) && hasPhrase2(work, norm(i)));
+  const hook = student.interests.find((i) => words3(i).length > 0 && !isBroad(i) && hasPhrase2(work, norm(i)));
   return hook ? { tier: 5, why: `Works on ${hook}, which is on your résumé` } : { tier: 5 };
 }
 function schoolLabel(hit, school) {
@@ -16276,9 +16775,9 @@ var PATTERNS = {
 };
 var part = (s) => norm(s).replace(/[^a-z]/g, "").slice(0, 40);
 function nameParts(name, first, last) {
-  const words4 = norm(name).replace(/\b(dr|prof|professor|mr|ms|mrs|phd|md|jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
-  const f2 = part(first ?? words4[0]);
-  const l = part(last ?? words4.at(-1));
+  const words5 = norm(name).replace(/\b(dr|prof|professor|mr|ms|mrs|phd|md|jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
+  const f2 = part(first ?? words5[0]);
+  const l = part(last ?? words5.at(-1));
   if (!f2 || !l || f2 === l || l.length < 2) return void 0;
   return { f: f2, l };
 }
@@ -20101,8 +20600,8 @@ async function refresh2(ctx) {
         all++;
         mine++;
         searches++;
-        const words4 = [q.keywords, q.location].filter(Boolean).join(" ");
-        const r = await unipile.searchPeople(a.external_account_id, words4, {
+        const words5 = [q.keywords, q.location].filter(Boolean).join(" ");
+        const r = await unipile.searchPeople(a.external_account_id, words5, {
           limit: 10,
           cursor: q.cursor,
           company: q.company,
@@ -20357,9 +20856,9 @@ function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function initialsOf(name) {
-  const words4 = name.trim().split(/[\s._-]+/).map((w) => [...w.replace(/[^\p{L}\p{N}]/gu, "")][0]).filter((c) => !!c);
-  if (!words4.length) return "";
-  const picked = words4.length > 1 ? [words4[0], words4[words4.length - 1]] : [words4[0]];
+  const words5 = name.trim().split(/[\s._-]+/).map((w) => [...w.replace(/[^\p{L}\p{N}]/gu, "")][0]).filter((c) => !!c);
+  if (!words5.length) return "";
+  const picked = words5.length > 1 ? [words5[0], words5[words5.length - 1]] : [words5[0]];
   return picked.join("").toUpperCase();
 }
 var httpUrl = (u2) => /^https?:\/\/[^\s<>"']+$/i.test(u2.trim()) ? u2.trim() : void 0;
@@ -20447,52 +20946,52 @@ function renderEmail(spec) {
   const paragraphs2 = (spec.paragraphs ?? []).filter((s) => s.trim());
   const closing = (spec.closing ?? []).filter((s) => s.trim());
   const footer = [spec.footer].flat().filter((s) => s.trim());
-  const blocks = [];
-  blocks.push(`<table ${TABLE}>
+  const blocks2 = [];
+  blocks2.push(`<table ${TABLE}>
 <tr>
 <td valign="middle" style="padding:0 9px 0 0"><img class="o-mark" src="${MARK_URL}" width="26" height="26" alt="" style="display:block;width:26px;height:26px;border:1px solid ${C.line};border-radius:7px;outline:none"></td>
 <td class="o-ink" valign="middle" style="font:600 16px/28px ${FONT};letter-spacing:-0.01em;color:${C.ink}">Orbit</td>
 </tr>
 </table>`);
-  blocks.push(gap(36));
+  blocks2.push(gap(36));
   const initials = spec.initials?.trim();
   if (initials) {
     const pair = spec.pairedWith?.trim();
     const second = pair ? `
 <td class="o-ink3" width="28" align="center" valign="middle" style="width:28px;font:400 16px/46px ${FONT};color:${C.ink3}">+</td>
 <td class="o-ink3 o-dash" width="46" height="46" align="center" valign="middle" style="width:46px;height:46px;border:1px dashed ${C.dash};border-radius:24px;font:500 13px/46px ${FONT};color:${C.ink3}">${escapeHtml(pair)}</td>` : "";
-    blocks.push(`<table ${TABLE}>
+    blocks2.push(`<table ${TABLE}>
 <tr>
 <td class="o-soft" width="48" height="48" align="center" valign="middle" bgcolor="${C.soft}" style="width:48px;height:48px;background-color:${C.soft};border-radius:24px;font:600 16px/48px ${FONT};letter-spacing:0.02em;color:${C.accent}">${escapeHtml(initials)}</td>${second}
 </tr>
 </table>`);
-    blocks.push(gap(20));
+    blocks2.push(gap(20));
   }
-  blocks.push(
+  blocks2.push(
     `<h1 class="o-ink o-h1" style="margin:0;padding:0;font:600 26px/33px ${FONT};letter-spacing:-0.02em;color:${C.ink}">${escapeHtml(spec.headline)}</h1>`
   );
   if (paragraphs2.length) {
-    blocks.push(gap(12));
-    blocks.push(paragraphs2.map((s, i) => body2(s, i === paragraphs2.length - 1)).join("\n"));
+    blocks2.push(gap(12));
+    blocks2.push(paragraphs2.map((s, i) => body2(s, i === paragraphs2.length - 1)).join("\n"));
   }
-  if (spec.stats?.length) blocks.push(gap(24), box(spec.stats.map(stat), "16px 20px"));
-  if (spec.columns?.length) blocks.push(gap(24), box(spec.columns.map(column), "16px 16px 14px"));
-  if (spec.rows?.length) blocks.push(gap(24), rowsTable(spec.rows));
-  if (spec.lines?.some((l) => l.trim())) blocks.push(gap(16), smallPrint(spec.lines));
+  if (spec.stats?.length) blocks2.push(gap(24), box(spec.stats.map(stat), "16px 20px"));
+  if (spec.columns?.length) blocks2.push(gap(24), box(spec.columns.map(column), "16px 16px 14px"));
+  if (spec.rows?.length) blocks2.push(gap(24), rowsTable(spec.rows));
+  if (spec.lines?.some((l) => l.trim())) blocks2.push(gap(16), smallPrint(spec.lines));
   if (cta) {
-    blocks.push(gap(28), button(cta), gap(16));
-    blocks.push(
+    blocks2.push(gap(28), button(cta), gap(16));
+    blocks2.push(
       `<p class="o-ink3" style="margin:0;font:400 13px/20px ${FONT};color:${C.ink3}">Or paste this link into your browser:<br><a class="o-ink2" href="${escapeHtml(cta.url)}" target="_blank" style="color:${C.ink2};text-decoration:underline;word-wrap:break-word;overflow-wrap:anywhere">${escapeHtml(cta.url)}</a></p>`
     );
   }
   if (spec.note?.trim())
-    blocks.push(gap(10), p(spec.note, "o-ink3", `font:400 13px/20px ${FONT};color:${C.ink3}`));
+    blocks2.push(gap(10), p(spec.note, "o-ink3", `font:400 13px/20px ${FONT};color:${C.ink3}`));
   if (closing.length)
-    blocks.push(gap(24), closing.map((s, i) => body2(s, i === closing.length - 1)).join("\n"));
+    blocks2.push(gap(24), closing.map((s, i) => body2(s, i === closing.length - 1)).join("\n"));
   if (spec.signoff?.trim())
-    blocks.push(gap(14), p(spec.signoff, "o-ink", `font:500 15px/24px ${FONT};color:${C.ink}`));
-  blocks.push(gap(36));
-  blocks.push(`<table ${TABLE} width="100%">
+    blocks2.push(gap(14), p(spec.signoff, "o-ink", `font:500 15px/24px ${FONT};color:${C.ink}`));
+  blocks2.push(gap(36));
+  blocks2.push(`<table ${TABLE} width="100%">
 <tr><td class="o-line" style="border-top:1px solid ${C.line};padding:18px 0 0">
 ${footer.map((l) => p(l, "o-ink3", `font:400 12px/18px ${FONT};color:${C.ink3}`)).join("\n")}
 <p class="o-ink3" style="margin:8px 0 0;font:400 12px/18px ${FONT};color:${C.ink3}">Orbit &#183; <a class="o-ink3" href="${SITE_URL}" target="_blank" style="color:${C.ink3};text-decoration:underline">tryorbit.today</a></p>
@@ -20518,7 +21017,7 @@ ${preheaderHtml(spec.preheader)}
 <!--[if mso]><table ${TABLE} width="560" align="center"><tr><td><![endif]-->
 <table ${TABLE} width="100%" style="max-width:560px;margin:0 auto">
 <tr><td class="o-pad" align="left" style="padding:40px 24px 48px">
-${blocks.join("\n")}
+${blocks2.join("\n")}
 </td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
@@ -23858,9 +24357,9 @@ var FIELD_WORDS = [
 var SENTENCE_START = /^(?:i|we|my|our|helping|help|making|turning|empowering|solving|bridging|playing|bringing|text|get|keep|most|it'?s|its|your|you|on a mission|driven by|passionate|obsessed)\b/i;
 var TITLE_FILLER = /^(?:head|lead|leader|leadership|director|manager|vice|president|vp|chief|officer|senior|junior|staff|principal|associate|intern|team|member|global|of|the|and|at|in|for|&|\+|\/|-)$/;
 function isFieldTitle(t) {
-  const words4 = t.trim().split(" ").filter(Boolean);
-  if (!words4.length || words4.length > 5) return false;
-  return words4.every((w) => TITLE_FILLER.test(w) || FIELD_WORDS.some(([, re]) => re.test(` ${w} `)));
+  const words5 = t.trim().split(" ").filter(Boolean);
+  if (!words5.length || words5.length > 5) return false;
+  return words5.every((w) => TITLE_FILLER.test(w) || FIELD_WORDS.some(([, re]) => re.test(` ${w} `)));
 }
 var EARLY = /\b(founding (?:\w+ ){0,2}(engineer|designer|team|member|pm|product|scientist|researcher|hire|employee|ae|gtm|marketer|recruiter|analyst|operator|associate|healthcare)|first (engineer|hire|employee)|employee #?\d{1,2})\b/;
 var YEAR_ONLY = /^\s*(rising\s+)?(freshman|sophomore|junior|senior|first year|second year|third year|fourth year|final year)\s*$/;
@@ -23892,10 +24391,10 @@ var NOT_INVESTING = [
 var VC_KIND = /^(?:(?:pre ?seed|seed|early|late|growth)(?:[\s-]stage)?|deep ?tech|ai|fintech|health\w*|bio\w*|climate|consumer|enterprise|b2b|saas|crypto|web3|software|hardware|impact|tech|corporate|solo|emerging)$/;
 var OTHER_JOB_TAIL = /\b(consult\w*|lawyer|attorney|recruit\w*|engineer\w*|student|writer|journalist|reporter|advis\w*|research\w*)\b/;
 function readInvesting(title, org, otherJob = false) {
-  const fold4 = (x) => ` ${foldAccents(x).toLowerCase().replace(/[^a-z0-9&/|,@\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
-  const whole = fold4(title);
+  const fold5 = (x) => ` ${foldAccents(x).toLowerCase().replace(/[^a-z0-9&/|,@\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
+  const whole = fold5(title);
   if (!whole.trim()) return void 0;
-  const o = fold4(org ?? "");
+  const o = fold5(org ?? "");
   let t = whole;
   for (const re of NOT_INVESTING) t = t.replace(re, " ");
   t = ` ${t.replace(/\s+/g, " ").trim()} `;
@@ -24316,14 +24815,14 @@ var ABOUT_CHARS = 2e3;
 var JOB_CHARS = 500;
 var COMPANY_ABOUT_CHARS = 1500;
 var COMPANY_ABOUT_KEEP = 600;
-var fold = (s) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
+var fold2 = (s) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
 function quoteIn(text5, quote) {
   const q = (quote ?? "").trim().replace(/^["'“”]+|["'“”]+$/g, "");
   if (q.replace(/\W/g, "").length < 3 || q.length > 220) return void 0;
-  return fold(text5).includes(fold(q)) ? q : void 0;
+  return fold2(text5).includes(fold2(q)) ? q : void 0;
 }
 function stageFromWords(s) {
-  const t = fold(s ?? "");
+  const t = fold2(s ?? "");
   if (!t) return void 0;
   if (STAGES.includes(t.replace(/[\s-]+/g, "_")))
     return t.replace(/[\s-]+/g, "_");
@@ -24391,7 +24890,7 @@ function settlePersonReading(raw, text5) {
   for (const f2 of raw.focus ?? []) {
     const v = clean3(f2.value, 60);
     const q = quoteIn(text5, f2.quote);
-    if (v && q && v.split(" ").length <= 8 && !focus.some((x) => fold(x.value) === fold(v)))
+    if (v && q && v.split(" ").length <= 8 && !focus.some((x) => fold2(x.value) === fold2(v)))
       focus.push({ value: v, quote: q });
     if (focus.length >= 4) break;
   }
@@ -27576,17 +28075,17 @@ var TABLE2 = {
   autocad: ["AutoCAD"],
   labview: ["LabVIEW"]
 };
-var fold2 = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+var fold3 = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 var ALIAS = /* @__PURE__ */ new Map();
 for (const [key2, names] of Object.entries(TABLE2)) {
-  ALIAS.set(fold2(key2), key2);
-  for (const n of names) ALIAS.set(fold2(n), key2);
+  ALIAS.set(fold3(key2), key2);
+  for (const n of names) ALIAS.set(fold3(n), key2);
 }
 function knownSkillSpellings() {
   return Object.entries(TABLE2);
 }
 function canonicalSkill(name) {
-  const f2 = fold2(name).replace(/[.,;:]+$/, "");
+  const f2 = fold3(name).replace(/[.,;:]+$/, "");
   return ALIAS.get(f2) ?? ALIAS.get(f2.replace(/\.js$/, "")) ?? f2;
 }
 function knownSkill(name) {
@@ -27957,9 +28456,9 @@ function linesOf2(p2) {
 }
 function skillHolds(name, quote) {
   if (skillIn(quote, name)) return true;
-  const words4 = name.toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length > 2);
+  const words5 = name.toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length > 2);
   const q = quote.toLowerCase();
-  return words4.length > 0 && words4.every((w) => q.includes(w));
+  return words5.length > 0 && words5.every((w) => q.includes(w));
 }
 async function readsToday(db2, userId, now) {
   const day3 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -28666,11 +29165,11 @@ function capsFor(reqs, profile3, job) {
       if (r.eligibility === "no_sponsorship" && profile3.eligibility.needsSponsorship === true)
         add4({ kind: "sponsorship", quote: r.quote, label: "Does not sponsor visas" });
       if (r.eligibility === "citizenship" || r.eligibility === "clearance") {
-        const words4 = r.eligibility === "clearance" ? "a security clearance" : "US citizenship";
+        const words5 = r.eligibility === "clearance" ? "a security clearance" : "US citizenship";
         if (profile3.eligibility.usCitizen === false)
-          add4({ kind: "citizenship_no", quote: r.quote, label: `Asks for ${words4}` });
+          add4({ kind: "citizenship_no", quote: r.quote, label: `Asks for ${words5}` });
         else if (profile3.eligibility.usCitizen === void 0)
-          add4({ kind: "citizenship_ask", quote: r.quote, label: `Asks for ${words4}. Do you hold it?` });
+          add4({ kind: "citizenship_ask", quote: r.quote, label: `Asks for ${words5}. Do you hold it?` });
       }
     }
   }
@@ -28899,7 +29398,7 @@ function employmentOf(title, text5, sourceWord) {
 for (const table of [ROMAN, SEASONS]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/roles/skillWords.ts
-var MORE = {
+var MORE2 = {
   // software and data
   elixir: ["Elixir"],
   haskell: ["Haskell"],
@@ -29127,7 +29626,7 @@ var MORE = {
   hindi: ["Hindi"],
   arabic: ["Arabic"]
 };
-var fold3 = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
+var fold4 = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
 var EVERYDAY = /* @__PURE__ */ new Set(["C", "R", "Go", "Spring", "Sheets"]);
 var CAPITAL = new Set(
   [
@@ -29167,7 +29666,7 @@ function build() {
     for (const sp of spellings) {
       const s = sp.trim();
       if (!s) continue;
-      const f2 = fold3(s);
+      const f2 = fold4(s);
       if (/^[A-Za-z]{1,2}$/.test(s)) {
         if (!keyOf2.has(`=${s}`)) keyOf2.set(`=${s}`, key2);
         continue;
@@ -29182,14 +29681,14 @@ function build() {
     }
   };
   for (const [key2, spellings] of knownSkillSpellings()) add4(key2, spellings);
-  for (const [key2, spellings] of Object.entries(MORE)) add4(canonicalSkill(key2) || key2, spellings);
+  for (const [key2, spellings] of Object.entries(MORE2)) add4(canonicalSkill(key2) || key2, spellings);
   return { keyOf: keyOf2, shown: shown2, exact, starts };
 }
 var vocab = () => vocabulary ??= build();
 function skillKey(name) {
   const key2 = canonicalSkill(name);
   const v = vocab();
-  return v.keyOf.get(fold3(name)) ?? v.keyOf.get(`=${name.trim()}`) ?? v.keyOf.get(key2) ?? key2;
+  return v.keyOf.get(fold4(name)) ?? v.keyOf.get(`=${name.trim()}`) ?? v.keyOf.get(key2) ?? key2;
 }
 function skillKeyName(key2) {
   return vocab().shown.get(key2) ?? key2;
@@ -29221,14 +29720,14 @@ function wordsOf(line, v) {
   }
   return out;
 }
-function inAList(words4, i) {
-  const w = words4[i];
-  const prev = words4[i - 1];
-  const next = words4[i + 1];
+function inAList(words5, i) {
+  const w = words5[i];
+  const prev = words5[i - 1];
+  const next = words5[i + 1];
   if (/^series$/i.test(prev?.core ?? "")) return false;
   if (/^(?:programming|language|lang)/i.test(next?.core ?? "")) return true;
   if (w.comma || w.before || prev?.comma) return true;
-  if (/^(?:and|or)$/i.test(prev?.core ?? "")) return w.stop || !next || !!words4[i - 2]?.comma;
+  if (/^(?:and|or)$/i.test(prev?.core ?? "")) return w.stop || !next || !!words5[i - 2]?.comma;
   if (/^(?:in|with|using)$/i.test(prev?.core ?? ""))
     return w.stop || !next || /^(?:and|or)$/i.test(next.core);
   return false;
@@ -29238,11 +29737,11 @@ function skillsByLine(text5) {
   if (!text5) return out;
   const v = vocab();
   const lines = text5.split("\n");
-  const keyAt = (words4, i, n, low) => {
-    const first = words4[i];
+  const keyAt = (words5, i, n, low) => {
+    const first = words5[i];
     if (n === 1 && first.core.length <= 2 && /^[A-Za-z]{1,2}$/.test(first.core)) {
       const k = v.keyOf.get(`=${first.core}`);
-      return k && (!EVERYDAY.has(first.core) || inAList(words4, i)) ? k : void 0;
+      return k && (!EVERYDAY.has(first.core) || inAList(words5, i)) ? k : void 0;
     }
     let f2 = low;
     let key2 = v.keyOf.get(f2);
@@ -29253,23 +29752,23 @@ function skillsByLine(text5) {
     if (!key2) return void 0;
     const exact = v.exact.get(f2);
     if (exact || n === 1 && EVERYDAY.has(first.core)) {
-      const written = n === 1 ? first.core : words4.slice(i, i + n).map((w) => w.core).join(" ");
+      const written = n === 1 ? first.core : words5.slice(i, i + n).map((w) => w.core).join(" ");
       if (exact && !exact.some((x) => written === x || written === `${x}s`)) return void 0;
-      if (EVERYDAY.has(written) && !inAList(words4, i)) return void 0;
+      if (EVERYDAY.has(written) && !inAList(words5, i)) return void 0;
     }
     return key2;
   };
   for (let line = 0; line < lines.length; line++) {
-    const words4 = wordsOf(lines[line], v);
-    for (let i = 0; i < words4.length; ) {
-      let low = words4[i].low;
-      let best = keyAt(words4, i, 1, low);
+    const words5 = wordsOf(lines[line], v);
+    for (let i = 0; i < words5.length; ) {
+      let low = words5[i].low;
+      let best = keyAt(words5, i, 1, low);
       let took = best ? 1 : 0;
-      for (let n = 2; i + n <= words4.length && v.starts.has(low); n++) {
-        const prev = words4[i + n - 2];
+      for (let n = 2; i + n <= words5.length && v.starts.has(low); n++) {
+        const prev = words5[i + n - 2];
         if (prev.comma || prev.stop) break;
-        low = `${low} ${words4[i + n - 1].low}`;
-        const k = keyAt(words4, i, n, low);
+        low = `${low} ${words5[i + n - 1].low}`;
+        const k = keyAt(words5, i, n, low);
         if (k) {
           best = k;
           took = n;
@@ -29277,7 +29776,7 @@ function skillsByLine(text5) {
       }
       if (best) out.push({ line, key: best });
       else {
-        const w = words4[i].core;
+        const w = words5[i].core;
         if (w.includes("-"))
           for (const part2 of w.split("-")) {
             if (part2.length < 3) continue;
@@ -29431,8 +29930,8 @@ function workWords(text5) {
   }
   return out;
 }
-function counted(words4, into = /* @__PURE__ */ new Map(), by = 1) {
-  for (const w of words4) into.set(w, (into.get(w) ?? 0) + by);
+function counted(words5, into = /* @__PURE__ */ new Map(), by = 1) {
+  for (const w of words5) into.set(w, (into.get(w) ?? 0) + by);
   return into;
 }
 var COMMON = Object.fromEntries(
@@ -29740,10 +30239,10 @@ function creditFor(d, name) {
     if (best >= 1) return 1;
     if (skillShownIn(d.workText, alt)) return 1;
     if (skillShownIn(d.projectText, alt)) best = Math.max(best, FIT_WEIGHTS.skill.project);
-    const words4 = [...new Set(workWords(alt))];
-    if (words4.length < 2) continue;
-    if (words4.every((w) => d.workWords.has(w))) best = Math.max(best, ESTIMATE_WEIGHTS.byWords.work);
-    else if (words4.every((w) => d.workWords.has(w) || d.projectWords.has(w)))
+    const words5 = [...new Set(workWords(alt))];
+    if (words5.length < 2) continue;
+    if (words5.every((w) => d.workWords.has(w))) best = Math.max(best, ESTIMATE_WEIGHTS.byWords.work);
+    else if (words5.every((w) => d.workWords.has(w) || d.projectWords.has(w)))
       best = Math.max(best, ESTIMATE_WEIGHTS.byWords.project);
   }
   return best;
@@ -37549,7 +38048,7 @@ var ticked = (p2) => {
 async function filterRoles(db2, userId, p2, o = {}) {
   const kinds = ticked(p2);
   const families = [...new Set(kinds.flatMap(kindFamilies))];
-  const words4 = [...new Set(kinds.flatMap((k) => [...roleTitleWords(k.title)]))].filter((w) => w.length >= 3);
+  const words5 = [...new Set(kinds.flatMap((k) => [...roleTitleWords(k.title)]))].filter((w) => w.length >= 3);
   const anyKind = kinds.length === 0;
   const levels = searchLevels(p2);
   const index3 = rolePlacesReady();
@@ -37568,7 +38067,7 @@ async function filterRoles(db2, userId, p2, o = {}) {
      where j.closed_at is null and j.dupe_of is null
        and (j.level is null or j.level = any(${levels}::text[]))
        and (${anyKind}::boolean or j.id = any(${include}::uuid[]) or j.family = any(${families}::text[])
-            or exists (select 1 from unnest(${words4}::text[]) w
+            or exists (select 1 from unnest(${words5}::text[]) w
                         where lower(j.title) like '%' || w || '%' or j.title_key like '%' || w || '%'))
        and ((cardinality(${places2}::text[]) = 0 and not ${p2.wants.remote}::boolean)
             or cardinality(j.places) = 0
@@ -38066,15 +38565,15 @@ var OTHER2 = new Set(
 var NOT_ENGLISH_TITLE = /\b(ingeniero|ingeniera|desarrollador|desarrolladora|entwickler|entwicklerin|praktikant|praktikantin|werkstudent|werkstudentin|stagiaire|ingénieur|ingenieur|développeur|developpeur|analista|becario|becaria|estagiário|estagiario|pasante|mitarbeiter|mitarbeiterin|vertrieb|kaufmann|kauffrau|sachbearbeiter|leiter|leiterin|técnico|tecnico|gerente|responsable|chargé|chargée|consultor|consultora|vendedor|desenvolvedor|ausbildung|duales studium|alternance|stage)\b/i;
 function languageOf(title, text5) {
   if (text5) {
-    const words4 = text5.toLowerCase().match(/[a-zà-ÿäöüß]+/g)?.slice(0, 400) ?? [];
-    if (words4.length >= 40) {
+    const words5 = text5.toLowerCase().match(/[a-zà-ÿäöüß]+/g)?.slice(0, 400) ?? [];
+    if (words5.length >= 40) {
       let en = 0;
       let other = 0;
-      for (const w of words4) {
+      for (const w of words5) {
         if (EN.has(w)) en++;
         else if (OTHER2.has(w)) other++;
       }
-      if (en / words4.length >= 0.06 && en >= other) return "en";
+      if (en / words5.length >= 0.06 && en >= other) return "en";
       if (other > en) return "other";
     }
   }
@@ -39737,8 +40236,8 @@ var PROBED = ["greenhouse", "lever", "ashby", "smartrecruiters", "workable"];
 var NAMES_ITSELF = ["greenhouse", "smartrecruiters"];
 var ms = (d) => d ? new Date(d).getTime() : 0;
 function slugsOf(name) {
-  const words4 = companyKey(name).replace(/[^a-z0-9 ]+/g, " ").trim().split(/\s+/).filter(Boolean);
-  return [.../* @__PURE__ */ new Set([words4.join(""), words4.join("-")])].filter((t) => t.length >= 2).slice(0, 2);
+  const words5 = companyKey(name).replace(/[^a-z0-9 ]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  return [.../* @__PURE__ */ new Set([words5.join(""), words5.join("-")])].filter((t) => t.length >= 2).slice(0, 2);
 }
 async function companyKnown(db2, userId, typed) {
   const own = ownCareers(typed);
@@ -40018,8 +40517,8 @@ function headingOf(raw) {
   if (!line || BULLET.test(raw)) return void 0;
   const inline = /^([^:]{2,60}):\s*(.*)$/.exec(line);
   const head = (inline ? inline[1] : line).replace(/\s*\([^)]*\)\s*$/, "").replace(/[*:]+$/, "").trim();
-  const words4 = head.split(/\s+/).length;
-  if (words4 > (inline ? 8 : 9) || /[.!?]$/.test(head)) return void 0;
+  const words5 = head.split(/\s+/).length;
+  if (words5 > (inline ? 8 : 9) || /[.!?]$/.test(head)) return void 0;
   const lower = head.toLowerCase();
   for (const [kind, re] of HEADS) if (re.test(lower)) return { kind, rest: inline ? inline[2].trim() : "" };
   return void 0;
@@ -40040,17 +40539,17 @@ var sentences2 = (p2) => p2.split(/(?<=[.;!?])\s+(?=[A-Z])/).map((x) => x.trim()
 function postingSections(text5) {
   const out = { v: 1, ask: [], nice: [], work: [] };
   const lines = (text5 ?? "").replace(/\r/g, "").split("\n").map((l) => l.trim()).filter(Boolean);
-  const blocks = [{ lines: [] }];
+  const blocks2 = [{ lines: [] }];
   for (const line of lines) {
     const h = headingOf(line);
     if (h) {
-      blocks.push({ kind: h.kind, lines: h.rest ? [{ text: h.rest, bulleted: false }] : [] });
+      blocks2.push({ kind: h.kind, lines: h.rest ? [{ text: h.rest, bulleted: false }] : [] });
       continue;
     }
-    blocks[blocks.length - 1].lines.push({ text: line, bulleted: BULLET.test(line) });
+    blocks2[blocks2.length - 1].lines.push({ text: line, bulleted: BULLET.test(line) });
   }
-  const plain4 = blocks.some((b) => b.kind === "ask");
-  for (const b of blocks) {
+  const plain4 = blocks2.some((b) => b.kind === "ask");
+  for (const b of blocks2) {
     const kind = b.kind === "ask2" && !plain4 ? "ask" : b.kind;
     if (kind !== "ask" && kind !== "nice" && kind !== "work") continue;
     const marked = b.lines.some((l) => l.bulleted);
@@ -40069,7 +40568,7 @@ function postingSections(text5) {
   out.ask = out.ask.slice(0, POSTING_LIMITS.ask);
   out.nice = out.nice.slice(0, POSTING_LIMITS.nice);
   out.work = out.work.slice(0, POSTING_LIMITS.work);
-  const para = (kinds) => blocks.filter((b) => kinds.includes(b.kind)).flatMap((b) => b.lines).find((l) => !l.bulleted && l.text.length >= 80)?.text;
+  const para = (kinds) => blocks2.filter((b) => kinds.includes(b.kind)).flatMap((b) => b.lines).find((l) => !l.bulleted && l.text.length >= 80)?.text;
   const intro2 = para(["role"]) ?? para(["work"]) ?? para([void 0]) ?? lines.find((l) => l.length >= 80 && !BULLET.test(l));
   if (intro2) out.intro = clip2(plainDashes(intro2), POSTING_LIMITS.intro);
   if (!out.ask.length && !out.nice.length && !out.work.length && lines.length)
@@ -40167,8 +40666,8 @@ function requirementsOfLine(line, need) {
     return out;
   }
   if (years || SOFT.test(line) || GENERAL_AI.test(line) || WHERE_WHEN.test(line)) return out;
-  const words4 = workWords(line);
-  if (words4.length >= 2) out.push({ kind: "skill", need, name: clip2(line, 80), quote, named: false });
+  const words5 = workWords(line);
+  if (words5.length >= 2) out.push({ kind: "skill", need, name: clip2(line, 80), quote, named: false });
   return out;
 }
 var MAX_POSTING_REQUIREMENTS = 14;
@@ -40976,7 +41475,7 @@ async function list7(s, userId, view2 = "matches", o = {}) {
     ...more2 ? { more: more2 } : {}
   };
 }
-var words3 = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
+var words4 = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
 async function listMore(s, userId, stored2, f2) {
   const base2 = stored2.profile;
   const company = f2.company ? normalizeCompany(f2.company) : "";
@@ -40992,7 +41491,7 @@ async function listMore(s, userId, stored2, f2) {
       ...company ? { companies: [f2.company] } : {}
     }
   };
-  const q = words3(f2.query ?? "");
+  const q = words4(f2.query ?? "");
   const rows = (await filterRoles(s.db, userId, laid)).filter((r) => {
     if (f2.remote && r.remote !== "remote") return false;
     if (f2.place && !placeIn(r.places ?? [], [f2.place]) && !(r.remote === "remote" && /remote/i.test(f2.place)))
@@ -44760,7 +45259,7 @@ function plan(ctx) {
   const g = ctx.input.goal;
   if (g.peopleOnly) return planPeople(ctx);
   const roles = g.roles ?? [];
-  const words4 = (...xs) => xs.filter((x) => x?.trim()).join(" ");
+  const words5 = (...xs) => xs.filter((x) => x?.trim()).join(" ");
   const exaPeople = (q, extra = {}) => (r) => exaCall(ctx, { query: q, category: "people", ...extra }, r, "person");
   const web = [(r) => webCall(ctx, r)];
   switch (g.kind) {
@@ -44777,16 +45276,16 @@ function plan(ctx) {
         (r) => apolloCall(ctx, r, {
           person_titles: roles.length ? roles : void 0,
           q_organization_domains_list: g.domains?.length ? g.domains : void 0,
-          q_keywords: g.domains?.length ? g.keywords?.join(" ") : words4(...g.orgs ?? [], ...g.keywords ?? [])
+          q_keywords: g.domains?.length ? g.keywords?.join(" ") : words5(...g.orgs ?? [], ...g.keywords ?? [])
         })
       ];
     case "fundraising":
       return [
         ...web,
         exaPeople(
-          words4(
+          words5(
             roles[0] ?? "partner",
-            `at a ${words4(g.stage) || "venture"} fund investing in`,
+            `at a ${words5(g.stage) || "venture"} fund investing in`,
             g.sector ?? g.keywords?.join(" ")
           ),
           {}
@@ -44794,7 +45293,7 @@ function plan(ctx) {
         (r) => exaCall(
           ctx,
           {
-            query: words4(g.stage, "venture fund investing in", g.sector ?? g.keywords?.join(" ")),
+            query: words5(g.stage, "venture fund investing in", g.sector ?? g.keywords?.join(" ")),
             category: "company"
           },
           r,
@@ -44802,7 +45301,7 @@ function plan(ctx) {
         ),
         (r) => apolloCall(ctx, r, {
           person_titles: ["Partner", "Principal", "General Partner", "Investor"],
-          q_keywords: words4(g.sector, g.stage, ...g.keywords ?? []) || void 0
+          q_keywords: words5(g.sector, g.stage, ...g.keywords ?? []) || void 0
         })
       ];
     case "sales":
@@ -44811,7 +45310,7 @@ function plan(ctx) {
         (r) => apolloCall(ctx, r, {
           person_titles: roles.length ? roles : void 0,
           organization_num_employees_ranges: g.employeeRanges,
-          q_keywords: words4(g.sector, ...g.keywords ?? []) || void 0,
+          q_keywords: words5(g.sector, ...g.keywords ?? []) || void 0,
           q_organization_domains_list: g.domains?.length ? g.domains : void 0
         })
       ];
@@ -44819,18 +45318,18 @@ function plan(ctx) {
       const calls = [
         ...web,
         (r) => linkedInCall(ctx, r, {
-          keywords: words4(orJoin(roles), ...g.skills ?? []),
+          keywords: words5(orJoin(roles), ...g.skills ?? []),
           pastCompanies: g.pastCompanies,
           school: ctx.input.user.school,
           distance: [2, 3]
         }),
-        exaPeople(words4(roles[0], ...g.skills ?? []))
+        exaPeople(words5(roles[0], ...g.skills ?? []))
       ];
       if (roles.some((x) => /engineer|developer|programmer|software|ml|data scientist/i.test(x)))
         calls.push(
           (r) => exaCall(
             ctx,
-            { query: words4(roles[0], ...g.skills ?? []), includeDomains: ["github.com"] },
+            { query: words5(roles[0], ...g.skills ?? []), includeDomains: ["github.com"] },
             r,
             "person"
           )
@@ -44840,8 +45339,8 @@ function plan(ctx) {
     case "cofounder":
       return [
         ...web,
-        exaPeople(words4(...g.skills ?? [], g.topic, "founder")),
-        (r) => linkedInCall(ctx, r, { keywords: words4(...g.skills ?? [], g.topic), distance: [2] })
+        exaPeople(words5(...g.skills ?? [], g.topic, "founder")),
+        (r) => linkedInCall(ctx, r, { keywords: words5(...g.skills ?? [], g.topic), distance: [2] })
       ];
     case "collaboration":
       return [
@@ -44849,14 +45348,14 @@ function plan(ctx) {
         (r) => scholarCall(ctx, r),
         (r) => exaCall(
           ctx,
-          { query: words4(g.topic, ...g.keywords ?? []), category: "publication" },
+          { query: words5(g.topic, ...g.keywords ?? []), category: "publication" },
           r,
           "person"
         )
       ];
     case "community":
       return [
-        (r) => linkedInCall(ctx, r, { keywords: words4(g.topic, ...g.keywords ?? []), distance: [1, 2] }),
+        (r) => linkedInCall(ctx, r, { keywords: words5(g.topic, ...g.keywords ?? []), distance: [1, 2] }),
         ...web
       ];
   }
@@ -48072,8 +48571,8 @@ ${posts}
   const picked = o.candidates[r.data.post - 1] ?? first;
   const topic = r.data.topic.replace(/\s+/g, " ").trim().replace(/^(your post )?about\s+/i, "").replace(/[.\s]+$/, "");
   const comment2 = tidyWarmUpComment(r.data.comment);
-  const words4 = comment2.split(/\s+/).filter(Boolean).length;
-  const usable2 = warmUpCommentProblems(comment2).length === 0 && words4 <= DRAFT_MAX_WORDS * 2 && comment2.length <= WARMUP_AUTO_CAPS.commentMaxChars;
+  const words5 = comment2.split(/\s+/).filter(Boolean).length;
+  const usable2 = warmUpCommentProblems(comment2).length === 0 && words5 <= DRAFT_MAX_WORDS * 2 && comment2.length <= WARMUP_AUTO_CAPS.commentMaxChars;
   return {
     post: picked,
     excerpt: postExcerpt(picked.text),
@@ -48216,7 +48715,7 @@ async function previewWarmup(s, userId, personId, opts = {}) {
   if (!posts.ok && posts.kind !== "not_found") return { ok: false, reason: refusalOf(posts) };
   if (posts.ok) await countCall(db2, accountId, "posts");
   const candidates2 = posts.ok ? warmUpPostCandidates(posts.value, now) : [];
-  const words4 = candidates2.length ? await writeWarmupWords(s.claude, {
+  const words5 = candidates2.length ? await writeWarmupWords(s.claude, {
     userId,
     studentFirstName: userFirstName(u2),
     student: await buildUserContext(db2, u2),
@@ -48241,8 +48740,8 @@ async function previewWarmup(s, userId, personId, opts = {}) {
                                post_id, post_url, post_excerpt, post_topic, post_at, comment_draft, warm_up_days,
                                timezone)
     values (${userId}::uuid, ${personId}::uuid, 'preview', ${accountId}, ${memberId}, ${slug ?? null},
-            ${words4?.post.id ?? null}, ${words4?.post.url ?? null}, ${words4?.excerpt ?? null},
-            ${words4?.topic ?? null}, ${words4?.post.at ?? null}::timestamptz, ${words4?.comment ?? null},
+            ${words5?.post.id ?? null}, ${words5?.post.url ?? null}, ${words5?.excerpt ?? null},
+            ${words5?.topic ?? null}, ${words5?.post.at ?? null}::timestamptz, ${words5?.comment ?? null},
             ${days ?? null}::smallint, ${tz})
     returning *`;
   return { ok: true, preview: previewOf(row, now, tz, s.random) };

@@ -26,6 +26,7 @@ import {
   roleFromHeadline,
   SUGGEST_THRESHOLD,
   sharePhone,
+  storedPersonVerdict,
 } from '@orbit/core';
 import { feedback, recomputePersonStrength } from '../db/repo';
 import { db, type TextThread } from '../db/schema';
@@ -744,13 +745,44 @@ export async function mergePeople(userId: string, survivorId: string, mergedId: 
   await recomputePersonStrength(survivorId).catch(() => undefined);
 }
 
+/** What the student did themselves with a person: wrote to them, met them, logged something. */
+const OWN_TOUCHES = new Set(['email_out', 'linkedin_out', 'text_out', 'meeting', 'manual_log']);
+
+/** The people (by id) the student acted on: wrote to, met, put on their pipeline or took a note about. */
+export async function peopleActedOn(userId: string): Promise<Set<string>> {
+  const acted = new Set<string>();
+  const [touches, chats, notes] = await Promise.all([
+    db.touchpoints.where('userId').equals(userId).toArray(),
+    db.chats.where('userId').equals(userId).toArray(),
+    db.notes.where('userId').equals(userId).toArray(),
+  ]);
+  for (const t of touches) if (OWN_TOUCHES.has(t.kind)) acted.add(t.personId);
+  // a chat Orbit opened from mail that only came in is not the student's doing
+  for (const c of chats) if (c.source !== 'detected') acted.add(c.personId);
+  for (const n of notes) for (const id of n.personIds ?? []) acted.add(id);
+  return acted;
+}
+
+/**
+ * True when a stored record is not a person: marked so already, or an organisation, an event, a team or a system by
+ * the shared rule (core entity/notPerson.ts). `acted` is `peopleActedOn`: the student's own action wins.
+ */
+export function isNonPerson(p: Person, acted?: ReadonlySet<string>): boolean {
+  if (!p.isHuman) return true;
+  if (p.hiddenReason === 'not_person' && p.hiddenAt) return true;
+  const own = !!acted?.has(p.id) || p.tags.length > 0 || !!p.notes || p.hiddenReason === 'kept';
+  return storedPersonVerdict(p, { acted: own }).notPerson;
+}
+
 /**
  * Look for people who are probably the same person across the whole list (run after every import) and
  * record a merge suggestion for each pair the student has not already decided on. Returns how many were added.
  */
 export async function suggestDuplicateMerges(userId: string, now = new Date()): Promise<number> {
   const { people, orgDomains } = await loadPeopleCache(userId);
-  const visible = people.filter((p) => !p.hiddenAt);
+  // "the same person?" is only ever asked about people: never about an organisation, an event or a system
+  const acted = await peopleActedOn(userId);
+  const visible = people.filter((p) => !p.hiddenAt && !isNonPerson(p, acted));
   const pairs = findDuplicatePairs(visible, { orgDomains, doNotMerge: await loadDoNotMerge(userId) });
   if (!pairs.length) return 0;
   // read again and written in one step: two imports finishing together would otherwise both ask about the same pair
@@ -818,10 +850,16 @@ export async function addPersonByHand(
     userSchool,
     source: inp.source ?? 'manual',
   });
-  // adding someone again is asking to see them again: an add that was undone (or a person hidden earlier) comes back
-  if (r.person.hiddenAt) {
-    await db.people.update(r.person.id, { hiddenAt: undefined });
-    return { person: { ...r.person, hiddenAt: undefined }, created: r.created };
+  // adding someone again is asking to see them again: an add that was undone (or a person hidden earlier) comes
+  // back, and a record Orbit had read as not a person is one by the student's word
+  if (r.person.hiddenAt || !r.person.isHuman) {
+    const back = {
+      hiddenAt: undefined,
+      isHuman: true,
+      ...(r.person.hiddenReason ? { hiddenReason: 'kept' as const } : {}),
+    };
+    await db.people.update(r.person.id, back);
+    return { person: { ...r.person, ...back }, created: r.created };
   }
   return { person: r.person, created: r.created };
 }
