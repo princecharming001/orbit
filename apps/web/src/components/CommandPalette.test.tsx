@@ -206,7 +206,10 @@ describe('the palette', () => {
     for (const word of ['many', 'batch']) {
       const input = await openPalette();
       await type(input, word);
-      expect(rows().some((r) => r.includes('Send to many')), word).toBe(true);
+      expect(
+        rows().some((r) => r.includes('Send to many')),
+        word,
+      ).toBe(true);
       expect(rows()[0], word).toContain('Send to many');
       await act(async () => {
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));

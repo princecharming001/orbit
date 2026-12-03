@@ -23,10 +23,9 @@ vi.mock('@orbit/core', async (orig) => {
 
 // the canvas scene is not what is tested here: every method is a no-op
 vi.mock('./orbitScene', () => ({
-  OrbitScene: class {
-    constructor() {
-      return new Proxy(this, { get: (t, k) => (k in t ? (t as never)[k] : () => undefined) });
-    }
+  // `new OrbitScene()` gives an object whose every method does nothing
+  OrbitScene: function OrbitScene() {
+    return new Proxy({}, { get: () => () => undefined });
   },
 }));
 

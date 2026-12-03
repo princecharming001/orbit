@@ -167,6 +167,14 @@ describe('the Instagram row', () => {
     expect(q('settings-instagram')).toBeNull();
   });
 
+  it('draws its own icon and never asks the icon service for one (V-11: it only answered 404)', async () => {
+    await offer('instagram');
+    await mount(<InstagramRow user={user} />);
+    const mark = q('settings-instagram')!;
+    expect(mark.querySelector('img')).toBeNull();
+    expect(mark.querySelector('svg')).not.toBeNull();
+  });
+
   it('says the risk before connecting, reads step by step, and goes Off and Removed', async () => {
     await offer('instagram');
     const opened: string[] = [];

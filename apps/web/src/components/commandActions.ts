@@ -58,7 +58,12 @@ export function paletteActions({
       run: 'add-person',
       words: 'new someone contact met person people name',
     },
-    { id: 'send-many', label: 'Send to many', to: '/send', words: 'batch bulk group several many people mass' },
+    {
+      id: 'send-many',
+      label: 'Send to many',
+      to: '/send',
+      words: 'batch bulk group several many people mass',
+    },
     {
       id: 'scheduled',
       label: 'Scheduled messages',

@@ -1,17 +1,7 @@
 import type { OutboundMessage, Person, Suggestion, User } from '@orbit/core';
 import { STAGE_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  ArrowUpRight,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  Minus,
-  Sun,
-  Undo2,
-  X,
-} from 'lucide-react';
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, ExternalLink, Minus, Undo2, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
@@ -23,6 +13,7 @@ import { markActionItemDone } from '../engine/facts';
 import { answerIntroductionQuestion } from '../engine/introductions';
 import {
   decisionActions,
+  deckHasSomething,
   hasPeopleToBrief,
   localDay,
   type MorningAction,
@@ -52,6 +43,7 @@ import { PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
 import { WhyThem } from './discover/parts';
 import { MergePair, PersonNameLink } from './MergePair';
+import { type MorningLine, publishMorningLine } from './MorningDock';
 import { useOpenPrep } from './people/PrepHost';
 import { SocialAskCard } from './SocialPeople';
 import { useStartWarmUp } from './StartWarmUp';
@@ -92,29 +84,6 @@ function writePill(x: SavedPill | undefined): void {
     if (x) sessionStorage.setItem(PILL_KEY, JSON.stringify(x));
     else sessionStorage.removeItem(PILL_KEY);
   } catch {}
-}
-
-/**
- * The one way to the morning brief that is always on Home once it has been put away (or not opened): a line of words
- * with a small sun, no box and no close button. Fixed under the header on a phone and in the corner on a laptop, where
- * the chat leaves room.
- */
-function MorningLink({ onClick, left }: { onClick: () => void; left?: number }) {
-  return (
-    <div className="fixed z-30 right-3 top-[52px] md:right-6 md:top-4 fade-up" data-testid="morning-pill" data-kind="link">
-      <button
-        type="button"
-        onClick={onClick}
-        className="h-11 px-2 rounded-lg inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-        data-testid="morning-resume"
-        title="Open the morning brief"
-      >
-        <Sun size={14} className="text-warn" aria-hidden />
-        <span className="underline decoration-line underline-offset-4">Morning brief</span>
-        {left !== undefined && left > 0 && <span className="tabular">{left} left</span>}
-      </button>
-    </div>
-  );
 }
 
 /**
@@ -160,24 +129,24 @@ export function MorningBrief() {
   // put the student back on the first step after they moved on
   const opening = useRef(false);
   const open = useCallback(
-    async (byItself = false) => {
-    if (!user || opening.current) return;
-    opening.current = true;
-    try {
-      writePill(undefined);
-      setDue(false);
-      // opened by itself: today is used up now, so a reload or a second tab never opens it again
-      if (byItself) await markMorningSeen(user.id).catch(() => undefined);
-      setDeck(await morningDeck(user));
-      setI(0);
-      setResults({});
-      setLast(undefined);
-      setAway(false);
-      setAwayAt(undefined);
-      setMode('open');
-    } finally {
-      opening.current = false;
-    }
+    async (byItself = false, built?: MorningDeck) => {
+      if (!user || opening.current) return;
+      opening.current = true;
+      try {
+        writePill(undefined);
+        setDue(false);
+        // opened by itself: today is used up now, so a reload or a second tab never opens it again
+        if (byItself) await markMorningSeen(user.id).catch(() => undefined);
+        setDeck(built ?? (await morningDeck(user)));
+        setI(0);
+        setResults({});
+        setLast(undefined);
+        setAway(false);
+        setAwayAt(undefined);
+        setMode('open');
+      } finally {
+        opening.current = false;
+      }
     },
     [user],
   );
@@ -247,10 +216,13 @@ export function MorningBrief() {
     const check = () => {
       if (document.hidden || !userId || !morningDue(settings, new Date())) return;
       // nobody in the account yet: there is nothing to brief on, so it stays shut until there is
-      void hasPeopleToBrief(userId).then((some) => {
-        if (!live || !some) return;
+      void hasPeopleToBrief(userId).then(async (some) => {
+        if (!live || !some || !user) return;
+        // people but nothing to decide, no draft waiting and no chat today: not opened, and no link, until there is
+        const built = await morningDeck(user);
+        if (!live || !deckHasSomething(built)) return;
         // by itself only on Home, and only when Orbit was opened there; anywhere else it waits as a link on Home
-        if (openedOnHome.current && now.current === '/') void open(true);
+        if (openedOnHome.current && now.current === '/') void open(true, built);
         else setDue(true);
       });
     };
@@ -262,7 +234,7 @@ export function MorningBrief() {
       clearInterval(t);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [ready, mode, settings, open, userId]);
+  }, [ready, mode, settings, open, userId, user]);
 
   // Settings or the palette ask for it: a deck waiting as a pill comes back where it was, otherwise a fresh one
   useEffect(() => {
@@ -356,50 +328,36 @@ export function MorningBrief() {
 
   const swipe = useDeckSwipe(i, go);
 
-  // due today but not opened (they came by a link): one quiet link on Home, never a deck over the page they came to
-  if (ready && user && mode === 'hidden' && due && pathname === '/')
-    return <MorningLink onClick={() => void open()} />;
-  if (!ready || !user || mode === 'hidden' || !deck || !slide) return null;
-  const outcomes = Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.o]));
-  // still to decide: not reached, or skipped (it waits in Drafts too), and what the deck leaves in Drafts: the same
-  // total the headline says (messages to send and things to decide), less what was done here (audit PL-5)
-  const left =
-    deck.decisions.filter((s) => !results[s.id] || results[s.id]!.o === 'skipped').length +
-    deck.moreInDrafts +
-    (deck.draftsWithoutCard ?? 0);
-  if (mode === 'pill') {
-    // put away: on Home it is one quiet link, and on no other page at all
-    if (!away) return pathname === '/' ? <MorningLink left={left} onClick={resume} /> : null;
-    // led to another page by a button in the deck: a pill brings the student back, on that page only
-    if (awayAt !== undefined ? pathname !== awayAt : pathname !== awayFrom.current) return null;
-    return (
-      <div
-        className="fixed z-40 right-3 bottom-[76px] md:bottom-5 md:right-5 h-11 pl-1 pr-1 rounded-full bg-canvas border border-line shadow-[0_12px_32px_-12px_rgba(0,0,0,0.3)] inline-flex items-center gap-0.5 text-[13px] fade-up"
-        data-testid="morning-pill"
-        data-kind="back"
-      >
-        <button
-          onClick={resume}
-          className="h-9 pl-3 pr-2 rounded-full inline-flex items-center gap-2 hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          data-testid="morning-resume"
-          title="Open the morning brief where you left it"
-        >
-          <Sun size={15} className="text-warn" aria-hidden />
-          <span className="font-medium">Back to your morning brief</span>
-          {left > 0 && <span className="text-ink-3 tabular">{left} left</span>}
-        </button>
-        <button
-          onClick={() => void close()}
-          aria-label="Put the morning brief away until tomorrow"
-          title="Put it away until tomorrow"
-          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-3 hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          data-testid="morning-pill-close"
-        >
-          <X size={14} />
-        </button>
-      </div>
+  // The way back is one slim line in the page's own column (MorningDock), never a box on top of the page (V-10):
+  // - due today but not opened (they came by a link): a link on Home, never a deck over the page they came to
+  // - put away: the same link on Home, and on no other page
+  // - led to another page by a button in the deck: "Back to your morning brief", on that page only
+  const lineKind: MorningLine['kind'] | undefined = (() => {
+    if (!ready || !user) return undefined;
+    if (mode === 'hidden') return due && pathname === '/' ? 'link' : undefined;
+    if (mode !== 'pill' || !deck || !slide) return undefined;
+    if (!away) return pathname === '/' ? 'link' : undefined;
+    return (awayAt !== undefined ? pathname === awayAt : pathname === awayFrom.current) ? 'back' : undefined;
+  })();
+  const lineActs = useRef({ click: () => {}, close: () => {} });
+  lineActs.current = {
+    click: mode === 'hidden' ? () => void open() : resume,
+    close: () => void close(),
+  };
+  useEffect(() => {
+    publishMorningLine(
+      lineKind
+        ? {
+            kind: lineKind,
+            onClick: () => lineActs.current.click(),
+            onClose: lineKind === 'back' ? () => lineActs.current.close() : undefined,
+          }
+        : null,
     );
-  }
+    return () => publishMorningLine(null);
+  }, [lineKind]);
+  if (!ready || !user || mode !== 'open' || !deck || !slide) return null;
+  const outcomes = Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.o]));
 
   const record = (s: Suggestion, o: MorningOutcome, text?: string, undo?: () => Promise<void>) => {
     setResults((x) => ({ ...x, [s.id]: { o, text } }));

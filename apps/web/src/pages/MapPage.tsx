@@ -819,6 +819,14 @@ export function MapPage() {
   // a company link opened directly (or a reload) focuses that company again
   const companyParam = params.get('company');
   useEffect(() => {
+    // "?company=Stripe" without "reach=1" is the same question: the address is completed in place (no extra Back
+    // step), and the company is answered, found or not, instead of the link being ignored (F-17)
+    if (userId && !reachParam && companyParam) {
+      const next = new URLSearchParams(params);
+      next.set('reach', '1');
+      setParams(next, { replace: true });
+      return;
+    }
     if (userId && reachParam === '1' && companyParam && !companyFocus && !choices)
       void openCompany(companyParam, companyParam);
   }, [userId, reachParam, companyParam]);

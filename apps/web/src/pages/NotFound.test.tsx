@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionProvider } from '../state/session';
-import { STATIC_PAGES, StaticPageRedirect, staticPagePath } from './NotFound';
+import { InShellNotFound, STATIC_PAGES, StaticPageRedirect, staticPagePath } from './NotFound';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -52,5 +52,29 @@ describe('an address written without the slash at the end', () => {
     expect(replace).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="not-found-page"]')).not.toBeNull();
     await done();
+  });
+});
+
+describe('an unknown address for someone signed in (F-17)', () => {
+  it('is answered inside the shell, with one way back to Orbit and no dashes or shouting', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/company/zzz']}>
+          <InShellNotFound />
+        </MemoryRouter>,
+      );
+    });
+    const page = host.querySelector('[data-testid="not-found-page"]')!;
+    expect(page.textContent).toContain("We can't find that page");
+    expect(page.querySelector('a')?.getAttribute('href')).toBe('/');
+    expect(page.querySelector('a')?.textContent).toBe('Back to Orbit');
+    // it is a block for the shell's page column, not the bare page with its own main
+    expect(page.closest('main')).toBeNull();
+    expect(page.textContent).not.toMatch(/[—–!]/);
+    act(() => root.unmount());
+    host.remove();
   });
 });

@@ -75,7 +75,8 @@ const MARKS: Record<OptionalSource, ReactNode> = {
   x: <Twitter size={16} aria-hidden />,
   imessage: <MessageCircle size={16} aria-hidden />,
 };
-const LOGOS: Partial<Record<OptionalSource, string>> = { instagram: 'instagram.com', x: 'x.com' };
+// Instagram has none: the icon service has no picture for it and only answers 404
+const LOGOS: Partial<Record<OptionalSource, string>> = { x: 'x.com' };
 
 export function LaunchSection() {
   const toast = useToast();

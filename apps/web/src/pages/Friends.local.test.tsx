@@ -1,6 +1,7 @@
 /**
- * NU-15: Friends is an Orbit account feature. In a browser-only copy it is not in the nav; reached by an old link it
- * says so in one line, with one button that matches the line: back to People, not to some other page.
+ * NU-15 / F-23: Friends is an Orbit account feature. In a browser-only copy it is not in the nav; reached by an old link
+ * it says what it is and that it needs an account, with one button that matches: the Map, where an intro can still be
+ * found.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -38,7 +39,7 @@ afterEach(() => {
 });
 
 describe('Friends in a browser-only Orbit', () => {
-  it('says it needs an account, and its one button goes back to People', async () => {
+  it('says what Friends is and that it needs an account, and its one button goes to the Map', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -56,12 +57,16 @@ describe('Friends in a browser-only Orbit', () => {
     await settle();
     const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
     expect(q('friends-no-server')).not.toBeNull();
-    expect(q('friends-needs-account')?.textContent).toContain('keeps everything on your device');
-    const go = q('friends-open-people')!;
-    expect(go.textContent?.trim()).toBe('Go to People');
-    expect(go.getAttribute('href')).toBe('/people');
-    // no button that pretends to be the way in
-    expect(q('friends-open-map')).toBeNull();
-    expect(host.textContent).not.toMatch(/Find an intro on the Map|[—–!]/);
+    const line = q('friends-needs-account')?.textContent ?? '';
+    expect(line).toContain('share your network');
+    expect(line).toContain('needs an Orbit account');
+    expect(line).toContain('keeps everything on your device');
+    const go = q('friends-open-map')!;
+    expect(go.textContent?.trim()).toBe('Find an intro on the Map');
+    expect(go.getAttribute('href')).toBe('/map');
+    // one button, and no sign-in for an account this copy cannot make
+    expect(q('friends-open-people')).toBeNull();
+    expect(q('ob-google-signin')).toBeNull();
+    expect(host.textContent).not.toMatch(/[—–!]/);
   });
 });

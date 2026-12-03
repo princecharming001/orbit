@@ -22,16 +22,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
-  lazy,
-  type ReactNode,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useChatEngine } from '../chat/engineContext';
 import type { ChatConversation } from '../chat/types';
@@ -42,8 +33,8 @@ import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
 import { DEMO_USER_ID } from '../engine/demo';
 import { useFeature } from '../engine/features';
-import { dailyMaintenance } from '../engine/sync';
 import { friendsAvailable } from '../engine/friends';
+import { dailyMaintenance } from '../engine/sync';
 import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
 import { PageLoading, preloadPages } from '../pages/lazyPages';
@@ -61,6 +52,7 @@ import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { Logo } from './Logo';
 import { MeetingNotesAutoSync } from './MeetingNotesAutoSync';
 import { MorningBrief } from './MorningBrief';
+import { MorningDock } from './MorningDock';
 import { NotesWatch } from './NotesWatch';
 import { OfflineBanner } from './OfflineBanner';
 import { OutboxScheduler } from './OutboxScheduler';
@@ -112,9 +104,7 @@ const PHONE_MORE = [
 const SIDEBAR_KEY = 'orbit:sidebar';
 
 // opened from the search ("Add a person") and from nowhere else in the shell, so its code waits until it is asked for
-const AddPersonDialog = lazy(() =>
-  import('./AddPerson').then((m) => ({ default: m.AddPersonDialog })),
-);
+const AddPersonDialog = lazy(() => import('./AddPerson').then((m) => ({ default: m.AddPersonDialog })));
 
 /** Narrower than a small laptop (a tablet, or a window pulled narrow), live as the window changes. */
 function useNarrowScreen(): boolean {
@@ -134,7 +124,9 @@ function useNarrowScreen(): boolean {
 }
 
 /** "/" is a shortcut only where it is not a character being typed: not in a field, not with a modifier, not in a dialog. */
-export function opensSearch(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'defaultPrevented' | 'target'>): boolean {
+export function opensSearch(
+  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'defaultPrevented' | 'target'>,
+): boolean {
   if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return false;
   const t = e.target;
   if (!(t instanceof HTMLElement)) return true;
@@ -145,7 +137,8 @@ export function opensSearch(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey'
 
 /** The shortcut as it reads on this machine: Cmd K on a Mac, Ctrl K elsewhere. */
 export function searchShortcut(): string {
-  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const mac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   return mac ? '⌘K' : 'Ctrl K';
 }
 
@@ -162,7 +155,9 @@ export function AppShell() {
   // Friends needs an Orbit account: with none (everything kept in this browser) it is not in the nav at all
   const hasFriends = friendsAvailable(user ?? undefined);
   const navTop = hasFriends ? NAV_TOP : NAV_TOP.filter((n) => n.to !== '/friends');
-  const phoneMore = PHONE_MORE.filter((n) => (roles || n !== NAV_ROLES) && (hasFriends || n.to !== '/friends'));
+  const phoneMore = PHONE_MORE.filter(
+    (n) => (roles || n !== NAV_ROLES) && (hasFriends || n.to !== '/friends'),
+  );
   const [adding, setAdding] = useState(false);
   const [more, setMore] = useState(false);
   // the phone's chat history: the sidebar's Recent list, which a phone has no sidebar for (audit CH-10)
@@ -633,6 +628,8 @@ export function AppShell() {
         <OfflineBanner />
         {/* a change Orbit's server would not take: said once, with Try again and Discard, never dropped quietly */}
         <UnsavedNotice />
+        {/* the way back to the morning brief: one slim line in this column, so it never sits over a button or a bar */}
+        <MorningDock />
         <main
           ref={mainRef}
           className={cx(

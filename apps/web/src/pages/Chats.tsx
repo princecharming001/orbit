@@ -107,7 +107,13 @@ export function ChatsPage() {
   useEffect(() => {
     if (user && justIds) void checkNotes(user, { eventIds: justIds.split(',') });
   }, [user?.id, justIds]);
-  if (!on) return <PageHeader title="Conversations" subtitle="Your conversations are in Drafts under Coming up for now." />;
+  if (!on)
+    return (
+      <PageHeader
+        title="Conversations"
+        subtitle="Your conversations are in Drafts under Coming up for now."
+      />
+    );
   if (!view)
     return (
       <div className="max-w-[760px]">

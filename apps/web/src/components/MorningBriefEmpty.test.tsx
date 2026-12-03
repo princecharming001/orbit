@@ -6,11 +6,34 @@ import { fixturePerson } from '../chat/testing/fixtures';
 import { setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
-import { hasPeopleToBrief } from '../engine/morning';
+import { deckHasSomething, hasPeopleToBrief, type MorningDeck } from '../engine/morning';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
 import { MorningBrief, openMorningBrief } from './MorningBrief';
+import { MorningDock } from './MorningDock';
 import { shortWeek } from './WeekPaceCard';
+
+// a day with people in it and nothing to decide: the real deck with its decisions, moves and chats taken out
+const quiet = vi.hoisted(() => ({ on: false }));
+vi.mock('../engine/morning', async (orig) => {
+  const real = await orig<typeof import('../engine/morning')>();
+  return {
+    ...real,
+    morningDeck: async (...args: Parameters<typeof real.morningDeck>) => {
+      const d = await real.morningDeck(...args);
+      return quiet.on
+        ? {
+            ...d,
+            decisions: [],
+            moves: [],
+            moreInDrafts: 0,
+            draftsWithoutCard: 0,
+            stats: { ...d.stats, chatsToday: 0 },
+          }
+        : d;
+    },
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,6 +56,7 @@ async function mount(path = '/') {
         <SessionProvider>
           <ToastProvider>
             <MorningBrief />
+            <MorningDock />
           </ToastProvider>
         </SessionProvider>
       </MemoryRouter>,
@@ -42,6 +66,7 @@ async function mount(path = '/') {
 }
 
 beforeEach(async () => {
+  quiet.on = false;
   await Promise.all(db.tables.map((t) => t.clear()));
   // ten in the morning, after the brief time, on a Wednesday
   vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
@@ -114,6 +139,45 @@ describe('the morning brief on an account with nobody in it', () => {
   });
 });
 
+describe('the morning brief on an account with people and nothing to decide (V-21)', () => {
+  const deck = (over: Partial<MorningDeck> = {}) =>
+    ({
+      decisions: [],
+      moves: [],
+      moreInDrafts: 0,
+      draftsWithoutCard: 0,
+      stats: { chatsToday: 0 },
+      ...over,
+    }) as Pick<MorningDeck, 'decisions' | 'moves' | 'moreInDrafts' | 'draftsWithoutCard' | 'stats'>;
+
+  it('has nothing to say only when there is no decision, move, card, draft or chat today', () => {
+    expect(deckHasSomething(deck())).toBe(false);
+    expect(deckHasSomething(deck({ decisions: [{ id: 's1' } as never] }))).toBe(true);
+    expect(deckHasSomething(deck({ moves: [{ personId: 'p1' } as never] }))).toBe(true);
+    expect(deckHasSomething(deck({ moreInDrafts: 2 }))).toBe(true);
+    expect(deckHasSomething(deck({ draftsWithoutCard: 1 }))).toBe(true);
+    expect(deckHasSomething(deck({ stats: { chatsToday: 1 } as MorningDeck['stats'] }))).toBe(true);
+    // an older deck without the draft count is the same as none
+    expect(deckHasSomething(deck({ draftsWithoutCard: undefined }))).toBe(false);
+  });
+
+  it('is not opened on, and leaves no link, until something is waiting', async () => {
+    quiet.on = true;
+    await db.people.put(fixturePerson(1, { userId }));
+    expect(await hasPeopleToBrief(userId)).toBe(true);
+    await mount();
+    expect(q('morning-brief')).toBeNull();
+    expect(q('morning-pill')).toBeNull();
+  });
+
+  it('opens by itself the same morning once there is something to decide', async () => {
+    quiet.on = false;
+    await db.people.put(fixturePerson(1, { userId }));
+    await mount();
+    expect(q('morning-brief')).not.toBeNull();
+  });
+});
+
 describe('the morning brief opens once a day, on Home, never over a link (PL-42)', () => {
   let go: (to: string) => void = () => undefined;
   function Go() {
@@ -131,6 +195,7 @@ describe('the morning brief opens once a day, on Home, never over a link (PL-42)
           <SessionProvider>
             <ToastProvider>
               <MorningBrief />
+              <MorningDock />
               <Go />
             </ToastProvider>
           </SessionProvider>

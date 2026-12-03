@@ -89,8 +89,8 @@ function Section({
 /**
  * Local mode, or an account-capable build before sign-in: one calm line and one button that matches it. With an
  * account to make, the sign-in (Friends is not in the nav without one, so this is reached by a link); with none (this
- * copy keeps everything on the device), nothing to create, so the button goes back to People, not to some other page
- * pretending to be the way in (NU-15).
+ * copy keeps everything on the device), the line says what Friends is and that it needs an account, and the button
+ * goes where the student can still look for an intro: the Map (NU-15, F-23).
  */
 function NeedsAccount() {
   return (
@@ -116,8 +116,8 @@ function NeedsAccount() {
           size="page"
           icon={Users}
           title="Friends needs an Orbit account"
-          body="This copy of Orbit keeps everything on your device, so there is no account to share your network from."
-          action={{ label: 'Go to People', to: '/people', testId: 'friends-open-people' }}
+          body="Friends is how you share your network with people you trust and find intros through theirs. It needs an Orbit account, and this copy keeps everything on your device. You can still look for an intro on the Map."
+          action={{ label: 'Find an intro on the Map', to: '/map', testId: 'friends-open-map' }}
           bodyTestId="friends-needs-account"
           testId="friends-no-server"
         />

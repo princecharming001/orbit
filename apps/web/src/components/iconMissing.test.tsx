@@ -58,3 +58,17 @@ describe('an app mark whose icon the service does not have', () => {
     }
   });
 });
+
+describe('an app mark whose logo ships with Orbit', () => {
+  it("shows the app's own copy (X) and asks no icon service for it", async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<AppMark logo="x.com">X</AppMark>));
+    const src = host.querySelector('img')?.getAttribute('src') ?? '';
+    expect(src).toMatch(/logos\/x\.png$/);
+    expect(src).not.toContain('duckduckgo');
+    act(() => root.unmount());
+    host.remove();
+  });
+});
