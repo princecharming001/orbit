@@ -20,11 +20,11 @@
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronRight, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
-import { BackLink, usePlaceBefore } from '../components/BackLink';
+import { usePlaceBefore } from '../components/BackLink';
 import { PacedProgress } from '../components/PacedProgress';
 import { PacedSendDialog } from '../components/PacedSendDialog';
 import { previewText } from '../components/previewText';
@@ -504,7 +504,18 @@ export function SendManyPage() {
   const leftOutWords = leftOutLine(aside.map((r) => r.state));
   return (
     <div className="max-w-[760px] pb-6" data-testid="send-many">
-      <BackLink />
+      {before && (
+        // the page before this one (People, a company, Find people): the shell's own back link would point at this page
+        <button
+          type="button"
+          onClick={before.go}
+          className="mb-3 -ml-1 inline-flex h-8 items-center gap-1.5 rounded-md px-1 text-[13px] text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 pointer-coarse:min-h-11"
+          data-testid="back-link"
+        >
+          <ArrowLeft size={14} aria-hidden />
+          {before.label}
+        </button>
+      )}
       <PageHeader
         title={
           count === undefined
@@ -716,13 +727,15 @@ export function SendManyPage() {
       <Modal open={confirming} onClose={() => setConfirming(false)} title={`Send all ${total}?`} width={440}>
         <div className="space-y-3 text-[13.5px] leading-relaxed text-ink-2" data-testid="send-many-confirm">
           <p>
-            {overGoal
-              ? `That is ${goalWords}.`
-              : `That is more than the ${cap} emails a day you allow.`}
+            {overGoal ? `That is ${goalWords}.` : `That is more than the ${cap} emails a day you allow.`}
             {days.length > 1 && ` The emails go out over ${days.length} days, up to ${perDay} a day.`}
           </p>
           <div className="flex justify-end gap-2 pt-1">
-            <Button variant="ghost" onClick={() => setConfirming(false)} data-testid="send-many-confirm-not-now">
+            <Button
+              variant="ghost"
+              onClick={() => setConfirming(false)}
+              data-testid="send-many-confirm-not-now"
+            >
               Not now
             </Button>
             <Button
@@ -780,7 +793,8 @@ function OwnPreview({
   keptIds: string[];
 }) {
   const first = rows.find(
-    (r) => r.draftId && byId.get(r.draftId) && templateMayWrite(byId.get(r.draftId)!, { keptDraftIds: keptIds }),
+    (r) =>
+      r.draftId && byId.get(r.draftId) && templateMayWrite(byId.get(r.draftId)!, { keptDraftIds: keptIds }),
   );
   const d = first?.draftId ? byId.get(first.draftId) : undefined;
   const short = rows.filter((r) => r.missing?.length);

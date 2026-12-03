@@ -17,7 +17,10 @@ async function pickRecruitersOrEveryone(page: Page, n?: number) {
   if (n === undefined) await page.getByTestId('people-select-all').click();
   else {
     const boxes = page.getByTestId('people-row-select');
-    for (let i = 0; i < n; i++) await boxes.nth(i).check();
+    await expect(boxes.first()).toBeVisible();
+    // the people at the top are the open chats, and Send to many leaves anyone already talking out: pick from the end
+    const total = await boxes.count();
+    for (let i = 0; i < n; i++) await boxes.nth(total - 1 - i).check();
   }
   await expect(page.getByTestId('people-selection-bar')).toBeVisible();
   await page.getByTestId('people-write-selected').click();
@@ -78,6 +81,13 @@ test.describe('Send to many, in the demo (plan 38)', () => {
       )
       .toBe(true);
     await schedule.click();
+    // more than the student's goal for the week (4 first messages): one plain question first
+    if (n > 4) {
+      await expect(page.getByTestId('send-many-confirm')).toContainText(
+        'more than your goal of 4 first messages',
+      );
+      await page.getByTestId('send-many-confirm-send').click();
+    }
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('send-many-done-first')).toContainText('The first email goes to');
     await page.getByTestId('send-many-see-queue').click();
@@ -96,10 +106,52 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     await expect(page.getByTestId('scheduled-item')).toHaveCount(0);
   });
 
+  test('people already talking are left out and the page says so; Discard is one click with Undo (PL-1, PL-8)', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    await loadDemo(page);
+    await page.goto('people?view=list&f=chats');
+    await page.getByTestId('people-select').click();
+    await page.getByTestId('people-select-all').click();
+    // said here, before the page opens
+    await expect(page.getByTestId('people-selection-note')).toContainText('already talking', {
+      timeout: 30_000,
+    });
+    await page.getByTestId('people-write-selected').click();
+    await expect(page.getByTestId('send-many')).toBeVisible();
+    const aside = page.getByTestId('send-many-aside');
+    await expect(aside.locator('summary')).toContainText('already talking');
+    await aside.locator('summary').click();
+    for (const name of ['Hannah Brooks', 'Omar Haddad', 'Ethan Park', 'Maya Chen']) {
+      await expect(aside).toContainText(name);
+      await expect(page.getByTestId('send-many-row').filter({ hasText: name })).toHaveCount(0);
+    }
+    // the people who are not in a conversation get their messages; the page says how many
+    await expect(page.getByTestId('send-many-schedule')).toBeEnabled({ timeout: 60_000 });
+    const heading = await page.getByRole('heading', { name: /^Messages? to \d+ people?$/ }).innerText();
+    const count = Number(heading.match(/\d+/)?.[0]);
+    expect(count).toBeGreaterThan(0);
+    // Discard: one click, and Undo in the toast brings the batch back
+    await page.getByTestId('send-many-discard').click();
+    await expect(page.getByTestId('toasts')).toContainText('Discarded');
+    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByTestId('send-many')).toBeVisible();
+    // in Drafts the batch is one line with the same count, and its own Discard
+    await page.goto('inbox');
+    const line = page.getByTestId('drafts-batch');
+    await expect(line).toHaveCount(1);
+    await expect(line).toContainText(`to ${count} ${count === 1 ? 'person' : 'people'}`);
+    await line.getByTestId('drafts-batch-discard').click();
+    await expect(line).toHaveCount(0);
+    await expect(page.getByTestId('toasts')).toContainText('Undo');
+  });
+
   test("the student's own message, filled in per person", async ({ page }) => {
     test.setTimeout(180_000);
     await loadDemo(page);
-    await pickRecruitersOrEveryone(page, 3);
+    // six from the end: some of them cannot be reached, and the shared message is offered once two can be written
+    await pickRecruitersOrEveryone(page, 6);
     await page.getByTestId('send-many-mode-own').click();
     // one editor in place of the list
     await expect(page.getByTestId('send-many-messages')).toHaveCount(0);
@@ -310,7 +362,7 @@ test.describe('Send to many, LinkedIn and email together (an account)', () => {
     await expect(rows.filter({ hasText: 'Sam Lee' })).toHaveAttribute('data-channel', 'linkedin');
     await expect(rows.filter({ hasText: 'Noor Haddad' })).toHaveAttribute('data-channel', 'linkedin');
     await expect(page.getByTestId('send-many-aside').locator('summary')).toHaveText(
-      '1 could not be reached: no LinkedIn or email',
+      '1 left out: no LinkedIn or email',
     );
     const send = page.getByTestId('send-many-schedule');
     await expect(send).toHaveText('Send all 3', { timeout: 60_000 });

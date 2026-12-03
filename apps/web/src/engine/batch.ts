@@ -182,16 +182,17 @@ export function stateWords(s: RecipientState, firstName: string): string | undef
 
 /** The few words for a group of people left out for the same reason ("26 no email"). */
 const GROUP_WORDS: Record<Exclude<RecipientState['state'], 'ready'>, string> = {
+  // in the order a tie is listed: the people the student is already dealing with first
+  talking: 'already talking',
+  closed: 'chat closed',
+  has_draft: 'already has a draft',
+  in_flight: 'already on its way',
+  wait: 'wrote recently',
   no_email: 'no LinkedIn or email',
   bad_email: 'address did not work',
   do_not_contact: 'asked not to be contacted',
   hidden: 'hidden',
   cold_pitch: 'cold pitch',
-  wait: 'wrote recently',
-  talking: 'already talking',
-  closed: 'chat closed',
-  has_draft: 'already has a draft',
-  in_flight: 'already on its way',
 };
 
 /**
@@ -202,10 +203,15 @@ export function leftOut(states: RecipientState[]): { total: number; parts: { n: 
   const count = new Map<string, number>();
   for (const s of states) {
     if (s.state === 'ready') continue;
-    const words = s.state === 'no_email' && s.linkedInOff ? 'no email, LinkedIn not connected' : GROUP_WORDS[s.state];
+    const words =
+      s.state === 'no_email' && s.linkedInOff ? 'no email, LinkedIn not connected' : GROUP_WORDS[s.state];
     count.set(words, (count.get(words) ?? 0) + 1);
   }
-  const parts = [...count].map(([words, n]) => ({ n, words })).sort((a, b) => b.n - a.n);
+  const order = Object.values(GROUP_WORDS);
+  const rank = (words: string) => (order.includes(words) ? order.indexOf(words) : order.length);
+  const parts = [...count]
+    .map(([words, n]) => ({ n, words }))
+    .sort((a, b) => b.n - a.n || rank(a.words) - rank(b.words));
   return { total: parts.reduce((t, p) => t + p.n, 0), parts };
 }
 
@@ -227,7 +233,7 @@ export function batchLine(name: string, unsent: number): { title: string; more: 
   const counted = /^\d+ (?:people|person), (.+)$/.exec(name);
   if (counted)
     return {
-      title: `Messages to ${unsent} ${unsent === 1 ? 'person' : 'people'}, ${counted[1]}`,
+      title: `${unsent === 1 ? 'Message' : 'Messages'} to ${unsent} ${unsent === 1 ? 'person' : 'people'}, ${counted[1]}`,
       more: 'not approved yet',
     };
   return { title: `Messages to ${name}`, more: `${unsent} not approved yet` };
