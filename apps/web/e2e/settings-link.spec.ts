@@ -14,6 +14,8 @@ test.describe('a setting, straight from the chat', () => {
       await page.goto(settingHref(s).replace(/^\//, ''));
       await expect(page, s.id).toHaveURL(new RegExp(`/settings/${s.section}#${s.id}$`));
       if (!s.target) continue;
+      // the phone row is only there with an Orbit account (nothing could be texted from a browser alone)
+      if (s.id === 'phone') continue;
       const spot = page.locator(`[data-setting-flash="${s.id}"]`);
       await expect(spot, `${s.id} is lit`).toHaveCount(1, { timeout: 8000 });
       // a whole section is taller than the window: its top is what has to be on screen

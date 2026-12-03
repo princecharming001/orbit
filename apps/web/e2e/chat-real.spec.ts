@@ -114,7 +114,8 @@ test.describe('Chat home on the real engine (no key)', () => {
       'What can you do?',
     ]);
     await expect(page.getByTestId('home-status')).toHaveCount(0);
-    await expect(page.getByTestId('home-empty')).toHaveText('Nobody is here yet. Start with one of these.');
+    // the sample student is never told nobody is here (a real empty account is: home.test.tsx)
+    await expect(page.getByTestId('home-empty')).toHaveCount(0);
     // "What can you do?" is a plain message: a short answer pointing at LinkedIn, no numbered list
     await page.getByTestId('chip-what-can-you-do').click();
     await expect(page.getByTestId('turn-user').last()).toHaveText('What can you do?');
