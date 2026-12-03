@@ -430,7 +430,8 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // yet there is nothing to search, so it is the same question about who to reach at the company
   if (!ctx.people.some((p) => !p.hiddenAt)) {
     const at = text.match(/^find people at (.{2,60}?)\.?$/i);
-    if (at) {
+    const named = at?.[1]?.trim().toLowerCase();
+    if (at && named && ctx.targets?.some((t) => !t.closed && t.name.toLowerCase() === named)) {
       raw = text = `Who should I reach out to at ${at[1]!.trim()}?`;
       lower = text.toLowerCase();
     }
@@ -2086,6 +2087,13 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         kind: 'text',
         text: 'Who did you meet? Say their name and where they work, like: Jordan Lee at Figma.',
       };
+    // an Orbit account has the server read what was said, so there the acknowledgement stands
+    if (ctx.account) return { kind: 'text', text: 'Got it.' };
+    // nothing to keep: say so in words (a reply, not a menu, so a model turn still reads it as a thought)
+    return {
+      kind: 'text',
+      text: 'I did not save that. To keep something, start with note:, like: note: Ethan likes rock climbing.',
+    };
   }
 
   // a keyboard mash, or frustration inside a longer message: a person would answer it, not offer a menu
