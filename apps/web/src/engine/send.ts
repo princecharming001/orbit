@@ -22,6 +22,7 @@ import {
   maxBumpsFor,
   newId,
   nextPaceMorning,
+  normalizeEmail,
   paceDay,
   pacedApprovalHolds,
   pacedSlot,
@@ -1383,7 +1384,7 @@ export async function openInMessages(
  * leaves To send once it is handed off, instead of a second "Reply" being started beside it. Returns the way back, for
  * a send that fails.
  */
-export async function moveDraftToChannel(
+export async function switchDraftChannel(
   messageId: string,
   channel: 'gmail' | 'linkedin',
 ): Promise<{ undo: () => Promise<void> } | undefined> {
@@ -2338,4 +2339,62 @@ export async function restoreSuggestion(s: Suggestion, draftWas?: OutboundStatus
   await db.suggestions.update(s.id, { status: 'pending', snoozedUntil: undefined, decidedAt: undefined });
   if (s.outboundMessageId && draftWas && ['draft', 'failed'].includes(draftWas))
     await transition(s.outboundMessageId, ['cancelled'], { status: draftWas });
+}
+
+/**
+ * The name of Drafts' tab for messages that are not sent yet: "Sending" while every one of them is on its way (the
+ * ten seconds to undo, the send itself), "Not sent" once one has failed.
+ */
+export function outboxTabLabel(messages: readonly Pick<OutboundMessage, 'status'>[]): 'Sending' | 'Not sent' {
+  return messages.some((m) => m.status === 'failed') ? 'Not sent' : 'Sending';
+}
+
+/**
+ * "Dismiss" on a message that did not go out (Drafts > Not sent): the message is dropped, and so is its card, or the
+ * same follow-up would come straight back under To send. Returns the way back for the Undo on the toast.
+ */
+export async function dismissFailedSend(
+  userId: string,
+  messageId: string,
+): Promise<{ undo: () => Promise<void> } | undefined> {
+  const m = await db.outbound.get(messageId);
+  if (!m || m.userId !== userId || m.status !== 'failed') return undefined;
+  const card = m.suggestionId ? await db.suggestions.get(m.suggestionId) : undefined;
+  if (card && card.status === 'pending' && card.outboundMessageId === m.id) {
+    await dismissSuggestion(userId, card, 'not_now');
+    return { undo: () => restoreSuggestion(card, 'failed') };
+  }
+  await transition(messageId, ['failed'], { status: 'cancelled' });
+  return { undo: async () => void (await transition(messageId, ['cancelled'], { status: 'failed' })) };
+}
+
+/**
+ * "Edit address" on a message that bounced: the email goes to the address the student typed. When the old address was
+ * the person's own, the person's record gets the new one too (the old one stays on the record, so mail from it still
+ * matches them), so the next message does not fail the same way.
+ */
+export async function fixDraftAddress(
+  messageId: string,
+  typed: string,
+  now = new Date(),
+): Promise<{ ok: true; address: string } | { ok: false; message: string }> {
+  const raw = (typed.match(/<([^>]+)>/)?.[1] ?? typed).trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw))
+    return { ok: false, message: 'That does not look like an email address.' };
+  const m = await db.outbound.get(messageId);
+  if (!m || m.channel !== 'gmail' || (m.status !== 'failed' && m.status !== 'draft'))
+    return { ok: false, message: 'This message cannot be changed now.' };
+  const person = await db.people.get(m.personId);
+  const old = m.toEmail ?? person?.primaryEmail;
+  const email = normalizeEmail(raw);
+  await db.outbound.update(messageId, { toEmail: raw });
+  if (person) {
+    const own = !person.primaryEmail || person.primaryEmail === old || person.primaryEmailAsWritten === old;
+    await db.people.update(person.id, {
+      emails: [...new Set(own ? [email, ...person.emails] : [...person.emails, email])],
+      ...(own ? { primaryEmail: email, primaryEmailAsWritten: raw !== email ? raw : undefined } : {}),
+      updatedAt: now.toISOString(),
+    });
+  }
+  return { ok: true, address: raw };
 }

@@ -15,7 +15,7 @@ import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import { advanceWarmup, type FakeOrbitApi } from '../test/fakeOrbitApi';
 import { ToastProvider } from '../ui';
 import { StartWarmUpButton } from './StartWarmUp';
-import { WarmUpCard } from './WarmUpCard';
+import { STOP_WARMUP_GRACE_MS, WarmUpCard } from './WarmUpCard';
 import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WarmUpWatch } from './WarmUpWatch';
 
@@ -364,9 +364,25 @@ describe('the warm-up on the person’s page', () => {
     expect(q('warmup-card')?.textContent).not.toMatch(BANNED);
   });
 
+  it('Stop warm-up waits a few seconds with Undo, and Undo stops nothing (PP-15)', async () => {
+    const run = await started();
+    await click(q('warmup-stop'));
+    expect(q('warmup-stop')?.textContent).toBe('Stop warm-up');
+    expect(toasts()).toContain('Stopping the warm-up for Priya.');
+    // nothing has been stopped yet: the run is still going on the server and the card still shows it
+    expect(api.state.warmups.stopped).toHaveLength(0);
+    await click(toastButton('Undo'));
+    await act(() => new Promise((r) => setTimeout(r, STOP_WARMUP_GRACE_MS + 400)));
+    expect(api.state.warmups.stopped).toHaveLength(0);
+    expect(api.state.warmups.runs.find((r) => r.id === run.id)?.status).toBe('running');
+    expect((await db.chats.where('personId').equals(P).first())!.stage).toBe('warming');
+    expect(q('warmup-running')).not.toBeNull();
+  }, 30_000);
+
   it('Stop stops it on the server and takes the chat out of the warm-up', async () => {
     const run = await started();
     await click(q('warmup-stop'));
+    await act(() => new Promise((r) => setTimeout(r, STOP_WARMUP_GRACE_MS + 200)));
     await until(() => api.state.warmups.stopped.length === 1, 'the server to stop it');
     expect(api.state.warmups.runs.find((r) => r.id === run.id)?.status).toBe('stopped');
     await until(() => !q('warmup-running'), 'the card to change');
@@ -374,7 +390,7 @@ describe('the warm-up on the person’s page', () => {
     expect(chat.stage).toBe('identified');
     expect(toasts()).toContain('Stopped the warm-up for Priya. Nothing more will be done on LinkedIn.');
     expect(q('warmup-stopped-line')?.textContent).toBe('You stopped this warm-up.');
-  });
+  }, 30_000);
 
   it('says why Orbit stopped, and gives the steps left back with their links and Start warm-up', async () => {
     const run = await started();

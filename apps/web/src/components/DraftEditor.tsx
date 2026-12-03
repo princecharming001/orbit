@@ -58,7 +58,7 @@ import { useSession } from '../state/session';
 import { useOnline } from '../state/useOnline';
 import { Avatar, Button, ButtonLink, cx, Input, relDate, Textarea, useToast } from '../ui';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
-import { copyText, handoffToast, openHandoff, runApproval } from './approve';
+import { copyText, handoffToast, openHandoff, runApproval, sendingLine } from './approve';
 import { DraftFiles } from './DraftFiles';
 import { ForwardNote } from './ForwardNote';
 import { RecipientCard } from './RecipientCard';
@@ -1486,7 +1486,7 @@ export function OutboxStatus({
   let actions: ReactNode = null;
   if (draft.status === 'queued') {
     const secs = Math.max(0, Math.ceil((new Date(draft.sendAt ?? now).getTime() - now) / 1000));
-    line = secs > 0 ? `Sending to ${name} in ${secs} seconds.` : `Sending to ${name} now.`;
+    line = sendingLine(name, secs);
     actions = (
       <Button
         size="sm"

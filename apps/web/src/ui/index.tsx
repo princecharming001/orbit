@@ -1029,7 +1029,26 @@ interface ToastItem {
   ttl?: number;
   /** keep the toast when the page changes (it announces what the new page shows) */
   sticky?: boolean;
+  /** a countdown: the text is made again each second from the whole seconds left until `until` (a time in ms) */
+  live?: { until: number; text: (secondsLeft: number) => string };
   at: number;
+}
+
+/** A toast's words; a countdown toast redraws each second so it agrees with the page's own line. */
+function ToastText({ t }: { t: ToastItem }) {
+  const [now, setNow] = useState(() => Date.now());
+  const live = !!t.live;
+  useEffect(() => {
+    if (!live) return;
+    const i = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(i);
+  }, [live]);
+  // announced once, when it appears: a screen reader does not read out every second of the count
+  return t.live ? (
+    <span aria-live="off">{t.live.text(Math.max(0, Math.ceil((t.live.until - now) / 1000)))}</span>
+  ) : (
+    <>{t.text}</>
+  );
 }
 const ToastCtx = createContext<{
   push: (t: Omit<ToastItem, 'id' | 'at'>) => number;
@@ -1107,7 +1126,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               )}
             </span>
             <div className="min-w-0 flex-1 pt-[2px]">
-              <p className="text-[13.5px] leading-[1.45] text-ink">{t.text}</p>
+              <p className="text-[13.5px] leading-[1.45] text-ink">
+                <ToastText t={t} />
+              </p>
               {t.action && (
                 <span className="mt-1.5 flex flex-wrap gap-x-4">
                   {[t.action, ...(t.also ? [t.also] : [])].map((a) => (

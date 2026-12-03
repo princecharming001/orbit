@@ -159,9 +159,13 @@ function Group({ title, testId, children }: { title: string; testId: string; chi
 function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
   const [open, setOpen] = useState(false);
   const p = row.person;
+  const timeCard = row.timeCard;
+  const confirming = timeCard?.kind === 'schedule_confirm' && !!timeCard.label;
   const when = row.startAt
     ? `${clockOf(row.startAt, tz)}${row.minutes ? ` · ${row.minutes} min` : ''}`
-    : 'Agreed to talk, no time set';
+    : confirming
+      ? `${p.firstName} suggested ${timeCard!.label}`
+      : 'Agreed to talk, no time set';
   const lines = [
     row.lines.goal,
     row.lines.lastSaid && `Last said: “${row.lines.lastSaid}”`,
@@ -241,6 +245,18 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
             Prep
           </Button>
         </PrepLink>
+      ) : timeCard ? (
+        // Drafts already holds this one's card (the time they suggested, or times to offer): it opens here, as its own
+        // card, so no second draft is made for the same chat
+        <Button
+          size="sm"
+          variant="primary"
+          className={button}
+          onClick={() => openStep(timeCard.id)}
+          data-testid="chats-propose"
+        >
+          {confirming ? `Confirm ${timeCard.label}` : 'Propose times'}
+        </Button>
       ) : (
         <Button
           size="sm"

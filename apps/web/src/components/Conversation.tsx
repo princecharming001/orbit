@@ -16,7 +16,7 @@ import { type ConversationItem, conversationWith, gmailThreadUrl, textInstead } 
 import { linkedInSendWay } from '../engine/linkedinLive';
 import type { LinkedInFix } from '../engine/linkedinSendWords';
 import { canFill, fillStateOf, fillVersion, requestFill, subscribeFill } from '../engine/messageFill';
-import { canSendFromOrbit, dismissSuggestion, moveDraftToChannel, restoreSuggestion } from '../engine/send';
+import { canSendFromOrbit, dismissSuggestion, restoreSuggestion, switchDraftChannel } from '../engine/send';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
@@ -216,7 +216,7 @@ export function Conversation({ person }: { person: Person }) {
       // picked: a follow-up written for email and sent on LinkedIn is still that follow-up, not a second "Reply".
       // Anything else goes as typed.
       const way =
-        usable && usable.channel !== channel ? await moveDraftToChannel(usable.id, channel) : undefined;
+        usable && usable.channel !== channel ? await switchDraftChannel(usable.id, channel) : undefined;
       const draft = usable
         ? ((await db.outbound.get(usable.id)) ?? usable)
         : (again ?? (await draftTypedMessage(user, person.id, channel, text)));

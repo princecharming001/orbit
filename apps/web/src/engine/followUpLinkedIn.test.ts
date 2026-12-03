@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
 import { draftForSuggestion } from './brief';
 import { loadDemo } from './demo';
-import { approveAndSend, confirmHandoff, moveDraftToChannel } from './send';
+import { approveAndSend, confirmHandoff, switchDraftChannel } from './send';
 import { draftLists } from './today';
 
 let user: User;
@@ -44,7 +44,7 @@ describe('a follow-up sent on LinkedIn instead of email (PP-08)', () => {
     const before = (await db.chats.get(chat.id))!.bumpCount;
     const outboundBefore = await db.outbound.where('personId').equals(person.id).count();
 
-    const way = await moveDraftToChannel(draft.id, 'linkedin');
+    const way = await switchDraftChannel(draft.id, 'linkedin');
     expect(way).toBeTruthy();
     const moved = (await db.outbound.get(draft.id))!;
     expect(moved.channel).toBe('linkedin');
@@ -84,13 +84,13 @@ describe('a follow-up sent on LinkedIn instead of email (PP-08)', () => {
       emails: ['someone@example.com'],
       linkedinUrl: 'https://www.linkedin.com/in/someone-test',
     });
-    const there = await moveDraftToChannel(draft.id, 'linkedin');
+    const there = await switchDraftChannel(draft.id, 'linkedin');
     expect((await db.outbound.get(draft.id))!.channel).toBe('linkedin');
     await there!.undo();
     const back = (await db.outbound.get(draft.id))!;
     expect(back.channel).toBe(draft.channel);
     expect(back.subject).toBe(draft.subject);
-    const again = await moveDraftToChannel(draft.id, 'gmail');
+    const again = await switchDraftChannel(draft.id, 'gmail');
     expect(again).toBeUndefined();
   });
 });
