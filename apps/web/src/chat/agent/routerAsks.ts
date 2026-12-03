@@ -160,6 +160,13 @@ export function byName(typed: string, candidates: readonly MatchablePerson[]): M
 /** "who is waiting on me", "who do I owe a reply": the people whose message is unanswered. */
 export function asksWhoIsWaiting(lower: string): boolean {
   return (
+    // "what is waiting on me", "what's on my plate", "what do I owe": the same list, asked about things
+    /^what(?:'s| is| are)? (?:still )?(?:waiting|pending|outstanding) (?:on|for) me(?: today)?$/.test(
+      lower,
+    ) ||
+    /^what(?:'s| is)? on my plate(?: today)?$|^what do i (?:still )?owe(?: people)?$|^what needs me(?: today)?$/.test(
+      lower,
+    ) ||
     /^(?:who(?:'s| is| are)?|which people|is anyone|does anyone|anyone|how many people(?: are)?|how many)\s*(?:is |are )?(?:waiting|expecting|needs?|needing|wants?)\b.*\b(?:on me|for me|from me|me to|my (?:reply|answer|response)|(?:a |the )?(?:reply|response|answer)|to hear)\b$/.test(
       lower,
     ) ||
@@ -202,16 +209,34 @@ export function organizationIn(text: string, known: readonly string[] = []): str
   return /^[A-Z0-9]/.test(name) ? name : undefined;
 }
 
+/**
+ * The glossary line that defines a word ("Superday: a bank's final round..."): its label, the words before the colon,
+ * holds the term ("Networking call or coffee chat", "OA (online assessment)", "Req or requisition").
+ */
+export function glossaryLine(body: string, term: string): string | undefined {
+  const t = term.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!t) return undefined;
+  const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const inLabel = new RegExp(`(?<![a-z0-9])${escaped}s?(?![a-z0-9])`);
+  return body
+    .split(/(?<=[.?!])\s+/)
+    .map((x) => x.trim())
+    .find((x) => {
+      const colon = x.indexOf(':');
+      return colon > 0 && colon <= 60 && inLabel.test(x.slice(0, colon).toLowerCase());
+    });
+}
+
+/** Whether the glossary defines a word. */
+export function definesTerm(body: string, term: string): boolean {
+  return !!glossaryLine(body, term);
+}
+
 /** The first paragraph's opening sentences, within a few dozen words: the playbook's short version, said in words. */
 export function shortVersion(body: string, maxWords = 42, term?: string): string {
   // a glossary line is "Term: what it means." sentence after sentence: a question about one word gets that sentence
   if (term) {
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const defines = new RegExp(`^${escaped}(?:\\s*\\([^)]*\\))?(?:\\s+or\\s+[^:]+)?\\s*:`, 'i');
-    const found = body
-      .split(/(?<=[.?!])\s+/)
-      .map((s) => s.trim())
-      .find((s) => defines.test(s));
+    const found = glossaryLine(body, term);
     if (found)
       return found
         .split(/\s+/)

@@ -225,7 +225,7 @@ async function loadDemo(page: Page) {
     .first()
     .click();
   await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
-  await expect(page.getByTestId('composer-mode')).not.toHaveText(/Templates/);
+  await expect(page.getByTestId('composer-mode')).not.toHaveText(/AI off/);
 }
 
 async function ask(page: Page, text: string) {

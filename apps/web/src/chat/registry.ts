@@ -257,6 +257,9 @@ async function needsConfirmation(
       const r = await spec.summarizeIntent(input, ctx);
       text = plain(r.text);
       blockedReason = r.blockedReason ? plain(r.blockedReason) : undefined;
+      // nothing would happen: say so in a sentence, with no Approve and Cancel to press
+      if (r.nothingToDo && blockedReason)
+        return { kind: 'text', data: { nothingToDo: true }, summary: blockedReason };
     } catch (e) {
       blockedReason = reasonOf(e);
     }

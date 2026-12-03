@@ -1,7 +1,9 @@
+import type { CalendarEvent, ChatStage, CoffeeChat, OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { db } from '../../db/schema';
 import { outreachFunnel } from '../../engine/callsWeek';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { DEMO_USER_ID } from '../../engine/demo';
+import { thankedOn } from '../../engine/drafts';
 import { activeGoals } from '../../engine/goals';
 import { recentPaths } from '../../engine/paths';
 import { waitingOnYou } from '../../engine/waitingOn';
@@ -68,7 +70,7 @@ const saidWhen = (s: string) =>
 
 /** The open cards, unsent drafts and next booked chat the router can name. */
 async function routerExtras(userId: string, now: Date) {
-  const [cards, drafts, events, briefs, integrations] = await Promise.all([
+  const [cards, drafts, events, briefs, integrations, allChats, allEvents, targetRows] = await Promise.all([
     db.suggestions
       .where('userId')
       .equals(userId)
@@ -86,6 +88,9 @@ async function routerExtras(userId: string, now: Date) {
       .toArray(),
     db.briefs.where('userId').equals(userId).toArray(),
     db.integrations.where('userId').equals(userId).toArray(),
+    db.chats.where('userId').equals(userId).toArray(),
+    db.events.where('userId').equals(userId).toArray(),
+    db.targetCompanies.where('userId').equals(userId).toArray(),
   ]);
   const live = integrations.some(
     (i) => i.provider === 'linkedin_live' && i.status !== 'revoked' && !!i.externalAccountId,
@@ -103,7 +108,13 @@ async function routerExtras(userId: string, now: Date) {
   ]);
   const next = events.sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
   const nextChat = next?.chatId ? await db.chats.get(next.chatId) : undefined;
+  const writing = await writingFacts({ cards: open, drafts, chats: allChats, events: allEvents, now, quiet });
   return {
+    ...writing,
+    openTargets: targetRows
+      .filter((t) => t.status !== 'closed')
+      .sort((a, b) => a.priority - b.priority || a.nameRaw.localeCompare(b.nameRaw))
+      .map((t) => t.nameRaw),
     cards: open
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((c) => ({ id: c.id, personId: c.personId, kind: c.kind })),
@@ -137,6 +148,74 @@ async function routerExtras(userId: string, now: Date) {
       demo: userId === DEMO_USER_ID,
     },
   };
+}
+
+const DAY = 86_400_000;
+
+/**
+ * What "write a thank you after my call", "everyone I met this week" and "all my follow-ups" point at, and where each
+ * chat stands: read once from the rows the router context already holds.
+ */
+async function writingFacts(rows: {
+  cards: Suggestion[];
+  drafts: OutboundMessage[];
+  chats: CoffeeChat[];
+  events: CalendarEvent[];
+  now: Date;
+  quiet: Set<string>;
+}): Promise<Pick<RouterContext, 'stages' | 'owedThanks' | 'metThisWeek' | 'followUps'>> {
+  const { cards, drafts, chats, events, now, quiet } = rows;
+  const live = chats
+    .filter((c) => c.stage !== 'archived')
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const stages: Record<string, ChatStage> = {};
+  for (const c of live) if (!(c.personId in stages)) stages[c.personId] = c.stage;
+  const open = (id?: string): id is string => !!id && !quiet.has(id);
+  const thankCards = cards
+    .filter((c) => c.kind === 'thank_you')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((c) => c.personId)
+    .filter(open);
+  const finished = live
+    .filter((c) => c.stage === 'completed' && !!c.completedAt)
+    .sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
+  const owed: string[] = [];
+  for (const id of thankCards) if (!owed.includes(id)) owed.push(id);
+  // a chat that finished in the last two weeks is owed a thank-you until one has gone
+  for (const c of finished) {
+    if (!open(c.personId) || owed.includes(c.personId)) continue;
+    if (now.getTime() - Date.parse(c.completedAt!) > 14 * DAY) continue;
+    if (!(await thankedOn(c.personId).catch(() => undefined))) owed.push(c.personId);
+  }
+  // met this week: a chat marked done, or a booked chat whose time has passed, in the last seven days
+  const weekAgo = now.getTime() - 7 * DAY;
+  const met: { id: string; at: string }[] = [];
+  for (const c of finished)
+    if (c.completedAt && Date.parse(c.completedAt) >= weekAgo)
+      met.push({ id: c.personId, at: c.completedAt });
+  const chatPerson = new Map(chats.map((c) => [c.id, c.personId]));
+  for (const e of events) {
+    const t = Date.parse(e.startAt);
+    if (e.status === 'cancelled' || !e.chatId || t > now.getTime() || t < weekAgo) continue;
+    const id = chatPerson.get(e.chatId);
+    if (id) met.push({ id, at: e.startAt });
+  }
+  const metIds = [
+    ...new Map(met.sort((a, b) => b.at.localeCompare(a.at)).map((m) => [m.id, m])).keys(),
+  ].filter(open);
+  // follow-ups: a follow-up card or draft is waiting, newest first
+  const followIds = [
+    ...cards.filter((c) => c.kind === 'follow_up_bump').map((c) => c.personId),
+    ...drafts.filter((d) => d.kind === 'bump' && d.status === 'draft').map((d) => d.personId),
+  ].filter(open);
+  const wanted = [...new Set([...owed, ...metIds, ...followIds])];
+  const found = wanted.length ? await db.people.bulkGet(wanted) : [];
+  const nameOf = new Map(
+    found.filter((p): p is Person => !!p && p.isHuman && !p.hiddenAt).map((p) => [p.id, p.displayName]),
+  );
+  const refs = (ids: string[]) =>
+    [...new Set(ids)].flatMap((id) => (nameOf.has(id) ? [{ personId: id, name: nameOf.get(id)! }] : []));
+  return { stages, owedThanks: refs(owed), metThisWeek: refs(metIds), followUps: refs(followIds) };
 }
 
 /** The rows a card button acts on, so the router can name them: open promises, target companies, recommendations,

@@ -359,7 +359,7 @@ export function ChatHome() {
   );
 }
 
-/** The mode note's first sentence: the rest (what the commands cover) is in the Templates menu. */
+/** The mode note's first sentence: the rest (what the commands cover) is in the AI off menu. */
 function firstSentence(text: string): string {
   const m = text.match(/^.+?[.?](?=\s|$)/);
   return m ? m[0] : text;

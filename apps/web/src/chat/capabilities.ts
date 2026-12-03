@@ -291,6 +291,17 @@ export const CAPABILITIES: readonly Capability[] = [
     ],
   },
   {
+    id: 'chat_reminder',
+    area: 'Today and the brief',
+    title: 'Remind me to do something on a day (it shows in Today that morning)',
+    kind: 'write',
+    utterances: [
+      'remind me to follow up with Daniel on Monday',
+      'remind me to email Maya Friday',
+      'remind me about Priya in 3 days',
+    ],
+  },
+  {
     id: 'card_new_outreach_write',
     area: 'Today and the brief',
     title: 'Write to the person on a First message card without a draft',

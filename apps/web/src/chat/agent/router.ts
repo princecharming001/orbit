@@ -14,6 +14,7 @@ import {
   byName,
   cleanTarget,
   companyIn,
+  definesTerm,
   looksLikeName,
   nearCompany,
   STATE_QUESTION,
@@ -28,6 +29,7 @@ import { followUp, pronounChoices, resolveReferences } from './routerFollowUp';
 import { mentioned, NOT_A_NAME, routeEarly, routeMore } from './routerMore';
 import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
+import { routeWriting } from './routerWriting';
 import { compileSearch, unreadWhoLine } from './searchCompile';
 import { peopleWaiting } from './setup';
 import {
@@ -122,6 +124,16 @@ export interface RouterContext {
   account?: boolean;
   /** what this conversation just showed (routerThread.ts), for follow-ups like "write to her" or "send it" */
   thread?: ThreadContext;
+  /** where each person's live chat stands, for "schedule coffee with Dan" and "thank you to Ethan" */
+  stages?: Record<string, ChatStage>;
+  /** people whose thank-you is waiting (a thank-you card, else a chat finished lately), newest first */
+  owedThanks?: { personId: string; name: string }[];
+  /** people the student met in the last week (a chat that took place), newest first */
+  metThisWeek?: { personId: string; name: string }[];
+  /** people with a follow-up to write (a follow-up card or draft, or a quiet chat), for "all my follow-ups" */
+  followUps?: { personId: string; name: string }[];
+  /** target companies still open, top priority first, for "find a route to a company" */
+  openTargets?: string[];
   /** the mode note's sentence about adding a key, appended to refusals */
   modeNote: string;
   settingsHref: string;
@@ -392,6 +404,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   if (isStrayKey(raw)) return { kind: 'text', text: STRAY_KEY_LINE };
   // small talk is read on the whole message first; a greeting in front of an ask ("yo show my pipeline") drops off
   const social = readSocial(raw);
+  const typed = raw;
   if (social.rest) raw = social.rest;
   let text = stripChatter(clean(raw));
   let lower = text.toLowerCase();
@@ -560,18 +573,25 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     return r;
   };
   const nobody = (name: string): RouterIntent =>
-    REFERENCE.test(stripName(name))
+    // a run of words or a sentence is not a name: "scope projects, ship features" is something pasted, never "someone"
+    !REFERENCE.test(stripName(name)) &&
+    (stripName(name).split(/\s+/).length > 4 || /[.;:!?]/.test(stripName(name)))
       ? {
           kind: 'text',
-          text: /top|first|second|third|last|all|each|both/i.test(name)
-            ? 'Which people? Show a list first, like: who do I know at {company}, or who went quiet.'
-            : 'Who do you mean? Say their name, like: write to {name}.',
+          text: 'I can\'t tell who that is about. Say a name, like: write to {name}. To keep text as a note, start it with "note:".',
         }
-      : {
-          kind: 'text',
-          text: `I could not find anyone called "${stripName(name)}" in your people. Check the spelling, or add them from the People page.`,
-          href: '/people?view=list',
-        };
+      : REFERENCE.test(stripName(name))
+        ? {
+            kind: 'text',
+            text: /top|first|second|third|last|all|each|both/i.test(name)
+              ? 'Which people? Show a list first, like: who do I know at {company}, or who went quiet.'
+              : 'Who do you mean? Say their name, like: write to {name}.',
+          }
+        : {
+            kind: 'text',
+            text: `I could not find anyone called "${stripName(name)}" in your people. Check the spelling, or add them from the People page.`,
+            href: '/people?view=list',
+          };
   const ambiguous = (name: string, candidates: MatchablePerson[]): RouterIntent => {
     // "the Priya follow-up" with two Priyas asks which Priya, never for a person called "Priya follow-up"
     const asked = stripName(name);
@@ -601,14 +621,40 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         }),
     });
     if (f) return f;
-    // "draft to him" with two people in play, or after a list: which of them, as buttons
-    const unsure = pronounChoices(text, thread);
-    if (unsure) return viaTool('offer_choices', { options: unsure }, 'Who do you mean?', 'ask who');
-    const resolved = resolveReferences(text, thread);
-    if (resolved !== text) {
-      text = resolved;
-      lower = text.toLowerCase();
+    // a message that names its own person or company ("a note about Maya: she is applying", "all 4 at Jane Street")
+    // is about them: "she" or "all 4" never points at whoever the conversation showed before
+    const named =
+      (() => {
+        const m = mentioned(text, ctx.people);
+        return !!m.person || m.candidates.length > 0;
+      })() ||
+      !!companyIn(text, ctx.companies) ||
+      // "all 3 at Jane Street": a company said in the message, known or not, is never the list on screen
+      /\b(?:all|every(?:one|body)|each|the top \d|the first \d)\b.{0,16}\b(?:at|from)\s+[a-z]/i.test(text);
+    if (!named) {
+      // "draft to him" with two people in play, or after a list: which of them, as buttons
+      const unsure = pronounChoices(text, thread);
+      if (unsure) return viaTool('offer_choices', { options: unsure }, 'Who do you mean?', 'ask who');
+      const resolved = resolveReferences(text, thread);
+      if (resolved !== text) {
+        text = resolved;
+        lower = text.toLowerCase();
+      }
     }
+  }
+
+  // ---- writing: thank-yous, reminders, groups, chats to set up, and the words of the chat's own buttons ----
+  {
+    const w = routeWriting(raw, typed, text, lower, ctx, {
+      viaTool,
+      person,
+      nobody,
+      ambiguous,
+      findKind,
+      has,
+      keyLine,
+    });
+    if (w) return w;
   }
 
   // ---- small talk: short, warm, one next step. A tap-to-answer reply when the tool exists, plain words when not. ----
@@ -814,6 +860,14 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         'show the brief',
       );
     }
+    // nobody wrote and waits, but drafts are ready to read: those are what is left on the student's side
+    if (unsent > 0 && has('list_drafts'))
+      return viaTool(
+        'list_drafts',
+        { list: 'to_send' },
+        `Nobody is waiting on a reply from you. ${unsent === 1 ? 'One draft is' : `${unsent} drafts are`} ready to look at.`,
+        'list drafts',
+      );
     return choose(
       'Nobody is waiting on a reply from you right now.',
       'Want to see who has gone quiet instead?',
@@ -1148,7 +1202,19 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       lower,
     )
   )
+    return choose(
+      'That erases everything Orbit keeps in this browser: your people, chats, notes and drafts. It cannot be undone, and Orbit starts over.',
+      'Export a copy first, or delete now?',
+      [
+        { label: 'Export my data first', message: 'Export my data' },
+        { label: 'Yes, delete everything', message: 'Yes, delete everything now' },
+        { label: 'Keep my data', message: 'Keep my data' },
+      ],
+    );
+  // the second, plainer yes: the card after it is the approval
+  if (/^(?:yes,? )?(?:delete|erase|wipe) (?:all|everything)(?: of my data)? now$/i.test(lower))
     return viaTool('delete_all_data', {}, undefined, 'delete your data');
+  if (/^keep my data$/i.test(lower)) return { kind: 'text', text: 'Okay. Nothing was deleted.' };
   if (/^(?:disconnect|unlink|remove)(?: my)? (?:google|gmail)(?: account)?$/i.test(lower))
     return viaTool('disconnect_google', {}, undefined, 'disconnect Google');
 
@@ -1520,11 +1586,6 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       if (at) input.company = at[2]!.trim();
       if (email) input.email = email;
       if (url) input.linkedinUrl = url.startsWith('http') ? url : `https://${url}`;
-      if (name && !email && !url)
-        return {
-          kind: 'text',
-          text: `What's ${name}'s email or LinkedIn link? Orbit needs one to reach them. Add it like: add ${name}${at ? ` at ${at[2]!.trim()}` : ''}, ${name.split(' ')[0]!.toLowerCase()}@example.com.`,
-        };
       if (name) return viaTool('add_person', input, undefined, 'add a person');
     }
   }
@@ -1867,14 +1928,18 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // that spot in Settings ("where do I add my resume", "change my tone", "connect Calendly")
   {
     // bringing LinkedIn connections in is its own flow, just below
-    const importing = /linkedin/i.test(lower) && /\b(import|export|upload|csv|zip|load)\b/i.test(lower);
+    const importing =
+      /linkedin/i.test(lower) && /\b(import|export|upload|csv|zip|load|bring in)\b/i.test(lower);
     const spot = importing ? undefined : settingAsked(text);
     if (spot && has('open_page'))
       return viaTool('open_page', { page: 'settings', setting: spot.id }, undefined, `open ${spot.label}`);
   }
 
   // LinkedIn import
-  if (/linkedin/i.test(lower) && /\b(import|export|upload|connections|csv|zip|load|add)\b/i.test(lower)) {
+  if (
+    /linkedin/i.test(lower) &&
+    /\b(import|export|upload|connections|csv|zip|load|add|bring in)\b/i.test(lower)
+  ) {
     if (has('show_setup'))
       return setupLinkedin("Sure. Drop your LinkedIn export here and I'll bring your connections in.");
     return {
@@ -1982,6 +2047,14 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     !ctx.people.some((p) => p.displayName && lower.includes(p.displayName.toLowerCase()))
   ) {
     const section = findPlaybookSection(text);
+    const term = termAsked(text);
+    // "what is a cold email" matches the glossary only by its "what is": a word it does not define is not answered
+    // with the snippet of other words
+    if (section?.id === 'glossary' && term && !definesTerm(section.body, term))
+      return {
+        kind: 'text',
+        text: `I don't know "${term}" yet. Ask me about a recruiting word, like: what is a superday.`,
+      };
     // the thread draws a playbook lookup as one quiet line, so the short version is the answer itself, in words
     if (section)
       return viaTool(
@@ -2142,19 +2215,34 @@ function didYouMean(
   const known: { label: string; message: string }[] = company
     ? [{ label: `Who do I know at ${company}`, message: `Who do I know at ${company}` }]
     : [];
+  // nobody in the account yet: the usual starts are the first steps, not a look at chats that are not there
+  const nobodyYet = ctx.people.every((p) => !p.isHuman || !!p.hiddenAt);
+  const first = [...ctx.people]
+    .filter((p) => p.isHuman && !p.hiddenAt && p.firstName)
+    .sort((a, b) => b.strength - a.strength)[0];
+  const starts: { label: string; message: string }[] = nobodyYet
+    ? [
+        { label: 'Add a person', message: 'Add someone I met' },
+        { label: 'Import connections', message: 'Import my LinkedIn connections' },
+        { label: 'Write a message', message: 'Write to {name}' },
+      ]
+    : SUGGESTIONS.slice(0, 3);
   // always exactly three, so the tap is the same everywhere: what the message sounded like, then the usual starts
-  const picks = [...known, ...scored, ...SUGGESTIONS.slice(0, 3)]
+  const picks = [...known, ...(nobodyYet ? [] : scored), ...starts]
     .filter((x, i, all) => all.findIndex((y) => y.label === x.label) === i)
     .slice(0, 3)
-    .map((x) => ({ label: x.label, message: x.message }));
-  const typed = company ?? '{company}';
+    .map((x) => ({
+      label: x.label,
+      message: x.message.replace('{name}', first?.displayName ?? 'Jordan Lee'),
+    }));
+  const typed = company ?? (nobodyYet ? 'add Jordan Lee at Figma' : '{company}');
   const english = /[^ -\u024f\u2000-\u206f\s\p{N}\p{P}]/u.test(text)
     ? ' I can only follow English here.'
     : '';
   return withTool(
     'offer_choices',
     { options: picks },
-    `${NOT_FOLLOWED}${english} Tap one, or type: who do I know at ${typed}.`,
+    `${NOT_FOLLOWED}${english} Tap one, or type: ${nobodyYet && !company ? typed : `who do I know at ${typed}`}.`,
     `${NOT_FOLLOWED}${english} Try "what is on today", "show my pipeline" or "who do I know at ${typed}".`,
   );
 }

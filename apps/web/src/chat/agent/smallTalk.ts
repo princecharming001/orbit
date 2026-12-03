@@ -574,17 +574,18 @@ const LINES = {
   chill: ['Same here.', 'Nice, quiet is good.'],
   goodnews: ["Congrats, that's big.", "Nice, that's great news.", 'Big. Congrats.'],
   badnews: ['Ugh, sorry. That one stings.', "Sorry, that's a rough one.", 'That stings. Sorry.'],
+  // these lines are the no-AI path: Orbit is not using AI here, so Orbi never says it is one
   identity: [
-    "I'm Orbi, the AI in Orbit. I help you reach the right people and keep every chat moving.",
-    'Orbi, the AI inside Orbit. I help you reach the right people and keep in touch.',
+    "I'm Orbi, Orbit's helper, and right now I run on simple rules, not AI.",
+    "Orbi, Orbit's helper. I'm not using AI right now, just simple rules.",
   ],
   bot: [
-    "Yep, I'm an AI. I'm Orbi, built into Orbit to help you network.",
-    "Yeah, I'm an AI. Orbi, the one inside Orbit, here to help you reach people.",
+    "Yep, I'm a program, not a person, and right now I run on simple rules, not AI.",
+    "Yeah, a program. I'm Orbi, and I'm not using AI right now.",
   ],
   human: [
-    "Nope, I'm an AI. I'm Orbi, built into Orbit to help you network.",
-    "Not a person, no. I'm Orbi, the AI in Orbit.",
+    "Nope, not a person. I'm Orbi, and right now I run on simple rules, not AI.",
+    "Not a person, no. I'm Orbi, a program in Orbit, not using AI right now.",
   ],
   frustrated: [
     "Fair, that one's on me. Tell me what you need in a few words, {like}.",
@@ -600,36 +601,11 @@ const LINES = {
   really: ['Yep.', 'For real.'],
 } as const;
 
-/** Lowercase the start of each sentence, the way people text, except "I" and names. */
-export function textLike(text: string, names: string[]): string {
-  const keep = new Set([
-    'I',
-    "I'm",
-    "I'll",
-    "I've",
-    "I'd",
-    'Orbi',
-    'Orbit',
-    'LinkedIn',
-    'Gmail',
-    'Google',
-    ...names,
-  ]);
-  return text.replace(/(^|[.?]\s+)([A-Z][\w']*)/g, (all, lead: string, word: string) =>
-    keep.has(word) || /^[A-Z]{2,}/.test(word)
-      ? all
-      : `${lead}${word.charAt(0).toLowerCase()}${word.slice(1)}`,
-  );
-}
-
 /** Orbi's answer to a social message, or undefined to let the router carry on. */
 export function answerSocial(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
   if (!s.act) return undefined;
-  const intent = reply(s, kit);
-  if (!intent || !s.casual) return intent;
-  const low = (t: string) => textLike(t, kit.names);
-  if (intent.kind === 'tool') return intent.lead ? { ...intent, lead: low(intent.lead) } : intent;
-  return { ...intent, text: low(intent.text) };
+  // one steady voice: sentence case whatever case the student typed, never a mirror of their texting style
+  return reply(s, kit);
 }
 
 function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
@@ -692,13 +668,13 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
       return withNudge(
         opener(
           /^(?:are|r) (?:you|u) /.test(s.said ?? '')
-            ? "Nope. I'm Orbi, the AI built into Orbit."
-            : "I'm Orbi, the AI built into Orbit.",
+            ? "Nope. I'm Orbi, Orbit's own helper, and I'm not using any AI model right now."
+            : "I'm Orbi, Orbit's helper, and I'm not using an AI model right now.",
         ),
       );
     case 'personal':
       return withNudge(
-        opener("I'm an AI, so there's not much to tell. I live in Orbit and help you network."),
+        opener("I'm a program, so there's not much to tell. I live in Orbit and help you network."),
       );
     case 'spam':
       return withNudge(opener('Never. Nothing goes out unless you approve that exact message.'));
@@ -712,14 +688,19 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
       return withNudge(opener("I don't handle billing, so I can't say. I'm the chat, not the checkout."));
     case 'ability': {
       const line = opener(
-        'I help you find who to reach out to and write the message. Nothing goes out until you approve it.',
+        'I help you find who to reach out to and write the message, and nothing goes out until you approve it.',
       );
       if (kit.empty) return kit.emptyNext(line);
-      return kit.choose(line, 'Where do you want to start?', [
-        { label: "What's on today", message: "What's on today?" },
-        { label: 'Who went quiet', message: 'Who went quiet?' },
-        { label: 'Where my chats stand', message: 'Show my pipeline' },
-      ]);
+      // examples to type, not only buttons to tap
+      return kit.choose(
+        line,
+        `Try typing ${like.replace(/^like /, '')}, or tap one. Where do you want to start?`,
+        [
+          { label: "What's on today", message: "What's on today?" },
+          { label: 'Who went quiet', message: 'Who went quiet?' },
+          { label: 'Where my chats stand', message: 'Show my pipeline' },
+        ],
+      );
     }
     case 'idk':
       if (kit.empty) return kit.emptyNext('No worries, start small.');

@@ -40,6 +40,14 @@ export function textOf(d: OutboundMessage): DraftText {
   return { body: withoutNote(d.bodyFinal ?? d.bodyDraft, d.forwardNote), subject: d.subject ?? '' };
 }
 
+/**
+ * What the draft still asks for, said once: a resume is missing only while none is attached (CA-21: Lena's card said
+ * "Still needs: resume" with her resume on the message).
+ */
+export function stillNeeds(d: Pick<OutboundMessage, 'needsInput' | 'attachments'>): string[] {
+  return (d.needsInput ?? []).filter((n) => !(n === 'resume' && d.attachments?.length));
+}
+
 /** An email carries a subject (a reply goes out under its thread's, whatever is passed). */
 const hasSubject = (d: OutboundMessage) => d.channel === 'gmail';
 
@@ -203,8 +211,10 @@ export function DraftItem({
             disabled={sending || locked}
             onChange={(body) => onText({ ...text, body })}
           />
-          {draft.needsInput?.length ? (
-            <p className="text-[12.5px] text-warn">Still needs: {draft.needsInput.join(', ')}</p>
+          {stillNeeds(draft).length ? (
+            <p className="text-[12.5px] text-warn" data-testid="send-list-needs">
+              Still needs: {stillNeeds(draft).join(', ')}
+            </p>
           ) : null}
           <div className="flex items-start gap-3">
             <p
@@ -337,13 +347,16 @@ export function SendList({
   const [texts, setTexts] = useState<Record<string, DraftText>>({});
   const [removed, setRemoved] = useState<string[]>([]);
   const [done, setDone] = useState<{ sent: number; failed: number; byHand: number }>();
+  // "Send all" asks once before it sends several messages with one press (CA-21)
+  const [confirming, setConfirming] = useState(false);
   const sender = useDraftSender(origin, actions);
   if (!drafts) return null;
   const textFor = (d: OutboundMessage) => texts[d.id] ?? textOf(d);
   const shown = drafts.filter((d) => !removed.includes(d.id));
   const sendable = shown.filter((d) => d.status === 'draft' || d.status === 'failed');
-  const sendAll = () =>
-    sender.run(async () => {
+  const sendAll = () => {
+    setConfirming(false);
+    return sender.run(async () => {
       let sent = 0;
       let failed = 0;
       let byHand = 0;
@@ -356,6 +369,7 @@ export function SendList({
       }
       setDone({ sent, failed, byHand });
     });
+  };
   const remove = async (d: OutboundMessage) => {
     setRemoved((r) => [...r, d.id]);
     await discardDraft(d.id);
@@ -369,11 +383,11 @@ export function SendList({
     <div data-testid="send-list">
       {(sendable.length > 1 || sender.busy || done) && (
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {(sendable.length > 1 || sender.busy) && (
+          {(sendable.length > 1 || sender.busy) && !confirming && (
             <Button
               variant="primary"
               size="md"
-              onClick={() => void sendAll()}
+              onClick={() => setConfirming(true)}
               disabled={sender.busy || sendable.length === 0}
               className="max-sm:min-h-11"
               data-testid="send-list-send-all"
@@ -381,6 +395,31 @@ export function SendList({
               {sender.busy && sendingNow && <Loader2 size={14} className="animate-spin" aria-hidden />}
               {sender.busy ? 'Sending' : `Send all ${sendable.length} now`}
             </Button>
+          )}
+          {confirming && !sender.busy && sendable.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="send-list-confirm">
+              <p className="text-[13px] text-ink-2">
+                Send these {sendable.length} messages now? Each can be undone for a few seconds.
+              </p>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => void sendAll()}
+                className="max-sm:min-h-11"
+                data-testid="send-list-send-all-yes"
+              >
+                Yes, send {sendable.length}
+              </Button>
+              <Button
+                variant="ghost"
+                size="md"
+                onClick={() => setConfirming(false)}
+                className="max-sm:min-h-11"
+                data-testid="send-list-send-all-no"
+              >
+                Not yet
+              </Button>
+            </div>
           )}
           {done && !sender.busy && (
             <p

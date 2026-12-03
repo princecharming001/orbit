@@ -375,7 +375,9 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
     for (const p of m.ambiguous) candidates.add(p.id);
   }
   // a name in the text is who the note is about; only the note's own words say they talked
-  if (!met && noteSaysMet(inp.text)) met = true;
+  // (a note the caller says is not about a talk stays a mention: "Where we met: the career fair" has the word and
+  // is a fact, not a chat that took place)
+  if (!met && inp.talked !== false && noteSaysMet(inp.text)) met = true;
   const noteKind: MeetingNote['noteKind'] = inp.group ? 'group_meeting' : met ? 'meeting' : 'mention';
   const ids = [...personIds];
   const primary = ids[0] ? await db.people.get(ids[0]) : undefined;

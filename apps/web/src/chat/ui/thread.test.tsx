@@ -97,7 +97,7 @@ describe('the chat thread', () => {
     expect($('[data-testid="greeting"]')?.textContent).toMatch(/Hey Alex/);
     expect($$('[data-testid^="chip-"]')).toHaveLength(4);
     expect($('[data-testid="router-note"]')?.textContent).toMatch(/no Claude key/);
-    expect($('[data-testid="composer-mode"]')?.textContent).toMatch(/Templates/);
+    expect($('[data-testid="composer-mode"]')?.textContent).toMatch(/AI off/);
   });
 
   it('renders a card for every result kind', async () => {

@@ -669,7 +669,7 @@ export const searchPeople = defineTool({
         return clarifyResult(
           'person',
           q,
-          named.slice(0, 4).map((p) => ({
+          named.slice(0, 6).map((p) => ({
             id: p.id,
             label: p.displayName,
             sub: [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' at ') || undefined,

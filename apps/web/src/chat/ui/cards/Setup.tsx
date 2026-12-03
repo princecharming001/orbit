@@ -205,10 +205,21 @@ function GoogleWidget({ user, initial }: { user: User; initial?: SetupStatus }) 
   return (
     <Shell what="google" title={status.connected ? 'Google is connected' : 'Connect Google'}>
       {status.demo ? (
-        <p className="text-[13.5px] text-ink-2" data-testid="google-demo">
-          This is the demo, so the mail and calendar you see are samples. Once you start with your own data,
-          connect Google here and Orbit reads your real replies and booked chats.
-        </p>
+        <>
+          <p className="text-[13.5px] text-ink-2" data-testid="google-demo">
+            This is the demo, so the mail and calendar you see are samples. Google can be connected once you
+            start with your own data, and then Orbit reads your real replies and booked chats.
+          </p>
+          <div className="mt-3">
+            <Link
+              to="/settings/integrations"
+              className="inline-flex h-8 items-center rounded-full bg-ink px-3.5 text-[12.5px] font-medium text-canvas hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              data-testid="google-open-settings"
+            >
+              Open Settings
+            </Link>
+          </div>
+        </>
       ) : status.connected ? (
         <>
           <p className="text-[13.5px] text-ink-2">

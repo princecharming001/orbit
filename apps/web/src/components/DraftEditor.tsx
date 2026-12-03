@@ -171,8 +171,11 @@ export function DraftEditor({
   compact,
   extraActions,
   thread,
+  personName,
 }: {
   draft: OutboundMessage;
+  /** who it goes to, when the caller already knows: the buttons name them from the first frame, before their record loads */
+  personName?: string;
   /** what was said before, above the message (where nothing else on screen quotes it: a person's page, the chat) */
   thread?: boolean;
   /**
@@ -416,7 +419,7 @@ export function DraftEditor({
     return (
       <OutboxStatus draft={draft} onClose={onCancel && (() => onCancel({ kept: false }))} compact={compact} />
     );
-  const first = person?.firstName ?? 'them';
+  const first = person?.firstName || (person?.displayName ?? personName)?.split(/\s+/)[0] || 'them';
   // Copy text is a hand-off like the mail app: the message waits for "I sent it", so a Gmail user can log the send
   const copyAll = async () => {
     if (!user) return;
@@ -949,6 +952,9 @@ export function DraftEditor({
             body={body}
             setBody={setBody}
             bodyId={bodyId}
+            sendsNow={
+              direct || (accountLinkedIn && !linkedInBlock) ? true : direct === undefined ? undefined : false
+            }
           />
         )}
         {isLinkedIn && !note && (
@@ -1795,6 +1801,12 @@ function ResearchChip({
   );
 }
 
+/** The label over a connection note: it goes from Orbit on Send, or the student sends it on LinkedIn (CA-21). */
+export function noteGoes(sendsNow: boolean | undefined): string {
+  if (sendsNow === undefined) return '';
+  return sendsNow ? 'Sends now' : 'You send it on LinkedIn';
+}
+
 /**
  * A connection note and the follow-up after it (the chat's LinkedIn card): step 1 is the note, sent now; step 2 is the
  * ask, kept until they accept, then drafted for a tap (engine/afterAccept.ts). LinkedIn never sends on its own.
@@ -1806,6 +1818,7 @@ function AfterAcceptSteps({
   body,
   setBody,
   bodyId,
+  sendsNow,
 }: {
   draft: OutboundMessage;
   person?: Person;
@@ -1813,6 +1826,8 @@ function AfterAcceptSteps({
   body: string;
   setBody: (v: string) => void;
   bodyId: string;
+  /** Send goes from Orbit (true), or copies the note and opens LinkedIn for the student to send it (false) */
+  sendsNow?: boolean;
 }) {
   // null while it is read, false when none is kept yet
   const kept = useLiveQuery(
@@ -1838,7 +1853,9 @@ function AfterAcceptSteps({
             <label htmlFor={bodyId} className="text-[13.5px] font-medium">
               Connection note
             </label>
-            <span className="text-[12px] text-ink-3">Sends now</span>
+            <span className="text-[12px] text-ink-3" data-testid="draft-note-goes">
+              {noteGoes(sendsNow)}
+            </span>
           </div>
           <Textarea
             id={bodyId}

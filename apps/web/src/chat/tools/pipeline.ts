@@ -123,10 +123,18 @@ export const undoStageMoveTool = defineTool({
   progress: 'Putting the chat back',
   async execute(input, ctx) {
     const chat = await chatFor(ctx, input);
-    if (!chat) throw new Error('This person has no chat to put back.');
+    // nothing to take back is an answer, not a failed step
+    if (!chat) return ok('text', { nothing: true }, { nothing: true }, 'Nothing to undo.');
     const person = await requirePerson(ctx, chat.personId);
     const last = await lastUserMove(chat.id);
-    if (!last?.fromStage) throw new Error(`There is no move of yours to undo on ${person.firstName}'s chat.`);
+    if (!last?.fromStage)
+      return ok(
+        'text',
+        { nothing: true, person: personRef(person) },
+        { nothing: true, person: personRef(person) },
+        'Nothing to undo.',
+        `/people/${person.id}`,
+      );
     const stage = await undoStageMove(chat.id, last.fromStage);
     const fresh = (await db.chats.get(chat.id)) ?? chat;
     const out = { chat: chatRef(fresh), person: personRef(person), stage };

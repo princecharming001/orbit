@@ -233,7 +233,9 @@ export const disconnectGoogleTool = defineTool({
     const account = await googleAccount(ctx.user.id);
     return {
       text: `Disconnect Google${account?.externalAccountId ? ` (${account.externalAccountId})` : ''}. Orbit stops reading mail and calendar; what was imported stays.`,
-      blockedReason: account ? undefined : 'Google is not connected.',
+      blockedReason: account ? undefined : 'Google is not connected, so there is nothing to disconnect.',
+      // no Approve and Cancel for a step that would do nothing
+      nothingToDo: !account,
     };
   },
   async execute(_input, ctx) {
@@ -290,7 +292,7 @@ export const deleteAllDataTool = defineTool({
   progress: 'Deleting everything',
   async summarizeIntent() {
     return {
-      text: 'Delete all Orbit data from this browser: people, chats, notes, drafts, settings and the Anthropic key. This cannot be undone.',
+      text: 'Delete all Orbit data from this browser: people, chats, notes, drafts, settings and your AI key. This cannot be undone.',
     };
   },
   async execute() {

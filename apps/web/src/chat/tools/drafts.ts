@@ -150,6 +150,21 @@ async function fitKind(
   return 'wait' in next ? asked : next.kind;
 }
 
+/**
+ * The kind of the message already started for this person and not sent, newest first. "Write to Maya" with a referral
+ * ask waiting reopens that one, never a second draft of another kind next to it (CA-13).
+ */
+async function startedKindFor(
+  ctx: Pick<ToolContext, 'user'>,
+  personId: string,
+): Promise<MessageKind | undefined> {
+  const mine = (await db.outbound.where('userId').equals(ctx.user.id).toArray()).filter(
+    (o) => o.personId === personId && o.status === 'draft',
+  );
+  mine.sort((a, b) => (b.draftedAt ?? b.createdAt).localeCompare(a.draftedAt ?? a.createdAt));
+  return mine[0]?.kind;
+}
+
 /** The day the student already thanked them ("Oct 3"); undefined when no thank-you went since the meeting. */
 async function thankedDay(ctx: Pick<ToolContext, 'user'>, personId: string): Promise<string | undefined> {
   const at = await thankedOn(personId);
@@ -213,7 +228,11 @@ export async function draftFor(
   if (person.doNotContact) return { skipped: 'asked not to be contacted' };
   const cannot = opts.channel ? unreachableOn(person, opts.channel) : undefined;
   if (cannot) return { skipped: cannot };
-  let kind = opts.kind;
+  // a plain "write to" (no kind, or the generic first message) reopens what is already started for them
+  let kind =
+    !opts.kind || opts.kind === 'outreach'
+      ? ((await startedKindFor(ctx, person.id)) ?? opts.kind)
+      : opts.kind;
   if (!kind) {
     const next = await nextMessageKind(ctx.user, person.id, ctx.now);
     if ('wait' in next) {
@@ -333,7 +352,11 @@ export const createDraft = defineTool({
         ),
       );
     }
-    let kind = input.kind;
+    // a message already started is the one to reopen, whatever kind Orbit would pick fresh
+    let kind =
+      !input.kind || input.kind === 'outreach'
+        ? ((await startedKindFor(ctx, person.id)) ?? input.kind)
+        : input.kind;
     if (!kind) {
       const next = await nextMessageKind(ctx.user, person.id, ctx.now);
       if ('wait' in next) {

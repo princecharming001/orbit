@@ -148,8 +148,18 @@ export function pronounChoices(text: string, t: ThreadContext): ChoiceOption[] |
   return people.map((p) => ({ label: p.name, message: resolveReferences(text, { focus: p }) }));
 }
 
+/** what the student said before a list of people appeared: they were asking to write, so the pick is who to write to */
+const WRITING_ASK =
+  /^(?:please )?(?:write|draft|email|message|reply|follow up|follow-up|thank|congratulate|check in|ask|send)\b/i;
+
 /** "looks good" about a draft: send it (Approve still decides) */
 const LOOKS_GOOD = /^(looks good|looks great|that works|good to go|ship it|send it as is)(,? send it)?$/i;
+
+/** a yes with nothing proposed, a "no, the other one" with nothing to switch: one plain line, never a guess */
+export const NOTHING_TO_CONFIRM: RouterIntent = {
+  kind: 'text',
+  text: 'There is nothing to confirm right now. What should I do? Say it like: write to {name}.',
+};
 
 const YES =
   /^(yes|yeah|yep|yup|ya|sure|ok(?:ay)?,? do (?:it|that)|do it|do that|go ahead|go for it|let'?s do (?:it|that)|please do|yes,? please|sounds good,? do it|that one|ok go|yes do it|sure,? go ahead|perfect,? do it|let'?s go)$/i;
@@ -167,6 +177,38 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
   if (LOOKS_GOOD.test(lower) && t.lastKind === 'draft' && focusDraft)
     return h.viaTool('send_draft', { draftId: focusDraft.id }, undefined, 'send a draft');
 
+  // ---- right after "Where did you meet Jordan?": the answer is the first note, a skip leaves it ----
+  if (t.justAdded) {
+    const first = t.justAdded.name.split(' ')[0] ?? t.justAdded.name;
+    if (/^(?:skip|no|nope|nah|not now|later|never ?mind|i don'?t remember|dunno|pass)$/.test(lower))
+      return { kind: 'text', text: `Okay. ${first} is saved. Add where you met later on their page.` };
+    const answer =
+      /^(?:at|in|from|through|thru|via|during|after|over|on|while)\s+\S.{0,120}$/.test(lower) ||
+      /^(?:we |i )?met\b.{0,120}$/.test(lower) ||
+      /^(?:a |an |the |my )?(?:career fair|class|club|event|conference|hackathon|info session|panel|mixer|dinner|party|internship|coffee chat|alumni (?:event|panel)|campus|office hours)\b.{0,100}$/.test(
+        lower,
+      );
+    if (answer) {
+      const said = text
+        .trim()
+        .replace(/[.!?]+$/, '')
+        .replace(/^(?:we |i )?met\s+/i, '');
+      return h.viaTool(
+        'add_note',
+        {
+          personId: t.justAdded.id,
+          // a fact about the person, not a chat that happened: it saves a note and starts nothing
+          text: `Where we met: ${said}`,
+          source: 'manual',
+          // knowing where they met is a fact, not a chat that took place: no move to Completed, no thank-you
+          talked: false,
+        },
+        undefined,
+        'save a note',
+      );
+    }
+  }
+
   // ---- "yes", "do it": the card's first next step, or its first pill ----
   if (YES.test(lower)) {
     if (t.pending)
@@ -179,7 +221,7 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
     // right after a draft: "yes" means send it, which still waits for Approve
     if (t.lastKind === 'draft' && focusDraft)
       return h.viaTool('send_draft', { draftId: focusDraft.id }, undefined, 'send a draft');
-    return undefined;
+    return NOTHING_TO_CONFIRM;
   }
 
   // ---- "the second one", "option 2": a pill, a next step, or a person on the list ----
@@ -197,6 +239,19 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
       }
       const list = t.list ?? [];
       const i = ordinal(word, list.length);
+      if (list[i] && t.said && WRITING_ASK.test(t.said)) {
+        // "write to Priya" then "the first one": the list was shown to pick who to write to, so keep writing
+        const full = list[i]!.name;
+        const first = full.split(' ')[0] ?? full;
+        const typed = t.said
+          .split(/[^\p{L}'-]+/u)
+          .find((w) => w.length >= 2 && first.toLowerCase().startsWith(w.toLowerCase()));
+        return h.reroute(
+          typed
+            ? t.said.replace(new RegExp(`\\b${typed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'), full)
+            : `Write to ${full}`,
+        );
+      }
       if (list[i]) return h.viaTool('get_person', { personId: list[i]!.id }, undefined, 'open a person');
       const steps = t.steps ?? [];
       const j = ordinal(word, steps.length);

@@ -45,10 +45,10 @@ describe('whether Claude works here: one statement', () => {
     // no key, nothing included: all three say it is not set up, and the chat is in command mode
     expect(chatMode()).toBe('router');
     const note = chatModeNote()!.text;
-    expect(note.startsWith('Claude is not set up in this copy of Orbit')).toBe(true);
-    expect(claudeSentence('none').startsWith('Claude is not set up in this copy of Orbit')).toBe(true);
+    expect(note.startsWith('Orbit is not using AI in this copy')).toBe(true);
+    expect(claudeSentence('none').startsWith('Orbit is not using AI in this copy')).toBe(true);
     expect(claudeRowState('none').label).toBe('Not set up');
-    expect(claudeFaqAnswer()).toContain('Claude is not set up in this copy of Orbit');
+    expect(claudeFaqAnswer()).toContain('Orbit is not using AI in this copy');
     expect(claudeFaqAnswer()).not.toMatch(/comes with AI drafting/);
     // the build includes Claude: the chat is on, Integrations says built in, the landing page says included
     setSharedClaudeUrlForTests('https://claude.example.test');

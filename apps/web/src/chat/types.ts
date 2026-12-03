@@ -183,7 +183,7 @@ export interface ToolSpec<I extends z.ZodObject = z.ZodObject, D = unknown> {
   summarizeIntent?: (
     input: z.infer<I>,
     ctx: ToolContext,
-  ) => Promise<{ text: string; blockedReason?: string }>;
+  ) => Promise<{ text: string; blockedReason?: string; nothingToDo?: boolean }>;
   /** short labels the UI shows while the tool runs ("Looking at your pipeline") */
   progress?: string;
 }

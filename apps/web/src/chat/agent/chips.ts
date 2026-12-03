@@ -108,7 +108,7 @@ export function starterChips(all: ChipSpec[]): ChipSpec[] {
   return [...(linkedin ? [{ ...linkedin, label: 'Bring in my LinkedIn' }] : []), addPerson, whatCanYouDo];
 }
 
-/** The four everyday asks the home offers once there are people; the rest are a message (or Templates) away. */
+/** The four everyday asks the home offers once there are people; the rest are a message (or the AI off menu) away. */
 export const HOME_CHIP_IDS = ['who-today', 'thank-you', 'route', 'pipeline'] as const;
 
 /** The chips the home shows: the starter three while there is nobody in the account, else one row of four. */

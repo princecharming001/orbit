@@ -271,6 +271,14 @@ describe('The drafts panel', () => {
     await settle();
     expect($('[data-testid="send-list-send-all"]')?.textContent).toBe('Send all 2 now');
     await act(async () => ($('[data-testid="send-list-send-all"]') as HTMLButtonElement).click());
+    // one press asks first (CA-21): nothing has gone yet, and Not yet puts the button back
+    expect($('[data-testid="send-list-confirm"]')?.textContent).toContain('Send these 2 messages now?');
+    expect(calls).toHaveLength(1);
+    await act(async () => ($('[data-testid="send-list-send-all-no"]') as HTMLButtonElement).click());
+    expect($('[data-testid="send-list-confirm"]')).toBeNull();
+    expect($('[data-testid="send-list-send-all"]')?.textContent).toBe('Send all 2 now');
+    await act(async () => ($('[data-testid="send-list-send-all"]') as HTMLButtonElement).click());
+    await act(async () => ($('[data-testid="send-list-send-all-yes"]') as HTMLButtonElement).click());
     await until(() => !!$('[data-testid="send-list-done"]'));
     expect(calls.slice(1).map((x) => x.draftId)).toEqual([drafts[1]!.id, drafts[2]!.id]);
     for (const d of drafts.slice(1)) expect(WENT).toContain((await db.outbound.get(d.id))?.status);

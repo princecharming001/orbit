@@ -92,6 +92,6 @@ test.describe('security', () => {
     // spend it on automated browsers), so the panel says the true thing: nothing is set up here
     await page.getByTestId('ai-remove-key').click();
     await expect(page.getByTestId('ai-remove-key')).toHaveCount(0);
-    await expect(page.getByTestId('ai-chat-row')).toContainText('Claude is not set up in this copy of Orbit');
+    await expect(page.getByTestId('ai-chat-row')).toContainText('Orbit is not using AI in this copy');
   });
 });

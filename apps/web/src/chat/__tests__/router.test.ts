@@ -229,7 +229,7 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
   ['set my weekly target to 5', 'update_limits', { weeklyOutreachTarget: 5 }],
   ['load the demo', 'load_demo', {}],
   ['export my data', 'export_data', {}],
-  ['delete all my data', 'delete_all_data', {}],
+  ['Yes, delete everything now', 'delete_all_data', {}],
   ['disconnect google', 'disconnect_google', {}],
   ['set up orbit for me', 'leave_demo', {}],
   // connecting Gmail and LinkedIn shows the widget; live LinkedIn, mutuals and warm intros
@@ -467,7 +467,7 @@ function expectFriendly(text: string) {
 
 describe('router: small talk with data', () => {
   it.each([
-    // a capitalised hello gets a capitalised reply; a lowercase one gets lowercase back; the lines vary by message
+    // one steady voice: a lowercase hello gets the same capitalised reply a capitalised one does; the lines vary by message
     [
       'Hi',
       /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
@@ -480,34 +480,34 @@ describe('router: small talk with data', () => {
     ],
     [
       'hey',
-      /^(?:hey|hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. want to start there?',
+      /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
+      '2 people are waiting to hear from you. Want to start there?',
     ],
     [
       'hello!',
-      /^(?:hey|hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. want to start there?',
+      /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
+      '2 people are waiting to hear from you. Want to start there?',
     ],
     [
       'hey orbit',
-      /^(?:hey|hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. want to start there?',
+      /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
+      '2 people are waiting to hear from you. Want to start there?',
     ],
     [
       'hi there',
-      /^(?:hey|hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. want to start there?',
+      /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
+      '2 people are waiting to hear from you. Want to start there?',
     ],
-    ['yo', /^(?:yo|hey) Alex\. /, '2 people are waiting to hear from you. want to start there?'],
+    ['yo', /^(?:Yo|Hey) Alex\. /, '2 people are waiting to hear from you. Want to start there?'],
     [
       'wsp',
-      /^(?:hey Alex, not (?:much|a lot)|not much, Alex)\. /,
-      '2 people are waiting to hear from you. want to start there?',
+      /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. /,
+      '2 people are waiting to hear from you. Want to start there?',
     ],
     [
       'sup',
-      /^(?:hey Alex, not (?:much|a lot)|not much, Alex)\. /,
-      '2 people are waiting to hear from you. want to start there?',
+      /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. /,
+      '2 people are waiting to hear from you. Want to start there?',
     ],
   ])('%s gets a greeting in the same register, the one most useful thing, and two choices', (g, hi, rest) => {
     const { r, text, options } = reply(g, { waiting: undefined });
@@ -529,7 +529,7 @@ describe('router: small talk with data', () => {
 
   it('greets by the time of day and without a name', () => {
     expect(reply('Good morning').text).toMatch(/^Good morning Alex\. /);
-    expect(reply('gm').text).toMatch(/^morning Alex\. /);
+    expect(reply('gm').text).toMatch(/^Morning Alex\. /);
     expect(reply('Good evening', { firstName: undefined }).text).toMatch(/^Good evening\. /);
   });
 
@@ -549,7 +549,7 @@ describe('router: small talk with data', () => {
       drafts: [{ id: 'd1', personId: 'p1', status: 'draft', kind: 'thank_you' }],
     });
     expect(drafts.text).toMatch(
-      /^(?:hey|hi) Alex(?:, good to see you)?\. you've got 1 draft ready to look at\. want to start there\?$/,
+      /^(?:Hey|Hi) Alex(?:, good to see you)?\. You've got 1 draft ready to look at\. Want to start there\?$/,
     );
     expect(drafts.options[0]).toEqual({ label: 'Show me', message: 'Show my drafts' });
     const none = reply('Hey', { ...noCards, drafts: [] });
@@ -560,14 +560,11 @@ describe('router: small talk with data', () => {
   });
 
   it.each([
-    [
-      'who are you',
-      /^(?:I'm Orbi, the AI in Orbit|Orbi, the AI inside Orbit)\. I help you reach the right people/,
-    ],
+    ['who are you', /^(?:I'm )?Orbi, Orbit's helper/],
     ['What can you do?', /^I help you find who to reach out to/],
     ['help', /^I help you find who to reach out to/],
-    ['thanks', /^(?:anytime|of course|sure thing|you got it)\. /],
-    ['ok', /^(?:okay|cool)\. /],
+    ['thanks', /^(?:Anytime|Of course|Sure thing|You got it)\. /],
+    ['ok', /^(?:Okay|Cool)\. /],
     ['Thank you!', /^(?:Anytime|Of course|Sure thing|You got it)\. /],
   ])('%s gets a short warm reply with choices', (u, re) => {
     const { r, text, options } = reply(u);
@@ -637,10 +634,11 @@ describe('router: small talk with data', () => {
     expect(add).toMatchObject({ kind: 'text' });
     expect((add as { text: string }).text).toMatch(/Who did you meet\?/);
     expect(add).not.toMatchObject({ tool: 'add_person' });
-    // a real name asks for a way to reach them, then adds
+    // a real name and company adds at once: the email or link is optional, asked about after
     expect(routeUtterance('add person Jordan Lee at Figma', ctx({ registry: withTools }))).toMatchObject({
-      kind: 'text',
-      text: expect.stringMatching(/email or LinkedIn link\?/),
+      kind: 'tool',
+      tool: 'add_person',
+      input: { name: 'Jordan Lee', company: 'Figma' },
     });
     expect(
       routeUtterance('add person Jordan Lee at Figma, jordan@figma.com', ctx({ registry: withTools })),

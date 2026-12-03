@@ -56,7 +56,7 @@ test.describe('a saved key Anthropic turns down (CH-11)', () => {
       });
     });
     await home(page);
-    await expect(page.getByTestId('composer-mode')).not.toContainText('Templates');
+    await expect(page.getByTestId('composer-mode')).not.toContainText('AI off');
     await ask(page, 'who went quiet');
     // an answer, where the audit saw "This needs a Claude key" for every message
     await expect(page.getByTestId('result-pipeline')).toBeVisible({ timeout: 60_000 });
@@ -81,7 +81,7 @@ test.describe('a saved key Anthropic turns down (CH-11)', () => {
     await card.getByTestId('claude-key-remove').click();
     await expect(card.getByTestId('claude-key-result')).toContainText('Key removed');
     await expect(page.getByTestId('key-note')).toHaveCount(0);
-    await expect(page.getByTestId('composer-mode')).toContainText('Templates');
+    await expect(page.getByTestId('composer-mode')).toContainText('AI off');
   });
 });
 
@@ -287,7 +287,7 @@ test.describe('the thread lands on the question (CH-14, CH-29)', () => {
 test.describe('the phone layout (CH-28)', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('the Templates note fits under the header, the thread has the room, tables say they go on, buttons fit a thumb', async ({
+  test('the AI off note fits under the header, the thread has the room, tables say they go on, buttons fit a thumb', async ({
     page,
   }) => {
     test.setTimeout(150_000);
@@ -295,7 +295,7 @@ test.describe('the phone layout (CH-28)', () => {
     // the footer link is a target a thumb can hit
     const link = await page.getByTestId('router-note').getByRole('link').boundingBox();
     expect(link!.height).toBeGreaterThanOrEqual(44);
-    // the Templates note opens inside the page, its title under the banner and not half covered by it
+    // the AI off note opens inside the page, its title under the banner and not half covered by it
     await page.getByTestId('composer-mode').click();
     const menu = page.getByTestId('mode-menu');
     await expect(menu).toBeVisible();

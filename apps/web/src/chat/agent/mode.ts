@@ -50,7 +50,7 @@ export function chatModeNote(): ModeNote | undefined {
   if (!p.anthropicApiKey && !shared)
     return {
       // the same fact Settings, Integrations and the landing page's questions state (components/settings/claudeAvailability)
-      text: `Claude is not set up in this copy of Orbit, so the chat understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES}`,
+      text: `Orbit is not using AI in this copy, so replies come from simple rules: the chat understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES}`,
       href: SETTINGS_ROUTE,
     };
   if (!llmFeatures(p).chat)

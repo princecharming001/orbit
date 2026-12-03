@@ -149,3 +149,35 @@ describe('the routes card shows warm intros', () => {
     );
   });
 });
+
+describe('a route row on a phone (CA-23)', () => {
+  it('keeps the name when the word for how strong it is is long: the word wraps under it, the path gets two lines', async () => {
+    await render({
+      kind: 'routes',
+      data: {
+        ui: {
+          target,
+          routes: [
+            {
+              band: 'weak',
+              cold: true,
+              score: 0.2,
+              hops: [{ from: 'you', to: 'Daniel Okafor', toId: 'p1', how: 'Connected on LinkedIn' }],
+            },
+          ],
+        },
+        forModel: {},
+      },
+      summary: '1 route to Daniel Okafor.',
+    });
+    const line = $('[data-testid="route-name-line"]')!;
+    expect(line.className).toContain('flex-wrap');
+    expect(line.textContent).toContain('Daniel Okafor');
+    expect(line.textContent).toContain('you know them a little');
+    // the word is not held at full width beside the name, so the name is never squeezed out
+    const word = [...line.querySelectorAll('span')].find((x) => x.textContent === 'you know them a little')!;
+    expect(word.className).not.toContain('shrink-0');
+    const path = $$('[data-testid="route"] div').find((d) => d.textContent?.startsWith('You →'))!;
+    expect(path.className).toContain('max-sm:line-clamp-2');
+  });
+});

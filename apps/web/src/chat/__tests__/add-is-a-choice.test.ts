@@ -106,13 +106,20 @@ describe('adding people, local mode', () => {
     expect((await othersThan('p_priya')).map((p) => p.displayName)).toEqual(['Tom Lee']);
   });
 
-  it('add_person with no way to reach them is blocked on the card, before anything is saved', async () => {
+  it('add_person with no email or link is allowed: it asks where they met, and the link can come later', async () => {
     const asked = await execute('add_person', { name: 'Tom Lee' }, makeCtx(user, { caller: 'llm' }));
     expect(asked.kind).toBe('needs_confirmation');
-    expect((asked.data as { blockedReason?: string }).blockedReason).toMatch(
-      /an email address or a LinkedIn/,
-    );
+    expect((asked.data as { blockedReason?: string }).blockedReason).toBeUndefined();
     expect(await othersThan('p_priya')).toHaveLength(0);
+    const done = await execute(
+      'add_person',
+      { name: 'Tom Lee' },
+      makeCtx(user, { caller: 'ui', confirmation: asked.confirmationId, toolUseId: nextToolUseId() }),
+    );
+    expect(done.kind).toBe('person');
+    expect(done.summary).toMatch(/Where did you meet Tom\? You can skip this\./);
+    expect(done.summary).toMatch(/Their email or LinkedIn link can go on their page later\./);
+    expect((await othersThan('p_priya')).map((p) => p.displayName)).toEqual(['Tom Lee']);
   });
 
   it('the student typing "add a person …" is the choice: the router runs it at once', async () => {

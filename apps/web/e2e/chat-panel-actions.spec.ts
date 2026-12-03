@@ -197,6 +197,9 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
       const all = result.getByTestId('send-list-send-all');
       await expect(all).toHaveText(`Send all ${n} now`);
       await all.click();
+      // it asks once before it sends several with one press
+      await expect(result.getByTestId('send-list-confirm')).toContainText(`Send these ${n} messages now?`);
+      await result.getByTestId('send-list-send-all-yes').click();
       await expect(result.getByTestId('send-list-done')).toBeVisible({ timeout: 30_000 });
       await shot(page, 'drafts-sent');
     }

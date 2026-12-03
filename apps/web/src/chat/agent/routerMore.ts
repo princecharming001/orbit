@@ -1,7 +1,7 @@
 import type { ChatStage, MessageKind } from '@orbit/core';
 import { findSetting } from '../settingsMap';
 import type { ChoiceOption } from '../types';
-import { type MatchablePerson, resolvePerson } from './people-match';
+import { type MatchablePerson, nicknamesOf, resolvePerson } from './people-match';
 import type { RouterContext, RouterIntent } from './router';
 import { organizationIn } from './routerAsks';
 import { shortenMessage } from './shorten';
@@ -35,6 +35,13 @@ export const NOT_A_NAME = new Set(
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
+/** Short names that are also everyday words: "Dan" finds Daniel in a sentence, "rob" or "will" never does. */
+const WORD_NICKNAMES = new Set(
+  'will pat rich max mo jo val ed cam drew sue rob bill ally mark may bob pete leo luke eli hank fred'.split(
+    ' ',
+  ),
+);
+
 /**
  * The person a sentence is about, wherever the name sits: the longest run of words (three, two, one) that is a
  * person's full name, first name or last name. One word that is also an everyday word ("will", "grace") never counts.
@@ -53,6 +60,7 @@ export function mentioned(
     names.add(fold(p.displayName));
     names.add(fold(p.firstName));
     if (p.lastName) names.add(fold(p.lastName));
+    for (const nick of nicknamesOf(p.firstName)) if (!WORD_NICKNAMES.has(nick)) names.add(nick);
   }
   for (let n = 3; n >= 1; n--)
     for (let i = 0; i + n <= words.length; i++) {
@@ -173,8 +181,7 @@ export function routeEarly(
     };
   if (/^(?:and|what about|how about) (?:her|him|them|that one|this one)$/.test(lower))
     return { kind: 'text', text: 'Who do you mean? Say their name, like: who is {name}.' };
-  if (/^(?:revert|undo) (?:that|it)$/.test(lower))
-    return { kind: 'text', text: 'What should I undo? Say it like: undo the move for {name}.' };
+  if (/^(?:revert|undo) (?:that|it)$/.test(lower)) return { kind: 'text', text: 'Nothing to undo.' };
   if (/^do the (?:linkedin )?warm-?up(?: first)?$/.test(lower))
     return { kind: 'text', text: 'Who should I warm up? Say it like: warm up {name} first.' };
   if (
@@ -1360,6 +1367,8 @@ export function routeMore(
     const name = m?.[1]?.trim();
     const looksLikeName =
       !!name &&
+      // "add to people" is the card's own words, never a person called "To People"
+      !/^(?:to|into|in|on)\s/i.test(name) &&
       !/\b(note|person|someone|somebody|them|it|this|that|the|a|an|my|new|goal|target|tag|deadline)\b/i.test(
         name,
       );
@@ -1398,11 +1407,6 @@ export function routeMore(
       const roleAt = m[2]?.match(/^(.+?)\s+at\s+(.+)$/i);
       const proper = name!.replace(/(^|\s)\p{Ll}/gu, (c) => c.toUpperCase());
       const link = text.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[\w%-]+\/?/i)?.[0];
-      if (!email && !link)
-        return {
-          kind: 'text',
-          text: `What's ${proper}'s email or LinkedIn link? Orbit needs one to reach them. Add it like: add ${proper}${m[3] ? ` at ${m[3].trim()}` : ''}, ${proper.split(' ')[0]!.toLowerCase()}@example.com.`,
-        };
       const input: Record<string, unknown> = { name: proper };
       if (link) input.linkedinUrl = link.startsWith('http') ? link : `https://${link}`;
       const company = m[3]?.trim() ?? roleAt?.[2]?.trim();
@@ -2268,7 +2272,15 @@ export function routeMore(
   if (/^(?:download a backup|give me everything orbit stores|export everything)$/.test(lower))
     return h.viaTool('export_data', {}, undefined, 'export your data');
   if (/^(?:wipe orbit from this browser|delete orbit|erase everything)$/.test(lower))
-    return h.viaTool('delete_all_data', {}, undefined, 'delete your data');
+    return h.choose(
+      'That erases everything Orbit keeps in this browser: your people, chats, notes and drafts. It cannot be undone, and Orbit starts over.',
+      'Export a copy first, or delete now?',
+      [
+        { label: 'Export my data first', message: 'Export my data' },
+        { label: 'Yes, delete everything', message: 'Yes, delete everything now' },
+        { label: 'Keep my data', message: 'Keep my data' },
+      ],
+    );
   if (/^(?:sign me out|log out(?: of orbit)?|end my session|sign out)$/.test(lower))
     return {
       kind: 'text',
