@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -121,6 +121,44 @@ describe('toasts', () => {
     await wait(2500);
     expect(shown()).toEqual(['Removed Stripe.']);
     await wait(1000);
+    expect(shown()).toEqual([]);
+  });
+
+  it('a toast that appears under a pointer already resting there is held, not dropped at once', async () => {
+    // Pressing Retry or Undo leaves the pointer over the toast stack, and the answer to it is raised in that same
+    // spot. On a slow phone the pointer's mouseover can reach the new card before its timer has started.
+    function Probe({ on }: { on: boolean }) {
+      useLayoutEffect(() => {
+        if (on)
+          document
+            .querySelector('[role="status"]')
+            ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      }, [on]);
+      return null;
+    }
+    const tree = (on: boolean) => (
+      <MemoryRouter>
+        <ToastProvider>
+          <Grab />
+          <Probe on={on} />
+        </ToastProvider>
+      </MemoryRouter>
+    );
+    act(() => {
+      root.render(tree(true));
+      toast.push({ text: 'Warm-up started.', action: { label: 'See plan', onClick: () => {} } });
+    });
+    await wait(60_000);
+    expect(shown()).toEqual(['Warm-up started.']);
+    // once the pointer leaves it has its whole time still to run: it was never read
+    const el = card('Warm-up started');
+    act(
+      () =>
+        void el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })),
+    );
+    await wait(UNDO_MIN_MS - 500);
+    expect(shown()).toEqual(['Warm-up started.']);
+    await wait(700);
     expect(shown()).toEqual([]);
   });
 
