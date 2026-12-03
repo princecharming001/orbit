@@ -244,7 +244,7 @@ export const inviteFriendTool = defineTool({
   name: 'invite_friend',
   kind: 'risky',
   description:
-    "Call this when the student asks to invite a friend to Orbit, to pool or share networks with someone, or to send a friend request. With an email, one email goes to that address with a sign-in link (someone already on Orbit sees a request to accept instead); without one, it makes a link the student sends themselves. Accepting shares both ways by default and can be changed any time; the invite itself shares nothing. At most 20 invites a day. Needs the student's approval and an Orbit account.",
+    "Call this when the student asks to invite a friend to Orbit, to pool or share networks with someone, or to send a friend request. With an email, one email goes to that address with a sign-in link (someone already on Orbit sees a request to accept instead); without one, it makes a link the student sends themselves. Nothing is shared until the student picks who; the invite shares nothing. At most 20 invites a day. Needs the student's approval and an Orbit account.",
   input: z.object({
     email: z.string().optional().describe("The friend's email address. Leave it out for a link to copy."),
   }),
@@ -254,8 +254,8 @@ export const inviteFriendTool = defineTool({
     const e = input.email?.trim();
     return {
       text: e
-        ? `Invite ${e} to pool networks with you on Orbit: one email with a sign-in link (a request, if they are on Orbit already). Once you both accept, you see who they know and how well, they see yours, and nothing else crosses.`
-        : 'Make an invite link to pool networks on Orbit, for you to send. Once you both accept, you see who they know and how well, they see yours, and nothing else crosses.',
+        ? `Invite ${e} to Orbit as a friend: one email with a sign-in link (a request, if they are on Orbit already). You share no one until you choose, and a friend sees only name, title, company and how well you know them.`
+        : 'Make an invite link for a friend, for you to send. You share no one until you choose, and a friend sees only name, title, company and how well you know them.',
       blockedReason: accountBlock(ctx),
     };
   },

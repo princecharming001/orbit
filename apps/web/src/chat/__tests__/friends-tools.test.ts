@@ -161,8 +161,8 @@ describe('friends tools against the fake orbit-api', () => {
   it('invite_friend asks first, then files the invite and never claims the friend accepted', async () => {
     const first = await execute('invite_friend', { email: 'noah.patel@cornell.edu' }, ctx());
     expect(first.kind).toBe('needs_confirmation');
-    expect(first.summary).toMatch(/Invite noah\.patel@cornell\.edu to pool networks/);
-    expect(first.summary).toMatch(/nothing else crosses/);
+    expect(first.summary).toMatch(/Invite noah\.patel@cornell\.edu to Orbit as a friend/);
+    expect(first.summary).toMatch(/You share no one until you choose/);
     const env = await run('invite_friend', { email: 'noah.patel@cornell.edu' }, ctx());
     expect(env.kind).toBe('text');
     plainSummary(env);

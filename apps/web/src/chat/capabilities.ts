@@ -2026,11 +2026,11 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     id: 'friend_invite',
     area: 'Networking agent',
-    title: 'Invite a friend to pool networks',
+    title: 'Invite a friend',
     kind: 'risky',
     utterances: [
       'invite noah.patel@cornell.edu to orbit',
-      'pool networks with my friend Noah',
+      'invite my friend Noah',
       'send Noah a friend request',
     ],
   },
