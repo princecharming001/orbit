@@ -146,11 +146,14 @@ export function toYou(text: string): string {
 export function personSummary(args: {
   user: Pick<User, 'school' | 'timezone'>;
   person: Person;
-  facts: Pick<PersonFact, 'type' | 'text'>[];
+  facts: (Pick<PersonFact, 'type' | 'text'> & { createdAt?: string })[];
   touchpoints: (Pick<Touchpoint, 'kind' | 'occurredAt'> & { weight?: number })[];
   now: Date;
 }): { summary: string; talkingPoints: string[] } {
-  const { user, person, facts, now } = args;
+  const { user, person, now } = args;
+  // the newest thing the student wrote down leads: facts come back in id order, so a note saved today sat behind an
+  // older note's advice and the summary looked as if it had not been refreshed (audit F-8)
+  const facts = [...args.facts].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   const tz = user.timezone || 'UTC';
   const first = person.firstName || person.displayName;
   const parts: string[] = [];
