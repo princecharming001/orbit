@@ -393,7 +393,7 @@ function BoardCard({
       {chat.connectionRequestedAt &&
         !person.linkedinConnectedOn &&
         (stage === 'warming' || stage === 'identified') && (
-          <div className="mt-1.5 text-[12px] text-ink-3" data-testid="chat-card-request">
+          <div className="mt-1.5 text-[12px] text-ink-3" data-testid="pipeline-card-request">
             Request sent · waiting for {person.firstName || 'them'} to accept
           </div>
         )}

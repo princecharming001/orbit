@@ -476,8 +476,12 @@ export function DraftEditor({
     setRequesting(true);
     try {
       const r = await sendRequestWithoutNote(user, draft.id, body);
-      if (!r.ok) setError(r.error);
-      else toast.push({ text: r.text, tone: 'good', ttl: 8000 });
+      if (!r.ok) return setError(r.error);
+      // the words kept (the follow-up for after they accept joins the note): the box shows them, so the save as it
+      // is typed does not put the note alone back
+      const kept = await db.outbound.get(draft.id);
+      if (kept?.bodyFinal) setBody(withoutNote(kept.bodyFinal, kept.forwardNote));
+      toast.push({ text: r.text, tone: 'good', ttl: 8000 });
     } finally {
       setRequesting(false);
     }
@@ -839,7 +843,7 @@ export function DraftEditor({
         onClick={() => void sendBlank()}
         data-testid="draft-request-without-note"
       >
-        {requesting ? 'Sending...' : blankLabel}
+        {requesting ? 'Sending…' : blankLabel}
       </Button>
     ) : fixIsMain ? (
       <ButtonLink variant="primary" size="sm" to={linkedInFix.to} data-testid="draft-linkedin-fix">
@@ -1379,7 +1383,7 @@ export function DraftEditor({
         data-testid="draft-actions"
       >
         {/* Send first, as in Gmail, with the paperclip beside it */}
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2">
           {primaryButton}
           {secondButton}
           {moreMenu}

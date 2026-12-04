@@ -765,7 +765,7 @@ function ComingUp({
                   {p.displayName}
                 </Link>
                 <div className="text-[12px] text-ink-3 truncate">
-                  Request sent · your message waits until they accept
+                  Request sent · waiting for {p.firstName || p.displayName} to accept
                 </div>
               </div>
             </li>

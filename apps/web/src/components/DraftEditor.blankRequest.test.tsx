@@ -9,7 +9,7 @@ import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { noteLimitKnown, rememberNoteLimit } from '../engine/blankRequest';
 import { draftTypedMessage } from '../engine/brief';
-import { refreshSyncStatus } from '../engine/serverSync';
+import { pullNow, refreshSyncStatus, serverIdOf } from '../engine/serverSync';
 import { SessionProvider, useSession } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
@@ -234,6 +234,40 @@ describe('a free LinkedIn account out of notes', () => {
     expect(ui.button(/^Send to Jane$/)).toBeTruthy();
     expect(ui.text()).not.toContain('Not sent');
     expect(api.calls.some((c) => c.route === '/drafts/approve')).toBe(false);
+    ui.unmount();
+  });
+
+  it('the server hears Jane accepted: the next sync turns the waiting note into a ready message on the same row', async () => {
+    api.state.linkedin.sendError = 'linkedin_note_limit';
+    const ui = await mount();
+    await click(ui.button(/^Send request to Jane$/));
+    await until(() => !!ui.q('draft-request-without-note'), 'the request button');
+    await click(ui.q('draft-request-without-note'));
+    await until(() => !!ui.q('draft-request-line'), 'the waiting line');
+    // the webhook's new relation on the server (sending/requests.ts readyAfterAccept), as the next pull carries it
+    const kept = [...api.state.drafts.values()].find((d) => d.personId === PERSON)!;
+    expect(kept.error).toBe(DRAFT_AFTER_ACCEPT);
+    expect(serverIdOf(kept.id)).toBe(kept.id);
+    const jane = (await db.people.get(PERSON))!;
+    api.state.pages.push({
+      changes: {
+        drafts: [{ ...kept, error: DRAFT_ACCEPTED }],
+        people: [{ ...jane, linkedinConnectedOn: '2026-12-04T15:00:00.000Z' }],
+      },
+    });
+    await act(async () => {
+      await pullNow(user.id);
+    });
+    await until(() => /accepted your request/.test(ui.text()), 'the accepted line');
+    expect(await db.outbound.where('personId').equals(PERSON).count()).toBe(1);
+    expect(await db.outbound.get(draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+    expect(ui.q('draft-request-line')!.textContent).toBe(
+      'Jane accepted your request. Your message is ready.',
+    );
+    expect(ui.button(/^Send to Jane$/)).toBeTruthy();
+    // nothing went on its own
+    expect(api.calls.filter((c) => c.route === '/drafts/approve')).toHaveLength(1);
+    expect(api.state.linkedin.connects).toEqual([PERSON]);
     ui.unmount();
   });
 });
