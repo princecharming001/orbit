@@ -275,9 +275,10 @@ export const THREADS: Thread[] = [
     { say: 'who is in outreach sent', expect: { tool: 'list_pipeline' } },
     { tap: 0, expect: { tool: ['create_drafts', 'create_draft'] } },
   ]),
-  T('demo-company-tap', 'demo', 'map', 'who do I know at Ramp, tap draft each', [
+  // the route card leads with one person to write to (F-3), no longer a draft to everyone
+  T('demo-company-tap', 'demo', 'map', 'who do I know at Ramp, tap write to the first', [
     { say: 'who do I know at Ramp', expect: { tool: 'find_routes' } },
-    { tap: 1, expect: { tool: 'create_drafts' } },
+    { tap: 0, expect: { tool: 'create_draft' } },
   ]),
   T('demo-hello-show', 'demo', 'today', 'hello, show me', [
     { say: 'hello', expect: { tool: 'offer_choices' } },

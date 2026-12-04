@@ -2178,8 +2178,9 @@ export class OrbitScene {
     const target = orbitScale(this.w, this.h, this.layout?.extent ?? EMPTY_EXTENT);
     if (target !== this.fitTarget || this.fitTween.to !== target) {
       this.fitTarget = target;
-      // a new canvas size (a mode with a shorter header) or a bigger network: the orbit eases to its new size
-      if (this.initialized && this.lastDraw > -1e9)
+      // a new canvas size (a mode with a shorter header) or a bigger network: the orbit eases to its new size; with
+      // reduced motion it is set at once, so no dot travels or grows while a view changes
+      if (this.initialized && this.lastDraw > -1e9 && !this.reduced)
         this.anim(this.fitTween, target, this.clock.now(), 380, easing.inOutCubic);
       else {
         this.fitTween.snap(target);

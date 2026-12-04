@@ -94,6 +94,77 @@ describe('who the student knows at a company', () => {
   });
 });
 
+describe('everyone known only slightly (F-21)', () => {
+  const faint = (id: string, name: string, strength = 0.1) => ({
+    ...person(id, name, 'Software Engineer'),
+    strength,
+  });
+
+  it('keeps the bars on each row and the word off them: the card says it once above', async () => {
+    await render(
+      company(
+        {
+          waysIn: 'weak',
+          thereNow: [faint('p1', 'Priya Natarajan'), faint('p2', 'Ines Garcia'), faint('p3', 'Sam Lee')],
+        },
+        'Google: you know 3 people there.',
+      ),
+    );
+    expect($$('[data-testid="closeness-signal"]')).toHaveLength(3);
+    expect(host.textContent).not.toContain('Barely');
+  });
+
+  it('an ask for a way in says it once, in the answer line, with no repeat on the rows', async () => {
+    const ways = ['Sofia Rossi', 'Kai Ito', 'Mei Chen'].map((n, i) => ({
+      ...faint(`p${i + 1}`, n),
+      route: 'direct',
+      how: `You know ${n.split(' ')[0]} only slightly`,
+    }));
+    await render(
+      company(
+        { focus: 'intro', bestWaysIn: ways, waysIn: 'weak', longShots: ['You know all three only slightly'] },
+        'You know all three only slightly. Start with Sofia Rossi: Sofia recruits at Jane Street.',
+      ),
+    );
+    expect(host.textContent?.match(/only slightly/g)).toHaveLength(1);
+    expect($$('[data-testid="company-ways"] li')).toHaveLength(3);
+    expect($$('[data-testid="company-way-how"]')).toHaveLength(0);
+    expect($('[data-testid="company-intro-line"]')?.textContent).toMatch(
+      /^You know all three only slightly\./,
+    );
+  });
+
+  it('a way in that is not faint keeps its line', async () => {
+    const ways = [
+      { ...faint('p1', 'Sofia Rossi', 0.7), route: 'direct', how: 'You know Sofia well' },
+      { ...faint('p2', 'Kai Ito'), route: 'direct', how: 'You know Kai only slightly' },
+    ];
+    await render(
+      company(
+        { focus: 'intro', bestWaysIn: ways },
+        'You know 2 people at Jane Street. The warmest way in is Sofia Rossi: write to Sofia first.',
+      ),
+    );
+    expect($$('[data-testid="company-way-how"]').map((n) => n.textContent)).toEqual([
+      'You know Sofia well',
+      'You know Kai only slightly',
+    ]);
+  });
+
+  it('a card where someone is known better keeps each row its own word', async () => {
+    await render(
+      company(
+        {
+          waysIn: 'weak',
+          thereNow: [faint('p1', 'Priya Natarajan'), faint('p2', 'Ines Garcia', 0.7)],
+        },
+        'Google: you know 2 people there.',
+      ),
+    );
+    expect($$('[data-testid="closeness-signal"]').map((s) => s.textContent)).toEqual(['Barely', 'Close']);
+  });
+});
+
 describe('a way in to a company', () => {
   const ways = [
     {

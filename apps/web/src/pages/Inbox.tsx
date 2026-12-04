@@ -149,11 +149,16 @@ export function InboxPage() {
     () => (userId ? db.briefs.where('userId').equals(userId).toArray() : []),
     [userId],
   );
+  // each list says which student it was read for: while the session settles on who is signed in, the hook still hands
+  // back the empty list it read for nobody, and a link to a card must not be judged against that
   const suggestionsQ = useLiveQuery(
-    () => (userId ? db.suggestions.where('userId').equals(userId).toArray() : []),
+    async () => ({
+      for: userId,
+      rows: userId ? await db.suggestions.where('userId').equals(userId).toArray() : [],
+    }),
     [userId],
   );
-  const suggestions = suggestionsQ ?? [];
+  const suggestions = suggestionsQ?.rows ?? [];
   const outboundQ = useLiveQuery(
     () =>
       userId
@@ -174,10 +179,13 @@ export function InboxPage() {
   );
   const outbound = outboundQ ?? [];
   const peopleQ = useLiveQuery(
-    () => (userId ? db.people.where('userId').equals(userId).toArray() : []),
+    async () => ({
+      for: userId,
+      rows: userId ? await db.people.where('userId').equals(userId).toArray() : [],
+    }),
     [userId],
   );
-  const people = peopleQ ?? [];
+  const people = peopleQ?.rows ?? [];
   const chatsQ = useLiveQuery(
     () => (userId ? db.chats.where('userId').equals(userId).toArray() : []),
     [userId],
@@ -266,9 +274,9 @@ export function InboxPage() {
   const linkKey = `${focusCard ?? ''}|${focusPerson ?? ''}`;
   const linkSeen = useRef<{ key: string; note?: string } | undefined>(undefined);
   const ready =
-    suggestionsQ !== undefined &&
+    suggestionsQ?.for === userId &&
     outboundQ !== undefined &&
-    peopleQ !== undefined &&
+    peopleQ?.for === userId &&
     chatsQ !== undefined &&
     actionsQ !== undefined;
   // (before the session knows who is signed in, every read answers with an empty list: that is not data yet)

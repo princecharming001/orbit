@@ -935,6 +935,26 @@ describe('one role, opened', () => {
     expect(where.startsWith('/roles')).toBe(true);
   });
 
+  it('LinkedIn not connected but the LinkedIn file is in: Connect says what it adds, never that the upload did nothing', async () => {
+    await db.integrations.put({
+      id: 'int_file',
+      userId: user.id,
+      provider: 'linkedin_csv',
+      status: 'active',
+      syncState: { rows: 41 },
+    } as never);
+    await buildAndSearch();
+    const ramp = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Ramp')!;
+    await click($('role-title', ramp));
+    await until(() => $('role-find-connect'));
+    await until(() => $('role-find-connect')!.textContent!.includes('also search'));
+    expect($('role-panel-way-none')!.textContent).toBe(
+      'No one you know is at Ramp yet. Connect LinkedIn to also search people you are not connected to.',
+    );
+    expect($('role-find-connect')!.querySelector('a')!.getAttribute('href')).toBe('/settings/integrations');
+    expect($('role-find-again')).toBeNull();
+  });
+
   it('LinkedIn has nobody there: says so, with the Map as the way on and Search again', async () => {
     api.state.linkedin = { status: 'active', relations: 120, found: [] };
     await buildAndSearch();

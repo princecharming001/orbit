@@ -91,6 +91,42 @@ describe('closeness on a person tile', () => {
     expect(word(3)).toBe('Barely');
   });
 
+  it('everyone known only slightly: said once under the title, not on every tile (F-21)', async () => {
+    await render(
+      {
+        kind: 'people',
+        summary: '5 people at Google.',
+        data: {
+          ui: {
+            query: 'Google',
+            people: [
+              row('a', 'Priya Natarajan', 10),
+              row('b', 'Chloe Muller', 12),
+              row('c', 'Daniel Okafor', 9),
+              row('d', 'Ines Garcia', 11),
+              row('e', 'Sam Lee', 8),
+            ],
+          },
+          forModel: {},
+        },
+      },
+      'search_people',
+    );
+    expect(host.querySelector('[data-testid="known-people-same"]')?.textContent).toBe(
+      'You know all five only slightly.',
+    );
+    expect(host.querySelectorAll('[data-testid="known-person"]')).toHaveLength(5);
+    // no tile repeats the word: neither in its corner nor beside its bars
+    expect(host.textContent).not.toContain('Barely');
+    expect(host.querySelectorAll('[data-testid="closeness-signal"]')).toHaveLength(5);
+  });
+
+  it('a mixed card keeps each tile its own word', async () => {
+    await render(chooser(), 'search_people');
+    expect(host.querySelector('[data-testid="known-people-same"]')).toBeNull();
+    expect(host.textContent).toContain('Barely');
+  });
+
   it('does not ask the same question twice: the line above asks, the card counts', async () => {
     await render(chooser(), 'search_people');
     expect(host.textContent).not.toMatch(/Which\s+"?Fischer"?\?/);

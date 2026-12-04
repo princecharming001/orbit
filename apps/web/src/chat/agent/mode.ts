@@ -9,6 +9,17 @@ import {
 
 export const SETTINGS_ROUTE = '/settings/integrations';
 
+/**
+ * The grey line under the composer when there is no Claude in this copy and Settings has nothing to turn on: what to
+ * do, in the words a first-year uses. It never says "AI", "rules" or "commands", and never sends the student to Settings.
+ */
+export const PLAIN_NOTE = 'Type a company or a name, or tap a button.';
+
+/** How a refusal ends: what to do next. "Turn it on in Settings" only where Settings can (it cannot with no Claude here). */
+export function unlockLine(modeNote: string): string {
+  return modeNote === PLAIN_NOTE ? PLAIN_NOTE : 'Turn the AI on in Settings, under Integrations.';
+}
+
 /** What the no-key router can and cannot do, in the student's words. Shown as the first bubble and in the footer. */
 export const ROUTER_ABILITIES =
   'It can show your day, pipeline, people, drafts and routes, move chats, add notes and start template drafts, and it still asks before anything is sent. It cannot answer free-form questions, rewrite messages in your voice or reason about what to do next.';
@@ -47,12 +58,9 @@ export function chatModeNote(): ModeNote | undefined {
       href: SETTINGS_ROUTE,
       fixKey: true,
     };
-  if (!p.anthropicApiKey && !shared)
-    return {
-      // the same fact Settings, Integrations and the landing page's questions state (components/settings/claudeAvailability)
-      text: `Orbit is not using AI in this copy, so replies come from simple rules: the chat understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES}`,
-      href: SETTINGS_ROUTE,
-    };
+  // no Claude in this copy: Settings says so (components/settings/claudeAvailability) but has nothing to turn on, so the
+  // chat says what to type, and offers no way to Settings
+  if (!p.anthropicApiKey && !shared) return { text: PLAIN_NOTE };
   if (!llmFeatures(p).chat)
     return {
       text: `Chat with Claude is turned off, so Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Turn it on in Settings, Integrations to chat freely.`,

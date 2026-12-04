@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom';
 import { carryFindPeople, FindPeople, type FindSeed } from '../../../components/account/FindPeople';
 import { PersonCompanyLogo } from '../../../components/CompanyLogo';
 import { lastTouch } from '../../../engine/search';
+import { allOf } from '../../../engine/slightly';
 import { sharedByAll, taglineOf } from '../../../engine/tagline';
 import { useSession } from '../../../state/session';
 import { Avatar, cx, PickCircle } from '../../../ui';
@@ -231,12 +232,19 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
   const whyShared = sharedByAll(people.map((p) => p.why));
   // a name that fits several people: the thread's own line above asks which one, so the card only counts them
   const title = firstSentence(env.summary).replace(/, including .*$/, '');
+  // everyone the same faint word: said once under the title, not on every tile (audit F-21)
+  const same = sameFaintWord(people.map((p) => (p.stage ? undefined : tileTag(p.person).text)));
   return (
     <PeopleShell
       testId="result-people"
       title={title}
       aside={<OpenInApp href={env.href} className="shrink-0 -mr-1.5" />}
     >
+      {same && (
+        <p className="px-3.5 pb-1 text-[12.5px] text-ink-3" data-testid="known-people-same">
+          {sameLine(same, people.length)}.
+        </p>
+      )}
       {/* two columns (one on a narrow chat): who, where, how close, and one thing to do. One surface: the people sit
           on the card itself, set apart by space, not each in a box of its own */}
       <ul className="grid grid-cols-1 @md:grid-cols-2 gap-1 px-1.5 pb-1.5" data-testid="known-people-grid">
@@ -246,6 +254,7 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
             person={person}
             line={(whyShared ? undefined : why) ?? personLine(person)}
             tag={stage}
+            quiet={!!same}
             pick={
               canPick
                 ? {
@@ -300,6 +309,20 @@ function tileTag(p: Person, stage?: string): { text: string; tone: 'good' | 'war
   return { text: 'New', tone: 'quiet' };
 }
 
+/** The faint word every tile of a card would carry, when it is the same on all of them (two or more tiles). */
+function sameFaintWord(words: (string | undefined)[]): 'Barely' | 'On LinkedIn' | 'New' | undefined {
+  const w = words[0];
+  if (words.length < 2 || !words.every((x) => x === w)) return undefined;
+  return w === 'Barely' || w === 'On LinkedIn' || w === 'New' ? w : undefined;
+}
+
+/** The faint word, said once for the whole card. */
+function sameLine(word: 'Barely' | 'On LinkedIn' | 'New', n: number): string {
+  if (word === 'Barely') return `You know ${allOf(n)} only slightly`;
+  if (word === 'On LinkedIn') return `You are connected to ${allOf(n)} on LinkedIn`;
+  return n === 2 ? 'You have not been in touch with either' : 'You have not been in touch with any of them';
+}
+
 const TONE = {
   good: 'bg-good-soft text-good',
   warn: 'bg-warn-soft text-warn',
@@ -314,7 +337,7 @@ export function knowsWord(value: number): string {
 }
 
 /** Signal bars and a word: how well the student knows them (four bars, filled by quarters). */
-export function ClosenessSignal({ value }: { value: number }) {
+export function ClosenessSignal({ value, bare }: { value: number; bare?: boolean }) {
   const lit = value >= 75 ? 4 : value >= 50 ? 3 : value >= 25 ? 2 : value > 0 ? 1 : 0;
   return (
     <span
@@ -331,7 +354,7 @@ export function ClosenessSignal({ value }: { value: number }) {
           />
         ))}
       </span>
-      <span className="font-medium text-ink">{knowsWord(value)}</span>
+      {!bare && <span className="font-medium text-ink">{knowsWord(value)}</span>}
     </span>
   );
 }
@@ -340,6 +363,7 @@ export function PersonTile({
   person,
   line,
   tag,
+  quiet,
   pick,
   write,
   send,
@@ -348,6 +372,8 @@ export function PersonTile({
   person: Person;
   line?: string;
   tag?: string;
+  /** the card says the faint word once for everyone: this tile carries neither the corner word nor the closeness word */
+  quiet?: boolean;
   /** where the tile opens; their page unless given (the company card opens the Map at the warmest way in) */
   href?: string;
   pick?: { picking: boolean; picked: boolean; onPick: (on: boolean) => void };
@@ -383,9 +409,11 @@ export function PersonTile({
               )}
             />
           )}
-          <span className={cx('rounded-full px-2.5 py-0.5 text-[12px] font-medium', TONE[t.tone])}>
-            {t.text}
-          </span>
+          {!quiet && (
+            <span className={cx('rounded-full px-2.5 py-0.5 text-[12px] font-medium', TONE[t.tone])}>
+              {t.text}
+            </span>
+          )}
         </span>
       </div>
       <div className="mt-3 text-[14.5px] font-medium leading-snug truncate">{person.displayName}</div>
@@ -399,7 +427,7 @@ export function PersonTile({
         </div>
       )}
       <div className="mt-3 flex items-center justify-between gap-2">
-        <ClosenessSignal value={closenessOf(person)} />
+        <ClosenessSignal value={closenessOf(person)} bare={quiet} />
         <TileWrite step={write} send={send} first={first ?? person.displayName} />
       </div>
     </li>

@@ -100,7 +100,7 @@ describe('a company-level way in', () => {
     expect(c.focus).toBe('intro');
     expect(c.known).toBe(true);
     expect(c.name).toBe('Jane Street');
-    expect(env.summary).toMatch(/way in|introduce|write to/);
+    expect(env.summary).toMatch(/way in|introduce|write to|Start with/);
     expect(c.ways.length).toBeGreaterThan(0);
     for (const w of c.ways) {
       expect(w.person.id).toBeTruthy();

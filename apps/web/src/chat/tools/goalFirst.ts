@@ -5,6 +5,7 @@
 import { db } from '../../db/schema';
 import { afterText, type ChatRow, clockOf, dayKey, dayLabel, upcomingChats } from '../../engine/chatsView';
 import { companyFindsForTurn, planPathsWeak } from '../../engine/companyFinds';
+import { connectAddsLine, linkedInFileImported } from '../../engine/linkedinFile';
 import { connectedNotetaker } from '../../engine/notesCheck';
 import { upsertOrganization } from '../../engine/people';
 import { planFromInput, postingLine, whenText } from '../../engine/targetPlan';
@@ -79,7 +80,9 @@ export const planForPosting = defineTool({
                     ', ',
                   )}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''}. None are in your People until you pick one.`
               : found?.lookup.status === 'not_connected'
-                ? `Nobody you know is at ${co} yet. Connect LinkedIn and Orbit finds people at ${co}.`
+                ? (await linkedInFileImported(ctx.user.id))
+                  ? connectAddsLine(co)
+                  : `Nobody you know is at ${co} yet. Connect LinkedIn and Orbit finds people at ${co}.`
                 : found?.lookup.status === 'none'
                   ? `Nobody you know is at ${co} yet, and Orbit found nobody at ${co} on LinkedIn. It looks again next week.`
                   : `Nobody you know is at ${co} yet.`

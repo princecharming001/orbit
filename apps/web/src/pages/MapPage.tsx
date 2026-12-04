@@ -1378,7 +1378,9 @@ export function MapPage() {
       <div
         ref={splitRef}
         // the panel's width is the student's: they drag its edge, and it stays that way next time
-        className="@[44rem]:flex-1 @[44rem]:min-h-0 grid grid-cols-1 @[44rem]:grid-cols-[minmax(0,1fr)_auto_var(--panel-w)]"
+        // from 1024 px up the row is as tall as the page leaves it and no taller: the panel scrolls inside it, so what it lists
+        // never makes the map grow or shrink (that moved every dot)
+        className="@[44rem]:flex-1 @[44rem]:min-h-0 grid grid-cols-1 @[44rem]:grid-cols-[minmax(0,1fr)_auto_var(--panel-w)] @[44rem]:lg:grid-rows-[minmax(0,1fr)]"
         style={{ '--panel-w': `${panel.width}px` } as CSSProperties}
       >
         <div

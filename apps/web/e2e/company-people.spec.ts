@@ -72,9 +72,12 @@ test('a company with no warm path: people there, listed without a click, added o
   // LinkedIn not connected: one line and Connect, never a dead end
   await page.goto(`companies/${orgId}`);
   const connect = page.getByTestId('company-people-connect');
-  await expect(connect).toContainText('Connect LinkedIn and Orbit finds people at Plaid.', {
-    timeout: 30_000,
-  });
+  // the demo's people came from a LinkedIn file, so the line says so first (a student with no file is told what
+  // Connect finds: CompanyPeopleFound.test.tsx)
+  await expect(connect).toContainText(
+    'Showing people from your LinkedIn file. Connect LinkedIn to also search people you are not connected to.',
+    { timeout: 30_000 },
+  );
   await expect(page.getByTestId('company-people-connect-action')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/company-before-connect.png`, fullPage: true });
 

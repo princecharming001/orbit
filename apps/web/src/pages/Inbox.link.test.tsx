@@ -22,6 +22,10 @@ vi.mock('../engine/brief', async (orig) => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.setConfig({ testTimeout: 30_000 });
+// the page reads the clock for what is waiting today: pinned to the morning the cards were built for, so the test
+// gives the same answer at any hour (it failed overnight) and on any day
+vi.useFakeTimers({ toFake: ['Date'] });
+vi.setSystemTime(TUESDAY);
 
 const settle = async (n = 12) => {
   for (let i = 0; i < n; i++) await act(() => new Promise((r) => setTimeout(r, 5)));

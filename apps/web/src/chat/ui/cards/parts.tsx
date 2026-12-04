@@ -90,6 +90,7 @@ export function CardHead({
   href,
   hrefText,
   aside,
+  wrap,
   className,
 }: {
   title: ReactNode;
@@ -100,6 +101,8 @@ export function CardHead({
   hrefText?: string;
   /** in place of the link, when the header's one action is something else */
   aside?: ReactNode;
+  /** the title is the instruction itself ("Start with Chloé Müller, University Recruiter at Google"): it wraps, never "University ..." */
+  wrap?: boolean;
   className?: string;
 }) {
   return (
@@ -107,7 +110,14 @@ export function CardHead({
       {lead}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="font-semibold text-[14px] leading-tight min-w-0 truncate">{title}</div>
+          <div
+            className={cx(
+              'font-semibold text-[14px] leading-tight min-w-0',
+              wrap ? 'break-words' : 'truncate',
+            )}
+          >
+            {title}
+          </div>
           {chip}
         </div>
         {sub && <div className="text-[12.5px] text-ink-3 truncate mt-0.5">{sub}</div>}
