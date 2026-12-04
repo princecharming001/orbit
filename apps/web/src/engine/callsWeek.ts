@@ -151,13 +151,21 @@ export async function callsWithNotes(
  * followed. A chat the student started elsewhere is on the board, not in these numbers, so the strip never reads as
  * a contradiction of the board or of the calls under it.
  */
-export const FUNNEL_NOTE = 'Counts what you sent through Orbit in the last 30 days.';
+export const FUNNEL_NOTE = 'Counts the people you wrote first to in the last 30 days.';
 
 export interface OutreachFunnel {
   /** people written to first in the window */
   wrote: number;
   replied: number;
   booked: number;
+}
+
+/** The same funnel with who is in it, for the answers that name the people who replied. */
+export interface OutreachFunnelWho extends OutreachFunnel {
+  /** the people written to first in the window */
+  wroteIds: string[];
+  /** the people among them who replied (or booked a call): `replied` of them */
+  repliedIds: string[];
 }
 
 /** What opens a conversation, or asks for one: a first message of any kind, a bump, an intro asked of a friend. */
@@ -177,6 +185,10 @@ const time = (at: string | undefined): number => (at ? Date.parse(at) : Number.N
 /**
  * Of the people the student wrote to first in the last `days` days: how many replied, how many booked a call.
  *
+ * A first message is one Orbit sent in the window, or one the student sent outside Orbit that a chat shows
+ * (`firstOutreachAt`, set when the mail or LinkedIn inbox is read): the Chats strip, the Home "Reply rate" and the
+ * chat's answer count the same people, so a first message sent from the mail app is never "nobody written to".
+ *
  * A reply is the person writing back on any channel after the student's first message in the window: a message from
  * them (Gmail or LinkedIn, not automated, not an out-of-office), the chat's reply time, or the chat moving on to
  * replied or later after it. The messages are read as well as the chat because not every first message has a chat:
@@ -185,6 +197,16 @@ const time = (at: string | undefined): number => (at ? Date.parse(at) : Number.N
  * the server's and the browser's are not always written the same way.
  */
 export async function outreachFunnel(userId: string, now = new Date(), days = 30): Promise<OutreachFunnel> {
+  const { wrote, replied, booked } = await outreachFunnelWho(userId, now, days);
+  return { wrote, replied, booked };
+}
+
+/** `outreachFunnel` with the people in it. */
+export async function outreachFunnelWho(
+  userId: string,
+  now = new Date(),
+  days = 30,
+): Promise<OutreachFunnelWho> {
   const since = now.getTime() - days * DAY;
   const sent = await db.outbound
     .where('userId')
@@ -192,14 +214,18 @@ export async function outreachFunnel(userId: string, now = new Date(), days = 30
     .filter((o) => o.status === 'sent' && time(o.sentAt) >= since && FIRST.includes(o.kind))
     .toArray();
   const firstAt = new Map<string, number>();
-  for (const o of sent) {
-    const t = time(o.sentAt);
-    if (t < (firstAt.get(o.personId) ?? Number.POSITIVE_INFINITY)) firstAt.set(o.personId, t);
-  }
-  if (!firstAt.size) return { wrote: 0, replied: 0, booked: 0 };
+  const note = (personId: string, t: number) => {
+    if (Number.isFinite(t) && t < (firstAt.get(personId) ?? Number.POSITIVE_INFINITY))
+      firstAt.set(personId, t);
+  };
+  for (const o of sent) note(o.personId, time(o.sentAt));
+  // the student's own first messages, sent from the mail app or LinkedIn and seen there: the chat holds the time
+  const allChats = await db.chats.where('userId').equals(userId).toArray();
+  for (const c of allChats) if (time(c.firstOutreachAt) >= since) note(c.personId, time(c.firstOutreachAt));
+  if (!firstAt.size) return { wrote: 0, replied: 0, booked: 0, wroteIds: [], repliedIds: [] };
   const ids = [...firstAt.keys()];
   const after = (id: string, at: string | undefined) => time(at) > firstAt.get(id)!;
-  const chats = (await db.chats.where('personId').anyOf(ids).toArray()).filter((c) => c.userId === userId);
+  const chats = allChats.filter((c) => firstAt.has(c.personId));
   const wroteBack = new Set(
     (await db.messages.where('fromPersonId').anyOf(ids).toArray())
       .filter(
@@ -218,7 +244,7 @@ export async function outreachFunnel(userId: string, now = new Date(), days = 30
     .equals(userId)
     .filter((e) => isCall(e) && e.attendeePersonIds.some((p) => firstAt.has(p)))
     .toArray();
-  let replied = 0;
+  const repliedIds: string[] = [];
   let booked = 0;
   for (const id of ids) {
     const answered =
@@ -231,8 +257,8 @@ export async function outreachFunnel(userId: string, now = new Date(), days = 30
     const call = events.some(
       (e) => e.attendeePersonIds.includes(id) && time(e.inviteSentAt ?? e.startAt) >= firstAt.get(id)!,
     );
-    if (answered || call) replied++;
+    if (answered || call) repliedIds.push(id);
     if (call) booked++;
   }
-  return { wrote: ids.length, replied, booked };
+  return { wrote: ids.length, replied: repliedIds.length, booked, wroteIds: ids, repliedIds };
 }

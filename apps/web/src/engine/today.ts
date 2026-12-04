@@ -148,6 +148,8 @@ export function todaySummaryText(
   events: Pick<CalendarEvent, 'startAt' | 'status' | 'isCoffeeChat'>[],
   peopleCount: number,
   now: Date,
+  /** the line that says what is waiting (engine/waiting.ts `waitingLine`), when the caller counted it the shared way */
+  lead?: string,
 ): string {
   const counts = new Map<string, number>();
   for (const s of cards) counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
@@ -160,6 +162,7 @@ export function todaySummaryText(
   ).length;
   const n = cards.length;
   const coming = upcoming ? ` ${upcoming} chat${upcoming > 1 ? 's' : ''} coming up this week.` : '';
+  if (lead) return `${lead.replace(/^./, (c) => c.toUpperCase())}.${coming}`;
   // a count, not a list of every kind: the cards below already say what each one is
   if (n) return `${n} thing${n > 1 ? 's' : ''} for today, most urgent first.${coming}`;
   return briefSummaryText(counts, upcoming, peopleCount);

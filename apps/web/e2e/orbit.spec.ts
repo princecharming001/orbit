@@ -55,14 +55,15 @@ test.describe('Orbit demo flow', () => {
     // prep and warm-up steps are not messages: they sit under their own heading, after the drafts
     await expect(page.getByTestId('drafts-other').getByTestId('suggestion-prep_brief').first()).toBeVisible();
     await expect(page.getByTestId('drafts-to-send').getByTestId('suggestion-prep_brief')).toHaveCount(0);
-    // the brief in the chat counts the same cards, including stage updates raised after it was built
-    const cards = await page.locator('[data-testid^="suggestion-"]').count();
+    // the brief in the chat says the Drafts badge's number, and names the cards that are not messages once beside it
+    const badge = Number(await page.getByTestId('approvals-badge').first().innerText());
     await page.goto('');
     await page.getByTestId('chip-who-today').click();
     const brief = page.getByTestId('result-brief');
-    await expect(brief).toContainText(`${cards} things for today`, {
+    await expect(brief.getByTestId('brief-title')).toHaveText(new RegExp(`^${badge} messages? to send`), {
       timeout: 30_000,
     });
+    await expect(brief.getByTestId('brief-title')).not.toContainText('for today');
     // what is coming up is one line under the cards, with the person and the time
     await expect(brief.getByTestId('brief-coming-up')).toContainText(/^Coming up: \S+/);
     await expect(brief.getByTestId('brief-more')).toHaveText(/^\d+ more in Drafts$/);
@@ -150,10 +151,14 @@ test.describe('Orbit demo flow', () => {
     await expect(card).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Drafts', level: 1 })).toBeVisible();
-    // "Check now" reads for replies and rebuilds the day's cards; it is offered again once both are done
+    // Check now is on People and nowhere else (PL-36): it reads for replies and builds the day's cards again, and is
+    // offered again once both are done
+    await expect(page.getByTestId('replies-check-now')).toHaveCount(0);
+    await page.goto('people');
     await page.getByTestId('replies-check-now').click();
     await expect(page.getByTestId('toasts')).toContainText(/updated/i, { timeout: 20_000 });
-    await expect(page.getByTestId('replies-check-now')).toBeVisible();
+    await expect(page.getByTestId('replies-check-now')).toBeEnabled();
+    await openDrafts(page);
     await expect(page.getByTestId('suggestion-confirm_intro')).toHaveCount(0);
   });
 
@@ -1180,12 +1185,12 @@ test.describe('First-run guidance and plain next steps', () => {
     await loadDemo(page);
     await openDrafts(page);
     await expect(page.getByTestId('suggestion-thank_you').first()).toBeVisible();
-    // the brief in the chat is a count, not a list of every kind of card
-    const cards = await page.locator('[data-testid^="suggestion-"]').count();
+    // the brief in the chat says the Drafts badge's number, not a count of every kind of card
+    const badge = Number(await page.getByTestId('approvals-badge').first().innerText());
     await page.goto('');
     await page.getByTestId('chip-who-today').click();
     await expect(page.getByTestId('result-brief').getByTestId('brief-title')).toHaveText(
-      new RegExp(`^${cards} things for today`),
+      new RegExp(`^${badge} messages? to send`),
       { timeout: 30_000 },
     );
     await openDrafts(page);
@@ -1246,12 +1251,13 @@ test.describe('First-run guidance and plain next steps', () => {
       });
       idb.close();
     });
-    // "Check now" reads for replies and then rebuilds the day's cards
+    // Check now (on People, PL-36) reads for replies and then builds the day's cards again
+    await page.goto('people');
     await page.getByTestId('replies-check-now').click();
     // a refresh rebuilds the day's cards, which a loaded machine can take a while over
-    await expect(page.getByTestId('toasts')).toContainText(/updated/i, {
-      timeout: 20_000,
-    });
+    await expect(page.getByTestId('toasts')).toContainText(/updated/i, { timeout: 20_000 });
+    await expect(page.getByTestId('replies-check-now')).toBeEnabled();
+    await openDrafts(page);
     if (await page.getByTestId('drafts-more').isVisible()) await page.getByTestId('drafts-more').click();
     const merge = page.getByTestId('suggestion-confirm_merge').first();
     await expect(merge.getByTestId('merge-choice')).toContainText(/both have/i);

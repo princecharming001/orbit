@@ -19,6 +19,7 @@ import type {
   Suggestion,
 } from '@orbit/core';
 import { callAppOfUrl } from '@orbit/core';
+import { isOwnFact } from './ownFacts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -159,7 +160,7 @@ export function upcomingChats(input: ChatsInput, now: Date, tz: string): ChatsVi
   const afterOf = (person: Person, chat: CoffeeChat | undefined, ev: CalendarEvent): ChatAfter => {
     const start = Date.parse(ev.startAt);
     const end = Date.parse(ev.endAt);
-    const note = input.notes
+    const matched = input.notes
       .filter(
         (n) =>
           n.matchStatus !== 'rejected' &&
@@ -167,11 +168,15 @@ export function upcomingChats(input: ChatsInput, now: Date, tz: string): ChatsVi
             n.calendarEventId === ev.id ||
             (n.personIds.includes(person.id) && Math.abs(Date.parse(n.occurredAt) - start) <= 3 * HOUR)),
       )
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const note = matched[0];
     if (note) {
+      // every note of this call, not only the newest: a note added after the first one makes the number go up, as the
+      // person's About tab does (the same definition of a fact: engine/ownFacts)
+      const noteIds = new Set(matched.map((n) => n.id));
       const facts = input.facts.filter(
         (f) =>
-          f.personId === person.id && !f.deletedAt && f.sourceTable === 'notes' && f.sourceId === note.id,
+          f.personId === person.id && isOwnFact(f) && f.sourceTable === 'notes' && noteIds.has(f.sourceId),
       ).length;
       const thankYou = input.suggestions.some(
         (s) =>

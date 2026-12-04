@@ -51,8 +51,8 @@ const $ = (sel: string) => host.querySelector<HTMLElement>(sel);
 const $$ = (sel: string) => [...host.querySelectorAll<HTMLElement>(sel)];
 const chipIds = () => $$('[data-testid^="chip-"]').map((el) => el.dataset.testid);
 
-async function addCards(count: number) {
-  for (let i = 0; i < count; i++)
+async function addCards(count: number, from = 0) {
+  for (let i = from; i < from + count; i++)
     await db.suggestions.add({
       id: `s_${i}`,
       userId,
@@ -154,6 +154,21 @@ describe('the home: gentle for an empty account, the full set once there are peo
     await mount();
     expect($('[data-testid="home-status"]')?.textContent).toBe(
       'Three messages are waiting for you in Drafts.',
+    );
+  });
+
+  // V-3: today's cards are built a moment after the home opens; the line follows the Drafts badge, which is live
+  it('follows the badge when the cards are built after the home opened', async () => {
+    await db.people.bulkPut([0, 1, 2, 3, 4].map((i) => fixturePerson(i, { userId })));
+    await addCards(3);
+    await mount();
+    expect($('[data-testid="home-status"]')?.textContent).toBe(
+      'Three messages are waiting for you in Drafts.',
+    );
+    await addCards(2, 3);
+    await settle();
+    expect($('[data-testid="home-status"]')?.textContent).toBe(
+      'Five messages are waiting for you in Drafts.',
     );
   });
 

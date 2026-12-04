@@ -1,6 +1,6 @@
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { ACTIVE_STAGES, newId } from '@orbit/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { type BatchRow, db } from '../db/schema';
 import {
   applyTemplate,
@@ -11,6 +11,7 @@ import {
   discardBatch,
   draftForBatch,
   keepDraft,
+  keptWords,
   leftOut,
   leftOutLine,
   type RecipientState,
@@ -280,6 +281,31 @@ describe('one count for the line in Drafts and the page (PL-7)', () => {
       more: '5 not approved yet',
     });
   });
+
+  it('V-13: a draft the student already had is one of the messages, said apart: "46 new and 1 you already wrote"', () => {
+    expect(batchLine('47 people, Dec 3', 47, 1)).toEqual({
+      title: 'Messages to 47 people, Dec 3',
+      more: '46 new and 1 you already wrote, not approved yet',
+    });
+    expect(batchLine('Recruiters, Dec 3', 5, 2).more).toBe('3 new and 2 you already wrote, not approved yet');
+    // nothing kept, or nothing but kept ones: no split to say
+    expect(batchLine('47 people, Dec 3', 47, 0).more).toBe('not approved yet');
+    expect(batchLine('1 person, Dec 3', 1, 1).more).toBe('not approved yet');
+    expect(keptWords(46, 1)).toBe('46 new and 1 you already wrote');
+  });
+
+  it('V-13: the left-out line says a closed chat the way its row does', () => {
+    const closed = (stage: 'declined' | 'no_response' | 'archived') => ({ state: 'closed' as const, stage });
+    // the row (stateWords, first letter lower) and the group are one phrase
+    for (const stage of ['declined', 'no_response', 'archived'] as const) {
+      const row = stateWords(closed(stage), 'Daniel')!;
+      expect(leftOutLine([closed(stage)])).toBe(`1 left out: ${row.charAt(0).toLowerCase()}${row.slice(1)}`);
+    }
+    expect(leftOutLine([closed('declined'), closed('declined'), { state: 'talking' }])).toBe(
+      '3 left out: 2 said no or not now, 1 already talking',
+    );
+    expect(leftOutLine([closed('declined')])).not.toMatch(/chat closed/);
+  });
 });
 
 describe('Discard, and the batch that cleans itself up (PL-8)', () => {
@@ -317,6 +343,26 @@ describe('Discard, and the batch that cleans itself up (PL-8)', () => {
       'draft',
     ]);
     expect((await db.batches.get(batch.id))?.keptDraftIds).toEqual([drafts[3]!.id]);
+  });
+
+  it('V-12: a big batch is set aside in one transaction, and Undo brings it back in one (47 took 2.6 seconds)', async () => {
+    const { batch, drafts } = await batchWith(47, 1);
+    const open = vi.spyOn(db, 'transaction');
+    try {
+      const gone = await discardBatch(batch.id);
+      expect(gone?.cancelled).toHaveLength(47);
+      expect(open).toHaveBeenCalledTimes(1);
+      open.mockClear();
+      await undoDiscard(gone!);
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      open.mockRestore();
+    }
+    // all back as drafts, the batch too
+    expect((await db.outbound.bulkGet(drafts.map((d) => d.id))).every((d) => d!.status === 'draft')).toBe(
+      true,
+    );
+    expect(await db.batches.get(batch.id)).toBeDefined();
   });
 
   it('a batch with something already scheduled keeps that, and only the rest goes', async () => {

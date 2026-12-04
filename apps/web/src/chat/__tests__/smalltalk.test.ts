@@ -41,7 +41,7 @@ const BASE: RouterContext = {
   nextChat: { personId: 'p2' },
 };
 
-/** three people are waiting on the student */
+/** three messages are waiting on the student */
 const FULL: RouterContext = {
   ...BASE,
   cards: [
@@ -80,7 +80,7 @@ const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
 const sentences = (t: string) => t.split(/(?<=[.?])\s+/).filter(Boolean);
 /** the nudge sentences the router adds after Orbi's own line, and the setup line on an empty account */
 const NUDGE =
-  /(?:waiting to hear from you|ready to look at|Nothing's waiting on you today|where your chats stand|Want to start there|Where do you want to start|Want to see who to message|Try typing|LinkedIn|Gmail|\+ button|Say "|want a quick prep|Want to line up|Want help writing|Want to find someone|What are we working on|drop the export|when you're ready|easy step|first step)/i;
+  /(?:waiting to hear from you|waiting for you|ready to look at|Nothing's waiting on you today|where your chats stand|Want to start there|Where do you want to start|Want to see who to message|Try typing|LinkedIn|Gmail|\+ button|Say "|want a quick prep|Want to line up|Want help writing|Want to find someone|What are we working on|drop the export|when you're ready|easy step|first step)/i;
 const ownLine = (t: string) => sentences(t).filter((s) => !NUDGE.test(s));
 
 // ---- what students type ------------------------------------------------------------------------------------------
@@ -425,7 +425,9 @@ describe('Orbi on the no-key router: small talk', () => {
             if (words(u) <= 2) expect(own.length, `${u} -> ${text}`).toBeLessThanOrEqual(2);
             // at most one nudge
             expect(
-              sentences(text).filter((s) => /waiting to hear from you|ready to look at/.test(s)).length,
+              sentences(text).filter((s) =>
+                /waiting to hear from you|waiting for you|ready to look at/.test(s),
+              ).length,
             ).toBeLessThanOrEqual(1);
             // a greeting or a thanks on an empty account leads to the setup step, never to pills that go nowhere
             if (ctx === EMPTY && r.kind === 'tool' && (group === 'greetings' || group === 'thanks'))
@@ -467,10 +469,10 @@ describe('Orbi on the no-key router: small talk', () => {
 
   it('answers a greeting with a greeting in the same register, then the one useful thing', () => {
     expect(say('wsp').text).toMatch(
-      /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. 3 people are waiting to hear from you\. Want to start there\?$/,
+      /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. 3 messages are waiting for you\. Want to start there\?$/,
     );
     expect(say('Hello there!').text).toMatch(
-      /^(?:Hey|Hi) Alex(?:, good to see you)?\. 3 people are waiting to hear from you\. Want to start there\?$/,
+      /^(?:Hey|Hi) Alex(?:, good to see you)?\. 3 messages are waiting for you\. Want to start there\?$/,
     );
     expect(say('good morning').text).toMatch(/^Good morning Alex\. /);
     expect(say('hola').text).toMatch(/^Hola Alex\. /);
@@ -481,7 +483,7 @@ describe('Orbi on the no-key router: small talk', () => {
   });
 
   it('ties the nudge to something real: people waiting, a draft, or nothing at all', () => {
-    expect(say('hey', FULL).text).toContain('3 people are waiting to hear from you');
+    expect(say('hey', FULL).text).toContain('3 messages are waiting for you');
     expect(say('hey', { ...FULL, cards: [{ id: 's1', personId: 'p1', kind: 'thank_you' }] }).text).toContain(
       'Priya is waiting to hear from you',
     );
@@ -528,7 +530,7 @@ describe('Orbi on the no-key router: small talk', () => {
 
   it('notices a feeling, says what is true, then one small step', () => {
     const stressed = say("i'm stressed about recruiting", FULL);
-    expect(stressed.text).toMatch(/^Recruiting is a lot\. Let's do one small thing\. 3 people are waiting/);
+    expect(stressed.text).toMatch(/^Recruiting is a lot\. Let's do one small thing\. 3 messages are waiting/);
     expect(say('nobody replies', FULL).text).toMatch(
       /^Silence is the worst part, and it's rarely about you\./,
     );

@@ -58,10 +58,22 @@ const chips = (i: RouterIntent) =>
     : [];
 
 describe('an ask that was understood is answered, not read as a name', () => {
-  it('who is waiting on me: the people who wrote and wait, from the same count the home screen uses', () => {
+  it('who is waiting on me: says what the badge, the Home line and the brief card say (V-3)', () => {
     const i = run('who is waiting on me');
     expect(tool(i)).toBe('get_today_brief');
-    expect(lead(i)).toMatch(/waiting to hear from you/);
+    // one message card: the shared count, never a count of people
+    expect(lead(i)).toBe('1 message to send.');
+    // the engine's counts, with the decisions named once
+    expect(lead(run('who is waiting on me', { toSend: { messages: 6, batches: 0, decisions: 4 } }))).toBe(
+      '6 messages to send, 4 things to decide.',
+    );
+    expect(lead(run('what is waiting on me', { toSend: { messages: 7, batches: 1, decisions: 0 } }))).toBe(
+      '6 messages and 1 batch to send.',
+    );
+    // "hi" says the same number in a sentence
+    expect(lead(run('hi', { toSend: { messages: 6, batches: 0, decisions: 4 }, cards: [] }))).toMatch(
+      /6 messages are waiting for you\./,
+    );
     // never the claim that nobody has that name
     expect(JSON.stringify(i)).not.toMatch(/Nobody named/);
     expect(tool(run("who's waiting for my reply"))).toBe('get_today_brief');

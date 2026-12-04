@@ -8,6 +8,8 @@ import {
   planBatch,
   planDays,
   studentDay,
+  studentWeek,
+  weeksSpanned,
 } from './batchTime';
 
 const NY = 'America/New_York';
@@ -132,6 +134,97 @@ describe('planBatch', () => {
   it('a limit of 1 a day still places everyone, one a day', () => {
     const plan = planBatch({ items: items(4), pace: 'faster', cap: 1, start: MON_7AM, seed: 1 });
     expect(planDays(plan.map((p) => p.at)).map((d) => d.count)).toEqual([1, 1, 1, 1]);
+  });
+});
+
+describe('the student\'s goal for the week (V-18, "Spread them to match my goal")', () => {
+  const perWeekOf = (plan: { at: Date }[]) => {
+    const by = new Map<string, number>();
+    for (const p of plan) by.set(studentWeek(p.at), (by.get(studentWeek(p.at)) ?? 0) + 1);
+    return by;
+  };
+
+  it('a day is a third of the week at most, so a week of 4 goes on a few mornings', () => {
+    expect(perDayFor('steady', 15, 4)).toBe(2);
+    expect(perDayFor('steady', 15, 1)).toBe(1);
+    expect(perDayFor('steady', 15, 30)).toBe(8);
+    expect(perDayFor('faster', 3, 30)).toBe(3);
+    expect(perDayFor('steady', 15)).toBe(8);
+  });
+
+  it('47 first messages at a goal of 4 a week: never more than 4 in a week, over 12 weeks, the first 4 first', () => {
+    const plan = planBatch({
+      items: items(47),
+      pace: 'steady',
+      cap: 15,
+      start: MON_7AM,
+      seed: 3,
+      perWeek: 4,
+    });
+    expect(plan).toHaveLength(47);
+    const by = perWeekOf(plan);
+    expect(Math.max(...by.values())).toBe(4);
+    expect(weeksSpanned(plan.map((p) => p.at))).toBe(12);
+    // no week is skipped, and no day has more than 2
+    expect(by.size).toBe(12);
+    for (const d of planDays(plan.map((p) => p.at))) expect(d.count).toBeLessThanOrEqual(2);
+    // the order given is the order sent: the first four are this week
+    const first = studentWeek(plan[0]!.at);
+    expect(plan.slice(0, 4).every((p) => studentWeek(p.at) === first)).toBe(true);
+    expect(studentWeek(plan[4]!.at) > first).toBe(true);
+  });
+
+  it('counts the first messages already going out this week, and a follow-up does not count', () => {
+    const tue = new Date('2026-11-10T15:00:00Z');
+    const taken = [
+      { at: tue, company: 'x1' },
+      { at: new Date(tue.getTime() + 60 * 60_000), company: 'x2' },
+      { at: new Date(tue.getTime() + 120 * 60_000), company: 'x3' },
+      // a follow-up the same week: not one of the goal's first messages
+      { at: new Date(tue.getTime() + 180 * 60_000), company: 'x4', first: false },
+    ];
+    const plan = planBatch({
+      items: items(3),
+      pace: 'steady',
+      cap: 15,
+      start: MON_7AM,
+      taken,
+      seed: 5,
+      perWeek: 4,
+    });
+    const week = studentWeek(MON_7AM);
+    expect(plan.filter((p) => studentWeek(p.at) === week)).toHaveLength(1);
+    expect(plan.filter((p) => studentWeek(p.at) > week)).toHaveLength(2);
+  });
+
+  it('follow-ups in the batch are not held to the goal', () => {
+    // five follow-ups and then three first messages, a goal of 4: the follow-ups do not use up the week's four
+    const all = items(8).map((i, n) => ({ ...i, first: n >= 5 }));
+    const plan = planBatch({ items: all, pace: 'steady', cap: 15, start: MON_7AM, seed: 2, perWeek: 4 });
+    const week = studentWeek(MON_7AM);
+    expect(plan.slice(5).every((p) => studentWeek(p.at) === week)).toBe(true);
+  });
+
+  it('without a number for the week the plan is what it was', () => {
+    const a = planBatch({ items: items(20), pace: 'steady', cap: 15, start: MON_7AM, seed: 4 });
+    const b = planBatch({
+      items: items(20),
+      pace: 'steady',
+      cap: 15,
+      start: MON_7AM,
+      seed: 4,
+      perWeek: undefined,
+    });
+    expect(a.map((x) => x.at.toISOString())).toEqual(b.map((x) => x.at.toISOString()));
+    expect(planDays(a.map((p) => p.at)).map((d) => d.count)).toEqual([8, 8, 4]);
+  });
+
+  it('weeksSpanned counts the first and the last week', () => {
+    expect(weeksSpanned([])).toBe(0);
+    expect(weeksSpanned([new Date('2026-11-09T15:00:00Z')])).toBe(1);
+    expect(weeksSpanned([new Date('2026-11-09T15:00:00Z'), new Date('2026-11-13T15:00:00Z')])).toBe(1);
+    expect(weeksSpanned([new Date('2026-11-09T15:00:00Z'), new Date('2026-11-16T15:00:00Z')])).toBe(2);
+    expect(weeksSpanned([new Date('2026-11-13T15:00:00Z'), new Date('2027-01-29T15:00:00Z')])).toBe(12);
   });
 });
 

@@ -39,7 +39,7 @@ import {
   snapshotPerson,
   undoQueued,
 } from '../../engine/send';
-import { draftLists, startedDrafts } from '../../engine/today';
+import { newestCardsBrief, waitingFrom } from '../../engine/waiting';
 import { orbitRunsWarmUp } from '../../engine/warmupAuto';
 import { startWarmUpOneClick } from '../../engine/warmupOneClick';
 import { isServerUser } from '../../integrations/orbitApi';
@@ -1086,16 +1086,23 @@ export const confirmHandoffTool = defineTool({
 
 /** The drafts to schedule when the student names none: today's messages to send and the ones they started. */
 async function readyDrafts(ctx: ToolContext): Promise<OutboundMessage[]> {
-  const [suggestions, outbound, briefs] = await Promise.all([
+  const [suggestions, outbound, briefs, batches] = await Promise.all([
     db.suggestions.where('userId').equals(ctx.user.id).toArray(),
     db.outbound.where('userId').equals(ctx.user.id).toArray(),
     db.briefs.where('userId').equals(ctx.user.id).toArray(),
+    db.batches.where('userId').equals(ctx.user.id).toArray(),
   ]);
-  const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
-  const { forToday } = draftLists(suggestions, outbound, latest, ctx.now);
+  // the one definition of what is waiting (engine/waiting.ts): a Send to many batch is not scheduled from here
+  const { cards, started } = waitingFrom({
+    suggestions,
+    outbound,
+    latest: newestCardsBrief(briefs),
+    batches,
+    now: ctx.now,
+  });
   const ids = new Set([
-    ...forToday.map((s) => s.outboundMessageId).filter((x): x is string => !!x),
-    ...startedDrafts(outbound).map((o) => o.id),
+    ...cards.map((s) => s.outboundMessageId).filter((x): x is string => !!x),
+    ...started.map((o) => o.id),
   ]);
   return outbound.filter((o) => ids.has(o.id) && o.status === 'draft');
 }

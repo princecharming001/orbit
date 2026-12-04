@@ -493,9 +493,16 @@ export function readBriefExtras(d: unknown): {
   waiting: number;
   /** this week's first messages against the weekly target, and the 30-day reply rate when there is enough to say */
   week?: { sent: number; target: number; replyRate?: number };
+  /**
+   * what is waiting, counted the way the Drafts badge counts it (engine/waiting.ts): `extra` is the part of `messages`
+   * that has no card in the list (a draft the student started, one opened and not marked sent, a batch)
+   */
+  toSend?: { messages: number; batches: number; extra: number };
 } {
   const o = obj(unpack(d));
   const n = obj(o.nextUp);
+  const t = obj(o.toSend);
+  const messages = num(t.messages);
   const startAt = str(n.startAt);
   const w = obj(o.week);
   const sent = num(w.sentThisWeek);
@@ -504,6 +511,10 @@ export function readBriefExtras(d: unknown): {
     nextUp: startAt ? { startAt, title: str(n.title), person: str(n.person) } : undefined,
     waiting: arr(o.quiet).length,
     week: sent !== undefined && target ? { sent, target, replyRate: num(w.replyRate) } : undefined,
+    toSend:
+      messages !== undefined
+        ? { messages, batches: num(t.batches) ?? 0, extra: Math.max(0, num(t.extra) ?? 0) }
+        : undefined,
   };
 }
 

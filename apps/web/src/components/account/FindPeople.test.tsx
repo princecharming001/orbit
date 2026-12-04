@@ -342,6 +342,17 @@ describe('Find people: the search is still there after the page was away', () =>
     root = createRoot(host);
   };
 
+  it('V-15: a card that lists the first rows says how many there are in all, the number the line under it splits', async () => {
+    // the chat keeps 3 of 60 people it knows: "3 matches" over "60 you already know" read as two different numbers
+    await searchFor([own, fresh, other], { counts: { network: 60, outside: 0 } });
+    expect($('find-count')?.textContent).toBe('3 of 60 matches');
+    expect($('find-split')?.textContent).toBe('60 you already know.');
+    // nothing left out: the plain count
+    leave();
+    await searchFor([own, other], { counts: { network: 2, outside: 0 } });
+    expect($('find-count')?.textContent).toBe('2 matches');
+  });
+
   it('back from a profile, or back to the tab: the sentence, the rows, the picks and what was added', async () => {
     sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'p77' }] });
     await searchFor([own, fresh, other]);

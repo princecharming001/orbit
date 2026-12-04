@@ -42,8 +42,12 @@ test.describe('the people table in the chat column (CA-17)', () => {
     // the match and the button are inside the box, on the first row
     const box = (await table.boundingBox())!;
     const first = page.getByTestId('find-result').first();
-    const match = (await first.getByTestId('find-match').boundingBox())!;
-    expect(match.x + match.width).toBeLessThanOrEqual(box.x + box.width + 1);
+    // (a match that is 100% for everyone says nothing, so a search with nothing checked has no such column)
+    const matchCell = first.getByTestId('find-match');
+    if (await matchCell.count()) {
+      const match = (await matchCell.boundingBox())!;
+      expect(match.x + match.width).toBeLessThanOrEqual(box.x + box.width + 1);
+    }
     const button = first
       .getByTestId('find-add')
       .or(first.getByTestId('find-open'))

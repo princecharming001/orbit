@@ -471,43 +471,43 @@ describe('router: small talk with data', () => {
     [
       'Hi',
       /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. Want to start there?',
+      '2 messages are waiting for you. Want to start there?',
     ],
     [
       'Hey!!',
       /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. Want to start there?',
+      '2 messages are waiting for you. Want to start there?',
     ],
     [
       'hey',
       /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. Want to start there?',
+      '2 messages are waiting for you. Want to start there?',
     ],
     [
       'hello!',
       /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. Want to start there?',
+      '2 messages are waiting for you. Want to start there?',
     ],
     [
       'hey orbit',
       /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. Want to start there?',
+      '2 messages are waiting for you. Want to start there?',
     ],
     [
       'hi there',
       /^(?:Hey|Hi) Alex(?:, good to see you)?\. /,
-      '2 people are waiting to hear from you. Want to start there?',
+      '2 messages are waiting for you. Want to start there?',
     ],
-    ['yo', /^(?:Yo|Hey) Alex\. /, '2 people are waiting to hear from you. Want to start there?'],
+    ['yo', /^(?:Yo|Hey) Alex\. /, '2 messages are waiting for you. Want to start there?'],
     [
       'wsp',
       /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. /,
-      '2 people are waiting to hear from you. Want to start there?',
+      '2 messages are waiting for you. Want to start there?',
     ],
     [
       'sup',
       /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. /,
-      '2 people are waiting to hear from you. Want to start there?',
+      '2 messages are waiting for you. Want to start there?',
     ],
   ])('%s gets a greeting in the same register, the one most useful thing, and two choices', (g, hi, rest) => {
     const { r, text, options } = reply(g, { waiting: undefined });
@@ -534,8 +534,8 @@ describe('router: small talk with data', () => {
   });
 
   it('counts people waiting from the engine when it says so, and says one person in the singular', () => {
-    expect(reply('hey', { waiting: 3 }).text).toContain('3 people are waiting to hear from you');
-    expect(reply('hey', { waiting: 1 }).text).toMatch(/someone is waiting to hear from you/i);
+    expect(reply('hey', { waiting: 3 }).text).toContain('3 messages are waiting for you');
+    expect(reply('hey', { waiting: 1 }).text).toMatch(/1 message is waiting for you/i);
     // one card, one person: their name
     expect(
       reply('hey', { waiting: 1, cards: [{ id: 's', personId: 'p1', kind: 'thank_you' }] }).text,
@@ -731,7 +731,7 @@ describe('router: small talk when the conversation tools are not in the registry
   it('still names the one thing to do, in words the router understands', () => {
     const r = plain('Hey') as { text: string };
     expect(r.text).toContain('Say "What\'s on today?"');
-    expect(r.text).toContain('2 people are waiting to hear from you.');
+    expect(r.text).toContain('2 messages are waiting for you.');
     expect(r.text).not.toMatch(/Want to start there\?/);
     const e = plain('hey', EMPTY) as { text: string };
     expect(e.text).toContain('+ button');
