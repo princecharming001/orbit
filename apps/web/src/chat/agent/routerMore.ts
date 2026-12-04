@@ -439,6 +439,10 @@ export function routeEarly(
   if (
     /^(?:who should i (?:check in with|catch up with|reconnect with)|what follow-?ups are due|what(?:'s| is) due|what is orbit (?:about to|going to) send)$/.test(
       lower,
+    ) ||
+    // "people I should reconnect with", "who do I need to follow up with", "anyone I should check in with"
+    /^(?:(?:show me |list )?(?:the )?(?:people|anyone|someone|who)(?: (?:do|should|could))? i (?:should|need to|ought to|could)?\s*(?:reconnect|check in|catch up|follow up)(?: with)?|who (?:do i|should i) (?:need to )?(?:follow up|reconnect) with|who needs a (?:follow-?up|check-?in|nudge))[?.]*$/.test(
+      lower,
     )
   )
     return ctx.account
@@ -1375,7 +1379,7 @@ export function routeMore(
       !!name &&
       // "add to people" is the card's own words, never a person called "To People"
       !/^(?:to|into|in|on)\s/i.test(name) &&
-      !/\b(note|person|someone|somebody|them|it|this|that|the|a|an|my|new|goal|target|tag|deadline)\b/i.test(
+      !/\b(notes?|person|someone|somebody|them|it|this|that|the|a|an|my|new|goal|target|tag|deadline)\b/i.test(
         name,
       );
     if (
@@ -2135,7 +2139,7 @@ export function routeMore(
   }
   // "what is my weekly target": the number, in a sentence
   if (
-    /^what(?:'s| is| are)? my weekly (?:outreach )?(?:target|goal)$|^how many first messages (?:a|per) week$/.test(
+    /^what(?:'s| is| are)? my weekly (?:outreach )?(?:target|goal)$|^how many first messages (?:a|per) week$|^what(?:'s| is) my (?:target|goal)$/.test(
       lower,
     )
   ) {

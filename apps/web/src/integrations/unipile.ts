@@ -475,15 +475,55 @@ export interface LinkedInSearchQuery {
 /** The proxy's answer when the account has run all the searches Orbit allows today: a failure with this status. */
 export const SEARCH_LIMIT_STATUS = 429;
 
+type SearchOutcome = ConnectorOutcome<{ people: LinkedInFound[]; cursor?: string; total?: number }>;
+
+/** How long a page of a LinkedIn search is kept in this tab: the same ask again in that time costs no search. */
+export const SEARCH_MEMO_MS = 15 * 60_000;
+const SEARCH_MEMO_MAX = 60;
+// per fetch (the page's own, or one a caller passed): a search answered through one is never handed to another
+const searchMemo = new WeakMap<typeof fetch, Map<string, { at: number; out: Promise<SearchOutcome> }>>();
+
+/** Tests only: forget the pages kept. */
+export function resetLinkedInSearchMemo(): void {
+  const f = (globalThis as { fetch?: typeof fetch }).fetch;
+  if (f) searchMemo.delete(f);
+}
+
 /**
  * Search LinkedIn people from the student's own account, beyond their connections. A page at a time: pass the
  * returned cursor for the next page. The day's search limit comes back as a failure with SEARCH_LIMIT_STATUS.
+ *
+ * Each search spends one of the account's few daily LinkedIn searches, so the same page asked again within 15
+ * minutes (the chat's Regenerate, a find asked twice, the Map and a person page looking up the same member at once)
+ * is answered from the first: one in flight is shared, and an answer that worked is kept. A failure is never kept.
  */
 export async function searchLinkedIn(
   accountId: string,
   q: LinkedInSearchQuery,
   opts: CallOpts = {},
-): Promise<ConnectorOutcome<{ people: LinkedInFound[]; cursor?: string; total?: number }>> {
+): Promise<SearchOutcome> {
+  const doFetch = opts.fetch ?? fetch;
+  let memo = searchMemo.get(doFetch);
+  if (!memo) searchMemo.set(doFetch, (memo = new Map()));
+  const key = JSON.stringify([accountId, ...Object.entries(q).sort(([a], [b]) => a.localeCompare(b))]);
+  const now = Date.now();
+  const kept = memo.get(key);
+  if (kept && now - kept.at < SEARCH_MEMO_MS) return kept.out;
+  const out = searchLinkedInNow(accountId, q, opts);
+  memo.set(key, { at: now, out });
+  // a failure is asked again next time; the oldest page goes when the memo is full
+  void out.then((r) => {
+    if (!r.ok && memo.get(key)?.out === out) memo.delete(key);
+  });
+  if (memo.size > SEARCH_MEMO_MAX) memo.delete(memo.keys().next().value!);
+  return out;
+}
+
+async function searchLinkedInNow(
+  accountId: string,
+  q: LinkedInSearchQuery,
+  opts: CallOpts,
+): Promise<SearchOutcome> {
   const r = await call<{
     ok?: boolean;
     reason?: string;

@@ -57,6 +57,7 @@ import {
   personRef,
   requireDraft,
   requirePerson,
+  sendsByDay,
   toModel,
   wrapped,
 } from './_shared';
@@ -1180,24 +1181,30 @@ export const scheduleSendsTool = defineTool({
   progress: 'Planning the sends',
   async summarizeIntent(input, ctx) {
     const { plan, unable, names } = await sendPlan(input, ctx);
-    const lines = plan
-      .slice(0, 8)
-      .map((p) => `${names.get(p.personId)}: ${fmtWhen(p.at.toISOString(), ctx)}`)
-      .join('; ');
-    const more = plan.length > 8 ? ` and ${plan.length - 8} more` : '';
     const linkedin = unable.filter((d) => d.channel === 'linkedin').length;
     const noGmail = unable.length - linkedin;
     const skipped = [
       linkedin
-        ? ` ${linkedin} LinkedIn ${linkedin === 1 ? 'message stays' : 'messages stay'} for your own tap.`
+        ? `${linkedin} LinkedIn ${linkedin === 1 ? 'message stays' : 'messages stay'} for your own tap.`
         : '',
-      noGmail ? ` ${noGmail} cannot be scheduled until Gmail can send.` : '',
-    ].join('');
+      noGmail ? `${noGmail} cannot be scheduled until Gmail can send.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const n = plan.length;
     return {
-      text: plan.length
-        ? `Schedule ${plan.length} message${plan.length === 1 ? '' : 's'}, each in the recipient's morning window, spaced out so they read like you wrote them one at a time: ${lines}${more}. Each is checked again before it goes, and held back if they replied.${skipped}`
-        : `Nothing to schedule.${skipped}`,
-      blockedReason: plan.length
+      // one short sentence, then the sends by day: who and when, readable at a glance
+      text: n
+        ? `Schedule ${n} ${n === 1 ? 'email' : 'emails'} in each person's morning, spaced out. Each is checked again before it goes, and held back if they replied.${skipped ? ` ${skipped}` : ''}`
+        : `Nothing to schedule.${skipped ? ` ${skipped}` : ''}`,
+      lines: n
+        ? sendsByDay(
+            plan.map((p) => ({ name: names.get(p.personId) ?? 'them', at: p.at })),
+            ctx,
+          )
+        : undefined,
+      approveLabel: n ? `Schedule ${n}` : undefined,
+      blockedReason: n
         ? undefined
         : unable.length
           ? noGmail

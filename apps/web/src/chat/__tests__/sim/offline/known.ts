@@ -6,6 +6,14 @@ import type { Known } from './report';
  * the run.
  */
 export const KNOWN: Known[] = [
+  // forget deletes one memory by id, or everything about a person. "delete what you remember about my schedule" names
+  // a topic, so the router shows what Orbit keeps about it (recall, each memory with its own delete) instead of
+  // pointing at Settings, Data and privacy as it used to. A person ("about Dan") still goes to forget with Approve.
+  {
+    id: 'cap:memory_forget:2:',
+    why: 'a topic, not a person: recall shows each memory with its own delete (forget needs a memory id)',
+    match: 'wanted forget, ran recall',
+  },
   // list_goals (chat/tools/network.ts, goals are being reworked on ws/memory): with no plan-16 goals its reply is a
   // line written for the model, "No goals yet. Ask what they are working toward, then track it with set_goal.", and
   // the card shows it to the student, tool name and all. The sample student also has a recruiting goal in Settings

@@ -1953,6 +1953,52 @@ describe('orbit-connectors proxy', () => {
     });
   });
 
+  it('asks LinkedIn for a company, school or place id once: the next search and the next page reuse it', async () => {
+    const shared = memorySharedReads();
+    const reads = () => upstream.filter((u) => u.url.includes('/search/parameters')).length;
+    const searches = () => upstream.filter((u) => u.method === 'POST').length;
+    const { handler, upstream } = harness({ shared }, (url, init) => {
+      if (url.includes('/search/parameters') && url.includes('type=COMPANY'))
+        return new Response(JSON.stringify({ items: [{ id: '1382' }] }));
+      if (url.includes('/search/parameters') && url.includes('type=SCHOOL'))
+        return new Response(JSON.stringify({ items: [{ id: '4501' }] }));
+      if (url.includes('/search/parameters')) return new Response(JSON.stringify({ items: [] }));
+      if (url.includes('/linkedin/search?') && init.method === 'POST')
+        return new Response(JSON.stringify({ items: [], cursor: 'next1' }));
+      return new Response('{}', { status: 404 });
+    });
+    const ask = (extra: Record<string, unknown>) =>
+      handler(post('/search', { accountId: 'a1', token: TOKEN.a1, company: 'Goldman Sachs', ...extra }));
+    // before: a company, a school and a place cost 3 id reads on every search and every page (4 calls a page)
+    await ask({ school: 'Cornell University', location: 'Atlantis' });
+    expect([reads(), searches()]).toEqual([3, 1]);
+    // the next page and a second search with the same filters: no id read at all (1 call a page)
+    await ask({ school: 'Cornell University', location: 'Atlantis', cursor: 'next1' });
+    await ask({ school: 'cornell  university', location: 'Atlantis', title: 'analyst' });
+    expect([reads(), searches()]).toEqual([3, 3]);
+    const body = upstream.filter((u) => u.method === 'POST').at(-1)!.body as Record<string, unknown>;
+    expect(body).toMatchObject({ company: ['1382'], school: ['4501'], keywords: 'Atlantis' });
+    // another process with the same shared store reads the ids from it, never from LinkedIn
+    const other = harness({ shared }, (url, init) =>
+      url.includes('/linkedin/search?') && init.method === 'POST'
+        ? new Response(JSON.stringify({ items: [] }))
+        : new Response('{}', { status: 500 }),
+    );
+    await other.handler(
+      post('/search', {
+        accountId: 'a1',
+        token: TOKEN.a1,
+        company: 'goldman sachs',
+        school: 'Cornell University',
+      }),
+    );
+    expect(other.upstream.filter((u) => u.url.includes('/search/parameters'))).toHaveLength(0);
+    expect(other.upstream.find((u) => u.method === 'POST')!.body).toMatchObject({
+      company: ['1382'],
+      school: ['4501'],
+    });
+  });
+
   it('asks for something to search for, and stops an account at its daily searches', async () => {
     const at = new Date('2026-10-16T09:00:00Z');
     const { handler, upstream } = harness(

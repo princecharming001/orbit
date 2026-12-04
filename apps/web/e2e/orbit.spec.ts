@@ -3457,12 +3457,19 @@ test.describe('Scheduled sends', () => {
     await page.getByTestId('composer-input').fill('spread my emails over the week');
     await page.keyboard.press('Enter');
     const card = page.getByTestId('result-needs_confirmation').last();
-    await expect(card).toContainText(
-      /Schedule \d+ messages, each in the recipient.s morning window, spaced out/,
-      {
-        timeout: 30_000,
-      },
+    await expect(card.getByTestId('confirm-text')).toHaveText(
+      /^Schedule (\d+) emails in each person.s morning, spaced out\./,
+      { timeout: 30_000 },
     );
+    // who and when, a line a day, and the button says what it does
+    const planned = Number(
+      (await card.getByTestId('confirm-text').textContent())!.match(/Schedule (\d+)/)![1],
+    );
+    const days = card.getByTestId('confirm-lines').locator('li');
+    expect(await days.count()).toBeGreaterThan(0);
+    for (const d of await days.allTextContents())
+      expect(d).toMatch(/^(Today|Tomorrow|\w{3}, \w{3} \d+) · .+ \d+:\d\d [ap]m/);
+    await expect(card.getByTestId('confirm-approve')).toHaveText(`Schedule ${planned}`);
     await card.getByTestId('confirm-approve').click();
     // the result lists each one with its time
     await expect(page.getByText('Scheduled', { exact: true }).first()).toBeVisible({ timeout: 30_000 });

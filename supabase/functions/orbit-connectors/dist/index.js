@@ -3223,15 +3223,34 @@ async function ledgerReport(take, totals, accountId, now, h) {
   });
   return json(200, out, h);
 }
+var PARAM_DAYS = 30;
+var PARAM_MISS_DAYS = 1;
+var paramIds = /* @__PURE__ */ new WeakMap();
 async function searchParameterId(deps, accountId, type, keywords, doFetch) {
+  const key = `li_param:${type}:${keywords.trim().toLowerCase().replace(/\s+/g, " ")}`;
+  const nowMs = Date.now();
+  let mem = paramIds.get(deps);
+  if (!mem) paramIds.set(deps, mem = /* @__PURE__ */ new Map());
+  const known = mem.get(key);
+  if (known && known.until > nowMs) return known.id;
+  const keep = (id2) => mem.set(key, { id: id2, until: nowMs + (id2 ? PARAM_DAYS : PARAM_MISS_DAYS) * 864e5 });
+  const kept = await sharedGet(deps, key);
+  if (kept && "id" in kept) {
+    const id2 = typeof kept.id === "string" && kept.id ? kept.id : void 0;
+    keep(id2);
+    return id2;
+  }
   const q = new URLSearchParams({ account_id: accountId, type, keywords, limit: "1" });
   const res = await doFetch(`${deps.unipileBase}/api/v1/linkedin/search/parameters?${q}`, {
     headers: uHeaders(deps)
   });
   if (!res.ok) return void 0;
   const b = await res.json();
-  const id = b.items?.[0]?.id;
-  return id === void 0 || id === null || id === "" ? void 0 : String(id);
+  const raw = b.items?.[0]?.id;
+  const id = raw === void 0 || raw === null || raw === "" ? void 0 : String(raw);
+  keep(id);
+  await sharedPut(deps, key, { id: id ?? null }, id ? PARAM_DAYS : PARAM_MISS_DAYS);
+  return id;
 }
 var text2 = (v, max = 120) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
 function currentPositions(raw) {

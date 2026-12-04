@@ -71,8 +71,8 @@ async function freshPeople(n: number) {
     .slice(0, n);
 }
 
-async function mountCard(env: ToolBlock['envelope'], toolName: string) {
-  const block: ToolBlock = { type: 'tool', toolUseId: 'toolu_all', toolName, status: 'done', envelope: env };
+async function mountCard(env: ToolBlock['envelope'], toolName: string, status: ToolBlock['status'] = 'done') {
+  const block: ToolBlock = { type: 'tool', toolUseId: 'toolu_all', toolName, status, envelope: env };
   const actions: CardActions = { approve: async () => undefined, cancel: async () => {}, send: () => {} };
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -244,5 +244,36 @@ describe('"send them all" in the chat', () => {
     expect(all.getAttribute('href')).toBe(`/send?drafts=${rows.join(',')}`);
     expect($('[data-testid="send-all-plan"]')).toBeNull();
     for (const id of rows) expect((await db.outbound.get(id))?.status).toBe('draft');
+  });
+});
+
+describe('the approval for scheduling drafts (schedule_sends)', () => {
+  it('is one short sentence, then who and when a line a day, and a button that says Schedule N', async () => {
+    const people = await freshPeople(3);
+    const made = await execute(
+      'create_drafts',
+      { personIds: people.map((p) => p.id), channel: 'email' },
+      makeCtx(user, { caller: 'router' }),
+    );
+    const ids = ((made.data as { ui?: { drafts?: { id: string }[] } }).ui?.drafts ?? []).map((d) => d.id);
+    expect(ids.length).toBe(3);
+    const env = await execute('schedule_sends', { draftIds: ids }, makeCtx(user, { caller: 'llm' }));
+    expect(env.kind, env.summary).toBe('needs_confirmation');
+    const data = env.data as { summary: string; lines?: string[]; approveLabel?: string };
+    expect(data.summary).toBe(
+      "Schedule 3 emails in each person's morning, spaced out. Each is checked again before it goes, and held back if they replied.",
+    );
+    expect(data.approveLabel).toBe('Schedule 3');
+    expect(data.lines?.length).toBeGreaterThan(0);
+    const named = data.lines!.join(' ');
+    for (const p of people) expect(named).toContain(p.displayName);
+    for (const l of data.lines!) expect(l).toMatch(/^(Today|Tomorrow|\w{3}, \w{3} \d+) · .+ \d+:\d\d [ap]m$/);
+    // nothing has a time before the press
+    for (const id of ids) expect((await db.outbound.get(id))?.sendAt).toBeUndefined();
+
+    await mountCard(env, 'schedule_sends', 'pending');
+    expect($$('[data-testid="confirm-lines"] li').map((l) => l.textContent)).toEqual(data.lines);
+    expect($('[data-testid="confirm-approve"]')?.textContent).toBe('Schedule 3');
+    expect(host.textContent).not.toMatch(/[—–!]/);
   });
 });

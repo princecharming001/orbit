@@ -22,8 +22,8 @@ export interface WritingKit {
   keyLine: string;
 }
 
-/** a group message goes to at most this many people at once, the rows a folded list shows */
-const GROUP_MAX = 5;
+/** a group message goes to at most this many people at once (create_drafts writes up to 10; the card folds them) */
+const GROUP_MAX = 10;
 const NUMBER_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5 };
 
 const firstOf = (name: string) => name.split(' ')[0] ?? name;
@@ -282,7 +282,7 @@ export function routeWriting(
     const smallTalk = /^thank[- ]?yous?(?: so much| very much| a lot)? for\b/i.test(typedCase);
     // "write Priya a thank you": the name is a name, never "a scheduling note rather than"
     const indirect =
-      /^(?:write|draft|send|make|compose) (.+?) (?:a |an )thank[- ]?you(?: (?:note|message|email))?$/i.exec(
+      /^(?:write|draft|send|make|compose) (.+?) (?:a |an )thank[- ]?you(?: (?:note|message|email))?(?: (?:for|after|about) .+)?$/i.exec(
         typedCase,
       );
     const to = smallTalk
@@ -331,7 +331,8 @@ export function routeWriting(
       /^(?:(?:write|draft|send|make|compose) )?(?:a |an )?(linkedin|email|gmail|dm)\s*(?:message|msg|dm|note|email)?\s+(?:to|for)\s+(.+)$/i.exec(
         text.trim(),
       );
-    if (m && has('create_draft')) {
+    // "a LinkedIn message to each of: A and B" is a group: the several-people route drafts it, channel and all
+    if (m && has('create_draft') && !/^(?:each of|all of)\b/i.test(m[2]!)) {
       const r = kit.person(m[2]!);
       const channel = /linkedin|dm/i.test(m[1]!) ? 'linkedin' : 'email';
       if (r.person)
@@ -402,7 +403,7 @@ export function routeWriting(
   // ---- a message to a group: "all 4 at Jane Street", "everyone I met this week", "all my follow-ups" ----
   {
     const start = new RegExp(
-      `^(?:please |can you |could you )?(?:${WRITE_VERB}|follow up with|follow-up with|thank|reply to|answer|check in with|congratulate)\\b`,
+      `^(?:please |can you |could you )?(?:${WRITE_VERB}|follow up with|follow-up with|follow up to|bump|nudge|ping|thank|reply to|answer|check in with|congratulate)\\b`,
       'i',
     );
     if (start.test(clean) && has('create_drafts')) {
@@ -466,6 +467,11 @@ export function routeWriting(
       if (
         /\b(?:all|every|each)(?: of)? (?:my |the )?follow[- ]?ups?\b|\beveryone i (?:need|have|should|ought) to follow up with\b|\beveryone who needs? a follow[- ]?up\b/.test(
           clean,
+        ) ||
+        // "everyone who went quiet", "everyone who hasn't replied", "all my pending chats", "everyone I emailed last
+        // week": the chats waiting on an answer
+        /\b(?:everyone|everybody|all(?: of)?(?: the)? (?:people|ones|chats)?|anyone)\s*(?:who|that)?\s*(?:went quiet|has gone quiet|have gone quiet|(?:has|have)n'?t (?:replied|responded|answered|written back|gotten back)|(?:did|does|do)n'?t (?:reply|respond|answer)|never (?:replied|responded|answered|wrote back)|ghosted me)\b|\b(?:all|every|each)(?: of)? (?:my |the )?(?:pending|open|quiet|unanswered) (?:chats|conversations|threads|emails|messages|outreach)\b|\beveryone (?:i|we) (?:emailed|messaged|wrote to|reached out to)\b/.test(
+          clean,
         )
       )
         return send(ctx.followUps ?? [], 'Follow-ups waiting', 'No follow-ups are waiting right now.');
@@ -514,6 +520,29 @@ export function routeWriting(
           );
         }
       }
+      // "message all my targets": targets are companies, so say which group to write to
+      if (/\b(?:all |each of |every one of )?my (?:targets?|target (?:list|companies))\b/.test(clean)) {
+        const names = (ctx.targets ?? [])
+          .filter((t) => !t.closed)
+          .map((t) => t.name)
+          .slice(0, 3);
+        return {
+          kind: 'text',
+          text: names.length
+            ? `Your targets are companies (${names.join(', ')}). Say: write to everyone at ${names[0]}, or: who should I meet.`
+            : 'You have no target companies yet. Say: who should I meet, and I will pick people to write to.',
+        };
+      }
+      // "email these 10 people" with no list on screen
+      if (
+        /\b(?:these|those)\s+(?:\d+|two|three|four|five|six|seven|eight|nine|ten)?\s*(?:people|contacts|ones|folks)\b/.test(
+          clean,
+        )
+      )
+        return {
+          kind: 'text',
+          text: 'Which people? Ask for a list first, like: who do I know at Stripe. Then say: write to all of them.',
+        };
     }
   }
 

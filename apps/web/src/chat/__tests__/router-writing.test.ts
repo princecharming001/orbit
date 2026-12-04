@@ -215,12 +215,30 @@ describe('groups: everyone, all my follow-ups, everyone I owe a reply (CA-8)', (
     expect(textOf(run('write to everyone I met this week'))).toMatch(/not had a chat this week/);
   });
 
-  it('"draft all my follow-ups" uses the follow-ups waiting, five at most', () => {
+  it('"draft all my follow-ups" uses the follow-ups waiting, ten at most (the card folds them)', () => {
     const many = PEOPLE.slice(0, 8).map((p) => ({ personId: p.id, name: p.displayName }));
     const r = run('draft all my follow-ups', { followUps: many });
     expect(toolOf(r)).toBe('create_drafts');
-    expect((inputOf(r)!.personIds as string[]).length).toBe(5);
-    expect(textOf(r)).toBe('Follow-ups waiting: 8 people. Writing to the first 5.');
+    expect((inputOf(r)!.personIds as string[]).length).toBe(8);
+    expect(textOf(r)).toBe('');
+    const more = [...PEOPLE, ...PEOPLE]
+      .slice(0, 12)
+      .map((p, i) => ({ personId: `${p.id}_${i}`, name: p.displayName }));
+    const r2 = run('draft all my follow-ups', { followUps: more });
+    expect((inputOf(r2)!.personIds as string[]).length).toBe(10);
+    expect(textOf(r2)).toBe('Follow-ups waiting: 12 people. Writing to the first 10.');
+  });
+
+  it.each([
+    'write to everyone who went quiet',
+    "bump everyone who hasn't replied",
+    'send a follow up to all my pending chats',
+    'follow up with everyone I emailed last week',
+  ])('"%s" drafts to the chats waiting on an answer', (say) => {
+    const two = PEOPLE.slice(2, 4).map((p) => ({ personId: p.id, name: p.displayName }));
+    const r = run(say, { followUps: two });
+    expect(toolOf(r)).toBe('create_drafts');
+    expect(inputOf(r)!.personIds).toEqual(['p3', 'p4']);
   });
 
   it('"reply to everyone I owe a reply" drafts replies to the people waiting', () => {

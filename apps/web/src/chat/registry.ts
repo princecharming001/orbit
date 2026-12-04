@@ -252,11 +252,15 @@ async function needsConfirmation(
 ): Promise<ResultEnvelope> {
   let text = `Approve to run ${spec.name.replace(/_/g, ' ')}.`;
   let blockedReason: string | undefined;
+  let lines: string[] | undefined;
+  let approveLabel: string | undefined;
   if (spec.summarizeIntent) {
     try {
       const r = await spec.summarizeIntent(input, ctx);
       text = plain(r.text);
       blockedReason = r.blockedReason ? plain(r.blockedReason) : undefined;
+      lines = r.lines?.length ? r.lines.map(plain) : undefined;
+      approveLabel = r.approveLabel ? plain(r.approveLabel) : undefined;
       // nothing would happen: say so in a sentence, with no Approve and Cancel to press
       if (r.nothingToDo && blockedReason)
         return { kind: 'text', data: { nothingToDo: true }, summary: blockedReason };
@@ -267,10 +271,18 @@ async function needsConfirmation(
   const row = await createConfirmation(ctx, spec.name, input, text, blockedReason);
   return {
     kind: 'needs_confirmation',
-    data: { toolName: spec.name, input, summary: text, blockedReason, expiresAt: row.expiresAt },
-    summary: blockedReason
-      ? `${text} This is blocked right now: ${blockedReason}`
-      : `${text} Nothing happens until you approve it.`,
+    data: {
+      toolName: spec.name,
+      input,
+      summary: text,
+      blockedReason,
+      expiresAt: row.expiresAt,
+      ...(lines ? { lines } : {}),
+      ...(approveLabel ? { approveLabel } : {}),
+    },
+    summary: `${text}${lines ? ` ${lines.join('; ')}.` : ''} ${
+      blockedReason ? `This is blocked right now: ${blockedReason}` : 'Nothing happens until you approve it.'
+    }`,
     confirmationId: row.id,
   };
 }

@@ -358,9 +358,14 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
           undefined,
           'invite a friend',
         );
+      // "invite my friend to Orbit" names nobody: ask for the address, never for "to Orbit"'s
+      const who = (m[2] ?? m[3] ?? '').replace(/\s+to orbit$/i, '').trim();
+      const named = !!who && !/^(?:to orbit|(?:my |a )?friends?|someone|somebody|people|them)$/i.test(who);
       return {
         kind: 'text',
-        text: `What is ${(m[2] ?? m[3] ?? 'their').trim()}'s email? The invite goes there, or you can send a link from Friends.`,
+        text: named
+          ? `What is ${who}'s email? The invite goes there, or you can send a link from Friends.`
+          : 'What is their email? The invite goes there, or you can send a link from Friends.',
         href: '/friends',
       };
     }
@@ -576,6 +581,18 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
           'recall',
         );
       return h.viaTool('recall', { query: about ?? 'preferences and goals' }, undefined, 'recall');
+    }
+  }
+  {
+    // "delete what you remember about my schedule": a person is forgotten (with Approve); anything else shows what is
+    // kept about it, each with its own delete
+    const what = text.match(
+      /^(?:delete|erase|clear|remove|forget|wipe) (?:what|everything|all) (?:you|orbit) (?:remember|know|kept|saved)s? about (.+?)[.?!]*$/i,
+    );
+    if (what) {
+      const p = h.person(what[1]!);
+      if (p.person) return h.viaTool('forget', { personId: p.person.id }, undefined, 'forget');
+      return h.viaTool('recall', { query: what[1]!.replace(/^my\s+/i, '') }, undefined, 'recall');
     }
   }
   {

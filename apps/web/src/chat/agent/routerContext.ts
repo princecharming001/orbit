@@ -1,4 +1,5 @@
 import type { CalendarEvent, ChatStage, CoffeeChat, OutboundMessage, Person, Suggestion } from '@orbit/core';
+import { wentQuiet } from '@orbit/core';
 import { db } from '../../db/schema';
 import { outreachFunnelWho } from '../../engine/callsWeek';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
@@ -213,10 +214,12 @@ async function writingFacts(rows: {
   const metIds = [
     ...new Map(met.sort((a, b) => b.at.localeCompare(a.at)).map((m) => [m.id, m])).keys(),
   ].filter(open);
-  // follow-ups: a follow-up card or draft is waiting, newest first
+  // follow-ups: a follow-up card or draft is waiting, newest first, then the chats that went quiet ("bump everyone
+  // who has not replied" means them too)
   const followIds = [
     ...cards.filter((c) => c.kind === 'follow_up_bump').map((c) => c.personId),
     ...drafts.filter((d) => d.kind === 'bump' && d.status === 'draft').map((d) => d.personId),
+    ...live.filter((c) => wentQuiet(c, now)).map((c) => c.personId),
   ].filter(open);
   const wanted = [...new Set([...owed, ...metIds, ...followIds])];
   const found = wanted.length ? await db.people.bulkGet(wanted) : [];
