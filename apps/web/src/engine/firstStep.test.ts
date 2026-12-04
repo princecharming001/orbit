@@ -239,6 +239,15 @@ describe('picking the people', () => {
     expect(picked[0]).toBe('c Chloe Muller');
   });
 
+  it('does not call someone the student has already talked to a first message', () => {
+    const talked = p('G Talked', 'University Recruiter', 'Google', {
+      ...reach,
+      strengthBreakdown: { lastConversationAt: '2026-11-01T00:00:00Z' } as never,
+    });
+    const fresh = p('H Fresh', 'Technical Recruiter', 'Stripe', reach);
+    expect(pickFirstSteps(input([talked, fresh]), ctx, 5).map((x) => x.person.id)).toEqual(['H Fresh']);
+  });
+
   it('leaves people the goals say nothing about to the other rules', () => {
     const inp = input([p('Z Barista', 'Barista / Shift Lead', 'Local Roots Coffee', reach)]);
     expect(pickFirstSteps(inp, ctx, 3)).toEqual([]);

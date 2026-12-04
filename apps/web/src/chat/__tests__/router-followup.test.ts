@@ -138,6 +138,29 @@ describe('router follow-ups: what the last card showed', () => {
     });
   });
 
+  it('"shorten my draft to Priya" cuts a long draft, and says so when the one draft is already short', () => {
+    const long = { id: 'out_1', personId: 'p1', status: 'draft', kind: 'outreach', body: BODY };
+    const brief = {
+      id: 'out_2',
+      personId: 'p2',
+      status: 'draft',
+      kind: 'nurture',
+      body: 'Hi Aisha,\n\nGood to see you at the panel. Hope the term is going well.\n\nRiley',
+    };
+    const over = { drafts: [long, brief] };
+    expect(route('Shorten my draft to Priya Raman', undefined, over)).toMatchObject({
+      tool: 'update_draft_body',
+      input: { draftId: 'out_1' },
+    });
+    // the choice pill after "make it shorter" sends exactly this; a draft with nothing to cut is answered, not
+    // dropped into "I did not save that"
+    const short = route('Shorten my draft to Aisha Khan', undefined, over);
+    expect(short.kind).toBe('text');
+    expect((short as { text: string }).text).toBe(
+      'The message to Aisha is already short. Edit it in the card if you want it different.',
+    );
+  });
+
   it('"and Dan?" asks the same about someone else; "undo that" undoes the move just made', () => {
     const t: ThreadContext = {
       focus: { id: 'p4', name: 'Marcus Lee' },

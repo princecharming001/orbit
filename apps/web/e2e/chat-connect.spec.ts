@@ -124,16 +124,20 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     await ask(page, 'warm intro to Stripe');
     const company = page.getByTestId('result-company').last();
     await expect(company).toBeVisible();
-    // CH-15, and CA-20: a way in to Stripe leads with the answer, then draws each person it reaches once (Amara and Maya
-    // directly, Priya Ahmed through Maya, Felix Garcia through Ines), each with how the student gets to them, and keeps
-    // "Warm intros" for an intro that adds a person, so no intro repeats a row.
+    // CH-15, and CA-20: a way in to Stripe leads with the answer, then draws each person it reaches once, each with how
+    // the student gets to them, and keeps "Warm intros" for an intro that adds a person, so no intro repeats a row.
+    // The five are the ones that fit what the student wants (F-3): Maya, who they know directly and who went to their
+    // school, then the people she reaches who are alums (Priya Ahmed, Elena Garcia, Yuki Lopez) and Felix Garcia through
+    // Ines. Amara, a product designer who is not an alum, is a warm intro on the map, not one of the five.
     await expect(company.getByTestId('company-intro-line')).toContainText(/way in/);
     const showAll = company.getByRole('button', { name: /^Show all/ });
     if (await showAll.count()) await showAll.click();
     const rows = company.getByTestId('company-ways').locator('li');
     const names = await rows.evaluateAll((els) => els.map((e) => e.querySelector('a')?.textContent ?? ''));
     expect(new Set(names).size).toBe(names.length);
-    for (const name of ['Amara Adeyemi', 'Priya Ahmed', 'Felix Garcia']) expect(names).toContain(name);
+    expect(names[0]).toBe('Maya Chen');
+    for (const name of ['Maya Chen', 'Priya Ahmed', 'Elena Garcia', 'Yuki Lopez', 'Felix Garcia'])
+      expect(names).toContain(name);
     // each name opens the profile, and the tie is on the row: how the student reaches them
     for (const row of await rows.all()) {
       await expect(row.locator('a').first()).toHaveAttribute('href', /\/people\/p/);

@@ -149,6 +149,9 @@ async function fitKind(
   asked: MessageKind,
 ): Promise<MessageKind> {
   if (asked !== 'outreach') return asked;
+  // a first message already started for them is the one to reopen: turning its kind into a check-in would write a
+  // second draft next to it (one pending draft per person)
+  if ((await startedFor(ctx, personId)).some((d) => d.kind === asked)) return asked;
   const next = await nextMessageKind(ctx.user, personId, ctx.now);
   return 'wait' in next ? asked : next.kind;
 }
@@ -300,7 +303,7 @@ export async function draftFor(
         : `you wrote ${relTime(picked.wait.since, ctx.now)}`,
     };
   }
-  let kind = await fitKind(ctx, person.id, picked.kind);
+  const kind = await fitKind(ctx, person.id, picked.kind);
   if (kind === 'thank_you' && !opts.again) {
     const day = await thankedDay(ctx, person.id);
     if (day) return { skipped: `you already thanked them on ${day}` };

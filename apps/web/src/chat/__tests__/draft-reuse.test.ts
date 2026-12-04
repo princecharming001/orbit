@@ -44,4 +44,24 @@ describe('create_draft reuses what is already started', () => {
     expect(env.kind, env.summary).toBe('draft');
     expect((await startedFor(maya.id)).length).toBe(before);
   });
+
+  it('a started first message to someone already in touch is reopened, not joined by a check-in', async () => {
+    const people = await db.people.where('userId').equals(user.id).toArray();
+    const maya = people.find((p) => p.displayName === 'Maya Chen')!;
+    // the draft that is started for her is the generic first message
+    const [open, ...rest] = await startedFor(maya.id);
+    for (const o of rest) await db.outbound.delete(o.id);
+    await db.outbound.update(open!.id, { kind: 'outreach' });
+    for (const [input, label] of [
+      [{ personId: maya.id, kind: 'outreach' }, 'asked for a first message'],
+      [{ personId: maya.id }, 'asked to write to her'],
+    ] as const) {
+      const env = await execute('create_draft', input, makeCtx(user));
+      expect(env.kind, `${label}: ${env.summary}`).toBe('draft');
+      expect(
+        (await startedFor(maya.id)).map((o) => o.id),
+        label,
+      ).toEqual([open!.id]);
+    }
+  });
 });

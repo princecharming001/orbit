@@ -529,6 +529,12 @@ export function routeEarly(
           'Cut it down to the ask. Edit anything in the card.',
           'shorten a draft',
         );
+      // nothing to cut: say so, as for the draft just made, never fall through to "I did not save that"
+      const to = m.person ?? ctx.people.find((p) => p.id === mine[0]!.personId);
+      return {
+        kind: 'text',
+        text: `The message to ${to?.firstName ?? 'them'} is already short. Edit it in the card if you want it different.`,
+      };
     }
     if (mine.length > 1)
       return h.viaTool(

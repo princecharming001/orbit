@@ -292,9 +292,14 @@ test.describe('the phone layout (CH-28)', () => {
   }) => {
     test.setTimeout(150_000);
     await home(page);
-    // the footer link is a target a thumb can hit
-    const link = await page.getByTestId('router-note').getByRole('link').boundingBox();
-    expect(link!.height).toBeGreaterThanOrEqual(44);
+    // the grey line under the composer says what to type and has no link: with no Claude in this copy Settings has
+    // nothing to turn on (F-4), so there is no target for a thumb to miss, and the line fits the screen
+    const note = page.getByTestId('router-note');
+    await expect(note).toHaveText('Type a company or a name, or tap a button.');
+    await expect(note.getByRole('link')).toHaveCount(0);
+    const noteBox = (await note.boundingBox())!;
+    expect(noteBox.x).toBeGreaterThanOrEqual(0);
+    expect(noteBox.x + noteBox.width).toBeLessThanOrEqual(390);
     // the AI off note opens inside the page, its title under the banner and not half covered by it
     await page.getByTestId('composer-mode').click();
     const menu = page.getByTestId('mode-menu');

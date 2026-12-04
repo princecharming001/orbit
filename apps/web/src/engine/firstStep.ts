@@ -23,6 +23,7 @@ import {
   weekPace,
 } from '@orbit/core';
 import { type Fit, type FitGoals, fitFor, type RankContext, rankContext, rankPeople } from './fitRank';
+import { lastTouch } from './search';
 
 /** What the first step reads: what core's rules already read, plus the goals and the student's school. */
 export type FirstStepInput = Pick<
@@ -84,10 +85,10 @@ export interface FirstStepPick {
 }
 
 /**
- * The people to write to first, best fit first: someone with a title, nobody the student already has a chat with, kept
- * out of suggestions, dismissed lately or reachable by neither email nor LinkedIn, and only people the goals say
- * something about (a recruiter, a target company, an alum, the function they want). Empty when no one fits: core's own
- * picks stand then.
+ * The people to write to first, best fit first: someone with a title, nobody the student already has a chat with or has
+ * talked to, kept out of suggestions, dismissed lately or reachable by neither email nor LinkedIn, and only people the
+ * goals say something about (a recruiter, a target company, an alum, the function they want). Empty when no one fits:
+ * core's own picks stand then.
  */
 export function pickFirstSteps(inp: FirstStepInput, ctx: RankContext, count: number): FirstStepPick[] {
   if (count <= 0) return [];
@@ -106,6 +107,8 @@ export function pickFirstSteps(inp: FirstStepInput, ctx: RankContext, count: num
       !keptOutOfSuggestions(p) &&
       !chatted.has(p.id) &&
       !inp.recentlyContacted.has(p.id) &&
+      // someone the student has talked to is not a first message: the check-in they are owed is core's to suggest
+      !lastTouch(p) &&
       !(inp.dismissCounts.get(`new_outreach:${p.id}`) ?? 0) &&
       !!(p.primaryEmail || p.linkedinSlug || p.linkedinUrl),
   );

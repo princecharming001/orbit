@@ -47,7 +47,9 @@ for (const size of [
       await ask(page, 'make it shorter');
       // more than one draft: it asks which, with a pill each
       await expect(lastTurn(page)).toContainText(/Which one should I shorten\?/, { timeout: 20_000 });
-      await lastTurn(page).getByTestId('choice-pill').first().click();
+      // the pills go in the order the drafts were made, and a check-in of a line or two (Chloe's) has nothing to cut
+      // (the router says so, router-followup.test.ts), so the one to shorten is a first message with some length
+      await lastTurn(page).getByTestId('choice-pill').filter({ hasText: 'Amara' }).click();
       await expect(lastTurn(page)).toContainText(/Cut it down to the ask/, { timeout: 20_000 });
       await ask(page, 'send it');
       const confirm = lastTurn(page).getByTestId('result-needs_confirmation');
