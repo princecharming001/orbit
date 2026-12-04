@@ -173,7 +173,7 @@ test.describe('Map search', () => {
   test('the box says what it takes', async ({ page }) => {
     await loadDemo(page);
     await openMap(page);
-    await expect(page.getByTestId('reach-input')).toHaveAttribute('placeholder', /role at company/i);
+    await expect(page.getByTestId('reach-input')).toHaveAttribute('placeholder', /company or role/i);
   });
 });
 
