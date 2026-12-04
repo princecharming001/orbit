@@ -10,6 +10,7 @@ import {
   phoneRegionFor,
   TARGET_STATUS_LABELS,
 } from '@orbit/core';
+import { companyNameProblem } from '../../data/profileInput';
 import { db } from '../../db/schema';
 import { finishOnboarding, ONBOARDING_DONE_STEP, setOnboardingStep } from '../../engine/account';
 import { recommendationsRefresh } from '../../engine/brief';
@@ -114,6 +115,9 @@ export const manageTargetCompany = defineTool({
     const userId = ctx.user.id;
     if (input.action === 'add') {
       if (!input.names?.trim()) throw new Error('Say which companies to add.');
+      // a link or an email address is not a company (the same line the setup and Settings boxes show)
+      const notCompany = companyNameProblem(input.names);
+      if (notCompany) throw new Error(notCompany);
       const r = await addTargetCompanies(userId, input.names);
       const all = await db.targetCompanies.where('userId').equals(userId).toArray();
       const out = { added: r.added, duplicates: r.duplicates, targets: all.map(targetView) };

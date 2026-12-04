@@ -43,7 +43,13 @@ import { clip } from '../data/clip';
 import { suggestCompanies } from '../data/companies';
 import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import { defaultCycle, gradYearChoices, yearChoiceLabel } from '../data/options';
-import { emailProblem, goalTextProblem, NAME_MAX, nameProblem } from '../data/profileInput';
+import {
+  companyNameProblem,
+  emailProblem,
+  goalTextProblem,
+  NAME_MAX,
+  nameProblem,
+} from '../data/profileInput';
 import { schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
@@ -721,6 +727,8 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
     // take the text now and clear the box at once, so a company typed while this one saves is kept
     const value = picked ?? company;
     if (!value.trim()) return;
+    // a link or an email address is not a company: it stays in the box, with the line saying why under it
+    if (!picked && companyNameProblem(value)) return;
     setCompany('');
     // a name longer than a company's is not added (a pasted paragraph is not a company)
     const { ok, tooLong } = splitCompanyInput(value);
@@ -751,7 +759,7 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
   };
   /** Keep what is on screen, whichever way the student leaves the step (a company typed but not added included). */
   const persist = async () => {
-    if (company.trim()) await addCompany();
+    if (company.trim() && !companyNameProblem(company)) await addCompany();
     await saveGoals(user.id, {
       // what fits today's date and their year: a senior looks for full-time work, not for next summer
       cycleLabel: goals?.cycleLabel ?? defaultCycle(new Date(), user.graduationYear),
@@ -765,6 +773,7 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
   const example = COMPANY_EXAMPLE[fns[0] ?? ''] ?? 'Stripe';
   if (!draft.ready) return null;
   const aimProblem = goalTextProblem(aim);
+  const companyProblem = companyNameProblem(company);
   const starters = COMPANY_STARTERS.filter(
     (n) => !tcs.some((t) => t.nameRaw.trim().toLowerCase() === n.toLowerCase()),
   );
@@ -870,7 +879,8 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
               <button
                 type="button"
                 onClick={() => addCompany()}
-                className="h-7 px-2.5 rounded-md bg-ink text-white text-[13px] font-medium hover:bg-[#262d3f]"
+                disabled={!!companyProblem}
+                className="h-7 px-2.5 rounded-md bg-ink text-white text-[13px] font-medium hover:bg-[#262d3f] disabled:opacity-40 disabled:hover:bg-ink"
               >
                 Add
               </button>
@@ -892,7 +902,11 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
               ))}
             </div>
           ) : null}
-          {companyNote ? (
+          {companyProblem ? (
+            <p className="mt-1.5 text-[12.5px] text-bad" role="alert" data-testid="ob-company-error">
+              {companyProblem}
+            </p>
+          ) : companyNote ? (
             <p className="text-[12.5px] text-ink-3 mt-1.5" role="status">
               {companyNote}
             </p>
@@ -908,7 +922,7 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
       </div>
       <ObPrimary
         className="mt-8"
-        disabled={!!aimProblem || busy}
+        disabled={!!aimProblem || !!companyProblem || busy}
         onClick={async () => {
           setBusy(true);
           setGoalError(undefined);

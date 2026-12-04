@@ -504,6 +504,47 @@ describe('target companies in setup', () => {
     expect(host.textContent).not.toContain('Orbit does not know Stripe');
     done();
   });
+
+  it('does not take a LinkedIn link or an email address as a company: one plain line, nothing added, Continue waits (V-7)', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    const cont = () =>
+      [...host.querySelectorAll('button')].find((b) =>
+        /^Continue$/.test(b.textContent ?? ''),
+      ) as HTMLButtonElement;
+    const addBtn = () =>
+      [...host.querySelectorAll('button')].find((b) =>
+        /^Add$/.test(b.textContent ?? ''),
+      ) as HTMLButtonElement;
+    await act(async () =>
+      type(q('ob-company') as HTMLInputElement, 'https://www.linkedin.com/in/sam-okafor-123'),
+    );
+    expect(q('ob-company-error')?.textContent).toBe(
+      'That looks like a LinkedIn link. Add it in Settings, Profile instead.',
+    );
+    expect(addBtn().disabled).toBe(true);
+    expect(cont().disabled).toBe(true);
+    // Enter does not add it either, and the box keeps what was typed so the student can fix it
+    await act(async () => {
+      (q('ob-company') as HTMLInputElement).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    });
+    await settle();
+    expect(await db.targetCompanies.count()).toBe(0);
+    expect((q('ob-company') as HTMLInputElement).value).toBe('https://www.linkedin.com/in/sam-okafor-123');
+    await act(async () => type(q('ob-company') as HTMLInputElement, 'sam@example.com'));
+    expect(q('ob-company-error')?.textContent).toBe(
+      'That looks like an email address. Type the name of the company instead.',
+    );
+    // a company name clears the line and Continue goes on
+    await act(async () => type(q('ob-company') as HTMLInputElement, 'Stripe'));
+    expect(q('ob-company-error')).toBeNull();
+    expect(cont().disabled).toBe(false);
+    await act(async () => addBtn().click());
+    await settle();
+    expect((await db.targetCompanies.toArray()).map((t) => t.nameRaw)).toEqual(['Stripe']);
+    done();
+  });
 });
 
 describe('the email on the About you step', () => {

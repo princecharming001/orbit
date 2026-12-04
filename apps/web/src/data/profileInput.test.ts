@@ -5,6 +5,7 @@ import { updateProfile } from '../engine/settings';
 import {
   cleanLinkedInUrl,
   cleanName,
+  companyNameProblem,
   emailProblem,
   goalTextProblem,
   isEmailShape,
@@ -232,5 +233,70 @@ describe('saving the profile name', () => {
     expect(Array.from(saved.fullName).length).toBe(60);
     expect(saved.firstName).toBe('Jordan');
     expect(saved.fullName).toBe(`Jordan ${saved.lastName}`);
+  });
+});
+
+describe('a target company is a name, not a link or an email address (audit V-7)', () => {
+  it('sends a LinkedIn profile link to the profile, in the same line as the goal box', () => {
+    for (const link of [
+      'https://www.linkedin.com/in/sam-okafor-123',
+      'linkedin.com/in/sam-okafor-123',
+      'HTTP://WWW.LINKEDIN.COM/in/Sam',
+    ])
+      expect(companyNameProblem(link), link).toBe(
+        'That looks like a LinkedIn link. Add it in Settings, Profile instead.',
+      );
+  });
+
+  it('does not send a LinkedIn company page to the profile: it is a link to a company, so it says to type the name', () => {
+    expect(companyNameProblem('https://www.linkedin.com/company/stripe')).toBe(
+      'That looks like a link. Type the name of the company instead.',
+    );
+    expect(companyNameProblem('linkedin.com/school/cornell-university')).toMatch(/Type the name/);
+  });
+
+  it('refuses any other link, with or without its scheme, and a script address', () => {
+    for (const link of [
+      'https://stripe.com/jobs',
+      'www.stripe.com',
+      'stripe.com/jobs/123',
+      'Stripe, https://x.com/a',
+      'javascript:alert(1)',
+    ])
+      expect(companyNameProblem(link), link).toBe(
+        'That looks like a link. Type the name of the company instead.',
+      );
+  });
+
+  it('refuses an email address', () => {
+    expect(companyNameProblem('sam@example.com')).toBe(
+      'That looks like an email address. Type the name of the company instead.',
+    );
+    expect(companyNameProblem('Stripe, sam@example.com')).toMatch(/email address/);
+  });
+
+  it('lets every real company name through, one that ends like a site and a LinkedIn name included', () => {
+    for (const ok of [
+      '',
+      '   ',
+      'Stripe',
+      'Goldman Sachs',
+      'Evercore, Lazard',
+      'Stripe, Inc.',
+      'Smith, Jones & Co',
+      'Booking.com',
+      'Amazon.com',
+      'LinkedIn',
+      'AT&T',
+      'McKinsey & Company',
+      'J.P. Morgan',
+      'Procter & Gamble',
+    ])
+      expect(companyNameProblem(ok), ok).toBeUndefined();
+  });
+
+  it('has no dash or exclamation mark in its lines', () => {
+    for (const bad of ['https://a.com/x', 'a@b.co', 'linkedin.com/in/x', 'linkedin.com/company/x'])
+      expect(companyNameProblem(bad)).not.toMatch(/[—–!]/);
   });
 });

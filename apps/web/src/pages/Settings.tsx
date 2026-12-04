@@ -98,6 +98,7 @@ import {
 } from '../data/options';
 import {
   cleanLinkedInUrl,
+  companyNameProblem,
   emailProblem,
   goalTextProblem,
   linkedInLinkProblem,
@@ -767,6 +768,7 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
     targetLocations: goals.targetLocations.join(', '),
   }));
   const [company, setCompany] = useState('');
+  const companyProblem = companyNameProblem(company);
   // what they are working toward (Recruiting, Fundraising, ...), the same goals setup made; recruiting while none exist
   const goalRows = useLiveQuery(() => listGoals(user.id), [user.id]);
   const kinds = goalRows ? activeKinds(goalRows) : undefined;
@@ -802,6 +804,8 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
   const addCompany = async (picked?: string) => {
     // take the text now and clear the box at once, so a company typed while this one saves is kept
     const value = picked ?? company;
+    // a link or an email address is not a company: it stays in the box, with the line saying why under it
+    if (!picked && companyNameProblem(value)) return;
     setCompany('');
     // a name longer than a company's is not added (a pasted paragraph is not a company)
     const { ok, tooLong } = splitCompanyInput(value);
@@ -996,10 +1000,15 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
                   addCompany();
               }}
             />
-            <TextAction onClick={() => void addCompany()} disabled={!company.trim()}>
+            <TextAction onClick={() => void addCompany()} disabled={!company.trim() || !!companyProblem}>
               Add
             </TextAction>
           </div>
+          {companyProblem ? (
+            <p className="pb-2 text-[12.5px] text-bad" role="alert" data-testid="goals-company-error">
+              {companyProblem}
+            </p>
+          ) : null}
           {/* a plain list: priority, application status and deadline are kept, and set from the chat if ever */}
           {tcs.map((t) => (
             <div
