@@ -1,6 +1,6 @@
 /** Drafts: create, edit, redraft, discard, send (through the same approval as the editor), undo, confirm. */
 import type { MessageKind, OutboundMessage, Person } from '@orbit/core';
-import { CHANNEL_LABELS, MESSAGE_KIND_LABELS, relTime, WHY_THEM_GAP } from '@orbit/core';
+import { afterAcceptState, CHANNEL_LABELS, MESSAGE_KIND_LABELS, relTime, WHY_THEM_GAP } from '@orbit/core';
 import { runApproval } from '../../components/approve';
 import { db } from '../../db/schema';
 import { type DraftInputs, regenerateDraft } from '../../engine/brief';
@@ -20,6 +20,7 @@ import {
 } from '../../engine/drafts';
 import { saysAttached } from '../../engine/files';
 import { linkedInSendWay } from '../../engine/linkedinLive';
+import { requestTrouble } from '../../engine/linkedinSendWords';
 import { cancelSend, isScheduled } from '../../engine/queue';
 import { canPlanSend, LINKEDIN_WAITS, planSchedule, scheduleSends } from '../../engine/scheduledSends';
 import {
@@ -889,7 +890,7 @@ export const sendDraft = defineTool({
     const draft = await requireDraft(ctx, input.draftId);
     const body = ctx.edited?.body ?? input.body ?? draft.bodyFinal ?? draft.bodyDraft;
     const subject = ctx.edited?.subject ?? input.subject ?? draft.subject;
-    const { text, linkedinBlocked } = await sendIntent(
+    const { text, linkedinBlocked, person } = await sendIntent(
       ctx,
       draft,
       body,
@@ -906,6 +907,9 @@ export const sendDraft = defineTool({
             ? 'This message is waiting for you to confirm you sent it.'
             : 'This message is already being sent.';
     else if (!body.trim()) blockedReason = 'The message is empty.';
+    else if (afterAcceptState(draft, person) === 'waiting' && input.via !== 'handoff')
+      // kept for after a request: sent now it would be a second request
+      blockedReason = `Your request to ${person.firstName || person.displayName} is still waiting. This message goes once they accept.`;
     else {
       const issues = await reviewDraft(ctx.user, draft, body, subject);
       const blocking = issues.find((i) => i.blocking);
@@ -959,6 +963,11 @@ export const sendDraft = defineTool({
         input.via === 'handoff' ? 'handoff' : undefined,
       );
     }
+    // a free account out of notes: the draft card offers the request with no note, the note kept for after
+    if (error && requestTrouble(error) === 'note_limit')
+      throw new Error(
+        `${error} The draft card can send the request without a note and keep this message for when ${person.firstName ? `${person.firstName} accepts` : 'they accept'}.`,
+      );
     if (error) throw new Error(error);
     const fresh = (await db.outbound.get(draft.id)) ?? draft;
     const link = fresh.status === 'handed_off' ? await handoffLink(ctx.user, fresh.id) : undefined;

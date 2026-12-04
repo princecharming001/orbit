@@ -389,6 +389,14 @@ function BoardCard({
       {chat.warmUp && stage === 'warming' && (
         <WarmUpLine chat={chat} warmUp={chat.warmUp} person={person} canAuto={canAuto} />
       )}
+      {/* a connection request out and not accepted yet: the message waits for it, so the card says so */}
+      {chat.connectionRequestedAt &&
+        !person.linkedinConnectedOn &&
+        (stage === 'warming' || stage === 'identified') && (
+          <div className="mt-1.5 text-[12px] text-ink-3" data-testid="chat-card-request">
+            Request sent · waiting for {person.firstName || 'them'} to accept
+          </div>
+        )}
       {/* the first message is the card's action: a button at its foot, on the right, under where the warm-up stands */}
       {next?.kind === 'new_outreach' && (
         <div className="mt-2.5 flex justify-end">

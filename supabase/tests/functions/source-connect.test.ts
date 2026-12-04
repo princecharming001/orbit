@@ -4,9 +4,11 @@
  * where a sent request belongs. Once per student and person; whatever stops the request, the person is saved and the
  * answer says why. Unipile is stubbed by URL: nothing here reaches LinkedIn.
  */
+import { DRAFT_ACCEPTED, DRAFT_AFTER_ACCEPT } from '@orbit/core/linkedin/afterAccept';
 import { SEND_CAPS } from '@orbit/core/safety/rules';
 import type { SourceConnectResponse } from '@orbit/core/server/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ingestRelations } from '../../functions/_shared/ingest/linkedin.ts';
 import { forgetSwitches } from '../../functions/_shared/switches.ts';
 import { addPerson, api, fakeNet, jsonRes, type NetCall, signedInUser, UNIPILE } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
@@ -134,9 +136,9 @@ describe('POST /source/connect', () => {
       select status, person_id from orbit.recommendations where id = ${s.recId}::uuid`;
     expect(rec).toEqual({ status: 'added', person_id: r.body.person.id });
 
-    // the chat stands where a sent request belongs, never at "to contact"
+    // the chat stands in Warming up with the request on it: never at "to contact", and no message has gone
     const chat = await s.chatOf(r.body.person.chatId);
-    expect(chat.stage).toBe('outreach_sent');
+    expect(chat.stage).toBe('warming');
     expect(chat.data.outreachChannel).toBe('linkedin');
     expect(typeof chat.data.connectionRequestedAt).toBe('string');
     // a request is not a message: nothing for a follow-up to count from
@@ -151,7 +153,7 @@ describe('POST /source/connect', () => {
        where chat_id = ${r.body.person.chatId}::uuid order by created_at, decided_at`;
     expect(events.at(-1)).toMatchObject({
       from_stage: 'identified',
-      to_stage: 'outreach_sent',
+      to_stage: 'warming',
       actor: 'user',
       reason: 'connection request sent',
     });
@@ -201,7 +203,7 @@ describe('POST /source/connect', () => {
     expect(byPerson.body).toMatchObject({ sent: false, code: 'already_requested' });
     expect(s.invites()).toHaveLength(1);
     expect(await s.audits()).toHaveLength(1);
-    expect((await s.chatOf(first.body.person.chatId)).stage).toBe('outreach_sent');
+    expect((await s.chatOf(first.body.person.chatId)).stage).toBe('warming');
   });
 
   it('two clicks at the same moment send one request', async () => {
@@ -283,7 +285,7 @@ describe('POST /source/connect', () => {
     const later = await s.connect({ personId: r.body.person.id });
     expect(later.body).toMatchObject({ sent: true, person: { id: r.body.person.id } });
     expect(s.invites()).toHaveLength(1);
-    expect((await s.chatOf(r.body.person.chatId)).stage).toBe('outreach_sent');
+    expect((await s.chatOf(r.body.person.chatId)).stage).toBe('warming');
   });
 
   it.each([
@@ -503,5 +505,176 @@ describe('POST /source/connect', () => {
       reason: 'Orbit cannot send connection requests right now. Saved to People instead.',
     });
     expect(await s.markers()).toEqual([]);
+  });
+});
+
+// ---- "Send a request without a note": the note a free account could not send is kept for after they accept ----------
+
+describe('POST /source/connect with keep', () => {
+  const NOTE = 'Hi Jane, I read your piece on onboarding and would love to hear how your team started it.';
+  /** someone already in People, at "to contact", with a LinkedIn profile Orbit knows */
+  async function inPeople(s: Awaited<ReturnType<typeof setup>>, name = 'Jane Rhee') {
+    const slug = name.toLowerCase().replace(/\s+/g, '-');
+    const p = await addPerson(t, s.userId, {
+      name,
+      linkedinUrl: `https://www.linkedin.com/in/${slug}`,
+      memberId: `ACoAA${slug}`,
+    });
+    const [chat] = await t.db.sql<{ id: string }>`
+      insert into orbit.chats (user_id, person_id, stage, data)
+      values (${s.userId}::uuid, ${p}::uuid, 'identified', ${{ bumpCount: 0 }}::jsonb) returning id`;
+    return { personId: p, chatId: chat!.id, memberId: `ACoAA${slug}` };
+  }
+  const draftOf = async (id: string) =>
+    (
+      await t.db.sql<{
+        status: string;
+        error: string | null;
+        body: string;
+        channel: string;
+        person_id: string;
+      }>`
+        select status, error, body, channel, person_id from orbit.drafts where id = ${id}::uuid`
+    )[0];
+
+  it('sends one request with no note, keeps the note as a draft that waits, and puts the chat in Warming up', async () => {
+    const s = await setup();
+    const p = await inPeople(s);
+    const draftId = crypto.randomUUID();
+    const r = await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ sent: true, kept: true, person: { id: p.personId, chatId: p.chatId } });
+    // the request itself, with no note: nothing else is asked of LinkedIn
+    expect(s.unipile()).toEqual(['POST /api/v1/users/invite']);
+    expect(s.invites()[0]!.body).toEqual({ account_id: s.account, provider_id: p.memberId });
+    // the note is the student's draft, marked to wait for them to accept: not sent, not failed
+    expect(await draftOf(draftId)).toMatchObject({
+      status: 'draft',
+      error: DRAFT_AFTER_ACCEPT,
+      body: NOTE,
+      channel: 'linkedin',
+      person_id: p.personId,
+    });
+    const chat = await s.chatOf(p.chatId);
+    expect(chat.stage).toBe('warming');
+    expect(typeof chat.data.connectionRequestedAt).toBe('string');
+    expect(chat.data.lastOutboundAt).toBeUndefined();
+    expect(await s.markers()).toEqual([
+      expect.objectContaining({ status: 'sent', person_id: p.personId, invitation_id: 'inv-1' }),
+    ]);
+    expect((await s.audits())[0]!.details).toMatchObject({ via: 'note.kept', note: false, draftId });
+  });
+
+  it('a second press, or a later note, sends no second request and still keeps the words', async () => {
+    const s = await setup();
+    const p = await inPeople(s);
+    await s.connect({
+      personId: p.personId,
+      keep: { draftId: crypto.randomUUID(), body: NOTE, kind: 'outreach' },
+    });
+    const later = crypto.randomUUID();
+    const again = await s.connect({
+      personId: p.personId,
+      keep: { draftId: later, body: 'A second note.', kind: 'follow_up' },
+    });
+    expect(again.body).toMatchObject({ sent: false, code: 'already_requested', kept: true });
+    expect(s.invites()).toHaveLength(1);
+    expect(await draftOf(later)).toMatchObject({ status: 'draft', error: DRAFT_AFTER_ACCEPT });
+    // and a note sent the normal way to the same person is not a second request either
+    const sent = await s.call<{ draft: { status: string; error?: string } }>('/drafts/approve', s.token, {
+      draftId: crypto.randomUUID(),
+      body: 'One more note.',
+      confirm: true,
+      write: { personId: p.personId, kind: 'outreach', channel: 'linkedin' },
+    });
+    expect(sent.body.draft).toMatchObject({ status: 'failed', error: 'linkedin_already_invited' });
+    expect(s.invites()).toHaveLength(1);
+  });
+
+  it('already a connection: no request, and the words are ready to send', async () => {
+    const s = await setup();
+    const p = await inPeople(s);
+    await t.db.sql`update orbit.people set linkedin_connected_on = now() where id = ${p.personId}::uuid`;
+    const draftId = crypto.randomUUID();
+    const r = await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
+    expect(r.body).toMatchObject({ sent: false, code: 'already_connected', kept: true });
+    expect(s.unipile()).toEqual([]);
+    expect(await draftOf(draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+  });
+
+  it('LinkedIn refuses the request too (the weekly limit): nothing waits, and the answer says why', async () => {
+    const s = await setup((c) =>
+      c.url.endsWith('/api/v1/users/invite')
+        ? jsonRes(422, { type: 'errors/cannot_resend_yet', detail: 'Resend not possible yet' })
+        : undefined,
+    );
+    const p = await inPeople(s);
+    const draftId = crypto.randomUUID();
+    const r = await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
+    expect(r.body).toMatchObject({ sent: false, code: 'linkedin_limit' });
+    expect(r.body.kept).toBeUndefined();
+    expect((await draftOf(draftId))?.error ?? null).not.toBe(DRAFT_AFTER_ACCEPT);
+    expect((await s.chatOf(p.chatId)).stage).toBe('identified');
+  });
+
+  it('keeps only a LinkedIn draft of the student, to that person, that has not gone', async () => {
+    const s = await setup();
+    const p = await inPeople(s);
+    const other = await inPeople(s, 'Ola Other');
+    const draftId = crypto.randomUUID();
+    await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
+    // the same draft for someone else
+    const wrong = await s.connect({
+      personId: other.personId,
+      keep: { draftId, body: NOTE, kind: 'outreach' },
+    });
+    expect(wrong.status).toBe(409);
+    // keep goes with a person already in People, and names a real draft id
+    const noPerson = await s.connect({
+      recommendationId: s.recId,
+      keep: { draftId, body: NOTE, kind: 'outreach' },
+    });
+    expect(noPerson.status).toBe(400);
+    const badId = await s.connect({
+      personId: p.personId,
+      keep: { draftId: 'nope', body: NOTE, kind: 'outreach' },
+    });
+    expect(badId.status).toBe(400);
+    expect(s.invites()).toHaveLength(1);
+  });
+
+  it('when they accept (a new relation), the kept words become a ready draft with one notification; nothing is sent', async () => {
+    const s = await setup();
+    const p = await inPeople(s);
+    const draftId = crypto.randomUUID();
+    await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
+    const at = new Date('2026-12-04T15:00:00.000Z');
+    const jane = {
+      memberId: p.memberId,
+      publicIdentifier: 'jane-rhee',
+      firstName: 'Jane',
+      lastName: 'Rhee',
+      connectedAt: at.toISOString(),
+    };
+    const r = await ingestRelations(t.db, s.userId, [jane], at);
+    expect(r.byMember.get(p.memberId)).toBe(p.personId);
+    expect(await draftOf(draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED, body: NOTE });
+    const notes = await t.db.sql<{ kind: string; title: string; body: string; link: string }>`
+      select kind, title, body, link from orbit.notifications where user_id = ${s.userId}::uuid`;
+    expect(notes).toEqual([
+      {
+        kind: 'system',
+        title: 'Jane accepted your request',
+        body: 'Your message is ready to send.',
+        link: '/inbox',
+      },
+    ]);
+    // the same relation again changes nothing and tells them once
+    await ingestRelations(t.db, s.userId, [jane], at);
+    expect(await t.db.sql`select 1 from orbit.notifications where user_id = ${s.userId}::uuid`).toHaveLength(
+      1,
+    );
+    // nothing went to LinkedIn on acceptance
+    expect(s.unipile()).toEqual(['POST /api/v1/users/invite']);
   });
 });

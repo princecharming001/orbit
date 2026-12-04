@@ -11,6 +11,9 @@ import type {
   User,
 } from '@orbit/core';
 import {
+  afterAcceptState,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
   declineReengage,
   FIRST_TOUCH_KINDS,
   isColdPitch,
@@ -45,7 +48,7 @@ import {
   messageIdTokens,
 } from '../integrations/google';
 import { callApi, isServerUser } from '../integrations/orbitApi';
-import { forgetNoteLimit, rememberNoteLimit } from './blankRequest';
+import { forgetNoteLimit, noteRequestSent, rememberNoteLimit } from './blankRequest';
 import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
@@ -519,7 +522,9 @@ export async function reviewDraft(
       !SOFT_FOR_EDITS.has(i.code) &&
       !(i.code === 'banned_phrase' && PLAIN_SPEECH.has(i.detail.toLowerCase())),
   }));
-  if ((await connectionNoteFor(msg, person)) && body.length > LINKEDIN_NOTE_MAX)
+  // a message kept for after they accept is a message, not a note: no note cap
+  const kept = msg.error === DRAFT_AFTER_ACCEPT || msg.error === DRAFT_ACCEPTED;
+  if (!kept && (await connectionNoteFor(msg, person)) && body.length > LINKEDIN_NOTE_MAX)
     issues.unshift({
       code: 'linkedin_note_too_long',
       text: `LinkedIn caps a connection note at ${LINKEDIN_NOTE_MAX} characters and this one is ${body.length}. Trim it before sending.`,
@@ -1023,6 +1028,13 @@ export async function approveAndSend(
   const person = await db.people.get(msg.personId);
   if (!person) return { ok: false, error: 'Person not found' };
   if (!bodyFinal.trim()) return { ok: false, error: 'The message is empty.' };
+  // a message kept for after a request waits for them to accept: sent now it would go as a second request. Opening
+  // LinkedIn to paste it is still the student's own choice (they may have accepted before Orbit has heard).
+  if (afterAcceptState(msg, person) === 'waiting' && opts.via !== 'handoff')
+    return {
+      ok: false,
+      error: `Your request to ${person.firstName || person.displayName} is still waiting. Send this once they accept.`,
+    };
   // a LinkedIn message gets a time only from Send to many's one click, never otherwise
   const paced = msg.channel === 'linkedin' && opts.scheduleAt && !opts.via ? opts.paced : undefined;
   if (msg.channel === 'linkedin' && opts.scheduleAt && !paced)
@@ -1968,7 +1980,11 @@ async function deliverLinkedIn(
     if (r.code === 'note_limit') await rememberNoteLimit(user.id, now);
     return fail(r.error);
   }
-  if (invite) await forgetNoteLimit(user.id);
+  if (invite) {
+    await forgetNoteLimit(user.id);
+    // a note goes as a request: the card remembers it, so a second note waits for them to accept instead
+    await noteRequestSent(msg, now).catch(() => undefined);
+  }
   try {
     await finalizeSent(user, msg, { providerMessageId: r.messageId, providerThreadId: r.chatId }, now);
   } catch (e) {

@@ -224,6 +224,18 @@ async function requestOnCard(user: Pick<User, 'id'>, person: Person, draft: Outb
   void user;
 }
 
+/** A note went as a request (no account): the request is on the person's card, so no second one is offered. */
+export async function noteRequestSent(draft: Pick<OutboundMessage, 'personId' | 'chatId'>, now: Date) {
+  const chats = (await db.chats.where('personId').equals(draft.personId).toArray()).filter(
+    (c) => !c.archivedAt,
+  );
+  const chat =
+    (draft.chatId ? chats.find((c) => c.id === draft.chatId) : undefined) ??
+    chats.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  if (!chat || chat.connectionRequestedAt) return;
+  await db.chats.update(chat.id, { connectionRequestedAt: now.toISOString() });
+}
+
 /**
  * The messages kept for after a request whose person has accepted since (LinkedIn now lists them as a connection):
  * each becomes a ready draft. Without an account the student is told once here; an account's server tells them

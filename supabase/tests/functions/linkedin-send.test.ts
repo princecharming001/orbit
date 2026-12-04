@@ -128,6 +128,32 @@ describe('LinkedIn sent from Orbit', () => {
     expect(d!.provider_message_id).toBe('inv-1');
   });
 
+  // A free account gets a few notes a month. LinkedIn answers a note over that limit (and a request over the weekly one)
+  // with the same cannot_resend_yet, so a refused note reads as the note limit: the card then offers the request
+  // with no note. A request already waiting is its own answer, so the card says that instead.
+  it.each([
+    [422, { type: 'errors/cannot_resend_yet', detail: 'Resend not possible yet' }, 'linkedin_note_limit'],
+    [422, { type: 'errors/limit_exceeded', detail: 'Invitation limit reached' }, 'linkedin_note_limit'],
+    [
+      422,
+      { type: 'errors/already_invited_recently', detail: 'Should not be reinvited so soon' },
+      'linkedin_already_invited',
+    ],
+  ])('a note LinkedIn refuses with %s %j fails as %s, and nothing is retried', async (status, body, code) => {
+    const s = await setup(
+      (c) =>
+        c.url.endsWith('/api/v1/chats')
+          ? jsonRes(422, { detail: 'recipient cannot be reached' })
+          : c.url.endsWith('/api/v1/users/invite')
+            ? jsonRes(status, body)
+            : undefined,
+      { memberId: 'ACoAALou' },
+    );
+    const r = await s.send();
+    expect(r.body.draft).toMatchObject({ status: 'failed', error: code });
+    expect(s.unipile().filter((c) => c.url.endsWith('/users/invite'))).toHaveLength(1);
+  });
+
   it('a note over 300 characters is not sent as a request: it fails with the reason', async () => {
     const s = await setup((c) => (c.url.endsWith('/api/v1/chats') ? jsonRes(422, {}) : undefined), {
       memberId: 'ACoAALou',
@@ -317,6 +343,16 @@ describe('LinkedIn sent from Orbit', () => {
         insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
         values (${s.userId}::uuid, 'user', 'linkedin.invite', 'drafts', ${crypto.randomUUID()}, '{}'::jsonb)`;
     const invitesBefore = s.unipile().filter((c) => c.url.endsWith('/users/invite')).length;
+    // the first request is still out: a second note to the same person is never a second request
+    const again = await s.call<Sent>('/drafts/approve', s.token, {
+      draftId: crypto.randomUUID(),
+      body: OWN_WORDS,
+      confirm: true,
+      write,
+    });
+    expect(again.body.draft).toMatchObject({ status: 'failed', error: 'linkedin_already_invited' });
+    // with that request gone (withdrawn), the day limit is what stops the next one
+    await t.db.sql`delete from orbit.linkedin_connects where user_id = ${s.userId}::uuid`;
     const next = await s.call<Sent>('/drafts/approve', s.token, {
       draftId: crypto.randomUUID(),
       body: OWN_WORDS,

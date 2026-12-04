@@ -1456,7 +1456,6 @@ async function unipileDisconnect(deps: ConnectorDeps, body: Record<string, unkno
   return { ok: true };
 }
 
-/** An error Unipile explains in its body, as one plain line. */
 /** Unipile's error body: its words for the student, and every field joined for reading what kind it is. */
 async function unipileErrorBody(res: Response): Promise<{ message: string; text: string }> {
   try {
@@ -1490,7 +1489,7 @@ async function unipileError(res: Response): Promise<string> {
  * requests, so a note refused this way is read as the note limit), `invite_limit` (a request with no note refused for a
  * limit), `already_invited` (one is already waiting), else `refused`.
  */
-async function unipileSend(deps: ConnectorDeps, body: Record<string, unknown>, doFetch: typeof fetch) {
+export async function unipileSend(deps: ConnectorDeps, body: Record<string, unknown>, doFetch: typeof fetch) {
   const accountId = String(body.accountId ?? '');
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   const invite = body.invite === true;
