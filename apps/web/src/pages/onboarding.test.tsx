@@ -281,6 +281,44 @@ describe('the LinkedIn step', () => {
     ready.done();
   });
 
+  it('says how many of the people added are hidden for want of a usable name, so the line adds up to People (V-19)', async () => {
+    const { q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
+    const csv =
+      'First Name,Last Name,URL,Email Address,Company,Position,Connected On\n' +
+      'Priya,Raman,https://www.linkedin.com/in/priya-raman-a1,,Stripe,Software Engineer,12 Mar 2026\n' +
+      'Marcus,Lee,https://www.linkedin.com/in/marcus-lee-b2,,Goldman Sachs,Analyst,02 Feb 2026\n' +
+      'Team7,Fan2,https://www.linkedin.com/in/team7-c3,,Figma,Designer,01 Feb 2026\n' +
+      'Y,Q,https://www.linkedin.com/in/yq-d4,,Ramp,Intern,01 Jan 2026\n';
+    const input = q('ob-linkedin') as HTMLInputElement;
+    const file = new File([csv], 'Connections.csv', { type: 'text/csv' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await settle();
+    expect(q('ob-linkedin-done')?.textContent).toBe('4 added, 2 hidden because they have no usable name.');
+    // the file's own count is kept for the last screen, which says the same
+    const [li] = await db.integrations.toArray();
+    expect(li?.syncState).toMatchObject({ rows: 4, skipped: 0, hidden: 2 });
+    done();
+    const ready = await renderSetup('/onboarding/5', STEP.ready);
+    const user = (await db.users.toArray()).find((u) => u.onboardingStep === STEP.ready)!;
+    await db.integrations.put({
+      id: 'int_file2',
+      userId: user.id,
+      provider: 'linkedin_csv',
+      status: 'active',
+      scopes: [],
+      syncState: li?.syncState ?? {},
+      connectedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await settle();
+    expect(ready.q('ob-ready-linkedin')?.textContent).toContain(
+      '4 added, 2 hidden because they have no usable name.',
+    );
+    ready.done();
+  });
+
   it('makes live connect the only way in, with no export anywhere', async () => {
     live.available = true;
     const { host, q, done } = await renderSetup('/onboarding/3', STEP.linkedin);

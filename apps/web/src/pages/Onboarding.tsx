@@ -100,8 +100,8 @@ function linkedinSoFar(n: number): string {
  * file (the people the student will find in People), a count for the live connection.
  */
 function linkedinLine(i: Pick<IntegrationAccount, 'provider' | 'syncState'>): string {
-  const s = i.syncState as { rows?: number; skipped?: number } | undefined;
-  if (i.provider === 'linkedin_csv' && s?.rows) return readyImportLine(s.rows, s.skipped ?? 0);
+  const s = i.syncState as { rows?: number; skipped?: number; hidden?: number } | undefined;
+  if (i.provider === 'linkedin_csv' && s?.rows) return readyImportLine(s.rows, s.skipped ?? 0, s.hidden ?? 0);
   return linkedinSoFar(s?.rows ?? 0);
 }
 

@@ -1,5 +1,6 @@
 import type { LinkedInConnectionRow, Person, PersonField, PersonSource, User } from '@orbit/core';
 import {
+  hasRealName,
   isRecruiter,
   linkedInSlug,
   newId,
@@ -20,10 +21,20 @@ export async function importConnectionsCsv(
   user: User,
   csvText: string,
   onProgress?: ImportProgress,
-): Promise<{ imported: number; updated: number; skipped: number }> {
+): Promise<{ imported: number; updated: number; skipped: number; hidden: number }> {
   const { rows, skipped } = parseConnectionsCsv(csvText);
-  const { imported, updated } = await importConnectionRows(user, rows, onProgress);
-  return { imported, updated, skipped };
+  const { imported, updated, personIds } = await importConnectionRows(user, rows, onProgress);
+  return { imported, updated, skipped, hidden: await unnamedCount(personIds) };
+}
+
+/**
+ * How many of these people have no name Orbit can use (a handle, an initial, digits in it). They are kept, but People
+ * and the Map leave them out (`isKnownContact`), so the import says how many it is rather than counting them as people
+ * the student will see.
+ */
+async function unnamedCount(personIds: string[]): Promise<number> {
+  const people = await db.people.bulkGet([...new Set(personIds)]);
+  return people.filter((p) => p && !p.hiddenAt && (!p.isHuman || !hasRealName(p))).length;
 }
 
 /**
@@ -356,7 +367,7 @@ export async function importLinkedInExport(
   user: User,
   csvText: string,
   onProgress?: ImportProgress,
-): Promise<{ imported: number; updated: number; skipped: number; recommended: number }> {
+): Promise<{ imported: number; updated: number; skipped: number; hidden: number; recommended: number }> {
   const r = await importConnectionsCsv(user, csvText, onProgress);
   const existing = await db.integrations
     .where('userId')
@@ -376,7 +387,7 @@ export async function importLinkedInExport(
     provider: 'linkedin_csv',
     status: 'active',
     scopes: [],
-    syncState: { rows: r.imported + r.updated, skipped: r.skipped },
+    syncState: { rows: r.imported + r.updated, skipped: r.skipped, hidden: r.hidden },
     connectedAt: existing?.connectedAt ?? at,
     lastSyncedAt: at,
   });

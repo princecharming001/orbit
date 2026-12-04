@@ -25,7 +25,7 @@ import { useStatusMark } from '../state/account';
 import { Button, Modal, relDate, Spinner, Switch, useToast } from '../ui';
 import { AppMark, IntegrationRow, RowStatus } from './IntegrationRow';
 import { LinkedInImportButton } from './LinkedInImport';
-import { LINKEDIN_EXPORT_STEPS } from './onboarding/fileImportLine';
+import { hiddenNames, LINKEDIN_EXPORT_STEPS } from './onboarding/fileImportLine';
 import {
   ConnectorRow,
   type ConnectorState,
@@ -67,6 +67,8 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
     void refreshLinkedInFromServer(user).catch(() => false);
   }, [user.id, mark]);
   const csvRows = csv ? Number((csv.syncState as { rows?: number }).rows ?? 0) : 0;
+  // people the file brought that People leaves out, for want of a usable name
+  const csvHidden = csv ? Number((csv.syncState as { hidden?: number }).hidden ?? 0) : 0;
   useConnectorReport(
     'linkedin',
     status && csv !== undefined
@@ -290,6 +292,7 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
               {csv && (
                 <RowStatus>
                   <Check size={12} /> {csvRows} connections
+                  {csvHidden ? `, ${hiddenNames(csvHidden)}` : ''}
                   {csv.lastSyncedAt ? ` · imported ${relDate(csv.lastSyncedAt)}` : ''}
                 </RowStatus>
               )}
