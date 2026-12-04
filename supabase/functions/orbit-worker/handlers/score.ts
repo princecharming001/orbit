@@ -13,6 +13,9 @@
  *   score.page {personIds}                scores one page from the stored ties, no inference; the last page of a
  *                                         user with a friend rebuilds their friend projection, so a fresh backfill
  *                                         reaches friends the same day
+ *   orgs.settle {}                        one organization row per company (ingest/orgs.ts, which score.user also
+ *                                         runs first), then the full pool build and score.user; for a change to the
+ *                                         company identity, queued once per student
  *   connectors.build {personIds?, full?}  the warm-connector pool without a score (paths/connectorJob.ts): every
  *                                         score run above writes it too; score.user queues the full build when the
  *                                         pool was never built under the current rule or the student's jobs changed
@@ -23,6 +26,7 @@ import { hasActiveFriend, shareRefreshKey } from '../../_shared/friends/shares.t
 import { markColdPitches } from '../../_shared/ingest/coldPitch.ts';
 import { setAsideMarketers } from '../../_shared/ingest/marketers.ts';
 import { setAsideNonPeople } from '../../_shared/ingest/notPeople.ts';
+import { settleSameCompanies } from '../../_shared/ingest/orgs.ts';
 import { settleSamePeople } from '../../_shared/ingest/people.ts';
 import { changedPeople, fullRescoreDue, readCalibration, scorePeople } from '../../_shared/ingest/score.ts';
 import { refreshTies, TIE_GROUPS } from '../../_shared/ingest/ties.ts';
@@ -74,6 +78,12 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       await setAsideNonPeople(ctx.db, job.userId, now).catch((e) =>
         console.warn('[orbit score.user] not people', e instanceof Error ? e.message : e),
       );
+      // which company is which: one organization row per company (ingest/orgs.ts), before the ties are inferred
+      const companies = await settleSameCompanies(ctx.db, job.userId).catch((e) => {
+        console.warn('[orbit score.user] settle companies', e instanceof Error ? e.message : e);
+        return undefined;
+      });
+      if (companies?.merged) await queueFullBuild(ctx.queue, job.userId, now, 'companies');
       // then: who is who. Two rows for one LinkedIn profile, and the "same person?" questions
       // Orbit can answer itself, are folded together, so the scores below are of people and not of halves of them.
       // A failure here is not a reason to skip the scores.
@@ -149,6 +159,26 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
           payload: { personIds, page: i, pages: pages.length },
           dedupeKey: `${runKey}:page:${i}`,
         });
+    },
+    /**
+     * One company, one organization row, on demand (after the company identity changed): the student's rows are
+     * folded (ingest/orgs.ts), then the warm-connector pool is built again and score.user infers the ties again, so
+     * the people of one company meet under its one name. Safe to run twice: the second finds nothing to fold.
+     */
+    'orgs.settle': async (job, ctx) => {
+      if (!job.userId) throw new JobSkipped('no_user');
+      const now = ctx.now();
+      const r = await settleSameCompanies(ctx.db, job.userId);
+      console.info(
+        `[orbit orgs.settle] groups=${r.groups} merged=${r.merged} rekeyed=${r.rekeyed} people=${r.people.length}`,
+      );
+      await queueFullBuild(ctx.queue, job.userId, now, 'companies');
+      await ctx.queue.enqueue({
+        kind: 'score.user',
+        userId: job.userId,
+        payload: {},
+        dedupeKey: `orgs.settle:${job.userId}:${job.msgId}:score`,
+      });
     },
     'connectors.build': async (job, ctx) => {
       if (!job.userId) throw new JobSkipped('no_user');

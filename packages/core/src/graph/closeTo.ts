@@ -1,4 +1,4 @@
-import { type HopBand, hopBand, hopEvidence, pairKeyOf } from './route';
+import { foundingPhrase, type HopBand, hopBand, hopEvidence, pairKeyOf } from './route';
 import {
   decayedTieWeight,
   pKnowDirected,
@@ -89,10 +89,14 @@ export function closeReason(fromId: string, tie: Tie | undefined, toName: string
             : to && to !== from
               ? `, ${from} to ${to}`
               : `, ${from}`;
+      const founding = foundingPhrase(ev, toName, org);
+      if (founding) return cap(`${founding}${when}`);
       return `Worked with ${toName}${org ? ` at ${org}` : ''}${when}`;
     }
-    case 'same_current_company':
-      return `Works with ${toName}${org ? ` at ${org}` : ''}`;
+    case 'same_current_company': {
+      const founding = foundingPhrase(ev, toName, org);
+      return founding ? cap(founding) : `Works with ${toName}${org ? ` at ${org}` : ''}`;
+    }
     case 'same_school_cohort': {
       const school = typeof ev.school === 'string' ? ev.school : 'school';
       const year = typeof ev.year === 'number' ? `, around ${ev.year}` : '';

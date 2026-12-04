@@ -10,6 +10,8 @@ import type {
   Touchpoint,
 } from '@orbit/core';
 import {
+  companyIdentity,
+  companyKeyAlternatives,
   compareNames,
   differentLinkedInProfiles,
   doNotMergeKey,
@@ -65,6 +67,21 @@ export async function upsertOrganization(
   if (legacy) {
     await db.organizations.update(legacy.id, { nameNormalized: norm });
     return { ...legacy, nameNormalized: norm };
+  }
+  // the student's company under another name: a site one of their organizations lists, then a site's name without its
+  // try/get/use prefix ("tryclean.ai" is their Clean) or a name without a last "AI" (core companyKeyAlternatives).
+  // Found, not re-keyed: the row keeps its own key
+  const id = companyIdentity(nameRaw);
+  const alts = companyKeyAlternatives(id);
+  if (id.domain || alts.length) {
+    const all = known ? [...new Set(known.values())] : await db.organizations.toArray();
+    const alt =
+      (id.domain ? all.find((o) => o.domains.includes(id.domain!)) : undefined) ??
+      alts.map((k) => known?.get(k) ?? all.find((o) => o.nameNormalized === k)).find((o) => o !== undefined);
+    if (alt) {
+      known?.set(norm, alt);
+      return alt;
+    }
   }
   const org: Organization = {
     id: newId('org'),

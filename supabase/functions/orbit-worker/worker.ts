@@ -160,6 +160,7 @@ export const RESERVE_MS: Readonly<Record<string, number>> = {
   'score.ties': 20_000,
   'sources.switch': 20_000,
   'connectors.build': 20_000,
+  'orgs.settle': 20_000,
   search_census: 58_000,
   search_reading: 58_000,
   company_facts_sync: 30_000,

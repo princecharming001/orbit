@@ -26,7 +26,13 @@ import { responsePrior } from '@orbit/core/recommend/score';
 import { looksLikeMinor } from '@orbit/core/safety/rules';
 import { shareCloseness } from '@orbit/core/scoring/tieScore';
 import type { PathsFindRequest, PathsFindResponse } from '@orbit/core/server/api';
-import { normalizeEmail, parseName } from '@orbit/core/text/normalize';
+import {
+  companyIdentity,
+  companyKeyAlternatives,
+  companyKeyResolver,
+  normalizeEmail,
+  parseName,
+} from '@orbit/core/text/normalize';
 import type { GoalKind, Person } from '@orbit/core/types';
 import { sha256Hex } from '../crypto.ts';
 import type { Db } from '../db.ts';
@@ -663,6 +669,59 @@ export async function friendLayerForCompany(
 }
 
 /**
+ * The student's people at a company, by the company their row or their organization names (core companyIdentity, over
+ * the student's own organizations): "Clean" finds people at "Clean • YC F26", at "clean.so", and at "tryclean.ai" when
+ * the student has a Clean. A site the organization lists finds it too, and so does the name as typed.
+ *
+ * Only the organizations and people that could name the company are read: a name holding the company's key with its
+ * spaces and marks taken out ("tryclean.ai (YC F26)" holds "clean"), or a stored key equal to it (aliases: "BCG").
+ * Every other name has another key, so the answer is the one reading them all would give.
+ */
+export async function peopleAtCompany(
+  db: Db,
+  userId: string,
+  company: string,
+  domain?: string,
+): Promise<{ id: string }[]> {
+  const asked = companyIdentity(company);
+  const keys = [asked.key, ...companyKeyAlternatives(asked)].filter(Boolean);
+  // a key this short is in too many names to look for inside them
+  const inside = keys
+    .map((k) => k.replace(/[^a-z0-9]+/g, ''))
+    .filter((k) => k.length >= 3)
+    .map((k) => `%${k}%`);
+  const typed = company.trim().toLowerCase();
+  const orgs = await db.sql<{ id: string; name: string; domains: string[] }>`
+    select o.id, o.name, o.domains from orbit.organizations o
+     where o.user_id = ${userId}::uuid
+       and (o.name_norm = any(${keys}::text[]) or lower(o.name) = ${typed}
+            or (${domain ?? null}::text is not null and ${domain ?? ''} = any(o.domains))
+            or regexp_replace(lower(o.name), '[^a-z0-9]+', '', 'g') like any(${inside}::text[])
+            or exists (select 1 from unnest(o.domains) d where d like any(${inside}::text[])))`;
+  const keyOf = companyKeyResolver(orgs);
+  const want = keyOf(company);
+  const ids = orgs
+    .filter((o) => o.name.trim().toLowerCase() === typed || (!!want && keyOf(o.name) === want))
+    .concat(domain ? orgs.filter((o) => o.domains.includes(domain)) : [])
+    .map((o) => o.id);
+  const rows = await db.sql<{ id: string; org_id: string | null; org_raw: string | null }>`
+    select p.id, p.org_id, p.org_raw from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
+       and (p.org_id = any(${ids}::uuid[]) or lower(p.org_raw) = ${typed}
+            or (p.org_id is null
+                and regexp_replace(lower(p.org_raw), '[^a-z0-9]+', '', 'g') like any(${inside}::text[])))`;
+  const atOrg = new Set(ids);
+  return rows
+    .filter(
+      (r) =>
+        (!!r.org_id && atOrg.has(r.org_id)) ||
+        r.org_raw?.trim().toLowerCase() === typed ||
+        (!!want && keyOf(r.org_raw) === want),
+    )
+    .map((r) => ({ id: r.id }));
+}
+
+/**
  * Whether a friend adds anything as a way to someone the student has themselves. A student who already knows the
  * person (a tie of DIRECT_TIE_SCORE or more) is offered a friend only when the friend's word is stronger than their
  * own: "Ana knows Dan" is no route for someone who knows Dan well.
@@ -1045,11 +1104,7 @@ export async function findPaths(
     const layer = await friendLayerForCompany(db, userId, company, domain, src.hidden);
     const friendShares = layer.shares;
     applyFriendLayer(g, friendShares);
-    const atCompany = await db.sql<{ id: string }>`
-      select p.id from orbit.people p left join orbit.organizations o on o.id = p.org_id
-       where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
-         and (lower(p.org_raw) = lower(${company}) or lower(o.name) = lower(${company})
-              or (${domain ?? null}::text is not null and ${domain ?? ''} = any(o.domains)))`;
+    const atCompany = await peopleAtCompany(db, userId, company, domain);
     const villageTargets = ext.candidates.map((c) => c.target.personId).filter((x): x is string => !!x);
     const friendTargets = friendShares.map(shareNode);
     const ids = [...new Set([...atCompany.map((r) => r.id), ...villageTargets, ...friendTargets])];

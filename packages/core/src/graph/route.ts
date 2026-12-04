@@ -373,6 +373,24 @@ function monthYear(iso: unknown): string | undefined {
   return Number.isNaN(d.getTime()) ? undefined : `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
+/**
+ * Two founders of one company ("co-founded Clean with Tejas"), or a founder and the one who runs it ("runs Clean with
+ * Tejas", "ran" once neither is there): the company named once. Undefined for any other pair of colleagues.
+ */
+export function foundingPhrase(
+  ev: Record<string, unknown>,
+  toName: string,
+  org: string | undefined,
+): string | undefined {
+  const at = org ?? 'a company';
+  if (ev.cofounders === true) return `co-founded ${at} with ${toName}`;
+  if (ev.leaders === true) {
+    const now = Array.isArray(ev.current) ? ev.current.length === 2 : !!ev.ongoing;
+    return `${now ? 'runs' : 'ran'} ${at} with ${toName}`;
+  }
+  return undefined;
+}
+
 /** The evidence phrase for a hop A → B (§4.2), from the strongest tie kind on it. */
 export function hopEvidence(fromId: string, tie: Tie | undefined, toName: string): string {
   if (!tie) return `knows ${toName}`;
@@ -409,12 +427,14 @@ export function hopEvidence(fromId: string, tie: Tie | undefined, toName: string
             : to && to !== from
               ? ` (${from} to ${to})`
               : ` (${from})`;
+      const founding = foundingPhrase(ev, toName, org);
+      if (founding) return `${founding}${years}`;
       return `worked with ${toName}${org ? ` at ${org}` : ''}${years}`;
     }
     case 'same_school_cohort':
       return `went to ${typeof ev.school === 'string' ? ev.school : 'school'} with ${toName}`;
     case 'same_current_company':
-      return `works with ${toName}${org ? ` at ${org}` : ''}`;
+      return foundingPhrase(ev, toName, org) ?? `works with ${toName}${org ? ` at ${org}` : ''}`;
     case 'linkedin_recommendation':
       return ev.authorId === fromId
         ? `recommended ${toName} on LinkedIn`

@@ -436,6 +436,25 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       lower = text.toLowerCase();
     }
   }
+  // "Juno Castellane warm connects", "Clean warm intros", "warm connects for Juno": the ask "warm intros to ..." in
+  // other words, so it finds the same routes
+  {
+    const after = text.match(
+      /^(.+?)\s+warm\s+(?:connects?|connections?|intros?|introductions?|paths?|routes?)$/i,
+    );
+    const before =
+      text.match(
+        /^(?:find |show |any |get )?(?:my |the )?warm\s+(?:connects?|connections?)\s+(?:to|for|with|at|into)\s+(.+)$/i,
+      ) ??
+      text.match(
+        /^(?:find |show |any |get )?(?:my |the )?warm\s+(?:intros?|introductions?|paths?|routes?)\s+for\s+(.+)$/i,
+      );
+    const whom = (after?.[1] ?? before?.[1])?.trim();
+    if (whom && !/^(?:who|how|what|find|show|any|get|my|the|do|does|can|i)\b/i.test(whom)) {
+      text = `Warm intros to ${whom}`;
+      lower = text.toLowerCase();
+    }
+  }
   const has = (tool: string) => ctx.registry.has(tool);
 
   // the empty account's chip "Find people at Stripe", typed, asks what the chip asks (V-22): with nobody in People

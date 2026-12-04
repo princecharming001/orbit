@@ -2210,6 +2210,8 @@ var KIND_QUEUE = {
   "score.person": "orbit_score",
   // the warm-connector pool built without a score: some people, or everyone a page a job (paths/connectorJob.ts)
   "connectors.build": "orbit_score",
+  // one company, one organization row (ingest/orgs.ts), then the ties and the pool again
+  "orgs.settle": "orbit_score",
   friend_shares_refresh: "orbit_score",
   // plan 43: a source switched on, off or removed: rescore twice, the friend projection, the graph mark
   "sources.switch": "orbit_score",
@@ -11163,9 +11165,87 @@ function isPlaceholderCompany(raw) {
   const t = (raw ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   return !!t && PLACEHOLDER_COMPANY.test(t);
 }
-function normalizeCompany(raw) {
+var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
+var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
+var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
+var PROGRAM_SEGMENT = new RegExp(
+  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
+);
+var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
+var BARE_PROGRAM_TAIL = new RegExp(
+  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
+);
+var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
+var isProgramSegment = (seg) => {
+  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
+  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
+};
+var COMPANY_TLDS = new Set(
+  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
+);
+var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
+var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
+var UNJOINABLE = /* @__PURE__ */ new Set([
+  "ai",
+  "app",
+  "apps",
+  "lab",
+  "labs",
+  "hq",
+  "team",
+  "group",
+  "company",
+  "studio",
+  "studios",
+  "capital",
+  "ventures",
+  "partners",
+  "health",
+  "data",
+  "tech",
+  "cloud",
+  "the",
+  "one",
+  "inc",
+  "co"
+]);
+function bareDomain(s) {
+  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
+  if (!m) return void 0;
+  const labels = m[1].split(".");
+  const tld = labels[labels.length - 1];
+  if (!COMPANY_TLDS.has(tld)) return void 0;
+  const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
+  const at2 = labels.length - (twoLevel ? 3 : 2);
+  const stem = labels[at2];
+  if (!stem) return void 0;
+  const suffix = labels.slice(at2 + 1).join(".");
+  return { domain: `${stem}.${suffix}`, stem, suffix };
+}
+function dropProgramSegments(s) {
+  for (; ; ) {
+    const breaks = [...s.matchAll(SEGMENT_BREAK)];
+    const last = breaks[breaks.length - 1];
+    if (!last || last.index === 0) return s;
+    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
+    s = s.slice(0, last.index);
+  }
+}
+function companyCore(raw) {
+  let s = dropProgramSegments(
+    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+  );
+  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
+  const tail = BARE_PROGRAM_TAIL.exec(lower);
+  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
+  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
+}
+function companyDisplayName(raw) {
   if (!raw) return "";
-  let s = stripDiacritics(raw).toLowerCase().replace(/\([^)]*\)/g, " ");
+  return companyCore(raw) || raw.trim();
+}
+function companyKeyOf(text4) {
+  let s = stripDiacritics(text4).toLowerCase().replace(/\([^)]*\)/g, " ");
   s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
   const tokens2 = s.split(/\s+/).filter(Boolean);
   while (tokens2.length > 1 && LEGAL_SUFFIXES.has(tokens2[tokens2.length - 1])) tokens2.pop();
@@ -11178,6 +11258,69 @@ function normalizeCompany(raw) {
     tokens2.pop();
   const core = tokens2.join(" ");
   return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
+}
+function companyIdentity(raw) {
+  if (!raw) return { key: "" };
+  const core = stripDiacritics(companyCore(raw)).toLowerCase();
+  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
+  if (site) {
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
+    const key3 = companyKeyOf(stem.replace(/-/g, " "));
+    const pre = SITE_PREFIX.exec(site.stem);
+    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
+    return { key: key3, domain: site.domain, ...unprefixed && unprefixed !== key3 ? { unprefixed } : {} };
+  }
+  const key2 = companyKeyOf(core) || companyKeyOf(raw);
+  const ai = / ai$/.exec(key2);
+  return { key: key2, ...ai && ai.index > 0 ? { withoutAi: key2.slice(0, ai.index) } : {} };
+}
+function normalizeCompany(raw) {
+  return companyIdentity(raw).key;
+}
+var joinable = (k) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
+function companyKeyAlternatives(id) {
+  return [id.unprefixed, id.withoutAi].filter((k) => !!k && joinable(k));
+}
+function companyKeyResolver(names) {
+  const all = /* @__PURE__ */ new Set();
+  const plain4 = /* @__PURE__ */ new Set();
+  const bySite = /* @__PURE__ */ new Map();
+  const ids = /* @__PURE__ */ new Map();
+  const identity = (raw) => {
+    let id = ids.get(raw);
+    if (!id) ids.set(raw, id = companyIdentity(raw));
+    return id;
+  };
+  for (const n of names) {
+    const name = typeof n === "string" ? n : n?.name;
+    if (!name) continue;
+    const id = identity(name);
+    if (!id.key) continue;
+    all.add(id.key);
+    if (!id.domain) plain4.add(id.key);
+    if (n && typeof n === "object")
+      for (const d of n.domains ?? []) {
+        const site = bareDomain(d.toLowerCase());
+        if (site && !bySite.has(site.domain)) bySite.set(site.domain, id.key);
+      }
+  }
+  const canonical = (id) => {
+    if (!id.key) return "";
+    const listed = id.domain ? bySite.get(id.domain) : void 0;
+    if (listed) return listed;
+    for (const alt of companyKeyAlternatives(id)) {
+      if (alt === id.unprefixed && plain4.has(id.key)) continue;
+      if (all.has(alt)) return alt;
+    }
+    return id.key;
+  };
+  const out = /* @__PURE__ */ new Map();
+  return (raw) => {
+    if (!raw) return "";
+    let k = out.get(raw);
+    if (k === void 0) out.set(raw, k = canonical(identity(raw)));
+    return k;
+  };
 }
 for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
   Object.setPrototypeOf(table, null);
@@ -22630,14 +22773,16 @@ var GENERIC_ORG_WORDS = /* @__PURE__ */ new Set([
 ]);
 function bioMentions(bio, org) {
   if (!bio || !org) return false;
-  const norm3 = normalizeCompany(org);
-  const words8 = tokensOf2(norm3).filter((w) => w.length >= 2 && !GENERIC_ORG_WORDS.has(w));
-  if (!words8.length || words8.length === 1 && words8[0].length < 3) return false;
+  const id = companyIdentity(org);
   const bioTokens = tokensOf2(bio);
   const joined = ` ${bioTokens.join(" ")} `;
-  if (joined.includes(` ${words8.join(" ")} `)) return true;
-  const squashed = words8.join("");
-  return bioTokens.some((t) => t === squashed || t === `${squashed}hq`);
+  return [id.key, ...companyKeyAlternatives(id)].some((norm3) => {
+    const words8 = tokensOf2(norm3).filter((w) => w.length >= 2 && !GENERIC_ORG_WORDS.has(w));
+    if (!words8.length || words8.length === 1 && words8[0].length < 3) return false;
+    if (joined.includes(` ${words8.join(" ")} `)) return true;
+    const squashed = words8.join("");
+    return bioTokens.some((t) => t === squashed || t === `${squashed}hq`);
+  });
 }
 function bioYear(bio) {
   if (!bio) return void 0;
@@ -26737,6 +26882,20 @@ function seniorityFit(a, b) {
   if (x === y) return "same";
   return Math.abs(x - y) >= 2 ? "gap" : void 0;
 }
+var FOUNDER = /\b(?:co[-\s]?founder|founder|founding\s+(?:partner|ceo|cto))\b/i;
+var NOT_FOUNDER = /\bfounders?[-\s]+in[-\s]+residence\b|\bfounder\s+(?:program|fellow|community)\b|\bformer\b|\bex[-\s]/i;
+var RUNS = /\b(?:ceo|cto|coo|cpo|chief\s+\w+\s+officer|president)\b/i;
+function isFounderTitle(title) {
+  const t = title ?? "";
+  return FOUNDER.test(t) && !NOT_FOUNDER.test(t);
+}
+function foundingPair(a, b) {
+  const fa = isFounderTitle(a);
+  const fb = isFounderTitle(b);
+  if (fa && fb) return "cofounders";
+  if (fa && RUNS.test(b ?? "") || fb && RUNS.test(a ?? "")) return "leaders";
+  return void 0;
+}
 
 // packages/core/src/scoring/strength.ts
 var ENGAGEMENT = /* @__PURE__ */ new Set([
@@ -26748,6 +26907,21 @@ var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGA
 
 // packages/core/src/graph/edges.ts
 var DAY8 = 864e5;
+var BIG_BUCKETS = /* @__PURE__ */ new Set(["5001-10000", "10001+"]);
+var TINY_COMPANY = 3;
+var INSTITUTION = /\b(?:universit(?:y|ies)|college|school|institute|hospital|health(?:care)?|clinic|medical|government|department|ministry|county|city of|state of|army|navy|air force|marines|bank|police|public schools?)\b/i;
+function plainestName(key2, names) {
+  const count3 = /* @__PURE__ */ new Map();
+  for (const n of names) {
+    const shown2 = companyDisplayName(n);
+    if (shown2) count3.set(shown2, (count3.get(shown2) ?? 0) + 1);
+  }
+  const shown = [...count3.keys()];
+  const own = shown.filter((n) => normalizeCompany(n) === key2);
+  return (own.length ? own : shown).sort(
+    (a, b) => count3.get(b) - count3.get(a) || a.length - b.length || a.localeCompare(b)
+  )[0] ?? "";
+}
 var FULL_PAIRING_MAX = 150;
 var CONNECTORS_PER_LARGE_GROUP = 20;
 function time(d) {
@@ -26801,20 +26975,48 @@ function inferEdges(input) {
     arr2.push(a);
     byPerson.set(a.personId, arr2);
   }
+  const companyKey2 = companyKeyResolver(
+    (function* () {
+      for (const o of input.organizations.values()) yield { name: o.name, domains: o.domains };
+      for (const a of input.affiliations) if (a.kind === "employment") yield a.nameRaw;
+      for (const p2 of people) yield p2.currentOrganizationRaw;
+    })()
+  );
+  const orgName = (id) => id ? input.organizations.get(id)?.name : void 0;
+  const employerKey = (a) => {
+    const org = a.organizationId ? input.organizations.get(a.organizationId) : void 0;
+    return companyKey2(org?.name || a.nameRaw) || org?.nameNormalized || "";
+  };
   for (const p2 of people) {
     const arr2 = byPerson.get(p2.id) ?? [];
-    if (p2.currentOrganizationRaw && !arr2.some((a) => a.kind === "employment" && a.isCurrent)) {
+    const current = arr2.filter((a) => a.kind === "employment" && a.isCurrent);
+    const name = p2.currentOrganizationRaw || orgName(p2.currentOrganizationId);
+    const here = { organizationId: p2.currentOrganizationId, nameRaw: name ?? "" };
+    if (name && !current.some((a) => employerKey(a) === employerKey(here))) {
       arr2.push({
         id: `virt-${p2.id}`,
         userId: input.userId,
         personId: p2.id,
         kind: "employment",
         organizationId: p2.currentOrganizationId,
-        nameRaw: p2.currentOrganizationRaw,
+        nameRaw: name,
         title: p2.currentTitle,
         isCurrent: true,
         source: "manual"
       });
+    } else if (!name && !current.length && p2.headline) {
+      const role = roleFromHeadline(p2.headline);
+      if (role.org)
+        arr2.push({
+          id: `virth-${p2.id}`,
+          userId: input.userId,
+          personId: p2.id,
+          kind: "employment",
+          nameRaw: role.org,
+          title: p2.currentTitle ?? role.title,
+          isCurrent: true,
+          source: "manual"
+        });
     }
     if (p2.school && !arr2.some((a) => a.kind === "education")) {
       arr2.push({
@@ -26850,7 +27052,7 @@ function inferEdges(input) {
   for (const [pid, affs] of byPerson) {
     for (const a of affs) {
       const org = a.organizationId ? input.organizations.get(a.organizationId) : void 0;
-      const norm3 = org?.nameNormalized || normalizeCompany(a.nameRaw);
+      const norm3 = a.kind === "employment" ? employerKey(a) : org?.nameNormalized || normalizeCompany(a.nameRaw);
       if (!norm3) continue;
       if (a.kind === "employment" && isPlaceholderCompany(org?.name ?? a.nameRaw)) continue;
       const key2 = `${a.kind}:${norm3}`;
@@ -26863,55 +27065,71 @@ function inferEdges(input) {
     if (members.length < 2) continue;
     const isEmployment = key2.startsWith("employment:");
     const pairs = groupPairs(members, strengthOf);
-    const orgRef = members.find((m) => m.aff.organizationId)?.aff.organizationId;
-    const org = orgRef ? input.organizations.get(orgRef) : void 0;
+    const orgs = members.map((m) => m.aff.organizationId ? input.organizations.get(m.aff.organizationId) : void 0).filter((o) => !!o);
+    const org = orgs.find((o) => o.sizeBucket) ?? orgs[0];
     const distinct = new Set(members.map((m) => m.personId)).size;
+    const groupName = isEmployment ? plainestName(
+      key2.slice("employment:".length),
+      members.map((m) => orgName(m.aff.organizationId) ?? m.aff.nameRaw)
+    ) : "";
+    const best = /* @__PURE__ */ new Map();
+    const offer = (a, b, type, weight, ev) => {
+      const k = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const cur = best.get(k);
+      if (!cur || weight > cur.weight) best.set(k, { a, b, type, weight, ev });
+    };
     for (const [A, B] of pairs) {
       if (A.personId === B.personId) continue;
       if (isEmployment) {
-        const orgName = org?.name ?? A.aff.nameRaw;
-        const sf = sizeFactor(org?.sizeBucket, orgName, distinct);
-        const sizeBucket = org?.sizeBucket ?? knownSizeBucket(orgName);
+        const orgName2 = groupName || org?.name || A.aff.nameRaw;
+        const sf = sizeFactor(org?.sizeBucket, orgName2, distinct);
+        const sizeBucket = org?.sizeBucket ?? knownSizeBucket(orgName2);
         const titleA = A.aff.title ?? (A.aff.isCurrent ? titleOf.get(A.personId) : void 0);
         const titleB = B.aff.title ?? (B.aff.isCurrent ? titleOf.get(B.personId) : void 0);
         const peers = seniorityFit(titleA, titleB);
         const fa = functionOf(titleA);
         const sameFunction = !!fa && fa === functionOf(titleB);
-        const shape = {
+        const founding = !BIG_BUCKETS.has(sizeBucket ?? "") ? foundingPair(titleA, titleB) : void 0;
+        const base2 = {
           ...sizeBucket ? { sizeBucket } : {},
           ...peers ? { peers } : {},
           ...sameFunction ? { sameFunction } : {}
         };
-        const apart = () => put(A.personId, B.personId, "co_tenure", 0.12 * sf, {
-          orgName,
+        const shape = { ...base2, ...founding ? { [founding]: true } : {} };
+        const foundingWeight = founding === "cofounders" ? 0.85 : founding === "leaders" ? 0.75 : 0;
+        const foundingText = founding === "cofounders" ? `Co-founders at ${orgName2}` : `Run ${orgName2} together`;
+        const apart = () => offer(A.personId, B.personId, "co_tenure", 0.12 * sf, {
+          orgName: orgName2,
           apart: true,
           current: [A, B].filter((m) => m.aff.isCurrent).map((m) => m.personId),
-          ...shape,
-          text: `Both worked at ${orgName}, at different times`
+          ...base2,
+          text: `Both worked at ${orgName2}, at different times`
         });
         const bothCurrent = A.aff.isCurrent && B.aff.isCurrent;
         const current = [A, B].filter((m) => m.aff.isCurrent).map((m) => m.personId);
         const spanKnown = (a) => !!a.startDate && (a.isCurrent || !!a.endDate);
         if (bothCurrent && !(spanKnown(A.aff) && spanKnown(B.aff))) {
           const size = sizeClass(sizeBucket);
-          put(
-            A.personId,
-            B.personId,
-            "same_current_company",
-            size === "small" ? 0.7 : size === "mid" ? 0.45 : 0.35 * sf,
-            { orgName, current, ...shape, text: `Both currently at ${orgName}` }
-          );
+          const tiny = !size && distinct <= TINY_COMPANY && !INSTITUTION.test(orgName2);
+          const w = size === "small" ? 0.7 : size === "mid" ? 0.45 : tiny ? 0.45 : 0.35 * sf;
+          offer(A.personId, B.personId, "same_current_company", Math.max(w, foundingWeight), {
+            orgName: orgName2,
+            current,
+            ...shape,
+            ...tiny ? { tiny: true } : {},
+            text: founding ? foundingText : `Both currently at ${orgName2}`
+          });
         } else if (!spanKnown(A.aff) || !spanKnown(B.aff)) {
           if (provablyDisjoint(A.aff, B.aff)) {
             if (!badDate(A.aff) && !badDate(B.aff)) apart();
             continue;
           }
-          put(A.personId, B.personId, "co_tenure", 0.15 * sf, {
-            orgName,
+          offer(A.personId, B.personId, "co_tenure", Math.max(0.15 * sf, foundingWeight * 0.9), {
+            orgName: orgName2,
             datesUnknown: true,
             current,
             ...shape,
-            text: current.length ? `Both have worked at ${orgName}` : `Both previously at ${orgName}`
+            text: founding ? foundingText : current.length ? `Both have worked at ${orgName2}` : `Both previously at ${orgName2}`
           });
         } else {
           const overlap = monthsOverlap(A.aff, B.aff, now);
@@ -26925,16 +27143,22 @@ function inferEdges(input) {
           const ongoing = bothCurrent;
           const endKnown = ends.filter((t) => t !== void 0);
           const toYear = ongoing ? void 0 : endKnown.length ? utcYear(Math.min(...endKnown)) : void 0;
-          put(A.personId, B.personId, "co_tenure", Math.min(1, 0.25 + 0.05 * overlap) * sf, {
-            orgName,
-            overlapMonths: Math.round(overlap),
-            fromYear,
-            toYear,
-            ongoing,
-            current,
-            ...shape,
-            text: `Worked together at ${orgName}${yearSpan(fromYear, toYear, ongoing)}`
-          });
+          offer(
+            A.personId,
+            B.personId,
+            "co_tenure",
+            Math.max(Math.min(1, 0.25 + 0.05 * overlap) * sf, foundingWeight),
+            {
+              orgName: orgName2,
+              overlapMonths: Math.round(overlap),
+              fromYear,
+              toYear,
+              ongoing,
+              current,
+              ...shape,
+              text: founding ? `${foundingText}${yearSpan(fromYear, toYear, ongoing)}` : `Worked together at ${orgName2}${yearSpan(fromYear, toYear, ongoing)}`
+            }
+          );
         }
       } else {
         const ra = yearRange(A.aff);
@@ -26962,6 +27186,7 @@ function inferEdges(input) {
         }
       }
     }
+    for (const o of best.values()) put(o.a, o.b, o.type, o.weight, o.ev);
   }
   const threadCount = /* @__PURE__ */ new Map();
   for (const t of input.threads) {
@@ -27201,6 +27426,9 @@ function affiliationConfidence(kind, ev, now = /* @__PURE__ */ new Date(), bigOr
   const bucket2 = typeof ev.sizeBucket === "string" ? ev.sizeBucket : void 0;
   const size = sizeClass(bucket2);
   const big = bigOrg ?? (!!bucket2 && BIG_ORG.has(bucket2));
+  const together = kind === "same_current_company" || kind === "co_tenure" && !ev.apart;
+  if (together && !big && ev.cofounders === true) return 0.9;
+  if (together && !big && ev.leaders === true) return 0.8;
   if (kind === "co_tenure") {
     const months = typeof ev.overlapMonths === "number" ? ev.overlapMonths : 0;
     let c = Math.min(0.8, 0.3 + 0.05 * months);
@@ -27217,6 +27445,7 @@ function affiliationConfidence(kind, ev, now = /* @__PURE__ */ new Date(), bigOr
   if (kind === "same_current_company") {
     if (size === "small") return 0.8;
     if (size === "mid") return 0.45;
+    if (!bucket2 && !big && ev.tiny === true) return 0.45;
     return big ? 0.175 : 0.35;
   }
   if (kind === "same_school_cohort")
@@ -28117,12 +28346,18 @@ function nameOf(i) {
   return parseName(i.name);
 }
 async function upsertOrganization(db2, userId, name, known) {
-  const norm3 = normalizeCompany(name);
+  const id = companyIdentity(name);
+  const norm3 = id.key;
   if (!name || !norm3) return null;
   const cached2 = known?.get(norm3);
   if (cached2) return cached2;
-  const [have] = await db2.sql`
-    select id from orbit.organizations where user_id = ${userId}::uuid and name_norm = ${norm3}`;
+  const alts = companyKeyAlternatives(id);
+  const site = id.domain ?? null;
+  const rows = await db2.sql`
+    select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
+     where user_id = ${userId}::uuid and (name_norm = any(${[norm3, ...alts]}::text[]) or ${site}::text = any(domains))
+     order by created_at, id`;
+  const have = rows.find((r) => r.name_norm === norm3) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
   const [row] = have ? [have] : await db2.sql`
         insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm3})
         on conflict (user_id, name_norm) do update set name = orbit.organizations.name
@@ -28704,8 +28939,8 @@ var TIE_GROUPS = [
   { name: "same_city", kinds: ["same_city"] }
 ];
 var TIE_PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
-  p.primary_email, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at, p.merged_into,
-  p.deleted_at`;
+  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at,
+  p.merged_into, p.deleted_at`;
 var GROUP_MAX2 = 8;
 var SAME_CITY_MAX = 60;
 function sameCityTies(people) {
@@ -28871,7 +29106,7 @@ async function refreshTies(db2, userId, now, scope = {}) {
     const forEdges = people.map(
       (p2) => employment && education ? p2 : {
         ...p2,
-        ...employment ? {} : { currentOrganizationRaw: void 0, currentOrganizationId: void 0 },
+        ...employment ? {} : { currentOrganizationRaw: void 0, currentOrganizationId: void 0, headline: void 0 },
         ...education ? {} : { school: void 0 }
       }
     );
@@ -32026,7 +32261,10 @@ function sameOrg(a, b) {
   const x = normOrg(a);
   const y = normOrg(b);
   if (!x || !y || x.length < 2 || y.length < 2) return false;
+  if (isPlaceholderCompany(a) || isPlaceholderCompany(b)) return false;
   if (x === y) return true;
+  const [kx, ky] = [normalizeCompany(a), normalizeCompany(b)];
+  if (kx.length >= 2 && kx === ky) return true;
   const [short2, long] = x.length <= y.length ? [x, y] : [y, x];
   if (short2.length < 3 || !long.startsWith(`${short2} `)) return false;
   return long.slice(short2.length).split(/[^a-z0-9]+/).filter(Boolean).every((w) => ORG_QUALIFIERS.has(w));
@@ -39914,6 +40152,15 @@ function monthYear(iso5) {
   const d = new Date(iso5);
   return Number.isNaN(d.getTime()) ? void 0 : `${MONTHS2[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
+function foundingPhrase(ev, toName, org) {
+  const at2 = org ?? "a company";
+  if (ev.cofounders === true) return `co-founded ${at2} with ${toName}`;
+  if (ev.leaders === true) {
+    const now = Array.isArray(ev.current) ? ev.current.length === 2 : !!ev.ongoing;
+    return `${now ? "runs" : "ran"} ${at2} with ${toName}`;
+  }
+  return void 0;
+}
 function hopEvidence(fromId, tie, toName) {
   if (!tie) return `knows ${toName}`;
   const ev = tie.evidence;
@@ -39940,12 +40187,14 @@ function hopEvidence(fromId, tie, toName) {
       const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
       const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
       const years = from === void 0 ? "" : ev.ongoing ? ` (since ${from})` : to && to !== from ? ` (${from} to ${to})` : ` (${from})`;
+      const founding = foundingPhrase(ev, toName, org);
+      if (founding) return `${founding}${years}`;
       return `worked with ${toName}${org ? ` at ${org}` : ""}${years}`;
     }
     case "same_school_cohort":
       return `went to ${typeof ev.school === "string" ? ev.school : "school"} with ${toName}`;
     case "same_current_company":
-      return `works with ${toName}${org ? ` at ${org}` : ""}`;
+      return foundingPhrase(ev, toName, org) ?? `works with ${toName}${org ? ` at ${org}` : ""}`;
     case "linkedin_recommendation":
       return ev.authorId === fromId ? `recommended ${toName} on LinkedIn` : `was recommended on LinkedIn by ${toName}`;
     case "linkedin_mention":
@@ -49248,6 +49497,109 @@ async function setAsideNonPeople(db2, userId, now) {
   });
 }
 
+// supabase/functions/_shared/ingest/orgs.ts
+function plainName(name) {
+  return !companyIdentity(name).domain && companyDisplayName(name) === name.trim();
+}
+var sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+async function settleSameCompanies(db2, userId) {
+  return db2.begin(async (tx) => {
+    await tx.sql`select pg_advisory_xact_lock(hashtextextended(${peopleLockKey(userId)}, 0))`;
+    const rows = await tx.sql`
+      select o.id, o.name, o.name_norm, o.domains, o.linkedin_slug, o.industry, o.size_bucket, o.created_at::text,
+             (select count(*)::int from orbit.people p
+               where p.org_id = o.id and p.deleted_at is null and p.merged_into is null)
+           + (select count(*)::int from orbit.affiliations a where a.org_id = o.id) as people
+        from orbit.organizations o
+       where o.user_id = ${userId}::uuid
+       order by o.created_at, o.id`;
+    const keyOf3 = companyKeyResolver(rows.map((r) => ({ name: r.name, domains: r.domains })));
+    const groups = /* @__PURE__ */ new Map();
+    for (const r of rows) {
+      const key2 = keyOf3(r.name);
+      if (!key2 || isPlaceholderCompany(key2) || isPlaceholderCompany(r.name)) continue;
+      const g = groups.get(key2);
+      if (g) g.push(r);
+      else groups.set(key2, [r]);
+    }
+    const held = new Set(rows.map((r) => r.name_norm));
+    const result = { groups: 0, merged: 0, rekeyed: 0, people: [] };
+    const moved = /* @__PURE__ */ new Set();
+    for (const [key2, group] of groups) {
+      const rank2 = (r) => [r.name_norm === key2 ? 0 : 1, plainName(r.name) ? 0 : 1, -r.people];
+      const sorted = [...group].sort((a, b) => {
+        const [x, y] = [rank2(a), rank2(b)];
+        for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i];
+        return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1;
+      });
+      const keep2 = sorted[0];
+      const others = sorted.slice(1);
+      const rekey = keep2.name_norm !== key2 && !held.has(key2);
+      const domains = [...new Set(group.flatMap((r) => r.domains.map((d) => d.toLowerCase())))].sort();
+      const fill2 = (col) => keep2[col] ?? others.find((r) => r[col])?.[col] ?? null;
+      const changed = rekey || !sameSet(domains, keep2.domains) || fill2("linkedin_slug") !== keep2.linkedin_slug || fill2("industry") !== keep2.industry || fill2("size_bucket") !== keep2.size_bucket;
+      const before = changed ? { name_norm: keep2.name_norm, domains: keep2.domains } : void 0;
+      if (changed) {
+        await tx.sql`
+          update orbit.organizations
+             set name_norm = ${rekey ? key2 : keep2.name_norm}, domains = ${domains}::text[],
+                 linkedin_slug = ${fill2("linkedin_slug")}, industry = ${fill2("industry")},
+                 size_bucket = ${fill2("size_bucket")}, updated_at = now()
+           where id = ${keep2.id}::uuid and user_id = ${userId}::uuid`;
+        if (rekey) {
+          held.delete(keep2.name_norm);
+          held.add(key2);
+        }
+      }
+      let folded = 0;
+      for (const o of others) {
+        const people = (await tx.sql`
+            update orbit.people set org_id = ${keep2.id}::uuid, updated_at = now()
+             where user_id = ${userId}::uuid and org_id = ${o.id}::uuid returning id`).map((r) => r.id);
+        const affiliations = await tx.sql`
+          update orbit.affiliations set org_id = ${keep2.id}::uuid, updated_at = now()
+           where user_id = ${userId}::uuid and org_id = ${o.id}::uuid returning id, person_id`;
+        const chats = (await tx.sql`
+            update orbit.chats set org_id = ${keep2.id}::uuid, updated_at = now()
+             where user_id = ${userId}::uuid and org_id = ${o.id}::uuid returning id`).map((r) => r.id);
+        if (!people.length && !affiliations.length && !chats.length) continue;
+        folded++;
+        for (const id of people) moved.add(id);
+        for (const a of affiliations) moved.add(a.person_id);
+        const details = {
+          key: key2,
+          from: o.id,
+          fromName: o.name,
+          fromNameNorm: o.name_norm,
+          to: keep2.id,
+          toName: keep2.name,
+          people,
+          affiliations: affiliations.map((a) => a.id),
+          chats,
+          ...before ? { toBefore: before } : {}
+        };
+        await tx.sql`
+          insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+          values (${userId}::uuid, 'system', 'organizations.merge', 'organizations', ${keep2.id}, ${details}::jsonb)`;
+      }
+      if (folded) {
+        result.groups++;
+        result.merged += folded;
+      }
+      if (rekey) {
+        result.rekeyed++;
+        if (!folded)
+          await tx.sql`
+            insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+            values (${userId}::uuid, 'system', 'organizations.rekey', 'organizations', ${keep2.id},
+                    ${{ key: key2, name: keep2.name, before }}::jsonb)`;
+      }
+    }
+    result.people = [...moved];
+    return result;
+  });
+}
+
 // supabase/functions/orbit-worker/handlers/score.ts
 var SCORE_PAGE = 100;
 function scoreHandlers(deps) {
@@ -49277,6 +49629,11 @@ function scoreHandlers(deps) {
       await setAsideNonPeople(ctx.db, job.userId, now).catch(
         (e) => console.warn("[orbit score.user] not people", e instanceof Error ? e.message : e)
       );
+      const companies = await settleSameCompanies(ctx.db, job.userId).catch((e) => {
+        console.warn("[orbit score.user] settle companies", e instanceof Error ? e.message : e);
+        return void 0;
+      });
+      if (companies?.merged) await queueFullBuild(ctx.queue, job.userId, now, "companies");
       await settleSamePeople(ctx.db, job.userId).catch(
         (e) => console.warn("[orbit score.user] settle people", e instanceof Error ? e.message : e)
       );
@@ -49339,6 +49696,26 @@ function scoreHandlers(deps) {
           payload: { personIds, page: i, pages: pages.length },
           dedupeKey: `${runKey}:page:${i}`
         });
+    },
+    /**
+     * One company, one organization row, on demand (after the company identity changed): the student's rows are
+     * folded (ingest/orgs.ts), then the warm-connector pool is built again and score.user infers the ties again, so
+     * the people of one company meet under its one name. Safe to run twice: the second finds nothing to fold.
+     */
+    "orgs.settle": async (job, ctx) => {
+      if (!job.userId) throw new JobSkipped("no_user");
+      const now = ctx.now();
+      const r = await settleSameCompanies(ctx.db, job.userId);
+      console.info(
+        `[orbit orgs.settle] groups=${r.groups} merged=${r.merged} rekeyed=${r.rekeyed} people=${r.people.length}`
+      );
+      await queueFullBuild(ctx.queue, job.userId, now, "companies");
+      await ctx.queue.enqueue({
+        kind: "score.user",
+        userId: job.userId,
+        payload: {},
+        dedupeKey: `orgs.settle:${job.userId}:${job.msgId}:score`
+      });
     },
     "connectors.build": async (job, ctx) => {
       if (!job.userId) throw new JobSkipped("no_user");
@@ -52119,6 +52496,7 @@ var RESERVE_MS = {
   "score.ties": 2e4,
   "sources.switch": 2e4,
   "connectors.build": 2e4,
+  "orgs.settle": 2e4,
   search_census: 58e3,
   search_reading: 58e3,
   company_facts_sync: 3e4,

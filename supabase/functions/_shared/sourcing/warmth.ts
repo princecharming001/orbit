@@ -10,6 +10,8 @@
  * A tier moves a candidate up the list; inside a tier the fit to the ask still decides. Everything here is pure:
  * run.ts loads the student's context and their warm contacts once per search.
  */
+// a relative path: the browser also compiles this file, outside the server's @orbit/core mapping
+import { isPlaceholderCompany, normalizeCompany } from '../../../../packages/core/src/text/normalize.ts';
 import { norm, normOrg } from '../research/guards';
 import type { Candidate } from './search';
 
@@ -126,12 +128,18 @@ const STOP = new Set([
   'product',
 ]);
 
-/** Two org names are the same place: equal once normalized, or one is the other plus a qualifier. */
+/**
+ * Two org names are the same place: one company by core's identity ("Clean • YC F26", "clean.so" and "Clean"), equal
+ * once normalized, or one is the other plus a qualifier. Placeholders ("Stealth") are never the same place.
+ */
 export function sameOrg(a: string | undefined, b: string | undefined): boolean {
   const x = normOrg(a);
   const y = normOrg(b);
   if (!x || !y || x.length < 2 || y.length < 2) return false;
+  if (isPlaceholderCompany(a) || isPlaceholderCompany(b)) return false;
   if (x === y) return true;
+  const [kx, ky] = [normalizeCompany(a), normalizeCompany(b)];
+  if (kx.length >= 2 && kx === ky) return true;
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
   if (short.length < 3 || !long.startsWith(`${short} `)) return false;
   // "Google Cloud", "Stripe Labs": the rest is a qualifier, not a different company ("Apple Hospitality REIT")

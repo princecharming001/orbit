@@ -105,9 +105,16 @@ function sentence(e: Edge, a: Named, b: Named): string | undefined {
   const school = str(ev.school);
   switch (e.type) {
     case 'same_current_company':
+      if (org && ev.cofounders === true) return `${A} and ${B} co-founded ${org}`;
+      if (org && ev.leaders === true) return `${A} and ${B} run ${org} together`;
       return org ? `${A} and ${B} both work at ${org} now` : undefined;
     case 'co_tenure': {
       if (!org) return undefined;
+      if (!ev.apart && ev.cofounders === true) return `${A} and ${B} co-founded ${org}${yearsPhrase(ev)}`;
+      if (!ev.apart && ev.leaders === true)
+        return ev.ongoing
+          ? `${A} and ${B} run ${org} together${yearsPhrase(ev)}`
+          : `${A} and ${B} ran ${org} together${yearsPhrase(ev)}`;
       if (ev.apart) {
         // disjoint stints: whoever is there now joined after the other left
         const current = Array.isArray(ev.current) ? (ev.current as string[]) : [];
@@ -169,8 +176,10 @@ function clause(e: Edge): string | undefined {
   const school = str(ev.school);
   switch (e.type) {
     case 'same_current_company':
+      if (org && ev.cofounders === true) return `co-founded ${org}`;
       return org ? `both work at ${org}` : undefined;
     case 'co_tenure':
+      if (org && !ev.apart && ev.cofounders === true) return `co-founded ${org}`;
       return org ? `both worked at ${org}` : undefined;
     case 'same_school_cohort':
       return school ? `both went to ${school}` : undefined;
