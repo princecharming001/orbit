@@ -1927,12 +1927,10 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(page.locator('body')).toContainText(/does not sign in to your LinkedIn, email or calendar/i);
     await loadDemo(page);
     await page.goto('settings/integrations');
-    // the Google row says it in two words; its panel says why
-    await expect(page.getByTestId('settings-google')).toContainText('Not available');
-    await page.getByTestId('settings-google-open').click();
-    const google = page.getByTestId('google-unavailable');
-    await expect(google).toContainText(/not part of this version/i);
-    await page.getByTestId('settings-google-panel-close').click();
+    // there is no Google sign-in in this version: no Google row that can only say "Not available" (F-20)
+    await expect(page.getByTestId('settings-google')).toHaveCount(0);
+    await expect(page.getByTestId('settings-sources')).toContainText('LinkedIn');
+    await expect(page.getByTestId('settings-sources')).not.toContainText(/not available/i);
     // the demo's replies are simulated, so the board says when it last looked rather than "cannot see your inbox"
     await page.goto('people');
     await expect(page.getByTestId('replies-checked')).toBeVisible();

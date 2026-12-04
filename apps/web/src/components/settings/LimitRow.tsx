@@ -27,6 +27,7 @@ export function LimitRow({
   label,
   range,
   unit,
+  help,
   value,
   onChange,
   className,
@@ -36,6 +37,8 @@ export function LimitRow({
   range: readonly [number, number];
   /** what the range is of, after it: "a day" */
   unit?: string;
+  /** a whole line in place of the range, when the range alone does not say what the number is */
+  help?: string;
   value: number;
   /** a value inside the range, to keep */
   onChange: (value: number) => void;
@@ -61,10 +64,7 @@ export function LimitRow({
       label={label}
       description={
         <>
-          <span data-testid={`${id}-range`}>
-            {lo} to {hi}
-            {unit ? ` ${unit}` : ''}
-          </span>
+          <span data-testid={`${id}-range`}>{help ?? `${lo} to ${hi}${unit ? ` ${unit}` : ''}`}</span>
           {note ? (
             <span className="mt-0.5 block text-warn" role="status" data-testid={`${id}-note`}>
               {note}
