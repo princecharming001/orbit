@@ -174,7 +174,8 @@ async function walk(user: User, deck: MorningDeck) {
     }
     expect(dialog.getAttribute('data-step')).toBe('done');
     const sum = morningSummary(deck, outcomes);
-    expect(q(dialog, 'morning-rest')?.textContent).toBe(sum.rest);
+    // the last slide counts what was done, not what is left (the owner asked for the line to go)
+    expect(q(dialog, 'morning-rest')).toBeNull();
     for (const l of sum.lines) expect(q(dialog, 'morning-summary')?.textContent).toContain(l);
     expect(where.path).toBe(start);
     // the end closes it for the day

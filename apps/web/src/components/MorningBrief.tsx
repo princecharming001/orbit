@@ -1441,9 +1441,7 @@ function Done({
           ))}
         </ul>
       )}
-      <p className="text-[13.5px] text-ink-3 mt-3 max-w-[320px]" data-testid="morning-rest">
-        {summary.rest}
-      </p>
+      {/* no count of what is left: Open Drafts is there when something is, and the end of the brief stays short */}
       <div className="mt-6 flex gap-2">
         {summary.waitingInDrafts > 0 && (
           <Button
