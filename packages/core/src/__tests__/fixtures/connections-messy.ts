@@ -56,7 +56,7 @@ export const MESSY_CONNECTIONS_EXPECT: { first: string; full: string; org: strin
   { first: 'Liam', full: 'Liam O’Connor', org: 'citi' },
   { first: 'Zoë', full: 'Zoë Müller', org: 'spotify' },
   { first: 'Robert', full: 'Robert Brown', org: 'boeing' },
-  { first: 'Kevin', full: 'Kevin van der Berg', org: 'booking com' },
+  { first: 'Kevin', full: 'Kevin van der Berg', org: 'booking' }, // a bare domain is the company its stem names
   { first: 'Hannah', full: 'Hannah Lee', org: 'notion' },
   { first: 'Jean-Luc', full: 'Jean-Luc Picard', org: 'starfleet' },
   { first: 'Mary', full: 'Mary Ann Smith', org: 'pfizer' },

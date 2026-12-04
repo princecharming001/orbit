@@ -517,9 +517,150 @@ export function isPlaceholderCompany(raw: string | undefined | null): boolean {
   return !!t && PLACEHOLDER_COMPANY.test(t);
 }
 
-export function normalizeCompany(raw: string | undefined | null): string {
+/**
+ * Accelerators and programs a founder writes beside the company's name ("Clean • YC F26", "Acme | Techstars"). They
+ * say who backed the company, not which company it is.
+ */
+const PROGRAMS =
+  'y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator';
+/** A batch: "F26", "S'25", "Winter 2024". */
+const SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
+/** A batch alone or after a program's short name: "F26", "YC W24", "JSV S26". */
+const BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
+const PROGRAM_SEGMENT = new RegExp(
+  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`,
+);
+/** "Stanford StartX Accelerator", "Fall cohort": a short segment that names a program by what it is. */
+const PROGRAM_WORDS =
+  /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
+/** "Clean YC F26", "Clean Y Combinator S25": a well-known program, and its batch, written straight after the name. */
+const BARE_PROGRAM_TAIL = new RegExp(
+  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`,
+);
+/** Where a name's segments part: a bar or a dot, or a dash with spaces round it ("Clean - YC F26", not "Coca-Cola"). */
+const SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
+
+const isProgramSegment = (seg: string) => {
+  const t = seg
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[.,!]+$/, '')
+    .trim();
+  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
+};
+
+/** Top-level domains a company's own site ends in: a name that is only "tryclean.ai" or "notion.so" is that company. */
+const COMPANY_TLDS = new Set(
+  (
+    'com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ' +
+    'ventures studio design build run cloud systems works team world life energy games money one page site space ' +
+    'store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au ' +
+    'sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange ' +
+    'care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin ' +
+    'paris tokyo miami boston'
+  ).split(' '),
+);
+/** Second levels some countries put before their code ("acme.co.uk"). */
+const SECOND_LEVELS = new Set(['co', 'com', 'org', 'net', 'ac', 'gov', 'edu', 'ltd', 'plc']);
+/** The prefix a startup's site takes when its plain name was taken ("tryclean.ai" for Clean). */
+const SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
+/** Names too plain to join two companies on, whatever else says so. */
+const UNJOINABLE = new Set([
+  'ai',
+  'app',
+  'apps',
+  'lab',
+  'labs',
+  'hq',
+  'team',
+  'group',
+  'company',
+  'studio',
+  'studios',
+  'capital',
+  'ventures',
+  'partners',
+  'health',
+  'data',
+  'tech',
+  'cloud',
+  'the',
+  'one',
+  'inc',
+  'co',
+]);
+
+/** The company's own site, when the whole text is one: "tryclean.ai", "www.notion.so", "acme.co.uk". */
+function bareDomain(s: string): { domain: string; stem: string; suffix: string } | undefined {
+  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
+  if (!m) return undefined;
+  const labels = m[1]!.split('.');
+  const tld = labels[labels.length - 1]!;
+  if (!COMPANY_TLDS.has(tld)) return undefined;
+  const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]!);
+  const at = labels.length - (twoLevel ? 3 : 2);
+  const stem = labels[at];
+  if (!stem) return undefined;
+  const suffix = labels.slice(at + 1).join('.');
+  return { domain: `${stem}.${suffix}`, stem, suffix };
+}
+
+/** Accelerator and batch segments after a bar, a dot or a spaced dash, cut off from the end, the rest as written. */
+function dropProgramSegments(s: string): string {
+  for (;;) {
+    const breaks = [...s.matchAll(SEGMENT_BREAK)];
+    const last = breaks[breaks.length - 1];
+    if (!last || last.index === 0) return s;
+    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
+    s = s.slice(0, last.index);
+  }
+}
+
+/**
+ * The name with what does not name the company taken away, case kept: brackets ("(YC F26)"), accelerator segments
+ * after a bar or a dot ("Clean • YC F26"), a program and batch at the end ("Clean YC W24"), and a joiner those leave
+ * dangling ("tryclean.ai &"). What remains may be a bare domain.
+ */
+function companyCore(raw: string): string {
+  let s = dropProgramSegments(
+    raw
+      .normalize('NFC')
+      .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  );
+  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
+  const tail = BARE_PROGRAM_TAIL.exec(lower);
+  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
+  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, '').trim();
+}
+
+/**
+ * A company's name as people should read it in a route or a list: "Clean • YC F26" reads "Clean", "tryclean.ai (YC
+ * F26) & (JSV S26)" reads "tryclean.ai". The name as given when nothing would be left.
+ */
+export function companyDisplayName(raw: string | undefined | null): string {
   if (!raw) return '';
-  let s = stripDiacritics(raw)
+  return companyCore(raw) || raw.trim();
+}
+
+export interface CompanyIdentity {
+  /** the key every name of one company shares (normalizeCompany) */
+  key: string;
+  /** the company's own site, when the whole name is one ("tryclean.ai") */
+  domain?: string;
+  /**
+   * A site's name without its try/get/use/join/with/hey prefix ("tryclean.ai" gives "clean"). Only the student's own
+   * companies can say it is the same company (companyKeyResolver), never this name on its own.
+   */
+  unprefixed?: string;
+  /** the key without a last word "ai" ("Character AI" gives "character"), again only among the student's companies */
+  withoutAi?: string;
+}
+
+/** The key of a name already cleaned of brackets and programs: legal suffixes, articles, generic tails, aliases. */
+function companyKeyOf(text: string): string {
+  let s = stripDiacritics(text)
     .toLowerCase()
     .replace(/\([^)]*\)/g, ' ');
   s = s
@@ -541,6 +682,122 @@ export function normalizeCompany(raw: string | undefined | null): string {
     tokens.pop();
   const core = tokens.join(' ');
   return alias(core) ?? (core.replace(/[\s&]/g, '') ? core : legal);
+}
+
+/**
+ * What identifies a company in a name (normalizeCompany's key, and what may join it to another name). Brackets,
+ * accelerator and batch segments and dangling joiners never count; a bare domain is the company named by its stem
+ * ("clean.so" is Clean). A site's try/get/use prefix and a last word "AI" are offered, never applied: only the
+ * student's own list of companies can say "tryclean.ai" is their Clean (companyKeyResolver).
+ */
+export function companyIdentity(raw: string | undefined | null): CompanyIdentity {
+  if (!raw) return { key: '' };
+  const core = stripDiacritics(companyCore(raw)).toLowerCase();
+  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ''));
+  if (site) {
+    // a one- or two-letter stem names nothing on its own: "x.ai" is xAI, not X
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, '')}` : site.stem;
+    const key = companyKeyOf(stem.replace(/-/g, ' '));
+    const pre = SITE_PREFIX.exec(site.stem);
+    const unprefixed = pre ? companyKeyOf(pre[2]!.replace(/-/g, ' ')) : undefined;
+    return { key, domain: site.domain, ...(unprefixed && unprefixed !== key ? { unprefixed } : {}) };
+  }
+  const key = companyKeyOf(core) || companyKeyOf(raw);
+  const ai = / ai$/.exec(key);
+  return { key, ...(ai && ai.index > 0 ? { withoutAi: key.slice(0, ai.index) } : {}) };
+}
+
+/**
+ * The key every name of one company shares: lower case, no accents, legal suffixes, articles and generic tails ("&
+ * Company", "Group") dropped, well-known aliases joined (BCG, J.P. Morgan), brackets, accelerator segments and batches
+ * dropped ("Clean • YC F26", "Clean (YC W24)" and "Clean YC F26" are all "clean"), and a bare domain read as its stem
+ * ("clean.so" is "clean"). It reads one name alone: "tryclean.ai" stays "tryclean" (companyKeyResolver joins it to the
+ * student's Clean).
+ */
+export function normalizeCompany(raw: string | undefined | null): string {
+  return companyIdentity(raw).key;
+}
+
+const joinable = (k: string) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
+
+/** A company's name, with the sites its organisation is known by when there are any. */
+export type CompanyNameInput =
+  | string
+  | { name: string | undefined | null; domains?: readonly string[] }
+  | undefined
+  | null;
+
+/**
+ * One student's companies: each name to the key it shares with the other names of the same company. On top of
+ * normalizeCompany, a site's name with a try/get/use/join/with/hey prefix ("tryclean.ai") is the company the rest of
+ * it names when the student has one by that name ("Clean") and none by the whole stem ("Tryclean"); a name ending in
+ * "AI" is the company without it when the student has that one; a site an organisation lists among its domains is
+ * that organisation. Placeholders ("Stealth") and names too plain ("Labs") never join, and "google.com" is always
+ * Google.
+ */
+export function companyKeyResolver(
+  names: Iterable<CompanyNameInput>,
+): (raw: string | undefined | null) => string {
+  const all = new Set<string>();
+  const plain = new Set<string>();
+  const bySite = new Map<string, string>();
+  const ids = new Map<string, CompanyIdentity>();
+  const identity = (raw: string) => {
+    let id = ids.get(raw);
+    if (!id) ids.set(raw, (id = companyIdentity(raw)));
+    return id;
+  };
+  for (const n of names) {
+    const name = typeof n === 'string' ? n : n?.name;
+    if (!name) continue;
+    const id = identity(name);
+    if (!id.key) continue;
+    all.add(id.key);
+    if (!id.domain) plain.add(id.key);
+    if (n && typeof n === 'object')
+      for (const d of n.domains ?? []) {
+        const site = bareDomain(d.toLowerCase());
+        if (site && !bySite.has(site.domain)) bySite.set(site.domain, id.key);
+      }
+  }
+  const canonical = (id: CompanyIdentity): string => {
+    if (!id.key) return '';
+    const listed = id.domain ? bySite.get(id.domain) : undefined;
+    if (listed) return listed;
+    if (id.unprefixed && !plain.has(id.key) && all.has(id.unprefixed) && joinable(id.unprefixed))
+      return id.unprefixed;
+    if (id.withoutAi && all.has(id.withoutAi) && joinable(id.withoutAi)) return id.withoutAi;
+    return id.key;
+  };
+  const out = new Map<string, string>();
+  return (raw) => {
+    if (!raw) return '';
+    let k = out.get(raw);
+    if (k === undefined) out.set(raw, (k = canonical(identity(raw))));
+    return k;
+  };
+}
+
+type NamedOrg = { name: string; domains?: readonly string[] };
+const resolverByOrgs = new WeakMap<
+  object,
+  { size: number; resolve: (raw: string | undefined | null) => string }
+>();
+/**
+ * companyKeyResolver over an organisation table, made once per table and again when it grows (the Map, the routes
+ * and the lists all ask for it, often per person).
+ */
+export function orgKeyResolver(
+  orgs: ReadonlyMap<string, NamedOrg> | readonly NamedOrg[],
+): (raw: string | undefined | null) => string {
+  const size = Array.isArray(orgs) ? orgs.length : (orgs as ReadonlyMap<string, NamedOrg>).size;
+  const hit = resolverByOrgs.get(orgs);
+  if (hit && hit.size === size) return hit.resolve;
+  const resolve = companyKeyResolver(
+    Array.isArray(orgs) ? orgs : (orgs as ReadonlyMap<string, NamedOrg>).values(),
+  );
+  resolverByOrgs.set(orgs, { size, resolve });
+  return resolve;
 }
 
 export function initials(name: string): string {
