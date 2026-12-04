@@ -45,6 +45,7 @@ import {
   messageIdTokens,
 } from '../integrations/google';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { forgetNoteLimit, rememberNoteLimit } from './blankRequest';
 import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
@@ -55,6 +56,7 @@ import {
   type LinkedInBlock,
   linkedinSendError,
   NOT_CONNECTED_CODE,
+  requestTrouble,
 } from './linkedinSendWords';
 import { mailAddress } from './mailAddress';
 import { scheduleChatAt, upcomingMeeting } from './move';
@@ -793,6 +795,9 @@ async function sendLinkedInOnServer(
     }
     // an intro ask goes alone, and the note to forward waits as a second message for its own tap
     if (note) await queueNoteMessage(user, msg, note, now);
+    // a note went with a request: this month's notes are not used up after all (a new month, or Premium)
+    const to = await db.people.get(msg.personId);
+    if (to && (await connectionNoteFor(msg, to))) await forgetNoteLimit(user.id);
     return { ok: true, status: 'sent' };
   }
   // LinkedIn was busy and the server tries once more in a minute, inside the window this tap covers
@@ -813,6 +818,8 @@ async function sendLinkedInOnServer(
     return { ok: false, error: LINKEDIN_BLOCKS[block].text, linkedin: block };
   }
   const error = linkedinSendError(code, body.length);
+  // this month's notes are used up: the card offers the request with no note, and so does the next note
+  if (requestTrouble(code) === 'note_limit') await rememberNoteLimit(user.id, now);
   if (mine) await settle({ status: 'failed', sendAt: undefined, error });
   else await db.outbound.update(msg.id, { error });
   return { ok: false, error };
@@ -1956,7 +1963,12 @@ async function deliverLinkedIn(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const invite = await connectionNoteFor(msg, person);
   const r = await sendLinkedInLive(user, person, msg.bodyFinal!, invite);
-  if (!r.ok) return fail(r.error);
+  if (!r.ok) {
+    // this month's notes are used up: the next note offers the request with no note first
+    if (r.code === 'note_limit') await rememberNoteLimit(user.id, now);
+    return fail(r.error);
+  }
+  if (invite) await forgetNoteLimit(user.id);
   try {
     await finalizeSent(user, msg, { providerMessageId: r.messageId, providerThreadId: r.chatId }, now);
   } catch (e) {

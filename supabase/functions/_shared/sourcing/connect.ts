@@ -3,9 +3,16 @@
  *
  * The student pressed Connect on a row. That click is their approval of one thing: one LinkedIn connection request,
  * with no note, from their own LinkedIn. So this saves the person to People exactly as /source/add does (`addSourced`),
- * sends that one request, and puts their chat where a sent request belongs (`outreach_sent`, the stage a draft sent
- * as a connection note reaches). Nothing else goes: no message, no draft, no follow-up. A request is not a message, so
- * the chat gets no `lastOutboundAt`, which is what the bump and "no response" timers count from.
+ * sends that one request, and puts their chat in Warming up with the request on it (`connectionRequestedAt`): no
+ * message has gone, so it is not "First message sent". Nothing else goes: no message, no draft, no follow-up. A
+ * request is not a message, so the chat gets no `lastOutboundAt`, which is what the bump and "no response" timers
+ * count from.
+ *
+ * `keep` (with a person already in People): the same one request, pressed on a LinkedIn note a free account could not
+ * send ("Send a request without a note"). The note is kept as the student's draft, marked DRAFT_AFTER_ACCEPT: it waits
+ * in Drafts and becomes a ready message when they accept (sending/requests.ts readyAfterAccept). It is kept when the
+ * request went, when one was already out (nothing is sent twice), or when it may have gone. Nothing sends on its own:
+ * the student sends the message once they accept.
  *
  * It acts only through the student's own row in orbit.integration_accounts (provider linkedin, active). The Unipile
  * key is shared with another product, so nothing here lists accounts or touches a webhook: the two calls it can make
@@ -22,16 +29,20 @@
  * the answer says why in words the screen shows as they are. The owner's `sends` stop button (switches.ts) stops it
  * too: the person is saved, nothing is asked of LinkedIn, and a later click can send.
  */
+
+import { DRAFT_ACCEPTED, DRAFT_AFTER_ACCEPT } from '@orbit/core/linkedin/afterAccept';
 import { looksLikeMinor } from '@orbit/core/safety/rules';
 import {
   SOURCE_CONNECT_REASONS,
   type SourceConnectCode,
+  type SourceConnectRequest,
   type SourceConnectResponse,
 } from '@orbit/core/server/api';
 import type { CoffeeChat } from '@orbit/core/types';
 import { HttpError } from '../http.ts';
 import { iso } from '../rows.ts';
-import { inviteCapReached, STUCK_SENDING_MS } from '../sending/send.ts';
+import { requestTargets } from '../sending/requests.ts';
+import { inviteCapReached, keepWrittenDraft, STUCK_SENDING_MS } from '../sending/send.ts';
 import { linkedinInvite } from '../sending/transport.ts';
 import type { Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
@@ -86,12 +97,13 @@ type PersonRow = {
 export async function connectSourced(
   s: Services,
   userId: string,
-  who: { recommendationId?: string; personId?: string },
+  who: { recommendationId?: string; personId?: string; keep?: SourceConnectRequest['keep'] },
 ): Promise<SourceConnectResponse> {
   const db = s.db;
   const now = s.now();
   if (!who.recommendationId === !who.personId)
     throw new HttpError(400, 'bad_request', 'send one of recommendationId or personId');
+  if (who.keep && !who.personId) throw new HttpError(400, 'bad_request', 'keep goes with personId');
 
   // 1. saved first, whatever happens next: the same code as Save
   let person: SourceConnectResponse['person'];
@@ -128,12 +140,40 @@ export async function connectSourced(
       chatId: open?.id ?? (await ensureChat(db, userId, p.id, null, now)),
     };
   }
+  // the note the student kept for after they accept: their own draft, saved before anything is asked of LinkedIn
+  const keepId = who.keep ? await keepNote(s, userId, who.personId!, person.id, who.keep) : undefined;
+  /** the note waits for them to accept, or is ready now because they already are a connection */
+  const keepAs = async (
+    mark: typeof DRAFT_AFTER_ACCEPT | typeof DRAFT_ACCEPTED,
+    /** the chat is moved here too (a request already out); a request sent on this call moved it already */
+    chat = true,
+  ): Promise<boolean> => {
+    if (!keepId) return false;
+    const [d] = await db.sql<{ id: string }>`
+      update orbit.drafts set status = 'draft', error = ${mark}, body = ${who.keep!.body}, send_at = null,
+                              cancel_reason = null, updated_at = ${now}::timestamptz
+       where id = ${keepId}::uuid and user_id = ${userId}::uuid and status in ('draft', 'failed', 'cancelled')
+      returning id`;
+    if (d && chat && mark === DRAFT_AFTER_ACCEPT) await afterRequest(s, userId, person.chatId, now);
+    return !!d;
+  };
   const saved = (code: SourceConnectCode, reason = SOURCE_CONNECT_REASONS[code]): SourceConnectResponse => ({
     person,
     sent: false,
     code,
     reason,
   });
+  /** not sent on this call, with the note kept when a request is out (or may be) or they are connected already */
+  const notSent = async (code: SourceConnectCode, reason?: string): Promise<SourceConnectResponse> => {
+    const mark =
+      code === 'already_requested' || code === 'unconfirmed'
+        ? DRAFT_AFTER_ACCEPT
+        : code === 'already_connected'
+          ? DRAFT_ACCEPTED
+          : undefined;
+    const kept = mark ? await keepAs(mark) : false;
+    return { ...saved(code, reason), ...(kept ? { kept } : {}) };
+  };
 
   // 2. who they are, and whether a request may go to them at all
   const [p] = await db.sql<PersonRow>`
@@ -145,14 +185,11 @@ export async function connectSourced(
     return saved('minor');
   const memberId = p.linkedin_member_id ?? found.memberId ?? null;
   if (!memberId && !p.linkedin_slug) return saved('no_profile');
-  if (p.linkedin_connected_on || found.degree === 1) return saved('already_connected');
+  if (p.linkedin_connected_on || found.degree === 1) return notSent('already_connected');
 
   // 3. a request already asked for: nothing is sent twice
   // who on LinkedIn the marker names: their profile name when Orbit has it, else their member id
-  const targets = [
-    ...(p.linkedin_slug ? [`in:${p.linkedin_slug.trim().toLowerCase()}`] : []),
-    ...(memberId ? [`id:${memberId}`] : []),
-  ];
+  const targets = requestTargets(p.linkedin_slug, memberId);
   const target = targets[0]!;
   const [had] = await db.sql<{ status: string; created_at: Date }>`
     select status, created_at from orbit.linkedin_connects
@@ -162,7 +199,7 @@ export async function connectSourced(
     // a row still `sending` long after its claim was left by a call that died mid-send: it may have gone
     const stuck =
       had.status === 'sending' && now.getTime() - new Date(had.created_at).getTime() > STUCK_SENDING_MS;
-    return saved(had.status === 'unconfirmed' || stuck ? 'unconfirmed' : 'already_requested');
+    return notSent(had.status === 'unconfirmed' || stuck ? 'unconfirmed' : 'already_requested');
   }
 
   // 4. the student's own LinkedIn, and only that
@@ -185,7 +222,7 @@ export async function connectSourced(
     values (${userId}::uuid, ${target}, ${p.id}::uuid, 'sending', ${now}::timestamptz)
     on conflict (user_id, target) do nothing
     returning target`;
-  if (!claim) return saved('already_requested');
+  if (!claim) return notSent('already_requested');
   const mark = (status: 'sent' | 'unconfirmed', invitationId: string | null = null) =>
     db.sql`
       update orbit.linkedin_connects
@@ -224,7 +261,7 @@ export async function connectSourced(
         error: out.error,
         chatId: person.chatId,
       });
-      return saved('unconfirmed');
+      return notSent('unconfirmed');
     }
     const code = codeOf(out.error);
     // a request the student sent on LinkedIn itself is waiting: the marker says so from now on
@@ -235,7 +272,7 @@ export async function connectSourced(
       code,
       chatId: person.chatId,
     });
-    return saved(
+    return notSent(
       code,
       code === 'already_requested'
         ? 'LinkedIn says you already have a connection request out to them. Saved to People.'
@@ -248,14 +285,48 @@ export async function connectSourced(
   // `linkedin.invite` is the row the invite caps count, whoever sent the request
   await audit(s, userId, 'linkedin.invite', p.id, {
     at: iso(now),
-    via: 'source.connect',
+    via: keepId ? 'note.kept' : 'source.connect',
     note: false,
     chatId: person.chatId,
     ...(who.recommendationId ? { recommendationId: who.recommendationId } : {}),
     ...(out.invitationId ? { invitationId: out.invitationId } : {}),
+    ...(keepId ? { draftId: keepId } : {}),
   });
   await afterRequest(s, userId, person.chatId, now);
-  return { person, sent: true };
+  const kept = await keepAs(DRAFT_AFTER_ACCEPT, false);
+  return { person, sent: true, ...(kept ? { kept } : {}) };
+}
+
+/**
+ * The student's note, kept as their draft before the request goes: one Orbit wrote is the draft it already is, one
+ * the student wrote in the browser is saved under its id now (their tap is the confirmation, as for a send). Only a
+ * LinkedIn draft of theirs, to this person, that has not gone, can be kept; anything else is a 409.
+ */
+async function keepNote(
+  s: Services,
+  userId: string,
+  askedFor: string,
+  personId: string,
+  keep: NonNullable<SourceConnectRequest['keep']>,
+): Promise<string> {
+  const db = s.db;
+  await keepWrittenDraft(db, userId, {
+    draftId: keep.draftId,
+    write: { personId: askedFor, kind: keep.kind, channel: 'linkedin' },
+    confirm: true,
+    body: keep.body,
+  });
+  const [d] = await db.sql<{ id: string; person_id: string; channel: string; status: string }>`
+    select id, person_id, channel, status from orbit.drafts
+     where id = ${keep.draftId}::uuid and user_id = ${userId}::uuid`;
+  if (
+    !d ||
+    d.channel !== 'linkedin' ||
+    ![askedFor, personId].includes(d.person_id) ||
+    !['draft', 'failed', 'cancelled'].includes(d.status)
+  )
+    throw new HttpError(409, 'draft_not_keepable', 'That message cannot be kept for later.');
+  return d.id;
 }
 
 async function audit(
@@ -271,8 +342,9 @@ async function audit(
 }
 
 /**
- * The chat after a request went: `outreach_sent` when it stood at "to contact" or warming (a chat further on stays
- * where it is), LinkedIn as its channel, and when the request went.
+ * The chat after a request went: Warming up when it stood at "to contact" (a chat further on stays where it is: a
+ * request is not a message, so it is not "First message sent", and no bump timer starts), LinkedIn as its channel,
+ * and when the request went (kept from the first time, for a request that was already out).
  */
 async function afterRequest(s: Services, userId: string, chatId: string, now: Date) {
   const db = s.db;
@@ -282,9 +354,10 @@ async function afterRequest(s: Services, userId: string, chatId: string, now: Da
   const early = ['identified', 'warming'].includes(c.stage);
   const data: Partial<CoffeeChat> = {
     ...(c.data ?? {}),
-    connectionRequestedAt: now.toISOString(),
+    connectionRequestedAt: c.data?.connectionRequestedAt ?? now.toISOString(),
     ...(early || !c.data?.outreachChannel ? { outreachChannel: 'linkedin' as const } : {}),
   };
   await db.sql`update orbit.chats set data = ${data}::jsonb where id = ${chatId}::uuid`;
-  if (early) await moveChat(db, userId, chatId, 'outreach_sent', 'connection request sent', now, 'user');
+  if (c.stage === 'identified')
+    await moveChat(db, userId, chatId, 'warming', 'connection request sent', now, 'user');
 }

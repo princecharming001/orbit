@@ -3,14 +3,17 @@
  *   POST /source/search {goalId?, purpose, query?, homeCity?, filters?, limit?}  → {batchId, results, unconfigured, relaxed}
  *   POST /source/add {recommendationIds, pipeline?}                   → {people: [{id, displayName, chatId?}]}
  *        pipeline false saves to People only: no chat is opened, so nobody lands on the pipeline
- *   POST /source/connect {recommendationId} | {personId}              → {person: {id, displayName, chatId}, sent, code?, reason?}
+ *   POST /source/connect {recommendationId} | {personId, keep?}       → {person: {id, displayName, chatId}, sent, code?, reason?, kept?}
+ *                                                                       keep {draftId, body, kind}: the LinkedIn note waits
+ *                                                                       for them to accept (a request with no note goes)
  *        saves them as /source/add does, then one LinkedIn connection request with no note from the student's own
  *        LinkedIn, once per person; whatever stops the request, they are saved and `reason` says why (connect.ts)
  *   POST /source/email {recommendationId} | {personId}                → {email?, emailConfidence?, emailStatus}
  *        one person's address looked up on demand (plan 35 C3): a search no longer pays for everyone's. Answers
  *        within EMAIL_LOOKUP_DEADLINE_MS, under the browser's own wait: 'could not check' when the providers are slow
  */
-import type { SourceSearchRequest } from '@orbit/core/server/api';
+import type { SourceConnectRequest, SourceSearchRequest } from '@orbit/core/server/api';
+import type { MessageKind } from '@orbit/core/types';
 import { badRequest, json } from '../../_shared/http.ts';
 import { connectSourced } from '../../_shared/sourcing/connect.ts';
 import {
@@ -20,7 +23,7 @@ import {
 } from '../../_shared/sourcing/ondemand.ts';
 import { addSourced, runSourcing } from '../../_shared/sourcing/run.ts';
 import type { Ctx, Route } from '../api.ts';
-import { body, optUuid } from './body.ts';
+import { body, optUuid, UUID } from './body.ts';
 
 const list = (v: unknown, key: string): string[] | undefined => {
   if (v === undefined) return undefined;
@@ -108,7 +111,29 @@ async function connect(ctx: Ctx): Promise<Response> {
   const recommendationId = optUuid(b, 'recommendationId');
   const personId = optUuid(b, 'personId');
   if (!recommendationId === !personId) throw badRequest('send one of recommendationId or personId');
-  return json(200, await connectSourced(ctx.services(), ctx.userId!, { recommendationId, personId }));
+  const keep = keptNote(b.keep);
+  if (keep && !personId) throw badRequest('keep goes with personId');
+  return json(
+    200,
+    await connectSourced(ctx.services(), ctx.userId!, {
+      recommendationId,
+      personId,
+      ...(keep ? { keep } : {}),
+    }),
+  );
+}
+
+/** `keep` on a Connect: the LinkedIn note kept as the message for after they accept ({draftId, body, kind}). */
+function keptNote(v: unknown): SourceConnectRequest['keep'] {
+  if (v === undefined || v === null) return undefined;
+  const k = v as Record<string, unknown>;
+  if (typeof k !== 'object' || Array.isArray(k)) throw badRequest('keep is {draftId, body, kind}');
+  if (typeof k.draftId !== 'string' || !UUID.test(k.draftId)) throw badRequest('keep.draftId is a draft id');
+  if (typeof k.body !== 'string' || !k.body.trim() || k.body.length > 20_000)
+    throw badRequest('keep.body must be the message, at most 20,000 characters');
+  if (typeof k.kind !== 'string' || !/^[a-z_]{2,40}$/.test(k.kind))
+    throw badRequest('keep.kind is a message kind');
+  return { draftId: k.draftId, body: k.body, kind: k.kind as MessageKind };
 }
 
 async function email(ctx: Ctx): Promise<Response> {

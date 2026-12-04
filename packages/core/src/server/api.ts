@@ -293,6 +293,12 @@ export interface SourceConnectRequest {
   recommendationId?: string;
   /** someone already in the student's People */
   personId?: string;
+  /**
+   * With `personId`: the student's LinkedIn note, kept as the message to send once they accept. A free account can
+   * put a note on only a few requests a month, so the request goes with no note and the words wait in Drafts
+   * (`DRAFT_AFTER_ACCEPT`). `draftId` is the draft's server id; `body` is the words as the student left them.
+   */
+  keep?: { draftId: string; body: string; kind: MessageKind };
 }
 /** Why a connection request did not go on this call; the person is saved either way. */
 export type SourceConnectCode =
@@ -328,6 +334,8 @@ export interface SourceConnectResponse {
   code?: SourceConnectCode;
   /** why it did not go, in words the row or a toast shows as they are */
   reason?: string;
+  /** the note from `keep` now waits for them to accept (a request went, or one was already out) */
+  kept?: boolean;
 }
 /**
  * The words for each reason a connection request did not go. Every one says what happened to the person too: they are

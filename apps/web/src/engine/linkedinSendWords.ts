@@ -68,6 +68,31 @@ export function blockForStatus(status: string | undefined): LinkedInBlock | unde
 /** The server's code for a send that found no LinkedIn linked. */
 export const NOT_CONNECTED_CODE = 'linkedin_not_connected';
 
+/**
+ * A connection note LinkedIn refused for a limit. A free account can add a note to only a few requests a month, and
+ * LinkedIn answers the same way for that and for its weekly limit on requests, so the words say what is most likely
+ * and the card offers the request with no note (which also tells the two apart: if that one is refused too, it was
+ * the weekly limit).
+ */
+export const NOTE_LIMIT_CODE = 'linkedin_note_limit';
+export const NOTE_LIMIT_TEXT =
+  'LinkedIn did not take the note. Free accounts can add a note to only a few requests a month.';
+/** A request from the student to them is already waiting: no second one goes. */
+export const ALREADY_INVITED_CODE = 'linkedin_already_invited';
+export const ALREADY_INVITED_TEXT = 'You already have a request out to them. LinkedIn takes no second one.';
+
+/**
+ * What a kept send error says about the request, read from the server's code or from the sentence this browser kept
+ * for it: the note limit, a request already waiting, or neither.
+ */
+export function requestTrouble(
+  error: string | null | undefined,
+): 'note_limit' | 'already_invited' | undefined {
+  if (error === NOTE_LIMIT_CODE || error === NOTE_LIMIT_TEXT) return 'note_limit';
+  if (error === ALREADY_INVITED_CODE || error === ALREADY_INVITED_TEXT) return 'already_invited';
+  return undefined;
+}
+
 /** Why the server's LinkedIn send did not go, for the student. */
 export function linkedinSendError(code: string | null | undefined, length?: number): string {
   if (code === 'linkedin_note_too_long')
@@ -103,6 +128,10 @@ export function linkedinSendError(code: string | null | undefined, length?: numb
   if (code === 'sends_paused' || code === 'auto_sends_paused')
     return 'Sending is paused by Orbit for a moment. Your message is kept and will go out.';
   if (code === 'unipile_unconfigured') return 'Orbit cannot send LinkedIn messages right now.';
+  if (code === NOTE_LIMIT_CODE) return NOTE_LIMIT_TEXT;
+  if (code === ALREADY_INVITED_CODE) return ALREADY_INVITED_TEXT;
+  if (code === 'linkedin_invite_limit')
+    return 'LinkedIn says you have sent too many connection requests for now. Try again in a few days.';
   if (code?.startsWith('unipile_4'))
     return 'LinkedIn would not take this message. They may have a pending request from you, or limit who can message them.';
   return 'LinkedIn did not take it just now. Try again in a moment.';

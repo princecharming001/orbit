@@ -923,8 +923,9 @@ export interface CoffeeChat {
   /** when the referrer introduced the student to this person by email (the chat was opened from that intro) */
   introducedAt?: string;
   /**
-   * when a LinkedIn connection request with no note went to them from Connect in a people search; until they accept
-   * (the person then has `linkedinConnectedOn`) the request is waiting
+   * when a LinkedIn connection request went to them from Orbit (Connect in a people search, a request sent without a
+   * note while the note waits for after they accept, or a note sent as a request); until they accept (the person then
+   * has `linkedinConnectedOn`) the request is waiting and no second one is offered
    */
   connectionRequestedAt?: string;
   priority: 1 | 2 | 3;
