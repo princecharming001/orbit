@@ -3,6 +3,7 @@ import { buildUserContext, loadUserRow } from '../../functions/_shared/compose/c
 import { embeddable, keywordScore } from '../../functions/_shared/memory/memory.ts';
 import {
   addPerson,
+  addTie,
   anthropic,
   api,
   DAY,
@@ -118,6 +119,77 @@ describe('scores', () => {
       strength: number;
     }>`select strength from orbit.people where id = ${p}::uuid`;
     expect(row!.strength).toBeCloseTo(0.7);
+  });
+
+  it('explain names who they are close to, with ids and full names, read live and for one person', async () => {
+    const call = api(t, fakeNet());
+    const { userId, token } = await signedInUser(t);
+    const dana = await addPerson(t, userId, { name: 'Dana Ortiz', score: 34 });
+    const kevin = await addPerson(t, userId, { name: 'Kevin Wu', score: 80 });
+    const chris = await addPerson(t, userId, { name: 'Christopher Lee', score: 60 });
+    const akhil = await addPerson(t, userId, { name: 'Akhil Rao', score: 50 });
+    const zed = await addPerson(t, userId, { name: 'Zed Park', score: 40 });
+    // all tied to Dana by a routable tie
+    for (const [p, kind] of [
+      [kevin, 'email_exchange'],
+      [chris, 'meeting_coattendee'],
+      [akhil, 'linkedin_mutual'],
+      [zed, 'introduced_by'],
+    ] as const)
+      await addTie(t, userId, dana, p, kind, 0.5, 0.9);
+    // never named: hidden, merged away, deleted, not listed, no score, a tie that is not knowing each other, an
+    // excluded tie kind, known only from a source out of use, and the student themselves
+    const hidden = await addPerson(t, userId, { name: 'Hana Hidden', score: 95 });
+    const merged = await addPerson(t, userId, { name: 'Mia Merged', score: 94 });
+    const deleted = await addPerson(t, userId, { name: 'Del Deleted', score: 93 });
+    const unlisted = await addPerson(t, userId, { name: 'Una Listed', score: 92 });
+    const zero = await addPerson(t, userId, { name: 'Nell Zero', score: 0 });
+    const colleague = await addPerson(t, userId, { name: 'Colin Work', score: 91 });
+    const insta = await addPerson(t, userId, { name: 'Ada Insta', score: 90 });
+    const only = await addPerson(t, userId, { name: 'Ivy Only', score: 89 });
+    const [self] = await t.db.sql<{ id: string }>`
+      select id from orbit.people where user_id = ${userId}::uuid and is_self`;
+    await t.db.sql`
+      insert into orbit.tie_scores (user_id, person_id, score, band, features, contributions, explanation, model_version)
+      values (${userId}::uuid, ${self!.id}::uuid, 99, 'close', '{}'::jsonb, '{}'::jsonb, ${['x']}::text[], 'tie-v2')`;
+    for (const p of [hidden, merged, deleted, unlisted, zero, only, self!.id])
+      await addTie(t, userId, dana, p, 'email_exchange', 0.5, 0.9);
+    await addTie(t, userId, dana, colleague, 'same_current_company', 0.5, 0.9);
+    await addTie(t, userId, dana, insta, 'instagram_mutual', 0.5, 0.9);
+    await t.db.sql`update orbit.people set hidden_at = now() where id = ${hidden}::uuid`;
+    await t.db.sql`update orbit.people set merged_into = ${kevin}::uuid where id = ${merged}::uuid`;
+    await t.db.sql`update orbit.people set deleted_at = now() where id = ${deleted}::uuid`;
+    await t.db.sql`update orbit.people set listed = false where id = ${unlisted}::uuid`;
+    await t.db.sql`update orbit.people set sources = ${['instagram']}::text[] where id = ${only}::uuid`;
+    // someone else's person tied to Dana in another student's records is not read
+    const other = await signedInUser(t);
+    const stranger = await addPerson(t, other.userId, { name: 'Sid Stranger', score: 99 });
+    await addTie(t, other.userId, dana, stranger, 'email_exchange', 0.5, 0.9);
+
+    type Explain = { explanation: string[]; closeTo?: { id: string; name: string }[] };
+    const ex = await call<Explain>('/scores/explain', token, { personId: dana });
+    expect(ex.status).toBe(200);
+    expect(ex.body.closeTo).toEqual([
+      { id: kevin, name: 'Kevin Wu' },
+      { id: chris, name: 'Christopher Lee' },
+      { id: akhil, name: 'Akhil Rao' },
+    ]);
+    // the stored sentences are not touched by it
+    expect(ex.body.explanation).toEqual(['You email each other']);
+
+    // read live: when Kevin is set aside the next one comes in, with no rescore
+    await t.db.sql`update orbit.people set hidden_at = now() where id = ${kevin}::uuid`;
+    const again = await call<Explain>('/scores/explain', token, { personId: dana });
+    expect(again.body.closeTo?.map((p) => p.name)).toEqual(['Christopher Lee', 'Akhil Rao', 'Zed Park']);
+
+    // a person nothing ties to: an empty list, and the score still answers
+    const loner = await addPerson(t, userId, { name: 'Lou Loner', score: 20 });
+    const none = await call<Explain>('/scores/explain', token, { personId: loner });
+    expect(none.status).toBe(200);
+    expect(none.body.closeTo).toEqual([]);
+
+    // the sentence it replaces: words and plain style
+    for (const p of ex.body.closeTo ?? []) expect(p.name).not.toMatch(/[–—!]/);
   });
 
   it('queues score.person when there are no features to re-score from', async () => {

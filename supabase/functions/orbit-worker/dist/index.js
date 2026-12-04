@@ -39378,6 +39378,9 @@ function shareCloseness(score) {
   return 1;
 }
 var plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+var CLOSE_WITH_LIMIT = 3;
+var CLOSE_WITH_PREFIX = "Close with people you're close to (";
+var closeWithLine = (names) => `${CLOSE_WITH_PREFIX}${names.slice(0, CLOSE_WITH_LIMIT).join(", ")})`;
 function ago(days) {
   if (days < 1.5) return "a day";
   if (days < 45) return `${Math.round(days)} days`;
@@ -39425,7 +39428,7 @@ function explainTie(features, facts, weights = TIE_WEIGHTS) {
   if (facts.mutualNames.length)
     topics.push({
       value: c.structural,
-      positive: `Close with people you're close to (${facts.mutualNames.slice(0, 3).join(", ")})`
+      positive: closeWithLine(facts.mutualNames)
     });
   if (facts.linkedin && facts.never)
     topics.push({
@@ -40479,7 +40482,7 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
       if (idSet.has(p2)) push(warmthBy, p2, warmthValue(n.warmth));
   const routable = [...ROUTABLE_TIE_KINDS];
   const mutualRows = await db2.sql`
-    select x.person, x.other, s.score, coalesce(o.first_name, o.display_name) as name
+    select x.person, x.other, s.score, o.display_name as name
       from (select a_person_id as person, b_person_id as other from orbit.ties
              where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and a_person_id = any(${ids}::uuid[])
                and kind <> all(${src.excluded.tieKinds}::text[])

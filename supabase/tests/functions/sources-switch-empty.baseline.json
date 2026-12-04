@@ -7,7 +7,7 @@
         "explanation": [
           "4 messages between you (2 from them)",
           "Usually replies within 24 hours",
-          "Close with people you're close to (Dev)"
+          "Close with people you're close to (Dev Shah)"
         ],
         "features": {
           "engagement": 0,
@@ -37,7 +37,10 @@
       {
         "band": "faint",
         "display_name": "Ben Ortiz",
-        "explanation": ["Close with people you're close to (Cara)", "Connected on LinkedIn, never talked"],
+        "explanation": [
+          "Close with people you're close to (Cara Diaz)",
+          "Connected on LinkedIn, never talked"
+        ],
         "features": {
           "engagement": 0,
           "instagram_follow": 0,
@@ -67,7 +70,7 @@
         "band": "faint",
         "display_name": "Cara Diaz",
         "explanation": [
-          "Close with people you're close to (Ben, Dev)",
+          "Close with people you're close to (Ben Ortiz, Dev Shah)",
           "Connected on LinkedIn, never talked"
         ],
         "features": {
@@ -98,7 +101,7 @@
       {
         "band": "faint",
         "display_name": "Dev Shah",
-        "explanation": ["Close with people you're close to (Ana, Cara)"],
+        "explanation": ["Close with people you're close to (Ana Lopez, Cara Diaz)"],
         "features": {
           "engagement": 0,
           "instagram_follow": 0,

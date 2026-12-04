@@ -93,6 +93,11 @@ export interface GoalsInferResponse {
 export interface ScoreExplainRequest {
   personId: string;
 }
+/** One of the people a person is close to, as the person page links them: their page id and full name. */
+export interface ScoreCloseTo {
+  id: string;
+  name: string;
+}
 export interface ScoreExplainResponse {
   personId: string;
   score: number;
@@ -103,6 +108,12 @@ export interface ScoreExplainResponse {
   computedAt: string;
   /** set when the student's own label overrides the model (§3.5) */
   labelled?: 1 | 2 | 3 | 4 | 5;
+  /**
+   * The person's closest contacts right now, best first (at most 3): the people behind "Close with people you're
+   * close to (...)", with ids so the page can link them. Read when asked, not from the stored sentence, which has no
+   * ids and may hold first names. Absent from an older server.
+   */
+  closeTo?: ScoreCloseTo[];
 }
 /** POST /scores/label */
 export interface ScoreLabelRequest {

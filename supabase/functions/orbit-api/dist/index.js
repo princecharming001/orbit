@@ -21322,6 +21322,7 @@ function shareCloseness(score2) {
   if (score2 >= 40) return 2;
   return 1;
 }
+var CLOSE_WITH_LIMIT = 3;
 
 // supabase/functions/_shared/friends/shares.ts
 function emailHash(email2) {
@@ -42918,7 +42919,28 @@ async function scoreRow(ctx, personId) {
      where ts.user_id = ${ctx.userId}::uuid and ts.person_id = ${personId}::uuid`;
   return r;
 }
-function explainOf(personId, r) {
+async function closeToOf(ctx, personId) {
+  const userId = ctx.userId;
+  const src = await sourcesFor(ctx.db, userId, ctx.offered);
+  const routable = [...ROUTABLE_TIE_KINDS];
+  const rows = await ctx.db.sql`
+    select o.id, o.display_name as name
+      from (select b_person_id as other from orbit.ties
+             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and a_person_id = ${personId}::uuid
+               and kind <> all(${src.excluded.tieKinds}::text[])
+            union
+            select a_person_id from orbit.ties
+             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and b_person_id = ${personId}::uuid
+               and kind <> all(${src.excluded.tieKinds}::text[])) x
+      join orbit.people o on o.id = x.other and o.user_id = ${userId}::uuid and o.merged_into is null
+       and o.deleted_at is null and o.hidden_at is null and o.listed and not o.is_self
+       and orbit.person_in_use(o.sources, o.source_account, ${src.hidden}::text[])
+      join orbit.tie_scores s on s.user_id = ${userId}::uuid and s.person_id = x.other and s.score > 0
+     order by s.score desc, o.display_name, o.id
+     limit ${CLOSE_WITH_LIMIT}::int`;
+  return rows.filter((r) => r.name.trim()).map((r) => ({ id: r.id, name: r.name }));
+}
+function explainOf(personId, r, closeTo2) {
   const contributions = {};
   for (const [k, v] of Object.entries(r.contributions ?? {})) contributions[k] = num(v);
   return {
@@ -42929,7 +42951,8 @@ function explainOf(personId, r) {
     contributions,
     modelVersion: r.model_version,
     computedAt: iso(r.computed_at),
-    ...r.closeness ? { labelled: r.closeness } : {}
+    ...r.closeness ? { labelled: r.closeness } : {},
+    ...closeTo2 ? { closeTo: closeTo2 } : {}
   };
 }
 async function ownPerson(ctx, personId) {
@@ -42940,9 +42963,14 @@ async function ownPerson(ctx, personId) {
 async function explain(ctx) {
   const personId = uuid(await body(ctx), "personId");
   await ownPerson(ctx, personId);
-  const [r] = await Promise.all([scoreRow(ctx, personId), requestReads(ctx.db, ctx.userId, [personId])]);
+  const [r, closeTo2] = await Promise.all([
+    scoreRow(ctx, personId),
+    // the links are a nicety: the score answers without them if this read fails
+    closeToOf(ctx, personId).catch(() => void 0),
+    requestReads(ctx.db, ctx.userId, [personId])
+  ]);
   if (!r) throw new HttpError(404, "not_scored", "this person has no score yet");
-  return json(200, explainOf(personId, r));
+  return json(200, explainOf(personId, r, closeTo2));
 }
 async function label3(ctx) {
   const b = await body(ctx);
