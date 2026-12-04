@@ -17,7 +17,8 @@ test.describe('Prep closes to the page underneath', () => {
     await page.goto('chats');
     await page.getByTestId('chats-prep').first().click();
     await expect(deck(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/chats$/);
+    // the page keeps its own path; the deck and its card ride in the address (audit F-13)
+    await expect(page).toHaveURL(/\/chats\?prep=[^&]+&step=\w+$/);
     await expect(page.getByTestId('chats-page')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(deck(page)).toHaveCount(0);
@@ -44,14 +45,14 @@ test.describe('Prep closes to the page underneath', () => {
     await page.goto('chats');
     await page.getByTestId('chats-week-call').last().getByRole('link').click();
     await expect(deck(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/chats$/);
+    await expect(page).toHaveURL(/\/chats\?prep=/);
     await page.getByTestId('prep-close').click();
     await expect(deck(page)).toHaveCount(0);
 
     await page.goto('inbox');
     await page.getByTestId('coming-up-prep').first().click();
     await expect(deck(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(page).toHaveURL(/\/inbox\?prep=/);
     await page.getByTestId('prep-close').click();
     await expect(deck(page)).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Drafts', level: 1 })).toBeVisible();
@@ -80,11 +81,59 @@ test.describe('Prep closes to the page underneath', () => {
     await expect(brief).toBeVisible({ timeout: 30_000 });
     await brief.getByTestId('brief-open').filter({ hasText: 'Prep' }).first().click();
     await expect(deck(page)).toBeVisible();
-    // still the chat's address: no profile was opened to show it
+    // still the chat's page: no profile was opened to show it
     await expect(page).not.toHaveURL(/\/people\//);
     await page.keyboard.press('Escape');
     await expect(deck(page)).toHaveCount(0);
     await expect(page.getByTestId('chat-thread')).toBeVisible();
     await expect(page.getByTestId('composer-input')).toBeVisible();
+  });
+
+  test('the card is in the address: Next changes it, a reload and a copied link land on it, Back closes once', async ({
+    page,
+  }) => {
+    await loadDemo(page);
+    await page.goto('chats');
+    await page.getByTestId('chats-prep').first().click();
+    await expect(deck(page)).toBeVisible();
+    const opened = await deck(page).getAttribute('data-step');
+    await expect(page).toHaveURL(new RegExp(`/chats\\?prep=[^&]+&step=${opened}$`));
+    // turning cards puts each one in the address, in place of the entry: no history piles up
+    await page.getByTestId('prep-next').click();
+    await page.getByTestId('prep-next').click();
+    const card = await deck(page).getAttribute('data-step');
+    expect(card).not.toBe(opened);
+    await expect(page).toHaveURL(new RegExp(`step=${card}$`));
+    const link = page.url();
+    // a reload keeps the card
+    await page.reload();
+    await expect(deck(page)).toBeVisible({ timeout: 60_000 });
+    await expect(deck(page)).toHaveAttribute('data-step', card!);
+    // a copied link opens the same deck on the same card, in a page of its own
+    const copy = await page.context().newPage();
+    await copy.goto(link);
+    await expect(copy.getByTestId('prep-deck')).toBeVisible({ timeout: 60_000 });
+    await expect(copy.getByTestId('prep-deck')).toHaveAttribute('data-step', card!);
+    await copy.close();
+    // Back closes the deck once, whatever number of cards were turned
+    await page.goBack();
+    await expect(deck(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/chats$/);
+  });
+
+  test('a made-up step in the address opens the deck on its own start, and the address is put right', async ({
+    page,
+  }) => {
+    await loadDemo(page);
+    await page.goto('chats');
+    await page.getByTestId('chats-prep').first().click();
+    await expect(deck(page)).toBeVisible();
+    const href = new URL(page.url());
+    href.searchParams.set('step', 'nonsense');
+    await page.goto(href.pathname.replace(/^\/orbit\//, '') + href.search);
+    await expect(deck(page)).toBeVisible({ timeout: 60_000 });
+    const card = await deck(page).getAttribute('data-step');
+    expect(card).toMatch(/^[a-z_]+$/);
+    await expect(page).toHaveURL(new RegExp(`step=${card}$`));
   });
 });

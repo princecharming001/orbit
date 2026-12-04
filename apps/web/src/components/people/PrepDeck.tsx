@@ -65,6 +65,8 @@ export function PrepDeck({
   timeline,
   items,
   resumeFacets,
+  step,
+  onStep,
   onClose,
 }: {
   person: Person;
@@ -76,6 +78,10 @@ export function PrepDeck({
   timeline: { at: string; text: string }[];
   items: Pick<ActionItem, 'text' | 'status'>[];
   resumeFacets: ResumeFacet[];
+  /** the card the address names (`&step=questions`): a link, a reload or Back puts the deck there */
+  step?: PrepCardKind;
+  /** a card was turned to or opened on: the address says which (audit F-13) */
+  onStep?: (kind: PrepCardKind) => void;
   onClose: () => void;
 }) {
   const { user, goals } = useSession();
@@ -183,12 +189,32 @@ export function PrepDeck({
 
   const count = deck?.cards.length ?? 0;
   const [kind, setKind] = useState<PrepCardKind>();
-  // where the deck opens: the card the student left it on this session, else the deck's own start
+  const stepped = useRef(onStep);
+  stepped.current = onStep;
+  // a card the student turned to, until the address says it too: the address a moment behind never turns the deck back
+  const pending = useRef<PrepCardKind | undefined>(undefined);
+  // where the deck opens: the card the address names, else the card the student left it on this session, else the
+  // deck's own start. The address always ends up naming the card, so a copied link or a reload lands on it.
   useEffect(() => {
-    if (!deck || kind !== undefined) return;
+    if (!deck) return;
+    const named = step && deck.cards.some((c) => c.kind === step) ? step : undefined;
+    if (named) {
+      if (pending.current) {
+        if (named === pending.current) pending.current = undefined;
+        return;
+      }
+      if (named !== kind) setKind(named);
+      return;
+    }
+    if (kind !== undefined) return;
     const saved = readPosition(person.id);
-    setKind(saved && deck.cards.some((c) => c.kind === saved) ? saved : deck.cards[deck.start]?.kind);
-  }, [deck, kind, person.id]);
+    const first = saved && deck.cards.some((c) => c.kind === saved) ? saved : deck.cards[deck.start]?.kind;
+    setKind(first);
+    if (first && stepped.current) {
+      pending.current = first;
+      stepped.current(first);
+    }
+  }, [deck, kind, person.id, step]);
   const found = deck && kind ? deck.cards.findIndex((c) => c.kind === kind) : -1;
   const at = found >= 0 ? found : (deck?.start ?? 0);
   const go = useCallback(
@@ -197,6 +223,10 @@ export function PrepDeck({
       if (!next) return;
       setKind(next.kind);
       writePosition(person.id, next.kind);
+      if (stepped.current) {
+        pending.current = next.kind;
+        stepped.current(next.kind);
+      }
     },
     [deck, count, person.id],
   );
