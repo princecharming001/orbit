@@ -73,7 +73,7 @@ test.describe('Chat home on the real engine (no key)', () => {
     const turn = lastTurn(page);
     // Orbi answers a greeting as a greeting, then the one thing waiting in the account (plan 19)
     await expect(turn).toContainText(/^(hi|hey) Alex\./i, { timeout: 20_000 });
-    await expect(turn).toContainText(/waiting (to hear from )?you/);
+    await expect(turn).toContainText(/\d+ messages? (is|are) waiting for you/);
     const text = (await turn.innerText()).trim();
     expect(text.split(/\s+/).length).toBeLessThan(60);
     await expect(turn.locator('ol, ul, h1, h2, h3, strong')).toHaveCount(0);
