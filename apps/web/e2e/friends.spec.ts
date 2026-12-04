@@ -196,11 +196,8 @@ test.describe('the first friend', () => {
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
     expect(api.state.friends).toHaveLength(0);
     await page.goto('friends');
-    // one plain paragraph above the search, with what stays private and what is shared by default
-    const explain = page.getByTestId('friends-explain');
-    await expect(explain).toBeVisible();
-    await expect(explain).toContainText('Never your emails or notes.');
-    await expect(explain).toContainText('You share no one until you choose.');
+    // no paragraph above the search (the owner asked for it to go)
+    await expect(page.getByTestId('friends-explain')).toHaveCount(0);
     await expect(page.getByTestId('friends-on-orbit').getByTestId('friend-suggestion').first()).toBeVisible();
     // the safe choice is saved before anything goes out, and never "everyone"
     await expect.poll(() => api.state.friendShareMode).toBe('none');
