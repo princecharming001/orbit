@@ -16,6 +16,8 @@ test.describe('a setting, straight from the chat', () => {
       if (!s.target) continue;
       // the phone row is only there with an Orbit account (nothing could be texted from a browser alone)
       if (s.id === 'phone') continue;
+      // the Google row, and the reply-tone switch inside it, are only there when this copy has Google sign-in (this build has none)
+      if (s.id === 'google' || s.id === 'reply-tone') continue;
       const spot = page.locator(`[data-setting-flash="${s.id}"]`);
       await expect(spot, `${s.id} is lit`).toHaveCount(1, { timeout: 8000 });
       // a whole section is taller than the window: its top is what has to be on screen
