@@ -55,7 +55,7 @@ function CloseWithLine({ people }: { people: ScoreCloseTo[] }) {
           {i > 0 && ', '}
           <PersonNameLink
             person={{ id: p.id, displayName: p.name }}
-            className="text-ink"
+            className="whitespace-nowrap text-ink"
             testId="person-score-close-with-name"
           />
         </Fragment>
