@@ -106,6 +106,80 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     await expect(page.getByTestId('scheduled-item')).toHaveCount(0);
   });
 
+  /** The number on the Send button once the messages have all been written. */
+  async function settledCount(page: Page): Promise<number> {
+    const schedule = page.getByTestId('send-many-schedule');
+    const count = async () => Number((await schedule.innerText()).match(/\d+/)?.[0] ?? 0);
+    let n = 0;
+    await expect
+      .poll(
+        async () => {
+          const before = await count();
+          await page.waitForTimeout(1500);
+          n = await count();
+          return before === n && n > 0;
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(true);
+    return n;
+  }
+
+  test('above the goal the confirm has a way out: the first 4, or spread at the goal; Send all stays (V-18)', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    await loadDemo(page);
+    await pickRecruitersOrEveryone(page, 8);
+    const n = await settledCount(page);
+    test.skip(n <= 4, 'the goal is 4 first messages a week; this run found no more than that');
+    await page.getByTestId('send-many-schedule').click();
+    const confirm = page.getByTestId('send-many-confirm');
+    await expect(confirm).toContainText('more than your goal of 4 first messages');
+    await expect(page.getByTestId('send-many-confirm-spread')).toHaveText('Spread them to match my goal');
+    await expect(page.getByTestId('send-many-confirm-first')).toHaveText('Send the first 4');
+    await expect(page.getByTestId('send-many-confirm-send')).toHaveText(`Send all ${n}`);
+    await expect(page.getByTestId('send-many-confirm-not-now')).toHaveText('Not now');
+    // the weeks it takes are read from the plan that would run
+    await expect(confirm).toContainText(/Spread to match your goal, they take about \d+ weeks/);
+    // no dash and no exclamation mark
+    const text = await confirm.innerText();
+    expect(text.split('\n').filter((l) => /[—–]|!(?!=)/.test(l))).toEqual([]);
+    // the first 4 go; the rest stay drafts in the batch, and the page says so
+    await page.getByTestId('send-many-confirm-first').click();
+    await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('send-many-done-note')).toContainText(
+      `The other ${n - 4} are still in this batch. Nothing goes until you send them.`,
+    );
+    await page.getByTestId('send-many-see-queue').click();
+    await expect(page.getByTestId('queue-next')).toHaveText('4 emails scheduled');
+    await expect(page.getByTestId('scheduled-item')).toHaveCount(4);
+  });
+
+  test('"Spread them to match my goal" schedules every email, 4 a week (V-18)', async ({ page }) => {
+    test.setTimeout(180_000);
+    await loadDemo(page);
+    await pickRecruitersOrEveryone(page, 8);
+    const n = await settledCount(page);
+    test.skip(n <= 4, 'the goal is 4 first messages a week; this run found no more than that');
+    await page.getByTestId('send-many-schedule').click();
+    await page.getByTestId('send-many-confirm-spread').click();
+    await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('send-many-done-note')).toContainText(
+      /They go out over about \d+ weeks, 4 a week\./,
+    );
+    await page.getByTestId('send-many-see-queue').click();
+    await expect(page.getByTestId('queue-next')).toHaveText(`${n} emails scheduled`);
+    const items = page.getByTestId('scheduled-item');
+    await expect(items).toHaveCount(n);
+    // a goal of 4 a week is 2 a day at most: the queue lists many days, none of them holding more than 2
+    const perDay = await page
+      .getByTestId('queue-day')
+      .evaluateAll((els) => els.map((e) => e.querySelectorAll('[data-testid="scheduled-item"]').length));
+    expect(perDay.length).toBeGreaterThanOrEqual(Math.ceil(n / 2));
+    expect(Math.max(...perDay)).toBeLessThanOrEqual(2);
+  });
+
   test('people already talking are left out and the page says so; Discard is one click with Undo (PL-1, PL-8)', async ({
     page,
   }) => {

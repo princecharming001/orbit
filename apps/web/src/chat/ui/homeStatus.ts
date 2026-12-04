@@ -1,9 +1,10 @@
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demo';
 import { startWithText } from '../../engine/firstStep';
 import { firstsThisWeek } from '../../engine/today';
-import { readWaiting } from '../../engine/waiting';
+import { readWaiting, waitingCount } from '../../engine/waiting';
 import { googleClientId } from '../../integrations/google';
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
@@ -132,7 +133,10 @@ export function useHomeStatus(): HomeStatus {
   const [status, setStatus] = useState<HomeStatus>(
     () => (userId ? cache.get(userId) : undefined) ?? { ready: false, ...QUIET },
   );
-  // on mount, and each time a turn ends or the history changes
+  // the Drafts badge's own number, live: today's cards are built after the home opens, and the line under the greeting
+  // has to follow the badge, never stay on what the first read saw (audit V-3)
+  const waitingNow = useLiveQuery(async () => (userId ? waitingCount(userId) : 0), [userId]);
+  // on mount, each time a turn ends or the history changes, and whenever the number that is waiting changes
   useEffect(() => {
     if (!userId || thread.running) return;
     let live = true;
@@ -145,6 +149,6 @@ export function useHomeStatus(): HomeStatus {
     return () => {
       live = false;
     };
-  }, [userId, thread.running, thread.historyVersion]);
+  }, [userId, thread.running, thread.historyVersion, waitingNow]);
   return status;
 }

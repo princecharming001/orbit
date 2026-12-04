@@ -7,7 +7,7 @@ import { db } from '../../db/schema';
 import { loadDemo } from '../../engine/demo';
 import { styleTuningLog } from '../../engine/style';
 import { ToastProvider } from '../../ui';
-import { OutreachCoach } from './OutreachCoach';
+import { chipOn, OutreachCoach, toggleChip } from './OutreachCoach';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,6 +59,7 @@ const type = async (host: HTMLElement, words: string) => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
+const pressed = (host: HTMLElement, id: string) => q(host, id)!.getAttribute('aria-pressed');
 const firstLine = (host: HTMLElement) => q(host, 'coach-sample-body')!.textContent!.split('\n')[0];
 const radio = (host: HTMLElement, id: string) => q(host, id)!.getAttribute('aria-checked');
 
@@ -119,8 +120,11 @@ describe('Writing style: the example and the controls that change it', () => {
     await click(q(host, 'style-length-longer'));
     expect(radio(host, 'style-length-longer')).toBe('true');
     expect((await db.styles.get(user.id))!.card.avgMessageWords).toBe(140);
-    expect(words()).toBeGreaterThanOrEqual(standard);
+    // the example is the real draft at that length: longer has more in it, shorter has less (PL-38)
+    expect(words()).toBeGreaterThan(standard);
+    const longer = words();
     await click(q(host, 'style-length-shorter'));
+    expect(words()).toBeLessThan(longer);
     expect(words()).toBeLessThanOrEqual(standard);
     // the same choice again changes nothing, and says so
     await click(q(host, 'style-length-shorter'));
@@ -146,4 +150,40 @@ describe('Writing style: the example and the controls that change it', () => {
     }
     unmount();
   }, 30_000);
+});
+
+describe('Writing style: no jargon, and a chip says when it is on (PL-38)', () => {
+  it('says nothing about Claude beside Length, and the Anything else chips show when they are pressed', async () => {
+    const { host, unmount } = await mount();
+    expect(q(host, 'settings-length')!.textContent).not.toMatch(/Claude/);
+    expect(q(host, 'style-controls')!.textContent).not.toMatch(/Claude/);
+    expect(q(host, 'style-controls')!.textContent).not.toMatch(/[—–!]/);
+    expect(pressed(host, 'coach-chip-different-greeting')).toBe('false');
+    await click(q(host, 'coach-chip-different-greeting'));
+    expect(pressed(host, 'coach-chip-different-greeting')).toBe('true');
+    expect(pressed(host, 'coach-chip-different-sign-off')).toBe('false');
+    await click(q(host, 'coach-chip-different-sign-off'));
+    expect((q(host, 'coach-feedback-input') as HTMLTextAreaElement).value).toBe(
+      'Different greeting, different sign-off',
+    );
+    expect(pressed(host, 'coach-chip-different-sign-off')).toBe('true');
+    // tapping it again takes its words out
+    await click(q(host, 'coach-chip-different-greeting'));
+    expect(pressed(host, 'coach-chip-different-greeting')).toBe('false');
+    expect((q(host, 'coach-feedback-input') as HTMLTextAreaElement).value).toBe('different sign-off');
+    unmount();
+  }, 30_000);
+});
+
+describe('toggleChip', () => {
+  it('adds a chip to what is typed, and takes it out again with its comma', () => {
+    expect(toggleChip('', 'Different greeting')).toBe('Different greeting');
+    expect(toggleChip('never say hi.', 'Get to the ask faster')).toBe('never say hi, get to the ask faster');
+    expect(toggleChip('Different greeting, different sign-off', 'Different sign-off')).toBe(
+      'Different greeting',
+    );
+    expect(toggleChip('Different greeting', 'Different greeting')).toBe('');
+    expect(chipOn('please get to the ask faster', 'Get to the ask faster')).toBe(true);
+    expect(chipOn('', 'Get to the ask faster')).toBe(false);
+  });
 });

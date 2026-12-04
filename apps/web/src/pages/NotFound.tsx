@@ -20,6 +20,23 @@ export function NotFoundPage() {
   );
 }
 
+/**
+ * The same answer for someone signed in, drawn inside the app's own shell: the sidebar and the way back stay where they
+ * were (F-17), so a mistyped /company/zzz does not throw them out to a bare page.
+ */
+export function InShellNotFound() {
+  return (
+    <div className="px-4 md:px-6" data-testid="not-found-page">
+      <NotFound
+        title="We can't find that page"
+        body="The address may be mistyped, or the page may have moved."
+        to="/"
+        linkLabel="Back to Orbit"
+      />
+    </div>
+  );
+}
+
 /** The pages that are plain HTML next to the app (public/privacy, public/terms, public/about), by their names. */
 export const STATIC_PAGES = ['privacy', 'terms', 'about'] as const;
 export type StaticPage = (typeof STATIC_PAGES)[number];

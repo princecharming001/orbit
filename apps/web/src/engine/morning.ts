@@ -49,7 +49,7 @@ import {
   weekStats,
   wroteBack,
 } from './today';
-import { newestCardsBrief, waitingFrom } from './waiting';
+import { newestCardsBrief, waitingFrom, waitingLine } from './waiting';
 
 /** At most this many decisions; the rest wait in Drafts, and the overview and the last slide say how many. */
 export const MORNING_MAX_DECISIONS = 6;
@@ -168,6 +168,23 @@ export async function hasPeopleToBrief(userId: string): Promise<boolean> {
   return !!first;
 }
 
+/**
+ * Whether the brief has anything to say today: a decision, a card Drafts holds, a draft waiting, something worth doing,
+ * or a chat on the calendar. A new account with people and nothing to do is not opened on ("Nothing is waiting on you",
+ * then "You're set for today" is two screens for no news): it waits until there is something to decide.
+ */
+export function deckHasSomething(
+  d: Pick<MorningDeck, 'decisions' | 'moves' | 'moreInDrafts' | 'draftsWithoutCard' | 'stats'>,
+): boolean {
+  return (
+    d.decisions.length > 0 ||
+    d.moves.length > 0 ||
+    d.moreInDrafts > 0 ||
+    (d.draftsWithoutCard ?? 0) > 0 ||
+    d.stats.chatsToday > 0
+  );
+}
+
 /** Today's debrief was seen (finished or closed): it does not come back until tomorrow. */
 export async function markMorningSeen(userId: string, now = new Date()): Promise<void> {
   await db.settings.update(userId, { morningSeenOn: localDay(now) });
@@ -219,17 +236,9 @@ export function morningHeadline(x: {
   ].filter(Boolean);
   const total = x.messages + x.others;
   if (total) {
-    // a batch is one item among the messages: "6 messages and 1 batch to send", the Drafts badge's 7
-    const batches = Math.min(x.batches ?? 0, x.messages);
-    const single = x.messages - batches;
-    const toSend = !batches
-      ? plural(x.messages, 'message')
-      : single
-        ? `${plural(single, 'message')} and ${plural(batches, 'batch', 'batches')}`
-        : plural(batches, 'batch', 'batches');
+    // the same words the chat answer and the brief card use (engine/waiting.ts)
     const parts = [
-      x.messages ? `${toSend} to send` : '',
-      x.others ? `${plural(x.others, 'thing')} to decide` : '',
+      waitingLine({ messages: x.messages, batches: x.batches, decisions: x.others }),
       ...extras,
     ].filter(Boolean);
     const rest = total > x.shown ? ` The first ${x.shown} are here, the rest are in Drafts.` : '';
@@ -528,7 +537,8 @@ export async function morningDeck(
   // them, and they are part of the badge's number
   const draftsWithoutCard = Math.max(0, waiting.count - messages.length);
   const messagesWaiting = waiting.count;
-  const questionsWaiting = nonMessages.length;
+  // the decisions are counted where the messages are (engine/waiting.ts): one number on every screen
+  const questionsWaiting = waiting.decisions.length;
   const peopleCount = people.filter((p) => p.isHuman && !p.hiddenAt).length;
   return {
     greeting: `${partOfDay(now)}, ${user.firstName}`,

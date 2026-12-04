@@ -45,11 +45,13 @@ import { PlatformMark, SocialCheckButton, SocialCheckResult } from '../../../com
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
+import { isMessageSuggestion } from '../../../engine/brief';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
 import { lastTouch as lastTouchOf, lastWarmUpStep, linkedInConnectedWords } from '../../../engine/search';
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
+import { waitingLine } from '../../../engine/waiting';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
@@ -59,11 +61,12 @@ import { rememberPanelResult, resultHref } from '../../panel/results';
 import type { ResultEnvelope, StepRun } from '../../types';
 import { Markdown } from '../Markdown';
 import type { ToolBlock } from '../threadStore';
-import { Choices } from './Choices';
+import { Choices, ChoicesContext } from './Choices';
 import { ClarifyCard } from './Clarify';
 import { companyView } from './companyView';
 import { ChatsCard, WeekCard } from './goalCards';
 import { MessagesCard, readMessages } from './MessagesCard';
+import { NeedsWayCard } from './NeedsWay';
 import { addPicked, askForIntro, type Picked, writeTo } from './next';
 import {
   ClosenessSignal,
@@ -266,7 +269,7 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
     case 'company':
       return <CompanyCard env={env} actions={actions} />;
     case 'settings':
-      return <SettingsCard env={env} />;
+      return <SettingsCard env={env} actions={actions} />;
     case 'setting':
       return <SettingLinkCard env={env} />;
     case 'import':
@@ -441,8 +444,20 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
           {noteFold.more}
         </Section>
       )}
+      {r.ask && <AskOnce ask={r.ask} actions={actions} />}
       <NextSteps steps={steps} send={actions.send} />
     </GlassCard>
+  );
+}
+
+/** The one question under a person just added by hand: its pills while open, then only what was chosen. */
+function AskOnce({ ask, actions }: { ask: NonNullable<PersonView['ask']>; actions: CardActions }) {
+  const { laterUserText } = useContext(ChoicesContext);
+  return (
+    <div data-testid="person-ask">
+      {laterUserText === undefined && <p className="mt-2 text-[13.5px] text-ink">{ask.question}</p>}
+      <Choices options={ask.options} actions={actions} />
+    </div>
   );
 }
 
@@ -1293,7 +1308,11 @@ function openLabel(s: Suggestion): string {
 function BriefReason({ s }: { s: Suggestion }) {
   if (s.kind === 'needs_you') return <AskedLine s={s} />;
   return (
-    <div className="text-[12.5px] text-ink-3 truncate mt-0.5" title={s.reasonText}>
+    // a phone gives the line a second row before it is cut: the date at its end is the part that matters (CA-23)
+    <div
+      className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5"
+      title={s.reasonText}
+    >
       {s.reasonText}
     </div>
   );
@@ -1302,7 +1321,11 @@ function BriefReason({ s }: { s: Suggestion }) {
 function AskedLine({ s }: { s: Suggestion }) {
   const q = useAskedQuestion(s);
   return (
-    <div className="text-[12.5px] text-ink-3 truncate mt-0.5" title={q} data-testid="brief-asked">
+    <div
+      className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5"
+      title={q}
+      data-testid="brief-asked"
+    >
       Asked: "{q}"
     </div>
   );
@@ -1391,9 +1414,10 @@ function briefTitle(summary: string, left: number): string {
 
 /**
  * The day's cards as one compact list, read live from the database; a row opens the full card in place. The title
- * counts today's cards (not the ones that can wait), and the link says how many of them are not listed here: shown
- * plus the link is the title. A question someone asked is never behind the link, since Drafts does not list it: those
- * rows come first and all show.
+ * says what the Drafts badge, the Home line and the morning brief say, from the same count: "6 messages to send, 4
+ * things to decide" (engine/waiting.ts). A thing to decide (a stage to confirm, a question someone asked, a chat to
+ * prep) is not in Drafts, so those rows come first and all show; of the messages the first few show and the link says
+ * how many more are in Drafts: the message rows shown plus the link add up to the messages in the title.
  */
 function BriefCard({ env }: { env: ResultEnvelope }) {
   const { suggestions, ids, todayIds, summary } = readSuggestions(env.data);
@@ -1410,16 +1434,36 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
     (x) => x.status === 'pending' && (!todayIds.length || today.has(x.id)) && !RETIRED_CARD_KINDS.has(x.kind),
   );
   const asks = pending.filter((x) => x.kind === 'needs_you');
-  const rows = [...asks, ...pending.filter((x) => x.kind !== 'needs_you')];
-  const shown = rows.slice(0, Math.max(3, asks.length));
-  const rest = rows.length - shown.length;
-  const { nextUp, waiting, week } = readBriefExtras(env.data);
+  const decisions = [
+    ...asks,
+    ...pending.filter((x) => x.kind !== 'needs_you' && !isMessageSuggestion(x.kind)),
+  ];
+  const messages = pending.filter((x) => isMessageSuggestion(x.kind));
+  const { nextUp, waiting, week, toSend } = readBriefExtras(env.data);
+  // messages with no card here (one started, one opened, a batch) are in the title's count and in Drafts, not in rows
+  const messageCount = messages.length + (toSend?.extra ?? 0);
+  const shownMessages = messages.slice(0, Math.max(2, 3 - decisions.length));
+  const shown = [...decisions, ...shownMessages];
+  const rest = messageCount - shownMessages.length;
   if (!pending.length) return <Summary env={env} />;
+  // first messages and nothing else: Today names who to start with (the summary says it), not how many are waiting
+  const startsWithWho =
+    !decisions.length &&
+    messages.length > 0 &&
+    messages.every((x) => x.kind === 'new_outreach' && !!x.signals?.firstStep) &&
+    /^(Start with|Next:) /.test(summary ?? env.summary);
+  const title =
+    toSend && !startsWithWho
+      ? waitingLine({ messages: messageCount, batches: toSend.batches, decisions: decisions.length }).replace(
+          /^./,
+          (c) => c.toUpperCase(),
+        )
+      : briefTitle(summary ?? env.summary, pending.length);
   return (
     <GlassCard kind="brief">
       <CardHead
         wrap
-        title={<span data-testid="brief-title">{briefTitle(summary ?? env.summary, pending.length)}</span>}
+        title={<span data-testid="brief-title">{title}</span>}
         aside={
           rest > 0 ? (
             <Link
@@ -1540,11 +1584,12 @@ function NoteCard({ env, actions }: { env: ResultEnvelope; actions: CardActions 
     <GlassCard kind="note">
       <CardHead
         lead={
-          n.person ? (
+          n.person && !n.unmatched ? (
             <Avatar name={n.person.displayName} src={n.person.photoUrl} id={n.person.id} size={24} />
           ) : undefined
         }
-        title={n.person ? `Note on ${n.person.displayName}` : 'Note saved'}
+        // a guess is not a filing: "Note on Ethan Park" over "not on a person yet" said both (V-16c)
+        title={n.person && !n.unmatched ? `Note on ${n.person.displayName}` : 'Note saved'}
         chip={n.when ? <span className="text-[12.5px] text-ink-3 shrink-0">{n.when}</span> : undefined}
         href={env.href}
       />
@@ -1749,7 +1794,8 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
             <span className="text-[16.5px] font-semibold tracking-[-0.01em] truncate">{name}</span>
             {target && <Chip tone="accent">Target</Chip>}
           </div>
-          {subline && <div className="text-[13px] text-ink-3 truncate">{subline}</div>}
+          {/* a phone wraps the line to a second one before it cuts any of its words (CA-23) */}
+          {subline && <div className="text-[13px] text-ink-3 sm:truncate">{subline}</div>}
         </div>
         {env.href && <OpenInApp href={env.href} className="shrink-0 self-start" />}
       </div>
@@ -1759,7 +1805,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
             <div key={s.label} className="min-w-0">
               <dt className="sr-only">{s.label}</dt>
               <dd className="text-[22px] font-semibold leading-none tabular">{s.n}</dd>
-              <div className="mt-1 text-[12.5px] text-ink-3 truncate">{s.label}</div>
+              <div className="mt-1 text-[12.5px] leading-snug text-ink-3 sm:truncate">{s.label}</div>
             </div>
           ))}
         </dl>
@@ -1916,9 +1962,10 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
 
 // ---------- settings, import, prep, list ----------
 
-function SettingsCard({ env }: { env: ResultEnvelope }) {
+function SettingsCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
   const changes = readSettings(env.data);
   const fold = useFold(changes, 8);
+  const steps = cardSteps('manage_target_company', env);
   if (!changes.length) return <Summary env={env} />;
   return (
     <GlassCard kind="settings">
@@ -1935,6 +1982,7 @@ function SettingsCard({ env }: { env: ResultEnvelope }) {
         ))}
       </dl>
       {fold.more}
+      <NextSteps steps={steps} send={actions.send} />
     </GlassCard>
   );
 }
@@ -2184,8 +2232,9 @@ function ListCard({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
 
 /** A plain answer, with the words to copy or the file to save when the result carries one. */
 function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const { quote, file, warmUpFor, wait } = readText(env.data);
+  const { quote, file, warmUpFor, needsWay, wait } = readText(env.data);
   const [copied, setCopied] = useState(false);
+  if (needsWay) return <NeedsWayCard person={needsWay} href={env.href} send={actions.send} />;
   // create_draft asks first: these say it to the student, in place of the sentence written for the model
   if (warmUpFor)
     return (

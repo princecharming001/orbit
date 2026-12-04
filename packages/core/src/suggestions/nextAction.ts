@@ -10,6 +10,7 @@
  * `key`, which stays the same while the situation does (a first message stays one key whatever its channel; a
  * follow-up gets a new key once another message goes out).
  */
+import { shortOrg } from '../drafts/phrasing';
 import { maxBumpsFor, sectorOf } from '../drafts/sector';
 import { isColdPitch, keptOutOfSuggestions } from '../text/coldPitch';
 import type {
@@ -126,8 +127,67 @@ export const NEW_PERSON_ACTION_DAYS = 14;
 const DISMISS_HOLD_DAYS = 21;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-const firstOf = (p: Pick<ActionPerson, 'firstName' | 'displayName'>) =>
-  p.firstName?.trim() || p.displayName.trim().split(/\s+/)[0] || 'them';
+/** Words a stored name can hold that a person's name does not: a sentence typed in the name box carries one. */
+const SENTENCE_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'at',
+  'to',
+  'for',
+  'from',
+  'with',
+  'about',
+  'in',
+  'on',
+  'my',
+  'your',
+  'our',
+  'is',
+  'me',
+  'and',
+]);
+
+/** A name that reads as a sentence or a search ("Quick intro at Stripe", "PM 2027 (test)") and not as a person. */
+export function looksLikeSentence(name: string): boolean {
+  const tokens = name.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length > 5) return true;
+  if (/[0-9@:;?!()/]/.test(name)) return true;
+  return tokens.length > 1 && tokens.some((t) => SENTENCE_WORDS.has(t.toLowerCase()));
+}
+
+/**
+ * The person in a tile's words: their first name, or "them" when what is stored reads as a sentence. The first word
+ * of a sentence is never made into a name ("Email Quick about ...").
+ */
+export function nameSlot(p: Pick<ActionPerson, 'firstName' | 'displayName'>): string {
+  if (looksLikeSentence(p.displayName)) return 'them';
+  return p.firstName?.trim() || p.displayName.trim().split(/\s+/)[0] || 'them';
+}
+const firstOf = nameSlot;
+
+/** The longest a company runs in a tile's words ("software engineering roles at Stripe"). */
+const TOPIC_ORG_MAX = 26;
+
+/**
+ * A company as a tile says it: the common short name, the part before a bracket, comma or dash, and at most a few
+ * words ("Goldman Sachs Group, Inc. (Investment Banking Division)" reads "Goldman Sachs").
+ */
+export function topicOrg(raw: string | undefined): string | undefined {
+  const head = raw
+    ?.replace(/\s*[([].*$/, '')
+    .split(/\s+[-|:]\s+|,/)[0]
+    ?.trim();
+  const o = shortOrg(head?.replace(/^the\s+(?=\S+\s)/i, ''));
+  if (!o) return undefined;
+  if (o.length <= TOPIC_ORG_MAX) return o;
+  const kept: string[] = [];
+  for (const w of o.split(' ')) {
+    if (kept.length && [...kept, w].join(' ').length > TOPIC_ORG_MAX) break;
+    kept.push(w);
+  }
+  return kept.join(' ').replace(/\s+(of|and|&|the|for|at)$/i, '');
+}
 
 /** "Oct 12" in the student's time zone. */
 export function shortDate(iso: string, tz?: string): string {
@@ -168,8 +228,12 @@ export function firstMessageTopic(
   person: Pick<ActionPerson, 'currentTitle' | 'currentOrganizationRaw'>,
   roles: readonly string[],
 ): string | undefined {
-  const org = person.currentOrganizationRaw?.trim();
-  const title = person.currentTitle?.trim();
+  const org = topicOrg(person.currentOrganizationRaw);
+  // a long title reads as its first part: "Senior Associate, Investment Banking (TMT)" is "Senior Associate"
+  const title = person.currentTitle
+    ?.replace(/\s*[([].*$/, '')
+    .split(/\s+[-|:]\s+|,/)[0]
+    ?.trim();
   const titleWords = new Set(words(title ?? ''));
   // a target role that shares a word with their title; with no title known, the student's first target role
   const role =

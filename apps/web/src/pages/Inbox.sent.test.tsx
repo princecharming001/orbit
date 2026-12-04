@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
-import { SentRow } from './Inbox';
+import { SentRow, sentVia } from './Inbox';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -62,5 +62,40 @@ describe('the Sent list names a message as its card did (PP-27)', () => {
     await draw(undefined);
     expect(text()).not.toContain('Find a time');
     expect(text()).not.toContain('Confirm time');
+  });
+});
+
+describe('the Sent list says which channel a message went by (PL-12)', () => {
+  it('names the channel in plain words', () => {
+    expect(sentVia({ channel: 'gmail' })).toBe('by email');
+    expect(sentVia({ channel: 'linkedin' })).toBe('on LinkedIn');
+    expect(sentVia({ channel: 'imessage' })).toBe('as a text');
+    expect(sentVia({ channel: 'instagram' })).toBe('on Instagram');
+    expect(sentVia({ channel: 'x' })).toBe('on X');
+  });
+
+  it('a row shows it next to the name and the kind', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const draw = (o: OutboundMessage) =>
+      act(async () =>
+        root!.render(
+          <MemoryRouter>
+            <SessionProvider>
+              <ToastProvider>
+                <ul>
+                  <SentRow o={o} person={person} />
+                </ul>
+              </ToastProvider>
+            </SessionProvider>
+          </MemoryRouter>,
+        ),
+      );
+    await draw(sent);
+    expect(document.body.querySelector('[data-testid="sent-via"]')!.textContent).toBe('by email');
+    await draw({ ...sent, channel: 'linkedin' } as OutboundMessage);
+    expect(document.body.querySelector('[data-testid="sent-via"]')!.textContent).toBe('on LinkedIn');
+    expect(text()).not.toMatch(/[—–!]/);
   });
 });

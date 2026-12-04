@@ -177,6 +177,7 @@ export function FoundPeopleCard({
                   )
                 }
                 to={to}
+                profileTo={it.known ? `/people/${it.known}` : undefined}
                 href={out}
                 goLabel={to ? 'Warm path' : out ? outLabel : undefined}
                 linkLabel={

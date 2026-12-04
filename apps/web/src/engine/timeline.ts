@@ -17,6 +17,8 @@ export interface TimelineEntry {
   text: string;
   icon: string;
   kind: string;
+  /** a note the student saved: the row shows its words with Edit and Delete */
+  noteId?: string;
 }
 
 /** A row on the timeline: one entry, or a conversation of several on one channel. */

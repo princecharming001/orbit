@@ -405,6 +405,8 @@ export function FindPeople({
   };
 
   const rows = result?.rows ?? [];
+  // everyone the search found: what the line under the table splits into the people the student knows and the new ones
+  const total = result ? result.counts.network + result.counts.outside : 0;
   // Connect is offered only when Orbit can send a request from the student's own LinkedIn; until that is known,
   // and whenever it cannot, the button is Save
   const [canConnect, setCanConnect] = useState(false);
@@ -770,7 +772,11 @@ export function FindPeople({
             </button>
             {result && (
               <span className="ml-2 text-[14px] text-ink-3" data-testid="find-count" aria-live="polite">
-                {rows.length} {rows.length === 1 ? 'match' : 'matches'}
+                {/* a card in the chat lists the first rows only: the header says how many there are in all, the same
+                    number the line under the table splits ("40 of 60 matches", "60 you already know") */}
+                {total > rows.length
+                  ? `${rows.length} of ${total} matches`
+                  : `${rows.length} ${rows.length === 1 ? 'match' : 'matches'}`}
               </span>
             )}
           </div>
@@ -878,7 +884,9 @@ export function FindPeople({
           {rows.length > 0 && (
             <p data-testid="find-split">
               {result.counts.network} you already know
-              {isServerUser(userId) && form?.filters.reach !== 'mine' ? `, ${result.counts.outside} new` : ''}
+              {isServerUser(userId) && form?.filters.reach !== 'mine' && result.counts.outside > 0
+                ? `, ${result.counts.outside} new`
+                : ''}
               .
             </p>
           )}

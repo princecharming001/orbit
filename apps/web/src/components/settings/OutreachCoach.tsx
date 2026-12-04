@@ -62,6 +62,25 @@ const NOUNS: Record<CoachType, [string, string]> = {
 /** "a cold email", "3 LinkedIn notes" */
 const noun = (type: CoachType, n = 1) => NOUNS[type][n === 1 ? 0 : 1];
 
+/** Whether the words of a chip are in the box (any case). */
+export function chipOn(text: string, chip: string): boolean {
+  return text.toLowerCase().includes(chip.toLowerCase());
+}
+
+/** A chip's words added to the box, or taken out again when they are already there. */
+export function toggleChip(text: string, chip: string): string {
+  if (!chipOn(text, chip))
+    return text.trim() ? `${text.trim().replace(/[,.]$/, '')}, ${chip.toLowerCase()}` : chip;
+  const at = text.toLowerCase().indexOf(chip.toLowerCase());
+  const rest = `${text.slice(0, at)}${text.slice(at + chip.length)}`;
+  // the comma that joined it goes too
+  return rest
+    .replace(/\s*,\s*,\s*/g, ', ')
+    .replace(/^\s*,\s*|\s*,\s*$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 /** The last change, said back with an Undo. */
 type Saved = { ids: string[]; what: string } | { ids: []; what: 'already' };
 
@@ -264,11 +283,7 @@ export function OutreachCoach({ user }: { user: User }) {
       {/* the controls, each changing the example above */}
       <SettingsPanel
         title="Change how it sounds"
-        description={
-          claudeOn
-            ? 'Tone and wording show in the example. Length shows in the version Claude writes.'
-            : 'Tone and wording show in the example.'
-        }
+        description="Each change shows in the example above."
         data-testid="style-controls"
       >
         <SettingsRow
@@ -290,7 +305,6 @@ export function OutreachCoach({ user }: { user: User }) {
         />
         <SettingsRow
           label="Length"
-          description="Messages written with Claude follow this. Without Claude, Orbit keeps one length."
           data-testid="settings-length"
           control={
             <Segmented
@@ -323,20 +337,28 @@ export function OutreachCoach({ user }: { user: User }) {
           />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-              {CHIPS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() =>
-                    setText((t) => (t.trim() ? `${t.trim().replace(/[,.]$/, '')}, ${c.toLowerCase()}` : c))
-                  }
-                  disabled={busy}
-                  className="h-7 rounded-full border border-line px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink disabled:opacity-50"
-                  data-testid={`coach-chip-${c.toLowerCase().replace(/[^a-z]+/g, '-')}`}
-                >
-                  {c}
-                </button>
-              ))}
+              {CHIPS.map((c) => {
+                // pressed while its words are in the box; tapping it again takes them out
+                const on = chipOn(text, c);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setText((t) => toggleChip(t, c))}
+                    disabled={busy}
+                    className={cx(
+                      'h-7 rounded-full px-2.5 text-[12.5px] disabled:opacity-50',
+                      on
+                        ? 'bg-ink text-white chip-on'
+                        : 'border border-line text-ink-2 hover:bg-canvas-2 hover:text-ink',
+                    )}
+                    data-testid={`coach-chip-${c.toLowerCase().replace(/[^a-z]+/g, '-')}`}
+                  >
+                    {c}
+                  </button>
+                );
+              })}
             </div>
             <Button
               size="sm"

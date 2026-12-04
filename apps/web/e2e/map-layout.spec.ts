@@ -131,3 +131,19 @@ test.describe('Map at 1024 px', () => {
     expect(Math.abs(panel2.width - panel.width)).toBeLessThan(4);
   });
 });
+
+test.describe('Map in a large, tall window', () => {
+  test.use({ viewport: { width: 2000, height: 1158 } });
+
+  test('the map fills the window beside the panel, with no empty band under it', async ({ page }) => {
+    await loadDemo(page);
+    await openMap(page);
+    const map = (await page.getByTestId('orbit-stage').boundingBox())!;
+    const panel = (await page.getByTestId('map-panel').boundingBox())!;
+    // it is not stopped at a fixed height: it is as tall as the panel beside it, and reaches the bottom of the window
+    expect(map.height).toBeGreaterThan(700);
+    expect(Math.abs(map.height - panel.height)).toBeLessThan(8);
+    expect(map.y + map.height).toBeGreaterThan(1158 - 40);
+    await noXScroll(page, 2000);
+  });
+});

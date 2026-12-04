@@ -147,13 +147,42 @@ export async function liveChatOf(personId: string): Promise<CoffeeChat | undefin
   return chats.find((c) => c.stage !== 'archived') ?? chats[0];
 }
 
-/** What to write to someone next, from where the chat stands and what the thread says: a kind, or a wait. */
+/** How long after a booked chat ends it counts as held (the same grace the stage sweep gives it). */
+const HELD_AFTER_MS = 15 * 60_000;
+
+/**
+ * Whether a booked chat has already happened: its time on the calendar is over, though the sweep that moves the chat
+ * on to Completed has not run yet. Until then the stage still says "scheduled".
+ */
+export async function chatHeld(chat: CoffeeChat | undefined, now = new Date()): Promise<boolean> {
+  const end = await bookedEnd(chat);
+  return !!end && Date.parse(end) + HELD_AFTER_MS < now.getTime();
+}
+
+/** When a booked chat's time on the calendar ends; undefined when the chat is not booked or the event was cancelled. */
+async function bookedEnd(chat: CoffeeChat | undefined): Promise<string | undefined> {
+  if (chat?.stage !== 'scheduled') return undefined;
+  const own = chat.scheduledEventId ? await db.events.get(chat.scheduledEventId) : undefined;
+  const ev =
+    own ??
+    (await db.events.where('chatId').equals(chat.id).toArray()).sort((a, b) =>
+      b.startAt.localeCompare(a.startAt),
+    )[0];
+  return ev && ev.status !== 'cancelled' ? ev.endAt : undefined;
+}
+
+/**
+ * What to write to someone next, from where the chat stands and what the thread says: a kind, or a wait. A booked
+ * chat whose time has passed is a chat that happened: the next message is the thank-you, never a reply about a time
+ * that is gone.
+ */
 export async function nextMessageKind(
   user: Pick<User, 'timezone'>,
   personId: string,
   now = new Date(),
 ): Promise<ReturnType<typeof composeKindFor> & { chat?: CoffeeChat }> {
   const [chat, person] = await Promise.all([liveChatOf(personId), db.people.get(personId)]);
+  if (await chatHeld(chat, now)) return { kind: 'thank_you', chat };
   const next = composeKindFor(chat, now, {
     lastInbound: await lastInboundOf(chat),
     timezone: user.timezone,
@@ -163,13 +192,27 @@ export async function nextMessageKind(
 }
 
 /**
+ * Whether they have written to the student: a message of theirs on the thread (email or LinkedIn). A scheduling note
+ * ("thanks for getting back to me") or a reply is only true to someone who has.
+ */
+export async function theyHaveWritten(personId: string): Promise<boolean> {
+  const chat = await liveChatOf(personId);
+  if (!chat) return false;
+  const last = await lastInboundOf(chat);
+  // an out-of-office reply is a machine's, not theirs: "Thanks for getting back to me" would not be true
+  if (last) return last.lastSignal !== 'out_of_office';
+  return !!chat.lastInboundAt && !chat.outOfOfficeUntil;
+}
+
+/**
  * When the student already thanked this person for their last meeting, so a second thank-you is not written without
  * a word: the latest thank-you sent (or on its way) since the meeting, from an Orbit draft or from their mail.
  * Undefined when none, and when a thank-you draft is already open (that one is reopened, not warned about).
  */
 export async function thankedOn(personId: string): Promise<string | undefined> {
   const chat = await liveChatOf(personId);
-  const since = chat?.completedAt ?? '';
+  // a booked chat that is over but not yet moved on to Completed counts from the end of its time
+  const since = chat?.completedAt ?? (await bookedEnd(chat)) ?? '';
   const mine = await db.outbound
     .where('personId')
     .equals(personId)

@@ -4,6 +4,8 @@
  * when proposed in October), and nothing in the past is ever proposed.
  */
 
+import { zoneNote } from './zone';
+
 export interface Window {
   startIso: string;
   endIso?: string;
@@ -83,11 +85,14 @@ export function fmtWindow(w: Window, tz: string): string {
   return `${day} at ${fmtTime(d, tz)}`;
 }
 
-/** "Thursday, Oct 8 at 10am or Monday, Oct 12 at 2pm (EDT)"; the zone is per window when they differ. */
-export function fmtWindows(ws: Window[], tz: string): string {
-  const labels = ws.map((w) => tzAbbr(tz, new Date(w.startIso)));
+/**
+ * "Thursday, Oct 8 at 10am or Monday, Oct 12 at 2pm (Eastern)". The zone is said in plain words (never "UTC" or "EDT"),
+ * and not at all when the student's zone has no plain name or the other person is known to share it (`contactTz`).
+ */
+export function fmtWindows(ws: Window[], tz: string, contactTz?: string): string {
+  const labels = ws.map((w) => zoneNote(tz, new Date(w.startIso), contactTz));
   const same = labels.every((l) => l === labels[0]);
-  const items = ws.map((w, i) => `${fmtWindow(w, tz)}${same ? '' : ` ${labels[i]}`}`);
+  const items = ws.map((w, i) => `${fmtWindow(w, tz)}${same || !labels[i] ? '' : ` ${labels[i]}`}`);
   const joined =
     items.length <= 2 ? items.join(' or ') : `${items.slice(0, -1).join(', ')}, or ${items.at(-1)}`;
   return same && labels[0] ? `${joined} (${labels[0]})` : joined;

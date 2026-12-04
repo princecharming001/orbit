@@ -1,6 +1,6 @@
 import { companyLogoUrl } from '@orbit/core';
 import { Children, type ReactNode, useState } from 'react';
-import { iconKnownMissing, noteIconMissing } from '../engine/logoImage';
+import { bundledLogo, iconKnownMissing, noteIconMissing } from '../engine/logoImage';
 import { cx } from '../ui';
 import { FLAT_ROWS, SectionHead } from './settings/kit';
 
@@ -41,7 +41,8 @@ export function AppMark({
     >
       {shown && logo ? (
         <img
-          src={companyLogoUrl(logo)}
+          // the app's own copy when it ships one (X's), else the site's icon from the icon service
+          src={bundledLogo(logo) ?? companyLogoUrl(logo)}
           alt=""
           width={18}
           height={18}

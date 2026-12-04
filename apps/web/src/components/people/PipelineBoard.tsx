@@ -10,7 +10,7 @@ import { detectedLabel } from '../../engine/notNetworking';
 import { useSession } from '../../state/session';
 import { readView, writeView } from '../../state/viewState';
 import { openWarmUpPlan } from '../../state/warmUpPlan';
-import { Avatar, Button, cx, relDate, Select, Skeleton } from '../../ui';
+import { Avatar, Button, cx, relDate, Select } from '../../ui';
 import { LogoText } from '../CompanyLogo';
 import { chatTimeLabel } from '../ScheduleChat';
 import { useStartWarmUp } from '../StartWarmUp';
@@ -280,20 +280,20 @@ export function PipelineBoard({
 }
 
 /**
- * The board while the chats load: the real stage columns with their names, and soft placeholder cards in the first
- * few, so a moment of loading never reads as an empty pipeline.
+ * The board while the people load: the real stage columns with their names, drawn at once (no fade, no delay) and
+ * empty, as tall as an empty column is. No grey placeholder cards: they flashed in and out in the moment a board takes
+ * to load, where the headings stay and the cards simply arrive (NU-32).
  */
 export function BoardSkeleton() {
-  const cards = [2, 2, 1, 1, 0, 0];
   return (
     <div
-      className="flex flex-col @3xl:flex-row gap-3 loading-in"
+      className="flex flex-col @3xl:flex-row gap-3"
       role="status"
       aria-busy="true"
-      aria-label="Loading your chats"
+      aria-label="Loading the board"
       data-testid="board-loading"
     >
-      {ACTIVE_STAGES.map((stage, i) => (
+      {ACTIVE_STAGES.map((stage) => (
         <div key={stage} className="w-full @3xl:flex-1 @3xl:min-w-[200px] @3xl:max-w-[320px]">
           <div className="flex items-center gap-2 mb-2 px-1">
             <span className="w-2 h-2 rounded-full shrink-0" style={{ background: STAGE_COLOR[stage] }} />
@@ -301,20 +301,7 @@ export function BoardSkeleton() {
               {STAGE_LABELS[stage]}
             </span>
           </div>
-          <div className="space-y-2 min-h-[80px] rounded-[12px] p-2 bg-canvas-2/70">
-            {Array.from({ length: cards[i] ?? 0 }, (_, j) => (
-              <div
-                key={j}
-                className="rounded-[10px] bg-canvas border border-line p-3 flex items-center gap-2.5"
-              >
-                <Skeleton className="w-7 h-7 rounded-full shrink-0" />
-                <div className="flex-1 space-y-1.5">
-                  <Skeleton className="h-2.5" style={{ width: j ? '50%' : '64%' }} />
-                  <Skeleton className="h-2 w-2/5" />
-                </div>
-              </div>
-            ))}
-          </div>
+          <div className="min-h-[80px] rounded-[12px] p-2 bg-canvas-2/70" />
         </div>
       ))}
     </div>
@@ -370,8 +357,9 @@ function BoardCard({
           {/* The name link stretches over the whole card, so the card is one tab stop and opens on Enter. */}
           <Link
             to={`/people/${person.id}?tab=conversation`}
+            title={person.displayName}
             // a long name takes a second line rather than being cut to a first name and a letter
-            className="block pr-6 text-[13.5px] font-medium leading-snug line-clamp-2 break-words focus:outline-none after:absolute after:inset-0 after:content-['']"
+            className="block pr-6 max-sm:pr-8 pointer-coarse:pr-8 text-[13.5px] font-medium leading-snug line-clamp-2 break-words focus:outline-none after:absolute after:inset-0 after:content-['']"
           >
             {person.displayName}
           </Link>
@@ -408,9 +396,11 @@ function BoardCard({
         </div>
       )}
       {/* Move to: a quiet menu in the corner, shown on hover (always on touch); dragging the card does the same */}
-      <div className="absolute top-2 right-2 z-10 h-7 w-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-within:ring-2 focus-within:ring-accent/40 @3xl:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+      {/* 44 px square on a phone, where a thumb has to land on it: it sits in the card's corner over the padding, so the card does not grow */}
+      <div className="absolute top-2 right-2 z-10 h-7 w-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-within:ring-2 focus-within:ring-accent/40 @3xl:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity max-sm:top-0 max-sm:right-0 max-sm:h-11 max-sm:w-11 pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:h-11 pointer-coarse:w-11">
         <MoreHorizontal size={16} className="absolute inset-0 m-auto pointer-events-none" aria-hidden />
-        <div className="absolute inset-0 opacity-0">
+        {/* see-through: its label is never seen, so it takes no room (a label wider than the corner counts as cut off) */}
+        <div className="absolute inset-0 opacity-0 [&_button>span]:hidden">
           <Select
             value=""
             onChange={(e) => e.target.value && move(chat, e.target.value as ChatStage)}
@@ -593,7 +583,9 @@ function CardWhen({
         Chat {chatTimeLabel(meetingAt)}
         <button
           type="button"
-          className="underline underline-offset-2 hover:text-ink"
+          // on a phone the tap area reaches 44 px tall (a pseudo-element above and below the words, none sideways: it would
+          // count as the button's own overflow), so the card does not grow
+          className="relative underline underline-offset-2 hover:text-ink max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-3.5 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3.5"
           onClick={onSetTime}
           aria-label="Change the time"
         >
@@ -605,7 +597,7 @@ function CardWhen({
         <span className="text-warn">Time not set</span>
         <button
           type="button"
-          className="h-6 px-2 rounded-full border border-line text-ink-2 hover:bg-canvas-2"
+          className="relative h-6 px-2 rounded-full border border-line text-ink-2 hover:bg-canvas-2 max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-2.5 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-2.5"
           onClick={onSetTime}
           data-testid="chat-card-set-time"
         >

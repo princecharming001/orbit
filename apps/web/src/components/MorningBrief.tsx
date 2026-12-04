@@ -1,17 +1,7 @@
 import type { OutboundMessage, Person, Suggestion, User } from '@orbit/core';
 import { STAGE_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  ArrowUpRight,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  Minus,
-  Sun,
-  Undo2,
-  X,
-} from 'lucide-react';
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, ExternalLink, Minus, Undo2, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
@@ -23,6 +13,7 @@ import { markActionItemDone } from '../engine/facts';
 import { answerIntroductionQuestion } from '../engine/introductions';
 import {
   decisionActions,
+  deckHasSomething,
   hasPeopleToBrief,
   localDay,
   type MorningAction,
@@ -52,6 +43,7 @@ import { PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
 import { WhyThem } from './discover/parts';
 import { MergePair, PersonNameLink } from './MergePair';
+import { type MorningLine, publishMorningLine } from './MorningDock';
 import { useOpenPrep } from './people/PrepHost';
 import { SocialAskCard } from './SocialPeople';
 import { useStartWarmUp } from './StartWarmUp';
@@ -98,9 +90,13 @@ function writePill(x: SavedPill | undefined): void {
  * The morning debrief: once a day, after the brief time, a deck in the middle of the screen (a sheet from the bottom
  * on a phone). Click, swipe or use the arrow keys to move through it: the day in numbers, each decision on its own
  * with its buttons, what is worth doing today, and what got done. Every decision is finished inside the deck: drafts
- * are reviewed and approved here, LinkedIn opens in a new tab. A button that opens another page says so, and the deck
- * waits as a pill at the bottom of every page that brings the student back to the same step. Closing it (or reaching
- * the end) puts it away until tomorrow.
+ * are reviewed and approved here, LinkedIn opens in a new tab.
+ *
+ * It opens by itself at most once a day (the day is kept the moment it opens, so a reload never brings it back), only
+ * on Home, and only when Orbit was opened on Home: a student who followed a link to a page is never covered by it
+ * (PL-42). Put away, or not opened because they came by a link, it waits as one quiet "Morning brief" link on Home,
+ * never as a pill on every page. A button in the deck that opens another page says so, and a pill on that one page
+ * brings the student back to the same step.
  */
 export function MorningBrief() {
   const { user, userId, settings } = useSession();
@@ -117,26 +113,43 @@ export function MorningBrief() {
   const ready = !!user?.onboardingCompletedAt && !pathname.startsWith('/onboarding');
   // put away once in this visit: it never comes back by itself before tomorrow, even before the saved day loads
   const putAway = useRef(false);
+  // where Orbit was opened: the brief covers Home only when the student came to Home, never a page they came to by a
+  // link. `now` follows the page as it changes, for the checks that run later on a timer.
+  const openedOnHome = useRef(pathname === '/');
+  const now = useRef(pathname);
+  now.current = pathname;
+  // today's brief is due and waiting to be asked for (they came by a link): Home says so, quietly
+  const [due, setDue] = useState(false);
+  // the page the deck was left from, and the one it led to: the way back is a pill on that one page only
+  const awayFrom = useRef(pathname);
+  const [awayAt, setAwayAt] = useState<string>();
   const ref = useRef<HTMLElement>(null);
 
   // one build at a time: the morning's own check and a tap can both open it, and a second build finishing late would
   // put the student back on the first step after they moved on
   const opening = useRef(false);
-  const open = useCallback(async () => {
-    if (!user || opening.current) return;
-    opening.current = true;
-    try {
-      writePill(undefined);
-      setDeck(await morningDeck(user));
-      setI(0);
-      setResults({});
-      setLast(undefined);
-      setAway(false);
-      setMode('open');
-    } finally {
-      opening.current = false;
-    }
-  }, [user]);
+  const open = useCallback(
+    async (byItself = false, built?: MorningDeck) => {
+      if (!user || opening.current) return;
+      opening.current = true;
+      try {
+        writePill(undefined);
+        setDue(false);
+        // opened by itself: today is used up now, so a reload or a second tab never opens it again
+        if (byItself) await markMorningSeen(user.id).catch(() => undefined);
+        setDeck(built ?? (await morningDeck(user)));
+        setI(0);
+        setResults({});
+        setLast(undefined);
+        setAway(false);
+        setAwayAt(undefined);
+        setMode('open');
+      } finally {
+        opening.current = false;
+      }
+    },
+    [user],
+  );
 
   // a pill from before a reload comes back as a pill, on the step it was on
   const restored = useRef(false);
@@ -164,6 +177,7 @@ export function MorningBrief() {
       );
       setResults({});
       setAway(saved.away);
+      setAwayAt(undefined);
       setMode('pill');
     });
   }, [ready, user]);
@@ -202,8 +216,14 @@ export function MorningBrief() {
     const check = () => {
       if (document.hidden || !userId || !morningDue(settings, new Date())) return;
       // nobody in the account yet: there is nothing to brief on, so it stays shut until there is
-      void hasPeopleToBrief(userId).then((some) => {
-        if (live && some) void open();
+      void hasPeopleToBrief(userId).then(async (some) => {
+        if (!live || !some || !user) return;
+        // people but nothing to decide, no draft waiting and no chat today: not opened, and no link, until there is
+        const built = await morningDeck(user);
+        if (!live || !deckHasSomething(built)) return;
+        // by itself only on Home, and only when Orbit was opened there; anywhere else it waits as a link on Home
+        if (openedOnHome.current && now.current === '/') void open(true, built);
+        else setDue(true);
       });
     };
     check();
@@ -214,7 +234,7 @@ export function MorningBrief() {
       clearInterval(t);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [ready, mode, settings, open, userId]);
+  }, [ready, mode, settings, open, userId, user]);
 
   // Settings or the palette ask for it: a deck waiting as a pill comes back where it was, otherwise a fresh one
   useEffect(() => {
@@ -223,6 +243,7 @@ export function MorningBrief() {
       if (mode === 'open' && deck) return;
       if (mode === 'pill' && deck) {
         setAway(false);
+        setAwayAt(undefined);
         setMode('open');
       } else void open();
     };
@@ -253,6 +274,9 @@ export function MorningBrief() {
     (toPage = false) => {
       putAway.current = true;
       if (userId) void markMorningSeen(userId);
+      // led to another page: the way back is a pill on that page (the first one the student is on from here)
+      awayFrom.current = now.current;
+      setAwayAt(undefined);
       setAway(toPage);
       setMode('pill');
     },
@@ -269,8 +293,19 @@ export function MorningBrief() {
   );
   const resume = () => {
     setAway(false);
+    setAwayAt(undefined);
     setMode('open');
   };
+  // the way back is one pill on the one page the deck led to: leaving that page puts it away, and Home keeps its link
+  useEffect(() => {
+    if (mode !== 'pill' || !away) return;
+    if (awayAt === undefined) {
+      if (pathname !== awayFrom.current) setAwayAt(pathname);
+    } else if (pathname !== awayAt) {
+      setAway(false);
+      setAwayAt(undefined);
+    }
+  }, [mode, away, awayAt, pathname]);
 
   useDeckFocus(ref, mode === 'open', i);
 
@@ -293,46 +328,36 @@ export function MorningBrief() {
 
   const swipe = useDeckSwipe(i, go);
 
-  if (!ready || !user || mode === 'hidden' || !deck || !slide) return null;
-  const outcomes = Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.o]));
-  // still to decide: not reached, or skipped (it waits in Drafts too), and what the deck leaves in Drafts: the same
-  // total the headline says (messages to send and things to decide), less what was done here (audit PL-5)
-  const left =
-    deck.decisions.filter((s) => !results[s.id] || results[s.id]!.o === 'skipped').length +
-    deck.moreInDrafts +
-    (deck.draftsWithoutCard ?? 0);
-  if (mode === 'pill')
-    return (
-      <div
-        className={cx(
-          'fixed z-40 right-3 bottom-[76px] md:bottom-5 md:right-5 h-11 pl-1 pr-1 rounded-full bg-canvas border border-line shadow-[0_12px_32px_-12px_rgba(0,0,0,0.3)] inline-flex items-center gap-0.5 text-[13px] fade-up',
-          // on a phone it would sit over a Save button or the last lines of a page: there it waits on Home only (or
-          // while it is the way back from a page the deck sent the student to)
-          pathname !== '/' && !away && 'max-md:hidden',
-        )}
-        data-testid="morning-pill"
-      >
-        <button
-          onClick={resume}
-          className="h-9 pl-3 pr-2 rounded-full inline-flex items-center gap-2 hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          data-testid="morning-resume"
-          title="Open the morning brief where you left it"
-        >
-          <Sun size={15} className="text-warn" aria-hidden />
-          <span className="font-medium">{away ? 'Back to your morning brief' : 'Morning brief'}</span>
-          {left > 0 && <span className="text-ink-3 tabular">{left} left</span>}
-        </button>
-        <button
-          onClick={() => void close()}
-          aria-label="Put the morning brief away until tomorrow"
-          title="Put it away until tomorrow"
-          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-3 hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          data-testid="morning-pill-close"
-        >
-          <X size={14} />
-        </button>
-      </div>
+  // The way back is one slim line in the page's own column (MorningDock), never a box on top of the page (V-10):
+  // - due today but not opened (they came by a link): a link on Home, never a deck over the page they came to
+  // - put away: the same link on Home, and on no other page
+  // - led to another page by a button in the deck: "Back to your morning brief", on that page only
+  const lineKind: MorningLine['kind'] | undefined = (() => {
+    if (!ready || !user) return undefined;
+    if (mode === 'hidden') return due && pathname === '/' ? 'link' : undefined;
+    if (mode !== 'pill' || !deck || !slide) return undefined;
+    if (!away) return pathname === '/' ? 'link' : undefined;
+    return (awayAt !== undefined ? pathname === awayAt : pathname === awayFrom.current) ? 'back' : undefined;
+  })();
+  const lineActs = useRef({ click: () => {}, close: () => {} });
+  lineActs.current = {
+    click: mode === 'hidden' ? () => void open() : resume,
+    close: () => void close(),
+  };
+  useEffect(() => {
+    publishMorningLine(
+      lineKind
+        ? {
+            kind: lineKind,
+            onClick: () => lineActs.current.click(),
+            onClose: lineKind === 'back' ? () => lineActs.current.close() : undefined,
+          }
+        : null,
     );
+    return () => publishMorningLine(null);
+  }, [lineKind]);
+  if (!ready || !user || mode !== 'open' || !deck || !slide) return null;
+  const outcomes = Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.o]));
 
   const record = (s: Suggestion, o: MorningOutcome, text?: string, undo?: () => Promise<void>) => {
     setResults((x) => ({ ...x, [s.id]: { o, text } }));
@@ -582,7 +607,7 @@ function Overview({ deck, onLeave }: { deck: MorningDeck; onLeave: (to?: string)
       </div>
       <div className="grid grid-cols-3 gap-2 mt-2">
         <Stat label="Replies, last day" value={stats.replies} />
-        <Stat label="Chats today" value={stats.chatsToday} />
+        <Stat label="Conversations today" value={stats.chatsToday} />
         {stats.replyRate === undefined ? (
           <Stat label="Reply rate" value="Not yet" sub="After 3 first messages" />
         ) : (

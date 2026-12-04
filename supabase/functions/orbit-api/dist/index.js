@@ -8010,6 +8010,63 @@ var IRREGULAR = {
 };
 for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
 
+// packages/core/src/drafts/zone.ts
+var STATES = [
+  ["CT", "connecticut", "America/New_York"],
+  ["DE", "delaware", "America/New_York"],
+  ["DC", "district of columbia", "America/New_York"],
+  ["FL", "florida", "America/New_York"],
+  ["GA", "georgia", "America/New_York"],
+  ["IN", "indiana", "America/New_York"],
+  ["KY", "kentucky", "America/New_York"],
+  ["ME", "maine", "America/New_York"],
+  ["MD", "maryland", "America/New_York"],
+  ["MA", "massachusetts", "America/New_York"],
+  ["MI", "michigan", "America/New_York"],
+  ["NH", "new hampshire", "America/New_York"],
+  ["NJ", "new jersey", "America/New_York"],
+  ["NY", "new york", "America/New_York"],
+  ["NC", "north carolina", "America/New_York"],
+  ["OH", "ohio", "America/New_York"],
+  ["PA", "pennsylvania", "America/New_York"],
+  ["RI", "rhode island", "America/New_York"],
+  ["SC", "south carolina", "America/New_York"],
+  ["VT", "vermont", "America/New_York"],
+  ["VA", "virginia", "America/New_York"],
+  ["WV", "west virginia", "America/New_York"],
+  ["AL", "alabama", "America/Chicago"],
+  ["AR", "arkansas", "America/Chicago"],
+  ["IL", "illinois", "America/Chicago"],
+  ["IA", "iowa", "America/Chicago"],
+  ["KS", "kansas", "America/Chicago"],
+  ["LA", "louisiana", "America/Chicago"],
+  ["MN", "minnesota", "America/Chicago"],
+  ["MS", "mississippi", "America/Chicago"],
+  ["MO", "missouri", "America/Chicago"],
+  ["NE", "nebraska", "America/Chicago"],
+  ["ND", "north dakota", "America/Chicago"],
+  ["OK", "oklahoma", "America/Chicago"],
+  ["SD", "south dakota", "America/Chicago"],
+  ["TN", "tennessee", "America/Chicago"],
+  ["TX", "texas", "America/Chicago"],
+  ["WI", "wisconsin", "America/Chicago"],
+  ["CO", "colorado", "America/Denver"],
+  ["ID", "idaho", "America/Denver"],
+  ["MT", "montana", "America/Denver"],
+  ["NM", "new mexico", "America/Denver"],
+  ["UT", "utah", "America/Denver"],
+  ["WY", "wyoming", "America/Denver"],
+  ["AZ", "arizona", "America/Phoenix"],
+  ["CA", "california", "America/Los_Angeles"],
+  ["NV", "nevada", "America/Los_Angeles"],
+  ["OR", "oregon", "America/Los_Angeles"],
+  ["WA", "washington", "America/Los_Angeles"],
+  ["AK", "alaska", "America/Anchorage"],
+  ["HI", "hawaii", "Pacific/Honolulu"]
+];
+var BY_ABBR = new Map(STATES.map(([a, , z13]) => [a, z13]));
+var BY_NAME = new Map(STATES.map(([, n, z13]) => [n, z13]));
+
 // packages/core/src/drafts/templates.ts
 var MAX_WORDS = {
   outreach: 100,
@@ -21269,6 +21326,7 @@ function shareCloseness(score2) {
   if (score2 >= 40) return 2;
   return 1;
 }
+var CLOSE_WITH_LIMIT = 3;
 
 // supabase/functions/_shared/friends/shares.ts
 function emailHash(email2) {
@@ -42865,7 +42923,28 @@ async function scoreRow(ctx, personId) {
      where ts.user_id = ${ctx.userId}::uuid and ts.person_id = ${personId}::uuid`;
   return r;
 }
-function explainOf(personId, r) {
+async function closeToOf(ctx, personId) {
+  const userId = ctx.userId;
+  const src = await sourcesFor(ctx.db, userId, ctx.offered);
+  const routable = [...ROUTABLE_TIE_KINDS];
+  const rows = await ctx.db.sql`
+    select o.id, o.display_name as name
+      from (select b_person_id as other from orbit.ties
+             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and a_person_id = ${personId}::uuid
+               and kind <> all(${src.excluded.tieKinds}::text[])
+            union
+            select a_person_id from orbit.ties
+             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and b_person_id = ${personId}::uuid
+               and kind <> all(${src.excluded.tieKinds}::text[])) x
+      join orbit.people o on o.id = x.other and o.user_id = ${userId}::uuid and o.merged_into is null
+       and o.deleted_at is null and o.hidden_at is null and o.listed and not o.is_self
+       and orbit.person_in_use(o.sources, o.source_account, ${src.hidden}::text[])
+      join orbit.tie_scores s on s.user_id = ${userId}::uuid and s.person_id = x.other and s.score > 0
+     order by s.score desc, o.display_name, o.id
+     limit ${CLOSE_WITH_LIMIT}::int`;
+  return rows.filter((r) => r.name.trim()).map((r) => ({ id: r.id, name: r.name }));
+}
+function explainOf(personId, r, closeTo2) {
   const contributions = {};
   for (const [k, v] of Object.entries(r.contributions ?? {})) contributions[k] = num(v);
   return {
@@ -42876,7 +42955,8 @@ function explainOf(personId, r) {
     contributions,
     modelVersion: r.model_version,
     computedAt: iso(r.computed_at),
-    ...r.closeness ? { labelled: r.closeness } : {}
+    ...r.closeness ? { labelled: r.closeness } : {},
+    ...closeTo2 ? { closeTo: closeTo2 } : {}
   };
 }
 async function ownPerson(ctx, personId) {
@@ -42887,9 +42967,14 @@ async function ownPerson(ctx, personId) {
 async function explain(ctx) {
   const personId = uuid(await body(ctx), "personId");
   await ownPerson(ctx, personId);
-  const [r] = await Promise.all([scoreRow(ctx, personId), requestReads(ctx.db, ctx.userId, [personId])]);
+  const [r, closeTo2] = await Promise.all([
+    scoreRow(ctx, personId),
+    // the links are a nicety: the score answers without them if this read fails
+    closeToOf(ctx, personId).catch(() => void 0),
+    requestReads(ctx.db, ctx.userId, [personId])
+  ]);
   if (!r) throw new HttpError(404, "not_scored", "this person has no score yet");
-  return json(200, explainOf(personId, r));
+  return json(200, explainOf(personId, r, closeTo2));
 }
 async function label3(ctx) {
   const b = await body(ctx);
@@ -47458,13 +47543,13 @@ async function list10(ctx) {
   const out = { offered: offered2, states };
   return json(200, out);
 }
-var STATES = ["on", "off", "removed"];
+var STATES2 = ["on", "off", "removed"];
 async function put(ctx, raw) {
   const source2 = raw.toLowerCase();
   if (!OPTIONAL_SOURCES.includes(source2) || !await isOffered(ctx.db, source2, ctx.offered))
     throw new HttpError(404, "not_found", "no such source");
   const b = await body(ctx);
-  if (typeof b.state !== "string" || !STATES.includes(b.state))
+  if (typeof b.state !== "string" || !STATES2.includes(b.state))
     throw badRequest("state is on, off or removed");
   if (b.shareFollows !== void 0 && typeof b.shareFollows !== "boolean")
     throw badRequest("shareFollows is true or false");

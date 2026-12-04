@@ -1,7 +1,8 @@
 /**
- * What the command palette can do besides open a person: every page in the sidebar, the settings sections, and the
- * morning summary. Each action has the words a student might type for it ("calendar" finds Chats, "resume" finds
- * Integrations), so nothing in the app is a typed word away from "No matches" (audit PP-24, SH-32).
+ * What the command palette can do besides open a person: every page in the sidebar, the settings sections, the
+ * things a student does often (add a person, send to many, scheduled messages, import connections), and the morning
+ * summary. Each action has the words a student might type for it ("calendar" finds Conversations, "resume" finds
+ * Integrations), so nothing in the app is a typed word away from "No matches" (audit PP-24, SH-32, PL-21).
  */
 import { searchTerms } from '../engine/search';
 
@@ -10,29 +11,70 @@ export interface PaletteAction {
   label: string;
   /** a page to go to, or `run` for something that opens in place */
   to?: string;
-  run?: 'morning';
+  run?: 'morning' | 'add-person';
   /** other words that find it */
   words: string;
 }
 
-/** In the order of the sidebar, then Settings by section. `roles`: the Roles page is on for this student. */
-export function paletteActions({ roles }: { roles: boolean }): PaletteAction[] {
+/**
+ * In the order of the sidebar, then the things done often, then Settings by section. `roles`: the Roles page is on for
+ * this student. `account`: the student has an Orbit account (Friends needs one, so a browser-only student is not
+ * offered it).
+ */
+export function paletteActions({
+  roles,
+  account = true,
+}: {
+  roles: boolean;
+  account?: boolean;
+}): PaletteAction[] {
   return [
-    { id: 'chat', label: 'Chat with Orbit', to: '/', words: 'home ask assistant talk' },
+    { id: 'chat', label: 'Ask Orbit', to: '/', words: 'chat home assistant talk question help' },
     { id: 'people', label: 'Go to People', to: '/people', words: 'pipeline board list companies contacts' },
-    { id: 'friends', label: 'Go to Friends', to: '/friends', words: 'share network invite' },
-    { id: 'drafts', label: 'Go to Drafts', to: '/inbox', words: 'messages send inbox review waiting' },
+    ...(account
+      ? [{ id: 'friends', label: 'Go to Friends', to: '/friends', words: 'share network invite' }]
+      : []),
+    {
+      id: 'drafts',
+      label: 'Go to Drafts',
+      to: '/inbox',
+      words: 'messages send inbox review waiting queue',
+    },
     {
       id: 'chats',
-      label: 'Go to Chats',
+      label: 'Go to Conversations',
       to: '/chats',
-      words: 'calls calendar coffee meetings week schedule',
+      words: 'chats calls calendar coffee meetings week schedule',
     },
     {
       id: 'morning',
       label: "Open this morning's summary",
       run: 'morning',
       words: 'morning brief today deck',
+    },
+    {
+      id: 'add-person',
+      label: 'Add a person',
+      run: 'add-person',
+      words: 'new someone contact met person people name',
+    },
+    {
+      id: 'send-many',
+      label: 'Send to many',
+      to: '/send',
+      words: 'batch bulk group several many people mass',
+    },
+    {
+      id: 'scheduled',
+      label: 'Scheduled messages',
+      to: '/inbox?tab=scheduled',
+      words: 'scheduled actions queue later timed send outbox',
+    },
+    {
+      id: 'import',
+      label: 'Import connections',
+      to: '/settings/integrations#linkedin',
+      words: 'linkedin upload file csv export contacts connections people',
     },
     { id: 'note', label: 'Add a note', to: '/notes/new', words: 'log call after chat' },
     { id: 'map', label: 'Open the map', to: '/map', words: 'network graph connections' },
@@ -55,9 +97,15 @@ export function paletteActions({ roles }: { roles: boolean }): PaletteAction[] {
     },
     {
       id: 'settings-goals',
-      label: 'Settings: Goals and sending limits',
+      label: 'Settings: Goals',
       to: '/settings/goals',
-      words: 'goals pace limits week morning brief follow-ups',
+      words: 'goals roles companies industries locations morning brief',
+    },
+    {
+      id: 'settings-limits',
+      label: 'Settings: Sending limits',
+      to: '/settings/limits',
+      words: 'sending limits pace week emails day linkedin follow-ups cap how many',
     },
     {
       id: 'settings-integrations',
@@ -69,7 +117,7 @@ export function paletteActions({ roles }: { roles: boolean }): PaletteAction[] {
       id: 'settings-style',
       label: 'Settings: Writing style',
       to: '/settings/style',
-      words: 'tone voice drafts writing',
+      words: 'writing style tone voice drafts greeting sign-off length',
     },
     {
       id: 'settings-privacy',

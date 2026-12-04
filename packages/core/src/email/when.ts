@@ -82,6 +82,14 @@ const CITY_ALT = Object.keys(CITY_ZONE)
   .sort((a, b) => b.length - a.length)
   .map((c) => c.replace(/ /g, '\\s+'))
   .join('|');
+/** The zone of a place named in free text ("Boston, MA", "San Francisco Bay Area"): the longest known city in it. */
+export function zoneForCity(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const m = new RegExp(`(?:^|[^a-z])(${CITY_ALT})(?![a-z])`, 'i').exec(text.replace(/[.]/g, ''));
+  if (!m) return undefined;
+  return CITY_ZONE[m[1]!.toLowerCase().replace(/\s+/g, ' ')];
+}
+
 /** "Boston time", "New York time" right after a number: a zone, not a place. */
 const CITY_TIME_AFTER = new RegExp(`^\\s+(?:${CITY_ALT})\\s+time\\b`, 'i');
 

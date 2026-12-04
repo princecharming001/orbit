@@ -14,6 +14,7 @@ import type {
   Sector,
   StyleCard,
 } from '../types';
+import { shapeLength } from './length';
 import { forbidsSchool, forbidsStudent } from './neverDo';
 import type { Niche } from './niche';
 import {
@@ -76,6 +77,7 @@ import {
   tzAbbr,
   whenLabel,
 } from './time';
+import { withZone, zoneNote } from './zone';
 
 // functionLabel and matchedFunction also exist in labels.ts and recommend/score.ts (UI labels and recommendation
 // reasons); the drafting versions are exported under their own names so the package index stays unambiguous
@@ -206,6 +208,8 @@ export interface DraftContext {
     firstName: string;
     lastName?: string;
     fullName: string;
+    /** the zone they are in, when it is known (read off the place they list): a time is said without a zone to someone who shares the student's */
+    timezone?: string;
     title?: string;
     org?: string;
     orgIndustry?: string;
@@ -2022,7 +2026,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
   const futureWindows = (ctx.proposedWindows ?? [])
     .filter((w) => new Date(w.startIso).getTime() > now.getTime())
     .slice(0, 2);
-  const windowsText = futureWindows.length ? fmtWindows(futureWindows, tz) : undefined;
+  const windowsText = futureWindows.length ? fmtWindows(futureWindows, tz, ctx.person.timezone) : undefined;
   const meetingAt = ctx.chat?.meetingAt ?? ctx.chat?.completedAt;
   const asks = (
     ctx.thread?.asksOfUser?.length ? ctx.thread.asksOfUser : questionsIn(ctx.thread?.lastInboundBody)
@@ -2609,20 +2613,22 @@ export function generateDraft(input: DraftContext): DraftOutput {
       if (booked && !future.some((t) => !isBooked(t.startIso))) {
         parts.push(
           // only that the meeting is on the calendar is known, not who sent the invite
-          `I have us down for ${fmtWindow({ startIso: booked }, tz)} ${tzAbbr(tz, new Date(booked))}.`,
+          `I have us down for ${withZone(fmtWindow({ startIso: booked }, tz), tz, new Date(booked), ctx.person.timezone)}.`,
         );
         claims.push({ text: `meeting on the calendar ${booked}`, kind: 'logistics' });
         confirmed = true;
       } else if (free) {
         // a time they gave without a zone is confirmed as they gave it, with the zone the invite will use said once
         // (a partner on the West Coast may have meant theirs); a video call they asked for is not offered as a phone call
-        const abbr = tzAbbr(tz, new Date(free.startIso));
+        const zone = zoneNote(tz, new Date(free.startIso), ctx.person.timezone);
         const zoneSaid = ZONE_WORD.test(free.raw) || ZONE_WORD.test(ctx.thread?.lastInboundBody ?? '');
         const clock = fmtTime(new Date(free.startIso), tz);
         parts.push(
           zoneSaid
-            ? `${fmtWindow(free, tz)} ${abbr} works. ${inviteLine}`
-            : `${fmtWindow(free, tz)} works. I'll send a calendar invite for ${clock} ${abbr}${wantsVideo ? ' with a video link' : ''}; if you meant another time zone, just say so.`,
+            ? `${withZone(fmtWindow(free, tz), tz, new Date(free.startIso), ctx.person.timezone)} works. ${inviteLine}`
+            : zone
+              ? `${fmtWindow(free, tz)} works. I'll send a calendar invite for ${clock} ${zone}${wantsVideo ? ' with a video link' : ''}; if you meant another time zone, just say so.`
+              : `${fmtWindow(free, tz)} works. I'll send a calendar invite${wantsVideo ? ' with a video link' : ''}.`,
         );
         claims.push({ text: `accepting ${free.raw}`, kind: 'logistics' });
         if (free.reread)
@@ -3331,6 +3337,8 @@ export function generateDraft(input: DraftContext): DraftOutput {
     finalBody.endsWith(signed)
   )
     finalBody = finalBody.slice(0, -signed.length).trimEnd();
+  // the length the student chose in Settings, Writing style (only once they set their style by hand)
+  finalBody = shapeLength(finalBody, ctx.styleCard, kind, MAX_WORDS[kind] ?? 100);
   // a "Dear" letter is written without contractions throughout, never "Dear Grace, I'm ..."; so is everything from a
   // student whose own sent mail has none (a learned card), but not a preset to a friend
   if ((personalStyle(ctx.styleCard) && ctx.styleCard.contractions === false) || /^Dear\b/.test(finalBody))
@@ -3762,13 +3770,17 @@ function shortConnection(ctx: DraftContext, c: Connection): string {
 export function contextText(ctx: DraftContext): string {
   const now = ctx.now ?? new Date();
   const tz = ctx.user.timezone;
-  const windows = (ctx.proposedWindows ?? []).map(
-    (w) => `${fmtWindow(w, tz)} ${tzAbbr(tz, new Date(w.startIso))}`,
-  );
+  const windows = (ctx.proposedWindows ?? []).flatMap((w) => [
+    `${fmtWindow(w, tz)} ${tzAbbr(tz, new Date(w.startIso))}`,
+    withZone(fmtWindow(w, tz), tz, new Date(w.startIso), ctx.person.timezone),
+  ]);
   const ref = ctx.thread?.lastInboundAt ? new Date(ctx.thread.lastInboundAt) : undefined;
   const proposed = (ctx.thread?.proposedTimes ?? [])
     .flatMap((w) => [w, rereadTime(w, ref, tz)])
-    .map((w) => `${w.raw} ${fmtWindow(w, tz)} ${tzAbbr(tz, new Date(w.startIso))}`);
+    .flatMap((w) => [
+      `${w.raw} ${fmtWindow(w, tz)} ${tzAbbr(tz, new Date(w.startIso))}`,
+      `${w.raw} ${withZone(fmtWindow(w, tz), tz, new Date(w.startIso), ctx.person.timezone)}`,
+    ]);
   return [
     JSON.stringify({
       ...ctx,
@@ -3793,7 +3805,7 @@ export function contextText(ctx: DraftContext): string {
     ...windows,
     ...proposed,
     ctx.chat?.upcomingAt
-      ? `${fmtWindow({ startIso: ctx.chat.upcomingAt }, tz)} ${tzAbbr(tz, new Date(ctx.chat.upcomingAt))}`
+      ? `${fmtWindow({ startIso: ctx.chat.upcomingAt }, tz)} ${tzAbbr(tz, new Date(ctx.chat.upcomingAt))}\n${withZone(fmtWindow({ startIso: ctx.chat.upcomingAt }, tz), tz, new Date(ctx.chat.upcomingAt), ctx.person.timezone)}`
       : '',
     whenLabel(ctx.chat?.meetingAt ?? ctx.chat?.completedAt, now, tz) ?? '',
     whenLabel(ctx.thread?.firstOutboundAt, now, tz) ?? '',

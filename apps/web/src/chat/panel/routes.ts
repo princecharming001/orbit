@@ -101,7 +101,7 @@ const STATIC_TITLES: Record<string, string> = {
   '/discover': 'Discover',
   '/roles': 'Roles',
   '/inbox': 'Drafts',
-  '/chats': 'Chats',
+  '/chats': 'Conversations',
   '/friends': 'Friends',
   '/drafts': 'Drafts',
   '/notes/new': 'Add a note',

@@ -18,8 +18,15 @@ import { type BatchRow, db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { addressUnconfirmed, UNCONFIRMED_NOTE } from './addressNote';
 import { fillTemplate } from './batchText';
-import { type BatchItem, type BatchPace, companyKey, planBatch, type TakenSend } from './batchTime';
-import { composeDraft, discardDraft, nextMessageKind, restoreDraft, setDraftText } from './drafts';
+import {
+  type BatchItem,
+  type BatchPace,
+  companyKey,
+  planBatch,
+  studentWeek,
+  type TakenSend,
+} from './batchTime';
+import { composeDraft, nextMessageKind, setDraftText } from './drafts';
 import { linkedInSendWay } from './linkedinLive';
 import { blockForStatus } from './linkedinSendWords';
 import { approveAndSend, googleSendActive } from './send';
@@ -184,7 +191,8 @@ export function stateWords(s: RecipientState, firstName: string): string | undef
 const GROUP_WORDS: Record<Exclude<RecipientState['state'], 'ready'>, string> = {
   // in the order a tie is listed: the people the student is already dealing with first
   talking: 'already talking',
-  closed: 'chat closed',
+  // a closed chat is said the way its row says it (stateWords): "said no or not now", never a second phrase (V-13)
+  closed: 'said no or not now',
   has_draft: 'already has a draft',
   in_flight: 'already on its way',
   wait: 'wrote recently',
@@ -193,6 +201,13 @@ const GROUP_WORDS: Record<Exclude<RecipientState['state'], 'ready'>, string> = {
   do_not_contact: 'asked not to be contacted',
   hidden: 'hidden',
   cold_pitch: 'cold pitch',
+};
+
+/** Why a chat ended, said for a group: a row's `stateWords` in lower case, so the line and the list agree (V-13). */
+const CLOSED_WORDS: Record<'declined' | 'no_response' | 'archived', string> = {
+  declined: 'said no or not now',
+  no_response: 'did not answer your follow-ups',
+  archived: 'you put the chat away',
 };
 
 /**
@@ -204,10 +219,14 @@ export function leftOut(states: RecipientState[]): { total: number; parts: { n: 
   for (const s of states) {
     if (s.state === 'ready') continue;
     const words =
-      s.state === 'no_email' && s.linkedInOff ? 'no email, LinkedIn not connected' : GROUP_WORDS[s.state];
+      s.state === 'no_email' && s.linkedInOff
+        ? 'no email, LinkedIn not connected'
+        : s.state === 'closed'
+          ? CLOSED_WORDS[s.stage]
+          : GROUP_WORDS[s.state];
     count.set(words, (count.get(words) ?? 0) + 1);
   }
-  const order = Object.values(GROUP_WORDS);
+  const order = [...Object.values(GROUP_WORDS), ...Object.values(CLOSED_WORDS)];
   const rank = (words: string) => (order.includes(words) ? order.indexOf(words) : order.length);
   const parts = [...count]
     .map(([words, n]) => ({ n, words }))
@@ -227,16 +246,24 @@ export function leftOutLine(states: RecipientState[]): string | undefined {
 /**
  * The words on a batch's line in Drafts: "Messages to 66 people, Dec 3" with the number of messages still waiting
  * (so the line and the page agree), and what else to say after it. A batch named for who is in it (Recruiters,
- * a company) says how many are waiting after the name.
+ * a company) says how many are waiting after the name. `kept` of them were written before the batch asked for them
+ * (a draft the student already had): said apart, "46 new and 1 you already wrote", on this line and on the page.
  */
-export function batchLine(name: string, unsent: number): { title: string; more: string } {
+export function batchLine(name: string, unsent: number, kept = 0): { title: string; more: string } {
+  const own = Math.max(0, unsent - kept);
+  const apart = kept > 0 && own > 0 ? `${keptWords(own, kept)}, not approved yet` : '';
   const counted = /^\d+ (?:people|person), (.+)$/.exec(name);
   if (counted)
     return {
       title: `${unsent === 1 ? 'Message' : 'Messages'} to ${unsent} ${unsent === 1 ? 'person' : 'people'}, ${counted[1]}`,
-      more: 'not approved yet',
+      more: apart || 'not approved yet',
     };
-  return { title: `Messages to ${name}`, more: `${unsent} not approved yet` };
+  return { title: `Messages to ${name}`, more: apart || `${unsent} not approved yet` };
+}
+
+/** "46 new and 1 you already wrote": the messages of a batch, apart from a draft the student already had. */
+export function keptWords(own: number, kept: number): string {
+  return `${own} new and ${kept} you already wrote`;
 }
 
 /** A name for a new batch: what the people have in common, and the day. */
@@ -392,14 +419,16 @@ export async function dailyEmailCap(userId: string): Promise<number> {
   return Math.min(settings?.dailySendCapGmail ?? SEND_CAPS.gmailPerDay, SEND_CAPS.gmailPerDay);
 }
 
-/** Every email that is going out or went today, so a plan counts them: queued, held on the server, sent today. */
+/**
+ * Every email that is going out or went this week, so a plan counts them: queued, held on the server, sent since
+ * Monday (the day's number reads today's, the week's number reads them all).
+ */
 export async function takenSends(
   userId: string,
   except: Set<string>,
   now = new Date(),
 ): Promise<TakenSend[]> {
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
+  const dayStart = new Date(`${studentWeek(now)}T00:00:00`);
   const rows = await db.outbound
     .where('userId')
     .equals(userId)
@@ -419,6 +448,7 @@ export async function takenSends(
   return rows.map((o) => ({
     at: new Date(o.status === 'sent' ? o.sentAt! : o.sendAt!),
     company: companyKey(people.get(o.personId)?.currentOrganizationRaw),
+    first: FIRST_KINDS.includes(o.kind),
   }));
 }
 
@@ -433,7 +463,13 @@ export async function planForBatch(
   user: Pick<User, 'id' | 'timezone'>,
   drafts: OutboundMessage[],
   pace: BatchPace,
-  opts: { start?: Date; now?: Date; oneCompanyADay?: boolean } = {},
+  opts: {
+    start?: Date;
+    now?: Date;
+    oneCompanyADay?: boolean;
+    /** the student's goal: at most this many first messages in a week, the rest in the weeks after */
+    perWeek?: number;
+  } = {},
 ): Promise<PlannedSend[]> {
   const now = opts.now ?? new Date();
   const people = new Map(
@@ -447,6 +483,7 @@ export async function planForBatch(
       id: d.id,
       zone: (p && personZone(p)) || user.timezone || 'America/New_York',
       company: companyKey(p?.currentOrganizationRaw),
+      first: FIRST_KINDS.includes(d.kind),
     };
   });
   const taken = await takenSends(user.id, new Set(drafts.map((d) => d.id)), now);
@@ -458,6 +495,7 @@ export async function planForBatch(
     taken,
     seed: drafts.length * 131 + Math.floor(now.getTime() / 3_600_000),
     oneCompanyADay: opts.oneCompanyADay,
+    perWeek: opts.perWeek,
   });
   const byId = new Map(drafts.map((d) => [d.id, d]));
   return times.map((t) => ({ draftId: t.id, personId: byId.get(t.id)!.personId, at: t.at }));
@@ -579,20 +617,39 @@ export async function discardBatch(batchId: string): Promise<DiscardedBatch | un
   const kept = new Set(batch.keptDraftIds ?? []);
   const rows = (await db.outbound.bulkGet(batch.draftIds)).filter((o): o is OutboundMessage => !!o);
   const cancelled: string[] = [];
-  for (const o of rows)
-    if (o.status === 'draft' && !kept.has(o.id) && (await discardDraft(o.id))) cancelled.push(o.id);
   const approved = rows.filter((o) => o.status !== 'draft' && o.status !== 'cancelled');
-  if (approved.length || batch.scheduledAt || batch.pacedAt) {
-    // part of it already went: the rest of it is gone, what went stays
-    await db.batches.update(batchId, { draftIds: approved.map((o) => o.id) });
-  } else await db.batches.delete(batchId);
+  // one transaction for the whole batch: forty-seven separate ones took about 2.6 seconds, each one waking every
+  // screen that watches the drafts (V-12). Only a draft is set aside, the same rule as `discardDraft`.
+  await db.transaction('rw', db.outbound, db.batches, async () => {
+    const mine = rows.filter((o) => o.status === 'draft' && !kept.has(o.id)).map((o) => o.id);
+    if (mine.length)
+      await db.outbound
+        .where('id')
+        .anyOf(mine)
+        .filter((m) => m.status === 'draft')
+        .modify((m) => {
+          cancelled.push(m.id);
+          m.status = 'cancelled';
+        });
+    if (approved.length || batch.scheduledAt || batch.pacedAt) {
+      // part of it already went: the rest of it is gone, what went stays
+      await db.batches.update(batchId, { draftIds: approved.map((o) => o.id) });
+    } else await db.batches.delete(batchId);
+  });
   return { batch, cancelled };
 }
 
-/** "Undo" after `discardBatch`. */
+/** "Undo" after `discardBatch`: the same single transaction back (only a draft set aside comes back, as `restoreDraft`). */
 export async function undoDiscard(d: DiscardedBatch): Promise<void> {
-  for (const id of d.cancelled) await restoreDraft(id);
-  await db.batches.put(d.batch);
+  await db.transaction('rw', db.outbound, db.batches, async () => {
+    if (d.cancelled.length)
+      await db.outbound
+        .where('id')
+        .anyOf(d.cancelled)
+        .filter((m) => m.status === 'cancelled')
+        .modify({ status: 'draft' });
+    await db.batches.put(d.batch);
+  });
 }
 
 /**

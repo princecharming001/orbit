@@ -62,24 +62,28 @@ test.describe('Chat home', () => {
     await home(page);
     await shot(page, 'e2e-laptop-home');
     const rail = page.getByTestId('rail');
-    // the sidebar opens labelled (Orbit mark, Collapse, New chat, People, Drafts, a divider, Map, Discover, Settings
-    // and the account card at the bottom); every item names itself. Today and Pipeline are gone.
+    // the sidebar opens labelled (Orbit mark, Collapse, Search, New chat, People, Drafts, Conversations, a divider, Map,
+    // Discover, Settings and the account card at the bottom); every item names itself. Today and Pipeline are gone.
     expect((await rail.boundingBox())!.width).toBe(248);
     for (const name of ['Collapse sidebar', 'New chat'])
       await expect(rail.getByRole('button', { name })).toBeVisible();
-    for (const name of ['People', 'Friends', 'Drafts', 'Chats', 'Map', 'Discover', 'Settings'])
+    for (const name of ['People', 'Drafts', 'Conversations', 'Map', 'Discover', 'Settings'])
       await expect(rail.getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
+    // Friends needs an Orbit account: the demo keeps everything in this browser, so it is not in the sidebar (NU-15)
+    await expect(rail.getByRole('link', { name: /^Friends/ })).toHaveCount(0);
+    await expect(rail.getByRole('link', { name: /^Chats/ })).toHaveCount(0);
+    await expect(rail.getByTestId('search-button')).toBeVisible();
     for (const name of ['Today', 'Pipeline'])
       await expect(rail.getByRole('link', { name: new RegExp(`^${name}`) })).toHaveCount(0);
     await expect(rail.getByTestId('account-row')).toContainText('Alex Rivera');
-    // in order: People, Friends (plan 29 Part A), Drafts and Chats above the divider, Map and Discover under it
+    // in order: People, Drafts and Conversations above the divider, Map and Discover under it
     const order = await rail
       .getByRole('navigation', { name: 'Main' })
       .getByRole('link')
       .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
-    // plan 23 §4.4: Chats sits under Drafts
+    // plan 23 §4.4: Conversations sits under Drafts
     // plan 44: Roles sits after Discover (on for the demo student)
-    expect(order).toEqual(['People', 'Friends', 'Drafts', 'Chats', 'Map', 'Discover', 'Roles']);
+    expect(order).toEqual(['People', 'Drafts', 'Conversations', 'Map', 'Discover', 'Roles']);
     // the greeting, one line, with the first name
     const greeting = page.getByTestId('greeting');
     await expect(greeting).toHaveText(/^Hey Alex, what’s on your mind today\?$/);
@@ -488,20 +492,20 @@ test.describe('Chat home', () => {
     await page.getByTestId('temporary-toggle').click();
     await expect(page.getByTestId('greeting')).toBeVisible();
     await expect(page.getByTestId('composer')).toHaveCSS('border-top-style', 'solid');
-    await ask(page, 'show my pipeline');
+    await ask(page, 'how is my pipeline looking');
     await expect(page.getByTestId('result-pipeline')).toBeVisible();
     const today = rail.getByTestId('recent-today');
     await expect(today.getByTestId('recent-item')).toHaveCount(1);
-    await expect(today.getByTestId('recent-item')).toHaveText('Show my pipeline');
+    await expect(today.getByTestId('recent-item')).toHaveText('How is my pipeline looking');
     await page.getByTestId('new-chat').click();
-    await ask(page, 'who went quiet');
+    await ask(page, 'who has gone quiet on me');
     await expect(page.getByTestId('result-people')).toBeVisible();
     await expect(today.getByTestId('recent-item')).toHaveCount(2);
-    await expect(today.getByTestId('recent-item').first()).toHaveText('Who went quiet');
+    await expect(today.getByTestId('recent-item').first()).toHaveText('Who has gone quiet on me');
     await shot(page, 'e2e-laptop-sidebar');
     // open the older one: its thread comes back from the engine
     await today.getByTestId('recent-item').last().click();
-    await expect(page.getByTestId('turn-user')).toHaveText('show my pipeline');
+    await expect(page.getByTestId('turn-user')).toHaveText('how is my pipeline looking');
     await expect(page.getByTestId('result-pipeline')).toBeVisible();
     // rename
     await today.getByTestId('recent-item').last().hover();
@@ -517,7 +521,7 @@ test.describe('Chat home', () => {
     await today.getByTestId('recent-pin').last().click();
     const pinned = page.getByTestId('recent-pinned');
     await expect(pinned.getByTestId('recent-item')).toHaveText(['Pipeline check']);
-    await expect(today.getByTestId('recent-item')).toHaveText(['Who went quiet']);
+    await expect(today.getByTestId('recent-item')).toHaveText(['Who has gone quiet on me']);
     expect((await calls(page)).some((c) => c.method === 'pinConversation' && c.args[1] === true)).toBe(true);
     await pinned.getByTestId('recent-item').hover();
     await pinned.getByTestId('recent-unpin').click();
@@ -544,8 +548,10 @@ test.describe('Chat home', () => {
     await expect(page.getByTestId('rail')).toBeHidden();
     const tabs = page.getByTestId('tab-bar');
     await expect(tabs).toBeVisible();
-    for (const name of ['Chat', 'People', 'Drafts', 'Map'])
+    // the assistant is the Orbit tab ("Chat" is a call with a person's word elsewhere, a Conversation here)
+    for (const name of ['Orbit', 'People', 'Drafts', 'Map'])
       await expect(tabs.getByRole('link', { name })).toBeVisible();
+    await expect(tabs.getByRole('link', { name: 'Chat', exact: true })).toHaveCount(0);
     await expect(tabs.getByRole('link', { name: 'Today' })).toHaveCount(0);
     await expect(tabs.getByRole('button', { name: 'More' })).toBeVisible();
     expect((await tabs.getByRole('link', { name: 'People' }).boundingBox())!.height).toBeGreaterThanOrEqual(

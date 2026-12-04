@@ -11,6 +11,7 @@ import {
   previewNoteMatch,
   refileNoteAsMention,
   rematchNote,
+  STAGES_BEFORE_TALK,
 } from '../engine/notes';
 import { useSession } from '../state/session';
 import { Button, Input, Label, PageHeader, Select, Textarea, useToast } from '../ui';
@@ -194,6 +195,23 @@ export function NotesNew() {
   const takeBack = async (id: string) => {
     if (await refileNoteAsMention(user, id)) toast.push({ text: 'Kept as a note only.', tone: 'good' });
   };
+  // "We talked" on a note that only mentioned someone: it becomes the conversation, and the chat moves on, with Undo
+  const talked = async (noteId: string, pid: string) => {
+    const stageOf = async () =>
+      (await db.chats.where('personId').equals(pid).toArray()).sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      )[0]?.stage;
+    const before = await stageOf();
+    await rematchNote(user, noteId, pid, new Date(), { talked: true });
+    const first = people.find((p) => p.id === pid)?.firstName ?? 'them';
+    const moved = movedWords(first, before, await stageOf());
+    toast.push({
+      text: `Counted as a talk with ${first}.${moved}`,
+      tone: 'good',
+      action: { label: 'Undo', onClick: () => void takeBack(noteId) },
+      ttl: 10_000,
+    });
+  };
   const save = async () => {
     setBusy(true);
     try {
@@ -269,14 +287,19 @@ export function NotesNew() {
       const who = people.find((p) => p.id === n.personIds[0]);
       const after = await stageOf(n.personIds[0]);
       const moved = who ? movedWords(who.firstName, before, after) : '';
+      // a note that only mentions someone who has a chat still open moves nothing: it asks whether they talked
+      const askTalked =
+        !!who && n.noteKind === 'mention' && !moved && !!after && STAGES_BEFORE_TALK.has(after);
       toast.push({
-        text: `Saved${who ? ` for ${who.displayName}` : ''}.${found.length ? ` Orbit noted ${found.join(' and ')}.` : ''}${moved}${thanks ? ' Your thank-you draft is at the top of the page.' : ''}${n.personIds[0] ? '' : ' It is not filed to anyone yet: pick who it was with here.'}`,
+        text: `Saved${who ? ` for ${who.displayName}` : ''}.${found.length ? ` Orbit noted ${found.join(' and ')}.` : ''}${moved}${thanks ? ' Your thank-you draft is at the top of the page.' : ''}${n.personIds[0] ? '' : ' It is not filed to anyone yet: pick who it was with here.'}${who && n.noteKind === 'mention' ? ' It is on their timeline.' : ''}${askTalked ? ' Did you two talk?' : ''}`,
         tone: 'good',
         about: `note:${n.id}`,
         // a note that moved a chat on is said in the toast, and can be taken back to a plain note
         ...(moved
           ? { action: { label: 'Undo', onClick: () => void takeBack(n.id) }, ttl: 10_000 }
-          : { ttl: 8000 }),
+          : askTalked
+            ? { action: { label: 'We talked', onClick: () => void talked(n.id, who.id) }, ttl: 10_000 }
+            : { ttl: 8000 }),
       });
       // the person page shows the thank-you draft at its top, so the student lands on it; a note filed to nobody
       // stays open here, where who it was with can be picked

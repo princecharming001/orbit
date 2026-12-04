@@ -279,7 +279,7 @@ export async function loadHistories(
     score: number | null;
     name: string | null;
   }>`
-    select x.person, x.other, s.score, coalesce(o.first_name, o.display_name) as name
+    select x.person, x.other, s.score, o.display_name as name
       from (select a_person_id as person, b_person_id as other from orbit.ties
              where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and a_person_id = any(${ids}::uuid[])
                and kind <> all(${src.excluded.tieKinds}::text[])

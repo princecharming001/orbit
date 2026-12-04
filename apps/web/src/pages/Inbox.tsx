@@ -18,13 +18,13 @@ import { EmailTypoHint } from '../components/EmailTypoHint';
 import { NextActionStrip } from '../components/NextActionStrip';
 import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
-import { LinePill, RepliesChecked } from '../components/RepliesChecked';
+import { LinePill } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { openWeekReview } from '../components/WeekReview';
 import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
-import { ensureDrafts, generateBrief, isMessageSuggestion, revalidatePending } from '../engine/brief';
+import { ensureDrafts, isMessageSuggestion, revalidatePending } from '../engine/brief';
 import { unsnoozeSuggestion } from '../engine/drafts';
 import { moveChat } from '../engine/move';
 import { useNextActions } from '../engine/nextActions';
@@ -74,6 +74,20 @@ const PROVIDER_LABELS: Record<string, string> = {
 };
 
 /**
+ * The one quiet line when a link points at a card that is not on the list: `?card=` that is done, put away, snoozed or
+ * was never there, or `?person=` with nothing waiting. The page still opens on the list.
+ */
+export function goneNote(
+  suggestions: readonly Pick<Suggestion, 'id' | 'status'>[],
+  card: string | undefined,
+): string {
+  if (!card) return 'Nothing is waiting for that person.';
+  return suggestions.find((s) => s.id === card)?.status === 'snoozed'
+    ? 'That one is snoozed for now.'
+    : 'That one is not waiting any more.';
+}
+
+/**
  * Drafts: every message Orbit wrote for the student and the other cards that need them today (prep, warm-up steps,
  * questions to answer), what was opened in the mail app and not marked sent, who is waiting on a reply, and what is
  * coming up. A link to one card (`?card=`) or to a person's newest card (`?person=`) opens it here and outlines it.
@@ -88,7 +102,6 @@ export function InboxPage() {
   const [showLater, setShowLater] = useViewState(`drafts:later:${userId ?? ''}`, false);
   const [showMore, setShowMore] = useViewState(`drafts:more:${userId ?? ''}`, false);
   // Refresh and "They replied" each wait on Claude: the button spins, a working toast says so, a failure says so
-  const refreshing = useWorking();
   const replying = useWorking();
   const [picked, setPicked] = useViewState<string | undefined>(`drafts:open:${userId ?? ''}`, undefined);
   // wide enough for a list and an open draft side by side (measured on the page, so the chat's side panel counts)
@@ -248,6 +261,20 @@ export function InboxPage() {
           .filter((s) => s.personId === focusPerson)
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
       : undefined);
+  // a link to a card that is not waiting any more (done, put away, or never there) lands on the list with one quiet
+  // line, worked out once when the page first has its data: sending the card from this page must not say it is gone
+  const linkKey = `${focusCard ?? ''}|${focusPerson ?? ''}`;
+  const linkSeen = useRef<{ key: string; note?: string } | undefined>(undefined);
+  const ready =
+    suggestionsQ !== undefined &&
+    outboundQ !== undefined &&
+    peopleQ !== undefined &&
+    chatsQ !== undefined &&
+    actionsQ !== undefined;
+  // (before the session knows who is signed in, every read answers with an empty list: that is not data yet)
+  if (ready && userId && (focusCard || focusPerson) && linkSeen.current?.key !== linkKey)
+    linkSeen.current = { key: linkKey, note: focused ? undefined : goneNote(suggestions, focusCard) };
+  const linkNote = linkSeen.current?.key === linkKey ? linkSeen.current.note : undefined;
   // the card a link points at may be one kept for later: open that list so it is on screen
   const focusLater = !!focused && later.some((s) => s.id === focused.id);
   const focusMore = !!focused && otherMore.some((s) => s.id === focused.id);
@@ -305,7 +332,6 @@ export function InboxPage() {
   // without Google, Orbit cannot see replies: the student tells it, so the words say so
   const googleOn = (integrations ?? []).some((i) => i.provider === 'google' && i.status === 'active');
   const problems = (integrations ?? []).filter((i) => i.status === 'needs_reauth' || i.status === 'error');
-  const visiblePeople = people.filter((p) => p.isHuman && !p.hiddenAt).length;
   // a message opened in the mail app or LinkedIn and not marked as sent comes first: it is waiting on the student.
   // A link to one card opens the cards instead.
   const shown =
@@ -337,26 +363,12 @@ export function InboxPage() {
     checkedTab.current = true;
     if (tab === 'outbox' && notSent.length === 0) setTab(undefined);
   }, [outboundQ, tab, notSent.length, setTab]);
-  // today's cards again, from the latest email, calendar and notes ("Check now" runs it after reading for replies)
-  const rebuild = async () => {
-    if (!user) return;
-    await refreshing.run('refresh', 'Reading your latest email, calendar and notes…', async () => {
-      await generateBrief(user, 'daily');
-      toast.push({ text: 'Updated from your latest email, calendar and notes.' });
-    });
-  };
   const nothingToSend =
     !pending.length && !messages.length && !actions.length && !otherCards.length && !waiting.batches.length;
   // still reading: the page shows its shape (tabs and cards), never "No drafts right now"
   // the strip of next steps sits above the cards: the page waits for it too, so it never pushes the cards down after
   // they are drawn (that move would also shift a scroll place kept for Back)
-  if (
-    suggestionsQ === undefined ||
-    outboundQ === undefined ||
-    peopleQ === undefined ||
-    chatsQ === undefined ||
-    actionsQ === undefined
-  )
+  if (!ready)
     return (
       <div ref={rootRef}>
         <PageHeader title="Drafts" />
@@ -387,19 +399,14 @@ export function InboxPage() {
     <div ref={rootRef}>
       <PageHeader
         title="Drafts"
-        // one quiet line: when Orbit last looked, a way to look again (which also rebuilds today's cards from what it
-        // read), and last week's review a tap away until the next one (plan 23 §4.8). No buttons beside the title.
+        // last week's review a tap away until the next one (plan 23 §4.8). When Orbit last looked for replies, and Check
+        // now, are on People only (PL-36): one page says it, not two
         subtitle={
-          <RepliesChecked
-            onChecked={visiblePeople > 0 ? rebuild : undefined}
-            more={
-              lastReview ? (
-                <LinePill icon={CalendarDays} onClick={openWeekReview} data-testid="drafts-last-review">
-                  Last week's review
-                </LinePill>
-              ) : undefined
-            }
-          />
+          lastReview ? (
+            <LinePill icon={CalendarDays} onClick={openWeekReview} data-testid="drafts-last-review">
+              Last week's review
+            </LinePill>
+          ) : undefined
         }
       />
       {problems.length > 0 && (
@@ -427,6 +434,11 @@ export function InboxPage() {
           {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
               says it twice, so it shows once there is a second tab to choose */}
           {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
+          {shown === 'pending' && linkNote && (
+            <p className="mb-3 text-[13px] text-ink-3" role="status" data-testid="drafts-link-gone">
+              {linkNote}
+            </p>
+          )}
           {shown === 'pending' && waiting.batches.length > 0 && <BatchesWaiting batches={waiting.batches} />}
           {shown === 'pending' && actions.length > 0 && <NextActionStrip actions={actions} byId={byId} />}
           {shown === 'pending' &&
@@ -796,14 +808,24 @@ export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
     if (userId) void cleanStaleBatches(userId).catch(() => undefined);
   }, [userId]);
   // one click throws the batch away, with Undo; a message that was in Drafts before the batch stays there
+  // the batch being thrown away: a big one takes a moment, so its button says so and cannot be pressed twice (V-12)
+  const [discarding, setDiscarding] = useState<string>();
   const discard = async (b: WaitingBatch) => {
-    const gone = await discardBatch(b.id);
-    const n = gone?.cancelled.length ?? 0;
-    toast.push({
-      text: n ? `Discarded ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Batch discarded.',
-      action: { label: 'Undo', onClick: () => (gone ? undoDiscard(gone) : undefined) },
-      ttl: 8000,
-    });
+    if (discarding) return;
+    setDiscarding(b.id);
+    try {
+      const gone = await discardBatch(b.id);
+      const n = gone?.cancelled.length ?? 0;
+      toast.push({
+        text: n ? `Discarded ${n} ${n === 1 ? 'message' : 'messages'}.` : 'Batch discarded.',
+        action: { label: 'Undo', onClick: () => (gone ? undoDiscard(gone) : undefined) },
+        ttl: 8000,
+      });
+    } catch {
+      toast.push({ text: 'Could not discard the batch. Try again.', ttl: 6000 });
+    } finally {
+      setDiscarding(undefined);
+    }
   };
   return (
     <ul
@@ -812,7 +834,7 @@ export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
     >
       {batches.map((b) => {
         // the number is the messages still waiting, so this line and the batch page say the same
-        const line = batchLine(b.name, b.unsent);
+        const line = batchLine(b.name, b.unsent, b.kept);
         return (
           <li
             key={b.id}
@@ -832,10 +854,11 @@ export function BatchesWaiting({ batches }: { batches: WaitingBatch[] }) {
             <button
               type="button"
               onClick={() => void discard(b)}
-              className="shrink-0 text-ink-3 hover:text-ink hover:underline pointer-coarse:min-h-11"
+              disabled={!!discarding}
+              className="shrink-0 text-ink-3 hover:text-ink hover:underline disabled:opacity-60 disabled:no-underline pointer-coarse:min-h-11"
               data-testid="drafts-batch-discard"
             >
-              Discard
+              {discarding === b.id ? 'Discarding...' : 'Discard'}
             </button>
           </li>
         );
@@ -972,6 +995,24 @@ export function OutboxItem({
 
 /** One message scheduled to go: who, when, the first line, and Cancel (it goes back to a draft). */
 
+/** How a sent message went, in the words the row says it: "by email", "on LinkedIn". */
+export function sentVia(o: Pick<OutboundMessage, 'channel'>): string {
+  switch (o.channel) {
+    case 'gmail':
+      return 'by email';
+    case 'linkedin':
+      return 'on LinkedIn';
+    case 'imessage':
+      return 'as a text';
+    case 'instagram':
+      return 'on Instagram';
+    case 'x':
+      return 'on X';
+    default:
+      return '';
+  }
+}
+
 /**
  * One message the student sent, in Drafts' Sent list: who, what kind, when, and the words. Folded it reads as one or
  * two lines with the line breaks run together (so "Hi John," and a blank line never hide the rest); a click on the row
@@ -1001,6 +1042,10 @@ export function SentRow({
             {p?.displayName ?? 'Unknown'}
           </Link>
           <Chip>{cardKind ? SUGGESTION_KIND_LABELS[cardKind].label : MESSAGE_KIND_LABELS[o.kind]}</Chip>
+          {/* which channel it went by, so a row never leaves the student guessing whether it was email or LinkedIn */}
+          <span className="text-[12px] text-ink-3" data-testid="sent-via">
+            {sentVia(o)}
+          </span>
           <span className="ml-auto text-[12px] text-ink-3">{relDate(o.sentAt)}</span>
         </div>
         {open ? (

@@ -3,8 +3,16 @@
  * student's own 1–5 rating ("Not right?"), which wins until there is new contact. Local mode reads the score the
  * browser computed; account mode asks orbit-api, which scores from the whole mailbox.
  */
-import type { Person, User } from '@orbit/core';
-import { TIE_BAND_LABELS, TIE_LABEL_MIDPOINTS, type TieBand, tieBand } from '@orbit/core';
+import type { Person, ScoreCloseTo, User } from '@orbit/core';
+import {
+  CLOSE_WITH_LIMIT,
+  knowEachOther,
+  pairsFromEdges,
+  TIE_BAND_LABELS,
+  TIE_LABEL_MIDPOINTS,
+  type TieBand,
+  tieBand,
+} from '@orbit/core';
 import { recomputePersonConnector } from '../db/repo';
 import { db, type TieLabelRow } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
@@ -34,6 +42,8 @@ export interface ScoreView {
   /** the model's own score, when a rating overrides it */
   modelScore?: number;
   source: 'server' | 'local';
+  /** who they are close to, with ids for the links (what the stored sentence names, read when asked); absent when not read */
+  closeTo?: ScoreCloseTo[];
 }
 
 function view(
@@ -71,6 +81,32 @@ export function localScore(person: Person): { score: number; explanation: string
   return { score, explanation, band: person.tieBand };
 }
 
+/**
+ * The people this person is close to, best first, at most `limit`: the ones they are known to know (wrote, met or were
+ * introduced, as the daily rescore counts them), in People and not hidden, with a tie score above zero, ordered by
+ * that score. Read for one person from their own edges (two indexed reads and one batch of people), so the person page
+ * can name and link them with their full names. The same meaning as the server's `closeTo` in /scores/explain.
+ */
+export async function closeToLocal(personId: string, limit = CLOSE_WITH_LIMIT): Promise<ScoreCloseTo[]> {
+  const [asA, asB] = await Promise.all([
+    db.edges.where('personAId').equals(personId).toArray(),
+    db.edges.where('personBId').equals(personId).toArray(),
+  ]);
+  const ids = new Set<string>();
+  for (const pair of pairsFromEdges([...asA, ...asB]).values()) {
+    if (!knowEachOther(pair)) continue;
+    ids.add(pair.aId === personId ? pair.bId : pair.aId);
+  }
+  ids.delete(personId);
+  if (!ids.size) return [];
+  const people = await db.people.bulkGet([...ids]);
+  return people
+    .filter((m): m is Person => !!m && m.isHuman && !m.hiddenAt && m.strength > 0)
+    .sort((a, b) => b.strength - a.strength || a.displayName.localeCompare(b.displayName))
+    .slice(0, limit)
+    .map((m) => ({ id: m.id, name: m.displayName }));
+}
+
 /** The score, band and explanation for one person. */
 export async function explainScore(
   user: Pick<User, 'id'>,
@@ -91,14 +127,24 @@ export async function explainScore(
         : label;
       return {
         ok: true,
-        view: view(personId, r.value.score, r.value.explanation, 'server', lab, r.value.band),
+        view: {
+          ...view(personId, r.value.score, r.value.explanation, 'server', lab, r.value.band),
+          ...(r.value.closeTo ? { closeTo: r.value.closeTo } : {}),
+        },
       };
     }
     if (r.reason !== 'network' && r.reason !== 'unconfigured') return { ok: false, message: r.message };
     // the server cannot be reached: the copy the last pull brought is still right
   }
   const s = localScore(person);
-  return { ok: true, view: view(personId, s.score, s.explanation, 'local', label, s.band) };
+  const closeTo = isServerUser(user.id) ? await closeToLocal(personId).catch(() => []) : [];
+  return {
+    ok: true,
+    view: {
+      ...view(personId, s.score, s.explanation, 'local', label, s.band),
+      ...(closeTo.length ? { closeTo } : {}),
+    },
+  };
 }
 
 /** The same view, synchronously, from a person row and their rating (the person page renders with it). */

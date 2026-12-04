@@ -18,15 +18,25 @@
  * line and the morning brief's "to send" all read it from here. The brief names the questions it also asks (a stage
  * to confirm, a chat to prep) apart, and its pill adds them to `count`.
  */
-import type { Brief, OutboundMessage, Person, Suggestion } from '@orbit/core';
+import {
+  type Brief,
+  differentLinkedInProfiles,
+  keptOutOfSuggestions,
+  type OutboundMessage,
+  type Person,
+  type Suggestion,
+} from '@orbit/core';
 import { db } from '../db/schema';
-import { draftLists, startedDrafts } from './today';
+import { isMessageSuggestion } from './brief';
+import { draftLists, startedDrafts, todayCards } from './today';
 
 export interface WaitingBatch {
   id: string;
   name: string;
-  /** drafts of the batch still not approved */
+  /** drafts of the batch still not approved: the number the batch page lists (a kept draft is one of them) */
   unsent: number;
+  /** of those, drafts that were there before the batch asked for them (said "and 1 you already wrote") */
+  kept?: number;
 }
 
 export interface WaitingOnYou {
@@ -46,6 +56,11 @@ export interface WaitingOnYou {
   count: number;
   /** the different people those are for (never more than `count`) */
   people: number;
+  /**
+   * Today's cards that are not messages: a stage to confirm, an introduction, a chat to prep, a warm-up step. They are
+   * not in Drafts and not in `count`; every screen that names them says "things to decide", with this number.
+   */
+  decisions: Suggestion[];
 }
 
 /** A batch younger than this still lists its unsent drafts under To send. */
@@ -99,8 +114,15 @@ export function waitingFrom(input: {
     const waitingIn = (ids: string[]) => ids.filter((id) => byId.get(id)?.status === 'draft').length;
     // listed only while it has messages of its own; the number is the messages the batch page lists (a draft it
     // borrowed is one of them), so the Drafts line and the page it opens say the same
-    if (waitingIn(ownOf(b))) waitingBatches.push({ id: b.id, name: b.name, unsent: waitingIn(b.draftIds) });
+    if (waitingIn(ownOf(b)))
+      waitingBatches.push({
+        id: b.id,
+        name: b.name,
+        unsent: waitingIn(b.draftIds),
+        kept: waitingIn(b.keptDraftIds ?? []),
+      });
   }
+  const decisions = decisionCards(input.suggestions, input.latest, input.people, now);
   const people = new Set<string>();
   for (const s of forToday) if (s.personId) people.add(s.personId);
   for (const o of [...started, ...handedOff]) people.add(o.personId);
@@ -114,7 +136,67 @@ export function waitingFrom(input: {
     // a batch is one item: the student approves or throws away the whole of it
     count: forToday.length + started.length + handedOff.length + waitingBatches.length,
     people: people.size,
+    decisions,
   };
+}
+
+/**
+ * Today's cards that are not messages, for people the student can see: the same cards the morning deck asks about.
+ * A duplicate question about two different LinkedIn profiles is never one of them (two profiles are two people).
+ */
+function decisionCards(
+  suggestions: Suggestion[],
+  latest: Pick<Brief, 'suggestionIds'> | undefined,
+  people: ReadonlyMap<string, PersonKept & Partial<Person>> | undefined,
+  now: Date,
+): Suggestion[] {
+  const twoProfiles = (s: Suggestion) => {
+    if (s.kind !== 'confirm_merge' || !s.personId) return false;
+    const a = people?.get(s.personId) as Person | undefined;
+    const b = people?.get(s.payload.otherPersonId as string) as Person | undefined;
+    return !!a && !!b && differentLinkedInProfiles(a, b);
+  };
+  const live = suggestions.filter(
+    (s) =>
+      !isMessageSuggestion(s.kind) &&
+      !(people && s.personId && keptOutOfSuggestions(people.get(s.personId))) &&
+      !twoProfiles(s) &&
+      (s.status === 'pending' ||
+        (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now)),
+  );
+  return todayCards(live, latest, now).cards;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * What is waiting, in words, from the shared numbers: "6 messages to send, 4 things to decide". A batch is one of the
+ * messages, said apart ("6 messages and 1 batch to send"). The chat's answer, the morning brief and the brief card
+ * all say it this way, so the same number is never worded two ways (audit V-3).
+ */
+export function waitingLine(x: { messages: number; batches?: number; decisions?: number }): string {
+  return [
+    x.messages ? `${waitingMessages(x)} to send` : '',
+    x.decisions ? `${plural(x.decisions, 'thing')} to decide` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** The messages part alone: "6 messages", "5 messages and 1 batch", "1 batch". A batch is one of the messages. */
+export function waitingMessages(x: { messages: number; batches?: number }): string {
+  const batches = Math.min(x.batches ?? 0, x.messages);
+  const single = x.messages - batches;
+  if (!batches) return plural(x.messages, 'message');
+  return single
+    ? `${plural(single, 'message')} and ${plural(batches, 'batch', 'batches')}`
+    : plural(batches, 'batch', 'batches');
+}
+
+/** "6 messages are waiting for you": the same number said as a plain sentence (the chat's greeting and nudges). */
+export function waitingStatement(x: { messages: number; batches?: number }): string {
+  const singular = x.messages === 1;
+  return `${waitingMessages(x)} ${singular ? 'is' : 'are'} waiting for you.`;
 }
 
 /** What is waiting on this student, read from this browser's data. */
@@ -127,9 +209,12 @@ export async function readWaiting(userId: string, now = new Date()): Promise<Wai
   ]);
   const latest = newestCardsBrief(briefs);
   // only the people the rows are for: reading the whole address book on every change would be the slow part
+  const live = suggestions.filter((s) => s.status === 'pending' || s.status === 'snoozed');
   const ids = [
     ...new Set([
-      ...suggestions.filter((s) => s.status === 'pending' && s.personId).map((s) => s.personId!),
+      ...live.filter((s) => s.personId).map((s) => s.personId!),
+      // the other profile of a "same person?" question: two profiles are two people
+      ...live.map((s) => s.payload.otherPersonId).filter((id): id is string => typeof id === 'string'),
       ...outbound.filter((o) => o.status === 'draft' || o.status === 'handed_off').map((o) => o.personId),
     ]),
   ];

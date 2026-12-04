@@ -55,14 +55,15 @@ test.describe('Orbit demo flow', () => {
     // prep and warm-up steps are not messages: they sit under their own heading, after the drafts
     await expect(page.getByTestId('drafts-other').getByTestId('suggestion-prep_brief').first()).toBeVisible();
     await expect(page.getByTestId('drafts-to-send').getByTestId('suggestion-prep_brief')).toHaveCount(0);
-    // the brief in the chat counts the same cards, including stage updates raised after it was built
-    const cards = await page.locator('[data-testid^="suggestion-"]').count();
+    // the brief in the chat says the Drafts badge's number, and names the cards that are not messages once beside it
+    const badge = Number(await page.getByTestId('approvals-badge').first().innerText());
     await page.goto('');
     await page.getByTestId('chip-who-today').click();
     const brief = page.getByTestId('result-brief');
-    await expect(brief).toContainText(`${cards} things for today`, {
+    await expect(brief.getByTestId('brief-title')).toHaveText(new RegExp(`^${badge} messages? to send`), {
       timeout: 30_000,
     });
+    await expect(brief.getByTestId('brief-title')).not.toContainText('for today');
     // what is coming up is one line under the cards, with the person and the time
     await expect(brief.getByTestId('brief-coming-up')).toContainText(/^Coming up: \S+/);
     await expect(brief.getByTestId('brief-more')).toHaveText(/^\d+ more in Drafts$/);
@@ -150,10 +151,14 @@ test.describe('Orbit demo flow', () => {
     await expect(card).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Drafts', level: 1 })).toBeVisible();
-    // "Check now" reads for replies and rebuilds the day's cards; it is offered again once both are done
+    // Check now is on People and nowhere else (PL-36): it reads for replies and builds the day's cards again, and is
+    // offered again once both are done
+    await expect(page.getByTestId('replies-check-now')).toHaveCount(0);
+    await page.goto('people');
     await page.getByTestId('replies-check-now').click();
     await expect(page.getByTestId('toasts')).toContainText(/updated/i, { timeout: 20_000 });
-    await expect(page.getByTestId('replies-check-now')).toBeVisible();
+    await expect(page.getByTestId('replies-check-now')).toBeEnabled();
+    await openDrafts(page);
     await expect(page.getByTestId('suggestion-confirm_intro')).toHaveCount(0);
   });
 
@@ -1180,12 +1185,12 @@ test.describe('First-run guidance and plain next steps', () => {
     await loadDemo(page);
     await openDrafts(page);
     await expect(page.getByTestId('suggestion-thank_you').first()).toBeVisible();
-    // the brief in the chat is a count, not a list of every kind of card
-    const cards = await page.locator('[data-testid^="suggestion-"]').count();
+    // the brief in the chat says the Drafts badge's number, not a count of every kind of card
+    const badge = Number(await page.getByTestId('approvals-badge').first().innerText());
     await page.goto('');
     await page.getByTestId('chip-who-today').click();
     await expect(page.getByTestId('result-brief').getByTestId('brief-title')).toHaveText(
-      new RegExp(`^${cards} things for today`),
+      new RegExp(`^${badge} messages? to send`),
       { timeout: 30_000 },
     );
     await openDrafts(page);
@@ -1246,21 +1251,20 @@ test.describe('First-run guidance and plain next steps', () => {
       });
       idb.close();
     });
-    // "Check now" reads for replies and then rebuilds the day's cards
+    // Check now (on People, PL-36) reads for replies and then builds the day's cards again
+    await page.goto('people');
     await page.getByTestId('replies-check-now').click();
     // a refresh rebuilds the day's cards, which a loaded machine can take a while over
-    await expect(page.getByTestId('toasts')).toContainText(/updated/i, {
-      timeout: 20_000,
-    });
+    await expect(page.getByTestId('toasts')).toContainText(/updated/i, { timeout: 20_000 });
+    await expect(page.getByTestId('replies-check-now')).toBeEnabled();
+    await openDrafts(page);
     if (await page.getByTestId('drafts-more').isVisible()) await page.getByTestId('drafts-more').click();
     const merge = page.getByTestId('suggestion-confirm_merge').first();
     await expect(merge.getByTestId('merge-choice')).toContainText(/both have/i);
-    // both records are shown, each name a link to see who it is (LinkedIn when known, else their page)
+    // both records are shown, each name a link to their page in Orbit (LinkedIn is the small mark beside it)
     const names = merge.getByTestId('merge-record-name');
     await expect(names).toHaveCount(2);
-    for (const n of await names.all())
-      expect(await n.getAttribute('href')).toMatch(/linkedin\.com|\/people\//);
-    await expect(merge.getByTestId('merge-record-open')).toHaveCount(2);
+    for (const n of await names.all()) expect(await n.getAttribute('href')).toMatch(/\/people\//);
     await merge.getByTestId('merge-ask').click();
     await expect(merge.getByRole('alertdialog')).toContainText(/cannot be undone/i);
     await merge.getByRole('button', { name: /^cancel$/i }).click();
@@ -1769,15 +1773,17 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     const cards = strip.getByTestId('strip-card');
     await expect(cards).toHaveCount(2);
     // a quiet label, no menus: each tile says the exact action (LinkedIn only and not connected: a connection
-    // request), with its X and its check
+    // request), with its Not now and its Do it
     await expect(strip.getByRole('heading', { name: 'Next steps' })).toBeVisible();
     await expect(strip.getByRole('button', { name: /^more/i })).toHaveCount(0);
     const daniel = cards.filter({ hasText: 'Daniel Kim' });
     await expect(daniel.getByTestId('strip-action')).toHaveText('LinkedIn connection request to Daniel');
     await expect(daniel).toContainText('Added today');
     await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName(
-      'LinkedIn connection request to Daniel',
+      'Do it: LinkedIn connection request to Daniel',
     );
+    await expect(daniel.getByTestId('strip-do')).toHaveText('Do it');
+    await expect(daniel.getByTestId('strip-dismiss')).toHaveText('Not now');
     await daniel.getByTestId('strip-dismiss').click();
     await expect(cards).toHaveCount(1);
     await expect(strip).not.toContainText('Daniel Kim');
@@ -1823,7 +1829,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await openDrafts(page);
     const next = page.getByTestId('drafts-to-write');
     await expect(next).toContainText('Daniel Kim');
-    await expect(next.getByTestId('strip-do')).toHaveAccessibleName('LinkedIn connection request to Daniel');
+    await expect(next.getByTestId('strip-do')).toHaveAccessibleName(
+      'Do it: LinkedIn connection request to Daniel',
+    );
     // he is on the Pipeline at To contact (so Discover, which leaves out people already there, does not list him)
     await page.goto('pipeline');
     await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: 'Daniel Kim' })).toHaveCount(
@@ -2138,7 +2146,7 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     // the invite emails them: it is the student's tick, never there already, and Save alone sends nothing
     if (invites) {
       await expect(invite.getByRole('checkbox')).not.toBeChecked();
-      await expect(page.getByTestId('schedule-save')).toHaveText('Save the time');
+      await expect(page.getByTestId('schedule-save')).toHaveText('Save time');
       await invite.getByRole('checkbox').check();
       await expect(page.getByTestId('schedule-save')).toHaveText('Save and send invite');
     }
@@ -2966,7 +2974,7 @@ async function putBriefAway(page: Page) {
 
 /** Settings' "show it again": a fresh deck. */
 async function showBrief(page: Page) {
-  await page.goto('settings/limits');
+  await page.goto('settings/goals');
   await page.getByTestId('settings-morning-show').click();
   await expect(page.getByTestId('morning-brief')).toBeVisible();
 }
@@ -2996,7 +3004,7 @@ test.describe('Morning brief', () => {
     await page.waitForTimeout(1500);
     await expect(page.getByTestId('morning-brief')).toBeHidden();
     // Settings brings it back on request
-    await page.goto('settings/limits');
+    await page.goto('settings/goals');
     await page.getByTestId('settings-morning-show').click();
     await expect(page.getByTestId('morning-brief')).toBeVisible();
   });
@@ -3220,7 +3228,7 @@ test.describe('Morning brief', () => {
     expect(page.url()).toBe(url);
   });
 
-  test('minimized, it waits on every page and comes back at the same step; a page it opens is one click from it', async ({
+  test('minimized, it waits as one link on Home and comes back at the same step; a page it opens is one click from it', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -3230,17 +3238,21 @@ test.describe('Morning brief', () => {
     await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
     await page.keyboard.press('Escape');
     await expect(brief).toBeHidden();
-    // the pill stays on every page, and through a reload of the tab
+    // put away, it is one quiet link on Home and on no other page: it never covers the page being read (NU-30)
+    await expect(page.getByTestId('morning-pill')).toHaveAttribute('data-kind', 'link');
     await page
       .getByTestId('rail')
       .getByRole('link', { name: /^Drafts/ })
       .click();
     await expect(page.getByRole('heading', { name: 'Drafts', level: 1 })).toBeVisible();
-    await expect(page.getByTestId('morning-pill')).toBeVisible();
+    await expect(page.getByTestId('morning-pill')).toHaveCount(0);
+    await page.goto('');
+    await expect(page.getByTestId('morning-pill')).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('morning-resume').click();
     await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
     const second = await brief.getByTestId('morning-decision').getAttribute('data-kind');
     await page.keyboard.press('Escape');
+    // and through a reload of the tab
     await page.reload();
     await expect(page.getByTestId('morning-pill')).toBeVisible({
       timeout: 20_000,
@@ -3256,8 +3268,9 @@ test.describe('Morning brief', () => {
       const before = page.url();
       await brief.getByTestId('morning-action-prep_open').click();
       await expect(page.getByTestId('prep-deck')).toBeVisible();
-      // the page underneath is the one the student was on
-      expect(page.url()).toBe(before);
+      // the page underneath is the one the student was on (Home is "/orbit/" to start with, "/orbit" once navigated)
+      const path = (u: string) => new URL(u).pathname.replace(/\/$/, '');
+      expect(path(page.url())).toBe(path(before));
       await expect(page.getByTestId('morning-pill')).toContainText('Back to your morning brief');
       // done with prep: the deck closes and the pill brings the student back to the brief
       await page.getByTestId('prep-close').click();
@@ -3344,11 +3357,10 @@ test.describe('Morning brief', () => {
     await expect(pair).toBeVisible();
     const names = pair.getByTestId('merge-record-name');
     await expect(names).toHaveCount(2);
-    expect(await names.first().getAttribute('href')).toMatch(/linkedin\.com/);
-    expect(await names.first().getAttribute('target')).toBe('_blank');
+    expect(await names.first().getAttribute('href')).toMatch(/\/people\//);
     expect(await names.nth(1).getAttribute('href')).toMatch(/\/people\//);
-    // the name at the top of the card is a link too
-    expect(await decision.getByTestId('morning-person-name').getAttribute('href')).toMatch(/linkedin\.com/);
+    // the name at the top of the card goes to their page too, with LinkedIn as its own small mark
+    expect(await decision.getByTestId('morning-person-name').getAttribute('href')).toMatch(/\/people\//);
     // merging asks first, since it cannot be undone; the safe answer is the main button
     await expect(decision.locator('[data-primary="true"]')).toHaveText('Different people');
     await decision.getByTestId('morning-action-merge').click();
@@ -3356,7 +3368,7 @@ test.describe('Morning brief', () => {
     await decision.getByRole('button', { name: /^cancel$/i }).click();
     const at = (await decision.getByTestId('morning-count').textContent())!;
     // opening the second record in Orbit puts the brief away as a pill and shows their page; one click comes back
-    await pair.getByTestId('merge-record-open').nth(1).click();
+    await names.nth(1).click();
     await expect(page).toHaveURL(/\/people\//);
     await expect(page.getByTestId('morning-pill')).toContainText('Back to your morning brief');
     await page.getByTestId('morning-resume').click();

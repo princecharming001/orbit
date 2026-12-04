@@ -152,7 +152,7 @@ test.describe('Stay where you are', () => {
     await expect(page.getByTestId('panel-title')).toHaveText('Drafts');
     // a page the panel could not show used to replace the chat
     await panel(page).getByTestId('coming-up-chats').click();
-    await expect(page.getByTestId('panel-title')).toHaveText('Chats');
+    await expect(page.getByTestId('panel-title')).toHaveText('Conversations');
     expect(page.url()).toContain('panel=%2Fchats');
     await expect(page.getByTestId('chat-thread')).toBeVisible();
     await expect(page.getByTestId('composer-input')).toBeVisible();

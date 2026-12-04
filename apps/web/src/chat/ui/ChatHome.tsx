@@ -1,3 +1,4 @@
+import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowDown, CircleDashed } from 'lucide-react';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -12,6 +13,7 @@ import {
   withFirstStep,
 } from '../../components/onboarding/firstStep';
 import { ReadinessBanner } from '../../components/sync/ReadinessChip';
+import { db } from '../../db/schema';
 import { isAccountMode } from '../../integrations/orbitApi';
 import { subscribePrefs } from '../../integrations/prefs';
 import { useSession } from '../../state/session';
@@ -54,11 +56,14 @@ export function ChatHome() {
   const statusLine = homeStatusLine(status);
   // nobody in the account yet (and not the sample student): one line that says what to do first
   const emptyLine = status.ready && status.empty && !status.demo ? EMPTY_HOME_LINE : undefined;
+  // people who came in from a LinkedIn file mean LinkedIn is in, even before the saved record is read back (V-14)
+  const imported = useImportedFromLinkedIn(user?.id);
+  const linkedin = status.linkedin || imported;
   const showStrip =
     status.ready &&
     !status.demo &&
     !stripDismissed &&
-    (!status.linkedin || (!status.gmail && status.gmailAvailable !== false));
+    (!linkedin || (!status.gmail && status.gmailAvailable !== false));
   // the key note under the composer follows the saved key (removed or replaced in a card), which Dexie does not watch
   const [, keyChanged] = useState(0);
   useEffect(() => subscribePrefs(() => keyChanged((n) => n + 1)), []);
@@ -142,13 +147,14 @@ export function ChatHome() {
       )}
     </div>
   );
-  // in a conversation the pill sits in a row above the thread; on phones it shrinks to its icon
-  const temporaryPill = (compact = false) => (
+  // in a conversation the pill sits in a row above the thread; it keeps its word on a phone too (the icon alone is not
+  // a word a student knows)
+  const temporaryPill = () => (
     <button
       type="button"
       className={cx(
         'glass glass-hover h-10 rounded-[6px] inline-flex items-center justify-center gap-2 text-[13.5px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-        compact ? 'w-10 sm:w-auto sm:px-3.5' : 'px-3.5',
+        'px-3.5',
         // on, it is filled so the mode is plain at a glance
         thread.temporary ? 'bg-ink! border-ink! text-white hover:bg-ink-2!' : 'text-ink-2',
       )}
@@ -171,8 +177,7 @@ export function ChatHome() {
       }
       data-testid="temporary-toggle"
     >
-      <CircleDashed size={16} aria-hidden />{' '}
-      <span className={compact ? 'max-sm:sr-only' : undefined}>Temporary</span>
+      <CircleDashed size={16} aria-hidden /> <span>Temporary</span>
     </button>
   );
   if (!inConversation)
@@ -220,9 +225,7 @@ export function ChatHome() {
           )}
           {!thread.temporary && <NextChatLine />}
           {/* plan 23 §4.1: the job pasted while setting up, planned once the network is in */}
-          {!thread.temporary && (
-            <CurrentJobPlan networkIn={status.ready && !status.empty && status.linkedin} />
-          )}
+          {!thread.temporary && <CurrentJobPlan networkIn={status.ready && !status.empty && linkedin} />}
           {/* plan 40: while the first import runs, what is still coming in, one tap from the checklist */}
           {!thread.temporary && <ReadinessBanner className="mb-4" />}
           {/* on a phone the status line has no sidebar: it sits here, quietly (plan 23 §4.7) */}
@@ -233,7 +236,7 @@ export function ChatHome() {
           {footer}
           {showStrip && !thread.temporary && (
             <ConnectStrip
-              linkedin={status.linkedin}
+              linkedin={linkedin}
               gmail={status.gmail}
               gmailAvailable={status.gmailAvailable !== false}
               onConnect={(what) => void actions.connect(what)}
@@ -315,7 +318,7 @@ export function ChatHome() {
       data-testid="chat-thread"
     >
       {/* its own row above the thread, so it never sits on top of a card as the thread scrolls under it */}
-      <div className="shrink-0 flex justify-end px-4 sm:px-6 pt-3 sm:pt-4 pb-1">{temporaryPill(true)}</div>
+      <div className="shrink-0 flex justify-end px-4 sm:px-6 pt-3 sm:pt-4 pb-1">{temporaryPill()}</div>
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -359,6 +362,31 @@ export function ChatHome() {
       </div>
     </div>
   );
+}
+
+/**
+ * Whether anyone in this account came in from a LinkedIn file. Live, so the strip drops "Connect LinkedIn" the moment
+ * an import lands, and quiet (false) where the database is not there.
+ */
+function useImportedFromLinkedIn(userId: string | undefined): boolean {
+  const found = useLiveQuery(
+    async () => {
+      if (!userId) return false;
+      try {
+        const one = await db.people
+          .where('userId')
+          .equals(userId)
+          .filter((p) => p.isHuman && !p.hiddenAt && (p.sources ?? []).includes('linkedin_csv'))
+          .first();
+        return !!one;
+      } catch {
+        return false;
+      }
+    },
+    [userId],
+    false,
+  );
+  return !!found;
 }
 
 /** The mode note's first sentence: the rest (what the commands cover) is in the AI off menu. */

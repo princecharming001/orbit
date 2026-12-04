@@ -819,6 +819,14 @@ export function MapPage() {
   // a company link opened directly (or a reload) focuses that company again
   const companyParam = params.get('company');
   useEffect(() => {
+    // "?company=Stripe" without "reach=1" is the same question: the address is completed in place (no extra Back
+    // step), and the company is answered, found or not, instead of the link being ignored (F-17)
+    if (userId && !reachParam && companyParam) {
+      const next = new URLSearchParams(params);
+      next.set('reach', '1');
+      setParams(next, { replace: true });
+      return;
+    }
     if (userId && reachParam === '1' && companyParam && !companyFocus && !choices)
       void openCompany(companyParam, companyParam);
   }, [userId, reachParam, companyParam]);
@@ -1254,7 +1262,7 @@ export function MapPage() {
       ask={askRow}
       compact={!!(target || companyFocus || choices || answer)}
       // what the box takes, in few words (a longer one is cut off by the side column's box)
-      placeholder={webMode ? 'Search your introductions' : 'Name, company or role at company'}
+      placeholder={webMode ? 'Search your introductions' : 'Name, company or role'}
       hint={reachMode ? undefined : null}
       linkedIn={!webMode}
       autoFocus={reachMode}
@@ -1372,8 +1380,9 @@ export function MapPage() {
         <div
           className={cx(
             'relative min-w-0 flex flex-col overflow-hidden @[44rem]:min-h-[420px] bg-[radial-gradient(circle_at_center,_#fff_0%,_#fbfaf9_70%)]',
-            // beside the panel the map is as tall as the page leaves it (the whole window from 1024 px up)
-            '@[44rem]:max-lg:h-[min(72vh,640px)]',
+            // beside the panel the map is as tall as the page leaves it (the whole window from 1024 px up): the fixed
+            // heights below are for the stacked layout and a window under 1024 px, so they stop there
+            '@[44rem]:max-lg:h-[min(72vh,640px)] @[44rem]:lg:h-auto',
             // a phone's orbit is as wide as the screen, so the canvas is only as tall as that orbit needs (with
             // room for the top and bottom labels): no empty band above it pushing its bottom under the tab bar. With
             // a route open it is shorter and stays at the top while the routes scroll under it

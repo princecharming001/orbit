@@ -1,16 +1,39 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixturePerson } from '../chat/testing/fixtures';
 import { setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
-import { hasPeopleToBrief } from '../engine/morning';
+import { deckHasSomething, hasPeopleToBrief, type MorningDeck } from '../engine/morning';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
 import { MorningBrief, openMorningBrief } from './MorningBrief';
+import { MorningDock } from './MorningDock';
 import { shortWeek } from './WeekPaceCard';
+
+// a day with people in it and nothing to decide: the real deck with its decisions, moves and chats taken out
+const quiet = vi.hoisted(() => ({ on: false }));
+vi.mock('../engine/morning', async (orig) => {
+  const real = await orig<typeof import('../engine/morning')>();
+  return {
+    ...real,
+    morningDeck: async (...args: Parameters<typeof real.morningDeck>) => {
+      const d = await real.morningDeck(...args);
+      return quiet.on
+        ? {
+            ...d,
+            decisions: [],
+            moves: [],
+            moreInDrafts: 0,
+            draftsWithoutCard: 0,
+            stats: { ...d.stats, chatsToday: 0 },
+          }
+        : d;
+    },
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,6 +56,7 @@ async function mount(path = '/') {
         <SessionProvider>
           <ToastProvider>
             <MorningBrief />
+            <MorningDock />
           </ToastProvider>
         </SessionProvider>
       </MemoryRouter>,
@@ -42,6 +66,7 @@ async function mount(path = '/') {
 }
 
 beforeEach(async () => {
+  quiet.on = false;
   await Promise.all(db.tables.map((t) => t.clear()));
   // ten in the morning, after the brief time, on a Wednesday
   vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
@@ -114,26 +139,148 @@ describe('the morning brief on an account with nobody in it', () => {
   });
 });
 
-describe('the morning brief pill on a phone', () => {
-  async function pillOn(path: string) {
-    await db.people.put(fixturePerson(1, { userId }));
-    await mount(path);
-    // minimized with Escape: a pill that waits
-    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
-    await settle();
-    return q('morning-pill')!;
-  }
+describe('the morning brief on an account with people and nothing to decide (V-21)', () => {
+  const deck = (over: Partial<MorningDeck> = {}) =>
+    ({
+      decisions: [],
+      moves: [],
+      moreInDrafts: 0,
+      draftsWithoutCard: 0,
+      stats: { chatsToday: 0 },
+      ...over,
+    }) as Pick<MorningDeck, 'decisions' | 'moves' | 'moreInDrafts' | 'draftsWithoutCard' | 'stats'>;
 
-  it('shows on Home on every screen size', async () => {
-    const pill = await pillOn('/');
-    expect(pill).not.toBeNull();
-    expect(pill.className).not.toMatch(/max-md:hidden/);
+  it('has nothing to say only when there is no decision, move, card, draft or chat today', () => {
+    expect(deckHasSomething(deck())).toBe(false);
+    expect(deckHasSomething(deck({ decisions: [{ id: 's1' } as never] }))).toBe(true);
+    expect(deckHasSomething(deck({ moves: [{ personId: 'p1' } as never] }))).toBe(true);
+    expect(deckHasSomething(deck({ moreInDrafts: 2 }))).toBe(true);
+    expect(deckHasSomething(deck({ draftsWithoutCard: 1 }))).toBe(true);
+    expect(deckHasSomething(deck({ stats: { chatsToday: 1 } as MorningDeck['stats'] }))).toBe(true);
+    // an older deck without the draft count is the same as none
+    expect(deckHasSomething(deck({ draftsWithoutCard: undefined }))).toBe(false);
   });
 
-  it('is hidden on a phone away from Home, so it never covers a Save button or the end of a page', async () => {
-    const pill = await pillOn('/people');
-    expect(pill).not.toBeNull();
-    expect(pill.className).toMatch(/max-md:hidden/);
+  it('is not opened on, and leaves no link, until something is waiting', async () => {
+    quiet.on = true;
+    await db.people.put(fixturePerson(1, { userId }));
+    expect(await hasPeopleToBrief(userId)).toBe(true);
+    await mount();
+    expect(q('morning-brief')).toBeNull();
+    expect(q('morning-pill')).toBeNull();
+  });
+
+  it('opens by itself the same morning once there is something to decide', async () => {
+    quiet.on = false;
+    await db.people.put(fixturePerson(1, { userId }));
+    await mount();
+    expect(q('morning-brief')).not.toBeNull();
+  });
+});
+
+describe('the morning brief opens once a day, on Home, never over a link (PL-42)', () => {
+  let go: (to: string) => void = () => undefined;
+  function Go() {
+    const nav = useNavigate();
+    go = (to) => nav(to);
+    return <span data-testid="at">{useLocation().pathname}</span>;
+  }
+  async function mountAt(path: string) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <MemoryRouter initialEntries={[path]}>
+          <SessionProvider>
+            <ToastProvider>
+              <MorningBrief />
+              <MorningDock />
+              <Go />
+            </ToastProvider>
+          </SessionProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await settle();
+  }
+  const esc = async () => {
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    await settle();
+  };
+  const unmountApp = () => {
+    act(() => root?.unmount());
+    root = undefined;
+    host?.remove();
+  };
+
+  it('opens by itself on Home, and the day is used up as it opens, so a reload never opens it again', async () => {
+    await db.people.put(fixturePerson(1, { userId }));
+    await mountAt('/');
+    expect(q('morning-brief')).not.toBeNull();
+    // nobody has closed it: the day is already kept
+    expect((await db.settings.get(userId))?.morningSeenOn).toBe('2026-06-10');
+    unmountApp();
+    await mountAt('/');
+    expect(q('morning-brief')).toBeNull();
+    expect(q('morning-pill')).toBeNull();
+  });
+
+  it('does not open over a page Orbit was opened on by a link, and says so on Home with one quiet link', async () => {
+    await db.people.put(fixturePerson(1, { userId }));
+    await mountAt('/people');
+    expect(q('morning-brief')).toBeNull();
+    // not on the page they came to: no pill, no link
+    expect(q('morning-pill')).toBeNull();
+    // and not by itself on Home later either: they chose where to start
+    await act(async () => go('/'));
+    await settle();
+    expect(q('morning-brief')).toBeNull();
+    const link = q('morning-pill')!;
+    expect(link.getAttribute('data-kind')).toBe('link');
+    expect(link.textContent?.trim()).toBe('Morning brief');
+    expect(link.querySelector('[data-testid="morning-pill-close"]')).toBeNull();
+    // the link opens it, the first step first
+    await act(async () => q('morning-resume')!.click());
+    await settle();
+    expect(q('morning-brief')).not.toBeNull();
+    expect(q('morning-pill')).toBeNull();
+  });
+
+  it('put away with Escape, it is a link on Home with what is left, and nothing at all on another page', async () => {
+    await db.people.put(fixturePerson(1, { userId }));
+    await mountAt('/');
+    await esc();
+    expect(q('morning-brief')).toBeNull();
+    const link = q('morning-pill')!;
+    expect(link.getAttribute('data-kind')).toBe('link');
+    expect(link.textContent).toMatch(/Morning brief/);
+    expect(link.className).not.toMatch(/max-md:hidden/);
+    await act(async () => go('/people'));
+    await settle();
+    expect(q('morning-pill')).toBeNull();
+    await act(async () => go('/'));
+    await settle();
+    expect(q('morning-pill')?.getAttribute('data-kind')).toBe('link');
+  });
+
+  it('a button in the deck that opens a page leaves one way back, on that page only', async () => {
+    await mountAt('/');
+    await act(async () => openMorningBrief());
+    await settle();
+    await act(async () => q('morning-add-people')!.click());
+    await settle();
+    expect(q('morning-brief')).toBeNull();
+    expect(q('at')!.textContent).toBe('/people');
+    const pill = q('morning-pill')!;
+    expect(pill.getAttribute('data-kind')).toBe('back');
+    expect(pill.textContent).toMatch(/Back to your morning brief/);
+    await act(async () => go('/map'));
+    await settle();
+    expect(q('morning-pill')).toBeNull();
+    await act(async () => go('/people'));
+    await settle();
+    expect(q('morning-pill')).toBeNull();
   });
 });
 

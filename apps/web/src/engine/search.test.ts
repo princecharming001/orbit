@@ -99,6 +99,61 @@ describe('a search of several words (PP-02)', () => {
   });
 });
 
+describe('a search reaches what the row shows (PL-27)', () => {
+  const withBadges = [
+    person('Maya Chen', {
+      currentTitle: 'Product Manager',
+      currentOrganizationRaw: 'Figma',
+      isAlumni: true,
+      relationshipType: 'mentor',
+    }),
+    person('Sam Lee', { currentTitle: 'PM', currentOrganizationRaw: 'Figma' }),
+    person('Noor Aziz', { currentTitle: 'Technical Recruiter', currentOrganizationRaw: 'Ramp' }),
+    person('Tom Hale', { currentTitle: 'Analyst', currentOrganizationRaw: 'Goldman Sachs' }),
+  ];
+  const f = (q: string) =>
+    ids(filterPeople(withBadges, { query: q, activeChat: new Set(), targetNames: new Set() })).sort();
+
+  it('"alum" finds the people who carry the Alum badge', () => {
+    expect(f('alum')).toEqual(['Maya Chen']);
+    expect(f('alumni')).toEqual(['Maya Chen']);
+    expect(f('alum figma')).toEqual(['Maya Chen']);
+    expect(f('alum goldman')).toEqual([]);
+  });
+
+  it('"figma pm" finds a Product Manager and a PM at Figma, and nobody else', () => {
+    expect(f('figma pm')).toEqual(['Maya Chen', 'Sam Lee']);
+    expect(f('pm figma')).toEqual(['Maya Chen', 'Sam Lee']);
+    expect(f('ramp pm')).toEqual([]);
+  });
+
+  it('a long title finds the short one the other way round', () => {
+    expect(f('product manager figma')).toEqual(['Maya Chen', 'Sam Lee']);
+  });
+
+  it('the way they know them and a recruiter badge are found too, and every word is still needed', () => {
+    expect(f('mentor')).toEqual(['Maya Chen']);
+    expect(f('recruiter ramp')).toEqual(['Noor Aziz']);
+    expect(f('recruiter figma')).toEqual([]);
+  });
+
+  it('the palette and the board read the same words', () => {
+    expect(ids(rankPeople(withBadges, 'figma pm')).sort()).toEqual(['Maya Chen', 'Sam Lee']);
+    expect(matchesQuery(withBadges[0]!, 'alum')).toBe(true);
+    expect(matchesQuery(withBadges[3]!, 'alum')).toBe(false);
+  });
+
+  it('a word that is only in the badges ranks after a name or a company match', () => {
+    const both = [
+      person('Alum Patel', { currentTitle: 'Analyst', currentOrganizationRaw: 'Ramp' }),
+      person('Zed Quinn', { isAlumni: true, currentTitle: 'Analyst', currentOrganizationRaw: 'Ramp' }),
+    ];
+    expect(ids(filterPeople(both, { query: 'alum', activeChat: new Set(), targetNames: new Set() }))).toEqual(
+      ['Alum Patel', 'Zed Quinn'],
+    );
+  });
+});
+
 describe('the best match first (PP-02)', () => {
   it('"dan" lists Daniel before the Jordans, though the Jordans are closer', () => {
     expect(find('dan')[0]).toBe('Daniel Okafor');

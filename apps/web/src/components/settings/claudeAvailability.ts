@@ -4,12 +4,14 @@
  * access this build is set up with, a pause when the included amount is used up, the chat switch), in the same order as
  * the chat's own mode note, so the three places never disagree.
  */
-import { llmFeatures, readPrefs } from '../../integrations/prefs';
+import { keyRejected, llmFeatures, readPrefs } from '../../integrations/prefs';
 import { sharedClaudePause, sharedClaudeUrl } from '../../integrations/shared-claude';
 
 export type ClaudeState =
   /** the student saved their own key */
   | 'key'
+  /** the saved key was turned down, so it does nothing until it is replaced */
+  | 'rejected'
   /** the access Orbit includes works now */
   | 'included'
   /** the included access is used up or unavailable for now */
@@ -23,7 +25,7 @@ export function claudeState(now = new Date()): ClaudeState {
   const p = readPrefs();
   if (!p.anthropicApiKey && !sharedClaudeUrl()) return 'none';
   if (!llmFeatures(p).chat) return 'off';
-  if (p.anthropicApiKey) return 'key';
+  if (p.anthropicApiKey) return keyRejected(p) ? 'rejected' : 'key';
   return sharedClaudePause(now) ? 'paused' : 'included';
 }
 
@@ -35,6 +37,10 @@ export function claudeSentence(state: ClaudeState): string {
   switch (state) {
     case 'key':
       return 'Claude is on with your own key. It writes your drafts and answers in the chat.';
+    case 'rejected':
+      return sharedClaudeUrl()
+        ? 'Your key was not accepted, so Orbit is using its own Claude for now. Replace the key to use it again.'
+        : `Your key was not accepted. ${WITHOUT} Replace the key to turn Claude back on.`;
     case 'included':
       return 'Claude is included. It writes your drafts and answers in the chat, up to a daily and a monthly limit.';
     case 'paused':
@@ -58,6 +64,8 @@ export function claudeRowState(state: ClaudeState): { tone: 'good' | 'warn' | 'o
   switch (state) {
     case 'key':
       return { tone: 'good', label: 'Your key' };
+    case 'rejected':
+      return { tone: 'warn', label: 'Key not accepted. Replace it.' };
     case 'included':
       return { tone: 'good', label: 'Built in' };
     case 'paused':

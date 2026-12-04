@@ -39,26 +39,30 @@ test('the built app says nothing of autopilot, the trust ladder or answering rep
   }
 });
 
-test('the old Settings addresses land on Goals, which holds the pace and the brief; warm-ups sit in LinkedIn', async ({
+test('the old Settings addresses land on Sending limits, Goals keeps the brief; warm-ups sit in LinkedIn', async ({
   page,
 }) => {
   test.setTimeout(240_000);
   await loadDemo(page);
-  for (const old of ['autopilot', 'limits', 'outreach', 'autonomy', 'sending', 'schedule']) {
+  for (const old of ['autopilot', 'outreach', 'autonomy', 'sending', 'schedule', 'pace']) {
     await page.goto(`settings/${old}`);
-    // straight to the Pace and limits card, scrolled into view, not the top of Goals
-    await expect(page, old).toHaveURL(/\/settings\/goals#sending-limits$/);
+    // the pace and the daily limits have a section of their own (PL-20), shown at its card
+    await expect(page, old).toHaveURL(/\/settings\/limits#sending-limits$/);
     await expect(page.getByTestId('limits-advanced'), old).toBeInViewport();
   }
+  // Goals keeps the goals and the morning brief, and no longer holds the limits
+  await page.goto('settings/goals');
   await expect(page.getByTestId('settings-morning')).toBeVisible();
+  await expect(page.getByTestId('limits-advanced')).toHaveCount(0);
   // no section is called Autopilot, on a wide screen or in the phone's menu
   await expect(page.getByRole('navigation', { name: 'Settings sections' })).not.toContainText(/autopilot/i);
   const options = await page.getByTestId('settings-section-select').locator('option').allTextContents();
   expect(options).toContain('Goals');
+  expect(options).toContain('Sending limits');
   expect(options.join(' ')).not.toMatch(/autopilot/i);
   // a link from the chat to a pace setting keeps its spot
   await page.goto('settings/limits#sending-limits');
-  await expect(page).toHaveURL(/\/settings\/goals#sending-limits$/);
+  await expect(page).toHaveURL(/\/settings\/limits#sending-limits$/);
   // the warm-ups are in LinkedIn's panel; the old address opens it
   await page.goto('settings/warm-ups');
   await expect(page).toHaveURL(/\/settings\/integrations#warm-ups$/);

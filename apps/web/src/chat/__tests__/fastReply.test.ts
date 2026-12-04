@@ -123,7 +123,7 @@ describe('the engine in Gravity', () => {
     expect(body.tools).toBeUndefined();
     expect(body.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]);
     const system = body.system.map((b: { text: string }) => b.text).join('\n');
-    expect(system).toMatch(/You are Orbi/);
+    expect(system).toMatch(/You are the AI inside Orbit/);
     expect(system).toMatch(/You have no tools in this reply/);
     // the student's own context, so the one nudge is real
     expect(system).toMatch(/Context:/);

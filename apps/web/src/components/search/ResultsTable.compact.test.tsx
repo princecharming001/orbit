@@ -8,7 +8,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newCriterion, type ResultRow } from '../../engine/peopleSearch';
-import { ResultsTable } from './ResultsTable';
+import { tieWords } from '../../engine/roles';
+import { pathTieWords, ResultsTable } from './ResultsTable';
 
 vi.mock('../CompanyLogo', () => ({ CompanyLogo: () => null }));
 
@@ -60,13 +61,13 @@ afterEach(() => {
   host.remove();
 });
 
-async function draw(compact: boolean) {
+async function draw(compact: boolean, over: { rows?: ResultRow[]; criteria?: (typeof works)[] } = {}) {
   await act(async () => {
     root.render(
       <MemoryRouter>
         <ResultsTable
-          rows={rows}
-          criteria={[works, went]}
+          rows={over.rows ?? rows}
+          criteria={over.criteria ?? [works, went]}
           picked={new Set()}
           onPick={() => {}}
           onPickAll={() => {}}
@@ -127,6 +128,48 @@ describe('the table in a chat card', () => {
   });
 });
 
+describe('V-15: no column that says the same thing on every row', () => {
+  const known = (key: string, name: string, level: number): ResultRow => ({
+    key,
+    personId: key,
+    name,
+    title: 'Analyst',
+    company: 'Goldman Sachs',
+    path: { kind: 'direct', label: 'You know them', level },
+    match: 100,
+    checks: [],
+  });
+  const people = [known('p:a', 'Ana Own', 3), known('p:b', 'Ben Own', 1)];
+
+  it('a list of people you know, with nothing checked, has no Match column and says how well you know each', async () => {
+    await draw(true, { rows: people, criteria: [] });
+    expect(heads()).toEqual(['Name', 'Paths', 'Connect or save']);
+    expect($$('[data-testid="find-match"]')).toHaveLength(0);
+    expect($$('[data-testid="result-path"]').map((p) => p.textContent)).toEqual([
+      'A strong tie',
+      'A light tie',
+    ]);
+    expect(host.textContent).not.toContain('You know them');
+  });
+
+  it('keeps Match when something was checked, or when the matches differ', async () => {
+    await draw(true, { rows: people, criteria: [works] });
+    expect(heads()).toContain('Match');
+    await draw(true, { rows: [people[0]!, { ...people[1]!, match: 70 }], criteria: [] });
+    expect(heads()).toContain('Match');
+  });
+
+  it('a mix of people you know and new people keeps the path words that tell them apart', async () => {
+    await draw(true, { rows: [people[0]!, rows[1]!], criteria: [] });
+    expect(host.textContent).toContain('You know them');
+  });
+
+  it('the full sheet in Discover keeps Match whatever it says', async () => {
+    await draw(false, { rows: people, criteria: [] });
+    expect(heads()).toContain('Match');
+  });
+});
+
 describe('the full sheet', () => {
   it('keeps every column and a column for each check', async () => {
     await draw(false);
@@ -143,5 +186,21 @@ describe('the full sheet', () => {
     ]);
     expect($('[data-testid="find-role"]')).toBeNull();
     expect($$('[data-testid="find-check"]')).toHaveLength(4);
+  });
+});
+
+describe('how close a path is, in the words the rest of Orbit uses', () => {
+  it('says "Strong tie with you", not "A strong tie", and matches the Roles words at every level', async () => {
+    await draw(true);
+    const first = $$('[data-testid="find-result"]')[0]!;
+    expect($('[data-testid="result-path"] [title]', first)?.getAttribute('title')).toBe(
+      'Strong tie with you',
+    );
+    for (const level of [0, 1, 2, 3, 4]) {
+      expect(pathTieWords(level), `level ${level}`).toBe(tieWords({ level }));
+      expect(pathTieWords(level), `level ${level}`).not.toMatch(/^A |No tie yet/);
+    }
+    expect(pathTieWords(1)).toBe('Light tie');
+    expect(pathTieWords(99)).toBe('Light tie');
   });
 });

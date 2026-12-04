@@ -201,7 +201,7 @@ export const listUpcomingChats = defineTool({
     const n = v.days.reduce((k, d) => k + d.rows.length, 0);
     const summary = items.length
       ? `${n ? `${n} ${n === 1 ? 'chat' : 'chats'} coming up${v.todayCount ? `, ${v.todayCount} today` : ''}` : 'No chats coming up'}${v.justHappened.length ? `; ${v.justHappened.length} just happened` : ''}${v.noTime.length ? `; ${v.noTime.length} with no time yet` : ''}.`
-      : 'No chats booked. When someone agrees to talk, it shows up in Chats.';
+      : 'No chats booked. When someone agrees to talk, it shows up in Conversations.';
     const chatCard = [
       ...v.justHappened.map((r) => chatCardRow(r, tz, 'Just happened', `/people/${r.person.id}`, ctx.now)),
       ...v.days.flatMap((d) =>

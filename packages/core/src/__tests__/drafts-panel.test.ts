@@ -99,7 +99,7 @@ describe('confirming a time they proposed', () => {
       base({ kind: 'reply', thread: thread('2026-10-09T15:00:00Z', '2026-10-06T16:00:00Z') }),
     );
     // their words, with the zone the invite will use said once (panel round 3)
-    expect(d.body).toMatch(/Thursday, Oct 8 at 3pm works\. I'll send a calendar invite for 3pm EDT/);
+    expect(d.body).toMatch(/Thursday, Oct 8 at 3pm works\. I'll send a calendar invite for 3pm Eastern/);
     expect(d.body).not.toMatch(/Friday|11am/);
   });
   it('keeps a stored time that matches the words', () => {

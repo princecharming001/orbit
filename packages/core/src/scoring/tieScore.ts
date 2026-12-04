@@ -784,6 +784,15 @@ export function shareCloseness(score: number): 1 | 2 | 3 {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** How many of the people a person is close to the sentence names (and the person page links). */
+export const CLOSE_WITH_LIMIT = 3;
+/** The start of the sentence about the people someone is close to; the person page finds the line by it. */
+export const CLOSE_WITH_PREFIX = "Close with people you're close to (";
+/** "Close with people you're close to (Kevin Wu, Christopher Lee)": the one place this sentence is worded. */
+export const closeWithLine = (names: readonly string[]): string =>
+  `${CLOSE_WITH_PREFIX}${names.slice(0, CLOSE_WITH_LIMIT).join(', ')})`;
+export const isCloseWithLine = (text: string): boolean => text.startsWith(CLOSE_WITH_PREFIX);
+
 function ago(days: number): string {
   if (days < 1.5) return 'a day';
   if (days < 45) return `${Math.round(days)} days`;
@@ -864,7 +873,7 @@ export function explainTie(
   if (facts.mutualNames.length)
     topics.push({
       value: c.structural,
-      positive: `Close with people you're close to (${facts.mutualNames.slice(0, 3).join(', ')})`,
+      positive: closeWithLine(facts.mutualNames),
     });
   if (facts.linkedin && facts.never)
     topics.push({

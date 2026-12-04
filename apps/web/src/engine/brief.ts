@@ -53,6 +53,7 @@ import {
   whenLabel,
   whyThemSentence,
   withVoiceNotes,
+  zoneFromPlace,
 } from '@orbit/core';
 import { addTouchpoint, feedback, notify, recomputeAllStrengths } from '../db/repo';
 import { db } from '../db/schema';
@@ -1128,6 +1129,8 @@ export async function buildDraftContext(
       title: person.currentTitle,
       org: person.currentOrganizationRaw,
       orgIndustry: org?.industry,
+      // where they are, when the place they list says so: a time is then said without a zone to someone in the student's
+      ...(zoneFromPlace(person.location) ? { timezone: zoneFromPlace(person.location) } : {}),
       isAlumni: person.isAlumni,
       relationshipType: person.relationshipType,
       strength: person.strength,

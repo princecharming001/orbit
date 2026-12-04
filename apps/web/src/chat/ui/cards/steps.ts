@@ -69,6 +69,13 @@ export function cardSteps(toolName: string, env: ResultEnvelope): NextStep[] {
 function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
   const d = env.data;
   switch (env.kind) {
+    case 'settings': {
+      // a target company just added: taking it back is one tap on Undo (removing still asks before it happens)
+      if (toolName !== 'manage_target_company') return [];
+      const added = (unpack(d) as { added?: unknown } | undefined)?.added;
+      const names = Array.isArray(added) ? added.filter((x): x is string => typeof x === 'string') : [];
+      return names.length === 1 ? [{ label: 'Undo', message: `Remove ${names[0]} from my targets` }] : [];
+    }
     case 'person': {
       const r = readPerson(d);
       if (!r) return [];

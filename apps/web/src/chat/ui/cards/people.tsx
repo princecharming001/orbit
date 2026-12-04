@@ -184,6 +184,7 @@ export function PersonLine({
   line,
   extra,
   to,
+  profileTo,
   href,
   goLabel,
   linkLabel,
@@ -205,6 +206,8 @@ export function PersonLine({
   extra?: ReactNode;
   /** in-app link for the whole row */
   to?: string;
+  /** their page in Orbit: the name itself links here, whatever the rest of the row opens (the Map, LinkedIn) */
+  profileTo?: string;
   /** an outside page for the whole row, when there is no in-app one */
   href?: string;
   /** what the hover hint says, e.g. "Warm path" */
@@ -269,7 +272,17 @@ export function PersonLine({
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-[14px] font-medium leading-5 text-ink">{name}</span>
+          {profileTo && profileTo !== to ? (
+            <Link
+              to={profileTo}
+              className="relative z-10 truncate text-[14px] font-medium leading-5 text-ink hover:underline underline-offset-2"
+              data-testid="person-line-name"
+            >
+              {name}
+            </Link>
+          ) : (
+            <span className="truncate text-[14px] font-medium leading-5 text-ink">{name}</span>
+          )}
           {linkedinUrl && (
             <span className="relative z-10 inline-flex">
               <LinkedInMark url={linkedinUrl} name={name} />

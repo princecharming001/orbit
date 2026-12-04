@@ -29,7 +29,7 @@ import {
   SendManyPage,
   SettingsPage,
 } from './pages/lazyPages';
-import { NotFoundPage, STATIC_PAGES, StaticPageRedirect } from './pages/NotFound';
+import { InShellNotFound, NotFoundPage, STATIC_PAGES, StaticPageRedirect } from './pages/NotFound';
 import { onboardingPath } from './pages/onboardingPath';
 import { RouteTitle } from './RouteTitle';
 import { SessionProvider, useSession } from './state/session';
@@ -74,6 +74,24 @@ function Home() {
       </Suspense>
     </Gate>
   );
+}
+
+/**
+ * An address Orbit has no page for. Someone signed in and set up gets the answer inside the app's shell, so the sidebar
+ * and the way back are still there; anyone else gets the bare page (the landing page would be a different answer to
+ * the same mistyped address).
+ */
+function UnknownAddress() {
+  const { loading, user, userId } = useSession();
+  if (!loading && userId && user?.onboardingCompletedAt)
+    return (
+      <Routes>
+        <Route element={<Home />}>
+          <Route path="*" element={<InShellNotFound />} />
+        </Route>
+      </Routes>
+    );
+  return <NotFoundPage />;
 }
 
 function AppLoading() {
@@ -162,7 +180,7 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                     <Route path="/settings/:section" element={<SettingsPage />} />
                   </Route>
                   {/* an address Orbit has no page for says so, instead of showing some other page */}
-                  <Route path="*" element={<NotFoundPage />} />
+                  <Route path="*" element={<UnknownAddress />} />
                 </Routes>
               </RoutesBoundary>
             </Suspense>

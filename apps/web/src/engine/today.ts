@@ -149,6 +149,8 @@ export function todaySummaryText(
   events: Pick<CalendarEvent, 'startAt' | 'status' | 'isCoffeeChat'>[],
   peopleCount: number,
   now: Date,
+  /** the line that says what is waiting (engine/waiting.ts `waitingLine`), when the caller counted it the shared way */
+  lead?: string,
   /** the student's people and whether a first message went out this week: first messages alone lead with who */
   first?: {
     people: ReadonlyMap<string, Pick<Person, 'displayName' | 'currentTitle' | 'currentOrganizationRaw'>>;
@@ -167,8 +169,9 @@ export function todaySummaryText(
   const n = cards.length;
   const coming = upcoming ? ` ${upcoming} chat${upcoming > 1 ? 's' : ''} coming up this week.` : '';
   // first messages alone: who to start with (or who is next), not a count
-  const lead = first ? leadText(cards, first.people, first.next) : undefined;
-  if (lead) return `${lead}${coming}`;
+  const who = first ? leadText(cards, first.people, first.next) : undefined;
+  if (who) return `${who}${coming}`;
+  if (lead) return `${lead.replace(/^./, (c) => c.toUpperCase())}.${coming}`;
   // a count, not a list of every kind: the cards below already say what each one is
   if (n) return `${n} thing${n > 1 ? 's' : ''} for today, most urgent first.${coming}`;
   return briefSummaryText(counts, upcoming, peopleCount);

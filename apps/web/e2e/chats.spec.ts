@@ -78,10 +78,12 @@ test.describe('Chats', () => {
         await expect(page.getByTestId('chats-badge')).toHaveText(String(shown));
       } else {
         await page.getByTestId('tab-more').click();
-        await expect(page.getByTestId('more-sheet').getByRole('link', { name: 'Chats' })).toBeVisible();
+        await expect(
+          page.getByTestId('more-sheet').getByRole('link', { name: 'Conversations' }),
+        ).toBeVisible();
         await page.keyboard.press('Escape');
       }
-      // Prep opens the person's prep over Chats: closing it leaves the student on Chats
+      // Prep opens the person's prep over Conversations: closing it leaves the student there
       await row.getByTestId('chats-prep').click();
       await expect(page.getByTestId('prep-deck')).toBeVisible();
       await expect(page).toHaveURL(/\/chats$/);

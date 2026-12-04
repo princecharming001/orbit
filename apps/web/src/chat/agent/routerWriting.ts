@@ -115,9 +115,15 @@ export function routeWriting(
   // ---- changes to a draft on screen: the rules can shorten it, but only the AI rewrites, so say that once ----
   {
     const draftShown = !!(ctx.thread?.drafts?.length || ctx.thread?.lastKind === 'draft');
-    if (draftShown) {
+    // "add a note about Dan: he likes climbing" and "note: ..." are always a note, whatever card is open: an edit of the
+    // draft needs its own verb (make, rewrite, shorten, add a line)
+    const isNote =
+      /^(?:please |can you |could you |also )?(?:(?:add|save|take|write|make|log|jot(?: down)?|leave)\s+)?(?:a |an |this )?(?:quick )?note\b/i.test(
+        clean,
+      );
+    if (draftShown && !isNote) {
       const rewrite =
-        /^(?:(?:can|could|would) you )?(?:please )?(?:make (?:it|this|that|the (?:draft|message|email|note)) |sound |rewrite it |reword it |rephrase it )?(?:a (?:bit|little|lot) |much |way |slightly )?(?:warmer|friendlier|punchier|funnier|simpler|softer|stronger|longer|more (?:casual|direct|formal|personal|polite|professional|confident|enthusiastic|friendly|warm|specific|upbeat|natural|human|detailed)|less (?:formal|stiff|salesy|wordy|robotic|pushy|corporate|generic))(?: please)?$|^(?:rewrite|reword|rephrase|redo|polish|improve) (?:it|this|that|the (?:draft|message|email))(?: please)?$|^(?:add|include|mention|put in|throw in) (?:a line|a sentence|something|a bit|a note) (?:about|on|for|that) .+$|^(?:add|mention|include) (?:my |our )?(?!resume\b|cv\b).{3,60}? (?:to|in) (?:it|the (?:draft|message|email))$/.test(
+        /^(?:(?:can|could|would) you )?(?:please )?(?:make (?:it|this|that|the (?:draft|message|email|note)) |sound |rewrite it |reword it |rephrase it )?(?:a (?:bit|little|lot) |much |way |slightly )?(?:warmer|friendlier|punchier|funnier|simpler|softer|stronger|longer|more (?:casual|direct|formal|personal|polite|professional|confident|enthusiastic|friendly|warm|specific|upbeat|natural|human|detailed)|less (?:formal|stiff|salesy|wordy|robotic|pushy|corporate|generic))(?: please)?$|^(?:rewrite|reword|rephrase|redo|polish|improve) (?:it|this|that|the (?:draft|message|email))(?: please)?$|^(?:add|include|mention|put in|throw in) (?:a line|a sentence|something|a bit) (?:about|on|for|that) .+$|^(?:add|mention|include) (?:my |our )?(?!resume\b|cv\b).{3,60}? (?:to|in) (?:it|the (?:draft|message|email))$/.test(
           clean,
         );
       if (rewrite && has('open_page'))
@@ -148,6 +154,13 @@ export function routeWriting(
     if (m && has('manage_target_company')) {
       const company = m[1]!.trim();
       const set = routeUtterance(`I am interviewing at ${company}`, { ...ctx, thread: undefined });
+      if (set.kind === 'tool' && set.input.action === 'add')
+        // not a target yet: it is added first (and says so, with Undo on the card), then marked, then who they know
+        return {
+          ...set,
+          lead: `Congrats, that's big. ${company} was not on your targets, so I added it.`,
+          andThen: [`I am interviewing at ${company}`, `Who do I know at ${company}`],
+        };
       if (set.kind === 'tool')
         return {
           ...set,
@@ -362,7 +375,7 @@ export function routeWriting(
         text.trim(),
       );
     if (m) {
-      const { task: name, when: whenWord } = splitWhen(m[1]!.replace(/[.!?]+$/, ''));
+      const { task: name } = splitWhen(m[1]!.replace(/[.!?]+$/, ''));
       const r = kit.person(name);
       const when = whenFrom(text, now);
       if (r.person && when?.at && !when.dayOnly && has('schedule_chat'))
@@ -372,11 +385,13 @@ export function routeWriting(
           undefined,
           'set the chat time',
         );
+      // no lead of its own: what the message is depends on where the chat stands (a time for someone who wrote back,
+      // a follow-up for someone who has not), so the tool says it
       if (r.person && has('create_draft'))
         return viaTool(
           'create_draft',
           { personId: r.person.id, kind: 'schedule' },
-          `Here is a message to ${firstOf(r.person.displayName)} that proposes times${whenWord ? ` ${whenWord}` : ''}. Nothing goes out until you send it.`,
+          undefined,
           'propose times',
         );
       if (r.candidates.length) return kit.ambiguous(name, r.candidates);
@@ -437,10 +452,15 @@ export function routeWriting(
           clean,
         )
       )
+        // a chat that took place is followed by its thank-you, whatever the word ("follow up", "check in", "reply"):
+        // the one already waiting is reopened, and nobody is written a note about a time or a reply that is not true
         return send(
           ctx.metThisWeek ?? [],
           'Met this week',
           'You have not had a chat this week, so there is nobody to follow up with yet.',
+          kind && ['thank_you', 'referral_ask', 'congratulate', 'intro_request', 'report_back'].includes(kind)
+            ? kind
+            : 'thank_you',
         );
       // the follow-ups waiting
       if (

@@ -81,7 +81,12 @@ function ctx(overrides: Partial<RouterContext> = {}): RouterContext {
       { id: 't5', name: 'Notion', priority: 3, closed: true },
     ],
     cards: [{ id: 's1', personId: 'p3', kind: 'follow_up_bump' }],
-    funnel: { wrote: 20, replied: 8, booked: 3 },
+    funnel: {
+      wrote: 20,
+      replied: 8,
+      booked: 3,
+      repliedNames: ['Priya', 'Daniel', 'Ines', 'Felix', 'Omar', 'Hannah', 'Caleb', 'Lena'],
+    },
     replyWaiting: [{ personId: 'p1', name: 'Felix Garcia', firstName: 'Felix', when: 'today' }],
     modeNote: 'Add your own key in Settings, Integrations to chat freely.',
     settingsHref: '/settings/integrations',
@@ -304,18 +309,54 @@ describe('CA-18: companies said short, with a slip, or never heard of', () => {
 });
 
 describe("CA-19: the student's own numbers and who to ask", () => {
-  it.each(['how many replies have I got', 'what is my reply rate', 'did anyone reply'])('%s', (said) => {
+  it.each([
+    'how many replies have I got',
+    'what is my reply rate',
+    "what's my reply rate",
+    'any replies?',
+    'did anyone reply',
+  ])('%s: one answer, the count the Home reply rate shows (V-4)', (said) => {
     const r = ask(said);
     expect(r.kind).toBe('text');
+    // the people who replied are named once; Felix is among them, so he is not said again as waiting
     expect(text(r)).toBe(
-      'You wrote first to 20 people in the last 30 days, and 8 people have replied (40%). Felix is waiting for your answer.',
+      '8 people replied (Priya, Daniel, Ines and 5 more) out of the 20 you wrote first to in the last 30 days, 40%.',
     );
     expect((r as { href?: string }).href).toBe('/chats');
   });
 
+  it('names who replied, never says nobody replied beside them, and keeps the rate to three first messages', () => {
+    const three = ctx({
+      funnel: { wrote: 5, replied: 3, booked: 0, repliedNames: ['Caleb', 'Hannah', 'Omar'] },
+    });
+    expect(text(ask("what's my reply rate", three))).toBe(
+      '3 people replied (Caleb, Hannah, Omar) out of the 5 you wrote first to in the last 30 days, 60%. Felix is waiting for your answer.',
+    );
+    // the same words for every way of asking
+    for (const said of ['how many replies have I got', 'any replies?']) {
+      expect(text(ask(said, three))).toBe(text(ask("what's my reply rate", three)));
+    }
+    const two = ctx({ funnel: { wrote: 2, replied: 1, booked: 0, repliedNames: ['Omar'] } });
+    expect(text(ask('any replies?', two))).toMatch(
+      /^1 person replied \(Omar\) out of the 2 you wrote first to in the last 30 days\./,
+    );
+    expect(text(ask('any replies?', two))).not.toMatch(/%/);
+    expect(
+      text(ask('any replies?', ctx({ funnel: { wrote: 1, replied: 1, booked: 0, repliedNames: ['Omar'] } }))),
+    ).toMatch(/out of the 1 person you wrote first to/);
+    const none = text(
+      ask('any replies?', ctx({ funnel: { wrote: 4, replied: 0, booked: 0, repliedNames: [] } })),
+    );
+    expect(none).toMatch(/^Nobody has replied yet, out of the 4 you wrote first to in the last 30 days\./);
+    // never "nobody has replied" and "replied" in one answer
+    for (const t of [text(ask('any replies?', three)), none]) {
+      expect(/nobody has replied/i.test(t) && /\d+ (?:person|people) replied/.test(t)).toBe(false);
+    }
+  });
+
   it('without the numbers it points at the Chats page', () => {
     expect(text(ask('how many replies have I got', ctx({ funnel: undefined })))).toMatch(
-      /^The Chats page counts/,
+      /^The Conversations page counts/,
     );
   });
 

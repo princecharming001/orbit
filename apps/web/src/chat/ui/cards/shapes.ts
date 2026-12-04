@@ -108,6 +108,8 @@ export interface PersonView {
   /** the kind of message Orbit would write next, or that a message should wait */
   nextMessage?: { kind?: string; label?: string; wait: boolean };
   nextMeeting?: string;
+  /** a person just added by hand: the one question under the card ("Where did you meet Jordan?") and its pills */
+  ask?: { question: string; options: ChoiceOption[] };
 }
 export function readPerson(d: unknown): PersonView | undefined {
   const o = obj(unpack(d));
@@ -142,7 +144,18 @@ export function readPerson(d: unknown): PersonView | undefined {
         ? { kind: str(next.kind), label: str(next.label), wait: !!next.wait }
         : undefined,
     nextMeeting: str(o.nextMeeting),
+    ask: readAsk(o.ask),
   };
+}
+
+function readAsk(d: unknown): PersonView['ask'] {
+  const o = obj(d);
+  const question = str(o.question);
+  const options = arr(o.options)
+    .map((x) => ({ label: str(obj(x).label), message: str(obj(x).message) }))
+    .filter((x): x is ChoiceOption => !!x.label && !!x.message)
+    .slice(0, 4);
+  return question && options.length ? { question, options } : undefined;
 }
 
 /** people: `{ people | recommendations | candidates }` of Person, `{ person, why }` or references; or a bare array */
@@ -480,9 +493,16 @@ export function readBriefExtras(d: unknown): {
   waiting: number;
   /** this week's first messages against the weekly target, and the 30-day reply rate when there is enough to say */
   week?: { sent: number; target: number; replyRate?: number };
+  /**
+   * what is waiting, counted the way the Drafts badge counts it (engine/waiting.ts): `extra` is the part of `messages`
+   * that has no card in the list (a draft the student started, one opened and not marked sent, a batch)
+   */
+  toSend?: { messages: number; batches: number; extra: number };
 } {
   const o = obj(unpack(d));
   const n = obj(o.nextUp);
+  const t = obj(o.toSend);
+  const messages = num(t.messages);
   const startAt = str(n.startAt);
   const w = obj(o.week);
   const sent = num(w.sentThisWeek);
@@ -491,6 +511,10 @@ export function readBriefExtras(d: unknown): {
     nextUp: startAt ? { startAt, title: str(n.title), person: str(n.person) } : undefined,
     waiting: arr(o.quiet).length,
     week: sent !== undefined && target ? { sent, target, replyRate: num(w.replyRate) } : undefined,
+    toSend:
+      messages !== undefined
+        ? { messages, batches: num(t.batches) ?? 0, extra: Math.max(0, num(t.extra) ?? 0) }
+        : undefined,
   };
 }
 
@@ -882,6 +906,8 @@ export function readText(d: unknown): {
   file?: { name: string; json: string };
   /** create_draft asks first: warm up a LinkedIn-only stranger, or write now */
   warmUpFor?: Person;
+  /** create_draft asks first: this person has no email and no LinkedIn link, so what is theirs? */
+  needsWay?: Person;
   /** create_draft says a message should wait: who, from when, and why ("too_soon", "away") */
   wait?: { person: Person; until?: string; reason?: string };
 } {
@@ -895,6 +921,7 @@ export function readText(d: unknown): {
     quote,
     file,
     warmUpFor: o.choice === 'warmup' ? person : undefined,
+    needsWay: o.choice === 'reach' ? person : undefined,
     wait: person && o.wait ? { person, until: str(w.until), reason: str(w.reason) } : undefined,
   };
 }

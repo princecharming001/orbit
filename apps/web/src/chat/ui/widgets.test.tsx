@@ -220,6 +220,28 @@ describe('setup: LinkedIn', () => {
     expect(await db.people.where('userId').equals(userId).count()).toBe(3);
   });
 
+  it('says "1 row skipped" for one and "2 rows skipped" for two', async () => {
+    await showWidget('linkedin');
+    const blank = ',,https://www.linkedin.com/in/nobody,,Acme,Analyst,04 Oct 2026\n';
+    await choose(
+      $('[data-testid="linkedin-file"]') as HTMLInputElement,
+      new File([CSV + blank], 'Connections.csv', { type: 'text/csv' }),
+    );
+    await settle(60);
+    expect($('[data-testid="linkedin-done"]')?.textContent).toMatch(
+      /3 people added, 0 updated, 1 row skipped\./,
+    );
+    expect($('[data-testid="linkedin-done"]')?.textContent).not.toMatch(/1 rows/);
+    await choose(
+      $('[data-testid="linkedin-file"]') as HTMLInputElement,
+      new File([CSV + blank + blank.replace('nobody', 'nobody2')], 'Connections.csv', { type: 'text/csv' }),
+    );
+    await settle(60);
+    expect($('[data-testid="linkedin-done"]')?.textContent).toMatch(
+      /0 people added, 3 updated, 2 rows skipped\./,
+    );
+  });
+
   it('says so in plain words when the file holds nobody or is not a CSV', async () => {
     await showWidget('linkedin');
     await choose(

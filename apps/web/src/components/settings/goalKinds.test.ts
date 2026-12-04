@@ -1,10 +1,18 @@
+import { GOAL_KINDS } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../../db/repo';
 import { db } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
 import { listGoals, saveGoal } from '../../engine/goals';
 import { addTargetCompanies } from '../../engine/targets';
-import { activeKinds, DEFAULT_KINDS, syncGoalKinds, toggleKind } from './goalKinds';
+import {
+  activeKinds,
+  DEFAULT_KINDS,
+  FIRST_KINDS,
+  syncGoalKinds,
+  toggleKind,
+  visibleKinds,
+} from './goalKinds';
 
 describe('which goals are on', () => {
   it('reads the kinds with an active goal, once each', () => {
@@ -70,5 +78,29 @@ describe('syncGoalKinds', () => {
     await syncGoalKinds(user, ['recruiting', 'hiring']);
     const hiring = (await listGoals(user.id)).find((x) => x.kind === 'hiring')!;
     expect(hiring.targets.organizations).toEqual([]);
+  });
+});
+
+describe('which goal chips are drawn (PL-20)', () => {
+  it('shows the four a first-year student works toward, and nothing else, until More goals is opened', () => {
+    expect(visibleKinds(['recruiting'], false)).toEqual([
+      'recruiting',
+      'advice',
+      'community',
+      'collaboration',
+    ]);
+    expect(FIRST_KINDS).toHaveLength(4);
+  });
+  it('never hides a goal that is on, in the order goals list them', () => {
+    expect(visibleKinds(['recruiting', 'sales'], false)).toEqual([
+      'recruiting',
+      'sales',
+      'advice',
+      'community',
+      'collaboration',
+    ]);
+  });
+  it('shows every kind once More goals is open', () => {
+    expect(visibleKinds(['recruiting'], true)).toHaveLength(GOAL_KINDS.length);
   });
 });

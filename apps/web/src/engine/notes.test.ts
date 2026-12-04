@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { draftMessage, evaluateImmediateSuggestions } from './brief';
 import {
+  deleteNote,
+  editNoteText,
   ingestNote,
   movedWords,
   namedPeopleLabel,
@@ -10,6 +12,8 @@ import {
   previewNoteMatch,
   refileNoteAsMention,
   rematchNote,
+  restoreDeletedNote,
+  restoreNoteText,
 } from './notes';
 import { upsertPerson } from './people';
 
@@ -610,6 +614,96 @@ describe('a note records a note (NU-9, PL-14)', () => {
     expect((await db.notes.get(n.id))!.noteKind).toBe('mention');
     // what she said stays on her page
     expect(await db.facts.where('personId').equals(hannah.id).count()).toBeGreaterThan(0);
+  });
+
+  it('V-8: "met at the fair, he said to email him in the fall" keeps the stage and files the note', async () => {
+    await db.users.update(user.id, { onboardingCompletedAt: '2026-09-01T00:00:00.000Z' });
+    const u = (await db.users.get(user.id))!;
+    const omar = await person('Omar Haddad', 'omar@ramp.com', 'Ramp');
+    const chatId = await chatAt(omar.id, 'replied');
+    const n = await ingestNote(
+      u,
+      {
+        source: 'manual',
+        personIds: [omar.id],
+        occurredAt: NOW.toISOString(),
+        text: 'Met Omar at the career fair, he said to email him in the fall.',
+      },
+      NOW,
+    );
+    expect(n.noteKind).toBe('mention');
+    expect((await db.chats.get(chatId))!.stage).toBe('replied');
+    expect(await db.touchpoints.where('personId').equals(omar.id).count()).toBe(0);
+    // the student saying they talked is what moves it on, with the same undo
+    await rematchNote(u, n.id, omar.id, NOW, { talked: true });
+    expect((await db.notes.get(n.id))!.noteKind).toBe('meeting');
+    expect((await db.chats.get(chatId))!.stage).toBe('completed');
+    // a talk in the note's own words still moves it
+    for (const text of ['Talked with Omar about Ramp.', 'We spoke for twenty minutes about the team.']) {
+      const hannah = await person(`Hannah ${text.length}`, `h${text.length}@figma.com`, 'Figma');
+      const m = await ingestNote(
+        u,
+        { source: 'manual', personIds: [hannah.id], occurredAt: NOW.toISOString(), text },
+        NOW,
+      );
+      expect(m.noteKind).toBe('meeting');
+    }
+  });
+
+  it('V-1: a saved note can be rewritten and deleted, and both come back with Undo', async () => {
+    await db.users.update(user.id, { onboardingCompletedAt: '2026-09-01T00:00:00.000Z' });
+    const u = (await db.users.get(user.id))!;
+    const aisha = await person('Aisha Khan', 'aisha@stripe.com', 'Stripe');
+    const n = await ingestNote(
+      u,
+      {
+        source: 'manual',
+        personIds: [aisha.id],
+        occurredAt: NOW.toISOString(),
+        text: 'Met Aisha at the career fair, said to email in the fall.',
+      },
+      NOW,
+    );
+    expect(n.noteKind).toBe('mention');
+    const was = await editNoteText(u, n.id, 'Met Aisha at the career fair. Likes rock climbing.', NOW);
+    expect((await db.notes.get(n.id))!.rawText).toBe('Met Aisha at the career fair. Likes rock climbing.');
+    expect((await db.notes.get(n.id))!.noteKind).toBe('mention');
+    // empty words are refused, and nothing else is another student's to change
+    expect(await editNoteText(u, n.id, '   ', NOW)).toBeUndefined();
+    expect(await editNoteText({ ...u, id: 'u_other' }, n.id, 'x', NOW)).toBeUndefined();
+    await restoreNoteText(u, was!, NOW);
+    expect((await db.notes.get(n.id))!.rawText).toBe(
+      'Met Aisha at the career fair, said to email in the fall.',
+    );
+    const gone = await deleteNote(u, n.id, NOW);
+    expect(await db.notes.get(n.id)).toBeUndefined();
+    await restoreDeletedNote(u, gone!, NOW);
+    expect((await db.notes.get(n.id))!.rawText).toBe(
+      'Met Aisha at the career fair, said to email in the fall.',
+    );
+  });
+
+  it('V-1: deleting a note that moved a chat puts the chat back', async () => {
+    await db.users.update(user.id, { onboardingCompletedAt: '2026-09-01T00:00:00.000Z' });
+    const u = (await db.users.get(user.id))!;
+    const hannah = await person('Hannah Brooks', 'hannah@figma.com', 'Figma');
+    const chatId = await chatAt(hannah.id, 'replied');
+    const n = await ingestNote(
+      u,
+      {
+        source: 'manual',
+        personIds: [hannah.id],
+        occurredAt: NOW.toISOString(),
+        text: 'Talked with Hannah about moving from design to PM.',
+      },
+      NOW,
+    );
+    expect((await db.chats.get(chatId))!.stage).toBe('completed');
+    const gone = await deleteNote(u, n.id, NOW);
+    expect((await db.chats.get(chatId))!.stage).toBe('replied');
+    expect(await db.touchpoints.where('personId').equals(hannah.id).count()).toBe(0);
+    await restoreDeletedNote(u, gone!, NOW);
+    expect((await db.chats.get(chatId))!.stage).toBe('completed');
   });
 
   it('choosing who a note was with does not turn a bare note into a meeting', async () => {

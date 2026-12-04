@@ -48,8 +48,8 @@ test.describe('Chat home on the real engine (no key)', () => {
     const brief = lastTurn(page).getByTestId('result-brief');
     await expect(brief).toBeVisible({ timeout: 20_000 });
     await expect(brief.getByTestId(/^suggestion-/).first()).toBeVisible();
-    // the brief counts the day's cards and says what is coming up; the rest are in Drafts
-    await expect(brief).toContainText(/things for today/);
+    // the brief says the messages to send (the Drafts badge's number) and what is coming up; the rest are in Drafts
+    await expect(brief).toContainText(/messages? to send/);
     await expect(brief.getByTestId('brief-coming-up')).toContainText(/^Coming up: \S+/);
     await expect(brief.getByTestId('brief-more')).toHaveText(/^\d+ more in Drafts$/);
     await expect(brief.getByTestId('brief-more')).toHaveAttribute('href', /\/inbox$/);
@@ -74,7 +74,7 @@ test.describe('Chat home on the real engine (no key)', () => {
     const turn = lastTurn(page);
     // Orbi answers a greeting as a greeting, then the one thing waiting in the account (plan 19)
     await expect(turn).toContainText(/^(hi|hey) Alex\./i, { timeout: 20_000 });
-    await expect(turn).toContainText(/waiting to hear from you/);
+    await expect(turn).toContainText(/\d+ messages? (is|are) waiting for you/);
     const text = (await turn.innerText()).trim();
     expect(text.split(/\s+/).length).toBeLessThan(60);
     await expect(turn.locator('ol, ul, h1, h2, h3, strong')).toHaveCount(0);

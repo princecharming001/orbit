@@ -5,6 +5,7 @@
 import type { Person, User } from '@orbit/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NeedWayToReach } from '../../components/NeedWayToReach';
 import { db, wipeDatabase } from '../../db/schema';
@@ -12,7 +13,9 @@ import { createLocalUser } from '../../engine/account';
 import { composeDraft } from '../../engine/drafts';
 import { canReach, readWayToReach, saveWayToReach } from '../../engine/reach';
 import { setOrbitApiBaseForTests } from '../../integrations/orbitApi';
-import { execute } from '../registry';
+import { execute, modelResult } from '../registry';
+import { NeedsWayCard } from '../ui/cards/NeedsWay';
+import { readText } from '../ui/cards/shapes';
 import { makeCtx, nextToolUseId } from './helpers';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -137,18 +140,86 @@ describe('Write to someone with no email and no LinkedIn', () => {
 });
 
 describe('the chat does not draft to someone it cannot reach', () => {
-  it('create_draft says there is nothing to write to yet and saves no draft', async () => {
+  it('create_draft asks for one in plain words, saves no draft, and is not an error (V-5)', async () => {
     await person('p1', 'Nobody Contact');
     const env = await execute(
       'create_draft',
       { personId: 'p1' },
       makeCtx(user, { toolUseId: nextToolUseId() }),
     );
-    expect(env.kind).toBe('error');
-    expect(env.summary).toMatch(
-      /^Add an email or a LinkedIn link so Orbit can reach Nobody\. No draft was saved\./,
-    );
+    expect(env.kind).toBe('text');
+    expect(env.summary).toBe("What is Nobody's email or LinkedIn link? You can skip this.");
+    expect(env.summary).not.toMatch(/Ask the student|did not finish|No draft was saved/);
+    expect(readText(env.data).needsWay?.displayName).toBe('Nobody Contact');
     expect(await db.outbound.count()).toBe(0);
+  });
+
+  it('the model is told to wait for the answer, and the question is shown to the student, not that sentence', async () => {
+    await person('p1', 'Nobody Contact');
+    const env = await execute(
+      'create_draft',
+      { personId: 'p1' },
+      makeCtx(user, { toolUseId: nextToolUseId() }),
+    );
+    expect(JSON.stringify(modelResult('create_draft', env))).toMatch(/wait for their answer/);
+    expect(env.summary).not.toMatch(/wait for/);
+  });
+});
+
+describe('the card that asks (V-5)', () => {
+  let host: HTMLDivElement;
+  let root: Root | undefined;
+  afterEach(async () => {
+    if (root) await act(async () => root!.unmount());
+    root = undefined;
+    host?.remove();
+  });
+  const q = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+  async function mount(send: (text: string) => void) {
+    const p = await person('p1', 'Nobody Contact');
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <MemoryRouter>
+          <NeedsWayCard person={p} href="/people/p1" send={send} />
+        </MemoryRouter>,
+      );
+    });
+  }
+  const type = async (value: string) => {
+    const input = q('needs-way-input') as HTMLInputElement;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const add = () =>
+    act(async () => {
+      q('needs-way-add')!.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+  it('asks with a field and Add, refuses a wrong entry, and writes to them once an email is saved', async () => {
+    const send = vi.fn();
+    await mount(send);
+    expect(q('needs-way-question')?.textContent).toBe(
+      "What is Nobody's email or LinkedIn link? You can skip this.",
+    );
+    expect((q('needs-way-add') as HTMLButtonElement).disabled).toBe(true);
+    await type('my friend');
+    await add();
+    await vi.waitFor(() => expect(q('needs-way-error')?.textContent).toContain('not an email'));
+    expect(send).not.toHaveBeenCalled();
+    await type('nobody@example.com');
+    await add();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('Write to Nobody Contact'));
+    expect((await db.people.get('p1'))?.primaryEmail).toBe('nobody@example.com');
+    expect(q('needs-way-saved')?.textContent).toContain('Added');
+    expect(q('needs-way-input')).toBeNull();
   });
 });
 

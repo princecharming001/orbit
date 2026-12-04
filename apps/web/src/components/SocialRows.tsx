@@ -311,7 +311,8 @@ export function InstagramRow({ user }: { user: User }) {
       <ConnectorRow
         testId="settings-instagram"
         mark={
-          <AppMark logo="instagram.com">
+          // no web address: the icon service has none for Instagram, so asking it only logs a 404 on every visit
+          <AppMark>
             <Instagram size={16} aria-hidden />
           </AppMark>
         }

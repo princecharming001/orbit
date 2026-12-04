@@ -1,3 +1,4 @@
+import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CriterionForm, ResultRow } from '../../engine/peopleSearch';
@@ -5,12 +6,30 @@ import { Avatar, Button, cx, GmailLogo, LinkedInMark, PickCircle, Spinner } from
 import { Bars, Clip, Table, TableBox, Td, Th, Thumb, Tr } from '../../ui/table';
 import { CompanyLogo } from '../CompanyLogo';
 
-const PATH_WORDS = ['No tie yet', 'A light tie', 'A warm tie', 'A strong tie', 'A close tie'];
+/**
+ * How close, in the words the Map, Roles and the person page use ("Faint tie", "Light tie", "Warm tie", "Strong tie",
+ * "Close tie"): the path's bars read as the score each stands for (the same rule as engine/roles' tieWords, kept here
+ * so a table in a chat card does not load the Roles page's code).
+ */
+export function pathTieWords(level: number): string {
+  const score = [0, 20, 40, 60, 80][level] ?? 20;
+  return `${TIE_BAND_LABELS[tieBand(score)]} tie`;
+}
 
-function PathCell({ row }: { row: ResultRow }) {
+function PathCell({ row, tieOnly }: { row: ResultRow; tieOnly?: boolean }) {
   const p = row.path;
   if (!p) return <span className="text-ink-3">No path yet</span>;
-  const strength = PATH_WORDS[p.level] ?? PATH_WORDS[0]!;
+  const strength = pathTieWords(p.level);
+  // a list of people the student knows: how well, since "You know them" would be the same on every row
+  if (tieOnly && p.kind === 'direct')
+    return (
+      <span className="flex items-center gap-2 min-w-0" data-testid="result-path" data-kind={p.kind}>
+        <span className="truncate" title={`${strength} with you`}>
+          {strength}
+        </span>
+        <Bars level={p.level} label={`${strength} with you`} testId="result-path-bars" />
+      </span>
+    );
   const words =
     p.kind === 'direct'
       ? `${strength} with you`
@@ -184,6 +203,10 @@ export function ResultsTable({
   // every row can be picked, and none is picked until the student picks it
   const allOn = rows.length > 0 && rows.every((r) => picked.has(r.key));
   const someOn = rows.some((r) => picked.has(r.key));
+  // in a chat card, a match that is the same for everyone ("100%" when nothing was checked) says nothing: left out
+  const showMatch = !compact || criteria.length > 0 || new Set(rows.map((r) => r.match)).size > 1;
+  // and when everyone is someone the student knows, the path says how well, not "You know them" on every row
+  const knowAll = !!compact && rows.length > 0 && rows.every((r) => r.path?.kind === 'direct');
   return (
     <TableBox data-testid="find-results">
       <Table>
@@ -206,7 +229,7 @@ export function ResultsTable({
             <Th className={compact ? 'min-w-[140px]' : 'min-w-[170px]'}>Paths</Th>
             {!compact && <Th>Title</Th>}
             {!compact && <Th>Company</Th>}
-            <Th aria-sort="descending">Match</Th>
+            {showMatch && <Th aria-sort="descending">Match</Th>}
             {compact && criteria.length > 0 && (
               // one small answer for each check, in the order the checks were asked: the words are on hover
               <Th
@@ -338,7 +361,7 @@ export function ResultsTable({
                   </Td>
                 )}
                 <Td>
-                  <PathCell row={r} />
+                  <PathCell row={r} tieOnly={knowAll} />
                 </Td>
                 {!compact && (
                   <>
@@ -368,9 +391,11 @@ export function ResultsTable({
                     </Td>
                   </>
                 )}
-                <Td className="tabular-nums" data-testid="find-match">
-                  {r.match}%
-                </Td>
+                {showMatch && (
+                  <Td className="tabular-nums" data-testid="find-match">
+                    {r.match}%
+                  </Td>
+                )}
                 {compact ? (
                   criteria.length > 0 && (
                     <Td data-testid="find-checks">

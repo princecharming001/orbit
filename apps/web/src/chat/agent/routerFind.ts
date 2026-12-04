@@ -8,6 +8,7 @@
  */
 import type { PositionSpec, QuerySpec, SearchSeniority, TitleFamily } from '@orbit/core/search';
 import { INDUSTRY_WORDS, keysFor, kindOfOrg, orgKey, readTitle, SENIORITY_RANK } from '@orbit/core/search';
+import { REPLY_RATE_MIN_SENT } from '../../engine/today';
 import type { ChoiceOption } from '../types';
 import type { MatchablePerson } from './people-match';
 import { openTargets, routePick } from './routePick';
@@ -335,30 +336,45 @@ export function routeFind(raw: string, ctx: RouterContext, h: FindHelpers): Rout
       lower,
     )
   ) {
+    // one count for all of these asks, the one the Home "Reply rate" and the Chats strip show (engine/callsWeek.ts)
     const f = ctx.funnel;
     const waiting = ctx.replyWaiting ?? [];
     const first = (w: { firstName?: string; name: string }) => w.firstName || w.name.split(' ')[0] || w.name;
-    const rest = waiting.length
-      ? ` ${joined(waiting.slice(0, 3).map(first))} ${waiting.length === 1 ? 'is' : 'are'} waiting for your answer.`
-      : '';
+    // people who wrote and wait on an answer, said apart from the count (they may or may not be among those who replied)
+    const rest = (named: string[] = []) => {
+      const others = waiting.filter((w) => !named.includes(first(w)));
+      return others.length
+        ? ` ${joined(others.slice(0, 3).map(first))} ${others.length === 1 ? 'is' : 'are'} waiting for your answer.`
+        : '';
+    };
     if (!f)
       return {
         kind: 'text',
-        text: `The Chats page counts your replies and your reply rate for the last 30 days.${rest}`,
+        text: `The Conversations page counts your replies and your reply rate for the last 30 days.${rest()}`,
         href: '/chats',
       };
     if (!f.wrote)
       return {
         kind: 'text',
-        text: `You have not written first to anyone in the last 30 days, so there is no reply rate yet.${rest}`,
+        text: `You have not written first to anyone in the last 30 days, so there is no reply rate yet.${rest()}`,
         href: '/chats',
       };
-    const said = f.replied
-      ? `${plural(f.replied, 'person has', 'people have')} replied (${pct(f.replied, f.wrote)})`
-      : 'nobody has replied yet';
+    const outOf = f.wrote === 1 ? 'the 1 person you wrote first to' : `the ${f.wrote} you wrote first to`;
+    // the rate only from three first messages, the way Home says "Not yet" until then
+    const rate = f.wrote >= REPLY_RATE_MIN_SENT ? `, ${pct(f.replied, f.wrote)}` : '';
+    if (!f.replied)
+      return {
+        kind: 'text',
+        text: `Nobody has replied yet, out of ${outOf} in the last 30 days.${rest()}`,
+        href: '/chats',
+      };
+    const names = f.repliedNames ?? [];
+    const shown = names.length
+      ? ` (${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''})`
+      : '';
     return {
       kind: 'text',
-      text: `You wrote first to ${plural(f.wrote, 'person', 'people')} in the last 30 days, and ${said}.${rest}`,
+      text: `${plural(f.replied, 'person', 'people')} replied${shown} out of ${outOf} in the last 30 days${rate}.${rest(names)}`,
       href: '/chats',
     };
   }

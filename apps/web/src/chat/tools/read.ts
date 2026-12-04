@@ -74,6 +74,7 @@ import {
 } from '../../engine/graph';
 import { linkedInLiveStatus } from '../../engine/linkedinLive';
 import { namedPeopleLabel, previewNoteMatch } from '../../engine/notes';
+import { ownFacts } from '../../engine/ownFacts';
 import { findPathsOnServer, serverPathView } from '../../engine/paths';
 import { loadPointContext, whySignalsFor } from '../../engine/personPoints';
 import { wentQuiet } from '../../engine/pipeline';
@@ -93,17 +94,16 @@ import {
 import { allOf } from '../../engine/slightly';
 import { inUseNow } from '../../engine/sources';
 import {
-  draftLists,
   firstsThisWeek,
   newestRepliesByPerson,
   nextStepTitle,
   notYetWritten,
   SUGGESTION_KIND_LABELS,
-  startedDrafts,
   todayCards,
   todaySummaryText,
   weekStats,
 } from '../../engine/today';
+import { newestCardsBrief, waitingFrom, waitingLine } from '../../engine/waiting';
 import { waitingOnYou } from '../../engine/waitingOn';
 import { villageAvailable, villageOffered, type WarmIntro, warmIntrosFor } from '../../engine/warmIntros';
 import { hasLlm, MODEL } from '../../integrations/anthropic';
@@ -253,16 +253,18 @@ export const getTodayBrief = defineTool({
     const now = ctx.now;
     // asking for Today is the moment to raise the next first message (after a send, or when the brief's was put away)
     if (!input.cardId) await raiseFirstSteps(ctx.user, now).catch(() => undefined);
-    const [suggestions, briefs, events, people, outbound, chats, settings, integrations] = await Promise.all([
-      userRows<Suggestion>(db.suggestions, userId),
-      db.briefs.where('userId').equals(userId).toArray(),
-      userRows<CalendarEvent>(db.events, userId),
-      userRows<Person>(db.people, userId),
-      userRows<OutboundMessage>(db.outbound, userId),
-      userRows<CoffeeChat>(db.chats, userId),
-      db.settings.get(userId),
-      db.integrations.where('userId').equals(userId).toArray(),
-    ]);
+    const [suggestions, briefs, events, people, outbound, chats, settings, integrations, batches] =
+      await Promise.all([
+        userRows<Suggestion>(db.suggestions, userId),
+        db.briefs.where('userId').equals(userId).toArray(),
+        userRows<CalendarEvent>(db.events, userId),
+        userRows<Person>(db.people, userId),
+        userRows<OutboundMessage>(db.outbound, userId),
+        userRows<CoffeeChat>(db.chats, userId),
+        db.settings.get(userId),
+        db.integrations.where('userId').equals(userId).toArray(),
+        db.batches.where('userId').equals(userId).toArray(),
+      ]);
     const byId = new Map(people.map((p) => [p.id, p]));
     if (input.cardId) {
       const s = await requireSuggestion(ctx, input.cardId);
@@ -286,7 +288,8 @@ export const getTodayBrief = defineTool({
         detail.href,
       );
     }
-    const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+    // the brief that picks the day's cards, the one the badge and the Home line use (engine/waiting.ts)
+    const latest = newestCardsBrief(briefs);
     // a cold pitch is never raised here, flagged or reading as selling (engine/coldPitch.ts)
     const quiet = await notVolunteeredAmong(
       userId,
@@ -300,7 +303,13 @@ export const getTodayBrief = defineTool({
     );
     // who wrote and waits on an answer, pitches left out (engine/waitingOn.ts)
     const wrote = await waitingOnYou(userId, now, { limit: 6 });
-    const { cards, more } = todayCards(live, latest, now);
+    const today = todayCards(live, latest, now);
+    const { more } = today;
+    // what is waiting comes from the one definition the badge, the Home line and the morning brief read; the cards
+    // listed are exactly the ones it counted (a message already opened in the mail app is counted as opened)
+    const waiting = waitingFrom({ suggestions, outbound, latest, batches, people: byId, now });
+    const counted = new Set([...waiting.cards, ...waiting.decisions].map((s) => s.id));
+    const cards = today.cards.filter((s) => counted.has(s.id));
     const upcoming = events
       .filter(
         (e) =>
@@ -312,8 +321,20 @@ export const getTodayBrief = defineTool({
       .sort((a, b) => a.startAt.localeCompare(b.startAt));
     const visiblePeople = people.filter((p) => p.isHuman && !p.hiddenAt).length;
     const sentFirsts = firstsThisWeek(outbound, now);
+    const toSend = {
+      messages: waiting.count,
+      batches: waiting.batches.length,
+      decisions: waiting.decisions.length,
+    };
     const summary = latest
-      ? todaySummaryText(cards, events, visiblePeople, now, { people: byId, next: sentFirsts.length > 0 })
+      ? todaySummaryText(
+          cards,
+          events,
+          visiblePeople,
+          now,
+          toSend.messages || toSend.decisions ? waitingLine(toSend) : undefined,
+          { people: byId, next: sentFirsts.length > 0 },
+        )
       : 'Your first brief will appear here.';
     // a first message sent in the last two days with no answer yet: what Orbit does next, said once above the card
     const lastSent = [...sentFirsts].sort((a, b) => (b.sentAt ?? '').localeCompare(a.sentAt ?? ''))[0];
@@ -338,7 +359,8 @@ export const getTodayBrief = defineTool({
       .sort((a, b) => (a.lastOutboundAt ?? '').localeCompare(b.lastOutboundAt ?? ''));
     const shownDrafts = new Set([...cards, ...more].map((x) => x.outboundMessageId));
     const handedOff = outbound.filter((o) => o.status === 'handed_off' && !shownDrafts.has(o.id));
-    const started = startedDrafts(outbound).filter((o) => !byId.get(o.personId)?.hiddenAt);
+    // drafts the student started, a Send to many batch's own drafts left out (they are one item, the batch)
+    const started = waiting.started;
     const toWrite = notYetWritten(people, chats, outbound, suggestions, now).slice(0, 3);
     const warming = chats
       .filter((c) => c.stage === 'warming' && c.warmUp && !keptOutOfSuggestions(byId.get(c.personId)))
@@ -372,8 +394,8 @@ export const getTodayBrief = defineTool({
     const problems = integrations
       .filter((i) => i.status === 'needs_reauth' || i.status === 'error')
       .map((i) => ({ provider: i.provider, error: i.lastError, href: '/settings/integrations' }));
-    const { forToday } = draftLists(suggestions, outbound, latest, now, byId);
-    const badge = forToday.length + started.length + outbound.filter((o) => o.status === 'handed_off').length;
+    // the Drafts badge: the same number, from the same function
+    const badge = waiting.count;
     const cardsOut = await Promise.all(cards.map((s) => cardDetail(ctx, s, byId)));
     const moreOut = more.map((s) => ({
       ...cardRef(s, s.personId ? byId.get(s.personId) : undefined),
@@ -402,6 +424,8 @@ export const getTodayBrief = defineTool({
       week,
       problems,
       badge,
+      // what is waiting, said once: messages (the badge), of them batches, and the things to decide; the card words it
+      toSend: { ...toSend, extra: waiting.count - waiting.cards.length },
       isDemo: ctx.user.id === DEMO_USER_ID,
     };
     const model = {
@@ -439,6 +463,12 @@ export const getTodayBrief = defineTool({
       thisWeek: week,
       problems,
       draftsBadge: badge,
+      waiting: {
+        messagesToSend: toSend.messages,
+        ofThemBatches: toSend.batches,
+        thingsToDecide: toSend.decisions,
+        say: waitingLine(toSend) || 'nothing is waiting',
+      },
       isDemo: ui.isDemo,
     };
     return ok('brief', ui, model, summary, '/inbox');
@@ -1026,7 +1056,7 @@ export const getPerson = defineTool({
     const next = await nextMessageKind(ctx.user, person.id, ctx.now);
     out.nextMessage =
       'kind' in next ? { kind: next.kind, label: MESSAGE_KIND_LABELS[next.kind] } : { wait: next.wait };
-    const summary = `${person.displayName}${person.currentTitle ? `, ${person.currentTitle}` : ''}${person.currentOrganizationRaw ? ` at ${person.currentOrganizationRaw}` : ''}. ${chat ? `Chat stage: ${STAGE_LABELS[chat.stage]}.` : 'No chat yet.'} ${plural(facts.length, 'fact')} on record.`;
+    const summary = `${person.displayName}${person.currentTitle ? `, ${person.currentTitle}` : ''}${person.currentOrganizationRaw ? ` at ${person.currentOrganizationRaw}` : ''}. ${chat ? `Chat stage: ${STAGE_LABELS[chat.stage]}.` : 'No chat yet.'} ${plural(ownFacts(facts).length, 'fact')} on record.`;
     return ok(
       'person',
       { ...out, person, chat, facts, drafts, events },
@@ -1056,16 +1086,24 @@ export const listDrafts = defineTool({
   progress: 'Looking at your drafts',
   async execute(input, ctx) {
     const userId = ctx.user.id;
-    const [suggestions, outbound, briefs, people] = await Promise.all([
+    const [suggestions, outbound, briefs, people, batches] = await Promise.all([
       userRows<Suggestion>(db.suggestions, userId),
       userRows<OutboundMessage>(db.outbound, userId),
       db.briefs.where('userId').equals(userId).toArray(),
       userRows<Person>(db.people, userId),
+      db.batches.where('userId').equals(userId).toArray(),
     ]);
     const byId = new Map(people.map((p) => [p.id, p]));
-    const latest = briefs.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
-    const { forToday, later } = draftLists(suggestions, outbound, latest, ctx.now, byId);
-    const started = startedDrafts(outbound);
+    // the lists and the count come from the one definition of what is waiting (engine/waiting.ts)
+    const waiting = waitingFrom({
+      suggestions,
+      outbound,
+      latest: newestCardsBrief(briefs),
+      batches,
+      people: byId,
+      now: ctx.now,
+    });
+    const { cards: forToday, later, started } = waiting;
     const inFlight = outbound
       .filter((o) => ['queued', 'sending', 'handed_off', 'failed'].includes(o.status))
       .sort((a, b) => (b.queuedAt ?? b.createdAt).localeCompare(a.queuedAt ?? a.createdAt));
@@ -1106,6 +1144,8 @@ export const listDrafts = defineTool({
     if (list === 'can_wait' || list === 'all')
       sections.canWait = byPerson(later).slice(0, limit).map(cardRow);
     if (list === 'started') sections.started = byPerson(started).slice(0, limit).map(draftRow);
+    // the messages waiting on "I sent it" are part of the badge's number, so the default list shows them too
+    if (list === 'to_send') sections.opened = byPerson(waiting.handedOff).slice(0, limit).map(draftRow);
     if (list === 'opened' || list === 'all')
       sections.opened = byPerson(inFlight).slice(0, limit).map(draftRow);
     if (list === 'snoozed' || list === 'all')
@@ -1118,12 +1158,23 @@ export const listDrafts = defineTool({
       opened: inFlight.length,
       snoozed: snoozed.length,
       sent: sent.length,
-      badge: forToday.length + started.length + outbound.filter((o) => o.status === 'handed_off').length,
+      badge: waiting.count,
+      batches: waiting.batches.length,
+      decisions: waiting.decisions.length,
     };
     const parts = Object.entries(sections).map(
       ([k, v]) => `${v.length} ${k === 'toSend' ? 'to send' : k === 'canWait' ? 'that can wait' : k}`,
     );
-    const summary = parts.length ? `Drafts: ${parts.join(', ')}.` : 'No drafts in that list.';
+    // the default list says the badge's number in the shared words; the other lists name their own parts
+    const toSendLine = waitingLine({ messages: waiting.count, batches: waiting.batches.length });
+    const summary =
+      list === 'to_send' && !pid
+        ? toSendLine
+          ? `${toSendLine.replace(/^./, (c) => c.toUpperCase())}.`
+          : 'Nothing is waiting to send.'
+        : parts.length
+          ? `Drafts: ${parts.join(', ')}.`
+          : 'No drafts in that list.';
     return ok('drafts', { ...sections, counts }, { ...sections, counts }, summary, '/inbox');
   },
   toModel,
@@ -2228,7 +2279,7 @@ export const getSettings = defineTool({
             schedulingLink: settings.schedulingLink,
             briefTimeLocal: settings.briefTimeLocal,
             dismissedHints: settings.dismissedHints ?? [],
-            href: '/settings/goals#pace',
+            href: '/settings/limits#pace',
           }
         : undefined;
     }

@@ -66,11 +66,12 @@ export function checkResult(state?: Pick<ReplyCheckState, 'moved' | 'reason'>): 
 
 /**
  * "Checked for replies 2 min ago · Check now": when Orbit last read Gmail, the calendar and LinkedIn for this
- * student, and a way to read them again this second. Shown under the board's title and in Drafts. With nothing
- * connected there is nothing to check, and the line says so instead (`fallback`), or shows nothing.
+ * student, and a way to read them again this second. Shown under the title of People and nowhere else with its
+ * button (PL-36: one page says it, not two); a person's chat only says when. With nothing connected there is
+ * nothing to check, and the line says so instead (`fallback`), or shows nothing.
  *
- * `onChecked` runs after a check the student asked for (Drafts rebuilds today's cards from what was just read, so
- * the page needs no Refresh button of its own). `more` is a quiet link or two at the end of the same line.
+ * `onChecked` runs after a check the student asked for (People builds today's cards again from what was just read,
+ * so Drafts needs no Refresh button). `more` is a quiet link or two at the end of the same line.
  */
 export function RepliesChecked({
   fallback,
@@ -83,7 +84,7 @@ export function RepliesChecked({
   className?: string;
   onChecked?: () => Promise<void> | void;
   more?: ReactNode;
-  /** the Check now button; one page has it (Drafts, which rebuilds its cards), the others only say when it last looked */
+  /** the Check now button; one page has it (People, which also rebuilds today's cards), the others only say when it last looked */
   checkNow?: boolean;
 }) {
   const { user, userId } = useSession();

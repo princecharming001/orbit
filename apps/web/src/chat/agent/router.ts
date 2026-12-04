@@ -1,10 +1,13 @@
-import type { ChatStage, MessageKind } from '@orbit/core';
-import { findPlaybookSection, isColdPitch, mayHoldFacts } from '@orbit/core';
+import type { ChatStage, MessageKind, SuggestionKind } from '@orbit/core';
+import { extractStatements, findPlaybookSection, isColdPitch, mayHoldFacts } from '@orbit/core';
+import { isMessageSuggestion } from '../../engine/brief';
 import { flagOffInCode } from '../../engine/flags';
+import { waitingLine, waitingStatement } from '../../engine/waiting';
 import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
 import { readDraftAsk } from './draftAsk';
+import { ADD_SOMEONE } from './metNote';
 import { unlockLine } from './mode';
 import { type MatchablePerson, rankPerson, resolvePerson } from './people-match';
 import { WHO_TODAY_LEAD } from './routePick';
@@ -76,7 +79,13 @@ export interface RouterContext {
   /** what each of those companies does ("Investment banking"), for an ask by field ("who do I know in finance") */
   orgs?: { name: string; industry?: string }[];
   /** the Chats page's strip: first messages written, replies and calls booked in the last 30 days */
-  funnel?: { wrote: number; replied: number; booked: number };
+  funnel?: {
+    wrote: number;
+    replied: number;
+    booked: number;
+    /** first names of the people who replied, in the order they are counted (the answer names up to three) */
+    repliedNames?: string[];
+  };
   /** open cards (the ones in Drafts), so "snooze Priya's card" can name one */
   cards?: { id: string; personId?: string; kind: string }[];
   /** the student's drafts that are not sent yet (draft, failed, handed_off), newest first, with their text */
@@ -107,8 +116,10 @@ export interface RouterContext {
   nextChat?: { personId: string };
   /** the student's first name, for a warm greeting */
   firstName?: string;
-  /** how many people have a message waiting on the student today (default: counted from `cards`) */
+  /** the messages waiting on the student: the Drafts badge's number (default: counted from `cards`) */
   waiting?: number;
+  /** what is waiting, the way every screen counts it (engine/waiting.ts): messages, of them batches, and decisions */
+  toSend?: { messages: number; batches?: number; decisions?: number };
   /** first messages a week the student aims for, for "what is my weekly target" */
   weeklyTarget?: number;
   /**
@@ -369,8 +380,6 @@ const NOT_NOW =
   /^(not now|maybe later|later|no|nope|no thanks|nah|nah i'?m good|i'?m good|im good|all good|nothing|never ?mind|nvm|not yet|skip|pass)$/;
 const YES =
   /^(show me|yes|yeah|yep|yup|sure|ok show me|go ahead|let'?s do it|let'?s go|do it|sounds good show me)$/;
-const ADD_SOMEONE =
-  /^(add|new|log) (someone|somebody|a person|a contact|a new person)( (i|we) (met|know|talked to|spoke to))?$|^(i )?(met|know) (someone|somebody)( new)?$/;
 
 /** Patterns that only a model could serve: say so instead of guessing. */
 const NEEDS_MODEL =
@@ -428,6 +437,17 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     }
   }
   const has = (tool: string) => ctx.registry.has(tool);
+
+  // the empty account's chip "Find people at Stripe", typed, asks what the chip asks (V-22): with nobody in People
+  // yet there is nothing to search, so it is the same question about who to reach at the company
+  if (!ctx.people.some((p) => !p.hiddenAt)) {
+    const at = text.match(/^find people at (.{2,60}?)\.?$/i);
+    const named = at?.[1]?.trim().toLowerCase();
+    if (at && named && ctx.targets?.some((t) => !t.closed && t.name.toLowerCase() === named)) {
+      raw = text = `Who should I reach out to at ${at[1]!.trim()}?`;
+      lower = text.toLowerCase();
+    }
+  }
 
   // one short line on what unlocks it, not the whole mode note (that sits under the composer already)
   const keyLine = /turned off/i.test(ctx.modeNote)
@@ -665,7 +685,8 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   const name = ctx.firstName?.trim();
   const humans = ctx.people.filter((p) => !p.hiddenAt).length;
   const empty = humans === 0;
-  const waiting = ctx.waiting ?? peopleWaiting(ctx.cards ?? []);
+  const toSend = ctx.toSend ?? { messages: ctx.waiting ?? peopleWaiting(ctx.cards ?? []) };
+  const waiting = toSend.messages;
   const unsent = (ctx.drafts ?? []).filter((d) => d.status === 'draft').length;
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -719,15 +740,21 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       };
     }
     if (waiting > 0) {
-      // one person waiting, and the card says who: their name, the way a friend would say it
-      const ids = [...new Set((ctx.cards ?? []).map((c) => c.personId).filter(Boolean))];
+      // one message waiting, and its card says who: their name, the way a friend would say it
+      const ids = [
+        ...new Set(
+          (ctx.cards ?? [])
+            .filter((c) => isMessageSuggestion(c.kind as SuggestionKind))
+            .map((c) => c.personId)
+            .filter(Boolean),
+        ),
+      ];
       const one = waiting === 1 && ids.length === 1 ? ctx.people.find((p) => p.id === ids[0]) : undefined;
       return {
+        // the number is the Drafts badge's: messages, never people (audit V-3)
         statement: one?.firstName
           ? `${one.firstName} is waiting to hear from you.`
-          : waiting === 1
-            ? 'Someone is waiting to hear from you.'
-            : `${waiting} people are waiting to hear from you.`,
+          : waitingStatement(toSend),
         question: 'Want to start there?',
         options: [
           { label: 'Show me', message: "What's on today?" },
@@ -850,17 +877,19 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // "who is waiting on me": the people whose message the student has not answered, the list the home screen counts
   if (asksWhoIsWaiting(lower)) {
     const wrote = ctx.replyWaiting ?? [];
-    const count = Math.max(waiting, wrote.length);
-    if (count > 0 && has('get_today_brief')) {
-      const one = count === 1 ? wrote[0] : undefined;
+    const decisions = toSend.decisions ?? 0;
+    // the answer says what the badge, the Home line and the brief card say: "6 messages to send, 4 things to decide"
+    const said = waitingLine(toSend);
+    if ((said || wrote.length > 0) && has('get_today_brief')) {
+      const one = wrote.length === 1 && waiting + decisions <= 1 ? wrote[0] : undefined;
       return viaTool(
         'get_today_brief',
         {},
         one?.firstName
           ? `${one.firstName} is waiting to hear from you.`
-          : count === 1
-            ? 'One person is waiting to hear from you.'
-            : `${count} people are waiting to hear from you.`,
+          : said
+            ? `${said.replace(/^./, (c) => c.toUpperCase())}.`
+            : `${wrote.length} ${wrote.length === 1 ? 'person has' : 'people have'} written and ${wrote.length === 1 ? 'is' : 'are'} waiting for your answer.`,
         'show the brief',
       );
     }
@@ -1683,7 +1712,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // note about <name>: <text>
   {
     const m = text.match(
-      /^(?:add |save |take |write |log |new )?(?:a |quick )?note(?: about| for| on| re)?\s*(?:[:-]\s*(.*)|\s+(.+?)\s*[:-]\s*(.*)|\s+(.+))?$/i,
+      /^(?:add |save |take |write |log |new )?(?:an? |quick )?(?:quick )?note(?: about| for| on| re)?\s*(?:[:-]\s*(.*)|\s+(.+?)\s*[:-]\s*(.*)|\s+(.+))?$/i,
     );
     if (m) {
       const [, onlyText, who, body, rest] = m;
@@ -2071,7 +2100,24 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
 
   // something the student told Orbit about themselves, not a request: acknowledged, not "I didn't catch that".
   // What Orbit keeps of it (a memory, a goal to track) is said under the reply, after the turn (afterTurn.ts).
-  if (mayHoldFacts(text)) return { kind: 'text', text: 'Got it.' };
+  if (mayHoldFacts(text)) {
+    // "Got it." only when the turn keeps something (afterTurn.ts says what); otherwise nothing was stored and it says so
+    const kept = extractStatements(text);
+    if (kept.memories.length || kept.recruiting || kept.profile) return { kind: 'text', text: 'Got it.' };
+    // "we met at the Hartwell club fair" with nobody on screen: the person comes first
+    if (/\bmet\b/i.test(text))
+      return {
+        kind: 'text',
+        text: 'Who did you meet? Say their name and where they work, like: Jordan Lee at Figma.',
+      };
+    // an Orbit account has the server read what was said, so there the acknowledgement stands
+    if (ctx.account) return { kind: 'text', text: 'Got it.' };
+    // nothing to keep: say so in words (a reply, not a menu, so a model turn still reads it as a thought)
+    return {
+      kind: 'text',
+      text: 'I did not save that. To keep something, start with note:, like: note: Ethan likes rock climbing.',
+    };
+  }
 
   // a keyboard mash, or frustration inside a longer message: a person would answer it, not offer a menu
   {

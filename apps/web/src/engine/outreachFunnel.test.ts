@@ -151,7 +151,7 @@ describe('outreachFunnel', () => {
     expect(await outreachFunnel(USER, NOW)).toEqual({ wrote: 2, replied: 1, booked: 1 });
   });
 
-  it('PL-4: replies from chats started outside Orbit are not in the strip, and the note under it says what is counted', async () => {
+  it('PL-4: a reply on a chat with no first message of ours is not in the strip, and the note says what is counted', async () => {
     // one message sent through Orbit with no reply; a chat on the board that replied to a message sent elsewhere
     await db.outbound.bulkPut([sent('o1', 'p_orbit', 48)]);
     await db.chats.put({
@@ -169,7 +169,39 @@ describe('outreachFunnel', () => {
       updatedAt: at(30),
     } as CoffeeChat);
     expect(await outreachFunnel(USER, NOW)).toEqual({ wrote: 1, replied: 0, booked: 0 });
-    expect(FUNNEL_NOTE).toMatch(/through Orbit/);
+    expect(FUNNEL_NOTE).toMatch(/people you wrote first to/);
     expect(FUNNEL_NOTE).not.toMatch(/—|!/);
+  });
+
+  it('V-4: a first message seen in the mail app or LinkedIn counts, so replies are never "nobody written to"', async () => {
+    // Caleb and Hannah answered a first message sent outside Orbit (the chat holds its time); Omar has not; Ana wrote
+    // first long ago
+    await db.chats.bulkPut([
+      chat('c1', 'caleb', {
+        firstOutreachAt: at(24 * 10),
+        stage: 'replied',
+        stageEnteredAt: at(24 * 8),
+        lastInboundAt: at(24 * 8),
+      }),
+      chat('c2', 'hannah', { firstOutreachAt: at(24 * 6), lastInboundAt: at(24 * 5) }),
+      chat('c3', 'omar', { firstOutreachAt: at(24 * 3) }),
+      chat('c4', 'ana', { firstOutreachAt: at(24 * 60), lastInboundAt: at(24 * 59) }),
+    ]);
+    const { outreachFunnelWho } = await import('./callsWeek');
+    const f = await outreachFunnelWho(USER, NOW);
+    expect(f.wrote).toBe(3);
+    expect(f.replied).toBe(2);
+    expect(f.repliedIds.sort()).toEqual(['caleb', 'hannah']);
+    expect(f.wroteIds.sort()).toEqual(['caleb', 'hannah', 'omar']);
+    // the counts alone are the same numbers, for Home and the Chats strip
+    expect(await outreachFunnel(USER, NOW)).toEqual({ wrote: 3, replied: 2, booked: 0 });
+  });
+
+  it('V-4: a person written to through Orbit and seen in the mail is one person, counted from the earlier message', async () => {
+    await db.outbound.bulkPut([sent('o1', 'p1', 24 * 2, { channel: 'gmail' })]);
+    await db.chats.bulkPut([chat('c1', 'p1', { firstOutreachAt: at(24 * 5), lastInboundAt: at(24 * 4) })]);
+    const f = await outreachFunnel(USER, NOW);
+    // the reply came after the earlier first message
+    expect(f).toEqual({ wrote: 1, replied: 1, booked: 0 });
   });
 });

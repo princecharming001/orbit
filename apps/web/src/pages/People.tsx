@@ -27,6 +27,7 @@ import { loadSchoolIndex } from '../data/schoolMatch';
 import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { batchReach, createBatch, leftOutLine, linkedInBatchReady } from '../engine/batch';
+import { generateBrief } from '../engine/brief';
 import { oneCardEach } from '../engine/pipelineAdd';
 import { filterCounts, filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
 import { useSession } from '../state/session';
@@ -42,6 +43,7 @@ import {
   Skeleton,
   SkeletonRows,
   StateCard,
+  useToast,
 } from '../ui';
 
 const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
@@ -61,6 +63,7 @@ const VIEWS: { value: PeopleView; label: string }[] = [
  */
 export function People() {
   const { userId, user } = useSession();
+  const toast = useToast();
   const nav = useNavigate();
   // the school list, so "UC Berkeley" in a headline and the student's "University of California, Berkeley" match
   const [, setSchoolsReady] = useState(false);
@@ -304,6 +307,13 @@ export function People() {
       else p.set('f', f);
     });
   const stages = showClosed ? STAGE_ORDER : ACTIVE_STAGES;
+  // Check now builds today's cards again from what it read (the cards show in Drafts, so the toast says it is done)
+  const rebuildToday = async () => {
+    if (!user) return;
+    await generateBrief(user, 'daily')
+      .then(() => toast.push({ text: 'Updated from your latest email, calendar and notes.' }))
+      .catch(() => undefined);
+  };
   const filtering = !!s || filter !== 'all';
   const boardRows = rows.filter((r) => stages.includes(r.chat.stage));
   // Companies follows Show closed like the board: a chat that ended is out of it until the switch is on
@@ -326,9 +336,10 @@ export function People() {
     ) : (
       // with Gmail or LinkedIn connected Orbit reads replies and meetings itself, every few minutes while the
       // app is open; without them the student moves chats along
-      // Check now lives in Drafts, where it also rebuilds the day's cards; here the line only says when Orbit looked
+      // when Orbit looked, and Check now, are here and nowhere else (PL-36); Check now also builds today's cards
+      // again from the latest email, calendar and notes, which Drafts shows
       <RepliesChecked
-        checkNow={false}
+        onChecked={rebuildToday}
         fallback="Orbit cannot see your inbox: move a card when someone replies."
       />
     );

@@ -41,7 +41,7 @@ const BASE: RouterContext = {
   nextChat: { personId: 'p2' },
 };
 
-/** three people are waiting on the student */
+/** three messages are waiting on the student */
 const FULL: RouterContext = {
   ...BASE,
   cards: [
@@ -80,7 +80,7 @@ const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
 const sentences = (t: string) => t.split(/(?<=[.?])\s+/).filter(Boolean);
 /** the nudge sentences the router adds after Orbi's own line, and the setup line on an empty account */
 const NUDGE =
-  /(?:waiting to hear from you|ready to look at|Nothing's waiting on you today|where your chats stand|Want to start there|Where do you want to start|Want to see who to message|Try typing|LinkedIn|Gmail|\+ button|Say "|want a quick prep|Want to line up|Want help writing|Want to find someone|What are we working on|drop the export|when you're ready|easy step|first step)/i;
+  /(?:waiting to hear from you|waiting for you|ready to look at|Nothing's waiting on you today|where your chats stand|Want to start there|Where do you want to start|Want to see who to message|Try typing|LinkedIn|Gmail|\+ button|Say "|want a quick prep|Want to line up|Want help writing|Want to find someone|What are we working on|drop the export|when you're ready|easy step|first step)/i;
 const ownLine = (t: string) => sentences(t).filter((s) => !NUDGE.test(s));
 
 // ---- what students type ------------------------------------------------------------------------------------------
@@ -395,6 +395,14 @@ function expectHuman(utterance: string, r: RouterIntent, text: string) {
   expect(words(text), label).toBeLessThanOrEqual(48);
 }
 
+describe('a thinking-aloud "hmm" is given room, not agreed with (V-16b)', () => {
+  it.each(['Hmm', 'hmm', 'hm', 'Hmmm'])('%s is never answered "Yeah."', (u) => {
+    const text = say(u).text;
+    expect(text, u).not.toMatch(/^Yeah\b/);
+    expect(text, u).toMatch(/^(?:Take your time|No rush)\./);
+  });
+});
+
 describe('Orbi on the no-key router: small talk', () => {
   it('covers well over a hundred ways students talk', () => {
     expect(new Set(ALL_SOCIAL).size).toBe(ALL_SOCIAL.length);
@@ -417,7 +425,9 @@ describe('Orbi on the no-key router: small talk', () => {
             if (words(u) <= 2) expect(own.length, `${u} -> ${text}`).toBeLessThanOrEqual(2);
             // at most one nudge
             expect(
-              sentences(text).filter((s) => /waiting to hear from you|ready to look at/.test(s)).length,
+              sentences(text).filter((s) =>
+                /waiting to hear from you|waiting for you|ready to look at/.test(s),
+              ).length,
             ).toBeLessThanOrEqual(1);
             // a greeting or a thanks on an empty account leads to the setup step, never to pills that go nowhere
             if (ctx === EMPTY && r.kind === 'tool' && (group === 'greetings' || group === 'thanks'))
@@ -439,9 +449,11 @@ describe('Orbi on the no-key router: small talk', () => {
         }
   });
 
-  it('introduces itself as Orbi and says plainly it runs on simple rules, never claiming an AI that is off', () => {
-    for (const u of IDENTITY) expect(say(u).text, u).toMatch(/Orbi/);
-    for (const u of AM_I_A_BOT) expect(say(u).text, u).toMatch(/\bAI\b|Orbi/);
+  it("introduces itself as Orbit's helper (the app is Orbit, never a second name) and says plainly it runs on simple rules, never claiming an AI that is off", () => {
+    for (const u of IDENTITY) expect(say(u).text, u).toMatch(/Orbit/);
+    for (const u of AM_I_A_BOT) expect(say(u).text, u).toMatch(/\bAI\b|Orbit/);
+    for (const u of [...IDENTITY, ...AM_I_A_BOT, 'whats good who are you', 'what model are you'])
+      expect(say(u).text, u).not.toMatch(/\bOrbi\b/);
     for (const u of [...IDENTITY, ...AM_I_A_BOT]) {
       // the no-key router has no model behind it: it never says it is an AI, only that it is not using one
       expect(say(u).text, u).not.toMatch(
@@ -457,21 +469,21 @@ describe('Orbi on the no-key router: small talk', () => {
 
   it('answers a greeting with a greeting in the same register, then the one useful thing', () => {
     expect(say('wsp').text).toMatch(
-      /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. 3 people are waiting to hear from you\. Want to start there\?$/,
+      /^(?:Hey Alex, not (?:much|a lot)|Not much, Alex)\. 3 messages are waiting for you\. Want to start there\?$/,
     );
     expect(say('Hello there!').text).toMatch(
-      /^(?:Hey|Hi) Alex(?:, good to see you)?\. 3 people are waiting to hear from you\. Want to start there\?$/,
+      /^(?:Hey|Hi) Alex(?:, good to see you)?\. 3 messages are waiting for you\. Want to start there\?$/,
     );
     expect(say('good morning').text).toMatch(/^Good morning Alex\. /);
     expect(say('hola').text).toMatch(/^Hola Alex\. /);
     expect(say('whats good who are you').text).toMatch(
-      /^(?:Hey, not (?:much|a lot)|Not much)\. (?:I'm Orbi, Orbit's helper|Orbi, Orbit's helper)/,
+      /^(?:Hey, not (?:much|a lot)|Not much)\. (?:I'm Orbit's helper|Orbit's helper here)/,
     );
     expect(say('wsp').options.map((o) => o.label)).toEqual(['Show me', 'Not now']);
   });
 
   it('ties the nudge to something real: people waiting, a draft, or nothing at all', () => {
-    expect(say('hey', FULL).text).toContain('3 people are waiting to hear from you');
+    expect(say('hey', FULL).text).toContain('3 messages are waiting for you');
     expect(say('hey', { ...FULL, cards: [{ id: 's1', personId: 'p1', kind: 'thank_you' }] }).text).toContain(
       'Priya is waiting to hear from you',
     );
@@ -518,7 +530,7 @@ describe('Orbi on the no-key router: small talk', () => {
 
   it('notices a feeling, says what is true, then one small step', () => {
     const stressed = say("i'm stressed about recruiting", FULL);
-    expect(stressed.text).toMatch(/^Recruiting is a lot\. Let's do one small thing\. 3 people are waiting/);
+    expect(stressed.text).toMatch(/^Recruiting is a lot\. Let's do one small thing\. 3 messages are waiting/);
     expect(say('nobody replies', FULL).text).toMatch(
       /^Silence is the worst part, and it's rarely about you\./,
     );

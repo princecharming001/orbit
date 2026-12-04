@@ -10,6 +10,7 @@ import { SessionProvider } from '../state/session';
 import { build, specs } from '../test/morningAccounts';
 import { ToastProvider } from '../ui';
 import { MorningBrief, openMorningBrief } from './MorningBrief';
+import { MorningDock } from './MorningDock';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -44,6 +45,7 @@ async function mount(user: User) {
         <SessionProvider>
           <ToastProvider>
             <MorningBrief />
+            <MorningDock />
             <Probe />
           </ToastProvider>
         </SessionProvider>
@@ -105,11 +107,11 @@ async function walk(user: User, deck: MorningDeck) {
         expect(k).toBeLessThanOrEqual(total);
         const s = deck.decisions[k - 1]!;
         expect(d.getAttribute('data-kind')).toBe(s.kind);
-        // a name is a link: their LinkedIn, or their page in Orbit
+        // a name is a link to their page in Orbit (LinkedIn is its own small mark)
         for (const a of d.querySelectorAll<HTMLAnchorElement>(
           '[data-testid="morning-person-name"], [data-testid="merge-record-name"]',
         ))
-          expect(a.getAttribute('href')).toMatch(/linkedin\.com|\/people\//);
+          expect(a.getAttribute('href')).toMatch(/\/people\//);
         const actions = q(d, 'morning-actions');
         expect(actions, `${s.kind} shows its buttons`).not.toBeNull();
         const primaries = d.querySelectorAll<HTMLElement>('[data-primary="true"]');

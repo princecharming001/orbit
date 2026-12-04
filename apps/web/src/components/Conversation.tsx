@@ -279,7 +279,7 @@ export function Conversation({ person }: { person: Person }) {
         ) : (
           <span />
         )}
-        <RepliesChecked className="text-[12px] text-ink-3" />
+        <RepliesChecked checkNow={false} className="text-[12px] text-ink-3" />
       </div>
 
       {shown.length === 0 ? (

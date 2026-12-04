@@ -30,6 +30,7 @@ import { setTargetStatus } from '../engine/settings';
 import { taglineOf } from '../engine/tagline';
 import { planForPosting } from '../engine/targetPlan';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
+import { usePageName } from '../RouteTitle';
 import { useSession } from '../state/session';
 import {
   Avatar,
@@ -81,6 +82,8 @@ export function CompanyPage() {
   const asks = useIntroAsks(user?.id);
   // null means "looked it up and it is not there", undefined means "still loading".
   const org = useLiveQuery(async () => (id ? ((await db.organizations.get(id)) ?? null) : null), [id]);
+  // the tab says the company ("Stripe, Orbit"), not "Company, Orbit"
+  usePageName(org?.name);
   // a target matches by its organization, or by name when it was added before it had one
   const tc = useLiveQuery(
     async () =>
@@ -202,6 +205,8 @@ export function CompanyPage() {
       <CompanyBackLink />
       <StepDrawers />
       <PageHeader
+        // the five status chips are wider than a phone leaves beside the name: they take their own row there
+        stack
         title={
           <span className="inline-flex items-center gap-3">
             <CompanyLogo name={org.name} orgId={org.id} size={32} decorative />

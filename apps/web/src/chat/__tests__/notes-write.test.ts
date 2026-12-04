@@ -126,7 +126,7 @@ describe('add_note from the chat (CH-03, CH-17)', () => {
     await addPerson(user, 'p_lena', 'Lena Novak', 'scheduled');
     const env = await run('add_note', { text: 'Lena leads approvals at Ramp' });
     expect(env.summary).toBe(
-      "Saved in your notes, not on a person yet. Is it about Lena Novak? Say yes and I will put it on Lena's page.",
+      "Saved in your notes. Is it about Lena Novak? Say yes and I will put it on Lena's page.",
     );
   });
 
