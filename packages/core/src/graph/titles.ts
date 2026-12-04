@@ -55,3 +55,31 @@ export function seniorityFit(a: string | undefined, b: string | undefined): 'sam
   if (x === y) return 'same';
   return Math.abs(x - y) >= 2 ? 'gap' : undefined;
 }
+
+/** "Founder", "Co-founder & CEO", "Cofounder": not a founding engineer, nor a VC's founder in residence. */
+const FOUNDER = /\b(?:co[-\s]?founder|founder|founding\s+(?:partner|ceo|cto))\b/i;
+const NOT_FOUNDER =
+  /\bfounders?[-\s]+in[-\s]+residence\b|\bfounder\s+(?:program|fellow|community)\b|\bformer\b|\bex[-\s]/i;
+/** A title that runs a company: CEO, CTO, COO, a chief officer, president. */
+const RUNS = /\b(?:ceo|cto|coo|cpo|chief\s+\w+\s+officer|president)\b/i;
+
+export function isFounderTitle(title: string | undefined): boolean {
+  const t = title ?? '';
+  return FOUNDER.test(t) && !NOT_FOUNDER.test(t);
+}
+
+/**
+ * How two people at one company stand when either founded it: both founders ('cofounders'), or a founder beside
+ * someone who runs it ('leaders', a CEO or CTO where the other is a co-founder). Either way they almost surely know
+ * each other. Undefined otherwise.
+ */
+export function foundingPair(
+  a: string | undefined,
+  b: string | undefined,
+): 'cofounders' | 'leaders' | undefined {
+  const fa = isFounderTitle(a);
+  const fb = isFounderTitle(b);
+  if (fa && fb) return 'cofounders';
+  if ((fa && RUNS.test(b ?? '')) || (fb && RUNS.test(a ?? ''))) return 'leaders';
+  return undefined;
+}

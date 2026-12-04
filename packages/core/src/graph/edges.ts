@@ -1,9 +1,42 @@
-import { isPlaceholderCompany, normalizeCompany } from '../text/normalize';
+import { roleFromHeadline } from '../linkedin/headline';
+import {
+  companyDisplayName,
+  companyKeyResolver,
+  isPlaceholderCompany,
+  normalizeCompany,
+} from '../text/normalize';
 import type { Affiliation, CalendarEvent, Edge, EmailThread, Organization, Person } from '../types';
 import { knownSizeBucket, sizeFactor } from './orgSize';
-import { functionOf, seniorityFit } from './titles';
+import { foundingPair, functionOf, seniorityFit } from './titles';
 
 const DAY = 86_400_000;
+/** Employers this big: "founder" in a title there is more often a club or a program than the company's founder. */
+const BIG_BUCKETS = new Set(['5001-10000', '10001+']);
+/** A company of unknown size that this few of the student's people work at counts as small (plan 21 §3.6). */
+export const TINY_COMPANY = 3;
+/** Employers that are big whatever the student's network says: a university, a hospital, a government, a bank. */
+const INSTITUTION =
+  /\b(?:universit(?:y|ies)|college|school|institute|hospital|health(?:care)?|clinic|medical|government|department|ministry|county|city of|state of|army|navy|air force|marines|bank|police|public schools?)\b/i;
+
+/**
+ * How a company reads in a route: among the names its people give, one that is the company's own key ("Clean"
+ * before "tryclean.ai"), the most used, then the shortest, shown without brackets or programs ("Clean • YC F26"
+ * reads "Clean").
+ */
+function plainestName(key: string, names: (string | undefined)[]): string {
+  const count = new Map<string, number>();
+  for (const n of names) {
+    const shown = companyDisplayName(n);
+    if (shown) count.set(shown, (count.get(shown) ?? 0) + 1);
+  }
+  const shown = [...count.keys()];
+  const own = shown.filter((n) => normalizeCompany(n) === key);
+  return (
+    (own.length ? own : shown).sort(
+      (a, b) => count.get(b)! - count.get(a)! || a.length - b.length || a.localeCompare(b),
+    )[0] ?? ''
+  );
+}
 
 export * from './explain';
 export { knownSizeBucket, sizeFactor } from './orgSize';
@@ -85,21 +118,53 @@ export function inferEdges(input: EdgeInput): Edge[] {
     arr.push(a);
     byPerson.set(a.personId, arr);
   }
-  // Also treat current org from the person row as an employment affiliation when none exists.
+  // One student's companies, each name to the key it shares with the other names of the same company: "Clean",
+  // "Clean • YC F26" and "tryclean.ai (YC F26)" are one company, so their people are colleagues
+  const companyKey = companyKeyResolver(
+    (function* () {
+      for (const o of input.organizations.values()) yield { name: o.name, domains: o.domains };
+      for (const a of input.affiliations) if (a.kind === 'employment') yield a.nameRaw;
+      for (const p of people) yield p.currentOrganizationRaw;
+    })(),
+  );
+  const orgName = (id: string | undefined) => (id ? input.organizations.get(id)?.name : undefined);
+  const employerKey = (a: Pick<Affiliation, 'organizationId' | 'nameRaw'>) => {
+    const org = a.organizationId ? input.organizations.get(a.organizationId) : undefined;
+    return companyKey(org?.name || a.nameRaw) || org?.nameNormalized || '';
+  };
+  // The person row's current company stands in as an employment when no current one says the same company (none at
+  // all, or one left behind under another name); with neither, the company their headline names ("Co-founder at
+  // Clean")
   for (const p of people) {
     const arr = byPerson.get(p.id) ?? [];
-    if (p.currentOrganizationRaw && !arr.some((a) => a.kind === 'employment' && a.isCurrent)) {
+    const current = arr.filter((a) => a.kind === 'employment' && a.isCurrent);
+    const name = p.currentOrganizationRaw || orgName(p.currentOrganizationId);
+    const here = { organizationId: p.currentOrganizationId, nameRaw: name ?? '' };
+    if (name && !current.some((a) => employerKey(a) === employerKey(here))) {
       arr.push({
         id: `virt-${p.id}`,
         userId: input.userId,
         personId: p.id,
         kind: 'employment',
         organizationId: p.currentOrganizationId,
-        nameRaw: p.currentOrganizationRaw,
+        nameRaw: name,
         title: p.currentTitle,
         isCurrent: true,
         source: 'manual',
       });
+    } else if (!name && !current.length && p.headline) {
+      const role = roleFromHeadline(p.headline);
+      if (role.org)
+        arr.push({
+          id: `virth-${p.id}`,
+          userId: input.userId,
+          personId: p.id,
+          kind: 'employment',
+          nameRaw: role.org,
+          title: p.currentTitle ?? role.title,
+          isCurrent: true,
+          source: 'manual',
+        });
     }
     if (p.school && !arr.some((a) => a.kind === 'education')) {
       arr.push({
@@ -131,12 +196,14 @@ export function inferEdges(input: EdgeInput): Edge[] {
       evidence,
     });
   };
-  // group affiliations by org id, else by normalized name, so "Stripe" and "Stripe, Inc." are one group
+  // group jobs by company (companyKey: "Stripe" and "Stripe, Inc.", "Clean" and "tryclean.ai" are one group), schools
+  // by the organisation's key, else the normalized name
   const groups = new Map<string, { personId: string; aff: Affiliation }[]>();
   for (const [pid, affs] of byPerson) {
     for (const a of affs) {
       const org = a.organizationId ? input.organizations.get(a.organizationId) : undefined;
-      const norm = org?.nameNormalized || normalizeCompany(a.nameRaw);
+      const norm =
+        a.kind === 'employment' ? employerKey(a) : org?.nameNormalized || normalizeCompany(a.nameRaw);
       if (!norm) continue;
       // "Stealth AI Startup", "Self-employed": everyone who wrote it would be joined as colleagues, and they are not
       if (a.kind === 'employment' && isPlaceholderCompany(org?.name ?? a.nameRaw)) continue;
@@ -150,13 +217,33 @@ export function inferEdges(input: EdgeInput): Edge[] {
     if (members.length < 2) continue;
     const isEmployment = key.startsWith('employment:');
     const pairs = groupPairs(members, strengthOf);
-    const orgRef = members.find((m) => m.aff.organizationId)?.aff.organizationId;
-    const org = orgRef ? input.organizations.get(orgRef) : undefined;
+    const orgs = members
+      .map((m) => (m.aff.organizationId ? input.organizations.get(m.aff.organizationId) : undefined))
+      .filter((o): o is Organization => !!o);
+    const org = orgs.find((o) => o.sizeBucket) ?? orgs[0];
     const distinct = new Set(members.map((m) => m.personId)).size;
+    // the company named once and plainly ("Clean", not "tryclean.ai (YC F26) & (JSV S26)")
+    const groupName = isEmployment
+      ? plainestName(
+          key.slice('employment:'.length),
+          members.map((m) => orgName(m.aff.organizationId) ?? m.aff.nameRaw),
+        )
+      : '';
+    // a person with two stints at one company (a title change written as two jobs) gives a pair one relation: the
+    // strongest of their stints, so the company is never named twice for the same two people
+    const best = new Map<
+      string,
+      { a: string; b: string; type: Edge['type']; weight: number; ev: Edge['evidence'] }
+    >();
+    const offer = (a: string, b: string, type: Edge['type'], weight: number, ev: Edge['evidence']) => {
+      const k = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const cur = best.get(k);
+      if (!cur || weight > cur.weight) best.set(k, { a, b, type, weight, ev });
+    };
     for (const [A, B] of pairs) {
       if (A.personId === B.personId) continue;
       if (isEmployment) {
-        const orgName = org?.name ?? A.aff.nameRaw;
+        const orgName = groupName || org?.name || A.aff.nameRaw;
         const sf = sizeFactor(org?.sizeBucket, orgName, distinct);
         // plan 21 §3.6: the employer's size and how the two titles relate, for the tie's confidence
         const sizeBucket = org?.sizeBucket ?? knownSizeBucket(orgName);
@@ -165,19 +252,26 @@ export function inferEdges(input: EdgeInput): Edge[] {
         const peers = seniorityFit(titleA, titleB);
         const fa = functionOf(titleA);
         const sameFunction = !!fa && fa === functionOf(titleB);
-        const shape = {
+        // two founders of one company (or a founder and its CEO or CTO) almost surely know each other, whatever its
+        // size; not at a very large employer, where "founder" is more often a club or a program
+        const founding = !BIG_BUCKETS.has(sizeBucket ?? '') ? foundingPair(titleA, titleB) : undefined;
+        const base = {
           ...(sizeBucket ? { sizeBucket } : {}),
           ...(peers ? { peers } : {}),
           ...(sameFunction ? { sameFunction } : {}),
         };
+        const shape = { ...base, ...(founding ? { [founding]: true } : {}) };
+        const foundingWeight = founding === 'cofounders' ? 0.85 : founding === 'leaders' ? 0.75 : 0;
+        const foundingText =
+          founding === 'cofounders' ? `Co-founders at ${orgName}` : `Run ${orgName} together`;
         // the same employer at different times: a slight tie (shared colleagues, the same culture), well under any
         // overlap and under a past stint with unknown dates
         const apart = () =>
-          put(A.personId, B.personId, 'co_tenure', 0.12 * sf, {
+          offer(A.personId, B.personId, 'co_tenure', 0.12 * sf, {
             orgName,
             apart: true,
             current: [A, B].filter((m) => m.aff.isCurrent).map((m) => m.personId),
-            ...shape,
+            ...base,
             text: `Both worked at ${orgName}, at different times`,
           });
         const bothCurrent = A.aff.isCurrent && B.aff.isCurrent;
@@ -186,15 +280,18 @@ export function inferEdges(input: EdgeInput): Edge[] {
         // spans we cannot say since when (or whether) two people worked side by side.
         const spanKnown = (a: Affiliation) => !!a.startDate && (a.isCurrent || !!a.endDate);
         if (bothCurrent && !(spanKnown(A.aff) && spanKnown(B.aff))) {
-          // two people at a 12-person startup almost certainly know each other; at a big employer it says little
+          // two people at a 12-person startup almost certainly know each other; at a big employer it says little. With
+          // no size known, a company only these few of the student's people work at is likelier small than big
           const size = sizeClass(sizeBucket);
-          put(
-            A.personId,
-            B.personId,
-            'same_current_company',
-            size === 'small' ? 0.7 : size === 'mid' ? 0.45 : 0.35 * sf,
-            { orgName, current, ...shape, text: `Both currently at ${orgName}` },
-          );
+          const tiny = !size && distinct <= TINY_COMPANY && !INSTITUTION.test(orgName);
+          const w = size === 'small' ? 0.7 : size === 'mid' ? 0.45 : tiny ? 0.45 : 0.35 * sf;
+          offer(A.personId, B.personId, 'same_current_company', Math.max(w, foundingWeight), {
+            orgName,
+            current,
+            ...shape,
+            ...(tiny ? { tiny: true } : {}),
+            text: founding ? foundingText : `Both currently at ${orgName}`,
+          });
         } else if (!spanKnown(A.aff) || !spanKnown(B.aff)) {
           // A past stint with unknown dates: they may well have overlapped, but we cannot say when.
           if (provablyDisjoint(A.aff, B.aff)) {
@@ -202,12 +299,16 @@ export function inferEdges(input: EdgeInput): Edge[] {
             if (!badDate(A.aff) && !badDate(B.aff)) apart();
             continue;
           }
-          put(A.personId, B.personId, 'co_tenure', 0.15 * sf, {
+          offer(A.personId, B.personId, 'co_tenure', Math.max(0.15 * sf, foundingWeight * 0.9), {
             orgName,
             datesUnknown: true,
             current,
             ...shape,
-            text: current.length ? `Both have worked at ${orgName}` : `Both previously at ${orgName}`,
+            text: founding
+              ? foundingText
+              : current.length
+                ? `Both have worked at ${orgName}`
+                : `Both previously at ${orgName}`,
           });
         } else {
           const overlap = monthsOverlap(A.aff, B.aff, now);
@@ -221,16 +322,24 @@ export function inferEdges(input: EdgeInput): Edge[] {
           const ongoing = bothCurrent;
           const endKnown = ends.filter((t) => t !== undefined);
           const toYear = ongoing ? undefined : endKnown.length ? utcYear(Math.min(...endKnown)) : undefined;
-          put(A.personId, B.personId, 'co_tenure', Math.min(1, 0.25 + 0.05 * overlap) * sf, {
-            orgName,
-            overlapMonths: Math.round(overlap),
-            fromYear,
-            toYear,
-            ongoing,
-            current,
-            ...shape,
-            text: `Worked together at ${orgName}${yearSpan(fromYear, toYear, ongoing)}`,
-          });
+          offer(
+            A.personId,
+            B.personId,
+            'co_tenure',
+            Math.max(Math.min(1, 0.25 + 0.05 * overlap) * sf, foundingWeight),
+            {
+              orgName,
+              overlapMonths: Math.round(overlap),
+              fromYear,
+              toYear,
+              ongoing,
+              current,
+              ...shape,
+              text: founding
+                ? `${foundingText}${yearSpan(fromYear, toYear, ongoing)}`
+                : `Worked together at ${orgName}${yearSpan(fromYear, toYear, ongoing)}`,
+            },
+          );
         }
       } else {
         const ra = yearRange(A.aff);
@@ -258,6 +367,7 @@ export function inferEdges(input: EdgeInput): Edge[] {
         }
       }
     }
+    for (const o of best.values()) put(o.a, o.b, o.type, o.weight, o.ev);
   }
   // email co-threads
   const threadCount = new Map<string, { n: number; last?: string }>();

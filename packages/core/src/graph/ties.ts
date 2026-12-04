@@ -195,6 +195,11 @@ export function affiliationConfidence(
   const bucket = typeof ev.sizeBucket === 'string' ? ev.sizeBucket : undefined;
   const size = sizeClass(bucket);
   const big = bigOrg ?? (!!bucket && BIG_ORG.has(bucket));
+  // two founders of one company, or a founder and the one who runs it, at the same time: they almost surely know each
+  // other, so the tie routes (c ≥ 0.5) like a conversation would; never at a very large employer
+  const together = kind === 'same_current_company' || (kind === 'co_tenure' && !ev.apart);
+  if (together && !big && ev.cofounders === true) return 0.9;
+  if (together && !big && ev.leaders === true) return 0.8;
   if (kind === 'co_tenure') {
     const months = typeof ev.overlapMonths === 'number' ? ev.overlapMonths : 0;
     let c = Math.min(0.8, 0.3 + 0.05 * months);
@@ -211,6 +216,9 @@ export function affiliationConfidence(
   if (kind === 'same_current_company') {
     if (size === 'small') return 0.8;
     if (size === 'mid') return 0.45;
+    // no size known, and only a few of the student's people there: likelier a small team than a big employer, still
+    // short of routing on its own
+    if (!bucket && !big && ev.tiny === true) return 0.45;
     return big ? 0.175 : 0.35;
   }
   if (kind === 'same_school_cohort')
