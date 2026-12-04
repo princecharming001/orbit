@@ -106,6 +106,7 @@ import { useShowReasoning } from '../state/showReasoning';
 import { useViewState } from '../state/viewState';
 import { useMapWarmPool } from '../state/warmPool';
 import { Avatar, Button, Card, Chip, cx, LinkedInMark, StateCard, useToast, useWorking } from '../ui';
+import { useScrollFade } from '../ui/scrollFade';
 
 type Filter = 'all' | 'targets' | 'alumni' | 'chats' | 'recent' | 'intros';
 
@@ -204,6 +205,7 @@ export function MapPage() {
   const [filter, setFilter] = useViewState<Filter>(`map:lens:${userId ?? ''}`, 'all');
   // who may introduce the student on the Map: close ties (the stored warm-connector pool) unless they chose everyone
   const [pool, setPool] = useMapWarmPool(userId);
+  const lensFade = useScrollFade<HTMLDivElement>([FILTERS.length]);
   const poolRef = useRef(pool);
   poolRef.current = pool;
   // undefined while routes are being computed, so the panel never claims "no route" before it knows
@@ -1310,6 +1312,8 @@ export function MapPage() {
             className="w-full flex flex-wrap gap-1.5 mt-1 @max-[44rem]:-mx-4 @max-[44rem]:w-[calc(100%+2rem)] @max-[44rem]:flex-nowrap @max-[44rem]:overflow-x-auto @max-[44rem]:px-4 @max-[44rem]:[scrollbar-width:none]"
             role="group"
             aria-label="Show"
+            // a row that runs past the edge fades there, so a cut chip reads as "swipe" (audit F-16)
+            {...lensFade.props}
           >
             {FILTERS.map(([k, l]) => (
               <button
