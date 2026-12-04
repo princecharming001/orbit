@@ -173,6 +173,8 @@ export function FathomRow({ user }: { user: User }) {
     status ? { name: 'Fathom', connected: status.connected, lastSyncedAt: status.lastSyncedAt } : undefined,
   );
   if (!status) return null;
+  // an app nothing here can turn on is left out, not listed as "Not available yet"; one already connected always shows
+  if (!status.available && !status.connected && !status.needsKey) return null;
   const done = (r: Awaited<ReturnType<typeof connectFathom>>) => {
     if (r.ok) {
       setAsking(false);
@@ -348,6 +350,8 @@ export function MeetingAppRow({ user, app }: { user: User; app: MeetingApp }) {
     status ? { name: meta.name, connected: status.connected, lastSyncedAt: status.lastSyncedAt } : undefined,
   );
   if (!status) return null;
+  // an app nothing here can turn on is left out, not listed as "Not available yet"; one already connected always shows
+  if (!status.available && !status.connected && !status.needsKey) return null;
   const testId = `settings-${app}`;
   const run = async (label: string, work: () => ReturnType<typeof syncMeetingApp>) => {
     setError(undefined);
@@ -570,6 +574,8 @@ export function SchedulingRow({ user, app, settings }: { user: User; app: SchedA
   const canSignIn = useCanSignIn(app, user.id);
   useConnectorReport(app, status ? { name: SCHED_NAME[app], connected: status.connected } : undefined);
   if (!status) return null;
+  // an app nothing here can turn on is left out, not listed as "Not available yet"; one already connected always shows
+  if (!status.available && !status.connected && !status.needsKey) return null;
   const name = SCHED_NAME[app];
   const { host, logo, initials } = SCHED_LINK[app];
   const done = (r: CalResult) => {

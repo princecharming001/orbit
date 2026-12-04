@@ -8,7 +8,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, TriangleAlert, Upload } from 'lucide-react';
 import { type DragEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { importProgressLine } from '../../../components/onboarding/fileImportLine';
+import { hiddenNames, importProgressLine } from '../../../components/onboarding/fileImportLine';
 import { InstagramSetup, XConsent } from '../../../components/SocialRows';
 import { TextsSetup } from '../../../components/TextsRow';
 import { connectAndSyncGoogle, markGoogleNeedsReauth } from '../../../engine/integrations';
@@ -315,6 +315,8 @@ interface ImportDone {
   imported: number;
   updated: number;
   skipped: number;
+  /** people kept but not shown, for want of a usable name */
+  hidden?: number;
   recommended: number;
   /** a live sync rather than an export upload */
   live?: boolean;
@@ -537,7 +539,8 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
         <div data-testid="linkedin-done">
           <Good>
             {done.imported} {done.imported === 1 ? 'person' : 'people'} added, {done.updated} updated
-            {done.skipped ? `, ${done.skipped} ${done.skipped === 1 ? 'row' : 'rows'} skipped` : ''}.
+            {done.skipped ? `, ${done.skipped} ${done.skipped === 1 ? 'row' : 'rows'} skipped` : ''}
+            {done.hidden ? `, ${hiddenNames(done.hidden)}` : ''}.
             {done.recommended > 0
               ? ` ${done.recommended} worth a coffee chat ${done.recommended === 1 ? 'is' : 'are'} on Discover.`
               : done.live

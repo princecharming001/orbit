@@ -1,4 +1,5 @@
 import { newId, normalizeCompany, type TargetCompany } from '@orbit/core';
+import { companyNameProblem } from '../data/profileInput';
 import { db } from '../db/schema';
 import { wantCompanyLogo } from './logoQueue';
 import { upsertOrganization } from './people';
@@ -105,17 +106,25 @@ export function splitCompanyList(raw: string): string[] {
   return out;
 }
 
-/** Add every company in a typed list once; says which were already on the list. */
+/**
+ * Add every company in a typed list once; says which were already on the list. A link or an email address is not a
+ * company: it is never added, and `rejected` says so (the box beside it shows the reason as the student types).
+ */
 export async function addTargetCompanies(
   userId: string,
   raw: string,
-): Promise<{ added: string[]; duplicates: string[] }> {
+): Promise<{ added: string[]; duplicates: string[]; rejected: string[] }> {
   const added: string[] = [];
   const duplicates: string[] = [];
+  const rejected: string[] = [];
   for (const name of splitCompanyList(raw)) {
+    if (companyNameProblem(name)) {
+      rejected.push(name);
+      continue;
+    }
     const r = await addTargetCompany(userId, name);
     if (r === 'added') added.push(name);
     if (r === 'duplicate') duplicates.push(name);
   }
-  return { added, duplicates };
+  return { added, duplicates, rejected };
 }

@@ -26,6 +26,7 @@ import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
 import { ensureDrafts, isMessageSuggestion, revalidatePending } from '../engine/brief';
 import { unsnoozeSuggestion } from '../engine/drafts';
+import { mailAddress } from '../engine/mailAddress';
 import { moveChat } from '../engine/move';
 import { useNextActions } from '../engine/nextActions';
 import { wentQuiet } from '../engine/pipeline';
@@ -945,7 +946,7 @@ export function OutboxItem({
                 type="button"
                 className="px-2 h-10 @[40rem]:h-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                 onClick={() => {
-                  setAddress(o.toEmail ?? person?.primaryEmail ?? '');
+                  setAddress(o.toEmail ?? mailAddress(person) ?? '');
                   setAddressError(undefined);
                   setEditing((v) => !v);
                 }}

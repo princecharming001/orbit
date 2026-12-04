@@ -10,6 +10,7 @@ import {
   phoneRegionFor,
   TARGET_STATUS_LABELS,
 } from '@orbit/core';
+import { companyNameProblem } from '../../data/profileInput';
 import { db } from '../../db/schema';
 import { finishOnboarding, ONBOARDING_DONE_STEP, setOnboardingStep } from '../../engine/account';
 import { recommendationsRefresh } from '../../engine/brief';
@@ -114,6 +115,9 @@ export const manageTargetCompany = defineTool({
     const userId = ctx.user.id;
     if (input.action === 'add') {
       if (!input.names?.trim()) throw new Error('Say which companies to add.');
+      // a link or an email address is not a company (the same line the setup and Settings boxes show)
+      const notCompany = companyNameProblem(input.names);
+      if (notCompany) throw new Error(notCompany);
       const r = await addTargetCompanies(userId, input.names);
       const all = await db.targetCompanies.where('userId').equals(userId).toArray();
       const out = { added: r.added, duplicates: r.duplicates, targets: all.map(targetView) };
@@ -576,7 +580,7 @@ export const updateLimitsTool = defineTool({
   name: 'update_limits',
   kind: 'risky',
   description:
-    "Call this only when the student asks to change how much Orbit lets them write: first messages a week (1 to 350), hours between messages to the same person, emails per day (1 to 50), LinkedIn messages per day (1 to 30), follow-ups when no reply (0 to 2), warm-ups on or off, their length in working days (2 to 10) and whether Orbit runs them itself, or the daily Claude request and token caps. These change what can go out, so they need the student's approval.",
+    "Call this only when the student asks to change how much Orbit lets them write: first messages a week (1 to 350), hours between messages to the same person, emails per day (1 to 15), LinkedIn messages per day (1 to 10), follow-ups when no reply (0 to 2), warm-ups on or off, their length in working days (2 to 10) and whether Orbit runs them itself, or the daily Claude request and token caps. These change what can go out, so they need the student's approval.",
   input: z.object({
     weeklyOutreachTarget: z.number().int().optional().describe('First messages a week, 1 to 350.'),
     perPersonCooldownHours: z

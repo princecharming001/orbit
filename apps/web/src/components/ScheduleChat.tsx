@@ -9,6 +9,7 @@ import {
   sendCalendarInvite,
 } from '../engine/calendarInvite';
 import { googleAccount } from '../engine/integrations';
+import { mailAddress } from '../engine/mailAddress';
 import { scheduleChatAt } from '../engine/move';
 import { useSession } from '../state/session';
 import { Button, Input, Label, Modal, Select, useToast } from '../ui';
@@ -60,7 +61,7 @@ export function ScheduleChatDialog({
   const [minutes, setMinutes] = useState('30');
   const [busy, setBusy] = useState(false);
   const email = useLiveQuery(
-    async () => (chat ? ((await db.people.get(chat.personId))?.primaryEmail ?? '') : ''),
+    async () => (chat ? (mailAddress(await db.people.get(chat.personId)) ?? '') : ''),
     [chat?.personId],
   );
   // a meeting already on the calendar (or already invited) is moved there, never invited twice

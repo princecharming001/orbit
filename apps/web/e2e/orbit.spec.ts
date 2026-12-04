@@ -870,7 +870,7 @@ test.describe('Manual onboarding', () => {
       page.getByRole('heading', { level: 1, name: 'Upload your LinkedIn connections file' }),
     ).toBeVisible();
     await expect(page.getByTestId('ob-note')).toHaveText(
-      'You can add your connections any time in Settings, Integrations.',
+      'Skip it and add people one at a time. You can add your connections any time in Settings, Integrations.',
     );
     // live LinkedIn is not switched on in this build, so there is no button that could only fail
     await expect(page.getByTestId('ob-linkedin-live')).toHaveCount(0);
@@ -1927,12 +1927,10 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(page.locator('body')).toContainText(/does not sign in to your LinkedIn, email or calendar/i);
     await loadDemo(page);
     await page.goto('settings/integrations');
-    // the Google row says it in two words; its panel says why
-    await expect(page.getByTestId('settings-google')).toContainText('Not available');
-    await page.getByTestId('settings-google-open').click();
-    const google = page.getByTestId('google-unavailable');
-    await expect(google).toContainText(/not part of this version/i);
-    await page.getByTestId('settings-google-panel-close').click();
+    // there is no Google sign-in in this version: no Google row that can only say "Not available" (F-20)
+    await expect(page.getByTestId('settings-google')).toHaveCount(0);
+    await expect(page.getByTestId('settings-sources')).toContainText('LinkedIn');
+    await expect(page.getByTestId('settings-sources')).not.toContainText(/not available/i);
     // the demo's replies are simulated, so the board says when it last looked rather than "cannot see your inbox"
     await page.goto('people');
     await expect(page.getByTestId('replies-checked')).toBeVisible();

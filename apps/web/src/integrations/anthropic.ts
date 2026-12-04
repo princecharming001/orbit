@@ -308,7 +308,7 @@ export function describeLlmFailure(e: LlmError): {
       if (/Orbit includes/.test(e.message))
         return {
           title: "Today's included Claude is used up",
-          body: `${e.message} It comes back at midnight UTC. Until then the chat understands a fixed set of commands, or add your own Anthropic key in Settings, Integrations.`,
+          body: `${e.message} It comes back tomorrow. Until then the chat understands a fixed set of commands, or add your own Anthropic key in Settings, Integrations.`,
         };
       return {
         title: "Orbit's shared Claude access is paused",

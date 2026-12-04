@@ -73,6 +73,7 @@ import {
   WARMER_ROUTES_WHY,
 } from '../../engine/graph';
 import { linkedInLiveStatus } from '../../engine/linkedinLive';
+import { mailAddress } from '../../engine/mailAddress';
 import { namedPeopleLabel, previewNoteMatch } from '../../engine/notes';
 import { ownFacts } from '../../engine/ownFacts';
 import { findPathsOnServer, serverPathView } from '../../engine/paths';
@@ -881,8 +882,8 @@ export const getPerson = defineTool({
       location: person.location,
       school: person.school,
       alum: !!person.isAlumni,
-      email: person.primaryEmailAsWritten ?? person.primaryEmail,
-      mailto: person.primaryEmail ? `mailto:${person.primaryEmail}` : undefined,
+      email: mailAddress(person),
+      mailto: person.primaryEmail ? `mailto:${mailAddress(person)}` : undefined,
       linkedinUrl: person.linkedinUrl,
       relationship: RELATIONSHIP_LABELS[person.relationshipType],
       closeness: localScore(person).score,

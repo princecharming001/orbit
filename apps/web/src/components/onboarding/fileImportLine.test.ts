@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { fileImportLine, importProgressLine, LINKEDIN_EXPORT_STEPS } from './fileImportLine';
+import {
+  fileImportLine,
+  hiddenNames,
+  importProgressLine,
+  LINKEDIN_EXPORT_STEPS,
+  readyImportLine,
+} from './fileImportLine';
 
 describe('LINKEDIN_EXPORT_STEPS', () => {
   it('are the three steps, in plain words', () => {
@@ -26,7 +32,27 @@ describe('fileImportLine', () => {
   });
 
   it('has no dash or exclamation mark', () => {
-    expect(fileImportLine({ imported: 3, updated: 1, skipped: 2 })).not.toMatch(/[—–!]/);
+    expect(fileImportLine({ imported: 3, updated: 1, skipped: 2, hidden: 4 })).not.toMatch(/[—–!]/);
+  });
+
+  it('says how many added people are hidden because they have no usable name, so it adds up to People (V-19)', () => {
+    expect(fileImportLine({ imported: 499, updated: 0, skipped: 0, hidden: 99 })).toBe(
+      '499 added, 99 hidden because they have no usable name.',
+    );
+    expect(fileImportLine({ imported: 8, updated: 0, skipped: 1, hidden: 1 })).toBe(
+      '8 added, 1 skipped (no name), 1 hidden because it has no usable name.',
+    );
+    // none hidden, or an older record with no count: the line is as it was
+    expect(fileImportLine({ imported: 8, updated: 0, skipped: 0, hidden: 0 })).toBe('8 added.');
+    expect(fileImportLine({ imported: 8, updated: 0, skipped: 0 })).toBe('8 added.');
+    expect(hiddenNames(99)).toBe('99 hidden because they have no usable name');
+  });
+});
+
+describe('readyImportLine', () => {
+  it('says the same on the last screen, with the hidden count the import kept', () => {
+    expect(readyImportLine(499, 0, 99)).toBe('499 added, 99 hidden because they have no usable name.');
+    expect(readyImportLine(8, 1)).toBe('8 added, 1 skipped (no name).');
   });
 });
 

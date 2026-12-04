@@ -27,6 +27,7 @@ import { claudeReachable, llmSearchJudge } from '../integrations/anthropic';
 import { isServerUser } from '../integrations/orbitApi';
 import { z } from '../zod';
 import { activeGoals } from './goals';
+import { mailAddress } from './mailAddress';
 import { runNetworkSearch, type SearchSet, worldOfSet } from './networkSearch';
 import { isNameRead, quotesOnlyName } from './networkSearch/judge';
 import { providerNames, searchPeople } from './sourcing';
@@ -820,7 +821,7 @@ function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow
         };
       }),
       evidence: best?.evidence?.slice(0, 200),
-      email: p?.primaryEmail,
+      email: mailAddress(p),
     };
   });
 }

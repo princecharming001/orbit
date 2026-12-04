@@ -98,6 +98,7 @@ import {
 } from '../data/options';
 import {
   cleanLinkedInUrl,
+  companyNameProblem,
   emailProblem,
   goalTextProblem,
   linkedInLinkProblem,
@@ -106,7 +107,7 @@ import {
 } from '../data/profileInput';
 import { domainFollowsSchool, schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
-import { type Allowance, readAllowance, researchSpend } from '../engine/deepResearch';
+import { type Allowance, readAllowance, researchMode, researchSpend } from '../engine/deepResearch';
 import { GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals } from '../engine/goals';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
 import { setMorningBrief } from '../engine/morning';
@@ -767,6 +768,7 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
     targetLocations: goals.targetLocations.join(', '),
   }));
   const [company, setCompany] = useState('');
+  const companyProblem = companyNameProblem(company);
   // what they are working toward (Recruiting, Fundraising, ...), the same goals setup made; recruiting while none exist
   const goalRows = useLiveQuery(() => listGoals(user.id), [user.id]);
   const kinds = goalRows ? activeKinds(goalRows) : undefined;
@@ -802,6 +804,8 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
   const addCompany = async (picked?: string) => {
     // take the text now and clear the box at once, so a company typed while this one saves is kept
     const value = picked ?? company;
+    // a link or an email address is not a company: it stays in the box, with the line saying why under it
+    if (!picked && companyNameProblem(value)) return;
     setCompany('');
     // a name longer than a company's is not added (a pasted paragraph is not a company)
     const { ok, tooLong } = splitCompanyInput(value);
@@ -996,10 +1000,15 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
                   addCompany();
               }}
             />
-            <TextAction onClick={() => void addCompany()} disabled={!company.trim()}>
+            <TextAction onClick={() => void addCompany()} disabled={!company.trim() || !!companyProblem}>
               Add
             </TextAction>
           </div>
+          {companyProblem ? (
+            <p className="pb-2 text-[12.5px] text-bad" role="alert" data-testid="goals-company-error">
+              {companyProblem}
+            </p>
+          ) : null}
           {/* a plain list: priority, application status and deadline are kept, and set from the chat if ever */}
           {tcs.map((t) => (
             <div
@@ -1234,6 +1243,8 @@ function GoogleLocalRow({ user, google }: { user: User; google?: IntegrationAcco
     }
   };
   const offered = builtIn || !!google;
+  // no Google sign-in in this copy: no row that can only say "Not available" (setup leaves the Gmail step out the same way)
+  if (!offered) return null;
   return (
     <ConnectorRow
       testId="settings-google"
@@ -1623,13 +1634,21 @@ function ResearchCard() {
   const panel = useConnectorPanel('research');
   const spend = useLiveQuery(() => (user ? researchSpend(user.id) : undefined), [user?.id]);
   const [left, setLeft] = useState<Allowance>();
+  // where nothing can research anyone (no research service in this copy), "15 left" would promise what cannot happen
+  const [cannot, setCannot] = useState(false);
   useEffect(() => {
     if (user)
       void readAllowance(user)
         .then(setLeft)
         .catch(() => undefined);
   }, [user?.id, spend?.runs]);
-  if (!user) return null;
+  useEffect(() => {
+    if (user)
+      void researchMode(user)
+        .then((m) => setCannot(m.kind === 'off' && m.reason === 'unconfigured'))
+        .catch(() => undefined);
+  }, [user?.id]);
+  if (!user || cannot) return null;
   return (
     <ConnectorRow
       testId="settings-research"
@@ -1689,7 +1708,7 @@ function ClaudeCard() {
               ? 'Paused for now. Drafts use templates.'
               : claude === 'off'
                 ? 'Off for the chat.'
-                : 'Not set up in this copy of Orbit.'
+                : 'Not turned on here. Drafts come from templates.'
       }
       panel={panel}
       state={claudeRowState(claude)}
@@ -1854,6 +1873,9 @@ function MorningBrief() {
  */
 const LIMIT_FIELD = 'w-24! h-9! text-right tabular-nums';
 
+/** What a number means and how far it goes, in one line: "The most Orbit lines up in a day, 1 to 15." */
+const limitHelp = (what: string, [lo, hi]: readonly [number, number]) => `${what}, ${lo} to ${hi}.`;
+
 /**
  * Sending limits, a section of its own (the numbers used to sit at the foot of a 2,000 px Goals page): first messages
  * a week on the slider (one line only when it runs past the daily limits), then the three limits. They have sensible
@@ -1885,26 +1907,27 @@ function SendingLimits() {
           {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
           <LimitRow
             id="lim-gmail"
-            label="Emails per day"
+            label="Emails a day"
             range={LIMIT_RANGES.dailySendCapGmail}
-            unit="a day"
+            help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapGmail)}
             value={settings.dailySendCapGmail}
             onChange={(v) => upd({ dailySendCapGmail: v })}
             className={LIMIT_FIELD}
           />
           <LimitRow
             id="lim-li"
-            label="LinkedIn messages per day"
+            label="LinkedIn messages a day"
             range={LIMIT_RANGES.dailySendCapLinkedin}
-            unit="a day"
+            help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapLinkedin)}
             value={settings.dailySendCapLinkedin}
             onChange={(v) => upd({ dailySendCapLinkedin: v })}
             className={LIMIT_FIELD}
           />
           <LimitRow
             id="lim-bumps"
-            label="Follow-ups without a reply"
+            label="Follow-ups when nobody replies"
             range={LIMIT_RANGES.maxBumps}
+            help={limitHelp('How many nudges Orbit suggests', LIMIT_RANGES.maxBumps)}
             value={settings.maxBumps}
             onChange={(v) => upd({ maxBumps: v })}
             className={LIMIT_FIELD}

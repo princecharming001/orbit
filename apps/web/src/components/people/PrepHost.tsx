@@ -100,16 +100,16 @@ function PrepFor({
     useLiveQuery(() => db.actionItems.where('personId').equals(personId).toArray(), [personId]) ?? [];
   const drafts =
     useLiveQuery(() => db.outbound.where('personId').equals(personId).toArray(), [personId]) ?? [];
-  const events =
-    useLiveQuery(
-      () =>
-        db.events
-          .where('userId')
-          .equals(userId)
-          .filter((e) => e.attendeePersonIds.includes(personId) && e.status !== 'cancelled')
-          .toArray(),
-      [personId, userId],
-    ) ?? [];
+  const eventsQ = useLiveQuery(
+    () =>
+      db.events
+        .where('userId')
+        .equals(userId)
+        .filter((e) => e.attendeePersonIds.includes(personId) && e.status !== 'cancelled')
+        .toArray(),
+    [personId, userId],
+  );
+  const events = eventsQ ?? [];
   const resumeFacets =
     useLiveQuery(async () => {
       if (!userId) return [];
@@ -120,7 +120,8 @@ function PrepFor({
         .anyOf(current.map((r) => r.id))
         .toArray();
     }, [userId]) ?? [];
-  if (!person) return null;
+  // wait for the calendar too: without it the first card says "No time set yet." for a moment before the time arrives
+  if (!person || eventsQ === undefined) return null;
   const chat = chats.find((c) => c.stage !== 'archived') ?? chats[0];
   const timeline = [
     ...tps.map((t) => ({ at: t.occurredAt, text: t.summary ?? TOUCHPOINT_LABELS[t.kind] ?? 'Interaction' })),

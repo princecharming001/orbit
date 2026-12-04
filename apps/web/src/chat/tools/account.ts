@@ -1,5 +1,6 @@
 /** Imports, integrations and the account: every one of these needs the student's approval. */
 
+import { hiddenNames } from '../../components/onboarding/fileImportLine';
 import { setCurrentUserId } from '../../db/repo';
 import { db } from '../../db/schema';
 import { deleteAllData, exportAllData, exportFilename, leaveDemoForOwnSetup } from '../../engine/account';
@@ -119,7 +120,7 @@ export const importLinkedin = defineTool({
         'Orbit found nobody in that file. Upload Connections.csv from the LinkedIn export, or the ZIP.',
         '/settings/integrations',
       );
-    const added = `${plural(r.imported, 'person', 'people')} added, ${r.updated} updated${r.skipped ? `, ${plural(r.skipped, 'row')} skipped` : ''}.`;
+    const added = `${plural(r.imported, 'person', 'people')} added, ${r.updated} updated${r.skipped ? `, ${plural(r.skipped, 'row')} skipped` : ''}${r.hidden ? `, ${hiddenNames(r.hidden)}` : ''}.`;
     return ok(
       'import',
       out,

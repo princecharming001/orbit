@@ -4,7 +4,7 @@
  * confirmed, wherever the recipient is shown before a send. One a verifier refused is said to have failed. Nothing
  * is said of an address from the student's own mail or contacts, a verified one, or one read on a page.
  */
-import type { Person } from '@orbit/core';
+import { normalizeEmail, type Person } from '@orbit/core';
 
 export const UNCONFIRMED_NOTE = 'Guessed address, not confirmed';
 export const FAILED_NOTE = 'This address did not pass a check';
@@ -22,7 +22,8 @@ export function addressUnconfirmed(person: Pick<Person, 'emailConfidence'> | und
  */
 export function addressNote(person: Found | undefined, to?: string): string | undefined {
   if (!person?.primaryEmail) return undefined;
-  if (to && to.trim().toLowerCase() !== person.primaryEmail.trim().toLowerCase()) return undefined;
+  // the same mailbox however it is spelled: the draft carries the address as written, the person the plain form
+  if (to && normalizeEmail(to) !== normalizeEmail(person.primaryEmail)) return undefined;
   if (person.emailConfidence === 'invalid') return FAILED_NOTE;
   return addressUnconfirmed(person) ? UNCONFIRMED_NOTE : undefined;
 }

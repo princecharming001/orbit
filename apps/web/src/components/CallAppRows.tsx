@@ -75,6 +75,12 @@ export function CallAppRow({ user, app, settings }: { user: User; app: CallApp; 
     status ? { name: meta.name, connected: status.connected, lastSyncedAt: status.lastSyncedAt } : undefined,
   );
   if (!status) return null;
+  // Zoom and Meet need an Orbit account and its set-up: where neither is there, no row, not "Needs an Orbit account"
+  if (
+    !(status.supported && status.configured) &&
+    !(status.connected || status.needsReauth || status.needsConsent)
+  )
+    return null;
   const run = async (label: string, work: () => Promise<void>) => {
     setError(undefined);
     setBusy(label);

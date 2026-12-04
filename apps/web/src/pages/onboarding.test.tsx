@@ -7,6 +7,7 @@ import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
 import { AGE_TERMS_TEXT, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import type { LiveConnectResult } from '../engine/linkedinLive';
+import { saveOwnWords } from '../engine/ownWords';
 import { SessionProvider } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
@@ -240,8 +241,9 @@ describe('the LinkedIn step', () => {
     const steps = host.querySelector('ol.list-decimal')!;
     expect(steps.querySelectorAll('li').length).toBe(3);
     expect(steps.textContent).toMatch(/Settings, Data privacy, Get a copy of your data/);
+    // Skip says what happens without the file, and where it is found again
     expect(q('ob-note')?.textContent).toBe(
-      'You can add your connections any time in Settings, Integrations.',
+      'Skip it and add people one at a time. You can add your connections any time in Settings, Integrations.',
     );
     expect(host.textContent).not.toMatch(/[\u2014!]/);
     done();
@@ -278,6 +280,44 @@ describe('the LinkedIn step', () => {
     });
     await settle();
     expect(ready.q('ob-ready-linkedin')?.textContent).toContain('8 added, 1 skipped (no name).');
+    ready.done();
+  });
+
+  it('says how many of the people added are hidden for want of a usable name, so the line adds up to People (V-19)', async () => {
+    const { q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
+    const csv =
+      'First Name,Last Name,URL,Email Address,Company,Position,Connected On\n' +
+      'Priya,Raman,https://www.linkedin.com/in/priya-raman-a1,,Stripe,Software Engineer,12 Mar 2026\n' +
+      'Marcus,Lee,https://www.linkedin.com/in/marcus-lee-b2,,Goldman Sachs,Analyst,02 Feb 2026\n' +
+      'Team7,Fan2,https://www.linkedin.com/in/team7-c3,,Figma,Designer,01 Feb 2026\n' +
+      'Y,Q,https://www.linkedin.com/in/yq-d4,,Ramp,Intern,01 Jan 2026\n';
+    const input = q('ob-linkedin') as HTMLInputElement;
+    const file = new File([csv], 'Connections.csv', { type: 'text/csv' });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await settle();
+    expect(q('ob-linkedin-done')?.textContent).toBe('4 added, 2 hidden because they have no usable name.');
+    // the file's own count is kept for the last screen, which says the same
+    const [li] = await db.integrations.toArray();
+    expect(li?.syncState).toMatchObject({ rows: 4, skipped: 0, hidden: 2 });
+    done();
+    const ready = await renderSetup('/onboarding/5', STEP.ready);
+    const user = (await db.users.toArray()).find((u) => u.onboardingStep === STEP.ready)!;
+    await db.integrations.put({
+      id: 'int_file2',
+      userId: user.id,
+      provider: 'linkedin_csv',
+      status: 'active',
+      scopes: [],
+      syncState: li?.syncState ?? {},
+      connectedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await settle();
+    expect(ready.q('ob-ready-linkedin')?.textContent).toContain(
+      '4 added, 2 hidden because they have no usable name.',
+    );
     ready.done();
   });
 
@@ -502,6 +542,47 @@ describe('target companies in setup', () => {
     expect(remove.parentElement?.querySelector('.truncate')?.textContent).toBe('asdfqwer');
     await add('Stripe');
     expect(host.textContent).not.toContain('Orbit does not know Stripe');
+    done();
+  });
+
+  it('does not take a LinkedIn link or an email address as a company: one plain line, nothing added, Continue waits (V-7)', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    const cont = () =>
+      [...host.querySelectorAll('button')].find((b) =>
+        /^Continue$/.test(b.textContent ?? ''),
+      ) as HTMLButtonElement;
+    const addBtn = () =>
+      [...host.querySelectorAll('button')].find((b) =>
+        /^Add$/.test(b.textContent ?? ''),
+      ) as HTMLButtonElement;
+    await act(async () =>
+      type(q('ob-company') as HTMLInputElement, 'https://www.linkedin.com/in/sam-okafor-123'),
+    );
+    expect(q('ob-company-error')?.textContent).toBe(
+      'That looks like a LinkedIn link. Add it in Settings, Profile instead.',
+    );
+    expect(addBtn().disabled).toBe(true);
+    expect(cont().disabled).toBe(true);
+    // Enter does not add it either, and the box keeps what was typed so the student can fix it
+    await act(async () => {
+      (q('ob-company') as HTMLInputElement).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    });
+    await settle();
+    expect(await db.targetCompanies.count()).toBe(0);
+    expect((q('ob-company') as HTMLInputElement).value).toBe('https://www.linkedin.com/in/sam-okafor-123');
+    await act(async () => type(q('ob-company') as HTMLInputElement, 'sam@example.com'));
+    expect(q('ob-company-error')?.textContent).toBe(
+      'That looks like an email address. Type the name of the company instead.',
+    );
+    // a company name clears the line and Continue goes on
+    await act(async () => type(q('ob-company') as HTMLInputElement, 'Stripe'));
+    expect(q('ob-company-error')).toBeNull();
+    expect(cont().disabled).toBe(false);
+    await act(async () => addBtn().click());
+    await settle();
+    expect((await db.targetCompanies.toArray()).map((t) => t.nameRaw)).toEqual(['Stripe']);
     done();
   });
 });
@@ -883,6 +964,14 @@ describe('18 or older, and the terms (launch audit item 15)', () => {
     expect(q('ob-welcome')).not.toBeNull();
     const start = primary(host, /^Get started$/);
     expect(start.disabled).toBe(true);
+    // the reason is under the box it is about, above the button and not grey (F-22)
+    const reason = q('ob-missing')!;
+    expect(reason.textContent).toBe('Tick the box to continue.');
+    expect(reason.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      reason.compareDocumentPosition(q('ob-age-terms')!) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy();
+    expect(reason.className).not.toMatch(/text-ink-3/);
     await act(async () => start.click());
     await settle();
     expect(q('ob-welcome')).not.toBeNull();
@@ -1029,5 +1118,94 @@ describe('About you: school and graduation year', () => {
     expect(await cycleAfterGoals(year)).toMatch(/^Full-time \d{4} new grad$/);
     expect(await cycleAfterGoals(year + 2)).toMatch(/^Summer \d{4} internship$/);
     expect(await cycleAfterGoals(undefined)).toMatch(/^Summer \d{4} internship$/);
+  });
+});
+
+describe('the last screen of setup (F-22)', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    live.available = false;
+  });
+
+  /** Renders the last screen with the saved answers already there, recording every state of the People row. */
+  async function readyWith(aim?: string, withFile = false) {
+    const u = await createLocalUser({
+      fullName: 'Sam Okafor',
+      school: 'Cornell University',
+      onboardingStep: STEP.ready,
+    });
+    await setCurrentUserId(u.id);
+    if (aim) await saveOwnWords({ id: u.id }, { aim });
+    if (withFile)
+      await db.integrations.put({
+        id: 'int_file3',
+        userId: u.id,
+        provider: 'linkedin_csv',
+        status: 'active',
+        scopes: [],
+        syncState: { rows: 5, skipped: 0, hidden: 0 },
+        connectedAt: '2026-01-01T00:00:00.000Z',
+      });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => {
+      const t = host.querySelector('[data-testid="ob-ready-linkedin"]')?.textContent;
+      if (t) seen.push(t);
+    });
+    watch.observe(host, { childList: true, subtree: true, characterData: true });
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/onboarding/5']}>
+          <SessionProvider>
+            <Routes>
+              <Route path="/onboarding/:step" element={<Onboarding />} />
+            </Routes>
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    await settle();
+    watch.disconnect();
+    return { host, seen, done: () => act(() => root.unmount()) };
+  }
+
+  it('does not say "Nobody yet" for a moment before it has read the people it was given', async () => {
+    const { host, seen, done } = await readyWith(undefined, true);
+    expect(host.querySelector('[data-testid="ob-ready-linkedin"]')?.textContent).toContain('5 added');
+    expect(seen.length).toBeGreaterThan(0);
+    for (const t of seen) expect(t).not.toMatch(/Nobody yet/);
+    done();
+  });
+
+  it('says "Nobody yet" once it has read that there is nobody', async () => {
+    const { host, done } = await readyWith();
+    expect(host.querySelector('[data-testid="ob-ready-linkedin"]')?.textContent).toContain('Nobody yet');
+    expect(host.querySelector('[data-testid="ob-ready-linkedin"]')?.getAttribute('data-status')).toBe(
+      'skipped',
+    );
+    done();
+  });
+
+  it('cuts a long goal at a whole word, with the dots, and never in the middle of one', async () => {
+    const aim =
+      'I am looking for a summer internship in consulting or finance, ideally in New York, with a return offer';
+    const { host, done } = await readyWith(aim);
+    const detail = host.querySelector('[data-testid="ob-ready-goals"]')!.textContent ?? '';
+    const quoted = detail.match(/\u201c([^\u201d]*)\u201d/)![1]!;
+    expect(quoted.endsWith('\u2026')).toBe(true);
+    const words = quoted.slice(0, -1).split(' ');
+    // the last word may have lost its comma to the dots
+    for (const w of words) expect(aim.split(' ').map((a) => a.replace(/,$/, ''))).toContain(w);
+    expect(quoted.length).toBeLessThanOrEqual(64);
+    // a goal that fits is shown whole
+    done();
+    await Promise.all(db.tables.map((t) => t.clear()));
+    const short = await readyWith('A summer internship at a bank or a startup');
+    expect(short.host.querySelector('[data-testid="ob-ready-goals"]')!.textContent).toContain(
+      '\u201cA summer internship at a bank or a startup\u201d',
+    );
+    short.done();
   });
 });

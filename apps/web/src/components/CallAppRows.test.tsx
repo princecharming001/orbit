@@ -84,13 +84,14 @@ describe('Settings: Zoom and Google Meet rows', () => {
     plain(document.body.textContent ?? '');
   });
 
-  it('Zoom before the owner stores its keys: "Not set up yet", no switch, nothing asked', async () => {
+  it('Zoom before the owner stores its keys: no row at all, nothing asked', async () => {
     await wipeDatabase();
     const { api, user } = await signInToFakeApi();
     api.state.callApps.zoom.configured = false;
     await mount(user);
     await settle();
-    expect(q('[data-testid="settings-zoom-not-set-up"]')!.textContent).toBe('Not set up yet');
+    // a row that could only say "Not set up yet" is left out
+    expect(q('[data-testid="settings-zoom"]')).toBeNull();
     expect(q('[data-testid="settings-zoom-connect"]')).toBeNull();
     expect(q('[data-testid="settings-zoom-error"]')).toBeNull();
     // Meet needs no new keys: its row is ready
@@ -100,13 +101,13 @@ describe('Settings: Zoom and Google Meet rows', () => {
     ).toEqual([]);
   });
 
-  it('Meet before the owner turns transcripts on: "Not set up yet", no switch, nothing asked', async () => {
+  it('Meet before the owner turns transcripts on: no row at all, nothing asked', async () => {
     await wipeDatabase();
     const { api, user } = await signInToFakeApi();
     api.state.callApps.meet.configured = false;
     await mount(user);
     await settle();
-    expect(q('[data-testid="settings-meet-not-set-up"]')!.textContent).toBe('Not set up yet');
+    expect(q('[data-testid="settings-meet"]')).toBeNull();
     expect(q('[data-testid="settings-meet-connect"]')).toBeNull();
     expect(q('[data-testid="settings-zoom-connect"]')).toBeTruthy();
     expect(
@@ -114,12 +115,12 @@ describe('Settings: Zoom and Google Meet rows', () => {
     ).toEqual([]);
   });
 
-  it('without an Orbit account: both say they need one', async () => {
+  it('without an Orbit account: neither row is there to say it needs one', async () => {
     setConnectorsMockForTests(false);
     const user = await localUser();
     await mount(user);
-    expect(q('[data-testid="settings-zoom-unavailable"]')!.textContent).toBe('Needs an Orbit account');
-    expect(q('[data-testid="settings-meet-unavailable"]')).toBeTruthy();
+    expect(q('[data-testid="settings-zoom"]')).toBeNull();
+    expect(q('[data-testid="settings-meet"]')).toBeNull();
     expect(q('[data-testid="settings-zoom-connect"]')).toBeNull();
   });
 

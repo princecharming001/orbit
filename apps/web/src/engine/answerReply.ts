@@ -8,6 +8,7 @@ import type { OutboundMessage, ServerDraft, User } from '@orbit/core';
 import { newId } from '@orbit/core';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { mailAddress } from './mailAddress';
 import { keepServerDraft } from './serverSync';
 
 type Fail = { ok: false; message: string };
@@ -72,7 +73,7 @@ export async function answerReply(
     channel: 'gmail',
     kind: 'reply',
     externalThreadId: chat?.threadId ? (await db.threads.get(chat.threadId))?.externalThreadId : undefined,
-    toEmail: person.primaryEmail,
+    toEmail: mailAddress(person),
     bodyDraft: body,
     status: 'draft',
     generatedBy: 'template',

@@ -65,6 +65,35 @@ export function hasLinkedInLink(raw: string): boolean {
   return /linkedin\.com/i.test(raw);
 }
 
+/** An email address anywhere in some text: something@domain.tld. */
+const EMAIL_IN_TEXT = /[^\s@,;<>]+@[^\s@,;<>]+\.[A-Za-z]{2,}/;
+
+/** A site address written without its scheme but with a path ("stripe.com/jobs", "linkedin.com/in/sam"). */
+const DOMAIN_WITH_PATH = /(?:^|[\s,;])[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\/\S*/;
+
+/** An address that runs a script or opens a file or a mail window, which no company name ever starts with. */
+const ODD_SCHEME = /^(?:javascript|data|vbscript|file|mailto):/i;
+
+/**
+ * Why what was typed in a target-company box is not a company, in one plain line; undefined when it can be one. A link
+ * and an email address are never companies (a pasted profile address used to be added as one). A name that merely
+ * ends like a site ("Booking.com") is a company and is accepted.
+ */
+export function companyNameProblem(raw: string): string | undefined {
+  const t = raw.trim();
+  if (!t) return undefined;
+  if (EMAIL_IN_TEXT.test(t)) return 'That looks like an email address. Type the name of the company instead.';
+  const isLink = hasLink(t) || DOMAIN_WITH_PATH.test(t) || ODD_SCHEME.test(t);
+  if (hasLinkedInLink(t)) {
+    // a company page is a link to a company, not the student's own profile: the profile line would send them astray
+    return /linkedin\.com\/(?:company|school)\//i.test(t)
+      ? 'That looks like a link. Type the name of the company instead.'
+      : 'That looks like a LinkedIn link. Add it in Settings, Profile instead.';
+  }
+  if (isLink) return 'That looks like a link. Type the name of the company instead.';
+  return undefined;
+}
+
 /** Why a full name was not accepted, in the words the page shows; undefined for a good one. */
 export function nameProblem(raw: string): string | undefined {
   const n = raw.trim();

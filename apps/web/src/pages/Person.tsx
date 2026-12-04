@@ -69,6 +69,7 @@ import {
   markActionItemDone,
   restoreFact,
 } from '../engine/facts';
+import { mailAddress } from '../engine/mailAddress';
 import { moveChat } from '../engine/move';
 import { checkNotesForPerson } from '../engine/notesCheck';
 import { isOwnFact } from '../engine/ownFacts';
@@ -696,10 +697,10 @@ export function PersonPage() {
               {person.school && <span>{person.school}</span>}
               {person.primaryEmail && (
                 <a
-                  href={`mailto:${person.primaryEmail}`}
+                  href={`mailto:${mailAddress(person)}`}
                   className="inline-flex items-center gap-1 hover:text-ink"
                 >
-                  <Mail size={13} /> {person.primaryEmailAsWritten ?? person.primaryEmail}
+                  <Mail size={13} /> {mailAddress(person)}
                 </a>
               )}
               {person.linkedinUrl && (

@@ -9,6 +9,7 @@ import {
   allZones,
   findZones,
   isUnsetZone,
+  listedZone,
   OTHER_ZONES,
   US_ZONES,
   ZonePicker,
@@ -111,6 +112,20 @@ describe('the picker', () => {
     host?.remove();
     await mount('Atlantic/Reykjavik');
     expect(host!.querySelector('option')!.textContent).toMatch(/^Reykjavik/);
+  });
+
+  it('shows the zone a browser in Michigan reports, America/Detroit, as Eastern time, and changes nothing by it', async () => {
+    const onChange = await mount('America/Detroit');
+    expect(host!.querySelector('select')!.value).toBe('America/New_York');
+    expect(host!.querySelector('select')!.selectedOptions[0]!.textContent).toBe('Eastern time (New York)');
+    // no extra first option for it
+    expect(host!.querySelectorAll('option').length).toBe(
+      US_ZONES.length + OTHER_ZONES.reduce((n, r) => n + r.zones.length, 0),
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    for (const z of ['US/Pacific', 'America/Indiana/Indianapolis', 'Asia/Calcutta'])
+      expect(listedZone(z), z).not.toBe(z);
+    expect(listedZone('Atlantic/Reykjavik')).toBe('Atlantic/Reykjavik');
   });
 
   it('search finds any place, and picking it sets the zone', async () => {

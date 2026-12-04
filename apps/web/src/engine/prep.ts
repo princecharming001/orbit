@@ -603,8 +603,8 @@ export function buildPrep(args: {
           day: 'numeric',
           hour: 'numeric',
           minute: '2-digit',
+          // the student's own time, as their calendar shows it: never "UTC" or "EST" beside it (audit F-6)
           timeZone: tz,
-          timeZoneName: 'short',
         })}, ${Math.max(5, Math.round((new Date(args.event.endAt).getTime() - new Date(args.event.startAt).getTime()) / 60_000))} minutes`,
         link: args.event.conferenceUrl,
       }

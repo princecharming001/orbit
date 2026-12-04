@@ -3,8 +3,8 @@
  * students use; then a short list of the other places students are, by region; and for anywhere else a search, so no
  * one scrolls past four hundred names. `zoneForProfile` is how the profile's zone follows the city it names.
  */
-import { zoneFromPlace } from '@orbit/core';
 import { useState } from 'react';
+import { isUnsetZone, zoneForProfile } from '../../engine/profileZone';
 import { Select } from '../../ui';
 import { Suggest } from '../../ui/Suggest';
 
@@ -95,8 +95,33 @@ export const OTHER_ZONES: { region: string; zones: [string, string][] }[] = [
 
 const LISTED = new Map<string, string>([...US_ZONES, ...OTHER_ZONES.flatMap((r) => r.zones)]);
 
-/** UTC and its look-alikes: what a computer reports when it was never told where it is. */
-export const isUnsetZone = (z: string | undefined): boolean => !z || /^(?:utc|gmt|etc\/.*)$/i.test(z);
+export { isUnsetZone, zoneForProfile };
+
+/**
+ * Zones that keep the same clock as a listed one, shown as that one: a browser in Michigan reports "America/Detroit", and
+ * a student reads "Eastern time (New York)", not "Detroit (America)". The saved value is not changed by showing it so.
+ */
+const SAME_AS: Record<string, string> = {
+  'America/Detroit': 'America/New_York',
+  'America/Indiana/Indianapolis': 'America/New_York',
+  'America/Indianapolis': 'America/New_York',
+  'America/Kentucky/Louisville': 'America/New_York',
+  'America/Louisville': 'America/New_York',
+  'US/Eastern': 'America/New_York',
+  'US/Michigan': 'America/New_York',
+  'US/Central': 'America/Chicago',
+  'US/Mountain': 'America/Denver',
+  'America/Boise': 'America/Denver',
+  'US/Arizona': 'America/Phoenix',
+  'US/Pacific': 'America/Los_Angeles',
+  'US/Alaska': 'America/Anchorage',
+  'US/Hawaii': 'Pacific/Honolulu',
+  'America/Montreal': 'America/Toronto',
+  'Asia/Calcutta': 'Asia/Kolkata',
+};
+
+/** The listed zone a value reads as (itself when listed), or the value as it is. */
+export const listedZone = (z: string): string => (LISTED.has(z) ? z : (SAME_AS[z] ?? z));
 
 /** "London (Europe)" rather than "Europe/London": the city first, the way people look for it. */
 export function zoneLabel(z: string): string {
@@ -139,21 +164,6 @@ export function findZones(query: string, zones: string[] = allZones(), limit = 8
     .map(([, z]) => z);
 }
 
-/**
- * The zone the profile should have, or undefined to leave it: the zone of the city it names when Orbit knows the city
- * ("Ithaca, NY" is Eastern), else the browser's own when the saved one was never set (UTC), else as it is.
- */
-export function zoneForProfile(
-  city: string | undefined,
-  current: string | undefined,
-  host: string | undefined,
-): string | undefined {
-  const known = zoneFromPlace(city);
-  if (known) return known === current ? undefined : known;
-  if (isUnsetZone(current) && host && !isUnsetZone(host)) return host;
-  return undefined;
-}
-
 export function ZonePicker({
   id,
   value,
@@ -165,12 +175,13 @@ export function ZonePicker({
 }) {
   const [searching, setSearching] = useState(false);
   const [q, setQ] = useState('');
+  const shown = listedZone(value);
   return (
     <div data-testid="zone-picker">
-      <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="w-full">
+      <Select id={id} value={shown} onChange={(e) => onChange(e.target.value)} className="w-full">
         {/* a saved zone that is in none of the lists (or was never set) shows as itself, first */}
-        {!LISTED.has(value) && (
-          <option value={value}>{isUnsetZone(value) ? 'Choose your time zone' : zoneLabel(value)}</option>
+        {!LISTED.has(shown) && (
+          <option value={shown}>{isUnsetZone(shown) ? 'Choose your time zone' : zoneLabel(shown)}</option>
         )}
         <optgroup label="United States">
           {US_ZONES.map(([z, l]) => (
