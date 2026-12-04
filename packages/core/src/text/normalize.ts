@@ -720,6 +720,16 @@ export function normalizeCompany(raw: string | undefined | null): string {
 
 const joinable = (k: string) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
 
+/**
+ * The other keys a name may share with one of the student's companies, in the order to try them: a site's name without
+ * its try/get/use prefix ("tryclean.ai" gives "clean"), then the name without a last word "AI". Names too plain to join
+ * on ("Labs", "Stealth") are left out. Only use one when the student has a company by that key and none by the name's
+ * own key (companyKeyResolver, and the server's upsertOrganization).
+ */
+export function companyKeyAlternatives(id: CompanyIdentity): string[] {
+  return [id.unprefixed, id.withoutAi].filter((k): k is string => !!k && joinable(k));
+}
+
 /** A company's name, with the sites its organisation is known by when there are any. */
 export type CompanyNameInput =
   | string
@@ -764,9 +774,11 @@ export function companyKeyResolver(
     if (!id.key) return '';
     const listed = id.domain ? bySite.get(id.domain) : undefined;
     if (listed) return listed;
-    if (id.unprefixed && !plain.has(id.key) && all.has(id.unprefixed) && joinable(id.unprefixed))
-      return id.unprefixed;
-    if (id.withoutAi && all.has(id.withoutAi) && joinable(id.withoutAi)) return id.withoutAi;
+    for (const alt of companyKeyAlternatives(id)) {
+      // a site's own name wins over its unprefixed one when the student has a company by it ("Tryclean")
+      if (alt === id.unprefixed && plain.has(id.key)) continue;
+      if (all.has(alt)) return alt;
+    }
     return id.key;
   };
   const out = new Map<string, string>();

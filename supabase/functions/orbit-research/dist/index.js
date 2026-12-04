@@ -581,6 +581,18 @@ var ORG_ALIASES = {
   citibank: "citi",
   "morgan stanley": "morgan stanley"
 };
+var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
+var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
+var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
+var PROGRAM_SEGMENT = new RegExp(
+  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
+);
+var BARE_PROGRAM_TAIL = new RegExp(
+  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
+);
+var COMPANY_TLDS = new Set(
+  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
+);
 for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
   Object.setPrototypeOf(table, null);
 

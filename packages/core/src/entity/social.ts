@@ -14,7 +14,7 @@
  *
  * Pure: the browser demo and the server share it.
  */
-import { linkedInSlug, normalizeCompany, normalizeEmail } from '../text/normalize';
+import { companyIdentity, companyKeyAlternatives, linkedInSlug, normalizeEmail } from '../text/normalize';
 import type { Person } from '../types';
 import { compareNames } from './names';
 import { isFirstNameVariant } from './nicknames';
@@ -155,18 +155,23 @@ const GENERIC_ORG_WORDS = new Set([
   'hq',
 ]);
 
-/** Whether a bio names an organisation ("SWE @stripe", "studying CS at Stanford"). */
+/**
+ * Whether a bio names an organisation ("SWE @stripe", "studying CS at Stanford"). A company known by its site
+ * ("tryclean.ai") is also named by the rest of it ("co-founder @clean").
+ */
 export function bioMentions(bio: string | undefined, org: string | undefined): boolean {
   if (!bio || !org) return false;
-  const norm = normalizeCompany(org);
-  const words = tokensOf(norm).filter((w) => w.length >= 2 && !GENERIC_ORG_WORDS.has(w));
-  if (!words.length || (words.length === 1 && words[0]!.length < 3)) return false;
+  const id = companyIdentity(org);
   const bioTokens = tokensOf(bio);
   const joined = ` ${bioTokens.join(' ')} `;
-  if (joined.includes(` ${words.join(' ')} `)) return true;
-  // "@stripe" and "stripehq" style handles of the employer
-  const squashed = words.join('');
-  return bioTokens.some((t) => t === squashed || t === `${squashed}hq`);
+  return [id.key, ...companyKeyAlternatives(id)].some((norm) => {
+    const words = tokensOf(norm).filter((w) => w.length >= 2 && !GENERIC_ORG_WORDS.has(w));
+    if (!words.length || (words.length === 1 && words[0]!.length < 3)) return false;
+    if (joined.includes(` ${words.join(' ')} `)) return true;
+    // "@stripe" and "stripehq" style handles of the employer
+    const squashed = words.join('');
+    return bioTokens.some((t) => t === squashed || t === `${squashed}hq`);
+  });
 }
 
 /** A two-digit or four-digit class year next to a school in a bio ("Stanford '25", "Penn 2026"), if any. */

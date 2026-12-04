@@ -17,6 +17,7 @@ import {
   MEDIUM_TIE,
   normalizeCompany,
   orbitGroupKey,
+  orgKeyResolver,
   STAGE_LABELS,
   storedConnector,
   TIE_BAND_LABELS,
@@ -448,7 +449,7 @@ export function MapPage() {
   const choiceIds = useMemo(() => {
     if (!choices) return undefined;
     const keys = new Set(
-      choices.filter((c) => c.kind === 'company').map((c) => `n:${normalizeCompany(c.label)}`),
+      choices.filter((c) => c.kind === 'company').map((c) => `n:${orgKeyResolver(orgMap)(c.label)}`),
     );
     const ids = new Set(choices.filter((c) => c.kind === 'person').map((c) => c.id));
     const orgIds = new Set(choices.filter((c) => c.kind === 'company').map((c) => c.id));
@@ -498,14 +499,16 @@ export function MapPage() {
   const targetRows = useMemo(() => {
     if (!targetGroups) return undefined;
     const tcOf = (key: string, orgId?: string) =>
-      tcs.find((t) => (!!orgId && t.organizationId === orgId) || `n:${normalizeCompany(t.nameRaw)}` === key);
+      tcs.find(
+        (t) => (!!orgId && t.organizationId === orgId) || `n:${orgKeyResolver(orgMap)(t.nameRaw)}` === key,
+      );
     const rows = targetGroups.map((g) => ({ ...g, tc: tcOf(g.key, g.orgId) }));
     const listed = new Set(rows.map((r) => r.tc?.id).filter(Boolean));
     for (const t of tcs)
       if (!listed.has(t.id))
         rows.push({ key: `tc:${t.id}`, label: t.nameRaw, orgId: t.organizationId, people: [], tc: t });
     return rows;
-  }, [targetGroups, tcs]);
+  }, [targetGroups, tcs, orgMap]);
   // the referral web, built only from recorded introductions, referrals and suggestions
   const web: IntroWeb = useMemo(
     () =>
@@ -773,15 +776,19 @@ export function MapPage() {
     setShowAll(undefined);
     setJob(undefined);
     // the map turns at once, from the layout it already has; the panel's lists arrive when the lookup is done
-    const norm = normalizeCompany(orgIdOrName);
-    const org = orgMap.get(orgIdOrName) ?? orgs.find((o) => !!norm && o.nameNormalized === norm);
+    const keyOf = orgKeyResolver(orgMap);
+    const norm = keyOf(orgIdOrName);
+    const org =
+      orgMap.get(orgIdOrName) ??
+      orgs.find((o) => !!norm && o.nameNormalized === norm) ??
+      orgs.find((o) => !!norm && keyOf(o.name) === norm);
     setChoices(undefined);
     setTarget(undefined);
     setPaths([]);
     setCompany(undefined);
     setCompanyFocus({
       // the wedge's key as the layout makes it (orbitGroupKey), even for a company stored without nameNormalized
-      key: `n:${org?.nameNormalized || normalizeCompany(org?.name ?? label)}`,
+      key: `n:${keyOf(org?.name ?? label) || org?.nameNormalized}`,
       label: org?.name ?? label,
     });
     // a company link already put this company in the address (company=Jane%20Street): writing it again would add a
@@ -873,7 +880,7 @@ export function MapPage() {
   /** Inside the introductions view the search box looks only at the people in the web. */
   const searchWeb = (q: string) => {
     const norm = q.trim().toLowerCase();
-    const comp = normalizeCompany(q);
+    const comp = orgKeyResolver(orgMap)(q);
     const members = [...web.members].map((id) => byId.get(id)).filter((p): p is Person => !!p);
     const person =
       members.find((p) => p.displayName.toLowerCase() === norm) ??
@@ -913,7 +920,7 @@ export function MapPage() {
     if (!r.ok) return setJob({ state: 'error', message: r.message });
     setJob({ state: 'plan', planId: r.plan.id });
     // the map turns to the company the plan is for
-    const norm = normalizeCompany(r.plan.posting.company);
+    const norm = orgKeyResolver(orgMap)(r.plan.posting.company);
     setCompanyFocus({ key: `n:${norm}`, label: r.plan.posting.company });
   };
   // "Plan my way in" on a company: the plan opens in the place of its people, and the address gains plan=1, so Back
@@ -1002,8 +1009,9 @@ export function MapPage() {
       if (reachParam !== '1') setParams({ reach: '1' });
       return;
     }
-    const norm = normalizeCompany(q);
-    const tc = norm ? tcs.find((t) => normalizeCompany(t.nameRaw) === norm) : undefined;
+    const keyOf = orgKeyResolver(orgMap);
+    const norm = keyOf(q);
+    const tc = norm ? tcs.find((t) => keyOf(t.nameRaw) === norm) : undefined;
     if (tc) return openCompany(tc.organizationId ?? tc.nameRaw, tc.nameRaw);
     // the route or company the last search showed goes, so the map and the panel never answer an older question
     leaveView();
@@ -1047,7 +1055,10 @@ export function MapPage() {
     const g = node.groupKey;
     const group = node.cluster;
     if (!group) return;
-    const org = [...orgMap.values()].find((o) => `n:${o.nameNormalized || normalizeCompany(o.name)}` === g);
+    // the wedge's rows (one company can have several): the one holding the company's key names it
+    const keyOf = orgKeyResolver(orgMap);
+    const rows = [...orgMap.values()].filter((o) => `n:${keyOf(o.name) || o.nameNormalized}` === g);
+    const org = rows.find((o) => `n:${o.nameNormalized}` === g) ?? rows[0];
     // the "+N" dot bursts open on the map, and the panel lists everyone there
     if (org) void openCompany(org.id, org.name);
     else if (group.label !== 'Other companies' && g !== 'independent')

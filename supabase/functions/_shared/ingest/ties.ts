@@ -41,10 +41,13 @@ export const TIE_GROUPS: readonly { name: string; kinds: readonly string[] }[] =
   { name: 'education', kinds: ['same_school_cohort'] },
   { name: 'same_city', kinds: ['same_city'] },
 ];
-/** the columns tie inference reads of a person (core inferTies, inferEdges, sameCityTies): no text it never reads */
+/**
+ * the columns tie inference reads of a person (core inferTies, inferEdges, sameCityTies): no text it never reads. The
+ * headline stands in for a company only when a person has none ("Co-founder at Clean").
+ */
 const TIE_PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
-  p.primary_email, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at, p.merged_into,
-  p.deleted_at`;
+  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at,
+  p.merged_into, p.deleted_at`;
 
 const GROUP_MAX = 8;
 /** a city with more of the user's contacts than this says nothing about who knows whom */
@@ -298,7 +301,9 @@ export async function refreshTies(
         ? p
         : {
             ...p,
-            ...(employment ? {} : { currentOrganizationRaw: undefined, currentOrganizationId: undefined }),
+            ...(employment
+              ? {}
+              : { currentOrganizationRaw: undefined, currentOrganizationId: undefined, headline: undefined }),
             ...(education ? {} : { school: undefined }),
           },
     );

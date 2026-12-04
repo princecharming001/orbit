@@ -663,9 +663,88 @@ var ORG_ALIASES = {
   citibank: "citi",
   "morgan stanley": "morgan stanley"
 };
-function normalizeCompany(raw) {
-  if (!raw) return "";
-  let s = stripDiacritics(raw).toLowerCase().replace(/\([^)]*\)/g, " ");
+var PLACEHOLDER_COMPANY = /\bstealth\b|^(?:a |an |my |the )?(?:new |early[- ]stage |ai |tech )*(?:startup|start-up|company|venture|project|business)s?$|^(?:various|multiple|several|many)\b|^(?:self[- ]?employed|freelanc\w*|independent(?: consultant| contractor)?|confidential|undisclosed|private|n\/?a|none|tbd|tba|unemployed|open to work|career break|sabbatical|student|retired)$/i;
+function isPlaceholderCompany(raw) {
+  const t = (raw ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  return !!t && PLACEHOLDER_COMPANY.test(t);
+}
+var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
+var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
+var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
+var PROGRAM_SEGMENT = new RegExp(
+  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
+);
+var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
+var BARE_PROGRAM_TAIL = new RegExp(
+  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
+);
+var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
+var isProgramSegment = (seg) => {
+  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
+  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
+};
+var COMPANY_TLDS = new Set(
+  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
+);
+var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
+var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
+var UNJOINABLE = /* @__PURE__ */ new Set([
+  "ai",
+  "app",
+  "apps",
+  "lab",
+  "labs",
+  "hq",
+  "team",
+  "group",
+  "company",
+  "studio",
+  "studios",
+  "capital",
+  "ventures",
+  "partners",
+  "health",
+  "data",
+  "tech",
+  "cloud",
+  "the",
+  "one",
+  "inc",
+  "co"
+]);
+function bareDomain(s) {
+  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
+  if (!m) return void 0;
+  const labels = m[1].split(".");
+  const tld = labels[labels.length - 1];
+  if (!COMPANY_TLDS.has(tld)) return void 0;
+  const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
+  const at2 = labels.length - (twoLevel ? 3 : 2);
+  const stem = labels[at2];
+  if (!stem) return void 0;
+  const suffix = labels.slice(at2 + 1).join(".");
+  return { domain: `${stem}.${suffix}`, stem, suffix };
+}
+function dropProgramSegments(s) {
+  for (; ; ) {
+    const breaks = [...s.matchAll(SEGMENT_BREAK)];
+    const last = breaks[breaks.length - 1];
+    if (!last || last.index === 0) return s;
+    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
+    s = s.slice(0, last.index);
+  }
+}
+function companyCore(raw) {
+  let s = dropProgramSegments(
+    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+  );
+  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
+  const tail = BARE_PROGRAM_TAIL.exec(lower);
+  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
+  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
+}
+function companyKeyOf(text2) {
+  let s = stripDiacritics(text2).toLowerCase().replace(/\([^)]*\)/g, " ");
   s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
   const tokens = s.split(/\s+/).filter(Boolean);
   while (tokens.length > 1 && LEGAL_SUFFIXES.has(tokens[tokens.length - 1])) tokens.pop();
@@ -678,6 +757,28 @@ function normalizeCompany(raw) {
     tokens.pop();
   const core = tokens.join(" ");
   return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
+}
+function companyIdentity(raw) {
+  if (!raw) return { key: "" };
+  const core = stripDiacritics(companyCore(raw)).toLowerCase();
+  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
+  if (site) {
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
+    const key3 = companyKeyOf(stem.replace(/-/g, " "));
+    const pre = SITE_PREFIX.exec(site.stem);
+    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
+    return { key: key3, domain: site.domain, ...unprefixed && unprefixed !== key3 ? { unprefixed } : {} };
+  }
+  const key2 = companyKeyOf(core) || companyKeyOf(raw);
+  const ai = / ai$/.exec(key2);
+  return { key: key2, ...ai && ai.index > 0 ? { withoutAi: key2.slice(0, ai.index) } : {} };
+}
+function normalizeCompany(raw) {
+  return companyIdentity(raw).key;
+}
+var joinable = (k) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
+function companyKeyAlternatives(id) {
+  return [id.unprefixed, id.withoutAi].filter((k) => !!k && joinable(k));
 }
 for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
   Object.setPrototypeOf(table, null);
@@ -5016,6 +5117,8 @@ var KIND_QUEUE = {
   "score.person": "orbit_score",
   // the warm-connector pool built without a score: some people, or everyone a page a job (paths/connectorJob.ts)
   "connectors.build": "orbit_score",
+  // one company, one organization row (ingest/orgs.ts), then the ties and the pool again
+  "orgs.settle": "orbit_score",
   friend_shares_refresh: "orbit_score",
   // plan 43: a source switched on, off or removed: rescore twice, the friend projection, the graph mark
   "sources.switch": "orbit_score",
@@ -5474,12 +5577,18 @@ function nameOf(i) {
   return parseName(i.name);
 }
 async function upsertOrganization(db2, userId, name, known) {
-  const norm = normalizeCompany(name);
+  const id = companyIdentity(name);
+  const norm = id.key;
   if (!name || !norm) return null;
   const cached = known?.get(norm);
   if (cached) return cached;
-  const [have] = await db2.sql`
-    select id from orbit.organizations where user_id = ${userId}::uuid and name_norm = ${norm}`;
+  const alts = companyKeyAlternatives(id);
+  const site = id.domain ?? null;
+  const rows = await db2.sql`
+    select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
+     where user_id = ${userId}::uuid and (name_norm = any(${[norm, ...alts]}::text[]) or ${site}::text = any(domains))
+     order by created_at, id`;
+  const have = rows.find((r) => r.name_norm === norm) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
   const [row] = have ? [have] : await db2.sql`
         insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm})
         on conflict (user_id, name_norm) do update set name = orbit.organizations.name

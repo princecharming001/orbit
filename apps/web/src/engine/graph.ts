@@ -38,6 +38,7 @@ import {
   mergeTies,
   normalizeCompany,
   type OptionalSource,
+  orgKeyResolver,
   type PathTable,
   pAsk,
   pairEvidenceTies,
@@ -63,37 +64,40 @@ import { storedEvidence } from './hopEvidence';
 import { pairNotesFor } from './pairNotes';
 import { sourcesNow, sourcesVersion } from './sources';
 
-/** The normalised company key for a person: their organization's normalised name, else their raw company. */
+/**
+ * The company key for a person: the company their organization names, else their raw company, read as one of the
+ * student's companies (core orgKeyResolver: "Clean • YC F26" and "tryclean.ai" are the student's Clean).
+ */
 function companyKey(
   orgId: string | undefined,
   raw: string | undefined,
   orgs: Map<string, Organization>,
 ): string {
   const org = orgId ? orgs.get(orgId) : undefined;
-  return org?.nameNormalized || normalizeCompany(org?.name || raw);
+  return orgKeyResolver(orgs)(org?.name || raw) || org?.nameNormalized || '';
 }
 
 /**
  * Builds the map's "Target companies" filter. A person matches a target company by organization id, or by
- * normalised name on both sides, so "Stripe, Inc." in an import matches the target "Stripe".
+ * company key on both sides, so "Stripe, Inc." in an import matches the target "Stripe".
  */
 export function targetCompanyMatcher(
   targets: Pick<TargetCompany, 'organizationId' | 'nameRaw'>[],
   orgs: Map<string, Organization>,
 ): (p: Pick<Person, 'currentOrganizationId' | 'currentOrganizationRaw'>) => boolean {
+  const keyOf = orgKeyResolver(orgs);
   const ids = new Set<string>();
   const names = new Set<string>();
   for (const t of targets) {
     if (t.organizationId) ids.add(t.organizationId);
-    for (const n of [normalizeCompany(t.nameRaw), companyKey(t.organizationId, undefined, orgs)])
-      if (n) names.add(n);
+    for (const n of [keyOf(t.nameRaw), companyKey(t.organizationId, undefined, orgs)]) if (n) names.add(n);
   }
   return (p) => {
     if (p.currentOrganizationId && ids.has(p.currentOrganizationId)) return true;
     const key = companyKey(p.currentOrganizationId, p.currentOrganizationRaw, orgs);
     if (key && names.has(key)) return true;
     // an org record may be named differently from what the person's profile says
-    const raw = normalizeCompany(p.currentOrganizationRaw);
+    const raw = keyOf(p.currentOrganizationRaw);
     return !!raw && names.has(raw);
   };
 }
@@ -977,10 +981,14 @@ export function rankReachTargets(
   const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
   const qOrg = normalizeCompany(query);
   if (!q) return [];
+  // one company under several names ("Clean", "Clean • YC F26", "tryclean.ai") is one candidate with everyone at it
+  const keyOf = orgKeyResolver(orgs);
+  const orgById = new Map(orgs.map((o) => [o.id, o]));
   const members = new Map<string, number>();
   for (const p of people) {
-    const key = p.currentOrganizationId ?? `n:${normalizeCompany(p.currentOrganizationRaw)}`;
-    members.set(key, (members.get(key) ?? 0) + 1);
+    const org = p.currentOrganizationId ? orgById.get(p.currentOrganizationId) : undefined;
+    const key = keyOf(org?.name || p.currentOrganizationRaw) || org?.nameNormalized;
+    if (key) members.set(key, (members.get(key) ?? 0) + 1);
   }
   const out: (ReachCandidate & { tie: number })[] = [];
   for (const p of people) {
@@ -997,12 +1005,20 @@ export function rankReachTargets(
       });
   }
   const seenOrg = new Set<string>();
-  for (const o of orgs) {
-    if (seenOrg.has(o.nameNormalized)) continue;
-    seenOrg.add(o.nameNormalized);
-    const s = Math.max(matchScore(o.nameNormalized, qOrg), matchScore(o.name.toLowerCase(), q));
+  // the row holding the company's own key names it ("Clean", not "Clean • YC F26")
+  const orgKey = (o: Organization) => keyOf(o.name) || o.nameNormalized;
+  const plainFirst = [...orgs].sort(
+    (a, b) =>
+      Number(a.nameNormalized !== orgKey(a)) - Number(b.nameNormalized !== orgKey(b)) ||
+      a.name.length - b.name.length,
+  );
+  for (const o of plainFirst) {
+    const key = orgKey(o);
+    if (seenOrg.has(key)) continue;
+    seenOrg.add(key);
+    const s = Math.max(matchScore(key, qOrg), matchScore(o.name.toLowerCase(), q));
     if (!s) continue;
-    const n = (members.get(o.id) ?? 0) + (members.get(`n:${o.nameNormalized}`) ?? 0);
+    const n = members.get(key) ?? 0;
     out.push({
       kind: 'company',
       id: o.id,
@@ -1016,7 +1032,7 @@ export function rankReachTargets(
   const raw = new Map<string, { label: string; n: number }>();
   for (const p of people) {
     if (!p.isHuman || p.hiddenAt || p.currentOrganizationId) continue;
-    const norm = normalizeCompany(p.currentOrganizationRaw);
+    const norm = keyOf(p.currentOrganizationRaw);
     if (!norm || seenOrg.has(norm)) continue;
     const cur = raw.get(norm) ?? { label: p.currentOrganizationRaw!, n: 0 };
     cur.n++;
@@ -1048,9 +1064,11 @@ export function isUnambiguous(cands: ReachCandidate[]): boolean {
 function resolveOrg(orgs: Organization[], query: string): Organization | undefined {
   const byId = orgs.find((o) => o.id === query);
   if (byId) return byId;
-  const norm = normalizeCompany(query);
+  const keyOf = orgKeyResolver(orgs);
+  const norm = keyOf(query);
   if (!norm) return undefined;
-  const exact = orgs.find((o) => o.nameNormalized === norm);
+  // the row holding the company's key, else any row that names the same company
+  const exact = orgs.find((o) => o.nameNormalized === norm) ?? orgs.find((o) => keyOf(o.name) === norm);
   if (exact) return exact;
   const ranked = orgs
     .map((o) => ({ o, s: matchScore(o.nameNormalized, norm) }))
@@ -1069,7 +1087,13 @@ export async function reachCompany(
   const pool = opts.pool ?? 'close';
   const orgs = await db.organizations.toArray();
   const org = resolveOrg(orgs, orgQuery);
-  const norm = org?.nameNormalized ?? normalizeCompany(orgQuery);
+  // everyone at the company under any of its names: the organization rows and the raw names that name it
+  const keyOf = orgKeyResolver(orgs);
+  const orgById = new Map(orgs.map((o) => [o.id, o]));
+  const norm = (org ? keyOf(org.name) || org.nameNormalized : undefined) ?? keyOf(orgQuery);
+  const atCompany = (orgId: string | undefined, raw: string | undefined) =>
+    (!!org && orgId === org.id) ||
+    (!!norm && (keyOf(raw) === norm || (!!orgId && keyOf(orgById.get(orgId)?.name) === norm)));
   // a caller that names no time shares the graph the Map and the other pages already built (for a time of the caller's
   // own, every ask reads every table and builds it again: the panel waited on that for each company opened)
   const { g, people } = await buildReachGraph(userId, asked);
@@ -1091,9 +1115,7 @@ export async function reachCompany(
   const saved: CompanyReach['saved'] = [];
   const former: CompanyReach['former'] = [];
   for (const p of people.values()) {
-    const here =
-      (org && p.currentOrganizationId === org.id) ||
-      (!!norm && normalizeCompany(p.currentOrganizationRaw) === norm);
+    const here = atCompany(p.currentOrganizationId, p.currentOrganizationRaw);
     if (here) {
       // someone the student only saved to contact is there, but is not someone they know
       (hasHistoryWith(p, { contacted: contacted.has(p.id) }) ? direct : saved).push({
@@ -1102,9 +1124,7 @@ export async function reachCompany(
       });
       continue;
     }
-    const past = (affsByPerson.get(p.id) ?? []).filter(
-      (a) => (org && a.organizationId === org.id) || (!!norm && normalizeCompany(a.nameRaw) === norm),
-    );
+    const past = (affsByPerson.get(p.id) ?? []).filter((a) => atCompany(a.organizationId, a.nameRaw));
     if (!past.length) continue;
     const ends = past.map((a) => (a.endDate ? new Date(a.endDate).getTime() : Number.NaN));
     const known = ends.filter((t) => !Number.isNaN(t));

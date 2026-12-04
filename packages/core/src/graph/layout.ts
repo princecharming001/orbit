@@ -1,5 +1,5 @@
 import { strengthTier } from '../scoring/strength';
-import { hueFromId, normalizeCompany } from '../text/normalize';
+import { companyDisplayName, hueFromId, normalizeCompany, orgKeyResolver } from '../text/normalize';
 import type { Organization, Person } from '../types';
 
 export interface OrbitCluster {
@@ -104,10 +104,17 @@ interface Group {
   strength: number;
 }
 
-/** Group key: the organization's normalized name, else the normalized raw name, so spellings share a wedge. */
+/**
+ * Group key: the company the person's organization names, else their raw company, read as one of the student's
+ * companies (orgKeyResolver), so spellings share a wedge: "Clean", "Clean • YC F26" and, when the student has a Clean,
+ * "tryclean.ai".
+ */
 export function orbitGroupKey(p: Person, orgs: Map<string, Organization>): string {
   const org = p.currentOrganizationId ? orgs.get(p.currentOrganizationId) : undefined;
-  const norm = org?.nameNormalized || normalizeCompany(p.currentOrganizationRaw);
+  const norm =
+    orgKeyResolver(orgs)(org?.name || p.currentOrganizationRaw) ||
+    org?.nameNormalized ||
+    normalizeCompany(p.currentOrganizationRaw);
   return norm ? `n:${norm}` : 'independent';
 }
 
@@ -336,17 +343,21 @@ function layOut(
     if (!g) {
       g = {
         key,
-        label: key === 'independent' ? 'Independent' : (org?.name ?? p.currentOrganizationRaw ?? 'Other'),
+        label:
+          key === 'independent'
+            ? 'Independent'
+            : companyDisplayName(org?.name ?? p.currentOrganizationRaw) || 'Other',
         orgId: org?.id,
         logoUrl: org?.logoUrl,
         members: [],
         strength: 0,
       };
       groupsMap.set(key, g);
-    } else if (!g.orgId && org) {
+    } else if (org && (!g.orgId || (org.id !== g.orgId && `n:${org.nameNormalized}` === key))) {
+      // a wedge of one company under several rows is named by the row holding the company's key ("Clean")
       g.orgId = org.id;
-      g.label = org.name;
-      g.logoUrl = org.logoUrl;
+      g.label = companyDisplayName(org.name) || g.label;
+      g.logoUrl = org.logoUrl ?? g.logoUrl;
     }
     g.members.push(p);
     g.strength += p.strength;

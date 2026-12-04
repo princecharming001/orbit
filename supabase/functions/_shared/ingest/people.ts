@@ -28,13 +28,14 @@ import {
   resolveIdentity,
 } from '@orbit/core/entity/resolve';
 import {
+  companyIdentity,
+  companyKeyAlternatives,
   emailDomain,
   emailLocalPart,
   isLinkedInMemberId,
   linkedInProfileUrl,
   linkedInSlug,
   nameFromParts,
-  normalizeCompany,
   normalizeEmail,
   normalizeLinkedInUrl,
   parseName,
@@ -140,6 +141,11 @@ function nameOf(i: Incoming) {
  * The user's organization of this name, created when it is new. A known one is only read: the upsert that returned
  * its id rewrote the row every time (96,719 updates of 2,807 rows), and the name a row was created with is kept
  * anyway. `known` (normalized name → id) spares the read within one batch.
+ *
+ * The name is matched by the company it names (core companyIdentity): "Clean • YC F26" and "Clean (YC W24)" find the
+ * student's Clean. When no organization has the name's own key, a site the student lists on an organization finds
+ * that one, and then a site's name without its try/get/use prefix ("tryclean.ai" finds Clean) or a name without a last
+ * "AI" ("Character AI" finds Character), so a new ingest lands on the row the student already has.
  */
 export async function upsertOrganization(
   db: Db,
@@ -147,12 +153,21 @@ export async function upsertOrganization(
   name: string | undefined,
   known?: Map<string, string>,
 ): Promise<string | null> {
-  const norm = normalizeCompany(name);
+  const id = companyIdentity(name);
+  const norm = id.key;
   if (!name || !norm) return null;
   const cached = known?.get(norm);
   if (cached) return cached;
-  const [have] = await db.sql<{ id: string }>`
-    select id from orbit.organizations where user_id = ${userId}::uuid and name_norm = ${norm}`;
+  const alts = companyKeyAlternatives(id);
+  const site = id.domain ?? null;
+  const rows = await db.sql<{ id: string; name_norm: string; listed: boolean | null }>`
+    select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
+     where user_id = ${userId}::uuid and (name_norm = any(${[norm, ...alts]}::text[]) or ${site}::text = any(domains))
+     order by created_at, id`;
+  const have =
+    rows.find((r) => r.name_norm === norm) ??
+    rows.find((r) => r.listed === true) ??
+    alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== undefined);
   // on conflict: another writer created it between the read and the insert
   const [row] = have
     ? [have]

@@ -2422,6 +2422,8 @@ var KIND_QUEUE = {
   "score.person": "orbit_score",
   // the warm-connector pool built without a score: some people, or everyone a page a job (paths/connectorJob.ts)
   "connectors.build": "orbit_score",
+  // one company, one organization row (ingest/orgs.ts), then the ties and the pool again
+  "orgs.settle": "orbit_score",
   friend_shares_refresh: "orbit_score",
   // plan 43: a source switched on, off or removed: rescore twice, the friend projection, the graph mark
   "sources.switch": "orbit_score",
@@ -4288,9 +4290,88 @@ var ORG_ALIASES = {
   citibank: "citi",
   "morgan stanley": "morgan stanley"
 };
-function normalizeCompany(raw) {
-  if (!raw) return "";
-  let s = stripDiacritics(raw).toLowerCase().replace(/\([^)]*\)/g, " ");
+var PLACEHOLDER_COMPANY = /\bstealth\b|^(?:a |an |my |the )?(?:new |early[- ]stage |ai |tech )*(?:startup|start-up|company|venture|project|business)s?$|^(?:various|multiple|several|many)\b|^(?:self[- ]?employed|freelanc\w*|independent(?: consultant| contractor)?|confidential|undisclosed|private|n\/?a|none|tbd|tba|unemployed|open to work|career break|sabbatical|student|retired)$/i;
+function isPlaceholderCompany(raw) {
+  const t = (raw ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  return !!t && PLACEHOLDER_COMPANY.test(t);
+}
+var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
+var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
+var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
+var PROGRAM_SEGMENT = new RegExp(
+  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
+);
+var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
+var BARE_PROGRAM_TAIL = new RegExp(
+  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
+);
+var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
+var isProgramSegment = (seg) => {
+  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
+  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
+};
+var COMPANY_TLDS = new Set(
+  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
+);
+var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
+var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
+var UNJOINABLE = /* @__PURE__ */ new Set([
+  "ai",
+  "app",
+  "apps",
+  "lab",
+  "labs",
+  "hq",
+  "team",
+  "group",
+  "company",
+  "studio",
+  "studios",
+  "capital",
+  "ventures",
+  "partners",
+  "health",
+  "data",
+  "tech",
+  "cloud",
+  "the",
+  "one",
+  "inc",
+  "co"
+]);
+function bareDomain(s) {
+  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
+  if (!m) return void 0;
+  const labels2 = m[1].split(".");
+  const tld = labels2[labels2.length - 1];
+  if (!COMPANY_TLDS.has(tld)) return void 0;
+  const twoLevel = labels2.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels2[labels2.length - 2]);
+  const at2 = labels2.length - (twoLevel ? 3 : 2);
+  const stem = labels2[at2];
+  if (!stem) return void 0;
+  const suffix = labels2.slice(at2 + 1).join(".");
+  return { domain: `${stem}.${suffix}`, stem, suffix };
+}
+function dropProgramSegments(s) {
+  for (; ; ) {
+    const breaks = [...s.matchAll(SEGMENT_BREAK)];
+    const last = breaks[breaks.length - 1];
+    if (!last || last.index === 0) return s;
+    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
+    s = s.slice(0, last.index);
+  }
+}
+function companyCore(raw) {
+  let s = dropProgramSegments(
+    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+  );
+  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
+  const tail = BARE_PROGRAM_TAIL.exec(lower);
+  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
+  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
+}
+function companyKeyOf(text5) {
+  let s = stripDiacritics(text5).toLowerCase().replace(/\([^)]*\)/g, " ");
   s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
   const tokens3 = s.split(/\s+/).filter(Boolean);
   while (tokens3.length > 1 && LEGAL_SUFFIXES.has(tokens3[tokens3.length - 1])) tokens3.pop();
@@ -4303,6 +4384,69 @@ function normalizeCompany(raw) {
     tokens3.pop();
   const core = tokens3.join(" ");
   return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
+}
+function companyIdentity(raw) {
+  if (!raw) return { key: "" };
+  const core = stripDiacritics(companyCore(raw)).toLowerCase();
+  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
+  if (site) {
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
+    const key3 = companyKeyOf(stem.replace(/-/g, " "));
+    const pre = SITE_PREFIX.exec(site.stem);
+    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
+    return { key: key3, domain: site.domain, ...unprefixed && unprefixed !== key3 ? { unprefixed } : {} };
+  }
+  const key2 = companyKeyOf(core) || companyKeyOf(raw);
+  const ai = / ai$/.exec(key2);
+  return { key: key2, ...ai && ai.index > 0 ? { withoutAi: key2.slice(0, ai.index) } : {} };
+}
+function normalizeCompany(raw) {
+  return companyIdentity(raw).key;
+}
+var joinable = (k) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
+function companyKeyAlternatives(id) {
+  return [id.unprefixed, id.withoutAi].filter((k) => !!k && joinable(k));
+}
+function companyKeyResolver(names) {
+  const all = /* @__PURE__ */ new Set();
+  const plain4 = /* @__PURE__ */ new Set();
+  const bySite = /* @__PURE__ */ new Map();
+  const ids = /* @__PURE__ */ new Map();
+  const identity = (raw) => {
+    let id = ids.get(raw);
+    if (!id) ids.set(raw, id = companyIdentity(raw));
+    return id;
+  };
+  for (const n of names) {
+    const name = typeof n === "string" ? n : n?.name;
+    if (!name) continue;
+    const id = identity(name);
+    if (!id.key) continue;
+    all.add(id.key);
+    if (!id.domain) plain4.add(id.key);
+    if (n && typeof n === "object")
+      for (const d of n.domains ?? []) {
+        const site = bareDomain(d.toLowerCase());
+        if (site && !bySite.has(site.domain)) bySite.set(site.domain, id.key);
+      }
+  }
+  const canonical = (id) => {
+    if (!id.key) return "";
+    const listed = id.domain ? bySite.get(id.domain) : void 0;
+    if (listed) return listed;
+    for (const alt of companyKeyAlternatives(id)) {
+      if (alt === id.unprefixed && plain4.has(id.key)) continue;
+      if (all.has(alt)) return alt;
+    }
+    return id.key;
+  };
+  const out = /* @__PURE__ */ new Map();
+  return (raw) => {
+    if (!raw) return "";
+    let k = out.get(raw);
+    if (k === void 0) out.set(raw, k = canonical(identity(raw)));
+    return k;
+  };
 }
 for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
   Object.setPrototypeOf(table, null);
@@ -16545,7 +16689,10 @@ function sameOrg(a, b) {
   const x = normOrg(a);
   const y = normOrg(b);
   if (!x || !y || x.length < 2 || y.length < 2) return false;
+  if (isPlaceholderCompany(a) || isPlaceholderCompany(b)) return false;
   if (x === y) return true;
+  const [kx, ky] = [normalizeCompany(a), normalizeCompany(b)];
+  if (kx.length >= 2 && kx === ky) return true;
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
   if (short.length < 3 || !long.startsWith(`${short} `)) return false;
   return long.slice(short.length).split(/[^a-z0-9]+/).filter(Boolean).every((w) => ORG_QUALIFIERS.has(w));
@@ -22035,6 +22182,15 @@ function monthYear(iso5) {
   const d = new Date(iso5);
   return Number.isNaN(d.getTime()) ? void 0 : `${MONTHS2[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
+function foundingPhrase(ev, toName, org) {
+  const at2 = org ?? "a company";
+  if (ev.cofounders === true) return `co-founded ${at2} with ${toName}`;
+  if (ev.leaders === true) {
+    const now = Array.isArray(ev.current) ? ev.current.length === 2 : !!ev.ongoing;
+    return `${now ? "runs" : "ran"} ${at2} with ${toName}`;
+  }
+  return void 0;
+}
 function hopEvidence(fromId, tie, toName) {
   if (!tie) return `knows ${toName}`;
   const ev = tie.evidence;
@@ -22061,12 +22217,14 @@ function hopEvidence(fromId, tie, toName) {
       const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
       const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
       const years = from === void 0 ? "" : ev.ongoing ? ` (since ${from})` : to && to !== from ? ` (${from} to ${to})` : ` (${from})`;
+      const founding = foundingPhrase(ev, toName, org);
+      if (founding) return `${founding}${years}`;
       return `worked with ${toName}${org ? ` at ${org}` : ""}${years}`;
     }
     case "same_school_cohort":
       return `went to ${typeof ev.school === "string" ? ev.school : "school"} with ${toName}`;
     case "same_current_company":
-      return `works with ${toName}${org ? ` at ${org}` : ""}`;
+      return foundingPhrase(ev, toName, org) ?? `works with ${toName}${org ? ` at ${org}` : ""}`;
     case "linkedin_recommendation":
       return ev.authorId === fromId ? `recommended ${toName} on LinkedIn` : `was recommended on LinkedIn by ${toName}`;
     case "linkedin_mention":
@@ -24527,6 +24685,32 @@ async function friendLayerForCompany(db2, userId, company, domain, hidden = NO_S
   const rows = await sharesAtCompany(db2, friends, company, domain);
   return { friends, shares: await joinedLayer(db2, userId, rows, hidden) };
 }
+async function peopleAtCompany(db2, userId, company, domain) {
+  const asked = companyIdentity(company);
+  const keys = [asked.key, ...companyKeyAlternatives(asked)].filter(Boolean);
+  const inside = keys.map((k) => k.replace(/[^a-z0-9]+/g, "")).filter((k) => k.length >= 3).map((k) => `%${k}%`);
+  const typed = company.trim().toLowerCase();
+  const orgs = await db2.sql`
+    select o.id, o.name, o.domains from orbit.organizations o
+     where o.user_id = ${userId}::uuid
+       and (o.name_norm = any(${keys}::text[]) or lower(o.name) = ${typed}
+            or (${domain ?? null}::text is not null and ${domain ?? ""} = any(o.domains))
+            or regexp_replace(lower(o.name), '[^a-z0-9]+', '', 'g') like any(${inside}::text[])
+            or exists (select 1 from unnest(o.domains) d where d like any(${inside}::text[])))`;
+  const keyOf2 = companyKeyResolver(orgs);
+  const want = keyOf2(company);
+  const ids = orgs.filter((o) => o.name.trim().toLowerCase() === typed || !!want && keyOf2(o.name) === want).concat(domain ? orgs.filter((o) => o.domains.includes(domain)) : []).map((o) => o.id);
+  const rows = await db2.sql`
+    select p.id, p.org_id, p.org_raw from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
+       and (p.org_id = any(${ids}::uuid[]) or lower(p.org_raw) = ${typed}
+            or (p.org_id is null
+                and regexp_replace(lower(p.org_raw), '[^a-z0-9]+', '', 'g') like any(${inside}::text[])))`;
+  const atOrg = new Set(ids);
+  return rows.filter(
+    (r) => !!r.org_id && atOrg.has(r.org_id) || r.org_raw?.trim().toLowerCase() === typed || !!want && keyOf2(r.org_raw) === want
+  ).map((r) => ({ id: r.id }));
+}
 function friendAddsRoute(ownScore, closeness) {
   if (ownScore === void 0 || ownScore < DIRECT_TIE_SCORE) return true;
   return closeness > shareCloseness(ownScore);
@@ -24817,11 +25001,7 @@ async function findPaths(s, userId, req) {
     const layer2 = await friendLayerForCompany(db2, userId, company, domain, src.hidden);
     const friendShares = layer2.shares;
     applyFriendLayer(g2, friendShares);
-    const atCompany = await db2.sql`
-      select p.id from orbit.people p left join orbit.organizations o on o.id = p.org_id
-       where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
-         and (lower(p.org_raw) = lower(${company}) or lower(o.name) = lower(${company})
-              or (${domain ?? null}::text is not null and ${domain ?? ""} = any(o.domains)))`;
+    const atCompany = await peopleAtCompany(db2, userId, company, domain);
     const villageTargets = ext2.candidates.map((c) => c.target.personId).filter((x) => !!x);
     const friendTargets = friendShares.map(shareNode);
     const ids = [.../* @__PURE__ */ new Set([...atCompany.map((r2) => r2.id), ...villageTargets, ...friendTargets])];
@@ -27236,10 +27416,14 @@ function closeReason(fromId, tie, toName) {
       const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
       const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
       const when2 = from === void 0 ? "" : ev.ongoing ? `, since ${from}` : to && to !== from ? `, ${from} to ${to}` : `, ${from}`;
+      const founding = foundingPhrase(ev, toName, org);
+      if (founding) return cap(`${founding}${when2}`);
       return `Worked with ${toName}${org ? ` at ${org}` : ""}${when2}`;
     }
-    case "same_current_company":
-      return `Works with ${toName}${org ? ` at ${org}` : ""}`;
+    case "same_current_company": {
+      const founding = foundingPhrase(ev, toName, org);
+      return founding ? cap(founding) : `Works with ${toName}${org ? ` at ${org}` : ""}`;
+    }
     case "same_school_cohort": {
       const school = typeof ev.school === "string" ? ev.school : "school";
       const year = typeof ev.year === "number" ? `, around ${ev.year}` : "";
