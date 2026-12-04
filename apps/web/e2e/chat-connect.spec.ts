@@ -120,7 +120,8 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     const warm = routes.getByTestId('warm-intro');
     await expect(warm.first()).toBeVisible();
     await expect(warm.first()).toContainText(/You → .+ → Daniel Okafor/);
-    await expect(warm.first()).toContainText(/warm|good|a stretch/);
+    // how far the intro goes, in the words the Map uses too (warmIntros introWay), never "warm" in one place only
+    await expect(warm.first()).toContainText(/Knows them|Through one person|A long way in/);
     await ask(page, 'warm intro to Stripe');
     const company = page.getByTestId('result-company').last();
     await expect(company).toBeVisible();

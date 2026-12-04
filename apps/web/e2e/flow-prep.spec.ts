@@ -96,6 +96,8 @@ test.describe('Prep closes to the page underneath', () => {
     await page.goto('chats');
     await page.getByTestId('chats-prep').first().click();
     await expect(deck(page)).toBeVisible();
+    // the deck's frame shows before its cards are built: wait for the card it opens on
+    await expect(deck(page)).toHaveAttribute('data-step', /^[a-z_]+$/);
     const opened = await deck(page).getAttribute('data-step');
     await expect(page).toHaveURL(new RegExp(`/chats\\?prep=[^&]+&step=${opened}$`));
     // turning cards puts each one in the address, in place of the entry: no history piles up
@@ -132,8 +134,8 @@ test.describe('Prep closes to the page underneath', () => {
     href.searchParams.set('step', 'nonsense');
     await page.goto(href.pathname.replace(/^\/orbit\//, '') + href.search);
     await expect(deck(page)).toBeVisible({ timeout: 60_000 });
+    await expect(deck(page)).toHaveAttribute('data-step', /^[a-z_]+$/);
     const card = await deck(page).getAttribute('data-step');
-    expect(card).toMatch(/^[a-z_]+$/);
     await expect(page).toHaveURL(new RegExp(`step=${card}$`));
   });
 });

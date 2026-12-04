@@ -2435,7 +2435,8 @@ test.describe('Usability round 5 on a phone', () => {
     expect(sheet!.width).toBeLessThanOrEqual(390);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     expect(await clippedLabels(page, '[data-testid="prep-deck"]')).toEqual([]);
-    // a swipe to the left moves to the next card
+    // a swipe to the left moves to the next card (once the deck has built its cards)
+    await expect(deck).toHaveAttribute('data-step', /^[a-z_]+$/);
     const step = await deck.getAttribute('data-step');
     await deck.dispatchEvent('pointerdown', {
       pointerType: 'touch',
