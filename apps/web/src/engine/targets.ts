@@ -1,6 +1,6 @@
 import { newId, normalizeCompany, type TargetCompany } from '@orbit/core';
-import { db } from '../db/schema';
 import { companyNameProblem } from '../data/profileInput';
+import { db } from '../db/schema';
 import { wantCompanyLogo } from './logoQueue';
 import { upsertOrganization } from './people';
 

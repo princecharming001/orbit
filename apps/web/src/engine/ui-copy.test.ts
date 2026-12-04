@@ -194,7 +194,8 @@ describe('prep (EG-13)', () => {
       }),
     });
     expect(club.intro).toContain("I'm Treasurer of the Michigan Investment Club.");
-    expect(swe.logistics?.when).toMatch(/^Wednesday, Oct 7, 2:00 PM EDT, 30 minutes$/);
+    // the call time is the student's own, with no zone abbreviation beside it (audit F-6)
+    expect(swe.logistics?.when).toMatch(/^Wednesday, Oct 7, 2:00 PM, 30 minutes$/);
     expect(swe.logistics?.link).toBe('https://meet.google.com/abc');
     expect(swe.research[0]!.url).toContain('linkedin.com/in/grace/recent-activity');
     expect(swe.goal).toContain('Summer 2027 internship search');

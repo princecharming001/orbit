@@ -11,6 +11,7 @@ import { cleanLinkedInUrl, cleanName, hasLink, isEmailShape } from '../data/prof
 import { recomputeAllStrengths } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { inferredZone, isUnsetZone } from './profileZone';
 import { learnStyle } from './style';
 
 // ---------- what the server reads ----------
@@ -103,6 +104,15 @@ export async function updateProfile(userId: string, patch: ProfilePatch): Promis
   if ('currentCity' in patch) changes.currentCity = patch.currentCity?.trim() || undefined;
   if (patch.majors !== undefined) changes.majors = patch.majors.map((m) => m.trim()).filter(Boolean);
   if (patch.timezone !== undefined && !patch.timezone.trim()) delete changes.timezone;
+  // a zone that was never set (UTC) follows what the profile says: the city, this browser, the school's place. One the
+  // student chose is never moved, and nothing is looked up unless the zone is unset.
+  if (patch.timezone === undefined && isUnsetZone(user.timezone)) {
+    const zone = await inferredZone({
+      currentCity: 'currentCity' in changes ? changes.currentCity : user.currentCity,
+      school: changes.school ?? user.school,
+    });
+    if (zone) changes.timezone = zone;
+  }
   await db.users.update(userId, changes);
   // account mode: the server's drafts and research introduce the student with their school, degree, majors, year and
   // city, so those go up with the time zone whenever they change

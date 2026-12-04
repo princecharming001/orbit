@@ -245,6 +245,12 @@ export async function schoolDomainFor(name: string): Promise<string | undefined>
   return all.find((s) => s.name === name)?.domain || undefined;
 }
 
+/** Where a school is, as the list writes it ("Ithaca, NY"), for the time zone a student at it has. */
+export async function schoolPlaceFor(name: string): Promise<string | undefined> {
+  const all = await loadSchools();
+  return all.find((s) => s.name === name)?.where || undefined;
+}
+
 /**
  * A school's web domain by the name someone wrote, from the full list: its name, or a name students use for it that
  * belongs to that school alone (a logo for a school the short list in core does not know).

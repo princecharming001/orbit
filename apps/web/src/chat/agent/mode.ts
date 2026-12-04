@@ -67,7 +67,7 @@ export function chatModeNote(): ModeNote | undefined {
           : pause.reason === 'budget' && pause.scope === 'month'
             ? `You've used this month's Claude that Orbit includes for you, so until ${pauseEndsOn(pause.until)} Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to keep chatting with Claude; it stays on this device.`
             : pause.reason === 'budget'
-              ? `You've used today's Claude that Orbit includes for you, so until midnight UTC Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to keep chatting with Claude; it stays on this device.`
+              ? `You've used today's Claude that Orbit includes for you, so until tomorrow Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to keep chatting with Claude; it stays on this device.`
               : `Orbit's shared Claude access has reached today's limit, so until tomorrow Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to keep chatting with Claude; it stays on this device.`,
       href: SETTINGS_ROUTE,
     };
