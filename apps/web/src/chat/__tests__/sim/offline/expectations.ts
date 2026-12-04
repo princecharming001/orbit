@@ -99,7 +99,9 @@ export const CAP_EXPECT: Record<string, Expect> = Object.fromEntries([
   also('draft_approve_send', ['send_draft', 'create_draft', DRAFTS, 'get_draft']),
   also('draft_copy_text', ['get_draft', 'send_draft', DRAFTS]),
   also('draft_undo_queued', ['undo_send'], ANSWER),
-  also('draft_schedule', ['schedule_sends'], ANSWER),
+  // the approval names each recipient and when (up to eight, about seven words each), so its length follows how many
+  // emails wait: the sample student now has a first message ready on the first day, which made it six, not five
+  also('draft_schedule', ['schedule_sends'], { ...ANSWER, words: 80 }),
   also('draft_confirm_sent', ['confirm_handoff'], ANSWER),
   also('draft_undo_confirm_sent', ['manage_draft', DRAFTS], ANSWER),
   also('draft_revert_handoff', ['manage_draft', DRAFTS, 'get_draft']),

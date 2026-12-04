@@ -8,6 +8,7 @@ import { findSetting, settingAsked } from '../settingsMap';
 import type { ChoiceOption, ToolSpec } from '../types';
 import { readDraftAsk } from './draftAsk';
 import { ADD_SOMEONE } from './metNote';
+import { unlockLine } from './mode';
 import { type MatchablePerson, rankPerson, resolvePerson } from './people-match';
 import { WHO_TODAY_LEAD } from './routePick';
 import {
@@ -28,6 +29,7 @@ import {
   usableCompany,
 } from './routerAsks';
 import { routeFind } from './routerFind';
+import { routeFirstDay } from './routerFirstDay';
 import { followUp, pronounChoices, resolveReferences } from './routerFollowUp';
 import { mentioned, NOT_A_NAME, routeEarly, routeMore } from './routerMore';
 import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
@@ -452,7 +454,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     ? 'Turn the AI on in Settings, under Integrations.'
     : /limit|used all|unavailable|until tomorrow/i.test(ctx.modeNote)
       ? 'The AI is paused right now, so that has to wait.'
-      : 'Turn the AI on in Settings, under Integrations.';
+      : unlockLine(ctx.modeNote);
   const refuse = (why: string): RouterIntent => ({
     kind: 'refuse',
     text: `${why} ${keyLine}`,
@@ -480,6 +482,8 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       };
     return { kind: 'tool', tool, input: parsed.data as Record<string, unknown>, lead };
   };
+  const firstDay = routeFirstDay(text, lower, ctx, viaTool);
+  if (firstDay) return firstDay;
   // plan 23 §4.1: a job link, or "I'm applying to Stripe", is the plan for that posting
   {
     // read from what was typed: the cleanup below the greeting never touches a link

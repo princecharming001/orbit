@@ -121,4 +121,28 @@ describe('the home line and the Drafts badge agree (CH-25)', () => {
     expect(status.waiting).toBe(3);
     expect(homeStatusLine(status)).toBe('Three messages are waiting for you in Drafts.');
   });
+
+  it('F-1: when the one thing waiting is the first message, the line names who it is to', async () => {
+    await db.people.bulkAdd([
+      {
+        ...person('chloe'),
+        displayName: 'Chloe Muller',
+        currentTitle: 'University Recruiter',
+        currentOrganizationRaw: 'Google',
+      },
+    ]);
+    await db.suggestions.add({
+      ...card('s1', 'chloe'),
+      kind: 'new_outreach',
+      signals: { firstStep: true, paced: true },
+    });
+    const status = await readHomeStatus(U, NOW);
+    expect(status.waiting).toBe(1);
+    expect(homeStatusLine(status)).toBe('Start with Chloe Muller, University Recruiter at Google.');
+    // a second thing waiting: the count says it
+    await db.outbound.add(draft('o9', 'chloe', { status: 'handed_off' }));
+    await db.people.add(person('b'));
+    await db.outbound.add(draft('o8', 'b'));
+    expect(homeStatusLine(await readHomeStatus(U, NOW))).toMatch(/messages are waiting for you in Drafts\.$/);
+  });
 });

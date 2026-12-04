@@ -1233,8 +1233,26 @@ export function suggestedWhyThem(p: { headline?: string; title?: string; org?: s
   const focus = headlineFocus(p.headline, p.title, org);
   if (focus)
     return focus.doing ? `I saw you're ${focus.phrase}${at}.` : `I saw you work on ${focus.phrase}${at}.`;
-  if (org) return `I came across your profile while looking at people at ${org}.`;
+  // only what the list says: their role at the company when it has one, else just where they work (never how Orbit came
+  // to look at them, which is not a reason to write to this person)
+  if (org) {
+    const role = plainRole(p.title, org);
+    return role ? `I saw you're ${article(role)} ${role} at ${org}.` : `I saw you work at ${org}.`;
+  }
   return undefined;
+}
+
+/** A job title that reads in "you're a ___ at X": a short plain role, not a slogan, a student status or a second company. */
+function plainRole(title: string | undefined, org: string): string | undefined {
+  const role = roleNoun(title);
+  if (!role || role.split(/\s+/).length > 5 || !/^[a-z][a-z&'/., -]*$/i.test(role)) return undefined;
+  if (
+    /\b(at|for|with|student|self|freelanc\w*|retired|unemployed|seeking|looking|open to|n\/a|none)\b/i.test(
+      role,
+    )
+  )
+    return undefined;
+  return role.toLowerCase().includes(org.toLowerCase()) ? undefined : role;
 }
 
 /**
@@ -2276,13 +2294,22 @@ export function generateDraft(input: DraftContext): DraftOutput {
       if (c?.kind === 'met') subjectCandidates.push('One follow-up question');
       if (friend) subjectCandidates.push(`Quick question about ${so ?? 'recruiting'}`);
       if (hiring && so) subjectCandidates.push(`${school} ${yl}, ${possessive(so)} first interns`);
-      if (ctx.person.isAlumni)
+      // "your path to X" says something about their career: only when their title is known (a contact with no title is
+      // only known to work at X, so the subject asks about X and nothing more)
+      const knowsPath = !!ctx.person.title?.trim();
+      if (ctx.person.isAlumni) {
         subjectCandidates.push(
-          `${school} ${yl}, quick question on ${so ?? 'your path'}`,
-          `Fellow ${school} student, your path to ${so ?? roleNoun(ctx.person.title) ?? 'your role'}`,
+          `${school} ${yl}, quick question on ${so ?? (knowsPath ? 'your path' : 'your work')}`,
         );
+        if (knowsPath)
+          subjectCandidates.push(
+            `Fellow ${school} student, your path to ${so ?? roleNoun(ctx.person.title) ?? 'your role'}`,
+          );
+      }
       subjectCandidates.push(
-        `Quick question about your path to ${so ?? roleNoun(ctx.person.title) ?? 'your role'}`,
+        knowsPath
+          ? `Quick question about your path to ${so ?? roleNoun(ctx.person.title) ?? 'your role'}`
+          : `Quick question about ${so ?? 'your work'}`,
         `${school} ${yl}, question about ${so ?? 'your work'}`,
       );
       const named =
@@ -3298,6 +3325,18 @@ export function generateDraft(input: DraftContext): DraftOutput {
   if (subject && !/^re:/i.test(subject)) subject = finishSubject(subject, ctx, { school, year: yl });
   if (ctx.channel === 'linkedin' && ctx.kind !== 'outreach') subject = undefined;
   let finalBody = body.replace(/[ \t]+\n/g, '\n').trim();
+  // a first message on LinkedIn is a chat message: it ends with its question, with no "Thanks, Name" block under it
+  // (LinkedIn shows who it is from). The student's own writing style, when it signs off, still does.
+  const signs = !!(personalStyle(ctx.styleCard) && ctx.styleCard.signoffs[0]);
+  const signed = `\n\n${S}`;
+  if (
+    ctx.channel === 'linkedin' &&
+    ctx.kind === 'outreach' &&
+    !introReply &&
+    !signs &&
+    finalBody.endsWith(signed)
+  )
+    finalBody = finalBody.slice(0, -signed.length).trimEnd();
   // the length the student chose in Settings, Writing style (only once they set their style by hand)
   finalBody = shapeLength(finalBody, ctx.styleCard, kind, MAX_WORDS[kind] ?? 100);
   // a "Dear" letter is written without contractions throughout, never "Dear Grace, I'm ..."; so is everything from a

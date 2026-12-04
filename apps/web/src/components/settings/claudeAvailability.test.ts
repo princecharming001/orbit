@@ -42,10 +42,10 @@ describe('whether Claude works here: one statement', () => {
   });
 
   it('the chat home, Integrations and the landing page never disagree', () => {
-    // no key, nothing included: all three say it is not set up, and the chat is in command mode
+    // no key, nothing included: Integrations and the landing page say it is not set up; the chat says what to type, and
+    // sends nobody to Settings (there is nothing to turn on there)
     expect(chatMode()).toBe('router');
-    const note = chatModeNote()!.text;
-    expect(note.startsWith('Orbit is not using AI in this copy')).toBe(true);
+    expect(chatModeNote()).toEqual({ text: 'Type a company or a name, or tap a button.' });
     expect(claudeSentence('none').startsWith('Orbit is not using AI in this copy')).toBe(true);
     expect(claudeRowState('none').label).toBe('Not set up');
     expect(claudeFaqAnswer()).toContain('Orbit is not using AI in this copy');

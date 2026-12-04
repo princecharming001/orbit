@@ -248,15 +248,8 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
         if (!target) steps.push(addTarget(name));
         return steps;
       }
+      // one good first message, to the person who leads the list (the answer ranks them by fit), not a draft to all of them
       if (people[0]) steps.push(writeTo(people[0].displayName, undefined, people[0].id));
-      if (people.length >= 2) {
-        const each = writeToEach(
-          people.map((p) => p.displayName),
-          undefined,
-          people.map((p) => p.id),
-        );
-        if (each) steps.push(each);
-      }
       if (!target) steps.push(addTarget(name));
       return steps;
     }

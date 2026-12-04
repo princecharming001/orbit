@@ -128,7 +128,7 @@ describe('a saved key Anthropic turns down (CH-11)', () => {
     writePrefs({ anthropicApiKey: undefined, rejectedKey: undefined });
     expect(engine.mode()).toBe('router');
     expect(engine.modeNote()?.fixKey).toBeUndefined();
-    expect(engine.modeNote()?.text).toMatch(/Orbit is not using AI in this copy/);
+    expect(engine.modeNote()?.text).toBe('Type a company or a name, or tap a button.');
   });
 
   it('is tried again when the same key is pasted and tested', async () => {

@@ -35,7 +35,8 @@ test.describe('Chat home on the real engine (no key)', () => {
       'Show my pipeline',
     ])
       await expect(page.getByRole('button', { name: label })).toBeVisible();
-    await expect(page.getByTestId('router-note')).toContainText(/Orbit is not using AI in this copy/);
+    await expect(page.getByTestId('router-note')).toHaveText('Type a company or a name, or tap a button.');
+    await expect(page.getByTestId('router-note').getByRole('link')).toHaveCount(0);
     await expect(page.getByTestId('composer-mode')).toContainText(/AI off/);
 
     // the demo has messages waiting, so the greeting carries one small status line (the Drafts badge number, PL-5)

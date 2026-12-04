@@ -75,10 +75,9 @@ beforeEach(async () => {
 afterEach(() => setChatClientFactoryForTests(undefined));
 
 describe('mode', () => {
-  it('is router without a key, with a note that points at Settings, and llm once a key is saved', () => {
+  it('is router without a key, with a plain note and no way to Settings (it has nothing to turn on), and llm once a key is saved', () => {
     expect(engine.mode()).toBe('router');
-    expect(engine.modeNote()).toMatchObject({ href: '/settings/integrations' });
-    expect(engine.modeNote()?.text).toMatch(/Orbit is not using AI in this copy/);
+    expect(engine.modeNote()).toEqual({ text: 'Type a company or a name, or tap a button.' });
     expect(engine.modeNote()?.text).not.toMatch(/[—–!]/);
     writePrefs({ anthropicApiKey: 'sk-ant-test' });
     expect(engine.mode()).toBe('llm');
@@ -153,12 +152,25 @@ describe('router mode', () => {
     });
   });
 
-  it('refuses free-form questions honestly, with the settings route', async () => {
+  it('refuses free-form questions honestly, saying what to type and sending nobody to Settings (F-4)', async () => {
+    // no Claude in this copy: Settings has nothing to turn on, so the refusal has no link and no "turn it on"
+    const c = await engine.startConversation({ temporary: false });
+    const events = await send(c.id, 'why has Priya not replied?');
+    expect(kinds(events)).toEqual(['text', 'done']);
+    const text = (events[0] as { delta: string }).delta;
+    expect(text).toMatch(/needs the AI/);
+    expect(text).toContain('Type a company or a name, or tap a button.');
+    expect(text).not.toMatch(/Settings|turn the AI on/i);
+    expect(result(events)).toBeUndefined();
+    expect(stub.calls).toHaveLength(0);
+  });
+
+  it('where Settings can turn the chat on, the refusal says so and links there', async () => {
+    writePrefs({ anthropicApiKey: 'sk-ant-test', llmFeatures: { chat: false } });
     const c = await engine.startConversation({ temporary: false });
     const events = await send(c.id, 'why has Priya not replied?');
     expect(kinds(events)).toEqual(['text', 'tool_result', 'done']);
     const text = (events[0] as { delta: string }).delta;
-    expect(text).toMatch(/needs the AI/);
     expect(text).toMatch(/Settings, under Integrations/);
     expect(result(events)?.envelope.href).toBe('/settings/integrations');
     expect(stub.calls).toHaveLength(0);

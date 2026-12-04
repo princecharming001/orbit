@@ -7974,6 +7974,10 @@ function schoolShort(school) {
   if (iit) return `II${iit[1][0]}${iit[2] ? ` ${iit[2].trim()}` : ""}`;
   const uc = t.match(/^(?:The )?University of California,? (?:at )?([A-Z][\w .'-]+)$/);
   if (uc) return `UC ${uc[1].trim()}`;
+  const campus = t.match(
+    /^(?:The )?University of ([A-Z][\w.&']*(?: [A-Z][\w.&']*)*?)\s+[-–—]\s+([A-Z][\w.&']*(?: [A-Z][\w.&']*)*)$/
+  );
+  if (campus) return `${campus[1]}-${campus[2]}`;
   const of = t.match(/^(?:The )?University of ([A-Z][\w.&'-]*(?: [A-Z][\w.&'-]*)*?)(?:,.*| at .*| in .*)?$/);
   if (of) return of[1];
   const suffix = t.match(/^(?:The )?(.+?) (?:University|College)$/);
