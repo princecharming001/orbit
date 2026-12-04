@@ -7,6 +7,7 @@ import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
 import { AGE_TERMS_TEXT, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import type { LiveConnectResult } from '../engine/linkedinLive';
+import { saveOwnWords } from '../engine/ownWords';
 import { SessionProvider } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
@@ -240,8 +241,9 @@ describe('the LinkedIn step', () => {
     const steps = host.querySelector('ol.list-decimal')!;
     expect(steps.querySelectorAll('li').length).toBe(3);
     expect(steps.textContent).toMatch(/Settings, Data privacy, Get a copy of your data/);
+    // Skip says what happens without the file, and where it is found again
     expect(q('ob-note')?.textContent).toBe(
-      'You can add your connections any time in Settings, Integrations.',
+      'Skip it and add people one at a time. You can add your connections any time in Settings, Integrations.',
     );
     expect(host.textContent).not.toMatch(/[\u2014!]/);
     done();
@@ -962,6 +964,14 @@ describe('18 or older, and the terms (launch audit item 15)', () => {
     expect(q('ob-welcome')).not.toBeNull();
     const start = primary(host, /^Get started$/);
     expect(start.disabled).toBe(true);
+    // the reason is under the box it is about, above the button and not grey (F-22)
+    const reason = q('ob-missing')!;
+    expect(reason.textContent).toBe('Tick the box to continue.');
+    expect(reason.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      reason.compareDocumentPosition(q('ob-age-terms')!) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy();
+    expect(reason.className).not.toMatch(/text-ink-3/);
     await act(async () => start.click());
     await settle();
     expect(q('ob-welcome')).not.toBeNull();
@@ -1108,5 +1118,94 @@ describe('About you: school and graduation year', () => {
     expect(await cycleAfterGoals(year)).toMatch(/^Full-time \d{4} new grad$/);
     expect(await cycleAfterGoals(year + 2)).toMatch(/^Summer \d{4} internship$/);
     expect(await cycleAfterGoals(undefined)).toMatch(/^Summer \d{4} internship$/);
+  });
+});
+
+describe('the last screen of setup (F-22)', () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    live.available = false;
+  });
+
+  /** Renders the last screen with the saved answers already there, recording every state of the People row. */
+  async function readyWith(aim?: string, withFile = false) {
+    const u = await createLocalUser({
+      fullName: 'Sam Okafor',
+      school: 'Cornell University',
+      onboardingStep: STEP.ready,
+    });
+    await setCurrentUserId(u.id);
+    if (aim) await saveOwnWords({ id: u.id }, { aim });
+    if (withFile)
+      await db.integrations.put({
+        id: 'int_file3',
+        userId: u.id,
+        provider: 'linkedin_csv',
+        status: 'active',
+        scopes: [],
+        syncState: { rows: 5, skipped: 0, hidden: 0 },
+        connectedAt: '2026-01-01T00:00:00.000Z',
+      });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => {
+      const t = host.querySelector('[data-testid="ob-ready-linkedin"]')?.textContent;
+      if (t) seen.push(t);
+    });
+    watch.observe(host, { childList: true, subtree: true, characterData: true });
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/onboarding/5']}>
+          <SessionProvider>
+            <Routes>
+              <Route path="/onboarding/:step" element={<Onboarding />} />
+            </Routes>
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    await settle();
+    watch.disconnect();
+    return { host, seen, done: () => act(() => root.unmount()) };
+  }
+
+  it('does not say "Nobody yet" for a moment before it has read the people it was given', async () => {
+    const { host, seen, done } = await readyWith(undefined, true);
+    expect(host.querySelector('[data-testid="ob-ready-linkedin"]')?.textContent).toContain('5 added');
+    expect(seen.length).toBeGreaterThan(0);
+    for (const t of seen) expect(t).not.toMatch(/Nobody yet/);
+    done();
+  });
+
+  it('says "Nobody yet" once it has read that there is nobody', async () => {
+    const { host, done } = await readyWith();
+    expect(host.querySelector('[data-testid="ob-ready-linkedin"]')?.textContent).toContain('Nobody yet');
+    expect(host.querySelector('[data-testid="ob-ready-linkedin"]')?.getAttribute('data-status')).toBe(
+      'skipped',
+    );
+    done();
+  });
+
+  it('cuts a long goal at a whole word, with the dots, and never in the middle of one', async () => {
+    const aim =
+      'I am looking for a summer internship in consulting or finance, ideally in New York, with a return offer';
+    const { host, done } = await readyWith(aim);
+    const detail = host.querySelector('[data-testid="ob-ready-goals"]')!.textContent ?? '';
+    const quoted = detail.match(/\u201c([^\u201d]*)\u201d/)![1]!;
+    expect(quoted.endsWith('\u2026')).toBe(true);
+    const words = quoted.slice(0, -1).split(' ');
+    // the last word may have lost its comma to the dots
+    for (const w of words) expect(aim.split(' ').map((a) => a.replace(/,$/, ''))).toContain(w);
+    expect(quoted.length).toBeLessThanOrEqual(64);
+    // a goal that fits is shown whole
+    done();
+    await Promise.all(db.tables.map((t) => t.clear()));
+    const short = await readyWith('A summer internship at a bank or a startup');
+    expect(short.host.querySelector('[data-testid="ob-ready-goals"]')!.textContent).toContain(
+      '\u201cA summer internship at a bank or a startup\u201d',
+    );
+    short.done();
   });
 });

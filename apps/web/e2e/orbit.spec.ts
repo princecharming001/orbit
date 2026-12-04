@@ -870,7 +870,7 @@ test.describe('Manual onboarding', () => {
       page.getByRole('heading', { level: 1, name: 'Upload your LinkedIn connections file' }),
     ).toBeVisible();
     await expect(page.getByTestId('ob-note')).toHaveText(
-      'You can add your connections any time in Settings, Integrations.',
+      'Skip it and add people one at a time. You can add your connections any time in Settings, Integrations.',
     );
     // live LinkedIn is not switched on in this build, so there is no button that could only fail
     await expect(page.getByTestId('ob-linkedin-live')).toHaveCount(0);

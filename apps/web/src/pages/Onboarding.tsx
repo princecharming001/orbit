@@ -39,7 +39,7 @@ import {
 import { PhoneField, type PhoneValue } from '../components/PhoneField';
 import { ReadyChecklist } from '../components/sync/ReadyChecklist';
 import { useWeeklyLimits, WEEKLY_TARGET_DEFAULT, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
-import { clip } from '../data/clip';
+import { clipWords } from '../data/clip';
 import { suggestCompanies } from '../data/companies';
 import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import { defaultCycle, gradYearChoices, yearChoiceLabel } from '../data/options';
@@ -237,9 +237,12 @@ function BackArrow({ onClick }: { onClick: () => void }) {
 }
 
 /** Says what is missing while the button above it is disabled. */
-function Missing({ children }: { children: ReactNode }) {
+function Missing({ children, near }: { children: ReactNode; near?: boolean }) {
   return (
-    <p className="mt-3 text-center text-[13px] text-ink-3" data-testid="ob-missing">
+    <p
+      className={cx('text-center text-[13px]', near ? 'mt-2.5 text-ink-2' : 'mt-3 text-ink-3')}
+      data-testid="ob-missing"
+    >
       {children}
     </p>
   );
@@ -355,6 +358,8 @@ function StepWelcome({
         at a time.
       </p>
       {terms.box && <div className="mt-7 flex justify-center">{terms.box}</div>}
+      {/* the reason is under the box it is about, in the ordinary colour, not under a grey button in grey */}
+      {terms.box && !terms.ok && <Missing near>Tick the box to continue.</Missing>}
       {offerGoogle ? (
         <>
           <ObPrimary
@@ -380,7 +385,6 @@ function StepWelcome({
           >
             Get started without Google
           </ObQuiet>
-          {terms.box && !terms.ok && <Missing>Tick the box to continue.</Missing>}
           <p className="mt-4 text-[13px] text-ink-3 text-balance">
             Orbit reads your email and calendar to find who you know. You approve every message before it goes
             anywhere.
@@ -398,7 +402,6 @@ function StepWelcome({
           >
             {signedIn ? 'Continue' : 'Get started'}
           </ObPrimary>
-          {terms.box && !terms.ok && <Missing>Tick the box to continue.</Missing>}
           {!signedIn && (
             <p className="mt-4 text-[13px] text-ink-3">
               Takes about three minutes. Everything stays in this browser.
@@ -1121,7 +1124,12 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
         )}
       </div>
       {/* a skip says where the step is found again */}
-      {!done && <Note>You can add your connections any time in Settings, Integrations.</Note>}
+      {!done && (
+        <Note>
+          Skip it and add people one at a time. You can add your connections any time in Settings,
+          Integrations.
+        </Note>
+      )}
     </div>
   );
 }
@@ -1221,7 +1229,7 @@ function aimSnippet(aim: string | undefined): string | undefined {
   const t = aim?.replace(/\s+/g, ' ').trim();
   if (!t) return undefined;
   // cut by characters as a reader sees them: slicing UTF-16 units ended an emoji answer in half a glyph
-  return `\u201c${clip(t, 44)}\u201d`;
+  return `\u201c${clipWords(t, 64)}\u201d`;
 }
 
 function StepReady({
@@ -1307,36 +1315,42 @@ function StepReady({
       />
       <ObPanel>
         <ul className="stagger divide-y divide-[#eef0f3]">
-          {rows.map((r) => (
-            <li
-              key={r.key}
-              className="flex items-center gap-3 px-4 py-3.5"
-              data-testid={`ob-ready-${r.key}`}
-              data-status={r.ok ? 'done' : 'skipped'}
-            >
-              <span
-                className={cx(
-                  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full',
-                  r.ok ? 'bg-good text-white' : 'bg-canvas-2 text-ink-3',
-                )}
+          {rows.map((r) => {
+            // until what was saved is read, a row says nothing: "Nobody yet" for a moment, then the real line, is wrong
+            const wait = !info && (r.key === 'goals' || r.key === 'linkedin');
+            return (
+              <li
+                key={r.key}
+                className="flex items-center gap-3 px-4 py-3.5"
+                data-testid={`ob-ready-${r.key}`}
+                data-status={wait ? 'loading' : r.ok ? 'done' : 'skipped'}
               >
-                {r.ok ? <Check size={14} aria-hidden /> : <Minus size={14} aria-hidden />}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[14px] font-medium text-ink">{r.title}</span>
-                <span className="block text-[13px] leading-[1.45] text-ink-3">{r.detail}</span>
-              </span>
-              {!r.ok && (
-                <button
-                  type="button"
-                  onClick={() => onJump(r.step)}
-                  className="shrink-0 rounded-md px-2 py-1 text-[13px] font-medium text-ink-2 hover:text-ink hover:bg-black/[0.04]"
+                <span
+                  className={cx(
+                    'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full',
+                    r.ok && !wait ? 'bg-good text-white' : 'bg-canvas-2 text-ink-3',
+                  )}
                 >
-                  {r.key === 'goals' ? 'Add' : 'Connect'}
-                </button>
-              )}
-            </li>
-          ))}
+                  {wait ? null : r.ok ? <Check size={14} aria-hidden /> : <Minus size={14} aria-hidden />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14px] font-medium text-ink">{r.title}</span>
+                  <span className="block text-[13px] leading-[1.45] text-ink-3">
+                    {wait ? '\u00a0' : r.detail}
+                  </span>
+                </span>
+                {!r.ok && !wait && (
+                  <button
+                    type="button"
+                    onClick={() => onJump(r.step)}
+                    className="shrink-0 rounded-md px-2 py-1 text-[13px] font-medium text-ink-2 hover:text-ink hover:bg-black/[0.04]"
+                  >
+                    {r.key === 'goals' ? 'Add' : 'Connect'}
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </ObPanel>
       {importing && live && (

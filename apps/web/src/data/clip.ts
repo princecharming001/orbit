@@ -29,3 +29,18 @@ export function clip(text: string, max: number): string {
     .join('')
     .trimEnd()}…`;
 }
+
+/**
+ * `text` cut at the last whole word that fits in `max` characters, with an ellipsis, so a sentence never ends in half a
+ * word. Text with no space to cut at (one long word, a link) is cut as `clip` does.
+ */
+export function clipWords(text: string, max: number): string {
+  const chars = characters(text);
+  if (chars.length <= max) return text;
+  const kept = chars.slice(0, Math.max(0, max - 1));
+  // the cut fell between words when a space is on either side of it
+  const between = /\s/.test(chars[kept.length] ?? '') || /\s/.test(kept.at(-1) ?? '');
+  const head = kept.join('').trimEnd();
+  const words = between ? head : head.replace(/\s+\S*$/, '');
+  return `${(words || head).replace(/[\s,;:.]+$/, '')}…`;
+}
